@@ -71,6 +71,10 @@ class TetrisManager:
             );
             """
         )
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
+        for col in ("input_tokens", "output_tokens", "reasoning_tokens"):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
         self.db.commit()
         self.status = {
             "running": False,
@@ -101,11 +105,63 @@ class TetrisManager:
         self.db.commit()
 
     def listing(self):
+        usage_rows = self.db.execute(
+            """
+            SELECT match_id,
+                   COUNT(*),
+                   SUM(CASE WHEN failed != '' THEN 1 ELSE 0 END),
+                   COALESCE(SUM(input_tokens), 0),
+                   COALESCE(SUM(output_tokens), 0),
+                   COALESCE(SUM(reasoning_tokens), 0),
+                   SUM(CASE WHEN model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL) THEN 1 ELSE 0 END),
+                   COALESCE(SUM(seconds), 0)
+            FROM calls GROUP BY match_id
+            """
+        ).fetchall()
+        usage_map = {
+            r[0]: {
+                "count": r[1],
+                "failed": r[2] or 0,
+                "input": r[3],
+                "output": r[4],
+                "reasoning": r[5],
+                "tokens": r[3] + r[4],
+                "missing": r[6] or 0,
+                "seconds": round(r[7] or 0, 2),
+            }
+            for r in usage_rows
+        }
+        empty_usage = {
+            "count": 0,
+            "failed": 0,
+            "input": 0,
+            "output": 0,
+            "reasoning": 0,
+            "tokens": 0,
+            "missing": 0,
+            "seconds": 0,
+        }
         rows = self.db.execute(
-            "SELECT id, seed, config, latest, winner, result, created FROM matches ORDER BY id DESC"
+            """
+            SELECT m.id, m.seed, m.config, m.latest, m.winner, m.result, m.created, f.state
+            FROM matches m
+            LEFT JOIN frames f ON f.match_id = m.id AND f.turn = m.latest
+            ORDER BY m.id DESC
+            """
         ).fetchall()
         out = []
-        for mid, seed, cfg, latest, winner, result, created in rows:
+        for mid, seed, cfg, latest, winner, result, created, state_json in rows:
+            summary = {}
+            if state_json:
+                players = json.loads(state_json).get("players") or {}
+                for seat, p in players.items():
+                    summary[seat] = {
+                        "score": p.get("score", 0),
+                        "lines": p.get("lines", 0),
+                        "garbage_sent": p.get("garbage_sent", 0),
+                        "alive": p.get("alive", True),
+                        "ko_turn": p.get("ko_turn"),
+                    }
             out.append(
                 {
                     "id": mid,
@@ -115,6 +171,8 @@ class TetrisManager:
                     "winner": winner,
                     "result": result,
                     "created": created,
+                    "summary": summary,
+                    "usage": usage_map.get(mid, empty_usage),
                 }
             )
         return out
@@ -166,7 +224,7 @@ class TetrisManager:
     def calls(self, mid, after=0):
         with self.lock:
             rows = self.db.execute(
-                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
+                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
                 (mid, after),
             ).fetchall()
             return [
@@ -180,6 +238,9 @@ class TetrisManager:
                     "failed": r[6],
                     "seconds": r[7],
                     "created": r[8],
+                    "input_tokens": r[9],
+                    "output_tokens": r[10],
+                    "reasoning_tokens": r[11],
                 }
                 for r in rows
             ]
@@ -229,6 +290,31 @@ class TetrisManager:
                 )
                 self.db.commit()
                 self.status["error"] = ""
+            elif action == "select":
+                if self.status["busy"]:
+                    raise ValueError("正在结算当前回合，请稍候")
+                target = int(body["target"])
+                self.match_info(target)
+                self._set_active(target)
+                self.status.update(running=False, single=False, error="", streams={})
+            elif action == "delete":
+                if self.status["busy"] or self.status["running"]:
+                    raise ValueError("请先暂停当前对局再删除")
+                target = int(body["target"])
+                self.match_info(target)
+                self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
+                self.db.execute("DELETE FROM calls WHERE match_id=?", (target,))
+                self.db.execute("DELETE FROM matches WHERE id=?", (target,))
+                self.db.commit()
+                if target == mid:
+                    row = self.db.execute(
+                        "SELECT id FROM matches ORDER BY id DESC LIMIT 1"
+                    ).fetchone()
+                    if row:
+                        self._set_active(row[0])
+                    else:
+                        self.create(202601, _default_models(4), max_turns=120)
+                self.status.update(error="", streams={})
             elif action in ("new", "play", "step", "resume"):
                 if self.status["busy"]:
                     raise ValueError("正在结算当前回合，请稍候")
@@ -306,7 +392,7 @@ class TetrisManager:
                     )
                     for s, d in decisions.items():
                         self.db.execute(
-                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                             (
                                 mid,
                                 nxt["turn"],
@@ -317,6 +403,9 @@ class TetrisManager:
                                 d["failed"],
                                 d["seconds"],
                                 now,
+                                d.get("input_tokens"),
+                                d.get("output_tokens"),
+                                d.get("reasoning_tokens"),
                             ),
                         )
                     self.db.execute(

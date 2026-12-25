@@ -66,6 +66,10 @@ class TankManager:
             );
             """
         )
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
+        for col in ("input_tokens", "output_tokens", "reasoning_tokens"):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
         self.db.commit()
         self.status = {
             "running": False,
@@ -96,21 +100,78 @@ class TankManager:
         self.db.commit()
 
     def listing(self):
-        rows = self.db.execute(
-            "SELECT id, seed, config, latest, winner, result, created FROM matches ORDER BY id DESC"
+        usage_rows = self.db.execute(
+            """
+            SELECT match_id,
+                   COUNT(*),
+                   SUM(CASE WHEN failed != '' THEN 1 ELSE 0 END),
+                   COALESCE(SUM(input_tokens), 0),
+                   COALESCE(SUM(output_tokens), 0),
+                   COALESCE(SUM(reasoning_tokens), 0),
+                   SUM(CASE WHEN model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL) THEN 1 ELSE 0 END),
+                   COALESCE(SUM(seconds), 0)
+            FROM calls GROUP BY match_id
+            """
         ).fetchall()
-        return [
-            {
-                "id": r[0],
-                "seed": r[1],
-                "config": json.loads(r[2]),
-                "latest": r[3],
-                "winner": r[4],
-                "result": r[5],
-                "created": r[6],
+        usage_map = {
+            r[0]: {
+                "count": r[1],
+                "failed": r[2] or 0,
+                "input": r[3],
+                "output": r[4],
+                "reasoning": r[5],
+                "tokens": r[3] + r[4],
+                "missing": r[6] or 0,
+                "seconds": round(r[7] or 0, 2),
             }
-            for r in rows
-        ]
+            for r in usage_rows
+        }
+        empty_usage = {
+            "count": 0,
+            "failed": 0,
+            "input": 0,
+            "output": 0,
+            "reasoning": 0,
+            "tokens": 0,
+            "missing": 0,
+            "seconds": 0,
+        }
+        rows = self.db.execute(
+            """
+            SELECT m.id, m.seed, m.config, m.latest, m.winner, m.result, m.created, f.state
+            FROM matches m
+            LEFT JOIN frames f ON f.match_id = m.id AND f.turn = m.latest
+            ORDER BY m.id DESC
+            """
+        ).fetchall()
+        out = []
+        for mid, seed, cfg, latest, winner, result, created, state_json in rows:
+            summary = {}
+            if state_json:
+                tanks = json.loads(state_json).get("tanks") or {}
+                for seat, t in tanks.items():
+                    summary[seat] = {
+                        "score": t.get("score", 0),
+                        "kills": t.get("kills", 0),
+                        "hp": t.get("hp", 0),
+                        "max_hp": t.get("max_hp", 0),
+                        "alive": t.get("alive", True),
+                        "ko_turn": t.get("ko_turn"),
+                    }
+            out.append(
+                {
+                    "id": mid,
+                    "seed": seed,
+                    "config": json.loads(cfg),
+                    "latest": latest,
+                    "winner": winner,
+                    "result": result,
+                    "created": created,
+                    "summary": summary,
+                    "usage": usage_map.get(mid, empty_usage),
+                }
+            )
+        return out
 
     def match_info(self, mid):
         row = self.db.execute(
@@ -159,7 +220,7 @@ class TankManager:
     def calls(self, mid, after=0):
         with self.lock:
             rows = self.db.execute(
-                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
+                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
                 (mid, after),
             ).fetchall()
             return [
@@ -173,6 +234,9 @@ class TankManager:
                     "failed": r[6],
                     "seconds": r[7],
                     "created": r[8],
+                    "input_tokens": r[9],
+                    "output_tokens": r[10],
+                    "reasoning_tokens": r[11],
                 }
                 for r in rows
             ]
@@ -222,6 +286,31 @@ class TankManager:
                 )
                 self.db.commit()
                 self.status["error"] = ""
+            elif action == "select":
+                if self.status["busy"]:
+                    raise ValueError("正在结算当前回合，请稍候")
+                target = int(body["target"])
+                self.match_info(target)
+                self._set_active(target)
+                self.status.update(running=False, single=False, error="", streams={})
+            elif action == "delete":
+                if self.status["busy"] or self.status["running"]:
+                    raise ValueError("请先暂停当前对局再删除")
+                target = int(body["target"])
+                self.match_info(target)
+                self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
+                self.db.execute("DELETE FROM calls WHERE match_id=?", (target,))
+                self.db.execute("DELETE FROM matches WHERE id=?", (target,))
+                self.db.commit()
+                if target == mid:
+                    row = self.db.execute(
+                        "SELECT id FROM matches ORDER BY id DESC LIMIT 1"
+                    ).fetchone()
+                    if row:
+                        self._set_active(row[0])
+                    else:
+                        self.create(8842, _default_models(4), max_turns=80)
+                self.status.update(error="", streams={})
             elif action in ("new", "play", "step", "resume"):
                 if self.status["busy"]:
                     raise ValueError("正在结算当前回合，请稍候")
@@ -299,7 +388,7 @@ class TankManager:
                     )
                     for s, d in decisions.items():
                         self.db.execute(
-                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created) VALUES(?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                             (
                                 mid,
                                 nxt["turn"],
@@ -310,6 +399,9 @@ class TankManager:
                                 d["failed"],
                                 d["seconds"],
                                 now,
+                                d.get("input_tokens"),
+                                d.get("output_tokens"),
+                                d.get("reasoning_tokens"),
                             ),
                         )
                     self.db.execute(

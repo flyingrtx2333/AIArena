@@ -16,3 +16,14 @@
   height: 100%;
   display: block;
 }
+
+.seat-taunt {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border-left: 2px solid var(--seat-color, var(--accent));
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1.4;
+}

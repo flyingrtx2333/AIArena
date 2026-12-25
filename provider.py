@@ -354,7 +354,8 @@ class Inference:
             if quick:
                 opts = dict(opts, mode="off")
             meta.update(budget=budget, quick=quick)
-            if key.startswith("lan|"):
+            p_name = key.split("|", 1)[0] if "|" in key else ""
+            if connections.is_lan(p_name):
                 meta.update(
                     mode="on" if opts["mode"] == "on" else "off",
                     budget=min(budget, 4096),
@@ -364,12 +365,12 @@ class Inference:
             if self.publish and "|" in key:
                 preference = {"mode": opts["mode"], "effort": opts["effort"]}
                 if (
-                    key.startswith("lan|")
+                    connections.is_lan(p_name)
                     and not isinstance(prompt, dict)
                     and spec
                     and spec["parties"]
                     and opts["mode"] != "on"
-                    and connections.profiles["lan"].get("gbnf")
+                    and connections.profiles.get(p_name, {}).get("gbnf")
                 ):
                     preference["grammar"] = (
                         lan_talk(spec)

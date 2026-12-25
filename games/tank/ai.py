@@ -184,7 +184,10 @@ def _build_prompt(state, seat):
             continue
         ot = state["tanks"][s]
         if ot["alive"]:
-            enemies.append(f"- {s}: ({ot['x']},{ot['y']}) HP={ot['hp']} 护盾={ot['shield']} 击杀={ot['kills']}")
+            line = f"- {s}: ({ot['x']},{ot['y']}) HP={ot['hp']} 护盾={ot['shield']} 击杀={ot['kills']}"
+            if ot.get("radio"):
+                line += f' 电台:「{ot["radio"]}」'
+            enemies.append(line)
         else:
             enemies.append(f"- {s}: 已摧毁")
     pus = [f"{p['kind']}@({p['x']},{p['y']})" for p in state.get("powerups", [])]
@@ -213,23 +216,25 @@ def _decide_seat(state, seat, model_key, publish=None):
             "response": json.dumps(act, ensure_ascii=False),
             "failed": "",
             "seconds": round(time.monotonic() - start, 2),
+            "input_tokens": None,
+            "output_tokens": None,
+            "reasoning_tokens": None,
         }
 
     platform, model = model_key.split("|", 1)
     prompt = _build_prompt(state, seat)
-    stream_buf = []
+    latest_stream = [""]
 
     def on_chunk(text):
-        stream_buf.append(text)
-        if publish:
-            publish(seat, "".join(stream_buf))
+        latest_stream[0] = text
+        if publish and not (text or "").lstrip().startswith("{"):
+            publish(seat, text)
 
     try:
         token = connections.token_for(platform, "")
         text, usage = connections.chat(
             platform, token, model, prompt, None, None, on_chunk if publish else None
         )
-        thought = usage.get("_thought") or "".join(stream_buf)
         parsed = _extract_json(text) or {}
         action_name = str(parsed.get("action") or "").strip().lower()
         if action_name not in ACTIONS:
@@ -240,6 +245,14 @@ def _decide_seat(state, seat, model_key, publish=None):
             "plan": str(parsed.get("plan") or action_name)[:60],
             "radio": str(parsed.get("radio") or "")[:40],
         }
+        raw_thought = (usage.get("_thought") or "").strip()
+        if not raw_thought and latest_stream[0] and not latest_stream[0].lstrip().startswith("{"):
+            raw_thought = latest_stream[0].strip()
+        thought = raw_thought or act["plan"]
+        in_tok = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
+        out_tok = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
+        details = usage.get("completion_tokens_details") or {}
+        reason_tok = details.get("reasoning_tokens") if isinstance(details.get("reasoning_tokens"), int) else None
         return {
             "seat": seat,
             "model": model_key,
@@ -248,6 +261,9 @@ def _decide_seat(state, seat, model_key, publish=None):
             "response": text or json.dumps(act, ensure_ascii=False),
             "failed": "",
             "seconds": round(time.monotonic() - start, 2),
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "reasoning_tokens": reason_tok,
         }
     except Exception as exc:  # noqa: BLE001
         fb, fb_thought = choose_heuristic(state, seat)
@@ -259,6 +275,9 @@ def _decide_seat(state, seat, model_key, publish=None):
             "response": "",
             "failed": f"{type(exc).__name__}: {str(exc)[:120]}",
             "seconds": round(time.monotonic() - start, 2),
+            "input_tokens": None,
+            "output_tokens": None,
+            "reasoning_tokens": None,
         }
 
 

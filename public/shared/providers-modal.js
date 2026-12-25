@@ -69,7 +69,7 @@ export function createProvidersModal({ onUpdate } = {}) {
     const known = new Set(VENDORS.map((v) => v.id))
     const extra = Object.keys(profiles)
       .filter((k) => !known.has(k))
-      .map((k) => ({ id: k, name: profiles[k]?.name || k, hint: '自定义网关' }))
+      .map((k) => ({ id: k, name: profiles[k]?.label || profiles[k]?.name || k, hint: profiles[k]?.hint === '免密' ? '局域网 · 免密' : '自定义网关' }))
     return [...VENDORS, ...extra]
   }
 
@@ -356,8 +356,57 @@ export function createProvidersModal({ onUpdate } = {}) {
   return { open, close, setProfiles: (p) => (profiles = p || {}) }
 }
 
+function providerIconSvg(id) {
+  if (id === 'local') {
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>'
+  }
+  if (id === 'lan' || String(id || '').startsWith('lan-')) {
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>'
+  }
+  const key = matchModelBrand(id || '') || id
+  return brandSvg(key, 16)
+}
+
+function groupModels(models, profiles) {
+  const groups = [
+    {
+      id: 'local',
+      label: '本地启发式',
+      items: [
+        {
+          key: 'local',
+          model: '本地启发式引擎（零延迟）',
+          source: '',
+          provider: 'local',
+          providerLabel: '本地启发式',
+        },
+      ],
+    },
+  ]
+  const byId = new Map([['local', groups[0]]])
+  for (const [key, fullLabel] of Object.entries(models || {})) {
+    if (key === 'local') continue
+    const bar = key.indexOf('|')
+    const provider = bar > 0 ? key.slice(0, bar) : 'other'
+    const rawModel = bar > 0 ? key.slice(bar + 1) : key
+    const sep = rawModel.indexOf(':')
+    const source = sep > 0 ? rawModel.slice(0, sep) : ''
+    const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
+    const providerLabel =
+      profiles?.[provider]?.label ||
+      (String(fullLabel || '').includes(' / ') ? String(fullLabel).split(' / ')[0] : provider)
+    if (!byId.has(provider)) {
+      const g = { id: provider, label: providerLabel, items: [] }
+      byId.set(provider, g)
+      groups.push(g)
+    }
+    byId.get(provider).items.push({ key, model, source, provider, providerLabel })
+  }
+  return groups
+}
+
 /**
- * Reusable Model Picker modal for assigning models to seats.
+ * Unified two-column Model Picker modal matching StarOrbit's design.
  */
 export function createModelPicker() {
   let root = document.getElementById('shared-model-picker')
@@ -373,37 +422,119 @@ export function createModelPicker() {
   }
 
   let onPick = null
+  let onPickAll = null
+  let onManage = null
+  let groups = []
+  let activeProvider = 'local'
+  let query = ''
+  let selectedKey = ''
+  let applyAllLabel = '应用到全部席位'
+  let modalTitle = '选择模型'
 
-  function open({ title = '选择参赛模型', models = {}, current = '', pick }) {
-    onPick = pick
-    const entries = [['local', '本地启发式引擎 (零延迟)'], ...Object.entries(models).filter(([k]) => k !== 'local')]
+  function filteredItems() {
+    const group = groups.find((g) => g.id === activeProvider) || groups[0]
+    const q = query.trim().toLowerCase()
+    return (group?.items || []).filter(
+      (x) =>
+        !q ||
+        `${x.source}:${x.model}`.toLowerCase().includes(q) ||
+        x.providerLabel.toLowerCase().includes(q),
+    )
+  }
+
+  function renderList() {
+    const box = root.querySelector('.mp-list')
+    if (!box) return
+    const items = filteredItems()
+    box.innerHTML = items.length
+      ? items
+          .map((x) => {
+            const full = (x.source ? `${x.source}:` : '') + x.model
+            const active = x.key === selectedKey
+            return `
+              <button type="button" class="mp-m-btn ${active ? 'active' : ''}" data-mp="pick" data-key="${escHtml(x.key)}">
+                <span class="mp-m-main">
+                  ${x.provider === 'local' ? providerIconSvg('local') : modelLogoSvg(x.model)}
+                  <span class="mp-m-name" title="${escHtml(full)}">${escHtml(x.model)}</span>
+                  ${x.source ? `<span class="mp-source">${escHtml(x.source)}</span>` : ''}
+                </span>
+                ${active ? '<span class="mp-check" aria-hidden="true">✓</span>' : ''}
+              </button>`
+          })
+          .join('')
+      : '<div class="mp-empty">无匹配模型</div>'
+  }
+
+  function render() {
+    if (!groups.some((g) => g.id === activeProvider)) {
+      activeProvider = groups[0]?.id || 'local'
+    }
     root.innerHTML = `
-      <div class="ar-modal-card">
+      <div class="ar-modal-card mp-card" role="document">
         <div class="ar-modal-head">
-          <h3>${escHtml(title)}</h3>
-          <button class="ar-modal-close" data-mp="close" aria-label="关闭">×</button>
+          <h3>${escHtml(modalTitle)}</h3>
+          <button type="button" class="ar-modal-close" data-mp="close" aria-label="关闭">×</button>
         </div>
-        <div class="ar-modal-body">
-          <div class="picker-grid">
-            ${entries
-              .map(([key, label]) => {
-                const selected = key === current
-                const isLocal = key === 'local'
-                const vendor = key.includes('|') ? key.split('|')[0] : isLocal ? '本地引擎' : '环境模型'
-                return `
-                  <button class="picker-item ${selected ? 'selected' : ''}" data-mp="pick" data-key="${escHtml(key)}">
-                    ${isLocal ? '⚡' : modelLogoSvg(label)}
-                    <div class="picker-item-meta">
-                      <strong>${escHtml(shortModelName(label))}</strong>
-                      <span>${escHtml(vendor)}</span>
-                    </div>
-                  </button>`
-              })
+        <div class="mp-grid">
+          <div class="mp-providers">
+            ${groups
+              .map(
+                (g) => `
+                <button type="button" class="mp-p-btn ${g.id === activeProvider ? 'active' : ''}" data-mp="provider" data-id="${escHtml(g.id)}">
+                  ${providerIconSvg(g.id)}
+                  <span class="mp-p-name">${escHtml(g.label)}</span>
+                  <span class="mp-p-count">${g.items.length}</span>
+                </button>`,
+              )
               .join('')}
           </div>
+          <div class="mp-models">
+            <input class="ar-input mp-search" type="search" placeholder="筛选模型…" value="${escHtml(query)}" autocomplete="off" />
+            <div class="mp-list"></div>
+          </div>
         </div>
+        ${
+          onManage || onPickAll
+            ? `
+          <div class="mp-foot">
+            <div>${onManage ? '<button type="button" class="mp-link" data-mp="manage">模型设置 · 添加更多 ›</button>' : ''}</div>
+            <div>${onPickAll ? `<button type="button" class="ar-btn" data-mp="applyAll">${escHtml(applyAllLabel)}</button>` : ''}</div>
+          </div>`
+            : ''
+        }
       </div>
     `
+    const input = root.querySelector('.mp-search')
+    if (input) {
+      input.oninput = (e) => {
+        query = e.target.value
+        renderList()
+      }
+    }
+    renderList()
+  }
+
+  function open({
+    title = '选择参赛模型',
+    models = {},
+    profiles = {},
+    current = '',
+    pick,
+    pickAll = null,
+    applyAllLabel: nextApplyLabel = '应用到全部席位',
+    onManage: nextManage = null,
+  }) {
+    modalTitle = title
+    onPick = pick
+    onPickAll = pickAll
+    onManage = nextManage
+    applyAllLabel = nextApplyLabel
+    selectedKey = current || 'local'
+    query = ''
+    groups = groupModels(models, profiles)
+    const found = groups.find((g) => g.items.some((x) => x.key === selectedKey))
+    activeProvider = found ? found.id : groups[0]?.id || 'local'
+    render()
     root.hidden = false
   }
 
@@ -415,11 +546,32 @@ export function createModelPicker() {
     if (e.target === root) return close()
     const btn = e.target.closest('[data-mp]')
     if (!btn) return
-    if (btn.dataset.mp === 'close') return close()
-    if (btn.dataset.mp === 'pick') {
+    const act = btn.dataset.mp
+    if (act === 'close') return close()
+    if (act === 'provider') {
+      activeProvider = btn.dataset.id
+      root.querySelectorAll('.mp-p-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.id === activeProvider)
+      })
+      renderList()
+      return
+    }
+    if (act === 'pick') {
       const key = btn.dataset.key
+      selectedKey = key
       close()
       if (onPick) onPick(key)
+      return
+    }
+    if (act === 'manage') {
+      close()
+      if (onManage) onManage()
+      return
+    }
+    if (act === 'applyAll') {
+      const key = selectedKey || filteredItems()[0]?.key || 'local'
+      close()
+      if (onPickAll) onPickAll(key)
     }
   })
 

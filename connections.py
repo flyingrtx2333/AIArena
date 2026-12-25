@@ -33,10 +33,29 @@ FILE = Path(
 profiles = json.loads(FILE.read_text()) if FILE.exists() else {}
 # A LAN endpoint must be provisioned on the host. The HTTP API cannot change its URL.
 LAN_FILE = FILE.with_name(FILE.name + ".lan.json")
+
+
+def is_lan(p):
+    return p == "lan" or p.startswith("lan-")
+
+
+def lan_file_for(p):
+    return LAN_FILE if p == "lan" else FILE.with_name(f"{FILE.name}.lan.{p[4:]}.json")
+
+
 if LAN_FILE.is_file():
     lan = json.loads(LAN_FILE.read_text())
     PRESETS["lan"] = (lan["label"], lan["url"].rstrip("/"))
     profiles["lan"] = lan
+if FILE.parent.is_dir():
+    prefix = FILE.name + ".lan."
+    for extra in sorted(FILE.parent.glob(prefix + "*.json")):
+        suffix = extra.name[len(prefix) : -len(".json")]
+        if re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", suffix):
+            item = json.loads(extra.read_text())
+            key = f"lan-{suffix}"
+            PRESETS[key] = (item["label"], item["url"].rstrip("/"))
+            profiles[key] = item
 
 
 def redact(value, token):
@@ -56,7 +75,7 @@ def public():
             "models": item.get("models", []),
             "options": item.get("options", {}),
             "hint": "免密"
-            if key == "lan"
+            if is_lan(key)
             else "••••" + item["token"][-4:]
             if item
             else "",
@@ -75,7 +94,7 @@ def labels():
 def token_for(p, value):
     if p not in PRESETS:
         raise ValueError("未知平台")
-    if p == "lan":
+    if is_lan(p):
         return ""
     key = value.strip() or profiles.get(p, {}).get("token", "")
     if not re.fullmatch(r"[!-~]{10,1024}", key):
@@ -106,7 +125,7 @@ def save(p, key, models, remove=False, preferences=None):
     if p not in PRESETS:
         raise ValueError("未知平台")
     data = profiles.copy()
-    if p == "lan" and remove:
+    if is_lan(p) and remove:
         raise ValueError("局域网端点由主机配置")
     if remove:
         data.pop(p, None)
@@ -127,24 +146,26 @@ def save(p, key, models, remove=False, preferences=None):
                 m: options((preferences or {}).get(m, settings(p, m))) for m in models
             },
         }
-    lan = data.pop("lan", None)
-    target = LAN_FILE if p == "lan" else FILE
-    if p == "lan":
-        lan = {
-            "gbnf": profiles["lan"].get("gbnf", False),
+    lans = {k: data.pop(k) for k in list(data) if is_lan(k)}
+    target = lan_file_for(p) if is_lan(p) else FILE
+    lan_payload = None
+    if is_lan(p):
+        lan_payload = {
+            "gbnf": profiles.get(p, {}).get("gbnf", False),
             "label": PRESETS[p][0],
             "url": PRESETS[p][1],
-            "models": lan["models"],
-            "options": lan["options"],
+            "models": lans[p]["models"],
+            "options": lans[p]["options"],
         }
-        if any(opt["budget"] > 4096 for opt in lan["options"].values()):
+        if any(opt["budget"] > 4096 for opt in lan_payload["options"].values()):
             raise ValueError("局域网模型输出上限为 4096")
     FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=FILE.parent, delete=False) as f:
-        json.dump(lan if p == "lan" else data, f)
+        json.dump(lan_payload if is_lan(p) else data, f)
     os.replace(f.name, target)
-    if lan:
-        data["lan"] = lan
+    if lan_payload is not None:
+        lans[p] = lan_payload
+    data.update(lans)
     profiles.clear()
     profiles.update(data)
 
@@ -248,15 +269,15 @@ def call(p, token, body=None, publish=None):
         json.dumps(body).encode() if body else None,
         headers={
             "Content-Type": "application/json",
-            **({"Authorization": "Bearer " + token} if p != "lan" else {}),
+            **({"Authorization": "Bearer " + token} if not is_lan(p) else {}),
         },
     )
     try:
         handlers = [NoRedirect]
-        if p == "lan":
+        if is_lan(p):
             handlers.append(urllib.request.ProxyHandler({}))
         with urllib.request.build_opener(*handlers).open(
-            req, timeout=(90 if p == "lan" else 180) if body else 15
+            req, timeout=(90 if is_lan(p) else 180) if body else 15
         ) as r:
             if (
                 publish
@@ -389,7 +410,7 @@ def chat(
             "gpt-5",
         )
     )
-    if p == "lan":
+    if is_lan(p):
         if not tools and preference and preference.get("grammar"):
             body["grammar"] = preference["grammar"]
         body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
