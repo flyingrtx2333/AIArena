@@ -19,6 +19,9 @@ from games.tank.engine import (
 )
 
 
+from games.tank import ricochet
+
+
 def _extract_json(text):
     text = (text or "").strip()
     if not text:
@@ -74,6 +77,9 @@ def _shell_threat(state, x, y):
 
 
 def choose_heuristic(state, seat):
+    if state.get("mode") == "ricochet":
+        act = ricochet.suggest(state, seat)
+        return act, act["plan"]
     t = state["tanks"][seat]
     x, y = t["x"], t["y"]
     inset = state.get("storm_inset", 0)
@@ -176,35 +182,75 @@ def choose_heuristic(state, seat):
     return {"action": "hold", "plan": "原地警戒", "radio": ""}, "原地警戒观察局势。"
 
 
-def _build_prompt(state, seat):
+def _short_model(key):
+    if not key or key == "local":
+        return "本地启发式"
+    name = key.split("|", 1)[-1]
+    if ":" in name:
+        name = name.split(":", 1)[-1]
+    if "/" in name:
+        name = name.rsplit("/", 1)[-1]
+    return name
+
+
+def _extract_usage_tokens(usage):
+    usage = usage or {}
+    in_tok = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
+    out_tok = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
+    out_details = usage.get("completion_tokens_details") or {}
+    reason_tok = out_details.get("reasoning_tokens") if isinstance(out_details.get("reasoning_tokens"), int) else None
+    in_details = usage.get("prompt_tokens_details") or {}
+    cached_tok = in_details.get("cached_tokens") if isinstance(in_details.get("cached_tokens"), int) else (
+        usage.get("prompt_cache_hit_tokens") if isinstance(usage.get("prompt_cache_hit_tokens"), int) else None
+    )
+    return in_tok, out_tok, reason_tok, cached_tok
+
+
+def _build_system_prompt(state, seat, models=None):
+    self_name = _short_model((models or {}).get(seat, "local"))
+    opp_names = [
+        f"{_short_model((models or {}).get(s, 'local'))}({s}号)"
+        for s in state["seats"]
+        if s != seat
+    ]
+    return (
+        f"你是坦克大战竞技场 {seat} 号指挥官（模型：{self_name}），对手：{', '.join(opp_names) or '无'}。\n"
+        f"合法动作: {', '.join(ACTIONS)}\n"
+        "图例: #钢墙 B砖墙 ~水 %草 +补给 *炮弹 A/B/C/D坦克。\n"
+        '快速街机对战：极简思考（50字内），直接输出单行JSON：{"action":"动作","plan":"10字内意图","radio":"10字内电台，用模型名称呼对手"}。'
+    )
+
+
+def _build_user_prompt(state, seat, models=None):
     t = state["tanks"][seat]
     enemies = []
     for s in state["seats"]:
         if s == seat:
             continue
         ot = state["tanks"][s]
+        opp_name = _short_model((models or {}).get(s, "local"))
         if ot["alive"]:
-            line = f"- {s}: ({ot['x']},{ot['y']}) HP={ot['hp']} 护盾={ot['shield']} 击杀={ot['kills']}"
+            line = f"{opp_name}({s}):({ot['x']},{ot['y']}) HP{ot['hp']} 盾{ot['shield']} 杀{ot['kills']}"
             if ot.get("radio"):
-                line += f' 电台:「{ot["radio"]}」'
+                line += f' 电:「{ot["radio"]}」'
             enemies.append(line)
         else:
-            enemies.append(f"- {s}: 已摧毁")
+            enemies.append(f"{opp_name}({s}):毁")
     pus = [f"{p['kind']}@({p['x']},{p['y']})" for p in state.get("powerups", [])]
     return (
-        f"你是坦克大战竞技场的 {seat} 号指挥官。请用中文简洁思考（150字内），"
-        f"然后仅输出一个 JSON 对象：{{\"action\": \"动作\", \"plan\": \"12字内意图\", \"radio\": \"可选电台(12字内)\"}}。\n"
-        f"合法动作: {', '.join(ACTIONS)}\n"
-        f"图例: #钢墙 B砖墙(可摧毁) ~水(可飞弹) %草丛 +补给 *炮弹 A/B/C/D坦克\n"
-        f"回合 {state['turn'] + 1}/{state['max_turns']} | 风暴缩进: {state['storm_inset']} (安全坐标 {state['storm_inset']}..{SIZE - 1 - state['storm_inset']})\n"
-        f"我方({seat}): 坐标({t['x']},{t['y']}) 朝向{t['dir']} HP={t['hp']}/{t['max_hp']} 冷却={t['cd']} 护盾={t['shield']} 连发={t['rapid']} 击杀={t['kills']} 积分={t['score']}\n"
-        f"敌方:\n" + "\n".join(enemies) + "\n"
-        f"场上补给: {', '.join(pus) or '无'}\n"
-        f"地图:\n{map_ascii(state)}"
+        f"T{state['turn'] + 1}/{state['max_turns']} 缩:{state['storm_inset']} 安{state['storm_inset']}..{SIZE - 1 - state['storm_inset']}\n"
+        f"我({seat}):({t['x']},{t['y']}) {t['dir']} HP{t['hp']}/{t['max_hp']} CD{t['cd']} 盾{t['shield']} 连{t['rapid']} 杀{t['kills']} 分{t['score']}\n"
+        f"敌:" + " | ".join(enemies) + "\n"
+        f"补:" + (",".join(pus) or "无") + "\n"
+        f"{map_ascii(state)}"
     )
 
 
-def _decide_seat(state, seat, model_key, publish=None):
+def _build_prompt(state, seat, models=None):
+    return _build_system_prompt(state, seat, models=models) + "\n" + _build_user_prompt(state, seat, models=models)
+
+
+def _decide_seat(state, seat, model_key, publish=None, models=None):
     start = time.monotonic()
     if not model_key or model_key == "local" or "|" not in model_key:
         act, thought = choose_heuristic(state, seat)
@@ -219,10 +265,19 @@ def _decide_seat(state, seat, model_key, publish=None):
             "input_tokens": None,
             "output_tokens": None,
             "reasoning_tokens": None,
+            "cached_tokens": None,
         }
 
     platform, model = model_key.split("|", 1)
-    prompt = _build_prompt(state, seat)
+    arcade = state.get("mode") == "ricochet"
+    if arcade:
+        sys_prompt, user_prompt = ricochet.prompts(state, seat)
+    else:
+        sys_prompt = _build_system_prompt(state, seat, models=models)
+        user_prompt = _build_user_prompt(state, seat, models=models)
+    opts = connections.settings(platform, model)
+    arcade_pref = dict(opts, mode="off") if opts["mode"] == "auto" else dict(opts)
+    limit = min(opts["budget"], 256) if arcade_pref["mode"] == "off" else opts["budget"]
     latest_stream = [""]
 
     def on_chunk(text):
@@ -233,26 +288,36 @@ def _decide_seat(state, seat, model_key, publish=None):
     try:
         token = connections.token_for(platform, "")
         text, usage = connections.chat(
-            platform, token, model, prompt, None, None, on_chunk if publish else None
+            platform,
+            token,
+            model,
+            "",
+            limit,
+            arcade_pref,
+            on_chunk if publish else None,
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
         )
         parsed = _extract_json(text) or {}
-        action_name = str(parsed.get("action") or "").strip().lower()
-        if action_name not in ACTIONS:
-            fb, _ = choose_heuristic(state, seat)
-            action_name = fb["action"]
-        act = {
-            "action": action_name,
-            "plan": str(parsed.get("plan") or action_name)[:60],
-            "radio": str(parsed.get("radio") or "")[:40],
-        }
+        if arcade:
+            act = ricochet.command(parsed)
+        else:
+            action_name = str(parsed.get("action") or "").strip().lower()
+            if action_name not in ACTIONS:
+                fb, _ = choose_heuristic(state, seat)
+                action_name = fb["action"]
+            act = {
+                "action": action_name,
+                "plan": str(parsed.get("plan") or action_name)[:60],
+                "radio": str(parsed.get("radio") or "")[:40],
+            }
         raw_thought = (usage.get("_thought") or "").strip()
         if not raw_thought and latest_stream[0] and not latest_stream[0].lstrip().startswith("{"):
             raw_thought = latest_stream[0].strip()
         thought = raw_thought or act["plan"]
-        in_tok = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
-        out_tok = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
-        details = usage.get("completion_tokens_details") or {}
-        reason_tok = details.get("reasoning_tokens") if isinstance(details.get("reasoning_tokens"), int) else None
+        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(usage)
         return {
             "seat": seat,
             "model": model_key,
@@ -264,9 +329,11 @@ def _decide_seat(state, seat, model_key, publish=None):
             "input_tokens": in_tok,
             "output_tokens": out_tok,
             "reasoning_tokens": reason_tok,
+            "cached_tokens": cached_tok,
         }
     except Exception as exc:  # noqa: BLE001
         fb, fb_thought = choose_heuristic(state, seat)
+        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(getattr(exc, "usage", None))
         return {
             "seat": seat,
             "model": model_key,
@@ -275,9 +342,10 @@ def _decide_seat(state, seat, model_key, publish=None):
             "response": "",
             "failed": f"{type(exc).__name__}: {str(exc)[:120]}",
             "seconds": round(time.monotonic() - start, 2),
-            "input_tokens": None,
-            "output_tokens": None,
-            "reasoning_tokens": None,
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "reasoning_tokens": reason_tok,
+            "cached_tokens": cached_tok,
         }
 
 
@@ -289,7 +357,7 @@ def decide_turn(state, config, publish=None):
         return results
     with ThreadPoolExecutor(max_workers=min(4, len(alive_seats))) as pool:
         futs = {
-            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish): s
+            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish, models): s
             for s in alive_seats
         }
         for fut, s in futs.items():

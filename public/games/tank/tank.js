@@ -1,6 +1,16 @@
+import { cuesFor, playCue, silence } from './sound.js'
+let cues = []
+let flashes = []
+import { duelCast, drawDuelist } from '../tetris/duel.js'
+import { drawArena } from './ricochet.js'
+let draftCount = 2
+let motionStart = -Infinity
+let duration = 650
+let frameRequest = 0
 import {
   createModelPicker,
   createProvidersModal,
+  describeModel,
   escHtml,
   modelLogoSvg,
   shortModelName,
@@ -242,6 +252,22 @@ function drawStage(now) {
   }
 
   const st = activeFrame.state
+  if (st.mode === 'ricochet') {
+    const progress = Math.max(0, Math.min(1, (now - motionStart) / duration))
+    while (cues.length && cues[0].at <= progress) {
+      const cue = cues.shift()
+      playCue(cue, st.width)
+      if (cue.kind !== 'win') flashes.push({ ...cue, start: now })
+    }
+    flashes = flashes.filter(c => now - c.start < (c.kind === 'destroy' ? 560 : 130))
+    drawArena(ctx, st, w, h, progress, seatModelLabel, flashes, now)
+    if (progress === 1 && Number.isFinite(motionStart)) {
+      motionStart = -Infinity
+      renderRail()
+      updateFooter()
+    }
+    return
+  }
   const sz = st.size || 13
   const pad = 42
   const cs = Math.max(22, Math.floor(Math.min((w - pad) / sz, (h - pad) / sz)))
@@ -352,7 +378,7 @@ function drawStage(now) {
 
 function latestCallFor(seat) {
   for (let i = callRows.length - 1; i >= 0; i--) {
-    if (callRows[i].seat === seat) return callRows[i]
+    if (callRows[i].seat === seat && callRows[i].turn <= viewTurn) return callRows[i]
   }
   return null
 }
@@ -360,9 +386,10 @@ function latestCallFor(seat) {
 function renderRail() {
   const list = document.getElementById('rail-list')
   const st = activeFrame?.state
-  if (!st) return
+  if (!st || (st.result && Number.isFinite(motionStart))) return
+  const cast = st.mode === 'ricochet' ? duelCast(st.seats, currentMatch()?.config.models || {}, statusData.models) : []
   list.innerHTML = st.seats
-    .map((seat) => {
+    .map((seat, idx) => {
       const t = st.tanks[seat]
       const stream = statusData.streams?.[seat]
       const last = latestCallFor(seat)
@@ -374,12 +401,12 @@ function renderRail() {
       else if (last?.failed) badge = `<span class="st-badge err">! 降级</span>`
       else if (last) badge = `<span class="st-badge done">✓ ${last.seconds}s</span>`
 
-      const thoughtText = stream?.thought || last?.thought || t.plan || '等待战术指令'
+      const thoughtText = st.mode === 'ricochet' ? t.plan : stream?.thought || last?.thought || t.plan || '等待战术指令'
       const actLabel = ACTION_LABELS[t.last_action] || t.last_action
       const chips = [`<span class="seat-chip accent">${escHtml(actLabel)}</span>`]
       if (t.shield > 0) chips.push(`<span class="seat-chip warn">护盾 ${t.shield}</span>`)
       if (t.rapid > 0) chips.push(`<span class="seat-chip warn">连发 ${t.rapid}</span>`)
-      if (t.radio) chips.push(`<span class="seat-chip">“${escHtml(t.radio)}”</span>`)
+      if (t.radio && !cast[idx]) chips.push(`<span class="seat-chip">“${escHtml(t.radio)}”</span>`)
 
       return `
         <div class="seat-card ${t.alive ? '' : 'dead'}" style="--seat-color:${escHtml(t.color || SEAT_COLORS[seat])}" data-seat="${seat}">
@@ -395,6 +422,7 @@ function renderRail() {
             ${badge}
             <span style="color:var(--dim);font-family:var(--mono)">击杀 ${t.kills} · ${t.score}分</span>
           </div>
+          ${cast[idx] ? `<div class="commander"><canvas width="192" height="264"></canvas>${t.radio ? `<span>${escHtml(t.radio)}</span>` : ''}</div>` : ''}
           <div class="seat-thought">${escHtml(thoughtText)}</div>
           <div class="seat-chips">${chips.join('')}</div>
           <div class="seat-actions">
@@ -404,6 +432,22 @@ function renderRail() {
         </div>`
     })
     .join('')
+  cast.forEach((actor, i) => {
+    if (!actor) return
+    const seat = st.seats[i]
+    const panel = list.children[i].querySelector('canvas')
+    const paint = () => {
+      if (!panel.isConnected) return
+      const c = panel.getContext('2d')
+      c.translate(0,-130)
+      const pose = !st.tanks[seat].alive ? 5 : st.winner === seat ? 2 :
+        statusData.streams?.[seat] ? 1 : st.shells.some(b => b.owner !== seat &&
+          Math.hypot(b.x-st.tanks[seat].x,b.y-st.tanks[seat].y)<1.5) ? 4 : st.turn ? 3 : 0
+      drawDuelist(c, actor, pose, '', 96, 263, 188, 440, 0, 1)
+    }
+    if (actor.image.complete) paint()
+    else actor.image.addEventListener('load', paint, {once:true})
+  })
 }
 
 function renderKillfeed() {
@@ -416,14 +460,15 @@ function renderKillfeed() {
 
 function updateFooter() {
   const m = currentMatch()
+  const finished = viewTurn === m?.latest && !Number.isFinite(motionStart) && m?.result
   const maxT = m?.config?.max_turns || 80
   const latest = m?.latest || 0
   document.getElementById('turn-label').textContent = `回合 ${viewTurn} / ${maxT}`
   document.getElementById('state-label').textContent = replayTimer
-    ? m?.result
+    ? finished
       ? `${m.result} · 回放中`
       : '回放中'
-    : m?.result
+    : finished
       ? m.result
       : statusData.running
         ? statusData.busy
@@ -436,7 +481,7 @@ function updateFooter() {
   document.getElementById('btn-play').textContent = replayTimer || statusData.running ? '⏸' : '▶'
   document.getElementById('btn-speed').textContent = `${localSpeed || statusData.speed || 1}×`
   const banner = document.getElementById('banner')
-  if (m?.result) {
+  if (finished) {
     banner.hidden = false
     banner.textContent = `🏆 ${m.result}`
   } else {
@@ -454,11 +499,25 @@ function updateFooter() {
 async function ensureFrame(turn, emitFx = false) {
   const mid = statusData.id
   if (!mid) return
+  const request = ++frameRequest
   const key = `${mid}:${turn}`
   let data = frameCache.get(key)
   if (!data) {
     data = await apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`)
     frameCache.set(key, data)
+  }
+  if (request !== frameRequest) return
+  if (data !== activeFrame) {
+    duration = (replayTimer ? 650 : 940) / localSpeed
+    motionStart = emitFx && data.state.motion ? performance.now() : -Infinity
+    if (!emitFx || !data.state.motion) {
+      silence()
+      flashes = []
+    }
+    cues = emitFx && data.state.motion
+      ? cuesFor(data.state, activeFrame?.turn === turn - 1 ? activeFrame.state : null).sort((a,b) => a.at-b.at)
+      : []
+    canvas.parentElement.classList.toggle('paper', data.state.mode === 'ricochet')
   }
   activeFrame = data
   if (emitFx && data.events) {
@@ -468,7 +527,7 @@ async function ensureFrame(turn, emitFx = false) {
         effects.push({ x: ev.x, y: ev.y, color: '#f59e0b', scale: 0.7, dur: 380, start: now })
       } else if (ev.type === 'hit') {
         effects.push({ x: ev.x, y: ev.y, color: '#ef4444', scale: 0.9, dur: 460, start: now })
-      } else if (ev.type === 'kill') {
+      } else if (ev.type === 'kill' && !data.state.motion) {
         effects.push({ x: ev.x, y: ev.y, color: '#fde047', scale: 1.5, dur: 700, start: now })
         killfeed.push({
           cls: 'kill',
@@ -534,6 +593,7 @@ async function poll() {
 function openNewModal() {
   const cur = currentMatch()?.config?.models || {}
   const cloud = Object.keys(statusData.models).filter((k) => k.includes('|'))
+  draftCount = Object.keys(cur).length === 2 ? 2 : 4
   draftSeats = {}
   ;['A', 'B', 'C', 'D'].forEach((s, i) => {
     draftSeats[s] = cur[s] || (cloud.length ? cloud[i % cloud.length] : 'local')
@@ -547,30 +607,42 @@ function renderNewModal() {
   const body = document.getElementById('new-body')
   body.innerHTML = `
     <div style="display:flex;gap:12px;margin-bottom:14px;align-items:center">
-      <span style="font-size:12px;color:var(--muted)">4 AI 战术混战 · 13×13 地图</span>
+      <select class="ar-input" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option></select>
+      <span>无限反弹 · 一击淘汰</span>
       <label style="font-size:12px;color:var(--muted);margin-left:auto">种子</label>
       <input class="ar-input" id="nm-seed" type="number" style="width:120px" value="${draftSeed}" />
     </div>
     <div class="setup-grid">
-      ${['A', 'B', 'C', 'D']
+      ${['A', 'B', 'C', 'D'].slice(0, draftCount)
         .map((s) => {
           const k = draftSeats[s] || 'local'
           const lbl = k === 'local' ? '本地启发式引擎' : statusData.models[k] || k
+          const info = describeModel(k, statusData.models, statusData.profiles)
           return `
             <div class="setup-seat">
               <div class="setup-seat-tag">
                 <i class="setup-dot" style="background:${SEAT_COLORS[s]}"></i>
                 ${s} 号坦克
               </div>
-              <button class="ar-btn" data-pick-seat="${s}">
-                ${k === 'local' ? '⚡' : modelLogoSvg(lbl)}
-                <span>${escHtml(shortModelName(lbl))}</span>
+              <button class="ar-btn setup-pick-btn" data-pick-seat="${s}" title="${escHtml(lbl)}">
+                ${info.icon}
+                <span class="setup-pick-meta">
+                  <strong>${escHtml(info.model)}</strong>
+                  <small>${escHtml(info.source ? `${info.providerLabel} · ${info.source}` : info.providerLabel)}</small>
+                </span>
+                <span class="setup-pick-caret" aria-hidden="true">▾</span>
               </button>
             </div>`
         })
         .join('')}
     </div>
   `
+  const count = body.querySelector('#nm-count')
+  count.value = String(draftCount)
+  count.onchange = () => {
+    draftCount = Number(count.value)
+    renderNewModal()
+  }
   body.querySelector('#nm-seed').onchange = (e) => {
     draftSeed = Number(e.target.value) || 8842
   }
@@ -890,7 +962,7 @@ document.getElementById('btn-matches').onclick = openMatches
 document.getElementById('btn-start-match').onclick = async () => {
   stopReplay()
   const models = {}
-  ;['A', 'B', 'C', 'D'].forEach((s) => (models[s] = draftSeats[s] || 'local'))
+  ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
   await apiPost({ action: 'new', models, seed: draftSeed, max_turns: 80 })
   document.getElementById('new-modal').hidden = true
   followLive = true
@@ -944,9 +1016,10 @@ document.getElementById('btn-live').onclick = async () => {
   await ensureFrame(viewTurn)
 }
 document.getElementById('scrub').oninput = async (e) => {
+  const turn = Number(e.target.value)
   stopReplay()
   followLive = false
-  viewTurn = Number(e.target.value)
+  viewTurn = turn
   await ensureFrame(viewTurn)
 }
 document.getElementById('btn-speed').onclick = async () => {

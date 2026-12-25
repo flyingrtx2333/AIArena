@@ -46,3 +46,24 @@
   border-color: rgba(16, 185, 129, 0.5);
   color: #a7f3d0;
 }
+
+.arena-stage.paper { background: #f8f7f2; }
+
+.commander {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.commander canvas {
+  width: 88px;
+  height: 121px;
+}
+.commander span {
+  background: #f8f7f2;
+  color: #20242b;
+  padding: 10px;
+  border-radius: 14px 14px 14px 2px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

@@ -7,8 +7,9 @@ import threading
 import time
 from pathlib import Path
 
+from games.tank import ricochet
 from games.tank.ai import decide_turn
-from games.tank.engine import SEAT_IDS, new_state, step_turn
+from games.tank.engine import SEAT_IDS, step_turn
 from provider import MODELS, ROOT
 
 
@@ -67,7 +68,7 @@ class TankManager:
             """
         )
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
-        for col in ("input_tokens", "output_tokens", "reasoning_tokens"):
+        for col in ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens"):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
         self.db.commit()
@@ -108,6 +109,7 @@ class TankManager:
                    COALESCE(SUM(input_tokens), 0),
                    COALESCE(SUM(output_tokens), 0),
                    COALESCE(SUM(reasoning_tokens), 0),
+                   COALESCE(SUM(cached_tokens), 0),
                    SUM(CASE WHEN model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL) THEN 1 ELSE 0 END),
                    COALESCE(SUM(seconds), 0)
             FROM calls GROUP BY match_id
@@ -120,9 +122,10 @@ class TankManager:
                 "input": r[3],
                 "output": r[4],
                 "reasoning": r[5],
+                "cached": r[6],
                 "tokens": r[3] + r[4],
-                "missing": r[6] or 0,
-                "seconds": round(r[7] or 0, 2),
+                "missing": r[7] or 0,
+                "seconds": round(r[8] or 0, 2),
             }
             for r in usage_rows
         }
@@ -132,6 +135,7 @@ class TankManager:
             "input": 0,
             "output": 0,
             "reasoning": 0,
+            "cached": 0,
             "tokens": 0,
             "missing": 0,
             "seconds": 0,
@@ -193,7 +197,7 @@ class TankManager:
     def create(self, seed, models, max_turns=80):
         seats = list(models.keys())
         cfg = {"models": models, "max_turns": max_turns, "seats": seats}
-        state = new_state(seed, seats=seats, max_turns=max_turns)
+        state = ricochet.create(seed, seats=seats, max_turns=max_turns)
         now = int(time.time())
         cur = self.db.execute(
             "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,0,'','',?)",
@@ -220,7 +224,7 @@ class TankManager:
     def calls(self, mid, after=0):
         with self.lock:
             rows = self.db.execute(
-                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
+                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
                 (mid, after),
             ).fetchall()
             return [
@@ -237,6 +241,7 @@ class TankManager:
                     "input_tokens": r[9],
                     "output_tokens": r[10],
                     "reasoning_tokens": r[11],
+                    "cached_tokens": r[12],
                 }
                 for r in rows
             ]
@@ -316,8 +321,8 @@ class TankManager:
                     raise ValueError("正在结算当前回合，请稍候")
                 if action == "new":
                     raw_models = body.get("models") or _default_models(4)
-                    if len(raw_models) != 4:
-                        raise ValueError("坦克大战须为 4 名玩家")
+                    if list(raw_models) not in [list(SEAT_IDS[:2]), list(SEAT_IDS)]:
+                        raise ValueError("坦克大战须为 2 或 4 名玩家")
                     for v in raw_models.values():
                         if v != "local" and v not in MODELS:
                             raise ValueError("存在不可用的模型")
@@ -374,7 +379,8 @@ class TankManager:
             try:
                 decisions = decide_turn(cur, m["config"], publish=publish)
                 actions = {s: d["action"] for s, d in decisions.items()}
-                nxt, events = step_turn(cur, actions)
+                simulate = ricochet.step if cur.get("mode") == "ricochet" else step_turn
+                nxt, events = simulate(cur, actions)
                 now = int(time.time())
                 with self.lock:
                     self.db.execute(
@@ -388,7 +394,7 @@ class TankManager:
                     )
                     for s, d in decisions.items():
                         self.db.execute(
-                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (
                                 mid,
                                 nxt["turn"],
@@ -402,6 +408,7 @@ class TankManager:
                                 d.get("input_tokens"),
                                 d.get("output_tokens"),
                                 d.get("reasoning_tokens"),
+                                d.get("cached_tokens"),
                             ),
                         )
                     self.db.execute(
