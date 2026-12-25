@@ -77,7 +77,7 @@ async function postJson(url, body) {
 /**
  * Reusable Provider Settings modal shared by Hub, Tetris, and Tank.
  */
-export function createProvidersModal({ onUpdate, gameLimit } = {}) {
+export function createProvidersModal({ onUpdate, gameLimit, autoLimit } = {}) {
   let root = document.getElementById('shared-providers-modal')
   if (!root) {
     root = document.createElement('div')
@@ -286,16 +286,16 @@ export function createProvidersModal({ onUpdate, gameLimit } = {}) {
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
-            <div class="pm-limit-note">单次输出上限含推理 Token。${gameLimit ? `自动或关闭思考时，本游戏最多输出 ${gameLimit} Token。` : ''}</div>
+            <div class="pm-limit-note">单次输出上限含推理 Token。${gameLimit ? `自动或关闭思考时，默认上限 ${gameLimit} Token。` : ''}${autoLimit ? `自动模式下，推理占满额度后下一回合上限为 ${autoLimit} Token。` : ''}</div>
             <div class="pm-table-scroll">
               <table class="pm-models-table">
                 <thead>
                   <tr>
-                    <th style="width:74px">状态</th>
+                    <th style="width:92px">状态</th>
                     <th>模型 ID</th>
                     <th style="width:86px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
-                    <th style="width:88px">思考</th>
-                    <th style="width:74px">强度</th>
+                    <th style="width:80px">思考</th>
+                    <th style="width:68px">强度</th>
                     <th style="width:104px">操作</th>
                   </tr>
                 </thead>
@@ -481,14 +481,30 @@ export function createProvidersModal({ onUpdate, gameLimit } = {}) {
 }
 
 function providerIconSvg(id) {
-  if (id === 'local') {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>'
+  const icons = {
+    local:
+      '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.4"/><path d="M6.5 1.8V4M9.5 1.8V4M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2" stroke-linecap="round"/></svg>',
+    lan:
+      '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#34d399" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="4.2" rx="1"/><rect x="2.2" y="9.2" width="11.6" height="4.2" rx="1"/><circle cx="5" cy="4.7" r=".7" fill="#34d399" stroke="none"/><circle cx="5" cy="11.3" r=".7" fill="#34d399" stroke="none"/></svg>',
+    flyingrtx:
+      '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#7cb7d9" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="8" rx="6.2" ry="2.7" transform="rotate(-28 8 8)"/><path d="M8 2.2l1.2 4.1L13.3 8l-4.1 1.7L8 13.8 6.8 9.7 2.7 8l4.1-1.7Z" fill="#7cb7d9" fill-opacity=".28"/></svg>',
+    tencent: brandSvg('tencentcloud', 'model-logo', '#38bdf8'),
+    'tencent-intl': brandSvg('tencentcloud', 'model-logo', '#38bdf8'),
+    tokenhub:
+      '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l5.2 3v6.4L8 14.2l-5.2-3V4.8Z" fill="#60a5fa" fill-opacity=".2"/><circle cx="8" cy="8" r="1.9" fill="#93c5fd" stroke="none"/></svg>',
+    bailian: brandSvg('alibabacloud', 'model-logo', '#fb923c'),
+    'bailian-intl': brandSvg('alibabacloud', 'model-logo', '#fb923c'),
+    openai: brandSvg('openai', 'model-logo', '#e5e7eb'),
+    deepseek: brandSvg('deepseek', 'model-logo', '#60a5fa'),
+    gemini: brandSvg('gemini', 'model-logo', '#60a5fa'),
+    openrouter: brandSvg('openrouter', 'model-logo', '#a78bfa'),
   }
-  if (id === 'lan' || String(id || '').startsWith('lan-')) {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>'
-  }
+  if (icons[id]) return icons[id]
+  if (String(id || '').startsWith('lan-')) return icons.lan
   const key = matchModelBrand(id || '') || id
-  return brandSvg(key, 'model-logo')
+  const svg = brandSvg(key, 'model-logo')
+  if (svg) return svg
+  return '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.35" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.6 1.6 2.4 3.5 2.4 5.6S9.6 12 8 13.6C6.4 12 5.6 10.1 5.6 8S6.4 4 8 2.4Z"/></svg>'
 }
 
 function groupModels(models, profiles) {

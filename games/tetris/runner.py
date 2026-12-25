@@ -7,9 +7,11 @@ import threading
 import time
 from pathlib import Path
 
-from games.tetris.ai import decide_turn
+from games.tetris.ai import FAST_LIMIT, decide_turn
 from games.tetris.engine import SEAT_IDS, new_state, step_turn
 from provider import MODELS, ROOT
+
+FAILURE_LIMIT = 3
 
 
 def _db_path():
@@ -360,15 +362,33 @@ class TetrisManager:
         ).fetchone()
         before = json.loads(row[0])["players"] if row else {}
         previous = {}
-        for seat, model, seconds, failed in self.db.execute(
-            "SELECT seat,model,seconds,failed FROM calls WHERE match_id=? AND turn=? ORDER BY seq",
-            (mid, turn),
+        # Recover the streak from committed turns so a pause or restart cannot
+        # silently reset it. Never carry it across a seat/model change.
+        streaks = {}
+        lookback = FAILURE_LIMIT - 1
+        for t, seat, model, seconds, failed, output, reasoning in self.db.execute(
+            """SELECT turn,seat,model,seconds,failed,output_tokens,reasoning_tokens
+               FROM calls WHERE match_id=? AND turn>? AND turn<=? ORDER BY turn,seq""",
+            (mid, turn - lookback, turn),
         ):
+            if model != "local" and model == models.get(seat) and failed:
+                streaks[seat] = streaks.get(seat, 0) + 1
+            else:
+                streaks[seat] = 0
+            if t != turn:
+                continue
             info = previous[seat] = {"score": before.get(seat, {}).get("score")}
             if models.get(seat) != model:
                 info["changed"] = True
-            elif model != "local" and not failed and seconds > 0:
-                info["seconds"] = seconds
+            elif model != "local":
+                if streaks[seat]:
+                    info["failures"] = streaks[seat]
+                elif seconds > 0:
+                    info["seconds"] = seconds
+                # A full reasoning reply or an empty, exhausted completion can
+                # use more room. Transport and parsing failures never qualify.
+                if reasoning and (output or 0) >= FAST_LIMIT and (not failed or failed.startswith("EmptyReply:")):
+                    info["needs_reasoning_room"] = True
         return previous
 
     def _loop(self):
@@ -411,6 +431,10 @@ class TetrisManager:
                 with self.lock:
                     previous = self.previous_turn(mid, cur["turn"], m["config"]["models"])
                 decisions = decide_turn(cur, m["config"], publish=publish, on_ready=ready, previous=previous)
+                blocked = [
+                    s for s, d in decisions.items()
+                    if d["failed"] and previous.get(s, {}).get("failures", 0) >= FAILURE_LIMIT - 1
+                ]
                 actions = {s: d["action"] for s, d in decisions.items()}
                 nxt, events = step_turn(cur, actions)
                 now = int(time.time())
@@ -450,7 +474,12 @@ class TetrisManager:
                     self.db.commit()
                     self.status["streams"] = {}
                     self.status["busy"] = False
-                    if nxt.get("result") or self.status.get("single"):
+                    if blocked and not nxt.get("result"):
+                        self.status.update(
+                            running=False,
+                            error=f"{'、'.join(blocked)} 席连续 {FAILURE_LIMIT} 回合决策失败，已暂停。请更换模型或继续重试。",
+                        )
+                    elif nxt.get("result") or self.status.get("single"):
                         self.status["running"] = False
                     else:
                         delay = max(0.08, 1.2 / self.status["speed"] - (time.monotonic() - start))

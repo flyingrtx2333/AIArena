@@ -707,7 +707,7 @@ a {
 /* ---------- Provider Settings Modal Layout ---------- */
 .pm-shell {
   display: grid;
-  grid-template-columns: 205px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -811,6 +811,10 @@ a {
   gap: 8px;
 }
 
+.pm-row .ar-input {
+  min-width: 0;
+}
+
 .ar-input,
 .ar-select {
   height: 34px;
@@ -849,14 +853,25 @@ a {
   font-size: 11px;
   color: var(--muted);
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.pm-models-table td:first-child,
+.pm-models-table td:last-child {
+  white-space: nowrap;
 }
 
 .pm-toggle {
-  padding: 3px 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid transparent;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
 }
 

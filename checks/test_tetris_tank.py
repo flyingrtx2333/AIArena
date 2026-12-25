@@ -198,6 +198,66 @@ class TestTetrisEngine(unittest.TestCase):
         self.assertEqual(ready, ["B", "A"])
         self.assertEqual(list(results), ["A", "B"])
 
+    def test_auto_budget_respects_seat_and_explicit_modes(self):
+        state = tetris_engine.new_state(123, seats=["A", "B"])
+        models = {"A": "p|a", "B": "p|b"}
+        previous = {"A": {"needs_reasoning_room": True}}
+        api = tetris_ai.connections
+        with (
+            patch.object(api, "token_for", return_value=""),
+            patch.object(api, "settings") as settings,
+            patch.object(api, "chat", return_value=("0|稳铺|接招", {})) as send,
+        ):
+            for seat, mode, limit in (("A", "auto", 256), ("B", "auto", 128),
+                                      ("A", "off", 128), ("A", "on", 1024)):
+                settings.return_value = {"mode": mode, "budget": 1024}
+                tetris_ai._decide_seat(state, seat, models[seat], models=models, previous=previous)
+                self.assertEqual(send.call_args.args[4], limit)
+            self.assertEqual(send.call_count, 4)
+
+    def test_three_failures_pause_after_saving_and_resume_once(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORBIT_TETRIS_DB": str(Path(tmp) / "test.db")}):
+            from games.tetris.runner import TetrisManager
+
+            manager = TetrisManager()
+            self.addCleanup(manager.db.close)
+            models = {"A": "p|a", "B": "local"}
+            mid = manager.create(123, models, max_turns=20)
+            api = tetris_ai.connections
+            outage = api.PlatformError("stream_error", "unavailable")
+            usage = {"prompt_tokens": 259, "completion_tokens": 128,
+                     "completion_tokens_details": {"reasoning_tokens": 124}}
+            empty = api.EmptyReply({"finish_reason": "length"}, usage, 128)
+
+            # Drive the real runner synchronously, skipping playback delays.
+            def wait(timeout):
+                if not manager.status["running"]:
+                    raise StopIteration
+
+            with (
+                patch.object(manager.lock, "wait", side_effect=wait),
+                patch.object(api, "token_for", return_value=""),
+                patch.object(api, "chat", side_effect=[outage, empty, outage, ("0|稳铺|接招", {})]) as send,
+            ):
+                manager.control({"action": "play"})
+                with self.assertRaises(StopIteration):
+                    manager._loop()
+                self.assertEqual(manager.match_info(mid)["latest"], 3)
+                self.assertEqual([c.args[4] for c in send.call_args_list], [128, 128, 256])
+                self.assertIn("A 席连续 3", manager.status["error"])
+                self.assertFalse(manager.status["busy"])
+                self.assertEqual(manager.listing()[0]["usage"]["tokens"], 387)
+                switched = manager.previous_turn(mid, 3, dict(models, A="p|other"))
+                self.assertTrue(switched["A"]["changed"])
+                self.assertNotIn("failures", switched["A"])
+                manager.control({"action": "step"})
+                with self.assertRaises(StopIteration):
+                    manager._loop()
+                self.assertEqual(send.call_count, 4)
+                self.assertEqual(send.call_args.args[4], 128)
+                self.assertFalse(manager.status["error"])
+                self.assertNotIn("failures", manager.previous_turn(mid, 4, models)["A"])
+
     def test_tetris_runner_sqlite(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = os.environ.get("ORBIT_TETRIS_DB")
@@ -285,6 +345,51 @@ class TestTankEngine(unittest.TestCase):
                 f0 = mgr.frame(mid, 0)
                 self.assertEqual(f0["turn"], 0)
                 self.assertEqual(len(f0["state"]["tanks"]), 4)
+            finally:
+                if old is None:
+                    os.environ.pop("ORBIT_TANK_DB", None)
+                else:
+                    os.environ["ORBIT_TANK_DB"] = old
+
+    def test_tank_runner_upgrades_unplayed_legacy_match(self):
+        import json
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old = os.environ.get("ORBIT_TANK_DB")
+            db_path = Path(tmp) / "tank.db"
+            os.environ["ORBIT_TANK_DB"] = str(db_path)
+            try:
+                from games.tank.runner import TankManager
+
+                mgr = TankManager()
+                mid = mgr.active_id()
+                legacy_state = tank_engine.new_state(8842)
+                self.assertNotEqual(legacy_state.get("mode"), "ricochet")
+                mgr.db.execute(
+                    "UPDATE frames SET state=?, events='[]' WHERE match_id=? AND turn=0",
+                    (json.dumps(legacy_state), mid),
+                )
+                mgr.db.execute("UPDATE matches SET latest=0 WHERE id=?", (mid,))
+                mgr.db.commit()
+                mgr.db.close()
+
+                upgraded = TankManager()
+                self.assertEqual(upgraded.frame(mid, 0)["state"].get("mode"), "ricochet")
+                upgraded.db.close()
+
+                conn = sqlite3.connect(str(db_path))
+                conn.execute(
+                    "UPDATE frames SET state=?, events='[]' WHERE match_id=? AND turn=0",
+                    (json.dumps(legacy_state), mid),
+                )
+                conn.execute("UPDATE matches SET latest=1 WHERE id=?", (mid,))
+                conn.commit()
+                conn.close()
+
+                played = TankManager()
+                self.assertNotEqual(played.frame(mid, 0)["state"].get("mode"), "ricochet")
+                played.db.close()
             finally:
                 if old is None:
                     os.environ.pop("ORBIT_TANK_DB", None)

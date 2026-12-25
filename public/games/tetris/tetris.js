@@ -110,6 +110,7 @@ let frameReqSeq = 0
 
 const providerModal = createProvidersModal({
   gameLimit: 128,
+  autoLimit: 256,
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles
@@ -810,6 +811,8 @@ function renderRail() {
       } else {
         text = statusData.elapsed >= 30 ? '响应较慢，仍在等待本回合结果' : '等待本回合决策'
       }
+    } else if (last?.failed) {
+      text = '本地代打 · ' + last.failed
     } else {
       text = last?.model === 'local' && player.plan
         ? player.plan

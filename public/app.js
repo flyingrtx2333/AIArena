@@ -1541,11 +1541,13 @@ function providerLogo(id) {
     'bailian-intl': brandSvg('alibabacloud', '', '#fb923c'),
     openai: brandSvg('openai', '', '#e5e7eb'),
     deepseek: brandSvg('deepseek', '', '#60a5fa'),
+    gemini: brandSvg('gemini', '', '#60a5fa'),
     openrouter: brandSvg('openrouter', '', '#a78bfa'),
   }
   const fallback =
     '<svg viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.35"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.6 1.6 2.4 3.5 2.4 5.6S9.6 12 8 13.6C6.4 12 5.6 10.1 5.6 8S6.4 4 8 2.4Z"/></svg>'
-  return `<span class="p-logo" aria-hidden="true">${icons[id] || fallback}</span>`
+  const svg = icons[id] || (String(id || '').startsWith('lan-') ? icons.lan : fallback)
+  return `<span class="p-logo" aria-hidden="true">${svg}</span>`
 }
 function parseModelKey(key) {
   if (!key) return { provider: '', providerLabel: '未选择', model: '请选择模型', source: '' }

@@ -23,6 +23,7 @@ PRESETS = {
     ),
     "openai": ("OpenAI", "https://api.openai.com/v1"),
     "deepseek": ("DeepSeek", "https://api.deepseek.com/v1"),
+    "gemini": ("Google AI Studio", "https://generativelanguage.googleapis.com/v1beta/openai"),
     "openrouter": ("OpenRouter", "https://openrouter.ai/api/v1"),
 }
 FILE = Path(
@@ -408,6 +409,8 @@ def chat(
             "o3",
             "o4",
             "gpt-5",
+            "gemini-2.5",
+            "gemini-3",
         )
     )
     if is_lan(p):
@@ -416,7 +419,7 @@ def chat(
         body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
         body["max_tokens"] = min(limit, 4096)
     elif mode == "off":
-        if p in ("openai", "flyingrtx") or name.startswith("gpt-"):
+        if p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
             body["reasoning_effort"] = "none"
         elif dash:
             body["enable_thinking"] = False
@@ -425,7 +428,7 @@ def chat(
         else:
             body["enable_thinking"] = False
     elif mode == "on" or (mode == "auto" and auto_reason):
-        if mode == "on" and p != "flyingrtx":
+        if mode == "on" and p not in ("flyingrtx", "gemini"):
             if deep or p == "deepseek":
                 if dash:
                     body["enable_thinking"] = True

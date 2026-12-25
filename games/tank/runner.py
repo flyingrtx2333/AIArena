@@ -83,6 +83,44 @@ class TankManager:
         self._started = False
         if not self.active_id():
             self.create(8842, _default_models(4), max_turns=80)
+        else:
+            self._upgrade_unplayed_legacy()
+
+    def _upgrade_unplayed_legacy(self):
+        mid = self.active_id()
+        if not mid:
+            return
+        row = self.db.execute(
+            "SELECT seed, config, latest FROM matches WHERE id=?",
+            (mid,),
+        ).fetchone()
+        if not row or row[2] != 0:
+            return
+        seed, config_raw, _ = row
+        call_count = self.db.execute(
+            "SELECT COUNT(*) FROM calls WHERE match_id=?",
+            (mid,),
+        ).fetchone()[0]
+        if call_count > 0:
+            return
+        frame_row = self.db.execute(
+            "SELECT state FROM frames WHERE match_id=? AND turn=0",
+            (mid,),
+        ).fetchone()
+        if not frame_row:
+            return
+        state = json.loads(frame_row[0])
+        if state.get("mode") == "ricochet":
+            return
+        cfg = json.loads(config_raw)
+        seats = cfg.get("seats") or list((cfg.get("models") or {}).keys()) or list(SEAT_IDS)
+        max_turns = int(cfg.get("max_turns") or 80)
+        new_state = ricochet.create(seed, seats=seats, max_turns=max_turns)
+        self.db.execute(
+            "UPDATE frames SET state=?, events='[]' WHERE match_id=? AND turn=0",
+            (json.dumps(new_state, ensure_ascii=False), mid),
+        )
+        self.db.commit()
 
     def start(self):
         if not self._started:
