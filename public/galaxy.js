@@ -626,6 +626,12 @@ export function createGalaxy(onSelect, onDrag) {
       const radius = Math.max(r * 1.6, 0.34 * scale)
       const circle = ring(o, radius, color, old ? 0.15 : c ? 0.88 : 0.18)
       circle.visible = !hole || !!c
+      if (s.core && i === 0) {
+        for (let k = 0; k < 3; k++) {
+          const angle = k * Math.PI * 2 / 3
+          ring(o, radius * 1.42, '#ffd276', k < s.core.days ? 1 : 0.42, angle, angle + 1.94)
+        }
+      }
       const select = ring(o, Math.max(r * 2.3, 0.72), '#ffebb6', 0.93)
       if (home)
         for (let v = 0; v < 4; v++) ring(o, radius * 1.35, color, 0.93, v * 1.571, v * 1.571 + 0.97)
@@ -639,7 +645,7 @@ export function createGalaxy(onSelect, onDrag) {
       const tag = document.createElement('button')
       tag.className = 'tag' + (home ? ' capital' : '') + (old ? ' shadow' : '')
       tag.style.setProperty('--c', color)
-      tag.textContent = (home ? '✦ ' : '') + x.name
+      tag.textContent = (s.core && i === 0 ? '◆ 银心 · ' : home ? '✦ ' : '') + x.name
       const qty = old
         ? 0
         : known

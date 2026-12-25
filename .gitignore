@@ -14,6 +14,7 @@
 !/sectors.py
 !/strategy.py
 !/server.py
+!/skirmish.py
 !/trial.py
 !/worker.py
 !/world.py
@@ -23,6 +24,7 @@
 !/public/hub.html
 !/public/hub.css
 !/public/hub.js
+!/public/hub-mask.webp
 !/public/skin.css
 !/public/thoughts.css
 !/public/deep.png

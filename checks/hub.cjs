@@ -51,6 +51,41 @@ async function waitForServer(url, timeoutMs = 8000) {
     await page.waitForTimeout(250)
     assert.equal(await page.textContent('#hero-title'), '钢铁防线')
 
+    // Check the pixels, not just the selected tab. Two samples must differ
+    // after the handoff, while reduced motion must settle to a single frame.
+    const preview = () => page.evaluate(() => {
+      const sample = document.createElement('canvas')
+      sample.width = 120
+      sample.height = 64
+      const ctx = sample.getContext('2d')
+      ctx.drawImage(document.getElementById('hero-canvas'), 0, 0, 120, 64)
+      const pixels = ctx.getImageData(0, 0, 120, 64).data
+      return Array.from(pixels.filter((_, i) => i % 4 === 1))
+    })
+    let previous
+    for (const name of ['mafia', 'chess', 'starorbit', 'tetris', 'tank']) {
+      await page.keyboard.press('ArrowRight')
+      assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), name)
+      assert.equal(await page.isDisabled('#btn-launch'), ['mafia', 'chess'].includes(name))
+      await page.waitForTimeout(750)
+      const sample = await preview()
+      assert.ok(Math.max(...sample) > 40, name + ' missing scene')
+      if (previous) assert.ok(sample.filter((v,i) => Math.abs(v - previous[i]) > 10).length > 120, name)
+      await page.waitForTimeout(300)
+      assert.notDeepEqual(await preview(), sample, name + ' frozen')
+      previous = sample
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForTimeout(160)
+    const still = await preview()
+    await page.waitForTimeout(200)
+    assert.deepEqual(await preview(), still)
+    assert.equal(await page.textContent('#hero-title'), '方块对决')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+
     // Open Leaderboard modal
     await page.click('#btn-leaderboard')
     await page.waitForSelector('#lb-modal:not([hidden])')

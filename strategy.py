@@ -125,7 +125,7 @@ def wake(s, c):
             or (kind in ("mail", "broadcast") and event["c"] != c)
         ):
             return event["text"][:90]
-    if s["streak"]:
+    if s["streak"] or s.get("core", {}).get("days"):
         return "胜利倒计时"
     for cond in plan["conditions"]:
         if cond.startswith("敌到"):

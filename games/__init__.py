@@ -12,7 +12,7 @@ CATALOG = [
         "accent": "#38bdf8",
         "cover": "/deep.png",
         "desc": "多智能体在三维星系中纵横捭阖，结合结盟密信、舰队调度与科技竞赛争夺银河霸权。",
-        "players": "2–4 AI",
+        "players": "2–8 AI",
     },
     {
         "id": "tetris",
@@ -131,6 +131,8 @@ def global_leaderboard(starorbit_matches, tetris_matches, tank_matches, labels=N
             if not m.get("result") and not m.get("winner"):
                 continue
             cfg = m.get("config") or {}
+            if cfg.get("demo"):
+                continue
             models = cfg.get("models") or {}
             if not models:
                 continue

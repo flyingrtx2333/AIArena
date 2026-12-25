@@ -1,0 +1,130 @@
+// Lobby previews are self-contained illustrations, never game state or model requests.
+import { starMap } from './hub-stars.js'
+import { blockDuel, council } from './hub-duels.js'
+
+export function createShowcase(canvas) {
+  const ctx = canvas.getContext('2d', { alpha: false })
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council }
+  const mask = new Image()
+  mask.src = '/hub-mask.webp'
+  let board,
+    selected,
+    paused = false,
+    render,
+    frame
+  let last = 0,
+    time = 0,
+    outgoing,
+    transition = 0
+  let x = 0,
+    y = 0,
+    targetX = 0,
+    targetY = 0
+
+  function resize() {
+    const { clientWidth: w, clientHeight: h } = canvas
+    if (!w || !h) return
+    const scale = Math.min(devicePixelRatio, 2, 2600 / w, 1700 / h)
+    const width = Math.round(w * scale),
+      height = Math.round(h * scale)
+    if (canvas.width === width && canvas.height === height) return
+    canvas.width = width
+    canvas.height = height
+    outgoing = null
+    prepare()
+  }
+
+  function prepare() {
+    if (!selected) return
+    const { width, height } = canvas
+    if (scenes[selected]) render = scenes[selected](ctx, width, height, mask)
+    else if (board) render = board(ctx, width, height, selected)
+    else render = null
+    request()
+  }
+
+  function request() {
+    if (frame || paused || document.hidden || !render) return
+    frame = requestAnimationFrame(draw)
+  }
+
+  function draw(now) {
+    frame = 0
+    const dt = last ? Math.min(0.08, (now - last) / 1000) : 0
+    last = now
+    if (reduced.matches) {
+      x = y = 0
+      outgoing = null
+    } else {
+      time += dt
+      const mix = 1 - Math.exp(-4 * dt)
+      x += (targetX - x) * mix
+      y += (targetY - y) * mix
+    }
+    if (!render) return
+    ctx.fillStyle = '#000001'
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+    ctx.save()
+    render(reduced.matches ? 0 : time, x, y)
+    ctx.restore()
+    if (outgoing) {
+      transition += dt / 0.48
+      if (transition >= 1) outgoing = null
+      else {
+        ctx.globalAlpha = 1 - transition * transition * (3 - 2 * transition)
+        ctx.drawImage(outgoing, 0, 0)
+        ctx.globalAlpha = 1
+      }
+    }
+    if (!reduced.matches) request()
+  }
+
+  function select(id) {
+    if (selected === id) return
+    if (selected && !reduced.matches) {
+      outgoing ??= document.createElement('canvas')
+      outgoing.width = canvas.width
+      outgoing.height = canvas.height
+      outgoing.getContext('2d').drawImage(canvas, 0, 0)
+      transition = 0
+    }
+    selected = id
+    canvas.dataset.scene = id
+    time = 0
+    last = 0
+    prepare()
+  }
+
+  function refresh() {
+    cancelAnimationFrame(frame)
+    frame = last = 0
+    request()
+  }
+  mask.onload = request
+  document.addEventListener('visibilitychange', refresh)
+  reduced.addEventListener('change', refresh)
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return
+    targetX = (2 * e.offsetX) / canvas.clientWidth - 1
+    targetY = (2 * e.offsetY) / canvas.clientHeight - 1
+  })
+  canvas.addEventListener('pointerleave', () => {
+    targetX = targetY = 0
+  })
+  new ResizeObserver(resize).observe(canvas)
+  resize()
+
+  // Do not block the first painted star map on the optional 3D renderer.
+  import('./hub-boards.js').then(({ createBoards }) => {
+    board = createBoards()
+    if (selected && !scenes[selected]) prepare()
+  })
+  return {
+    select,
+    pause(value) {
+      paused = value
+      refresh()
+    },
+  }
+}

@@ -4,6 +4,7 @@ import json
 import mimetypes
 import os
 import threading
+import skirmish
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -58,6 +59,8 @@ def control(body):
         match = info(mid)
         if match["result"]:
             raise ValueError("对局已结束")
+        if match["config"].get("demo"):
+            raise ValueError("快速观战使用固定电脑对手")
         seat = body.get("seat")
         key = body.get("model")
         models = dict(match["config"]["models"])
@@ -78,10 +81,13 @@ def control(body):
     elif action in ["new", "resume", "play", "step"]:
         if status["busy"]:
             raise ValueError("请等待当日结算")
-        if action == "new":
+        if action == "new" and body["config"].get("demo") is True:
+            mid = skirmish.create(int(body["seed"]))
+        elif action == "new":
             data = body["config"]
             conf = {
                 "models": data["models"],
+                "mode": "core" if data.get("mode") == "core" else "classic",
                 "style": style(data.get("style", "quality")),
                 "width": data.get("width", 6),
                 "parallel": data.get("parallel", 8),
@@ -105,6 +111,8 @@ def control(body):
         if match["result"]:
             raise ValueError("对局已结束")
         for c, key in match["config"]["models"].items():
+            if match["config"].get("demo"):
+                break
             if (
                 key not in MODELS
                 or match["config"].get("versions", {}).get(c, MODELS[key])
@@ -231,8 +239,11 @@ def loop():
         try:
             begin = time.monotonic()
 
-            configure_inference(mid, match, s)
-            state, trace = turn(s, match["config"], ai, report, saved_talk, saved)
+            if match["config"].get("demo"):
+                state, trace = skirmish.step(s)
+            else:
+                configure_inference(mid, match, s)
+                state, trace = turn(s, match["config"], ai, report, saved_talk, saved)
             elapsed = time.monotonic() - begin
             with lock:
                 archive.save(mid, state, trace, elapsed)
@@ -245,7 +256,7 @@ def loop():
                     mid, state["turn"], round(elapsed, 1), state["result"], flush=True
                 )
                 if status["running"]:
-                    lock.wait(timeout=max(0.1, 4 / status["speed"] - elapsed))
+                    lock.wait(timeout=max(0.1, (1.5 if match["config"].get("demo") else 4) / status["speed"] - elapsed))
         except Exception as exc:  # noqa: BLE001 - keep the local supervisor available after a failed provider call
             with lock:
                 if mid != archive.active_id():

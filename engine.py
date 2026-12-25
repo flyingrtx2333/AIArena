@@ -172,11 +172,24 @@ def finish(s):
     s["streak"] = counters
     winners = next((k for k, v in counters.items() if v >= 3), "")
     why = "联合称霸" if len(winners) > 1 else "独立称霸"
+    if "core" in s:
+        previous = s["core"]
+        forces = {f["of"] for f in fleet(s, at=0)}
+        owner = s["stars"][0]["owner"]
+        holder = owner if owner and forces == {owner} else ""
+        days = (previous["days"] if previous["holder"] == holder else 0) + 1 if holder else 0
+        s["core"] = {"holder": holder, "days": days}
+        if previous["holder"] and previous["holder"] != holder:
+            emit(s, "core", f"{previous['holder']} 的银心控制被打断", previous["holder"], 0)
+        if holder:
+            emit(s, "core", f"{holder} 独占银心 · {days}/3 天", holder, 0)
+            if days >= 3 and not winners:
+                winners, why = holder, "银心霸主"
     if len(live) == 1:
         winners, why = live[0], "唯一幸存帝国"
     if s["turn"] > 30:
         changes = any(
-            e["kind"] in ("battle", "claim", "fall", "cede")
+            e["kind"] in ("battle", "claim", "fall", "cede", "core")
             or (e["kind"] == "pact" and "联盟" in e["text"])
             for e in s["events"]
         )
@@ -193,7 +206,7 @@ def finish(s):
 def visible(s, c, e):
     if e["private"]:
         return c in e["private"]
-    if e["kind"] in ["war", "fall", "pact", "extra", "end", "broadcast"]:
+    if e["kind"] in ["war", "fall", "pact", "extra", "end", "broadcast", "core"]:
         return True
     if c in [e["c"], e.get("old")] or c in e.get("participants", []):
         return True

@@ -92,6 +92,7 @@ const names = {
   fall: '覆灭',
   scan: '侦察',
   invalid: '未执行',
+  core: '银心',
   extra: '加时',
   end: '终局',
 }
@@ -126,7 +127,7 @@ const visible = (s, e) => {
   if (!fog) return true
   if (e.private) return e.private.includes(fog)
   return (
-    ['war', 'fall', 'pact', 'extra', 'end', 'broadcast'].includes(e.kind) ||
+    ['war', 'fall', 'pact', 'extra', 'end', 'broadcast', 'core'].includes(e.kind) ||
     [e.c, e.old, ...(e.participants || [])].includes(fog) ||
     s.nations[fog].known[e.at]?.turn === s.turn
   )
@@ -562,7 +563,7 @@ function render(animate = true) {
       ids.length +
       ' 国启航</span></button>'
   const victory = s.result
-  $('result').hidden = !victory && !Object.keys(s.streak).length
+  $('result').hidden = !victory && !s.core && !Object.keys(s.streak).length
   $('result').textContent = victory
     ? ([...(victory.winners || '')].map((c) => empireName(c, n)).join(' × ') || '平局') +
       ' · ' +
@@ -570,6 +571,13 @@ function render(animate = true) {
     : Object.entries(s.streak)
         .map(([k, v]) => empireName(k, n) + '　统治 ' + v + ' / 3 天')
         .join('　')
+  if (!victory && s.core) {
+    const { holder, days } = s.core
+    const goal = holder
+      ? empireName(holder, n) + ' 独占银心　' + '◆'.repeat(days) + '◇'.repeat(3 - days) + '　还需 ' + (3 - days) + ' 天'
+      : (s.events.some(e => e.kind === 'core') ? '控制中断' : '银心争夺') + ' · 独占中央黑洞 3 天'
+    $('result').textContent = [goal, $('result').textContent].filter(Boolean).join('　｜　')
+  }
   if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()
   syncActiveUi()
   renderLegend()
@@ -1090,6 +1098,7 @@ function captureDraftIfNew() {
   if (panel === 'new' && $('count')) {
     draft = {
       count: +$('count').value,
+      mode: $('gameMode').value,
       width: +$('width').value,
       seed: $('seed').value,
       style: $('gameStyle').value,
@@ -1209,6 +1218,7 @@ function pmUpdateCount() {
   const sideCount = document.querySelector(`.pm-vendor[data-key="${providerVendor}"] .pm-v-count`)
   if (sideCount) sideCount.textContent = String(status.profiles[providerVendor]?.models?.length || 0)
 }
+const isLan = (id) => id === 'lan' || String(id || '').startsWith('lan-')
 function renderProviderRows() {
   const box = $('pmTable')
   if (!box) return
@@ -1225,7 +1235,7 @@ function renderProviderRows() {
     return
   }
   const v = providerVendor
-  const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384].filter((x) => v !== 'lan' || x <= 4096)
+  const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384].filter((x) => !isLan(v) || x <= 4096)
   box.innerHTML = rows
     .map((id) => {
       const on = providerEnabled.has(id)
@@ -1248,7 +1258,7 @@ function renderProviderRows() {
             ['medium', '中'],
             ['high', '高'],
           ]
-      const showEffort = v !== 'lan' && (opts.mode === 'on' || (autoReason && opts.mode === 'auto'))
+      const showEffort = !isLan(v) && (opts.mode === 'on' || (autoReason && opts.mode === 'auto'))
       const optSelect = (field, choices, val) =>
         `<select data-opt="${field}" data-model="${esc(id)}" aria-label="${esc(field)}">` +
         choices
@@ -1337,7 +1347,7 @@ function renderProvidersModal(preserveSecret = '') {
           esc(x.label) +
           '</span>' +
           '<i class="pm-v-dirty" title="未保存" aria-hidden="true"></i>' +
-          (x.hint || (id === 'lan' && cnt) ? '<i class="pm-v-dot" title="已配置"></i>' : '') +
+          (x.hint || (isLan(id) && cnt) ? '<i class="pm-v-dot" title="已配置"></i>' : '') +
           '<span class="pm-v-count">' +
           cnt +
           '</span></button>'
@@ -1353,18 +1363,18 @@ function renderProvidersModal(preserveSecret = '') {
     '<div class="pm-title-wrap"><div class="pm-title-line"><strong>' +
     esc(p.label) +
     '</strong><span class="pm-pill' +
-    (v === 'lan' || p.hint ? ' ok' : '') +
+    (isLan(v) || p.hint ? ' ok' : '') +
     '">' +
-    (v === 'lan' ? '局域网 · 免密' : p.hint ? '已配置' : '未配置') +
+    (isLan(v) ? '局域网 · 免密' : p.hint ? '已配置' : '未配置') +
     '</span></div><div class="pm-url">' +
     esc(p.url) +
     '</div></div>' +
-    (v !== 'lan' && p.hint
+    (!isLan(v) && p.hint
       ? '<button type="button" class="pm-danger" data-act="remove">移除密钥和模型</button>'
       : '') +
     '</div>' +
     '<div class="pm-keybar">' +
-    (v === 'lan'
+    (isLan(v)
       ? ''
       : '<input id="secret" type="password" autocomplete="new-password" spellcheck="false" value="' +
         esc(preserveSecret) +
@@ -1438,7 +1448,7 @@ async function manage(act, targetModel) {
   }
   if (
     act === 'test' &&
-    vendor !== 'lan' &&
+    !isLan(vendor) &&
     !confirm('向 ' + status.profiles[vendor].label + ' 发送一次测试请求（' + testId + '），可能产生费用。继续？')
   )
     return
@@ -1743,7 +1753,7 @@ function mapOptions(count, width) {
     )
   }).join('')
 }
-function mapGoal(count, width) {
+function mapGoal(count, width, mode) {
   const total = count * width + 1
   return (
     (count === 2 ? '单独' : '单独或结盟') +
@@ -1751,7 +1761,7 @@ function mapGoal(count, width) {
     Math.ceil((total * 2) / 3) +
     ' / ' +
     total +
-    ' 星系，连续 3 天胜出'
+    ' 星系，连续 3 天胜出' + (mode === 'core' ? '。也可派舰独占中央黑洞 3 天，盟友进入也会打断。' : '')
   )
 }
 function newGame() {
@@ -1759,7 +1769,11 @@ function newGame() {
     width = draft?.width ?? 6,
     defaultModel = Object.keys(status.models)[0] || ''
   return (
-    action('providers', '模型设置 · API Key   ›', '', 'primary') +
+    action('demo', '快速观战 · 四国争银心（本地电脑）', '', 'primary') +
+    section('模型对战') +
+    action('providers', '模型设置 · API Key   ›') +
+    '<label class="row">玩法<select id="gameMode"><option value="core">银心争夺</option><option value="classic" ' +
+    (draft?.mode === 'classic' ? 'selected' : '') + '>经典称霸</option></select></label>' +
     '<label class="row">帝国数量<select id="count">' +
     seats
       .slice(1)
@@ -1770,7 +1784,7 @@ function newGame() {
     mapOptions(count, width) +
     '</select></label>' +
     '<p class="hint" id="goal">' +
-    mapGoal(count, width) +
+    mapGoal(count, width, draft?.mode || 'core') +
     '</p>' +
     section('参赛帝国') +
     seats
@@ -1979,6 +1993,7 @@ function drawPanel() {
     title = '观战指南'
     html =
       section('胜利条件') +
+      (state().core ? '<p>银心争夺 · 占领人马座 A* 并连续 3 天仅驻有本国舰队即可单独获胜。撤空或其他国家（含盟友）舰队在交火后仍驻留，进度归零。同日达成时领土称霸优先。</p>' : '') +
       '<p>' +
       (ids.length === 2 ? '一国' : '一国或两国正式联盟') +
       '连续 3 天控制至少 ' +
@@ -2073,11 +2088,11 @@ document.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('change', (e) => {
-  if (['count', 'width'].includes(e.target.id)) {
+  if (['count', 'width', 'gameMode'].includes(e.target.id)) {
     const count = +$('count').value,
       width = +$('width').value
     if (e.target.id === 'count') $('width').innerHTML = mapOptions(count, width)
-    $('goal').textContent = mapGoal(count, width)
+    $('goal').textContent = mapGoal(count, width, $('gameMode').value)
     seats.forEach((c, i) => {
       const field = $('model' + c)
       const btn = field?.parentElement.querySelector('.model-trigger')
@@ -2340,7 +2355,7 @@ document.addEventListener('click', async (e) => {
     if (i !== '') galaxy.focus(+i, 3.1)
   }
   if (act === 'new') open('new')
-  if (act === 'start') {
+  if (act === 'start' || act === 'demo') {
     const seed = Number($('seed').value),
       models = Object.fromEntries(newIds().map((c) => [c, $('model' + c).value]))
     if (!Number.isInteger(seed) || seed <= 0 || seed > 2147483647) {
@@ -2352,7 +2367,8 @@ document.addEventListener('click', async (e) => {
     if (
       await control('new', {
         seed,
-        config: {
+        config: act === 'demo' ? { demo: true } : {
+          mode: $('gameMode').value,
           models,
           style: $('gameStyle').value,
           parallel: +$('parallel').value,

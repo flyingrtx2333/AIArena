@@ -90,6 +90,8 @@ def start(seed, config=None):
         }
         for _ in range(5):
             new_ship(s, c, h, "标准", BASE)
+    if config.get("mode") == "core":
+        s["core"] = {"holder": "", "days": 0}
     prepare(s, config)
     observe(s)
     return s
@@ -123,6 +125,16 @@ def observe(s):
 
 def emit(s, kind, text, c="", at=None, private="", **info):
     s["events"].append(dict(kind=kind, text=text, c=c, at=at, private=private, **info))
+
+
+def core_goal(s):
+    if "core" not in s:
+        return ""
+    core = s["core"]
+    return (
+        f"另可派舰独占银心0号星连续3天单独获胜，任何他国舰队进入并存活即打断（含盟友）。"
+        f"入口星系{s['stars'][0]['links']}，当前{core['holder'] or '无人'}守住{core['days']}/3天。"
+    )
 
 
 def active(s, c):

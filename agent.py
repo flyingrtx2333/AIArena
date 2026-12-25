@@ -5,7 +5,7 @@ import re
 from collections import Counter
 
 import strategy
-from world import active, alliance, fleet, owned, stardate
+from world import core_goal, active, alliance, fleet, owned, stardate
 
 QUERY_TOOLS = {"inspect_star", "find_route", "preview_orders"}
 MAX_QUERY_ROUNDS = 2
@@ -170,6 +170,8 @@ def _empire_state(s, c, mail=None, offers=None, reason="", phase="action"):
         data["known_enemies"] = enemies
         data["blueprints"] = blueprints
         data["logistics_hint"] = strategy.logistics(s, c)
+    if "core" in s:
+        data["additional_victory"] = core_goal(s)
     return data
 
 
