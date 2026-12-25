@@ -49,26 +49,29 @@ export function createRoutes(canvas) {
       ctx.fill()
       ctx.restore()
       if (small || len < 64 || e.num < 2) continue
-      const a = Math.round((x + u) / 2 + (v - y) / len * 19)
-      const b = Math.round((y + v) / 2 - (u - x) / len * 19)
-      if (used.some(([px,py,w]) => Math.abs(px-a) < w+19 && Math.abs(py-b) < 26) ||
-          positions.some(([px,py,size]) => Math.abs(px-a) < size+18 && Math.abs(py-b) < size+10)) continue
-      used.push([a,b,19])
+      const a = Math.round((x + u) / 2 + ((v - y) / len) * 19)
+      const b = Math.round((y + v) / 2 - ((u - x) / len) * 19)
+      if (
+        used.some(([px, py, w]) => Math.abs(px - a) < w + 19 && Math.abs(py - b) < 26) ||
+        positions.some(([px, py, size]) => Math.abs(px - a) < size + 18 && Math.abs(py - b) < size + 10)
+      )
+        continue
+      used.push([a, b, 19])
       ctx.globalAlpha = fade
       ctx.fillStyle = '#060c18ee'
       ctx.strokeStyle = colors[e.c]
       ctx.beginPath()
-      ctx.roundRect(a-17,b-9,34,18,3)
+      ctx.roundRect(a - 17, b - 9, 34, 18, 3)
       ctx.fill()
       ctx.stroke()
       ctx.font = '600 11px Menlo, monospace'
       ctx.textAlign = 'center'
       ctx.fillStyle = colors[e.c]
-      ctx.fillText('» '+e.num, a, b+4)
+      ctx.fillText('» ' + e.num, a, b + 4)
     }
     for (const f of fleets) {
-      if (battles.some(e => e.at === f.at) || moves.some(e => e.at === f.at && f.c === e.c)) continue
-      const [x,y,r] = positions[f.at]
+      if (battles.some((e) => e.at === f.at) || moves.some((e) => e.at === f.at && f.c === e.c)) continue
+      const [x, y, r] = positions[f.at]
       ctx.fillStyle = colors[f.c]
       ctx.globalAlpha = fade
       const size = small ? 3 : 4
@@ -85,7 +88,7 @@ export function createRoutes(canvas) {
       if (!positions[e.at]) continue
       const [x, y, r] = positions[e.at]
       const radius = r + (small ? 5 : 10) + 1.4 * Math.sin(clock * 3)
-      const arc = Math.PI * 2 / e.participants.length
+      const arc = (Math.PI * 2) / e.participants.length
       ctx.lineWidth = small ? 1.5 : 2.25
       ctx.globalAlpha = fade
       e.participants.forEach((c, i) => {

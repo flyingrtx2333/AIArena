@@ -526,13 +526,15 @@ function render(animate = true) {
         '</small><strong>' +
         esc(n[c].nick || (n[c].prefix ? '待命' : n[c].name)) +
         '</strong></span>' +
-        '<b>' +
+        '<b title="控制星系">' +
         (n[c].dead ? '—' : count) +
         '</b>' +
         (!fog || fog === c
           ? '<span class="force" title="舰艇数">' +
             '<svg viewBox="0 0 16 16"><path d="M1 14 8 1l7 13-7-3z"/></svg>' +
-            s.ships.filter((ship) => ship.of === c).length + '</span>' : '') +
+            s.ships.filter((ship) => ship.of === c).length +
+            '</span>'
+          : '') +
         '</button><div class="rail-thought" data-seat-thought="' +
         c +
         '"></div></div>'
@@ -541,19 +543,32 @@ function render(animate = true) {
     .join('')
   const fights = events.filter((e) => e.kind === 'battle')
   const movements = events.filter((e) => e.kind === 'move')
-  const front = [...fights, ...movements].filter((e,i,all) =>
-    all.findIndex((a) => a.at === e.at) === i).slice(0, 4)
+  const front = [...fights, ...movements]
+    .filter((e, i, all) => all.findIndex((a) => a.at === e.at) === i)
+    .slice(0, 4)
   $('front').innerHTML = front.length
     ? '<div class="front-head">前线动态<button data-open="log">战报 ›</button></div>' +
-      front.map((e) => {
-        const clash = e.kind === 'battle'
-        const ships = clash ? Object.values(e.forces).reduce((a,b) => a+b, 0) : e.num
-        return '<button class="contact" data-act="news" data-key="' + e.at +
-          '" title="' + esc(displayEvent(e)) + '"><span class="' + (clash ? 'clash' : 'advance') +
-          '">' + (clash ? '交火' : '调动') + '</span><strong>' +
-          esc(e.at === 0 && s.core ? '银心' : s.stars[e.at].name) + '</strong><b>' +
-          ships + ' 艘</b></button>'
-      }).join('')
+      front
+        .map((e) => {
+          const clash = e.kind === 'battle'
+          const ships = clash ? Object.values(e.forces).reduce((a, b) => a + b, 0) : e.num
+          return (
+            '<button class="contact" data-act="news" data-key="' +
+            e.at +
+            '" title="' +
+            esc(displayEvent(e)) +
+            '"><span class="' +
+            (clash ? 'clash' : 'advance') +
+            '">' +
+            (clash ? '交火' : '调动') +
+            '</span><strong>' +
+            esc(e.at === 0 && s.core ? '银心' : s.stars[e.at].name) +
+            '</strong><b>' +
+            ships +
+            ' 艘</b></button>'
+          )
+        })
+        .join('')
     : ''
   showThoughts()
   $('vision').innerHTML =
@@ -584,6 +599,7 @@ function render(animate = true) {
       ids.length +
       ' 国启航</span></button>'
   const victory = s.result
+  $('result').title = !victory && s.core ? '独占中央黑洞 3 天获胜' : ''
   $('result').hidden = !victory && !s.core && !Object.keys(s.streak).length
   $('result').textContent = victory
     ? ([...(victory.winners || '')].map((c) => empireName(c, n)).join(' × ') || '平局') +
@@ -596,7 +612,7 @@ function render(animate = true) {
     const { holder, days } = s.core
     const goal = holder
       ? empireName(holder, n) + ' 独占银心　' + '◆'.repeat(days) + '◇'.repeat(3 - days) + '　还需 ' + (3 - days) + ' 天'
-      : (s.events.some(e => e.kind === 'core') ? '控制中断' : '银心争夺') + ' · 独占中央黑洞 3 天'
+      : (s.events.some(e => e.kind === 'core') ? '控制中断' : '银心争夺') + '　◇ ◇ ◇'
     $('result').textContent = [goal, $('result').textContent].filter(Boolean).join('　｜　')
   }
   if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()

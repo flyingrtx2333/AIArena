@@ -3220,4 +3220,139 @@ input[type='checkbox'] {
   #fresh { padding-inline: 6px }
   #nav button { padding: 0 3px }
 }
+@media (min-width: 801px) {
+  .realm { padding: 5px 10px; gap: 8px }
+  .realm .seal { width: 21px; height: 21px }
+  .realm strong { font-size: 14px; letter-spacing: 1px }
+  .realm small { font-size: 10px; margin-top: 2px }
+  .tag { font-size: 12px }
+  .tag.capital { color: #eee; font-weight: 500 }
+  #nations .country > b::before { content: '✧ '; font-size: 12px }
+  #rail-toggle { font-size: 12px }
+  #nav button:hover, #views button:hover { color: var(--ink) }
+}
+@media (min-width: 801px) and (max-width: 950px) {
+  #zoom { bottom: 68px }
+}
 
+/* Atlas • engraved astronomical charts */
+:root {
+  --ice: #e2be80;
+  --gold: #e9c58c;
+  --ink: #fff3d8;
+  --muted: #bfaf9b;
+  --line: #f1c58f30;
+  --line-strong: #bb995f80;
+  --pane: #100f10ee;
+  --bg: #0d0c0fe8;
+  --bg-panel: #100f10f7;
+  --r: 2px;
+  --r-lg: 2px;
+  --serif: 'Songti SC','STSong','Noto Serif CJK SC',serif;
+}
+body { background: #04050d }
+#sky { background: #010105 }
+#sky::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse, #050a1440, transparent) }
+header { background: #0b0a0eef; border-bottom-color: var(--line-strong) }
+#hub-back, #rail-toggle { background: transparent; color: var(--muted); border-color: transparent }
+#brand, #result, .realm, .identityName strong, .front-head { font-family: var(--serif) }
+#brand svg { stroke: var(--gold) }
+#brand { letter-spacing: 2px; color: var(--ink) }
+#result { color: #ffe2b2; background: #0f0d10ee; letter-spacing: 2px; border-color: var(--line-strong); pointer-events: auto }
+#rail { background: #09090de8; border: 1px solid var(--line-strong) }
+.rail-head { background: #0c0b10fa; color: var(--gold) }
+#nations { padding: 0 12px; gap: 0 }
+.empire-card { border: 0; border-bottom: 1px solid var(--line); background: transparent }
+#nations .country { padding: 10px 3px; column-gap: 14px }
+#nations .country b { color: var(--ink); font-weight: 500 }
+#nations .identityName strong { font-size: 16px; font-weight: bold; letter-spacing: 2px }
+#nations .identityName small { font-size: 10px }
+#nations .country > svg { width: 27px; height: 27px }
+#front { margin-top: 0; margin-bottom: 12px; border-top: 0 }
+.front-head { color: var(--gold); font-weight: 700; font-size: 16px }
+.front-head button { color: var(--muted); font: 11px var(--font) }
+.contact { min-height: 31px }
+.contact .clash { color: #ffb76b }
+.contact::before { content: '⚔'; font: 16px Georgia; color: #ffcf97 }
+.contact:has(.advance)::before { content: '»' }
+#views button, #nav button { color: #e1d2bf }
+#fresh, #zoom, #views, footer { border-color: var(--line-strong) }
+.realm, .realm:hover {
+  flex-direction: column;
+  background: radial-gradient(ellipse, #000814aa, transparent 72%);
+  border: 0;
+  gap: 3px;
+  padding: 1px 5px;
+  filter: drop-shadow(0 2px 3px #010106) drop-shadow(0 0 6px #000);
+}
+.realm:hover { background: #0a0a11bb }
+.realm strong { color: #fff2d3; font: 700 20px/1.2 var(--serif); letter-spacing: .26em; padding-left: .26em }
+.realm .seal { width: 30px; height: 30px; filter: brightness(1.32) }
+.realm small { display: none }
+.tag { color: #ebdfcb; font-family: var(--serif); font-size: 13px; font-weight: 600 }
+.tag.nucleus { color: #ffe1a3; font-size: 13px; border-color: #d0ac62ad }
+#feed { left: 18px; bottom: 18px; width: min(307px, 22vw) }
+.news { color: #ded3c6 }
+.news small { color: #ccb995 }
+#turn { font-family: Georgia, var(--serif); font-weight: 500; letter-spacing: 1px; font-size: 14px }
+#speed, #transport button { color: #f7d79f }
+#play { border: none; background: transparent }
+@media (min-width: 801px) {
+  :root { --rail-w: 224px }
+  #rail { left: 16px; top: 68px; bottom: auto; max-height: calc(100dvh - 152px); border-radius: 12px 2px }
+  #rail-title { color: var(--muted); font-weight: 500 }
+  #views { left: calc(var(--rail-w) + 34px); top: 68px }
+  #diplo-legend { left: calc(var(--rail-w) + 34px); top: 106px }
+  #fresh { top: 68px }
+  #brand { font-size: 20px }
+  #nav button { letter-spacing: 1px }
+  footer { left: calc(50% - var(--drawer-w) / 2); padding: 0 26px; gap: 15px; border-radius: 24px 3px; box-shadow: inset 0 1px 0 #efd08c17 }
+  #scrub { width: clamp(95px, 16vw, 275px) }
+  #feed { width: 208px }
+  #feed .news small { display: none }
+  #feed .news:nth-child(n+3) { display: none }
+  #rail:has(.rt-btn) ~ #feed, .crowded #feed { display: none }
+  #drawer { border-color: var(--line-strong) }
+  .open #result { visibility: hidden }
+}
+@media (min-width: 1260px) {
+  #result { top: 0; left: 50%; font-size: 16px; max-width: 29vw; min-height: 50px; line-height: 22px; padding: 13px 30px; border-top: 0; border-radius: 0 0 23px 23px; overflow: hidden; background: #0b0a0e }
+
+}
+@media (min-width: 801px) and (max-width: 1259px) {
+  #result { top: 12px; left: 50%; padding: 3px; max-width: 30vw; background: none; border: none; font-size: 12px }
+  #feed { display: none }
+  footer { padding-inline: 12px; gap: 8px }
+}
+@media (max-width: 800px) {
+  .realm { flex-direction: row; gap: 4px }
+  .realm strong { font-size: 13px; letter-spacing: 1px; padding: 0; max-width: 49px }
+  .realm .seal { width: 16px; height: 16px }
+  #feed { left: 10px; bottom: 66px; width: 78vw }
+  #turn { font-size: 12px }
+  .tag.nucleus { font-size: 10px }
+}
+@media (min-width: 801px) {
+  #result { max-width: 27vw; text-wrap: balance }
+  #rail { max-height: calc(100dvh - 148px) }
+  #rail .rail-head { padding-left: 14px }
+  #front .contact strong { font-size: 13px }
+  #feed .news { color: #e8d5bf }
+  .realm strong { font-size: 21px }
+}
+@media (min-width: 1250px) and (max-width: 1410px) {
+  #nav button { font-size: 12px; padding-inline: 7px }
+}
+@media (min-width: 801px) and (max-width: 950px) {
+  footer { gap: 6px; padding-inline: 8px }
+  #scrub { width: 76px }
+  #transport button { min-width: 24px }
+}
+@media (max-width: 540px) {
+  #nav button { min-height: 30px }
+  #vision, #diplo-btn { min-height: 27px }
+  .realm { max-width: 80px }
+  #views button { min-width: 24px }
+  #views button svg { width: 13px }
+  #state { white-space: nowrap }
+}
