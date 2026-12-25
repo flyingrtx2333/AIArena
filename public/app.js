@@ -7,6 +7,7 @@ const esc = (v) =>
   )
 const icons = {
   usage: 'M3 3V21H22 M7 16V11 M12 16V5 M17 16V8',
+  rank: 'M4 20V13H9V20 M9 20V6H15V20 M15 20V10H20V20 M2 20H22',
   settings:
     'M3 6H7M11 6H21 M3 12H13M17 12H21 M3 18H6M10 18H21 M11 6A2 2 0 1 0 7 6A2 2 0 1 0 11 6 M17 12A2 2 0 1 0 13 12A2 2 0 1 0 17 12 M10 18A2 2 0 1 0 6 18A2 2 0 1 0 10 18',
   mail: 'M3 5H21V19H3Z M3 6L12 13L21 6',
@@ -196,6 +197,8 @@ async function sync(target) {
     }
     if (mid !== desired) {
       close()
+      callRows = []
+      callCount = -1
       mid = desired
       frames = []
       at = 0
@@ -207,8 +210,9 @@ async function sync(target) {
       galaxy.home()
     }
     const changed = status?.matches.find((v) => v.id === desired)?.usage?.count !== m.usage?.count
+    const updating = Object.keys(data.streams || {}).length || Object.keys(status?.streams || {}).length
     status = data
-    if (panel === 'usage' && callCount !== m.usage?.count) fetchCalls()
+    if (callCount !== m.usage?.count) await fetchCalls()
     const first = frames.length
     for (let i = first; i <= m.latest; i += 6) {
       const batch = await Promise.all(
@@ -227,6 +231,7 @@ async function sync(target) {
     if (first !== frames.length && (first === 0 || stream || panel === 'archive'))
       render(first !== 0 && stream)
     transport()
+    if (updating && live() && stream && !replay) refreshThoughts()
     if (status.error && shown !== status.error) error(status.error)
     shown = status.error
   } catch (e) {
@@ -250,12 +255,34 @@ async function control(actionName, more = {}) {
     return false
   }
 }
+const empireName = (c, n = nations()) => {
+  const k = n[c]
+  if (!k) return c
+  return (
+    k.nick ||
+    (k.prefix
+      ? k.prefix
+          .split('/')
+          .pop()
+          .replace(/^[^:\s]+:/, '')
+      : k.name)
+  )
+}
+const resolveNames = (text, n = nations()) => {
+  if (!text) return ''
+  const keys = Object.keys(n)
+  if (!keys.length) return text
+  const re = new RegExp(`(?<![A-Za-z0-9_])(${keys.join('|')})(?=[\\s·、，。；：→/与和的]|$)`, 'g')
+  return text.replace(re, (m) => empireName(m, n))
+}
 function displayEvent(e) {
   const t = e.text
   if (e.kind === 'trade') {
     const match = t.match(/^(.) 交付 (.+)，(.) 交付 (.+)$/)
     if (match) {
       const [, a, u, b, v] = match,
+        na = empireName(a),
+        nb = empireName(b),
         what = (x) =>
           x
             .replace(/^舰(\d+)$/, '舰艇 #$1')
@@ -264,16 +291,24 @@ function displayEvent(e) {
             .replace(/^能(\d+)$/, '$1 能源')
       if (u === '无' || v === '无')
         return (
-          (u === '无' ? b + ' → ' + a + '　' + what(v) : a + ' → ' + b + '　' + what(u)) + ' · 单向交付'
+          (u === '无' ? nb + ' → ' + na + '　' + what(v) : na + ' → ' + nb + '　' + what(u)) +
+          ' · 单向交付'
         )
-      return a + ' 的' + what(u) + ' ⇄ ' + b + ' 的' + what(v)
+      return na + ' 的' + what(u) + ' ⇄ ' + nb + ' 的' + what(v)
     }
   }
   if (e.kind === 'move')
     return (
-      e.c + '　' + state().stars[e.src].name + ' → ' + state().stars[e.at].name + ' · ' + e.num + ' 艘'
+      empireName(e.c) +
+      '　' +
+      state().stars[e.src].name +
+      ' → ' +
+      state().stars[e.at].name +
+      ' · ' +
+      e.num +
+      ' 艘'
     )
-  return t
+  return resolveNames(t)
 }
 function stardate(day) {
   const year = 2200 + Math.floor(day / 360)
@@ -291,14 +326,24 @@ function transport() {
       : state().result
         ? '已结束'
         : status.error
-          ? '推理中断'
+          ? status.error.includes('预算剩')
+            ? '预算暂停'
+            : '推理中断'
           : status.busy
             ? status.running
               ? status.phase
-              : '结算后暂停'
+              : '等待在途请求'
             : playing
               ? '运行中'
               : '已暂停'
+  if (
+    onAir &&
+    !match().result &&
+    Object.values(match().config.models).some((k) => k !== 'local') &&
+    !status.running &&
+    !status.busy
+  )
+    $('state').textContent += ' · 余 ' + fmt(match().config.credit ?? 10000)
   if (at >= 30) $('state').textContent += ' · 加时'
   $('scrub').setAttribute('aria-valuetext', stardate(at))
   $('scrub').title = stardate(at) + ' / ' + stardate(latest())
@@ -337,14 +382,25 @@ function render(animate = true) {
   ids = Object.keys(n)
   document.body.classList.toggle('crowded', ids.length >= 6)
   const models = match().config.models
+  const cleanModel = (s) => {
+    const last = (s || '').split('/').pop()
+    const i = last.indexOf(':')
+    if (i > 0) {
+      const after = last.slice(i + 1)
+      if (after && !/^\d/.test(after)) return after
+    }
+    return last
+  }
   const modelName = (c) =>
     models[c] === 'local'
       ? 'Qwen3 1.7B'
-      : models[c].split('|')[1] || match().config.versions?.[c] || models[c]
+      : cleanModel(models[c].split('|')[1] || match().config.versions?.[c] || models[c])
   const identities = Object.fromEntries(
     ids.map((c) => {
       const group = ids.filter((k) => modelName(k) === modelName(c))
-      const prefix = n[c].prefix || modelName(c) + (group.length > 1 ? '-' + (group.indexOf(c) + 1) : '')
+      const rawPrefix =
+        n[c].prefix || modelName(c) + (group.length > 1 ? '-' + (group.indexOf(c) + 1) : '')
+      const prefix = cleanModel(rawPrefix)
       return [c, { prefix, nick: n[c].nick || (n[c].prefix ? '待命' : n[c].name), crest: crest(c) }]
     }),
   )
@@ -376,8 +432,8 @@ function render(animate = true) {
           ? '<span class="identityName"><small><i>' +
             c +
             '</i>' +
-            esc(n[c].prefix) +
-            '-</small><strong>' +
+            esc(cleanModel(n[c].prefix)) +
+            '</small><strong>' +
             esc(n[c].nick || '待命') +
             '</strong></span>'
           : '<small class="cid">' + c + '</small><span>' + esc(n[c].name) + '</span>') +
@@ -387,6 +443,7 @@ function render(animate = true) {
       )
     })
     .join('')
+  showThoughts()
   $('vision').innerHTML =
     icon('eye') + esc(fog ? fog + ' · ' + (n[fog].nick || n[fog].name) : '全知视角')
   const recent = history()
@@ -417,11 +474,14 @@ function render(animate = true) {
   const victory = s.result
   $('result').hidden = !victory && !Object.keys(s.streak).length
   $('result').textContent = victory
-    ? ([...(victory.winners || '')].map((c) => n[c].name).join(' × ') || '平局') + ' · ' + victory.reason
+    ? ([...(victory.winners || '')].map((c) => empireName(c, n)).join(' × ') || '平局') +
+      ' · ' +
+      victory.reason
     : Object.entries(s.streak)
-        .map(([k, v]) => k + '　统治 ' + v + ' / 3 天')
+        .map(([k, v]) => empireName(k, n) + '　统治 ' + v + ' / 3 天')
         .join('　')
   if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()
+  renderLegend()
   transport()
 }
 function go(turn, animate = false) {
@@ -442,6 +502,8 @@ function open(name, value) {
       count: +$('count').value,
       width: +$('width').value,
       seed: $('seed').value,
+      credit: +$('gameCredit').value,
+      style: $('gameStyle').value,
       parallel: +$('parallel').value,
       limit: +$('limit').value,
       models: Object.fromEntries(seats.map((c) => [c, $('model' + c).value])),
@@ -453,9 +515,6 @@ function open(name, value) {
     scope = fog || ''
     phase = ''
     chosenTurn = 0
-    callRows = []
-    callCount = -1
-    fetchCalls()
   }
   panel = name
   arg = value
@@ -581,15 +640,9 @@ function empire(c) {
     html += section('当日军令') + '<pre>' + esc(t.orders.join('\n') || '无') + '</pre>'
     html +=
       '<details><summary>查看模型原始输出</summary>' +
-      ['talk', 'action', 'retry']
+      ['joint', 'confirm', 'talk', 'action', 'retry']
         .filter((k) => t[k])
-        .map(
-          (k) =>
-            section({ talk: '外交', action: '行动', retry: '纠错' }[k]) +
-            '<pre>' +
-            esc(t[k].text) +
-            '</pre>',
-        )
+        .map((k) => section(phases[k]) + '<pre>' + esc(t[k].text) + '</pre>')
         .join('') +
       '</details>'
   }
@@ -696,18 +749,88 @@ let callRows = [],
   phase = '',
   chosenTurn = 0
 const fmt = (v) => Number(v || 0).toLocaleString('en-US')
-const phases = { talk: '外交', action: '军令', retry: '纠错' }
+const phases = { joint: '联合决策', confirm: '确认报价', talk: '外交', action: '军令', retry: '纠错' }
 async function fetchCalls() {
   const id = mid
   try {
-    const data = await request('calls?id=' + id)
-    if (mid !== id || panel !== 'usage') return
-    callRows = data.rows
+    const data = await request('calls?id=' + id + '&after=' + (callRows[0]?.seq || 0))
+    if (mid !== id) return
+    callRows = data.rows.concat(callRows)
     callCount = callRows.length
-    drawPanel()
+    if (frame()) {
+      showThoughts()
+      if (panel === 'usage' || panel === 'thought') drawPanel()
+    }
   } catch (e) {
     error(e.message)
   }
+}
+function seatThoughts(c) {
+  if (fog && fog !== c) return []
+  const pending = live() && stream && !replay && at === latest()
+  const current = pending && status.streams?.[c]
+  const rows = callRows.filter(
+    (r) => r.seat === c && r.thought && (r.turn === at || (pending && r.turn === at + 1)),
+  )
+  if (current) rows.unshift({ ...current, active: true })
+  if (replay && at < latest()) {
+    const ticks = callRows.filter(
+      (r) => r.turn === at + 1 && r.timing?.length && (!fog || fog === r.seat),
+    )
+    if (ticks.length) {
+      const start = Math.min(...ticks.map((r) => r.timing[0][0]))
+      const end = Math.max(...ticks.map((r) => r.timing.at(-1)[0]))
+      const now = start + (end - start) * Math.min(1, ((performance.now() - last) * speed) / 5000)
+      const visible = ticks
+        .filter((r) => r.seat === c && r.timing[0][0] <= now)
+        .map((r) => {
+          const active = now < r.timing.at(-1)[0]
+          const count = r.timing.findLast((t) => t[0] <= now)[1]
+          return active
+            ? {
+                ...r,
+                active,
+                failed: '',
+                response: '',
+                thought: Array.from(r.thought).slice(0, count).join(''),
+              }
+            : r
+        })
+      return visible
+    }
+  }
+  return rows
+}
+function refreshThoughts() {
+  showThoughts()
+  if (panel === 'thought') {
+    const el = $('body')
+    const follow = el.scrollTop < 12
+    drawPanel()
+    const block = el.querySelector('.thoughtText.streaming')
+    if (block && follow) block.scrollTop = block.scrollHeight
+  }
+}
+function showThoughts() {
+  const strip = $('nations').getBoundingClientRect()
+  const box = $('thoughts')
+  box.style.left = strip.left + 'px'
+  box.style.width = strip.width + 'px'
+  box.style.top = strip.bottom + 'px'
+  box.innerHTML = Array.from($('nations').children, (button) => {
+    const c = button.dataset.key
+    const r = seatThoughts(c)[0]
+    if (!r) return ''
+    const rect = button.getBoundingClientRect()
+    return `<button data-act="thought" data-key="${c}" style="--c:${color(c)};left:${rect.left - strip.left}px;width:${Math.max(rect.width - 3, 60)}px"><b>${esc(empireName(c))} · ${phases[r.phase]}${r.active ? '思考中…' : ''}${r.failed ? ' · 中断' : ''}</b><span>${esc(r.active ? r.thought.slice(-48) : r.thought.slice(0, 120))}</span></button>`
+  }).join('')
+}
+$('nations').addEventListener('scroll', showThoughts)
+new ResizeObserver(showThoughts).observe($('nations'))
+function thoughtText(r) {
+  return r.thought
+    ? `<div class="subhead">${phases[r.phase]}思考 · ${stardate(r.turn)}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(r.thought)}</pre>`
+    : ''
 }
 function metrics() {
   const rows = callRows.filter((r) => !fog || r.seat === fog)
@@ -729,7 +852,8 @@ function metrics() {
   const breakdown = (fog ? [fog] : ids)
     .map((c) => [c, total(rows.filter((r) => r.seat === c))])
     .sort((a, b) => b[1] - a[1])
-  return `<section class="meter">
+  const cloud = Object.values(match().config.models).some((k) => k !== 'local')
+  return `${cloud ? row('本局云端剩余预算', fmt(match().config.credit ?? 10000) + ' Token') : ''}<section class="meter">
  <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${fmt(total(all))}</b></div>
  <div class="numbers"><div>输入<strong>${fmt(sum(all, 'input'))}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
  ${missing ? info(missing + ' 次调用未返回完整用量，合计仅含已知值') : ''}
@@ -743,22 +867,17 @@ function metrics() {
  <div class="axis"><span>${all.length ? stardate(all.at(-1).turn) : '—'}</span><span>${all.length ? stardate(all[0].turn) : '—'}</span></div></section>
  <div class="subhead">帝国用量 ${action('scope', '全部', '', !scope ? 'active' : '')}</div>
  ${breakdown.map(([c, v]) => `<button class="barRow ${scope === c ? 'active' : ''}" style="--c:${color(c)}" data-act="scope" data-key="${c}" title="${esc(label(c))}">${crest(c)}<span>${c} · ${esc(nations()[c].nick || nations()[c].name)}</span><i><b style="width:${(100 * v) / Math.max(breakdown[0][1], 1)}%"></b></i>${fmt(v)}</button>`).join('')}
+ ${all.some((r) => r.thought) ? action('exportThoughts', '导出思考时间线 · JSON', '', 'row') : ''}
  <div class="subhead">调用历史 · ${data.length} ${chosenTurn ? action('pickTurn', stardate(chosenTurn) + ' ×', chosenTurn, 'active') : ''}</div>
  <div class="tabs">${Object.entries({ '': '全部', ...phases, error: '失败' })
    .map(([k, v]) => action('phase', v, k, k === phase ? 'active' : ''))
    .join('')}</div>
- ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败 · ' + (r.input ?? '—') + ' ↑ ' + (r.output ?? '—') + ' ↓' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p><pre>${esc(r.failed || r.response)}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
+ ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败 · ' + (r.input ?? '—') + ' ↑ ' + (r.output ?? '—') + ' ↓' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p>${thoughtText(r)}<pre>${esc(r.failed || r.response || '')}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
 }
 
 let preferences, editingModel
 function preferenceFields() {
-  const ids = [
-    ...new Set(
-      $('modelIds')
-        .value.split(/[\s,，]+/)
-        .filter(Boolean),
-    ),
-  ]
+  const ids = [...new Set(providerModels.filter(Boolean))]
   if (!ids.includes(editingModel)) editingModel = ids[0]
   const box = $('preferences')
   box.hidden = !ids.length
@@ -823,25 +942,110 @@ function preferenceFields() {
     (opts.mode === 'on' || (deep && opts.mode === 'auto')
       ? field('effort', '思考强度', levels, opts.effort)
       : '') +
-    (deep && opts.budget < 8192 && status.error?.includes('length')
+    (match().config.style !== 'eco' && deep && opts.budget < 8192 && status.error?.includes('length')
       ? action('raiseBudget', '上次输出被截断 · 调至 8192 Token', '', 'row')
       : '') +
     info(
-      '按模型保存，继续旧局时生效。' +
+      '「质量优先」与「跟随模型设置」均保留模型的开关、强度和输出上限。' +
         (dash && deep ? '百炼可能不支持关闭思考，建议使用低强度。' : '开关与强度需所选模型支持。'),
     )
+}
+function creditField(current) {
+  const id = current ? 'currentCredit' : 'gameCredit'
+  const value = current ? (match().config.credit ?? 10000) : (draft?.credit ?? 10000)
+  return (
+    `<label class="row">本局剩余预算 · Token<input id="${id}" type="number" min="0" max="1000000" step="1" value="${value}"></label>` +
+    (current ? action('setCredit', '设置剩余预算', '', 'row') : '') +
+    (current && status.talkReserve>value ? info('下一批外交需预留 '+fmt(status.talkReserve)+' Token，当前余额不足，尚未扣费。') : '') +
+    info('按批预留，余额不足自动暂停。续玩不重置，费用以平台为准。')
+  )
+}
+function styleField(id, value) {
+  const modes = {
+    quality: '质量优先 · 精简提示词',
+    eco: '省量 · 关思考 / 上限 256',
+    custom: '跟随模型设置',
+    fast: '极速 · 全程关闭',
+    balanced: '均衡 · 外交关 / 军事低',
+    deep: '深度 · 外交低 / 军事高',
+  }
+  return (
+    '<label class="row">' +
+    (id === 'currentStyle' ? '本局云端推理' : '云端推理') +
+    '<select id="' +
+    id +
+    '">' +
+    Object.entries(modes)
+      .map(([k, v]) => `<option value="${k}" ${k === value ? 'selected' : ''}>${v}</option>`)
+      .join('') +
+    '</select></label>'
+  )
+}
+let providerModels = []
+function renderModelList() {
+  const box = $('modelList')
+  if (!box) return
+  if (!providerModels.length) {
+    box.innerHTML = '<div class="model-empty">暂无模型，请在下方输入或点击拉取</div>'
+    return
+  }
+  box.innerHTML = providerModels
+    .map((id) => {
+      const active = (editingModel || providerModels[0]) === id
+      return (
+        '<div class="model-item' +
+        (active ? ' active' : '') +
+        '">' +
+        '<button type="button" class="model-pick" data-act="pickModel" data-key="' +
+        esc(id) +
+        '" title="' +
+        esc(id) +
+        '"><span>' +
+        esc(id) +
+        '</span></button>' +
+        '<button type="button" class="model-del" data-act="removeModel" data-key="' +
+        esc(id) +
+        '" title="移除此模型" aria-label="移除 ' +
+        esc(id) +
+        '">×</button>' +
+        '</div>'
+      )
+    })
+    .join('')
+}
+function addProviderModel(raw) {
+  const added = String(raw || '')
+    .split(/[\s,，]+/)
+    .filter(Boolean)
+  let changed = false
+  for (const id of added) {
+    if (!providerModels.includes(id)) {
+      providerModels.push(id)
+      changed = true
+    }
+  }
+  if (added.length && (!editingModel || !providerModels.includes(editingModel))) editingModel = added[0]
+  if (changed || added.length) {
+    renderModelList()
+    preferenceFields()
+  }
 }
 function settings() {
   preferences = Object.assign(
     Object.create(null),
     JSON.parse(JSON.stringify(status.profiles[arg].options || {})),
   )
-  editingModel = Object.values(match().config.models)
-    .find((k) => k.startsWith(arg + '|'))
-    ?.split('|')[1]
-
   const p = status.profiles[arg]
+  providerModels = [...(p.models || [])]
+  editingModel =
+    Object.values(match().config.models)
+      .find((k) => k.startsWith(arg + '|'))
+      ?.split('|')[1] || providerModels[0]
+
   return (
+    (live() && !match().result
+      ? styleField('currentStyle', match().config.style || 'custom') + creditField(true)
+      : '') +
     '<div class="service"><div class="badgeIcon">' +
     icon('settings') +
     '</div><div><small>' +
@@ -868,10 +1072,14 @@ function settings() {
     '<input class="credential" id="secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
     esc(p.hint ? '已保存 ' + p.hint + '，留空沿用' : '粘贴此平台的 API Key') +
     '">' +
-    '<label class="field" for="modelIds">模型 ID</label>' +
-    '<textarea class="credential" id="modelIds" rows="3" placeholder="每行一个模型 ID" spellcheck="false">' +
-    esc(p.models.join('\n')) +
-    '</textarea>' +
+    '<div class="field"><span>模型 ID（点击选择）</span><small>' +
+    providerModels.length +
+    ' 个</small></div>' +
+    '<div class="model-list" id="modelList"></div>' +
+    '<div class="model-add">' +
+    '<input class="credential" id="newModelInput" placeholder="输入模型 ID 回车添加" spellcheck="false">' +
+    '<button type="button" data-act="addModel">添加</button>' +
+    '</div>' +
     '<div class="tabs">' +
     action('catalog', '拉取模型') +
     action('test', '测试所选模型') +
@@ -890,13 +1098,12 @@ async function manage(act) {
   const vendor = arg,
     feedback = $('feedback'),
     key = $('secret').value.trim()
-  const models = [
-    ...new Set(
-      $('modelIds')
-        .value.split(/[\s,，]+/)
-        .filter(Boolean),
-    ),
-  ]
+  const pending = $('newModelInput')?.value.trim()
+  if (pending) {
+    addProviderModel(pending)
+    $('newModelInput').value = ''
+  }
+  const models = [...new Set(providerModels.filter(Boolean))]
   if (act === 'test' && !models.length) {
     feedback.textContent = '请先填入模型 ID'
     return
@@ -1013,6 +1220,8 @@ function newGame() {
           '</select></label>',
       )
       .join('') +
+    styleField('gameStyle', draft?.style || 'quality') +
+    creditField(false) +
     '<label class="row">云端并发上限<select id="parallel">' +
     seats
       .map(
@@ -1042,6 +1251,123 @@ function newGame() {
     info('当前对局自动存档，当日结算完成后切换。')
   )
 }
+function renderLegend() {
+  const el = $('diplo-legend')
+  if (!el || !frames.length) return
+  const on = !!galaxy.params.diplomacy
+  const btn = $('diplo-btn')
+  if (btn) btn.classList.toggle('active', on)
+  el.hidden = !on
+  if (!on) return
+  const s = state(),
+    n = s.nations
+  const pairLabel = (p) =>
+    p.length >= 2 ? esc(empireName(p[0], n)) + ' — ' + esc(empireName(p[1], n)) : esc(p)
+  const allies = (s.allies || []).map((p) => '<div><i class="ally"></i>' + pairLabel(p) + '</div>')
+  const wars = (s.wars || []).map((p) => '<div><i class="war"></i>' + pairLabel(p) + '</div>')
+  el.innerHTML =
+    '<div class="dl-head"><span><i class="ally"></i>结盟 ' +
+    allies.length +
+    '</span><span><i class="war"></i>交战 ' +
+    wars.length +
+    '</span></div>' +
+    (allies.length || wars.length
+      ? '<div class="dl-list">' + allies.join('') + wars.join('') + '</div>'
+      : '<div class="dl-empty">暂无结盟或交战</div>')
+}
+let rankSort = 'score'
+function leaderboard() {
+  const s = state(),
+    n = s.nations,
+    totalStars = Math.max(s.stars.length, 1)
+  const tabs = [
+    ['score', '综合'],
+    ['stars', '星系'],
+    ['ships', '舰队'],
+    ['income', '产能'],
+    ['tech', '科技'],
+  ]
+  const rows = Object.keys(n).map((c) => {
+    const k = n[c]
+    const stars = stats(s, c)
+    const ships = s.ships.filter((x) => x.of === c).length
+    const income = (k.income || []).reduce((a, b) => a + b, 0)
+    const bank = (k.bank || []).reduce((a, b) => a + b, 0)
+    const tech = Object.keys(k.tech || {}).length
+    const allies = (s.allies || []).filter((p) => p.includes(c)).length
+    const wars = (s.wars || []).filter((p) => p.includes(c)).length
+    const score = k.dead ? 0 : stars * 100 + ships * 15 + income * 6 + tech * 25 + bank
+    return { c, k, stars, ships, income, bank, tech, allies, wars, score }
+  })
+  rows.sort((a, b) => Number(!!a.k.dead) - Number(!!b.k.dead) || b[rankSort] - a[rankSort])
+  const peak = Math.max(rows[0]?.[rankSort] || 0, 1)
+  const valText = (r) =>
+    rankSort === 'stars'
+      ? r.stars + ' / ' + totalStars
+      : rankSort === 'ships'
+        ? r.ships + ' 艘'
+        : rankSort === 'income'
+          ? '+' + r.income
+          : rankSort === 'tech'
+            ? r.tech + ' 项'
+            : String(r.score)
+  return (
+    '<div class="tabs">' +
+    tabs.map(([k, label]) => action('rankSort', label, k, rankSort === k ? 'active' : '')).join('') +
+    '</div>' +
+    rows
+      .map((r, i) => {
+        const w = Math.round((100 * r[rankSort]) / peak)
+        const badges = r.k.dead
+          ? '<i class="rb-dead">已覆灭</i>'
+          : (r.allies ? '<i class="rb-ally">盟' + r.allies + '</i>' : '') +
+            (r.wars ? '<i class="rb-war">战' + r.wars + '</i>' : '')
+        const model = r.k.prefix
+          ? r.k.prefix
+              .split('/')
+              .pop()
+              .replace(/^[^:\s]+:/, '')
+          : ''
+        return (
+          '<button class="rank-row ' +
+          (r.k.dead ? 'dead' : '') +
+          '" style="--c:' +
+          color(r.c) +
+          '" data-act="nation" data-key="' +
+          r.c +
+          '">' +
+          '<span class="rank-num' +
+          (i === 0 && !r.k.dead ? ' top' : '') +
+          '">' +
+          (i + 1) +
+          '</span>' +
+          crest(r.c) +
+          '<span class="rank-main"><strong>' +
+          esc(empireName(r.c, n)) +
+          badges +
+          '</strong>' +
+          '<small>' +
+          esc(model ? model + ' · ' : '') +
+          r.stars +
+          '星 · ' +
+          r.ships +
+          '舰 · +' +
+          r.income +
+          '产 · ' +
+          r.tech +
+          '科</small>' +
+          '<span class="rank-bar"><b style="width:' +
+          w +
+          '%"></b></span></span>' +
+          '<span class="rank-val">' +
+          valText(r) +
+          '</span></button>'
+        )
+      })
+      .join('') +
+    '<p class="hint">综合 = 星系×100 + 舰艇×15 + 产能×6 + 科技×25 + 资源×1</p>'
+  )
+}
 function drawPanel() {
   const top = $('body').scrollTop
   const expanded = $('body').querySelector('details[open]')
@@ -1053,6 +1379,19 @@ function drawPanel() {
   } else if (panel === 'providers') {
     title = '模型提供商'
     html = settings()
+  }
+  if (panel === 'thought') {
+    title = label(arg)
+    html =
+      seatThoughts(arg)
+        .map(
+          (r) =>
+            thoughtText(r) +
+            '<pre class="thoughtText decision">' +
+            esc(r.failed || r.response || '') +
+            '</pre>',
+        )
+        .join('') || info('当日无思考记录')
   }
   if (panel === 'nation') {
     title = label(arg)
@@ -1071,6 +1410,10 @@ function drawPanel() {
     html = newGame()
   }
   $('drawer').dataset.panel = panel
+  if (panel === 'rank') {
+    title = '帝国排行榜 · ' + stardate(at)
+    html = leaderboard()
+  }
   if (panel === 'usage') {
     title = 'AI 调用与用量'
     html = metrics()
@@ -1164,12 +1507,13 @@ function drawPanel() {
       section('操作') +
       '<p>拖动平移，滚轮或双指缩放，右键拖动旋转。点击星系深入观察。点击国徽查看战略、科技与军令。</p><p>空格播放或暂停，方向键逐日查看，Esc 关闭面板或回到全景。右下角的跟随按钮可自动追踪战事。</p>' +
       section('对局时间') +
-      '<p>星历从 2200.01.01 开始，每月 30 天，每年 12 个月。拖动时间轴可回看已结算的战局，后台继续运行。实时暂停在当日结算后生效。倍速影响动画与回放，实时推进受模型推理速度限制。</p>' +
+      '<p>星历从 2200.01.01 开始，每月 30 天，每年 12 个月。拖动时间轴可回看已结算的战局，后台继续运行。暂停后不再派发新云端请求，已发请求仍会计费。倍速影响动画与回放，实时推进受模型推理速度限制。</p>' +
       section('战局规则') +
-      '<p>每天先谈判，再同时下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每天沿一条航道移动，进入非盟友领地即交战。与首都断开补给的星系暂停生产。</p>'
+      '<p>纯云端省量模式合并外交与军令，普通来信次日回复，收到正式报价可当日确认。其他模式先谈判再下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每天沿一条航道移动，进入非盟友领地即交战。与首都断开补给的星系暂停生产。</p>'
   }
   $('heading').querySelector('h2').textContent = title
   $('body').innerHTML = html
+  if ($('modelList')) renderModelList()
   if ($('preferences')) preferenceFields()
   if (expanded) {
     const target = $('body').querySelector(
@@ -1183,6 +1527,7 @@ function drawPanel() {
 async function toggle() {
   if (replay) {
     replay = false
+    refreshThoughts()
     transport()
     return
   }
@@ -1248,6 +1593,15 @@ document.addEventListener('change', (e) => {
       field.disabled = field.parentElement.hidden = i >= count
     })
   }
+  if (e.target.id === 'currentStyle') {
+    const field = e.target
+    field.disabled = true
+    control('style', { style: field.value }).then((ok) => {
+      field.disabled = false
+      if (!ok) field.value = match().config.style || 'custom'
+      else error(status.busy ? '已保存 · 下一日生效' : '本局推理模式已保存')
+    })
+  }
   if (e.target.id === 'preferenceModel') {
     editingModel = e.target.value
     preferenceFields()
@@ -1258,11 +1612,8 @@ document.addEventListener('change', (e) => {
   }
   if (e.target.id === 'vendor') open('providers', e.target.value)
   if (e.target.id === 'available' && e.target.value) {
-    $('modelIds').value = [
-      ...new Set([...$('modelIds').value.trim().split(/\s+/), e.target.value].filter(Boolean)),
-    ].join('\n')
+    addProviderModel(e.target.value)
     e.target.value = ''
-    preferenceFields()
   }
   if (e.target.id === 'pair') {
     correspondents = e.target.value
@@ -1302,10 +1653,64 @@ document.addEventListener('click', async (e) => {
     open('usage')
     scope = key
   }
+  if (act === 'setCredit') {
+    const field = $('currentCredit')
+    if (!field.value || !field.checkValidity()) return error('请输入 0 至 1000000 的整数')
+    const credit = Number(field.value)
+    if (
+      credit > (match().config.credit ?? 10000) &&
+      !confirm('将本局剩余云端预算设为 ' + fmt(credit) + ' Token，继续运行会产生 API 费用。确认调整？')
+    )
+      return
+    if (await control('credit', { credit })) error('本局剩余预算已设为 ' + fmt(credit) + ' Token')
+    return
+  }
   if (act === 'raiseBudget') {
     $('budget').value = '8192'
     preferences[editingModel].budget = 8192
     preferenceFields()
+  }
+  if (act === 'thought') return open('thought', key)
+  if (act === 'exportThoughts') {
+    const entries = callRows
+      .filter((r) => r.thought && (!fog || fog === r.seat) && (!scope || scope === r.seat))
+      .reverse()
+      .map((r) => ({ ...r, date: stardate(r.turn), nation: label(r.seat) }))
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(entries, null, 2)], { type: 'application/json' }),
+    )
+    link.download = 'StarOrbit-' + mid + '-thoughts.json'
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+    return
+  }
+  if (act === 'pickModel') {
+    editingModel = key
+    renderModelList()
+    preferenceFields()
+    return
+  }
+  if (act === 'removeModel') {
+    providerModels = providerModels.filter((m) => m !== key)
+    if (editingModel === key) editingModel = providerModels[0]
+    renderModelList()
+    preferenceFields()
+    return
+  }
+  if (act === 'addModel') {
+    const inp = $('newModelInput')
+    if (inp && inp.value.trim()) {
+      addProviderModel(inp.value)
+      inp.value = ''
+      inp.focus()
+    }
+    return
+  }
+  if (act === 'diplomacy') {
+    galaxy.params.diplomacy = !galaxy.params.diplomacy
+    renderLegend()
+    return
   }
   if (act === 'nation') {
     open('nation', key)
@@ -1320,6 +1725,11 @@ document.addEventListener('click', async (e) => {
     fog = key
     close()
     render(false)
+  }
+  if (act === 'rankSort') {
+    rankSort = key
+    drawPanel()
+    return
   }
   if (act === 'filter') {
     filter = key
@@ -1344,13 +1754,19 @@ document.addEventListener('click', async (e) => {
   if (act === 'start') {
     const seed = Number($('seed').value),
       models = Object.fromEntries(newIds().map((c) => [c, $('model' + c).value]))
+    if (!$('gameCredit').value || !$('gameCredit').checkValidity())
+      return error('请输入 0 至 1000000 的整数预算')
     if (!Number.isInteger(seed) || seed <= 0 || seed > 2147483647) {
       error('请输入有效的星图种子')
       return
     }
     if (
       Object.values(models).some((k) => k !== 'local') &&
-      !confirm('将持续向所选云模型发送本国情报并产生 API 费用。开始对局？')
+      !confirm(
+        '本局云端预算 ' +
+          fmt(+$('gameCredit').value) +
+          ' Token。输入按估算预留，实际收费以平台为准。开始对局？',
+      )
     )
       return
     loading = true
@@ -1360,6 +1776,8 @@ document.addEventListener('click', async (e) => {
         seed,
         config: {
           models,
+          credit: +$('gameCredit').value,
+          style: $('gameStyle').value,
           parallel: +$('parallel').value,
           width: +$('width').value,
           limit: +$('limit').value,
@@ -1377,13 +1795,16 @@ document.addEventListener('click', async (e) => {
     await sync(+key)
     close()
     replay = act === 'replay'
+    last = performance.now()
     go(replay ? 0 : latest())
   }
   if (act === 'resume') {
     const m = status.matches.find((m) => m.id === +key)
     if (
       Object.values(m.config.models).some((k) => k !== 'local') &&
-      !confirm('将恢复付费云模型调用，确定继续？')
+      !confirm(
+        '本局云端预算剩余 ' + fmt(m.config.credit ?? 10000) + ' Token。将恢复付费调用，确定继续？',
+      )
     )
       return
     if (await control('resume', { target: +key })) {
@@ -1393,7 +1814,16 @@ document.addEventListener('click', async (e) => {
   }
 })
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input,select,textarea')) return
+  if (e.target.matches('input,select,textarea')) {
+    if (e.target.id === 'newModelInput' && e.key === 'Enter') {
+      e.preventDefault()
+      if (e.target.value.trim()) {
+        addProviderModel(e.target.value)
+        e.target.value = ''
+      }
+    }
+    return
+  }
   if (e.key === 'Escape') {
     if (panel) close()
     else $('home').click()
@@ -1408,11 +1838,16 @@ window.addEventListener('keydown', (e) => {
 })
 let last = 0
 setInterval(() => {
-  if (!replay || performance.now() - last < 5500 / speed) return
+  if (!replay) return
+  if (performance.now() - last < 5500 / speed) {
+    refreshThoughts()
+    return
+  }
   last = performance.now()
   if (at < latest()) go(at + 1, true)
   if (at === latest()) {
     replay = false
+    refreshThoughts()
     transport()
   }
 }, 100)
@@ -1449,5 +1884,9 @@ if (frame() && (query.has('turn') || query.has('replay'))) {
   }
 }
 setInterval(() => {
-  if (!syncing && !loading) sync()
-}, 1300)
+  if (!syncing && !loading && (status?.busy || performance.now() - lastSync > 1200)) {
+    lastSync = performance.now()
+    sync()
+  }
+}, 250)
+let lastSync = 0

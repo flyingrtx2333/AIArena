@@ -6,6 +6,7 @@
     <link rel="icon" href="/mark.svg" />
     <title>星海博弈 · 银河观测台</title>
     <link rel="stylesheet" href="/skin.css" />
+    <link rel="stylesheet" href="/thoughts.css" />
   </head>
   <body>
     <main id="sky" aria-label="三维星图">
@@ -24,6 +25,7 @@
       </button>
       <div id="nations"></div>
       <nav id="nav">
+        <button data-open="rank" data-icon="rank" title="帝国排行榜">排行</button>
         <button data-open="usage" data-icon="usage" title="AI 调用与用量">用量</button>
         <button data-act="providers" data-icon="settings" title="模型设置">模型设置</button>
         <button data-open="mail" data-icon="mail">外交</button
@@ -31,12 +33,15 @@
         ><button data-open="archive" data-icon="archive">对局</button>
       </nav>
     </header>
+    <div id="thoughts"></div>
     <div id="views">
       <button data-open="fog" id="vision"></button
+      ><button id="diplo-btn" data-act="diplomacy" title="外交模式地图">外交</button
       ><button data-open="atlas" title="星系图鉴" data-icon="atlas">图鉴</button
       ><button data-open="layers" title="图层" data-icon="layers"></button
       ><button data-open="rules" title="规则与操作" data-icon="help"></button>
     </div>
+    <div id="diplo-legend" hidden></div>
     <button id="fresh" data-open="new" data-icon="plus">新对局</button>
     <div id="result" hidden></div>
     <section id="feed" aria-label="近期事件"></section>
