@@ -51,4 +51,7 @@
 !/README.md
 !/LICENSE
 !/preview.png
+!/docs/
+!/docs/screenshots/
+!/docs/screenshots/*.webp
 !/requirements-mlx.txt
