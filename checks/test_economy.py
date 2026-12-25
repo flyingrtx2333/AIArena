@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 class Economy(unittest.TestCase):
-    def test_cost_guard_and_resume(self):
+    def test_unlimited_cloud_and_resume(self):
         script = r"""
 import threading,time
 from unittest.mock import patch
@@ -19,7 +19,7 @@ name="dashscope:deepseek-v4.1-flash-1017"
 key="flyingrtx|"+name
 s.MODELS[key]=name
 connections.profiles["flyingrtx"]={"token":"fake-secret-123","models":[name],"options":{name:{"budget":16384}}}
-config={"models":{c:key for c in "ABC"},"style":"eco","limit":72,"credit":2000}
+config={"models":{c:key for c in "ABC"},"style":"eco","limit":72,"credit":0}
 mid=archive.create(123,config)
 archive.select(mid)
 def step():
@@ -28,8 +28,6 @@ def step():
         if not s.status["running"] and not s.status["busy"]:return
         time.sleep(.01)
     raise AssertionError("supervisor stalled")
-def funds(value):
-    with s.lock:s.control({"action":"credit","id":mid,"credit":value})
 def reply(p,token,body,publish=None):
     assert body["reasoning_effort"] == "none"
     assert "enable_thinking" not in body and "thinking" not in body
@@ -45,11 +43,7 @@ def reply(p,token,body,publish=None):
 with patch("connections.call",side_effect=reply) as api:
     threading.Thread(target=s.loop,daemon=True).start()
     step()
-    assert api.call_count==0 and "预算" in s.status["error"],s.status
-    funds(10000)
-    step()
     assert api.call_count==4 and not s.status["error"],s.status
-    assert archive.config(mid)["credit"]==9520
     state=archive.frame(mid,1)["state"]
     assert "AB" in state["allies"]
     assert len([e for e in state["events"] if e["kind"]=="mail"])==1
@@ -57,14 +51,13 @@ with patch("connections.call",side_effect=reply) as api:
     with archive.db:
         for c in "AB":archive.record(mid,2,c,"joint",key,{"text":"待"})
     step()
-    assert api.call_count==5 and archive.config(mid)["credit"]==9400,s.status
+    assert api.call_count==5 and not s.status["error"],s.status
     assert archive.frame(mid,2)["state"]["turn"]==2
+    # Config without any credit field also runs without pausing.
+    archive.update_config(mid, credit=None)
     api.side_effect=lambda *args:{"choices":[{"message":{"content":"待"}}]}
     step()
-    assert api.call_count==8 and archive.config(mid)["credit"]<8500
-    funds(0)
-    step()
-    assert api.call_count==8 and archive.config(mid)["credit"]==0
+    assert api.call_count==8 and not s.status["error"],s.status
 """
         subprocess.run(
             [sys.executable, "-c", script],

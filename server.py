@@ -38,15 +38,6 @@ def style(value):
     return value
 
 
-DEFAULT_CREDIT = 10000
-
-
-def credit(value):
-    if type(value) is not int or not 0 <= value <= 1000000:
-        raise ValueError("请输入 0 至 1000000 的云端 Token 余额")
-    return value
-
-
 def control(body):
     action = body["action"]
     mid = archive.active_id()
@@ -57,12 +48,6 @@ def control(body):
     elif action == "style":
         with archive.db:
             archive.update_config(mid, style=style(body["style"]))
-    elif action == "credit":
-        if status["busy"] or status["running"]:
-            raise ValueError("请暂停并等待在途请求完成")
-        with archive.db:
-            archive.update_config(mid, credit=credit(body["credit"]))
-        status["error"] = ""
     elif action == "speed":
         if body["speed"] not in [0.5, 1, 2, 4]:
             raise ValueError("无效速度")
@@ -75,7 +60,6 @@ def control(body):
             conf = {
                 "models": data["models"],
                 "style": style(data.get("style", "quality")),
-                "credit": credit(data.get("credit", DEFAULT_CREDIT)),
                 "width": data.get("width", 6),
                 "parallel": data.get("parallel", 8),
                 "limit": data["limit"],
@@ -149,28 +133,17 @@ def configure_inference(mid, match, s):
                     k: v for k, v in row.items() if k != "timing"
                 }
 
-    reservations = {}
-
-    def available():
+    def ensure_active():
         if not status["running"] or archive.active_id() != mid:
             raise ValueError("已停止派发新请求，继续时复用已完成的云端决策")
-        return archive.config(mid).get("credit", DEFAULT_CREDIT)
 
     def preflight(costs):
         with lock:
-            left = available()
-            if sum(costs.values()) > left:
-                raise ValueError(
-                    f"本局预算剩 {left:,}，本批需预留 {sum(costs.values()):,} Token，已停止派发。请检查模型单次上限及本局剩余预算"
-                )
+            ensure_active()
 
     def reserve(c, cost):
-        with lock, archive.db:
-            left = available()
-            if cost > left:
-                raise ValueError("云端预算不足，已停止派发")
-            archive.update_config(mid, credit=left - cost)
-            reservations[c] = cost
+        with lock:
+            ensure_active()
 
     ai.preflight = preflight
     ai.reserve = reserve
@@ -180,15 +153,6 @@ def configure_inference(mid, match, s):
     def log_call(c, model, response, error):
         with lock, archive.db:
             phase = ai.phase
-            reserved = reservations.pop(c, 0)
-            counts = [response.get("input"), response.get("output")]
-            if (
-                reserved
-                and all(type(x) is int and x >= 0 for x in counts)
-                and sum(counts) > 0
-            ):
-                left = archive.config(mid)["credit"]
-                archive.update_config(mid, credit=max(0, left + reserved - sum(counts)))
             row = active.pop(c, None)
             if row:
                 status.get("streams", {}).pop(c, None)
@@ -315,29 +279,6 @@ class HTTP(BaseHTTPRequestHandler):
                     spectator=role != "owner",
                 )
                 current = next(m for m in data["matches"] if m["id"] == data["id"])
-                config = current["config"]
-                if (
-                    role == "owner"
-                    and not status["busy"]
-                    and not status["running"]
-                    and not current["result"]
-                    and config.get("style") == "quality"
-                ):
-                    mid = current["id"]
-                    state = archive.frame(mid, current["latest"])["state"]
-                    ready = archive.pending_phase(mid, state, config, "talk")
-                    if not archive.pending_phase(mid, state, config, "joint"):
-                        adapter = Inference()
-                        data["talkReserve"] = sum(
-                            adapter.reservation(
-                                talk_prompt(state, c, True),
-                                adapter.options(key)["budget"],
-                            )
-                            for c, key in config["models"].items()
-                            if key != "local"
-                            and c not in ready
-                            and not state["nations"][c]["dead"]
-                        )
                 if not current["latest"] and current["usage"]["count"]:
                     initial = archive.frame(current["id"], 0)["state"]
                     saved = archive.pending_talk(

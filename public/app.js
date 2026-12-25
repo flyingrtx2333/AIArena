@@ -326,9 +326,7 @@ function transport() {
       : state().result
         ? '已结束'
         : status.error
-          ? status.error.includes('预算剩')
-            ? '预算暂停'
-            : '推理中断'
+          ? '推理中断'
           : status.busy
             ? status.running
               ? status.phase
@@ -336,14 +334,6 @@ function transport() {
             : playing
               ? '运行中'
               : '已暂停'
-  if (
-    onAir &&
-    !match().result &&
-    Object.values(match().config.models).some((k) => k !== 'local') &&
-    !status.running &&
-    !status.busy
-  )
-    $('state').textContent += ' · 余 ' + fmt(match().config.credit ?? 10000)
   if (at >= 30) $('state').textContent += ' · 加时'
   $('scrub').setAttribute('aria-valuetext', stardate(at))
   $('scrub').title = stardate(at) + ' / ' + stardate(latest())
@@ -502,7 +492,6 @@ function open(name, value) {
       count: +$('count').value,
       width: +$('width').value,
       seed: $('seed').value,
-      credit: +$('gameCredit').value,
       style: $('gameStyle').value,
       parallel: +$('parallel').value,
       limit: +$('limit').value,
@@ -852,8 +841,7 @@ function metrics() {
   const breakdown = (fog ? [fog] : ids)
     .map((c) => [c, total(rows.filter((r) => r.seat === c))])
     .sort((a, b) => b[1] - a[1])
-  const cloud = Object.values(match().config.models).some((k) => k !== 'local')
-  return `${cloud ? row('本局云端剩余预算', fmt(match().config.credit ?? 10000) + ' Token') : ''}<section class="meter">
+  return `<section class="meter">
  <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${fmt(total(all))}</b></div>
  <div class="numbers"><div>输入<strong>${fmt(sum(all, 'input'))}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
  ${missing ? info(missing + ' 次调用未返回完整用量，合计仅含已知值') : ''}
@@ -950,16 +938,6 @@ function preferenceFields() {
         (dash && deep ? '百炼可能不支持关闭思考，建议使用低强度。' : '开关与强度需所选模型支持。'),
     )
 }
-function creditField(current) {
-  const id = current ? 'currentCredit' : 'gameCredit'
-  const value = current ? (match().config.credit ?? 10000) : (draft?.credit ?? 10000)
-  return (
-    `<label class="row">本局剩余预算 · Token<input id="${id}" type="number" min="0" max="1000000" step="1" value="${value}"></label>` +
-    (current ? action('setCredit', '设置剩余预算', '', 'row') : '') +
-    (current && status.talkReserve>value ? info('下一批外交需预留 '+fmt(status.talkReserve)+' Token，当前余额不足，尚未扣费。') : '') +
-    info('按批预留，余额不足自动暂停。续玩不重置，费用以平台为准。')
-  )
-}
 function styleField(id, value) {
   const modes = {
     quality: '质量优先 · 精简提示词',
@@ -1044,7 +1022,7 @@ function settings() {
 
   return (
     (live() && !match().result
-      ? styleField('currentStyle', match().config.style || 'custom') + creditField(true)
+      ? styleField('currentStyle', match().config.style || 'custom')
       : '') +
     '<div class="service"><div class="badgeIcon">' +
     icon('settings') +
@@ -1221,7 +1199,6 @@ function newGame() {
       )
       .join('') +
     styleField('gameStyle', draft?.style || 'quality') +
-    creditField(false) +
     '<label class="row">云端并发上限<select id="parallel">' +
     seats
       .map(
@@ -1653,18 +1630,6 @@ document.addEventListener('click', async (e) => {
     open('usage')
     scope = key
   }
-  if (act === 'setCredit') {
-    const field = $('currentCredit')
-    if (!field.value || !field.checkValidity()) return error('请输入 0 至 1000000 的整数')
-    const credit = Number(field.value)
-    if (
-      credit > (match().config.credit ?? 10000) &&
-      !confirm('将本局剩余云端预算设为 ' + fmt(credit) + ' Token，继续运行会产生 API 费用。确认调整？')
-    )
-      return
-    if (await control('credit', { credit })) error('本局剩余预算已设为 ' + fmt(credit) + ' Token')
-    return
-  }
   if (act === 'raiseBudget') {
     $('budget').value = '8192'
     preferences[editingModel].budget = 8192
@@ -1754,21 +1719,10 @@ document.addEventListener('click', async (e) => {
   if (act === 'start') {
     const seed = Number($('seed').value),
       models = Object.fromEntries(newIds().map((c) => [c, $('model' + c).value]))
-    if (!$('gameCredit').value || !$('gameCredit').checkValidity())
-      return error('请输入 0 至 1000000 的整数预算')
     if (!Number.isInteger(seed) || seed <= 0 || seed > 2147483647) {
       error('请输入有效的星图种子')
       return
     }
-    if (
-      Object.values(models).some((k) => k !== 'local') &&
-      !confirm(
-        '本局云端预算 ' +
-          fmt(+$('gameCredit').value) +
-          ' Token。输入按估算预留，实际收费以平台为准。开始对局？',
-      )
-    )
-      return
     loading = true
     transport()
     if (
@@ -1776,7 +1730,6 @@ document.addEventListener('click', async (e) => {
         seed,
         config: {
           models,
-          credit: +$('gameCredit').value,
           style: $('gameStyle').value,
           parallel: +$('parallel').value,
           width: +$('width').value,
@@ -1799,14 +1752,6 @@ document.addEventListener('click', async (e) => {
     go(replay ? 0 : latest())
   }
   if (act === 'resume') {
-    const m = status.matches.find((m) => m.id === +key)
-    if (
-      Object.values(m.config.models).some((k) => k !== 'local') &&
-      !confirm(
-        '本局云端预算剩余 ' + fmt(m.config.credit ?? 10000) + ' Token。将恢复付费调用，确定继续？',
-      )
-    )
-      return
     if (await control('resume', { target: +key })) {
       close()
       go(latest())
