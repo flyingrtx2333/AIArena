@@ -51,12 +51,15 @@ def control(body):
             conf = {
                 "models": data["models"],
                 "width": data.get("width", 6),
+                "parallel": data.get("parallel", 8),
                 "limit": data["limit"],
             }
             if set(conf["models"]) != set(roster(len(conf["models"]))) or any(
                 v not in MODELS for v in conf["models"].values()
             ):
                 raise ValueError("模型配置不可用")
+            if type(conf["parallel"]) is not int or not 1 <= conf["parallel"] <= 8:
+                raise ValueError("云端并发上限须为 1 至 8")
             if conf["limit"] not in [48, 64, 72, 96, 128, 192, 256]:
                 raise ValueError("不支持的预算")
             if not 0 < int(body["seed"]) < 2**31:
@@ -121,6 +124,7 @@ def loop():
                         int(time.time()),
                     )
 
+            ai.parallel = match["config"].get("parallel", 8)
             ai.log = log_call
             state, trace = turn(s, match["config"], ai, report)
             elapsed = time.monotonic() - begin

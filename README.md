@@ -18,6 +18,8 @@ python3 server.py
 
 内置 FlyingRTX、腾讯云 TokenHub、TokenHub.com、阿里百炼、OpenAI、DeepSeek 和 OpenRouter。也可以设置环境变量 `ORBIT_URL`（完整聊天端点）、`ORBIT_API_KEY` 和 `ORBIT_MODEL` 使用自定义兼容接口。原生 Anthropic Messages 使用 `ANTHROPIC_MODEL` 与 `ANTHROPIC_API_KEY`。
 
+**云端并发**　新对局可设置 1–8 个并发请求，默认 8，旧存档也默认 8。同一阶段各国独立请求，可混用不同平台和模型。并发额度按整局共享，本地 MLX 可同时运行。所有外交回复齐备后再发出军令请求。平台限流时可在新局调低上限。失败后停止派发排队中的云端请求，等待已发请求完成并暂停结算。重新开始当日决策可能重复计费。
+
 **费用**　测试模型和开局会请求对应平台。每天对每个存活帝国分别调用外交和军令，必要时会纠错。单次生成上限不限制总消费。关闭浏览器后比赛仍会运行，暂停在当日结算后生效。
 
 ### 本地推理（可选）

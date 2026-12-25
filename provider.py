@@ -6,7 +6,9 @@ import subprocess
 import sys
 import time
 import urllib.request
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+from threading import Event
 
 import connections
 
@@ -74,6 +76,7 @@ def remote(key, prompt, limit):
 class Inference:
     def __init__(self):
         self.worker = None
+        self.parallel = 8
         self.log = lambda *args: None
 
     def stop(self):
@@ -84,6 +87,61 @@ class Inference:
 
     def batch(self, requests, models, limit, spec):
         local = [c for c in requests if models[c] == "local"]
+        cloud = [c for c in requests if models[c] != "local"]
+        if not cloud:
+            return self.run_local(local, requests, models, limit, spec)
+
+        # MLX gets one serial lane. Submit only as many HTTP requests as
+        # allowed, so failures leave no queue of additional billable work.
+        out = {}
+        slots = min(self.parallel, len(cloud))
+        pending = iter(cloud)
+        failed = Event()
+        with ThreadPoolExecutor(max_workers=slots + bool(local)) as pool:
+
+            def submit(c):
+                return pool.submit(
+                    self.run_remote, c, models[c], requests[c], limit, failed
+                )
+
+            jobs = {submit(next(pending)) for _ in range(slots)}
+            local_job = None
+            if local:
+                local_job = pool.submit(
+                    self.run_local, local, requests, models, limit, spec
+                )
+                jobs.add(local_job)
+            while jobs:
+                done, jobs = wait(jobs, return_when=FIRST_COMPLETED)
+                # Propagate failures before refilling. Exiting the pool waits
+                # for all in-flight requests and their accounting callbacks.
+                for job in done:
+                    out.update(job.result())
+                for job in done:
+                    if job is not local_job and not failed.is_set():
+                        c = next(pending, None)
+                        if c is not None:
+                            jobs.add(submit(c))
+        # Network timing must never decide diplomatic message order.
+        return {c: out[c] for c in requests}
+
+    def run_remote(self, c, key, prompt, limit, failed):
+        start = time.monotonic()
+        try:
+            reply = remote(key, prompt, limit)
+        except Exception as exc:
+            failed.set()
+            self.log(
+                c,
+                key,
+                {"seconds": round(time.monotonic() - start, 2)},
+                type(exc).__name__,
+            )
+            raise
+        self.log(c, key, reply, "")
+        return {c: reply}
+
+    def run_local(self, local, requests, models, limit, spec):
         out = {}
         if local:
             if not self.worker or self.worker.poll() is not None:
@@ -117,20 +175,7 @@ class Inference:
                 for c, reply in zip(group, results, strict=True):
                     out[c] = reply
                     self.log(c, models[c], reply, "")
-        for c, p in requests.items():
-            if c not in local:
-                start = time.monotonic()
-                try:
-                    out[c] = remote(models[c], p, limit)
-                except Exception as e:
-                    self.log(
-                        c,
-                        models[c],
-                        {"seconds": round(time.monotonic() - start, 2)},
-                        type(e).__name__,
-                    )
-                    raise
-                self.log(c, models[c], out[c], "")
+
         return out
 
     def local_batch(self, group, requests, limit, spec):

@@ -436,6 +436,7 @@ function open(name, value) {
       count: +$('count').value,
       width: +$('width').value,
       seed: $('seed').value,
+      parallel: +$('parallel').value,
       limit: +$('limit').value,
       models: Object.fromEntries(seats.map((c) => [c, $('model' + c).value])),
     }
@@ -916,6 +917,18 @@ function newGame() {
           '</select></label>',
       )
       .join('') +
+    '<label class="row">云端并发上限<select id="parallel">' +
+    seats
+      .map(
+        (_, i) =>
+          '<option ' +
+          (i + 1 === (draft?.parallel ?? 8) ? 'selected' : '') +
+          '>' +
+          (i + 1) +
+          '</option>',
+      )
+      .join('') +
+    '</select></label>' +
     '<label class="row">单次 token 上限<select id="limit">' +
     [48, 64, 72, 96, 128, 192, 256]
       .map((k) => '<option ' + (k === (draft?.limit ?? 72) ? 'selected' : '') + '>' + k + '</option>')
@@ -1227,7 +1240,12 @@ document.addEventListener('click', async (e) => {
     if (
       await control('new', {
         seed,
-        config: { models, width: +$('width').value, limit: +$('limit').value },
+        config: {
+          models,
+          parallel: +$('parallel').value,
+          width: +$('width').value,
+          limit: +$('limit').value,
+        },
       })
     ) {
       close()

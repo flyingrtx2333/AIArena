@@ -35,7 +35,7 @@ with patch("provider.remote",side_effect=[reply,ValueError("do not save this")])
         pass
 rows=archive.calls(mid)
 assert len(rows)==5
-assert rows[0]['failed']=='ValueError'
+assert sum(r['failed']=='ValueError' for r in rows)==1
 assert "do not save" not in str(rows)
 assert archive.listing()[0]['usage']=={'count':5,'tokens':20,'missing':1}
 with archive.db:
