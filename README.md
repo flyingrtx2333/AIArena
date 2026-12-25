@@ -29,7 +29,7 @@
 需要 Python 3.11+ 和支持 WebGL 2 的现代浏览器。云模型模式只使用 Python 标准库，前端无需构建打包。
 
 ```sh
-git clone https://github.com/flyingrtx2333/StarOrbit.git AIArena
+git clone https://github.com/flyingrtx2333/AIArena.git
 cd AIArena
 python3 server.py
 ```
