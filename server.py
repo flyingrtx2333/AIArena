@@ -251,7 +251,8 @@ class HTTP(BaseHTTPRequestHandler):
                         connections.token_for(p, key),
                         body["model"],
                         "仅回答 OK",
-                        128,
+                        None,
+                        body.get("options", {}).get(body["model"]),
                     )
                     return self.send({"ok": True})
                 if action not in ("save", "remove"):
@@ -260,7 +261,13 @@ class HTTP(BaseHTTPRequestHandler):
                     if status["busy"] or status["running"]:
                         raise ValueError("请先暂停并等待当日结算")
                     old = connections.labels()
-                    connections.save(p, key, body.get("models"), action == "remove")
+                    connections.save(
+                        p,
+                        key,
+                        body.get("models"),
+                        action == "remove",
+                        body.get("options"),
+                    )
                     for k in old:
                         MODELS.pop(k, None)
                     MODELS.update(connections.labels())
@@ -273,7 +280,7 @@ class HTTP(BaseHTTPRequestHandler):
             self.send(
                 {
                     "error": str(e)
-                    if type(e) is ValueError
+                    if type(e) in (ValueError, connections.EmptyReply)
                     else "参数无效或无法保存配置"
                 },
                 400,

@@ -742,10 +742,96 @@ function metrics() {
  <div class="tabs">${Object.entries({ '': '全部', ...phases, error: '失败' })
    .map(([k, v]) => action('phase', v, k, k === phase ? 'active' : ''))
    .join('')}</div>
- ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p><pre>${esc(r.failed || r.response)}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
+ ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败 · ' + (r.input ?? '—') + ' ↑ ' + (r.output ?? '—') + ' ↓' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p><pre>${esc(r.failed || r.response)}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
 }
 
+let preferences, editingModel
+function preferenceFields() {
+  const ids = [
+    ...new Set(
+      $('modelIds')
+        .value.split(/[\s,，]+/)
+        .filter(Boolean),
+    ),
+  ]
+  if (!ids.includes(editingModel)) editingModel = ids[0]
+  const box = $('preferences')
+  box.hidden = !ids.length
+  if (!ids.length) return
+  const opts = preferences[editingModel] ?? { mode: 'auto', effort: 'low', budget: 2048 }
+  preferences[editingModel] = opts
+  const field = (id, title, choices, value) =>
+    '<label class="row">' +
+    title +
+    '<select id="' +
+    id +
+    '">' +
+    choices
+      .map(
+        ([k, v]) =>
+          '<option value="' +
+          esc(k) +
+          '" ' +
+          (k === value ? 'selected' : '') +
+          '>' +
+          esc(v) +
+          '</option>',
+      )
+      .join('') +
+    '</select></label>'
+  const deep = editingModel.toLowerCase().includes('deepseek-v4')
+  const dash = editingModel.startsWith('dashscope:') || arg.startsWith('bailian')
+  const levels = deep
+    ? [
+        ['low', '低'],
+        ['high', '高'],
+        ['max', '最高'],
+      ]
+    : [
+        ['low', '低'],
+        ['medium', '中'],
+        ['high', '高'],
+      ]
+  box.innerHTML =
+    field(
+      'preferenceModel',
+      '配置模型',
+      ids.map((x) => [x, x]),
+      editingModel,
+    ) +
+    field(
+      'budget',
+      '云端单次 Token 上限',
+      [256, 512, 1024, 2048, 4096, 8192, 16384].map((x) => [x, x]),
+      opts.budget,
+    ) +
+    field(
+      'mode',
+      '深度思考',
+      [
+        ['auto', deep ? '自动 · 开启' : '自动'],
+        ['on', '开启'],
+        ['off', '关闭'],
+      ],
+      opts.mode,
+    ) +
+    (opts.mode === 'on' || (deep && opts.mode === 'auto')
+      ? field('effort', '思考强度', levels, opts.effort)
+      : '') +
+    info(
+      '按模型保存，继续旧局时生效。' +
+        (dash && deep ? '百炼可能不支持关闭思考，建议使用低强度。' : '开关与强度需所选模型支持。'),
+    )
+}
 function settings() {
+  preferences = Object.assign(
+    Object.create(null),
+    JSON.parse(JSON.stringify(status.profiles[arg].options || {})),
+  )
+  editingModel = Object.values(match().config.models)
+    .find((k) => k.startsWith(arg + '|'))
+    ?.split('|')[1]
+
   const p = status.profiles[arg]
   return (
     '<div class="service"><div class="badgeIcon">' +
@@ -780,8 +866,9 @@ function settings() {
     '</textarea>' +
     '<div class="tabs">' +
     action('catalog', '拉取模型') +
-    action('test', '测试首个模型') +
+    action('test', '测试所选模型') +
     '</div><select class="credential" hidden id="available"></select>' +
+    '<div id="preferences"></div>' +
     '<div id="feedback" role="status"></div>' +
     action('save', '保存配置', '', 'primary') +
     '<div class="tabs">' +
@@ -822,7 +909,8 @@ async function manage(act) {
       action: act,
       key: act === 'remove' ? '' : key,
       models,
-      model: models[0],
+      model: editingModel || models[0],
+      options: preferences,
     })
     if (!feedback.isConnected) return
     if (act === 'catalog') {
@@ -929,7 +1017,7 @@ function newGame() {
       )
       .join('') +
     '</select></label>' +
-    '<label class="row">单次 token 上限<select id="limit">' +
+    '<label class="row">本地单次 Token 上限<select id="limit">' +
     [48, 64, 72, 96, 128, 192, 256]
       .map((k) => '<option ' + (k === (draft?.limit ?? 72) ? 'selected' : '') + '>' + k + '</option>')
       .join('') +
@@ -1074,6 +1162,7 @@ function drawPanel() {
   }
   $('heading').querySelector('h2').textContent = title
   $('body').innerHTML = html
+  if ($('preferences')) preferenceFields()
   if (expanded) {
     const target = $('body').querySelector(
       expanded.dataset.seq ? 'details[data-seq="' + expanded.dataset.seq + '"]' : 'details',
@@ -1137,6 +1226,9 @@ $('brand').onclick = $('home').onclick = () => {
 }
 $('follow').onclick = () => follow(!auto)
 $('close').onclick = close
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'modelIds') preferenceFields()
+})
 document.addEventListener('change', (e) => {
   if (['count', 'width'].includes(e.target.id)) {
     const count = +$('count').value,
@@ -1148,12 +1240,21 @@ document.addEventListener('change', (e) => {
       field.disabled = field.parentElement.hidden = i >= count
     })
   }
+  if (e.target.id === 'preferenceModel') {
+    editingModel = e.target.value
+    preferenceFields()
+  }
+  if (['mode', 'effort', 'budget'].includes(e.target.id)) {
+    preferences[editingModel][e.target.id] = e.target.id === 'budget' ? +e.target.value : e.target.value
+    if (e.target.id === 'mode') preferenceFields()
+  }
   if (e.target.id === 'vendor') open('providers', e.target.value)
   if (e.target.id === 'available' && e.target.value) {
     $('modelIds').value = [
       ...new Set([...$('modelIds').value.trim().split(/\s+/), e.target.value].filter(Boolean)),
     ].join('\n')
     e.target.value = ''
+    preferenceFields()
   }
   if (e.target.id === 'pair') {
     correspondents = e.target.value

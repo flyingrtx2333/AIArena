@@ -128,15 +128,28 @@ class Inference:
     def run_remote(self, c, key, prompt, limit, failed):
         start = time.monotonic()
         try:
-            reply = remote(key, prompt, limit)
+            budget = (
+                connections.settings(*key.split("|", 1))["budget"]
+                if "|" in key
+                else 2048
+            )
+            reply = remote(key, prompt, budget)
         except Exception as exc:
             failed.set()
+            empty = isinstance(exc, connections.EmptyReply)
+            usage = exc.usage if empty else {}
             self.log(
                 c,
                 key,
-                {"seconds": round(time.monotonic() - start, 2)},
-                type(exc).__name__,
+                {
+                    "seconds": round(time.monotonic() - start, 2),
+                    "input": usage.get("prompt_tokens"),
+                    "output": usage.get("completion_tokens"),
+                },
+                str(exc) if empty else type(exc).__name__,
             )
+            if empty:
+                raise ValueError(f"{c} · {key} · {exc}") from None
             raise
         self.log(c, key, reply, "")
         return {c: reply}

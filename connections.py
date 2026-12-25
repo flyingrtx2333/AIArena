@@ -42,6 +42,7 @@ def public():
             "label": label,
             "url": url,
             "models": item.get("models", []),
+            "options": item.get("options", {}),
             "hint": "••••" + item["token"][-4:] if item else "",
         }
     return result
@@ -64,7 +65,26 @@ def token_for(p, value):
     return key
 
 
-def save(p, key, models, remove=False):
+def options(value=None):
+    value = value or {}
+    budget = value.get("budget", 2048)
+    mode = value.get("mode", "auto")
+    effort = value.get("effort", "low")
+    if (
+        type(budget) is not int
+        or budget not in (256, 512, 1024, 2048, 4096, 8192, 16384)
+        or mode not in ("auto", "on", "off")
+        or effort not in ("low", "medium", "high", "max")
+    ):
+        raise ValueError("推理参数无效")
+    return {"budget": budget, "mode": mode, "effort": effort}
+
+
+def settings(p, model):
+    return options(profiles.get(p, {}).get("options", {}).get(model))
+
+
+def save(p, key, models, remove=False, preferences=None):
     if p not in PRESETS:
         raise ValueError("未知平台")
     data = profiles.copy()
@@ -78,7 +98,13 @@ def save(p, key, models, remove=False):
             or not all(VALID.fullmatch(m) and token not in m for m in models)
         ):
             raise ValueError("请填入 1 至 32 个有效模型 ID")
-        data[p] = {"token": token, "models": list(dict.fromkeys(models))}
+        data[p] = {
+            "token": token,
+            "models": list(dict.fromkeys(models)),
+            "options": {
+                m: options((preferences or {}).get(m, settings(p, m))) for m in models
+            },
+        }
     FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=FILE.parent, delete=False) as f:
         json.dump(data, f)
@@ -139,20 +165,72 @@ def catalog(p, key):
     return items
 
 
-def chat(p, token, model, prompt, limit):
+class EmptyReply(ValueError):
+    def __init__(self, choice, usage, limit):
+        self.usage = usage
+        reason = choice.get("finish_reason")
+        if reason not in (
+            "stop",
+            "length",
+            "content_filter",
+            "tool_calls",
+            "max_tokens",
+        ):
+            reason = "unknown"
+        details = usage.get("completion_tokens_details") or {}
+        count = details.get("reasoning_tokens")
+        note = (
+            f"推理 {count} tokens"
+            if type(count) is int
+            else (
+                "有推理内容"
+                if choice.get("message", {}).get("reasoning_content")
+                else "推理用量未知"
+            )
+        )
+        tip = (
+            "请提高云端上限或降低思考强度"
+            if reason in ("length", "max_tokens")
+            else "请检查模型的思考设置或切换模型"
+        )
+        super().__init__(f"正文为空 · {reason} · 上限 {limit} · {note} · {tip}")
+
+
+def chat(p, token, model, prompt, limit, preference=None):
     if not VALID.fullmatch(model) or token in model:
         raise ValueError("模型 ID 无效")
+    opts = settings(p, model) if preference is None else options(preference)
+    limit = limit if limit is not None else opts["budget"]
     body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
     body["max_completion_tokens" if p == "openai" else "max_tokens"] = limit
-    if p.startswith("bailian") and model.startswith(
-        ("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo")
-    ):
+    mode = opts["mode"]
+    name = model.lower().split(":")[-1].split("/")[-1]
+    dash = p.startswith("bailian") or model.startswith("dashscope:")
+    deep = name.startswith("deepseek-v4")
+    if mode == "off":
+        if p == "openai" or name.startswith("gpt-"):
+            body["reasoning_effort"] = "none"
+        elif deep or p == "deepseek":
+            body["thinking"] = {"type": "disabled"}
+        else:
+            body["enable_thinking"] = False
+    elif mode == "on" or (mode == "auto" and deep):
+        if mode == "on":
+            if deep or p == "deepseek":
+                if not dash:
+                    body["thinking"] = {"type": "enabled"}
+            elif p != "openai" and not name.startswith(("gpt-", "o1", "o3", "o4")):
+                body["enable_thinking"] = True
+        body["reasoning_effort"] = opts["effort"]
+    elif dash and name.startswith(("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo")):
         body["enable_thinking"] = False
     data = call(p, token, body)
     try:
-        text = data["choices"][0]["message"]["content"]
+        choice = data["choices"][0]
+        text = choice["message"].get("content")
+        usage = data.get("usage") or {}
         if not isinstance(text, str) or not text.strip():
-            raise ValueError("模型未输出正文，请调高预算或使用非推理模型")
-        return text.strip().replace(token, "[已隐藏]"), data.get("usage") or {}
-    except (KeyError, IndexError, TypeError):
+            raise EmptyReply(choice, usage, limit)
+        return text.strip().replace(token, "[已隐藏]"), usage
+    except (KeyError, IndexError, TypeError, AttributeError):
         raise ValueError("请选用支持 Chat Completions 的文本模型") from None

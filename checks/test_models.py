@@ -15,6 +15,52 @@ import world
 
 
 class Providers(unittest.TestCase):
+    def test_reasoning_and_accounting(self):
+        api = provider.connections
+        name = "dashscope:deepseek-v4.1-flash-1017"
+        key = "flyingrtx|" + name
+        profile = {"token": "mock-only-123456", "models": [name]}
+        reply = {
+            "choices": [
+                {
+                    "message": {"content": None, "reasoning_content": "private"},
+                    "finish_reason": "length",
+                }
+            ],
+            "usage": {"prompt_tokens": 400, "completion_tokens": 2048},
+        }
+        ai = provider.Inference()
+        log = []
+        ai.log = lambda *args: log.append(args)
+        with (
+            patch.dict(api.profiles, {"flyingrtx": profile}, clear=True),
+            patch.object(api, "call", return_value=reply) as call,
+        ):
+            with self.assertRaisesRegex(ValueError, "length"):
+                ai.batch({"A": "hi"}, {"A": key}, 72, {})
+            body = call.call_args.args[2]
+            self.assertEqual(
+                (body["max_tokens"], body["reasoning_effort"]), (2048, "low")
+            )
+            self.assertEqual(log[0][2]["output"], 2048)
+            self.assertNotIn("private", str(log))
+            reply["choices"][0]["message"]["content"] = "待"
+            profile["options"] = {name: {"budget": 4096, "mode": "off"}}
+            ai.batch({"A": "hi"}, {"A": key}, 72, {})
+            body = call.call_args.args[2]
+            self.assertEqual(body["thinking"]["type"], "disabled")
+            self.assertNotIn("reasoning_effort", body)
+            self.assertEqual(body["max_tokens"], 4096)
+            api.chat(
+                "flyingrtx",
+                profile["token"],
+                name,
+                "test",
+                None,
+                {"mode": "on", "effort": "high"},
+            )
+            self.assertEqual(call.call_args.args[2]["reasoning_effort"], "high")
+
     def test_models(self):
         for key in ["Claude", "GPT", "API"]:
             with (
