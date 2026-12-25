@@ -23,6 +23,8 @@
 !/public/thoughts.css
 !/public/deep.png
 !/public/mark.svg
+!/public/logos/
+!/public/logos/*.svg
 !/public/three.LICENSE
 !/checks/
 !/checks/test_*.py

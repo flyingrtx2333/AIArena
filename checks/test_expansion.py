@@ -84,27 +84,40 @@ class Expansion(unittest.TestCase):
             answers = {}
             for c, v in s["nations"].items():
                 m = v["choices"]
-                self.assertGreaterEqual(min(map(len, m.values())), 2)
-                self.assertIn(m["marks"][-1], talk_prompt(s, c))
+                self.assertEqual(v["brand"], "qwen")
+                self.assertEqual(v["logo"], "通义千问")
+                self.assertNotIn("marks", m)
+                self.assertGreaterEqual(len(m["colors"]), 2)
+                self.assertNotIn("徽章可选", talk_prompt(s, c))
                 answers[c] = {
-                    "text": f"国名 银河 {m['colors'][-1]} {m['marks'][-1]}\n国名 乱改\n计划 占领星系"
+                    "text": f"国名 银河 {m['colors'][-1]}\n国名 乱改\n计划 占领星系"
                 }
             state, _, _ = open_round(s, answers)
             nations = state["nations"].values()
-            self.assertEqual(len({v["logo"] for v in nations}), n)
             self.assertEqual(len({v["color"] for v in nations}), n)
             for i, v in enumerate(nations, 1):
                 self.assertFalse(v["defaults"])
-                self.assertIn(v["logo"], INSIGNIA)
+                self.assertEqual(v["brand"], "qwen")
+                self.assertEqual(v["logo"], "通义千问")
                 self.assertEqual(v["color"], PAINT[v["paint"]])
                 self.assertEqual(v["name"], f"Qwen3 1.7B-{i}-银河")
             after, _, _ = open_round(resolve(state, {}), {"A": {"text": "国名 篡改"}})
             self.assertEqual(
                 state["nations"]["A"]["name"], after["nations"]["A"]["name"]
             )
-        state, _, _ = open_round(s, {"A": {"text": "国名 远行 fakeColor fakeBadge"}})
-        self.assertEqual(state["nations"]["A"]["defaults"], ["颜色", "徽章"])
-        self.assertEqual(len(state["nations"]["B"]["defaults"]), 3)
+        state, _, _ = open_round(s, {"A": {"text": "国名 远行 fakeColor"}})
+        self.assertEqual(state["nations"]["A"]["defaults"], ["颜色"])
+        self.assertEqual(len(state["nations"]["B"]["defaults"]), 2)
+        # Unmatched custom models keep the 4-item opening with selectable crests.
+        custom_cfg = {"models": {c: f"custom|unknown-{c}" for c in "ABC"}, "limit": 72}
+        cs = start(7, custom_cfg)
+        self.assertIn("marks", cs["nations"]["A"]["choices"])
+        self.assertIn("徽章可选", talk_prompt(cs, "A"))
+        cstate, _, _ = open_round(
+            cs, {"A": {"text": "国名 远行 fakeColor fakeBadge"}}
+        )
+        self.assertEqual(cstate["nations"]["A"]["defaults"], ["颜色", "徽章"])
+        self.assertIn(cstate["nations"]["A"]["logo"], INSIGNIA)
 
     def test_wide_commands(self):
         s = game(8, 16)
