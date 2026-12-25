@@ -1,0 +1,48 @@
+:root {
+  --accent: #f59e0b;
+  --accent-rgb: 245, 158, 11;
+}
+
+.arena-stage {
+  background:
+    radial-gradient(circle at 50% 45%, rgba(245, 158, 11, 0.1), transparent 62%),
+    repeating-linear-gradient(90deg, rgba(245, 158, 11, 0.03) 0 1px, transparent 1px 44px),
+    repeating-linear-gradient(0deg, rgba(245, 158, 11, 0.03) 0 1px, transparent 1px 44px),
+    #0a0806;
+}
+
+#tank-canvas {
+  display: block;
+}
+
+.killfeed {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 12;
+  pointer-events: none;
+  max-width: 240px;
+}
+
+.kf-item {
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(12, 16, 24, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 11px;
+  color: #f1f5f9;
+  backdrop-filter: blur(8px);
+}
+
+.kf-item.kill {
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+}
+
+.kf-item.pickup {
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #a7f3d0;
+}

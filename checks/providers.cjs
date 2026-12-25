@@ -22,7 +22,7 @@ const { chromium } = require('playwright'),
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.setDefaultTimeout(5000)
-    await page.goto('http://127.0.0.1:8774/?providers=tencent')
+    await page.goto('http://127.0.0.1:8774/games/starorbit?providers=tencent')
     await page.waitForSelector('#providers-modal:not([hidden])')
     await page.fill('#secret', 'test-only-abcdef')
     await page.click('#providers-modal [data-act="pmVendor"][data-key="openai"]')
@@ -244,7 +244,7 @@ const { chromium } = require('playwright'),
       json.busy = false
       await route.fulfill({ response: resp, json })
     })
-    await page.goto('http://127.0.0.1:8774/', { waitUntil: 'networkidle' })
+    await page.goto('http://127.0.0.1:8774/games/starorbit', { waitUntil: 'networkidle' })
     await page.waitForSelector('#fault:not([hidden])', { timeout: 8000 })
     const faultText = await page.textContent('#fault')
     assert(faultText.includes('流式响应异常'))

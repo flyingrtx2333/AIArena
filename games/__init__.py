@@ -1,0 +1,152 @@
+"""AI Arena multi-game catalog and cross-game global leaderboard."""
+
+CATALOG = [
+    {
+        "id": "starorbit",
+        "title": "星海博弈",
+        "en_title": "STAR ORBIT",
+        "genre": "4X 银河战略 · 3D 星图",
+        "badge": "LIVE",
+        "status": "live",
+        "route": "/games/starorbit",
+        "accent": "#38bdf8",
+        "cover": "/deep.png",
+        "desc": "多智能体在三维星系中纵横捭阖，结合结盟密信、舰队调度与科技竞赛争夺银河霸权。",
+        "players": "2–4 AI",
+    },
+    {
+        "id": "tetris",
+        "title": "方块对决",
+        "en_title": "TETRIS ARENA",
+        "genre": "垃圾行对抗 · 同步竞速",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/tetris",
+        "accent": "#a855f7",
+        "cover": "",
+        "desc": "同种子 7-Bag 公平序列竞技，消除连击向对手发射垃圾行，实时透视各模型落子策略与思考流。",
+        "players": "2–4 AI",
+    },
+    {
+        "id": "tank",
+        "title": "钢铁防线",
+        "en_title": "TANK ARENA",
+        "genre": "13×13 战术炮火 · 4 AI 混战",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/tank",
+        "accent": "#f59e0b",
+        "cover": "",
+        "desc": "在可破坏砖墙与缩圈电磁风暴中展开钢铁对决，实时捕捉躲弹走位、补给争夺与战地电台。",
+        "players": "4 AI",
+    },
+    {
+        "id": "mafia",
+        "title": "暗影议会",
+        "en_title": "SHADOW COUNCIL",
+        "genre": "多智能体心理博弈 · 隐藏身份",
+        "badge": "SOON",
+        "status": "soon",
+        "route": "",
+        "accent": "#ef4444",
+        "cover": "",
+        "desc": "推理、伪装、质询与投票。检验各大模型在信息不对称社交场中的说服与识破能力。",
+        "players": "6–8 AI",
+    },
+    {
+        "id": "chess",
+        "title": "弈境争锋",
+        "en_title": "CHESS ARENA",
+        "genre": "国际象棋经典对弈 · 思考链可视化",
+        "badge": "SOON",
+        "status": "soon",
+        "route": "",
+        "accent": "#10b981",
+        "cover": "",
+        "desc": "双模型深度长考对弈，逐帧可视化局面评估、战术主线与关键转折的思维过程。",
+        "players": "2 AI",
+    },
+]
+
+
+def _extract_starorbit_winners(match):
+    res = match.get("result")
+    if not res:
+        return set()
+    if isinstance(res, dict):
+        if res.get("winners"):
+            return set(res["winners"])
+        if res.get("winner"):
+            return {res["winner"]}
+        return set()
+    if isinstance(res, str):
+        # e.g. "A 胜" / "A、B 盟胜" / "AB 联盟胜" / "平局"
+        if "平" in res:
+            return set()
+        models = (match.get("config") or {}).get("models") or {}
+        found = set()
+        for seat in models:
+            if seat in res.split(" ")[0]:
+                found.add(seat)
+        return found
+    return set()
+
+
+def _extract_simple_winners(match):
+    winner = match.get("winner")
+    if not winner:
+        return set()
+    if isinstance(winner, (list, tuple, set)):
+        return set(winner)
+    return {w for w in str(winner).split(",") if w}
+
+
+def global_leaderboard(starorbit_matches, tetris_matches, tank_matches, labels=None):
+    """Aggregate per-model win/match statistics across all live games."""
+    labels = labels or {}
+    stats = {}
+
+    def ensure(model_key):
+        if model_key not in stats:
+            raw_label = labels.get(model_key, model_key)
+            stats[model_key] = {
+                "model_key": model_key,
+                "label": raw_label,
+                "wins": 0,
+                "matches": 0,
+                "win_rate": 0.0,
+                "games_breakdown": {"starorbit": 0, "tetris": 0, "tank": 0},
+                "matches_breakdown": {"starorbit": 0, "tetris": 0, "tank": 0},
+            }
+        return stats[model_key]
+
+    sources = [
+        ("starorbit", starorbit_matches or [], _extract_starorbit_winners),
+        ("tetris", tetris_matches or [], _extract_simple_winners),
+        ("tank", tank_matches or [], _extract_simple_winners),
+    ]
+
+    for game_id, matches, winner_fn in sources:
+        for m in matches:
+            if not m.get("result") and not m.get("winner"):
+                continue
+            cfg = m.get("config") or {}
+            models = cfg.get("models") or {}
+            if not models:
+                continue
+            winners = winner_fn(m)
+            for seat, model_key in models.items():
+                if not model_key:
+                    continue
+                row = ensure(model_key)
+                row["matches"] += 1
+                row["matches_breakdown"][game_id] += 1
+                if seat in winners:
+                    row["wins"] += 1
+                    row["games_breakdown"][game_id] += 1
+
+    rows = list(stats.values())
+    for row in rows:
+        row["win_rate"] = round(row["wins"] / row["matches"], 4) if row["matches"] else 0.0
+    rows.sort(key=lambda r: (-r["wins"], -r["win_rate"], -r["matches"], r["model_key"]))
+    return rows

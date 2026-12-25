@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <link rel="icon" href="/mark.svg" />
+    <title>方块对决 · TETRIS ARENA</title>
+    <link rel="stylesheet" href="/shared/arena.css" />
+    <link rel="stylesheet" href="/games/tetris/tetris.css" />
+  </head>
+  <body>
+    <div class="arena-shell" id="shell">
+      <header class="arena-bar">
+        <div class="bar-left">
+          <a class="back-hub" href="/">← 大厅</a>
+          <button class="ar-btn ghost" id="btn-rail" title="收起/展开侧栏">☰ AI 席位</button>
+          <div class="game-brand">
+            <span class="game-brand-dot"></span>
+            <span>方块对决</span>
+            <small>TETRIS ARENA</small>
+          </div>
+        </div>
+        <div class="bar-right">
+          <button class="ar-btn" id="btn-providers">模型中心</button>
+          <button class="ar-btn" id="btn-matches">历史对局</button>
+          <button class="ar-btn primary" id="btn-new">新建对局</button>
+        </div>
+      </header>
+
+      <aside class="arena-rail" aria-label="AI 选手">
+        <div class="rail-head">
+          <span>AI 选手与实时思考</span>
+          <button class="rail-close" id="btn-rail-close" title="收起">«</button>
+        </div>
+        <div class="rail-list" id="rail-list"></div>
+      </aside>
+      <button class="rail-expand-tab" id="btn-rail-tab" title="展开侧栏">›</button>
+
+      <main class="arena-stage">
+        <div class="arena-banner" id="banner" hidden></div>
+        <div class="arena-error" id="err-bar" hidden></div>
+        <canvas id="tetris-canvas" aria-label="俄罗斯方块对战舞台"></canvas>
+      </main>
+
+      <footer class="arena-foot">
+        <div class="foot-turn">
+          <b id="turn-label">回合 0 / 120</b>
+          <span id="state-label">就绪</span>
+        </div>
+        <div class="foot-controls">
+          <button class="foot-btn" id="btn-first" title="回到开局">⏮</button>
+          <button class="foot-btn" id="btn-prev" title="上一回合">◀</button>
+          <button class="foot-btn play" id="btn-play" title="播放/暂停">▶</button>
+          <button class="foot-btn" id="btn-step" title="单步推进">⏭</button>
+          <button class="foot-btn" id="btn-live" title="最新回合">⇥</button>
+        </div>
+        <input class="foot-scrub" id="scrub" type="range" min="0" max="0" value="0" />
+        <button class="foot-speed" id="btn-speed">1×</button>
+      </footer>
+    </div>
+
+    <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建方块对局">
+      <div class="ar-modal-card narrow">
+        <div class="ar-modal-head">
+          <h3>新建方块对决</h3>
+          <button class="ar-modal-close" data-close="new-modal">×</button>
+        </div>
+        <div class="ar-modal-body" id="new-body"></div>
+        <div class="ar-modal-foot">
+          <button class="ar-btn" data-close="new-modal">取消</button>
+          <button class="ar-btn primary" id="btn-start-match">开战</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ar-modal" id="thought-modal" hidden role="dialog" aria-modal="true" aria-label="思考过程详情">
+      <div class="ar-modal-card">
+        <div class="ar-modal-head">
+          <h3 id="thought-title">思考记录</h3>
+          <button class="ar-modal-close" data-close="thought-modal">×</button>
+        </div>
+        <div class="ar-modal-body" id="thought-body"></div>
+      </div>
+    </div>
+
+    <div class="ar-modal" id="matches-modal" hidden role="dialog" aria-modal="true" aria-label="历史对局">
+      <div class="ar-modal-card">
+        <div class="ar-modal-head">
+          <h3>历史对局</h3>
+          <button class="ar-modal-close" data-close="matches-modal">×</button>
+        </div>
+        <div class="ar-modal-body" id="matches-body"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/games/tetris/tetris.js"></script>
+  </body>
+</html>

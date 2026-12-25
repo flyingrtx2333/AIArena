@@ -10,10 +10,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import archive
 import connections
+import games
 import network
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
+from games.tank import runner as tank_runner
+from games.tetris import runner as tetris_runner
 from provider import MODELS, ROOT, Inference
 from world import IDS
 
@@ -292,7 +295,82 @@ class HTTP(BaseHTTPRequestHandler):
         if role == "deny":
             return self.send({}, 403)
         url = urlsplit(self.path)
-        name = url.path[1:] or "index.html"
+        raw_path = url.path
+        if raw_path == "/":
+            name = "hub.html"
+        elif raw_path in ("/games/starorbit", "/games/starorbit/"):
+            name = "index.html"
+        elif raw_path in ("/games/tetris", "/games/tetris/"):
+            name = "games/tetris/index.html"
+        elif raw_path in ("/games/tank", "/games/tank/"):
+            name = "games/tank/index.html"
+        else:
+            name = raw_path[1:] or "hub.html"
+        if name == "api/hub/summary":
+            with lock:
+                so_matches = archive.listing()
+                so_live = {
+                    "running": status["running"],
+                    "busy": status["busy"],
+                    "matches": len(so_matches),
+                    "latest": next((m["latest"] for m in so_matches if m["id"] == archive.active_id()), 0),
+                }
+            te_status = tetris_runner.manager.status_payload(include_models=False)
+            tk_status = tank_runner.manager.status_payload(include_models=False)
+            board = games.global_leaderboard(
+                so_matches, te_status["matches"], tk_status["matches"], MODELS
+            )
+            return self.send(
+                {
+                    "catalog": games.CATALOG,
+                    "models": MODELS.copy(),
+                    "profiles": connections.public() if role == "owner" else {},
+                    "spectator": role != "owner",
+                    "live": {
+                        "starorbit": so_live,
+                        "tetris": {
+                            "running": te_status["running"],
+                            "busy": te_status["busy"],
+                            "matches": len(te_status["matches"]),
+                            "latest": next(
+                                (m["latest"] for m in te_status["matches"] if m["id"] == te_status["id"]),
+                                0,
+                            ),
+                        },
+                        "tank": {
+                            "running": tk_status["running"],
+                            "busy": tk_status["busy"],
+                            "matches": len(tk_status["matches"]),
+                            "latest": next(
+                                (m["latest"] for m in tk_status["matches"] if m["id"] == tk_status["id"]),
+                                0,
+                            ),
+                        },
+                    },
+                    "leaderboard": board,
+                }
+            )
+        if name in ("api/games/tetris/status", "api/games/tank/status"):
+            mgr = tetris_runner.manager if "tetris" in name else tank_runner.manager
+            data = mgr.status_payload(include_models=True)
+            data["profiles"] = connections.public() if role == "owner" else {}
+            data["spectator"] = role != "owner"
+            return self.send(data)
+        if name in ("api/games/tetris/frame", "api/games/tank/frame"):
+            mgr = tetris_runner.manager if "tetris" in name else tank_runner.manager
+            try:
+                params = parse_qs(url.query)
+                return self.send(mgr.frame(int(params["id"][0]), int(params["turn"][0])))
+            except (ValueError, KeyError):
+                return self.send({}, 404)
+        if name in ("api/games/tetris/calls", "api/games/tank/calls"):
+            mgr = tetris_runner.manager if "tetris" in name else tank_runner.manager
+            try:
+                params = parse_qs(url.query)
+                rows = mgr.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
+                return self.send({"rows": rows})
+            except (ValueError, KeyError):
+                return self.send({}, 400)
         if name == "api/status":
             with lock:
                 data = dict(
@@ -346,9 +424,9 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"rows": rows})
             except (KeyError, ValueError):
                 return self.send({}, 400)
-        root = PUBLIC
+        root = PUBLIC.resolve()
         path = (root / name).resolve()
-        if path.parent != root or not path.is_file():
+        if not path.is_relative_to(root) or not path.is_file():
             return self.send({}, 404)
         self.send(
             path.read_bytes(),
@@ -357,7 +435,13 @@ class HTTP(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if (
-            self.path not in ["/api/control", "/api/providers"]
+            self.path
+            not in [
+                "/api/control",
+                "/api/providers",
+                "/api/games/tetris/control",
+                "/api/games/tank/control",
+            ]
             or self.role() != "owner"
             or self.headers.get("Origin")
             != "http://" + self.headers.get("Host", "").lower()
@@ -369,6 +453,12 @@ class HTTP(BaseHTTPRequestHandler):
             if not 0 < size < 8192:
                 raise ValueError("无效参数")
             body = json.loads(self.rfile.read(size))
+            if self.path == "/api/games/tetris/control":
+                tetris_runner.manager.control(body)
+                return self.send({"ok": True})
+            if self.path == "/api/games/tank/control":
+                tank_runner.manager.control(body)
+                return self.send({"ok": True})
             if self.path == "/api/providers":
                 p = body["platform"]
                 action = body["action"]
@@ -441,6 +531,8 @@ if __name__ == "__main__":
             reason = "旧记录未保存具体错误"
         status["error"] = f"上次推理中断 · {last[0]} · {reason}"
     threading.Thread(target=loop, daemon=True).start()
+    tetris_runner.manager.start()
+    tank_runner.manager.start()
     print("http://" + HOST, flush=True)
     try:
         server.serve_forever()
