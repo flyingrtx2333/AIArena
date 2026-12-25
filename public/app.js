@@ -330,7 +330,19 @@ function render(animate = true) {
     events = s.events.filter((e) => visible(s, e))
   ids = Object.keys(n)
   document.body.classList.toggle('crowded', ids.length >= 6)
-  galaxy.load({ ...frame(), visible: events }, fog, animate)
+  const models = match().config.models
+  const modelName = (c) =>
+    models[c] === 'local'
+      ? 'Qwen3 1.7B'
+      : models[c].split('|')[1] || match().config.versions?.[c] || models[c]
+  const identities = Object.fromEntries(
+    ids.map((c) => {
+      const group = ids.filter((k) => modelName(k) === modelName(c))
+      const prefix = n[c].prefix || modelName(c) + (group.length > 1 ? '-' + (group.indexOf(c) + 1) : '')
+      return [c, { prefix, nick: n[c].nick || (n[c].prefix ? '待命' : n[c].name), crest: crest(c) }]
+    }),
+  )
+  galaxy.load({ ...frame(), visible: events, identities }, fog, animate)
   if (auto && animate) {
     const focus = events.find((e) => e.kind === 'battle') || events.find((e) => e.kind === 'claim')
     if (focus) galaxy.focus(focus.at, 3)
@@ -1010,7 +1022,13 @@ function drawPanel() {
   }
   if (panel === 'layers') {
     title = '星图图层'
-    html = Object.entries({ names: '星系名称', borders: '帝国疆域', lanes: '星际航道', ships: '舰队' })
+    html = Object.entries({
+      realms: '帝国名称',
+      names: '星系名称',
+      borders: '帝国疆域',
+      lanes: '星际航道',
+      ships: '舰队',
+    })
       .map(
         ([k, v]) =>
           '<label class="row">' +

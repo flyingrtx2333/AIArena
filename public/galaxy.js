@@ -315,9 +315,10 @@ export function createGalaxy(onSelect, onDrag) {
   const sun = new T.DirectionalLight(0xffedcc, 3)
   sun.position.set(5, 7, 4)
   scene.add(sun, new T.HemisphereLight(0xabcaff, 0xa76ce2, 1.4))
-  const params = { names: true, borders: true, lanes: true, ships: true }
+  const params = { realms: true, names: true, borders: true, lanes: true, ships: true }
   let nodes = [],
     labelOrder = [],
+    realms = [],
     fleetGroups = [],
     effects = [],
     links,
@@ -521,11 +522,37 @@ export function createGalaxy(onSelect, onDrag) {
         r,
         old,
         x,
+        owner: c,
         priority: home ? 5 : core || ['太阳系', '天津四'].includes(x.name) ? 4 : c ? 3 : qty ? 2 : 1,
         halfWidth: 12 + (x.name.length + (home ? 1 : 0)) * 8 + (qty ? 16 : 0),
       }
     })
     labelOrder = nodes.slice().sort((a, b) => b.priority - a.priority)
+    realms = []
+    for (const c of players) {
+      const land = new Set(nodes.filter((n) => n.owner === c && !n.old).map((n) => n.i))
+      while (land.size) {
+        const group = [land.values().next().value]
+        land.delete(group[0])
+        for (const i of group) for (const j of nodes[i].x.links) if (land.delete(j)) group.push(j)
+        const tag = document.createElement('button')
+        const { prefix, nick, crest } = data.identities[c]
+        tag.className = 'realm'
+        tag.dataset.act = 'nation'
+        tag.dataset.key = c
+        tag.style.setProperty('--c', colors[c])
+        tag.innerHTML = crest + '<span><small></small><strong></strong></span>'
+        const short = prefix.split('/').pop() || prefix
+        tag.querySelector('small').textContent =
+          short.length > 14 ? short.slice(0, 6) + '…' + short.slice(-7) : short
+        tag.querySelector('strong').textContent = nick
+        tag.title = prefix + '-' + nick
+        tag.setAttribute('aria-label', tag.title)
+        labels.append(tag)
+        realms.push({ group, tag })
+      }
+    }
+    realms.sort((a, b) => b.group.length - a.group.length)
     const events = data.visible || s.events
     const moves = events.filter((e) => e.kind === 'move')
     for (const x of s.stars) {
@@ -748,6 +775,56 @@ export function createGalaxy(onSelect, onDrag) {
           : labelOrder
       const positions = nodes.map((n) => [...project(n.o.position), (n.r * H * 0.5) / depth])
       const top = W <= 800 ? 106 : 76
+      const overview = params.realms && zoom < 1.65
+      const right = W - inset
+      for (const { group, tag } of realms) {
+        if (!overview) {
+          tag.hidden = true
+          continue
+        }
+        const visible = group
+          .map((i) => positions[i])
+          .filter(([x, y]) => x > 0 && x < right && y > top && y < H)
+        if (!visible.length) {
+          tag.hidden = true
+          continue
+        }
+        const cx = visible.reduce((a, p) => a + p[0], 0) / visible.length
+        const cy = visible.reduce((a, p) => a + p[1], 0) / visible.length
+        const w = W <= 800 ? 55 : 83,
+          h = W <= 800 ? 19 : 24
+        let best,
+          score = Infinity
+        for (const [x, y, r] of visible) {
+          for (const dy of [-1, 1, -2, 2]) {
+            const px = clamp(x, w + 4, right - w - 4),
+              py = y + dy * (r + h + 5)
+            if (py < top + h || py > H - h) continue
+            let cost =
+              Math.hypot(px - cx, py - cy) * (W <= 800 ? 3 : 1) + Math.abs(dy) * 30 + (dy > 0 ? 5 : 0)
+            if (used.some(([a, b, l]) => Math.abs(px - a) < w + l && Math.abs(py - b) < h * 2 + 3))
+              cost += 5000
+            if (
+              (py < top + 78 && (px < 320 + w || px > W - 130 - w)) ||
+              (py > H - 110 && Math.abs(px - W / 2) < 340 + w) ||
+              (py > H - 150 && px < 260 + w)
+            )
+              cost += 280
+            for (const [a, b, l] of positions)
+              if (Math.abs(px - a) < w + l && Math.abs(py - b) < h + l) cost += W <= 800 ? 12 : 35
+            if (cost < score) {
+              score = cost
+              best = [px, py, w]
+            }
+          }
+        }
+        tag.hidden = !best || score >= 5000
+        if (!tag.hidden) {
+          used.push(best)
+          tag.style.transform =
+            'translate(' + Math.round(best[0]) + 'px,' + Math.round(best[1]) + 'px) translate(-50%,-50%)'
+        }
+      }
       for (const n of order) {
         const i = n.i
         const [x, y, radius] = positions[i]
@@ -757,12 +834,15 @@ export function createGalaxy(onSelect, onDrag) {
         const fits = (py) =>
           py > top + height / 2 &&
           py < H - height / 2 &&
-          !used.some(([xx, yy, ww]) => Math.abs(x - xx) < w + ww && Math.abs(py - yy) < height) &&
+          !used.some(([xx, yy, ww]) => Math.abs(x - xx) < w + ww && Math.abs(py - yy) < height + 10) &&
           !positions.some(
             ([xx, yy, rr], j) =>
               j !== i && Math.abs(x - xx) < w + rr && Math.abs(py - yy) < height / 2 + rr,
           )
-        const py = params.names && x > 0 && x < W ? [y - shift, y + shift].find(fits) : undefined
+        const py =
+          params.names && (!overview || (!n.owner && zoom >= 0.94) || i === pick) && x > 0 && x < W
+            ? [y - shift, y + shift].find(fits)
+            : undefined
         n.tag.hidden = py === undefined
         if (!n.tag.hidden) {
           used.push([x, py, w])
