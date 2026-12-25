@@ -698,14 +698,19 @@ a {
   gap: 8px;
   padding: 12px 18px;
   border-top: 1px solid var(--line);
+  background: rgba(8, 12, 22, 0.96);
+  position: relative;
+  z-index: 2;
   flex-shrink: 0;
 }
 
 /* ---------- Provider Settings Modal Layout ---------- */
 .pm-shell {
   display: grid;
-  grid-template-columns: 185px minmax(0, 1fr);
-  min-height: 400px;
+  grid-template-columns: 205px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .pm-vendors {
@@ -715,6 +720,8 @@ a {
   flex-direction: column;
   gap: 4px;
   background: rgba(6, 9, 15, 0.55);
+  overflow-y: auto;
+  min-height: 0;
 }
 
 .pm-vendor-btn {
@@ -761,8 +768,41 @@ a {
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pm-url {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+  margin-top: 2px;
+}
+
+.pm-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  margin-left: 8px;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--muted);
+}
+
+.pm-pill.ok {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+
+.pm-table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(5, 8, 14, 0.45);
 }
 
 .pm-row {
@@ -802,6 +842,10 @@ a {
 }
 
 .pm-models-table th {
+  position: sticky;
+  top: 0;
+  background: #0c1220;
+  z-index: 1;
   font-size: 11px;
   color: var(--muted);
   font-weight: 600;
@@ -826,6 +870,15 @@ a {
   background: rgba(239, 68, 68, 0.16);
   color: #fca5a5;
   border-color: rgba(239, 68, 68, 0.35);
+}
+
+.pm-models-table tr.pm-row-off {
+  opacity: 0.52;
+  transition: opacity 0.15s ease;
+}
+
+.pm-models-table tr.pm-row-off:hover {
+  opacity: 0.88;
 }
 
 /* ---------- Model Picker Grid ---------- */
@@ -906,10 +959,60 @@ a {
   font-size: 13px;
 }
 
+.model-logo,
+.ar-btn svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
 .setup-dot {
   width: 10px;
   height: 10px;
   border-radius: 50%;
+}
+
+.setup-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  min-height: 38px;
+  padding: 6px 10px;
+  max-width: 68%;
+  text-align: left;
+}
+
+.setup-pick-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.setup-pick-meta strong {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-pick-meta small {
+  font-size: 10px;
+  color: var(--dim);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.setup-pick-caret {
+  color: var(--dim);
+  font-size: 11px;
+  margin-left: 2px;
+  flex-shrink: 0;
 }
 
 .thought-log-item {
@@ -1734,11 +1837,18 @@ a {
   }
   .pm-shell {
     grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .pm-vendors {
     flex-direction: row;
     overflow-x: auto;
+    overflow-y: hidden;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .pm-vendor-btn {
+    width: auto;
+    flex-shrink: 0;
   }
 }

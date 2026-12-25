@@ -38,6 +38,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
     let input = 0
     let output = 0
     let reasoning = 0
+    let cached = 0
     let failed = 0
     let missing = 0
     let seconds = 0
@@ -49,11 +50,13 @@ export function createUsageModal({ seatColors = {} } = {}) {
       const inT = Number.isInteger(r.input_tokens) ? r.input_tokens : null
       const outT = Number.isInteger(r.output_tokens) ? r.output_tokens : null
       const reaT = Number.isInteger(r.reasoning_tokens) ? r.reasoning_tokens : 0
+      const caT = Number.isInteger(r.cached_tokens) ? r.cached_tokens : 0
       const sec = Number(r.seconds || 0)
 
       if (inT !== null) input += inT
       if (outT !== null) output += outT
       reasoning += reaT
+      cached += caT
       seconds += sec
       if (r.failed) failed += 1
       if (key !== 'local' && (inT === null || outT === null)) missing += 1
@@ -67,6 +70,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
           input: 0,
           output: 0,
           reasoning: 0,
+          cached: 0,
           missing: 0,
           seconds: 0,
         })
@@ -78,6 +82,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
       if (inT !== null) s.input += inT
       if (outT !== null) s.output += outT
       s.reasoning += reaT
+      s.cached += caT
       if (key !== 'local' && (inT === null || outT === null)) s.missing += 1
       s.seconds += sec
     }
@@ -88,6 +93,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
       input,
       output,
       reasoning,
+      cached,
       tokens: input + output,
       missing,
       seconds,
@@ -102,6 +108,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
     let input = 0
     let output = 0
     let reasoning = 0
+    let cached = 0
     let missing = 0
     let seconds = 0
 
@@ -112,6 +119,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
       input += Number(u.input || 0)
       output += Number(u.output || 0)
       reasoning += Number(u.reasoning || 0)
+      cached += Number(u.cached || 0)
       missing += Number(u.missing || 0)
       seconds += Number(u.seconds || 0)
     }
@@ -122,6 +130,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
       input,
       output,
       reasoning,
+      cached,
       tokens: input + output,
       missing,
       seconds,
@@ -160,6 +169,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
                   </td>
                   <td class="num">${s.count}${s.failed ? ` <span class="um-err">(${s.failed}败)</span>` : ''}</td>
                   <td class="num">${s.input ? fmtNum(s.input) : s.missing ? '—' : '0'}</td>
+                  <td class="num">${s.cached ? `${fmtNum(s.cached)} (${s.input ? Math.round((s.cached / s.input) * 100) : 0}%)` : '0'}</td>
                   <td class="num">${s.output ? fmtNum(s.output) : s.missing ? '—' : '0'}</td>
                   <td class="num">
                     <div class="um-tot-wrap">
@@ -171,7 +181,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
                 </tr>`
             })
             .join('')
-        : '<tr><td colspan="6" class="um-empty">本局暂无 AI 调用记录</td></tr>'
+        : '<tr><td colspan="7" class="um-empty">本局暂无 AI 调用记录</td></tr>'
 
       const recent = (ctx.calls || []).slice(-40).reverse()
       const callItems = recent.length
@@ -180,11 +190,15 @@ export function createUsageModal({ seatColors = {} } = {}) {
               const lbl = modelLabel(models, r.model)
               const dotCol = seatColors[r.seat] || '#38bdf8'
               const hasTok = Number.isInteger(r.input_tokens) || Number.isInteger(r.output_tokens)
+              const cacheSuffix =
+                Number.isInteger(r.cached_tokens) && r.cached_tokens > 0
+                  ? `(缓${fmtNum(r.cached_tokens)})`
+                  : ''
               const tokText =
                 r.model === 'local'
                   ? '本地'
                   : hasTok
-                    ? `${fmtNum(r.input_tokens)} → ${fmtNum(r.output_tokens)}`
+                    ? `${fmtNum(r.input_tokens)}${cacheSuffix} → ${fmtNum(r.output_tokens)}`
                     : '未返回'
               return `
                 <div class="um-call-row">
@@ -193,7 +207,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
                   <span class="um-call-model" title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
                   <span class="um-call-tok">${tokText}</span>
                   <span class="um-call-sec">${fmtSec(r.seconds)}</span>
-                  <span class="um-call-st ${r.failed ? 'err' : 'ok'}">${r.failed ? '降级' : 'OK'}</span>
+                  <span class="um-call-st ${r.failed ? 'err' : 'ok'}" title="${escHtml(r.failed || 'OK')}">${r.failed ? '降级' : 'OK'}</span>
                 </div>`
             })
             .join('')
@@ -208,6 +222,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
                 <th>席位 / 模型</th>
                 <th class="num">调用</th>
                 <th class="num">输入</th>
+                <th class="num">缓存命中</th>
                 <th class="num">输出</th>
                 <th class="num">合计 Token</th>
                 <th class="num">平均耗时</th>
@@ -231,13 +246,14 @@ export function createUsageModal({ seatColors = {} } = {}) {
                   <td class="num">${item.latest || 0}</td>
                   <td class="num">${u.count || 0}${u.failed ? ` <span class="um-err">(${u.failed}败)</span>` : ''}</td>
                   <td class="num">${tok ? fmtNum(u.input) : u.missing ? '—' : '0'}</td>
+                  <td class="num">${u.cached ? `${fmtNum(u.cached)} (${u.input ? Math.round((u.cached / u.input) * 100) : 0}%)` : '0'}</td>
                   <td class="num">${tok ? fmtNum(u.output) : u.missing ? '—' : '0'}</td>
                   <td class="num"><strong>${tok ? fmtNum(tok) : u.missing ? '未返回' : '0'}</strong></td>
                   <td class="num">${fmtSec(u.seconds || 0)}</td>
                 </tr>`
             })
             .join('')
-        : '<tr><td colspan="7" class="um-empty">暂无对局记录</td></tr>'
+        : '<tr><td colspan="8" class="um-empty">暂无对局记录</td></tr>'
 
       detailHtml = `
         <div class="um-section-title">各对局消耗汇总</div>
@@ -249,6 +265,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
                 <th class="num">回合</th>
                 <th class="num">调用</th>
                 <th class="num">输入</th>
+                <th class="num">缓存命中</th>
                 <th class="num">输出</th>
                 <th class="num">合计 Token</th>
                 <th class="num">总耗时</th>
@@ -284,6 +301,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
               <div class="um-kpi-label">总 Token 消耗</div>
               <div class="um-kpi-val">${fmtNum(stats.tokens)}</div>
               <div class="um-kpi-sub">输入 ${fmtNum(stats.input)} · 输出 ${fmtNum(stats.output)}</div>
+              <div class="um-kpi-sub">${stats.input > 0 && stats.cached > 0 ? `缓存命中 ${fmtNum(stats.cached)} (${Math.round((stats.cached / stats.input) * 100)}%)` : '缓存命中 0'}</div>
               ${missingNote}
             </div>
             <div class="um-kpi">

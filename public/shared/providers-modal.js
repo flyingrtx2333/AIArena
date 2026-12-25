@@ -29,7 +29,38 @@ export function shortModelName(label) {
 
 export function modelLogoSvg(label) {
   const key = matchModelBrand(label || '') || 'openai'
-  return brandSvg(key, 16)
+  return brandSvg(key, 'model-logo')
+}
+
+export function describeModel(key, models = {}, profiles = {}) {
+  if (!key || key === 'local') {
+    return {
+      isLocal: true,
+      provider: 'local',
+      providerLabel: '本地引擎',
+      source: '',
+      model: '本地启发式引擎',
+      icon: '⚡',
+    }
+  }
+  const fullLabel = models?.[key] || key
+  const bar = key.indexOf('|')
+  const provider = bar > 0 ? key.slice(0, bar) : 'other'
+  const rawModel = bar > 0 ? key.slice(bar + 1) : key
+  const sep = rawModel.indexOf(':')
+  const source = sep > 0 ? rawModel.slice(0, sep) : ''
+  const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
+  const providerLabel =
+    profiles?.[provider]?.label ||
+    (String(fullLabel || '').includes(' / ') ? String(fullLabel).split(' / ')[0] : provider)
+  return {
+    isLocal: false,
+    provider,
+    providerLabel,
+    source,
+    model,
+    icon: modelLogoSvg(model),
+  }
 }
 
 async function postJson(url, body) {
@@ -65,25 +96,138 @@ export function createProvidersModal({ onUpdate } = {}) {
   let msg = ''
   let busy = false
 
+  function isLanVendor(id) {
+    return id === 'lan' || String(id || '').startsWith('lan-')
+  }
+
+  function loadCachedCatalog(v) {
+    try {
+      const raw = localStorage.getItem(`arena.pm.catalog.${v}`)
+      const arr = raw ? JSON.parse(raw) : []
+      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()) : []
+    } catch (e) {
+      return []
+    }
+  }
+
+  function saveCachedCatalog(v, items) {
+    try {
+      const unique = [...new Set((items || []).filter((x) => typeof x === 'string' && x.trim()))]
+      localStorage.setItem(`arena.pm.catalog.${v}`, JSON.stringify(unique))
+    } catch (e) {
+      // ignore storage quota errors
+    }
+  }
+
   function vendorList() {
-    const known = new Set(VENDORS.map((v) => v.id))
-    const extra = Object.keys(profiles)
-      .filter((k) => !known.has(k))
-      .map((k) => ({ id: k, name: profiles[k]?.label || profiles[k]?.name || k, hint: profiles[k]?.hint === '免密' ? '局域网 · 免密' : '自定义网关' }))
-    return [...VENDORS, ...extra]
+    const keys = Object.keys(profiles || {})
+    if (keys.length > 0) {
+      return keys.map((id) => {
+        const p = profiles[id] || {}
+        return {
+          id,
+          name: p.label || p.name || id,
+          url: p.url || '',
+          hint: p.hint || '',
+        }
+      })
+    }
+    return VENDORS
   }
 
   function draftFor(v) {
     if (!drafts[v]) {
       const p = profiles[v] || {}
+      const savedModels = [...(p.models || [])]
+      const cached = loadCachedCatalog(v)
+      const catalog = [...new Set([...savedModels, ...cached])]
       drafts[v] = {
         key: '',
-        models: [...(p.models || [])],
+        catalog,
+        enabled: new Set(savedModels),
         options: structuredClone(p.options || {}),
         newModel: '',
+        filter: '',
       }
     }
     return drafts[v]
+  }
+
+  function renderTableBody() {
+    const tbody = root.querySelector('#sp-tbody')
+    if (!tbody) return
+    const d = draftFor(activeVendor)
+    const isLan = isLanVendor(activeVendor)
+    const q = (d.filter || '').trim().toLowerCase()
+    const rows = d.catalog
+      .filter((m) => !q || m.toLowerCase().includes(q))
+      .sort((a, b) => Number(d.enabled.has(b)) - Number(d.enabled.has(a)))
+    const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384].filter((x) => !isLan || x <= 4096)
+
+    tbody.innerHTML = rows.length
+      ? rows
+          .map((m) => {
+            const on = d.enabled.has(m)
+            const opt = d.options[m] || {}
+            const budget = Number(opt.budget || (isLan ? 1024 : 8192))
+            const mode = opt.mode || (isLan ? 'off' : 'auto')
+            const effort = opt.effort || 'low'
+            return `
+              <tr class="${on ? 'pm-row-on' : 'pm-row-off'}">
+                <td>
+                  <button class="pm-toggle ${on ? 'on' : 'off'}" data-pm="toggle" data-model="${escHtml(m)}">${on ? '✓ 已启用' : '未启用'}</button>
+                </td>
+                <td style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${escHtml(m)}</td>
+                <td>
+                  <select class="ar-select" style="height:26px;font-size:11px" data-pm-budget="${escHtml(m)}">
+                    ${budgets.map((b) => `<option value="${b}" ${budget === b ? 'selected' : ''}>${b}</option>`).join('')}
+                  </select>
+                </td>
+                <td>
+                  <select class="ar-select" style="height:26px;font-size:11px" data-pm-mode="${escHtml(m)}">
+                    <option value="auto" ${mode === 'auto' ? 'selected' : ''}>自动</option>
+                    <option value="on" ${mode === 'on' ? 'selected' : ''}>开启</option>
+                    <option value="off" ${mode === 'off' ? 'selected' : ''}>关闭</option>
+                  </select>
+                </td>
+                <td>
+                  ${
+                    isLan
+                      ? '<span style="color:var(--dim);font-size:11px">—</span>'
+                      : `<select class="ar-select" style="height:26px;font-size:11px" data-pm-effort="${escHtml(m)}">
+                          <option value="low" ${effort === 'low' ? 'selected' : ''}>低</option>
+                          <option value="medium" ${effort === 'medium' ? 'selected' : ''}>中</option>
+                          <option value="high" ${effort === 'high' ? 'selected' : ''}>高</option>
+                        </select>`
+                  }
+                </td>
+                <td>
+                  <button class="seat-mini-btn" data-pm="test" data-model="${escHtml(m)}" ${busy ? 'disabled' : ''}>测试</button>
+                  <button class="seat-mini-btn" data-pm="del" data-model="${escHtml(m)}">删除</button>
+                </td>
+              </tr>`
+          })
+          .join('')
+      : `<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:28px 0">${d.catalog.length ? '无匹配模型' : '暂无模型，点击「拉取模型列表」或手动添加模型 ID'}</td></tr>`
+
+    tbody.querySelectorAll('[data-pm-budget]').forEach((el) => {
+      el.onchange = () => {
+        const m = el.dataset.pmBudget
+        d.options[m] = { ...(d.options[m] || {}), budget: Number(el.value) }
+      }
+    })
+    tbody.querySelectorAll('[data-pm-mode]').forEach((el) => {
+      el.onchange = () => {
+        const m = el.dataset.pmMode
+        d.options[m] = { ...(d.options[m] || {}), mode: el.value }
+      }
+    })
+    tbody.querySelectorAll('[data-pm-effort]').forEach((el) => {
+      el.onchange = () => {
+        const m = el.dataset.pmEffort
+        d.options[m] = { ...(d.options[m] || {}), effort: el.value }
+      }
+    })
   }
 
   function render() {
@@ -91,6 +235,8 @@ export function createProvidersModal({ onUpdate } = {}) {
     if (!list.some((v) => v.id === activeVendor)) activeVendor = list[0].id
     const curProf = profiles[activeVendor] || {}
     const d = draftFor(activeVendor)
+    const isLan = isLanVendor(activeVendor)
+    const hasSaved = isLan || Boolean(curProf.hint)
     const savedCount = (v) => (profiles[v.id]?.models || []).length
 
     root.innerHTML = `
@@ -105,7 +251,7 @@ export function createProvidersModal({ onUpdate } = {}) {
               .map(
                 (v) => `
               <button class="pm-vendor-btn ${v.id === activeVendor ? 'active' : ''}" data-pm="vendor" data-key="${escHtml(v.id)}">
-                ${brandSvg(matchModelBrand(v.id) || 'openai', 16)}
+                ${providerIconSvg(v.id)}
                 <span>${escHtml(v.name)}</span>
                 ${savedCount(v) ? `<span class="pm-vendor-count">${savedCount(v)}</span>` : ''}
               </button>`
@@ -115,73 +261,42 @@ export function createProvidersModal({ onUpdate } = {}) {
           <div class="pm-main">
             <div>
               <strong style="font-size:14px">${escHtml(list.find((v) => v.id === activeVendor)?.name || activeVendor)}</strong>
-              <span style="font-size:11px;color:var(--muted);margin-left:8px">${curProf.saved ? `已配置密钥 ${escHtml(curProf.mask || '')}` : '尚未保存密钥'}</span>
+              <span class="pm-pill ${hasSaved ? 'ok' : ''}">${isLan ? '局域网 · 免密' : curProf.hint ? `已配置 ${escHtml(curProf.hint)}` : '未配置'}</span>
+              ${curProf.url ? `<div class="pm-url">${escHtml(curProf.url)}</div>` : ''}
             </div>
             <div class="pm-row">
-              <input class="ar-input" id="sp-key" type="password" style="flex:1" placeholder="${curProf.saved ? '留空沿用已保存密钥' : '输入 API Key'}" value="${escHtml(d.key)}" />
-              <button class="ar-btn" data-pm="catalog" ${busy ? 'disabled' : ''}>拉取模型列表</button>
+              ${
+                isLan
+                  ? ''
+                  : `<input class="ar-input" id="sp-key" type="password" style="flex:1" placeholder="${curProf.hint ? `已保存 ${curProf.hint}，留空沿用` : '输入 API Key'}" value="${escHtml(d.key)}" />`
+              }
+              <button class="ar-btn" data-pm="catalog" ${busy ? 'disabled' : ''}>${d.catalog.length ? '重新拉取' : '拉取模型列表'}</button>
             </div>
             <div class="pm-row">
-              <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="输入模型 ID（支持空格分隔批量添加）" value="${escHtml(d.newModel)}" />
+              <input class="ar-input" id="sp-filter" type="search" style="flex:1" placeholder="筛选模型（共 ${d.catalog.length} 个 / 已启用 ${d.enabled.size} 个）…" value="${escHtml(d.filter)}" />
+              <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
-            <div style="overflow-x:auto;flex:1">
+            <div class="pm-table-scroll">
               <table class="pm-models-table">
                 <thead>
                   <tr>
                     <th style="width:74px">状态</th>
                     <th>模型 ID</th>
-                    <th style="width:120px">思考模式</th>
-                    <th style="width:100px">思考强度</th>
-                    <th style="width:110px">操作</th>
+                    <th style="width:86px">上限</th>
+                    <th style="width:88px">思考</th>
+                    <th style="width:74px">强度</th>
+                    <th style="width:104px">操作</th>
                   </tr>
                 </thead>
-                <tbody>
-                  ${
-                    d.models.length
-                      ? d.models
-                          .map((m, idx) => {
-                            const opt = d.options[m] || {}
-                            const enabled = opt.enabled !== false
-                            const mode = opt.mode || 'auto'
-                            const effort = opt.effort || 'low'
-                            return `
-                              <tr>
-                                <td>
-                                  <button class="pm-toggle ${enabled ? 'on' : 'off'}" data-pm="toggle" data-model="${escHtml(m)}">${enabled ? '启用' : '禁用'}</button>
-                                </td>
-                                <td style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${escHtml(m)}</td>
-                                <td>
-                                  <select class="ar-select" style="height:26px;font-size:11px" data-pm-mode="${escHtml(m)}">
-                                    <option value="auto" ${mode === 'auto' ? 'selected' : ''}>自动</option>
-                                    <option value="on" ${mode === 'on' ? 'selected' : ''}>开启</option>
-                                    <option value="off" ${mode === 'off' ? 'selected' : ''}>关闭</option>
-                                  </select>
-                                </td>
-                                <td>
-                                  <select class="ar-select" style="height:26px;font-size:11px" data-pm-effort="${escHtml(m)}">
-                                    <option value="low" ${effort === 'low' ? 'selected' : ''}>低</option>
-                                    <option value="medium" ${effort === 'medium' ? 'selected' : ''}>中</option>
-                                    <option value="high" ${effort === 'high' ? 'selected' : ''}>高</option>
-                                  </select>
-                                </td>
-                                <td>
-                                  <button class="seat-mini-btn" data-pm="test" data-model="${escHtml(m)}" ${busy ? 'disabled' : ''}>测试</button>
-                                  <button class="seat-mini-btn" data-pm="del" data-idx="${idx}">删除</button>
-                                </td>
-                              </tr>`
-                          })
-                          .join('')
-                      : `<tr><td colspan="5" style="text-align:center;color:var(--dim);padding:28px 0">暂无模型，点击「拉取模型列表」或手动添加模型 ID</td></tr>`
-                  }
-                </tbody>
+                <tbody id="sp-tbody"></tbody>
               </table>
             </div>
             ${msg ? `<div style="font-size:12px;color:${msg.startsWith('错误') ? '#fca5a5' : '#6ee7b7'}">${escHtml(msg)}</div>` : ''}
           </div>
         </div>
         <div class="ar-modal-foot">
-          <button class="ar-btn danger" data-pm="remove" ${!curProf.saved || busy ? 'disabled' : ''}>移除此提供商</button>
+          <button class="ar-btn danger" data-pm="remove" ${isLan || !curProf.hint || busy ? 'disabled' : ''}>移除此提供商</button>
           <button class="ar-btn" data-pm="close">关闭</button>
           <button class="ar-btn primary" data-pm="save" ${busy ? 'disabled' : ''}>保存配置</button>
         </div>
@@ -189,8 +304,15 @@ export function createProvidersModal({ onUpdate } = {}) {
     `
 
     const keyInput = root.querySelector('#sp-key')
+    const filterInput = root.querySelector('#sp-filter')
     const newInput = root.querySelector('#sp-new')
     if (keyInput) keyInput.oninput = (e) => (d.key = e.target.value)
+    if (filterInput) {
+      filterInput.oninput = (e) => {
+        d.filter = e.target.value
+        renderTableBody()
+      }
+    }
     if (newInput) {
       newInput.oninput = (e) => (d.newModel = e.target.value)
       newInput.onkeydown = (e) => {
@@ -200,18 +322,7 @@ export function createProvidersModal({ onUpdate } = {}) {
         }
       }
     }
-    root.querySelectorAll('[data-pm-mode]').forEach((el) => {
-      el.onchange = () => {
-        const m = el.dataset.pmMode
-        d.options[m] = { ...(d.options[m] || {}), mode: el.value }
-      }
-    })
-    root.querySelectorAll('[data-pm-effort]').forEach((el) => {
-      el.onchange = () => {
-        const m = el.dataset.pmEffort
-        d.options[m] = { ...(d.options[m] || {}), effort: el.value }
-      }
-    })
+    renderTableBody()
   }
 
   function addModels() {
@@ -219,10 +330,12 @@ export function createProvidersModal({ onUpdate } = {}) {
     const parts = (d.newModel || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
     if (!parts.length) return
     for (const p of parts) {
-      if (!d.models.includes(p)) d.models.push(p)
+      if (!d.catalog.includes(p)) d.catalog.unshift(p)
+      d.enabled.add(p)
     }
+    saveCachedCatalog(activeVendor, d.catalog)
     d.newModel = ''
-    msg = `已添加 ${parts.length} 个模型，点击保存生效`
+    msg = `已添加并启用 ${parts.length} 个模型，点击保存生效`
     render()
   }
 
@@ -245,13 +358,15 @@ export function createProvidersModal({ onUpdate } = {}) {
       addModels()
     } else if (act === 'toggle') {
       const m = btn.dataset.model
-      const cur = d.options[m]?.enabled !== false
-      d.options[m] = { ...(d.options[m] || {}), enabled: !cur }
+      if (d.enabled.has(m)) d.enabled.delete(m)
+      else d.enabled.add(m)
       render()
     } else if (act === 'del') {
-      const idx = Number(btn.dataset.idx)
-      const [removed] = d.models.splice(idx, 1)
-      delete d.options[removed]
+      const m = btn.dataset.model
+      d.catalog = d.catalog.filter((x) => x !== m)
+      d.enabled.delete(m)
+      delete d.options[m]
+      saveCachedCatalog(activeVendor, d.catalog)
       render()
     } else if (act === 'catalog') {
       busy = true
@@ -264,13 +379,10 @@ export function createProvidersModal({ onUpdate } = {}) {
           key: d.key,
         })
         const items = res.items || []
-        for (const id of items) {
-          if (!d.models.includes(id)) {
-            d.models.push(id)
-            d.options[id] = { ...(d.options[id] || {}), enabled: true }
-          }
-        }
-        msg = `获取到 ${items.length} 个模型`
+        const merged = [...new Set([...d.catalog, ...items])]
+        d.catalog = merged
+        saveCachedCatalog(activeVendor, merged)
+        msg = `获取到 ${items.length} 个模型（已缓存，勾选启用后保存）`
       } catch (err) {
         msg = `错误：${err.message}`
       } finally {
@@ -298,6 +410,17 @@ export function createProvidersModal({ onUpdate } = {}) {
         render()
       }
     } else if (act === 'save') {
+      const isLan = isLanVendor(activeVendor)
+      const enabledModels = d.catalog.filter((m) => d.enabled.has(m))
+      const cleanOpts = {}
+      for (const m of enabledModels) {
+        const opt = d.options[m] || {}
+        cleanOpts[m] = {
+          budget: Number(opt.budget || (isLan ? 1024 : 8192)),
+          mode: opt.mode || (isLan ? 'off' : 'auto'),
+          effort: opt.effort || 'low',
+        }
+      }
       busy = true
       msg = '正在保存…'
       render()
@@ -306,8 +429,8 @@ export function createProvidersModal({ onUpdate } = {}) {
           platform: activeVendor,
           action: 'save',
           key: d.key,
-          models: d.models,
-          options: d.options,
+          models: enabledModels,
+          options: cleanOpts,
         })
         profiles = res.profiles || profiles
         drafts[activeVendor] = null
@@ -364,7 +487,7 @@ function providerIconSvg(id) {
     return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>'
   }
   const key = matchModelBrand(id || '') || id
-  return brandSvg(key, 16)
+  return brandSvg(key, 'model-logo')
 }
 
 function groupModels(models, profiles) {
