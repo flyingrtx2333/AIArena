@@ -1,5 +1,6 @@
 import { metrics, leaderboard, recap, seasons } from './reports.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
+import { BRAND_SVGS, matchModelBrand, brandSvg } from './logos.js'
 const $ = (id) => document.getElementById(id)
 const esc = (v) =>
   String(v ?? '').replace(
@@ -56,10 +57,17 @@ const insignia = {
     'M20 0L27 11H23V22Q32 19 31 10L27 13L36 2Q42 23 23 28V39H17V28Q-2 23 4 2L13 13L9 10Q8 19 17 22V11H13Z',
   彗星: 'M1 26L34 2L21 18L39 9L20 33Q5 44 1 26Z M12 23A5 5 0 1 0 12 33A5 5 0 1 0 12 23',
 }
-const crest = (c) =>
-  '<svg class="seal" viewBox="0 0 40 40" aria-hidden="true"><path fill-rule="evenodd" d="' +
-  (insignia[nations()[c].logo] || marks[c]) +
-  '"/></svg>'
+const crest = (c) => {
+  const n = nations()[c] || {}
+  const key = match()?.config?.models?.[c] || n.prefix || ''
+  const slug = matchModelBrand(key) || (n.brand && BRAND_SVGS[n.brand] ? n.brand : '')
+  if (slug && BRAND_SVGS[slug]) return brandSvg(slug, 'seal')
+  return (
+    '<svg class="seal" viewBox="0 0 40 40" aria-hidden="true"><path fill-rule="evenodd" d="' +
+    (insignia[n.logo] || marks[c]) +
+    '"/></svg>'
+  )
+}
 for (const b of document.querySelectorAll('[data-icon]')) {
   b.innerHTML = icon(b.dataset.icon) + b.innerHTML
   b.setAttribute('aria-label', b.title || b.textContent)
@@ -407,17 +415,17 @@ function render(animate = true) {
           ? stats(s, c)
           : Object.values(n[fog].known).filter((k) => k.owner === c && k.turn === s.turn).length
       return (
-        '<button style="--c:' +
+        '<div class="empire-card ' +
+        (n[c].dead ? 'dead' : '') +
+        '" style="--c:' +
         color(c) +
-        '" data-act="nation" data-key="' +
+        '"><button data-act="nation" data-key="' +
         c +
         '" title="' +
         esc(label(c)) +
         ' · ' +
         (fog && fog !== c ? '可见' : '控制') +
-        '星系" class="country ' +
-        (n[c].dead ? 'dead' : '') +
-        '">' +
+        '星系" class="country">' +
         crest(c) +
         (n[c].prefix
           ? '<span class="identityName"><small><i>' +
@@ -427,10 +435,18 @@ function render(animate = true) {
             '</small><strong>' +
             esc(n[c].nick || '待命') +
             '</strong></span>'
-          : '<small class="cid">' + c + '</small><span>' + esc(n[c].name) + '</span>') +
+          : '<span class="identityName"><small><i>' +
+            c +
+            '</i>' +
+            esc(modelName(c)) +
+            '</small><strong>' +
+            esc(n[c].name) +
+            '</strong></span>') +
         '<b>' +
         (n[c].dead ? '—' : count) +
-        '</b></button>'
+        '</b></button><div class="rail-thought" data-seat-thought="' +
+        c +
+        '"></div></div>'
       )
     })
     .join('')
@@ -489,19 +505,12 @@ function close() {
 }
 function open(name, value) {
   if (!frames.length) return
-  if (panel === 'new' && name === 'providers') {
-    draft = {
-      count: +$('count').value,
-      width: +$('width').value,
-      seed: $('seed').value,
-      style: $('gameStyle').value,
-      parallel: +$('parallel').value,
-      limit: +$('limit').value,
-      models: Object.fromEntries(seats.map((c) => [c, $('model' + c).value])),
-    }
+  if (name === 'providers') {
+    openProvidersModal(value || lastProvider)
+    return
   }
-  if (name === 'providers' && value) lastProvider = value
-  if (name === 'new' && panel !== 'providers') draft = null
+  if (name === 'new' && panel !== 'providers' && !pmFromNew) draft = null
+  if (name === 'new') pmFromNew = false
   if (name === 'usage') {
     scope = fog || ''
     phase = ''
@@ -602,6 +611,9 @@ function empire(c) {
   const tech = Object.entries(n.tech)
   const usage = match().seats?.[c] || {}
   const failure = live() && at === latest() && status.error
+  const seatKey = match().config.models[c]
+  const seatModel = parseModelKey(seatKey)
+  const canSwitch = live() && !match().result && !status.spectator
   let html =
     (n.paint
       ? '<div class="row identity" style="--c:' +
@@ -616,12 +628,32 @@ function empire(c) {
         (n.defaults?.length ? '<i>系统补选 ' + esc(n.defaults.join('、')) + '</i>' : '') +
         '</div>'
       : '') +
-    row('决策模型', match().config.versions?.[c] || status.models[match().config.models[c]], c) +
+    '<div class="seat-model-row"><div class="seat-model-info" title="' +
+    esc(match().config.versions?.[c] || status.models[seatKey] || seatKey) +
+    '">' +
+    modelLogo(seatKey, seatModel.provider) +
+    '<span>' +
+    esc(seatModel.model) +
+    '</span></div>' +
+    (canSwitch
+      ? '<button type="button" class="seat-switch-btn" data-act="switchSeatModel" data-key="' +
+        c +
+        '">切换模型</button>'
+      : '') +
+    '</div>' +
     row('星系 / 舰艇', stats(s, c) + ' / ' + s.ships.filter((x) => x.of === c).length, c) +
     row('矿 / 能 / 晶', n.bank.join(' / ')) +
     row('当日净产出', n.income.join(' / ')) +
     row('联盟', s.allies.find((k) => k.includes(c)) || '无') +
-    (failure ? info(status.error) + action('providers', '调整模型设置', '', 'primary') : '') +
+    (failure
+      ? info(status.error) +
+        (canSwitch
+          ? '<button type="button" class="primary" data-act="switchSeatModel" data-key="' +
+            c +
+            '">切换此帝国模型</button>'
+          : '') +
+        action('providers', '模型总设置', '', 'row')
+      : '') +
     (live() && status.opening ? info('外交已保存，尚未完成军令结算。') : '') +
     section('战略目标') +
     '<p>' +
@@ -823,100 +855,262 @@ function refreshThoughts() {
   }
 }
 function showThoughts() {
-  const strip = $('nations').getBoundingClientRect()
-  const box = $('thoughts')
-  box.style.left = strip.left + 'px'
-  box.style.width = strip.width + 'px'
-  box.style.top = strip.bottom + 'px'
-  box.innerHTML = Array.from($('nations').children, (button) => {
-    const c = button.dataset.key
+  document.querySelectorAll('#nations .rail-thought[data-seat-thought]').forEach((slot) => {
+    const c = slot.dataset.seatThought
     const r = seatThoughts(c)[0]
-    if (!r) return ''
-    const rect = button.getBoundingClientRect()
-    return `<button data-act="thought" data-key="${c}" style="--c:${color(c)};left:${rect.left - strip.left}px;width:${Math.max(rect.width - 3, 60)}px"><b>${esc(empireName(c))} · ${phases[r.phase]}${r.active ? '思考中…' : ''}${r.failed ? ' · 中断' : ''}</b><span>${esc(r.active ? r.thought.slice(-48) : r.thought.slice(0, 120))}</span></button>`
-  }).join('')
+    if (!r) {
+      slot.innerHTML = ''
+      return
+    }
+    const text = r.active ? r.thought.slice(-96) : r.thought.slice(0, 140)
+    slot.innerHTML =
+      `<button type="button" class="rt-btn${r.active ? ' live' : ''}${r.failed ? ' err' : ''}" data-act="thought" data-key="${c}">` +
+      `<span class="rt-meta">${r.active ? '<i class="rt-dot"></i>' : ''}${esc(phases[r.phase])}${r.active ? ' · 思考中…' : ''}${r.failed ? ' · 中断' : ''}</span>` +
+      `<span class="rt-text">${esc(text)}</span></button>`
+  })
 }
-$('nations').addEventListener('scroll', showThoughts)
-new ResizeObserver(showThoughts).observe($('nations'))
 function thoughtText(r) {
   return r.thought
     ? `<div class="subhead">${phases[r.phase]}思考 · ${stardate(r.turn)}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(r.thought)}</pre>`
     : ''
 }
-let preferences, editingModel
-function preferenceFields() {
-  const ids = [...new Set(providerModels.filter(Boolean))]
-  if (!ids.includes(editingModel)) editingModel = ids[0]
-  const box = $('preferences')
-  box.hidden = !ids.length
-  if (!ids.length) return
-  const opts = preferences[editingModel] ?? { mode: 'auto', effort: 'low', budget: 2048 }
-  preferences[editingModel] = opts
-  const field = (id, title, choices, value) =>
-    '<label class="row">' +
-    title +
-    '<select id="' +
-    id +
-    '">' +
-    choices
-      .map(
-        ([k, v]) =>
-          '<option value="' +
-          esc(k) +
-          '" ' +
-          (k === value ? 'selected' : '') +
-          '>' +
-          esc(v) +
-          '</option>',
+let preferences,
+  providerVendor = '',
+  providerCatalog = [],
+  providerEnabled = new Set(),
+  pmFilter = '',
+  pmFromNew = false
+function modelOpts(id) {
+  if (!preferences) preferences = Object.create(null)
+  if (!preferences[id]) preferences[id] = { mode: 'auto', effort: 'low', budget: 2048 }
+  return preferences[id]
+}
+function captureDraftIfNew() {
+  if (panel === 'new' && $('count')) {
+    draft = {
+      count: +$('count').value,
+      width: +$('width').value,
+      seed: $('seed').value,
+      style: $('gameStyle').value,
+      parallel: +$('parallel').value,
+      limit: +$('limit').value,
+      models: Object.fromEntries(seats.map((c) => [c, $('model' + c).value])),
+    }
+  }
+}
+function openProvidersModal(vendor) {
+  if (!status?.profiles) return
+  if (status.spectator) {
+    error('请从同一 Tailscale 账号打开 http://macmini:8770/ 设置模型或开局。')
+    return
+  }
+  captureDraftIfNew()
+  pmFromNew = panel === 'new'
+  const v =
+    vendor && status.profiles[vendor]
+      ? vendor
+      : lastProvider && status.profiles[lastProvider]
+        ? lastProvider
+        : Object.keys(status.profiles)[0]
+  lastProvider = v
+  providerVendor = v
+  pmFilter = ''
+  const p = status.profiles[v]
+  preferences = Object.assign(Object.create(null), JSON.parse(JSON.stringify(p.options || {})))
+  providerCatalog = [...(p.models || [])]
+  providerEnabled = new Set(providerCatalog)
+  renderProvidersModal()
+  $('providers-modal').hidden = false
+}
+function closeProvidersModal() {
+  const sec = $('secret')
+  if (sec) sec.value = ''
+  const el = $('providers-modal')
+  if (el) el.hidden = true
+  providerVendor = ''
+}
+function pmUpdateCount() {
+  const el = $('pmCount')
+  if (el) el.textContent = `已启用 ${providerEnabled.size} / 共 ${providerCatalog.length}`
+  const sideCount = document.querySelector(`.pm-vendor[data-key="${providerVendor}"] .pm-v-count`)
+  if (sideCount) sideCount.textContent = String(status.profiles[providerVendor]?.models?.length || 0)
+}
+function renderProviderRows() {
+  const box = $('pmTable')
+  if (!box) return
+  pmUpdateCount()
+  const q = pmFilter.trim().toLowerCase()
+  const rows = providerCatalog
+    .filter((id) => !q || id.toLowerCase().includes(q))
+    .sort((a, b) => Number(providerEnabled.has(b)) - Number(providerEnabled.has(a)))
+  if (!rows.length) {
+    box.innerHTML =
+      '<div class="pm-empty">' +
+      (providerCatalog.length ? '无匹配模型' : '暂无模型，请点击「拉取模型」或在上方手动添加') +
+      '</div>'
+    return
+  }
+  const v = providerVendor
+  const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384].filter((x) => v !== 'lan' || x <= 4096)
+  box.innerHTML = rows
+    .map((id) => {
+      const on = providerEnabled.has(id)
+      const opts = modelOpts(id)
+      const deep = id.toLowerCase().includes('deepseek-v4')
+      const sep = id.indexOf(':')
+      const source = sep > 0 ? id.slice(0, sep) : ''
+      const shortName = sep > 0 ? id.slice(sep + 1) : id
+      const levels = deep
+        ? [
+            ['low', '低'],
+            ['high', '高'],
+            ['max', '最高'],
+          ]
+        : [
+            ['low', '低'],
+            ['medium', '中'],
+            ['high', '高'],
+          ]
+      const showEffort = v !== 'lan' && (opts.mode === 'on' || (deep && opts.mode === 'auto'))
+      const optSelect = (field, choices, val) =>
+        `<select data-opt="${field}" data-model="${esc(id)}" aria-label="${esc(field)}">` +
+        choices
+          .map(([k, lbl]) => `<option value="${esc(k)}" ${String(k) === String(val) ? 'selected' : ''}>${esc(lbl)}</option>`)
+          .join('') +
+        '</select>'
+      return (
+        `<div class="pm-row ${on ? 'is-on' : 'is-off'}" data-model="${esc(id)}">` +
+        `<button type="button" class="pm-status ${on ? 'on' : 'off'}" data-act="toggleModel" data-key="${esc(id)}" title="${on ? '点击禁用' : '点击启用'}"><i></i>${on ? '启用' : '禁用'}</button>` +
+        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}</div>` +
+        `<div class="pm-opt-wrap">${optSelect('budget', budgets.map((x) => [x, x]), opts.budget)}</div>` +
+        `<div class="pm-opt-wrap">${optSelect('mode', [['auto', deep ? '自动 · 开启' : '自动'], ['on', '开启'], ['off', '关闭']], opts.mode)}</div>` +
+        `<div class="pm-opt-wrap">${showEffort ? optSelect('effort', levels, opts.effort) : '<span class="pm-na">—</span>'}</div>` +
+        `<div class="pm-row-act"><button type="button" data-act="testRow" data-key="${esc(id)}" title="测试此模型">测试</button><button type="button" class="pm-del" data-act="removeModel" data-key="${esc(id)}" title="移除此行" aria-label="移除 ${esc(id)}">×</button></div>` +
+        `</div>`
       )
+    })
+    .join('')
+}
+function addProviderModel(raw) {
+  const added = String(raw || '')
+    .split(/[\s,，]+/)
+    .filter(Boolean)
+  let changed = false
+  for (const id of added) {
+    if (!providerCatalog.includes(id)) {
+      providerCatalog.unshift(id)
+      changed = true
+    }
+    if (!providerEnabled.has(id)) {
+      providerEnabled.add(id)
+      changed = true
+    }
+    modelOpts(id)
+  }
+  if (changed) renderProviderRows()
+}
+function renderProvidersModal(preserveSecret = '') {
+  const el = $('providers-modal')
+  if (!el || !providerVendor) return
+  const v = providerVendor
+  const p = status.profiles[v]
+  const styleInline =
+    live() && !match().result
+      ? '<label class="pm-style">本局推理<select id="currentStyle">' +
+        Object.entries({
+          quality: '质量优先 · 自主多日计划',
+          eco: '省量 · 关思考 / 上限 256',
+          custom: '跟随模型设置',
+          fast: '极速 · 全程关闭',
+          balanced: '均衡 · 外交关 / 军事低',
+          deep: '深度 · 外交低 / 军事高',
+        })
+          .map(
+            ([k, lbl]) =>
+              `<option value="${k}" ${k === (match().config.style || 'custom') ? 'selected' : ''}>${lbl}</option>`,
+          )
+          .join('') +
+        '</select></label>'
+      : ''
+  el.innerHTML =
+    '<div class="pm-card" role="document">' +
+    '<div class="pm-head"><div class="pm-head-left"><h3>模型设置</h3>' +
+    styleInline +
+    '</div><button type="button" class="modal-close" data-act="closeProvidersModal" title="关闭">' +
+    icon('close') +
+    '</button></div>' +
+    '<div class="pm-grid">' +
+    '<div class="pm-sidebar">' +
+    Object.entries(status.profiles)
+      .map(([id, x]) => {
+        const cnt = (x.models || []).length
+        return (
+          '<button type="button" class="pm-vendor' +
+          (id === v ? ' active' : '') +
+          '" data-act="pmVendor" data-key="' +
+          esc(id) +
+          '">' +
+          providerLogo(id) +
+          '<span class="pm-v-name">' +
+          esc(x.label) +
+          '</span>' +
+          (x.hint || (id === 'lan' && cnt) ? '<i class="pm-v-dot" title="已配置"></i>' : '') +
+          '<span class="pm-v-count">' +
+          cnt +
+          '</span></button>'
+        )
+      })
       .join('') +
-    '</select></label>'
-  const deep = editingModel.toLowerCase().includes('deepseek-v4')
-  const dash = editingModel.startsWith('dashscope:') || arg.startsWith('bailian')
-  const levels = deep
-    ? [
-        ['low', '低'],
-        ['high', '高'],
-        ['max', '最高'],
-      ]
-    : [
-        ['low', '低'],
-        ['medium', '中'],
-        ['high', '高'],
-      ]
-  box.innerHTML =
-    field(
-      'preferenceModel',
-      '配置模型',
-      ids.map((x) => [x, x]),
-      editingModel,
-    ) +
-    field(
-      'budget',
-      arg === 'lan' ? '局域网单次 Token 上限' : '云端单次 Token 上限',
-      [256, 512, 1024, 2048, 4096, 8192, 16384].filter(x => arg !== "lan" || x <= 4096).map((x) => [x, x]),
-      opts.budget,
-    ) +
-    field(
-      'mode',
-      '深度思考',
-      [
-        ['auto', deep ? '自动 · 开启' : '自动'],
-        ['on', '开启'],
-        ['off', '关闭'],
-      ],
-      opts.mode,
-    ) +
-    (arg !== 'lan' && (opts.mode === 'on' || (deep && opts.mode === 'auto'))
-      ? field('effort', '思考强度', levels, opts.effort)
+    '</div>' +
+    '<div class="pm-main">' +
+    '<div class="pm-topbar">' +
+    '<div class="badgeIcon">' +
+    providerLogo(v) +
+    '</div>' +
+    '<div class="pm-title-wrap"><div class="pm-title-line"><strong>' +
+    esc(p.label) +
+    '</strong><span class="pm-pill' +
+    (v === 'lan' || p.hint ? ' ok' : '') +
+    '">' +
+    (v === 'lan' ? '局域网 · 免密' : p.hint ? '已配置' : '未配置') +
+    '</span></div><div class="pm-url">' +
+    esc(p.url) +
+    '</div></div>' +
+    (v !== 'lan' && p.hint
+      ? '<button type="button" class="pm-danger" data-act="remove">移除密钥和模型</button>'
       : '') +
-    (match().config.style !== 'eco' && deep && opts.budget < 8192 && status.error?.includes('length')
-      ? action('raiseBudget', '上次输出被截断 · 调至 8192 Token', '', 'row')
-      : '') +
-    info(
-      '「质量优先」与「跟随模型设置」均保留模型的开关、强度和输出上限。' +
-        (dash && deep ? '百炼可能不支持关闭思考，建议使用低强度。' : '开关与强度需所选模型支持。'),
-    )
+    '</div>' +
+    '<div class="pm-keybar">' +
+    (v === 'lan'
+      ? ''
+      : '<input id="secret" type="password" autocomplete="new-password" spellcheck="false" value="' +
+        esc(preserveSecret) +
+        '" placeholder="' +
+        esc(p.hint ? '已保存 ' + p.hint + '，留空沿用' : '粘贴此平台的 API Key') +
+        '">') +
+    '<button type="button" data-act="catalog">拉取模型</button>' +
+    '</div>' +
+    '<div class="pm-toolbar">' +
+    '<div class="pm-toolbar-left"><input id="pmFilter" type="search" placeholder="筛选模型…" value="' +
+    esc(pmFilter) +
+    '" autocomplete="off"><span class="pm-count" id="pmCount"></span></div>' +
+    '<div class="pm-toolbar-right"><input id="newModelInput" placeholder="输入模型 ID 回车添加" spellcheck="false"><button type="button" data-act="addModel">添加</button></div>' +
+    '</div>' +
+    '<div class="pm-table-wrap">' +
+    '<div class="pm-table-head"><span>状态</span><span>模型</span><span>Token 上限</span><span>深度思考</span><span>思考强度</span><span style="text-align:right">操作</span></div>' +
+    '<div class="pm-table" id="pmTable"></div>' +
+    '</div>' +
+    '</div>' +
+    '</div>' +
+    '<div class="pm-foot">' +
+    '<div id="feedback" role="status">绿色为已启用，红色为未启用；保存后生效</div>' +
+    '<div class="pm-foot-btns">' +
+    '<button type="button" data-act="providersToNew">返回新对局</button>' +
+    '<button type="button" class="primary" data-act="save">保存配置</button>' +
+    '</div>' +
+    '</div>' +
+    '</div>'
+  renderProviderRows()
 }
 function styleField(id, value) {
   const modes = {
@@ -939,139 +1133,32 @@ function styleField(id, value) {
     '</select></label>'
   )
 }
-let providerModels = []
-function renderModelList() {
-  const box = $('modelList')
-  if (!box) return
-  if (!providerModels.length) {
-    box.innerHTML = '<div class="model-empty">暂无模型，请在下方输入或点击拉取</div>'
-    return
-  }
-  box.innerHTML = providerModels
-    .map((id) => {
-      const active = (editingModel || providerModels[0]) === id
-      return (
-        '<div class="model-item' +
-        (active ? ' active' : '') +
-        '">' +
-        '<button type="button" class="model-pick" data-act="pickModel" data-key="' +
-        esc(id) +
-        '" title="' +
-        esc(id) +
-        '"><span>' +
-        esc(id) +
-        '</span></button>' +
-        '<button type="button" class="model-del" data-act="removeModel" data-key="' +
-        esc(id) +
-        '" title="移除此模型" aria-label="移除 ' +
-        esc(id) +
-        '">×</button>' +
-        '</div>'
-      )
-    })
-    .join('')
-}
-function addProviderModel(raw) {
-  const added = String(raw || '')
-    .split(/[\s,，]+/)
-    .filter(Boolean)
-  let changed = false
-  for (const id of added) {
-    if (!providerModels.includes(id)) {
-      providerModels.push(id)
-      changed = true
-    }
-  }
-  if (added.length && (!editingModel || !providerModels.includes(editingModel))) editingModel = added[0]
-  if (changed || added.length) {
-    renderModelList()
-    preferenceFields()
-  }
-}
-function settings() {
-  preferences = Object.assign(
-    Object.create(null),
-    JSON.parse(JSON.stringify(status.profiles[arg].options || {})),
-  )
-  const p = status.profiles[arg]
-  providerModels = [...(p.models || [])]
-  editingModel =
-    Object.values(match().config.models)
-      .find((k) => k.startsWith(arg + '|'))
-      ?.split('|')[1] || providerModels[0]
-
-  return (
-    (live() && !match().result ? styleField('currentStyle', match().config.style || 'custom') : '') +
-    '<div class="service"><div class="badgeIcon">' +
-    providerLogo(arg) +
-    '</div><div><small>' +
-    (arg === 'lan' ? '局域网 · 免密' : p.hint ? '已配置' : '未配置') +
-    '</small><select aria-label="提供商" id="vendor">' +
-    Object.entries(status.profiles)
-      .map(
-        ([id, x]) =>
-          '<option value="' +
-          esc(id) +
-          '" ' +
-          (id === arg ? 'selected' : '') +
-          '>' +
-          esc(x.label) +
-          (x.hint ? ' ✓' : '') +
-          '</option>',
-      )
-      .join('') +
-    '</select></div></div>' +
-    '<p class="mono">' +
-    esc(p.url) +
-    '</p>' +
-    (arg === 'lan' ? '' : '<label class="field" for="secret">API Key</label>' +
-    '<input class="credential" id="secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
-    esc(p.hint ? '已保存 ' + p.hint + '，留空沿用' : '粘贴此平台的 API Key') +
-    '">') +
-    '<div class="field"><span>模型 ID（点击选择）</span><small>' +
-    providerModels.length +
-    ' 个</small></div>' +
-    '<div class="model-list" id="modelList"></div>' +
-    '<div class="model-add">' +
-    '<input class="credential" id="newModelInput" placeholder="输入模型 ID 回车添加" spellcheck="false">' +
-    '<button type="button" data-act="addModel">添加</button>' +
-    '</div>' +
-    '<div class="tabs">' +
-    action('catalog', '拉取模型') +
-    action('test', '测试所选模型') +
-    '</div><select class="credential" hidden id="available"></select>' +
-    '<div id="preferences"></div>' +
-    '<div id="feedback" role="status"></div>' +
-    action('save', '保存配置', '', 'primary') +
-    '<div class="tabs">' +
-    action('new', '返回新对局') +
-    (arg !== 'lan' && p.hint ? action('remove', '移除密钥和模型') : '') +
-    '</div>' +
-    (arg === 'lan' ? '' : info('仅存本机用户目录，文件未加密。保存不发起推理。'))
-  )
-}
-async function manage(act) {
-  const vendor = arg,
+async function manage(act, targetModel) {
+  const vendor = providerVendor,
     feedback = $('feedback'),
     key = $('secret')?.value.trim() || ''
+  if (!vendor || !feedback) return
   const pending = $('newModelInput')?.value.trim()
-  if (pending) {
+  if (pending && act === 'save') {
     addProviderModel(pending)
     $('newModelInput').value = ''
   }
-  const models = [...new Set(providerModels.filter(Boolean))]
-  if (act === 'test' && !models.length) {
+  const models = providerCatalog.filter((id) => providerEnabled.has(id))
+  const testId = targetModel || models[0] || providerCatalog[0]
+  if (act === 'test' && !testId) {
     feedback.textContent = '请先填入模型 ID'
     return
   }
   if (
-    act === 'test' && vendor !== 'lan' &&
-    !confirm('向 ' + status.profiles[vendor].label + ' 发送一次测试请求，可能产生费用。继续？')
+    act === 'test' &&
+    vendor !== 'lan' &&
+    !confirm('向 ' + status.profiles[vendor].label + ' 发送一次测试请求（' + testId + '），可能产生费用。继续？')
   )
     return
   if (act === 'remove' && !confirm('移除本机此平台密钥与模型？使用它们的存档需要重新配置才能继续。'))
     return
-  const controls = [...$('body').querySelectorAll('select,input,button,textarea')]
+  const modal = $('providers-modal')
+  const controls = [...modal.querySelectorAll('select,input,button')]
   controls.forEach((b) => (b.disabled = true))
   feedback.textContent = '处理中…'
   try {
@@ -1080,54 +1167,76 @@ async function manage(act) {
       action: act,
       key: act === 'remove' ? '' : key,
       models,
-      model: editingModel || models[0],
+      model: testId,
       options: preferences,
     })
     if (!feedback.isConnected) return
     if (act === 'catalog') {
-      $('available').innerHTML =
-        '<option value="">选择模型加入列表</option>' +
-        data.items.map((id) => '<option>' + esc(id) + '</option>').join('')
-      $('available').hidden = false
-      feedback.textContent = '获取到 ' + data.items.length + ' 个模型，请选择支持对话的模型'
+      let added = 0
+      for (const id of data.items || []) {
+        if (!providerCatalog.includes(id)) {
+          providerCatalog.push(id)
+          added++
+        }
+      }
+      renderProviderRows()
+      feedback.textContent = `获取到 ${(data.items || []).length} 个模型（新增 ${added} 个），绿色为已启用、红色为未启用`
     } else if (act === 'test') {
-      feedback.textContent = '模型已返回有效文本'
+      feedback.textContent = `${testId} 已返回有效文本`
     } else {
       Object.assign(status, data)
-      open('providers', vendor)
-      $('feedback').textContent = act === 'save' ? '已保存，可返回新对局分配模型' : '已移除'
+      if (act === 'save') {
+        const prevCatalog = [...providerCatalog]
+        const prevEnabled = new Set(status.profiles[vendor]?.models || [])
+        for (const id of prevEnabled) {
+          if (!prevCatalog.includes(id)) prevCatalog.push(id)
+        }
+        providerCatalog = prevCatalog
+        providerEnabled = prevEnabled
+        preferences = Object.assign(
+          Object.create(null),
+          JSON.parse(JSON.stringify(status.profiles[vendor]?.options || {})),
+        )
+        renderProvidersModal('')
+        $('feedback').textContent = '已保存，可返回新对局分配模型'
+      } else {
+        openProvidersModal(vendor)
+        $('feedback').textContent = '已移除'
+      }
     }
   } catch (err) {
     feedback.textContent = err.message
   } finally {
-    controls.forEach((b) => (b.disabled = false))
+    controls.forEach((b) => {
+      if (b.isConnected) b.disabled = false
+    })
   }
 }
 
 const seats = [...'ABCDEFGH']
 const newIds = () => seats.slice(0, +$('count').value)
+function modelLogo(key, providerId) {
+  const slug = matchModelBrand(key)
+  if (slug && BRAND_SVGS[slug]) return brandSvg(slug, 'm-logo')
+  return providerLogo(providerId)
+}
 function providerLogo(id) {
   const icons = {
     local:
       '<svg viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.4" stroke-linejoin="round"><rect x="4" y="4" width="8" height="8" rx="1.4"/><path d="M6.5 1.8V4M9.5 1.8V4M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2" stroke-linecap="round"/></svg>',
+    lan:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="#34d399" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.6" width="11.6" height="4.2" rx="1"/><rect x="2.2" y="9.2" width="11.6" height="4.2" rx="1"/><circle cx="5" cy="4.7" r=".7" fill="#34d399" stroke="none"/><circle cx="5" cy="11.3" r=".7" fill="#34d399" stroke="none"/></svg>',
     flyingrtx:
       '<svg viewBox="0 0 16 16" fill="none" stroke="#7cb7d9" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="8" rx="6.2" ry="2.7" transform="rotate(-28 8 8)"/><path d="M8 2.2l1.2 4.1L13.3 8l-4.1 1.7L8 13.8 6.8 9.7 2.7 8l4.1-1.7Z" fill="#7cb7d9" fill-opacity=".28"/></svg>',
-    tencent:
-      '<svg viewBox="0 0 16 16" fill="none"><path d="M4.2 11.8h7.7a2.4 2.4 0 0 0 .3-4.78A3.8 3.8 0 0 0 5 6.3a2.9 2.9 0 0 0-.8 5.5Z" fill="#3b82f6" fill-opacity=".28" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round"/></svg>',
-    'tencent-intl':
-      '<svg viewBox="0 0 16 16" fill="none"><path d="M4.2 11.8h7.7a2.4 2.4 0 0 0 .3-4.78A3.8 3.8 0 0 0 5 6.3a2.9 2.9 0 0 0-.8 5.5Z" fill="#3b82f6" fill-opacity=".28" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round"/></svg>',
+    tencent: brandSvg('tencentcloud', '', '#38bdf8'),
+    'tencent-intl': brandSvg('tencentcloud', '', '#38bdf8'),
     tokenhub:
       '<svg viewBox="0 0 16 16" fill="none" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round"><path d="M8 1.8l5.2 3v6.4L8 14.2l-5.2-3V4.8Z" fill="#60a5fa" fill-opacity=".2"/><circle cx="8" cy="8" r="1.9" fill="#93c5fd" stroke="none"/></svg>',
-    bailian:
-      '<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.8l5.4 6.2L8 14.2 2.6 8Z" fill="#f97316" fill-opacity=".26" stroke="#fb923c" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 5l2.3 3L8 11 5.7 8Z" fill="#fdba74"/></svg>',
-    'bailian-intl':
-      '<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.8l5.4 6.2L8 14.2 2.6 8Z" fill="#f97316" fill-opacity=".26" stroke="#fb923c" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 5l2.3 3L8 11 5.7 8Z" fill="#fdba74"/></svg>',
-    openai:
-      '<svg viewBox="0 0 16 16" fill="none" stroke="#e5e7eb" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><circle cx="8" cy="4.2" r="2.2"/><circle cx="11.3" cy="6.1" r="2.2"/><circle cx="11.3" cy="9.9" r="2.2"/><circle cx="8" cy="11.8" r="2.2"/><circle cx="4.7" cy="9.9" r="2.2"/><circle cx="4.7" cy="6.1" r="2.2"/></svg>',
-    deepseek:
-      '<svg viewBox="0 0 16 16" fill="none"><path d="M2.2 10.6c1.8-4.4 5.2-6.8 9.9-6.6-.4 2.1-1.5 3.6-2.9 4.5 1.3.1 2.5-.2 3.6-.8-.6 2.8-2.9 5.3-6.6 5.6-1.9.1-3.1-.7-4-2.7Z" fill="#4d8eff" fill-opacity=".28" stroke="#60a5fa" stroke-width="1.3" stroke-linejoin="round"/><circle cx="6.9" cy="8.2" r=".8" fill="#dbeafe"/></svg>',
-    openrouter:
-      '<svg viewBox="0 0 16 16" fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 8h4.2l4.4-4h3M11.6 2.2l2.2 1.8-2.2 1.8M6.4 8l4.4 4h3M11.6 10.2l2.2 1.8-2.2 1.8"/></svg>',
+    bailian: brandSvg('alibabacloud', '', '#fb923c'),
+    'bailian-intl': brandSvg('alibabacloud', '', '#fb923c'),
+    openai: brandSvg('openai', '', '#e5e7eb'),
+    deepseek: brandSvg('deepseek', '', '#60a5fa'),
+    openrouter: brandSvg('openrouter', '', '#a78bfa'),
   }
   const fallback =
     '<svg viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.35"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.6 1.6 2.4 3.5 2.4 5.6S9.6 12 8 13.6C6.4 12 5.6 10.1 5.6 8S6.4 4 8 2.4Z"/></svg>'
@@ -1188,7 +1297,7 @@ function groupedModels() {
 function empireTriggerHTML(key) {
   const info = parseModelKey(key)
   return (
-    providerLogo(info.provider) +
+    modelLogo(key, info.provider) +
     '<span class="mt-text" title="' +
     esc((info.providerLabel ? info.providerLabel + ' / ' : '') + (info.source ? info.source + ':' : '') + info.model) +
     '">' +
@@ -1203,14 +1312,18 @@ function updateEmpireTrigger(c, key) {
   if (btn) btn.innerHTML = empireTriggerHTML(key)
 }
 let pickerSeat = '',
+  pickerMode = 'new',
   pickerProvider = '',
   pickerQuery = ''
-function openModelPicker(seat) {
+function openModelPicker(seat, mode = 'new') {
   const groups = groupedModels()
   if (!groups.length) return open('providers', lastProvider)
   pickerSeat = seat
+  pickerMode = mode
   pickerQuery = ''
-  const cur = parseModelKey($('model' + seat)?.value || '').provider
+  const curKey =
+    mode === 'seat' ? match().config.models[seat] || '' : $('model' + seat)?.value || ''
+  const cur = parseModelKey(curKey).provider
   pickerProvider = groups.some((g) => g.id === cur) ? cur : groups[0].id
   renderModelPicker()
   $('model-modal').hidden = false
@@ -1219,12 +1332,16 @@ function closeModelPicker() {
   const el = $('model-modal')
   if (el) el.hidden = true
   pickerSeat = ''
+  pickerMode = 'new'
 }
 function renderModelPickerList() {
   const box = document.querySelector('#model-modal .modal-list')
   if (!box) return
   const group = groupedModels().find((g) => g.id === pickerProvider)
-  const current = $('model' + pickerSeat)?.value || ''
+  const current =
+    pickerMode === 'seat'
+      ? match().config.models[pickerSeat] || ''
+      : $('model' + pickerSeat)?.value || ''
   const q = pickerQuery.trim().toLowerCase()
   const items = (group?.items || []).filter(
     (x) => !q || `${x.source}:${x.model}`.toLowerCase().includes(q) || x.providerLabel.toLowerCase().includes(q),
@@ -1237,7 +1354,9 @@ function renderModelPickerList() {
             (x.key === current ? ' active' : '') +
             '" data-act="pickerSelect" data-key="' +
             esc(x.key) +
-            '"><span class="modal-m-main"><span class="modal-m-name" title="' +
+            '"><span class="modal-m-main">' +
+            modelLogo(x.key, x.provider) +
+            '<span class="modal-m-name" title="' +
             esc((x.source ? x.source + ':' : '') + x.model) +
             '">' +
             esc(x.model) +
@@ -1256,8 +1375,12 @@ function renderModelPicker() {
   const groups = groupedModels()
   el.innerHTML =
     '<div class="modal-card" role="document">' +
-    '<div class="modal-head"><h3>选择模型 · 帝国 ' +
-    esc(pickerSeat) +
+    '<div class="modal-head"><h3>' +
+    esc(
+      pickerMode === 'seat'
+        ? '切换模型 · ' + empireName(pickerSeat)
+        : '选择模型 · 帝国 ' + pickerSeat,
+    ) +
     '</h3><button type="button" class="modal-close" data-act="closeModelPicker" title="关闭">' +
     icon('close') +
     '</button></div>' +
@@ -1289,7 +1412,9 @@ function renderModelPicker() {
     '</div>' +
     '<div class="modal-foot">' +
     '<button type="button" class="modal-link" data-act="pickerManage">模型设置 · 添加更多 ›</button>' +
-    '<button type="button" data-act="pickerApplyAll">应用到全部帝国</button>' +
+    (pickerMode === 'new'
+      ? '<button type="button" data-act="pickerApplyAll">应用到全部帝国</button>'
+      : '') +
     '</div>' +
     '</div>'
   renderModelPickerList()
@@ -1424,13 +1549,6 @@ function drawPanel() {
   const expanded = $('body').querySelector('details[open]')
   let title = '',
     html = ''
-  if (panel === 'providers' && status.spectator) {
-    title = '观战模式'
-    html = info('请从同一 Tailscale 账号打开 http://macmini:8770/ 设置模型或开局。')
-  } else if (panel === 'providers') {
-    title = '模型提供商'
-    html = settings()
-  }
   if (panel === 'thought') {
     title = label(arg)
     html =
@@ -1566,8 +1684,6 @@ function drawPanel() {
   }
   $('heading').querySelector('h2').textContent = title
   $('body').innerHTML = html
-  if ($('modelList')) renderModelList()
-  if ($('preferences')) preferenceFields()
   if (expanded) {
     const target = $('body').querySelector(
       expanded.dataset.seq ? 'details[data-seq="' + expanded.dataset.seq + '"]' : 'details',
@@ -1633,10 +1749,13 @@ $('brand').onclick = $('home').onclick = () => {
 $('follow').onclick = () => follow(!auto)
 $('close').onclick = close
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'modelIds') preferenceFields()
   if (e.target.id === 'pickerSearch') {
     pickerQuery = e.target.value
     renderModelPickerList()
+  }
+  if (e.target.id === 'pmFilter') {
+    pmFilter = e.target.value
+    renderProviderRows()
   }
 })
 document.addEventListener('change', (e) => {
@@ -1662,18 +1781,11 @@ document.addEventListener('change', (e) => {
       else error(status.busy ? '已保存 · 下一日生效' : '本局推理模式已保存')
     })
   }
-  if (e.target.id === 'preferenceModel') {
-    editingModel = e.target.value
-    preferenceFields()
-  }
-  if (['mode', 'effort', 'budget'].includes(e.target.id)) {
-    preferences[editingModel][e.target.id] = e.target.id === 'budget' ? +e.target.value : e.target.value
-    if (e.target.id === 'mode') preferenceFields()
-  }
-  if (e.target.id === 'vendor') open('providers', e.target.value)
-  if (e.target.id === 'available' && e.target.value) {
-    addProviderModel(e.target.value)
-    e.target.value = ''
+  if (e.target.dataset.opt && e.target.dataset.model) {
+    const { opt, model } = e.target.dataset
+    const rowOpts = modelOpts(model)
+    rowOpts[opt] = opt === 'budget' ? +e.target.value : e.target.value
+    if (opt === 'mode') renderProviderRows()
   }
   if (e.target.id === 'pair') {
     correspondents = e.target.value
@@ -1686,6 +1798,10 @@ document.addEventListener('click', async (e) => {
     closeModelPicker()
     return
   }
+  if (e.target.id === 'providers-modal') {
+    closeProvidersModal()
+    return
+  }
   const el = e.target.closest('[data-open],[data-act]')
   if (!el || !frames.length) return
   if (el.dataset.open) {
@@ -1694,8 +1810,42 @@ document.addEventListener('click', async (e) => {
     return
   }
   const { act, key } = el.dataset
+  if (act === 'closeProvidersModal') {
+    closeProvidersModal()
+    return
+  }
+  if (act === 'pmVendor') {
+    openProvidersModal(key)
+    return
+  }
+  if (act === 'providersToNew') {
+    closeProvidersModal()
+    open('new')
+    return
+  }
+  if (act === 'toggleModel') {
+    if (providerEnabled.has(key)) providerEnabled.delete(key)
+    else {
+      providerEnabled.add(key)
+      modelOpts(key)
+    }
+    renderProviderRows()
+    return
+  }
+  if (act === 'testRow') {
+    return manage('test', key)
+  }
+  if (act === 'toggleRail') {
+    const collapsed = document.body.classList.toggle('rail-collapsed')
+    el.setAttribute('aria-pressed', String(!collapsed))
+    return
+  }
+  if (act === 'switchSeatModel') {
+    openModelPicker(key, 'seat')
+    return
+  }
   if (act === 'openModelPicker') {
-    openModelPicker(key)
+    openModelPicker(key, 'new')
     return
   }
   if (act === 'closeModelPicker') {
@@ -1709,8 +1859,18 @@ document.addEventListener('click', async (e) => {
     return
   }
   if (act === 'pickerSelect') {
-    updateEmpireTrigger(pickerSeat, key)
-    closeModelPicker()
+    if (pickerMode === 'seat') {
+      const targetSeat = pickerSeat
+      const ok = await control('seat_model', { seat: targetSeat, model: key })
+      if (ok) {
+        closeModelPicker()
+        render(false)
+        error(`已将 ${empireName(targetSeat)} 切换为 ${parseModelKey(key).model}`)
+      }
+    } else {
+      updateEmpireTrigger(pickerSeat, key)
+      closeModelPicker()
+    }
     return
   }
   if (act === 'pickerApplyAll') {
@@ -1727,10 +1887,13 @@ document.addEventListener('click', async (e) => {
   if (act === 'pickerManage') {
     const target = pickerProvider && pickerProvider !== 'local' ? pickerProvider : lastProvider
     closeModelPicker()
-    open('providers', target)
+    openProvidersModal(target)
     return
   }
-  if (act === 'providers') open('providers', lastProvider)
+  if (act === 'providers') {
+    openProvidersModal(lastProvider)
+    return
+  }
   if (['save', 'remove', 'test', 'catalog'].includes(act)) return manage(act)
   if (act === 'stats') {
     while (syncing) await new Promise((r) => setTimeout(r, 60))
@@ -1753,11 +1916,6 @@ document.addEventListener('click', async (e) => {
     open('usage')
     scope = key
   }
-  if (act === 'raiseBudget') {
-    $('budget').value = '8192'
-    preferences[editingModel].budget = 8192
-    preferenceFields()
-  }
   if (act === 'thought') return open('thought', key)
   if (act === 'exportThoughts') {
     const entries = callRows
@@ -1773,17 +1931,10 @@ document.addEventListener('click', async (e) => {
     setTimeout(() => URL.revokeObjectURL(link.href), 10000)
     return
   }
-  if (act === 'pickModel') {
-    editingModel = key
-    renderModelList()
-    preferenceFields()
-    return
-  }
   if (act === 'removeModel') {
-    providerModels = providerModels.filter((m) => m !== key)
-    if (editingModel === key) editingModel = providerModels[0]
-    renderModelList()
-    preferenceFields()
+    providerCatalog = providerCatalog.filter((m) => m !== key)
+    providerEnabled.delete(key)
+    renderProviderRows()
     return
   }
   if (act === 'addModel') {
@@ -1893,7 +2044,8 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (e.key === 'Escape') {
-    if ($('model-modal') && !$('model-modal').hidden) closeModelPicker()
+    if ($('providers-modal') && !$('providers-modal').hidden) closeProvidersModal()
+    else if ($('model-modal') && !$('model-modal').hidden) closeModelPicker()
     else if (panel) close()
     else $('home').click()
   }
@@ -1921,6 +2073,11 @@ setInterval(() => {
   }
 }, 100)
 const query = new URLSearchParams(location.search)
+if (window.innerWidth <= 800) {
+  document.body.classList.add('rail-collapsed')
+  const rt = $('rail-toggle')
+  if (rt) rt.setAttribute('aria-pressed', 'false')
+}
 await sync(Number(query.get('match')) || undefined)
 if (frame() && query.has('usage')) open('usage')
 if (frame() && query.has('new') && !status.spectator) open('new')
@@ -1932,8 +2089,7 @@ if (frame() && query.has('star')) {
   } else open('atlas')
 }
 if (query.has('providers') && status?.profiles)
-  open(
-    'providers',
+  openProvidersModal(
     Object.hasOwn(status.profiles, query.get('providers')) ? query.get('providers') : 'tencent',
   )
 if (frame() && (query.has('turn') || query.has('replay'))) {

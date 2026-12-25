@@ -49,6 +49,25 @@ def control(body):
     elif action == "style":
         with archive.db:
             archive.update_config(mid, style=style(body["style"]))
+    elif action == "seat_model":
+        if status["busy"] or status["running"]:
+            raise ValueError("请先暂停并等待在途请求完成")
+        match = info(mid)
+        if match["result"]:
+            raise ValueError("对局已结束")
+        seat = body.get("seat")
+        key = body.get("model")
+        models = dict(match["config"]["models"])
+        if seat not in models:
+            raise ValueError("未知帝国")
+        if key not in MODELS:
+            raise ValueError("所选模型不可用，请先在模型设置中启用")
+        models[seat] = key
+        versions = dict(match["config"].get("versions") or {})
+        versions[seat] = MODELS[key]
+        with archive.db:
+            archive.update_config(mid, models=models, versions=versions)
+        status["error"] = ""
     elif action == "speed":
         if body["speed"] not in [0.5, 1, 2, 4]:
             raise ValueError("无效速度")

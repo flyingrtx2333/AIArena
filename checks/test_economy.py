@@ -58,6 +58,32 @@ with patch("connections.call",side_effect=reply) as api:
     api.side_effect=lambda *args:{"choices":[{"message":{"content":"待"}}]}
     step()
     assert api.call_count==8 and not s.status["error"],s.status
+    # Switching an empire's model while paused updates config and versions and clears errors.
+    alt_name="dashscope:qwen3-max"
+    alt_key="bailian|"+alt_name
+    s.MODELS[alt_key]=alt_name
+    s.status["error"]="previous failure"
+    with s.lock:
+        s.control({"action":"seat_model","id":mid,"seat":"A","model":alt_key})
+    assert archive.config(mid)["models"]["A"]==alt_key
+    assert archive.config(mid)["versions"]["A"]==alt_name
+    assert s.status["error"]==""
+    # Reject invalid model key
+    try:
+        with s.lock:
+            s.control({"action":"seat_model","id":mid,"seat":"A","model":"missing|model"})
+        raise AssertionError("expected ValueError for invalid model")
+    except ValueError:
+        pass
+    # Reject while running
+    s.status["running"]=True
+    try:
+        with s.lock:
+            s.control({"action":"seat_model","id":mid,"seat":"A","model":key})
+        raise AssertionError("expected ValueError while running")
+    except ValueError:
+        pass
+    s.status["running"]=False
 """
         subprocess.run(
             [sys.executable, "-c", script],

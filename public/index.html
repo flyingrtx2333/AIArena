@@ -23,7 +23,7 @@
           <circle cx="30" cy="30" r="4" /></svg
         >星海博弈
       </button>
-      <div id="nations"></div>
+      <button id="rail-toggle" data-act="toggleRail" title="收起/展开帝国侧栏" aria-pressed="true">帝国</button>
       <nav id="nav">
         <button data-open="rank" data-icon="rank" title="帝国排行榜">排行</button>
         <button data-open="usage" data-icon="usage" title="AI 调用与用量">用量</button>
@@ -33,7 +33,9 @@
         ><button data-open="archive" data-icon="archive">对局</button>
       </nav>
     </header>
-    <div id="thoughts"></div>
+    <aside id="rail" aria-label="参战帝国">
+      <div id="nations"></div>
+    </aside>
     <div id="views">
       <button data-open="fog" id="vision"></button
       ><button id="diplo-btn" data-act="diplomacy" title="外交模式地图">外交</button
@@ -72,6 +74,7 @@
       <div id="body"></div>
     </aside>
     <div id="model-modal" hidden role="dialog" aria-modal="true" aria-label="选择参赛模型"></div>
+    <div id="providers-modal" hidden role="dialog" aria-modal="true" aria-label="模型设置"></div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>
