@@ -7,6 +7,9 @@ from collections import Counter
 import strategy
 from world import active, alliance, fleet, owned, stardate
 
+QUERY_TOOLS = {"inspect_star", "find_route", "preview_orders"}
+MAX_QUERY_ROUNDS = 2
+
 
 def use_tools(model_key):
     """Enable Agent tool calling for cloud providers; keep local/LAN on DSL + GBNF."""
@@ -43,9 +46,9 @@ def system_prompt(phase):
     )
     note = {
         "talk": "本阶段负责命名（若提供 set_identity）、制定一句战略计划（set_plan）及主动外交/报价；无需下达军事调动。",
-        "action": "本阶段负责下达今日军事与经济命令（最多 8 条），也可回信或接受报价；无操作可调用 hold。",
-        "retry": "上一批命令存在预检错误，请根据 wake_reason/errors 仅调用工具提交修正后的有效命令（最多 8 条）。",
-        "joint": "本阶段合并外交与军令，请一次并行调用所需工具（含 set_identity/set_plan/外交/最多 8 条军令）。",
+        "action": "本阶段负责下达今日军事与经济命令（最多 8 条），也可回信或接受报价；无操作可调用 hold。需要核实情报、航线或预检军令时，可先调用 inspect_star / find_route / preview_orders（最多 2 轮免费本地查询，不会泄露未侦察迷雾），再提交最终行动工具。",
+        "retry": "上一批命令存在预检错误，请根据 wake_reason/errors 仅调用工具提交修正后的有效命令（最多 8 条）；可先调用 inspect_star / find_route / preview_orders 自检。",
+        "joint": "本阶段合并外交与军令，请一次并行调用所需工具（含 set_identity/set_plan/外交/最多 8 条军令）。需要核实航线或预检军令时，可先调用 inspect_star / find_route / preview_orders（最多 2 轮本地查询）。",
         "confirm": "本阶段仅决定是否接受 incoming_offers 中的正式报价，调用 accept_offer 或 hold。",
     }.get(phase, "")
     return f"{base}\n{rules}\n{note}"
@@ -309,6 +312,35 @@ def tools_for(s, c, phase, concise=True):
             "本回合暂无其他行动/待命",
         ),
     ]
+    query_tools = [
+        _tool(
+            "inspect_star",
+            "只读查询指定星系详情（仅返回本国已掌握的真实情报，未侦察星系不会泄露敌情）",
+            {"star_id": {"type": "integer", "description": "星系编号"}},
+            ["star_id"],
+        ),
+        _tool(
+            "find_route",
+            "只读查询两点间避开已知敌星的最短安全航线",
+            {
+                "from_star": {"type": "integer", "description": "起点星系编号"},
+                "to_star": {"type": "integer", "description": "终点星系编号"},
+            },
+            ["from_star", "to_star"],
+        ),
+        _tool(
+            "preview_orders",
+            "只读预检候选军令是否合法、资源和能量是否足够（最多 8 条，不会执行）",
+            {
+                "orders": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": '候选军令列表，如 ["进 1 2 3", "造 1 2"]',
+                }
+            },
+            ["orders"],
+        ),
+    ]
     if phase == "confirm":
         return [
             _tool(
@@ -323,9 +355,9 @@ def tools_for(s, c, phase, concise=True):
     if phase == "talk":
         return ([identity_tool] if identity_tool else []) + talk_tools
     if phase == "joint":
-        return ([identity_tool] if identity_tool else []) + talk_tools + action_tools
+        return ([identity_tool] if identity_tool else []) + talk_tools + action_tools + query_tools
     # action / retry
-    tools = list(action_tools) + [talk_tools[1], talk_tools[3], talk_tools[4]]
+    tools = list(action_tools) + [talk_tools[1], talk_tools[3], talk_tools[4]] + query_tools
     if concise and phase == "action":
         tools.append(
             _tool(
@@ -350,11 +382,112 @@ def tools_for(s, c, phase, concise=True):
     return tools
 
 
+def is_query_only(tool_calls):
+    """True when every tool call in this round is a read-only local query."""
+    if not tool_calls:
+        return False
+    names = []
+    for item in tool_calls:
+        if not isinstance(item, dict):
+            return False
+        fn = item.get("function") if isinstance(item.get("function"), dict) else item
+        names.append(fn.get("name") or "")
+    return bool(names) and all(name in QUERY_TOOLS for name in names)
+
+
+def run_query_tool(s, c, offers, name, raw_args):
+    """Execute a read-only query tool strictly within empire c's fog-of-war."""
+    args = _parse_args(raw_args)
+    n = s["nations"][c]
+    if name == "inspect_star":
+        try:
+            star_id = int(args.get("star_id"))
+        except (TypeError, ValueError):
+            return {"error": "invalid star_id"}
+        if not 0 <= star_id < len(s["stars"]):
+            return {"error": "star_id out of range"}
+        st = s["stars"][star_id]
+        links = list(st["links"])
+        my_ships = len(fleet(s, c, star_id))
+        if star_id in owned(s, c) or my_ships > 0:
+            return {
+                "id": star_id,
+                "name": st["name"],
+                "kind": st.get("kind", ""),
+                "owner": "self" if star_id in owned(s, c) else "contested",
+                "prod": list(st["prod"]),
+                "my_ships": my_ships,
+                "facilities": list(st.get("builds") or []),
+                "links": links,
+            }
+        known = n["known"].get(str(star_id))
+        if known:
+            owner = known.get("owner") or "neutral"
+            out = {
+                "id": star_id,
+                "name": st["name"],
+                "kind": st.get("kind", ""),
+                "owner": owner,
+                "known_ships": dict(known.get("ships") or {}),
+                "seen_at": stardate(known["turn"]),
+                "links": links,
+            }
+            if owner == "neutral":
+                out["prod"] = list(st["prod"])
+            return out
+        return {
+            "id": star_id,
+            "name": st["name"],
+            "status": "unscouted",
+            "links": links,
+        }
+    if name == "find_route":
+        try:
+            src = int(args.get("from_star"))
+            dst = int(args.get("to_star"))
+        except (TypeError, ValueError):
+            return {"found": False, "note": "invalid star ids"}
+        if not (0 <= src < len(s["stars"]) and 0 <= dst < len(s["stars"])):
+            return {"found": False, "note": "star id out of range"}
+        path = strategy.route(s, c, src, dst)
+        if not path:
+            return {"found": False, "note": "no safe known route"}
+        return {
+            "found": True,
+            "hops": len(path) - 1,
+            "path": path,
+            "names": [s["stars"][i]["name"] for i in path],
+        }
+    if name == "preview_orders":
+        raw_orders = args.get("orders") or []
+        if not isinstance(raw_orders, list):
+            return {"valid": False, "errors": {"0": "orders must be a list"}}
+        cmds = []
+        for entry in raw_orders[:8]:
+            if isinstance(entry, str):
+                line = _clean(entry)
+                if line:
+                    cmds.append(line)
+            elif isinstance(entry, dict) and entry.get("name"):
+                cmds.extend(_call_to_lines(entry["name"], _parse_args(entry.get("arguments", {}))))
+        if not cmds:
+            return {"valid": True, "order_count": 0}
+        errors = strategy.preflight(s, c, cmds, offers)
+        if not errors:
+            return {"valid": True, "order_count": len(cmds)}
+        return {
+            "valid": False,
+            "errors": {f"{i}: {cmds[i]}": why for i, why in errors.items()},
+            "logistics_hint": strategy.logistics(s, c),
+        }
+    return {"error": f"unknown query tool: {name}"}
+
+
 def build_request(s, c, phase, mail=None, offers=None, reason="", concise=True, extra=None):
     payload = _empire_state(s, c, mail=mail, offers=offers, reason=reason, phase=phase)
     if extra:
         payload.update(extra)
-    return {
+    req = {
         "phase": phase,
         "messages": [
             {"role": "system", "content": system_prompt(phase)},
@@ -362,6 +495,9 @@ def build_request(s, c, phase, mail=None, offers=None, reason="", concise=True, 
         ],
         "tools": tools_for(s, c, phase, concise=concise),
     }
+    if phase in ("action", "joint", "retry"):
+        req["query"] = lambda name, args: run_query_tool(s, c, offers, name, args)
+    return req
 
 
 def _clean(val):
@@ -382,6 +518,8 @@ def _parse_args(raw):
 
 def _call_to_lines(name, args):
     out = []
+    if name in QUERY_TOOLS:
+        return out
     if name == "set_identity":
         nick = _clean(args.get("nick"))
         color = _clean(args.get("color"))

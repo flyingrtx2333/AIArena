@@ -57,33 +57,129 @@ def remote(key, prompt, limit, preference=None, publish=None):
     if "|" in key:
         platform, model = key.split("|", 1)
         start = time.monotonic()
+        token = connections.token_for(platform, "")
         is_struct = isinstance(prompt, dict)
-        text, usage = connections.chat(
-            platform,
-            connections.token_for(platform, ""),
-            model,
-            "" if is_struct else prompt,
-            limit,
-            preference,
-            publish,
-            messages=prompt.get("messages") if is_struct else None,
-            tools=prompt.get("tools") if is_struct else None,
-        )
-        tool_calls = usage.pop("_tool_calls", None)
-        if is_struct:
-            text = agent.tool_calls_to_dsl(
-                tool_calls, text, prompt.get("phase", "action")
+        if not is_struct:
+            text, usage = connections.chat(
+                platform, token, model, prompt, limit, preference, publish
             )
-            if not text.strip():
-                raise connections.EmptyReply(
-                    {"finish_reason": usage.get("_finish") or "stop"}, usage, limit
+            return {
+                "text": text,
+                "finish": usage.get("_finish"),
+                "thought": usage.get("_thought", ""),
+                "input": usage.get("prompt_tokens"),
+                "output": usage.get("completion_tokens"),
+                "seconds": round(time.monotonic() - start, 2),
+            }
+
+        messages = list(prompt.get("messages") or [])
+        base_tools = list(prompt.get("tools") or [])
+        query_fn = prompt.get("query")
+        total_in, total_out = 0, 0
+        has_in = has_out = False
+        thought_parts = []
+        last_finish = "stop"
+        text, tool_calls = "", None
+
+        max_rounds = agent.MAX_QUERY_ROUNDS + 1 if query_fn else 1
+        for step in range(max_rounds):
+            step_tools = (
+                [
+                    t
+                    for t in base_tools
+                    if t.get("function", {}).get("name") not in agent.QUERY_TOOLS
+                ]
+                if query_fn and step == agent.MAX_QUERY_ROUNDS
+                else base_tools
+            )
+            prefix = "\n\n".join(thought_parts)
+            step_publish = (
+                (
+                    lambda chunk, p=prefix: publish(
+                        f"{p}\n\n{chunk}" if p else chunk
+                    )
                 )
+                if publish
+                else None
+            )
+            text, usage = connections.chat(
+                platform,
+                token,
+                model,
+                "",
+                limit,
+                preference,
+                step_publish,
+                messages=messages,
+                tools=step_tools or None,
+            )
+            if type(usage.get("prompt_tokens")) is int:
+                total_in += usage["prompt_tokens"]
+                has_in = True
+            if type(usage.get("completion_tokens")) is int:
+                total_out += usage["completion_tokens"]
+                has_out = True
+            if usage.get("_thought"):
+                thought_parts.append(usage["_thought"])
+            last_finish = usage.get("_finish") or last_finish
+            tool_calls = usage.pop("_tool_calls", None)
+
+            if (
+                query_fn
+                and step < agent.MAX_QUERY_ROUNDS
+                and agent.is_query_only(tool_calls)
+            ):
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": text or None,
+                        "tool_calls": tool_calls,
+                    }
+                )
+                trace_lines = []
+                for idx, tc in enumerate(tool_calls):
+                    tc_id = tc.get("id") or f"call_{step}_{idx}"
+                    fn = tc.get("function") or {}
+                    fname = fn.get("name") or ""
+                    fargs = fn.get("arguments") or "{}"
+                    result = query_fn(fname, fargs)
+                    res_json = json.dumps(result, ensure_ascii=False)
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_id,
+                            "content": res_json,
+                        }
+                    )
+                    trace_lines.append(
+                        f"[工具] {fname}({fargs}) → {res_json[:180]}"
+                    )
+                if trace_lines:
+                    thought_parts.append("\n".join(trace_lines))
+                    if publish:
+                        publish("\n\n".join(thought_parts))
+                continue
+            break
+
+        text = agent.tool_calls_to_dsl(
+            tool_calls, text, prompt.get("phase", "action")
+        )
+        if not text.strip():
+            raise connections.EmptyReply(
+                {"finish_reason": last_finish},
+                {
+                    "_thought": "\n\n".join(thought_parts),
+                    "prompt_tokens": total_in if has_in else None,
+                    "completion_tokens": total_out if has_out else None,
+                },
+                limit,
+            )
         return {
             "text": text,
-            "finish": usage.get("_finish"),
-            "thought": usage.get("_thought", ""),
-            "input": usage.get("prompt_tokens"),
-            "output": usage.get("completion_tokens"),
+            "finish": last_finish,
+            "thought": "\n\n".join(thought_parts),
+            "input": total_in if has_in else None,
+            "output": total_out if has_out else None,
             "seconds": round(time.monotonic() - start, 2),
         }
 

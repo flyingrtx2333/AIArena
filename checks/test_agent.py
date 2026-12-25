@@ -143,6 +143,112 @@ class AgentTools(unittest.TestCase):
         self.assertNotIn("tools", calls[1])
         self.assertEqual(agent.tool_calls_to_dsl(usage.get("_tool_calls"), text, "action"), "待")
 
+    def test_query_tools_respect_fog_and_preflight(self):
+        cfg = {"models": {c: "flyingrtx|deepseek-v4.1-flash-1017" for c in "ABC"}, "limit": 72}
+        s = start(11, cfg)
+        home = s["nations"]["A"]["home"]
+        enemy_home = s["nations"]["B"]["home"]
+        # Ensure enemy_home is unscouted for A
+        s["nations"]["A"]["known"].pop(str(enemy_home), None)
+
+        own_info = agent.run_query_tool(s, "A", None, "inspect_star", {"star_id": home})
+        self.assertEqual(own_info["owner"], "self")
+        self.assertGreater(own_info["my_ships"], 0)
+
+        fog_info = agent.run_query_tool(s, "A", None, "inspect_star", {"star_id": enemy_home})
+        self.assertEqual(fog_info["status"], "unscouted")
+        self.assertNotIn("owner", fog_info)
+        self.assertNotIn("known_ships", fog_info)
+
+        # Adjacent neutral link should yield a 1-hop safe route
+        link = s["stars"][home]["links"][0]
+        r = agent.run_query_tool(s, "A", None, "find_route", {"from_star": home, "to_star": link})
+        self.assertTrue(r["found"])
+        self.assertEqual(r["hops"], 1)
+        self.assertEqual(r["path"], [home, link])
+
+        ok = agent.run_query_tool(s, "A", None, "preview_orders", {"orders": [f"进 {home} {link} 1"]})
+        self.assertTrue(ok["valid"])
+        bad = agent.run_query_tool(s, "A", None, "preview_orders", {"orders": [f"进 {home} {home} 999"]})
+        self.assertFalse(bad["valid"])
+        self.assertTrue(bad["errors"])
+
+    def test_remote_multi_step_query_loop_and_cap(self):
+        cfg = {"models": {c: "flyingrtx|deepseek-v4.1-flash-1017" for c in "ABC"}, "limit": 72}
+        s = start(11, cfg)
+        home = s["nations"]["A"]["home"]
+        link = s["stars"][home]["links"][0]
+        req = agent.build_request(s, "A", "action")
+
+        seen_calls = []
+
+        def fake_chat(p, token, model, prompt, limit, pref=None, pub=None, messages=None, tools=None):
+            seen_calls.append((list(messages), [t["function"]["name"] for t in (tools or [])]))
+            if pub:
+                pub(f"step-{len(seen_calls)}")
+            if len(seen_calls) == 1:
+                return "", {
+                    "prompt_tokens": 100,
+                    "completion_tokens": 15,
+                    "_finish": "tool_calls",
+                    "_thought": "check route first",
+                    "_tool_calls": [
+                        {"id": "q1", "type": "function", "function": {"name": "find_route", "arguments": json.dumps({"from_star": home, "to_star": link})}},
+                        {"id": "q2", "type": "function", "function": {"name": "inspect_star", "arguments": json.dumps({"star_id": link})}},
+                    ],
+                }
+            # Round 2 sees role: tool results from round 1
+            roles = [m["role"] for m in messages]
+            self.assertEqual(roles.count("tool"), 2)
+            return "", {
+                "prompt_tokens": 140,
+                "completion_tokens": 25,
+                "_finish": "tool_calls",
+                "_thought": "now move",
+                "_tool_calls": [
+                    {"id": "a1", "type": "function", "function": {"name": "move_fleet", "arguments": json.dumps({"from_star": home, "to_star": link, "ships": 2})}},
+                ],
+            }
+
+        pub_log = []
+        with patch.object(connections, "token_for", return_value="tok-1234567890"), patch.object(
+            connections, "chat", side_effect=fake_chat
+        ):
+            out = provider.remote("flyingrtx|deepseek-v4.1-flash-1017", req, 2048, None, pub_log.append)
+        self.assertEqual(out["text"], f"进 {home} {link} 2")
+        self.assertEqual((out["input"], out["output"]), (240, 40))
+        self.assertIn("[工具] find_route", out["thought"])
+        self.assertIn("check route first", out["thought"])
+        self.assertIn("now move", out["thought"])
+
+        # Max-round cap strips QUERY_TOOLS on final round
+        cap_tools = []
+
+        def always_query(p, token, model, prompt, limit, pref=None, pub=None, messages=None, tools=None):
+            cap_tools.append({t["function"]["name"] for t in (tools or [])})
+            if len(cap_tools) <= agent.MAX_QUERY_ROUNDS:
+                return "", {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 5,
+                    "_finish": "tool_calls",
+                    "_tool_calls": [{"id": f"q{len(cap_tools)}", "type": "function", "function": {"name": "inspect_star", "arguments": json.dumps({"star_id": home})}}],
+                }
+            return "", {
+                "prompt_tokens": 10,
+                "completion_tokens": 5,
+                "_finish": "tool_calls",
+                "_tool_calls": [{"id": "h", "type": "function", "function": {"name": "hold", "arguments": "{}"}}],
+            }
+
+        with patch.object(connections, "token_for", return_value="tok-1234567890"), patch.object(
+            connections, "chat", side_effect=always_query
+        ):
+            out2 = provider.remote("flyingrtx|deepseek-v4.1-flash-1017", agent.build_request(s, "A", "action"), 2048)
+        self.assertEqual(len(cap_tools), agent.MAX_QUERY_ROUNDS + 1)
+        self.assertTrue(agent.QUERY_TOOLS <= cap_tools[0])
+        self.assertTrue(agent.QUERY_TOOLS.isdisjoint(cap_tools[-1]))
+        self.assertEqual(out2["text"], "待")
+
 
 if __name__ == "__main__":
     unittest.main()

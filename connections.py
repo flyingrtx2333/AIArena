@@ -231,7 +231,10 @@ def read_stream(response, token, publish):
         "reasoning_content": redact(thought, token),
     }
     if tool_calls:
-        msg["tool_calls"] = [tool_calls[i] for i in sorted(tool_calls)]
+        msg["tool_calls"] = [
+            dict(tc, id=tc["id"] or f"call_{i}")
+            for i, tc in ((i, tool_calls[i]) for i in sorted(tool_calls))
+        ]
     return {
         "choices": [{"finish_reason": finish, "message": msg}],
         "usage": usage,
