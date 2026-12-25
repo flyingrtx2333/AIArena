@@ -44,8 +44,13 @@ const { chromium } = require('playwright'),
       await page.click(`#model-modal [data-act="pickerSelect"][data-key="${key}"]`)
       assert.equal(await page.inputValue(`#model${seat}`), key)
     }
-    await page.click('#providers-modal [data-act="providersToNew"]')
+    // Opened via ?providers= directly (not from New Game): show close button instead of "back to new game"
+    assert.equal(await page.locator('#providers-modal [data-act="providersToNew"]').count(), 0)
+    assert(await page.isVisible('#providers-modal [data-act="closeProvidersModal"]'))
+    await page.click('#providers-modal .pm-foot [data-act="closeProvidersModal"]')
     await page.waitForSelector('#providers-modal', { state: 'hidden' })
+    await page.click('#fresh')
+    await page.waitForSelector('#count')
     assert(!(await page.textContent('#body')).includes('选用云模型会向对应服务发送本国情报'))
     await pickModel('A', 'tencent', 'tencent|model-1')
     await pickModel('B', 'tencent', 'tencent|model-2')
@@ -91,6 +96,111 @@ const { chromium } = require('playwright'),
     assert.equal(await page.inputValue('#count'), '7')
     assert.equal(await page.inputValue('#width'), '14')
     assert.equal(await page.inputValue('#modelG'), 'flyingrtx|flight-2')
+
+    // ---- P0-1: keyboard isolation while modals are open ----
+    let controlPosts = 0
+    page.on('request', (r) => {
+      if (r.method() === 'POST' && r.url().includes('/api/control')) controlPosts++
+    })
+    const turnBefore = await page.inputValue('#scrub')
+    await page.evaluate(() => document.getElementById('close')?.click()) // close New Game drawer first
+    await page.click('header [data-act="providers"]')
+    await page.waitForSelector('#providers-modal:not([hidden])')
+    // Opened from top nav while New Game drawer was open: drawer should be closed, no residual drawer after Esc
+    assert.equal(await page.evaluate(() => document.getElementById('drawer').hidden), true)
+    assert(await page.isVisible('#providers-modal .pm-foot [data-act="closeProvidersModal"]'))
+    await page.evaluate(() => {
+      if (document.activeElement) document.activeElement.blur()
+      document.body.focus()
+    })
+    await page.keyboard.press('Space')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForTimeout(300)
+    assert.equal(controlPosts, 0, 'modal open must not dispatch control requests on Space')
+    assert.equal(await page.inputValue('#scrub'), turnBefore, 'modal open must not scrub timeline')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#providers-modal', { state: 'hidden' })
+    assert.equal(await page.evaluate(() => document.getElementById('drawer').hidden), true)
+
+    // ---- P0-4: unsaved draft survives vendor switch, but secret stays isolated; discard needs confirm ----
+    await page.click('header [data-act="providers"]')
+    await page.waitForSelector('#providers-modal:not([hidden])')
+    await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
+    await page.fill('#secret', 'unsaved-secret-should-not-leak')
+    await page.fill('#newModelInput', 'draft-only-model')
+    await page.click('#providers-modal [data-act="addModel"]')
+    assert(await page.isVisible('#pmUnsaved'))
+    await page.selectOption('#providers-modal select[data-opt="budget"][data-model="draft-only-model"]', '4096')
+    await page.click('#providers-modal [data-act="pmVendor"][data-key="openai"]')
+    assert.equal(await page.inputValue('#secret'), '')
+    assert(!(await page.isVisible('#pmUnsaved')))
+    await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
+    assert(await page.isVisible('#pmUnsaved'))
+    assert.equal(await page.inputValue('#secret'), '', 'API key input must never carry over across vendors')
+    assert.equal(
+      await page.inputValue('#providers-modal select[data-opt="budget"][data-model="draft-only-model"]'),
+      '4096',
+      'unsaved draft model opts must survive vendor switch',
+    )
+    await page.keyboard.press('Escape')
+    assert(await page.isVisible('#providers-modal'), 'first Esc with dirty draft should warn instead of closing')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#providers-modal', { state: 'hidden' })
+
+    // ---- P0-2: seatCalls must immediately filter usage panel by seat ----
+    await page.evaluate(() => document.querySelector('#nations .country[data-key="B"]')?.click())
+    await page.waitForSelector('#drawer:not([hidden])')
+    await page.click('#drawer [data-act="seatCalls"]')
+    await page.waitForTimeout(150)
+    assert.equal(await page.getAttribute('#drawer', 'data-panel'), 'usage')
+    const activeScope = await page.getAttribute('.barRow.active', 'data-key')
+    assert.equal(activeScope, 'B')
+    assert(!(await page.textContent('.headline span')).includes('全局'))
+    await page.click('#close')
+
+    // ---- P0-5: colliding model names show distinguishing source badge ----
+    await page.click('header [data-act="providers"]')
+    await page.waitForSelector('#providers-modal:not([hidden])')
+    await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
+    await page.fill('#newModelInput', 'dashscope:dup-model tencent_tokenhub:dup-model')
+    await page.click('#providers-modal [data-act="addModel"]')
+    await page.click('#providers-modal [data-act="save"]')
+    await page.getByText('已保存，可返回新对局分配模型').waitFor()
+    await page.click('#providers-modal [data-act="closeProvidersModal"]')
+    await page.click('#fresh')
+    await page.waitForSelector('#count')
+    await pickModel('A', 'flyingrtx', 'flyingrtx|dashscope:dup-model')
+    await pickModel('B', 'flyingrtx', 'flyingrtx|flight-1')
+    assert.equal(await page.textContent('.model-trigger[data-key="A"] .mt-src'), 'dashscope')
+    assert.equal(await page.locator('.model-trigger[data-key="B"] .mt-src').count(), 0)
+
+    // ---- P0-3: persistent fault banner survives >6.5s and offers recovery actions (mocked status, no cloud calls) ----
+    const faultRaw = '推理暂停 · A · flyingrtx|zhipu:glm-4.7-flash · 流式响应异常'
+    await page.route('**/api/status', async (route) => {
+      const resp = await route.fetch()
+      const json = await resp.json()
+      json.error = faultRaw
+      json.running = false
+      json.busy = false
+      await route.fulfill({ response: resp, json })
+    })
+    await page.goto('http://127.0.0.1:8774/', { waitUntil: 'networkidle' })
+    await page.waitForSelector('#fault:not([hidden])', { timeout: 8000 })
+    const faultText = await page.textContent('#fault')
+    assert(faultText.includes('流式响应异常'))
+    assert(!faultText.includes('flyingrtx|'), 'fault banner should strip provider| prefix')
+    assert(await page.isVisible('#fault [data-act="faultResume"]'))
+    assert(await page.isVisible('#fault [data-act="faultCalls"]'))
+    await page.waitForTimeout(7200) // exceed old 6.5s auto-hide timer
+    assert(await page.isVisible('#fault'), 'fault banner must stay visible beyond 6.5s')
+    await page.click('#fault [data-act="faultCalls"]')
+    await page.waitForTimeout(200)
+    assert.equal(await page.getAttribute('#drawer', 'data-panel'), 'usage')
+    assert(await page.evaluate(() => document.querySelector('#drawer [data-act="phase"][data-key="error"]')?.classList.contains('active')))
+    await page.unroute('**/api/status')
+    await page.waitForSelector('#fault', { state: 'hidden', timeout: 6000 })
+
     assert.deepEqual(errors, [])
     console.log('PASS provider form, profile permissions, masking, independent models and removal')
   } finally {
