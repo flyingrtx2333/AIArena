@@ -118,6 +118,34 @@ async function waitForServer(url, timeoutMs = 8000) {
     const teTurn = await page.textContent('#turn-label')
     assert.match(teTurn, /回合 [1-9]/)
     assert.equal(await page.locator('#rail-list .seat-card').count(), 4)
+    assert.equal(await page.locator('#next-pieces .shape').count(), 3)
+
+    // All four boards and the transport must fit after a resize, including
+    // the transition from a docked decision panel to the mobile drawer.
+    for (const [width, height, rows] of [[1280, 720, 1], [390, 844, 2], [320, 568, 2]]) {
+      await page.setViewportSize({ width, height })
+      await page.waitForFunction((rows) => {
+        const field = document.querySelector('#field').getBoundingClientRect()
+        const lanes = [...document.querySelectorAll('.lane')].map(el => el.getBoundingClientRect())
+        return lanes.length === 4 && new Set(lanes.map(lane => lane.top)).size === rows &&
+          lanes.every(lane => lane.width > 0 && lane.left >= field.left && lane.right <= field.right &&
+            lane.top >= field.top && lane.bottom <= field.bottom)
+      }, rows)
+      for (const selector of ['#btn-new', '#btn-play', '#btn-speed']) {
+        const box = await page.locator(selector).boundingBox()
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width, selector)
+      }
+    }
+    await page.click('#btn-rail')
+    await page.click('[data-act="history"][data-seat="A"]')
+    await page.waitForSelector('#thought-modal .thought-log-item')
+    await page.keyboard.press('Escape')
+    await page.click('#btn-rail-close')
+    await page.click('#btn-first')
+    await page.waitForFunction(() => document.querySelector('#turn-label').textContent.startsWith('回合 0 /'))
+    await page.click('#btn-live')
+    await page.waitForFunction(() => document.querySelector('#btn-live').disabled)
+    await page.setViewportSize({ width: 1440, height: 900 })
 
     // 4. Tank Arena: create match, step 3 turns
     await page.goto('http://127.0.0.1:8776/games/tank')
