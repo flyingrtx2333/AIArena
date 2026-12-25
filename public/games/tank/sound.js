@@ -70,7 +70,7 @@ export function cuesFor(st, previous) {
   const end = st.motion.at(-1)[0]
   Object.entries(st.motion[0][1]).forEach(([seat,[x,y]],id) => {
     const angle = st.tanks[seat].angle * Math.PI / 180
-    cues.push({kind:'fire', at:0, x:x+.42*Math.cos(angle), y:y+.42*Math.sin(angle), id})
+    cues.push({kind:'fire', seat, at:0, x:x+.51*Math.cos(angle), y:y+.51*Math.sin(angle), id})
   })
   const track = new Map()
   for (const b of previous?.shells || []) track.set(b.id, {x:b.x,y:b.y,dx:b.vx,dy:b.vy,at:0})

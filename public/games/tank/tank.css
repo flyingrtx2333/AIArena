@@ -7,8 +7,7 @@
   background:
     radial-gradient(circle at 50% 45%, rgba(245, 158, 11, 0.1), transparent 62%),
     repeating-linear-gradient(90deg, rgba(245, 158, 11, 0.03) 0 1px, transparent 1px 44px),
-    repeating-linear-gradient(0deg, rgba(245, 158, 11, 0.03) 0 1px, transparent 1px 44px),
-    #0a0806;
+    repeating-linear-gradient(0deg, rgba(245, 158, 11, 0.03) 0 1px, transparent 1px 44px), #0a0806;
 }
 
 #tank-canvas {
@@ -47,23 +46,629 @@
   color: #a7f3d0;
 }
 
-.arena-stage.paper { background: #f8f7f2; }
-
-.commander {
+/* Game controls are shared with archived matches. */
+.round-head,
+.round-head i,
+.tank-menu summary {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
 }
-.commander canvas {
-  width: 88px;
-  height: 121px;
+.round-head {
+  gap: 1.3vw;
+  flex: 1;
 }
-.commander span {
-  background: #f8f7f2;
-  color: #20242b;
-  padding: 10px;
-  border-radius: 14px 14px 14px 2px;
-  font-size: 13px;
-  line-height: 1.5;
+.round-head strong {
+  font:
+    italic 950 clamp(16px, 1.75vw, 32px) Arial,
+    sans-serif;
+  white-space: nowrap;
+}
+.round-head i {
+  flex: 1;
+  max-width: 25vw;
+  gap: 1.4vw;
+  color: #8b98b5;
+}
+.round-head i:last-child {
+  flex-direction: row-reverse;
+}
+.round-head i::before,
+.round-head i::after {
+  content: '';
+  transform: skewX(-32deg);
+  width: 1.95vw;
+  height: 0.81vw;
+  background: repeating-linear-gradient(90deg, currentColor 0 17%, transparent 17% 39%);
+}
+.round-head i::before {
+  flex: 1;
+  background: currentColor;
+  opacity: 0.55;
+  height: 1px;
+}
+.tank-menu {
+  position: relative;
+}
+.tank-menu summary {
+  cursor: pointer;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.tank-menu summary::-webkit-details-marker {
+  display: none;
+}
+.tank-menu nav {
+  position: absolute;
+  top: calc(100% + 9px);
+  right: 0;
+  display: grid;
+  min-width: 150px;
+  background: #fff;
+  color: #21273a;
+  padding: 6px;
+  border-radius: 12px;
+  border: 1px solid #dce1ed;
+  box-shadow: 0 14px 36px #20203826;
+}
+.tank-menu nav > * {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  font-size: 14px;
+  text-align: left;
+  padding: 10px 14px;
+  border-radius: 7px;
+}
+.tank-menu nav > *:hover {
+  background: #edf2ff;
+}
+.bar-right svg {
+  width: 19px;
+  height: 19px;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.foot-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: currentColor;
+}
+.play:not(.playing) .pause,
+.play.playing .start {
+  display: none;
+}
+#btn-sound {
+  white-space: nowrap;
+}
+
+/* Porcelain table and the two team wings. Keep shared dialogs independent. */
+.arena-shell.mini {
+  --bar-h: clamp(52px, 6.8dvh, 80px);
+  --foot-h: clamp(58px, 8dvh, 90px);
+  --wing: 17vw;
+  --ink: #171d2f;
+  --blue: #1953ff;
+  grid-template-columns: 100%;
+  grid-template-areas: 'bar' 'stage' 'foot';
+  background:
+    radial-gradient(ellipse 24% 77% at 0 42%, #d3e1ff, transparent),
+    radial-gradient(ellipse 24% 77% at 100% 42%, #ffdbe9, transparent),
+    linear-gradient(#f0f3fd, #e7ebf7 65%, #f8faff);
+  color: var(--ink);
+  transition: none;
+}
+.mini .arena-bar {
+  background: linear-gradient(105deg, #ffffffca, #f5f7ffb0);
+  padding: 0 2vw;
+  border: none;
+  box-shadow:
+    0 3px 15px #44598e24,
+    inset 0 -1px #fff;
+  z-index: 22;
+}
+.mini .game-brand,
+.mini .bar-right {
+  width: max(18vw, 196px);
+  gap: 0.7vw;
+}
+.mini .game-brand {
+  font-size: clamp(17px, 1.6vw, 30px);
+  font-weight: 950;
+  letter-spacing: -0.05em;
+  transform: skew(-9deg);
+}
+.mini .game-brand img {
+  width: 1.25em;
+  height: 1.25em;
+  transform: skew(9deg);
+}
+.mini .bar-right {
+  justify-content: flex-end;
+}
+.mini .bar-right .ar-btn,
+.mini .tank-menu summary {
+  color: var(--ink);
+  border: 0;
+  background: transparent;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+}
+.mini .bar-right .ar-btn:hover,
+.mini .tank-menu summary:hover {
+  background: #20263a0d;
+}
+.mini #btn-new {
+  width: auto;
+  height: clamp(32px, 4.25vh, 45px);
+  padding: 0 1.15em;
+  background: linear-gradient(#ffab1d, #ff7800);
+  color: white;
+  border-radius: 11px;
+  box-shadow:
+    inset 0 2px 2px #fff5,
+    0 2px #e26a07,
+    0 4px 10px #ff85002e;
+  font-size: clamp(13px, 1vw, 17px);
+  transform: skew(-8deg);
+}
+.mini #btn-new::after {
+  content: '';
+  width: 0.4em;
+  height: 0.4em;
+  border: solid white;
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+.mini .arena-stage {
+  margin: 0 var(--wing);
+  background: none;
+  padding: 0;
+  overflow: visible;
+  min-width: 0;
+  min-height: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.mini #tank-canvas {
+  filter: drop-shadow(0 9px 9px #3d477f38);
+}
+.mini .arena-rail {
+  grid-area: stage;
+  border: 0;
+  background: transparent;
+  position: relative;
+  overflow: hidden;
+  z-index: 1;
+}
+.mini .rail-head,
+.mini .rail-expand-tab,
+.mini.rail-collapsed .arena-rail {
+  display: none;
+}
+.mini.rail-collapsed .arena-stage {
+  margin-inline: 10px;
+}
+.mini .rail-list {
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: repeat(2, var(--wing));
+  justify-content: space-between;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 0;
+}
+.mini .pilot {
+  position: relative;
+  justify-content: center;
+  align-items: center;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 0;
+  min-width: 0;
+  container-type: size;
+}
+.mini .pilot::before {
+  content: attr(data-seat);
+  position: absolute;
+  inset: -2cqh 0 auto;
+  width: 100%;
+  background: none;
+  text-align: center;
+  font:
+    italic 1000 min(87cqw, 34cqh) / 1 Arial,
+    sans-serif;
+  color: var(--pilot);
+  opacity: 0.11;
+  pointer-events: none;
+}
+.pilot-title {
+  position: relative;
+  max-width: 96%;
+  z-index: 1;
+}
+.pilot-title button {
+  border: none;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  font:
+    900 min(11.6cqw, 5.3cqh) Arial,
+    sans-serif;
+  letter-spacing: -0.04em;
+  cursor: pointer;
+  gap: 0.4em;
+  padding: 0;
+  margin: auto;
+}
+.pilot-title b {
+  font-weight: 900;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: skew(-7deg);
+  padding: 0 0.1em;
+}
+.pilot-mark {
+  width: 1.55em;
+  height: 1.55em;
+  color: var(--pilot);
+  fill: currentColor;
+  flex: none;
+}
+.pilot-title small {
+  display: block;
+  font: 600 clamp(10px, 5cqw, 15px) var(--mono);
+  color: #525d77;
+  margin: 6px 0 0;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pilot-line {
+  height: 17cqh;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 92%;
+  z-index: 1;
+}
+.pilot-line span {
+  position: relative;
+  background: #fff;
+  border: 1.5px solid #292e46;
+  border-radius: 1.3em;
+  padding: 0.53em 0.84em;
+  color: #171929;
+  box-shadow: 0 5px 9px #414c7d1c;
+  font-size: clamp(13px, min(7.4cqw, 2.6cqh), 24px);
+  line-height: 1.4;
+  font-weight: 750;
   overflow-wrap: anywhere;
+  transform: rotate(-2deg);
+}
+.pilot:nth-child(even) .pilot-line span {
+  transform: rotate(2deg);
+}
+.pilot-line span::after {
+  content: '';
+  position: absolute;
+  height: 0.7em;
+  width: 0.66em;
+  top: calc(100% - 0.32em);
+  left: 50%;
+  background: #fff;
+  border: solid #292e46;
+  border-width: 0 1.5px 1.5px 0;
+  transform: skew(-18deg) rotate(45deg);
+}
+.pilot-art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: min(58cqh, 151cqw);
+  flex: none;
+  font-size: 48cqw;
+  font-weight: 900;
+  mask-image: linear-gradient(transparent 0%, black 4%, black 74%, transparent 98%);
+}
+.pilot-art canvas {
+  height: 103%;
+  width: auto;
+  flex: none;
+  filter: drop-shadow(0 6px 8px #323b7536);
+}
+.pilot-art .pilot-mark {
+  width: 80%;
+  height: auto;
+}
+.out .pilot-art {
+  filter: saturate(0.45);
+}
+.pilot-actions {
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pilot-actions button {
+  border: 0;
+  color: #535e78;
+  font-size: clamp(11px, 0.86vw, 14px);
+  background: transparent;
+  padding: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.pilot-actions button:hover {
+  color: #194fe0;
+  background: #fff9;
+}
+.squad .pilot-art {
+  height: 44cqh;
+}
+.squad .pilot-line {
+  height: 23cqh;
+}
+.squad .pilot-line span {
+  font-size: clamp(11px, 3.6cqh, 16px);
+}
+.mini .arena-foot {
+  background: transparent;
+  border: none;
+  padding: 0 var(--wing);
+  gap: clamp(10px, 1.3vw, 28px);
+}
+.mini .foot-turn {
+  color: var(--ink);
+  min-width: 0;
+  font-size: 12px;
+}
+.mini .foot-turn span {
+  color: #536082;
+}
+.mini .foot-btn,
+.mini .foot-speed {
+  border: none;
+  background: none;
+  color: var(--ink);
+  font-weight: 700;
+  width: clamp(30px, 2.75vw, 56px);
+  height: clamp(32px, 4.7dvh, 54px);
+  border-radius: 9px;
+}
+.mini .foot-btn:hover,
+.mini .foot-speed:hover {
+  background: #31449f0e;
+}
+.mini .foot-btn.play {
+  background: linear-gradient(#2966ff, #093ded);
+  color: white;
+  width: clamp(44px, 3.8vw, 74px);
+  box-shadow:
+    inset 0 2px 2px #fff6,
+    0 2px #102acb,
+    0 5px 10px #154efd40;
+}
+.mini .foot-btn svg {
+  width: 58%;
+  height: 58%;
+}
+.mini .foot-scrub {
+  min-width: 0;
+  appearance: none;
+  background: linear-gradient(to right, var(--blue) var(--played), #bfcae0 var(--played));
+  height: 7px;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 2px #60628635,
+    0 1px 1px #fff;
+  accent-color: var(--blue);
+}
+.mini .foot-scrub::-webkit-slider-thumb {
+  appearance: none;
+  width: 19px;
+  height: 19px;
+  border: 3px solid white;
+  background: var(--blue);
+  box-shadow: 0 1px 6px #213b9380;
+  border-radius: 50%;
+}
+.mini #btn-speed {
+  border: 1.5px solid #aeb6d3;
+  height: 32px;
+  min-width: 50px;
+  font-size: 15px;
+}
+.mini #btn-sound {
+  width: auto;
+  font: 600 13px var(--font);
+}
+.mini .arena-banner {
+  top: 7%;
+  font-size: clamp(16px, 1.6vw, 30px);
+  padding: 0.6em 1.4em;
+  background: #ffffffed;
+  color: var(--ink);
+  border: 2px solid white;
+  box-shadow: 0 6px 24px #27365f30;
+}
+@media (max-aspect-ratio: 6/5), (max-width: 760px) and (orientation: portrait) {
+  .mini:not(.rail-collapsed) {
+    grid-template-areas: 'bar' 'stage' 'rail' 'foot';
+    grid-template-rows: var(--bar-h) minmax(0, min(69vw, 51dvh)) minmax(0, 1fr) var(--foot-h);
+  }
+  .mini .arena-rail {
+    grid-area: rail;
+  }
+  .mini .arena-stage {
+    margin: 0 8px;
+  }
+  .mini .rail-list {
+    grid-template-columns: repeat(2, 50%);
+  }
+  .mini .pilot-art {
+    height: min(52cqh, 100cqw);
+  }
+  .mini .pilot-title button {
+    font-size: min(10cqw, 6cqh);
+  }
+  .mini .pilot-title small {
+    margin-top: 1px;
+  }
+  .mini .pilot-line {
+    height: 24cqh;
+  }
+  .mini .pilot-line span {
+    font-size: clamp(11px, min(7cqw, 4.2cqh), 16px);
+  }
+  .mini .squad .pilot-art {
+    display: none;
+  }
+  .mini .squad .pilot-line {
+    height: 42cqh;
+  }
+  .mini .squad .pilot-title button {
+    font-size: 14px;
+  }
+}
+@media (max-width: 1000px) {
+  .mini .arena-foot {
+    padding-inline: 12px;
+    gap: 8px;
+  }
+  .mini .foot-turn {
+    display: none;
+  }
+  .mini .foot-controls {
+    gap: 0;
+  }
+  .mini .bar-right,
+  .mini .game-brand {
+    width: auto;
+  }
+  .round-head i {
+    display: none;
+  }
+  .mini .arena-bar {
+    gap: 4px;
+  }
+}
+@media (max-width: 620px) {
+  .mini .game-brand span {
+    display: none;
+  }
+  .mini #btn-new {
+    padding: 0 8px;
+  }
+  .mini #btn-new::after {
+    display: none;
+  }
+  .mini #btn-prev,
+  .mini #btn-live {
+    display: none;
+  }
+  .mini .foot-scrub {
+    min-width: 32px;
+  }
+  .mini .arena-foot {
+    padding-inline: 6px;
+    gap: 5px;
+  }
+  .mini .bar-right {
+    gap: 1px;
+  }
+  .mini .arena-banner {
+    top: 12%;
+  }
+  .ar-modal {
+    padding: 8px;
+  }
+  #new-body > div:first-child {
+    flex-wrap: wrap;
+  }
+}
+@media (max-height: 540px) and (orientation: landscape) {
+  .arena-shell.mini {
+    --bar-h: 40px;
+    --foot-h: 42px;
+  }
+  .mini .pilot-line {
+    height: 25cqh;
+  }
+  .mini .pilot-line span {
+    font-size: 11px;
+  }
+  .mini .pilot-art {
+    height: 43cqh;
+  }
+  .mini .squad .pilot-art,
+  .mini .pilot-title small {
+    display: none;
+  }
+  .mini .squad .pilot-title button {
+    font-size: 13px;
+  }
+  .mini .squad .pilot-line {
+    height: 42cqh;
+  }
+  .mini .pilot-actions button {
+    font-size: 10px;
+    padding: 4px;
+  }
+}
+
+.pilot-line em {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-style: normal;
+}
+.pilot-line span.long {
+  font-size: clamp(11px, min(6cqw, 2.3cqh), 20px);
+}
+.squad .pilot-line span.long {
+  font-size: clamp(11px, min(6cqw, 3.4cqh), 15px);
+}
+.squad .pilot-line em {
+  -webkit-line-clamp: 2;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mini .arena-banner {
+    animation: win-in 0.42s cubic-bezier(0.22, 1.45, 0.36, 1) both;
+  }
+  .pilot-line span {
+    animation: callout 0.16s ease-out;
+  }
+  @keyframes win-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, -12px) scale(0.86);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1);
+    }
+  }
+  @keyframes callout {
+    from {
+      opacity: 0;
+      scale: 0.93;
+    }
+  }
 }
