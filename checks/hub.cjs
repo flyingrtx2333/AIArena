@@ -199,6 +199,9 @@ async function waitForServer(url, timeoutMs = 8000) {
     await page.waitForSelector('.mh-match.is-current')
     assert.equal(await page.locator('.mh-match.is-current .mh-player').count(), 4)
     await page.click('[data-filter="rank"]')
+    // A tank match can finish during the first four turns.
+    assert.equal(await page.getAttribute('[data-filter="rank"]', 'aria-pressed'), 'true')
+    await page.fill('.mh-search input', 'model-not-in-this-test')
     await page.waitForSelector('.mh-empty')
     await page.keyboard.press('Escape')
     await page.waitForSelector('#matches-modal', { state: 'hidden' })
