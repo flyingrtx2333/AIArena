@@ -7,15 +7,15 @@ from copy import deepcopy
 from engine import resolve, visible
 from founding import adopt, opening
 from grammar import spec
-from world import active, alliance, fleet, owned
+from world import active, alliance, fleet, owned, stardate
 
 
 def brief(s, c):
     n = s["nations"][c]
     alive = "".join(d for d in s["nations"] if d != c and active(s, d))
     return (
-        f"你是{c}国{n.get('nick', '')}，其他国家{alive}。第{s['turn'] + 1}回合，"
-        f"{'单独或两国结盟' if len(s['nations']) > 2 else '仅单独'}占{s.get('target', 17)}星连续3回合即胜。"
+        f"你是{c}国{n.get('nick', '')}，其他国家{alive}。星历{stardate(s['turn'] + 1)}，"
+        f"{'单独或两国结盟' if len(s['nations']) > 2 else '仅单独'}占{s.get('target', 17)}星连续3天即胜。"
         f"盟友{alliance(s, c) or '无'}，战争{','.join(s['wars']) or '无'}。领土{owned(s, c)}。"
         f"矿能晶库存{n['bank']}。你有{len(fleet(s, c))}艘战舰。上次目标 {n['plan'] or '暂无'}。\n"
     )
@@ -68,14 +68,14 @@ def military(s, c, mail):
             f"{i}有{num}艘→" + ",".join(dest(j) for j in s["stars"][i]["links"])
         )
     seen = " ".join(
-        f"{k}{v['owner']}{sum(v['ships'].values())}舰@{v['turn']}"
+        f"{k}{v['owner']}{sum(v['ships'].values())}舰@{stardate(v['turn'])}"
         for k, v in n["known"].items()
         if v["owner"] not in [c, None]
     )
     return (
         brief(s, c)
         + f"""舰队起点及可达终点（括号为星名、类型和矿能晶产出，空=中立，出兵可占，进他国即开战）：
-{";".join(parts) or "没有舰队"}。敌情(星国舰@回合){seen}
+{";".join(parts) or "没有舰队"}。敌情(星国舰@日期){seen}
 可用舰型（攻防速距探）{",".join(k + "".join(str(x) for x in v) for k, v in list(n["tech"].items())[-8:])}。来信可能有诈：{"；".join(mail) or "无"}。
 仅收加编号才接受对方交割或盟约。每艘消耗属性和对应的矿、2能及超过10的晶，航行消耗至少1能。
 你的任务是从{len(s["stars"])}颗星中占领{s.get("target", 17)}颗才能取胜，目前只控制{len(owned(s, c))}颗星。每个起点箭头后的星都是可以直接进军的目标。自行下达军令，每行一条，可重复，最多8条。创造的舰艇和设施需要独特名字。

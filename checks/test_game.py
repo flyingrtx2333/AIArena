@@ -13,6 +13,17 @@ from world import IDS, fleet, owned, reach, start
 
 
 class EngineTests(unittest.TestCase):
+    def test_stardate(self):
+        from world import stardate
+
+        self.assertEqual(
+            [stardate(x) for x in (0, 29, 30, 359, 360)],
+            ["2200.01.01", "2200.01.30", "2200.02.01", "2200.12.30", "2201.01.01"],
+        )
+        s = start(1)
+        s["turn"] = 29
+        self.assertIn("2200.02.01", talk_prompt(s, "A"))
+
     def test_symmetry(self):
         for seed in range(80):
             s = start(seed)

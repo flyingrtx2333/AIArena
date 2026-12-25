@@ -136,7 +136,7 @@ def frame(mid, k):
         "SELECT state,trace,seconds FROM frames WHERE id=? AND turn=?", (mid, k)
     ).fetchone()
     if not row:
-        raise ValueError("不存在这个回合")
+        raise ValueError("没有该日期的存档")
     return {"state": json.loads(row[0]), "trace": json.loads(row[1]), "seconds": row[2]}
 
 

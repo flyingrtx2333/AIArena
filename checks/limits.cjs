@@ -57,7 +57,7 @@ const { chromium } = require('playwright'),
       await p.click('#close')
       await p.waitForFunction(
         () =>
-          document.querySelector('#turn').textContent.includes(' 1 ') ||
+          document.querySelector('#turn').textContent.includes('2200.01.02') ||
           document.querySelector('#state').textContent.includes('中断'),
         undefined,
         { timeout: 150000, polling: 1000 },

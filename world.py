@@ -19,6 +19,12 @@ def require(ok, msg):
         raise Invalid(msg)
 
 
+def stardate(day):
+    years, rest = divmod(day, 360)
+    month, d = divmod(rest, 30)
+    return f"{2200 + years}.{month + 1:02d}.{d + 1:02d}"
+
+
 def pair(a, b):
     return "".join(sorted([a, b]))
 

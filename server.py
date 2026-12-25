@@ -45,7 +45,7 @@ def control(body):
         status["speed"] = body["speed"]
     elif action in ["new", "resume", "play", "step"]:
         if status["busy"] and action in ["play", "step"]:
-            raise ValueError("请等待当前回合结算")
+            raise ValueError("请等待当日结算")
         if action == "new":
             data = body["config"]
             conf = {
@@ -254,7 +254,7 @@ class HTTP(BaseHTTPRequestHandler):
                     raise ValueError("无效操作")
                 with lock:
                     if status["busy"] or status["running"]:
-                        raise ValueError("请先暂停并等待回合结束")
+                        raise ValueError("请先暂停并等待当日结算")
                     old = connections.labels()
                     connections.save(p, key, body.get("models"), action == "remove")
                     for k in old:

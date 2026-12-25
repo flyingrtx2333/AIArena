@@ -269,14 +269,19 @@ function displayEvent(e) {
     )
   return t
 }
+function stardate(day) {
+  const year = 2200 + Math.floor(day / 360)
+  const month = 1 + Math.floor((day % 360) / 30)
+  return [year, month, 1 + (day % 30)].map((x) => String(x).padStart(2, '0')).join('.')
+}
 function transport() {
   if (!frames.length) return
   const onAir = live() && stream,
     playing = replay || (onAir && status.running)
-  $('turn').textContent = at > 30 ? '加时 ' + (at - 30) : '第 ' + at + ' 回合'
+  $('turn').textContent = stardate(at)
   $('state').textContent =
     !stream || !live()
-      ? '回放 · ' + at + ' / ' + latest()
+      ? '回放'
       : state().result
         ? '已结束'
         : status.error
@@ -288,6 +293,9 @@ function transport() {
             : playing
               ? '运行中'
               : '已暂停'
+  if (at >= 30) $('state').textContent += ' · 加时'
+  $('scrub').setAttribute('aria-valuetext', stardate(at))
+  $('scrub').title = stardate(at) + ' / ' + stardate(latest())
   $('play').innerHTML = icon(playing ? 'pause' : 'play')
   $('play').title = playing ? '暂停' : at === latest() && match().result ? '重播' : '播放'
   $('play').setAttribute('aria-label', $('play').title)
@@ -379,7 +387,7 @@ function render(animate = true) {
           '" data-act="news" data-key="' +
           (e.at ?? e.kind) +
           '"><small>' +
-          String(e.turn).padStart(2, '0') +
+          stardate(e.turn) +
           '</small><span>' +
           esc(displayEvent(e)) +
           '</span></button>',
@@ -393,7 +401,7 @@ function render(animate = true) {
   $('result').textContent = victory
     ? ([...(victory.winners || '')].map((c) => n[c].name).join(' × ') || '平局') + ' · ' + victory.reason
     : Object.entries(s.streak)
-        .map(([k, v]) => k + '　统治 ' + v + ' / 3')
+        .map(([k, v]) => k + '　统治 ' + v + ' / 3 天')
         .join('　')
   if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()
   transport()
@@ -494,9 +502,9 @@ function eventPanel(mail) {
           (e.at ?? '') +
           '"><b style="--c:' +
           color(e.c) +
-          '">第 ' +
-          e.turn +
-          ' 回合　' +
+          '">' +
+          stardate(e.turn) +
+          '　' +
           esc(names[e.kind] || e.kind) +
           '　' +
           esc(e.c) +
@@ -517,9 +525,7 @@ function empire(c) {
     return (
       section('本国侦察记录') +
       list
-        .map(([i, x]) =>
-          row(s.stars[i].name, '第 ' + x.turn + ' 回合 · ' + (x.ships[c] || 0) + ' 艘', c),
-        )
+        .map(([i, x]) => row(s.stars[i].name, stardate(x.turn) + ' · ' + (x.ships[c] || 0) + ' 艘', c))
         .join('') +
       info('当前视角无法读取对方的内部档案。')
     )
@@ -545,14 +551,14 @@ function empire(c) {
     row('决策模型', match().config.versions?.[c] || status.models[match().config.models[c]], c) +
     row('星系 / 舰艇', stats(s, c) + ' / ' + s.ships.filter((x) => x.of === c).length, c) +
     row('矿 / 能 / 晶', n.bank.join(' / ')) +
-    row('上回合净产出', n.income.join(' / ')) +
+    row('当日净产出', n.income.join(' / ')) +
     row('联盟', s.allies.find((k) => k.includes(c)) || '无') +
     section('战略目标') +
     '<p>' +
     esc(n.plan || '等待首次决策') +
     '</p>'
   if (t) {
-    html += section('本轮军令') + '<pre>' + esc(t.orders.join('\n') || '无') + '</pre>'
+    html += section('当日军令') + '<pre>' + esc(t.orders.join('\n') || '无') + '</pre>'
     html +=
       '<details><summary>查看模型原始输出</summary>' +
       ['talk', 'action', 'retry']
@@ -583,10 +589,14 @@ function empire(c) {
       '输入 / 输出 token',
       usage.reduce((a, t) => a + t.input, 0) + ' / ' + usage.reduce((a, t) => a + t.output, 0),
     ) +
-    row('本轮总耗时', frame().seconds + ' 秒') +
+    row('当日结算耗时', frame().seconds + ' 秒') +
     row('累计请求', usage.length) +
     section('近期记忆') +
-    n.report.slice().reverse().map(info).join('')
+    n.report
+      .slice()
+      .reverse()
+      .map((t) => info(t.replace(/^(\d+) /, (_, d) => stardate(+d) + ' ')))
+      .join('')
   )
 }
 function atlas() {
@@ -637,7 +647,7 @@ function system(i) {
   if (!k) return html + info('尚未侦察')
   const c = k.owner
   html += row('归属', label(c), c) + row('防御', k.guard)
-  if (fog) html += row('上次确认', '第 ' + k.turn + ' 回合' + (k.source ? ' · 来自 ' + k.source : ''))
+  if (fog) html += row('上次确认', stardate(k.turn) + (k.source ? ' · 来自 ' + k.source : ''))
   if (!fog || c === fog) {
     if (c) html += row('补给', x.linked ? '畅通' : '中断', c)
     html +=
@@ -709,17 +719,17 @@ function metrics() {
    .reverse()
    .map(
      ([turn, r]) =>
-       `<button data-act="pickTurn" data-key="${turn}" class="${turn === chosenTurn ? 'active' : ''}" title="第 ${turn} 回合 · 输入 ${fmt(sum(r, 'input'))} · 输出 ${fmt(sum(r, 'output'))}"><i style="height:${(100 * sum(r, 'output')) / peak}%"></i><i style="height:${(100 * sum(r, 'input')) / peak}%"></i></button>`,
+       `<button data-act="pickTurn" data-key="${turn}" class="${turn === chosenTurn ? 'active' : ''}" title="${stardate(turn)} · 输入 ${fmt(sum(r, 'input'))} · 输出 ${fmt(sum(r, 'output'))}"><i style="height:${(100 * sum(r, 'output')) / peak}%"></i><i style="height:${(100 * sum(r, 'input')) / peak}%"></i></button>`,
    )
    .join('')}</div>
- <div class="axis"><span>第 1 回合</span><span>第 ${all[0]?.turn || 0} 回合</span></div></section>
+ <div class="axis"><span>${all.length ? stardate(all.at(-1).turn) : '—'}</span><span>${all.length ? stardate(all[0].turn) : '—'}</span></div></section>
  <div class="subhead">帝国用量 ${action('scope', '全部', '', !scope ? 'active' : '')}</div>
  ${breakdown.map(([c, v]) => `<button class="barRow ${scope === c ? 'active' : ''}" style="--c:${color(c)}" data-act="scope" data-key="${c}" title="${esc(label(c))}">${crest(c)}<span>${c} · ${esc(nations()[c].nick || nations()[c].name)}</span><i><b style="width:${(100 * v) / Math.max(breakdown[0][1], 1)}%"></b></i>${fmt(v)}</button>`).join('')}
- <div class="subhead">调用历史 · ${data.length} ${chosenTurn ? action('pickTurn', '第 ' + chosenTurn + ' 回合 ×', chosenTurn, 'active') : ''}</div>
+ <div class="subhead">调用历史 · ${data.length} ${chosenTurn ? action('pickTurn', stardate(chosenTurn) + ' ×', chosenTurn, 'active') : ''}</div>
  <div class="tabs">${Object.entries({ '': '全部', ...phases, error: '失败' })
    .map(([k, v]) => action('phase', v, k, k === phase ? 'active' : ''))
    .join('')}</div>
- ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　T${r.turn}<em>${r.failed ? '失败' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p><pre>${esc(r.failed || r.response)}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
+ ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p><pre>${esc(r.failed || r.response)}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
 }
 
 function settings() {
@@ -846,7 +856,7 @@ function mapGoal(count, width) {
     Math.ceil((total * 2) / 3) +
     ' / ' +
     total +
-    ' 星系，连续 3 回合胜出'
+    ' 星系，连续 3 天胜出'
   )
 }
 function newGame() {
@@ -908,7 +918,7 @@ function newGame() {
         ? info('本机可用 Qwen3 1.7B。可添加云模型。')
         : '<p class="warn">选用云模型会向对应服务发送本国情报并持续产生 API 费用。</p>') +
     '<button id="startGame" data-act="start" class="primary">开始对局</button>' +
-    info('当前对局自动存档，正在结算的回合完成后切换。')
+    info('当前对局自动存档，当日结算完成后切换。')
   )
 }
 function drawPanel() {
@@ -959,8 +969,8 @@ function drawPanel() {
             '　·　种子 ' +
             m.seed +
             '　·　' +
-            m.latest +
-            ' 回合</b><span>' +
+            stardate(m.latest) +
+            '</b><span>' +
             esc(
               m.result
                 ? m.result.reason + ' ' + m.result.winners
@@ -1019,17 +1029,17 @@ function drawPanel() {
       section('胜利条件') +
       '<p>' +
       (ids.length === 2 ? '一国' : '一国或两国正式联盟') +
-      '连续 3 回合控制至少 ' +
+      '连续 3 天控制至少 ' +
       (state().target || 17) +
       ' / ' +
       state().stars.length +
-      ' 个星系即可称霸。失去全部领地即覆灭，最后存活者直接胜出。第 30 回合后加时，连续 10 回合无交火、领土和联盟变动、统治进展则平局。</p>' +
+      ' 个星系即可称霸。失去全部领地即覆灭，最后存活者直接胜出。2200.02.01 起进入加时，连续 10 天无交火、领土和联盟变动、统治进展则平局。</p>' +
       section('操作') +
-      '<p>拖动平移，滚轮或双指缩放，右键拖动旋转。点击星系深入观察。点击国徽查看战略、科技与军令。</p><p>空格播放或暂停，方向键逐回合查看，Esc 关闭面板或回到全景。右下角的跟随按钮可自动追踪战事。</p>' +
+      '<p>拖动平移，滚轮或双指缩放，右键拖动旋转。点击星系深入观察。点击国徽查看战略、科技与军令。</p><p>空格播放或暂停，方向键逐日查看，Esc 关闭面板或回到全景。右下角的跟随按钮可自动追踪战事。</p>' +
       section('对局时间') +
-      '<p>拖动时间轴可回看已结算的战局，后台继续运行。实时暂停在本回合结算后生效。倍速影响动画与回放，实时推进受模型推理速度限制。</p>' +
+      '<p>星历从 2200.01.01 开始，每月 30 天，每年 12 个月。拖动时间轴可回看已结算的战局，后台继续运行。实时暂停在当日结算后生效。倍速影响动画与回放，实时推进受模型推理速度限制。</p>' +
       section('战局规则') +
-      '<p>每回合先谈判，再同时下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每回合沿一条航道移动，进入非盟友领地即交战。与首都断开补给的星系暂停生产。</p>'
+      '<p>每天先谈判，再同时下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每天沿一条航道移动，进入非盟友领地即交战。与首都断开补给的星系暂停生产。</p>'
   }
   $('heading').querySelector('h2').textContent = title
   $('body').innerHTML = html

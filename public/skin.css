@@ -347,7 +347,7 @@ footer {
   white-space: nowrap;
 }
 #turn {
-  font: 600 16px/1.46 var(--title);
+  font: 600 16px/1.46 var(--num);
   color: #fff1d3;
 }
 #state {
@@ -1369,5 +1369,29 @@ input[type='checkbox'] {
     font-size: 13px;
     gap: 5px;
     color: #b9adff;
+  }
+}
+@media (max-width: 540px) {
+  footer {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  #turn {
+    font-size: 13px;
+  }
+  #state {
+    font-size: 10px;
+  }
+  #scrub {
+    width: calc(100% - 16px);
+  }
+}
+@media (max-width: 365px) {
+  #transport button {
+    min-width: 22px;
+    padding: 2px;
+  }
+  #speed {
+    min-width: 24px;
   }
 }

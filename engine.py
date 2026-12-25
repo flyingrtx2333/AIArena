@@ -7,7 +7,18 @@ from copy import deepcopy
 from itertools import combinations
 
 from orders import diplomacy, issue
-from world import Invalid, active, alliance, emit, fleet, observe, owned, pair, war
+from world import (
+    Invalid,
+    active,
+    alliance,
+    emit,
+    fleet,
+    observe,
+    owned,
+    pair,
+    stardate,
+    war,
+)
 
 
 def combat(s, x):
@@ -212,5 +223,7 @@ def resolve(snapshot, orders, offers=None, messages=None):
     finish(s)
     for c, n in s["nations"].items():
         notes = [e["text"] for e in s["events"] if visible(s, c, e)]
-        n["report"] = (n["report"] + [f"{s['turn']} " + x for x in notes])[-32:]
+        n["report"] = (n["report"] + [f"{stardate(s['turn'])} " + x for x in notes])[
+            -32:
+        ]
     return s
