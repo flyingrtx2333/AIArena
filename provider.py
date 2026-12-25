@@ -10,6 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from threading import Event
 
+import agent
 import connections
 from grammar import lan_orders, lan_talk
 
@@ -56,15 +57,27 @@ def remote(key, prompt, limit, preference=None, publish=None):
     if "|" in key:
         platform, model = key.split("|", 1)
         start = time.monotonic()
+        is_struct = isinstance(prompt, dict)
         text, usage = connections.chat(
             platform,
             connections.token_for(platform, ""),
             model,
-            prompt,
+            "" if is_struct else prompt,
             limit,
             preference,
             publish,
+            messages=prompt.get("messages") if is_struct else None,
+            tools=prompt.get("tools") if is_struct else None,
         )
+        tool_calls = usage.pop("_tool_calls", None)
+        if is_struct:
+            text = agent.tool_calls_to_dsl(
+                tool_calls, text, prompt.get("phase", "action")
+            )
+            if not text.strip():
+                raise connections.EmptyReply(
+                    {"finish_reason": usage.get("_finish") or "stop"}, usage, limit
+                )
         return {
             "text": text,
             "finish": usage.get("_finish"),
@@ -146,6 +159,7 @@ class Inference:
         self.publish = None
         self.style = "custom"
         self.phase = "talk"
+        self.structured = True
         self.quick = set()
         self.worker = None
         self.parallel = 8
@@ -159,7 +173,12 @@ class Inference:
 
     @staticmethod
     def reservation(prompt, limit):
-        return len(prompt.encode("utf-8")) + 128 + limit
+        raw = (
+            json.dumps(prompt.get("messages", []), ensure_ascii=False)
+            if isinstance(prompt, dict)
+            else str(prompt)
+        )
+        return len(raw.encode("utf-8")) + 128 + limit
 
     def batch(self, requests, models, limit, spec):
         local = [c for c in requests if models[c] == "local"]

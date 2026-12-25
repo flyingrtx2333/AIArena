@@ -115,7 +115,7 @@ class Providers(unittest.TestCase):
                 ai.batch({"A": "hi"}, {"A": key}, 72, {})
             body = call.call_args.args[2]
             self.assertEqual(
-                (body["max_tokens"], body["reasoning_effort"]), (2048, "low")
+                (body["max_tokens"], body["reasoning_effort"]), (4096, "low")
             )
             self.assertEqual(log[0][2]["output"], 2048)
             self.assertEqual(log[0][2]["thought"], "private")

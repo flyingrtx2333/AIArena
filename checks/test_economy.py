@@ -10,7 +10,7 @@ from pathlib import Path
 class Economy(unittest.TestCase):
     def test_unlimited_cloud_and_resume(self):
         script = r"""
-import threading,time
+import json,threading,time
 from unittest.mock import patch
 import server as s
 import archive,connections
@@ -31,15 +31,24 @@ def step():
 def reply(p,token,body,publish=None):
     assert body["reasoning_effort"] == "none"
     assert "enable_thinking" not in body and "thinking" not in body
-    prompt=body["messages"][0]["content"]
-    if "对方报价：" in prompt:
-        assert body["max_tokens"]==64 and "你是B国" in prompt
-        text="收 A1"
+    assert body["messages"][0]["role"] == "system"
+    assert body["tools"], "cloud empires must receive agent tools"
+    payload = json.loads(body["messages"][1]["content"])
+    if payload.get("incoming_offers"):
+        assert body["max_tokens"]==64 and payload["seat"]=="B"
+        calls=[{"id":"c1","type":"function","function":{"name":"accept_offer","arguments":json.dumps({"offer_id":"A1"})}}]
     else:
         assert body["max_tokens"]==256
-        text="计划 防御\n待"
-        if "你是A国" in prompt:text+="\n信 B 有意结盟\n盟 B"
-    return {"choices":[{"message":{"content":text}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}
+        calls=[
+            {"id":"c1","type":"function","function":{"name":"set_plan","arguments":json.dumps({"summary":"防御"})}},
+            {"id":"c2","type":"function","function":{"name":"hold","arguments":"{}"}},
+        ]
+        if payload["seat"]=="A":
+            calls.extend([
+                {"id":"c3","type":"function","function":{"name":"send_message","arguments":json.dumps({"to":"B","message":"有意结盟"})}},
+                {"id":"c4","type":"function","function":{"name":"propose_alliance","arguments":json.dumps({"target":"B"})}},
+            ])
+    return {"choices":[{"finish_reason":"tool_calls","message":{"content":"","tool_calls":calls}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}
 with patch("connections.call",side_effect=reply) as api:
     threading.Thread(target=s.loop,daemon=True).start()
     step()

@@ -128,7 +128,7 @@ class Repairs(unittest.TestCase):
         self.assertNotIn("private-example", str(ctx.exception) + str(ai.log.call_args))
         meta = ai.log.call_args.args[2]["diagnostics"]
         self.assertEqual(
-            (meta["status"], meta["category"], meta["budget"]), (400, "http", 2048)
+            (meta["status"], meta["category"], meta["budget"]), (400, "http", 4096)
         )
 
     def test_incomplete_stream(self):

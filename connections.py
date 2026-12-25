@@ -85,7 +85,7 @@ def token_for(p, value):
 
 def options(value=None):
     value = value or {}
-    budget = value.get("budget", 2048)
+    budget = value.get("budget", 4096)
     mode = value.get("mode", "auto")
     effort = value.get("effort", "low")
     if (
@@ -166,6 +166,7 @@ class PlatformError(ValueError):
 
 def read_stream(response, token, publish):
     text, thought, usage, finish = [], "", {}, None
+    tool_calls = {}
     prefixes = [token[:n] for n in range(len(token) - 1, 0, -1)]
     for raw in response:
         line = raw.decode("utf-8").strip()
@@ -176,7 +177,14 @@ def read_stream(response, token, publish):
             break
         item = json.loads(chunk)
         if item.get("error"):
-            raise PlatformError("stream_error", "流式响应异常", usage=usage)
+            err = item["error"]
+            msg = err.get("message") if isinstance(err, dict) else str(err)
+            detail = redact(str(msg).strip()[:120], token) if msg else ""
+            raise PlatformError(
+                "stream_error",
+                f"流式响应异常 · {detail}" if detail else "流式响应异常",
+                usage=usage,
+            )
         usage = item.get("usage") or usage
         for choice in item.get("choices") or []:
             if choice.get("index", 0):
@@ -186,6 +194,23 @@ def read_stream(response, token, publish):
             content_part = delta.get("content")
             if isinstance(content_part, str) and content_part:
                 text.append(content_part)
+            for tc in delta.get("tool_calls") or []:
+                if not isinstance(tc, dict):
+                    continue
+                idx = tc.get("index", len(tool_calls))
+                entry = tool_calls.setdefault(
+                    idx,
+                    {"id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                )
+                if tc.get("id"):
+                    entry["id"] = tc["id"]
+                if tc.get("type"):
+                    entry["type"] = tc["type"]
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    entry["function"]["name"] += fn["name"]
+                if fn.get("arguments"):
+                    entry["function"]["arguments"] += fn["arguments"]
             part = reasoning(delta, token, strip=False)
             if part or (isinstance(content_part, str) and content_part):
                 if part:
@@ -201,16 +226,14 @@ def read_stream(response, token, publish):
                 publish(safe)
     if not finish:
         raise PlatformError("stream_incomplete", "流式响应提前结束", usage=usage)
+    msg = {
+        "content": "".join(text),
+        "reasoning_content": redact(thought, token),
+    }
+    if tool_calls:
+        msg["tool_calls"] = [tool_calls[i] for i in sorted(tool_calls)]
     return {
-        "choices": [
-            {
-                "finish_reason": finish,
-                "message": {
-                    "content": "".join(text),
-                    "reasoning_content": redact(thought, token),
-                },
-            }
-        ],
+        "choices": [{"finish_reason": finish, "message": msg}],
         "usage": usage,
     }
 
@@ -318,12 +341,32 @@ def reasoning(message, token, strip=True):
     return ""
 
 
-def chat(p, token, model, prompt, limit, preference=None, publish=None):
+def chat(
+    p,
+    token,
+    model,
+    prompt,
+    limit,
+    preference=None,
+    publish=None,
+    messages=None,
+    tools=None,
+    tool_choice=None,
+):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
     opts = settings(p, model) if preference is None else options(preference)
     limit = limit if limit is not None else opts["budget"]
-    body = {"model": model, "messages": [{"role": "user", "content": prompt}]}
+    body = {
+        "model": model,
+        "messages": list(messages)
+        if messages
+        else [{"role": "user", "content": prompt}],
+    }
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = tool_choice or "auto"
+        body["parallel_tool_calls"] = True
     body["max_completion_tokens" if p == "openai" else "max_tokens"] = limit
     mode = opts["mode"]
     name = model.lower().split(":")[-1].split("/")[-1]
@@ -359,16 +402,39 @@ def chat(p, token, model, prompt, limit, preference=None, publish=None):
         and name.startswith(("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo"))
     ):
         body["enable_thinking"] = False
-    if publish:
-        body.update(stream=True, stream_options={"include_usage": True})
-        data = call(p, token, body, publish)
-    else:
-        data = call(p, token, body)
+    def send(payload):
+        if publish:
+            payload = dict(
+                payload, stream=True, stream_options={"include_usage": True}
+            )
+            return call(p, token, payload, publish)
+        return call(p, token, payload)
+
+    try:
+        data = send(body)
+    except PlatformError as exc:
+        if tools and exc.status == 400:
+            # Fallback once for models/endpoints rejecting tool schemas.
+            fallback = {
+                k: v
+                for k, v in body.items()
+                if k not in ("tools", "tool_choice", "parallel_tool_calls")
+            }
+            msgs = [dict(m) for m in fallback["messages"]]
+            note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
+            if msgs and msgs[0].get("role") == "system":
+                msgs[0]["content"] = msgs[0].get("content", "") + note
+            fallback["messages"] = msgs
+            data = send(fallback)
+        else:
+            raise
     try:
         if data.get("error"):
             raise PlatformError("provider", "平台返回错误响应")
         choice = data["choices"][0]
-        text = choice["message"].get("content")
+        message = choice["message"]
+        text = message.get("content")
+        tool_calls = message.get("tool_calls") or []
         usage = dict(data.get("usage") or {})
         finish = choice.get("finish_reason")
         usage["_finish"] = (
@@ -377,17 +443,21 @@ def chat(p, token, model, prompt, limit, preference=None, publish=None):
             in ("stop", "length", "max_tokens", "content_filter", "tool_calls")
             else "unknown"
         )
-        usage["_thought"] = reasoning(choice["message"], token)
+        usage["_thought"] = reasoning(message, token)
+        if tool_calls:
+            usage["_tool_calls"] = tool_calls
         if (
             isinstance(text, str)
             and choice.get("finish_reason") in ("length", "max_tokens")
             and publish
+            and not tool_calls
         ):
             # Never execute a truncated final command, even after a restart.
             text = text.rpartition("\n")[0]
-        if not isinstance(text, str) or not text.strip():
+        has_text = isinstance(text, str) and bool(text.strip())
+        if not has_text and not tool_calls:
             raise EmptyReply(choice, usage, limit)
-        return redact(text.strip(), token), usage
+        return redact(text.strip(), token) if has_text else "", usage
     except (KeyError, IndexError, TypeError, AttributeError):
         raise PlatformError(
             "response", "请选用支持 Chat Completions 的文本模型"

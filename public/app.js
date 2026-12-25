@@ -174,10 +174,65 @@ function follow(v) {
   $('follow').setAttribute('aria-pressed', String(auto))
 }
 function error(msg) {
+  // 轻量临时提示（6.5 秒自动消失）；服务端持续故障由 renderFault 常驻展示
   $('note').textContent = msg
   $('note').hidden = false
   clearTimeout(timer)
   timer = setTimeout(() => ($('note').hidden = true), 6500)
+}
+let lastFaultHtml = ''
+function renderFault() {
+  const el = $('fault')
+  if (!el) return
+  const raw = status?.error || ''
+  if (!raw) {
+    lastFaultHtml = ''
+    el.hidden = true
+    el.innerHTML = ''
+    return
+  }
+  const seatsIds = frames.length ? Object.keys(state().nations) : []
+  const seatMatch = String(raw).match(/(?:^|[\s·])([A-H])(?=$|[\s·,，:：])/)
+  const seat = seatMatch && seatsIds.includes(seatMatch[1]) ? seatMatch[1] : ''
+  let text = String(raw)
+    .replace(/[a-z0-9-]+\|/gi, '')
+    .replace(/^(?:上次)?推理(?:暂停|中断)\s*·\s*/, '')
+  if (seat) {
+    const name = empireName(seat)
+    text = text.replace(
+      new RegExp(`(^|[\\s·])(?:${seat})(?=$|[\\s·,，:：])`),
+      (_, pre) => `${pre}${name}(${seat})`,
+    )
+  }
+  const m = match()
+  const finished = m?.result
+  const actBtns = []
+  if (!status.spectator && !finished) {
+    const busy = !!status.busy
+    actBtns.push(
+      `<button type="button" class="fault-btn primary" data-act="faultResume"${busy ? ' disabled' : ''}>${busy ? '等待在途请求…' : '恢复推理'}</button>`,
+    )
+    if (seat) {
+      actBtns.push(
+        `<button type="button" class="fault-btn" data-act="faultSeat" data-key="${seat}">更换 ${esc(empireName(seat))} 模型</button>`,
+      )
+    }
+    actBtns.push(
+      '<button type="button" class="fault-btn" data-act="faultProviders">模型设置</button>',
+    )
+  }
+  actBtns.push(
+    '<button type="button" class="fault-btn link" data-act="faultCalls">失败详情</button>',
+  )
+  const html =
+    `<div class="fault-body"><b>推理中断</b><span title="${esc(raw)}">${esc(text)}</span></div>` +
+    `<div class="fault-actions">${actBtns.join('')}</div>` +
+    (status.spectator ? '<div class="fault-sub">局域网只读观战 · 请从 Tailscale 控制台恢复</div>' : '')
+  if (html !== lastFaultHtml) {
+    el.innerHTML = html
+    lastFaultHtml = html
+  }
+  el.hidden = false
 }
 async function request(url, body) {
   const r = await fetch(
@@ -241,8 +296,7 @@ async function sync(target) {
       render(first !== 0 && stream)
     transport()
     if (updating && live() && stream && !replay) refreshThoughts()
-    if (status.error && shown !== status.error) error(status.error)
-    shown = status.error
+    renderFault()
   } catch (e) {
     error('观测台 · ' + e.message)
   } finally {
@@ -632,9 +686,11 @@ function empire(c) {
     esc(match().config.versions?.[c] || status.models[seatKey] || seatKey) +
     '">' +
     modelLogo(seatKey, seatModel.provider) +
-    '<span>' +
+    '<span class="seat-model-name">' +
     esc(seatModel.model) +
-    '</span></div>' +
+    '</span>' +
+    sourceTagHTML(seatKey, 'seat-src') +
+    '</div>' +
     (canSwitch
       ? '<button type="button" class="seat-switch-btn" data-act="switchSeatModel" data-key="' +
         c +
@@ -879,10 +935,15 @@ let preferences,
   providerCatalog = [],
   providerEnabled = new Set(),
   pmFilter = '',
-  pmFromNew = false
+  pmFromNew = false,
+  pmReturnTo = 'close',
+  pmDrafts = Object.create(null),
+  pmDirty = Object.create(null),
+  pmDiscardArmed = false,
+  pmDiscardTimer = 0
 function modelOpts(id) {
   if (!preferences) preferences = Object.create(null)
-  if (!preferences[id]) preferences[id] = { mode: 'auto', effort: 'low', budget: 2048 }
+  if (!preferences[id]) preferences[id] = { mode: 'auto', effort: 'low', budget: 4096 }
   return preferences[id]
 }
 function captureDraftIfNew() {
@@ -898,14 +959,69 @@ function captureDraftIfNew() {
     }
   }
 }
-function openProvidersModal(vendor) {
+function saveProviderDraft() {
+  if (!providerVendor) return
+  pmDrafts[providerVendor] = {
+    catalog: [...providerCatalog],
+    enabled: [...providerEnabled],
+    preferences: JSON.parse(JSON.stringify(preferences || {})),
+  }
+}
+function loadProviderState(v) {
+  const p = status.profiles[v] || {}
+  const saved = pmDrafts[v]
+  preferences = Object.assign(
+    Object.create(null),
+    JSON.parse(JSON.stringify(saved ? saved.preferences : p.options || {})),
+  )
+  providerCatalog = saved ? [...saved.catalog] : [...(p.models || [])]
+  providerEnabled = new Set(saved ? saved.enabled : providerCatalog)
+  pmFilter = ''
+}
+function anyPmDirty() {
+  return Object.keys(pmDirty).some((k) => pmDirty[k])
+}
+function pmSyncDirtyUi() {
+  const badge = $('pmUnsaved')
+  if (badge) badge.hidden = !pmDirty[providerVendor]
+  document.querySelectorAll('#providers-modal .pm-vendor').forEach((btn) => {
+    btn.classList.toggle('is-dirty', !!pmDirty[btn.dataset.key])
+  })
+}
+function markPmDirty() {
+  if (!providerVendor) return
+  pmDirty[providerVendor] = true
+  saveProviderDraft()
+  pmDiscardArmed = false
+  clearTimeout(pmDiscardTimer)
+  pmSyncDirtyUi()
+  const fb = $('feedback')
+  if (fb) fb.textContent = '当前平台有未保存更改 · 点「保存配置」后生效'
+}
+function openProvidersModal(vendor, opts = {}) {
   if (!status?.profiles) return
   if (status.spectator) {
     error('请从同一 Tailscale 账号打开 http://macmini:8770/ 设置模型或开局。')
     return
   }
-  captureDraftIfNew()
-  pmFromNew = panel === 'new'
+  const modal = $('providers-modal')
+  const wasOpen = modal && !modal.hidden
+  if (wasOpen && !opts.fresh && providerVendor) {
+    // 弹窗内切换平台：保存当前平台未提交的草稿（API Key 输入框仍清空，防串密钥）
+    saveProviderDraft()
+  }
+  if (!wasOpen || opts.fresh) {
+    if (!wasOpen) {
+      pmReturnTo = panel === 'new' ? 'new' : 'close'
+      if (pmReturnTo === 'new') captureDraftIfNew()
+      pmFromNew = pmReturnTo === 'new'
+      close() // 打开设置弹窗前收起右侧抽屉，避免关闭弹窗后残留
+    }
+    pmDrafts = Object.create(null)
+    pmDirty = Object.create(null)
+    pmDiscardArmed = false
+    clearTimeout(pmDiscardTimer)
+  }
   const v =
     vendor && status.profiles[vendor]
       ? vendor
@@ -914,15 +1030,32 @@ function openProvidersModal(vendor) {
         : Object.keys(status.profiles)[0]
   lastProvider = v
   providerVendor = v
-  pmFilter = ''
-  const p = status.profiles[v]
-  preferences = Object.assign(Object.create(null), JSON.parse(JSON.stringify(p.options || {})))
-  providerCatalog = [...(p.models || [])]
-  providerEnabled = new Set(providerCatalog)
-  renderProvidersModal()
-  $('providers-modal').hidden = false
+  loadProviderState(v)
+  renderProvidersModal('')
+  modal.hidden = false
 }
-function closeProvidersModal() {
+function closeProvidersModal(force = false) {
+  if (!force && anyPmDirty()) {
+    if (!pmDiscardArmed) {
+      pmDiscardArmed = true
+      const fb = $('feedback')
+      if (fb) fb.textContent = '有未保存的更改：再次点击关闭将放弃更改，或先点「保存配置」生效'
+      clearTimeout(pmDiscardTimer)
+      pmDiscardTimer = setTimeout(() => {
+        pmDiscardArmed = false
+        if ($('providers-modal') && !$('providers-modal').hidden) {
+          pmDiscardArmed = false
+          const f = $('feedback')
+          if (f) f.textContent = '绿色为已启用，红色为未启用；保存后生效'
+        }
+      }, 4500)
+      return
+    }
+  }
+  clearTimeout(pmDiscardTimer)
+  pmDiscardArmed = false
+  pmDrafts = Object.create(null)
+  pmDirty = Object.create(null)
   const sec = $('secret')
   if (sec) sec.value = ''
   const el = $('providers-modal')
@@ -1007,7 +1140,10 @@ function addProviderModel(raw) {
     }
     modelOpts(id)
   }
-  if (changed) renderProviderRows()
+  if (changed) {
+    renderProviderRows()
+    markPmDirty()
+  }
 }
 function renderProvidersModal(preserveSecret = '') {
   const el = $('providers-modal')
@@ -1035,6 +1171,7 @@ function renderProvidersModal(preserveSecret = '') {
   el.innerHTML =
     '<div class="pm-card" role="document">' +
     '<div class="pm-head"><div class="pm-head-left"><h3>模型设置</h3>' +
+    `<span class="pm-unsaved" id="pmUnsaved"${pmDirty[v] ? '' : ' hidden'}>未保存</span>` +
     styleInline +
     '</div><button type="button" class="modal-close" data-act="closeProvidersModal" title="关闭">' +
     icon('close') +
@@ -1047,6 +1184,7 @@ function renderProvidersModal(preserveSecret = '') {
         return (
           '<button type="button" class="pm-vendor' +
           (id === v ? ' active' : '') +
+          (pmDirty[id] ? ' is-dirty' : '') +
           '" data-act="pmVendor" data-key="' +
           esc(id) +
           '">' +
@@ -1103,9 +1241,13 @@ function renderProvidersModal(preserveSecret = '') {
     '</div>' +
     '</div>' +
     '<div class="pm-foot">' +
-    '<div id="feedback" role="status">绿色为已启用，红色为未启用；保存后生效</div>' +
+    '<div id="feedback" role="status">' +
+    (pmDirty[v] ? '当前平台有未保存更改 · 点「保存配置」后生效' : '绿色为已启用，红色为未启用；保存后生效') +
+    '</div>' +
     '<div class="pm-foot-btns">' +
-    '<button type="button" data-act="providersToNew">返回新对局</button>' +
+    (pmReturnTo === 'new'
+      ? '<button type="button" data-act="providersToNew">返回新对局</button>'
+      : '<button type="button" data-act="closeProvidersModal">关闭设置</button>') +
     '<button type="button" class="primary" data-act="save">保存配置</button>' +
     '</div>' +
     '</div>' +
@@ -1179,8 +1321,11 @@ async function manage(act, targetModel) {
           added++
         }
       }
-      renderProviderRows()
-      feedback.textContent = `获取到 ${(data.items || []).length} 个模型（新增 ${added} 个），绿色为已启用、红色为未启用`
+      if (added > 0) markPmDirty()
+      else renderProviderRows()
+      feedback.textContent =
+        `获取到 ${(data.items || []).length} 个模型（新增 ${added} 个）` +
+        (added > 0 ? '，尚未保存 · 点「保存配置」生效' : '，无新增模型')
     } else if (act === 'test') {
       feedback.textContent = `${testId} 已返回有效文本`
     } else {
@@ -1197,10 +1342,15 @@ async function manage(act, targetModel) {
           Object.create(null),
           JSON.parse(JSON.stringify(status.profiles[vendor]?.options || {})),
         )
+        delete pmDrafts[vendor]
+        delete pmDirty[vendor]
+        pmDiscardArmed = false
         renderProvidersModal('')
         $('feedback').textContent = '已保存，可返回新对局分配模型'
       } else {
-        openProvidersModal(vendor)
+        delete pmDrafts[vendor]
+        delete pmDirty[vendor]
+        openProvidersModal(vendor, { fresh: true })
         $('feedback').textContent = '已移除'
       }
     }
@@ -1294,14 +1444,29 @@ function groupedModels() {
   }
   return [...groups.values()]
 }
+function hasModelCollision(key) {
+  const p = parseModelKey(key)
+  if (!p.source) return false
+  const prefix = p.provider + '|'
+  return Object.keys(status.models || {}).some((k) => {
+    if (k === key || !k.startsWith(prefix)) return false
+    return parseModelKey(k).model === p.model
+  })
+}
+function sourceTagHTML(key, cls = 'mt-src') {
+  const p = parseModelKey(key)
+  return p.source && hasModelCollision(key) ? `<span class="${cls}">${esc(p.source)}</span>` : ''
+}
 function empireTriggerHTML(key) {
   const info = parseModelKey(key)
   return (
     modelLogo(key, info.provider) +
     '<span class="mt-text" title="' +
     esc((info.providerLabel ? info.providerLabel + ' / ' : '') + (info.source ? info.source + ':' : '') + info.model) +
-    '">' +
+    '"><span class="mt-model">' +
     esc(info.model) +
+    '</span>' +
+    sourceTagHTML(key) +
     '</span><span class="mt-chev" aria-hidden="true">›</span>'
   )
 }
@@ -1786,6 +1951,7 @@ document.addEventListener('change', (e) => {
     const rowOpts = modelOpts(model)
     rowOpts[opt] = opt === 'budget' ? +e.target.value : e.target.value
     if (opt === 'mode') renderProviderRows()
+    markPmDirty()
   }
   if (e.target.id === 'pair') {
     correspondents = e.target.value
@@ -1803,23 +1969,30 @@ document.addEventListener('click', async (e) => {
     return
   }
   const el = e.target.closest('[data-open],[data-act]')
-  if (!el || !frames.length) return
+  if (!el) return
+  const act0 = el.dataset.act
+  if (act0 === 'closeProvidersModal') {
+    closeProvidersModal()
+    return
+  }
+  if (act0 === 'closeModelPicker') {
+    closeModelPicker()
+    return
+  }
+  if (!frames.length) return
   if (el.dataset.open) {
     if (el.dataset.open === panel) close()
     else open(el.dataset.open)
     return
   }
   const { act, key } = el.dataset
-  if (act === 'closeProvidersModal') {
-    closeProvidersModal()
-    return
-  }
   if (act === 'pmVendor') {
     openProvidersModal(key)
     return
   }
   if (act === 'providersToNew') {
-    closeProvidersModal()
+    pmFromNew = true
+    closeProvidersModal(true)
     open('new')
     return
   }
@@ -1830,6 +2003,7 @@ document.addEventListener('click', async (e) => {
       modelOpts(key)
     }
     renderProviderRows()
+    markPmDirty()
     return
   }
   if (act === 'testRow') {
@@ -1915,6 +2089,32 @@ document.addEventListener('click', async (e) => {
   if (act === 'seatCalls') {
     open('usage')
     scope = key
+    drawPanel()
+  }
+  if (act === 'faultResume') {
+    el.disabled = true
+    const labelText = el.textContent
+    el.textContent = '正在恢复…'
+    const ok = await control('play')
+    if (!ok) el.textContent = labelText
+    renderFault()
+    return
+  }
+  if (act === 'faultCalls') {
+    open('usage')
+    scope = ''
+    phase = 'error'
+    chosenTurn = 0
+    drawPanel()
+    return
+  }
+  if (act === 'faultSeat') {
+    openModelPicker(key, 'seat')
+    return
+  }
+  if (act === 'faultProviders') {
+    openProvidersModal(lastProvider)
+    return
   }
   if (act === 'thought') return open('thought', key)
   if (act === 'exportThoughts') {
@@ -1935,6 +2135,7 @@ document.addEventListener('click', async (e) => {
     providerCatalog = providerCatalog.filter((m) => m !== key)
     providerEnabled.delete(key)
     renderProviderRows()
+    markPmDirty()
     return
   }
   if (act === 'addModel') {
@@ -2033,23 +2234,36 @@ document.addEventListener('click', async (e) => {
   }
 })
 window.addEventListener('keydown', (e) => {
-  if (e.target.matches('input,select,textarea')) {
-    if (e.target.id === 'newModelInput' && e.key === 'Enter') {
+  const target = e.target instanceof Element ? e.target : document.body
+  const pmOpen = $('providers-modal') && !$('providers-modal').hidden
+  const pickerOpen = $('model-modal') && !$('model-modal').hidden
+  if (pmOpen || pickerOpen) {
+    // 弹窗打开期间屏蔽全局 Space 播放/暂停与方向键逐日，避免误触发云端请求
+    if (e.key === 'Escape') {
       e.preventDefault()
-      if (e.target.value.trim()) {
-        addProviderModel(e.target.value)
-        e.target.value = ''
+      if (pmOpen) closeProvidersModal()
+      else closeModelPicker()
+    }
+    return
+  }
+  if (target.matches('input,select,textarea')) {
+    if (target.id === 'newModelInput' && e.key === 'Enter') {
+      e.preventDefault()
+      if (target.value.trim()) {
+        addProviderModel(target.value)
+        target.value = ''
       }
     }
     return
   }
   if (e.key === 'Escape') {
-    if ($('providers-modal') && !$('providers-modal').hidden) closeProvidersModal()
-    else if ($('model-modal') && !$('model-modal').hidden) closeModelPicker()
-    else if (panel) close()
+    if (panel) close()
     else $('home').click()
+    return
   }
   if (!frames.length) return
+  // 焦点在按钮上时，让 Space 走按钮自身的原生点击行为
+  if (e.code === 'Space' && target.closest('button')) return
   if (e.code === 'Space') {
     e.preventDefault()
     toggle()

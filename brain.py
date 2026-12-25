@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from copy import deepcopy
 
+import agent
 import strategy
 from engine import resolve, visible
 from founding import adopt, opening
@@ -310,11 +311,19 @@ def joint_prompt(s, c):
     )
 
 
-def joint_orders(snapshot, countries, models, complete, progress, limit):
+def joint_orders(snapshot, countries, models, complete, progress, limit, use_agent=None):
     progress("联合决策")
+    use_agent = use_agent or (lambda c: False)
     replies = complete(
         "joint",
-        {c: joint_prompt(snapshot, c) for c in countries},
+        {
+            c: (
+                agent.build_request(snapshot, c, "joint", concise=True)
+                if use_agent(c)
+                else joint_prompt(snapshot, c)
+            )
+            for c in countries
+        },
         models,
         limit,
         dict.fromkeys(countries),
@@ -335,12 +344,22 @@ def joint_orders(snapshot, countries, models, complete, progress, limit):
         incoming = [e["text"] for e in events if e["kind"] == "offer" and e["to"] == c]
         if incoming and len(seq) < 8:
             checks[c] = (
-                brief(s, c)
-                + "你的决定："
-                + raw
-                + "\n对方报价："
-                + "；".join(incoming)
-                + "\n只写接受的报价，每行 收 编号；全部拒绝写待。"
+                agent.build_request(
+                    s,
+                    c,
+                    "confirm",
+                    offers=offers,
+                    extra={"your_decision": raw, "incoming_offers": incoming},
+                )
+                if use_agent(c)
+                else (
+                    brief(s, c)
+                    + "你的决定："
+                    + raw
+                    + "\n对方报价："
+                    + "；".join(incoming)
+                    + "\n只写接受的报价，每行 收 编号；全部拒绝写待。"
+                )
             )
     if checks:
         progress("确认报价")
@@ -376,6 +395,9 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
             )
         return {c: replies[c] for c in prompts}
 
+    def use_agent(c):
+        return bool(getattr(ai, "structured", False)) and agent.use_tools(models[c])
+
     # A partially billed day must finish with the same decision protocol.
     joint = (saved or {}).get("joint") or (
         config.get("style") == "eco"
@@ -384,7 +406,7 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
     )
     if joint:
         s, events, offers, trace, orders = joint_orders(
-            snapshot, countries, models, complete, progress, limit
+            snapshot, countries, models, complete, progress, limit, use_agent
         )
         return settle(s, countries, events, offers, trace, orders)
 
@@ -402,12 +424,22 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
     talk = complete(
         "talk",
         {
-            c: talk_prompt(snapshot, c, concise(c))
-            + (strategy.context(snapshot, c, reasons[c]) if concise(c) else "")
-            + (
-                "\n无需快决。不外交时只写计划。收件国只写字母，禁止写占位符。"
-                if models[c].startswith("lan|")
-                else ""
+            c: (
+                agent.build_request(
+                    snapshot,
+                    c,
+                    "talk",
+                    reason=reasons.get(c, ""),
+                    concise=concise(c),
+                )
+                if use_agent(c)
+                else talk_prompt(snapshot, c, concise(c))
+                + (strategy.context(snapshot, c, reasons[c]) if concise(c) else "")
+                + (
+                    "\n无需快决。不外交时只写计划。收件国只写字母，禁止写占位符。"
+                    if models[c].startswith("lan|")
+                    else ""
+                )
             )
             for c in countries
             if c not in held
@@ -440,20 +472,31 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
         reason = "收到新来信或报价" if c in held else reasons.get(c, "")
         if reason:
             trace[c]["wake"] = reason
-        prompts[c] = military(s, c, inbox, concise=concise(c))
-        if concise(c):
-            prompts[c] += (
-                "\n"
-                + strategy.context(s, c, reason)
-                + strategy.logistics(s, c)
-                + "\n"
-                + strategy.HELP
+        if use_agent(c):
+            prompts[c] = agent.build_request(
+                s,
+                c,
+                "action",
+                mail=inbox,
+                offers=offers,
+                reason=reason,
+                concise=concise(c),
             )
-        if models[c].startswith("lan|") and concise(c):
-            prompts[c] += (
-                "\n严格只输出军令，空格分隔。进军必须写三个整数，造标准舰只写两个整数。"
-                "不用方括号，禁止自编舰型。若有后续计划，另起一行以明日开头。"
-            )
+        else:
+            prompts[c] = military(s, c, inbox, concise=concise(c))
+            if concise(c):
+                prompts[c] += (
+                    "\n"
+                    + strategy.context(s, c, reason)
+                    + strategy.logistics(s, c)
+                    + "\n"
+                    + strategy.HELP
+                )
+            if models[c].startswith("lan|") and concise(c):
+                prompts[c] += (
+                    "\n严格只输出军令，空格分隔。进军必须写三个整数，造标准舰只写两个整数。"
+                    "不用方括号，禁止自编舰型。若有后续计划，另起一行以明日开头。"
+                )
         n.pop("standing", None)
     if prompts:
         progress("战略决策")
@@ -519,7 +562,22 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
                 )
                 trace[c]["preflight"] = detail
                 free = strategy.available(s, c, seq, errors)
-                retry[c] = strategy.correction_prompt(free, c, seq, errors)
+                retry[c] = (
+                    agent.build_request(
+                        free,
+                        c,
+                        "retry",
+                        offers=offers,
+                        reason=detail,
+                        concise=concise(c),
+                        extra={
+                            "previous_orders": list(seq),
+                            "errors": {str(i): why for i, why in errors.items()},
+                        },
+                    )
+                    if use_agent(c)
+                    else strategy.correction_prompt(free, c, seq, errors)
+                )
                 retry_specs[c] = {
                     **spec(free, c, "orders", offers),
                     "repairs": len(errors),
@@ -530,7 +588,16 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
             and (models[c] == "local" or config.get("style") != "eco")
         ):
             retry[c] = (
-                prompt + "\n上一条输出无法解析。请用指定动词与数字下令，或仅写待。"
+                agent.build_request(
+                    s,
+                    c,
+                    "retry",
+                    offers=offers,
+                    reason="上一条未包含可执行工具调用，请调用对应工具下令或调用 hold。",
+                    concise=concise(c),
+                )
+                if use_agent(c)
+                else prompt + "\n上一条输出无法解析。请用指定动词与数字下令，或仅写待。"
             )
     if retry:
         progress("军令纠错")
