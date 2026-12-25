@@ -11,19 +11,26 @@
   <body>
     <div class="arena-shell" id="shell">
       <header class="arena-bar">
-        <div class="bar-left">
-          <a class="back-hub" href="/">← 大厅</a>
-          <button class="ar-btn ghost" id="btn-rail" title="收起/展开侧栏">☰ AI 席位</button>
-          <div class="game-brand">
-            <span class="game-brand-dot"></span>
-            <span>钢铁防线</span>
-            <small>TANK ARENA</small>
-          </div>
-        </div>
+        <a class="game-brand" href="/" title="返回大厅" aria-label="钢铁防线，返回大厅">
+          <img src="/mark.svg" width="30" height="30" alt="" />
+          <span>钢铁防线</span>
+        </a>
+        <div class="round-head"><i></i><strong id="round-no">ROUND 00</strong><i></i></div>
         <div class="bar-right">
-          <button class="ar-btn" id="btn-usage" title="AI 调用与 Token 消耗">AI 用量</button>
-          <button class="ar-btn" id="btn-providers">模型中心</button>
-          <button class="ar-btn" id="btn-matches">历史对局</button>
+          <button class="ar-btn" id="btn-matches" title="历史对局" aria-label="历史对局">
+            <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg>
+          </button>
+          <details class="tank-menu">
+            <summary aria-label="对局设置" title="对局设置">
+              <svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+            </summary>
+            <nav>
+              <button id="btn-rail">收起 AI 席位</button>
+              <button id="btn-usage">AI 用量</button>
+              <button id="btn-providers">模型中心</button>
+              <a href="/">返回大厅</a>
+            </nav>
+          </details>
           <button class="ar-btn primary" id="btn-new">新建对局</button>
         </div>
       </header>
@@ -50,13 +57,13 @@
           <span id="state-label">就绪</span>
         </div>
         <div class="foot-controls">
-          <button class="foot-btn" id="btn-first" title="回到开局">⏮</button>
-          <button class="foot-btn" id="btn-prev" title="上一回合">◀</button>
-          <button class="foot-btn play" id="btn-play" title="播放/暂停">▶</button>
-          <button class="foot-btn" id="btn-step" title="单步推进">⏭</button>
-          <button class="foot-btn" id="btn-live" title="最新回合">⇥</button>
+          <button class="foot-btn" id="btn-first" title="回到开局" aria-label="回到开局"><svg viewBox="0 0 24 24"><path d="M3 5h2v14H3zm17 0v14L10 12zM11 5v14L5 12z"/></svg></button>
+          <button class="foot-btn" id="btn-prev" title="上一回合" aria-label="上一回合"><svg viewBox="0 0 24 24"><path d="M18 4 5 12l13 8Z"/></svg></button>
+          <button class="foot-btn play" id="btn-play" title="播放/暂停" aria-label="播放"><svg viewBox="0 0 24 24"><path class="start" d="M6 3v18l15-9Z"/><path class="pause" d="M5 4h5v16H5zm9 0h5v16h-5z"/></svg></button>
+          <button class="foot-btn" id="btn-step" title="单步推进" aria-label="单步推进"><svg viewBox="0 0 24 24"><path d="M6 4v16l13-8Z"/></svg></button>
+          <button class="foot-btn" id="btn-live" title="最新回合" aria-label="最新回合"><svg viewBox="0 0 24 24"><path d="M21 5h-2v14h2zM4 5v14l10-7zM13 5v14l6-7z"/></svg></button>
         </div>
-        <input class="foot-scrub" id="scrub" type="range" min="0" max="0" value="0" />
+        <input class="foot-scrub" id="scrub" aria-label="回合进度" type="range" min="0" max="0" value="0" />
         <button class="foot-speed" id="btn-sound" aria-label="游戏音效">音效 开</button>
         <button class="foot-speed" id="btn-speed">1×</button>
       </footer>

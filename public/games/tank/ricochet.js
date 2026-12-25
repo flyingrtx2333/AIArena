@@ -6,116 +6,321 @@ function logo(label) {
   if (!id) return null
   if (!logos.has(id)) {
     const img = new Image()
-    img.src = 'data:image/svg+xml,' + encodeURIComponent(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="white">${BRAND_SVGS[id].body}</svg>`)
+    img.src =
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="white">${BRAND_SVGS[id].body}</svg>`,
+      )
     logos.set(id, img)
   }
   return logos.get(id)
 }
 
-const ink = '#20242b'
+const TAU = 2 * Math.PI
+const colors = { A: '#125bff', B: '#fe253b', C: '#853cfe', D: '#00ae7a' }
+export function effectDuration(kind) {
+  return kind === 'destroy' ? 860 : kind === 'fire' ? 155 : 205
+}
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+
+function gradient(g, colors) {
+  colors.forEach((c, i) => g.addColorStop(i / (colors.length - 1), c))
+  return g
+}
+
+function vertical(c, y, h, ...tones) {
+  return gradient(c.createLinearGradient(0, y, 0, y + h), tones)
+}
+
+function box(c, x, y, w, h, r, fill) {
+  c.fillStyle = fill
+  c.beginPath()
+  c.roundRect(x, y, w, h, r)
+  c.fill()
+}
+
+function disc(c, x, y, r, fill) {
+  c.fillStyle = fill
+  c.beginPath()
+  c.arc(x, y, r, 0, TAU)
+  c.fill()
+}
+
+function glow(c, x, y, radius, color) {
+  const g = c.createRadialGradient(x, y, 0, x, y, radius)
+  disc(c, x, y, radius, gradient(g, [color, color.slice(0, 7) + '00']))
+}
+
+function stroke(c, x, y, u, v, width, color) {
+  c.strokeStyle = color
+  c.lineWidth = width
+  c.beginPath()
+  c.moveTo(x, y)
+  c.lineTo(u, v)
+  c.stroke()
+}
+
+function screw(c, x, y) {
+  disc(c, x, y + 0.01, 0.122, '#fff')
+  disc(c, x, y, 0.119, vertical(c, y - 0.12, 0.24, '#838799', '#fcfdff'))
+  disc(c, x, y, 0.092, vertical(c, y - 0.09, 0.18, '#e8e8e6', '#989ba3', '#4d4f60'))
+  stroke(c, x - 0.044, y, x + 0.044, y, 0.026, '#232735')
+  stroke(c, x, y - 0.044, x, y + 0.044, 0.026, '#232735')
+}
+
+function rail(c, [x, y, u, v]) {
+  const horizontal = y === v
+  const g = horizontal
+    ? c.createLinearGradient(x, y - 0.065, x, y + 0.065)
+    : c.createLinearGradient(x - 0.065, y, x + 0.065, y)
+  stroke(c, x, y + 0.016, u, v + 0.016, 0.147, '#151928')
+  stroke(c, x, y, u, v, 0.128, gradient(g, ['#292d41', '#656a80', '#404458', '#272939', '#181a2b']))
+  stroke(c, x - 0.016, y - 0.036, u - 0.016, v - 0.036, 0.011, '#b9bed278')
+}
+
+// All drawing coordinates below are in simulation units. The bevels and
+// ambient shadows stay on a cached high-DPI layer beneath the moving pieces.
+function tabletop(c, st, scale) {
+  const w = st.width,
+    h = st.height
+  c.lineCap = 'round'
+  box(c, -0.49, -0.49, w + 0.98, h + 0.98, 0.4, vertical(c, -0.49, h + 0.98, '#ffffff', '#e7eafa', '#aaaec4'))
+  box(c, -0.48, -0.46, w + 0.96, h + 0.89, 0.38, vertical(c, -0.46, h + 0.9, '#fff', '#e7eaf4', '#fafaff'))
+  box(c, -0.44, -0.405, w + 0.88, h + 0.81, 0.35, vertical(c, -0.4, h + 0.8, '#e8eaf5', '#f9fbff', '#eceef8'))
+  for (const x of [-0.255, w + 0.255]) for (const y of [-0.235, h + 0.235]) screw(c, x, y)
+  for (const y of [-0.25, h + 0.25]) {
+    for (let i = -1; i <= 1; i++) {
+      const x = w / 2 + i * 0.18
+      stroke(c, x - 0.034, y + 0.068, x + 0.034, y - 0.044, 0.044, '#fff')
+      stroke(c, x - 0.034, y + 0.054, x + 0.034, y - 0.058, 0.041, '#999eb6')
+    }
+  }
+  box(c, -0.122, -0.122, w + 0.244, h + 0.244, 0.24, '#c8cede')
+  box(c, -0.096, -0.096, w + 0.192, h + 0.192, 0.222, '#272937')
+  box(c, 0, 0, w, h, 0.13, vertical(c, 0, h, '#f4f6ff', '#f9faff', '#f1f3fc'))
+  for (let x = 1; x < w * 3; x++) for (let y = 1; y < h * 3; y++) disc(c, x / 3, y / 3, 0.014, '#bcc5df')
+  c.save()
+  c.shadowColor = '#1a1a3666'
+  c.shadowBlur = scale * 0.1
+  c.shadowOffsetY = scale * 0.072
+  c.strokeStyle = '#28293a'
+  c.lineWidth = 0.133
+  c.beginPath()
+  c.roundRect(0, 0, w, h, 0.13)
+  for (const [x, y, u, v] of st.walls.slice(4)) {
+    c.moveTo(x, y)
+    c.lineTo(u, v)
+  }
+  c.stroke()
+  c.restore()
+  c.strokeStyle = '#383b4e'
+  c.lineWidth = 0.13
+  c.beginPath()
+  c.roundRect(0, 0, w, h, 0.13)
+  c.stroke()
+  for (const wall of st.walls.slice(4)) rail(c, wall)
+  for (const y of [0, h]) rail(c, [0.13, y, w - 0.13, y])
+  for (const x of [0, w]) rail(c, [x, 0.13, x, h - 0.13])
+}
+
+let table
+function backdrop(ctx, st, unit, left, top) {
+  const { width, height } = ctx.canvas
+  const key = [width, height, unit, st.seed, st.walls.length].join('/')
+  if (table?.key !== key) {
+    const layer = document.createElement('canvas')
+    layer.width = width
+    layer.height = height
+    const c = layer.getContext('2d')
+    c.setTransform(ctx.getTransform())
+    c.translate(left, top)
+    c.scale(unit, unit)
+    tabletop(c, st, c.getTransform().a)
+    table = { key, layer }
+  }
+  ctx.save()
+  ctx.resetTransform()
+  ctx.drawImage(table.layer, 0, 0)
+  ctx.restore()
+}
+
+function tank(c, s, t, label, x, y, recoil, wheel) {
+  const paint = colors[s] || t.color
+  const angle = (t.angle * Math.PI) / 180
+  c.save()
+  c.translate(x, y)
+  glow(c, 0.02, 0.11, 0.49, '#18204668')
+  c.save()
+  c.rotate(angle)
+  c.translate(-recoil * 0.035, 0)
+  box(c, -0.27, -0.19, 0.54, 0.38, 0.065, '#171729')
+  for (const side of [-0.253, 0.132]) {
+    box(c, -0.3, side, 0.6, 0.121, 0.05, '#101221')
+    box(c, -0.284, side + 0.012, 0.565, 0.094, 0.036, vertical(c, side, 0.108, '#868b96', '#252738', '#161725'))
+    for (let j = 0; j < 8; j++) {
+      const offset = (j + wheel) % 8
+      box(c, -0.271 + offset * 0.065, side + 0.013, 0.04, 0.09, 0.01, '#0a0c17')
+      box(c, -0.264 + offset * 0.065, side + 0.02, 0.032, 0.036, 0.009, '#505567')
+    }
+  }
+  box(c, -0.275, -0.176, 0.535, 0.352, 0.05, paint)
+  box(c, -0.275, -0.176, 0.535, 0.352, 0.05, vertical(c, -0.176, 0.352, '#fff9', '#fff0', '#040e4770'))
+  for (const y of [-0.13, 0.095]) box(c, 0.21, y, 0.043, 0.036, 0.01, '#fffad0')
+  c.translate(-0.081 * recoil, 0)
+  box(c, 0.12, -0.075, 0.367, 0.15, 0.02, '#181929')
+  box(c, 0.15, -0.06, 0.295, 0.12, 0.009, paint)
+  box(c, 0.15, -0.06, 0.295, 0.12, 0.009, vertical(c, -0.06, 0.12, '#0e123433', '#fff9', '#fff0', '#09103a95'))
+  box(c, 0.384, -0.081, 0.117, 0.162, 0.02, vertical(c, -0.081, 0.162, '#191a2a', '#7b8397', '#16192e'))
+  box(c, 0.405, -0.073, 0.064, 0.146, 0.008, paint)
+  box(c, 0.412, -0.054, 0.053, 0.025, 0.005, '#ffffffaa')
+  c.restore()
+  disc(c, 0, 0.027, 0.222, '#08102c99')
+  disc(c, 0, 0, 0.217, '#131938')
+  disc(c, 0, -0.009, 0.204, paint)
+  const sheen = c.createRadialGradient(-0.056, -0.154, 0, 0, -0.018, 0.213)
+  disc(c, 0, -0.009, 0.204, gradient(sheen, ['#ffffff99', '#ffffff09', '#00042612', '#04093377']))
+  stroke(c, -0.078, -0.167, 0.006, -0.188, 0.015, '#ffffffa0')
+  const img = logo(label)
+  if (img?.naturalWidth) c.drawImage(img, -0.142, -0.15, 0.284, 0.284)
+  else {
+    c.textAlign = 'center'
+    c.fillStyle = 'white'
+    c.font = 'bold .24px sans-serif'
+    c.fillText(s, 0, 0.072)
+  }
+  c.restore()
+}
+
+function projectile(c, x, y, color, points) {
+  // Offset both sides of the sampled path, tapering to a point. A
+  // single filled ribbon keeps translucent joints from turning into dots.
+  if (points.length > 1) {
+    const left = [],
+      right = []
+    for (let j = 0; j < points.length; j++) {
+      const [px, py] = points[j]
+      const [u, v] = points[j - 1] || points[j]
+      const [a, b] = points[j + 1] || points[j]
+      const width = 0.069 * (1 - j / (points.length - 1))
+      const k = width / (Math.hypot(a - u, b - v) || 1)
+      left.push([px + (b - v) * k, py - (a - u) * k])
+      right.push([px - (b - v) * k, py + (a - u) * k])
+    }
+    const g = c.createRadialGradient(x, y, 0, x, y, 1.03)
+    c.fillStyle = gradient(g, [color + 'ce', color + '69', color + '0a'])
+    c.beginPath()
+    for (const point of left) c.lineTo(...point)
+    for (const point of right.reverse()) c.lineTo(...point)
+    c.fill()
+  }
+  glow(c, x, y + 0.073, 0.18, '#20264752')
+  glow(c, x, y, 0.185, color + '4a')
+  disc(c, x, y, 0.117, '#ffffffdf')
+  disc(c, x, y, 0.106, color)
+  const g = c.createRadialGradient(x - 0.031, y - 0.047, 0, x, y, 0.109)
+  disc(c, x, y, 0.106, gradient(g, ['#fff', '#ffffff3a', '#ffffff00', '#00043073', '#0b0724a0']))
+  disc(c, x - 0.029, y - 0.044, 0.025, 'white')
+}
+
+// Keep the previous turn's samples for tails that cross a decision boundary.
+let tracks, lastState
+function trails(st) {
+  if (lastState === st) return tracks
+  const consecutive = lastState?.seed === st.seed && lastState.turn + 1 === st.turn
+  const frames = consecutive ? lastState.motion?.slice(-6, -1) || [] : []
+  tracks = [...frames, ...(st.motion || [])].map((row) => new Map(row[2].map(([id, , x, y]) => [id, [x, y]])))
+  lastState = st
+  return tracks
+}
+
+function burst(c, cue, now) {
+  const explosion = cue.kind === 'destroy'
+  const muzzle = cue.kind === 'fire'
+  const age = Math.min(1, (now - cue.start) / effectDuration(cue.kind))
+  const radius = explosion ? 1.15 : muzzle ? 0.46 : 0.4
+  const travel = radius * (1 - 0.72 * (1 - age) ** 3)
+  c.save()
+  c.translate(cue.x, cue.y)
+  c.globalAlpha = 1 - age
+  if (explosion) {
+    c.beginPath()
+    c.arc(0, 0, travel, 0.01, TAU)
+    c.lineWidth = 0.062 * (1 - age)
+    c.strokeStyle = '#ff9528'
+    c.stroke()
+    for (let j = 0; j < 10; j++) {
+      const a = j * 2.4
+      const r = travel * (0.28 + 0.28 * (j % 2))
+      disc(c, Math.cos(a) * r, Math.sin(a) * r - age * 0.28, 0.12 + age * 0.16, j % 2 ? '#5d677d91' : '#394052b0')
+    }
+  }
+  glow(c, 0, 0, radius * (1 - age) * 0.82 + 0.05, '#ffae00fa')
+  const count = explosion ? 26 : 9
+  for (let j = 0; j < count; j++) {
+    const a = j * 2.4 + cue.x
+    const dist = travel * (0.57 + 0.43 * Math.sin(j * 31) ** 2)
+    const dx = Math.cos(a) * dist,
+      dy = Math.sin(a) * dist
+    const size = (explosion ? 0.07 : 0.042) * (1 - age * 0.8)
+    stroke(c, dx * 0.5, dy * 0.5, dx, dy, size, j % 3 ? '#ff8313' : '#ffd224')
+    stroke(c, dx * 0.52, dy * 0.52, dx * 0.84, dy * 0.84, size * 0.45, '#fff9b3')
+    if (explosion && j % 2) {
+      const y = dy + age * age * 0.56
+      stroke(c, dx, y, dx + 0.05, y + 0.035, 0.048, '#171c35')
+    }
+  }
+  const core = radius * (explosion ? 0.52 : 0.22) * (1 - age) ** 2
+  disc(c, 0, 0, core, '#ff7e0b')
+  disc(c, 0, 0, core * 0.74, '#ffe32d')
+  disc(c, 0, 0, core * 0.49, '#fffde7')
+  c.restore()
+}
+
 export function drawArena(ctx, st, w, h, progress, label, flashes, now) {
-  const unit = Math.min((w - 36) / st.width, (h - 80) / st.height)
-  const frames = st.motion || [[0, Object.fromEntries(st.seats.map(s => [s, [st.tanks[s].x, st.tanks[s].y]])), []]]
+  const unit = Math.min(w / (st.width + 1), h / (st.height + 1.28))
+  const left = (w - st.width * unit) / 2,
+    top = (h - st.height * unit) / 2
+  backdrop(ctx, st, unit, left, top)
+  const frames = st.motion || [
+    [0, Object.fromEntries(st.seats.map((s) => [s, [st.tanks[s].x, st.tanks[s].y]])), []],
+  ]
   const tick = progress * frames.at(-1)[0]
-  const i = frames.findLastIndex(frame => frame[0] <= tick)
+  const i = frames.findLastIndex((frame) => frame[0] <= tick)
   const [start, positions, shots] = frames[i]
-  const [end, next, future] = frames[i + 1] || frames[i]
+  const [end, next] = frames[i + 1] || frames[i]
   const f = (tick - start) / (end - start || 1)
   const mix = (a, b = a) => a + (b - a) * f
+  const history = trails(st)
+  const head = history.length - frames.length + i
   ctx.save()
-  ctx.fillStyle = '#f8f7f2'
-  ctx.fillRect(0, 0, w, h)
-  ctx.translate((w - st.width * unit) / 2, (h - st.height * unit) / 2)
-  ctx.fillStyle = ink
-  ctx.font = 'bold 12px monospace'
-  ctx.textAlign = 'left'
-  ctx.fillText('ROUND  ' + String(st.turn).padStart(2, '0'), 0, -14)
-  ctx.textAlign = 'right'
-  ctx.fillText(shots.length + '  IN FLIGHT', unit * st.width, -14)
+  ctx.translate(left, top)
   ctx.scale(unit, unit)
   ctx.lineCap = 'round'
-  ctx.strokeStyle = ink
-  ctx.lineWidth = .085
-  ctx.beginPath()
-  for (const [x,y,a,b] of st.walls) {
-    ctx.moveTo(x,y)
-    ctx.lineTo(a,b)
-  }
-  ctx.stroke()
-  function disc(x,y,r,color) {
-    ctx.fillStyle = color
-    ctx.beginPath()
-    ctx.arc(x,y,r,0,Math.PI*2)
-    ctx.fill()
-  }
-  for (let j = Math.max(0,i-3); j < i; j++) {
-    for (const [id,s,x,y] of frames[j][2]) {
-      ctx.globalAlpha = .18 + (3+j-i)*.16
-      disc(x,y,.045,st.tanks[s].color)
-    }
-  }
-  ctx.globalAlpha = 1
-  for (const [id,s,x,y] of shots) {
-    const target = future.find(b => b[0] === id)
-    const a = mix(x,target?.[2]), b = mix(y,target?.[3])
-    disc(a,b,.093,ink)
-    disc(a,b,.065,st.tanks[s].color)
-  }
-  for (const [s,[x,y]] of Object.entries(positions)) {
-    const t = st.tanks[s]
-    ctx.save()
-    ctx.translate(mix(x,next[s]?.[0]),mix(y,next[s]?.[1]))
-    ctx.save()
-    ctx.rotate(t.angle*Math.PI/180)
-    ctx.fillStyle = ink
-    ctx.beginPath()
-    ctx.roundRect(-.265,-.224,.51,.448,.066)
-    ctx.fill()
-    ctx.fillRect(.16,-.073,.26,.146)
-    ctx.fillStyle = t.color
-    ctx.fillRect(.16,-.037,.22,.074)
-    for (const side of [-.19,.13]) ctx.fillRect(-.223,side,.423,.06)
-    ctx.restore()
-    disc(0,0,.21,ink)
-    disc(0,0,.183,t.color)
-    const img = logo(label(s))
-    if (img?.naturalWidth) ctx.drawImage(img,-.123,-.123,.246,.246)
-    else {
-      ctx.textAlign = 'center'
-      ctx.fillStyle = 'white'
-      ctx.font = 'bold .24px sans-serif'
-      ctx.fillText(s,0,.085)
-    }
-    ctx.restore()
-  }
   for (const e of st.events) {
     if (e.type !== 'kill' || tick < e.tick) continue
-    ctx.strokeStyle = st.tanks[e.seat].color
-    ctx.lineWidth = .07
-    ctx.beginPath()
-    ctx.moveTo(e.x-.19,e.y-.19)
-    ctx.lineTo(e.x+.19,e.y+.19)
-    ctx.moveTo(e.x+.19,e.y-.19)
-    ctx.lineTo(e.x-.19,e.y+.19)
-    ctx.stroke()
+    glow(ctx, e.x, e.y, 0.56, '#453b3480')
+    stroke(ctx, e.x - 0.11, e.y - 0.11, e.x + 0.11, e.y + 0.11, 0.045, '#3d3845')
+    stroke(ctx, e.x + 0.11, e.y - 0.11, e.x - 0.11, e.y + 0.11, 0.045, '#3d3845')
   }
-  for (const cue of flashes) {
-    const boom = cue.kind === 'destroy'
-    const age = (now - cue.start) / (boom ? 560 : 130)
-    const radius = (boom ? .88 : .24) * Math.sqrt(age)
-    ctx.globalAlpha = 1 - age
-    ctx.strokeStyle = cue.kind === 'wall' ? '#168fa8' : '#f48116'
-    ctx.lineWidth = boom ? .075 : .033
-    ctx.beginPath()
-    for (let n = 0; n < (boom ? 14 : 6); n++) {
-      const a = n * Math.PI / (boom ? 7 : 3)
-      const dx = Math.cos(a) * radius, dy = Math.sin(a) * radius
-      ctx.moveTo(cue.x + dx * .55, cue.y + dy * .55)
-      ctx.lineTo(cue.x + dx, cue.y + dy)
+  for (const [id, s, x, y] of shots) {
+    const target = history[head + 1]?.get(id)
+    const a = mix(x, target?.[0]),
+      b = mix(y, target?.[1])
+    const points = [[a, b]]
+    for (let j = head; j >= 0 && j > head - 5; j--) {
+      const point = history[j].get(id)
+      if (!point) break
+      points.push(point)
     }
-    ctx.stroke()
-    if (boom || cue.kind === 'fire') disc(cue.x, cue.y, radius * .5, '#ffbd38')
+    projectile(ctx, a, b, colors[s], points)
   }
+  for (const [s, [x, y]] of Object.entries(positions)) {
+    const fire = flashes.find((e) => e.kind === 'fire' && e.seat === s)
+    const recoil = fire && !reduced.matches ? Math.sin((Math.PI * (now - fire.start)) / 155) : 0
+    tank(ctx, s, st.tanks[s], label(s), mix(x, next[s]?.[0]), mix(y, next[s]?.[1]), recoil, (tick / 6) % 1)
+  }
+  if (!reduced.matches) for (const cue of flashes) burst(ctx, cue, now)
   ctx.restore()
+  return [...logos.values()].every((img) => img.complete)
 }

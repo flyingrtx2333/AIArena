@@ -1,12 +1,6 @@
 import { cuesFor, playCue, silence } from './sound.js'
-let cues = []
-let flashes = []
-import { duelCast, drawDuelist } from '../tetris/duel.js'
-import { drawArena } from './ricochet.js'
-let draftCount = 2
-let motionStart = -Infinity
-let duration = 650
-let frameRequest = 0
+import { renderCommanders } from './commanders.js'
+import { drawArena, effectDuration } from './ricochet.js'
 import {
   createModelPicker,
   createProvidersModal,
@@ -41,6 +35,13 @@ const canvas = document.getElementById('tank-canvas')
 const ctx = canvas.getContext('2d')
 
 let statusData = { id: 0, matches: [], models: {}, profiles: {}, running: false, busy: false, speed: 1, streams: {} }
+let draftCount = 2
+let motionStart = -Infinity
+let duration = 650
+let frameRequest = 0
+let cues = []
+let flashes = []
+let needsDraw = true
 let viewTurn = 0
 let followLive = true
 let frameCache = new Map()
@@ -94,19 +95,23 @@ function seatModelLabel(seat) {
 function setRail(collapsed) {
   shell.classList.toggle('rail-collapsed', collapsed)
   localStorage.setItem('arena.tank.rail', collapsed ? '1' : '0')
-  setTimeout(resizeCanvas, 240)
+  document.getElementById('btn-rail').textContent = collapsed ? '展开 AI 席位' : '收起 AI 席位'
+  requestAnimationFrame(resizeCanvas)
 }
 setRail(localStorage.getItem('arena.tank.rail') === '1')
 
 function resizeCanvas() {
   const rect = canvas.parentElement.getBoundingClientRect()
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const w = Math.max(320, Math.floor(rect.width - 28))
-  const h = Math.max(320, Math.floor(rect.height - 28))
+  const mini = shell.classList.contains('mini')
+  const w = Math.max(1, Math.floor(rect.width - (mini ? 0 : 28)))
+  const h = Math.max(1, Math.floor(rect.height - (mini ? 0 : 28)))
+  if (canvas.width === Math.round(w*dpr) && canvas.height === Math.round(h*dpr) && canvas.clientWidth === w) return
+  needsDraw = true
   canvas.style.width = `${w}px`
   canvas.style.height = `${h}px`
-  canvas.width = Math.floor(w * dpr)
-  canvas.height = Math.floor(h * dpr)
+  canvas.width = Math.round(w * dpr)
+  canvas.height = Math.round(h * dpr)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 }
 
@@ -242,6 +247,9 @@ function drawStage(now) {
   const w = canvas.clientWidth
   const h = canvas.clientHeight
   if (!w || !h) return
+  // A paused table is static once the last visual effect has disappeared.
+  if (activeFrame?.state.mode === 'ricochet' && !needsDraw && !flashes.length && !Number.isFinite(motionStart)) return
+  needsDraw = false
   ctx.clearRect(0, 0, w, h)
   if (!activeFrame?.state) {
     ctx.fillStyle = '#94a3b8'
@@ -259,8 +267,8 @@ function drawStage(now) {
       playCue(cue, st.width)
       if (cue.kind !== 'win') flashes.push({ ...cue, start: now })
     }
-    flashes = flashes.filter(c => now - c.start < (c.kind === 'destroy' ? 560 : 130))
-    drawArena(ctx, st, w, h, progress, seatModelLabel, flashes, now)
+    flashes = flashes.filter(c => now - c.start < effectDuration(c.kind))
+    needsDraw = !drawArena(ctx, st, w, h, progress, seatModelLabel, flashes, now)
     if (progress === 1 && Number.isFinite(motionStart)) {
       motionStart = -Infinity
       renderRail()
@@ -386,10 +394,14 @@ function latestCallFor(seat) {
 function renderRail() {
   const list = document.getElementById('rail-list')
   const st = activeFrame?.state
-  if (!st || (st.result && Number.isFinite(motionStart))) return
-  const cast = st.mode === 'ricochet' ? duelCast(st.seats, currentMatch()?.config.models || {}, statusData.models) : []
+  if (!st) return
+  if (st.mode === 'ricochet') {
+    renderCommanders(list, st, currentMatch(), statusData, seatModelLabel, latestCallFor, followLive, Number.isFinite(motionStart))
+    return
+  }
+  list.classList.remove('squad')
   list.innerHTML = st.seats
-    .map((seat, idx) => {
+    .map((seat) => {
       const t = st.tanks[seat]
       const stream = statusData.streams?.[seat]
       const last = latestCallFor(seat)
@@ -401,12 +413,12 @@ function renderRail() {
       else if (last?.failed) badge = `<span class="st-badge err">! 降级</span>`
       else if (last) badge = `<span class="st-badge done">✓ ${last.seconds}s</span>`
 
-      const thoughtText = st.mode === 'ricochet' ? t.plan : stream?.thought || last?.thought || t.plan || '等待战术指令'
+      const thoughtText = stream?.thought || last?.thought || t.plan || '等待战术指令'
       const actLabel = ACTION_LABELS[t.last_action] || t.last_action
       const chips = [`<span class="seat-chip accent">${escHtml(actLabel)}</span>`]
       if (t.shield > 0) chips.push(`<span class="seat-chip warn">护盾 ${t.shield}</span>`)
       if (t.rapid > 0) chips.push(`<span class="seat-chip warn">连发 ${t.rapid}</span>`)
-      if (t.radio && !cast[idx]) chips.push(`<span class="seat-chip">“${escHtml(t.radio)}”</span>`)
+      if (t.radio) chips.push(`<span class="seat-chip">“${escHtml(t.radio)}”</span>`)
 
       return `
         <div class="seat-card ${t.alive ? '' : 'dead'}" style="--seat-color:${escHtml(t.color || SEAT_COLORS[seat])}" data-seat="${seat}">
@@ -422,7 +434,6 @@ function renderRail() {
             ${badge}
             <span style="color:var(--dim);font-family:var(--mono)">击杀 ${t.kills} · ${t.score}分</span>
           </div>
-          ${cast[idx] ? `<div class="commander"><canvas width="192" height="264"></canvas>${t.radio ? `<span>${escHtml(t.radio)}</span>` : ''}</div>` : ''}
           <div class="seat-thought">${escHtml(thoughtText)}</div>
           <div class="seat-chips">${chips.join('')}</div>
           <div class="seat-actions">
@@ -432,22 +443,6 @@ function renderRail() {
         </div>`
     })
     .join('')
-  cast.forEach((actor, i) => {
-    if (!actor) return
-    const seat = st.seats[i]
-    const panel = list.children[i].querySelector('canvas')
-    const paint = () => {
-      if (!panel.isConnected) return
-      const c = panel.getContext('2d')
-      c.translate(0,-130)
-      const pose = !st.tanks[seat].alive ? 5 : st.winner === seat ? 2 :
-        statusData.streams?.[seat] ? 1 : st.shells.some(b => b.owner !== seat &&
-          Math.hypot(b.x-st.tanks[seat].x,b.y-st.tanks[seat].y)<1.5) ? 4 : st.turn ? 3 : 0
-      drawDuelist(c, actor, pose, '', 96, 263, 188, 440, 0, 1)
-    }
-    if (actor.image.complete) paint()
-    else actor.image.addEventListener('load', paint, {once:true})
-  })
 }
 
 function renderKillfeed() {
@@ -478,12 +473,18 @@ function updateFooter() {
   const scrub = document.getElementById('scrub')
   scrub.max = String(latest)
   scrub.value = String(viewTurn)
-  document.getElementById('btn-play').textContent = replayTimer || statusData.running ? '⏸' : '▶'
+  const play = document.getElementById('btn-play')
+  const playing = Boolean(replayTimer || statusData.running)
+  play.classList.toggle('playing', playing)
+  play.setAttribute('aria-label', playing ? '暂停' : '播放')
+  document.getElementById('round-no').textContent = 'ROUND ' + String(viewTurn).padStart(2, '0')
+  scrub.style.setProperty('--played', (100 * viewTurn / (latest || 1)) + '%')
   document.getElementById('btn-speed').textContent = `${localSpeed || statusData.speed || 1}×`
   const banner = document.getElementById('banner')
   if (finished) {
     banner.hidden = false
-    banner.textContent = `🏆 ${m.result}`
+    const winner = m.winner && document.querySelector(`.pilot[data-seat="${m.winner}"] .pilot-title b`)
+    banner.textContent = winner ? `${m.winner}  ·  ${winner.textContent} 胜出` : m.result
   } else {
     banner.hidden = true
   }
@@ -507,6 +508,7 @@ async function ensureFrame(turn, emitFx = false) {
     frameCache.set(key, data)
   }
   if (request !== frameRequest) return
+  needsDraw = true
   if (data !== activeFrame) {
     duration = (replayTimer ? 650 : 940) / localSpeed
     motionStart = emitFx && data.state.motion ? performance.now() : -Infinity
@@ -517,7 +519,8 @@ async function ensureFrame(turn, emitFx = false) {
     cues = emitFx && data.state.motion
       ? cuesFor(data.state, activeFrame?.turn === turn - 1 ? activeFrame.state : null).sort((a,b) => a.at-b.at)
       : []
-    canvas.parentElement.classList.toggle('paper', data.state.mode === 'ricochet')
+    shell.classList.toggle('mini', data.state.mode === 'ricochet')
+    resizeCanvas()
   }
   activeFrame = data
   if (emitFx && data.events) {
@@ -572,7 +575,7 @@ async function poll() {
     }
     const latest = currentMatch()?.latest || 0
     if (followLive) {
-      const advanced = latest > prevLatest
+      const advanced = latest > prevLatest && statusData.id === prevId
       viewTurn = latest
       await ensureFrame(viewTurn, advanced)
     } else {
@@ -1074,6 +1077,14 @@ document.querySelectorAll('.ar-modal').forEach((m) => {
   })
 })
 
+const menu = document.querySelector('.tank-menu')
+document.addEventListener('click', e => {
+  if (!e.target.closest('.tank-menu summary')) menu.open = false
+})
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') menu.open = false
+})
+new ResizeObserver(resizeCanvas).observe(canvas.parentElement)
 window.addEventListener('resize', resizeCanvas)
 resizeCanvas()
 
