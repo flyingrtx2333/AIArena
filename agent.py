@@ -12,8 +12,8 @@ MAX_QUERY_ROUNDS = 2
 
 
 def use_tools(model_key):
-    """Enable Agent tool calling for cloud providers; keep local/LAN on DSL + GBNF."""
-    return bool(model_key) and "|" in model_key and not model_key.startswith("lan|")
+    """Enable Agent tool calling for all API providers (cloud and LAN); keep only local MLX on DSL."""
+    return bool(model_key) and "|" in model_key
 
 
 def _tool(name, description, properties=None, required=None):

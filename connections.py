@@ -376,7 +376,7 @@ def chat(
     dash = p.startswith("bailian") or model.startswith("dashscope:")
     deep = name.startswith("deepseek-v4")
     if p == "lan":
-        if preference and preference.get("grammar"):
+        if not tools and preference and preference.get("grammar"):
             body["grammar"] = preference["grammar"]
         body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
         body["max_tokens"] = min(limit, 4096)

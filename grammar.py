@@ -94,7 +94,9 @@ class Grammar:
     def fields(self, op, p, prev):
         d = self.d
         if op == "国名" and d.get("choices"):
-            return ["name", d["choices"]["colors"], d["choices"]["marks"]]
+            if d["choices"].get("marks"):
+                return ["name", d["choices"]["colors"], d["choices"]["marks"]]
+            return ["name", d["choices"]["colors"]]
         if op in ("国名", "计划"):
             return ["name" if op == "国名" else "goal"]
         if op == "信":
@@ -343,11 +345,13 @@ def lan_talk(data):
     menu = data.get("choices")
     first = ""
     if menu:
+        mark_rule = (
+            ' " " ' + choices(menu["marks"]) if menu.get("marks") else ""
+        )
         first = (
             '"国名 " [一-龥]{2,5} " " '
             + choices(menu["colors"])
-            + ' " " '
-            + choices(menu["marks"])
+            + mark_rule
             + r' "\n" '
         )
     return (

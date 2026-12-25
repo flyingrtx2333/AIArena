@@ -18,8 +18,31 @@ class AgentTools(unittest.TestCase):
     def test_use_tools_selection(self):
         self.assertTrue(agent.use_tools("flyingrtx|deepseek-v4.1-flash-1017"))
         self.assertTrue(agent.use_tools("openai|gpt-4.1"))
+        self.assertTrue(agent.use_tools("lan|qwen3-8b"))
         self.assertFalse(agent.use_tools("local"))
-        self.assertFalse(agent.use_tools("lan|qwen3-8b"))
+
+    def test_grammar_handles_missing_marks(self):
+        from grammar import Grammar, lan_talk, spec
+
+        cfg_brand = {"models": {c: "lan|qwen3-8b" for c in "ABC"}, "limit": 72}
+        sb = start(5, cfg_brand)
+        sp_b = spec(sb, "A", "talk")
+        self.assertNotIn("marks", sp_b["choices"])
+        gb = lan_talk(sp_b)
+        self.assertIn("国名 ", gb)
+        gram_b = Grammar.__new__(Grammar)
+        gram_b.d = sp_b
+        self.assertEqual(len(gram_b.fields("国名", [], [])), 2)
+
+        cfg_custom = {"models": {c: f"custom|unknown-{c}" for c in "ABC"}, "limit": 72}
+        sc = start(5, cfg_custom)
+        sp_c = spec(sc, "A", "talk")
+        self.assertIn("marks", sp_c["choices"])
+        gc = lan_talk(sp_c)
+        self.assertIn(sp_c["choices"]["marks"][0], gc)
+        gram_c = Grammar.__new__(Grammar)
+        gram_c.d = sp_c
+        self.assertEqual(len(gram_c.fields("国名", [], [])), 3)
 
     def test_build_request_schemas(self):
         cfg = {"models": {c: "flyingrtx|deepseek-v4.1-flash-1017" for c in "ABC"}, "limit": 72}

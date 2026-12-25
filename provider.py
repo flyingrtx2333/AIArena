@@ -365,6 +365,7 @@ class Inference:
                 preference = {"mode": opts["mode"], "effort": opts["effort"]}
                 if (
                     key.startswith("lan|")
+                    and not isinstance(prompt, dict)
                     and spec
                     and spec["parties"]
                     and opts["mode"] != "on"
