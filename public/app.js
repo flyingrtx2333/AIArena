@@ -482,6 +482,7 @@ function go(turn, animate = false) {
 }
 function close() {
   if ($('secret')) $('secret').value = ''
+  closeModelPicker()
   panel = ''
   $('drawer').hidden = true
   document.body.classList.remove('open')
@@ -1002,7 +1003,7 @@ function settings() {
   return (
     (live() && !match().result ? styleField('currentStyle', match().config.style || 'custom') : '') +
     '<div class="service"><div class="badgeIcon">' +
-    icon('settings') +
+    providerLogo(arg) +
     '</div><div><small>' +
     (arg === 'lan' ? '局域网 · 免密' : p.hint ? '已配置' : '未配置') +
     '</small><select aria-label="提供商" id="vendor">' +
@@ -1105,6 +1106,194 @@ async function manage(act) {
 
 const seats = [...'ABCDEFGH']
 const newIds = () => seats.slice(0, +$('count').value)
+function providerLogo(id) {
+  const icons = {
+    local:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.4" stroke-linejoin="round"><rect x="4" y="4" width="8" height="8" rx="1.4"/><path d="M6.5 1.8V4M9.5 1.8V4M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2" stroke-linecap="round"/></svg>',
+    flyingrtx:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="#7cb7d9" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="8" cy="8" rx="6.2" ry="2.7" transform="rotate(-28 8 8)"/><path d="M8 2.2l1.2 4.1L13.3 8l-4.1 1.7L8 13.8 6.8 9.7 2.7 8l4.1-1.7Z" fill="#7cb7d9" fill-opacity=".28"/></svg>',
+    tencent:
+      '<svg viewBox="0 0 16 16" fill="none"><path d="M4.2 11.8h7.7a2.4 2.4 0 0 0 .3-4.78A3.8 3.8 0 0 0 5 6.3a2.9 2.9 0 0 0-.8 5.5Z" fill="#3b82f6" fill-opacity=".28" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round"/></svg>',
+    'tencent-intl':
+      '<svg viewBox="0 0 16 16" fill="none"><path d="M4.2 11.8h7.7a2.4 2.4 0 0 0 .3-4.78A3.8 3.8 0 0 0 5 6.3a2.9 2.9 0 0 0-.8 5.5Z" fill="#3b82f6" fill-opacity=".28" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round"/></svg>',
+    tokenhub:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="#60a5fa" stroke-width="1.35" stroke-linejoin="round"><path d="M8 1.8l5.2 3v6.4L8 14.2l-5.2-3V4.8Z" fill="#60a5fa" fill-opacity=".2"/><circle cx="8" cy="8" r="1.9" fill="#93c5fd" stroke="none"/></svg>',
+    bailian:
+      '<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.8l5.4 6.2L8 14.2 2.6 8Z" fill="#f97316" fill-opacity=".26" stroke="#fb923c" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 5l2.3 3L8 11 5.7 8Z" fill="#fdba74"/></svg>',
+    'bailian-intl':
+      '<svg viewBox="0 0 16 16" fill="none"><path d="M8 1.8l5.4 6.2L8 14.2 2.6 8Z" fill="#f97316" fill-opacity=".26" stroke="#fb923c" stroke-width="1.35" stroke-linejoin="round"/><path d="M8 5l2.3 3L8 11 5.7 8Z" fill="#fdba74"/></svg>',
+    openai:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="#e5e7eb" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="2.1"/><circle cx="8" cy="4.2" r="2.2"/><circle cx="11.3" cy="6.1" r="2.2"/><circle cx="11.3" cy="9.9" r="2.2"/><circle cx="8" cy="11.8" r="2.2"/><circle cx="4.7" cy="9.9" r="2.2"/><circle cx="4.7" cy="6.1" r="2.2"/></svg>',
+    deepseek:
+      '<svg viewBox="0 0 16 16" fill="none"><path d="M2.2 10.6c1.8-4.4 5.2-6.8 9.9-6.6-.4 2.1-1.5 3.6-2.9 4.5 1.3.1 2.5-.2 3.6-.8-.6 2.8-2.9 5.3-6.6 5.6-1.9.1-3.1-.7-4-2.7Z" fill="#4d8eff" fill-opacity=".28" stroke="#60a5fa" stroke-width="1.3" stroke-linejoin="round"/><circle cx="6.9" cy="8.2" r=".8" fill="#dbeafe"/></svg>',
+    openrouter:
+      '<svg viewBox="0 0 16 16" fill="none" stroke="#a78bfa" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 8h4.2l4.4-4h3M11.6 2.2l2.2 1.8-2.2 1.8M6.4 8l4.4 4h3M11.6 10.2l2.2 1.8-2.2 1.8"/></svg>',
+  }
+  const fallback =
+    '<svg viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.35"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.6 1.6 2.4 3.5 2.4 5.6S9.6 12 8 13.6C6.4 12 5.6 10.1 5.6 8S6.4 4 8 2.4Z"/></svg>'
+  return `<span class="p-logo" aria-hidden="true">${icons[id] || fallback}</span>`
+}
+function parseModelKey(key) {
+  if (!key) return { provider: '', providerLabel: '未选择', model: '请选择模型', source: '' }
+  if (key === 'local') {
+    return {
+      provider: 'local',
+      providerLabel: '本地 MLX',
+      model: status.models.local || 'Qwen3 1.7B · MLX',
+      source: '',
+    }
+  }
+  const idx = key.indexOf('|')
+  const provider = idx >= 0 ? key.slice(0, idx) : key
+  const rawModel = idx >= 0 ? key.slice(idx + 1) : key
+  const providerLabel = status.profiles?.[provider]?.label || provider
+  const sep = rawModel.indexOf(':')
+  if (sep > 0) {
+    return {
+      provider,
+      providerLabel,
+      source: rawModel.slice(0, sep),
+      model: rawModel.slice(sep + 1),
+    }
+  }
+  return { provider, providerLabel, source: '', model: rawModel }
+}
+function groupedModels() {
+  const keys = Object.keys(status.models || {})
+  const groups = new Map()
+  const add = (pid, k) => {
+    if (!groups.has(pid)) {
+      groups.set(pid, {
+        id: pid,
+        label: pid === 'local' ? '本地 MLX' : status.profiles?.[pid]?.label || pid,
+        items: [],
+      })
+    }
+    groups.get(pid).items.push({ key: k, ...parseModelKey(k) })
+  }
+  if (status.models?.local) add('local', 'local')
+  const order = Object.keys(status.profiles || {})
+  for (const pid of order) {
+    for (const k of keys) {
+      if (k !== 'local' && k.startsWith(pid + '|')) add(pid, k)
+    }
+  }
+  for (const k of keys) {
+    if (k === 'local') continue
+    const pid = parseModelKey(k).provider
+    if (!order.includes(pid)) add(pid, k)
+  }
+  return [...groups.values()]
+}
+function empireTriggerHTML(key) {
+  const info = parseModelKey(key)
+  return (
+    providerLogo(info.provider) +
+    '<span class="mt-text" title="' +
+    esc((info.providerLabel ? info.providerLabel + ' / ' : '') + (info.source ? info.source + ':' : '') + info.model) +
+    '">' +
+    esc(info.model) +
+    '</span><span class="mt-chev" aria-hidden="true">›</span>'
+  )
+}
+function updateEmpireTrigger(c, key) {
+  const inp = $('model' + c)
+  if (inp) inp.value = key
+  const btn = document.querySelector(`.model-trigger[data-key="${c}"]`)
+  if (btn) btn.innerHTML = empireTriggerHTML(key)
+}
+let pickerSeat = '',
+  pickerProvider = '',
+  pickerQuery = ''
+function openModelPicker(seat) {
+  const groups = groupedModels()
+  if (!groups.length) return open('providers', lastProvider)
+  pickerSeat = seat
+  pickerQuery = ''
+  const cur = parseModelKey($('model' + seat)?.value || '').provider
+  pickerProvider = groups.some((g) => g.id === cur) ? cur : groups[0].id
+  renderModelPicker()
+  $('model-modal').hidden = false
+}
+function closeModelPicker() {
+  const el = $('model-modal')
+  if (el) el.hidden = true
+  pickerSeat = ''
+}
+function renderModelPickerList() {
+  const box = document.querySelector('#model-modal .modal-list')
+  if (!box) return
+  const group = groupedModels().find((g) => g.id === pickerProvider)
+  const current = $('model' + pickerSeat)?.value || ''
+  const q = pickerQuery.trim().toLowerCase()
+  const items = (group?.items || []).filter(
+    (x) => !q || `${x.source}:${x.model}`.toLowerCase().includes(q) || x.providerLabel.toLowerCase().includes(q),
+  )
+  box.innerHTML = items.length
+    ? items
+        .map(
+          (x) =>
+            '<button type="button" class="modal-m-btn' +
+            (x.key === current ? ' active' : '') +
+            '" data-act="pickerSelect" data-key="' +
+            esc(x.key) +
+            '"><span class="modal-m-main"><span class="modal-m-name" title="' +
+            esc((x.source ? x.source + ':' : '') + x.model) +
+            '">' +
+            esc(x.model) +
+            '</span>' +
+            (x.source ? '<span class="modal-source">' + esc(x.source) + '</span>' : '') +
+            '</span>' +
+            (x.key === current ? '<span class="modal-check" aria-hidden="true">✓</span>' : '') +
+            '</button>',
+        )
+        .join('')
+    : '<div class="modal-empty">无匹配模型</div>'
+}
+function renderModelPicker() {
+  const el = $('model-modal')
+  if (!el) return
+  const groups = groupedModels()
+  el.innerHTML =
+    '<div class="modal-card" role="document">' +
+    '<div class="modal-head"><h3>选择模型 · 帝国 ' +
+    esc(pickerSeat) +
+    '</h3><button type="button" class="modal-close" data-act="closeModelPicker" title="关闭">' +
+    icon('close') +
+    '</button></div>' +
+    '<div class="modal-grid">' +
+    '<div class="modal-providers">' +
+    groups
+      .map(
+        (g) =>
+          '<button type="button" class="modal-p-btn' +
+          (g.id === pickerProvider ? ' active' : '') +
+          '" data-act="pickerProvider" data-key="' +
+          esc(g.id) +
+          '">' +
+          providerLogo(g.id) +
+          '<span class="modal-p-name">' +
+          esc(g.label) +
+          '</span><span class="modal-p-count">' +
+          g.items.length +
+          '</span></button>',
+      )
+      .join('') +
+    '</div>' +
+    '<div class="modal-models">' +
+    '<input id="pickerSearch" type="search" placeholder="筛选模型…" value="' +
+    esc(pickerQuery) +
+    '" autocomplete="off">' +
+    '<div class="modal-list"></div>' +
+    '</div>' +
+    '</div>' +
+    '<div class="modal-foot">' +
+    '<button type="button" class="modal-link" data-act="pickerManage">模型设置 · 添加更多 ›</button>' +
+    '<button type="button" data-act="pickerApplyAll">应用到全部帝国</button>' +
+    '</div>' +
+    '</div>'
+  renderModelPickerList()
+}
 function mapOptions(count, width) {
   return Array.from({ length: 13 }, (_, j) => {
     const w = j + 4
@@ -1132,7 +1321,8 @@ function mapGoal(count, width) {
 }
 function newGame() {
   const count = draft?.count ?? 4,
-    width = draft?.width ?? 6
+    width = draft?.width ?? 6,
+    defaultModel = Object.keys(status.models)[0] || ''
   return (
     action('providers', '模型设置 · API Key   ›', '', 'primary') +
     '<label class="row">帝国数量<select id="count">' +
@@ -1149,31 +1339,30 @@ function newGame() {
     '</p>' +
     section('参赛帝国') +
     seats
-      .map(
-        (c, i) =>
-          '<label class="row player" ' +
-          (i >= count ? 'hidden' : '') +
-          '>帝国 ' +
+      .map((c, i) => {
+        const val = draft?.models?.[c] && status.models[draft.models[c]] ? draft.models[c] : defaultModel
+        return (
+          '<div class="row player" data-seat="' +
           c +
-          '<select id="model' +
+          '" ' +
+          (i >= count ? 'hidden' : '') +
+          '><span class="player-label">帝国 ' +
+          c +
+          '</span><input type="hidden" id="model' +
+          c +
+          '" value="' +
+          esc(val) +
+          '" ' +
+          (i >= count ? 'disabled' : '') +
+          '><button type="button" class="model-trigger" data-act="openModelPicker" data-key="' +
           c +
           '" ' +
           (i >= count ? 'disabled' : '') +
           '>' +
-          Object.entries(status.models)
-            .map(
-              ([k, v]) =>
-                '<option value="' +
-                esc(k) +
-                '" ' +
-                (draft?.models[c] === k ? 'selected' : '') +
-                '>' +
-                esc(v) +
-                '</option>',
-            )
-            .join('') +
-          '</select></label>',
-      )
+          empireTriggerHTML(val) +
+          '</button></div>'
+        )
+      })
       .join('') +
     styleField('gameStyle', draft?.style || 'quality') +
     '<label class="row">云端并发上限<select id="parallel">' +
@@ -1200,7 +1389,7 @@ function newGame() {
       ? info('请先在模型设置中添加可用模型。')
       : Object.keys(status.models).length === 1 && status.models.local
         ? info('本机可用 Qwen3 1.7B。可添加云模型。')
-        : '<p class="warn">选用云模型会向对应服务发送本国情报并持续产生 API 费用。</p>') +
+        : '') +
     '<button id="startGame" data-act="start" class="primary">开始对局</button>' +
     info('当前对局自动存档，当日结算完成后切换。')
   )
@@ -1445,6 +1634,10 @@ $('follow').onclick = () => follow(!auto)
 $('close').onclick = close
 document.addEventListener('input', (e) => {
   if (e.target.id === 'modelIds') preferenceFields()
+  if (e.target.id === 'pickerSearch') {
+    pickerQuery = e.target.value
+    renderModelPickerList()
+  }
 })
 document.addEventListener('change', (e) => {
   if (['count', 'width'].includes(e.target.id)) {
@@ -1454,7 +1647,10 @@ document.addEventListener('change', (e) => {
     $('goal').textContent = mapGoal(count, width)
     seats.forEach((c, i) => {
       const field = $('model' + c)
-      field.disabled = field.parentElement.hidden = i >= count
+      const btn = field?.parentElement.querySelector('.model-trigger')
+      const off = i >= count
+      field.disabled = field.parentElement.hidden = off
+      if (btn) btn.disabled = off
     })
   }
   if (e.target.id === 'currentStyle') {
@@ -1486,6 +1682,10 @@ document.addEventListener('change', (e) => {
   if (e.target.dataset.layer) galaxy.params[e.target.dataset.layer] = e.target.checked
 })
 document.addEventListener('click', async (e) => {
+  if (e.target.id === 'model-modal') {
+    closeModelPicker()
+    return
+  }
   const el = e.target.closest('[data-open],[data-act]')
   if (!el || !frames.length) return
   if (el.dataset.open) {
@@ -1494,6 +1694,42 @@ document.addEventListener('click', async (e) => {
     return
   }
   const { act, key } = el.dataset
+  if (act === 'openModelPicker') {
+    openModelPicker(key)
+    return
+  }
+  if (act === 'closeModelPicker') {
+    closeModelPicker()
+    return
+  }
+  if (act === 'pickerProvider') {
+    pickerProvider = key
+    pickerQuery = ''
+    renderModelPicker()
+    return
+  }
+  if (act === 'pickerSelect') {
+    updateEmpireTrigger(pickerSeat, key)
+    closeModelPicker()
+    return
+  }
+  if (act === 'pickerApplyAll') {
+    const cur = $('model' + pickerSeat)?.value || ''
+    const group = groupedModels().find((g) => g.id === pickerProvider)
+    const target =
+      cur && parseModelKey(cur).provider === pickerProvider
+        ? cur
+        : group?.items[0]?.key || cur
+    if (target) seats.forEach((c) => updateEmpireTrigger(c, target))
+    closeModelPicker()
+    return
+  }
+  if (act === 'pickerManage') {
+    const target = pickerProvider && pickerProvider !== 'local' ? pickerProvider : lastProvider
+    closeModelPicker()
+    open('providers', target)
+    return
+  }
   if (act === 'providers') open('providers', lastProvider)
   if (['save', 'remove', 'test', 'catalog'].includes(act)) return manage(act)
   if (act === 'stats') {
@@ -1657,7 +1893,8 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (e.key === 'Escape') {
-    if (panel) close()
+    if ($('model-modal') && !$('model-modal').hidden) closeModelPicker()
+    else if (panel) close()
     else $('home').click()
   }
   if (!frames.length) return
