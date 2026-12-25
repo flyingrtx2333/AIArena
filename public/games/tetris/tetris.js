@@ -1,7 +1,9 @@
+import { layoutBoards, tile, drawWell } from './stage.js'
 import { duelCast, drawDuelist, reaction } from './duel.js'
 import {
   createModelPicker,
   createProvidersModal,
+  describeModel,
   escHtml,
   modelLogoSvg,
   shortModelName,
@@ -20,6 +22,7 @@ const PIECE_COLORS = {
   8: '#64748b', // Garbage
 }
 
+// prettier-ignore
 const MINI_SHAPES = {
   I: [[0, 1], [1, 1], [2, 1], [3, 1]],
   O: [[0, 0], [1, 0], [0, 1], [1, 1]],
@@ -31,6 +34,7 @@ const MINI_SHAPES = {
 }
 
 // Exact SRS rotation tables matching games/tetris/engine.py
+// prettier-ignore
 const SHAPES = {
   I: [
     [[0, 1], [1, 1], [2, 1], [3, 1]],
@@ -69,13 +73,24 @@ const SHAPES = {
 
 const PIECE_IDS = { I: 1, O: 2, T: 3, S: 4, Z: 5, J: 6, L: 7 }
 
-const SEAT_COLORS = { A: '#38bdf8', B: '#f43f5e', C: '#a855f7', D: '#10b981' }
+const SEAT_COLORS = { A: '#4bd4ff', B: '#ff8068', C: '#b094ff', D: '#4ee4b1' }
+const compact = matchMedia('(max-width: 1039px), (max-height: 540px)')
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
 const shell = document.getElementById('shell')
 const canvas = document.getElementById('tetris-canvas')
 const ctx = canvas.getContext('2d')
 
-let statusData = { id: 0, matches: [], models: {}, profiles: {}, running: false, busy: false, speed: 1, streams: {} }
+let statusData = {
+  id: 0,
+  matches: [],
+  models: {},
+  profiles: {},
+  running: false,
+  busy: false,
+  speed: 1,
+  streams: {},
+}
 let viewTurn = 0
 let followLive = true
 let frameCache = new Map()
@@ -129,23 +144,43 @@ function seatModelLabel(seat) {
   return statusData.models?.[key] || key
 }
 
-function setRail(collapsed) {
+function setRail(collapsed, remember = true) {
   shell.classList.toggle('rail-collapsed', collapsed)
-  localStorage.setItem('arena.tetris.rail', collapsed ? '1' : '0')
-  setTimeout(resizeCanvas, 240)
+  document.getElementById('btn-rail').setAttribute('aria-expanded', String(!collapsed))
+  if (remember) document.getElementById(collapsed ? 'btn-rail' : 'btn-rail-close').focus({ preventScroll: true })
+  if (remember && !compact.matches) localStorage.setItem('arena.tetris.rail', collapsed ? '1' : '0')
 }
-setRail(localStorage.getItem('arena.tetris.rail') === '1')
+function syncRail() {
+  setRail(compact.matches || localStorage.getItem('arena.tetris.rail') === '1', false)
+}
+syncRail()
+compact.addEventListener('change', syncRail)
+
+let boards = []
+let dirty = true
+function positionLanes() {
+  const seats = activeFrame?.state.seats
+  if (!seats) return
+  boards = layoutBoards(canvas.clientWidth, canvas.clientHeight, seats.length, cast.some(Boolean))
+  document.querySelectorAll('.lane').forEach((lane, i) => {
+    const { bx, by, bw, bh, labelWidth, header, footer } = boards[i]
+    lane.style.left = `${bx + bw / 2}px`
+    lane.style.top = `${by - header}px`
+    lane.style.width = `${labelWidth}px`
+    lane.style.height = `${header + bh + footer}px`
+    lane.querySelector('.seat-line').style.height = `${header}px`
+    lane.querySelector('.stats').style.height = `${footer}px`
+  })
+  dirty = true
+}
 
 function resizeCanvas() {
-  const rect = canvas.parentElement.getBoundingClientRect()
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
-  const w = Math.max(320, Math.floor(rect.width - 28))
-  const h = Math.max(320, Math.floor(rect.height - 28))
-  canvas.style.width = `${w}px`
-  canvas.style.height = `${h}px`
-  canvas.width = Math.floor(w * dpr)
-  canvas.height = Math.floor(h * dpr)
+  canvas.width = Math.round(canvas.clientWidth * dpr)
+  canvas.height = Math.round(canvas.clientHeight * dpr)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  positionLanes()
+  drawStage(performance.now())
 }
 
 function drawRoundedRect(x, y, w, h, r) {
@@ -203,7 +238,7 @@ function computePlacement(board, piece, rotIdx, ox) {
     pid,
     spawnCells,
     cells,
-    spawnX: 3,
+    spawnX: piece === 'O' ? 4 : 3,
     ox,
     spawnY,
     landY,
@@ -224,9 +259,7 @@ function buildTurnAnim(prevState, nextState, events) {
     const prevPlayer = prevState?.players?.[seat]
     const nextPlayer = nextState?.players?.[seat]
     const placement =
-      place && prevPlayer?.board
-        ? computePlacement(prevPlayer.board, place.piece, place.rot, place.x)
-        : null
+      place && prevPlayer?.board ? computePlacement(prevPlayer.board, place.piece, place.rot, place.x) : null
     let canceled = 0
     if (clear && prevPlayer?.garbage_pending > 0) {
       const clearPower = { 0: 0, 1: 0, 2: 1, 3: 2, 4: 4 }[clear.lines] ?? clear.lines
@@ -257,43 +290,34 @@ function buildTurnAnim(prevState, nextState, events) {
 
 function drawCell(bx, by, cell, x, y, color, alpha = 1, glow = null) {
   if (y < 0 || y >= 20 || x < 0 || x >= 10) return
-  const cx = bx + x * cell + 1
-  const cy = by + y * cell + 1
-  const cs = cell - 2
   ctx.save()
   ctx.globalAlpha *= alpha
   if (glow) {
-    ctx.shadowColor = glow
-    ctx.shadowBlur = 10
+    ctx.shadowColor = glow + '94'
+    ctx.shadowBlur = cell * 0.5
   }
-  ctx.fillStyle = color
-  ctx.fillRect(cx, cy, cs, cs)
-  ctx.shadowBlur = 0
-  ctx.fillStyle = 'rgba(255,255,255,0.26)'
-  ctx.fillRect(cx, cy, cs, Math.max(2, cs * 0.18))
-  ctx.fillStyle = 'rgba(0,0,0,0.22)'
-  ctx.fillRect(cx, cy + cs - Math.max(2, cs * 0.18), cs, Math.max(2, cs * 0.18))
+  tile(ctx, bx + x * cell, by + y * cell, cell, color)
   ctx.restore()
 }
 
 function drawBoardCells(bx, by, cell, board, offsetY = 0) {
   for (let y = 0; y < 20; y++) {
-    const row = board[y]
     for (let x = 0; x < 10; x++) {
-      const val = row[x]
-      if (!val) continue
-      const col = PIECE_COLORS[val] || '#94a3b8'
-      const cx = bx + x * cell + 1
-      const cy = by + y * cell + offsetY + 1
-      const cs = cell - 2
-      ctx.fillStyle = col
-      ctx.fillRect(cx, cy, cs, cs)
-      ctx.fillStyle = 'rgba(255,255,255,0.26)'
-      ctx.fillRect(cx, cy, cs, Math.max(2, cs * 0.18))
-      ctx.fillStyle = 'rgba(0,0,0,0.22)'
-      ctx.fillRect(cx, cy + cs - Math.max(2, cs * 0.18), cs, Math.max(2, cs * 0.18))
+      const val = board[y][x]
+      if (val) tile(ctx, bx + x * cell, by + y * cell + offsetY, cell, PIECE_COLORS[val])
     }
   }
+}
+
+function drawSpawn(bx, by, cell, st, player) {
+  if (!player.alive || st.result) return
+  const piece = st.queue[st.turn]
+  const cells = MINI_SHAPES[piece]
+  const col = piece === 'O' ? 4 : 3
+  const row = piece === 'I' ? 0 : 1
+  if (collidesBoard(player.board, cells, col, row)) return
+  const color = PIECE_COLORS[PIECE_IDS[piece]]
+  for (const [x, y] of cells) drawCell(bx, by, cell, col + x, row + y, color, 1, color)
 }
 
 function drawCallout(cx, cy, text, color, alpha = 1) {
@@ -301,7 +325,7 @@ function drawCallout(cx, cy, text, color, alpha = 1) {
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
   ctx.font = '800 13px sans-serif'
   const tw = ctx.measureText(text).width
-  const pw = tw + 18
+  const pw = Math.min(tw + 18, boards[0].bw + 6)
   const ph = 24
   drawRoundedRect(cx - pw / 2, cy - ph / 2, pw, ph, 12)
   ctx.fillStyle = 'rgba(7, 11, 22, 0.9)'
@@ -311,7 +335,7 @@ function drawCallout(cx, cy, text, color, alpha = 1) {
   ctx.stroke()
   ctx.fillStyle = color
   ctx.textAlign = 'center'
-  ctx.fillText(text, cx, cy + 4.5)
+  ctx.fillText(text, cx, cy + 4.5, pw - 12)
   ctx.restore()
 }
 
@@ -330,7 +354,7 @@ function drawStage(now) {
 
   let pAnim = 1
   if (turnAnim) {
-    pAnim = (now - turnAnim.start) / turnAnim.dur
+    pAnim = Math.max(0, (now - turnAnim.start) / turnAnim.dur)
     if (pAnim >= 1) {
       turnAnim = null
       pAnim = 1
@@ -339,33 +363,17 @@ function drawStage(now) {
 
   const st = activeFrame.state
   const seats = st.seats || []
-  const n = seats.length
-  const showCast = n === 2 && w >= 696 && h >= 420 && cast.some(Boolean)
-  const wing = showCast ? Math.min(300, Math.floor(w * 0.18)) : 18
-  const gap = n >= 4 ? 22 : 48
-  const padTop = 76
-  const padBot = 36
-  const maxBoardH = h - padTop - padBot
-  const cellFromH = Math.floor(maxBoardH / 20)
-  const maxPerSlotW = (w - 2 * wing - gap * (n - 1)) / n
-  const cellFromW = Math.floor((maxPerSlotW - 64) / 10)
-  const cell = Math.max(11, Math.min(28, cellFromH, cellFromW))
-  const bw = cell * 10
-  const bh = cell * 20
-  const slotW = bw + 62
-  const totalW = n * slotW + (n - 1) * gap
-  const startX = (w - totalW) / 2
-  const startY = padTop + (maxBoardH - bh) / 2
-
+  const wing = boards[0].bx
+  const { castHeight, header } = boards[0]
+  const showCast = castHeight || (wing >= 110 && h >= 360)
   boardCenters = {}
 
   seats.forEach((seat, idx) => {
     const p = st.players[seat]
     const sa = turnAnim?.seats?.[seat] || null
-    const sx = startX + idx * (slotW + gap)
-    let bx = sx + 16
-    let by = startY
-    const accent = p.color || SEAT_COLORS[seat] || '#38bdf8'
+    const { bw, bh, cell } = boards[idx]
+    let { bx, by } = boards[idx]
+    const accent = SEAT_COLORS[seat]
 
     // Subtle board bounce on lock (phase 3) and shake on garbage push (phase 4)
     if (sa && pAnim < 1) {
@@ -381,35 +389,9 @@ function drawStage(now) {
 
     boardCenters[seat] = { x: bx + bw / 2, y: by + bh / 2, bx, by, bw, bh, cell, color: accent }
 
-    // Board glow frame
     ctx.save()
-    drawRoundedRect(bx - 4, by - 4, bw + 8, bh + 8, 8)
-    ctx.fillStyle = 'rgba(10, 14, 26, 0.92)'
-    ctx.fill()
-    const inGarbageFlash = sa && sa.garbageIn > 0 && pAnim >= 0.8 && pAnim < 1
-    ctx.lineWidth = p.alive ? 1.8 : 1
-    ctx.strokeStyle = inGarbageFlash
-      ? '#ef4444'
-      : p.alive
-        ? `${accent}88`
-        : 'rgba(100,116,139,0.35)'
-    ctx.stroke()
-
-    // Subtle grid lines
-    ctx.strokeStyle = 'rgba(148,163,184,0.06)'
-    ctx.lineWidth = 0.75
-    for (let x = 1; x < 10; x++) {
-      ctx.beginPath()
-      ctx.moveTo(bx + x * cell, by)
-      ctx.lineTo(bx + x * cell, by + bh)
-      ctx.stroke()
-    }
-    for (let y = 1; y < 20; y++) {
-      ctx.beginPath()
-      ctx.moveTo(bx, by + y * cell)
-      ctx.lineTo(bx + bw, by + y * cell)
-      ctx.stroke()
-    }
+    const flash = sa && sa.garbageIn > 0 && pAnim >= 0.8 && pAnim < 1
+    drawWell(ctx, bx, by, bw, bh, flash ? '#ff514d' : p.alive ? accent : '#676770')
 
     // Clipped board rendering for smooth 4-phase choreography
     ctx.save()
@@ -419,6 +401,7 @@ function drawStage(now) {
 
     if (!sa || pAnim >= 1) {
       drawBoardCells(bx, by, cell, p.board)
+      drawSpawn(bx, by, cell, st, p)
     } else if (pAnim < 0.56 && sa.placement) {
       const pl = sa.placement
       const pColor = PIECE_COLORS[pl.pid] || '#38bdf8'
@@ -444,8 +427,9 @@ function drawStage(now) {
         const t1 = easeOutCubic(pAnim / 0.34)
         const curX = pl.spawnX + (pl.ox - pl.spawnX) * t1
         const curCells = t1 >= 0.45 ? pl.cells : pl.spawnCells
+        const curY = (pl.piece === 'I' ? 0 : 1) * (1 - t1) + pl.spawnY * t1
         for (const [cx, cy] of curCells) {
-          drawCell(bx, by, cell, curX + cx, pl.spawnY + cy, pColor, 1, pColor)
+          drawCell(bx, by, cell, curX + cx, curY + cy, pColor, 1, pColor)
         }
       } else {
         // Phase 2: hard drop with soft vertical light trail
@@ -515,7 +499,7 @@ function drawStage(now) {
     if (sa && pAnim >= 0.56 && pAnim < 1) {
       if (pAnim < 0.88 && sa.clear && sa.clear.lines > 0) {
         const ct = (pAnim - 0.56) / 0.32
-        const labelMap = { 1: '单消', 2: '双消!', 3: '三连消!!', 4: '四连消 TETRIS!!!' }
+        const labelMap = { 1: '单消', 2: '双消!', 3: '三连消!!', 4: '四连消！' }
         let txt = labelMap[sa.clear.lines] || `消 ${sa.clear.lines} 行!`
         if (sa.clear.combo >= 2) txt += ` ×${sa.clear.combo}连`
         drawCallout(
@@ -526,110 +510,42 @@ function drawStage(now) {
           1 - ct * 0.65,
         )
         if (sa.canceled > 0) {
-          drawCallout(
-            bx + bw / 2,
-            by + bh * 0.49 - ct * 18,
-            `🛡 抵消 ${sa.canceled} 排干扰!`,
-            '#4ade80',
-            1 - ct * 0.65,
-          )
+          drawCallout(bx + bw / 2, by + bh * 0.49 - ct * 18, `抵消 ${sa.canceled} 行`, '#4ade80', 1 - ct * 0.65)
         }
       }
       if (pAnim >= 0.78 && sa.garbageIn > 0) {
         const gt = (pAnim - 0.78) / 0.22
-        drawCallout(
-          bx + bw / 2,
-          by + bh * 0.72 - gt * 16,
-          `▲ +${sa.garbageIn} 排干扰行顶起!`,
-          '#f87171',
-          1 - gt * 0.35,
-        )
+        drawCallout(bx + bw / 2, by + bh * 0.72 - gt * 16, `干扰 +${sa.garbageIn} 行`, '#f87171', 1 - gt * 0.35)
       }
     }
 
-    // Incoming interference meter (left bar)
-    const gMeterX = bx - 12
-    drawRoundedRect(gMeterX, by, 6, bh, 3)
-    ctx.fillStyle = 'rgba(255,255,255,0.08)'
-    ctx.fill()
-    if (p.garbage_pending > 0) {
-      const gh = Math.min(bh, (p.garbage_pending / 10) * bh)
-      drawRoundedRect(gMeterX, by + bh - gh, 6, gh, 3)
-      ctx.fillStyle = '#ef4444'
-      ctx.shadowColor = '#ef4444'
-      ctx.shadowBlur = 10
-      ctx.fill()
-      ctx.shadowBlur = 0
-      // Clear pending badge near bottom-left
-      const bTxt = `待压+${p.garbage_pending}`
-      ctx.font = '700 10px ui-monospace, monospace'
-      const btw = ctx.measureText(bTxt).width + 8
-      drawRoundedRect(bx - 12 - btw * 0.1, by + bh - gh - 19, btw, 16, 4)
-      ctx.fillStyle = 'rgba(127, 29, 29, 0.92)'
-      ctx.fill()
-      ctx.fillStyle = '#fecaca'
-      ctx.textAlign = 'left'
-      ctx.fillText(bTxt, bx - 8 - btw * 0.1, by + bh - gh - 7.5)
+    if (p.garbage_pending > 0 && p.alive && !st.result) {
+      const gh = Math.min(bh, p.garbage_pending * cell)
+      ctx.fillStyle = '#ff645e'
+      ctx.fillRect(bx - 7, by + bh - gh, 3, gh)
+      if (!sa) drawCallout(bx + bw / 2, by + bh * 0.44, `待压 +${p.garbage_pending}`, '#ff918a')
     }
 
     const beforeLock = sa && pAnim < 0.56
-    const portrait = showCast && cast[idx] && drawDuelist(
-      ctx, cast[idx], beforeLock ? 1 : reaction(st, seat, followLive && statusData.streams?.[seat]),
-      beforeLock ? '' : p.taunt, idx ? w - startX / 2 : startX / 2, by + bh / 2, startX - 8, h, now, pAnim,
-    )
-    // Header nameplate
-    if (p.taunt && !portrait) {
-      const bubbleText = `💬 「${p.taunt.length > 16 ? p.taunt.slice(0, 16) + '…' : p.taunt}」`
-      ctx.font = '600 11px sans-serif'
-      const tw = ctx.measureText(bubbleText).width
-      const pw = tw + 16
-      const ph = 22
-      const px = bx + bw / 2 - pw / 2
-      const py = by - 66
-      drawRoundedRect(px, py, pw, ph, 11)
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)'
-      ctx.fill()
-      ctx.lineWidth = 1.2
-      ctx.strokeStyle = `${accent}aa`
-      ctx.stroke()
-      ctx.fillStyle = '#f8fafc'
-      ctx.textAlign = 'center'
-      ctx.fillText(bubbleText, bx + bw / 2, py + 15)
-    }
-    ctx.fillStyle = accent
-    ctx.font = '800 13px sans-serif'
-    ctx.textAlign = 'left'
-    ctx.fillText(`${seat}`, bx - 2, by - 32)
-    ctx.fillStyle = '#f8fafc'
-    ctx.font = '600 12px sans-serif'
-    const label = shortModelName(seatModelLabel(seat))
-    ctx.fillText(label.length > 14 ? label.slice(0, 14) + '…' : label, bx + 14, by - 32)
-    ctx.fillStyle = '#94a3b8'
-    ctx.font = '500 11px ui-monospace, monospace'
-    ctx.fillText(`${p.score}分 · ${p.lines}行${p.combo >= 2 ? ` · ${p.combo}连` : ''}`, bx - 2, by - 14)
-
-    // Next 3 pieces preview on the right
-    const nx = bx + bw + 10
-    ctx.fillStyle = '#64748b'
-    ctx.font = '700 9px sans-serif'
-    ctx.fillText('NEXT', nx, by + 9)
-    const mini = Math.max(5, Math.floor(cell * 0.36))
-    for (let k = 0; k < 3; k++) {
-      const piece = st.queue[(st.turn + k) % st.queue.length]
-      const pts = MINI_SHAPES[piece] || []
-      const pid = PIECE_IDS[piece] || 1
-      ctx.fillStyle = PIECE_COLORS[pid]
-      const oy = by + 18 + k * (mini * 3.8)
-      for (const [px, py] of pts) {
-        ctx.fillRect(nx + px * mini, oy + py * mini, mini - 1, mini - 1)
-      }
-    }
-
-    // Sent interference badge
-    if (p.garbage_sent > 0) {
-      ctx.fillStyle = '#fbbf24'
-      ctx.font = '700 10px ui-monospace, monospace'
-      ctx.fillText(`攻↑${p.garbage_sent}`, nx - 2, by + bh - 6)
+    const portrait =
+      showCast &&
+      cast[idx] &&
+      drawDuelist(
+        ctx,
+        cast[idx],
+        beforeLock ? 1 : reaction(st, seat, followLive && statusData.busy && !statusData.streams?.[seat]?.ready),
+        beforeLock || castHeight ? '' : p.taunt,
+        castHeight ? bx + bw / 2 : idx ? w - wing / 2 : wing / 2,
+        castHeight ? by - header - castHeight / 2 : by + bh / 2,
+        castHeight ? bw : wing - 8,
+        castHeight ? castHeight * 1.42 : h,
+        now,
+        pAnim,
+      )
+    if (p.taunt && (!portrait || castHeight) && !sa && p.alive && !st.result && bw >= 140) {
+      const limit = Math.floor((bw - 24) / 13)
+      const text = p.taunt.length > limit ? p.taunt.slice(0, limit) + '…' : p.taunt
+      drawCallout(bx + bw / 2, by + bh * 0.28, text, accent)
     }
 
     // KO overlay
@@ -658,10 +574,10 @@ function drawStage(now) {
       if (!from || !to) continue
       const fx = from.x
       const fy = from.y
-      const tx = to.bx - 9
+      const tx = to.bx + 8
       const ty = to.by + to.bh - 18
       const mx = (fx + tx) / 2
-      const my = Math.min(fy, ty) - 96
+      const my = Math.min(fy, ty) - Math.min(96, from.bh * 0.3)
       const px = (1 - eased) * (1 - eased) * fx + 2 * (1 - eased) * eased * mx + eased * eased * tx
       const py = (1 - eased) * (1 - eased) * fy + 2 * (1 - eased) * eased * my + eased * eased * ty
       ctx.save()
@@ -684,10 +600,11 @@ function drawStage(now) {
       ctx.shadowBlur = 0
 
       // Moving pill label
-      const label = `⚡ +${atk.amount} 干扰行`
+      const label = `攻击 +${atk.amount}`
       ctx.font = '800 11px sans-serif'
       const lw = ctx.measureText(label).width + 14
-      drawRoundedRect(px - lw / 2, py - 24, lw, 20, 10)
+      const cx = Math.max(lw / 2 + 2, Math.min(w - lw / 2 - 2, px))
+      drawRoundedRect(cx - lw / 2, py - 24, lw, 20, 10)
       ctx.fillStyle = 'rgba(15, 23, 42, 0.94)'
       ctx.fill()
       ctx.lineWidth = 1.2
@@ -695,22 +612,11 @@ function drawStage(now) {
       ctx.stroke()
       ctx.fillStyle = '#fef08a'
       ctx.textAlign = 'center'
-      ctx.fillText(label, px, py - 10)
+      ctx.textAlign = 'center'
+      ctx.fillText(label, cx, py - 10)
       ctx.restore()
     }
   }
-
-  // Subtle 1-line rule legend at bottom
-  ctx.save()
-  ctx.fillStyle = 'rgba(148, 163, 184, 0.72)'
-  ctx.font = '500 11px sans-serif'
-  ctx.textAlign = 'center'
-  ctx.fillText(
-    '对战规则：消 2/3/4 行 → 向对手发射 1/2/4 排灰色干扰行（从底部顶起），消行可优先抵消待压底干扰行',
-    w / 2,
-    h - 10,
-  )
-  ctx.restore()
 }
 
 function cleanThought(raw, plan, response) {
@@ -748,89 +654,211 @@ function callForTurn(seat, turn) {
   return fallback
 }
 
+function shapeIcon(piece) {
+  const cells = MINI_SHAPES[piece]
+  const left = (3 - Math.max(...cells.map(([x]) => x))) / 2
+  const top = piece === 'I' ? -0.5 : 0
+  const blocks = cells.map(
+    ([x, y]) => `<rect x="${(left + x) * 10}" y="${(top + y) * 10}" width="9" height="9" rx="1.6"/>`,
+  )
+  return `<svg viewBox="0 0 40 20" class="shape" role="img" aria-label="${piece} 型" fill="${PIECE_COLORS[PIECE_IDS[piece]]}">${blocks.join('')}</svg>`
+}
+
+function renderLineup(st) {
+  const seats = st.seats
+  const names = seats.map((seat) => seatModelLabel(seat))
+  const lineup = document.getElementById('lineup')
+  const lineupKey = JSON.stringify([statusData.id, seats, names, cast.some(Boolean)])
+  if (lineup.dataset.key !== lineupKey) {
+    lineup.dataset.key = lineupKey
+    lineup.innerHTML = seats
+      .map(
+        (seat, i) => `
+      <section class="lane" style="--seat-color:${SEAT_COLORS[seat]}" aria-label="${seat} 号选手">
+        <div class="seat-line">
+          <span class="seat-id">${seat}</span>
+          <span class="lane-name" title="${escHtml(names[i])}">${names[i] === '本地启发式' ? '本地<span>启发式</span>' : escHtml(shortModelName(names[i]))}</span>
+          <strong title="得分"></strong>
+        </div>
+        <div class="stats"><span>消行<b></b></span><span>攻击<b></b></span><span>连击<b></b></span></div>
+      </section>`,
+      )
+      .join('')
+    positionLanes()
+  }
+  seats.forEach((seat, i) => {
+    const lane = lineup.children[i]
+    const player = st.players[seat]
+    lane.classList.toggle('dead', !player.alive)
+    lane.classList.toggle('winner', st.winner === seat)
+    lane.querySelector('strong').textContent = player.score.toLocaleString('en-US')
+    const numbers = lane.querySelectorAll('b')
+    numbers[0].textContent = player.lines
+    numbers[1].textContent = player.garbage_sent
+    numbers[2].textContent = player.combo
+    numbers[2].parentElement.classList.toggle('combo', player.combo >= 2)
+  })
+  document.getElementById('format').textContent = { 2: '双人对决', 3: '三人混战', 4: '四人混战' }[seats.length]
+  document.getElementById('match-id').textContent = '#' + statusData.id
+  const pieces = st.queue.slice(st.turn + 1, Math.min(st.turn + 4, st.max_turns))
+  document.getElementById('queue').hidden = !!st.result
+  const next = document.getElementById('next-pieces')
+  if (next.dataset.pieces !== pieces.join('')) {
+    next.dataset.pieces = pieces.join('')
+    next.innerHTML = pieces.map(shapeIcon).join('') || '最后一块'
+  }
+}
+
 function renderRail() {
   const list = document.getElementById('rail-list')
   const st = activeFrame?.state
   if (!st) return
-  list.innerHTML = st.seats
-    .map((seat) => {
-      const p = st.players[seat]
-      const stream = followLive ? statusData.streams?.[seat] : null
-      const last = callForTurn(seat, viewTurn)
-      const label = seatModelLabel(seat)
-      const isLocal = (currentMatch()?.config?.models?.[seat] || 'local') === 'local'
-      let badge = `<span class="st-badge idle">待命</span>`
-      if (!p.alive) badge = `<span class="st-badge dead">已淘汰</span>`
-      else if (stream) badge = `<span class="st-badge live"><i class="spin-dot"></i>思考中…</span>`
-      else if (last?.failed) badge = `<span class="st-badge err">! 降级</span>`
-      else if (last) badge = `<span class="st-badge done">✓ ${last.seconds}s</span>`
-
-      const thoughtText =
-        stream?.thought && !stream.thought.trim().startsWith('{')
-          ? stream.thought
-          : cleanThought(last?.thought, p.plan, last?.response)
-      const act = p.last_action
-      const chips = []
-      if (act) chips.push(`<span class="seat-chip accent">落 ${act.piece} · 旋${act.rot} 列${act.x}</span>`)
-      if (act?.lines > 0) chips.push(`<span class="seat-chip warn">消 ${act.lines} 行</span>`)
-      if (p.garbage_pending > 0) chips.push(`<span class="seat-chip danger">待压底 +${p.garbage_pending}行</span>`)
-      const tauntHtml = p.taunt ? `<div class="seat-taunt">💬 「${escHtml(p.taunt)}」</div>` : ''
-
-      return `
-        <div class="seat-card ${p.alive ? '' : 'dead'}" style="--seat-color:${escHtml(p.color || SEAT_COLORS[seat])}" data-seat="${seat}">
-          <div class="seat-top">
-            <div class="seat-logo">${isLocal ? '⚡' : modelLogoSvg(label)}</div>
-            <div class="seat-title">
-              <div class="seat-name">${seat} 号席位</div>
-              <div class="seat-model" title="${escHtml(label)}">${escHtml(shortModelName(label))}</div>
-            </div>
-            <div class="seat-stat">${p.score}</div>
+  renderLineup(st)
+  // Keep buttons mounted as streams arrive so focus and touch targets survive polling.
+  const key = JSON.stringify([st.seats, statusData.spectator])
+  if (list.dataset.key !== key) {
+    list.dataset.key = key
+    list.innerHTML = st.seats
+      .map(
+        (seat) => `
+      <article class="seat-card" style="--seat-color:${SEAT_COLORS[seat]}" data-seat="${seat}">
+        <div class="seat-line">
+          <span class="seat-id">${seat}</span><span class="pilot"></span>
+          <time></time>
+          <div class="insight-actions">
+          <button title="思考记录" data-act="history" data-seat="${seat}" aria-label="${seat} 席思考记录">
+            <svg viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h4"/></svg>
+          </button>
+          ${
+            statusData.spectator
+              ? ''
+              : `<button title="换模型" data-act="switch" data-seat="${seat}" aria-label="${seat} 席换模型">
+            <svg viewBox="0 0 24 24"><path d="M3 7h17l-4-4M21 17H4l4 4"/></svg>
+          </button>`
+          }
           </div>
-          <div class="seat-status-row">
-            ${badge}
-            <span style="color:var(--dim);font-family:var(--mono)">${p.lines}行 · 攻↑${p.garbage_sent}</span>
-          </div>
-          <div class="seat-thought">${escHtml(thoughtText)}</div>
-          ${tauntHtml}
-          <div class="seat-chips">${chips.join('')}</div>
-          <div class="seat-actions">
-            <button class="seat-mini-btn" data-act="switch" data-seat="${seat}">换模型</button>
-            <button class="seat-mini-btn" data-act="history" data-seat="${seat}">思考记录</button>
-          </div>
-        </div>`
-    })
-    .join('')
+        </div>
+        <div class="decision"></div>
+        <p class="brief"></p><p class="quote"></p>
+      </article>`,
+      )
+      .join('')
+  }
+  st.seats.forEach((seat, i) => {
+    const card = list.children[i]
+    const player = st.players[seat]
+    const pending = followLive && statusData.busy && player.alive
+    const stream = pending ? statusData.streams?.[seat] : null
+    const last = callForTurn(seat, viewTurn)
+    const label = seatModelLabel(seat)
+    card.classList.toggle('dead', !player.alive)
+    const pilot = card.querySelector('.pilot')
+    if (pilot.title !== label) {
+      pilot.title = label
+      const icon = label === '本地启发式' ? '' : modelLogoSvg(label)
+      pilot.innerHTML = icon + escHtml(shortModelName(label))
+    }
+    const time = card.querySelector('time')
+    if (pending) {
+      time.className = stream?.failed ? 'failed' : 'thinking'
+      if (stream?.ready) {
+        time.textContent = (stream.failed ? '已降级' : '已决策') + ' · ' + stream.seconds + 's'
+      } else {
+        time.textContent = (stream?.thought ? '接收中' : '等待中') + ' · ' + statusData.elapsed + 's'
+      }
+    } else {
+      time.className = last?.failed ? 'failed' : ''
+      time.textContent = !player.alive
+        ? '已淘汰'
+        : last?.failed
+          ? '已降级'
+          : !last
+            ? '待命'
+            : last.model === 'local'
+              ? ''
+              : last.seconds + 's'
+    }
+    const act = player.last_action
+    const decision = card.querySelector('.decision')
+    decision.hidden = !act || pending
+    if (act && decision.dataset.turn !== `${statusData.id}:${viewTurn}`) {
+      decision.dataset.turn = `${statusData.id}:${viewTurn}`
+      const rotation = SHAPES[act.piece][act.rot]
+      const column = act.x + Math.min(...rotation.map(([x]) => x)) + 1
+      decision.innerHTML = `${shapeIcon(act.piece)} 第 ${column} 列 · 旋转 ${act.rot * 90}°
+        ${act.lines ? `<span class="clear">消 ${act.lines} 行</span>` : ''}
+        ${player.garbage_pending ? `<span class="alert">待压 +${player.garbage_pending}</span>` : ''}`
+    }
+    const brief = card.querySelector('.brief')
+    let text
+    if (pending) {
+      const live = stream?.thought?.trim()
+      if (live && !live.startsWith('{')) {
+        text = live
+      } else {
+        text = statusData.elapsed >= 30 ? '响应较慢，仍在等待本回合结果' : '等待本回合决策'
+      }
+    } else {
+      text = last?.model === 'local' && player.plan
+        ? player.plan
+        : cleanThought(last?.thought, player.plan, last?.response)
+    }
+    if (brief.textContent !== text) brief.textContent = text
+    const quote = card.querySelector('.quote')
+    quote.hidden = !player.taunt || pending
+    quote.textContent = player.taunt ? `“${player.taunt}”` : ''
+  })
 }
 
 function updateFooter() {
   const m = currentMatch()
   const maxT = m?.config?.max_turns || 120
   const latest = m?.latest || 0
+  const finished = m?.result && viewTurn === latest
+  const historical = !followLive && viewTurn < latest
+  const playing = !!replayTimer || (!historical && statusData.running && !statusData.spectator)
   document.getElementById('turn-label').textContent = `回合 ${viewTurn} / ${maxT}`
-  document.getElementById('state-label').textContent = replayTimer
+  const state = document.getElementById('state-label')
+  state.textContent = replayTimer
     ? '回放中'
-    : viewTurn < latest
+    : historical
       ? '查看历史'
-      : m?.result || (statusData.running ? (statusData.busy ? 'AI 思考中…' : '运行中') : '已暂停')
+      : finished
+        ? '已结束'
+        : statusData.busy
+          ? '等待决策'
+          : statusData.running
+            ? '进行中'
+            : latest
+              ? '已暂停'
+              : '就绪'
+  state.classList.toggle('active', !!replayTimer || (!historical && statusData.running))
   const scrub = document.getElementById('scrub')
-  scrub.max = String(latest)
+  // While live the trail shows how much of the match has actually been played.
+  const duration = m?.result ? latest : maxT
+  scrub.max = String(duration)
+  scrub.disabled = !latest
   scrub.value = String(viewTurn)
-  document.getElementById('btn-play').textContent = replayTimer || statusData.running ? '⏸' : '▶'
+  scrub.style.setProperty('--progress', (viewTurn / duration) * 100 + '%')
+  scrub.style.setProperty('--available', (latest / duration) * 100 + '%')
+  scrub.setAttribute('aria-valuetext', '回合 ' + viewTurn)
+  const play = document.getElementById('btn-play')
+  play.classList.toggle('playing', playing)
+  const label = playing ? '暂停' : m?.result || historical || statusData.spectator ? '回放' : '播放'
+  play.title = label + ' (空格)'
+  play.setAttribute('aria-label', label)
+  play.disabled = !m || (statusData.spectator && !latest)
+  document.getElementById('btn-first').disabled = document.getElementById('btn-prev').disabled = !viewTurn
+  document.getElementById('btn-step').disabled = !m || !!finished || (statusData.spectator && !historical)
+  document.getElementById('btn-live').disabled = followLive
   document.getElementById('btn-speed').textContent = `${localSpeed || statusData.speed || 1}×`
   const banner = document.getElementById('banner')
-  if (m?.result && viewTurn === latest) {
-    banner.hidden = false
-    banner.textContent = `🏆 ${m.result}`
-  } else {
-    banner.hidden = true
-  }
+  banner.hidden = !finished
+  if (finished && banner.querySelector('b').textContent !== m.result)
+    banner.querySelector('b').textContent = m.result
   const errBar = document.getElementById('err-bar')
-  if (statusData.error) {
-    errBar.hidden = false
-    errBar.textContent = statusData.error
-  } else {
-    errBar.hidden = true
-  }
+  errBar.hidden = !statusData.error
+  errBar.textContent = statusData.error || ''
 }
 
 async function ensureFrame(turn, animate = false) {
@@ -853,9 +881,10 @@ async function ensureFrame(turn, animate = false) {
     }
   }
   if (reqId !== frameReqSeq) return
+  if (activeFrame !== data || cast.some(Boolean)) dirty = true
   activeFrame = data
   cast = duelCast(data.state.seats, currentMatch()?.config?.models || {}, statusData.models)
-  if (animate && prevFrame?.state && data?.state) {
+  if (!reduceMotion.matches && animate && prevFrame?.state && data?.state) {
     turnAnim = buildTurnAnim(prevFrame.state, data.state, data.events || [])
   } else if (turnAnim?.frame !== data) {
     turnAnim = null
@@ -865,11 +894,18 @@ async function ensureFrame(turn, animate = false) {
   updateFooter()
 }
 
+let busySince = 0
 async function poll() {
   try {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
     statusData = await apiGet('/api/games/tetris/status')
+    // An already running server may not report per-turn timing until its next restart.
+    if (!statusData.busy || prevId !== statusData.id || prevLatest !== currentMatch()?.latest) busySince = 0
+    if (statusData.busy) {
+      busySince ||= performance.now()
+      statusData.elapsed ??= Math.floor((performance.now() - busySince) / 1000)
+    }
     providerModal.setProfiles(statusData.profiles)
     if (statusData.spectator) {
       document.getElementById('btn-providers').hidden = true
@@ -882,7 +918,7 @@ async function poll() {
       lastSeq = 0
       followLive = true
     }
-    if (!replayTimer && !currentMatch()?.result && statusData.speed) {
+    if (!replayTimer && !statusData.spectator && !currentMatch()?.result && statusData.speed) {
       localSpeed = statusData.speed
     }
     const callsRes = await apiGet(`/api/games/tetris/calls?id=${statusData.id}&after=${lastSeq}`)
@@ -906,7 +942,9 @@ async function poll() {
       models: statusData.models,
     })
   } catch (e) {
-    // Silent retry next tick
+    const bar = document.getElementById('err-bar')
+    bar.textContent = '无法同步对局，正在重试…'
+    bar.hidden = false
   }
 }
 
@@ -928,29 +966,34 @@ function renderNewModal() {
   const seats = ['A', 'B', 'C', 'D'].slice(0, draftCount)
   const body = document.getElementById('new-body')
   body.innerHTML = `
-    <div style="display:flex;gap:12px;margin-bottom:14px;align-items:center">
-      <label style="font-size:12px;color:var(--muted)">人数</label>
+    <p id="setup-error" role="alert" hidden></p>
+    <div class="setup-options">
+      <label for="nm-count">模式</label>
       <select class="ar-select" id="nm-count">
-        <option value="2" ${draftCount === 2 ? 'selected' : ''}>2 AI 对决</option>
-        <option value="4" ${draftCount === 4 ? 'selected' : ''}>4 AI 混战</option>
+        <option value="2" ${draftCount === 2 ? 'selected' : ''}>双人对决</option>
+        <option value="4" ${draftCount === 4 ? 'selected' : ''}>四人混战</option>
       </select>
-      <label style="font-size:12px;color:var(--muted);margin-left:auto">种子</label>
-      <input class="ar-input" id="nm-seed" type="number" style="width:120px" value="${draftSeed}" />
+      <label for="nm-seed">种子</label>
+      <input class="ar-input" id="nm-seed" type="number" value="${draftSeed}" />
     </div>
     <div class="setup-grid">
       ${seats
         .map((s) => {
           const k = draftSeats[s] || 'local'
           const lbl = k === 'local' ? '本地启发式引擎' : statusData.models[k] || k
+          const info = describeModel(k, statusData.models, statusData.profiles)
           return `
             <div class="setup-seat">
               <div class="setup-seat-tag">
-                <i class="setup-dot" style="background:${SEAT_COLORS[s]}"></i>
-                ${s} 号选手
+                <span class="seat-id" style="--seat-color:${SEAT_COLORS[s]}">${s}</span> 选手
               </div>
-              <button class="ar-btn" data-pick-seat="${s}">
-                ${k === 'local' ? '⚡' : modelLogoSvg(lbl)}
-                <span>${escHtml(shortModelName(lbl))}</span>
+              <button class="ar-btn setup-pick-btn" data-pick-seat="${s}" title="${escHtml(lbl)}">
+                ${info.isLocal ? '<svg class="local" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></svg>' : info.icon}
+                <span class="setup-pick-meta">
+                  <strong>${escHtml(info.model)}</strong>
+                  ${info.isLocal ? '' : `<small>${escHtml(info.source ? `${info.providerLabel} · ${info.source}` : info.providerLabel)}</small>`}
+                </span>
+                <span class="setup-pick-caret" aria-hidden="true">▾</span>
               </button>
             </div>`
         })
@@ -988,7 +1031,7 @@ function renderNewModal() {
 }
 
 function openThoughtHistory(seat) {
-  const rows = callRows.filter((r) => r.seat === seat).slice().reverse()
+  const rows = callRows.filter((r) => r.seat === seat).reverse()
   document.getElementById('thought-title').textContent = `${seat} 号席位 · 思考记录（${rows.length} 条）`
   document.getElementById('thought-body').innerHTML = rows.length
     ? rows
@@ -996,12 +1039,12 @@ function openThoughtHistory(seat) {
           (r) => `
         <div class="thought-log-item">
           <div class="thought-log-head">
-            <span>回合 ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}</span>
-            <span>${r.failed ? '⚠ ' + escHtml(r.failed) : `${r.seconds}s`}</span>
+            <span>回合 ${r.turn} · ${escHtml(shortModelName(modelLabelForKey(r.model)))}</span>
+            <span>${r.failed ? escHtml(r.failed) : r.model === 'local' ? '' : `${r.seconds}s`}</span>
           </div>
           <div class="thought-log-body">${escHtml(cleanThought(r.thought, '', r.response) || '（无思考内容）')}</div>
           ${r.response ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
-        </div>`
+        </div>`,
         )
         .join('')
     : '<div style="text-align:center;color:var(--muted);padding:32px 0">暂无思考记录</div>'
@@ -1053,8 +1096,7 @@ function renderMatchesModal() {
   }
   const boardRows = [...tally.values()].sort((a, b) => b.wins - a.wins || b.played - a.played)
 
-  const filtered =
-    matchFilter === 'done' ? doneMatches : matchFilter === 'live' ? liveMatches : all
+  const filtered = matchFilter === 'done' ? doneMatches : matchFilter === 'live' ? liveMatches : all
 
   const boardHtml = boardRows.length
     ? `
@@ -1063,7 +1105,7 @@ function renderMatchesModal() {
         ${boardRows
           .map((row) => {
             const lbl = modelLabelForKey(row.key)
-            const icon = row.key === 'local' ? '⚡' : modelLogoSvg(lbl)
+            const icon = row.key === 'local' ? '' : modelLogoSvg(lbl)
             return `<span class="mh-win-pill" title="${escHtml(lbl)}">${icon}<span>${escHtml(shortModelName(lbl))}</span><small>${row.wins}胜 / ${row.played}场</small></span>`
           })
           .join('')}
@@ -1078,12 +1120,11 @@ function renderMatchesModal() {
           const seats = m.config?.seats || Object.keys(models)
           const maxT = m.config?.max_turns || 120
           const winnerKey = m.winner ? models[m.winner] : null
-          const winnerName = m.winner
-            ? `${m.winner} · ${shortModelName(modelLabelForKey(winnerKey))}`
-            : ''
-          let statusPill = `<span class="mh-status idle">⏸ 未开打</span>`
-          if (m.result) statusPill = `<span class="mh-status win">🏆 ${escHtml(winnerName || m.result)} 胜出</span>`
-          else if (m.latest > 0 || (isActive && statusData.running)) statusPill = `<span class="mh-status live">⚡ 进行中</span>`
+          const winnerName = m.winner ? `${m.winner} · ${shortModelName(modelLabelForKey(winnerKey))}` : ''
+          let statusPill = `<span class="mh-status idle">未开始</span>`
+          if (m.result) statusPill = `<span class="mh-status win">${escHtml(winnerName || m.result)} 胜出</span>`
+          else if (isActive && statusData.running) statusPill = `<span class="mh-status live">进行中</span>`
+          else if (m.latest > 0) statusPill = `<span class="mh-status idle">已暂停</span>`
 
           const seatsHtml = seats
             .map((seat) => {
@@ -1099,11 +1140,10 @@ function renderMatchesModal() {
               return `
                 <div class="mh-seat ${isWinner ? 'is-winner' : ''} ${isKo ? 'is-ko' : ''}">
                   <div class="mh-seat-top">
-                    <i class="mh-seat-dot" style="background:${SEAT_COLORS[seat] || '#38bdf8'}"></i>
-                    <span class="mh-seat-key">${seat}</span>
-                    ${key === 'local' ? '<span>⚡</span>' : modelLogoSvg(lbl)}
+                    <span class="seat-id" style="--seat-color:${SEAT_COLORS[seat]}">${seat}</span>
+                    ${key === 'local' ? '' : modelLogoSvg(lbl)}
                     <span class="mh-seat-name" title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
-                    ${isWinner ? '<span class="mh-crown" title="冠军">👑</span>' : ''}
+
                   </div>
                   <div class="mh-seat-stats">${statsText}${koTag}</div>
                 </div>`
@@ -1111,16 +1151,16 @@ function renderMatchesModal() {
             .join('')
 
           const replayBtn =
-            m.latest > 0
-              ? `<button class="ar-btn primary" data-replay="${m.id}">▶ 回放</button>`
+            m.latest > 0 && (isActive || !statusData.spectator)
+              ? `<button class="ar-btn primary" data-replay="${m.id}">回放</button>`
               : ''
           const resumeBtn =
-            !m.result && !statusData.spectator
-              ? `<button class="ar-btn" data-resume="${m.id}">▶ 继续</button>`
-              : ''
+            !m.result && !statusData.spectator ? `<button class="ar-btn" data-resume="${m.id}">继续</button>` : ''
           const selectBtn = isActive
             ? `<button class="ar-btn" disabled>当前</button>`
-            : `<button class="ar-btn" data-select="${m.id}">查看</button>`
+            : statusData.spectator
+              ? ''
+              : `<button class="ar-btn" data-select="${m.id}">查看</button>`
           const delBtn = !statusData.spectator
             ? `<button class="ar-btn danger" data-del="${m.id}" title="删除此对局">删除</button>`
             : ''
@@ -1269,7 +1309,8 @@ async function startReplay() {
 // Events
 document.getElementById('btn-rail').onclick = () => setRail(!shell.classList.contains('rail-collapsed'))
 document.getElementById('btn-rail-close').onclick = () => setRail(true)
-document.getElementById('btn-rail-tab').onclick = () => setRail(false)
+document.getElementById('rail-shade').onclick = () => setRail(true)
+document.getElementById('btn-rules').onclick = () => (document.getElementById('rules-modal').hidden = false)
 document.getElementById('btn-usage').onclick = () =>
   usageModal.open({
     match: currentMatch(),
@@ -1285,7 +1326,18 @@ document.getElementById('btn-start-match').onclick = async () => {
   stopReplay()
   const models = {}
   ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
-  await apiPost({ action: 'new', models, seed: draftSeed, count: draftCount, max_turns: 120 })
+  const submit = document.getElementById('btn-start-match')
+  submit.disabled = true
+  try {
+    await apiPost({ action: 'new', models, seed: draftSeed, count: draftCount, max_turns: 120 })
+  } catch (e) {
+    const error = document.getElementById('setup-error')
+    error.hidden = false
+    error.textContent = e.message
+    return
+  } finally {
+    submit.disabled = false
+  }
   document.getElementById('new-modal').hidden = true
   followLive = true
   await poll()
@@ -1298,17 +1350,18 @@ document.getElementById('btn-play').onclick = async () => {
     stopReplay()
     return
   }
-  if (m?.result || (!followLive && viewTurn < latest)) {
+  if (statusData.spectator || m?.result || (!followLive && viewTurn < latest)) {
     await startReplay()
     return
   }
-  await apiPost({ action: statusData.running ? 'pause' : 'play' })
+  followLive = true
+  await apiPost({ action: statusData.running ? 'pause' : 'play' }).catch((e) => alert(e.message))
   await poll()
 }
 document.getElementById('btn-step').onclick = async () => {
   const m = currentMatch()
   const latest = m?.latest || 0
-  if (m?.result || (!followLive && viewTurn < latest)) {
+  if (statusData.spectator || m?.result || (!followLive && viewTurn < latest)) {
     stopReplay()
     followLive = false
     viewTurn = Math.min(latest, viewTurn + 1)
@@ -1316,7 +1369,7 @@ document.getElementById('btn-step').onclick = async () => {
     return
   }
   followLive = true
-  await apiPost({ action: 'step' })
+  await apiPost({ action: 'step' }).catch((e) => alert(e.message))
   await poll()
 }
 document.getElementById('btn-first').onclick = async () => {
@@ -1338,7 +1391,8 @@ document.getElementById('btn-live').onclick = async () => {
   await ensureFrame(viewTurn)
 }
 document.getElementById('scrub').oninput = async (e) => {
-  const requested = Number(e.target.value)
+  const requested = Math.min(Number(e.target.value), currentMatch()?.latest || 0)
+  e.target.value = String(requested)
   stopReplay()
   followLive = false
   viewTurn = requested
@@ -1354,7 +1408,7 @@ document.getElementById('btn-speed').onclick = async () => {
     scheduleReplayTick()
   }
   if (!currentMatch()?.result && !statusData.spectator) {
-    await apiPost({ action: 'speed', speed: next })
+    await apiPost({ action: 'speed', speed: next }).catch((e) => alert(e.message))
     await poll()
   }
 }
@@ -1384,7 +1438,7 @@ document.getElementById('rail-list').addEventListener('click', (e) => {
     return
   }
   const card = e.target.closest('.seat-card')
-  if (card) openThoughtHistory(card.dataset.seat)
+  if (card && !window.getSelection()?.toString()) openThoughtHistory(card.dataset.seat)
 })
 
 document.querySelectorAll('[data-close]').forEach((btn) => {
@@ -1396,11 +1450,62 @@ document.querySelectorAll('.ar-modal').forEach((m) => {
   })
 })
 
-window.addEventListener('resize', resizeCanvas)
-resizeCanvas()
+const fullscreen = document.getElementById('btn-fullscreen')
+function updateScreenMode() {
+  const expanded = !!document.fullscreenElement || shell.classList.contains('focused')
+  fullscreen.title = expanded ? '退出全屏' : '全屏'
+  fullscreen.setAttribute('aria-label', fullscreen.title)
+  fullscreen.setAttribute('aria-pressed', String(expanded))
+}
+fullscreen.onclick = async () => {
+  if (document.fullscreenElement) return document.exitFullscreen()
+  if (!shell.classList.contains('focused') && document.fullscreenEnabled) {
+    try {
+      await document.documentElement.requestFullscreen()
+      return
+    } catch {
+      // Some embedded browsers advertise fullscreen but refuse the request.
+    }
+  }
+  shell.classList.toggle('focused')
+  updateScreenMode()
+}
+document.addEventListener('fullscreenchange', updateScreenMode)
+
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey) return
+  const modal = [...document.querySelectorAll('.ar-modal:not([hidden])')].pop()
+  if (modal) {
+    if (e.key === 'Escape') modal.querySelector('.ar-modal-close')?.click()
+    return
+  }
+  if (e.key === 'Escape' && shell.classList.contains('focused')) {
+    fullscreen.click()
+    return
+  }
+  if (compact.matches && !shell.classList.contains('rail-collapsed')) {
+    if (e.key === 'Escape') setRail(true)
+    return
+  }
+  if (e.target.closest('input,select,textarea') || (e.key === ' ' && e.target.closest('button,a'))) return
+  const id = { ArrowLeft: 'btn-prev', ArrowRight: 'btn-step', ' ': 'btn-play' }[e.key]
+  if (id) {
+    e.preventDefault()
+    if (!e.repeat) document.getElementById(id).click()
+  }
+})
+
+new ResizeObserver(resizeCanvas).observe(canvas)
+reduceMotion.addEventListener('change', () => {
+  if (reduceMotion.matches) turnAnim = null
+  dirty = true
+})
 
 function raf(now) {
-  drawStage(now)
+  if (dirty || turnAnim || (!reduceMotion.matches && cast.some(Boolean))) {
+    drawStage(now)
+    dirty = false
+  }
   requestAnimationFrame(raf)
 }
 requestAnimationFrame(raf)

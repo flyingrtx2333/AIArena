@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
 from games.tetris.engine import board_ascii, board_metrics, legal_placements
@@ -83,7 +83,46 @@ def choose_heuristic(board, piece_type, pending_garbage=0):
     return {"rot": best["rot"], "x": best["x"], "plan": plan, "taunt": taunt}, thought
 
 
-def _build_prompt(state, seat, piece_type, next_pieces, candidates):
+def _short_model(key):
+    if not key or key == "local":
+        return "本地启发式"
+    name = key.split("|", 1)[-1]
+    if ":" in name:
+        name = name.split(":", 1)[-1]
+    if "/" in name:
+        name = name.rsplit("/", 1)[-1]
+    return name
+
+
+def _extract_usage_tokens(usage):
+    usage = usage or {}
+    in_tok = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
+    out_tok = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
+    out_details = usage.get("completion_tokens_details") or {}
+    reason_tok = out_details.get("reasoning_tokens") if isinstance(out_details.get("reasoning_tokens"), int) else None
+    in_details = usage.get("prompt_tokens_details") or {}
+    cached_tok = in_details.get("cached_tokens") if isinstance(in_details.get("cached_tokens"), int) else (
+        usage.get("prompt_cache_hit_tokens") if isinstance(usage.get("prompt_cache_hit_tokens"), int) else None
+    )
+    return in_tok, out_tok, reason_tok, cached_tok
+
+
+def _build_system_prompt(state, seat, models=None):
+    self_name = _short_model((models or {}).get(seat, "local"))
+    opp_names = [
+        f"{_short_model((models or {}).get(s, 'local'))}({s}号)"
+        for s in state["seats"]
+        if s != seat
+    ]
+    return (
+        f"你是俄罗斯方块竞技场 {seat} 号选手（模型：{self_name}），对手：{', '.join(opp_names) or '无'}。\n"
+        "规则：消2/3/4行发1/2/4排干扰行（连击+1）；未消行时待压底干扰行从底部顶起。\n"
+        "候选格式：编号:r旋转x列 消 高 洞 崎 分。\n"
+        '快速街机对战：极简思考（50字内），直接输出单行JSON：{"choice":编号,"plan":"10字内策略","taunt":"10字内挑衅/回怼，用模型名称呼对手"}。'
+    )
+
+
+def _build_user_prompt(state, seat, piece_type, next_pieces, candidates, models=None):
     p = state["players"][seat]
     heights, max_h, _, holes, bump = board_metrics(p["board"])
     opps = []
@@ -91,29 +130,34 @@ def _build_prompt(state, seat, piece_type, next_pieces, candidates):
         if s == seat:
             continue
         op = state["players"][s]
+        opp_name = _short_model((models or {}).get(s, "local"))
         _, omh, _, _, _ = board_metrics(op["board"])
-        st = f"存活 最高{omh} 分{op['score']} 待压底干扰行{op['garbage_pending']}" if op["alive"] else "已淘汰"
+        st = f"活 高{omh} 分{op['score']} 待{op['garbage_pending']}" if op["alive"] else "淘汰"
         if op["alive"] and op.get("taunt"):
-            st += f' 喊话:「{op["taunt"]}」'
-        opps.append(f"- {s}: {st}")
+            st += f' 喊:「{op["taunt"]}」'
+        opps.append(f"{opp_name}({s}):{st}")
     cand_lines = [
-        f"{idx}: 旋{c['rot']} 列{c['x']} -> 消{c['lines_cleared']}行 | 最高{c['max_height']} 空洞{c['holes']} 崎岖{c['bumpiness']} 评分{c['score_heuristic']}"
+        f"{idx}:r{c['rot']}x{c['x']} 消{c['lines_cleared']} 高{c['max_height']} 洞{c['holes']} 崎{c['bumpiness']} 分{c['score_heuristic']}"
         for idx, c in enumerate(candidates)
     ]
     return (
-        f"你是俄罗斯方块竞技场中的 {seat} 号 AI。请用中文简洁思考（控制在 150 字以内），"
-        f"然后仅输出一个 JSON 对象：{{\"choice\": 编号, \"plan\": \"12字内策略\", \"taunt\": \"挑衅或回怼对手(12字内)\"}}。\n"
-        f"规则：消2/3/4行向对手发送1/2/4排底部干扰行，连击额外+1；若本回合未消行，待压底干扰行将从底部顶起。\n"
-        f"回合 {state['turn'] + 1}/{state['max_turns']} | 当前方块: {piece_type} | 后续: {' '.join(next_pieces)}\n"
-        f"我方状态: 积分{p['score']} 消行{p['lines']} 连击{p['combo']} 待压底干扰行{p['garbage_pending']} 最高{max_h} 空洞{holes} 崎岖{bump}\n"
-        f"各列高度: {heights}\n"
-        f"盘面顶视:\n{board_ascii(p['board'])}\n"
-        f"对手状态:\n" + ("\n".join(opps) or "无") + "\n"
-        f"候选落点（选编号 0-{len(candidates) - 1}）：\n" + "\n".join(cand_lines)
+        f"T{state['turn'] + 1}/{state['max_turns']} 块:{piece_type} 下:{''.join(next_pieces)}\n"
+        f"我:分{p['score']} 消{p['lines']} 连{p['combo']} 待{p['garbage_pending']} 高{max_h} 洞{holes} 崎{bump} 列{heights}\n"
+        f"{board_ascii(p['board'], top_rows=6)}\n"
+        f"敌:" + " | ".join(opps) + "\n"
+        f"选0-{len(candidates) - 1}:\n" + "\n".join(cand_lines)
     )
 
 
-def _decide_seat(state, seat, model_key, publish=None):
+def _build_prompt(state, seat, piece_type, next_pieces, candidates, models=None):
+    return (
+        _build_system_prompt(state, seat, models=models)
+        + "\n"
+        + _build_user_prompt(state, seat, piece_type, next_pieces, candidates, models=models)
+    )
+
+
+def _decide_seat(state, seat, model_key, publish=None, models=None):
     p = state["players"][seat]
     turn_idx = state["turn"]
     queue = state["queue"]
@@ -134,10 +178,11 @@ def _decide_seat(state, seat, model_key, publish=None):
             "input_tokens": None,
             "output_tokens": None,
             "reasoning_tokens": None,
+            "cached_tokens": None,
         }
 
     options = legal_placements(p["board"], piece_type)
-    candidates = _select_candidates(options, 12)
+    candidates = _select_candidates(options, 6)
     if not candidates:
         act = {"rot": 0, "x": 0, "plan": "无合法落点", "taunt": ""}
         return {
@@ -151,10 +196,15 @@ def _decide_seat(state, seat, model_key, publish=None):
             "input_tokens": None,
             "output_tokens": None,
             "reasoning_tokens": None,
+            "cached_tokens": None,
         }
 
     platform, model = model_key.split("|", 1)
-    prompt = _build_prompt(state, seat, piece_type, next_pieces, candidates)
+    sys_prompt = _build_system_prompt(state, seat, models=models)
+    user_prompt = _build_user_prompt(state, seat, piece_type, next_pieces, candidates, models=models)
+    opts = connections.settings(platform, model)
+    arcade_pref = dict(opts, mode="off") if opts["mode"] == "auto" else dict(opts)
+    limit = min(opts["budget"], 256) if arcade_pref["mode"] == "off" else opts["budget"]
     latest_stream = [""]
 
     def on_chunk(text):
@@ -165,7 +215,17 @@ def _decide_seat(state, seat, model_key, publish=None):
     try:
         token = connections.token_for(platform, "")
         text, usage = connections.chat(
-            platform, token, model, prompt, None, None, on_chunk if publish else None
+            platform,
+            token,
+            model,
+            "",
+            limit,
+            arcade_pref,
+            on_chunk if publish else None,
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
         )
         parsed = _extract_json(text) or {}
         choice = parsed.get("choice")
@@ -185,10 +245,7 @@ def _decide_seat(state, seat, model_key, publish=None):
         if not raw_thought and latest_stream[0] and not latest_stream[0].lstrip().startswith("{"):
             raw_thought = latest_stream[0].strip()
         thought = raw_thought or act["plan"]
-        in_tok = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
-        out_tok = usage.get("completion_tokens") if isinstance(usage.get("completion_tokens"), int) else None
-        details = usage.get("completion_tokens_details") or {}
-        reason_tok = details.get("reasoning_tokens") if isinstance(details.get("reasoning_tokens"), int) else None
+        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(usage)
         return {
             "seat": seat,
             "model": model_key,
@@ -200,9 +257,11 @@ def _decide_seat(state, seat, model_key, publish=None):
             "input_tokens": in_tok,
             "output_tokens": out_tok,
             "reasoning_tokens": reason_tok,
+            "cached_tokens": cached_tok,
         }
     except Exception as exc:  # noqa: BLE001 - fallback cleanly and report error
         fallback, fb_thought = choose_heuristic(p["board"], piece_type, p["garbage_pending"])
+        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(getattr(exc, "usage", None))
         return {
             "seat": seat,
             "model": model_key,
@@ -211,13 +270,14 @@ def _decide_seat(state, seat, model_key, publish=None):
             "response": "",
             "failed": f"{type(exc).__name__}: {str(exc)[:120]}",
             "seconds": round(time.monotonic() - start, 2),
-            "input_tokens": None,
-            "output_tokens": None,
-            "reasoning_tokens": None,
+            "input_tokens": in_tok,
+            "output_tokens": out_tok,
+            "reasoning_tokens": reason_tok,
+            "cached_tokens": cached_tok,
         }
 
 
-def decide_turn(state, config, publish=None):
+def decide_turn(state, config, publish=None, on_ready=None):
     """Run all alive players' decisions in parallel."""
     models = (config or {}).get("models") or {}
     alive_seats = [s for s in state["seats"] if state["players"][s]["alive"]]
@@ -226,9 +286,12 @@ def decide_turn(state, config, publish=None):
         return results
     with ThreadPoolExecutor(max_workers=min(4, len(alive_seats))) as pool:
         futs = {
-            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish): s
+            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish, models): s
             for s in alive_seats
         }
-        for fut, s in futs.items():
+        for fut in as_completed(futs):
+            s = futs[fut]
             results[s] = fut.result()
-    return results
+            if on_ready:
+                on_ready(s, results[s])
+    return {s: results[s] for s in alive_seats}

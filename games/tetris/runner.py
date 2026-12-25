@@ -72,7 +72,7 @@ class TetrisManager:
             """
         )
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
-        for col in ("input_tokens", "output_tokens", "reasoning_tokens"):
+        for col in ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens"):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
         self.db.commit()
@@ -113,6 +113,7 @@ class TetrisManager:
                    COALESCE(SUM(input_tokens), 0),
                    COALESCE(SUM(output_tokens), 0),
                    COALESCE(SUM(reasoning_tokens), 0),
+                   COALESCE(SUM(cached_tokens), 0),
                    SUM(CASE WHEN model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL) THEN 1 ELSE 0 END),
                    COALESCE(SUM(seconds), 0)
             FROM calls GROUP BY match_id
@@ -125,9 +126,10 @@ class TetrisManager:
                 "input": r[3],
                 "output": r[4],
                 "reasoning": r[5],
+                "cached": r[6],
                 "tokens": r[3] + r[4],
-                "missing": r[6] or 0,
-                "seconds": round(r[7] or 0, 2),
+                "missing": r[7] or 0,
+                "seconds": round(r[8] or 0, 2),
             }
             for r in usage_rows
         }
@@ -137,6 +139,7 @@ class TetrisManager:
             "input": 0,
             "output": 0,
             "reasoning": 0,
+            "cached": 0,
             "tokens": 0,
             "missing": 0,
             "seconds": 0,
@@ -224,7 +227,7 @@ class TetrisManager:
     def calls(self, mid, after=0):
         with self.lock:
             rows = self.db.execute(
-                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
+                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
                 (mid, after),
             ).fetchall()
             return [
@@ -241,6 +244,7 @@ class TetrisManager:
                     "input_tokens": r[9],
                     "output_tokens": r[10],
                     "reasoning_tokens": r[11],
+                    "cached_tokens": r[12],
                 }
                 for r in rows
             ]
@@ -250,6 +254,7 @@ class TetrisManager:
             data = {
                 "running": self.status["running"],
                 "busy": self.status["busy"],
+                "elapsed": int(time.monotonic() - self.turn_start) if self.status["busy"] else 0,
                 "error": self.status["error"],
                 "speed": self.status["speed"],
                 "streams": dict(self.status["streams"]),
@@ -362,21 +367,27 @@ class TetrisManager:
                         (mid, m["latest"]),
                     ).fetchone()[0]
                 )
+                self.turn_start = time.monotonic()
                 self.status["busy"] = True
                 self.status["streams"] = {}
 
-            def publish(seat, thought):
+            def publish(seat, thought, **details):
                 with self.lock:
                     if self.active_id() == mid:
                         self.status["streams"][seat] = {
                             "seat": seat,
                             "turn": cur["turn"] + 1,
                             "thought": thought,
+                            **details,
                         }
 
-            start = time.monotonic()
+            def ready(seat, decision):
+                publish(seat, decision["thought"], ready=True,
+                        failed=bool(decision["failed"]), seconds=decision["seconds"])
+
+            start = self.turn_start
             try:
-                decisions = decide_turn(cur, m["config"], publish=publish)
+                decisions = decide_turn(cur, m["config"], publish=publish, on_ready=ready)
                 actions = {s: d["action"] for s, d in decisions.items()}
                 nxt, events = step_turn(cur, actions)
                 now = int(time.time())
@@ -392,7 +403,7 @@ class TetrisManager:
                     )
                     for s, d in decisions.items():
                         self.db.execute(
-                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (
                                 mid,
                                 nxt["turn"],
@@ -406,6 +417,7 @@ class TetrisManager:
                                 d.get("input_tokens"),
                                 d.get("output_tokens"),
                                 d.get("reasoning_tokens"),
+                                d.get("cached_tokens"),
                             ),
                         )
                     self.db.execute(

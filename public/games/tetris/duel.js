@@ -76,6 +76,11 @@ function speech(ctx, text, cx, bottom, width) {
     line += ch
   }
   lines.push(line)
+  const maxLines = Math.max(1, Math.floor((bottom - 20) / 20))
+  if (lines.length > maxLines) {
+    lines.length = maxLines
+    lines[maxLines - 1] = lines[maxLines - 1].slice(0, -1) + '…'
+  }
   const h = 18 + lines.length * 20
   const w = Math.min(width, 26 + Math.max(...lines.map(s => ctx.measureText(s).width)))
   ctx.fillStyle = '#f6f8ff'
@@ -98,7 +103,7 @@ export function drawDuelist(ctx, actor, pose, text, cx, cy, space, height, now, 
   const beat = reduced.matches ? 0 : Math.sin(Math.PI * Math.max(0, (progress - 0.55) / 0.45))
   const width = Math.min(space - 8, height * 0.44, 340)
   const h = width * 1.46
-  const top = Math.max(122, cy - h / 2) + 3 * Math.sin(t * 2 + cx / 120) +
+  const top = Math.max(text ? 122 : 0, cy - h / 2) + 3 * Math.sin(t * 2 + cx / 120) +
     (pose === 2 || pose === 3 ? -13 : pose === 5 ? 9 : -2) * beat
   const row = Math.floor(pose / 3)
   const x = actor.cuts[row][pose % 3]

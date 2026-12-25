@@ -3,73 +3,193 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#050506" />
     <link rel="icon" href="/mark.svg" />
     <title>方块对决 · TETRIS ARENA</title>
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/games/tetris/tetris.css" />
   </head>
   <body>
-    <div class="arena-shell" id="shell">
-      <header class="arena-bar">
-        <div class="bar-left">
-          <a class="back-hub" href="/">← 大厅</a>
-          <button class="ar-btn ghost" id="btn-rail" title="收起/展开侧栏">☰ AI 席位</button>
-          <div class="game-brand">
-            <span class="game-brand-dot"></span>
-            <span>方块对决</span>
-            <small>TETRIS ARENA</small>
+    <div class="theater" id="shell">
+      <header class="topbar">
+        <div class="identity">
+          <a href="/" class="back" aria-label="返回大厅" title="返回大厅">
+            <svg viewBox="0 0 24 24"><path d="m14 5-7 7 7 7" /></svg><span>大厅</span>
+          </a>
+          <h1>
+            <svg viewBox="0 0 30 20" fill="currentColor" aria-hidden="true">
+              <rect width="9" height="9" rx="1.6" x="10.5" fill="#8c83ff" />
+              <rect width="9" height="9" rx="1.6" y="10.5" fill="#47d9f4" />
+              <rect width="9" height="9" rx="1.6" x="10.5" y="10.5" fill="#54e2b7" />
+              <rect width="9" height="9" rx="1.6" x="21" y="10.5" fill="#ff9562" />
+            </svg>
+            方块对决
+          </h1>
+        </div>
+        <nav aria-label="对局管理">
+          <button id="btn-usage" aria-label="AI 用量" title="AI 用量" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24"><path d="M4 19v-5m5 5V9m6 10V4m5 15v-8" /></svg><span>AI 用量</span>
+          </button>
+          <button id="btn-providers" aria-label="模型中心" title="模型中心" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24">
+              <path d="M2 6h5m4 0h11M2 17h11m4 0h5" />
+              <circle cx="9" cy="6" r="2.3" />
+              <circle cx="15" cy="17" r="2.3" /></svg
+            ><span>模型中心</span>
+          </button>
+          <button id="btn-matches" aria-label="历史对局" title="历史对局" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.7 7.6M3 4v7h6m3-4v5l3 2" /></svg
+            ><span>历史对局</span>
+          </button>
+          <button id="btn-new" class="primary" aria-label="新建对局" title="新建对局" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg><span>新建对局</span>
+          </button>
+        </nav>
+      </header>
+      <main class="stage">
+        <div class="match-bar">
+          <div class="match-name"><b id="format"></b><span id="match-id"></span></div>
+          <div id="queue">
+            <span>接下来</span>
+            <div id="next-pieces"></div>
+          </div>
+          <div id="banner" hidden role="status">
+            <svg viewBox="0 0 24 24">
+              <path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2v2a5 5 0 0 0 5 5m11-7h4v2a5 5 0 0 1-5 5m-5 3v5m-4 1h8" />
+            </svg>
+            <b></b>
+          </div>
+          <div class="match-actions">
+            <button id="btn-rules" title="对战规则" aria-label="对战规则" aria-haspopup="dialog">
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9.5" />
+                <path d="M9 9a3 3 0 1 1 4.65 2.5C12.4 12.4 12 12.7 12 14m0 3h.01" /></svg
+              ><span>规则</span>
+            </button>
+            <button id="btn-rail" title="展开 AI 思考" aria-label="展开 AI 思考" aria-controls="insights">
+              <svg viewBox="0 0 24 24">
+                <rect x="2" y="4" width="20" height="16" rx="3" />
+                <path d="M15 4v16" /></svg
+              ><span>AI 思考</span>
+            </button>
           </div>
         </div>
-        <div class="bar-right">
-          <button class="ar-btn" id="btn-usage" title="AI 调用与 Token 消耗">AI 用量</button>
-          <button class="ar-btn" id="btn-providers">模型中心</button>
-          <button class="ar-btn" id="btn-matches">历史对局</button>
-          <button class="ar-btn primary" id="btn-new">新建对局</button>
+        <div class="arena-error" role="alert" id="err-bar" hidden></div>
+        <div id="field">
+          <canvas id="tetris-canvas" aria-label="方块对战舞台"></canvas>
+          <div id="lineup"></div>
         </div>
-      </header>
-
-      <aside class="arena-rail" aria-label="AI 选手">
-        <div class="rail-head">
-          <span>AI 选手与实时思考</span>
-          <button class="rail-close" id="btn-rail-close" title="收起">«</button>
-        </div>
-        <div class="rail-list" id="rail-list"></div>
-      </aside>
-      <button class="rail-expand-tab" id="btn-rail-tab" title="展开侧栏">›</button>
-
-      <main class="arena-stage">
-        <div class="arena-banner" id="banner" hidden></div>
-        <div class="arena-error" id="err-bar" hidden></div>
-        <canvas id="tetris-canvas" aria-label="俄罗斯方块对战舞台"></canvas>
       </main>
-
-      <footer class="arena-foot">
-        <div class="foot-turn">
-          <b id="turn-label">回合 0 / 120</b>
-          <span id="state-label">就绪</span>
+      <button id="rail-shade" aria-label="关闭侧栏" tabindex="-1"></button>
+      <aside id="insights" aria-label="选手决策">
+        <div class="insight-heading">
+          <h2>
+            <svg viewBox="0 0 24 24"><path d="M2 12h3l3-8 4 16 4-12 2 4h4" /></svg>AI 思考
+          </h2>
+          <button id="btn-rail-close" title="收起侧栏" aria-label="收起侧栏">
+            <svg viewBox="0 0 24 24">
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <path d="M15 4v16m-8-11 3 3-3 3" />
+            </svg>
+          </button>
         </div>
-        <div class="foot-controls">
-          <button class="foot-btn" id="btn-first" title="回到开局">⏮</button>
-          <button class="foot-btn" id="btn-prev" title="上一回合">◀</button>
-          <button class="foot-btn play" id="btn-play" title="播放/暂停">▶</button>
-          <button class="foot-btn" id="btn-step" title="单步推进">⏭</button>
-          <button class="foot-btn" id="btn-live" title="最新回合">⇥</button>
+        <div id="rail-list"></div>
+      </aside>
+      <footer class="player">
+        <input id="scrub" type="range" min="0" max="0" value="0" aria-label="回合进度" />
+        <div class="readout"><b id="turn-label">回合 0 / 120</b><span id="state-label">连接中</span></div>
+        <div class="transport">
+          <button id="btn-first" title="回到开局" aria-label="回到开局">
+            <svg viewBox="0 0 24 24"><path d="M5 5v14m14-1L9 12l10-6z" /></svg>
+          </button>
+          <button id="btn-prev" title="上一回合 (←)" aria-label="上一回合">
+            <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg>
+          </button>
+          <button id="btn-play" title="播放 (空格)" aria-label="播放">
+            <svg viewBox="0 0 24 24">
+              <path class="play" d="M7 4.8a1 1 0 0 1 1.55-.85l11 7.2a1 1 0 0 1 0 1.7l-11 7.2A1 1 0 0 1 7 19.2z" />
+              <path class="pause" d="M6 5h4v14H6zm8 0h4v14h-4z" />
+            </svg>
+          </button>
+          <button id="btn-step" title="下一回合 (→)" aria-label="下一回合">
+            <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg>
+          </button>
+          <button id="btn-live" title="最新回合" aria-label="最新回合">
+            <svg viewBox="0 0 24 24"><path d="M19 5v14M5 6l10 6-10 6z" /></svg>
+          </button>
         </div>
-        <input class="foot-scrub" id="scrub" type="range" min="0" max="0" value="0" />
-        <button class="foot-speed" id="btn-speed">1×</button>
+        <div class="options">
+          <button id="btn-speed" title="切换播放速度">1×</button>
+          <button id="btn-fullscreen" title="全屏" aria-label="全屏" aria-pressed="false">
+            <svg viewBox="0 0 24 24">
+              <path class="expand" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" />
+              <path class="shrink" d="M4 9h5V4m5 0v5h5M9 20v-5H4m15 0h-5v5" />
+            </svg>
+          </button>
+        </div>
       </footer>
+    </div>
+
+    <div class="ar-modal" id="rules-modal" hidden role="dialog" aria-modal="true" aria-label="对战规则">
+      <div class="ar-modal-card narrow">
+        <div class="ar-modal-head">
+          <h3>对战规则</h3>
+          <button class="ar-modal-close" data-close="rules-modal" aria-label="关闭">×</button>
+        </div>
+        <div class="ar-modal-body">
+          <p>所有选手共用同一串方块，每回合各落一块。无法落子或被干扰行顶出棋盘即淘汰。</p>
+          <table>
+            <thead>
+              <tr>
+                <th>消行</th>
+                <th>0</th>
+                <th>1</th>
+                <th>2</th>
+                <th>3</th>
+                <th>4</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>得分</th>
+                <td>10</td>
+                <td>100</td>
+                <td>300</td>
+                <td>500</td>
+                <td>800</td>
+              </tr>
+              <tr>
+                <th>干扰行</th>
+                <td>0</td>
+                <td>0</td>
+                <td>1</td>
+                <td>2</td>
+                <td>4</td>
+              </tr>
+            </tbody>
+          </table>
+          <p>
+            连续消行时，从第二次起每多一连加 50 分，每次多发 1
+            行干扰。攻击优先抵消自身待接收的干扰行，余量发给对手。
+          </p>
+          <p>
+            未消行时，待接收的干扰行从底部升起，每回合最多 4
+            行。最后一名存活者获胜。到达回合上限时，存活者按得分、消行数决胜。
+          </p>
+        </div>
+      </div>
     </div>
 
     <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建方块对局">
       <div class="ar-modal-card narrow">
         <div class="ar-modal-head">
           <h3>新建方块对决</h3>
-          <button class="ar-modal-close" data-close="new-modal">×</button>
+          <button class="ar-modal-close" aria-label="关闭" data-close="new-modal">×</button>
         </div>
         <div class="ar-modal-body" id="new-body"></div>
         <div class="ar-modal-foot">
           <button class="ar-btn" data-close="new-modal">取消</button>
-          <button class="ar-btn primary" id="btn-start-match">开战</button>
+          <button class="ar-btn primary" id="btn-start-match">开始对局</button>
         </div>
       </div>
     </div>
@@ -78,7 +198,7 @@
       <div class="ar-modal-card">
         <div class="ar-modal-head">
           <h3 id="thought-title">思考记录</h3>
-          <button class="ar-modal-close" data-close="thought-modal">×</button>
+          <button class="ar-modal-close" aria-label="关闭" data-close="thought-modal">×</button>
         </div>
         <div class="ar-modal-body" id="thought-body"></div>
       </div>
@@ -88,7 +208,7 @@
       <div class="ar-modal-card wide">
         <div class="ar-modal-head">
           <h3>历史对局</h3>
-          <button class="ar-modal-close" data-close="matches-modal">×</button>
+          <button class="ar-modal-close" aria-label="关闭" data-close="matches-modal">×</button>
         </div>
         <div class="ar-modal-body" id="matches-body"></div>
       </div>
