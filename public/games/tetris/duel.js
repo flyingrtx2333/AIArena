@@ -1,10 +1,38 @@
 import { matchModelBrand } from '/logos.js'
 
 // Portrait sheets in reading order: idle, thinking, cheering, attacking, hit, defeated.
-// The lower row is offset slightly from the upper one on each sheet.
+// Boundaries between columns on the 1254px sheets vary with hair and gestures.
+function sheet(color, a = 418, b = 836, c = 418, d = 836) {
+  return { color, cuts: [[0, a, b, 1254], [0, c, d, 1254]] }
+}
+
 const portraits = {
-  deepseek: { color: '#70baff', cuts: [[0, 419, 831, 1254], [0, 442, 834, 1254]] },
-  claude: { color: '#ffa965', cuts: [[0, 432, 831, 1254], [0, 432, 840, 1254]] },
+  deepseek: sheet('#70baff', 419, 831, 442, 834),
+  claude: sheet('#ffa965', 432, 831, 432, 840),
+  doubao: sheet('#ff6759', 418, 836, 445),
+  qwen: sheet('#a783ff'),
+  gemini: sheet('#ac9dff', 418, 832, 445, 837),
+  openai: sheet('#e5dcff'),
+  minimax: sheet('#ff719f'),
+  grok: sheet('#ffb064', 418, 836, 428),
+  hunyuan: sheet('#54e9bb'),
+  nvidia: sheet('#a5e348', 418, 836, 430),
+  meta: sheet('#629eff', 418, 836, 440),
+  mistral: sheet('#ff9035', 418, 836, 448),
+  kimi: sheet('#7697ff', 418, 836, 430),
+  baichuan: sheet('#46cfcc'),
+  yi: sheet('#ef9b73', 418, 836, 461, 851),
+  stepfun: sheet('#9790ff', 418, 836, 460),
+  zhipu: sheet('#62c2ff', 418, 836, 418, 840),
+  // The raised elbow and the next portrait's curls overlap horizontally.
+  cohere: { ...sheet('#65e3c7', 418, 836, 418), elbow: true },
+}
+
+function portraitName(key) {
+  const id = String(key || '').split('|').pop().trim().toLowerCase()
+  if (Object.hasOwn(portraits, id)) return id
+  if (/^(gpt|chatgpt)\b/.test(id)) return 'openai'
+  return matchModelBrand(id)
 }
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -13,14 +41,14 @@ export function duelCast(seats, models, labels) {
   const local = seats.every(s => models[s] === 'local')
   return seats.map((s, i) => {
     const key = models[s]
-    const name = local ? ['deepseek', 'claude'][i] : matchModelBrand(key) || matchModelBrand(labels[key])
+    const name = local ? ['deepseek', 'claude'][i] : portraitName(key) || portraitName(labels[key])
     const actor = portraits[name]
     if (!actor) return null
     if (!actor.image) {
       actor.image = new Image()
       actor.image.src = new URL('./' + name + '.webp', import.meta.url).href
     }
-    return { ...actor, flip: (name === 'deepseek') !== (i === 0) }
+    return { ...actor, flip: (name === 'claude') !== (i === 1) }
   })
 }
 
@@ -84,7 +112,22 @@ export function drawDuelist(ctx, actor, pose, text, cx, cy, space, height, now, 
   ctx.save()
   ctx.translate(cx + (pose === 4 ? 5 * beat * Math.sin(progress * 34) : 0), top)
   if (actor.flip) ctx.scale(-1, 1)
-  ctx.drawImage(actor.image, x + 1, row * 627 + 1, sw - 2, 624, -width / 2, 0, width, h)
+  if (actor.elbow && (pose === 3 || pose === 4)) {
+    ctx.scale(width / 448, h / 627)
+    ctx.translate(-x - sw / 2, -627)
+    const edge = pose === 3 ? 0 : 836
+    ctx.beginPath()
+    ctx.moveTo(edge, 627)
+    ctx.lineTo(418, 627)
+    ctx.lineTo(418, 990)
+    ctx.lineTo(444, 1036)
+    ctx.lineTo(444, 1254)
+    ctx.lineTo(edge, 1254)
+    ctx.clip()
+    ctx.drawImage(actor.image, 0, 0)
+  } else {
+    ctx.drawImage(actor.image, x + 1, row * 627 + 1, sw - 2, 624, -width / 2, 0, width, h)
+  }
   ctx.restore()
   if (text) speech(ctx, text, cx, top - 14, space - 6)
   ctx.restore()
