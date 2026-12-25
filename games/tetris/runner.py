@@ -71,6 +71,7 @@ class TetrisManager:
             );
             """
         )
+        self.db.execute("CREATE INDEX IF NOT EXISTS calls_match_turn ON calls(match_id,turn)")
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
         for col in ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens"):
             if col not in cols:
@@ -350,6 +351,26 @@ class TetrisManager:
                 raise ValueError("未知操作")
             self.lock.notify_all()
 
+    def previous_turn(self, mid, turn, models):
+        """Only completed public results, including after resuming a saved match."""
+        if not turn or all(key == "local" for key in models.values()):
+            return {}
+        row = self.db.execute(
+            "SELECT state FROM frames WHERE match_id=? AND turn=?", (mid, turn - 1)
+        ).fetchone()
+        before = json.loads(row[0])["players"] if row else {}
+        previous = {}
+        for seat, model, seconds, failed in self.db.execute(
+            "SELECT seat,model,seconds,failed FROM calls WHERE match_id=? AND turn=? ORDER BY seq",
+            (mid, turn),
+        ):
+            info = previous[seat] = {"score": before.get(seat, {}).get("score")}
+            if models.get(seat) != model:
+                info["changed"] = True
+            elif model != "local" and not failed and seconds > 0:
+                info["seconds"] = seconds
+        return previous
+
     def _loop(self):
         while True:
             with self.lock:
@@ -387,7 +408,9 @@ class TetrisManager:
 
             start = self.turn_start
             try:
-                decisions = decide_turn(cur, m["config"], publish=publish, on_ready=ready)
+                with self.lock:
+                    previous = self.previous_turn(mid, cur["turn"], m["config"]["models"])
+                decisions = decide_turn(cur, m["config"], publish=publish, on_ready=ready, previous=previous)
                 actions = {s: d["action"] for s, d in decisions.items()}
                 nxt, events = step_turn(cur, actions)
                 now = int(time.time())

@@ -4,6 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import games
 from games.tank import ai as tank_ai
@@ -87,6 +88,116 @@ class TestTetrisEngine(unittest.TestCase):
         self.assertEqual(st["turn"], 5)
         self.assertTrue(all(st["players"][s]["score"] >= 50 for s in st["seats"]))
 
+    def test_banter_uses_completed_turn_and_seat_specific_events(self):
+        state = tetris_engine.new_state(777, seats=["A", "B"], max_turns=15)
+        models = {"A": "p|qwen", "B": "p|hy4"}
+        previous = {"A": {"score": 100, "seconds": 191.41}, "B": {"score": 0, "seconds": 1.22}}
+        def prompt():
+            return tetris_ai._build_user_prompt(state, "B", "T", [], [], models, previous)
+
+        self.assertNotIn("秒", prompt())
+        state["turn"] = 2
+        state["players"]["A"].update(score=110, taunt="hy4(B)，接招", plan="private")
+        state["players"]["B"].update(score=350, taunt="别发呆")
+        state["events"] = [
+            {"type": "clear", "seat": "B", "lines": 2, "combo": 2, "target": "A", "garbage": 2},
+            {"type": "garbage_in", "seat": "A", "count": 2},
+        ]
+        self.assertIn('上轮1.22秒 消2 2连 向对手发2行 喊"别发呆"', prompt())
+        self.assertIn('被我反超 上轮191.41秒 吃2行 喊"hy4，接招"', prompt())
+        self.assertNotIn("(A)", prompt())
+        self.assertNotIn("(B)", prompt())
+        self.assertNotIn("B 号选手", tetris_ai._build_system_prompt(state, "B", models))
+        self.assertNotIn("private", prompt())
+        previous["A"] = {"changed": True}
+        self.assertNotIn("接招", prompt())
+        self.assertIn("刚换人", prompt())
+
+    def test_speech_preserves_model_letters(self):
+        clean = tetris_ai._clean_taunt
+        self.assertEqual(clean("hy4-flash(B)，别太自信了！"), "hy4-flash，别太自信了！")
+        self.assertEqual(clean("DeepSeek（A），接招"), "DeepSeek，接招")
+        self.assertEqual(clean("B号选手，别跑"), "你，别跑")
+        self.assertEqual(clean("Qwen-35B-A3B，别掉线"), "Qwen-35B-A3B，别掉线")
+
+    def test_compact_prompt_preserves_six_moves_and_static_prefix(self):
+        state = tetris_engine.new_state(42, seats=["A", "B"])
+        models = {"A": "p|nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b", "B": "p|hy4-flash"}
+        prefix = tetris_ai._build_system_prompt(state, "A", models)
+        self.assertIn("nemotron", prefix)
+        self.assertNotIn("120b", prefix)
+        state["turn"] = 50
+        state["players"]["B"]["taunt"] = "催我？你先补洞吧"
+        self.assertEqual(prefix, tetris_ai._build_system_prompt(state, "A", models))
+        for piece in tetris_engine.PIECE_NAMES:
+            board = state["players"]["A"]["board"]
+            moves = tetris_ai._select_candidates(tetris_engine.legal_placements(board, piece), 6)
+            msg = tetris_ai._build_user_prompt(state, "A", piece, "OST", moves, models)
+            self.assertIn("催我？你先补洞吧", msg)
+            self.assertNotIn("..........", msg)
+            self.assertEqual(len(moves), 6)
+            for idx, move in enumerate(moves):
+                rot = move["rot"]
+                left = min(x for x, y in tetris_engine.SHAPES[piece][rot]) + move["x"]
+                self.assertIn(f'\n{idx}:{rot}{left} {move["max_height"]} {move["holes"]} {move["bumpiness"]}', msg)
+        models["B"] = "p|nemotron-4.0-other"
+        self.assertIn("120b", tetris_ai._build_system_prompt(state, "A", models))
+
+    def test_compact_reply_and_legacy_json(self):
+        parse = tetris_ai._parse_reply
+        self.assertEqual(parse("001|稳铺低起|先看我起手", 6), (1, "稳铺低起", "先看我起手"))
+        self.assertEqual(parse("0:20|降高|接招", 6), (0, "降高", "接招"))
+        self.assertEqual(parse("选3｜消行｜hy4(B)，接招", 6), (3, "消行", "hy4，接招"))
+        self.assertEqual(parse('{"choice":"2","plan":"补洞","taunt":"接招"}', 3), (2, "补洞", "接招"))
+        self.assertIsNone(parse("3|选1|数字2", 3))
+        self.assertIsNone(parse("你只有2秒", 6))
+
+    def test_compact_stream_usage_and_invalid_choice(self):
+        state = tetris_engine.new_state(123, seats=["A", "B"])
+        models = {"A": "p|test", "B": "local"}
+        published = []
+        def chat(*args, **kwargs):
+            for i in range(1, len(reply) + 1):
+                args[6](reply[:i])
+            return reply, {"prompt_tokens": 300, "completion_tokens": 15,
+                           "prompt_tokens_details": {"cached_tokens": 128}}
+
+        with patch.object(tetris_ai.connections, "token_for", return_value=""), \
+             patch.object(tetris_ai.connections, "chat", side_effect=chat) as send:
+            for reply, invalid in [("0:20|降高|接招", False), ("001|降高|接招", False), ("9|降高|接招", True)]:
+                result = tetris_ai._decide_seat(state, "A", models["A"], lambda _, s: published.append(s), models)
+                self.assertEqual(bool(result["failed"]), invalid)
+                self.assertEqual(result["cached_tokens"], 128)
+                self.assertEqual(result["input_tokens"], 300)
+                self.assertEqual(result["output_tokens"], 15)
+                if not invalid:
+                    self.assertEqual(result["thought"], "降高")
+                    self.assertEqual(result["action"]["taunt"], "接招")
+            self.assertEqual(published, [])
+            self.assertEqual(send.call_count, 3)
+
+    def test_ready_seat_does_not_wait_for_first_seat(self):
+        from threading import Event
+
+        state = tetris_engine.new_state(777, seats=["A", "B"], max_turns=15)
+        ready = []
+        second_done = Event()
+
+        def decide(state, seat, *args):
+            if seat == "A":
+                self.assertTrue(second_done.wait(3))
+            return {"seat": seat}
+
+        def notify(seat, decision):
+            ready.append(decision["seat"])
+            if seat == "B":
+                second_done.set()
+
+        with patch.object(tetris_ai, "_decide_seat", decide):
+            results = tetris_ai.decide_turn(state, {}, on_ready=notify)
+        self.assertEqual(ready, ["B", "A"])
+        self.assertEqual(list(results), ["A", "B"])
+
     def test_tetris_runner_sqlite(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = os.environ.get("ORBIT_TETRIS_DB")
@@ -99,6 +210,17 @@ class TestTetrisEngine(unittest.TestCase):
                 f0 = mgr.frame(mid, 0)
                 self.assertEqual(f0["turn"], 0)
                 self.assertIn("A", f0["state"]["players"])
+                models = {"A": "p|a", "B": "p|b"}
+                mgr.db.executemany(
+                    "INSERT INTO calls(match_id,turn,seat,model,seconds,failed,created) VALUES(?,?,?,?,?,?,0)",
+                    [(mid, 1, "A", "p|a", 191.41, ""), (mid, 1, "B", "p|b", 90, "timeout"),
+                     (mid, 2, "A", "p|a", 999, ""), (mid + 1, 1, "A", "p|a", 888, "")],
+                )
+                recap = mgr.previous_turn(mid, 1, models)
+                self.assertEqual(recap["A"], {"score": 0, "seconds": 191.41})
+                self.assertNotIn("seconds", recap["B"])
+                models["A"] = "p|other"
+                self.assertEqual(mgr.previous_turn(mid, 1, models)["A"], {"score": 0, "changed": True})
             finally:
                 if old is None:
                     os.environ.pop("ORBIT_TETRIS_DB", None)
