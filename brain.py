@@ -4,10 +4,18 @@ import re
 from collections import Counter
 from copy import deepcopy
 
+import strategy
 from engine import resolve, visible
 from founding import adopt, opening
 from grammar import spec
 from world import active, alliance, fleet, owned, stardate
+
+PHASES = {
+    "战略决策": "action",
+    "军令纠错": "retry",
+    "联合决策": "joint",
+    "确认报价": "confirm",
+}
 
 
 def brief(s, c):
@@ -18,6 +26,7 @@ def brief(s, c):
         f"{'单独或两国结盟' if len(s['nations']) > 2 else '仅单独'}占{s.get('target', 17)}星连续3天即胜。"
         f"盟友{alliance(s, c) or '无'}，战争{','.join(s['wars']) or '无'}。领土{owned(s, c)}。"
         f"矿能晶库存{n['bank']}。你有{len(fleet(s, c))}艘战舰。上次目标 {n['plan'] or '暂无'}。\n"
+        + strategy.history(n)
     )
 
 
@@ -33,9 +42,11 @@ def talk_prompt(s, c, concise=False):
     name = opening(n) if not s["turn"] else ""
     if concise:
         return (
-            brief(s, c) + f"近况：{facts}\n外交记录(可能有诈)：{issue}\n{name}"
+            brief(s, c)
+            + strategy.delta(n)
+            + f"近况：{facts}\n外交记录(可能有诈)：{issue}\n{name}"
             "只写决定，每项一行，空格分隔。计划 一句制胜意图。可选：信 收件国 中文原话(多国连写或全)；"
-            "换 国 付 求(矿能晶星舰报+数字、图+技术名，赠予求无)；盟 国；和 国。勿复述情报，同一协议沿用编号。"
+            "换 国 付 求(矿能晶星舰报+数字、图+技术名，赠予求无)；盟 国；和 国。勿复述情报，同一协议沿用编号。无风险常规军令可另起一行写快决。"
         )
     return (
         brief(s, c)
@@ -88,7 +99,7 @@ def military(s, c, mail, compact=False, concise=False):
         return (
             brief(s, c)
             + f"航线(空可占/矿能晶，越境开战){';'.join(parts)}。敌星国:舰{intel}。舰型攻防速距探{tech}。\n"
-            "每行一令≤8条，不解释。进 起点 终点 艘数；造 星 艘数 [舰型](耗属性和矿、2能、超10部分晶)；"
+            "每行一令≤8条，不解释。进 起点 终点 艘数；造 星 艘数 可省略舰型或填写已研发舰型(耗属性和矿、2能、超10部分晶)；"
             "建 星 设施名 矿 能 防(0-5)；研 舰名 攻 防 速 距 探(1-5)；探 星；战/解 国；待。\n"
         )
     seen = " ".join(
@@ -124,7 +135,7 @@ def military(s, c, mail, compact=False, concise=False):
 仅收加编号才接受对方交割或盟约。每艘消耗属性和对应的矿、2能及超过10的晶，航行消耗至少1能。
 你的任务是从{len(s["stars"])}颗星中占领{s.get("target", 17)}颗才能取胜，目前只控制{len(owned(s, c))}颗星。每个起点箭头后的星都是可以直接进军的目标。自行下达军令，每行一条，可重复，最多8条。创造的舰艇和设施需要独特名字。
 进 起点 终点 艘数
-造 己方星 艘数 [蓝图名] 默认每艘10矿
+造 己方星 艘数（默认标准，例：造 1 2。仅可追加已研发的蓝图名，新型先研后造）
 建 己方星 设施名 矿 能 防 (各0-5)
 研 舰名 攻 防 速 射程 侦测 (各1-5)
 探 星号
@@ -380,59 +391,166 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
     def concise(c):
         return config.get("style") == "quality" and models[c] != "local"
 
+    reasons = {c: strategy.wake(snapshot, c) for c in countries if concise(c)}
+    held = {
+        c
+        for c in reasons
+        if not reasons[c]
+        and snapshot["nations"][c].get("standing")
+        and c not in (saved_talk or {})
+    }
     talk = complete(
         "talk",
-        {c: talk_prompt(snapshot, c, concise(c)) for c in countries},
+        {
+            c: talk_prompt(snapshot, c, concise(c))
+            + (strategy.context(snapshot, c, reasons[c]) if concise(c) else "")
+            + (
+                "\n无需快决。不外交时只写计划。收件国只写字母，禁止写占位符。"
+                if models[c].startswith("lan|")
+                else ""
+            )
+            for c in countries
+            if c not in held
+        },
         models,
         limit,
         {c: spec(snapshot, c, "talk") for c in countries},
     )
     s, events, offers = open_round(snapshot, talk)
-    prompts = {
-        c: military(
-            s, c, [e["text"] for e in events if c in e["to"]], concise=concise(c)
-        )
-        for c in countries
-    }
-    progress("战略决策")
+    prompts = {}
+    orders = {}
+    trace = {}
+    retry = {}
+    corrections = {}
+    retry_specs = {}
+    for c in countries:
+        n = s["nations"][c]
+        inbox = [e["text"] for e in events if c in e["to"]]
+        trace[c] = {"model": models[c], "bad": []}
+        if c in talk:
+            trace[c]["talk"] = talk[c]
+        if c in held and not inbox:
+            plan = n["standing"]
+            orders[c] = plan["days"].pop(0)
+            plan["done"] = plan.get("done", 0) + 1
+            trace[c]["executed"] = plan["issued"]
+            if not plan["days"]:
+                del n["standing"]
+            continue
+        reason = "收到新来信或报价" if c in held else reasons.get(c, "")
+        if reason:
+            trace[c]["wake"] = reason
+        prompts[c] = military(s, c, inbox, concise=concise(c))
+        if concise(c):
+            prompts[c] += (
+                "\n"
+                + strategy.context(s, c, reason)
+                + strategy.logistics(s, c)
+                + "\n"
+                + strategy.HELP
+            )
+        if models[c].startswith("lan|") and concise(c):
+            prompts[c] += (
+                "\n严格只输出军令，空格分隔。进军必须写三个整数，造标准舰只写两个整数。"
+                "不用方括号，禁止自编舰型。若有后续计划，另起一行以明日开头。"
+            )
+        n.pop("standing", None)
+    if prompts:
+        progress("战略决策")
+        if hasattr(ai, "quick"):
+            ai.quick = {
+                c
+                for c in prompts
+                if concise(c)
+                and c in talk
+                and "快决" in lines(talk[c]["text"])
+                and not reasons[c]
+                and not any(c in e["to"] for e in events)
+                and not any(c in pair for pair in s["wars"])
+                and not s["streak"]
+                and s["turn"] > 0
+                and not any(
+                    visible(s, c, e)
+                    and e["kind"]
+                    in (
+                        "battle",
+                        "war",
+                        "pact",
+                        "claim",
+                        "fall",
+                        "trade",
+                        "cede",
+                        "mail",
+                        "broadcast",
+                    )
+                    for e in snapshot["events"]
+                )
+            }
+
     actions = complete(
         "action",
         prompts,
         models,
         limit,
-        {c: spec(s, c, "orders", offers) for c in countries},
+        {c: spec(s, c, "orders", offers) for c in prompts},
     )
-    orders = {}
-    trace = {}
-    retry = {}
-    for c in countries:
-        seq, letters, bad = parse(s, c, actions[c])
-        trace[c] = {
-            "talk": talk[c],
-            "action": actions[c],
-            "bad": bad,
-            "model": models[c],
-        }
+
+    def decode(c, reply):
+        n = s["nations"][c]
+        if concise(c):
+            reply, plan = strategy.split(reply, lines, normalize, s, c)
+            n.pop("standing", None)
+            if plan:
+                n["standing"] = plan
+        return parse(s, c, reply)
+
+    for c, prompt in prompts.items():
+        seq, letters, bad = decode(c, actions[c])
+        trace[c].update(action=actions[c], bad=bad)
         events.extend(letters)
         orders[c] = seq
+        # Accepted trades may alter resources, ownership or technology before issue().
+        if seq and (models[c] == "local" or config.get("style") != "eco"):
+            errors = strategy.preflight(s, c, seq, offers)
+            if errors:
+                corrections[c] = errors
+                detail = "；".join(
+                    f"第{i + 1}条 {seq[i]}：{why}" for i, why in errors.items()
+                )
+                trace[c]["preflight"] = detail
+                free = strategy.available(s, c, seq, errors)
+                retry[c] = strategy.correction_prompt(free, c, seq, errors)
+                retry_specs[c] = {
+                    **spec(free, c, "orders", offers),
+                    "repairs": len(errors),
+                }
         if (
             not seq
             and not letters
             and (models[c] == "local" or config.get("style") != "eco")
         ):
             retry[c] = (
-                prompts[c] + "\n上一条输出无法解析。请用指定动词与数字下令，或仅写待。"
+                prompt + "\n上一条输出无法解析。请用指定动词与数字下令，或仅写待。"
             )
     if retry:
-        progress("纠正格式")
+        progress("军令纠错")
         for c, reply in complete(
             "retry",
             retry,
             models,
             limit,
-            {c: spec(s, c, "orders", offers) for c in retry},
+            {c: retry_specs.get(c) or spec(s, c, "orders", offers) for c in retry},
         ).items():
-            seq, letters, bad = parse(s, c, reply)
+            if c in corrections:
+                raw = reply.get("complete", reply["text"])
+                replacements = [normalize(line, s, c) for line in lines(raw)]
+                original = orders[c]
+                orders[c] = strategy.repair(
+                    s, c, original, corrections[c], replacements
+                )
+                trace[c].update(retry=reply, repaired=orders[c] != original)
+                continue
+            seq, letters, bad = decode(c, reply)
             orders[c] = seq
             events.extend(letters)
             trace[c].update(retry=reply, bad=bad)
@@ -456,6 +574,20 @@ def settle(s, countries, events, offers, trace, orders):
             )
     result = resolve(s, orders, offers, events)
     for c, n in result["nations"].items():
+        if n["dead"] or c not in trace or "joint" in trace[c]:
+            n.pop("standing", None)
+        if "standing" in n:
+            reason = strategy.wake(result, c)
+            if reason:
+                trace[c]["alert"] = reason
+        if c in trace:
+            strategy.remember(result, c)
+            prior = s["nations"][c]
+            n["delta"] = [
+                len(owned(result, c)) - len(owned(s, c)),
+                len(fleet(result, c)) - len(fleet(s, c)),
+            ] + [a - b for a, b in zip(n["bank"], prior["bank"])]
+
         n["letters"] = (
             n.get("letters", [])
             + [

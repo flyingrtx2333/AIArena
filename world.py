@@ -162,7 +162,7 @@ def war(s, c, d):
     if k in s["allies"]:
         s["allies"].remove(k)
         s["streak"].pop(k, None)
-        emit(s, "pact", f"{c} 退出与 {d} 的联盟", c)
+        emit(s, "pact", f"{c} 退出与 {d} 的联盟", c, other=d, relation="退出")
     if k not in s["wars"]:
         s["wars"].append(k)
-        emit(s, "war", f"{c} 与 {d} 开战", c)
+        emit(s, "war", f"{c} 与 {d} 开战", c, other=d, relation="交战")

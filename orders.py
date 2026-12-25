@@ -85,7 +85,14 @@ def diplomacy(s, orders, offers):
                         if key in s["allies"]:
                             s["allies"].remove(key)
                             s["streak"].pop(key, None)
-                            emit(s, "pact", f"{c} 主动退出与 {d} 的联盟", c)
+                            emit(
+                                s,
+                                "pact",
+                                f"{c} 主动退出与 {d} 的联盟",
+                                c,
+                                other=d,
+                                relation="退出",
+                            )
                     elif op == "战":
                         blocked.add(key)
                         war(s, c, d)
@@ -111,7 +118,14 @@ def diplomacy(s, orders, offers):
             transfer(copy, d, c, take)
             s.update(copy)
             emit(
-                s, "trade", f"{c} 交付 {give}，{d} 交付 {take}", c, private=k, offer=oid
+                s,
+                "trade",
+                f"{c} 交付 {give}，{d} 交付 {take}",
+                c,
+                private=k,
+                offer=oid,
+                other=d,
+                relation="交易",
             )
         except Invalid as e:
             emit(s, "invalid", f"交易 {oid} 失败 · {e}", c, private=c + d)
@@ -125,7 +139,7 @@ def diplomacy(s, orders, offers):
             continue
         if op == "和" and k in s["wars"]:
             s["wars"].remove(k)
-            emit(s, "pact", f"{c} 与 {d} 停战", c)
+            emit(s, "pact", f"{c} 与 {d} 停战", c, other=d, relation="停战")
         if op == "盟" and k not in s["allies"]:
             if alliance(s, c) or alliance(s, d):
                 emit(s, "invalid", f"{c} 与 {d} 结盟失败，已有盟友", c, private=k)
@@ -133,7 +147,7 @@ def diplomacy(s, orders, offers):
             if k in s["wars"]:
                 s["wars"].remove(k)
             s["allies"].append(k)
-            emit(s, "pact", f"{c} 与 {d} 缔结正式联盟", c)
+            emit(s, "pact", f"{c} 与 {d} 缔结正式联盟", c, other=d, relation="结盟")
 
 
 def issue(s, c, line, moving):

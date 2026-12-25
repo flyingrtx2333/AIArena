@@ -1,5 +1,6 @@
 *
 !/.gitignore
+!/arena.py
 !/archive.py
 !/brain.py
 !/connections.py
@@ -10,6 +11,7 @@
 !/orders.py
 !/provider.py
 !/sectors.py
+!/strategy.py
 !/server.py
 !/trial.py
 !/worker.py

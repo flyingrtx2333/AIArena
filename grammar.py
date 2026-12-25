@@ -329,3 +329,86 @@ class Grammar:
         out = mx.full(logits.shape, -float("inf"), dtype=logits.dtype)
         out[:, ids] = logits[:, ids]
         return out
+
+
+def choices(values):
+    import json
+
+    return (
+        "(" + " | ".join(json.dumps(str(x), ensure_ascii=False) for x in values) + ")"
+    )
+
+
+def lan_talk(data):
+    menu = data.get("choices")
+    first = ""
+    if menu:
+        first = (
+            '"国名 " [一-龥]{2,5} " " '
+            + choices(menu["colors"])
+            + ' " " '
+            + choices(menu["marks"])
+            + r' "\n" '
+        )
+    return (
+        "\n".join(
+            [
+                "root ::= " + first + r'"计划 " [^\n\r]{1,90} ("\n" message){0,8}',
+                "party ::= " + choices(data["parties"]),
+                r'message ::= "信 " ("全" | party+) " " [^\n\r]{1,100} | ("盟 " | "和 ") party | "换 " party " " item " " (item | "无")',
+                r'item ::= [矿能晶星舰报] [0-9]{1,5} | "图" [一-龥]{1,12}',
+            ]
+        )
+        + "\n"
+    )
+
+
+def lan_orders(data, quality):
+    """llama.cpp GBNF for the seat's own observations, without choosing actions."""
+    ships = Counter(f["at"] for f in data["units"])
+    stars = choices(range(len(data["links"])))
+    land = choices(data["land"])
+    tech = choices(data["tech"])
+    party = choices(data["parties"])
+    ops = [
+        '"待"',
+        '"探 " star',
+        '"研 " name (" " [1-5]){5}',
+        '"建 " land " " name (" " [0-5]){3}',
+        '"造 " land " " ([1-9] | "1" [0-2]) (" " tech)?',
+    ]
+    for i, count in ships.items():
+        ops.append(
+            f'"进 {i} " {choices(data["links"][i])} " " {choices(range(1, min(count, 999) + 1))}'
+        )
+    future = ["order", '"造 " star " " [1-9] (" " name)?']
+    for i in sorted(map(int, data["known"])):
+        future.append(f'"进 {i} " {choices(data["links"][i])} " " [1-9] [0-9]{{0,2}}')
+    repair = data.get("repairs", 0)
+    if repair:
+        root = r"order" + r' ("\n" order)' * (repair - 1)
+    else:
+        root = r'command ("\n" command){0,7}'
+        if quality:
+            root += r' (("\n明日 " future){1,8} ("\n后日 " future){0,8} ("\n重议 " condition)?)?'
+    command = r'order | ("战 " | "盟 " | "和 " | "解 ") party | "信 " (party | "全") " " [^\n\r]{1,90}'
+    if data["offers"]:
+        command += ' | "收 " ' + choices(data["offers"])
+    return (
+        "\n".join(
+            [
+                "root ::= " + root,
+                "order ::= " + " | ".join(ops),
+                "command ::= " + command,
+                "star ::= " + stars,
+                "land ::= " + land,
+                "tech ::= " + tech,
+                "party ::= " + party,
+                r"name ::= [一-龥]{1,8}",
+                r'condition ::= [矿能晶] [<>] [0-9]{1,5} | "敌到 " star',
+                # Future fleets can have moved and new systems may be controlled.
+                "future ::= " + " | ".join(future),
+            ]
+        )
+        + "\n"
+    )

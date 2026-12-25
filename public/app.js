@@ -1,3 +1,4 @@
+import { metrics, leaderboard, recap, seasons } from './reports.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
 const $ = (id) => document.getElementById(id)
 const esc = (v) =>
@@ -516,7 +517,7 @@ function open(name, value) {
 }
 function eventPanel(mail) {
   const events = history().filter((e) => !mail || diplomatic.includes(e.kind))
-  let html = ''
+  let html = mail || filter ? '' : recap(events, row, action, stardate)
   if (mail) {
     html +=
       row('正式联盟', state().allies.join(' · ') || '无') + row('交战', state().wars.join(' · ') || '无')
@@ -626,19 +627,39 @@ function empire(c) {
     esc(n.plan || '等待首次决策') +
     '</p>'
   if (t) {
+    if (t.preflight) html += row('军令预检', t.repaired ? '修订通过' : '修订未通过，保留原令') + info(t.preflight)
+    if (t.action?.quick) html += row('推理方式', 'AI 自选快决')
+    if (t.executed) html += row('执行预令', stardate(t.executed) + ' · 无调用')
+    if (t.wake) html += row('重新决策', t.wake)
+    if (n.standing) {
+      html += section('后续计划')
+      if (t.alert) html += row('次日重议', t.alert)
+      else {
+        n.standing.days.forEach((orders, i) => {
+          html += row(stardate(s.turn + i + 1), orders.join(' · '))
+        })
+        if (n.standing.conditions.length) html += row('重议条件', n.standing.conditions.join(' / '))
+      }
+    }
     html += section('当日军令') + '<pre>' + esc(t.orders.join('\n') || '无') + '</pre>'
-    html +=
-      '<details><summary>查看模型原始输出</summary>' +
-      ['joint', 'confirm', 'talk', 'action', 'retry']
-        .filter((k) => t[k])
-        .map((k) => section(phases[k]) + '<pre>' + esc(t[k].text) + '</pre>')
-        .join('') +
-      '</details>'
+    if (!t.executed)
+      html +=
+        '<details><summary>查看模型原始输出</summary>' +
+        ['joint', 'confirm', 'talk', 'action', 'retry']
+          .filter((k) => t[k])
+          .map((k) => section(phases[k]) + '<pre>' + esc(t[k].text) + '</pre>')
+          .join('') +
+        '</details>'
   }
   return (
     html +
     section('蓝图 · 攻 / 防 / 速 / 射程 / 侦测') +
     tech.map(([k, v]) => row(k, v.join(' / '), c)).join('') +
+    (n.history ? section('帝国纪事') +
+      row('交战 / 损舰', n.history.battles + ' / ' + n.history.lost) +
+      Object.entries(n.history.contacts).map(([peer, counts]) =>
+        row(peer, Object.entries(counts).map(([k, v]) => k + ' ' + v).join(' · '), peer)).join('') +
+      n.history.goals.map(([day, goal]) => row(stardate(day), goal)).join('') : '') +
     section('领地') +
     '<div class="tabs">' +
     s.stars
@@ -821,48 +842,6 @@ function thoughtText(r) {
     ? `<div class="subhead">${phases[r.phase]}思考 · ${stardate(r.turn)}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(r.thought)}</pre>`
     : ''
 }
-function metrics() {
-  const rows = callRows.filter((r) => !fog || r.seat === fog)
-  const all = rows.filter((r) => !scope || r.seat === scope)
-  const sum = (a, k) => a.reduce((v, x) => v + (x[k] || 0), 0)
-  const total = (a) => sum(a, 'input') + sum(a, 'output')
-  const missing = all.filter((r) => r.input == null || r.output == null).length
-  const timeline = new Map()
-  for (const x of all) {
-    if (!timeline.has(x.turn)) timeline.set(x.turn, [])
-    timeline.get(x.turn).push(x)
-  }
-  const peak = Math.max(1, ...Array.from(timeline.values(), total))
-  const data = all.filter(
-    (r) =>
-      (!chosenTurn || r.turn === chosenTurn) &&
-      (!phase || (phase === 'error' ? r.failed : r.phase === phase)),
-  )
-  const breakdown = (fog ? [fog] : ids)
-    .map((c) => [c, total(rows.filter((r) => r.seat === c))])
-    .sort((a, b) => b[1] - a[1])
-  return `<section class="meter">
- <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${fmt(total(all))}</b></div>
- <div class="numbers"><div>输入<strong>${fmt(sum(all, 'input'))}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
- ${missing ? info(missing + ' 次调用未返回完整用量，合计仅含已知值') : ''}
- <div class="plot">${[...timeline]
-   .reverse()
-   .map(
-     ([turn, r]) =>
-       `<button data-act="pickTurn" data-key="${turn}" class="${turn === chosenTurn ? 'active' : ''}" title="${stardate(turn)} · 输入 ${fmt(sum(r, 'input'))} · 输出 ${fmt(sum(r, 'output'))}"><i style="height:${(100 * sum(r, 'output')) / peak}%"></i><i style="height:${(100 * sum(r, 'input')) / peak}%"></i></button>`,
-   )
-   .join('')}</div>
- <div class="axis"><span>${all.length ? stardate(all.at(-1).turn) : '—'}</span><span>${all.length ? stardate(all[0].turn) : '—'}</span></div></section>
- <div class="subhead">帝国用量 ${action('scope', '全部', '', !scope ? 'active' : '')}</div>
- ${breakdown.map(([c, v]) => `<button class="barRow ${scope === c ? 'active' : ''}" style="--c:${color(c)}" data-act="scope" data-key="${c}" title="${esc(label(c))}">${crest(c)}<span>${c} · ${esc(nations()[c].nick || nations()[c].name)}</span><i><b style="width:${(100 * v) / Math.max(breakdown[0][1], 1)}%"></b></i>${fmt(v)}</button>`).join('')}
- ${all.some((r) => r.thought) ? action('exportThoughts', '导出思考时间线 · JSON', '', 'row') : ''}
- <div class="subhead">调用历史 · ${data.length} ${chosenTurn ? action('pickTurn', stardate(chosenTurn) + ' ×', chosenTurn, 'active') : ''}</div>
- <div class="tabs">${Object.entries({ '': '全部', ...phases, error: '失败' })
-   .map(([k, v]) => action('phase', v, k, k === phase ? 'active' : ''))
-   .join('')}</div>
- ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败 · ' + (r.input ?? '—') + ' ↑ ' + (r.output ?? '—') + ' ↓' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p>${thoughtText(r)}<pre>${esc(r.failed || r.response || '')}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
-}
-
 let preferences, editingModel
 function preferenceFields() {
   const ids = [...new Set(providerModels.filter(Boolean))]
@@ -913,8 +892,8 @@ function preferenceFields() {
     ) +
     field(
       'budget',
-      '云端单次 Token 上限',
-      [256, 512, 1024, 2048, 4096, 8192, 16384].map((x) => [x, x]),
+      arg === 'lan' ? '局域网单次 Token 上限' : '云端单次 Token 上限',
+      [256, 512, 1024, 2048, 4096, 8192, 16384].filter(x => arg !== "lan" || x <= 4096).map((x) => [x, x]),
       opts.budget,
     ) +
     field(
@@ -927,7 +906,7 @@ function preferenceFields() {
       ],
       opts.mode,
     ) +
-    (opts.mode === 'on' || (deep && opts.mode === 'auto')
+    (arg !== 'lan' && (opts.mode === 'on' || (deep && opts.mode === 'auto'))
       ? field('effort', '思考强度', levels, opts.effort)
       : '') +
     (match().config.style !== 'eco' && deep && opts.budget < 8192 && status.error?.includes('length')
@@ -940,7 +919,7 @@ function preferenceFields() {
 }
 function styleField(id, value) {
   const modes = {
-    quality: '质量优先 · 精简提示词',
+    quality: '质量优先 · 自主多日计划',
     eco: '省量 · 关思考 / 上限 256',
     custom: '跟随模型设置',
     fast: '极速 · 全程关闭',
@@ -1021,13 +1000,11 @@ function settings() {
       ?.split('|')[1] || providerModels[0]
 
   return (
-    (live() && !match().result
-      ? styleField('currentStyle', match().config.style || 'custom')
-      : '') +
+    (live() && !match().result ? styleField('currentStyle', match().config.style || 'custom') : '') +
     '<div class="service"><div class="badgeIcon">' +
     icon('settings') +
     '</div><div><small>' +
-    (p.hint ? '已配置' : '未配置') +
+    (arg === 'lan' ? '局域网 · 免密' : p.hint ? '已配置' : '未配置') +
     '</small><select aria-label="提供商" id="vendor">' +
     Object.entries(status.profiles)
       .map(
@@ -1046,10 +1023,10 @@ function settings() {
     '<p class="mono">' +
     esc(p.url) +
     '</p>' +
-    '<label class="field" for="secret">API Key</label>' +
+    (arg === 'lan' ? '' : '<label class="field" for="secret">API Key</label>' +
     '<input class="credential" id="secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
     esc(p.hint ? '已保存 ' + p.hint + '，留空沿用' : '粘贴此平台的 API Key') +
-    '">' +
+    '">') +
     '<div class="field"><span>模型 ID（点击选择）</span><small>' +
     providerModels.length +
     ' 个</small></div>' +
@@ -1067,15 +1044,15 @@ function settings() {
     action('save', '保存配置', '', 'primary') +
     '<div class="tabs">' +
     action('new', '返回新对局') +
-    (p.hint ? action('remove', '移除密钥和模型') : '') +
+    (arg !== 'lan' && p.hint ? action('remove', '移除密钥和模型') : '') +
     '</div>' +
-    info('仅存本机用户目录，文件未加密。保存不发起推理。')
+    (arg === 'lan' ? '' : info('仅存本机用户目录，文件未加密。保存不发起推理。'))
   )
 }
 async function manage(act) {
   const vendor = arg,
     feedback = $('feedback'),
-    key = $('secret').value.trim()
+    key = $('secret')?.value.trim() || ''
   const pending = $('newModelInput')?.value.trim()
   if (pending) {
     addProviderModel(pending)
@@ -1087,7 +1064,7 @@ async function manage(act) {
     return
   }
   if (
-    act === 'test' &&
+    act === 'test' && vendor !== 'lan' &&
     !confirm('向 ' + status.profiles[vendor].label + ' 发送一次测试请求，可能产生费用。继续？')
   )
     return
@@ -1253,98 +1230,6 @@ function renderLegend() {
       : '<div class="dl-empty">暂无结盟或交战</div>')
 }
 let rankSort = 'score'
-function leaderboard() {
-  const s = state(),
-    n = s.nations,
-    totalStars = Math.max(s.stars.length, 1)
-  const tabs = [
-    ['score', '综合'],
-    ['stars', '星系'],
-    ['ships', '舰队'],
-    ['income', '产能'],
-    ['tech', '科技'],
-  ]
-  const rows = Object.keys(n).map((c) => {
-    const k = n[c]
-    const stars = stats(s, c)
-    const ships = s.ships.filter((x) => x.of === c).length
-    const income = (k.income || []).reduce((a, b) => a + b, 0)
-    const bank = (k.bank || []).reduce((a, b) => a + b, 0)
-    const tech = Object.keys(k.tech || {}).length
-    const allies = (s.allies || []).filter((p) => p.includes(c)).length
-    const wars = (s.wars || []).filter((p) => p.includes(c)).length
-    const score = k.dead ? 0 : stars * 100 + ships * 15 + income * 6 + tech * 25 + bank
-    return { c, k, stars, ships, income, bank, tech, allies, wars, score }
-  })
-  rows.sort((a, b) => Number(!!a.k.dead) - Number(!!b.k.dead) || b[rankSort] - a[rankSort])
-  const peak = Math.max(rows[0]?.[rankSort] || 0, 1)
-  const valText = (r) =>
-    rankSort === 'stars'
-      ? r.stars + ' / ' + totalStars
-      : rankSort === 'ships'
-        ? r.ships + ' 艘'
-        : rankSort === 'income'
-          ? '+' + r.income
-          : rankSort === 'tech'
-            ? r.tech + ' 项'
-            : String(r.score)
-  return (
-    '<div class="tabs">' +
-    tabs.map(([k, label]) => action('rankSort', label, k, rankSort === k ? 'active' : '')).join('') +
-    '</div>' +
-    rows
-      .map((r, i) => {
-        const w = Math.round((100 * r[rankSort]) / peak)
-        const badges = r.k.dead
-          ? '<i class="rb-dead">已覆灭</i>'
-          : (r.allies ? '<i class="rb-ally">盟' + r.allies + '</i>' : '') +
-            (r.wars ? '<i class="rb-war">战' + r.wars + '</i>' : '')
-        const model = r.k.prefix
-          ? r.k.prefix
-              .split('/')
-              .pop()
-              .replace(/^[^:\s]+:/, '')
-          : ''
-        return (
-          '<button class="rank-row ' +
-          (r.k.dead ? 'dead' : '') +
-          '" style="--c:' +
-          color(r.c) +
-          '" data-act="nation" data-key="' +
-          r.c +
-          '">' +
-          '<span class="rank-num' +
-          (i === 0 && !r.k.dead ? ' top' : '') +
-          '">' +
-          (i + 1) +
-          '</span>' +
-          crest(r.c) +
-          '<span class="rank-main"><strong>' +
-          esc(empireName(r.c, n)) +
-          badges +
-          '</strong>' +
-          '<small>' +
-          esc(model ? model + ' · ' : '') +
-          r.stars +
-          '星 · ' +
-          r.ships +
-          '舰 · +' +
-          r.income +
-          '产 · ' +
-          r.tech +
-          '科</small>' +
-          '<span class="rank-bar"><b style="width:' +
-          w +
-          '%"></b></span></span>' +
-          '<span class="rank-val">' +
-          valText(r) +
-          '</span></button>'
-        )
-      })
-      .join('') +
-    '<p class="hint">综合 = 星系×100 + 舰艇×15 + 产能×6 + 科技×25 + 资源×1</p>'
-  )
-}
 function drawPanel() {
   const top = $('body').scrollTop
   const expanded = $('body').querySelector('details[open]')
@@ -1389,11 +1274,13 @@ function drawPanel() {
   $('drawer').dataset.panel = panel
   if (panel === 'rank') {
     title = '帝国排行榜 · ' + stardate(at)
-    html = leaderboard()
+    html = leaderboard({ state, stats, rankSort, action, color, crest, esc, empireName })
   }
   if (panel === 'usage') {
     title = 'AI 调用与用量'
-    html = metrics()
+    html = metrics({ callRows, fog, scope, frames, ids, mid, status, chosenTurn, phase, callCount }, {
+      esc, row, info, action, fmt, stardate, color, crest, label, nations, match, phases, thoughtText
+    })
   }
   if (panel === 'atlas') {
     title = '星系图鉴 · ' + state().stars.length
@@ -1401,7 +1288,7 @@ function drawPanel() {
   }
   if (panel === 'archive') {
     title = '对局档案'
-    html =
+    html = seasons(status.matches, row, section) +
       status.matches
         .map(
           (m) =>

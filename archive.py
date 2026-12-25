@@ -35,13 +35,17 @@ if "timing" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
     db.execute("ALTER TABLE calls ADD COLUMN timing TEXT NOT NULL DEFAULT '[]'")
 
 
+if "diagnostics" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
+    db.execute("ALTER TABLE calls ADD COLUMN diagnostics TEXT NOT NULL DEFAULT '{}'")
+
+
 def store(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
 def record(mid, turn, c, phase, model, response, failed="", stamp=None):
     db.execute(
-        "INSERT INTO calls VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO calls VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             mid,
             turn,
@@ -56,6 +60,7 @@ def record(mid, turn, c, phase, model, response, failed="", stamp=None):
             stamp,
             response.get("thought", ""),
             store(response.get("timing", [])),
+            store(response.get("diagnostics", {})),
         ),
     )
 
@@ -73,6 +78,7 @@ def calls(mid, after=0):
     )
     rows = [dict(zip([d[0] for d in cur.description], row)) for row in cur]
     for row in rows:
+        row["diagnostics"] = json.loads(row["diagnostics"])
         row["timing"] = json.loads(row["timing"])
     return rows
 
@@ -138,12 +144,14 @@ def active_id():
 def pending_phase(mid, s, config, phase):
     seats = [c for c, n in s["nations"].items() if not n["dead"]]
     replies = {}
-    for c, model, text, inp, out, sec in db.execute(
-        "SELECT seat,model,response,input,output,seconds FROM calls WHERE match_id=? AND turn=? AND phase=? AND failed='' ORDER BY seq",
+    for c, model, text, inp, out, sec, meta in db.execute(
+        "SELECT seat,model,response,input,output,seconds,diagnostics FROM calls WHERE match_id=? AND turn=? AND phase=? AND failed='' ORDER BY seq",
         (mid, s["turn"] + 1, phase),
     ):
         if model != "local" and model == config["models"].get(c) and text:
             replies[c] = {"text": text, "input": inp, "output": out, "seconds": sec}
+            if json.loads(meta).get("quick"):
+                replies[c]["quick"] = True
     return {c: replies[c] for c in seats if c in replies}
 
 

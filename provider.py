@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Event
 
 import connections
+from grammar import lan_orders, lan_talk
 
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = Path(os.environ.get("ORBIT_MODEL_PATH", ROOT / "model"))
@@ -66,6 +67,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
         )
         return {
             "text": text,
+            "finish": usage.get("_finish"),
             "thought": usage.get("_thought", ""),
             "input": usage.get("prompt_tokens"),
             "output": usage.get("completion_tokens"),
@@ -88,13 +90,42 @@ def remote(key, prompt, limit, preference=None, publish=None):
     ) as r:
         out = json.load(r)
     text = (
-        next(b["text"] for b in out["content"] if b["type"] == "text")
+        next((b["text"] for b in out["content"] if b["type"] == "text"), "")
         if key == "Claude"
         else out["choices"][0]["message"]["content"]
     )
-    usage = out.get("usage", {})
+    usage = out.get("usage") or {}
+    finish = (
+        out.get("stop_reason")
+        if key == "Claude"
+        else out["choices"][0].get("finish_reason")
+    )
+    if finish not in (
+        "stop",
+        "end_turn",
+        "length",
+        "max_tokens",
+        "content_filter",
+        "tool_calls",
+    ):
+        finish = "unknown"
+    if isinstance(text, str) and finish in ("length", "max_tokens"):
+        text = text.rpartition("\n")[0]
+    if not isinstance(text, str) or not text.strip():
+        raise connections.EmptyReply(
+            {"finish_reason": finish},
+            dict(
+                usage,
+                prompt_tokens=usage.get("prompt_tokens", usage.get("input_tokens")),
+                completion_tokens=usage.get(
+                    "completion_tokens", usage.get("output_tokens")
+                ),
+            ),
+            limit,
+        )
     return {
-        "text": text.strip(),
+        "text": text.strip().replace(token, "[已隐藏]"),
+        "finish": finish,
         "thought": (
             "\n".join(
                 b["thinking"] for b in out["content"] if b["type"] == "thinking"
@@ -115,6 +146,7 @@ class Inference:
         self.publish = None
         self.style = "custom"
         self.phase = "talk"
+        self.quick = set()
         self.worker = None
         self.parallel = 8
         self.log = lambda *args: None
@@ -153,7 +185,13 @@ class Inference:
             def submit(c):
                 self.reserve(c, costs[c])
                 return pool.submit(
-                    self.run_remote, c, models[c], requests[c], limit, failed
+                    self.run_remote,
+                    c,
+                    models[c],
+                    requests[c],
+                    limit,
+                    failed,
+                    spec.get(c),
                 )
 
             jobs = {submit(next(pending)) for _ in range(slots)}
@@ -185,33 +223,85 @@ class Inference:
         )
         return phase_options(opts, self.style, self.phase)
 
-    def run_remote(self, c, key, prompt, limit, failed):
+    def run_remote(self, c, key, prompt, limit, failed, spec=None):
         start = time.monotonic()
+        meta = {"style": self.style}
         try:
             opts = self.options(key)
             budget = opts["budget"]
+            quick = (
+                self.style == "quality"
+                and self.phase == "action"
+                and c in self.quick
+                and opts["mode"] == "auto"
+                and key.startswith("flyingrtx|dashscope:deepseek-v4.1-flash")
+            )
+            if quick:
+                opts = dict(opts, mode="off")
+            meta.update(budget=budget, quick=quick)
+            if key.startswith("lan|"):
+                meta.update(
+                    mode="on" if opts["mode"] == "on" else "off",
+                    budget=min(budget, 4096),
+                )
+            elif "|" in key:
+                meta.update(mode=opts["mode"], effort=opts["effort"])
             if self.publish and "|" in key:
+                preference = {"mode": opts["mode"], "effort": opts["effort"]}
+                if (
+                    key.startswith("lan|")
+                    and spec
+                    and spec["parties"]
+                    and opts["mode"] != "on"
+                    and connections.profiles["lan"].get("gbnf")
+                ):
+                    preference["grammar"] = (
+                        lan_talk(spec)
+                        if spec["phase"] == "talk"
+                        else lan_orders(spec, self.style == "quality")
+                    )
+                    meta["grammar"] = True
                 reply = remote(
                     key,
                     prompt,
                     budget,
-                    {"mode": opts["mode"], "effort": opts["effort"]},
+                    preference,
                     lambda thought: self.publish(c, thought),
                 )
             else:
                 reply = remote(key, prompt, budget)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - account for every dispatched request
             failed.set()
             empty = isinstance(exc, connections.EmptyReply)
-            usage = exc.usage if empty else {}
-            timeout = isinstance(exc, TimeoutError)
-            reason = (
-                "平台响应超过 180 秒，继续可补齐未完成的决策"
-                if timeout
-                else str(exc)
-                if empty
-                else type(exc).__name__
-            )
+            usage = {}
+            if empty:
+                usage = exc.usage
+                meta.update(category="empty", finish=exc.finish)
+                reason = str(exc)
+            elif isinstance(exc, connections.PlatformError):
+                usage = exc.usage
+                meta.update(category=exc.category, status=exc.status)
+                reason = str(exc)
+            elif isinstance(exc, urllib.error.HTTPError):
+                meta.update(category="http", status=exc.code)
+                reason = f"HTTP {exc.code} · 平台拒绝请求"
+            elif isinstance(exc, TimeoutError) or isinstance(
+                getattr(exc, "reason", None), TimeoutError
+            ):
+                meta.update(category="timeout")
+                reason = "平台响应超时，继续可补齐未完成的决策"
+            elif isinstance(exc, OSError):
+                meta.update(category="network")
+                reason = "无法连接平台"
+            elif isinstance(
+                exc,
+                (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError),
+            ):
+                meta.update(category="response")
+                reason = "平台响应格式错误"
+            else:
+                meta.update(category="configuration")
+                reason = type(exc).__name__
             if empty and self.style == "eco":
                 reason = "省量上限内无完整指令，建议换用支持关闭思考的模型"
             self.log(
@@ -219,15 +309,17 @@ class Inference:
                 key,
                 {
                     "seconds": round(time.monotonic() - start, 2),
-                    "thought": usage.get("_thought", ""),
+                    "diagnostics": meta,
+                    "thought": usage.get("_thought", "") if empty else "",
                     "input": usage.get("prompt_tokens"),
                     "output": usage.get("completion_tokens"),
                 },
                 reason,
             )
-            if empty or timeout:
-                raise ValueError(f"{c} · {key} · {reason}") from None
-            raise
+            raise ValueError(f"{c} · {key} · {reason}") from None
+        reply = dict(reply, diagnostics=dict(meta, finish=reply.get("finish")))
+        if quick and self.publish:
+            reply["quick"] = True
         self.log(c, key, reply, "")
         # The call ledger owns the transcript. Keep replay frames compact.
         return {c: {k: v for k, v in reply.items() if k != "thought"}}

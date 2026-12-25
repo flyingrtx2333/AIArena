@@ -31,6 +31,18 @@ FILE = Path(
     )
 )
 profiles = json.loads(FILE.read_text()) if FILE.exists() else {}
+# A LAN endpoint must be provisioned on the host. The HTTP API cannot change its URL.
+LAN_FILE = FILE.with_name(FILE.name + ".lan.json")
+if LAN_FILE.is_file():
+    lan = json.loads(LAN_FILE.read_text())
+    PRESETS["lan"] = (lan["label"], lan["url"].rstrip("/"))
+    profiles["lan"] = lan
+
+
+def redact(value, token):
+    return value.replace(token, "[已隐藏]") if token else value
+
+
 VALID = re.compile(r"[a-zA-Z0-9._:/@+\-]{1,160}")
 
 
@@ -43,7 +55,11 @@ def public():
             "url": url,
             "models": item.get("models", []),
             "options": item.get("options", {}),
-            "hint": "••••" + item["token"][-4:] if item else "",
+            "hint": "免密"
+            if key == "lan"
+            else "••••" + item["token"][-4:]
+            if item
+            else "",
         }
     return result
 
@@ -59,6 +75,8 @@ def labels():
 def token_for(p, value):
     if p not in PRESETS:
         raise ValueError("未知平台")
+    if p == "lan":
+        return ""
     key = value.strip() or profiles.get(p, {}).get("token", "")
     if not re.fullmatch(r"[!-~]{10,1024}", key):
         raise ValueError("请填写有效的 API Key")
@@ -88,6 +106,8 @@ def save(p, key, models, remove=False, preferences=None):
     if p not in PRESETS:
         raise ValueError("未知平台")
     data = profiles.copy()
+    if p == "lan" and remove:
+        raise ValueError("局域网端点由主机配置")
     if remove:
         data.pop(p, None)
     else:
@@ -95,7 +115,9 @@ def save(p, key, models, remove=False, preferences=None):
         if (
             not isinstance(models, list)
             or not 1 <= len(models) <= 32
-            or not all(VALID.fullmatch(m) and token not in m for m in models)
+            or not all(
+                VALID.fullmatch(m) and (not token or token not in m) for m in models
+            )
         ):
             raise ValueError("请填入 1 至 32 个有效模型 ID")
         data[p] = {
@@ -105,10 +127,24 @@ def save(p, key, models, remove=False, preferences=None):
                 m: options((preferences or {}).get(m, settings(p, m))) for m in models
             },
         }
+    lan = data.pop("lan", None)
+    target = LAN_FILE if p == "lan" else FILE
+    if p == "lan":
+        lan = {
+            "gbnf": profiles["lan"].get("gbnf", False),
+            "label": PRESETS[p][0],
+            "url": PRESETS[p][1],
+            "models": lan["models"],
+            "options": lan["options"],
+        }
+        if any(opt["budget"] > 4096 for opt in lan["options"].values()):
+            raise ValueError("局域网模型输出上限为 4096")
     FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=FILE.parent, delete=False) as f:
-        json.dump(data, f)
-    os.replace(f.name, FILE)
+        json.dump(lan if p == "lan" else data, f)
+    os.replace(f.name, target)
+    if lan:
+        data["lan"] = lan
     profiles.clear()
     profiles.update(data)
 
@@ -116,6 +152,16 @@ def save(p, key, models, remove=False, preferences=None):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
+
+
+class PlatformError(ValueError):
+    """Only controlled labels may reach the ledger."""
+
+    def __init__(self, category, message, status=None, usage=None):
+        super().__init__(message)
+        self.category = category
+        self.status = status
+        self.usage = usage or {}
 
 
 def read_stream(response, token, publish):
@@ -130,7 +176,7 @@ def read_stream(response, token, publish):
             break
         item = json.loads(chunk)
         if item.get("error"):
-            raise ValueError("流式响应异常")
+            raise PlatformError("stream_error", "流式响应异常", usage=usage)
         usage = item.get("usage") or usage
         for choice in item.get("choices") or []:
             if choice.get("index", 0):
@@ -145,7 +191,7 @@ def read_stream(response, token, publish):
                 if part:
                     thought += part
                 preview = thought if thought else "".join(text)
-                safe = preview.replace(token, "[已隐藏]")
+                safe = redact(preview, token)
                 # Withhold a possible key prefix split across network chunks.
                 if token and token[0] in safe[-len(token) :]:
                     for prefix in prefixes:
@@ -154,14 +200,14 @@ def read_stream(response, token, publish):
                             break
                 publish(safe)
     if not finish:
-        raise ValueError("流式响应提前结束")
+        raise PlatformError("stream_incomplete", "流式响应提前结束", usage=usage)
     return {
         "choices": [
             {
                 "finish_reason": finish,
                 "message": {
                     "content": "".join(text),
-                    "reasoning_content": thought.replace(token, "[已隐藏]"),
+                    "reasoning_content": redact(thought, token),
                 },
             }
         ],
@@ -176,12 +222,15 @@ def call(p, token, body=None, publish=None):
         json.dumps(body).encode() if body else None,
         headers={
             "Content-Type": "application/json",
-            "Authorization": "Bearer " + token,
+            **({"Authorization": "Bearer " + token} if p != "lan" else {}),
         },
     )
     try:
-        with urllib.request.build_opener(NoRedirect).open(
-            req, timeout=180 if body else 15
+        handlers = [NoRedirect]
+        if p == "lan":
+            handlers.append(urllib.request.ProxyHandler({}))
+        with urllib.request.build_opener(*handlers).open(
+            req, timeout=(90 if p == "lan" else 180) if body else 15
         ) as r:
             if (
                 publish
@@ -198,21 +247,17 @@ def call(p, token, body=None, publish=None):
             400: "请检查模型及参数",
             402: "余额不足",
         }.get(exc.code, "请求被拒绝")
-        detail = ""
-        if exc.code == 400:
-            try:
-                raw = exc.read(512).decode("utf-8", "replace")
-                err = json.loads(raw).get("error")
-                if isinstance(err, dict) and isinstance(err.get("message"), str):
-                    detail = err["message"].strip().replace(token, "[已隐藏]")[:160]
-            except Exception:
-                pass
-        suffix = f" ({detail})" if detail else ""
-        raise ValueError(f"{PRESETS[p][0]} · {exc.code} {msg}{suffix}") from None
+        raise PlatformError("http", f"HTTP {exc.code} · {msg}", exc.code) from None
+    except PlatformError:
+        raise
     except TimeoutError:
         raise TimeoutError("平台响应超时") from None
-    except (OSError, ValueError):
-        raise ValueError("无法连接平台或响应格式错误") from None
+    except OSError as exc:
+        if isinstance(getattr(exc, "reason", None), TimeoutError):
+            raise TimeoutError("平台响应超时") from None
+        raise PlatformError("network", "无法连接平台") from None
+    except (ValueError, TypeError, AttributeError):
+        raise PlatformError("response", "平台响应格式错误") from None
 
 
 def catalog(p, key):
@@ -225,7 +270,7 @@ def catalog(p, key):
             if isinstance(m, dict)
             and isinstance(m.get("id"), str)
             and VALID.fullmatch(m["id"])
-            and token not in m["id"]
+            and (not token or token not in m["id"])
         }
     )
     if not items:
@@ -245,6 +290,7 @@ class EmptyReply(ValueError):
             "max_tokens",
         ):
             reason = "unknown"
+        self.finish = reason
         details = usage.get("completion_tokens_details") or {}
         count = details.get("reasoning_tokens")
         note = (
@@ -268,12 +314,12 @@ def reasoning(message, token, strip=True):
     for field in ("reasoning_content", "reasoning", "thinking"):
         value = message.get(field)
         if isinstance(value, str) and value:
-            return (value.strip() if strip else value).replace(token, "[已隐藏]")
+            return redact(value.strip() if strip else value, token)
     return ""
 
 
 def chat(p, token, model, prompt, limit, preference=None, publish=None):
-    if not VALID.fullmatch(model) or token in model:
+    if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
     opts = settings(p, model) if preference is None else options(preference)
     limit = limit if limit is not None else opts["budget"]
@@ -283,7 +329,12 @@ def chat(p, token, model, prompt, limit, preference=None, publish=None):
     name = model.lower().split(":")[-1].split("/")[-1]
     dash = p.startswith("bailian") or model.startswith("dashscope:")
     deep = name.startswith("deepseek-v4")
-    if mode == "off":
+    if p == "lan":
+        if preference and preference.get("grammar"):
+            body["grammar"] = preference["grammar"]
+        body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
+        body["max_tokens"] = min(limit, 4096)
+    elif mode == "off":
         if p in ("openai", "flyingrtx") or name.startswith("gpt-"):
             body["reasoning_effort"] = "none"
         elif dash:
@@ -302,7 +353,11 @@ def chat(p, token, model, prompt, limit, preference=None, publish=None):
             elif p != "openai" and not name.startswith(("gpt-", "o1", "o3", "o4")):
                 body["enable_thinking"] = True
         body["reasoning_effort"] = opts["effort"]
-    elif dash and p != "flyingrtx" and name.startswith(("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo")):
+    elif (
+        dash
+        and p != "flyingrtx"
+        and name.startswith(("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo"))
+    ):
         body["enable_thinking"] = False
     if publish:
         body.update(stream=True, stream_options={"include_usage": True})
@@ -310,9 +365,18 @@ def chat(p, token, model, prompt, limit, preference=None, publish=None):
     else:
         data = call(p, token, body)
     try:
+        if data.get("error"):
+            raise PlatformError("provider", "平台返回错误响应")
         choice = data["choices"][0]
         text = choice["message"].get("content")
         usage = dict(data.get("usage") or {})
+        finish = choice.get("finish_reason")
+        usage["_finish"] = (
+            finish
+            if finish
+            in ("stop", "length", "max_tokens", "content_filter", "tool_calls")
+            else "unknown"
+        )
         usage["_thought"] = reasoning(choice["message"], token)
         if (
             isinstance(text, str)
@@ -323,6 +387,8 @@ def chat(p, token, model, prompt, limit, preference=None, publish=None):
             text = text.rpartition("\n")[0]
         if not isinstance(text, str) or not text.strip():
             raise EmptyReply(choice, usage, limit)
-        return text.strip().replace(token, "[已隐藏]"), usage
+        return redact(text.strip(), token), usage
     except (KeyError, IndexError, TypeError, AttributeError):
-        raise ValueError("请选用支持 Chat Completions 的文本模型") from None
+        raise PlatformError(
+            "response", "请选用支持 Chat Completions 的文本模型"
+        ) from None

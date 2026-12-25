@@ -11,7 +11,8 @@ from urllib.parse import parse_qs, urlsplit
 import archive
 import connections
 import network
-from brain import open_round, turn, talk_prompt
+import strategy
+from brain import PHASES, open_round, turn
 from founding import roster
 from provider import MODELS, ROOT, Inference
 from world import IDS
@@ -101,12 +102,7 @@ def control(body):
 def report(stage):
     with lock:
         status["phase"] = stage
-        ai.phase = {
-            "战略决策": "action",
-            "纠正格式": "retry",
-            "联合决策": "joint",
-            "确认报价": "confirm",
-        }.get(stage, "talk")
+        ai.phase = PHASES.get(stage, "talk")
 
 
 def configure_inference(mid, match, s):
@@ -194,7 +190,17 @@ def loop():
                 p: archive.pending_phase(mid, s, match["config"], p)
                 for p in ("joint", "confirm")
             }
-            if saved_talk and archive.pending_talk(mid, s, match["config"]):
+            if all(
+                n["dead"]
+                or c in saved_talk
+                or (
+                    match["config"].get("style") == "quality"
+                    and match["config"]["models"][c] != "local"
+                    and n.get("standing")
+                    and not strategy.wake(s, c)
+                )
+                for c, n in s["nations"].items()
+            ):
                 saved = {
                     p: archive.pending_phase(mid, s, match["config"], p)
                     for p in ("action", "retry")
@@ -385,7 +391,8 @@ class HTTP(BaseHTTPRequestHandler):
             self.send(
                 {
                     "error": str(e)
-                    if type(e) in (ValueError, connections.EmptyReply)
+                    if type(e)
+                    in (ValueError, connections.EmptyReply, connections.PlatformError)
                     else "参数无效或无法保存配置"
                 },
                 400,
@@ -411,8 +418,8 @@ if __name__ == "__main__":
     ).fetchone()
     if last:
         reason = last[1]
-        if reason == "ValueError" and 60 <= (last[2] or 0) < 61:
-            reason = "上次请求约 60 秒后失败，等待上限已延至 180 秒"
+        if reason == "ValueError":
+            reason = "旧记录未保存具体错误"
         status["error"] = f"上次推理中断 · {last[0]} · {reason}"
     threading.Thread(target=loop, daemon=True).start()
     print("http://" + HOST, flush=True)
