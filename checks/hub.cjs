@@ -95,6 +95,25 @@ async function waitForServer(url, timeoutMs = 8000) {
     // Open shared Provider Settings modal
     await page.click('#btn-providers')
     await page.waitForSelector('#shared-providers-modal:not([hidden])')
+    // A catalog row without a saved option must use the same budget for display, test and save.
+    const payloads = []
+    await page.route('**/api/providers', async (route) => {
+      payloads.push(route.request().postDataJSON())
+      await route.fulfill({ json: { ok: true } })
+    })
+    await page.click('[data-pm="vendor"][data-key="openai"]')
+    await page.fill('#sp-new', 'test-new test-custom')
+    await page.click('[data-pm="add"]')
+    assert.equal(await page.inputValue('[data-pm-budget="test-new"]'), '4096')
+    await page.selectOption('[data-pm-budget="test-custom"]', '8192')
+    await page.click('[data-pm="test"][data-model="test-new"]')
+    await page.waitForSelector('[data-pm="save"]:enabled')
+    await page.click('[data-pm="save"]')
+    await page.waitForSelector('[data-pm="save"]:enabled')
+    assert.equal(payloads[0].options['test-new'].budget, 4096)
+    assert.equal(payloads[1].options['test-new'].budget, 4096)
+    assert.equal(payloads[1].options['test-custom'].budget, 8192)
+    await page.unroute('**/api/providers')
     await page.click('#shared-providers-modal [data-pm="close"]')
     await page.waitForSelector('#shared-providers-modal', { state: 'hidden' })
 
@@ -147,6 +166,19 @@ async function waitForServer(url, timeoutMs = 8000) {
     await page.waitForFunction(() => document.querySelector('#btn-live').disabled)
     await page.setViewportSize({ width: 1440, height: 900 })
 
+    await page.click('#btn-matches')
+    await page.click('[data-filter="live"]')
+    await page.fill('.mh-search input', '#2')
+    assert.equal(await page.locator('.mh-match').count(), 1)
+    await page.click('.mh-expand')
+    await page.waitForSelector('.mh-detail:not([hidden])')
+    await page.setViewportSize({ width: 320, height: 568 })
+    assert.ok(await page.locator('.mh-list').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await page.click('[data-replay="2"]')
+    await page.waitForSelector('#matches-modal', { state: 'hidden' })
+    await page.waitForFunction(() => document.querySelector('#turn-label').textContent.startsWith('回合 0 /'))
+    await page.setViewportSize({ width: 1440, height: 900 })
+
     // 4. Tank Arena: create match, step 3 turns
     await page.goto('http://127.0.0.1:8776/games/tank')
     await page.waitForSelector('#tank-canvas')
@@ -162,6 +194,14 @@ async function waitForServer(url, timeoutMs = 8000) {
     const tkTurn = await page.textContent('#turn-label')
     assert.match(tkTurn, /回合 [1-9]/)
     assert.equal(await page.locator('#rail-list .seat-card').count(), 4)
+
+    await page.click('#btn-matches')
+    await page.waitForSelector('.mh-match.is-current')
+    assert.equal(await page.locator('.mh-match.is-current .mh-player').count(), 4)
+    await page.click('[data-filter="rank"]')
+    await page.waitForSelector('.mh-empty')
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('#matches-modal', { state: 'hidden' })
 
     assert.deepEqual(errors, [])
     console.log('HUB E2E PASS:', { teTurn, tkTurn })

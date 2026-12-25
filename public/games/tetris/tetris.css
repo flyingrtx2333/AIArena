@@ -393,10 +393,10 @@ h1 svg {
   color: var(--dim);
   white-space: nowrap;
 }
-.thinking {
+.seat-line time.thinking {
   color: var(--seat-color);
 }
-.failed {
+.seat-line time.failed {
   color: #ff8989;
 }
 .decision {
@@ -427,6 +427,11 @@ h1 svg {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
+}
+#rail-list .brief.receiving {
+  display: block;
+  max-height: 6.4em;
+  overflow-y: auto;
 }
 .seat-card .quote {
   color: var(--seat-color);
@@ -590,8 +595,7 @@ h1 svg {
 .ar-modal-close {
   font-size: 21px;
 }
-.ar-modal-foot .ar-btn,
-.mh-foot .ar-btn {
+.ar-modal-foot .ar-btn {
   border-radius: 20px;
   min-height: 34px;
   padding: 0 16px;
@@ -684,17 +688,8 @@ h1 svg {
   font-weight: 500;
   color: var(--muted);
 }
-.mh-seat,
 .thought-log-item {
   background: var(--bg-card);
-}
-.mh-card.is-active {
-  border-color: #ffffff52;
-  background: #ffffff08;
-  box-shadow: none;
-}
-.mh-meta {
-  font: 12px var(--font);
 }
 .thought-log-body {
   font-size: 14px;
@@ -859,15 +854,6 @@ h1 svg {
   }
   #nm-seed {
     width: 86px;
-  }
-  .mh-seats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .mh-seat {
-    padding: 8px;
-  }
-  .mh-seat-stats {
-    gap: 3px;
   }
 }
 @media (max-width: 365px) {

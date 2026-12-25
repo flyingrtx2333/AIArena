@@ -8,6 +8,7 @@ import {
   modelLogoSvg,
   shortModelName,
 } from '/shared/providers-modal.js'
+import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 
 const PIECE_COLORS = {
@@ -108,6 +109,7 @@ let localSpeed = 1
 let frameReqSeq = 0
 
 const providerModal = createProvidersModal({
+  gameLimit: 128,
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles
@@ -324,9 +326,10 @@ function drawCallout(cx, cy, text, color, alpha = 1) {
   ctx.save()
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha))
   ctx.font = '800 13px sans-serif'
-  const tw = ctx.measureText(text).width
+  const lines = Array.isArray(text) ? text : [text]
+  const tw = Math.max(...lines.map(line => ctx.measureText(line).width))
   const pw = Math.min(tw + 18, boards[0].bw + 6)
-  const ph = 24
+  const ph = 24 + (lines.length - 1) * 17
   drawRoundedRect(cx - pw / 2, cy - ph / 2, pw, ph, 12)
   ctx.fillStyle = 'rgba(7, 11, 22, 0.9)'
   ctx.fill()
@@ -335,7 +338,7 @@ function drawCallout(cx, cy, text, color, alpha = 1) {
   ctx.stroke()
   ctx.fillStyle = color
   ctx.textAlign = 'center'
-  ctx.fillText(text, cx, cy + 4.5, pw - 12)
+  lines.forEach((line, i) => ctx.fillText(line, cx, cy - ph / 2 + 16.5 + i * 17, pw - 12))
   ctx.restore()
 }
 
@@ -543,9 +546,14 @@ function drawStage(now) {
         pAnim,
       )
     if (p.taunt && (!portrait || castHeight) && !sa && p.alive && !st.result && bw >= 140) {
-      const limit = Math.floor((bw - 24) / 13)
-      const text = p.taunt.length > limit ? p.taunt.slice(0, limit) + '…' : p.taunt
-      drawCallout(bx + bw / 2, by + bh * 0.28, text, accent)
+      // Leave room for the punchline on narrow boards.
+      const chars = Array.from(p.taunt)
+      const limit = Math.floor((bw - 14) / 13)
+      const lines = [chars.slice(0, limit).join('')]
+      if (chars.length > limit) {
+        lines.push(chars.length > 2 * limit ? chars.slice(limit, 2 * limit - 1).join('') + '…' : chars.slice(limit).join(''))
+      }
+      drawCallout(bx + bw / 2, by + bh * 0.28, lines, accent)
     }
 
     // KO overlay
@@ -780,7 +788,7 @@ function renderRail() {
     }
     const act = player.last_action
     const decision = card.querySelector('.decision')
-    decision.hidden = !act || pending
+    decision.hidden = !act
     if (act && decision.dataset.turn !== `${statusData.id}:${viewTurn}`) {
       decision.dataset.turn = `${statusData.id}:${viewTurn}`
       const rotation = SHAPES[act.piece][act.rot]
@@ -795,6 +803,10 @@ function renderRail() {
       const live = stream?.thought?.trim()
       if (live && !live.startsWith('{')) {
         text = live
+      } else if (last?.failed) {
+        text = '上回合已降级 · ' + last.failed
+      } else if (player.plan && statusData.elapsed < 30) {
+        text = '上回合 · ' + player.plan
       } else {
         text = statusData.elapsed >= 30 ? '响应较慢，仍在等待本回合结果' : '等待本回合决策'
       }
@@ -803,9 +815,14 @@ function renderRail() {
         ? player.plan
         : cleanThought(last?.thought, player.plan, last?.response)
     }
-    if (brief.textContent !== text) brief.textContent = text
+    const receiving = !!stream?.thought && !stream.ready
+    brief.classList.toggle('receiving', receiving)
+    if (brief.textContent !== text) {
+      brief.textContent = text
+      if (receiving) brief.scrollTop = brief.scrollHeight
+    }
     const quote = card.querySelector('.quote')
-    quote.hidden = !player.taunt || pending
+    quote.hidden = !player.taunt
     quote.textContent = player.taunt ? `“${player.taunt}”` : ''
   })
 }
@@ -861,6 +878,19 @@ function updateFooter() {
   errBar.textContent = statusData.error || ''
 }
 
+// Clean legacy speech for portraits, board callouts and the rail without rewriting the archive.
+async function fetchFrame(mid, turn) {
+  const frame = await apiGet(`/api/games/tetris/frame?id=${mid}&turn=${turn}`)
+  for (const player of Object.values(frame.state.players)) {
+    if (!player.taunt) continue
+    player.taunt = player.taunt
+      .replace(/\s*[(（【\[]\s*[A-D](?:号|席)?\s*[)）】\]]/g, '')
+      .replace(/(^|[^a-zA-Z0-9])[A-D](?:号选手|号位|号|席)/g, '$1你')
+      .replace(/^[，,、：:\s]+/, '')
+  }
+  return frame
+}
+
 async function ensureFrame(turn, animate = false) {
   const mid = statusData.id
   if (!mid) return
@@ -868,7 +898,7 @@ async function ensureFrame(turn, animate = false) {
   const key = `${mid}:${turn}`
   let data = frameCache.get(key)
   if (!data) {
-    data = await apiGet(`/api/games/tetris/frame?id=${mid}&turn=${turn}`)
+    data = await fetchFrame(mid, turn)
     frameCache.set(key, data)
   }
   let prevFrame = null
@@ -876,7 +906,7 @@ async function ensureFrame(turn, animate = false) {
     const prevKey = `${mid}:${turn - 1}`
     prevFrame = frameCache.get(prevKey)
     if (!prevFrame) {
-      prevFrame = await apiGet(`/api/games/tetris/frame?id=${mid}&turn=${turn - 1}`)
+      prevFrame = await fetchFrame(mid, turn - 1)
       frameCache.set(prevKey, prevFrame)
     }
   }
@@ -1051,219 +1081,34 @@ function openThoughtHistory(seat) {
   document.getElementById('thought-modal').hidden = false
 }
 
-let matchFilter = 'all'
-
-function formatMatchTime(ts) {
-  if (!ts) return '—'
-  const d = new Date(ts * 1000)
-  const now = new Date()
-  const pad = (n) => String(n).padStart(2, '0')
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const startDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  const diffDays = Math.round((startToday - startDay) / 86400000)
-  if (diffDays === 0) return `今天 ${hm}`
-  if (diffDays === 1) return `昨天 ${hm}`
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
-}
-
 function modelLabelForKey(key) {
   if (!key || key === 'local') return '本地启发式'
   return statusData.models?.[key] || key
 }
 
-function renderMatchesModal() {
-  const body = document.getElementById('matches-body')
-  const all = statusData.matches || []
-  const doneMatches = all.filter((m) => Boolean(m.result))
-  const liveMatches = all.filter((m) => !m.result)
-
-  // Compute win tally across finished matches
-  const tally = new Map()
-  for (const m of doneMatches) {
-    const models = m.config?.models || {}
-    const seen = new Set()
-    for (const [seat, key] of Object.entries(models)) {
-      const k = key || 'local'
-      if (!tally.has(k)) tally.set(k, { key: k, wins: 0, played: 0 })
-      const entry = tally.get(k)
-      if (!seen.has(k)) {
-        entry.played += 1
-        seen.add(k)
-      }
-      if (m.winner === seat) entry.wins += 1
+const openMatches = createMatchHistory({
+  game: 'tetris',
+  colors: SEAT_COLORS,
+  status: () => statusData,
+  async act(action, target) {
+    if (action === 'delete') {
+      await apiPost({ action, target })
+      await poll()
+      return
     }
-  }
-  const boardRows = [...tally.values()].sort((a, b) => b.wins - a.wins || b.played - a.played)
-
-  const filtered = matchFilter === 'done' ? doneMatches : matchFilter === 'live' ? liveMatches : all
-
-  const boardHtml = boardRows.length
-    ? `
-      <div class="mh-board">
-        <div class="mh-board-label">战绩总览（已完赛 ${doneMatches.length} 场）</div>
-        ${boardRows
-          .map((row) => {
-            const lbl = modelLabelForKey(row.key)
-            const icon = row.key === 'local' ? '' : modelLogoSvg(lbl)
-            return `<span class="mh-win-pill" title="${escHtml(lbl)}">${icon}<span>${escHtml(shortModelName(lbl))}</span><small>${row.wins}胜 / ${row.played}场</small></span>`
-          })
-          .join('')}
-      </div>`
-    : ''
-
-  const listHtml = filtered.length
-    ? filtered
-        .map((m) => {
-          const isActive = m.id === statusData.id
-          const models = m.config?.models || {}
-          const seats = m.config?.seats || Object.keys(models)
-          const maxT = m.config?.max_turns || 120
-          const winnerKey = m.winner ? models[m.winner] : null
-          const winnerName = m.winner ? `${m.winner} · ${shortModelName(modelLabelForKey(winnerKey))}` : ''
-          let statusPill = `<span class="mh-status idle">未开始</span>`
-          if (m.result) statusPill = `<span class="mh-status win">${escHtml(winnerName || m.result)} 胜出</span>`
-          else if (isActive && statusData.running) statusPill = `<span class="mh-status live">进行中</span>`
-          else if (m.latest > 0) statusPill = `<span class="mh-status idle">已暂停</span>`
-
-          const seatsHtml = seats
-            .map((seat) => {
-              const key = models[seat] || 'local'
-              const lbl = modelLabelForKey(key)
-              const sum = m.summary?.[seat]
-              const isWinner = m.winner === seat
-              const isKo = sum && !sum.alive
-              const statsText = sum
-                ? `<span>${sum.score}分</span><span>·</span><span>${sum.lines}行</span><span>·</span><span>攻↑${sum.garbage_sent}</span>`
-                : '<span>暂无战绩</span>'
-              const koTag = isKo ? `<span class="mh-ko-tag">K.O. #${sum.ko_turn || m.latest}</span>` : ''
-              return `
-                <div class="mh-seat ${isWinner ? 'is-winner' : ''} ${isKo ? 'is-ko' : ''}">
-                  <div class="mh-seat-top">
-                    <span class="seat-id" style="--seat-color:${SEAT_COLORS[seat]}">${seat}</span>
-                    ${key === 'local' ? '' : modelLogoSvg(lbl)}
-                    <span class="mh-seat-name" title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
-
-                  </div>
-                  <div class="mh-seat-stats">${statsText}${koTag}</div>
-                </div>`
-            })
-            .join('')
-
-          const replayBtn =
-            m.latest > 0 && (isActive || !statusData.spectator)
-              ? `<button class="ar-btn primary" data-replay="${m.id}">回放</button>`
-              : ''
-          const resumeBtn =
-            !m.result && !statusData.spectator ? `<button class="ar-btn" data-resume="${m.id}">继续</button>` : ''
-          const selectBtn = isActive
-            ? `<button class="ar-btn" disabled>当前</button>`
-            : statusData.spectator
-              ? ''
-              : `<button class="ar-btn" data-select="${m.id}">查看</button>`
-          const delBtn = !statusData.spectator
-            ? `<button class="ar-btn danger" data-del="${m.id}" title="删除此对局">删除</button>`
-            : ''
-
-          return `
-            <div class="mh-card ${isActive ? 'is-active' : ''}">
-              <div class="mh-head">
-                <div class="mh-head-left">
-                  <span class="mh-id">#${m.id}</span>
-                  ${statusPill}
-                </div>
-                <span class="mh-meta">${m.latest} / ${maxT} 回合 · 种子 ${m.seed} · ${formatMatchTime(m.created)}${m.usage?.tokens > 0 ? ` · ${m.usage.tokens.toLocaleString()} tok` : ''}</span>
-              </div>
-              <div class="mh-seats">${seatsHtml}</div>
-              <div class="mh-foot">${replayBtn}${resumeBtn}${selectBtn}${delBtn}</div>
-            </div>`
-        })
-        .join('')
-    : '<div class="mh-empty">当前筛选下暂无对局记录</div>'
-
-  body.innerHTML = `
-    <div class="mh-top">
-      <div class="mh-stats">共 <strong>${all.length}</strong> 场 · 已完赛 <strong>${doneMatches.length}</strong> · 未完赛 <strong>${liveMatches.length}</strong></div>
-      <div class="mh-filters" role="tablist">
-        <button class="mh-filter-btn ${matchFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
-        <button class="mh-filter-btn ${matchFilter === 'done' ? 'active' : ''}" data-filter="done">已完赛</button>
-        <button class="mh-filter-btn ${matchFilter === 'live' ? 'active' : ''}" data-filter="live">未完赛</button>
-      </div>
-    </div>
-    ${boardHtml}
-    <div class="mh-list">${listHtml}</div>
-  `
-
-  body.querySelectorAll('[data-filter]').forEach((btn) => {
-    btn.onclick = () => {
-      matchFilter = btn.dataset.filter
-      renderMatchesModal()
+    stopReplay()
+    if (action === 'resume') await apiPost({ action, target })
+    else if (target !== statusData.id) await apiPost({ action: 'select', target })
+    followLive = true
+    await poll()
+    if (action === 'replay' && target === statusData.id) {
+      followLive = false
+      viewTurn = 0
+      await ensureFrame(0, false)
+      await startReplay()
     }
-  })
-  body.querySelectorAll('[data-replay]').forEach((btn) => {
-    btn.onclick = async () => {
-      const target = Number(btn.dataset.replay)
-      stopReplay()
-      try {
-        if (target !== statusData.id) {
-          await apiPost({ action: 'select', target })
-        }
-        document.getElementById('matches-modal').hidden = true
-        followLive = false
-        await poll()
-        viewTurn = 0
-        await ensureFrame(0, false)
-        await startReplay()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-  body.querySelectorAll('[data-resume]').forEach((btn) => {
-    btn.onclick = async () => {
-      stopReplay()
-      try {
-        await apiPost({ action: 'resume', target: Number(btn.dataset.resume) })
-        document.getElementById('matches-modal').hidden = true
-        followLive = true
-        await poll()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-  body.querySelectorAll('[data-select]').forEach((btn) => {
-    btn.onclick = async () => {
-      stopReplay()
-      try {
-        await apiPost({ action: 'select', target: Number(btn.dataset.select) })
-        document.getElementById('matches-modal').hidden = true
-        followLive = true
-        await poll()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-  body.querySelectorAll('[data-del]').forEach((btn) => {
-    btn.onclick = async () => {
-      const target = Number(btn.dataset.del)
-      if (!confirm(`确定删除对局 #${target} 及其所有回放与思考记录吗？`)) return
-      try {
-        await apiPost({ action: 'delete', target })
-        await poll()
-        renderMatchesModal()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-}
-
-function openMatches() {
-  renderMatchesModal()
-  document.getElementById('matches-modal').hidden = false
-}
+  },
+})
 
 function stopReplay() {
   if (replayTimer) {

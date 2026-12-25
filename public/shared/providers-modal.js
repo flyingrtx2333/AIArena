@@ -77,7 +77,7 @@ async function postJson(url, body) {
 /**
  * Reusable Provider Settings modal shared by Hub, Tetris, and Tank.
  */
-export function createProvidersModal({ onUpdate } = {}) {
+export function createProvidersModal({ onUpdate, gameLimit } = {}) {
   let root = document.getElementById('shared-providers-modal')
   if (!root) {
     root = document.createElement('div')
@@ -153,6 +153,18 @@ export function createProvidersModal({ onUpdate } = {}) {
     return drafts[v]
   }
 
+  // The budget limits completion tokens, not the model's context window.
+  // Match connections.options for new cloud entries, without migrating saved values.
+  function modelOptions(d, model) {
+    const lan = isLanVendor(activeVendor)
+    const saved = d.options[model] || {}
+    return {
+      budget: Number(saved.budget ?? (lan ? 1024 : 4096)),
+      mode: saved.mode || (lan ? 'off' : 'auto'),
+      effort: saved.effort || 'low',
+    }
+  }
+
   function renderTableBody() {
     const tbody = root.querySelector('#sp-tbody')
     if (!tbody) return
@@ -168,10 +180,7 @@ export function createProvidersModal({ onUpdate } = {}) {
       ? rows
           .map((m) => {
             const on = d.enabled.has(m)
-            const opt = d.options[m] || {}
-            const budget = Number(opt.budget || (isLan ? 1024 : 8192))
-            const mode = opt.mode || (isLan ? 'off' : 'auto')
-            const effort = opt.effort || 'low'
+            const { budget, mode, effort } = modelOptions(d, m)
             return `
               <tr class="${on ? 'pm-row-on' : 'pm-row-off'}">
                 <td>
@@ -179,12 +188,12 @@ export function createProvidersModal({ onUpdate } = {}) {
                 </td>
                 <td style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${escHtml(m)}</td>
                 <td>
-                  <select class="ar-select" style="height:26px;font-size:11px" data-pm-budget="${escHtml(m)}">
+                  <select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 单次输出上限（Token）" data-pm-budget="${escHtml(m)}">
                     ${budgets.map((b) => `<option value="${b}" ${budget === b ? 'selected' : ''}>${b}</option>`).join('')}
                   </select>
                 </td>
                 <td>
-                  <select class="ar-select" style="height:26px;font-size:11px" data-pm-mode="${escHtml(m)}">
+                  <select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 思考" data-pm-mode="${escHtml(m)}">
                     <option value="auto" ${mode === 'auto' ? 'selected' : ''}>自动</option>
                     <option value="on" ${mode === 'on' ? 'selected' : ''}>开启</option>
                     <option value="off" ${mode === 'off' ? 'selected' : ''}>关闭</option>
@@ -194,7 +203,7 @@ export function createProvidersModal({ onUpdate } = {}) {
                   ${
                     isLan
                       ? '<span style="color:var(--dim);font-size:11px">—</span>'
-                      : `<select class="ar-select" style="height:26px;font-size:11px" data-pm-effort="${escHtml(m)}">
+                      : `<select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 思考强度" data-pm-effort="${escHtml(m)}">
                           <option value="low" ${effort === 'low' ? 'selected' : ''}>低</option>
                           <option value="medium" ${effort === 'medium' ? 'selected' : ''}>中</option>
                           <option value="high" ${effort === 'high' ? 'selected' : ''}>高</option>
@@ -242,7 +251,7 @@ export function createProvidersModal({ onUpdate } = {}) {
     root.innerHTML = `
       <div class="ar-modal-card wide">
         <div class="ar-modal-head">
-          <h3>模型中心 · 全平台共享提供商配置</h3>
+          <h3>模型中心</h3>
           <button class="ar-modal-close" data-pm="close" aria-label="关闭">×</button>
         </div>
         <div class="pm-shell">
@@ -277,13 +286,14 @@ export function createProvidersModal({ onUpdate } = {}) {
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
+            <div class="pm-limit-note">单次输出上限含推理 Token。${gameLimit ? `自动或关闭思考时，本游戏最多输出 ${gameLimit} Token。` : ''}</div>
             <div class="pm-table-scroll">
               <table class="pm-models-table">
                 <thead>
                   <tr>
                     <th style="width:74px">状态</th>
                     <th>模型 ID</th>
-                    <th style="width:86px">上限</th>
+                    <th style="width:86px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
                     <th style="width:88px">思考</th>
                     <th style="width:74px">强度</th>
                     <th style="width:104px">操作</th>
@@ -400,7 +410,7 @@ export function createProvidersModal({ onUpdate } = {}) {
           action: 'test',
           key: d.key,
           model: m,
-          options: d.options,
+          options: { [m]: modelOptions(d, m) },
         })
         msg = `模型 ${m} 连通正常`
       } catch (err) {
@@ -410,17 +420,8 @@ export function createProvidersModal({ onUpdate } = {}) {
         render()
       }
     } else if (act === 'save') {
-      const isLan = isLanVendor(activeVendor)
       const enabledModels = d.catalog.filter((m) => d.enabled.has(m))
-      const cleanOpts = {}
-      for (const m of enabledModels) {
-        const opt = d.options[m] || {}
-        cleanOpts[m] = {
-          budget: Number(opt.budget || (isLan ? 1024 : 8192)),
-          mode: opt.mode || (isLan ? 'off' : 'auto'),
-          effort: opt.effort || 'low',
-        }
-      }
+      const cleanOpts = Object.fromEntries(enabledModels.map((m) => [m, modelOptions(d, m)]))
       busy = true
       msg = '正在保存…'
       render()

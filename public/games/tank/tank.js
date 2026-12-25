@@ -9,6 +9,7 @@ import {
   modelLogoSvg,
   shortModelName,
 } from '/shared/providers-modal.js'
+import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 
 const SEAT_COLORS = { A: '#38bdf8', B: '#f43f5e', C: '#a855f7', D: '#10b981' }
@@ -56,6 +57,7 @@ let replayTimer = null
 let localSpeed = 1
 
 const providerModal = createProvidersModal({
+  gameLimit: 256,
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles
@@ -693,218 +695,29 @@ function openThoughtHistory(seat) {
   document.getElementById('thought-modal').hidden = false
 }
 
-let matchFilter = 'all'
-
-function formatMatchTime(ts) {
-  if (!ts) return '—'
-  const d = new Date(ts * 1000)
-  const now = new Date()
-  const pad = (n) => String(n).padStart(2, '0')
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const startDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-  const diffDays = Math.round((startToday - startDay) / 86400000)
-  if (diffDays === 0) return `今天 ${hm}`
-  if (diffDays === 1) return `昨天 ${hm}`
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`
-}
-
-function modelLabelForKey(key) {
-  if (!key || key === 'local') return '本地启发式'
-  return statusData.models?.[key] || key
-}
-
-function renderMatchesModal() {
-  const body = document.getElementById('matches-body')
-  const all = statusData.matches || []
-  const doneMatches = all.filter((m) => Boolean(m.result))
-  const liveMatches = all.filter((m) => !m.result)
-
-  const tally = new Map()
-  for (const m of doneMatches) {
-    const models = m.config?.models || {}
-    const seen = new Set()
-    for (const [seat, key] of Object.entries(models)) {
-      const k = key || 'local'
-      if (!tally.has(k)) tally.set(k, { key: k, wins: 0, played: 0 })
-      const entry = tally.get(k)
-      if (!seen.has(k)) {
-        entry.played += 1
-        seen.add(k)
-      }
-      if (m.winner === seat) entry.wins += 1
+const openMatches = createMatchHistory({
+  game: 'tank',
+  colors: SEAT_COLORS,
+  status: () => statusData,
+  async act(action, target) {
+    if (action === 'delete') {
+      await apiPost({ action, target })
+      await poll()
+      return
     }
-  }
-  const boardRows = [...tally.values()].sort((a, b) => b.wins - a.wins || b.played - a.played)
-  const filtered =
-    matchFilter === 'done' ? doneMatches : matchFilter === 'live' ? liveMatches : all
-
-  const boardHtml = boardRows.length
-    ? `
-      <div class="mh-board">
-        <div class="mh-board-label">战绩总览（已完赛 ${doneMatches.length} 场）</div>
-        ${boardRows
-          .map((row) => {
-            const lbl = modelLabelForKey(row.key)
-            const icon = row.key === 'local' ? '⚡' : modelLogoSvg(lbl)
-            return `<span class="mh-win-pill" title="${escHtml(lbl)}">${icon}<span>${escHtml(shortModelName(lbl))}</span><small>${row.wins}胜 / ${row.played}场</small></span>`
-          })
-          .join('')}
-      </div>`
-    : ''
-
-  const listHtml = filtered.length
-    ? filtered
-        .map((m) => {
-          const isActive = m.id === statusData.id
-          const models = m.config?.models || {}
-          const seats = m.config?.seats || Object.keys(models)
-          const maxT = m.config?.max_turns || 80
-          const winnerKey = m.winner ? models[m.winner] : null
-          const winnerName = m.winner
-            ? `${m.winner} · ${shortModelName(modelLabelForKey(winnerKey))}`
-            : ''
-          let statusPill = `<span class="mh-status idle">⏸ 未开打</span>`
-          if (m.result) statusPill = `<span class="mh-status win">🏆 ${escHtml(winnerName || m.result)} 胜出</span>`
-          else if (m.latest > 0 || (isActive && statusData.running)) statusPill = `<span class="mh-status live">⚡ 进行中</span>`
-
-          const seatsHtml = seats
-            .map((seat) => {
-              const key = models[seat] || 'local'
-              const lbl = modelLabelForKey(key)
-              const sum = m.summary?.[seat]
-              const isWinner = m.winner === seat
-              const isKo = sum && !sum.alive
-              const statsText = sum
-                ? `<span>${sum.score}分</span><span>·</span><span>击杀 ${sum.kills}</span><span>·</span><span>HP ${sum.hp}/${sum.max_hp}</span>`
-                : '<span>暂无战绩</span>'
-              const koTag = isKo ? `<span class="mh-ko-tag">K.O. #${sum.ko_turn || m.latest}</span>` : ''
-              return `
-                <div class="mh-seat ${isWinner ? 'is-winner' : ''} ${isKo ? 'is-ko' : ''}">
-                  <div class="mh-seat-top">
-                    <i class="mh-seat-dot" style="background:${SEAT_COLORS[seat] || '#38bdf8'}"></i>
-                    <span class="mh-seat-key">${seat}</span>
-                    ${key === 'local' ? '<span>⚡</span>' : modelLogoSvg(lbl)}
-                    <span class="mh-seat-name" title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
-                    ${isWinner ? '<span class="mh-crown" title="冠军">👑</span>' : ''}
-                  </div>
-                  <div class="mh-seat-stats">${statsText}${koTag}</div>
-                </div>`
-            })
-            .join('')
-
-          const replayBtn =
-            m.latest > 0 ? `<button class="ar-btn primary" data-replay="${m.id}">▶ 回放</button>` : ''
-          const resumeBtn =
-            !m.result && !statusData.spectator
-              ? `<button class="ar-btn" data-resume="${m.id}">▶ 继续</button>`
-              : ''
-          const selectBtn = isActive
-            ? `<button class="ar-btn" disabled>当前</button>`
-            : `<button class="ar-btn" data-select="${m.id}">查看</button>`
-          const delBtn = !statusData.spectator
-            ? `<button class="ar-btn danger" data-del="${m.id}" title="删除此对局">删除</button>`
-            : ''
-
-          return `
-            <div class="mh-card ${isActive ? 'is-active' : ''}">
-              <div class="mh-head">
-                <div class="mh-head-left">
-                  <span class="mh-id">#${m.id}</span>
-                  ${statusPill}
-                </div>
-                <span class="mh-meta">${m.latest} / ${maxT} 回合 · 种子 ${m.seed} · ${formatMatchTime(m.created)}${m.usage?.tokens > 0 ? ` · ${m.usage.tokens.toLocaleString()} tok` : ''}</span>
-              </div>
-              <div class="mh-seats">${seatsHtml}</div>
-              <div class="mh-foot">${replayBtn}${resumeBtn}${selectBtn}${delBtn}</div>
-            </div>`
-        })
-        .join('')
-    : '<div class="mh-empty">当前筛选下暂无对局记录</div>'
-
-  body.innerHTML = `
-    <div class="mh-top">
-      <div class="mh-stats">共 <strong>${all.length}</strong> 场 · 已完赛 <strong>${doneMatches.length}</strong> · 未完赛 <strong>${liveMatches.length}</strong></div>
-      <div class="mh-filters" role="tablist">
-        <button class="mh-filter-btn ${matchFilter === 'all' ? 'active' : ''}" data-filter="all">全部</button>
-        <button class="mh-filter-btn ${matchFilter === 'done' ? 'active' : ''}" data-filter="done">已完赛</button>
-        <button class="mh-filter-btn ${matchFilter === 'live' ? 'active' : ''}" data-filter="live">未完赛</button>
-      </div>
-    </div>
-    ${boardHtml}
-    <div class="mh-list">${listHtml}</div>
-  `
-
-  body.querySelectorAll('[data-filter]').forEach((btn) => {
-    btn.onclick = () => {
-      matchFilter = btn.dataset.filter
-      renderMatchesModal()
+    stopReplay()
+    if (action === 'resume') await apiPost({ action, target })
+    else if (target !== statusData.id) await apiPost({ action: 'select', target })
+    followLive = true
+    await poll()
+    if (action === 'replay' && target === statusData.id) {
+      followLive = false
+      viewTurn = 0
+      await ensureFrame(0, false)
+      await startReplay()
     }
-  })
-  body.querySelectorAll('[data-replay]').forEach((btn) => {
-    btn.onclick = async () => {
-      const target = Number(btn.dataset.replay)
-      stopReplay()
-      try {
-        if (target !== statusData.id) {
-          await apiPost({ action: 'select', target })
-        }
-        document.getElementById('matches-modal').hidden = true
-        followLive = false
-        await poll()
-        viewTurn = 0
-        await ensureFrame(0, false)
-        await startReplay()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-  body.querySelectorAll('[data-resume]').forEach((btn) => {
-    btn.onclick = async () => {
-      stopReplay()
-      try {
-        await apiPost({ action: 'resume', target: Number(btn.dataset.resume) })
-        document.getElementById('matches-modal').hidden = true
-        followLive = true
-        await poll()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-  body.querySelectorAll('[data-select]').forEach((btn) => {
-    btn.onclick = async () => {
-      stopReplay()
-      try {
-        await apiPost({ action: 'select', target: Number(btn.dataset.select) })
-        document.getElementById('matches-modal').hidden = true
-        followLive = true
-        await poll()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-  body.querySelectorAll('[data-del]').forEach((btn) => {
-    btn.onclick = async () => {
-      const target = Number(btn.dataset.del)
-      if (!confirm(`确定删除对局 #${target} 及其所有回放与思考记录吗？`)) return
-      try {
-        await apiPost({ action: 'delete', target })
-        await poll()
-        renderMatchesModal()
-      } catch (e) {
-        alert(e.message)
-      }
-    }
-  })
-}
-
-function openMatches() {
-  renderMatchesModal()
-  document.getElementById('matches-modal').hidden = false
-}
+  },
+})
 
 function stopReplay() {
   if (replayTimer) {

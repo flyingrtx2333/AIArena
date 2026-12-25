@@ -1390,7 +1390,7 @@ function renderProvidersModal(preserveSecret = '') {
     '<div class="pm-toolbar-right"><input id="newModelInput" placeholder="输入模型 ID 回车添加" spellcheck="false"><button type="button" data-act="addModel">添加</button></div>' +
     '</div>' +
     '<div class="pm-table-wrap">' +
-    '<div class="pm-table-head"><span>状态</span><span>模型</span><span>Token 上限</span><span>深度思考</span><span>思考强度</span><span style="text-align:right">操作</span></div>' +
+    '<div class="pm-table-head"><span>状态</span><span>模型</span><span title="单次输出上限，含推理 Token">输出上限</span><span>深度思考</span><span>思考强度</span><span style="text-align:right">操作</span></div>' +
     '<div class="pm-table" id="pmTable"></div>' +
     '</div>' +
     '</div>' +
