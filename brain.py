@@ -21,7 +21,7 @@ def brief(s, c):
     )
 
 
-def talk_prompt(s, c):
+def talk_prompt(s, c, concise=False):
     n = s["nations"][c]
     matters = n.get("dossiers") or [x for x in n["report"] if "→" in x]
     issue = "。".join(matters[-5:]) or "尚无接触"
@@ -31,6 +31,12 @@ def talk_prompt(s, c):
         if not any(w in x for w in ["→", "报价", "格式错误"])
     )[-125:]
     name = opening(n) if not s["turn"] else ""
+    if concise:
+        return (
+            brief(s, c) + f"近况：{facts}\n外交记录(可能有诈)：{issue}\n{name}"
+            "只写决定，每项一行，空格分隔。计划 一句制胜意图。可选：信 收件国 中文原话(多国连写或全)；"
+            "换 国 付 求(矿能晶星舰报+数字、图+技术名，赠予求无)；盟 国；和 国。勿复述情报，同一协议沿用编号。"
+        )
     return (
         brief(s, c)
         + f"""最近战况：{facts}
@@ -42,7 +48,7 @@ def talk_prompt(s, c):
     )
 
 
-def military(s, c, mail):
+def military(s, c, mail, compact=False, concise=False):
     n = s["nations"][c]
     parts = []
     for i, num in Counter(f["at"] for f in fleet(s, c)).items():
@@ -52,6 +58,9 @@ def military(s, c, mail):
             v = k.get("owner") or "空"
             enemy = sum(x for d, x in k.get("ships", {}).items() if d != c)
             x = s["stars"][j]
+            if compact:
+                prod = "/".join(map(str, x["prod"])) if v == "空" else ""
+                return f"{j}{'己' if v == c else v}{'敌' + str(enemy) if enemy else ''}{prod}"
             info = (
                 f"({x['name']}·{x.get('kind', '')} {','.join(map(str, x['prod']))})"
                 if not v or v == "空"
@@ -67,11 +76,46 @@ def military(s, c, mail):
         parts.append(
             f"{i}有{num}艘→" + ",".join(dest(j) for j in s["stars"][i]["links"])
         )
+    if compact:
+        tech = " ".join(
+            k + "".join(map(str, v)) for k, v in list(n["tech"].items())[-8:]
+        )
+        intel = " ".join(
+            f"{k}{v['owner']}:{sum(v['ships'].values())}"
+            for k, v in n["known"].items()
+            if v["owner"] not in (None, c)
+        )
+        return (
+            brief(s, c)
+            + f"航线(空可占/矿能晶，越境开战){';'.join(parts)}。敌星国:舰{intel}。舰型攻防速距探{tech}。\n"
+            "每行一令≤8条，不解释。进 起点 终点 艘数；造 星 艘数 [舰型](耗属性和矿、2能、超10部分晶)；"
+            "建 星 设施名 矿 能 防(0-5)；研 舰名 攻 防 速 距 探(1-5)；探 星；战/解 国；待。\n"
+        )
     seen = " ".join(
         f"{k}{v['owner']}{sum(v['ships'].values())}舰@{stardate(v['turn'])}"
         for k, v in n["known"].items()
         if v["owner"] not in [c, None]
     )
+    if concise:
+        by_date = {}
+        for k, v in n["known"].items():
+            if v["owner"] not in [c, None]:
+                by_date.setdefault(v["turn"], []).append(
+                    f"{k}{v['owner']}{sum(v['ships'].values())}"
+                )
+        seen = "；".join(
+            stardate(day) + ":" + ",".join(items) for day, items in by_date.items()
+        )
+        tech = " ".join(k + ":" + "".join(map(str, v)) for k, v in n["tech"].items())
+        return (
+            brief(s, c)
+            + f"共{len(s['stars'])}星，己占{len(owned(s, c))}。只可沿箭头进军，空可占(星名·类型 矿能晶)，越境开战。\n"
+            + (";".join(parts) or "无舰")
+            + f"。敌情(日期:星号国舰数){seen}\n来信(可能有诈)：{'；'.join(mail) or '无'}\n"
+            + f"可造舰型(攻防速距探)：{tech}。每艘耗属性和矿、2能、超10部分晶，航行至少1能。\n"
+            "按优先级最多8令，每行一令，不解释，不重发外交阶段的信。进 起点 终点 艘数；造 己星 艘数 默认标准，指定舰型追加已有名称，不写括号，新型先研后造；"
+            "研 新舰名 攻 防 速 距 探(1-5)；建 己星 新设施名 矿 能 防(0-5)；探 星号；收 报价编号(确认交割或盟约)；战/和/解/盟 国。无令写待。另可写信 国 原话。"
+        )
     return (
         brief(s, c)
         + f"""舰队起点及可达终点（括号为星名、类型和矿能晶产出，空=中立，出兵可占，进他国即开战）：
@@ -96,6 +140,7 @@ def lines(text):
     text = re.sub(r"[*\x60#]", "", text)
     for line in text.splitlines():
         line = re.sub(r"^\s*(?:[-•]|\d+[.、)）])?\s*", "", line).strip(" 「」。，")
+        line = re.sub(r"^(?:战略目标|目标)(?=[：: ])", "计划", line)
         line = re.sub(
             r"^(国名|计划|信|换|盟|和|进|建|研|造|探|收|战|解|待)[：: ]*", r"\1 ", line
         )
@@ -112,6 +157,15 @@ def normalize(line, s, c):
                 args[j] = str(land[0])
             elif re.fullmatch(r"(?:星|星系|矿|能|防|攻|速|射程|侦测)?\d+[星艘]?", v):
                 args[j] = re.search(r"\d+", v)[0]
+    if op == "造" and len(args) == 3:
+        tech = s["nations"][c]["tech"]
+        key = args[2]
+        if (
+            key not in tech
+            and (key[0], key[-1]) in (("[", "]"), ("【", "】"), ("「", "」"))
+            and key[1:-1] in tech
+        ):
+            args[2] = key[1:-1]
     if op in ("战", "盟", "解", "和", "信", "换") and args:
         args[0] = args[0].strip("国，:：").upper()
     return " ".join([op] + args)
@@ -224,28 +278,129 @@ def parse(s, c, answer):
             bad.append(raw)
     if answer.get("cut"):
         bad.append("预算用尽，末行未执行")
+    # Waiting has no side effects. Keep it only as an explicit stand-alone order.
+    if seq:
+        seq = [x for x in seq if x.split()[0] != "待"] or ["待"]
     return seq[:8], letters, bad + seq[8:]
 
 
-def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None):
+def joint_prompt(s, c):
+    n = s["nations"][c]
+    facts = "；".join(x for x in n["report"][-12:] if "→" not in x and "报价" not in x)[
+        -110:
+    ]
+    history = "；".join(n.get("dossiers", [])[-5:])[-220:]
+    return (
+        military(s, c, [], compact=True)
+        + f"近况{facts}。外交记录(可能有诈){history}。\n"
+        + (opening(n) if not s["turn"] else "")
+        + "计划 一句短目标。外交可选：信 国(多国连写或全) 原话；盟/和 国；换 国 付 求(矿能晶星舰报+数字、图+名或无)。"
+        "军令和外交一并输出，空格分隔，每项另起一行，直接写决定。"
+    )
+
+
+def joint_orders(snapshot, countries, models, complete, progress, limit):
+    progress("联合决策")
+    replies = complete(
+        "joint",
+        {c: joint_prompt(snapshot, c) for c in countries},
+        models,
+        limit,
+        dict.fromkeys(countries),
+    )
+    s, events, offers = open_round(snapshot, replies)
+    trace, orders, checks = {}, {}, {}
+    for c, reply in replies.items():
+        # Only genuine orders go to the simulator. Letters and offers were parsed above.
+        raw = reply.get("complete", reply["text"])
+        commands = [
+            line
+            for line in lines(raw)
+            if line.split()[0] not in ("国名", "计划", "信", "换", "盟", "和", "收")
+        ]
+        seq, _, bad = parse(s, c, {"text": "\n".join(commands)})
+        orders[c] = seq
+        trace[c] = {"model": models[c], "joint": reply, "bad": bad}
+        incoming = [e["text"] for e in events if e["kind"] == "offer" and e["to"] == c]
+        if incoming and len(seq) < 8:
+            checks[c] = (
+                brief(s, c)
+                + "你的决定："
+                + raw
+                + "\n对方报价："
+                + "；".join(incoming)
+                + "\n只写接受的报价，每行 收 编号；全部拒绝写待。"
+            )
+    if checks:
+        progress("确认报价")
+        for c, answer in complete(
+            "confirm", checks, models, limit, dict.fromkeys(checks)
+        ).items():
+            trace[c]["confirm"] = answer
+            for line in lines(answer.get("complete", answer["text"])):
+                args = line.split()
+                if (
+                    len(args) == 2
+                    and args[0] == "收"
+                    and offers.get(args[1], [None, None])[1] == c
+                    and len(orders[c]) < 8
+                ):
+                    orders[c].append(line)
+    return s, events, offers, trace, orders
+
+
+def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=None):
     models = config["models"]
     limit = config["limit"]
     countries = [c for c in snapshot["nations"] if active(snapshot, c)]
     progress("帝国命名与外交" if not snapshot["turn"] else "外交磋商")
-    talk = saved_talk or ai.batch(
-        {c: talk_prompt(snapshot, c) for c in countries},
+
+    def complete(phase, prompts, models, limit, specs):
+        cached = saved_talk if phase == "talk" else (saved or {}).get(phase)
+        replies = dict(cached or {})
+        missing = {c: p for c, p in prompts.items() if c not in replies}
+        if missing:
+            replies.update(
+                ai.batch(missing, models, limit, {c: specs[c] for c in missing})
+            )
+        return {c: replies[c] for c in prompts}
+
+    # A partially billed day must finish with the same decision protocol.
+    joint = (saved or {}).get("joint") or (
+        config.get("style") == "eco"
+        and not saved_talk
+        and all(models[c] != "local" for c in countries)
+    )
+    if joint:
+        s, events, offers, trace, orders = joint_orders(
+            snapshot, countries, models, complete, progress, limit
+        )
+        return settle(s, countries, events, offers, trace, orders)
+
+    def concise(c):
+        return config.get("style") == "quality" and models[c] != "local"
+
+    talk = complete(
+        "talk",
+        {c: talk_prompt(snapshot, c, concise(c)) for c in countries},
         models,
         limit,
         {c: spec(snapshot, c, "talk") for c in countries},
     )
     s, events, offers = open_round(snapshot, talk)
     prompts = {
-        c: military(s, c, [e["text"] for e in events if c in e["to"]])
+        c: military(
+            s, c, [e["text"] for e in events if c in e["to"]], concise=concise(c)
+        )
         for c in countries
     }
     progress("战略决策")
-    actions = ai.batch(
-        prompts, models, limit, {c: spec(s, c, "orders", offers) for c in countries}
+    actions = complete(
+        "action",
+        prompts,
+        models,
+        limit,
+        {c: spec(s, c, "orders", offers) for c in countries},
     )
     orders = {}
     trace = {}
@@ -260,14 +415,22 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None):
         }
         events.extend(letters)
         orders[c] = seq
-        if not seq and not letters:
+        if (
+            not seq
+            and not letters
+            and (models[c] == "local" or config.get("style") != "eco")
+        ):
             retry[c] = (
                 prompts[c] + "\n上一条输出无法解析。请用指定动词与数字下令，或仅写待。"
             )
     if retry:
         progress("纠正格式")
-        for c, reply in ai.batch(
-            retry, models, limit, {c: spec(s, c, "orders", offers) for c in retry}
+        for c, reply in complete(
+            "retry",
+            retry,
+            models,
+            limit,
+            {c: spec(s, c, "orders", offers) for c in retry},
         ).items():
             seq, letters, bad = parse(s, c, reply)
             orders[c] = seq
@@ -275,6 +438,10 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None):
             trace[c].update(retry=reply, bad=bad)
             if not seq and not letters:
                 trace[c]["bad"].append("没有可执行的指令")
+    return settle(s, countries, events, offers, trace, orders)
+
+
+def settle(s, countries, events, offers, trace, orders):
     for c in countries:
         trace[c]["orders"] = orders[c]
         for text in trace[c]["bad"][:3]:

@@ -15,6 +15,81 @@ import world
 
 
 class Providers(unittest.TestCase):
+    def test_stream(self):
+        api = provider.connections
+        published = []
+
+        def event(**entry):
+            return ("data: " + json.dumps(entry)).encode()
+
+        chunks = [
+            event(choices=[{"delta": {"reasoning_content": part}}])
+            for part in ["甲", " ", "abc", "defghijk", "乙"]
+        ]
+        with self.assertRaisesRegex(ValueError, "提前结束"):
+            api.read_stream(chunks, "abcdefghijk", published.append)
+        self.assertNotIn("abc", str(published))
+        chunks.extend(
+            [
+                event(choices=[{"delta": {"content": "待"}, "finish_reason": "stop"}]),
+                event(choices=[], usage={"completion_tokens": 123}),
+                b"data: [DONE]",
+            ]
+        )
+        out = api.read_stream(chunks, "abcdefghijk", published.append)
+        self.assertEqual(
+            out["choices"][0]["message"],
+            {"content": "待", "reasoning_content": "甲 [已隐藏]乙"},
+        )
+        self.assertEqual(out["usage"]["completion_tokens"], 123)
+
+    def test_quality_preserves_two_stage_decisions(self):
+        from unittest.mock import Mock
+
+        config = {"models": {c: "API" for c in "ABC"}, "style": "quality", "limit": 72}
+        snapshot = world.start(3, config)
+        talk = {c: {"text": "计划 保卫边境"} for c in "ABC"}
+        talk["A"]["text"] = "目标：防御\n信 B 暗号赤星\n盟 B"
+        ai = Mock()
+        ai.batch.side_effect = [
+            talk,
+            {"A": {"text": "待"}, "B": {"text": "收 A1"}, "C": {"text": "待"}},
+        ]
+        result, trace = brain.turn(snapshot, config, ai)
+        self.assertEqual(ai.batch.call_count, 2)
+        prompts = ai.batch.call_args.args[0]
+        self.assertIn("暗号赤星", prompts["B"])
+        self.assertNotIn("暗号赤星", prompts["C"])
+        self.assertIn("AB", result["allies"])
+        self.assertEqual(result["nations"]["A"]["plan"], "防御")
+        for phase in ("talk", "action", "retry"):
+            opts = {"mode": "on", "effort": "high", "budget": 16384}
+            self.assertEqual(provider.phase_options(dict(opts), "quality", phase), opts)
+
+    def test_repair_without_changing_design(self):
+        s = world.start(3)
+        seq, _, bad = brain.parse(
+            s, "A", {"text": "待\n造 1 1 [标准]\n造 1 1 [未知]\n待"}
+        )
+        self.assertEqual(seq, ["造 1 1 标准", "造 1 1 [未知]"])
+        self.assertFalse(bad)
+
+    def test_modes(self):
+        opts = provider.connections.options()
+        for style, expected in [
+            ("fast", ["off", "off"]),
+            ("balanced", ["off", "low"]),
+            ("deep", ["low", "high"]),
+        ]:
+            for phase, level in zip(
+                ["talk", "action", "retry"], expected + expected[1:]
+            ):
+                actual = provider.phase_options(opts, style, phase)
+                self.assertEqual(
+                    "off" if actual["mode"] == "off" else actual["effort"], level
+                )
+                self.assertEqual(actual["budget"], opts["budget"])
+
     def test_reasoning_and_accounting(self):
         api = provider.connections
         name = "dashscope:deepseek-v4.1-flash-1017"
@@ -43,13 +118,14 @@ class Providers(unittest.TestCase):
                 (body["max_tokens"], body["reasoning_effort"]), (2048, "low")
             )
             self.assertEqual(log[0][2]["output"], 2048)
-            self.assertNotIn("private", str(log))
+            self.assertEqual(log[0][2]["thought"], "private")
             reply["choices"][0]["message"]["content"] = "待"
             profile["options"] = {name: {"budget": 4096, "mode": "off"}}
             ai.batch({"A": "hi"}, {"A": key}, 72, {})
             body = call.call_args.args[2]
-            self.assertEqual(body["thinking"]["type"], "disabled")
-            self.assertNotIn("reasoning_effort", body)
+            self.assertEqual(body["reasoning_effort"], "none")
+            self.assertNotIn("enable_thinking", body)
+            self.assertNotIn("thinking", body)
             self.assertEqual(body["max_tokens"], 4096)
             api.chat(
                 "flyingrtx",
@@ -74,6 +150,16 @@ class Providers(unittest.TestCase):
         self.assertEqual(trace["C"]["talk"], replies["C"])
         self.assertEqual(result["nations"]["C"]["nick"], "星海")
         self.assertEqual(s["turn"], 0)
+        ai.reset_mock()
+        ai.batch.return_value = {"C": {"text": "待"}}
+        brain.turn(
+            s,
+            config,
+            ai,
+            saved_talk=replies,
+            saved={"action": {c: {"text": "待"} for c in "AB"}},
+        )
+        self.assertEqual(list(ai.batch.call_args.args[0]), ["C"])
 
     def test_models(self):
         for key in ["Claude", "GPT", "API"]:

@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class Calls(unittest.TestCase):
     def test_calls(self):
         code = """
-import archive
+import archive,threading
+log_lock=threading.Lock()
 from unittest.mock import patch
 from provider import Inference
 from world import start
@@ -25,7 +26,7 @@ reply={"text":"待","input":2,"output":3,"seconds":0.1}
 archive.save(mid,s,{"A":{"talk":reply,"action":reply,"retry":reply}},2)
 ai=Inference()
 def record(c,model,result,error):
-    with archive.db:
+    with log_lock,archive.db:
         archive.record(mid,2,c,'talk',model,result,error)
 ai.log=record
 with patch("provider.remote",side_effect=[reply,ValueError("do not save this")]):

@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import archive
 import connections
 import network
-from brain import open_round, turn
+from brain import open_round, turn, talk_prompt
 from founding import roster
 from provider import MODELS, ROOT, Inference
 from world import IDS
@@ -32,6 +32,21 @@ def info(mid):
     return m
 
 
+def style(value):
+    if value not in ("quality", "custom", "eco", "fast", "balanced", "deep"):
+        raise ValueError("无效推理模式")
+    return value
+
+
+DEFAULT_CREDIT = 10000
+
+
+def credit(value):
+    if type(value) is not int or not 0 <= value <= 1000000:
+        raise ValueError("请输入 0 至 1000000 的云端 Token 余额")
+    return value
+
+
 def control(body):
     action = body["action"]
     mid = archive.active_id()
@@ -39,17 +54,28 @@ def control(body):
         raise ValueError("另一窗口已切换对局，请刷新")
     if action == "pause":
         status["running"] = False
+    elif action == "style":
+        with archive.db:
+            archive.update_config(mid, style=style(body["style"]))
+    elif action == "credit":
+        if status["busy"] or status["running"]:
+            raise ValueError("请暂停并等待在途请求完成")
+        with archive.db:
+            archive.update_config(mid, credit=credit(body["credit"]))
+        status["error"] = ""
     elif action == "speed":
         if body["speed"] not in [0.5, 1, 2, 4]:
             raise ValueError("无效速度")
         status["speed"] = body["speed"]
     elif action in ["new", "resume", "play", "step"]:
-        if status["busy"] and action in ["play", "step"]:
+        if status["busy"]:
             raise ValueError("请等待当日结算")
         if action == "new":
             data = body["config"]
             conf = {
                 "models": data["models"],
+                "style": style(data.get("style", "quality")),
+                "credit": credit(data.get("credit", DEFAULT_CREDIT)),
                 "width": data.get("width", 6),
                 "parallel": data.get("parallel", 8),
                 "limit": data["limit"],
@@ -68,8 +94,6 @@ def control(body):
             mid = archive.create(int(body["seed"]), conf)
         if action == "resume":
             mid = int(body["target"])
-            if mid == archive.active_id() and status["busy"]:
-                raise ValueError("本局正在结算")
         match = info(mid)
         if match["result"]:
             raise ValueError("对局已结束")
@@ -82,6 +106,7 @@ def control(body):
                 raise ValueError(
                     "模型不可用，请在模型设置中添加提供商并新建对局，或安装本地模型"
                 )
+        status["streams"] = {}
         archive.select(mid)
         status.update(running=True, single=action == "step", error="")
     else:
@@ -92,6 +117,102 @@ def control(body):
 def report(stage):
     with lock:
         status["phase"] = stage
+        ai.phase = {
+            "战略决策": "action",
+            "纠正格式": "retry",
+            "联合决策": "joint",
+            "确认报价": "confirm",
+        }.get(stage, "talk")
+
+
+def configure_inference(mid, match, s):
+    active = {}
+
+    def publish(c, thought):
+        now = int(time.time() * 1000)
+        with lock:
+            row = active.setdefault(
+                c,
+                {
+                    "seat": c,
+                    "phase": ai.phase,
+                    "turn": s["turn"] + 1,
+                    "timing": [],
+                },
+            )
+            row["thought"] = thought
+            ticks = row["timing"]
+            if not ticks or now - ticks[-1][0] >= 200:
+                ticks.append([now, len(thought)])
+            if mid == archive.active_id():
+                status.setdefault("streams", {})[c] = {
+                    k: v for k, v in row.items() if k != "timing"
+                }
+
+    reservations = {}
+
+    def available():
+        if not status["running"] or archive.active_id() != mid:
+            raise ValueError("已停止派发新请求，继续时复用已完成的云端决策")
+        return archive.config(mid).get("credit", DEFAULT_CREDIT)
+
+    def preflight(costs):
+        with lock:
+            left = available()
+            if sum(costs.values()) > left:
+                raise ValueError(
+                    f"本局预算剩 {left:,}，本批需预留 {sum(costs.values()):,} Token，已停止派发。请检查模型单次上限及本局剩余预算"
+                )
+
+    def reserve(c, cost):
+        with lock, archive.db:
+            left = available()
+            if cost > left:
+                raise ValueError("云端预算不足，已停止派发")
+            archive.update_config(mid, credit=left - cost)
+            reservations[c] = cost
+
+    ai.preflight = preflight
+    ai.reserve = reserve
+    ai.publish = publish
+    ai.style = match["config"].get("style", "custom")
+
+    def log_call(c, model, response, error):
+        with lock, archive.db:
+            phase = ai.phase
+            reserved = reservations.pop(c, 0)
+            counts = [response.get("input"), response.get("output")]
+            if (
+                reserved
+                and all(type(x) is int and x >= 0 for x in counts)
+                and sum(counts) > 0
+            ):
+                left = archive.config(mid)["credit"]
+                archive.update_config(mid, credit=max(0, left + reserved - sum(counts)))
+            row = active.pop(c, None)
+            if row:
+                status.get("streams", {}).pop(c, None)
+                response = dict(
+                    response,
+                    thought=response.get("thought") or row["thought"],
+                    timing=row["timing"],
+                )
+                response["timing"].append(
+                    [int(time.time() * 1000), len(response["thought"])]
+                )
+            archive.record(
+                mid,
+                s["turn"] + 1,
+                c,
+                phase,
+                model,
+                response,
+                error,
+                int(time.time()),
+            )
+
+    ai.parallel = match["config"].get("parallel", 8)
+    ai.log = log_call
 
 
 def loop():
@@ -104,30 +225,22 @@ def loop():
             mid = archive.active_id()
             match = info(mid)
             s = archive.frame(mid, match["latest"])["state"]
-            saved_talk = archive.pending_talk(mid, s, match["config"])
+            saved_talk = archive.pending_phase(mid, s, match["config"], "talk")
+            saved = {
+                p: archive.pending_phase(mid, s, match["config"], p)
+                for p in ("joint", "confirm")
+            }
+            if saved_talk and archive.pending_talk(mid, s, match["config"]):
+                saved = {
+                    p: archive.pending_phase(mid, s, match["config"], p)
+                    for p in ("action", "retry")
+                }
             status.update(busy=True, phase="准备情报")
         try:
             begin = time.monotonic()
 
-            def log_call(c, model, response, error, mid=mid, s=s):
-                with lock, archive.db:
-                    phase = {"战略决策": "action", "纠正格式": "retry"}.get(
-                        status["phase"], "talk"
-                    )
-                    archive.record(
-                        mid,
-                        s["turn"] + 1,
-                        c,
-                        phase,
-                        model,
-                        response,
-                        error,
-                        int(time.time()),
-                    )
-
-            ai.parallel = match["config"].get("parallel", 8)
-            ai.log = log_call
-            state, trace = turn(s, match["config"], ai, report, saved_talk)
+            configure_inference(mid, match, s)
+            state, trace = turn(s, match["config"], ai, report, saved_talk, saved)
             elapsed = time.monotonic() - begin
             with lock:
                 archive.save(mid, state, trace, elapsed)
@@ -202,6 +315,29 @@ class HTTP(BaseHTTPRequestHandler):
                     spectator=role != "owner",
                 )
                 current = next(m for m in data["matches"] if m["id"] == data["id"])
+                config = current["config"]
+                if (
+                    role == "owner"
+                    and not status["busy"]
+                    and not status["running"]
+                    and not current["result"]
+                    and config.get("style") == "quality"
+                ):
+                    mid = current["id"]
+                    state = archive.frame(mid, current["latest"])["state"]
+                    ready = archive.pending_phase(mid, state, config, "talk")
+                    if not archive.pending_phase(mid, state, config, "joint"):
+                        adapter = Inference()
+                        data["talkReserve"] = sum(
+                            adapter.reservation(
+                                talk_prompt(state, c, True),
+                                adapter.options(key)["budget"],
+                            )
+                            for c, key in config["models"].items()
+                            if key != "local"
+                            and c not in ready
+                            and not state["nations"][c]["dead"]
+                        )
                 if not current["latest"] and current["usage"]["count"]:
                     initial = archive.frame(current["id"], 0)["state"]
                     saved = archive.pending_talk(
@@ -237,7 +373,10 @@ class HTTP(BaseHTTPRequestHandler):
         if name == "api/calls":
             try:
                 with lock:
-                    rows = archive.calls(int(parse_qs(url.query)["id"][0]))
+                    params = parse_qs(url.query)
+                    rows = archive.calls(
+                        int(params["id"][0]), int(params.get("after", ["0"])[0])
+                    )
                 return self.send({"rows": rows})
             except (KeyError, ValueError):
                 return self.send({}, 400)
@@ -326,11 +465,14 @@ if __name__ == "__main__":
         archive.select(archive.create(7291, default))
     current = info(archive.active_id())
     last = archive.db.execute(
-        "SELECT seat,failed FROM calls WHERE match_id=? AND turn=? AND failed!='' ORDER BY seq DESC LIMIT 1",
+        "SELECT seat,failed,seconds FROM calls WHERE match_id=? AND turn=? AND failed!='' ORDER BY seq DESC LIMIT 1",
         (current["id"], current["latest"] + 1),
     ).fetchone()
     if last:
-        status["error"] = f"上次推理中断 · {last[0]} · {last[1]}"
+        reason = last[1]
+        if reason == "ValueError" and 60 <= (last[2] or 0) < 61:
+            reason = "上次请求约 60 秒后失败，等待上限已延至 180 秒"
+        status["error"] = f"上次推理中断 · {last[0]} · {reason}"
     threading.Thread(target=loop, daemon=True).start()
     print("http://" + HOST, flush=True)
     try:

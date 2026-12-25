@@ -118,7 +118,58 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def call(p, token, body=None):
+def read_stream(response, token, publish):
+    text, thought, usage, finish = [], "", {}, None
+    prefixes = [token[:n] for n in range(len(token) - 1, 0, -1)]
+    for raw in response:
+        line = raw.decode("utf-8").strip()
+        if not line.startswith("data:"):
+            continue
+        chunk = line[5:].strip()
+        if chunk == "[DONE]":
+            break
+        item = json.loads(chunk)
+        if item.get("error"):
+            raise ValueError("流式响应异常")
+        usage = item.get("usage") or usage
+        for choice in item.get("choices") or []:
+            if choice.get("index", 0):
+                continue
+            delta = choice.get("delta") or {}
+            finish = choice.get("finish_reason") or finish
+            content_part = delta.get("content")
+            if isinstance(content_part, str) and content_part:
+                text.append(content_part)
+            part = reasoning(delta, token, strip=False)
+            if part or (isinstance(content_part, str) and content_part):
+                if part:
+                    thought += part
+                preview = thought if thought else "".join(text)
+                safe = preview.replace(token, "[已隐藏]")
+                # Withhold a possible key prefix split across network chunks.
+                if token and token[0] in safe[-len(token) :]:
+                    for prefix in prefixes:
+                        if safe.endswith(prefix):
+                            safe = safe[: -len(prefix)]
+                            break
+                publish(safe)
+    if not finish:
+        raise ValueError("流式响应提前结束")
+    return {
+        "choices": [
+            {
+                "finish_reason": finish,
+                "message": {
+                    "content": "".join(text),
+                    "reasoning_content": thought.replace(token, "[已隐藏]"),
+                },
+            }
+        ],
+        "usage": usage,
+    }
+
+
+def call(p, token, body=None, publish=None):
     url = PRESETS[p][1] + ("/chat/completions" if body else "/models")
     req = urllib.request.Request(
         url,
@@ -130,8 +181,13 @@ def call(p, token, body=None):
     )
     try:
         with urllib.request.build_opener(NoRedirect).open(
-            req, timeout=60 if body else 15
+            req, timeout=180 if body else 15
         ) as r:
+            if (
+                publish
+                and "text/event-stream" in r.headers.get("Content-Type", "").lower()
+            ):
+                return read_stream(r, token, publish)
             return json.load(r)
     except urllib.error.HTTPError as exc:
         msg = {
@@ -142,7 +198,19 @@ def call(p, token, body=None):
             400: "请检查模型及参数",
             402: "余额不足",
         }.get(exc.code, "请求被拒绝")
-        raise ValueError(f"{PRESETS[p][0]} · {exc.code} {msg}") from None
+        detail = ""
+        if exc.code == 400:
+            try:
+                raw = exc.read(512).decode("utf-8", "replace")
+                err = json.loads(raw).get("error")
+                if isinstance(err, dict) and isinstance(err.get("message"), str):
+                    detail = err["message"].strip().replace(token, "[已隐藏]")[:160]
+            except Exception:
+                pass
+        suffix = f" ({detail})" if detail else ""
+        raise ValueError(f"{PRESETS[p][0]} · {exc.code} {msg}{suffix}") from None
+    except TimeoutError:
+        raise TimeoutError("平台响应超时") from None
     except (OSError, ValueError):
         raise ValueError("无法连接平台或响应格式错误") from None
 
@@ -196,7 +264,15 @@ class EmptyReply(ValueError):
         super().__init__(f"正文为空 · {reason} · 上限 {limit} · {note} · {tip}")
 
 
-def chat(p, token, model, prompt, limit, preference=None):
+def reasoning(message, token, strip=True):
+    for field in ("reasoning_content", "reasoning", "thinking"):
+        value = message.get(field)
+        if isinstance(value, str) and value:
+            return (value.strip() if strip else value).replace(token, "[已隐藏]")
+    return ""
+
+
+def chat(p, token, model, prompt, limit, preference=None, publish=None):
     if not VALID.fullmatch(model) or token in model:
         raise ValueError("模型 ID 无效")
     opts = settings(p, model) if preference is None else options(preference)
@@ -208,27 +284,43 @@ def chat(p, token, model, prompt, limit, preference=None):
     dash = p.startswith("bailian") or model.startswith("dashscope:")
     deep = name.startswith("deepseek-v4")
     if mode == "off":
-        if p == "openai" or name.startswith("gpt-"):
+        if p in ("openai", "flyingrtx") or name.startswith("gpt-"):
             body["reasoning_effort"] = "none"
+        elif dash:
+            body["enable_thinking"] = False
         elif deep or p == "deepseek":
             body["thinking"] = {"type": "disabled"}
         else:
             body["enable_thinking"] = False
     elif mode == "on" or (mode == "auto" and deep):
-        if mode == "on":
+        if mode == "on" and p != "flyingrtx":
             if deep or p == "deepseek":
-                if not dash:
+                if dash:
+                    body["enable_thinking"] = True
+                else:
                     body["thinking"] = {"type": "enabled"}
             elif p != "openai" and not name.startswith(("gpt-", "o1", "o3", "o4")):
                 body["enable_thinking"] = True
         body["reasoning_effort"] = opts["effort"]
-    elif dash and name.startswith(("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo")):
+    elif dash and p != "flyingrtx" and name.startswith(("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo")):
         body["enable_thinking"] = False
-    data = call(p, token, body)
+    if publish:
+        body.update(stream=True, stream_options={"include_usage": True})
+        data = call(p, token, body, publish)
+    else:
+        data = call(p, token, body)
     try:
         choice = data["choices"][0]
         text = choice["message"].get("content")
-        usage = data.get("usage") or {}
+        usage = dict(data.get("usage") or {})
+        usage["_thought"] = reasoning(choice["message"], token)
+        if (
+            isinstance(text, str)
+            and choice.get("finish_reason") in ("length", "max_tokens")
+            and publish
+        ):
+            # Never execute a truncated final command, even after a restart.
+            text = text.rpartition("\n")[0]
         if not isinstance(text, str) or not text.strip():
             raise EmptyReply(choice, usage, limit)
         return text.strip().replace(token, "[已隐藏]"), usage

@@ -27,13 +27,21 @@ CREATE INDEX IF NOT EXISTS calls_match ON calls(match_id,turn);
 """)
 
 
+if "thought" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
+    db.execute("ALTER TABLE calls ADD COLUMN thought TEXT NOT NULL DEFAULT ''")
+
+
+if "timing" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
+    db.execute("ALTER TABLE calls ADD COLUMN timing TEXT NOT NULL DEFAULT '[]'")
+
+
 def store(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
 def record(mid, turn, c, phase, model, response, failed="", stamp=None):
     db.execute(
-        "INSERT INTO calls VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO calls VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             mid,
             turn,
@@ -46,20 +54,27 @@ def record(mid, turn, c, phase, model, response, failed="", stamp=None):
             failed,
             response.get("text", ""),
             stamp,
+            response.get("thought", ""),
+            store(response.get("timing", [])),
         ),
     )
 
 
 def restore(mid, turn, trace):
-    for phase in ("talk", "action", "retry"):
+    for phase in ("talk", "action", "retry", "joint", "confirm"):
         for c, entry in trace.items():
             if phase in entry:
                 record(mid, turn, c, phase, entry.get("model", ""), entry[phase])
 
 
-def calls(mid):
-    cur = db.execute("SELECT * FROM calls WHERE match_id=? ORDER BY seq DESC", (mid,))
-    return [dict(zip([d[0] for d in cur.description], row)) for row in cur]
+def calls(mid, after=0):
+    cur = db.execute(
+        "SELECT * FROM calls WHERE match_id=? AND seq>? ORDER BY seq DESC", (mid, after)
+    )
+    rows = [dict(zip([d[0] for d in cur.description], row)) for row in cur]
+    for row in rows:
+        row["timing"] = json.loads(row["timing"])
+    return rows
 
 
 with db:
@@ -97,6 +112,18 @@ def create(seed, config, initial=None):
     return mid
 
 
+def config(mid):
+    return json.loads(
+        db.execute("SELECT config FROM matches WHERE id=?", (mid,)).fetchone()[0]
+    )
+
+
+def update_config(mid, **changes):
+    value = config(mid)
+    value.update(changes)
+    db.execute("UPDATE matches SET config=? WHERE id=?", (store(value), mid))
+
+
 def select(mid):
     with db:
         db.execute("DELETE FROM current")
@@ -108,15 +135,21 @@ def active_id():
     return row[0] if row else None
 
 
-def pending_talk(mid, s, config):
+def pending_phase(mid, s, config, phase):
     seats = [c for c, n in s["nations"].items() if not n["dead"]]
     replies = {}
     for c, model, text, inp, out, sec in db.execute(
-        "SELECT seat,model,response,input,output,seconds FROM calls WHERE match_id=? AND turn=? AND phase='talk' AND failed='' ORDER BY seq",
-        (mid, s["turn"] + 1),
+        "SELECT seat,model,response,input,output,seconds FROM calls WHERE match_id=? AND turn=? AND phase=? AND failed='' ORDER BY seq",
+        (mid, s["turn"] + 1, phase),
     ):
         if model != "local" and model == config["models"].get(c) and text:
             replies[c] = {"text": text, "input": inp, "output": out, "seconds": sec}
+    return {c: replies[c] for c in seats if c in replies}
+
+
+def pending_talk(mid, s, config):
+    replies = pending_phase(mid, s, config, "talk")
+    seats = [c for c, n in s["nations"].items() if not n["dead"]]
     return (
         {c: replies[c] for c in seats}
         if seats and all(c in replies for c in seats)

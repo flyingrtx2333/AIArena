@@ -30,15 +30,43 @@ for key, env, url in [
 MODELS.update(connections.labels())
 
 
-def remote(key, prompt, limit):
+def phase_options(opts, style, phase):
+    if style == "eco":
+        return dict(
+            opts,
+            mode="off",
+            budget=min(opts["budget"], 64 if phase == "confirm" else 256),
+        )
+    if style in ("quality", "custom"):
+        return opts
+    level = {
+        "fast": ("off", "off"),
+        "balanced": ("off", "low"),
+        "deep": ("low", "high"),
+    }[style][phase != "talk"]
+    return dict(
+        opts,
+        mode="off" if level == "off" else "on",
+        effort="low" if level == "off" else level,
+    )
+
+
+def remote(key, prompt, limit, preference=None, publish=None):
     if "|" in key:
         platform, model = key.split("|", 1)
         start = time.monotonic()
         text, usage = connections.chat(
-            platform, connections.token_for(platform, ""), model, prompt, limit
+            platform,
+            connections.token_for(platform, ""),
+            model,
+            prompt,
+            limit,
+            preference,
+            publish,
         )
         return {
             "text": text,
+            "thought": usage.get("_thought", ""),
             "input": usage.get("prompt_tokens"),
             "output": usage.get("completion_tokens"),
             "seconds": round(time.monotonic() - start, 2),
@@ -56,7 +84,7 @@ def remote(key, prompt, limit):
         body["max_completion_tokens"] = limit
     start = time.monotonic()
     with urllib.request.urlopen(
-        urllib.request.Request(url, json.dumps(body).encode(), hdr), timeout=60
+        urllib.request.Request(url, json.dumps(body).encode(), hdr), timeout=180
     ) as r:
         out = json.load(r)
     text = (
@@ -67,6 +95,13 @@ def remote(key, prompt, limit):
     usage = out.get("usage", {})
     return {
         "text": text.strip(),
+        "thought": (
+            "\n".join(
+                b["thinking"] for b in out["content"] if b["type"] == "thinking"
+            ).replace(token, "[已隐藏]")
+            if key == "Claude"
+            else connections.reasoning(out["choices"][0]["message"], token)
+        ),
         "input": usage.get("prompt_tokens", usage.get("input_tokens")),
         "output": usage.get("completion_tokens", usage.get("output_tokens")),
         "seconds": round(time.monotonic() - start, 2),
@@ -75,6 +110,11 @@ def remote(key, prompt, limit):
 
 class Inference:
     def __init__(self):
+        self.preflight = lambda costs: None
+        self.reserve = lambda c, cost: None
+        self.publish = None
+        self.style = "custom"
+        self.phase = "talk"
         self.worker = None
         self.parallel = 8
         self.log = lambda *args: None
@@ -85,11 +125,22 @@ class Inference:
             self.worker.wait()
         self.worker = None
 
+    @staticmethod
+    def reservation(prompt, limit):
+        return len(prompt.encode("utf-8")) + 128 + limit
+
     def batch(self, requests, models, limit, spec):
         local = [c for c in requests if models[c] == "local"]
         cloud = [c for c in requests if models[c] != "local"]
         if not cloud:
             return self.run_local(local, requests, models, limit, spec)
+
+        # Reserve enough for every concurrent seat before dispatching any request.
+        costs = {
+            c: self.reservation(requests[c], self.options(models[c])["budget"])
+            for c in cloud
+        }
+        self.preflight(costs)
 
         # MLX gets one serial lane. Submit only as many HTTP requests as
         # allowed, so failures leave no queue of additional billable work.
@@ -100,6 +151,7 @@ class Inference:
         with ThreadPoolExecutor(max_workers=slots + bool(local)) as pool:
 
             def submit(c):
+                self.reserve(c, costs[c])
                 return pool.submit(
                     self.run_remote, c, models[c], requests[c], limit, failed
                 )
@@ -125,34 +177,60 @@ class Inference:
         # Network timing must never decide diplomatic message order.
         return {c: out[c] for c in requests}
 
+    def options(self, key):
+        opts = (
+            connections.settings(*key.split("|", 1))
+            if "|" in key
+            else connections.options()
+        )
+        return phase_options(opts, self.style, self.phase)
+
     def run_remote(self, c, key, prompt, limit, failed):
         start = time.monotonic()
         try:
-            budget = (
-                connections.settings(*key.split("|", 1))["budget"]
-                if "|" in key
-                else 2048
-            )
-            reply = remote(key, prompt, budget)
+            opts = self.options(key)
+            budget = opts["budget"]
+            if self.publish and "|" in key:
+                reply = remote(
+                    key,
+                    prompt,
+                    budget,
+                    {"mode": opts["mode"], "effort": opts["effort"]},
+                    lambda thought: self.publish(c, thought),
+                )
+            else:
+                reply = remote(key, prompt, budget)
         except Exception as exc:
             failed.set()
             empty = isinstance(exc, connections.EmptyReply)
             usage = exc.usage if empty else {}
+            timeout = isinstance(exc, TimeoutError)
+            reason = (
+                "平台响应超过 180 秒，继续可补齐未完成的决策"
+                if timeout
+                else str(exc)
+                if empty
+                else type(exc).__name__
+            )
+            if empty and self.style == "eco":
+                reason = "省量上限内无完整指令，建议换用支持关闭思考的模型"
             self.log(
                 c,
                 key,
                 {
                     "seconds": round(time.monotonic() - start, 2),
+                    "thought": usage.get("_thought", ""),
                     "input": usage.get("prompt_tokens"),
                     "output": usage.get("completion_tokens"),
                 },
-                str(exc) if empty else type(exc).__name__,
+                reason,
             )
-            if empty:
-                raise ValueError(f"{c} · {key} · {exc}") from None
+            if empty or timeout:
+                raise ValueError(f"{c} · {key} · {reason}") from None
             raise
         self.log(c, key, reply, "")
-        return {c: reply}
+        # The call ledger owns the transcript. Keep replay frames compact.
+        return {c: {k: v for k, v in reply.items() if k != "thought"}}
 
     def run_local(self, local, requests, models, limit, spec):
         out = {}
