@@ -159,7 +159,11 @@ def open_round(snapshot, answers):
             op, *a = line.split()
             if not a:
                 continue
-            if op == "国名" and s["turn"] == 0 and a[0] not in ["中文国号", "名称"]:
+            if (
+                (op == "国名" or (op in (c, c + "国") and len(a) == 3))
+                and s["turn"] == 0
+                and a[0] not in ["中文国号", "名称"]
+            ):
                 if "choices" in n or "prefix" not in n:
                     adopt(n, c, a)
             elif op == "计划" and any("\u4e00" <= ch <= "\u9fff" for ch in "".join(a)):
@@ -223,12 +227,12 @@ def parse(s, c, answer):
     return seq[:8], letters, bad + seq[8:]
 
 
-def turn(snapshot, config, ai, progress=lambda x: None):
+def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None):
     models = config["models"]
     limit = config["limit"]
     countries = [c for c in snapshot["nations"] if active(snapshot, c)]
     progress("帝国命名与外交" if not snapshot["turn"] else "外交磋商")
-    talk = ai.batch(
+    talk = saved_talk or ai.batch(
         {c: talk_prompt(snapshot, c) for c in countries},
         models,
         limit,

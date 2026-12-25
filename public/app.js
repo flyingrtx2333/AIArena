@@ -206,6 +206,7 @@ async function sync(target) {
       galaxy.setRate(speed)
       galaxy.home()
     }
+    const changed = status?.matches.find((v) => v.id === desired)?.usage?.count !== m.usage?.count
     status = data
     if (panel === 'usage' && callCount !== m.usage?.count) fetchCalls()
     const first = frames.length
@@ -217,6 +218,11 @@ async function sync(target) {
       )
       frames.push(...batch)
     }
+    if (live() && data.opening && frames.length === 1) {
+      for (const [c, fields] of Object.entries(data.opening))
+        Object.assign(frames[0].state.nations[c], fields)
+    }
+    if (changed && first === frames.length && (data.opening || panel === 'nation')) render(false)
     if (first !== frames.length && stream) at = latest()
     if (first !== frames.length && (first === 0 || stream || panel === 'archive'))
       render(first !== 0 && stream)
@@ -544,9 +550,8 @@ function empire(c) {
     )
   }
   const tech = Object.entries(n.tech)
-  const usage = frames
-    .slice(0, at + 1)
-    .flatMap((r) => Object.values(r.trace[c] || {}).filter((x) => x?.seconds))
+  const usage = match().seats?.[c] || {}
+  const failure = live() && at === latest() && status.error
   let html =
     (n.paint
       ? '<div class="row identity" style="--c:' +
@@ -566,6 +571,8 @@ function empire(c) {
     row('矿 / 能 / 晶', n.bank.join(' / ')) +
     row('当日净产出', n.income.join(' / ')) +
     row('联盟', s.allies.find((k) => k.includes(c)) || '无') +
+    (failure ? info(status.error) + action('providers', '调整模型设置', '', 'primary') : '') +
+    (live() && status.opening ? info('外交已保存，尚未完成军令结算。') : '') +
     section('战略目标') +
     '<p>' +
     esc(n.plan || '等待首次决策') +
@@ -597,13 +604,11 @@ function empire(c) {
       .map((x) => action('star', x.name, x.id))
       .join('') +
     '</div>' +
-    section('模型消耗') +
-    row(
-      '输入 / 输出 token',
-      usage.reduce((a, t) => a + t.input, 0) + ' / ' + usage.reduce((a, t) => a + t.output, 0),
-    ) +
-    row('当日结算耗时', frame().seconds + ' 秒') +
-    row('累计请求', usage.length) +
+    section('模型消耗 · 整局') +
+    row('输入 / 输出 Token', (usage.input ?? '—') + ' / ' + (usage.output ?? '—')) +
+    row('累计请求 / 失败', (usage.count || 0) + ' / ' + (usage.failed || 0)) +
+    (usage.missing ? info(usage.missing + ' 次调用未返回完整用量，合计仅含已知值。') : '') +
+    action('seatCalls', '查看调用记录', c, 'row') +
     section('近期记忆') +
     n.report
       .slice()
@@ -817,6 +822,9 @@ function preferenceFields() {
     ) +
     (opts.mode === 'on' || (deep && opts.mode === 'auto')
       ? field('effort', '思考强度', levels, opts.effort)
+      : '') +
+    (deep && opts.budget < 8192 && status.error?.includes('length')
+      ? action('raiseBudget', '上次输出被截断 · 调至 8192 Token', '', 'row')
       : '') +
     info(
       '按模型保存，继续旧局时生效。' +
@@ -1289,6 +1297,15 @@ document.addEventListener('click', async (e) => {
   if (act === 'phase') {
     phase = key
     drawPanel()
+  }
+  if (act === 'seatCalls') {
+    open('usage')
+    scope = key
+  }
+  if (act === 'raiseBudget') {
+    $('budget').value = '8192'
+    preferences[editingModel].budget = 8192
+    preferenceFields()
   }
   if (act === 'nation') {
     open('nation', key)

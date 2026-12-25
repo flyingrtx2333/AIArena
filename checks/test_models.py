@@ -61,6 +61,20 @@ class Providers(unittest.TestCase):
             )
             self.assertEqual(call.call_args.args[2]["reasoning_effort"], "high")
 
+    def test_resume_after_diplomacy(self):
+        from unittest.mock import Mock
+
+        config = {"models": {c: "API" for c in "ABC"}, "limit": 72}
+        s = world.start(3, config)
+        replies = {c: {"text": f"{c}国 星海 白银 星环\n计划 保护国土"} for c in "ABC"}
+        ai = Mock()
+        ai.batch.return_value = {c: {"text": "待"} for c in "ABC"}
+        result, trace = brain.turn(s, config, ai, saved_talk=replies)
+        self.assertEqual(ai.batch.call_count, 1)
+        self.assertEqual(trace["C"]["talk"], replies["C"])
+        self.assertEqual(result["nations"]["C"]["nick"], "星海")
+        self.assertEqual(s["turn"], 0)
+
     def test_models(self):
         for key in ["Claude", "GPT", "API"]:
             with (

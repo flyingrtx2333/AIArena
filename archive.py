@@ -108,7 +108,34 @@ def active_id():
     return row[0] if row else None
 
 
+def pending_talk(mid, s, config):
+    seats = [c for c, n in s["nations"].items() if not n["dead"]]
+    replies = {}
+    for c, model, text, inp, out, sec in db.execute(
+        "SELECT seat,model,response,input,output,seconds FROM calls WHERE match_id=? AND turn=? AND phase='talk' AND failed='' ORDER BY seq",
+        (mid, s["turn"] + 1),
+    ):
+        if model != "local" and model == config["models"].get(c) and text:
+            replies[c] = {"text": text, "input": inp, "output": out, "seconds": sec}
+    return (
+        {c: replies[c] for c in seats}
+        if seats and all(c in replies for c in seats)
+        else None
+    )
+
+
 def listing():
+    seats = {}
+    for mid, c, n, i, o, u, f in db.execute(
+        "SELECT match_id,seat,count(*),sum(input),sum(output),sum(input IS NULL OR output IS NULL),sum(failed!='') FROM calls GROUP BY match_id,seat"
+    ):
+        seats.setdefault(mid, {})[c] = {
+            "count": n,
+            "input": i,
+            "output": o,
+            "missing": u,
+            "failed": f,
+        }
     totals = {
         m: {"count": n, "tokens": t, "missing": u}
         for m, n, t, u in db.execute(
@@ -119,6 +146,7 @@ def listing():
         {
             "id": i,
             "created": t,
+            "seats": seats.get(i, {}),
             "usage": totals.get(i, {"count": 0, "tokens": 0, "missing": 0}),
             "config": json.loads(conf),
             "seed": seed,

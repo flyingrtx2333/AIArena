@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import archive
 import connections
 import network
-from brain import turn
+from brain import open_round, turn
 from founding import roster
 from provider import MODELS, ROOT, Inference
 from world import IDS
@@ -104,6 +104,7 @@ def loop():
             mid = archive.active_id()
             match = info(mid)
             s = archive.frame(mid, match["latest"])["state"]
+            saved_talk = archive.pending_talk(mid, s, match["config"])
             status.update(busy=True, phase="准备情报")
         try:
             begin = time.monotonic()
@@ -126,7 +127,7 @@ def loop():
 
             ai.parallel = match["config"].get("parallel", 8)
             ai.log = log_call
-            state, trace = turn(s, match["config"], ai, report)
+            state, trace = turn(s, match["config"], ai, report, saved_talk)
             elapsed = time.monotonic() - begin
             with lock:
                 archive.save(mid, state, trace, elapsed)
@@ -200,6 +201,30 @@ class HTTP(BaseHTTPRequestHandler):
                     profiles=connections.public() if role == "owner" else {},
                     spectator=role != "owner",
                 )
+                current = next(m for m in data["matches"] if m["id"] == data["id"])
+                if not current["latest"] and current["usage"]["count"]:
+                    initial = archive.frame(current["id"], 0)["state"]
+                    saved = archive.pending_talk(
+                        current["id"], initial, current["config"]
+                    )
+                    if saved:
+                        preview = open_round(initial, saved)[0]
+                        data["opening"] = {
+                            c: {
+                                k: n[k]
+                                for k in (
+                                    "name",
+                                    "nick",
+                                    "logo",
+                                    "paint",
+                                    "color",
+                                    "plan",
+                                    "defaults",
+                                )
+                                if k in n
+                            }
+                            for c, n in preview["nations"].items()
+                        }
             return self.send(data)
         if name == "api/frame":
             try:
@@ -299,6 +324,13 @@ if __name__ == "__main__":
                 print("Interface unavailable", ip, exc, flush=True)
     if not archive.active_id():
         archive.select(archive.create(7291, default))
+    current = info(archive.active_id())
+    last = archive.db.execute(
+        "SELECT seat,failed FROM calls WHERE match_id=? AND turn=? AND failed!='' ORDER BY seq DESC LIMIT 1",
+        (current["id"], current["latest"] + 1),
+    ).fetchone()
+    if last:
+        status["error"] = f"上次推理中断 · {last[0]} · {last[1]}"
     threading.Thread(target=loop, daemon=True).start()
     print("http://" + HOST, flush=True)
     try:
