@@ -272,6 +272,32 @@ class AgentTools(unittest.TestCase):
         self.assertTrue(agent.QUERY_TOOLS.isdisjoint(cap_tools[-1]))
         self.assertEqual(out2["text"], "待")
 
+    def test_auto_reasoning_effort_for_reasoning_models(self):
+        reply = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "待"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        }
+        for model in ("tencent_tokenhub:glm-5.4", "tencent_tokenhub:hy4-flash"):
+            with patch.object(connections, "call", return_value=reply) as mock_call:
+                connections.chat(
+                    "flyingrtx",
+                    "tok-1234567890",
+                    model,
+                    "hi",
+                    4096,
+                    {"mode": "auto", "effort": "low", "budget": 4096},
+                )
+            self.assertEqual(
+                mock_call.call_args.args[2].get("reasoning_effort"),
+                "low",
+                f"{model} should receive reasoning_effort=low in auto mode",
+            )
+
+    def test_system_prompt_requests_concise_chinese_thinking(self):
+        prompt = agent.system_prompt("action")
+        self.assertIn("请用中文简洁思考", prompt)
+        self.assertIn("300 字以内", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

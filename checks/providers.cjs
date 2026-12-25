@@ -148,6 +148,50 @@ const { chromium } = require('playwright'),
     await page.keyboard.press('Escape')
     await page.waitForSelector('#providers-modal', { state: 'hidden' })
 
+    // ---- UI audit: modal background opacity, Enter in #newModelInput, dirty providersToNew guard, rail collapse/expand ----
+    await page.setViewportSize({ width: 1280, height: 800 })
+    // Page started at 390x844 so rail starts collapsed; click #rail-toggle to expand first
+    if (await page.evaluate(() => document.body.classList.contains('rail-collapsed'))) {
+      await page.click('#rail-toggle')
+    }
+    assert.equal(await page.getAttribute('#rail-toggle', 'aria-pressed'), 'true')
+    await page.click('#rail-toggle')
+    assert.equal(await page.getAttribute('#rail-toggle', 'aria-pressed'), 'false')
+    assert(await page.evaluate(() => document.body.classList.contains('rail-collapsed')))
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('rail-tab')).opacity === '1')
+    await page.click('#rail-tab')
+    assert.equal(await page.getAttribute('#rail-toggle', 'aria-pressed'), 'true')
+    assert(!(await page.evaluate(() => document.body.classList.contains('rail-collapsed'))))
+    await page.click('#rail .rail-close')
+    assert(await page.evaluate(() => document.body.classList.contains('rail-collapsed')))
+    assert.equal(await page.getAttribute('#rail-toggle', 'aria-pressed'), 'false')
+    await page.click('#rail-toggle')
+    assert.equal(await page.getAttribute('#rail-toggle', 'aria-pressed'), 'true')
+
+    await page.click('#fresh')
+    await page.waitForSelector('#count')
+    await page.click('#body [data-act="providers"]')
+    await page.waitForSelector('#providers-modal:not([hidden])')
+    const pmBg = await page.evaluate(() => getComputedStyle(document.querySelector('#providers-modal .pm-card')).backgroundColor)
+    assert(!pmBg.endsWith(', 0)') && pmBg !== 'transparent', `pm-card background should be opaque/translucent, got ${pmBg}`)
+    await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
+    await page.fill('#newModelInput', 'enter-added-model')
+    await page.press('#newModelInput', 'Enter')
+    await page.waitForSelector('#providers-modal .pm-row[data-model="enter-added-model"]')
+    assert(await page.isVisible('#pmUnsaved'), 'Enter in #newModelInput must mark provider dirty')
+    await page.click('#providers-modal [data-act="providersToNew"]')
+    assert(await page.isVisible('#providers-modal'), 'first providersToNew with dirty draft must warn instead of discarding')
+    await page.click('#providers-modal [data-act="providersToNew"]')
+    await page.waitForSelector('#providers-modal', { state: 'hidden' })
+    assert.equal(await page.getAttribute('#drawer', 'data-panel'), 'new')
+    await page.click('.model-trigger[data-key="A"]')
+    await page.waitForSelector('#model-modal:not([hidden])')
+    const mmBg = await page.evaluate(() => getComputedStyle(document.querySelector('#model-modal .modal-card')).backgroundColor)
+    assert(!mmBg.endsWith(', 0)') && mmBg !== 'transparent', `modal-card background should be opaque/translucent, got ${mmBg}`)
+    await page.click('#model-modal [data-act="closeModelPicker"]')
+    await page.click('#close')
+    await page.setViewportSize({ width: 390, height: 844 })
+
     // ---- P0-2: seatCalls must immediately filter usage panel by seat ----
     await page.evaluate(() => document.querySelector('#nations .country[data-key="B"]')?.click())
     await page.waitForSelector('#drawer:not([hidden])')
@@ -157,6 +201,21 @@ const { chromium } = require('playwright'),
     const activeScope = await page.getAttribute('.barRow.active', 'data-key')
     assert.equal(activeScope, 'B')
     assert(!(await page.textContent('.headline span')).includes('全局'))
+    await page.click('#close')
+
+    // ---- Seat model switch updates left rail model label immediately ----
+    await page.evaluate(() => document.querySelector('#nations .country[data-key="B"]')?.click())
+    await page.waitForSelector('#drawer [data-act="switchSeatModel"]')
+    await page.click('#drawer [data-act="switchSeatModel"]')
+    await page.waitForSelector('#model-modal:not([hidden])')
+    await page.click('#model-modal [data-act="pickerProvider"][data-key="flyingrtx"]')
+    await page.click('#model-modal [data-act="pickerSelect"][data-key="flyingrtx|flight-2"]')
+    await page.waitForSelector('#model-modal', { state: 'hidden' })
+    assert.equal(
+      await page.textContent('#nations .empire-card[data-seat="B"] .identityName small'),
+      'Bflight-2',
+      'left rail must immediately show switched model name',
+    )
     await page.click('#close')
 
     // ---- P0-5: colliding model names show distinguishing source badge ----

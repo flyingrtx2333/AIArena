@@ -60,7 +60,7 @@ export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosen
  ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败 · ' + (r.input ?? '—') + ' ↑ ' + (r.output ?? '—') + ' ↓' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p>${diagnostic(r, info)}${thoughtText(r)}<pre>${esc(r.failed || r.response || '')}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
 }
 
-export function leaderboard({ state, stats, rankSort, action, color, crest, esc, empireName }) {
+export function leaderboard({ state, stats, rankSort, action, color, crest, esc, empireName, modelName }) {
   const s = state(),
     n = s.nations,
     totalStars = Math.max(s.stars.length, 1)
@@ -106,12 +106,14 @@ export function leaderboard({ state, stats, rankSort, action, color, crest, esc,
           ? '<i class="rb-dead">已覆灭</i>'
           : (r.allies ? '<i class="rb-ally">盟' + r.allies + '</i>' : '') +
             (r.wars ? '<i class="rb-war">战' + r.wars + '</i>' : '')
-        const model = r.k.prefix
-          ? r.k.prefix
-              .split('/')
-              .pop()
-              .replace(/^[^:\s]+:/, '')
-          : ''
+        const model = modelName
+          ? modelName(r.c)
+          : r.k.prefix
+            ? r.k.prefix
+                .split('/')
+                .pop()
+                .replace(/^[^:\s]+:/, '')
+            : ''
         return (
           '<button class="rank-row ' +
           (r.k.dead ? 'dead' : '') +

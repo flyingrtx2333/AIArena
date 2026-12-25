@@ -8,6 +8,7 @@ const esc = (v) =>
     (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s],
   )
 const icons = {
+  sidebar: 'M3 4H21V20H3Z M9 4V20',
   usage: 'M3 3V21H22 M7 16V11 M12 16V5 M17 16V8',
   rank: 'M4 20V13H9V20 M9 20V6H15V20 M15 20V10H20V20 M2 20H22',
   settings:
@@ -318,6 +319,29 @@ async function control(actionName, more = {}) {
     return false
   }
 }
+const cleanModel = (s) => {
+  const last = (s || '').split('/').pop()
+  const i = last.indexOf(':')
+  if (i > 0) {
+    const after = last.slice(i + 1)
+    if (after && !/^\d/.test(after)) return after
+  }
+  return last
+}
+const seatModelName = (c) => {
+  const models = match()?.config?.models || {}
+  const key = models[c]
+  if (!key) return cleanModel(nations()[c]?.prefix || '')
+  return key === 'local'
+    ? 'Qwen3 1.7B'
+    : cleanModel(key.split('|')[1] || match()?.config?.versions?.[c] || key)
+}
+const seatModelLabel = (c) => {
+  const name = seatModelName(c)
+  const list = Object.keys(nations())
+  const group = list.filter((k) => seatModelName(k) === name)
+  return name + (group.length > 1 ? '-' + (group.indexOf(c) + 1) : '')
+}
 const empireName = (c, n = nations()) => {
   const k = n[c]
   if (!k) return c
@@ -330,6 +354,31 @@ const empireName = (c, n = nations()) => {
           .replace(/^[^:\s]+:/, '')
       : k.name)
   )
+}
+const formatPairs = (list, n = nations()) =>
+  (list || [])
+    .map((p) => (p.length >= 2 ? empireName(p[0], n) + ' — ' + empireName(p[1], n) : p))
+    .join(' · ') || '无'
+const setRailCollapsed = (collapsed, persist = false) => {
+  document.body.classList.toggle('rail-collapsed', collapsed)
+  const rt = $('rail-toggle')
+  if (rt) rt.setAttribute('aria-pressed', String(!collapsed))
+  if (persist && window.innerWidth > 800) {
+    try {
+      localStorage.setItem('starorbit.railCollapsed', collapsed ? '1' : '0')
+    } catch {}
+  }
+}
+const syncActiveUi = () => {
+  document.querySelectorAll('header #nav [data-open], #fresh').forEach((btn) => {
+    btn.classList.toggle('active', !!panel && btn.dataset.open === panel)
+  })
+  document.querySelectorAll('#nations .empire-card[data-seat]').forEach((card) => {
+    card.classList.toggle(
+      'selected',
+      (panel === 'nation' || panel === 'thought') && arg === card.dataset.seat,
+    )
+  })
 }
 const resolveNames = (text, n = nations()) => {
   if (!text) return ''
@@ -434,26 +483,9 @@ function render(animate = true) {
     events = s.events.filter((e) => visible(s, e))
   ids = Object.keys(n)
   document.body.classList.toggle('crowded', ids.length >= 6)
-  const models = match().config.models
-  const cleanModel = (s) => {
-    const last = (s || '').split('/').pop()
-    const i = last.indexOf(':')
-    if (i > 0) {
-      const after = last.slice(i + 1)
-      if (after && !/^\d/.test(after)) return after
-    }
-    return last
-  }
-  const modelName = (c) =>
-    models[c] === 'local'
-      ? 'Qwen3 1.7B'
-      : cleanModel(models[c].split('|')[1] || match().config.versions?.[c] || models[c])
   const identities = Object.fromEntries(
     ids.map((c) => {
-      const group = ids.filter((k) => modelName(k) === modelName(c))
-      const rawPrefix =
-        n[c].prefix || modelName(c) + (group.length > 1 ? '-' + (group.indexOf(c) + 1) : '')
-      const prefix = cleanModel(rawPrefix)
+      const prefix = seatModelLabel(c) || cleanModel(n[c].prefix || '')
       return [c, { prefix, nick: n[c].nick || (n[c].prefix ? '待命' : n[c].name), crest: crest(c) }]
     }),
   )
@@ -462,15 +494,20 @@ function render(animate = true) {
     const focus = events.find((e) => e.kind === 'battle') || events.find((e) => e.kind === 'claim')
     if (focus) galaxy.focus(focus.at, 3)
   }
+  const rt = $('rail-title')
+  if (rt) rt.textContent = '参战帝国 · ' + ids.length
   $('nations').innerHTML = ids
     .map((c) => {
       const count =
         !fog || fog === c
           ? stats(s, c)
           : Object.values(n[fog].known).filter((k) => k.owner === c && k.turn === s.turn).length
+      const liveModel = seatModelName(c)
       return (
         '<div class="empire-card ' +
         (n[c].dead ? 'dead' : '') +
+        '" data-seat="' +
+        c +
         '" style="--c:' +
         color(c) +
         '"><button data-act="nation" data-key="' +
@@ -481,21 +518,13 @@ function render(animate = true) {
         (fog && fog !== c ? '可见' : '控制') +
         '星系" class="country">' +
         crest(c) +
-        (n[c].prefix
-          ? '<span class="identityName"><small><i>' +
-            c +
-            '</i>' +
-            esc(cleanModel(n[c].prefix)) +
-            '</small><strong>' +
-            esc(n[c].nick || '待命') +
-            '</strong></span>'
-          : '<span class="identityName"><small><i>' +
-            c +
-            '</i>' +
-            esc(modelName(c)) +
-            '</small><strong>' +
-            esc(n[c].name) +
-            '</strong></span>') +
+        '<span class="identityName"><small><i>' +
+        c +
+        '</i>' +
+        esc(liveModel) +
+        '</small><strong>' +
+        esc(n[c].nick || (n[c].prefix ? '待命' : n[c].name)) +
+        '</strong></span>' +
         '<b>' +
         (n[c].dead ? '—' : count) +
         '</b></button><div class="rail-thought" data-seat-thought="' +
@@ -542,6 +571,7 @@ function render(animate = true) {
         .map(([k, v]) => empireName(k, n) + '　统治 ' + v + ' / 3 天')
         .join('　')
   if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()
+  syncActiveUi()
   renderLegend()
   transport()
 }
@@ -556,6 +586,7 @@ function close() {
   panel = ''
   $('drawer').hidden = true
   document.body.classList.remove('open')
+  syncActiveUi()
 }
 function open(name, value) {
   if (!frames.length) return
@@ -577,6 +608,7 @@ function open(name, value) {
   $('drawer').hidden = false
   document.body.classList.add('open')
   drawPanel()
+  syncActiveUi()
   $('body').scrollTop = 0
 }
 function eventPanel(mail) {
@@ -584,7 +616,7 @@ function eventPanel(mail) {
   let html = mail || filter ? '' : recap(events, row, action, stardate)
   if (mail) {
     html +=
-      row('正式联盟', state().allies.join(' · ') || '无') + row('交战', state().wars.join(' · ') || '无')
+      row('正式联盟', formatPairs(state().allies)) + row('交战', formatPairs(state().wars))
     html +=
       '<label class="row">通信双方<select id="pair"><option value="">所有国家</option>' +
       ids
@@ -700,7 +732,13 @@ function empire(c) {
     row('星系 / 舰艇', stats(s, c) + ' / ' + s.ships.filter((x) => x.of === c).length, c) +
     row('矿 / 能 / 晶', n.bank.join(' / ')) +
     row('当日净产出', n.income.join(' / ')) +
-    row('联盟', s.allies.find((k) => k.includes(c)) || '无') +
+    row(
+      '联盟',
+      s.allies
+        .filter((k) => k.includes(c))
+        .map((k) => empireName(k.replace(c, ''), s.nations))
+        .join(' · ') || '无',
+    ) +
     (failure
       ? info(status.error) +
         (canSwitch
@@ -747,7 +785,7 @@ function empire(c) {
     (n.history ? section('帝国纪事') +
       row('交战 / 损舰', n.history.battles + ' / ' + n.history.lost) +
       Object.entries(n.history.contacts).map(([peer, counts]) =>
-        row(peer, Object.entries(counts).map(([k, v]) => k + ' ' + v).join(' · '), peer)).join('') +
+        row(empireName(peer, s.nations), Object.entries(counts).map(([k, v]) => k + ' ' + v).join(' · '), peer)).join('') +
       n.history.goals.map(([day, goal]) => row(stardate(day), goal)).join('') : '') +
     section('领地') +
     '<div class="tabs">' +
@@ -869,7 +907,7 @@ function seatThoughts(c) {
   const pending = live() && stream && !replay && at === latest()
   const current = pending && status.streams?.[c]
   const rows = callRows.filter(
-    (r) => r.seat === c && r.thought && (r.turn === at || (pending && r.turn === at + 1)),
+    (r) => r.seat === c && (r.thought || r.response || r.failed) && (r.turn === at || (pending && r.turn === at + 1)),
   )
   if (current) rows.unshift({ ...current, active: true })
   if (replay && at < latest()) {
@@ -910,6 +948,75 @@ function refreshThoughts() {
     if (block && follow) block.scrollTop = block.scrollHeight
   }
 }
+const rtIcons = {
+  spin: '<svg class="rt-ico spin" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-opacity=".25"/><path d="M8 2a6 6 0 0 1 6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+  done: '<svg class="rt-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.2 8.2l1.9 1.9 3.7-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  err: '<svg class="rt-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 4.8v3.8M8 11.1v.1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+}
+function parseCommands(response, s = state()) {
+  if (!response) return []
+  const starName = (id) => {
+    const idx = Number(id)
+    return Number.isInteger(idx) && s?.stars?.[idx]?.name ? s.stars[idx].name : '#' + id
+  }
+  return String(response)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line) => {
+      let m
+      if ((m = line.match(/^进\s+(\d+)\s+(\d+)\s+(\d+)$/)))
+        return { tag: '调动', text: `${starName(m[1])} → ${starName(m[2])} ×${m[3]}`, cls: 'cmd-move' }
+      if ((m = line.match(/^造\s+(\d+)\s+(\d+)$/)))
+        return { tag: '建造', text: `${starName(m[1])} +${m[2]}舰`, cls: 'cmd-build' }
+      if ((m = line.match(/^探\s+(\d+)$/)))
+        return { tag: '侦察', text: starName(m[1]), cls: 'cmd-scan' }
+      if ((m = line.match(/^建\s+(\d+)\s+(.+)$/)))
+        return { tag: '设施', text: `${starName(m[1])} ${m[2]}`, cls: 'cmd-build' }
+      if ((m = line.match(/^研\s+(.+)$/)))
+        return { tag: '研发', text: m[1], cls: 'cmd-tech' }
+      if ((m = line.match(/^信\s+全\s+(.+)$/)))
+        return { tag: '公告', text: m[1], cls: 'cmd-comm' }
+      if ((m = line.match(/^信\s+([A-H])\s+(.+)$/)))
+        return { tag: '密信', text: `→ ${empireName(m[1])}: ${m[2]}`, cls: 'cmd-comm' }
+      if ((m = line.match(/^报\s+(.+)$/)))
+        return { tag: '提案', text: resolveNames(m[1]), cls: 'cmd-diplo' }
+      if ((m = line.match(/^收\s+(.+)$/)))
+        return { tag: '接受', text: '#' + m[1], cls: 'cmd-ok' }
+      if ((m = line.match(/^拒\s+(.+)$/)))
+        return { tag: '拒绝', text: '#' + m[1], cls: 'cmd-war' }
+      if ((m = line.match(/^盟\s+([A-H])$/)))
+        return { tag: '结盟', text: empireName(m[1]), cls: 'cmd-ok' }
+      if ((m = line.match(/^战\s+([A-H])$/)))
+        return { tag: '宣战', text: empireName(m[1]), cls: 'cmd-war' }
+      if ((m = line.match(/^国名\s+(\S+)/)))
+        return { tag: '建国', text: m[1], cls: 'cmd-gold' }
+      if ((m = line.match(/^计划\s+(.+)$/)))
+        return { tag: '战略', text: m[1], cls: 'cmd-plan' }
+      if (line === '快决')
+        return { tag: '快决', text: '跳过细算直接决策', cls: 'cmd-plan' }
+      if (line === '待')
+        return { tag: '待命', text: '本回合待命', cls: 'cmd-idle' }
+      return { tag: '指令', text: resolveNames(line), cls: 'cmd-idle' }
+    })
+}
+function renderCommandCards(response, limit = 4) {
+  const cmds = parseCommands(response)
+  if (!cmds.length) return ''
+  const shown = cmds.slice(0, limit)
+  const rest = cmds.length - shown.length
+  return (
+    '<div class="rt-cmds">' +
+    shown
+      .map(
+        (x) =>
+          `<span class="rt-cmd ${x.cls}" title="${esc(x.tag + ' · ' + x.text)}"><em>${esc(x.tag)}</em><span>${esc(x.text)}</span></span>`,
+      )
+      .join('') +
+    (rest > 0 ? `<span class="rt-cmd-more">+${rest} 条指令</span>` : '') +
+    '</div>'
+  )
+}
 function showThoughts() {
   document.querySelectorAll('#nations .rail-thought[data-seat-thought]').forEach((slot) => {
     const c = slot.dataset.seatThought
@@ -918,17 +1025,50 @@ function showThoughts() {
       slot.innerHTML = ''
       return
     }
-    const text = r.active ? r.thought.slice(-96) : r.thought.slice(0, 140)
+    const cls = r.active ? 'live' : r.failed ? 'err' : 'done'
+    const badge = r.active
+      ? `<span class="rt-state is-live">${rtIcons.spin}思考中</span>`
+      : r.failed
+        ? `<span class="rt-state is-err">${rtIcons.err}中断</span>`
+        : `<span class="rt-state is-done">${rtIcons.done}已完成</span>`
+    const sec =
+      typeof r.seconds === 'number' && !r.active
+        ? `<span class="rt-sec">${r.seconds.toFixed(1)}s</span>`
+        : ''
+    let body = ''
+    if (r.active) {
+      body = `<span class="rt-text">${esc((r.thought || '').slice(-96))}</span>`
+    } else if (r.failed) {
+      body = `<span class="rt-text is-err">${esc(r.failed)}</span>`
+    } else {
+      const cmdsHtml = renderCommandCards(r.response, 4)
+      if (cmdsHtml) {
+        body =
+          (r.thought
+            ? `<span class="rt-text is-sub">${esc(r.thought.slice(0, 72))}</span>`
+            : '') + cmdsHtml
+      } else if (r.thought) {
+        body = `<span class="rt-text">${esc(r.thought.slice(0, 140))}</span>`
+      }
+    }
     slot.innerHTML =
-      `<button type="button" class="rt-btn${r.active ? ' live' : ''}${r.failed ? ' err' : ''}" data-act="thought" data-key="${c}">` +
-      `<span class="rt-meta">${r.active ? '<i class="rt-dot"></i>' : ''}${esc(phases[r.phase])}${r.active ? ' · 思考中…' : ''}${r.failed ? ' · 中断' : ''}</span>` +
-      `<span class="rt-text">${esc(text)}</span></button>`
+      `<button type="button" class="rt-btn ${cls}" data-act="thought" data-key="${c}">` +
+      `<span class="rt-meta"><span class="rt-phase">${esc(phases[r.phase])}</span>${badge}${sec}</span>` +
+      body +
+      `</button>`
   })
 }
 function thoughtText(r) {
-  return r.thought
-    ? `<div class="subhead">${phases[r.phase]}思考 · ${stardate(r.turn)}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(r.thought)}</pre>`
-    : ''
+  if (!r.thought) return ''
+  const parts = [`${phases[r.phase]}思考 · ${stardate(r.turn)}`]
+  if (r.model) parts.push(cleanModel(r.model.split('|')[1] || r.model))
+  if (r.stamp) {
+    const d = new Date(r.stamp * 1000)
+    parts.push(
+      String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'),
+    )
+  }
+  return `<div class="subhead">${esc(parts.join(' · '))}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(r.thought)}</pre>`
 }
 let preferences,
   providerVendor = '',
@@ -1049,7 +1189,7 @@ function closeProvidersModal(force = false) {
           if (f) f.textContent = '绿色为已启用，红色为未启用；保存后生效'
         }
       }, 4500)
-      return
+      return false
     }
   }
   clearTimeout(pmDiscardTimer)
@@ -1061,6 +1201,7 @@ function closeProvidersModal(force = false) {
   const el = $('providers-modal')
   if (el) el.hidden = true
   providerVendor = ''
+  return true
 }
 function pmUpdateCount() {
   const el = $('pmCount')
@@ -1090,6 +1231,9 @@ function renderProviderRows() {
       const on = providerEnabled.has(id)
       const opts = modelOpts(id)
       const deep = id.toLowerCase().includes('deepseek-v4')
+      const baseName = id.toLowerCase().split(':').pop().split('/').pop()
+      const autoReason =
+        deep || /^(deepseek-r|glm-5|glm-4\.7|hy4|nemotron|qwen3|o1|o3|o4|gpt-5)/.test(baseName)
       const sep = id.indexOf(':')
       const source = sep > 0 ? id.slice(0, sep) : ''
       const shortName = sep > 0 ? id.slice(sep + 1) : id
@@ -1104,7 +1248,7 @@ function renderProviderRows() {
             ['medium', '中'],
             ['high', '高'],
           ]
-      const showEffort = v !== 'lan' && (opts.mode === 'on' || (deep && opts.mode === 'auto'))
+      const showEffort = v !== 'lan' && (opts.mode === 'on' || (autoReason && opts.mode === 'auto'))
       const optSelect = (field, choices, val) =>
         `<select data-opt="${field}" data-model="${esc(id)}" aria-label="${esc(field)}">` +
         choices
@@ -1192,6 +1336,7 @@ function renderProvidersModal(preserveSecret = '') {
           '<span class="pm-v-name">' +
           esc(x.label) +
           '</span>' +
+          '<i class="pm-v-dirty" title="未保存" aria-hidden="true"></i>' +
           (x.hint || (id === 'lan' && cnt) ? '<i class="pm-v-dot" title="已配置"></i>' : '') +
           '<span class="pm-v-count">' +
           cnt +
@@ -1715,12 +1860,13 @@ function drawPanel() {
   let title = '',
     html = ''
   if (panel === 'thought') {
-    title = label(arg)
+    title = empireName(arg) + ' · ' + arg
     html =
       seatThoughts(arg)
         .map(
           (r) =>
             thoughtText(r) +
+            (!r.failed && r.response ? renderCommandCards(r.response, 99) : '') +
             '<pre class="thoughtText decision">' +
             esc(r.failed || r.response || '') +
             '</pre>',
@@ -1728,7 +1874,7 @@ function drawPanel() {
         .join('') || info('当日无思考记录')
   }
   if (panel === 'nation') {
-    title = label(arg)
+    title = empireName(arg) + ' · ' + arg
     html = empire(arg)
   }
   if (panel === 'star') {
@@ -1746,7 +1892,7 @@ function drawPanel() {
   $('drawer').dataset.panel = panel
   if (panel === 'rank') {
     title = '帝国排行榜 · ' + stardate(at)
-    html = leaderboard({ state, stats, rankSort, action, color, crest, esc, empireName })
+    html = leaderboard({ state, stats, rankSort, action, color, crest, esc, empireName, modelName: seatModelName })
   }
   if (panel === 'usage') {
     title = 'AI 调用与用量'
@@ -1847,7 +1993,9 @@ function drawPanel() {
       section('战局规则') +
       '<p>纯云端省量模式合并外交与军令，普通来信次日回复，收到正式报价可当日确认。其他模式先谈判再下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每天沿一条航道移动，进入非盟友领地即交战。与首都断开补给的星系暂停生产。</p>'
   }
-  $('heading').querySelector('h2').textContent = title
+  const headingEl = $('heading').querySelector('h2')
+  headingEl.textContent = title
+  headingEl.title = title
   $('body').innerHTML = html
   if (expanded) {
     const target = $('body').querySelector(
@@ -1856,6 +2004,7 @@ function drawPanel() {
     if (target) target.open = true
   }
   $('body').scrollTop = top
+  syncActiveUi()
   transport()
 }
 async function toggle() {
@@ -1991,8 +2140,8 @@ document.addEventListener('click', async (e) => {
     return
   }
   if (act === 'providersToNew') {
+    if (!closeProvidersModal(false)) return
     pmFromNew = true
-    closeProvidersModal(true)
     open('new')
     return
   }
@@ -2010,8 +2159,7 @@ document.addEventListener('click', async (e) => {
     return manage('test', key)
   }
   if (act === 'toggleRail') {
-    const collapsed = document.body.classList.toggle('rail-collapsed')
-    el.setAttribute('aria-pressed', String(!collapsed))
+    setRailCollapsed(!document.body.classList.contains('rail-collapsed'), true)
     return
   }
   if (act === 'switchSeatModel') {
@@ -2153,7 +2301,8 @@ document.addEventListener('click', async (e) => {
     return
   }
   if (act === 'nation') {
-    open('nation', key)
+    if (panel === 'nation' && arg === key) close()
+    else open('nation', key)
     return
   }
   if (act === 'star') {
@@ -2239,6 +2388,14 @@ window.addEventListener('keydown', (e) => {
   const pickerOpen = $('model-modal') && !$('model-modal').hidden
   if (pmOpen || pickerOpen) {
     // 弹窗打开期间屏蔽全局 Space 播放/暂停与方向键逐日，避免误触发云端请求
+    if (pmOpen && target.id === 'newModelInput' && e.key === 'Enter') {
+      e.preventDefault()
+      if (target.value.trim()) {
+        addProviderModel(target.value)
+        target.value = ''
+      }
+      return
+    }
     if (e.key === 'Escape') {
       e.preventDefault()
       if (pmOpen) closeProvidersModal()
@@ -2246,16 +2403,7 @@ window.addEventListener('keydown', (e) => {
     }
     return
   }
-  if (target.matches('input,select,textarea')) {
-    if (target.id === 'newModelInput' && e.key === 'Enter') {
-      e.preventDefault()
-      if (target.value.trim()) {
-        addProviderModel(target.value)
-        target.value = ''
-      }
-    }
-    return
-  }
+  if (target.matches('input,select,textarea')) return
   if (e.key === 'Escape') {
     if (panel) close()
     else $('home').click()
@@ -2288,9 +2436,13 @@ setInterval(() => {
 }, 100)
 const query = new URLSearchParams(location.search)
 if (window.innerWidth <= 800) {
-  document.body.classList.add('rail-collapsed')
-  const rt = $('rail-toggle')
-  if (rt) rt.setAttribute('aria-pressed', 'false')
+  setRailCollapsed(true, false)
+} else {
+  let saved = false
+  try {
+    saved = localStorage.getItem('starorbit.railCollapsed') === '1'
+  } catch {}
+  setRailCollapsed(saved, false)
 }
 await sync(Number(query.get('match')) || undefined)
 if (frame() && query.has('usage')) open('usage')

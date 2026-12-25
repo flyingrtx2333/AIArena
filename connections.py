@@ -375,6 +375,20 @@ def chat(
     name = model.lower().split(":")[-1].split("/")[-1]
     dash = p.startswith("bailian") or model.startswith("dashscope:")
     deep = name.startswith("deepseek-v4")
+    auto_reason = deep or name.startswith(
+        (
+            "deepseek-r",
+            "glm-5",
+            "glm-4.7",
+            "hy4",
+            "nemotron",
+            "qwen3",
+            "o1",
+            "o3",
+            "o4",
+            "gpt-5",
+        )
+    )
     if p == "lan":
         if not tools and preference and preference.get("grammar"):
             body["grammar"] = preference["grammar"]
@@ -389,7 +403,7 @@ def chat(
             body["thinking"] = {"type": "disabled"}
         else:
             body["enable_thinking"] = False
-    elif mode == "on" or (mode == "auto" and deep):
+    elif mode == "on" or (mode == "auto" and auto_reason):
         if mode == "on" and p != "flyingrtx":
             if deep or p == "deepseek":
                 if dash:
@@ -416,18 +430,21 @@ def chat(
     try:
         data = send(body)
     except PlatformError as exc:
-        if tools and exc.status == 400:
-            # Fallback once for models/endpoints rejecting tool schemas.
-            fallback = {
-                k: v
-                for k, v in body.items()
-                if k not in ("tools", "tool_choice", "parallel_tool_calls")
-            }
-            msgs = [dict(m) for m in fallback["messages"]]
-            note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
-            if msgs and msgs[0].get("role") == "system":
-                msgs[0]["content"] = msgs[0].get("content", "") + note
-            fallback["messages"] = msgs
+        strip_effort = mode == "auto" and "reasoning_effort" in body
+        if exc.status == 400 and (tools or strip_effort):
+            # Fallback once for models/endpoints rejecting tool schemas or auto reasoning_effort.
+            drop = set()
+            if tools:
+                drop.update(("tools", "tool_choice", "parallel_tool_calls"))
+            if strip_effort:
+                drop.add("reasoning_effort")
+            fallback = {k: v for k, v in body.items() if k not in drop}
+            if tools:
+                msgs = [dict(m) for m in fallback["messages"]]
+                note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
+                if msgs and msgs[0].get("role") == "system":
+                    msgs[0]["content"] = msgs[0].get("content", "") + note
+                fallback["messages"] = msgs
             data = send(fallback)
         else:
             raise
