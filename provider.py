@@ -53,6 +53,16 @@ def phase_options(opts, style, phase):
     )
 
 
+def _cached_tokens(usage):
+    usage = usage or {}
+    details = usage.get("prompt_tokens_details") or {}
+    if type(details.get("cached_tokens")) is int:
+        return details["cached_tokens"]
+    if type(usage.get("prompt_cache_hit_tokens")) is int:
+        return usage["prompt_cache_hit_tokens"]
+    return None
+
+
 def remote(key, prompt, limit, preference=None, publish=None):
     if "|" in key:
         platform, model = key.split("|", 1)
@@ -69,29 +79,21 @@ def remote(key, prompt, limit, preference=None, publish=None):
                 "thought": usage.get("_thought", ""),
                 "input": usage.get("prompt_tokens"),
                 "output": usage.get("completion_tokens"),
+                "cached": _cached_tokens(usage),
                 "seconds": round(time.monotonic() - start, 2),
             }
 
         messages = list(prompt.get("messages") or [])
         base_tools = list(prompt.get("tools") or [])
         query_fn = prompt.get("query")
-        total_in, total_out = 0, 0
-        has_in = has_out = False
+        total_in, total_out, total_cached = 0, 0, 0
+        has_in = has_out = has_cached = False
         thought_parts = []
         last_finish = "stop"
         text, tool_calls = "", None
 
         max_rounds = agent.MAX_QUERY_ROUNDS + 1 if query_fn else 1
         for step in range(max_rounds):
-            step_tools = (
-                [
-                    t
-                    for t in base_tools
-                    if t.get("function", {}).get("name") not in agent.QUERY_TOOLS
-                ]
-                if query_fn and step == agent.MAX_QUERY_ROUNDS
-                else base_tools
-            )
             prefix = "\n\n".join(thought_parts)
             step_publish = (
                 (
@@ -102,6 +104,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
                 if publish
                 else None
             )
+            # Keep tools list identical across every round so provider prefix caches stay warm.
             text, usage = connections.chat(
                 platform,
                 token,
@@ -111,7 +114,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
                 preference,
                 step_publish,
                 messages=messages,
-                tools=step_tools or None,
+                tools=base_tools or None,
             )
             if type(usage.get("prompt_tokens")) is int:
                 total_in += usage["prompt_tokens"]
@@ -119,6 +122,10 @@ def remote(key, prompt, limit, preference=None, publish=None):
             if type(usage.get("completion_tokens")) is int:
                 total_out += usage["completion_tokens"]
                 has_out = True
+            c_tok = _cached_tokens(usage)
+            if c_tok is not None:
+                total_cached += c_tok
+                has_cached = True
             if usage.get("_thought"):
                 thought_parts.append(usage["_thought"])
             last_finish = usage.get("_finish") or last_finish
@@ -144,6 +151,11 @@ def remote(key, prompt, limit, preference=None, publish=None):
                     fargs = fn.get("arguments") or "{}"
                     result = query_fn(fname, fargs)
                     res_json = json.dumps(result, ensure_ascii=False)
+                    if (
+                        step == agent.MAX_QUERY_ROUNDS - 1
+                        and idx == len(tool_calls) - 1
+                    ):
+                        res_json += "\n[系统提示] 本地查询次数已用完，下一轮请直接调用最终行动工具提交决策。"
                     messages.append(
                         {
                             "role": "tool",
@@ -165,13 +177,16 @@ def remote(key, prompt, limit, preference=None, publish=None):
             tool_calls, text, prompt.get("phase", "action")
         )
         if not text.strip():
+            err_usage = {
+                "_thought": "\n\n".join(thought_parts),
+                "prompt_tokens": total_in if has_in else None,
+                "completion_tokens": total_out if has_out else None,
+            }
+            if has_cached:
+                err_usage["prompt_tokens_details"] = {"cached_tokens": total_cached}
             raise connections.EmptyReply(
                 {"finish_reason": last_finish},
-                {
-                    "_thought": "\n\n".join(thought_parts),
-                    "prompt_tokens": total_in if has_in else None,
-                    "completion_tokens": total_out if has_out else None,
-                },
+                err_usage,
                 limit,
             )
         return {
@@ -180,6 +195,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
             "thought": "\n\n".join(thought_parts),
             "input": total_in if has_in else None,
             "output": total_out if has_out else None,
+            "cached": total_cached if has_cached else None,
             "seconds": round(time.monotonic() - start, 2),
         }
 
@@ -349,10 +365,16 @@ class Inference:
                 and self.phase == "action"
                 and c in self.quick
                 and opts["mode"] == "auto"
-                and key.startswith("flyingrtx|dashscope:deepseek-v4.1-flash")
             )
             if quick:
                 opts = dict(opts, mode="off")
+            elif (
+                self.phase in ("talk", "confirm")
+                and opts["mode"] == "auto"
+                and self.style == "quality"
+            ):
+                opts = dict(opts, mode="off")
+                budget = min(budget, 512 if self.phase == "confirm" else 1024)
             meta.update(budget=budget, quick=quick)
             p_name = key.split("|", 1)[0] if "|" in key else ""
             if connections.is_lan(p_name):
@@ -430,6 +452,7 @@ class Inference:
                     "thought": usage.get("_thought", "") if empty else "",
                     "input": usage.get("prompt_tokens"),
                     "output": usage.get("completion_tokens"),
+                    "cached": _cached_tokens(usage),
                 },
                 reason,
             )

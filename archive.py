@@ -39,13 +39,17 @@ if "diagnostics" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
     db.execute("ALTER TABLE calls ADD COLUMN diagnostics TEXT NOT NULL DEFAULT '{}'")
 
 
+if "cached" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
+    db.execute("ALTER TABLE calls ADD COLUMN cached INTEGER")
+
+
 def store(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
 def record(mid, turn, c, phase, model, response, failed="", stamp=None):
     db.execute(
-        "INSERT INTO calls VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO calls(match_id,turn,seat,phase,model,input,output,seconds,failed,response,stamp,thought,timing,diagnostics,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             mid,
             turn,
@@ -61,6 +65,7 @@ def record(mid, turn, c, phase, model, response, failed="", stamp=None):
             response.get("thought", ""),
             store(response.get("timing", [])),
             store(response.get("diagnostics", {})),
+            response.get("cached"),
         ),
     )
 
@@ -167,20 +172,21 @@ def pending_talk(mid, s, config):
 
 def listing():
     seats = {}
-    for mid, c, n, i, o, u, f in db.execute(
-        "SELECT match_id,seat,count(*),sum(input),sum(output),sum(input IS NULL OR output IS NULL),sum(failed!='') FROM calls GROUP BY match_id,seat"
+    for mid, c, n, i, o, ca, u, f in db.execute(
+        "SELECT match_id,seat,count(*),sum(input),sum(output),sum(coalesce(cached,0)),sum(input IS NULL OR output IS NULL),sum(failed!='') FROM calls GROUP BY match_id,seat"
     ):
         seats.setdefault(mid, {})[c] = {
             "count": n,
             "input": i,
             "output": o,
+            "cached": ca or 0,
             "missing": u,
             "failed": f,
         }
     totals = {
-        m: {"count": n, "tokens": t, "missing": u}
-        for m, n, t, u in db.execute(
-            "SELECT match_id,count(*),sum(coalesce(input,0)+coalesce(output,0)),sum(input IS NULL OR output IS NULL) FROM calls GROUP BY match_id"
+        m: {"count": n, "tokens": t, "cached": ca or 0, "missing": u}
+        for m, n, t, ca, u in db.execute(
+            "SELECT match_id,count(*),sum(coalesce(input,0)+coalesce(output,0)),sum(coalesce(cached,0)),sum(input IS NULL OR output IS NULL) FROM calls GROUP BY match_id"
         )
     }
     return [
@@ -188,7 +194,7 @@ def listing():
             "id": i,
             "created": t,
             "seats": seats.get(i, {}),
-            "usage": totals.get(i, {"count": 0, "tokens": 0, "missing": 0}),
+            "usage": totals.get(i, {"count": 0, "tokens": 0, "cached": 0, "missing": 0}),
             "config": json.loads(conf),
             "seed": seed,
             "latest": k,

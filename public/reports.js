@@ -34,9 +34,12 @@ export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosen
   const quick = decisions.filter(t => t.action?.quick).length
   const planned = decisions.filter(t => t.executed).length
   const failed = all.filter(r => r.failed).length
+  const cached = sum(all, 'cached')
+  const inputSum = sum(all, 'input')
   return `<section class="meter">
  <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${fmt(total(all))}</b></div>
- <div class="numbers"><div>输入<strong>${fmt(sum(all, 'input'))}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
+ <div class="numbers"><div>输入<strong>${fmt(inputSum)}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
+ ${cached > 0 ? row('前缀缓存命中', `${fmt(cached)}（${inputSum ? Math.round((100 * cached) / inputSum) : 0}%）`) : ''}
  ${failed ? row('失败请求', failed + ' / ' + all.length) : ''}
  ${fixes.length ? row('军令纠错通过', fixes.filter(t => t.repaired).length + ' / ' + fixes.length + ' 国次') : ''}
  ${quick ? row('快决', quick + ' 国次') : ''}
@@ -57,7 +60,7 @@ export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosen
  <div class="tabs">${Object.entries({ '': '全部', ...phases, error: '失败' })
    .map(([k, v]) => action('phase', v, k, k === phase ? 'active' : ''))
    .join('')}</div>
- ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败 · ' + (r.input ?? '—') + ' ↑ ' + (r.output ?? '—') + ' ↓' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p>${diagnostic(r, info)}${thoughtText(r)}<pre>${esc(r.failed || r.response || '')}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
+ ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　${stardate(r.turn)}<em>${r.failed ? '失败 · ' + (r.input ?? '—') + (r.cached > 0 ? `(缓${fmt(r.cached)})` : '') + ' ↑ ' + (r.output ?? '—') + ' ↓' : (r.input ?? '—') + (r.cached > 0 ? `(缓${fmt(r.cached)})` : '') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p>${diagnostic(r, info)}${thoughtText(r)}<pre>${esc(r.failed || r.response || '')}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
 }
 
 export function leaderboard({ state, stats, rankSort, action, color, crest, esc, empireName, modelName }) {

@@ -38,7 +38,7 @@ rows=archive.calls(mid)
 assert len(rows)==5
 assert sum(r['failed']=='ValueError' for r in rows)==1
 assert "do not save" not in str(rows)
-assert archive.listing()[0]['usage']=={'count':5,'tokens':20,'missing':1}
+assert archive.listing()[0]['usage']=={'count':5,'tokens':20,'cached':0,'missing':1}
 with archive.db:
     archive.db.execute('DELETE FROM calls WHERE turn=1')
 """

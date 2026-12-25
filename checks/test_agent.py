@@ -269,7 +269,7 @@ class AgentTools(unittest.TestCase):
             out2 = provider.remote("flyingrtx|deepseek-v4.1-flash-1017", agent.build_request(s, "A", "action"), 2048)
         self.assertEqual(len(cap_tools), agent.MAX_QUERY_ROUNDS + 1)
         self.assertTrue(agent.QUERY_TOOLS <= cap_tools[0])
-        self.assertTrue(agent.QUERY_TOOLS.isdisjoint(cap_tools[-1]))
+        self.assertEqual(cap_tools[-1], cap_tools[0])
         self.assertEqual(out2["text"], "待")
 
     def test_auto_reasoning_effort_for_reasoning_models(self):
