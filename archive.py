@@ -1,0 +1,157 @@
+"""One immutable snapshot per committed turn. Replaying needs no inference."""
+
+import json
+import os
+import sqlite3
+import time
+
+from provider import ROOT
+from world import start
+
+(ROOT / "runs").mkdir(exist_ok=True)
+db = sqlite3.connect(
+    os.environ.get("ORBIT_DB", str(ROOT / "runs" / "matches.sqlite3")),
+    check_same_thread=False,
+)
+db.executescript("""
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS matches(
+ id INTEGER PRIMARY KEY, created INTEGER, config TEXT, seed INTEGER, latest INTEGER, result TEXT);
+CREATE TABLE IF NOT EXISTS frames(
+ id INTEGER, turn INTEGER, state TEXT, trace TEXT, seconds REAL, PRIMARY KEY(id,turn));
+CREATE TABLE IF NOT EXISTS current(id INTEGER);
+CREATE TABLE IF NOT EXISTS calls(
+ seq INTEGER PRIMARY KEY, match_id INTEGER, turn INTEGER, seat TEXT, phase TEXT,
+ model TEXT, input INTEGER, output INTEGER, seconds REAL, failed TEXT, response TEXT, stamp INTEGER);
+CREATE INDEX IF NOT EXISTS calls_match ON calls(match_id,turn);
+""")
+
+
+def store(obj):
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def record(mid, turn, c, phase, model, response, failed="", stamp=None):
+    db.execute(
+        "INSERT INTO calls VALUES(NULL,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            mid,
+            turn,
+            c,
+            phase,
+            model,
+            response.get("input"),
+            response.get("output"),
+            response.get("seconds"),
+            failed,
+            response.get("text", ""),
+            stamp,
+        ),
+    )
+
+
+def restore(mid, turn, trace):
+    for phase in ("talk", "action", "retry"):
+        for c, entry in trace.items():
+            if phase in entry:
+                record(mid, turn, c, phase, entry.get("model", ""), entry[phase])
+
+
+def calls(mid):
+    cur = db.execute("SELECT * FROM calls WHERE match_id=? ORDER BY seq DESC", (mid,))
+    return [dict(zip([d[0] for d in cur.description], row)) for row in cur]
+
+
+with db:
+    for mid, k, trace in db.execute(
+        "SELECT id,turn,trace FROM frames f WHERE turn>0 AND NOT EXISTS (SELECT 1 FROM calls WHERE match_id=f.id AND turn=f.turn)"
+    ).fetchall():
+        restore(mid, k, json.loads(trace))
+
+
+def save(mid, state, trace, seconds):
+    with db:
+        db.execute(
+            "INSERT INTO frames VALUES(?,?,?,?,?)",
+            (mid, state["turn"], store(state), store(trace), round(seconds, 2)),
+        )
+        db.execute(
+            "UPDATE matches SET latest=?,result=? WHERE id=?",
+            (state["turn"], store(state["result"]), mid),
+        )
+
+        if not db.execute(
+            "SELECT 1 FROM calls WHERE match_id=? AND turn=?", (mid, state["turn"])
+        ).fetchone():
+            restore(mid, state["turn"], trace)
+
+
+def create(seed, config, initial=None):
+    s = initial or start(seed, config)
+    with db:
+        mid = db.execute(
+            "INSERT INTO matches(created,config,seed,latest,result) VALUES(?,?,?,?,?)",
+            (int(time.time()), store(config), seed, 0, "null"),
+        ).lastrowid
+        db.execute("INSERT INTO frames VALUES(?,0,?,'{}',0)", (mid, store(s)))
+    return mid
+
+
+def select(mid):
+    with db:
+        db.execute("DELETE FROM current")
+        db.execute("INSERT INTO current VALUES(?)", (mid,))
+
+
+def active_id():
+    row = db.execute("SELECT id FROM current").fetchone()
+    return row[0] if row else None
+
+
+def listing():
+    totals = {
+        m: {"count": n, "tokens": t, "missing": u}
+        for m, n, t, u in db.execute(
+            "SELECT match_id,count(*),sum(coalesce(input,0)+coalesce(output,0)),sum(input IS NULL OR output IS NULL) FROM calls GROUP BY match_id"
+        )
+    }
+    return [
+        {
+            "id": i,
+            "created": t,
+            "usage": totals.get(i, {"count": 0, "tokens": 0, "missing": 0}),
+            "config": json.loads(conf),
+            "seed": seed,
+            "latest": k,
+            "result": json.loads(result),
+        }
+        for i, t, conf, seed, k, result in db.execute(
+            "SELECT * FROM matches ORDER BY id DESC"
+        )
+    ]
+
+
+def frame(mid, k):
+    row = db.execute(
+        "SELECT state,trace,seconds FROM frames WHERE id=? AND turn=?", (mid, k)
+    ).fetchone()
+    if not row:
+        raise ValueError("不存在这个回合")
+    return {"state": json.loads(row[0]), "trace": json.loads(row[1]), "seconds": row[2]}
+
+
+def import_trial(seed):
+    with (ROOT / "runs" / f"{seed}.jsonl").open() as stream:
+        init = json.loads(next(stream))
+        mid = create(seed, init["config"], init["state"])
+        for line in stream:
+            item = json.loads(line)
+            save(mid, item["state"], item["trace"], item["seconds"])
+        return mid
+
+
+if __name__ == "__main__":
+    import sys
+
+    for seed in sys.argv[1:]:
+        print(import_trial(int(seed)))

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <link rel="icon" href="/mark.svg" />
+    <title>星海博弈 · 银河观测台</title>
+    <link rel="stylesheet" href="/skin.css" />
+  </head>
+  <body>
+    <main id="sky" aria-label="三维星图">
+      <canvas id="space"></canvas>
+      <div id="labels"></div>
+    </main>
+    <header>
+      <button id="brand" title="回到银河全景">
+        <svg viewBox="0 0 60 60" aria-hidden="true">
+          <circle r="19" cx="30" cy="30" />
+          <path
+            d="M30 0L33 25L52 8L35 27L60 30L35 33L52 52L33 35L30 60L27 35L8 52L25 33L0 30L25 27L8 8L27 25Z"
+          />
+          <circle cx="30" cy="30" r="4" /></svg
+        >星海博弈
+      </button>
+      <div id="nations"></div>
+      <nav id="nav">
+        <button data-open="usage" data-icon="usage" title="AI 调用与用量">用量</button>
+        <button data-act="providers" data-icon="settings" title="模型设置">模型设置</button>
+        <button data-open="mail" data-icon="mail">外交</button
+        ><button data-open="log" data-icon="book">战报</button
+        ><button data-open="archive" data-icon="archive">对局</button>
+      </nav>
+    </header>
+    <div id="views">
+      <button data-open="fog" id="vision"></button
+      ><button data-open="atlas" title="星系图鉴" data-icon="atlas">图鉴</button
+      ><button data-open="layers" title="图层" data-icon="layers"></button
+      ><button data-open="rules" title="规则与操作" data-icon="help"></button>
+    </div>
+    <button id="fresh" data-open="new" data-icon="plus">新对局</button>
+    <div id="result" hidden></div>
+    <section id="feed" aria-label="近期事件"></section>
+    <div id="zoom">
+      <button id="up" data-icon="plus" title="放大"></button
+      ><button id="down" data-icon="minus" title="缩小"></button
+      ><button id="home" data-icon="target" title="全景"></button
+      ><button id="follow" data-icon="focus" title="跟随战事"></button>
+    </div>
+    <div id="note" hidden role="status"></div>
+    <footer>
+      <div id="progress"><span id="turn"></span><span id="state"></span></div>
+      <div id="transport">
+        <button id="begin" data-icon="first" title="回到开局"></button
+        ><button id="back" data-icon="prev" title="上一回合"></button
+        ><button id="play" title="播放"></button
+        ><button id="next" data-icon="next" title="下一回合"></button
+        ><button id="live" data-icon="last" title="最新回合"></button>
+      </div>
+      <input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="回合进度" />
+      <button id="speed" title="播放速度">1×</button>
+    </footer>
+    <aside id="drawer" hidden>
+      <div id="heading">
+        <h2></h2>
+        <button id="close" data-icon="close" title="关闭"></button>
+      </div>
+      <div id="body"></div>
+    </aside>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

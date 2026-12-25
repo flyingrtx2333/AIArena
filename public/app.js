@@ -1,0 +1,1289 @@
+import { createGalaxy, colors, spectra } from './galaxy.js'
+const $ = (id) => document.getElementById(id)
+const esc = (v) =>
+  String(v ?? '').replace(
+    /[&<>"']/g,
+    (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s],
+  )
+const icons = {
+  usage: 'M3 3V21H22 M7 16V11 M12 16V5 M17 16V8',
+  settings:
+    'M3 6H7M11 6H21 M3 12H13M17 12H21 M3 18H6M10 18H21 M11 6A2 2 0 1 0 7 6A2 2 0 1 0 11 6 M17 12A2 2 0 1 0 13 12A2 2 0 1 0 17 12 M10 18A2 2 0 1 0 6 18A2 2 0 1 0 10 18',
+  mail: 'M3 5H21V19H3Z M3 6L12 13L21 6',
+  book: 'M3 4Q8 3 12 6Q16 3 21 4V19Q16 18 12 21Q8 18 3 19Z M12 6V21',
+  archive: 'M2 5H22V9H2Z M4 9V20H20V9 M9 13H15',
+  atlas: 'M20 12A8 8 0 1 1 4 12A8 8 0 1 1 20 12 M6 9C-6 18 4 20 13 15C22 10 27 4 17 7',
+  layers: 'M2 8L12 3L22 8L12 13Z M2 12L12 17L22 12 M2 16L12 21L22 16',
+  eye: 'M2 12Q12 -3 22 12Q12 27 2 12Z M15 12A3 3 0 1 0 9 12A3 3 0 1 0 15 12',
+  focus: 'M3 9V3H9 M15 3H21V9 M21 15V21H15 M9 21H3V15 M16 12A4 4 0 1 0 8 12A4 4 0 1 0 16 12',
+  target: 'M22 12H15 M9 12H2 M12 2V9 M12 15V22 M20 12A8 8 0 1 0 4 12A8 8 0 1 0 20 12',
+  help: 'M21 12A9 9 0 1 0 3 12A9 9 0 1 0 21 12 M9 9A3 3 0 1 1 13 12L12 13V14 M12 17H12.1',
+  plus: 'M5 12H19M12 5V19',
+  minus: 'M5 12H19',
+  close: 'M5 5L19 19M5 19L19 5',
+  play: 'M6 4L20 12L6 20Z',
+  pause: 'M6 4H10V20H6Z M14 4H18V20H14Z',
+  prev: 'M18 4L5 12L18 20Z',
+  next: 'M6 4L19 12L6 20Z',
+  first: 'M20 5L8 12L20 19Z M4 4V20H6V4Z',
+  last: 'M4 5L16 12L4 19Z M18 4V20H20V4Z',
+}
+const icon = (key) => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + icons[key] + '"/></svg>'
+const marks = {
+  A: 'M20 0L25 22L20 38L15 22Z M2 6L11 14L14 24L18 34L8 27L3 19L11 24L4 15Z M38 6L29 14L26 24L22 34L32 27L37 19L29 24L36 15Z',
+  B: 'M2 3L11 14L18 17L19 23L12 21L5 15Z M38 3L29 14L22 17L21 23L28 21L35 15Z M1 15L10 23L18 26L20 38L22 26L30 23L39 15L35 25L27 30L26 34L35 29L29 36L20 40L11 36L5 29L14 34L13 30L5 25Z M20 2L25 9L20 14L15 9Z',
+  C: 'M1 6Q16 9 19 27Q3 24 1 6 M39 6Q24 9 21 27Q37 24 39 6 M3 21L18 30L20 40L22 30L37 21L31 33L20 36L9 33Z M20 1L25 9L20 19L15 9Z',
+  D: 'M20 0Q33 13 20 28Q7 13 20 0 M1 10Q13 13 17 30Q2 26 1 10 M39 10Q27 13 23 30Q38 26 39 10 M3 26L20 34L37 26L30 35L20 39L10 35Z',
+}
+const insignia = {
+  飞翼: marks.A,
+  凤凰: marks.B,
+  新芽: marks.C,
+  莲花: marks.D,
+  太阳: 'M20 0L24 9L34 6L31 16L40 20L31 24L34 34L24 31L20 40L16 31L6 34L9 24L0 20L9 16L6 6L16 9Z M20 12A8 8 0 1 0 20 28A8 8 0 1 0 20 12 M20 16A4 4 0 1 0 20 24A4 4 0 1 0 20 16',
+  星环: 'M7 22A13 13 0 0 1 30 12Q16 22 7 22 M33 18A13 13 0 0 1 10 28Q24 25 33 18 M6 18Q-8 35 31 14Q41 7 32 9Q43 4 38 13Q22 28 3 28Q-3 27 6 18',
+  山峰: 'M0 32L12 11L15 16L6 32Z M11 32L25 4L40 32L31 32L25 18L18 32Z M21 32L25 24L29 32Z',
+  罗盘: 'M20 0L24 16L40 20L24 24L20 40L16 24L0 20L16 16Z M20 15L15 20L20 25L25 20Z M6 6L16 12L12 16Z M34 6L28 16L24 12Z M34 34L24 28L28 24Z M6 34L12 24L16 28Z',
+  闪电: 'M22 1L33 1L22 15L35 15L10 40L18 22L6 22Z',
+  王冠: 'M1 9L12 18L20 3L28 18L39 9L33 29L7 29Z M8 32H32V36H8Z M20 14L16 21L20 25L24 21Z',
+  盾牌: 'M20 1L37 8Q36 30 20 39Q4 30 3 8Z M20 7L9 12Q12 28 20 32Q28 28 31 12Z M20 11L26 16L20 27L14 16Z',
+  月牙: 'M24 1A19 19 0 1 0 39 26A16 16 0 0 1 24 1 M29 4L31 11L38 13L31 15L29 22L27 15L20 13L27 11Z',
+  星门: 'M2 33V18A18 18 0 0 1 38 18V33H32V18A12 12 0 0 0 8 18V33Z M20 10L26 23L20 38L14 23Z',
+  雪花: 'M18 1H22V10L29 3L32 6L22 16V18H24L34 8L37 11L30 18H39V22H30L37 29L34 32L24 22H22V24L32 34L29 37L22 30V39H18V30L11 37L8 34L18 24V22H16L6 32L3 29L10 22H1V18H10L3 11L6 8L16 18H18V16L8 6L11 3L18 10Z',
+  三叉戟:
+    'M20 0L27 11H23V22Q32 19 31 10L27 13L36 2Q42 23 23 28V39H17V28Q-2 23 4 2L13 13L9 10Q8 19 17 22V11H13Z',
+  彗星: 'M1 26L34 2L21 18L39 9L20 33Q5 44 1 26Z M12 23A5 5 0 1 0 12 33A5 5 0 1 0 12 23',
+}
+const crest = (c) =>
+  '<svg class="seal" viewBox="0 0 40 40" aria-hidden="true"><path fill-rule="evenodd" d="' +
+  (insignia[nations()[c].logo] || marks[c]) +
+  '"/></svg>'
+for (const b of document.querySelectorAll('[data-icon]')) {
+  b.innerHTML = icon(b.dataset.icon) + b.innerHTML
+  b.setAttribute('aria-label', b.title || b.textContent)
+}
+let ids = [],
+  draft = null,
+  lastProvider = 'flyingrtx'
+const names = {
+  mail: '私信',
+  broadcast: '公告',
+  offer: '提案',
+  trade: '交割',
+  cede: '割让',
+  pact: '条约',
+  war: '宣战',
+  move: '调动',
+  claim: '占领',
+  tech: '研究',
+  build: '建造',
+  battle: '战斗',
+  fall: '覆灭',
+  scan: '侦察',
+  invalid: '未执行',
+  extra: '加时',
+  end: '终局',
+}
+const diplomatic = ['mail', 'broadcast', 'offer', 'trade', 'cede', 'pact', 'war']
+let status,
+  mid,
+  frames = [],
+  at = 0,
+  fog = '',
+  panel = '',
+  arg = '',
+  filter = '',
+  stream = true,
+  replay = false,
+  auto = false,
+  speed = 1
+let correspondents = '',
+  timer = 0,
+  syncing = false,
+  shown = '',
+  loading = false
+const frame = () => frames[at],
+  state = () => frame().state
+const match = () => status.matches.find((m) => m.id === mid)
+const live = () => mid === status.id,
+  latest = () => frames.length - 1
+const nations = () => state().nations
+const label = (c) => (c ? c + ' · ' + nations()[c].name : '中立')
+const color = (c) => colors[c] || '#cfdae7'
+const stats = (s, c) => s.stars.filter((x) => x.owner === c).length
+const visible = (s, e) => {
+  if (!fog) return true
+  if (e.private) return e.private.includes(fog)
+  return (
+    ['war', 'fall', 'pact', 'extra', 'end', 'broadcast'].includes(e.kind) ||
+    [e.c, e.old, ...(e.participants || [])].includes(fog) ||
+    s.nations[fog].known[e.at]?.turn === s.turn
+  )
+}
+const history = () =>
+  frames
+    .slice(0, at + 1)
+    .reverse()
+    .flatMap(({ state: s }) =>
+      s.events
+        .filter((e) => visible(s, e))
+        .map((e) => ({ ...e, turn: s.turn }))
+        .reverse(),
+    )
+const row = (k, v, c = '') =>
+  '<div class="row"><span>' +
+  esc(k) +
+  '</span><strong style="--c:' +
+  color(c) +
+  '">' +
+  esc(v) +
+  '</strong></div>'
+const section = (t) => '<h3>' + esc(t) + '</h3>'
+const info = (t) => '<p class="hint">' + esc(t) + '</p>'
+const action = (name, t, value = '', cls = '') =>
+  '<button class="' +
+  cls +
+  '" data-act="' +
+  name +
+  '" data-key="' +
+  esc(value) +
+  '">' +
+  esc(t) +
+  '</button>'
+const galaxy = createGalaxy(
+  (i) => {
+    follow(false)
+    galaxy.focus(i, 4.8)
+    open('star', i)
+  },
+  () => follow(false),
+)
+function follow(v) {
+  auto = v
+  $('follow').classList.toggle('active', auto)
+  $('follow').setAttribute('aria-pressed', String(auto))
+}
+function error(msg) {
+  $('note').textContent = msg
+  $('note').hidden = false
+  clearTimeout(timer)
+  timer = setTimeout(() => ($('note').hidden = true), 6500)
+}
+async function request(url, body) {
+  const r = await fetch(
+    '/api/' + url,
+    body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : {},
+  )
+  const data = await r.json()
+  if (!r.ok) throw Error(data.error || '读取失败')
+  return data
+}
+async function sync(target) {
+  if (syncing) return
+  syncing = true
+  try {
+    const data = await request('status')
+    document.body.classList.toggle('spectator', data.spectator)
+    const desired = target || (status?.id !== data.id ? data.id : mid)
+    const m = data.matches.find((x) => x.id === desired)
+    if (!m) {
+      status = data
+      mid = data.id
+      frames = []
+      throw Error('未找到对局，正在返回当前战局')
+    }
+    if (mid !== desired) {
+      close()
+      mid = desired
+      frames = []
+      at = 0
+      stream = true
+      replay = false
+      fog = ''
+      speed = data.speed
+      galaxy.setRate(speed)
+      galaxy.home()
+    }
+    status = data
+    if (panel === 'usage' && callCount !== m.usage?.count) fetchCalls()
+    const first = frames.length
+    for (let i = first; i <= m.latest; i += 6) {
+      const batch = await Promise.all(
+        Array.from({ length: Math.min(6, m.latest - i + 1) }, (_, j) =>
+          request('frame?id=' + mid + '&turn=' + (i + j)),
+        ),
+      )
+      frames.push(...batch)
+    }
+    if (first !== frames.length && stream) at = latest()
+    if (first !== frames.length && (first === 0 || stream || panel === 'archive'))
+      render(first !== 0 && stream)
+    transport()
+    if (status.error && shown !== status.error) error(status.error)
+    shown = status.error
+  } catch (e) {
+    error('观测台 · ' + e.message)
+  } finally {
+    syncing = false
+  }
+}
+async function control(actionName, more = {}) {
+  if (status.spectator) {
+    error('局域网只开放观战，请通过 Tailscale 使用 macmini:8770 控制对局')
+    return false
+  }
+  try {
+    await request('control', { action: actionName, id: status.id, ...more })
+    while (syncing) await new Promise((r) => setTimeout(r, 50))
+    await sync()
+    return true
+  } catch (e) {
+    error(e.message)
+    return false
+  }
+}
+function displayEvent(e) {
+  const t = e.text
+  if (e.kind === 'trade') {
+    const match = t.match(/^(.) 交付 (.+)，(.) 交付 (.+)$/)
+    if (match) {
+      const [, a, u, b, v] = match,
+        what = (x) =>
+          x
+            .replace(/^舰(\d+)$/, '舰艇 #$1')
+            .replace(/^矿(\d+)$/, '$1 矿')
+            .replace(/^晶(\d+)$/, '$1 晶')
+            .replace(/^能(\d+)$/, '$1 能源')
+      if (u === '无' || v === '无')
+        return (
+          (u === '无' ? b + ' → ' + a + '　' + what(v) : a + ' → ' + b + '　' + what(u)) + ' · 单向交付'
+        )
+      return a + ' 的' + what(u) + ' ⇄ ' + b + ' 的' + what(v)
+    }
+  }
+  if (e.kind === 'move')
+    return (
+      e.c + '　' + state().stars[e.src].name + ' → ' + state().stars[e.at].name + ' · ' + e.num + ' 艘'
+    )
+  return t
+}
+function transport() {
+  if (!frames.length) return
+  const onAir = live() && stream,
+    playing = replay || (onAir && status.running)
+  $('turn').textContent = at > 30 ? '加时 ' + (at - 30) : '第 ' + at + ' 回合'
+  $('state').textContent =
+    !stream || !live()
+      ? '回放 · ' + at + ' / ' + latest()
+      : state().result
+        ? '已结束'
+        : status.error
+          ? '推理中断'
+          : status.busy
+            ? status.running
+              ? status.phase
+              : '结算后暂停'
+            : playing
+              ? '运行中'
+              : '已暂停'
+  $('play').innerHTML = icon(playing ? 'pause' : 'play')
+  $('play').title = playing ? '暂停' : at === latest() && match().result ? '重播' : '播放'
+  $('play').setAttribute('aria-label', $('play').title)
+  $('speed').textContent = speed + '×'
+  $('play').disabled = onAir && status.busy && !status.running
+  $('next').disabled = at === latest() && (!live() || !!match().result || status.busy || status.running)
+  $('back').disabled = $('begin').disabled = at === 0
+  $('scrub').max = latest()
+  $('scrub').value = at
+  if (panel === 'new' && $('startGame'))
+    $('startGame').disabled = loading || !Object.keys(status.models).length
+}
+const rank = (e) =>
+  [
+    'end',
+    'fall',
+    'battle',
+    'claim',
+    'pact',
+    'trade',
+    'war',
+    'tech',
+    'move',
+    'mail',
+    'broadcast',
+    'build',
+  ].indexOf(e.kind)
+function render(animate = true) {
+  if (!frames.length) return
+  const s = state(),
+    n = s.nations,
+    events = s.events.filter((e) => visible(s, e))
+  ids = Object.keys(n)
+  document.body.classList.toggle('crowded', ids.length >= 6)
+  galaxy.load({ ...frame(), visible: events }, fog, animate)
+  if (auto && animate) {
+    const focus = events.find((e) => e.kind === 'battle') || events.find((e) => e.kind === 'claim')
+    if (focus) galaxy.focus(focus.at, 3)
+  }
+  $('nations').innerHTML = ids
+    .map((c) => {
+      const count =
+        !fog || fog === c
+          ? stats(s, c)
+          : Object.values(n[fog].known).filter((k) => k.owner === c && k.turn === s.turn).length
+      return (
+        '<button style="--c:' +
+        color(c) +
+        '" data-act="nation" data-key="' +
+        c +
+        '" title="' +
+        esc(label(c)) +
+        ' · ' +
+        (fog && fog !== c ? '可见' : '控制') +
+        '星系" class="country ' +
+        (n[c].dead ? 'dead' : '') +
+        '">' +
+        crest(c) +
+        (n[c].prefix
+          ? '<span class="identityName"><small><i>' +
+            c +
+            '</i>' +
+            esc(n[c].prefix) +
+            '-</small><strong>' +
+            esc(n[c].nick || '待命') +
+            '</strong></span>'
+          : '<small class="cid">' + c + '</small><span>' + esc(n[c].name) + '</span>') +
+        '<b>' +
+        (n[c].dead ? '—' : count) +
+        '</b></button>'
+      )
+    })
+    .join('')
+  $('vision').innerHTML =
+    icon('eye') + esc(fog ? fog + ' · ' + (n[fog].nick || n[fog].name) : '全知视角')
+  const recent = history()
+    .filter((e) => !['invalid', 'scan', 'offer'].includes(e.kind))
+    .slice(0, 80)
+  const list = recent
+    .sort((a, b) => b.turn - a.turn || rank(a) - rank(b))
+    .filter((e, i, a) => a.findIndex((q) => q.text === e.text) === i)
+    .slice(0, 4)
+  $('feed').innerHTML =
+    list
+      .map(
+        (e) =>
+          '<button class="news" style="--c:' +
+          color(e.c) +
+          '" data-act="news" data-key="' +
+          (e.at ?? e.kind) +
+          '"><small>' +
+          String(e.turn).padStart(2, '0') +
+          '</small><span>' +
+          esc(displayEvent(e)) +
+          '</span></button>',
+      )
+      .join('') ||
+    '<button class="news" style="--c:#8de7fa" data-open="rules"><span>银河纪元 · ' +
+      ids.length +
+      ' 国启航</span></button>'
+  const victory = s.result
+  $('result').hidden = !victory && !Object.keys(s.streak).length
+  $('result').textContent = victory
+    ? ([...(victory.winners || '')].map((c) => n[c].name).join(' × ') || '平局') + ' · ' + victory.reason
+    : Object.entries(s.streak)
+        .map(([k, v]) => k + '　统治 ' + v + ' / 3')
+        .join('　')
+  if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()
+  transport()
+}
+function go(turn, animate = false) {
+  at = Math.max(0, Math.min(turn, latest()))
+  stream = at === latest() && live()
+  render(animate)
+}
+function close() {
+  if ($('secret')) $('secret').value = ''
+  panel = ''
+  $('drawer').hidden = true
+  document.body.classList.remove('open')
+}
+function open(name, value) {
+  if (!frames.length) return
+  if (panel === 'new' && name === 'providers') {
+    draft = {
+      count: +$('count').value,
+      width: +$('width').value,
+      seed: $('seed').value,
+      limit: +$('limit').value,
+      models: Object.fromEntries(seats.map((c) => [c, $('model' + c).value])),
+    }
+  }
+  if (name === 'providers' && value) lastProvider = value
+  if (name === 'new' && panel !== 'providers') draft = null
+  if (name === 'usage') {
+    scope = fog || ''
+    phase = ''
+    chosenTurn = 0
+    callRows = []
+    callCount = -1
+    fetchCalls()
+  }
+  panel = name
+  arg = value
+  filter = ''
+  correspondents = ''
+  $('drawer').hidden = false
+  document.body.classList.add('open')
+  drawPanel()
+  $('body').scrollTop = 0
+}
+function eventPanel(mail) {
+  const events = history().filter((e) => !mail || diplomatic.includes(e.kind))
+  let html = ''
+  if (mail) {
+    html +=
+      row('正式联盟', state().allies.join(' · ') || '无') + row('交战', state().wars.join(' · ') || '无')
+    html +=
+      '<label class="row">通信双方<select id="pair"><option value="">所有国家</option>' +
+      ids
+        .flatMap((a, i) => ids.slice(i + 1).map((b) => a + b))
+        .map(
+          (k) =>
+            '<option value="' +
+            k +
+            '" ' +
+            (correspondents === k ? 'selected' : '') +
+            '>' +
+            esc(
+              k
+                .split('')
+                .map((c) => label(c))
+                .join(' / '),
+            ) +
+            '</option>',
+        )
+        .join('') +
+      '</select></label>'
+  }
+  const filters = mail
+    ? { '': '全部', mail: '密谈', offer: '提案', trade: '交割', pact: '条约' }
+    : { '': '全部', battle: '战斗', move: '调动', claim: '领土', build: '建设', invalid: '未执行' }
+  html +=
+    '<div class="tabs">' +
+    Object.entries(filters)
+      .map(([k, v]) => action('filter', v, k, k === filter ? 'active' : ''))
+      .join('') +
+    '</div>'
+  const list = events
+    .filter((e) => !filter || e.kind === filter || (filter === 'build' && e.kind === 'tech'))
+    .filter((e) => {
+      if (!mail || !correspondents) return true
+      if (e.to) return correspondents.includes(e.c) && e.to.includes(correspondents.replace(e.c, ''))
+      return [...correspondents].every((x) => (e.private || e.text).includes(x))
+    })
+  return (
+    html +
+    (list
+      .map(
+        (e) =>
+          '<button class="entry" data-act="event" data-key="' +
+          e.turn +
+          ':' +
+          (e.at ?? '') +
+          '"><b style="--c:' +
+          color(e.c) +
+          '">第 ' +
+          e.turn +
+          ' 回合　' +
+          esc(names[e.kind] || e.kind) +
+          '　' +
+          esc(e.c) +
+          (e.kind === 'trade' ? '　#' + esc(e.offer) : '') +
+          '</b><span>' +
+          esc(displayEvent(e)) +
+          '</span></button>',
+      )
+      .join('') || info('当前没有记录'))
+  )
+}
+function empire(c) {
+  const s = state(),
+    n = nations()[c],
+    t = frame().trace[c]
+  if (fog && c !== fog) {
+    const list = Object.entries(nations()[fog].known).filter(([i, x]) => x.owner === c)
+    return (
+      section('本国侦察记录') +
+      list
+        .map(([i, x]) =>
+          row(s.stars[i].name, '第 ' + x.turn + ' 回合 · ' + (x.ships[c] || 0) + ' 艘', c),
+        )
+        .join('') +
+      info('当前视角无法读取对方的内部档案。')
+    )
+  }
+  const tech = Object.entries(n.tech)
+  const usage = frames
+    .slice(0, at + 1)
+    .flatMap((r) => Object.values(r.trace[c] || {}).filter((x) => x?.seconds))
+  let html =
+    (n.paint
+      ? '<div class="row identity" style="--c:' +
+        color(c) +
+        '">' +
+        crest(c) +
+        '<span>' +
+        esc(n.paint) +
+        ' · ' +
+        esc(n.logo) +
+        '</span>' +
+        (n.defaults?.length ? '<i>系统补选 ' + esc(n.defaults.join('、')) + '</i>' : '') +
+        '</div>'
+      : '') +
+    row('决策模型', match().config.versions?.[c] || status.models[match().config.models[c]], c) +
+    row('星系 / 舰艇', stats(s, c) + ' / ' + s.ships.filter((x) => x.of === c).length, c) +
+    row('矿 / 能 / 晶', n.bank.join(' / ')) +
+    row('上回合净产出', n.income.join(' / ')) +
+    row('联盟', s.allies.find((k) => k.includes(c)) || '无') +
+    section('战略目标') +
+    '<p>' +
+    esc(n.plan || '等待首次决策') +
+    '</p>'
+  if (t) {
+    html += section('本轮军令') + '<pre>' + esc(t.orders.join('\n') || '无') + '</pre>'
+    html +=
+      '<details><summary>查看模型原始输出</summary>' +
+      ['talk', 'action', 'retry']
+        .filter((k) => t[k])
+        .map(
+          (k) =>
+            section({ talk: '外交', action: '行动', retry: '纠错' }[k]) +
+            '<pre>' +
+            esc(t[k].text) +
+            '</pre>',
+        )
+        .join('') +
+      '</details>'
+  }
+  return (
+    html +
+    section('蓝图 · 攻 / 防 / 速 / 射程 / 侦测') +
+    tech.map(([k, v]) => row(k, v.join(' / '), c)).join('') +
+    section('领地') +
+    '<div class="tabs">' +
+    s.stars
+      .filter((x) => x.owner === c)
+      .map((x) => action('star', x.name, x.id))
+      .join('') +
+    '</div>' +
+    section('模型消耗') +
+    row(
+      '输入 / 输出 token',
+      usage.reduce((a, t) => a + t.input, 0) + ' / ' + usage.reduce((a, t) => a + t.output, 0),
+    ) +
+    row('本轮总耗时', frame().seconds + ' 秒') +
+    row('累计请求', usage.length) +
+    section('近期记忆') +
+    n.report.slice().reverse().map(info).join('')
+  )
+}
+function atlas() {
+  const stars = state().stars
+  const types = [...new Set(stars.map((x) => x.kind).filter(Boolean))]
+  const landmarks = ['太阳系', '天津四', '人马座 A*']
+  const priority = (x) =>
+    landmarks.includes(x.name) ? landmarks.indexOf(x.name) : landmarks.length + x.id
+  return (
+    '<div class="tabs">' +
+    ['', ...types].map((k) => action('filter', k || '全部', k, k === filter ? 'active' : '')).join('') +
+    '</div>' +
+    stars
+      .filter((x) => !filter || x.kind === filter)
+      .sort((a, b) => priority(a) - priority(b))
+      .map(
+        (x) =>
+          '<button class="row atlas" data-act="star" data-key="' +
+          x.id +
+          '"><i>S-' +
+          String(x.id).padStart(2, '0') +
+          '</i><span>' +
+          esc(x.name) +
+          '</span><strong style="--c:' +
+          (spectra[x.kind]?.[0] || '#cbe0ff') +
+          '">' +
+          esc(x.kind || '恒星') +
+          '</strong> ›</button>',
+      )
+      .join('')
+  )
+}
+function system(i) {
+  const s = state(),
+    x = s.stars[i],
+    k = fog ? nations()[fog].known[i] : x
+  let html =
+    row('星系编号', 'S-' + String(i).padStart(2, '0')) +
+    (x.kind ? row('天体类型', x.kind) : '') +
+    (x.name === '太阳系'
+      ? row('行星', '水星 · 金星 · 地球 · 火星 · 木星 · 土星 · 天王星 · 海王星')
+      : '') +
+    row('产出 · 矿 / 能 / 晶', x.prod.join(' / ')) +
+    section('相邻航道') +
+    '<div class="tabs">' +
+    [...new Set(x.links)].map((j) => action('star', s.stars[j].name, j)).join('') +
+    '</div>'
+  if (!k) return html + info('尚未侦察')
+  const c = k.owner
+  html += row('归属', label(c), c) + row('防御', k.guard)
+  if (fog) html += row('上次确认', '第 ' + k.turn + ' 回合' + (k.source ? ' · 来自 ' + k.source : ''))
+  if (!fog || c === fog) {
+    if (c) html += row('补给', x.linked ? '畅通' : '中断', c)
+    html +=
+      section('设施') +
+      (x.works.map((v) => row(v.name, v.stats.join(' / '), c)).join('') || info('没有设施'))
+  } else html += row('设施数量', k.works)
+  html += section('驻留舰队')
+  if (fog && k.turn !== s.turn)
+    return (
+      html +
+      Object.entries(k.ships)
+        .map(([a, v]) => row(label(a), v + ' 艘', a))
+        .join('')
+    )
+  return (
+    html +
+    (s.ships
+      .filter((f) => f.at === i)
+      .map((f) =>
+        row(f.of + ' · ' + f.name + ' #' + f.id, '耐久 ' + f.hp + '/' + (6 + 3 * f.stats[1]), f.of),
+      )
+      .join('') || info('暂无驻军'))
+  )
+}
+let callRows = [],
+  callCount = -1,
+  scope = '',
+  phase = '',
+  chosenTurn = 0
+const fmt = (v) => Number(v || 0).toLocaleString('en-US')
+const phases = { talk: '外交', action: '军令', retry: '纠错' }
+async function fetchCalls() {
+  const id = mid
+  try {
+    const data = await request('calls?id=' + id)
+    if (mid !== id || panel !== 'usage') return
+    callRows = data.rows
+    callCount = callRows.length
+    drawPanel()
+  } catch (e) {
+    error(e.message)
+  }
+}
+function metrics() {
+  const rows = callRows.filter((r) => !fog || r.seat === fog)
+  const all = rows.filter((r) => !scope || r.seat === scope)
+  const sum = (a, k) => a.reduce((v, x) => v + (x[k] || 0), 0)
+  const total = (a) => sum(a, 'input') + sum(a, 'output')
+  const missing = all.filter((r) => r.input == null || r.output == null).length
+  const timeline = new Map()
+  for (const x of all) {
+    if (!timeline.has(x.turn)) timeline.set(x.turn, [])
+    timeline.get(x.turn).push(x)
+  }
+  const peak = Math.max(1, ...Array.from(timeline.values(), total))
+  const data = all.filter(
+    (r) =>
+      (!chosenTurn || r.turn === chosenTurn) &&
+      (!phase || (phase === 'error' ? r.failed : r.phase === phase)),
+  )
+  const breakdown = (fog ? [fog] : ids)
+    .map((c) => [c, total(rows.filter((r) => r.seat === c))])
+    .sort((a, b) => b[1] - a[1])
+  return `<section class="meter">
+ <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${fmt(total(all))}</b></div>
+ <div class="numbers"><div>输入<strong>${fmt(sum(all, 'input'))}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
+ ${missing ? info(missing + ' 次调用未返回完整用量，合计仅含已知值') : ''}
+ <div class="plot">${[...timeline]
+   .reverse()
+   .map(
+     ([turn, r]) =>
+       `<button data-act="pickTurn" data-key="${turn}" class="${turn === chosenTurn ? 'active' : ''}" title="第 ${turn} 回合 · 输入 ${fmt(sum(r, 'input'))} · 输出 ${fmt(sum(r, 'output'))}"><i style="height:${(100 * sum(r, 'output')) / peak}%"></i><i style="height:${(100 * sum(r, 'input')) / peak}%"></i></button>`,
+   )
+   .join('')}</div>
+ <div class="axis"><span>第 1 回合</span><span>第 ${all[0]?.turn || 0} 回合</span></div></section>
+ <div class="subhead">帝国用量 ${action('scope', '全部', '', !scope ? 'active' : '')}</div>
+ ${breakdown.map(([c, v]) => `<button class="barRow ${scope === c ? 'active' : ''}" style="--c:${color(c)}" data-act="scope" data-key="${c}" title="${esc(label(c))}">${crest(c)}<span>${c} · ${esc(nations()[c].nick || nations()[c].name)}</span><i><b style="width:${(100 * v) / Math.max(breakdown[0][1], 1)}%"></b></i>${fmt(v)}</button>`).join('')}
+ <div class="subhead">调用历史 · ${data.length} ${chosenTurn ? action('pickTurn', '第 ' + chosenTurn + ' 回合 ×', chosenTurn, 'active') : ''}</div>
+ <div class="tabs">${Object.entries({ '': '全部', ...phases, error: '失败' })
+   .map(([k, v]) => action('phase', v, k, k === phase ? 'active' : ''))
+   .join('')}</div>
+ ${data.length ? data.map((r) => `<details class="call" data-seq="${r.seq}"><summary><span style="color:${color(r.seat)}">${r.seat} · ${phases[r.phase]}</span>　T${r.turn}<em>${r.failed ? '失败' : (r.input ?? '—') + ' ↑　' + (r.output ?? '—') + ' ↓'}　${r.seconds ?? '—'}s</em></summary><p>${esc(match().config.versions?.[r.seat] || status.models[r.model] || r.model)} ${r.stamp ? ' · ' + new Date(r.stamp * 1000).toLocaleString() : ''}</p><pre>${esc(r.failed || r.response)}</pre></details>`).join('') : info(callCount < 0 ? '加载中…' : '暂无调用记录')}`
+}
+
+function settings() {
+  const p = status.profiles[arg]
+  return (
+    '<div class="service"><div class="badgeIcon">' +
+    icon('settings') +
+    '</div><div><small>' +
+    (p.hint ? '已配置' : '未配置') +
+    '</small><select aria-label="提供商" id="vendor">' +
+    Object.entries(status.profiles)
+      .map(
+        ([id, x]) =>
+          '<option value="' +
+          esc(id) +
+          '" ' +
+          (id === arg ? 'selected' : '') +
+          '>' +
+          esc(x.label) +
+          (x.hint ? ' ✓' : '') +
+          '</option>',
+      )
+      .join('') +
+    '</select></div></div>' +
+    '<p class="mono">' +
+    esc(p.url) +
+    '</p>' +
+    '<label class="field" for="secret">API Key</label>' +
+    '<input class="credential" id="secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
+    esc(p.hint ? '已保存 ' + p.hint + '，留空沿用' : '粘贴此平台的 API Key') +
+    '">' +
+    '<label class="field" for="modelIds">模型 ID</label>' +
+    '<textarea class="credential" id="modelIds" rows="3" placeholder="每行一个模型 ID" spellcheck="false">' +
+    esc(p.models.join('\n')) +
+    '</textarea>' +
+    '<div class="tabs">' +
+    action('catalog', '拉取模型') +
+    action('test', '测试首个模型') +
+    '</div><select class="credential" hidden id="available"></select>' +
+    '<div id="feedback" role="status"></div>' +
+    action('save', '保存配置', '', 'primary') +
+    '<div class="tabs">' +
+    action('new', '返回新对局') +
+    (p.hint ? action('remove', '移除密钥和模型') : '') +
+    '</div>' +
+    info('仅存本机用户目录，文件未加密。保存不发起推理。')
+  )
+}
+async function manage(act) {
+  const vendor = arg,
+    feedback = $('feedback'),
+    key = $('secret').value.trim()
+  const models = [
+    ...new Set(
+      $('modelIds')
+        .value.split(/[\s,，]+/)
+        .filter(Boolean),
+    ),
+  ]
+  if (act === 'test' && !models.length) {
+    feedback.textContent = '请先填入模型 ID'
+    return
+  }
+  if (
+    act === 'test' &&
+    !confirm('向 ' + status.profiles[vendor].label + ' 发送一次测试请求，可能产生费用。继续？')
+  )
+    return
+  if (act === 'remove' && !confirm('移除本机此平台密钥与模型？使用它们的存档需要重新配置才能继续。'))
+    return
+  const controls = [...$('body').querySelectorAll('select,input,button,textarea')]
+  controls.forEach((b) => (b.disabled = true))
+  feedback.textContent = '处理中…'
+  try {
+    const data = await request('providers', {
+      platform: vendor,
+      action: act,
+      key: act === 'remove' ? '' : key,
+      models,
+      model: models[0],
+    })
+    if (!feedback.isConnected) return
+    if (act === 'catalog') {
+      $('available').innerHTML =
+        '<option value="">选择模型加入列表</option>' +
+        data.items.map((id) => '<option>' + esc(id) + '</option>').join('')
+      $('available').hidden = false
+      feedback.textContent = '获取到 ' + data.items.length + ' 个模型，请选择支持对话的模型'
+    } else if (act === 'test') {
+      feedback.textContent = '模型已返回有效文本'
+    } else {
+      Object.assign(status, data)
+      open('providers', vendor)
+      $('feedback').textContent = act === 'save' ? '已保存，可返回新对局分配模型' : '已移除'
+    }
+  } catch (err) {
+    feedback.textContent = err.message
+  } finally {
+    controls.forEach((b) => (b.disabled = false))
+  }
+}
+
+const seats = [...'ABCDEFGH']
+const newIds = () => seats.slice(0, +$('count').value)
+function mapOptions(count, width) {
+  return Array.from({ length: 13 }, (_, j) => {
+    const w = j + 4
+    return (
+      '<option value="' +
+      w +
+      '" ' +
+      (width === w ? 'selected' : '') +
+      '>' +
+      (count * w + 1) +
+      ' 星系</option>'
+    )
+  }).join('')
+}
+function mapGoal(count, width) {
+  const total = count * width + 1
+  return (
+    (count === 2 ? '单独' : '单独或结盟') +
+    '控制 ' +
+    Math.ceil((total * 2) / 3) +
+    ' / ' +
+    total +
+    ' 星系，连续 3 回合胜出'
+  )
+}
+function newGame() {
+  const count = draft?.count ?? 4,
+    width = draft?.width ?? 6
+  return (
+    action('providers', '模型设置 · API Key   ›', '', 'primary') +
+    '<label class="row">帝国数量<select id="count">' +
+    seats
+      .slice(1)
+      .map((_, i) => '<option ' + (count === i + 2 ? 'selected' : '') + '>' + (i + 2) + '</option>')
+      .join('') +
+    '</select></label>' +
+    '<label class="row">地图大小<select id="width">' +
+    mapOptions(count, width) +
+    '</select></label>' +
+    '<p class="hint" id="goal">' +
+    mapGoal(count, width) +
+    '</p>' +
+    section('参赛帝国') +
+    seats
+      .map(
+        (c, i) =>
+          '<label class="row player" ' +
+          (i >= count ? 'hidden' : '') +
+          '>帝国 ' +
+          c +
+          '<select id="model' +
+          c +
+          '" ' +
+          (i >= count ? 'disabled' : '') +
+          '>' +
+          Object.entries(status.models)
+            .map(
+              ([k, v]) =>
+                '<option value="' +
+                esc(k) +
+                '" ' +
+                (draft?.models[c] === k ? 'selected' : '') +
+                '>' +
+                esc(v) +
+                '</option>',
+            )
+            .join('') +
+          '</select></label>',
+      )
+      .join('') +
+    '<label class="row">单次 token 上限<select id="limit">' +
+    [48, 64, 72, 96, 128, 192, 256]
+      .map((k) => '<option ' + (k === (draft?.limit ?? 72) ? 'selected' : '') + '>' + k + '</option>')
+      .join('') +
+    '</select></label>' +
+    '<label class="row">星图种子<input id="seed" type="number" min="1" max="2147483647" value="' +
+    esc(draft?.seed ?? 1 + Math.floor(Math.random() * 1000000)) +
+    '"></label>' +
+    (!Object.keys(status.models).length
+      ? info('请先在模型设置中添加可用模型。')
+      : Object.keys(status.models).length === 1 && status.models.local
+        ? info('本机可用 Qwen3 1.7B。可添加云模型。')
+        : '<p class="warn">选用云模型会向对应服务发送本国情报并持续产生 API 费用。</p>') +
+    '<button id="startGame" data-act="start" class="primary">开始对局</button>' +
+    info('当前对局自动存档，正在结算的回合完成后切换。')
+  )
+}
+function drawPanel() {
+  const top = $('body').scrollTop
+  const expanded = $('body').querySelector('details[open]')
+  let title = '',
+    html = ''
+  if (panel === 'providers' && status.spectator) {
+    title = '观战模式'
+    html = info('请从同一 Tailscale 账号打开 http://macmini:8770/ 设置模型或开局。')
+  } else if (panel === 'providers') {
+    title = '模型提供商'
+    html = settings()
+  }
+  if (panel === 'nation') {
+    title = label(arg)
+    html = empire(arg)
+  }
+  if (panel === 'star') {
+    title = state().stars[arg].name
+    html = system(arg)
+  }
+  if (panel === 'mail' || panel === 'log') {
+    title = panel === 'mail' ? '外交通讯' : '银河战报'
+    html = eventPanel(panel === 'mail')
+  }
+  if (panel === 'new') {
+    title = '新对局'
+    html = newGame()
+  }
+  $('drawer').dataset.panel = panel
+  if (panel === 'usage') {
+    title = 'AI 调用与用量'
+    html = metrics()
+  }
+  if (panel === 'atlas') {
+    title = '星系图鉴 · ' + state().stars.length
+    html = atlas()
+  }
+  if (panel === 'archive') {
+    title = '对局档案'
+    html =
+      status.matches
+        .map(
+          (m) =>
+            '<div class="entry"><b>对局 ' +
+            m.id +
+            '　·　种子 ' +
+            m.seed +
+            '　·　' +
+            m.latest +
+            ' 回合</b><span>' +
+            esc(
+              m.result
+                ? m.result.reason + ' ' + m.result.winners
+                : m.id === status.id && status.running
+                  ? '运行中'
+                  : '已暂停',
+            ) +
+            '</span><small>' +
+            Object.keys(m.config.models).length +
+            ' 国 · ' +
+            (1 + Object.keys(m.config.models).length * (m.config.width || 6)) +
+            ' 星系　' +
+            new Date(m.created * 1000).toLocaleDateString() +
+            '</small><small class="summary">' +
+            fmt(m.usage?.count) +
+            ' 次调用　' +
+            fmt(m.usage?.tokens) +
+            ' Tokens' +
+            (m.usage?.missing ? ' · 部分未知' : '') +
+            '</small><div class="tabs">' +
+            action('watch', '观战', m.id) +
+            action('stats', '用量', m.id) +
+            action('replay', '从头回放', m.id) +
+            (!m.result && (!status.running || m.id !== status.id)
+              ? action('resume', '继续运行', m.id)
+              : '') +
+            '</div></div>',
+        )
+        .join('') + action('new', '新对局', '', 'primary')
+  }
+  if (panel === 'fog') {
+    title = '观察视角'
+    html =
+      ['', ...ids]
+        .map((c) => action('fog', c ? label(c) : '全知视角', c, 'row ' + (fog === c ? 'active' : '')))
+        .join('') + info('帝国视角仅显示本国情报，暗色星系为历史记录或未侦察地区。')
+  }
+  if (panel === 'layers') {
+    title = '星图图层'
+    html = Object.entries({ names: '星系名称', borders: '帝国疆域', lanes: '星际航道', ships: '舰队' })
+      .map(
+        ([k, v]) =>
+          '<label class="row">' +
+          v +
+          '<input type="checkbox" data-layer="' +
+          k +
+          '" ' +
+          (galaxy.params[k] ? 'checked' : '') +
+          '></label>',
+      )
+      .join('')
+  }
+  if (panel === 'rules') {
+    title = '观战指南'
+    html =
+      section('胜利条件') +
+      '<p>' +
+      (ids.length === 2 ? '一国' : '一国或两国正式联盟') +
+      '连续 3 回合控制至少 ' +
+      (state().target || 17) +
+      ' / ' +
+      state().stars.length +
+      ' 个星系即可称霸。失去全部领地即覆灭，最后存活者直接胜出。第 30 回合后加时，连续 10 回合无交火、领土和联盟变动、统治进展则平局。</p>' +
+      section('操作') +
+      '<p>拖动平移，滚轮或双指缩放，右键拖动旋转。点击星系深入观察。点击国徽查看战略、科技与军令。</p><p>空格播放或暂停，方向键逐回合查看，Esc 关闭面板或回到全景。右下角的跟随按钮可自动追踪战事。</p>' +
+      section('对局时间') +
+      '<p>拖动时间轴可回看已结算的战局，后台继续运行。实时暂停在本回合结算后生效。倍速影响动画与回放，实时推进受模型推理速度限制。</p>' +
+      section('战局规则') +
+      '<p>每回合先谈判，再同时下令。现货经双方确认后交割。未来承诺由各国自行兑现。舰队每回合沿一条航道移动，进入非盟友领地即交战。与首都断开补给的星系暂停生产。</p>'
+  }
+  $('heading').querySelector('h2').textContent = title
+  $('body').innerHTML = html
+  if (expanded) {
+    const target = $('body').querySelector(
+      expanded.dataset.seq ? 'details[data-seq="' + expanded.dataset.seq + '"]' : 'details',
+    )
+    if (target) target.open = true
+  }
+  $('body').scrollTop = top
+  transport()
+}
+async function toggle() {
+  if (replay) {
+    replay = false
+    transport()
+    return
+  }
+  if (at < latest() || match().result || !live()) {
+    if (at === latest()) go(0)
+    replay = true
+    last = performance.now()
+    stream = false
+    transport()
+    return
+  }
+  await control(status.running ? 'pause' : 'play')
+}
+function step(d) {
+  replay = false
+  if (d > 0 && at === latest() && live() && !match().result) {
+    if (!status.running && !status.busy) control('step')
+    return
+  }
+  go(at + d, d > 0)
+}
+$('begin').onclick = () => {
+  replay = false
+  go(0)
+}
+$('back').onclick = () => step(-1)
+$('play').onclick = toggle
+$('next').onclick = () => step(1)
+$('live').onclick = () => {
+  replay = false
+  go(latest())
+}
+$('scrub').oninput = (e) => {
+  replay = false
+  go(Number(e.target.value))
+}
+$('speed').onclick = () => {
+  speed = { 0.5: 1, 1: 2, 2: 4, 4: 0.5 }[speed]
+  galaxy.setRate(speed)
+  if (!status.spectator && live() && stream) control('speed', { speed })
+  transport()
+}
+$('up').onclick = () => galaxy.scroll(1.38)
+$('down').onclick = () => galaxy.scroll(1 / 1.38)
+$('brand').onclick = $('home').onclick = () => {
+  follow(false)
+  close()
+  galaxy.home()
+}
+$('follow').onclick = () => follow(!auto)
+$('close').onclick = close
+document.addEventListener('change', (e) => {
+  if (['count', 'width'].includes(e.target.id)) {
+    const count = +$('count').value,
+      width = +$('width').value
+    if (e.target.id === 'count') $('width').innerHTML = mapOptions(count, width)
+    $('goal').textContent = mapGoal(count, width)
+    seats.forEach((c, i) => {
+      const field = $('model' + c)
+      field.disabled = field.parentElement.hidden = i >= count
+    })
+  }
+  if (e.target.id === 'vendor') open('providers', e.target.value)
+  if (e.target.id === 'available' && e.target.value) {
+    $('modelIds').value = [
+      ...new Set([...$('modelIds').value.trim().split(/\s+/), e.target.value].filter(Boolean)),
+    ].join('\n')
+    e.target.value = ''
+  }
+  if (e.target.id === 'pair') {
+    correspondents = e.target.value
+    drawPanel()
+  }
+  if (e.target.dataset.layer) galaxy.params[e.target.dataset.layer] = e.target.checked
+})
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-open],[data-act]')
+  if (!el || !frames.length) return
+  if (el.dataset.open) {
+    if (el.dataset.open === panel) close()
+    else open(el.dataset.open)
+    return
+  }
+  const { act, key } = el.dataset
+  if (act === 'providers') open('providers', lastProvider)
+  if (['save', 'remove', 'test', 'catalog'].includes(act)) return manage(act)
+  if (act === 'stats') {
+    while (syncing) await new Promise((r) => setTimeout(r, 60))
+    await sync(+key)
+    open('usage')
+  }
+  if (act === 'pickTurn') {
+    chosenTurn = +key === chosenTurn ? 0 : +key
+    drawPanel()
+  }
+  if (act === 'scope') {
+    scope = key
+    drawPanel()
+  }
+  if (act === 'phase') {
+    phase = key
+    drawPanel()
+  }
+  if (act === 'nation') {
+    open('nation', key)
+    return
+  }
+  if (act === 'star') {
+    follow(false)
+    galaxy.focus(+key, 4.8)
+    open('star', +key)
+  }
+  if (act === 'fog') {
+    fog = key
+    close()
+    render(false)
+  }
+  if (act === 'filter') {
+    filter = key
+    drawPanel()
+    $('body').scrollTop = 0
+  }
+  if (act === 'news') {
+    if (/^\d+$/.test(key)) {
+      follow(false)
+      galaxy.focus(+key)
+      open('star', +key)
+    } else open(diplomatic.includes(key) ? 'mail' : 'log')
+  }
+  if (act === 'event') {
+    const [t, i] = key.split(':')
+    replay = false
+    close()
+    go(+t, true)
+    if (i !== '') galaxy.focus(+i, 3.1)
+  }
+  if (act === 'new') open('new')
+  if (act === 'start') {
+    const seed = Number($('seed').value),
+      models = Object.fromEntries(newIds().map((c) => [c, $('model' + c).value]))
+    if (!Number.isInteger(seed) || seed <= 0 || seed > 2147483647) {
+      error('请输入有效的星图种子')
+      return
+    }
+    if (
+      Object.values(models).some((k) => k !== 'local') &&
+      !confirm('将持续向所选云模型发送本国情报并产生 API 费用。开始对局？')
+    )
+      return
+    loading = true
+    transport()
+    if (
+      await control('new', {
+        seed,
+        config: { models, width: +$('width').value, limit: +$('limit').value },
+      })
+    ) {
+      close()
+      draft = null
+    }
+    loading = false
+    transport()
+  }
+  if (act === 'watch' || act === 'replay') {
+    while (syncing) await new Promise((r) => setTimeout(r, 60))
+    await sync(+key)
+    close()
+    replay = act === 'replay'
+    go(replay ? 0 : latest())
+  }
+  if (act === 'resume') {
+    const m = status.matches.find((m) => m.id === +key)
+    if (
+      Object.values(m.config.models).some((k) => k !== 'local') &&
+      !confirm('将恢复付费云模型调用，确定继续？')
+    )
+      return
+    if (await control('resume', { target: +key })) {
+      close()
+      go(latest())
+    }
+  }
+})
+window.addEventListener('keydown', (e) => {
+  if (e.target.matches('input,select,textarea')) return
+  if (e.key === 'Escape') {
+    if (panel) close()
+    else $('home').click()
+  }
+  if (!frames.length) return
+  if (e.code === 'Space') {
+    e.preventDefault()
+    toggle()
+  }
+  if (e.key === 'ArrowLeft') step(-1)
+  if (e.key === 'ArrowRight') step(1)
+})
+let last = 0
+setInterval(() => {
+  if (!replay || performance.now() - last < 5500 / speed) return
+  last = performance.now()
+  if (at < latest()) go(at + 1, true)
+  if (at === latest()) {
+    replay = false
+    transport()
+  }
+}, 100)
+const query = new URLSearchParams(location.search)
+await sync(Number(query.get('match')) || undefined)
+if (frame() && query.has('usage')) open('usage')
+if (frame() && query.has('new') && !status.spectator) open('new')
+if (frame() && query.has('star')) {
+  const x = state().stars.find((x) => x.name === query.get('star'))
+  if (x) {
+    galaxy.focus(x.id, 4.8)
+    open('star', x.id)
+  } else open('atlas')
+}
+if (query.has('providers') && status?.profiles)
+  open(
+    'providers',
+    Object.hasOwn(status.profiles, query.get('providers')) ? query.get('providers') : 'tencent',
+  )
+if (frame() && (query.has('turn') || query.has('replay'))) {
+  const t = Math.trunc(Number(query.get('turn'))) || 0
+  go(t, true)
+  if (query.has('battle')) {
+    const fight =
+      frame().visible?.find((e) => e.kind === 'battle') ||
+      state().events.find((e) => e.kind === 'battle')
+    if (fight) galaxy.focus(fight.at, 3.15)
+  }
+  if (query.has('replay') && at < latest()) {
+    replay = true
+    last = performance.now()
+    stream = false
+    transport()
+  }
+}
+setInterval(() => {
+  if (!syncing && !loading) sync()
+}, 1300)
