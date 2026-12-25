@@ -1,3 +1,4 @@
+import { createRoutes } from './routes.js'
 import * as T from './three.module.min.js'
 const original = { A: '#55e4ff', B: '#ffab62', C: '#63edbd', D: '#ce9aff' }
 export const colors = { ...original }
@@ -27,7 +28,7 @@ const planetShader =
     'varying vec3 pos;varying vec3 n;uniform vec3 tint;uniform float seed;uniform float sun;',
     'void main(){vec3 p=normalize(pos);float surf=fb(p*4.+seed);float cloud=fb(p*8.+surf+seed);',
     'float edge=pow(1.-abs(n.z),2.1);vec3 col;',
-    'if(sun>0.){float a=fb(p*12.+cloud*4.);col=tint*(.53+1.2*a)+mix(tint,vec3(1.),.42)*smoothstep(.39,.88,a)+edge*.31;}',
+    'if(sun>0.){float a=fb(p*12.+cloud*4.);col=tint*(.68+1.15*a)+mix(tint,vec3(1.),.65)*smoothstep(.28,.94,a)+edge*.34+vec3(.45)*pow(abs(n.z),3.);}',
     'else{float light=dot(n,normalize(vec3(.74,.42,.32)));float land=smoothstep(.45,.54,surf);',
     'col=mix(vec3(.022,.08,.20),tint*.49,land);col=mix(col,vec3(1.),smoothstep(.51,.78,cloud)*.74);',
     'if(sun<0.){float stripe=sun< -1.?fb(vec3(p.y*24.+surf,2.,seed)) : cloud;col=tint*(.5+stripe)+.12*stripe;}',
@@ -47,7 +48,7 @@ const territoryShader = (count) =>
     'if(length(col)<.01||a>4.65)discard;',
     'float diff=length(other-col)<.02?3.:.5*(b-a);float edge=min(diff,4.4-a);',
     'float line=1.-smoothstep(0.,max(.046,fwidth(edge)*1.5),abs(edge));',
-    'float m=(.095+w*.076+.13*exp(-edge*2.5))*smoothstep(-.05,.05,edge)+.48*line;',
+    'float m=(.068+w*.052+.14*exp(-edge*3.))*smoothstep(-.05,.05,edge)+.65*line;',
     'gl_FragColor=vec4(col,m);}',
   ].join('\n')
 function glowTexture() {
@@ -420,6 +421,7 @@ function dispose(obj) {
 export function createGalaxy(onSelect, onDrag) {
   const canvas = document.querySelector('#space'),
     labels = document.querySelector('#labels')
+  const routes = createRoutes(document.getElementById('routes'))
   const renderer = new T.WebGLRenderer({
     canvas,
     alpha: true,
@@ -451,13 +453,15 @@ export function createGalaxy(onSelect, onDrag) {
     region,
     world,
     pick = null,
-    view = null,
+    moves = [],
+    battles = [],
     clock = 0,
     rate = 1,
     age = 10
   const center = V(),
     goal = V()
-  let inset = 0,
+  let rail = 0,
+    inset = 0,
     zoom = 1,
     aim = 1,
     yaw = 0,
@@ -510,6 +514,7 @@ export function createGalaxy(onSelect, onDrag) {
     H = innerHeight
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.8))
     renderer.setSize(W, H, false)
+    routes.resize(W, H, renderer.getPixelRatio())
     half = Math.max((16.8 * H) / W, 9.1)
     base = Math.asin(clamp(half * 0.052, 0.49, 0.94))
     if (aim < 1.1) pitch = base
@@ -520,7 +525,6 @@ export function createGalaxy(onSelect, onDrag) {
     if (world) dispose(world)
     labels.replaceChildren()
     world = group(scene)
-    view = data
     age = animate ? 0 : 10
     effects = []
     fleetGroups = []
@@ -550,7 +554,7 @@ export function createGalaxy(onSelect, onDrag) {
       }),
     )
     region.rotation.x = -Math.PI / 2
-    region.position.y = -0.28
+    region.position.y = -0.12
     region.renderOrder = -3
     links = group(world)
     for (const x of s.stars)
@@ -584,10 +588,11 @@ export function createGalaxy(onSelect, onDrag) {
               : old
                 ? 0.095
                 : 0.164
-      const star = hole ? blackHole(o, r) : globe(o, r, light, i + 1, 1)
-      const glow = halo(o, light, r * (hole ? 7 : 11), 0.8)
+      const body = group(o)
+      const star = hole ? blackHole(body, r) : globe(body, r, light, i + 1, 1)
+      const glow = halo(body, light, r * (hole ? 7 : 11), 0.8)
       if (hole) glow.scale.setScalar(6 * r)
-      const ray = halo(o, light, 1, hole ? 0.13 : 0.53)
+      const ray = halo(body, light, 1, hole ? 0.13 : 0.53)
       ray.scale.set(r * 15, r * 0.62, 1)
       if (x.kind === '中子星') {
         for (const sign of [1, -1]) {
@@ -624,17 +629,17 @@ export function createGalaxy(onSelect, onDrag) {
         }
       }
       const radius = Math.max(r * 1.6, 0.34 * scale)
-      const circle = ring(o, radius, color, old ? 0.15 : c ? 0.88 : 0.18)
+      const circle = ring(body, radius, color, old ? 0.15 : c ? 0.88 : 0.18)
       circle.visible = !hole || !!c
       if (s.core && i === 0) {
         for (let k = 0; k < 3; k++) {
           const angle = k * Math.PI * 2 / 3
-          ring(o, radius * 1.42, '#ffd276', k < s.core.days ? 1 : 0.42, angle, angle + 1.94)
+          ring(body, radius * 1.42, '#ffd276', k < s.core.days ? 1 : 0.42, angle, angle + 1.94)
         }
       }
       const select = ring(o, Math.max(r * 2.3, 0.72), '#ffebb6', 0.93)
       if (home)
-        for (let v = 0; v < 4; v++) ring(o, radius * 1.35, color, 0.93, v * 1.571, v * 1.571 + 0.97)
+        for (let v = 0; v < 4; v++) ring(body, radius * 1.35, color, 0.93, v * 1.571, v * 1.571 + 0.97)
       const near = group(o)
       const count = old ? 0 : known ? k.works : x.works.length
       for (let j = 0; j < Math.min(6, count + (home ? 1 : 0)); j++) {
@@ -643,7 +648,7 @@ export function createGalaxy(onSelect, onDrag) {
         dock.position.set(0.8 * Math.cos(j * 2), 0.08, 0.8 * Math.sin(j * 2))
       }
       const tag = document.createElement('button')
-      tag.className = 'tag' + (home ? ' capital' : '') + (old ? ' shadow' : '')
+      tag.className = 'tag' + (core ? ' nucleus' : '') + (home ? ' capital' : '') + (old ? ' shadow' : '')
       tag.style.setProperty('--c', color)
       tag.textContent = (s.core && i === 0 ? '◆ 银心 · ' : home ? '✦ ' : '') + x.name
       const qty = old
@@ -664,6 +669,8 @@ export function createGalaxy(onSelect, onDrag) {
         o,
         tag,
         star,
+        body,
+        home,
         glow,
         select,
         near,
@@ -710,6 +717,15 @@ export function createGalaxy(onSelect, onDrag) {
       }
     }
     realms.sort((a, b) => b.group.length - a.group.length)
+    const seen = new Set()
+    realms = realms.filter(({ tag }) => {
+      if (seen.has(tag.dataset.key)) {
+        tag.remove()
+        return false
+      }
+      seen.add(tag.dataset.key)
+      return true
+    })
     diploGroup = group(world)
     diploGroup.visible = params.diplomacy
     diploTags = []
@@ -775,7 +791,8 @@ export function createGalaxy(onSelect, onDrag) {
     for (const p of s.allies || []) addArc(p, 'ally')
     for (const p of s.wars || []) addArc(p, 'war')
     const events = data.visible || s.events
-    const moves = events.filter((e) => e.kind === 'move')
+    moves = events.filter((e) => e.kind === 'move')
+    battles = events.filter((e) => e.kind === 'battle')
     for (const x of s.stars) {
       const k = info(x)
       if (known && k.turn !== s.turn) continue
@@ -795,7 +812,7 @@ export function createGalaxy(onSelect, onDrag) {
         const dst = at.clone().add(V(Math.sin(a) * 1.05, 0.26, Math.cos(a) * 1.05))
         g.position.copy(dst)
         g.rotation.y = a
-        fleetGroups.push({ g, dst, a, at: x.id, c })
+        fleetGroups.push({ g, dst, a, at: x.id, c, units })
       }
     }
     for (const e of moves) {
@@ -808,7 +825,7 @@ export function createGalaxy(onSelect, onDrag) {
       obj.lookAt(b)
       effects.push({ a, b, obj, trail, type: 'move' })
     }
-    for (const e of events.filter((e) => e.kind === 'battle')) {
+    for (const e of battles) {
       const g = group(world)
       g.position.copy(position(e.at))
       g.position.y += 0.38
@@ -819,16 +836,9 @@ export function createGalaxy(onSelect, onDrag) {
         a.position.set(-Math.cos(theta) * 1.31, 0.04, Math.sin(theta) * 1.31)
         a.lookAt(g.position)
         combatants.push(a)
-        mesh(
-          a,
-          new T.SphereGeometry(0.56, 16, 12),
-          new T.MeshBasicMaterial({
-            color: colors[e.participants[i]],
-            transparent: true,
-            opacity: 0.21,
-            wireframe: true,
-          }),
-        )
+        const impact = halo(a, colors[e.participants[i]], 0.96, 0)
+        impact.position.z = 0.31
+        a.userData.impact = impact
       }
       const beam = line(g, [V(-1.18, 0.04, 0), V(1.18, 0.04, 0)], '#ffedb8')
       const shot = halo(g, '#fff1be', 0.61, 1)
@@ -956,6 +966,10 @@ export function createGalaxy(onSelect, onDrag) {
     const smoothing = 1 - Math.exp(-dt * 7)
     zoom += (aim - zoom) * smoothing
     center.lerp(goal, smoothing)
+    const open = document.body.classList.contains('open')
+    const railWidth = W > 800 && !document.body.classList.contains('rail-collapsed')
+      ? document.getElementById('rail').offsetWidth : 0
+    rail += (railWidth - rail) * smoothing
     depth = half / zoom
     const aspect = W / H,
       offset =
@@ -963,7 +977,14 @@ export function createGalaxy(onSelect, onDrag) {
           ? document.getElementById('drawer').offsetWidth + 24
           : 0
     inset += (offset - inset) * smoothing
-    depth *= 1 + (W / (W - inset) - 1) * clamp(2 - zoom, 0, 1)
+    const available = Math.max(250, W - inset - rail)
+    const fit = Math.max(16.15 * H / available, 9.25)
+    const far = clamp(2 - zoom, 0, 1)
+    depth += (fit - half) * far / zoom
+    if (!drag && aim <= 1.02 && !yaw) {
+      base = Math.asin(clamp(fit * 0.051, 0.48, 0.94))
+      pitch += (base - pitch) * smoothing
+    }
     cam.left = -depth * aspect
     cam.right = depth * aspect
     cam.top = depth
@@ -971,8 +992,8 @@ export function createGalaxy(onSelect, onDrag) {
     cam.setViewOffset(
       W,
       H,
-      inset / 2,
-      document.body.classList.contains('open') && W <= 800 && zoom > 1.8 ? H * 0.2 : 0,
+      (inset - rail) / 2,
+      open && W <= 800 && zoom > 1.8 ? H * 0.2 : -14 * far,
       W,
       H,
     )
@@ -1010,10 +1031,15 @@ export function createGalaxy(onSelect, onDrag) {
         pick != null && nodes[pick]
           ? [nodes[pick], ...labelOrder.filter((n) => n.i !== pick)]
           : labelOrder
-      const positions = nodes.map((n) => [...project(n.o.position), (n.r * H * 0.5) / depth])
+      const positions = nodes.map((n) => {
+        const farSize = n.i === 0 ? 1 : n.home ? 0.88 : 0.68
+        n.body.scale.setScalar(1 - (1 - farSize) * far)
+        return [...project(n.o.position), n.r * n.body.scale.x * H * 0.5 / depth]
+      })
+      routes.draw(positions, moves, battles, fleetGroups, colors, clock, zoom, params.ships && !params.diplomacy, used)
       const top = W <= 800 ? 106 : 76
       const overview = params.realms && zoom < 1.65
-      const right = W - inset
+      const left = rail, right = W - inset
       for (const { group, tag } of realms) {
         if (!overview) {
           tag.hidden = true
@@ -1021,20 +1047,20 @@ export function createGalaxy(onSelect, onDrag) {
         }
         const visible = group
           .map((i) => positions[i])
-          .filter(([x, y]) => x > 0 && x < right && y > top && y < H)
+          .filter(([x, y]) => x > left && x < right && y > top && y < H)
         if (!visible.length) {
           tag.hidden = true
           continue
         }
         const cx = visible.reduce((a, p) => a + p[0], 0) / visible.length
         const cy = visible.reduce((a, p) => a + p[1], 0) / visible.length
-        const w = W <= 800 ? 55 : 83,
+        const w = W <= 800 ? 42 : 64,
           h = W <= 800 ? 19 : 24
         let best,
           score = Infinity
         for (const [x, y, r] of visible) {
           for (const dy of [-1, 1, -2, 2]) {
-            const px = clamp(x, w + 4, right - w - 4),
+            const px = clamp(x, left + w + 4, right - w - 4),
               py = y + dy * (r + h + 5)
             if (py < top + h || py > H - h) continue
             let cost =
@@ -1043,7 +1069,7 @@ export function createGalaxy(onSelect, onDrag) {
               cost += 5000
             if (
               (py < top + 78 && (px < 320 + w || px > W - 130 - w)) ||
-              (py > H - 110 && Math.abs(px - W / 2) < 340 + w) ||
+              (py > H - 80 && Math.abs(px - (W+left-inset) / 2) < 285 + w) ||
               (py > H - 150 && px < 260 + w)
             )
               cost += 280
@@ -1067,17 +1093,17 @@ export function createGalaxy(onSelect, onDrag) {
         const [x, y, radius] = positions[i]
         const w = n.halfWidth * (W <= 800 ? 0.81 : 1)
         const height = W <= 800 ? 21 : 25
-        const shift = radius + 6 + height / 2
+        const shift = radius + (i === 0 || battles.some(e => e.at === i) ? 16 : 6) + height / 2
         const fits = (py) =>
           py > top + height / 2 &&
-          py < H - height / 2 &&
+          py < H - 58 &&
           !used.some(([xx, yy, ww]) => Math.abs(x - xx) < w + ww && Math.abs(py - yy) < height + 10) &&
           !positions.some(
             ([xx, yy, rr], j) =>
               j !== i && Math.abs(x - xx) < w + rr && Math.abs(py - yy) < height / 2 + rr,
           )
         const py =
-          params.names && (!overview || (!n.owner && zoom >= 0.94) || i === pick) && x > 0 && x < W
+          params.names && (!overview || i === 0 || (!n.owner && zoom >= 0.94 && (nodes.length < 42 || n.priority >= 2)) || i === pick) && x > left + w && x < right - w
             ? [y - shift, y + shift].find(fits)
             : undefined
         n.tag.hidden = py === undefined
@@ -1102,7 +1128,7 @@ export function createGalaxy(onSelect, onDrag) {
       }
       for (const { g, dst, a, at, c } of fleetGroups) {
         g.visible =
-          params.ships &&
+          params.ships && zoom > 1.65 &&
           !(
             age < 5.35 &&
             effects.some((x) => x.type === 'battle' && x.e.at === at && x.e.participants.includes(c))
@@ -1112,12 +1138,12 @@ export function createGalaxy(onSelect, onDrag) {
       }
       for (const e of effects) {
         if (e.type === 'move') {
-          e.obj.visible = e.trail.visible = params.ships && age < 2.35
+          e.obj.visible = e.trail.visible = params.ships && zoom > 1.65 && age < 2.35
           e.obj.position.lerpVectors(e.a, e.b, clamp(age / 2.3, 0, 1))
           e.obj.position.y += 0.38
           e.trail.material.opacity = 0.7 * (1 - age / 2.35)
         } else {
-          e.g.visible = params.ships && age > 1.65 && age < 5.35
+          e.g.visible = params.ships && zoom > 1.65 && age > 1.65 && age < 5.35
           const step = clamp((age - 1.65) / 3.7, 0, 1),
             phase = (step * 9) % 1
           const hit = e.combatants.findIndex((a, k) => e.e.lost[e.e.participants[k]])
@@ -1133,6 +1159,7 @@ export function createGalaxy(onSelect, onDrag) {
           e.combatants.forEach((unit, k) => {
             const c = e.e.participants[k]
             unit.visible = !(step > 0.75 && e.e.lost[c] >= e.e.forces[c])
+            unit.userData.impact.material.opacity = step < 0.75 ? 0.48 * Math.pow(1 - phase, 3) : 0
             unit.position.y = 0.07 * Math.sin(k + step * 17)
             unit.rotation.z = 0.12 * Math.sin(k + step * 8)
           })

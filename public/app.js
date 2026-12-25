@@ -496,7 +496,7 @@ function render(animate = true) {
     if (focus) galaxy.focus(focus.at, 3)
   }
   const rt = $('rail-title')
-  if (rt) rt.textContent = '参战帝国 · ' + ids.length
+  if (rt) rt.textContent = '参战帝国  /  ' + ids.length + '　·　' + s.stars.length + ' 星系'
   $('nations').innerHTML = ids
     .map((c) => {
       const count =
@@ -528,12 +528,33 @@ function render(animate = true) {
         '</strong></span>' +
         '<b>' +
         (n[c].dead ? '—' : count) +
-        '</b></button><div class="rail-thought" data-seat-thought="' +
+        '</b>' +
+        (!fog || fog === c
+          ? '<span class="force" title="舰艇数">' +
+            '<svg viewBox="0 0 16 16"><path d="M1 14 8 1l7 13-7-3z"/></svg>' +
+            s.ships.filter((ship) => ship.of === c).length + '</span>' : '') +
+        '</button><div class="rail-thought" data-seat-thought="' +
         c +
         '"></div></div>'
       )
     })
     .join('')
+  const fights = events.filter((e) => e.kind === 'battle')
+  const movements = events.filter((e) => e.kind === 'move')
+  const front = [...fights, ...movements].filter((e,i,all) =>
+    all.findIndex((a) => a.at === e.at) === i).slice(0, 4)
+  $('front').innerHTML = front.length
+    ? '<div class="front-head">前线动态<button data-open="log">战报 ›</button></div>' +
+      front.map((e) => {
+        const clash = e.kind === 'battle'
+        const ships = clash ? Object.values(e.forces).reduce((a,b) => a+b, 0) : e.num
+        return '<button class="contact" data-act="news" data-key="' + e.at +
+          '" title="' + esc(displayEvent(e)) + '"><span class="' + (clash ? 'clash' : 'advance') +
+          '">' + (clash ? '交火' : '调动') + '</span><strong>' +
+          esc(e.at === 0 && s.core ? '银心' : s.stars[e.at].name) + '</strong><b>' +
+          ships + ' 艘</b></button>'
+      }).join('')
+    : ''
   showThoughts()
   $('vision').innerHTML =
     icon('eye') + esc(fog ? fog + ' · ' + (n[fog].nick || n[fog].name) : '全知视角')
