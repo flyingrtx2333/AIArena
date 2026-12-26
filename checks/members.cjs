@@ -1,0 +1,290 @@
+// Real HTTP and Chromium. Only the SMTP transport is replaced, with an in-memory inbox.
+const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { spawn } = require('node:child_process')
+const path = require('node:path')
+const { createInterface } = require('node:readline')
+const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'members-'))
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ORBIT_')))
+Object.assign(env, {
+  ORBIT_PORT: '19563',
+  ORBIT_SHARE: '0',
+  ORBIT_OWNER_FILE: path.join(tmp, 'owner'),
+  ORBIT_DB: path.join(tmp, 'arena.db'),
+  ORBIT_MODEL_PATH: path.join(tmp, 'empty'),
+  ORBIT_PROFILES: path.join(tmp, 'profiles'),
+})
+const base = 'http://127.0.0.1:' + env.ORBIT_PORT
+const serverCode = [
+  'import runpy,re,smtplib',
+  'class Inbox:',
+  '    def __init__(self,host,port,**kwargs): assert (host,port)==("smtp.example.test",465)',
+  '    def __enter__(self): return self',
+  '    def __exit__(self,*args): pass',
+  '    def login(self,user,password): assert user=="test-user" and password=="test-only"',
+  '    def send_message(self,msg):',
+  '        assert str(msg["To"]).endswith("@example.test")',
+  '        code=re.search(r"\\d{6}",msg.get_content())',
+  '        print("INBOX",msg["To"],code.group() if code else "test")',
+  'smtplib.SMTP_SSL=smtplib.SMTP=Inbox',
+  'runpy.run_path("server.py",run_name="__main__")',
+].join('\n')
+const proof = 'evidence/rooms'
+fs.mkdirSync(proof, { recursive: true })
+const api = (p, data, url = '/api/rooms') => p.request.post(base + url, { data, headers: { Origin: base } })
+const inbox = new Map()
+const shot = async (p, name) => {
+  await p.waitForSelector('#login[open]')
+  const before = p.viewportSize()
+  for (const width of [320, 390, 1280]) {
+    await p.setViewportSize({ width, height: width === 320 ? 568 : 844 })
+    await p.waitForTimeout(120)
+    assert.ok(
+      await p
+        .locator('#login')
+        .evaluate((n) => n.scrollWidth <= n.clientWidth + 1 && n.getBoundingClientRect().right <= innerWidth),
+      name + ' overflow ' + width,
+    )
+    if (name.startsWith('owner') && width !== 320)
+      assert.ok(
+        await p.locator('.oc-body').evaluate((n) => n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1),
+        name + ' settings do not fit ' + width,
+      )
+    if (width !== 320)
+      await p
+        .locator('#login')
+        .screenshot({
+          path: path.join(proof, 'account-' + name + (width === 390 ? '-phone' : '') + '.jpg'),
+          quality: 93,
+        })
+  }
+  await p.setViewportSize(before)
+}
+const submit = (p) => p.click('#account-content [type=submit]')
+const pair = async (p, pass) => {
+  await p.fill('#new-password', pass)
+  await p.fill('#confirm-password', pass)
+}
+async function test() {
+  const server = spawn(process.env.PYTHON || 'python3', ['-u', '-c', serverCode], {
+    env,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  let browser
+  try {
+    await new Promise((ok, fail) => {
+      createInterface({ input: server.stdout }).on('line', (line) => {
+        if (line.includes(base)) ok()
+        if (line.startsWith('INBOX ')) {
+          const [, address, code] = line.split(' ')
+          inbox.set(address, code)
+        }
+      })
+      server.on('exit', () => fail(Error('server stopped')))
+      server.on('error', fail)
+    })
+    browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
+    const admin = await browser.newPage(),
+      p = await browser.newPage(),
+      guest = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    const errors = []
+    for (const page of [admin, p, guest]) {
+      page.setDefaultTimeout(9000)
+      page.on('pageerror', (e) => errors.push(e.message))
+    }
+    await guest.goto(base + '/en/')
+    await guest.click('#account')
+    await guest.getByRole('button', { name: 'Create account' }).click()
+    await guest.waitForSelector('.mail-unavailable')
+    assert.ok(await guest.isDisabled('#send-code'))
+    assert.equal(
+      (await api(guest, { purpose: 'register', email: 'nobody@example.test' }, '/api/member/code')).status(),
+      503,
+    )
+    assert.equal(inbox.size, 0)
+    await admin.goto(base)
+    await require('./owner.cjs')(admin, env.ORBIT_OWNER_FILE)
+    await admin.click('#account')
+    await admin.click('.oc-side [data-page=owner]')
+    await admin.waitForSelector('#owner-profile')
+    assert.equal(await admin.inputValue('#login-name'), 'arena')
+    await admin.fill('#nickname', '夜航员')
+    await admin.click('#owner-profile [data-face=gemini]')
+    await admin.fill('#new-password', 'unfinished')
+    await admin.click('#owner-profile [type=submit]')
+    await admin.waitForSelector('#owner-profile [role=status]:not(:empty)')
+    assert.equal(await admin.innerText('.oc-identity b'), '夜航员')
+    assert.equal(await admin.innerText('#account span'), '夜航员')
+    await admin.reload()
+    await admin.click('#account')
+    await admin.click('.oc-side [data-page=owner]')
+    await admin.waitForSelector('#owner-profile [data-face=gemini][aria-pressed=true]')
+    assert.equal(await admin.inputValue('#login-name'), 'arena')
+    assert.equal(await admin.inputValue('#nickname'), '夜航员')
+    await shot(admin, 'owner')
+    const created = await (await api(admin, { action: 'create', game: 'mafia', size: 6, name: '房主' })).json()
+    assert.equal(created.seats.A.name, '夜航员')
+    assert.equal(created.seats.A.avatar, 'gemini')
+    assert.ok(created.canManageModels)
+    assert.ok((await api(admin, { action: 'close', id: created.id })).ok())
+    assert.equal((await api(guest, {}, '/api/member/owner-profile')).status(), 403)
+    console.log('Owner avatar, in-game nickname, login separation and host identity OK')
+    await admin.click('.oc-side [data-page=smtp]')
+    await admin.waitForSelector('#smtp-host')
+    await shot(admin, 'smtp')
+    await admin.fill('#smtp-host', 'smtp.example.test')
+    await admin.fill('#smtp-user', 'test-user')
+    await admin.fill('#smtp-secret', 'test-only')
+    await admin.fill('#smtp-sender', 'arena@example.test')
+    await admin.click('#smtp-settings [type=submit]')
+    await admin.waitForSelector('#test-email:enabled')
+    assert.equal(await admin.inputValue('#smtp-secret'), '')
+    await admin.fill('#test-email', 'test@example.test')
+    await admin.click('#smtp-test [type=submit]')
+    await admin.waitForSelector('[data-result=accepted]')
+    assert.equal(inbox.get('test@example.test'), 'test')
+    assert.ok(!(await (await api(admin, {}, '/api/member/smtp')).text()).includes('test-only'))
+    await shot(admin, 'mail')
+    console.log('Independent SMTP settings, test mail and masked status OK')
+    await admin.goto(base + '/en/history')
+    await admin.click('#account')
+    await admin.click('.oc-side [data-page=owner]')
+    await admin.waitForSelector('#owner-profile [data-face=gemini][aria-pressed=true]')
+    await shot(admin, 'owner-en')
+    const email = 'summer@example.test',
+      password = 'Royal sand and clouds 123'
+    await p.goto(base)
+    await p.click('#account')
+    await shot(p, 'login')
+    await p.click('[data-page=register]')
+    await shot(p, 'register')
+    await p.fill('#email', email)
+    await p.click('#send-code')
+    await p.waitForSelector('#account-ok:visible')
+    await p.reload()
+    await p.click('#account')
+    await p.waitForSelector('#mail-code')
+    assert.ok(await p.isDisabled('#send-code'))
+    assert.equal(await p.inputValue('#email'), email)
+    await p.fill('#mail-code', inbox.get(email))
+    await p.fill('#nickname', '夏天')
+    await pair(p, password)
+    await submit(p)
+    await p.waitForSelector('#account .account-face')
+    const summary = await (await p.request.get(base + '/api/hub/summary')).json()
+    assert.ok(summary.canCreateRooms && summary.spectator && summary.account.member)
+    assert.deepEqual(summary.models, {})
+    for (const url of [
+      '/api/member/smtp',
+      '/api/member/users',
+      '/api/providers',
+      '/api/control',
+      '/api/games/mafia/control',
+      '/api/account',
+    ])
+      assert.equal((await api(p, {}, url)).status(), 403)
+    await p.click('#account')
+    await p.click('[data-page=profile]')
+    await p.waitForFunction(() => Array.from(document.querySelectorAll('.avatar-grid i')).length === 10)
+    await p.click('[data-face=gemini]')
+    await p.fill('#nickname', '夏日微风')
+    await p.waitForTimeout(600)
+    await shot(p, 'profile')
+    await submit(p)
+    await p.waitForSelector('#logout')
+    assert.ok((await p.innerText('.account-id')).includes('夏日微风'))
+    await p.click('#login .dismiss')
+    console.log('Registration, resend countdown, profile and admin boundary OK')
+    await p.click('[data-game=mafia]')
+    await p.click('#btn-rooms')
+    await p.click('#room-games [data-game=mafia]')
+    await p.waitForSelector('#room-panel:visible')
+    const id = new URL(p.url()).searchParams.get('room')
+    assert.ok(id)
+    await p.click('[data-side=B] [data-room=reserve]')
+    await p.waitForSelector('[data-side=B] [data-room=copy]')
+    const info = await (await api(p, { id, action: 'read' })).json()
+    assert.deepEqual(Object.keys(info.options), ['local'])
+    assert.equal(info.seats.A.name, '夏日微风')
+    assert.equal((await api(guest, { action: 'create', game: 'mafia', size: 6 })).status(), 403)
+    await guest.goto(base + '/games/mafia?room=' + id + '#invite=' + info.invites.B)
+    await guest.fill('#take-seat input', '七七')
+    await guest.click('#room-go')
+    await guest.click('[data-room=ready]')
+    await p.waitForSelector('[data-room=start]:enabled')
+    assert.equal((await api(guest, { id, action: 'start', ticket: info.ticket })).status(), 403)
+    await p.goto(base)
+    await p.click('#account')
+    await p.waitForSelector('#my-rooms a')
+    await shot(p, 'center')
+    await p.click('#logout')
+    await p.waitForSelector('#account[aria-label="登录 / 注册"]')
+    await p.click('#account')
+    await p.fill('#login-name', email)
+    await p.fill('#login-password', password)
+    await submit(p)
+    await p.waitForSelector('#account .account-face')
+    await p.click('#account')
+    await p.click('#my-rooms a')
+    await p.waitForSelector('[data-room=start]:enabled')
+    assert.equal(new URL(p.url()).searchParams.get('room'), id)
+    await p.click('[data-room=start]')
+    await guest.waitForSelector('[data-room=ready]', { state: 'hidden' })
+    console.log('Member host, invited guest, room return and launch OK')
+    await p.goto(base)
+    await p.click('#account')
+    await p.click('[data-page=email]')
+    const replacement = 'autumn@example.test'
+    await p.fill('#email', replacement)
+    const sentAt = Date.now()
+    await p.click('#send-code')
+    await p.waitForSelector('#account-ok:visible')
+    await p.fill('#mail-code', inbox.get(replacement))
+    await p.fill('#login-password', password)
+    await submit(p)
+    await p.getByText(replacement, { exact: true }).waitFor()
+    await p.click('[data-page=password]')
+    await p.fill('#login-password', password)
+    await pair(p, 'A different test password 456')
+    await submit(p)
+    await p.waitForSelector('#logout-all')
+    await p.click('#logout-all')
+    await p.waitForSelector('#account[aria-label="登录 / 注册"]')
+    console.log('Email change, password change, logout-all OK')
+    await p.click('#account')
+    await p.click('[data-page=reset]')
+    await p.fill('#email', replacement)
+    await p.waitForTimeout(Math.max(0, sentAt + 62000 - Date.now()))
+    inbox.delete(replacement)
+    await p.click('#send-code')
+    await p.waitForSelector('#account-ok:visible')
+    await p.fill('#mail-code', inbox.get(replacement))
+    await pair(p, 'Rainy afternoons in April 789')
+    await submit(p)
+    await p.waitForSelector('#login-name')
+    assert.equal(await p.inputValue('#login-name'), replacement)
+    await p.fill('#login-password', 'Rainy afternoons in April 789')
+    await submit(p)
+    await p.waitForSelector('#account .account-face')
+    for (const game of ['tycoon', 'junqi']) {
+      await p.goto(base + '/games/' + game + '?play')
+      await p.waitForSelector('#room-panel:visible')
+      assert.ok(new URL(p.url()).searchParams.has('room'))
+    }
+    await p.goto(base)
+    await p.click('#account')
+    await p.locator('#my-rooms a').nth(2).waitFor()
+    await shot(p, 'all-games')
+    assert.deepEqual(errors, [])
+    console.log('Password recovery and all three games OK')
+  } finally {
+    await browser?.close()
+    server.kill()
+    fs.rmSync(tmp, { force: true, recursive: true })
+  }
+}
+test().catch((e) => {
+  console.error(e)
+  process.exitCode = 1
+})

@@ -192,16 +192,8 @@ def render(params, catalog, translations, prefix, fetch):
         )
         pager = f'<nav class="pager" aria-label="{tr("翻页", "Pages")}">{prev}<span>{page} / {pages}</span>{nxt}</nav>'
 
-    label = tr("搜索模型、游戏或局号", "Search models, games or match #")
-    selected = f'<input type="hidden" name="game" value="{game}">' if game else ""
     return f"""<div class="tools">
       <h1>{tr("历史对局", "Match history")}</h1>
-      <form action="{path}" role="search" method="get">
-        {selected}
-        <button type="submit" aria-label="{tr("搜索", "Search")}"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
-        <input id="search" type="search" name="q" value="{escape(query)}" placeholder="{label}" aria-label="{label}" maxlength="120" autocomplete="off" spellcheck="false" aria-keyshortcuts="/">
-        <kbd aria-hidden="true">/</kbd>
-      </form>
     </div>
     <div id="results">
       <nav class="filters" aria-label="{tr("筛选游戏", "Filter by game")}">{"".join(tabs)}</nav>

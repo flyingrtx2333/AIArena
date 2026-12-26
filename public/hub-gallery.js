@@ -1,4 +1,3 @@
-import { account } from '/shared/account.js'
 import { games } from './shared/game-icons.js'
 import { english, localPath, t } from './shared/locale.js'
 import { escHtml } from './shared/providers-modal.js'
@@ -140,8 +139,7 @@ export function movies(films, posters = {}) {
   })
 }
 
-export function mountGallery(summary, pause) {
-  account(summary)
+export function mountGallery(summary) {
   byId('gallery').hidden = false
   if (new URLSearchParams(location.search).has('missing-replay')) {
     byId('missing-replay').hidden = false
@@ -164,9 +162,4 @@ export function mountGallery(summary, pause) {
   filter.onchange = () => render()
   render()
   movies(summary.films || [])
-  for (const dialog of document.querySelectorAll('dialog')) {
-    dialog.querySelector('.dismiss').onclick = () => dialog.close()
-    dialog.onclick = e => { if (e.target === dialog) dialog.close() }
-    new MutationObserver(() => pause(dialog.open)).observe(dialog, { attributeFilter: ['open'] })
-  }
 }

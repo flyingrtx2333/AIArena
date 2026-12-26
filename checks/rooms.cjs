@@ -35,11 +35,66 @@ fs.mkdirSync(proof, { recursive: true })
 const shot = (p, name) => p.screenshot({ path: path.join(proof, name + '.jpg'), quality: 90 })
 const api = (p, data, url = '/api/rooms') => p.request.post(base + url, { data, headers: { Origin: base } })
 
+async function pick(p, seat, provider, model) {
+  await p.click(`#room-panel [data-model="${seat}"]`)
+  await p.click(`[data-mp="provider"][data-id="${provider}"]`)
+  await p.click(`[data-mp="pick"][data-key="${provider}|${model}"]`)
+  await p
+    .locator(`#room-panel [data-model="${seat}"]`)
+    .filter({ hasText: model.split(':').pop() })
+    .waitFor()
+}
+
+async function localOnly(p, id) {
+  await p.click('#room-panel button[data-model=C]')
+  await p.click('[data-mp=provider][data-id=local]')
+  await p.click('[data-mp=pick][data-key=local]')
+  await p.locator('#room-panel button[data-model=C]').filter({ hasText: '本地模拟' }).waitFor()
+  await p.click('#room-panel button[data-model=C]')
+  await p.click('[data-mp=applyAll]')
+  await p
+    .locator('#room-panel button[data-model]')
+    .filter({ hasNotText: '本地模拟' })
+    .first()
+    .waitFor({ state: 'detached' })
+  const r = await (await api(p, { id, action: 'read' })).json()
+  assert.ok(Object.values(r.models).every((m) => m === 'local'))
+}
+
 async function noSeatCodes(p) {
   assert.doesNotMatch(
     await p.locator('body').innerText(),
     /(?<![a-zA-Z0-9_])(?!(?:AI|ID)(?![a-zA-Z0-9_]))[A-L]+(?![a-zA-Z0-9_])/,
   )
+}
+
+async function widths(p, game, stage) {
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await p.setViewportSize({ width, height: width <= 390 ? 844 : 900 })
+    const overflow = await p.evaluate(() => {
+      const nodes = [document.querySelector('nav'), document.querySelector('#room-panel')]
+      return Math.max(
+        document.body.scrollWidth - innerWidth,
+        ...nodes
+          .filter(Boolean)
+          .map((n) => Math.max(n.scrollWidth - n.clientWidth, n.getBoundingClientRect().right - innerWidth)),
+      )
+    })
+    assert.ok(overflow <= 2, game + ' ' + stage + ' overflow ' + width + ' by ' + overflow)
+    if (game === 'mafia' && stage === 'entry')
+      assert.ok(await p.isVisible('#btn-rooms span'), 'entry label ' + width)
+    if (stage === 'owner') {
+      const button = await p.locator('#room-go').boundingBox()
+      assert.ok(
+        button.y + button.height <= p.viewportSize().height,
+        game + ' ' + width + ' mobile button out of view',
+      )
+    }
+    if (width === 390) {
+      await p.waitForTimeout(500)
+      await shot(p, game + '-' + stage + '-phone')
+    }
+  }
 }
 
 async function junqi(host, guest, browser, errors) {
@@ -221,10 +276,95 @@ async function junqi(host, guest, browser, errors) {
   await host.click('[data-room=close]')
   await host.waitForSelector('#human:visible')
   await host.goto(base)
-  await host.click('[data-game=junqi]')
+  await host.click('[data-game=mafia]')
   await host.waitForSelector('#btn-rooms:visible')
   assert.deepEqual(errors, [])
   console.log('Junqi 4 players passed')
+}
+
+async function checkNavigation(host, guest) {
+  const layout = async p => p.evaluate(() => {
+    const items = document.querySelectorAll('.hub-home,.hub-nav > a,.hub-nav > button')
+    return [...items].map(el => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return [x, y, width, height]
+    })
+  })
+  for (const p of [host, guest]) {
+    await p.goto(base)
+    await p.waitForSelector('#account:visible')
+    const original = await layout(p)
+    await p.click('.history-link')
+    await p.waitForSelector('#account:visible')
+    assert.deepEqual(await layout(p), original)
+    await p.fill('#search', 'hello')
+    await p.waitForURL('**/history?q=hello')
+    await p.click('[data-filter=junqi]')
+    await p.waitForSelector('#account:visible')
+    assert.equal(await p.inputValue('#search'), 'hello')
+    await p.click('#btn-leaderboard')
+    await p.waitForSelector('#lb-modal:not([hidden])')
+    await p.keyboard.press('Escape')
+    await p.click('#btn-rooms')
+    await p.waitForSelector('#room-games > *')
+    assert.deepEqual(await layout(p), original)
+    assert.equal(await p.locator('#room-games > *').count(), 3)
+    await shot(p, p === host ? 'lobby-desktop' : 'lobby-guest')
+  }
+  await guest.click('#room-games [data-game=mafia]')
+  await guest.waitForSelector('#login-name')
+  await guest.click('#login .dismiss')
+  await guest.click('#join-room')
+  await guest.fill('#join-form input', 'https://example.test/games/mafia?room=external#invite=external')
+  await guest.click('#join-form button')
+  await guest.waitForSelector('#join-form [role=alert]:visible')
+  await guest.keyboard.press('Escape')
+  await guest.goto(base + '/en/rooms')
+  await guest.waitForSelector('#room-games > button')
+  assert.equal(await guest.textContent('h1'), 'Room lobby')
+  assert.ok((await guest.innerText('#room-games')).includes('Sign in to create'))
+  // With two active private matches the lobby offers a choice. No other
+  // visitor sees the host's rooms. Only local players are used.
+  const started = []
+  for (const game of ['tycoon','junqi']) {
+    const room = await (await api(host, { action: 'create', name: '南风', game, size: 4 })).json()
+    const result = await api(host, { action: 'start', id: room.id, ticket: room.ticket })
+    assert.equal(result.status(), 200)
+    started.push(room)
+  }
+  await host.goto(base + '/rooms')
+  await host.waitForSelector('#room-list a:nth-child(2)')
+  // Two existing rooms must still leave all three game actions above the fold.
+  const previousSize = host.viewportSize()
+  for (const [width, height] of [[320, 568], [390, 844], [768, 640], [1429, 660]]) {
+    await host.setViewportSize({ width, height })
+    const fits = await host.evaluate(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      const actions = [...document.querySelectorAll('.room-hall .room-action')]
+      return (
+        document.documentElement.scrollWidth <= innerWidth &&
+        actions.length === 5 &&
+        actions.every((button) => {
+          const rect = button.getBoundingClientRect()
+          return rect.height > 0 && rect.bottom <= innerHeight && rect.right <= innerWidth
+        })
+      )
+    })
+    assert.ok(fits, 'room lobby actions out of view at ' + width)
+    if (width === 390) await shot(host, 'lobby-two-phone')
+  }
+  await host.setViewportSize(previousSize)
+  await shot(host, 'lobby-two')
+  await guest.goto(base + '/rooms')
+  await guest.waitForSelector('#room-games > *')
+  assert.equal(await guest.locator('#room-list a').count(), 0)
+  for (const {id} of started) {
+    const reset = await (await api(host, { action: 'reset', id })).json()
+    assert.equal((await api(host, { action: 'close', id, ticket: reset.ticket })).status(), 200)
+  }
+  await host.goto(base + '/#game=mafia')
+  await host.waitForSelector('.dock-card.active[data-game=mafia]')
+  console.log('Shared navigation, search, guest limits and multiple rooms passed')
 }
 
 async function run() {
@@ -253,6 +393,7 @@ async function run() {
       })
     })
     guest = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+    const outsider = await browser.newPage()
     const errors = []
     for (const p of [host, guest]) {
       p.setDefaultTimeout(9000)
@@ -264,7 +405,7 @@ async function run() {
     }
     await host.goto(base)
     await require('./owner.cjs')(host, env.ORBIT_OWNER_FILE)
-    await host.click('[data-game=junqi]')
+    await host.click('[data-game=mafia]')
     await host.waitForSelector('#btn-rooms:visible')
     await host.waitForSelector('#account:visible')
     for (const width of [320, 390, 768, 1024, 1440]) {
@@ -272,7 +413,225 @@ async function run() {
       assert.ok(await host.evaluate(() => document.body.scrollWidth <= innerWidth), 'hub ' + width)
     }
     await shot(host, 'hub')
-    await junqi(host, guest, browser, errors)
+    await checkNavigation(host, guest)
+    if (!process.env.ROOMS_FAST) await junqi(host, guest, browser, errors)
+    if (process.env.ROOMS_JUNQI_ONLY) return
+    await host.click('[data-game=tank]')
+    assert.ok(await host.isVisible('#btn-rooms span'))
+    await host.click('[data-game=mafia]')
+    await host.click('#btn-launch')
+    await host.waitForSelector('#btn-rooms')
+    await widths(host, 'mafia', 'entry')
+    const board = await host.locator('#council-table').elementHandle()
+    await host.click('#btn-rooms')
+    await host.waitForSelector('#room-panel [data-model=B]')
+    const id = new URL(host.url()).searchParams.get('room')
+    assert.ok(id)
+    assert.equal(new URL(host.url()).pathname, '/games/mafia')
+    for (const n of [8, 12, 6]) {
+      await host.click('.room-sizes [data-size="' + n + '"]')
+      await host.waitForFunction((n) => document.querySelectorAll('#table-seats .seat-node canvas').length === n, n)
+      if (n === 12) await shot(host, 'mafia-twelve')
+    }
+    assert.ok(await board.evaluate((b) => b === document.querySelector('#council-table')))
+    await host.click('#table-seats [data-seat=C]')
+    await host.waitForSelector('#shared-model-picker:visible')
+    await host.click('[data-mp=provider][data-id=openai]')
+    await shot(host, 'mafia-picker')
+    await host.click('[data-mp=pick][data-key="openai|gpt-6-luna"]')
+    await host.waitForSelector('#room-panel [data-model=C] i[style*=openai]')
+    await pick(host, 'D', 'gemini', 'gemini-3.5-flash-lite')
+    await pick(host, 'E', 'flyingrtx', 'hy4-flash')
+    await pick(host, 'F', 'flyingrtx', 'glm-5.4')
+    await host.click('[data-room=rename]')
+    await host.fill('#rename-seat input', '南风')
+    await host.click('#rename-seat button:first-of-type')
+    await host.getByText('南风', { exact: true }).first().waitFor()
+    await host.click('[data-side=B] [data-room=reserve]')
+    await host.waitForSelector('[data-side=B] [data-room=copy]')
+    assert.ok(await host.isDisabled('#room-go'))
+    await host.waitForTimeout(900)
+    await shot(host, 'mafia-reserved')
+    await widths(host, 'mafia', 'owner')
+    await host.click('[data-side=B] [data-room=copy]')
+    const invitation = await host.evaluate(() => window.copied)
+    assert.ok(invitation.startsWith(base + '/games/mafia?room=' + id + '#invite='))
+    await guest.goto(invitation.replace('/games/mafia?room=', '/rooms?id='))
+    await guest.waitForSelector('#take-seat input')
+    await guest.goto(base + '/rooms')
+    await guest.click('#join-room')
+    await guest.fill('#join-form input', invitation)
+    await guest.click('#join-form button')
+    await guest.fill('#take-seat input', '七七')
+    await guest.waitForTimeout(750)
+    await shot(guest, 'mafia-invite')
+    await guest.click('#room-go')
+    await guest.waitForSelector('[data-room=ready]')
+    assert.equal(new URL(guest.url()).pathname, '/games/mafia')
+    assert.ok(!guest.url().includes('#invite'))
+    await host.waitForSelector('[data-side=B] [data-room=remove]')
+    assert.equal(await guest.locator('#room-panel [data-model]').count(), 0)
+    await guest.click('[data-room=ready]')
+    await host.waitForSelector('[data-room=start]:enabled')
+    for (const p of [host, guest]) {
+      await noSeatCodes(p)
+      assert.equal(await p.locator('#room-panel select').count(), 0)
+      assert.equal(await p.locator('#room-panel .model-logo').count(), 4)
+    }
+    await host.waitForSelector('#toast', { state: 'hidden' })
+    await shot(host, 'mafia-lobby')
+    await shot(guest, 'mafia-mobile')
+    await localOnly(host, id)
+    await guest.getByText('准备', { exact: true }).waitFor()
+    await guest.goto(base + '/games/mafia')
+    await guest.getByTitle('返回对局').click()
+    await guest.waitForSelector('[data-room=ready]')
+    assert.equal(new URL(guest.url()).searchParams.get('room'), id)
+    await guest.click('[data-room=ready]')
+    for (const action of ['start', 'model', 'reset', 'remove', 'size', 'swap']) {
+      assert.equal((await api(guest, { action, id })).status(), 403)
+    }
+    assert.equal((await api(guest, { action: 'play' }, '/api/games/mafia/control')).status(), 403)
+    await host.click('[data-room=start]:enabled')
+    await guest.waitForSelector('body[data-room=playing]')
+    assert.equal(
+      (await api(outsider, { id, action: 'join', invite: invitation.split('#invite=')[1], name: 'late' })).status(),
+      403,
+    )
+    await guest.reload()
+    await guest.waitForSelector('body[data-room=playing]')
+    await host.waitForTimeout(400)
+    assert.ok(await board.evaluate((b) => b === document.querySelector('#council-table')))
+    await shot(host, 'mafia-playing')
+    await shot(guest, 'mafia-mobile-playing')
+    await host.click('#table-seats [data-seat=C]')
+    await host.waitForSelector('.seat-journal:visible')
+    await host.click('.lens-close')
+    const actions = { A: 0, B: 0 }
+    let speech = false
+    for (let i = 0; i < 420; ++i) {
+      if (await host.locator('body[data-room=finished]').count()) break
+      for (const [p, seat] of [
+        [host, 'A'],
+        [guest, 'B'],
+      ]) {
+        if (!(await p.locator('#move').count())) continue
+        const view = await (await api(p, { action: 'read', id })).json()
+        assert.equal(view.me, seat)
+        assert.ok(!('seed' in view.state) && !view.answers && !view.options && !view.invite)
+        if (!view.prompt) continue
+        const choice = Object.keys(view.prompt.choices)[0] || ''
+        const text = view.prompt.required ? '我先听听后面的发言，今天别急着跟票。' : ''
+        if (text) {
+          await p.fill('#move input[name=text]', text)
+          if (!speech) await shot(p, 'speech')
+          speech = true
+        }
+        await noSeatCodes(p)
+        if (choice) {
+          await p.locator('#move label').first().click()
+          if (view.state.phase === 'day_vote') await shot(p, 'vote-' + seat)
+        }
+        await p.click('#move .gold')
+        const duplicate = await api(p, { id, action: 'act', ticket: view.prompt.ticket, choice, text })
+        assert.equal(duplicate.status(), 400)
+        actions[seat]++
+      }
+      await host.waitForTimeout(260)
+    }
+    await guest.waitForSelector('body[data-room=finished]')
+    await noSeatCodes(host)
+    await noSeatCodes(guest)
+    await shot(host, 'finished')
+    console.log('mafia complete', actions)
+    await host.click('#room-reset')
+    await host.click('[data-room=close]')
+    await host.waitForSelector('#btn-rooms:visible')
+    await guest.goto(base)
+    await host.goto(base + '/games/tycoon')
+    await host.waitForSelector('#roll')
+    await widths(host, 'tycoon', 'entry')
+    const canvas = await host.locator('#world').elementHandle()
+    await host.click('#practice')
+    await host.waitForSelector('#room-panel [data-model=B]')
+    assert.ok(await canvas.evaluate((c) => c === document.querySelector('#world')))
+    const bay = new URL(host.url()).searchParams.get('room')
+    assert.equal(new URL(host.url()).pathname, '/games/tycoon')
+    await host.click('.room-sizes [data-size="3"]')
+    await host.waitForFunction(() => document.querySelectorAll('#room-panel .chair').length === 3)
+    await host.click('.room-sizes [data-size="4"]')
+    await host.click('#room-panel [data-model=B]')
+    await host.click('[data-mp=seat][data-index="0"]')
+    await host.waitForSelector('#room-panel [data-model=A]')
+    await pick(host, 'C', 'openai', 'gpt-6-luna')
+    await pick(host, 'D', 'gemini', 'gemini-3.5-flash-lite')
+    await host.click('[data-side=A] [data-room=reserve]')
+    await host.waitForSelector('[data-side=A] [data-room=copy]')
+    await host.waitForTimeout(750)
+    await shot(host, 'tycoon-lobby')
+    await widths(host, 'tycoon', 'owner')
+    await host.click('[data-side=A] [data-room=copy]')
+    const link = await host.evaluate(() => window.copied)
+    assert.ok(link.startsWith(base + '/games/tycoon?room=' + bay + '#invite='))
+    await guest.goto(link)
+    await guest.fill('#take-seat input', '阿七')
+    await guest.click('#room-go')
+    await guest.waitForSelector('#room-panel [data-room=ready]')
+    await guest.click('#room-exit')
+    await guest.getByText('返回对局', { exact: true }).click()
+    await guest.waitForSelector('#room-panel [data-room=ready]')
+    await host.waitForSelector('[data-side=A] [data-room=remove]')
+    await localOnly(host, bay)
+    await host.click('.room-sizes [data-size="2"]')
+    await guest.waitForFunction(() => document.querySelectorAll('#room-panel .chair').length === 2)
+    await guest.click('[data-room=ready]')
+    await host.click('[data-room=start]:enabled')
+    await guest.waitForSelector('#roll')
+    assert.ok(await canvas.evaluate((c) => c === document.querySelector('#world')))
+    await guest.click('#roll')
+    await guest.waitForSelector('#deal [data-key]')
+    await shot(guest, 'tycoon-mobile')
+    await guest.locator('#deal [data-key]').first().click()
+    await host.click('#roll')
+    await host.waitForSelector('#deal [data-key]')
+    await shot(host, 'tycoon-deal')
+    await host.locator('#deal [data-key]').last().click()
+    await guest.waitForSelector('#roll')
+    await host.waitForSelector('#deal', { state: 'hidden' })
+    await host.waitForTimeout(1000)
+    await shot(host, 'tycoon-playing')
+    await noSeatCodes(host)
+    await noSeatCodes(guest)
+    await guest.click('a[href="/rooms#lobby"]')
+    await guest.waitForSelector('#room-list .hall-room')
+    await shot(guest, 'lobby-rejoin')
+    await guest.goto(base + '/history')
+    await guest.waitForSelector('#account:visible')
+    await guest.click('#btn-rooms')
+    await guest.waitForSelector('#roll')
+    assert.equal(new URL(guest.url()).searchParams.get('room'), bay)
+    await host.click('#room-reset')
+    await host.click('[data-room=close]')
+    await host.waitForSelector('#practice:visible')
+    await host.goto(base)
+    await host.click('[data-game=tycoon]')
+    await host.click('#btn-rooms')
+    await host.click('#room-games [data-game=tycoon]')
+    await host.waitForSelector('#room-panel [data-model=B]')
+    assert.equal(new URL(host.url()).pathname, '/games/tycoon')
+    await host.click('.room-sizes [data-size="2"]')
+    await host.waitForFunction(() => document.querySelectorAll('#room-panel .chair').length === 2)
+    await host.click('[data-room=start]')
+    await host.click('#roll')
+    await host.locator('#deal [data-key]').first().click()
+    await host.waitForSelector('#roll')
+    await host.waitForFunction(() => document.querySelectorAll('#log .entry').length === 2)
+    await host.waitForSelector('#roll')
+    await noSeatCodes(host)
+    await host.click('#room-reset')
+    await host.click('[data-room=close]')
+    assert.deepEqual(errors, [])
+    console.log('room checks passed')
   } catch (e) {
     console.log(e.message)
     if (host) await shot(host, 'error')

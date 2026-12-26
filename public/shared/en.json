@@ -123,7 +123,6 @@
   "恢复对局": "Resume match",
   "连接中": "Connecting",
   "总排行榜": "Leaderboard",
-  "好友房": "Friends room",
   "真人 VS AI": "Human vs AI",
   "6 / 8 / 12 人 · 真人 VS AI": "6 / 8 / 12 Players · Human vs AI",
   "2 至 4 人 · 真人 VS AI": "2–4 Players · Human vs AI",
@@ -1934,5 +1933,19 @@
   "正面": "Front",
   "背面": "Back",
   "搜索历史对局": "Search match history",
-  "搜索模型或局号": "Search models or match #"
+  "搜索模型或局号": "Search models or match #",
+  "房间大厅": "Room lobby",
+  "通过链接加入": "Join via link",
+  "加入房间": "Join room",
+  "邀请链接": "Invite link",
+  "粘贴邀请链接": "Paste invite link",
+  "选择游戏": "Choose a game",
+  "暗影议会 · 狼人杀": "Shadow Council · Werewolf",
+  "真人": "human",
+  "返回房间": "Return",
+  "创建房间": "Create room",
+  "登录后创建": "Sign in to create",
+  "邀请已失效或你已离开房间": "Invitation expired or you left this room",
+  "邀请链接无效": "Invalid invite link",
+  "无法读取房间": "Could not load rooms"
 }

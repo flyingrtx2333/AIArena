@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#050507">
+    <meta name="referrer" content="no-referrer">
+    <link rel="icon" href="/mark.svg">
+    <title>房间大厅</title>
+    <link rel="stylesheet" href="/shared/arena.css">
+    <link rel="stylesheet" href="/shared/rooms.css">
+    <!--navigation-styles-->
+    <script type="module" src="/shared/rooms.js"></script>
+  </head>
+  <body>
+    <!--navigation-->
+    <main class="room-hall">
+      <div class="hall-heading">
+        <h1>房间大厅</h1>
+        <button id="join-room" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M14 17l-3 3a5 5 0 0 1-7-7l3-3M8 16l8-8"/></svg>
+          通过链接加入
+        </button>
+      </div>
+      <p id="hall-status" role="status">正在读取…</p>
+      <section id="hall-mine" hidden aria-labelledby="hall-mine-title">
+        <h2 id="hall-mine-title">我的房间</h2>
+        <div id="room-list"></div>
+      </section>
+      <section id="hall-create" hidden aria-labelledby="hall-create-title">
+        <h2 id="hall-create-title">选择游戏</h2>
+        <div id="room-games"></div>
+      </section>
+    </main>
+    <dialog id="join-dialog" aria-labelledby="join-title">
+      <div class="section-heading">
+        <h2 id="join-title">加入房间</h2>
+        <button class="dismiss" type="button" aria-label="关闭">×</button>
+      </div>
+      <form id="join-form">
+        <input type="url" required aria-label="邀请链接" placeholder="粘贴邀请链接" autofocus autocomplete="off" spellcheck="false" maxlength="1024">
+        <p role="alert" hidden></p>
+        <button type="submit">加入房间</button>
+      </form>
+    </dialog>
+    <!--navigation-dialogs-->
+  </body>
+</html>

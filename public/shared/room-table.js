@@ -105,6 +105,14 @@ export function createRoomTable({
     if (next.left) return location.replace(url)
     if (next.game !== game) throw Error('请使用对应游戏的邀请链接')
     const old = data
+    if (!old) {
+      const back = document.querySelector('a:is([href="/"], [href="/en/"])[aria-label]')
+      if (back) {
+        back.href = localPath('/rooms#lobby')
+        back.title = '房间大厅'
+        back.setAttribute('aria-label', back.title)
+      }
+    }
     data = next
     id = next.id || id
     if (next.invited) data.me = next.seat

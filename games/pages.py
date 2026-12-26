@@ -19,6 +19,7 @@ PUBLIC_GAMES = tuple(key for key in GAMES if key != "strike")
 PAGES = {
     "/": "hub.html",
     "/history": "shared/history.html",
+    "/rooms": "shared/rooms.html",
     "/games/starorbit": "index.html",
 }
 PAGES.update(
@@ -98,6 +99,10 @@ def sitemap(matches):
 
 
 def _copy(route, english, match):
+    if route == "/rooms":
+        if english:
+            return "Room lobby | AI Arena", "Create a room or return to a game with friends and AI."
+        return "房间大厅 | AI Arena 智核竞技场", "创建真人 VS AI 房间，邀请好友或返回自己的对局。"
     if route == "/history":
         if english:
             return (
@@ -246,6 +251,16 @@ def render(lang, route, query, fetch):
     """Localize trusted static templates before adding any match-derived text."""
     english = lang == "en"
     template = (ROOT / PAGES[route]).read_text(encoding="utf-8")
+    if "<!--navigation-->" in template:
+        header, dialogs = (ROOT / "shared/navigation.html").read_text(encoding="utf-8").split("<!--dialogs-->")
+        if route in ("/history", "/rooms"):
+            header = header.replace(f'href="{route}"', f'href="{route}" aria-current="page"')
+        template = template.replace("<!--navigation-->", header).replace("<!--navigation-dialogs-->", dialogs)
+        template = template.replace(
+            "<!--navigation-styles-->",
+            '<link rel="stylesheet" href="/shared/navigation.css">'
+            '<link rel="stylesheet" href="/shared/account.css">',
+        )
     params = parse_qs(query, keep_blank_values=True)
     match = None
     if route.startswith("/games/") and "replay" in params and route != "/games/strike":
@@ -265,7 +280,7 @@ def render(lang, route, query, fetch):
         "missing-replay",
         "replays",
     }
-    indexable = route != "/games/strike" and not reserved.intersection(params)
+    indexable = route not in ("/games/strike", "/rooms") and not reserved.intersection(params)
     if route == "/history" and {"q", "game", "page"}.intersection(params):
         indexable = False
     if {"replay", "match"}.intersection(params) and not match:
@@ -276,7 +291,7 @@ def render(lang, route, query, fetch):
         # Only page navigation is localized. Styles, preloads and modules
         # share the same asset URLs in all languages.
         template = re.sub(
-            r'(<a\s[^>]*?\bhref=")(/|/history|/games/\w+/?)"', r'\1/en\2"', template
+            r'(<a\s[^>]*?\bhref=")(/|/history|/rooms|/games/\w+/?)"', r'\1/en\2"', template
         )
         template = re.sub(r"(?<=>)([^<>]*[一-鿿][^<>]*)(?=<)", _translate, template)
         template = re.sub(
@@ -298,6 +313,10 @@ def render(lang, route, query, fetch):
     )
     if route == "/history":
         catalog = {g: GAMES[g]["title"] for g in PUBLIC_GAMES}
+        term = escape(params.get("q", [""])[0][:120].strip())
+        game = params.get("game", [""])[0]
+        selected = f'<input type="hidden" name="game" value="{game}">' if game in catalog else ""
+        template = template.replace('value=""', f'value="{term}"', 1).replace("<!--search-filter-->", selected)
         content = history.render(params, catalog, EN, LANGUAGES[lang], fetch)
         return template.replace("<!--history-->", content).encode("utf-8")
     if route == "/":
@@ -326,7 +345,7 @@ def render(lang, route, query, fetch):
                 '<div id="recent"></div>',
                 '<div id="recent">' + "".join(links) + "</div>",
             )
-    else:
+    elif route != "/rooms":
         title, desc = _copy(route, english, match)
         fallback = f'<noscript><section class="arena-fallback"><h1>{escape(title)}</h1><p>{escape(desc)}</p>{_directory(lang)}</section></noscript>'
         template = re.sub(

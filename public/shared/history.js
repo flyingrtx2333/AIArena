@@ -1,8 +1,21 @@
 import { games } from './game-icons.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
+import { startNavigation } from './navigation.js'
 
-const form = document.querySelector('form[role=search]')
+startNavigation()
+const form = document.querySelector('.hub-search')
 const search = document.getElementById('search')
+// On small screens keep the compact navigation unchanged, with the same
+// live search field next to the page title. Preserve focus and query on resize.
+const compact = matchMedia('(max-width: 1020px)')
+function positionSearch() {
+  const focused = document.activeElement === search
+  if (compact.matches) document.querySelector('.tools').append(form)
+  else document.querySelector('.hub-nav').before(form)
+  if (focused) search.focus({ preventScroll: true })
+}
+positionSearch()
+compact.addEventListener('change', positionSearch)
 const lang = document.documentElement.lang
 const stamp = new Intl.DateTimeFormat(lang, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 const yearStamp = new Intl.DateTimeFormat(lang, { year: 'numeric', month: '2-digit', day: '2-digit' })
@@ -76,13 +89,6 @@ search.addEventListener('input', e => {
 form.addEventListener('submit', event => {
   event.preventDefault()
   refresh()
-})
-document.addEventListener('keydown', e => {
-  if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && e.target !== search) {
-    e.preventDefault()
-    search.focus()
-    search.select()
-  }
 })
 document.addEventListener('click', e => {
   const tab = e.target.closest('[data-filter]')

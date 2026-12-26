@@ -2,37 +2,17 @@
   color-scheme: dark;
   --bg: #050507;
   --text: #f5f5f7;
-  --line: #ffffff1c;
+  --history-line: #ffffff1c;
   --faint: #999ba5;
   --tint: #75d8f7;
   --pad: clamp(18px, 3.2vw, 60px);
 }
 html, body { height: auto; min-height: 100%; overflow: visible; }
 body { font-variant-numeric: tabular-nums; }
-a { text-decoration: none; color: inherit; }
-button, input { font: inherit; color: inherit; }
-a:focus-visible, button:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
-header, header nav, .home, .tools, form, .filters, .filters a, .game, .lineup, .competitor, .watch, .pager {
+main a:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
+.tools, .filters, .filters a, .game, .lineup, .competitor, .watch, .pager {
   display: flex;
   align-items: center;
-}
-header {
-  height: 68px;
-  justify-content: space-between;
-  padding: 0 var(--pad);
-  border-bottom: 1px solid var(--line);
-}
-header img { display: block; width: clamp(110px, 11vw, 140px); height: auto; }
-header nav { gap: 19px; }
-.home { font-size: 14px; gap: 8px; min-height: 40px; }
-.home svg, form svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 main { width: min(1160px, 100% - 2 * var(--pad)); margin: 0 auto; padding-bottom: 56px; }
 .tools { justify-content: space-between; margin: clamp(36px, 6vh, 72px) 0 28px; gap: 22px; }
@@ -44,39 +24,6 @@ h1 {
   margin: 0;
 }
 :lang(en) h1 { letter-spacing: -.04em; }
-form {
-  width: min(425px, 50%);
-  border: 1px solid #ffffff2b;
-  padding-right: 13px;
-  background: #111115;
-  border-radius: 13px;
-  gap: 2px;
-}
-form:focus-within { border-color: var(--tint); box-shadow: 0 0 0 3px #6ce1fe12; }
-form button {
-  width: 44px;
-  height: 44px;
-  color: #c9cad2;
-  border: 0;
-  background: none;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-}
-form input {
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  height: 42px;
-  outline: 0;
-  background: none;
-  border: 0;
-  padding: 0;
-  font-size: 15px;
-}
-form input::placeholder, kbd { color: var(--faint); }
-kbd { border: 1px solid #ffffff30; padding: 1px 6px; font: 13px/18px var(--mono); border-radius: 5px; }
-form:focus-within kbd, input:not(:placeholder-shown) + kbd { display: none; }
 .filters {
   position: relative;
   gap: clamp(13px, 2.1vw, 34px);
@@ -109,13 +56,13 @@ form:focus-within kbd, input:not(:placeholder-shown) + kbd { display: none; }
   font-size: 13px;
   color: var(--faint);
   height: 53px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--history-line);
 }
-.columns > :nth-child(n+3), time, .turns { text-align: right; }
+.columns > :nth-child(n+3), .record time, .turns { text-align: right; }
 .record {
   min-height: 76px;
   padding-block: 15px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--history-line);
   font-size: 15px;
   font-weight: 500;
 }
@@ -138,7 +85,7 @@ form:focus-within kbd, input:not(:placeholder-shown) + kbd { display: none; }
   border-radius: 3px;
   flex: none;
 }
-time, .turns { font-size: 13px; font-weight: 400; color: #b4b5be; }
+.record time, .turns { font-size: 13px; font-weight: 400; color: #b4b5be; }
 .watch {
   justify-self: end;
   gap: 6px;
@@ -155,7 +102,7 @@ time, .turns { font-size: 13px; font-weight: 400; color: #b4b5be; }
 .pager a { padding: 12px 4px; }
 .empty { padding: 85px 0; text-align: center; }
 .empty strong { display: block; font-weight: 500; margin-bottom: 12px; }
-.empty a, .pager a:hover, .home:hover { color: var(--tint); }
+.empty a, .pager a:hover { color: var(--tint); }
 #results[aria-busy] .columns { opacity: .7; }
 @media (hover:hover) {
   .record:hover { background-color: #ffffff08; }
@@ -181,19 +128,13 @@ time, .turns { font-size: 13px; font-weight: 400; color: #b4b5be; }
   }
   .game { grid-area: game; font-size: 13px; color: #c4c5cd; gap: 6px; }
   .game [data-icon] { width: 18px; height: 18px; }
-  time { grid-area: date; font-size: 12px; }
+  .record time { grid-area: date; font-size: 12px; }
   .lineup { grid-area: models; font-size: 15px; }
   .turns { grid-area: turn; text-align: left; }
   .watch { grid-area: watch; padding: 6px 12px; }
 }
 @media (max-width: 620px) {
-  header { height: 56px; }
-  header nav { gap: 12px; }
-  .home { font-size: 13px; }
   .tools { flex-direction: column; align-items: stretch; gap: 16px; margin: 24px 0 9px; }
-  form { width: 100%; }
-  form input { font-size: 16px; }
-  kbd { display: none; }
   .filters { margin-right: calc(-1 * var(--pad)); padding-right: var(--pad); gap: 19px; }
   .filters a { padding-block: 14px; }
   .columns, .record { padding-inline: 0; }

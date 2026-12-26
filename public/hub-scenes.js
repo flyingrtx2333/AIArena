@@ -1,17 +1,19 @@
 // Lobby previews are self-contained illustrations, never game state or model requests.
 import { starMap } from './hub-stars.js'
 import { blockDuel, council } from './hub-duels.js'
-import { showcase as bubble } from './games/bubble/stage.js'
-import { tycoon } from './games/tycoon/showcase.js'
+const lazy = {
+  bubble: () => import('./games/bubble/stage.js').then(m => m.showcase),
+  tycoon: () => import('./games/tycoon/showcase.js').then(m => m.tycoon),
+  boards: () => import('./hub-boards.js').then(m => m.createBoards()),
+}
 
 export function createShowcase(canvas) {
   const ctx = canvas.getContext('2d', { alpha: false })
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council, bubble, tycoon }
+  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council }
   const mask = new Image()
-  mask.src = '/hub-mask.webp'
-  let board,
-    selected,
+  const pending = new Set()
+  let selected,
     paused = false,
     render,
     frame
@@ -39,9 +41,10 @@ export function createShowcase(canvas) {
 
   function prepare() {
     if (!selected) return
+    render?.pause?.()
     const { width, height } = canvas
     if (scenes[selected]) render = scenes[selected](ctx, width, height, mask, request)
-    else if (board) render = board(ctx, width, height, selected)
+    else if (!lazy[selected] && scenes.boards) render = scenes.boards(ctx, width, height, selected)
     else render = null
     request()
   }
@@ -82,7 +85,22 @@ export function createShowcase(canvas) {
     if (!reduced.matches) request()
   }
 
+  const sceneKey = id => scenes[id] || lazy[id] ? id : 'boards'
+  function preload(id) {
+    if (id === 'mafia' && !mask.src) mask.src = '/hub-mask.webp'
+    const key = sceneKey(id)
+    if (scenes[key] || pending.has(key)) return
+    pending.add(key)
+    lazy[key]().then(scene => {
+      scenes[key] = scene
+      if (selected && sceneKey(selected) === key) prepare()
+    }).catch(() => {
+      // Keep the previous frame and allow the next selection to retry.
+    }).finally(() => pending.delete(key))
+  }
+
   function select(id) {
+    preload(id)
     if (selected === id) return
     if (selected && !reduced.matches) {
       outgoing ??= document.createElement('canvas')
@@ -100,6 +118,7 @@ export function createShowcase(canvas) {
 
   function refresh() {
     cancelAnimationFrame(frame)
+    if (paused || document.hidden || reduced.matches) render?.pause?.()
     frame = last = 0
     request()
   }
@@ -117,12 +136,8 @@ export function createShowcase(canvas) {
   new ResizeObserver(resize).observe(canvas)
   resize()
 
-  // Do not block the first painted star map on the optional 3D renderer.
-  import('./hub-boards.js').then(({ createBoards }) => {
-    board = createBoards()
-    if (selected && !scenes[selected]) prepare()
-  })
   return {
+    preload,
     select,
     pause(value) {
       paused = value

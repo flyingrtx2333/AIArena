@@ -105,6 +105,29 @@ class ArenaPages(unittest.TestCase):
                 else:
                     self.assertNotIn(pages.EN_URL, html)
 
+    def test_platform_navigation(self):
+        for prefix in ("", "/en"):
+            for route in ("/", "/history", "/rooms"):
+                html = self.page(prefix + route)
+                for key in ("btn-rooms", "btn-leaderboard", "arena-locale", "account", "search", "login", "lb-modal"):
+                    self.assertEqual(html.count(f'id="{key}"'), 1)
+                self.assertIn(f'href="{prefix}/rooms"', html)
+                self.assertIn(f'href="{prefix}/history"', html)
+                self.assertIn(f'action="{prefix}/history"', html)
+                if route != "/":
+                    self.assertIn(f'href="{prefix}{route}" aria-current="page"', html)
+                if route == "/rooms":
+                    self.assertIn("noindex", html)
+                    self.assertNotIn("canonical", html)
+                if prefix:
+                    parser = EnglishCopy()
+                    parser.feed(html)
+                    self.assertFalse(parser.untranslated)
+        filtered = self.page("/history?game=tank&q=one")
+        self.assertIn('name="game" value="tank"', filtered)
+        self.assertIn('value="one"', filtered)
+        self.assertEqual(filtered.count('role="search"'), 1)
+
     def test_directory_and_legacy_links(self):
         self.assertEqual(pages.page_for("/index.html"), ("zh-CN", "/games/starorbit"))
         self.assertEqual(

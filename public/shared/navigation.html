@@ -1,0 +1,58 @@
+<header class="hub-top">
+  <a class="hub-home" href="/" aria-label="返回大厅"><img class="hub-brand" src="/logos/ai-arena.svg" alt="AI Arena" width="147" height="32" /></a>
+  <form class="hub-search" role="search" method="get" action="/history">
+    <button type="submit" aria-label="搜索历史对局">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+    </button>
+    <!--search-filter--><input id="search" name="q" aria-keyshortcuts="/" type="search" maxlength="120" autocomplete="off" spellcheck="false"
+      placeholder="搜索模型或局号" value="" aria-label="搜索模型或局号" />
+  </form>
+  <nav class="hub-nav" aria-label="平台">
+    <a href="/rooms" id="btn-rooms" aria-label="真人 VS AI" title="真人 VS AI">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8m2 2q4 1 4 7"/>
+      </svg>
+      <span>真人 VS AI</span>
+    </a>
+    <a href="/history" class="history-link" aria-label="历史对局" title="历史对局">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5M3.5 9a9 9 0 1 1 .5 7M12 7v5l3 2"/></svg>
+      <span>历史对局</span>
+    </a>
+    <button id="btn-leaderboard" aria-label="总排行榜" aria-haspopup="dialog" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M6.5 3h11v6c0 4-2.5 6-5.5 6s-5.5-2-5.5-6zM6 5H2v2c0 3 2 5 5.5 5M18 5h4v2c0 3-2 5-5.5 5M12 15v4m-5 2h10m-8 0 1-2h4l1 2"
+        />
+      </svg>
+      <span>总排行榜</span>
+    </button>
+    <span id="model-count-pill" hidden>连接中</span>
+    <!--locale-->
+    <button id="account" aria-label="登录 / 注册" aria-haspopup="dialog" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="7.5" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>
+      </svg>
+      <span>登录 / 注册</span>
+    </button>
+  </nav>
+</header>
+<!--dialogs-->
+<dialog id="login" aria-labelledby="login-title">
+  <div class="section-heading">
+    <img src="/mark.svg" width="28" height="28" alt="">
+    <h2 id="login-title">登录</h2>
+    <button type="button" class="dismiss" aria-label="关闭">×</button>
+  </div>
+  <div id="account-content"></div>
+  <p id="account-error" role="alert" hidden></p>
+  <p id="account-ok" role="status" hidden></p>
+</dialog>
+<div class="ar-modal" id="lb-modal" hidden role="dialog" aria-modal="true" aria-label="总排行榜">
+  <div class="ar-modal-card wide">
+    <div class="ar-modal-head">
+      <h3>总排行榜</h3>
+      <button class="ar-modal-close" data-lb="close" aria-label="关闭">×</button>
+    </div>
+    <div class="ar-modal-body" id="lb-body"></div>
+  </div>
+</div>
