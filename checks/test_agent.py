@@ -293,6 +293,77 @@ class AgentTools(unittest.TestCase):
                 f"{model} should receive reasoning_effort=low in auto mode",
             )
 
+    def test_gemini_reasoning_effort_and_fallback(self):
+        reply = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "OK"}}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 2},
+        }
+        # 1. gemini-4-hydrogen in mode="off" with limit=128 sends reasoning_effort="low" and bumps max_tokens to 1024.
+        with patch.object(connections, "call", return_value=reply) as mock_call:
+            connections.chat(
+                "gemini",
+                "tok-1234567890",
+                "models/gemini-4-hydrogen",
+                "hi",
+                128,
+                {"mode": "off", "effort": "low", "budget": 4096},
+            )
+        sent = mock_call.call_args.args[2]
+        self.assertEqual(sent.get("reasoning_effort"), "low")
+        self.assertEqual(sent.get("max_tokens"), 1024)
+
+        # Clamped by opts["budget"] when budget < 1024.
+        with patch.object(connections, "call", return_value=reply) as mock_call:
+            connections.chat(
+                "gemini",
+                "tok-1234567890",
+                "models/gemini-4-hydrogen",
+                "hi",
+                128,
+                {"mode": "off", "effort": "low", "budget": 512},
+            )
+        sent_clamped = mock_call.call_args.args[2]
+        self.assertEqual(sent_clamped.get("reasoning_effort"), "low")
+        self.assertEqual(sent_clamped.get("max_tokens"), 512)
+
+        # 2. Generic Gemini model in mode="off" getting HTTP 400 on reasoning_effort="none" retries once with "low".
+        calls = []
+
+        def reject_none_once(p, token, body, *args):
+            calls.append(dict(body))
+            if body.get("reasoning_effort") == "none":
+                raise connections.PlatformError(
+                    "http", "HTTP 400 · 请检查模型及参数", 400
+                )
+            return reply
+
+        with patch.object(connections, "call", side_effect=reject_none_once):
+            text, _ = connections.chat(
+                "gemini",
+                "tok-1234567890",
+                "models/gemini-2.5-flash",
+                "hi",
+                128,
+                {"mode": "off", "effort": "low", "budget": 4096},
+            )
+        self.assertEqual(text, "OK")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].get("reasoning_effort"), "none")
+        self.assertEqual(calls[1].get("reasoning_effort"), "low")
+        self.assertEqual(calls[1].get("max_tokens"), 1024)
+
+        # 3. gemini-4-helium in mode="auto" receives reasoning_effort="low".
+        with patch.object(connections, "call", return_value=reply) as mock_call:
+            connections.chat(
+                "gemini",
+                "tok-1234567890",
+                "models/gemini-4-helium",
+                "hi",
+                4096,
+                {"mode": "auto", "effort": "low", "budget": 4096},
+            )
+        self.assertEqual(mock_call.call_args.args[2].get("reasoning_effort"), "low")
+
     def test_system_prompt_requests_concise_chinese_thinking(self):
         prompt = agent.system_prompt("action")
         self.assertIn("请用中文简洁思考", prompt)

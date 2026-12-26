@@ -295,7 +295,32 @@ def call(p, token, body=None, publish=None):
             400: "请检查模型及参数",
             402: "余额不足",
         }.get(exc.code, "请求被拒绝")
-        raise PlatformError("http", f"HTTP {exc.code} · {msg}", exc.code) from None
+        detail = ""
+        try:
+            raw = exc.read().decode("utf-8", "replace")
+        except Exception:
+            raw = ""
+        if raw:
+            try:
+                payload = json.loads(raw)
+                if isinstance(payload, list) and payload:
+                    payload = payload[0]
+                if isinstance(payload, dict):
+                    err = payload.get("error")
+                    if isinstance(err, dict):
+                        detail = err.get("message") or ""
+                    elif isinstance(err, str):
+                        detail = err
+                    else:
+                        detail = payload.get("message") or ""
+            except ValueError:
+                detail = raw
+        detail = redact(str(detail).strip().replace("\n", " ")[:120], token)
+        raise PlatformError(
+            "http",
+            f"HTTP {exc.code} · {msg} · {detail}" if detail else f"HTTP {exc.code} · {msg}",
+            exc.code,
+        ) from None
     except PlatformError:
         raise
     except TimeoutError:
@@ -392,11 +417,14 @@ def chat(
         body["tools"] = tools
         body["tool_choice"] = tool_choice or "auto"
         body["parallel_tool_calls"] = True
-    body["max_completion_tokens" if p == "openai" else "max_tokens"] = limit
+    limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
+    body[limit_key] = limit
     mode = opts["mode"]
     name = model.lower().split(":")[-1].split("/")[-1]
     dash = p.startswith("bailian") or model.startswith("dashscope:")
     deep = name.startswith("deepseek-v4")
+    is_gemini = p == "gemini" or name.startswith("gemini-")
+    gemini_always_think = name.startswith(("gemini-4", "gemini-2.5-pro", "gemini-3-pro"))
     auto_reason = deep or name.startswith(
         (
             "deepseek-r",
@@ -411,6 +439,7 @@ def chat(
             "gpt-5",
             "gemini-2.5",
             "gemini-3",
+            "gemini-4",
         )
     )
     if is_lan(p):
@@ -419,7 +448,10 @@ def chat(
         body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
         body["max_tokens"] = min(limit, 4096)
     elif mode == "off":
-        if p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
+        if is_gemini and gemini_always_think:
+            body["reasoning_effort"] = "low"
+            body[limit_key] = max(limit, min(opts["budget"], 1024))
+        elif p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
             body["reasoning_effort"] = "none"
         elif dash:
             body["enable_thinking"] = False
@@ -455,14 +487,23 @@ def chat(
         data = send(body)
     except PlatformError as exc:
         strip_effort = mode == "auto" and "reasoning_effort" in body
-        if exc.status == 400 and (tools or strip_effort):
-            # Fallback once for models/endpoints rejecting tool schemas or auto reasoning_effort.
+        retry_none = body.get("reasoning_effort") == "none"
+        if exc.status == 400 and (tools or strip_effort or retry_none):
+            # Fallback once for models/endpoints rejecting tool schemas, auto reasoning_effort, or reasoning_effort="none".
             drop = set()
             if tools:
                 drop.update(("tools", "tool_choice", "parallel_tool_calls"))
             if strip_effort:
                 drop.add("reasoning_effort")
             fallback = {k: v for k, v in body.items() if k not in drop}
+            if retry_none:
+                if is_gemini:
+                    fallback["reasoning_effort"] = "low"
+                    fallback[limit_key] = max(
+                        fallback.get(limit_key, limit), min(opts["budget"], 1024)
+                    )
+                else:
+                    fallback.pop("reasoning_effort", None)
             if tools:
                 msgs = [dict(m) for m in fallback["messages"]]
                 note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
