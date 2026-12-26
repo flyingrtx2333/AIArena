@@ -1,5 +1,6 @@
 import { portraitDialogue } from '/shared/model-names.js'
-import { replayId, viewing } from '/shared/replay.js'
+import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { t } from '/shared/locale.js'
 import { cuesFor, playCue, silence } from './sound.js'
 import {
   animateCommanders,
@@ -283,7 +284,7 @@ function drawStage(now) {
     ctx.fillStyle = '#94a3b8'
     ctx.font = '600 14px sans-serif'
     ctx.textAlign = 'center'
-    ctx.fillText('正在载入钢铁防线…', w / 2, h / 2)
+    ctx.fillText(t('正在载入钢铁防线…'), w / 2, h / 2)
     return
   }
 
@@ -594,6 +595,7 @@ function updateFooter() {
   scrub.value = String(viewTurn)
   const play = document.getElementById('btn-play')
   const playing = Boolean(replayTimer || statusData.running)
+  scrub.dataset.playing = String(playing)
   play.classList.toggle('playing', playing)
   play.setAttribute('aria-label', playing ? '暂停' : '播放')
   document.getElementById('round-no').textContent = 'ROUND ' + String(viewTurn).padStart(2, '0')
@@ -732,9 +734,10 @@ async function poll() {
     }
     const latest = currentMatch()?.latest || 0
     if (replayId !== null && followLive) {
-      viewTurn = 0
-      await ensureFrame(0)
-      await startReplay()
+      viewTurn = replayTurn(latest)
+      await ensureFrame(viewTurn)
+      if (!replayPaused && viewTurn < latest) await startReplay()
+      else followLive = false
     } else if (followLive) {
       const advanced = latest > prevLatest && statusData.id === prevId
       viewTurn = latest

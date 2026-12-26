@@ -13,7 +13,20 @@
     <div class="hub-stage" id="hub-stage">
       <header class="hub-top">
         <img class="hub-brand" src="/logos/ai-arena.svg" alt="AI Arena" width="147" height="32" />
+        <form class="hub-search" role="search" method="get" action="/history">
+          <button type="submit" aria-label="搜索历史对局">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          </button>
+          <input name="q" type="search" maxlength="120" autocomplete="off" spellcheck="false"
+            placeholder="搜索模型或局号" aria-label="搜索模型或局号" />
+        </form>
         <nav class="hub-nav" aria-label="平台">
+          <a href="/history" class="history-link" aria-label="搜索历史对局">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5M3.5 9a9 9 0 1 1 .5 7M12 7v5l3 2"/></svg>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <span>历史对局</span>
+          </a>
+          <!--locale-->
           <span id="model-count-pill" hidden>连接中</span>
           <button id="btn-leaderboard" aria-label="总排行榜" aria-haspopup="dialog" disabled>
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -49,7 +62,7 @@
       </div>
       <main id="hub-hero">
         <div id="details" aria-live="polite" aria-atomic="true">
-          <h1 id="hero-title">载入竞技场</h1>
+          <h1 id="hero-title">智核竞技场</h1>
           <div class="telemetry">
             <span id="tele-state"></span><span id="tele-players"></span><span id="tele-matches"></span>
             <span id="tele-leader-wrap" hidden>榜首 <span id="tele-leader"></span></span>
@@ -67,7 +80,7 @@
     <div class="gallery" id="gallery" hidden>
       <section aria-labelledby="recent-title">
         <div class="section-heading">
-          <h2 id="recent-title">最近对局</h2>
+          <h2 id="recent-title"><a href="/history" class="all-records">最近对局<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></a></h2>
           <select id="game-filter" aria-label="按游戏筛选回放"><option value="">全部游戏</option></select>
         </div>
         <p id="missing-replay" role="status" hidden>这场对局已不存在或暂无回放。</p>
@@ -79,6 +92,7 @@
         <div id="episodes"></div>
       </section>
     </div>
+    <!--directory-->
     <dialog id="cinema" aria-labelledby="film-episode film-title">
       <video controls playsinline preload="none" aria-label="俄罗斯方块五轮集锦"></video>
       <aside>

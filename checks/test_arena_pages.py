@@ -1,0 +1,212 @@
+"""Language and indexing contract for the public arena, without starting any game."""
+
+import json
+import re
+import sqlite3
+import unittest
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
+
+from games import pages
+
+
+class EnglishCopy(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.untranslated = set()
+
+    def check(self, text):
+        if text and re.search("[一-鿿]", text) and text.strip() != "简体中文":
+            self.untranslated.add(text.strip()[:80])
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if name in ("aria-label", "alt", "placeholder", "title"):
+                self.check(value)
+
+    def handle_data(self, data):
+        if self.lasttag not in ("script", "style"):
+            self.check(data)
+
+
+class ArenaPages(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.execute(
+            "CREATE TABLE matches(id INTEGER, created INTEGER, latest INTEGER, result TEXT, config TEXT)"
+        )
+        config = {
+            "models": {"A": "private|vendor/model-one", "B": "local"},
+            "private": "DO-NOT-PUBLISH",
+        }
+        self.db.executemany(
+            "INSERT INTO matches VALUES (?, 42, ?, ?, ?)",
+            [
+                (i, turn, result, json.dumps(dict(config, demo=demo)))
+                for i, turn, result, demo in (
+                    (1, 0, "A", False),
+                    (2, 4, "null", False),
+                    (3, 4, None, False),
+                    (4, 4, "", False),
+                    (5, 4, "A", True),
+                    (6, 4, "A", False),
+                )
+            ],
+        )
+
+    def fetch(self, game, **options):
+        return pages.public_matches(game, self.db, **options) if game == "tank" else []
+
+    def page(self, path):
+        url = urlsplit(path)
+        return pages.render(*pages.page_for(url.path), url.query, self.fetch).decode()
+
+    def test_sitemap_and_language_pairs(self):
+        rows = self.fetch("tank")
+        self.assertEqual([row["id"] for row in rows], [6])
+        xml = pages.sitemap(rows + [dict(rows[0], game="strike")])
+        urls = [node.text for node in ElementTree.fromstring(xml).iterfind(".//{*}loc")]
+        self.assertEqual(len(set(urls)), 2 * (len(pages.PUBLIC_GAMES) + 3))
+        self.assertNotIn(b"strike", xml)
+        self.assertIn(b"match=6&amp;replay", xml)
+        self.assertIn((pages.ORIGIN + "/sitemap.xml").encode(), pages.ROBOTS)
+        for url in urls:
+            with self.subTest(url=url):
+                path = url.removeprefix(pages.ORIGIN)
+                lang = "en" if path.startswith("/en/") else "zh-CN"
+                html = self.page(path)
+                self.assertIn(f'<html lang="{lang}"', html)
+                self.assertEqual(html.count('id="arena-locale"'), 1)
+                self.assertEqual(html.count('rel="canonical"'), 1)
+                self.assertIn(
+                    'rel="canonical" href="' + url.replace("&", "&amp;") + '"', html
+                )
+                self.assertEqual(html.count('rel="alternate"'), 3)
+                self.assertIn('name="description"', html)
+                self.assertIn('property="og:title"', html)
+                self.assertNotIn("noindex", html)
+                data = json.loads(
+                    re.search(
+                        r'<script type="application/ld\+json">(.*?)</script>', html
+                    )[1]
+                )
+                self.assertEqual(data["url"], url)
+                self.assertEqual(data["inLanguage"], lang)
+                if lang == "en":
+                    parser = EnglishCopy()
+                    parser.feed(html)
+                    self.assertFalse(parser.untranslated)
+                    self.assertIn(pages.EN_URL, html)
+                    self.assertNotRegex(
+                        html, r'(?:src|href)="/en/[^"]+\.(?:css|js|webp|svg|png)"'
+                    )
+                else:
+                    self.assertNotIn(pages.EN_URL, html)
+
+    def test_directory_and_legacy_links(self):
+        self.assertEqual(pages.page_for("/index.html"), ("zh-CN", "/games/starorbit"))
+        self.assertEqual(
+            pages.page_for("/en/games/tank/index.html"), ("en", "/games/tank")
+        )
+        self.assertIsNone(pages.page_for("/en/api/login"))
+        self.assertIsNone(pages.page_for("/en/missing"))
+        hub = self.page("/en/")
+        self.assertIn('action="/en/history"', hub)
+        self.assertIn('href="/en/history"', hub)
+        for game in pages.PUBLIC_GAMES:
+            self.assertIn(f'href="/en/games/{game}"', hub)
+        self.assertIn('href="/en/games/tank?match=6&amp;replay"', hub)
+        self.assertIn('href="/en/"', self.page("/en/games/tank/"))
+        self.assertIn("model-one", hub)
+        self.assertNotIn("DO-NOT-PUBLISH", hub)
+        self.assertNotIn("private|", hub)
+
+    def test_history_search_and_public_fields(self):
+        for query in ("model+one", "%236", "坦克大战", "Model-One+本地", "local+Tank"):
+            with self.subTest(query=query):
+                html = self.page("/history?q=" + query)
+                self.assertEqual(html.count('class="record"'), 1)
+                self.assertIn('href="/games/tank?match=6&amp;replay"', html)
+                self.assertIn('content="noindex,follow"', html)
+                self.assertNotIn("DO-NOT-PUBLISH", html)
+                self.assertNotIn("private|", html)
+        for query in ("game=mafia", "q=%235", "q=private", "q=unknown", "q=%232"):
+            self.assertNotIn('class="record"', self.page("/history?" + query))
+        self.assertNotIn("strike", self.page("/history"))
+        self.assertIn("CollectionPage", self.page("/history"))
+
+    def test_history_model_pairs_and_pagination(self):
+        pair = json.dumps(
+            {"models": {"A": "provider|gpt-6.1-terra", "B": "gemini-3.5-flash-lite"}}
+        )
+        self.db.executemany(
+            "INSERT INTO matches VALUES (?, ?, 50, 'B', ?)",
+            [(i, 100 + i, pair) for i in range(7, 25)],
+        )
+        html = self.page("/en/history?q=GPT+vs+Gemini&game=tank")
+        self.assertIn("18 matches", html)
+        self.assertEqual(html.count('class="record"'), 15)
+        self.assertLess(html.index("match=24"), html.index("match=23"))
+        self.assertIn(
+            'href="/en/history?q=GPT+vs+Gemini&amp;game=tank&amp;page=2"', html
+        )
+        page2 = self.page("/en/history?q=GPT+vs+Gemini&game=tank&page=2")
+        self.assertEqual(page2.count('class="record"'), 3)
+        self.assertIn('href="/en/games/tank?match=7&amp;replay"', page2)
+        self.assertNotIn('class="record"', self.page("/history?q=gpt+local"))
+        self.assertIn("18 场", self.page("/history?q=gpt6.1+谷歌"))
+
+    def test_history_escapes_queries_and_models(self):
+        self.db.execute(
+            "UPDATE matches SET config=? WHERE id=6",
+            (
+                json.dumps(
+                    {"models": {"A": 'team|"><img onerror=evil>', "B": "glm-5.4"}}
+                ),
+            ),
+        )
+        html = self.page("/history?q=智谱")
+        self.assertNotIn("<img onerror", html)
+        self.assertIn("&lt;img onerror", html)
+        html = self.page("/history?q=%22%3E%3Cscript%3Ex%3C%2Fscript%3E")
+        self.assertNotIn("<script>x", html)
+        self.assertIn("&lt;script&gt;x", html)
+
+    def test_replay_metadata_and_escaping(self):
+        self.db.execute(
+            "UPDATE matches SET config=? WHERE id=6",
+            (
+                json.dumps(
+                    {"models": {"A": "vendor|<img onerror=alert(1)>", "B": "GPT"}}
+                ),
+            ),
+        )
+        html = self.page("/en/games/tank?turn=3&match=6&replay&paused=1")
+        self.assertIn("Tank Arena #6 Replay", html)
+        self.assertIn('href="/games/tank?match=6&amp;replay"', html)
+        self.assertNotIn("turn=3", html)
+        self.assertNotIn("<img onerror", html)
+        self.assertIn("&lt;img onerror", html)
+        self.assertNotIn("<img onerror", self.page("/"))
+
+    def test_control_and_unavailable_pages_are_not_indexable(self):
+        for path in (
+            "/?login=junqi",
+            "/games/junqi?play",
+            *(["/games/strike"] if "strike" in pages.GAMES else []),
+            *(["/games/tycoon?play"] if "tycoon" in pages.GAMES else []),
+            "/games/tank?providers",
+            "/games/tank?match=6",
+            "/games/tank?replay&match=6&match=2",
+            *(
+                f"/games/tank?match={mid}&replay"
+                for mid in ("2", "5", "88", "-6", "9" * 25)
+            ),
+        ):
+            for prefix in ("", "/en"):
+                with self.subTest(path=prefix + path):
+                    html = self.page(prefix + path)
+                    self.assertIn('content="noindex,follow"', html)
+                    self.assertNotIn('rel="canonical"', html)

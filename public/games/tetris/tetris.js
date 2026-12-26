@@ -1,5 +1,6 @@
 import { portraitDialogue } from '/shared/model-names.js'
-import { replayId, viewing } from '/shared/replay.js'
+import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { english, t } from '/shared/locale.js'
 import { gameSound, turnSounds } from './sound.js'
 import { PIECE_COLORS, PIECE_IDS, MINI_SHAPES, SHAPES, collidesBoard, computePlacement } from './pieces.js'
 import { layoutBoards, tile, drawWell } from './stage.js'
@@ -322,7 +323,7 @@ function drawStage(now) {
     ctx.fillStyle = '#94a3b8'
     ctx.font = '600 14px sans-serif'
     ctx.textAlign = 'center'
-    ctx.fillText('正在载入方块竞技场…', w / 2, h / 2)
+    ctx.fillText(t('正在载入方块竞技场…'), w / 2, h / 2)
     return
   }
 
@@ -530,7 +531,8 @@ function drawStage(now) {
       ctx.fillText('K.O.', bx + bw / 2, by + bh / 2)
       ctx.fillStyle = '#cbd5e1'
       ctx.font = '600 11px sans-serif'
-      ctx.fillText(`第 ${p.ko_turn || st.turn} 回合`, bx + bw / 2, by + bh / 2 + 22)
+      const turn = p.ko_turn || st.turn
+      ctx.fillText(english ? `Turn ${turn}` : `第 ${turn} 回合`, bx + bw / 2, by + bh / 2 + 22)
     }
     ctx.restore()
   })
@@ -857,6 +859,7 @@ function updateFooter() {
   scrub.style.setProperty('--available', (latest / duration) * 100 + '%')
   scrub.setAttribute('aria-valuetext', '回合 ' + viewTurn)
   const play = document.getElementById('btn-play')
+  scrub.dataset.playing = String(playing)
   play.classList.toggle('playing', playing)
   const label = playing ? '暂停' : retry ? '重试本回合' : m?.result || historical || statusData.spectator ? '回放' : '播放'
   play.title = label + ' (空格)'
@@ -964,9 +967,10 @@ async function poll() {
     }
     const latest = currentMatch()?.latest || 0
     if (replayId !== null && followLive) {
-      viewTurn = 0
-      await ensureFrame(0)
-      await startReplay()
+      viewTurn = replayTurn(latest)
+      await ensureFrame(viewTurn)
+      if (!replayPaused && viewTurn < latest) await startReplay()
+      else followLive = false
     } else if (followLive) {
       const advanced = latest > prevLatest && statusData.id === prevId
       viewTurn = latest

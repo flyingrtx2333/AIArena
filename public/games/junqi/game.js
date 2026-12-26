@@ -1,3 +1,4 @@
+import { localPath } from '/shared/locale.js'
 import { actorName, createCast, identity, portraitCanvas } from './cast.js'
 import { createInsights, effortText } from './insights.js'
 import { createSound } from './sound.js'
@@ -299,10 +300,10 @@ async function practice(action, data = {}) {
 }
 async function openHuman() {
   if (replayId !== null) {
-    location.assign('/games/junqi?play')
+    location.assign(localPath('/games/junqi?play'))
     return
   }
-  window.history.replaceState(null, '', '/games/junqi?play')
+  window.history.replaceState(null, '', localPath('/games/junqi?play'))
   try {
     token = sessionStorage.getItem(cacheKey) || ''
   } catch {}
@@ -327,7 +328,7 @@ $('moves').onclick = () => {
   showMoves = true
   render()
 }
-$('btn-login').onclick = () => location.assign('/?login=junqi')
+$('btn-login').onclick = () => location.assign(localPath('/?login=junqi'))
 $('start').onclick = () => guard(() => practice('start', { pieces: pieces() }))
 $('restart').onclick = () =>
   guard(() => {
@@ -504,7 +505,7 @@ async function watch(refresh = true) {
   stop()
   sound.clear()
   if (refresh) await sync()
-  if (replayId === null && location.search) window.history.replaceState(null, '', '/games/junqi')
+  if (replayId === null && location.search) window.history.replaceState(null, '', localPath('/games/junqi'))
   following = replayId === null && !(status.spectator && current.result && current.latest)
   await show(following ? current.latest : replayTurn(current.latest))
   if (!following && !reduced.matches && !replayPaused && replayTurn(current.latest) < current.latest) play()
@@ -578,7 +579,7 @@ $('toggle').onclick = async () => {
   })
 }
 $('watch').onclick = () => {
-  if (replayId !== null) return location.assign('/games/junqi')
+  if (replayId !== null) return location.assign(localPath('/games/junqi'))
   if (human) {
     showMoves = false
     guard(watch)

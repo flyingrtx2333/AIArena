@@ -1,0 +1,335 @@
+"""Public HTML, language alternates and search discovery for the arena."""
+
+import hashlib
+import json
+import re
+from html import escape, unescape
+from pathlib import Path
+from urllib.parse import parse_qs
+
+from games import CATALOG, gallery, history
+
+ROOT = Path(__file__).resolve().parents[1] / "public"
+ORIGIN = "https://arena.flyingrtx.com"
+EN_BYTES = (ROOT / "shared/en.json").read_bytes()
+EN = json.loads(EN_BYTES)
+EN_URL = "/shared/en.json?v=" + hashlib.sha256(EN_BYTES).hexdigest()[:16]
+GAMES = {g["id"]: g for g in CATALOG if g["route"] and g["status"] == "live"}
+PUBLIC_GAMES = tuple(key for key in GAMES if key != "strike")
+PAGES = {
+    "/": "hub.html",
+    "/history": "shared/history.html",
+    "/games/starorbit": "index.html",
+}
+PAGES.update(
+    {
+        g["route"]: f"games/{key}/index.html"
+        for key, g in GAMES.items()
+        if key != "starorbit"
+    }
+)
+ALIASES = {"/" + name: route for route, name in PAGES.items()}
+LANGUAGES = {"zh-CN": "", "en": "/en"}
+ROBOTS = f"User-agent: *\nDisallow: /api/\nSitemap: {ORIGIN}/sitemap.xml\n".encode()
+
+
+def page_for(path):
+    lang = "en" if path.startswith("/en/") else "zh-CN"
+    path = path.removeprefix(LANGUAGES[lang]).removesuffix("/") or "/"
+    route = ALIASES.get(path, path)
+    if route in PAGES:
+        return lang, route
+    return None
+
+
+def game_path(game, mid=None):
+    suffix = f"?match={mid}&replay" if mid else ""
+    return GAMES[game]["route"] + suffix
+
+
+def _match_path(route, match):
+    return game_path(match["game"], match["id"]) if match else route
+
+
+def public_matches(game, db, *, mid=None, limit=12):
+    """Only read public match headers. Don't load gameplay, usage or model calls."""
+    if game not in PUBLIC_GAMES:
+        return []
+    sql = """SELECT id, created, latest, json_extract(config, '$.models') FROM matches
+             WHERE latest > 0 AND result NOT IN ('', 'null')
+             AND NOT coalesce(json_extract(config, '$.demo'), 0)"""
+    if mid is not None:
+        sql += " AND id = ?"
+    sql += " ORDER BY id DESC"
+    args = (mid,) if mid is not None else ()
+    if limit is not None:
+        sql += " LIMIT ?"
+        args += (limit,)
+    rows = db.execute(sql, args)
+    matches = [
+        {
+            "id": i,
+            "created": created,
+            "latest": turn,
+            "config": {"models": json.loads(models)},
+            "result": True,
+        }
+        for i, created, turn, models in rows
+        if models
+    ]
+    return gallery.recent_matches({game: matches}, limit=limit)
+
+
+def sitemap(matches):
+    routes = ["/", "/history", *(game_path(game) for game in PUBLIC_GAMES)]
+    routes.extend(
+        game_path(row["game"], row["id"])
+        for row in matches
+        if row["game"] in PUBLIC_GAMES
+    )
+    entries = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    for route in routes:
+        for prefix in LANGUAGES.values():
+            entries.append(f"<url><loc>{ORIGIN}{prefix}{escape(route)}</loc></url>")
+    return ("\n".join(entries) + "\n</urlset>\n").encode()
+
+
+def _copy(route, english, match):
+    if route == "/history":
+        if english:
+            return (
+                "Match history and replays | AI Arena",
+                "Find full AI match replays by model, matchup, game or match number.",
+            )
+        return (
+            "历史对局与回放 | AI Arena 智核竞技场",
+            "按参赛模型、对手、游戏或局号搜索 AI Arena 历史对局，观看完整比赛回放。",
+        )
+    if route == "/":
+        if english:
+            return (
+                "AI Arena – Live AI Games, Replays & Leaderboards",
+                "Watch AI models compete in strategy, puzzles and tactical games. Explore match replays, highlights and model rankings.",
+            )
+        return (
+            "AI Arena 智核竞技场 · AI 模型对战、回放与排行榜",
+            "观看 AI 模型在星海博弈、俄罗斯方块、坦克大战、狼人杀等游戏中同场竞技，浏览对局回放、精彩集锦和模型战绩。",
+        )
+    game = GAMES[route.split("/")[-1]]
+    name = game["title"]
+    title = EN.get(name, name) if english else name
+    if match:
+        players = [
+            ("Local AI" if english else "本地引擎") if p == "local" else p
+            for p in match["players"]
+        ]
+        lineup = (
+            " vs ".join(players[:2])
+            if len(players) == 2
+            else (f"{len(players)} players" if english else f"{len(players)} 人对局")
+        )
+        label = f"{title} #{match['id']}"
+        detail = ", ".join(players)
+        if english:
+            return (
+                f"{lineup} – {label} Replay | AI Arena",
+                f"Watch the full {label} replay featuring {detail}. Explore all {match['turns']} moves and compare decisions.",
+            )
+        return (
+            f"{lineup} · {label} 对局回放 | AI Arena",
+            f"观看{label}完整回放，参赛选手包括 {detail}。回看每一步决策和战况变化。",
+        )
+    genre, desc = game["genre"], game["desc"]
+    if game["id"] == "tank":
+        genre = "坦克大战 · 反弹射击"
+        desc = "观看 AI 坦克在迷宫中预判走位、躲避炮弹，利用墙面反弹争夺胜利。"
+    if english:
+        return f"{title} – {EN.get(genre, 'AI games')} | AI Arena", EN.get(
+            desc, f"Watch AI models compete in {title} and explore match replays."
+        )
+    return f"{title} · {genre} | AI Arena", desc
+
+
+def _head(lang, route, match, indexable):
+    english = lang == "en"
+    path = _match_path(route, match)
+    title, desc = _copy(route, english, match)
+    url = ORIGIN + LANGUAGES[lang] + path
+    parts = [
+        f"<title>{escape(title)}</title>",
+        f'<meta name="description" content="{escape(desc)}">',
+    ]
+    if not indexable:
+        return "\n".join(parts + ['<meta name="robots" content="noindex,follow">'])
+    parts.append(f'<link rel="canonical" href="{escape(url)}">')
+    for tag, prefix in {**LANGUAGES, "x-default": ""}.items():
+        parts.append(
+            f'<link rel="alternate" hreflang="{tag}" href="{ORIGIN}{prefix}{escape(path)}">'
+        )
+    image = ORIGIN + "/deep.png"
+    for prop, value in {
+        "og:type": "website",
+        "og:site_name": "AI Arena",
+        "og:url": url,
+        "og:locale": "en_US" if english else "zh_CN",
+        "og:title": title,
+        "og:description": desc,
+        "og:image": image,
+    }.items():
+        parts.append(f'<meta property="{prop}" content="{escape(value)}">')
+    parts.append('<meta name="twitter:card" content="summary_large_image">')
+    data = {
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "url": url,
+        "name": title,
+        "description": desc,
+        "inLanguage": lang,
+        "isPartOf": {"@type": "WebSite", "name": "AI Arena", "url": ORIGIN + "/"},
+    }
+    if route == "/history":
+        data["@type"] = "CollectionPage"
+    elif route != "/":
+        name = GAMES[route.split("/")[-1]]["title"]
+        data["about"] = {
+            "@type": "VideoGame",
+            "name": EN.get(name, name) if english else name,
+        }
+    parts.append('<script type="application/ld+json">' + _json(data) + "</script>")
+    return "\n".join(parts)
+
+
+def _json(data):
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace(
+        "<", "\\u003c"
+    )
+
+
+def _switch(lang, route):
+    label = "Language" if lang == "en" else "切换语言"
+    links = []
+    for tag, name in (("zh-CN", "简体中文"), ("en", "English")):
+        current = ' aria-current="page"' if lang == tag else ""
+        links.append(
+            f'<a lang="{tag}" hreflang="{tag}" href="{LANGUAGES[tag]}{escape(route)}"{current}>{name}</a>'
+        )
+    return f"""<button id="arena-locale" type="button" aria-label="{label}" title="{label}"
+        popovertarget="arena-languages" aria-controls="arena-languages">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
+        </button><div id="arena-languages" popover="auto" translate="no">{"".join(links)}</div>"""
+
+
+def _directory(lang):
+    links = []
+    for game in PUBLIC_GAMES:
+        title = GAMES[game]["title"]
+        links.append(
+            f'<a href="{LANGUAGES[lang]}{game_path(game)}">{EN.get(title, title) if lang == "en" else title}</a>'
+        )
+    label = "Games" if lang == "en" else "全部游戏"
+    return f'<footer class="arena-directory"><nav aria-label="{label}">{"".join(links)}</nav></footer>'
+
+
+def _translate(m):
+    value = m.group(1)
+    key = " ".join(unescape(value).split())
+    if key not in EN:
+        return m.group()
+    return m.group().replace(value.strip(), escape(EN[key]))
+
+
+def render(lang, route, query, fetch):
+    """Localize trusted static templates before adding any match-derived text."""
+    english = lang == "en"
+    template = (ROOT / PAGES[route]).read_text(encoding="utf-8")
+    params = parse_qs(query, keep_blank_values=True)
+    match = None
+    if route.startswith("/games/") and "replay" in params and route != "/games/strike":
+        ids = params.get("match", [])
+        if len(ids) == 1 and re.fullmatch(r"[1-9][0-9]{0,17}", ids[0]):
+            rows = fetch(route.split("/")[-1], mid=int(ids[0]))
+            match = rows[0] if rows else None
+    reserved = {
+        "login",
+        "account",
+        "admin",
+        "providers",
+        "usage",
+        "new",
+        "play",
+        "demo",
+        "missing-replay",
+        "replays",
+    }
+    indexable = route != "/games/strike" and not reserved.intersection(params)
+    if route == "/history" and {"q", "game", "page"}.intersection(params):
+        indexable = False
+    if {"replay", "match"}.intersection(params) and not match:
+        indexable = False
+    if english:
+        template = template.replace('lang="zh-CN"', 'lang="en"', 1)
+        template = template.replace('action="/history"', 'action="/en/history"')
+        # Only page navigation is localized. Styles, preloads and modules
+        # share the same asset URLs in all languages.
+        template = re.sub(
+            r'(<a\s[^>]*?\bhref=")(/|/history|/games/\w+/?)"', r'\1/en\2"', template
+        )
+        template = re.sub(r"(?<=>)([^<>]*[一-鿿][^<>]*)(?=<)", _translate, template)
+        template = re.sub(
+            r'(?:aria-label|placeholder|title|alt)="([^"]*[一-鿿][^"]*)"',
+            _translate,
+            template,
+        )
+    head = _head(lang, route, match, indexable)
+    if english:
+        head += f'<link id="arena-copy" rel="preload" as="fetch" href="{EN_URL}" crossorigin>'
+    template = re.sub(r"<title>.*?</title>", lambda _: head, template, count=1)
+    template = template.replace(
+        "</head>",
+        '<link rel="stylesheet" href="/shared/locale.css">\n'
+        '<script type="module" src="/shared/locale.js"></script>\n</head>',
+    )
+    template = template.replace(
+        "<!--locale-->", _switch(lang, _match_path(route, match))
+    )
+    if route == "/history":
+        catalog = {g: GAMES[g]["title"] for g in PUBLIC_GAMES}
+        content = history.render(params, catalog, EN, LANGUAGES[lang], fetch)
+        return template.replace("<!--history-->", content).encode("utf-8")
+    if route == "/":
+        template = template.replace("<!--directory-->", _directory(lang))
+        rows = sorted(
+            (m for g in PUBLIC_GAMES for m in fetch(g, limit=5)),
+            key=lambda m: m["created"],
+            reverse=True,
+        )[:5]
+        if rows:
+            links = []
+            for row in rows:
+                href = LANGUAGES[lang] + game_path(row["game"], row["id"])
+                title = GAMES[row["game"]]["title"]
+                local = "Local AI" if english else "本地引擎"
+                players = " vs ".join(
+                    local if p == "local" else p for p in row["players"][:2]
+                )
+                links.append(
+                    f'<a class="match" href="{escape(href)}">'
+                    f'<span class="game">{EN.get(title, title) if english else title}<small>#{row["id"]}</small></span>'
+                    f'<span class="pair"><span class="entrant">{escape(players)}</span></span>'
+                    f'<span class="watch">{"Replay" if english else "回放"}</span></a>'
+                )
+            template = template.replace('id="gallery" hidden', 'id="gallery"').replace(
+                '<div id="recent"></div>',
+                '<div id="recent">' + "".join(links) + "</div>",
+            )
+    else:
+        title, desc = _copy(route, english, match)
+        fallback = f'<noscript><section class="arena-fallback"><h1>{escape(title)}</h1><p>{escape(desc)}</p>{_directory(lang)}</section></noscript>'
+        template = re.sub(
+            r"<body[^>]*>", lambda m: m.group() + fallback, template, count=1
+        )
+    return template.encode("utf-8")

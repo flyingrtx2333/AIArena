@@ -7,7 +7,7 @@ import { createDressingRoom } from './dressing-room.js'
 import { createProvidersModal, createModelPicker, describeModel, shortModelName, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { replayId, viewing } from '/shared/replay.js'
+import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 
 const $ = id => document.getElementById(id)
 const board = $('board'), ctx = board.getContext('2d')
@@ -204,6 +204,7 @@ function update() {
   $('btn-step').disabled = st.turn >= latest() && mode !== 'demo' && (!owner() || !!st.result || status.running || status.busy)
   $('btn-live').disabled = follow && st.turn === latest()
   $('keys').hidden = $('pads').hidden = !local
+  $('scrub').dataset.playing = String(!!running)
   $('scrub').max = latest()
   $('scrub').value = st.turn
   $('btn-speed').textContent = speed + '×'
@@ -313,8 +314,8 @@ async function sync() {
     speed = owner() ? status.speed : 1
   }
   if (fresh || (follow && frame?.turn !== current.latest)) {
-    await seek(follow ? current.latest : 0, !fresh)
-    if (fresh && !follow && match()) play()
+    await seek(follow ? current.latest : replayTurn(current.latest), !fresh)
+    if (fresh && !follow && match() && !replayPaused && replayTurn(current.latest) < current.latest) play()
   } else update()
   if (token !== request || !match()) return
   if (current.usage.count > calls.length) {

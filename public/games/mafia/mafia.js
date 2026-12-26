@@ -1,4 +1,4 @@
-import { replayId, viewing } from '/shared/replay.js'
+import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { createModelPicker, createProvidersModal } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
@@ -133,6 +133,7 @@ function render(mode) {
   $('btn-step').disabled = sending || (turn >= m.latest && (!canPlay() || data.busy || data.running || !follow))
   $('btn-live').disabled = follow && !replayTimer && turn === m.latest
   const scrub = $('scrub')
+  scrub.dataset.playing = String(playing)
   scrub.max = m.latest
   if (!scrubbing) scrub.value = turn
   scrub.style.setProperty('--progress',(100*turn/(m.latest||1))+'%')
@@ -206,7 +207,7 @@ async function refresh() {
     if (!m) throw new Error('没有可用的对局')
     const switched = next.id !== data.id || !state
     const opening = switched && next.running && m.latest === 1
-    const target = replayId != null || opening ? 0 : switched ? m.latest : follow ? Math.min(turn+1,m.latest) : turn
+    const target = replayId != null ? replayTurn(m.latest) : opening ? 0 : switched ? m.latest : follow ? Math.min(turn+1,m.latest) : turn
     const changedCast = !switched && JSON.stringify(m.config.models) !== JSON.stringify(match().config.models)
     if (changedCast) frames.clear()
     const prev = switched || changedCast ? [] : calls
@@ -233,7 +234,7 @@ async function refresh() {
     catchUpSpeech()
     calls = records ? prev.concat(records.rows) : prev
     if (updated) refreshSetup()
-    if (switched && replayId != null) scheduleReplay()
+    if (switched && replayId != null && !replayPaused && target < m.latest) scheduleReplay()
     render()
   } catch (e) {
     if (token === version) {

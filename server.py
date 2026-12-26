@@ -19,7 +19,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import gallery
+from games import gallery, pages as arena_pages
 from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
@@ -379,18 +379,37 @@ def viewer_calls(rows, role):
     return {"rows": rows}
 
 
+_public_history = {}
+
+
+def page_matches(game, **filters):
+    source = archive if game == "starorbit" else ARENAS[game].manager
+    with lock if source is archive else source.lock:
+        db = source.db
+        if filters.get("limit", 12) is not None or "mid" in filters:
+            return arena_pages.public_matches(game, db, **filters)
+        # One compact snapshot per game. Detect both local and external SQLite commits.
+        version = (id(db), db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
+        cached = _public_history.get(game)
+        if not cached or cached[0] != version:
+            _public_history[game] = (version, arena_pages.public_matches(game, db, limit=None))
+        return _public_history[game][1]
+
+
 class HTTP(BaseHTTPRequestHandler):
     timeout = 45
 
     def log_message(self, *args):
         pass
 
-    def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None):
+    def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None, *, cache=None):
         data = item if isinstance(item, bytes) else archive.store(item).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
+        if mime.startswith("application/json"):
+            self.send_header("X-Robots-Tag", "noindex")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store" if mime.startswith("application/json") else "no-cache")
+        self.send_header("Cache-Control", cache or ("no-store" if mime.startswith("application/json") else "no-cache"))
         if code == 429:
             self.send_header("Retry-After", "60")
         if cookie:
@@ -411,9 +430,9 @@ class HTTP(BaseHTTPRequestHandler):
             pass
 
     def do_HEAD(self):
-        if urlsplit(self.path).path.startswith(("/media/", "/highlights/")):
-            return self.do_GET()
-        return self.send({}, 404)
+        if urlsplit(self.path).path.startswith("/api/"):
+            return self.send({}, 404)
+        return self.do_GET()
 
     def do_GET(self):
         access = self.server.access
@@ -431,14 +450,21 @@ class HTTP(BaseHTTPRequestHandler):
             return
         if gallery.LOCAL and raw_path in gallery.MOVIES:
             return gallery.stream_movie(self, raw_path)
-        if raw_path == "/":
-            name = "hub.html"
-        elif raw_path in ("/games/starorbit", "/games/starorbit/"):
-            name = "index.html"
-        elif raw_path.removesuffix("/") in {f"/games/{game}" for game in ARENAS}:
-            name = raw_path.strip("/") + "/index.html"
-        else:
-            name = raw_path[1:] or "hub.html"
+        if self.path == arena_pages.EN_URL:
+            return self.send(arena_pages.EN_BYTES, cache="public, max-age=31536000, immutable")
+        if raw_path == "/robots.txt":
+            return self.send(arena_pages.ROBOTS, mime="text/plain; charset=utf-8")
+        if raw_path == "/sitemap.xml":
+            matches = (row for g in arena_pages.PUBLIC_GAMES for row in page_matches(g, limit=2000))
+            return self.send(arena_pages.sitemap(matches), mime="application/xml; charset=utf-8")
+        if raw_path == "/en":
+            self.send_response(308)
+            self.send_header("Location", "/en/" + ("?" + url.query if url.query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        page = arena_pages.page_for(raw_path)
+        name = arena_pages.PAGES[page[1]] if page else raw_path[1:]
         if name == "api/hub/summary":
             with lock:
                 so_matches = archive.listing()
@@ -584,6 +610,8 @@ class HTTP(BaseHTTPRequestHandler):
         path = (root / name).resolve()
         if not path.is_relative_to(root) or not path.is_file():
             return self.send({}, 404)
+        if page:
+            return self.send(arena_pages.render(*page, url.query, page_matches), mime="text/html; charset=utf-8")
         self.send(
             path.read_bytes(),
             mime=mimetypes.guess_type(name)[0] or "application/octet-stream",

@@ -1,3 +1,4 @@
+import { english, localPath, t } from './shared/locale.js'
 import { createProvidersModal, escHtml, shortModelName } from '/shared/providers-modal.js'
 import { matchModelBrand, brandSvg } from './logos.js'
 import { createShowcase } from './hub-scenes.js'
@@ -39,7 +40,7 @@ function renderDock() {
     tab.title = g.genre
     if (g.status === 'soon') {
       tab.classList.add('soon')
-      tab.setAttribute('aria-label', g.title + '，即将推出')
+      tab.setAttribute('aria-label', g.title + (english ? ', coming soon' : '，即将推出'))
       tab.innerHTML =
         '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="8" width="14" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v2"/></svg>'
     }
@@ -276,6 +277,8 @@ function currentModal() {
 const modalObserver = new MutationObserver(() => {
   const modal = currentModal()
   gallery.inert = !!modal
+  const directory = document.querySelector('.arena-directory')
+  if (directory) directory.inert = !!modal
   if (modal) {
     priorFocus = document.activeElement
     stage.inert = true
@@ -289,7 +292,8 @@ const modalObserver = new MutationObserver(() => {
 document.querySelectorAll('.ar-modal').forEach((el) => modalObserver.observe(el, { attributeFilter: ['hidden'] }))
 
 window.addEventListener('keydown', (e) => {
-  if (document.querySelector('dialog[open]') || gallery.contains(e.target)) return
+  if (e.target.closest?.('.hub-search')) return
+  if (document.querySelector('dialog[open]') || document.getElementById('arena-languages')?.getClientRects().length || gallery.contains(e.target)) return
   if (currentModal()) {
     if (e.key === 'Escape') {
       leaderboard.hidden = true
@@ -331,6 +335,12 @@ async function load() {
     // Reuse the leaderboard label when the running server has an older catalog.
     const blocks = data.catalog.find((game) => game.id === 'tetris')
     if (blocks) blocks.title = LB_TABS.find((tab) => tab.id === blocks.id).label
+    for (const game of data.catalog) {
+      game.title = t(game.title)
+      game.genre = t(game.genre)
+      game.players = t(game.players)
+      if (game.route) game.route = localPath(game.route)
+    }
     summary = data
   } catch {
     failed = true
@@ -346,7 +356,7 @@ async function load() {
   byId('btn-providers').hidden = summary.spectator
   mountGallery(summary, updateMotion)
   if (location.search === '?login=junqi' && summary.can_login) {
-    if (!summary.spectator && !summary.account?.setup) return location.replace('/games/junqi')
+    if (!summary.spectator && !summary.account?.setup) return location.replace(localPath('/games/junqi'))
     byId('account').click()
   }
   for (const id of ['btn-providers', 'btn-leaderboard', 'btn-hero-lb']) byId(id).disabled = false
@@ -357,7 +367,8 @@ async function load() {
       `${modelLogoSvg(leader.label)}<span>${escHtml(shortModelName(leader.label))}</span>`
   }
   renderDock()
-  selectGame(0, false)
+  const requestedGame = new URLSearchParams(location.hash.slice(1)).get('game')
+  selectGame(Math.max(0, summary.catalog.findIndex(g => g.id === requestedGame)), false)
 }
 
 load()

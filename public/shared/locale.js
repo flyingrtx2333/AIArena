@@ -1,0 +1,225 @@
+// The URL determines the language. Only navigation initiated by the user
+// remembers a preference, so shared links stay reproducible.
+export const english = document.documentElement.lang === 'en'
+const resource = document.getElementById('arena-copy')
+const messages = english && resource
+  ? await fetch(resource.href).then(response => response.json()).catch(() => ({}))
+  : {}
+export const localPath = path => english && /^\/(?!\/|en(?:\/|$))/.test(path) ? '/en' + path : path
+export const t = key => english && Object.hasOwn(messages, key) ? messages[key] : key
+
+const button = document.getElementById('arena-locale')
+const menu = document.getElementById('arena-languages')
+if (menu && button) {
+  const storageKey = 'arena.language'
+  try {
+    if (location.pathname === '/' && !location.search && !location.hash && !document.referrer &&
+        localStorage.getItem(storageKey) === 'en') location.replace('/en/')
+  } catch { /* Browsers may disable storage. */ }
+
+  function position() {
+    const bounds = button.getBoundingClientRect()
+    menu.style.left = Math.max(8, Math.min(innerWidth - 174, bounds.right - 164)) + 'px'
+    menu.style.top = Math.max(6, Math.min(innerHeight - 106, bounds.bottom + 6)) + 'px'
+  }
+  function linkFor(link) {
+    const target = new URL(link.href)
+    target.search = location.search
+    target.hash = location.hash
+    if (target.searchParams.has('replay') && target.searchParams.has('match')) {
+      const scrub = document.querySelector('#scrub, #seek')
+      if (scrub && scrub.hasAttribute('data-playing')) {
+        target.searchParams.set('turn', scrub.value)
+        if (scrub.dataset.playing === 'true') target.searchParams.delete('paused')
+        else target.searchParams.set('paused', '1')
+      }
+    }
+    const game = document.querySelector('.dock-card.active')?.dataset.game
+    if (game) target.hash = 'game=' + game
+    return target.href
+  }
+
+  // Native popovers keep the menu outside clipped game canvases.
+  function prepare() {
+    position()
+    for (const link of menu.querySelectorAll('a')) link.href = linkFor(link)
+  }
+  function closeMenu() {
+    if (menu.hidePopover) menu.hidePopover()
+    else {
+      menu.hidden = true
+      button.setAttribute('aria-expanded', 'false')
+    }
+  }
+  if (menu.showPopover) {
+    menu.addEventListener('beforetoggle', e => {
+      if (e.newState === 'open') prepare()
+    })
+  } else {
+    document.body.append(menu)
+    closeMenu()
+    button.addEventListener('click', () => {
+      if (!menu.hidden) return closeMenu()
+      prepare()
+      menu.hidden = false
+      button.setAttribute('aria-expanded', 'true')
+      menu.querySelector('a[aria-current]').focus()
+    })
+    document.addEventListener('click', e => {
+      if (!button.contains(e.target) && !menu.contains(e.target)) closeMenu()
+    })
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !menu.hidden) {
+        closeMenu()
+        button.focus()
+      }
+    })
+  }
+  addEventListener('resize', position)
+  menu.addEventListener('click', e => {
+    const link = e.target.closest('a')
+    if (!link) return
+    try { localStorage.setItem(storageKey, link.lang) } catch { /* Optional. */ }
+    if (link.lang === document.documentElement.lang) {
+      e.preventDefault()
+      closeMenu()
+      button.focus()
+    } else link.href = linkFor(link)
+  })
+}
+
+// Existing games redraw their HUDs from Chinese, language-independent match
+// records. Translate only known labels and bounded UI patterns in the view.
+// Never touch the engine's JSON, form values, calls, dialogue or canvas state.
+const labels = [
+  [/^筛选模型（共 (\d+) 个 \/ 已启用 (\d+) 个）…$/, 'Filter models ($2 of $1 enabled)…'],
+  [/^已添加并启用 (\d+) 个模型，点击保存生效$/, '$1 models added. Save to apply changes.'],
+  [/^获取到 (\d+) 个模型（已缓存，勾选启用后保存）$/, 'Cached $1 models. Enable models and save.'],
+  [/^正在测试 (.+)…$/, 'Testing $1…'],
+  [/^弹速 ([\d.]+) → ([\d.]+) 格\/回合 · 第 (\d+) 回合起加速 ·$/, 'Speed $1 → $2 tiles per turn · Accelerates from turn $3 ·'],
+  [/^弹速 ([\d.]+) 格\/回合 ·$/, 'Speed $1 tiles per turn ·'],
+  [/^最多反弹 (\d+) 次 · 一击淘汰$/, 'Up to $1 bounces · One hit to eliminate'],
+  [/^([A-D]) 号坦克( · .+)?$/, 'Tank $1$2'],
+  [/^为 ([A-D]) 号坦克选择模型$/, 'Select model for tank $1'],
+  [/^切换 ([A-D]) 号坦克模型$/, 'Change model for tank $1'],
+  [/^([A-H]) · (听澜|明焰|霁月|星遥)$/, (_, seat, name) => seat + ' · ' + t(name)],
+  [/^([A-H]) · 本地 · (\d+) 分$/, '$1 · Local · $2 pts'],
+  [/^([A-H]) 席思考记录$/, 'Decision log for $1'],
+  [/^([A-H]) 号席位 · 思考记录（(\d+) 条）$/, 'Player $1 · Decision log ($2)'],
+  [/^上回合思考 · ([\d.]+)s$/, 'Last turn · $1s'],
+  [/^(实时思考中|✓ 已决策|! 指令失败) · ([\d.]+)s$/, (_, status, time) => t(status) + ' · ' + time + 's'],
+  [/^(?:上回合|最近回合)实测思考 (\d+) tokens$/, 'Last turn used $1 reasoning tokens'],
+  [/^思考 · (关|低|中|高|极高|自动|开启)( · \d+ tok)?$/, (_, level, count) =>
+    'Reasoning · ' + t(level) + (count || '')],
+  [/^隐式思考 · (\d+) tok$/, 'Implicit reasoning · $1 tok'],
+  [/^回合 (\d+) · 实时思考中$/, 'Turn $1 · Thinking live'],
+  [/^回合 (\d+) · (.+)$/, 'Turn $1 · $2'],
+  [/^(上回合|上回合调用失败|已决策) · (.+)$/, (_, action, text) => t(action + ' ·') + ' ' + text],
+  [/^最新完赛 #(\d+)$/, 'Last match #$1'],
+  [/^(\d+) 场$/, (_, n) => n === '1' ? '1 match' : n + ' matches'],
+  [/^(\d+) 个云模型$/, '$1 cloud models'],
+  [/^第\s*(\d+)\s*轮$/, 'Round $1'],
+  [/^第\s*(\d+)\s*回合$/, 'Turn $1'],
+  [/^第\s*(\d+)\s*步$/, 'Move $1'],
+  [/^第\s*(\d+)\s*天$/, 'Day $1'],
+  [/^回合\s*(\d+)\s*\/\s*(\d+)(?:\s*·\s*弹速\s*([\d.]+))?$/, (_, a, b, speed) =>
+    'Turn ' + a + ' / ' + b + (speed ? ' · Speed ' + speed : '')],
+  [/^回合 (\d+)$/, 'Turn $1'],
+  [/^回放\s*#(\d+)$/, 'Replay #$1'],
+  [/^击杀 (\d+) · (\d+)分$/, '$1 kills · $2 pts'],
+  [/^([A-H]) 胜出$/, '$1 wins'],
+  [/^(\d+)分$/, '$1 pts'],
+  [/^(\d+)\s*人局$/, '$1 players'],
+  [/^(\d+)\s*国对局$/, '$1 empires'],
+  [/^(\d+)\s*回合$/, '$1 turns'],
+  [/^(\d+)\s*阶段$/, '$1 phases'],
+  [/^(\d+)\s*步$/, '$1 moves'],
+  [/^(\d+)\s*轮$/, '$1 rounds'],
+  [/^(星海|方块|坦克|狼人杀|泡岛|军棋|天道|海湾) (\d+)$/, (_, game, n) => t(game) + ' ' + n],
+  [/^(.*) · 排行榜$/, (_, game) => t(game) + ' · Standings'],
+  [/^累计消耗 ([\d,]+) tokens$/, '$1 tokens used'],
+  [/^(查看|删除|回放|继续)对局 #(\d+)$/, (_, action, n) => t(action) + ' match #' + n],
+  [/^(今天|昨天) (\d\d:\d\d)$/, (_, day, time) => t(day) + ' ' + time],
+  [/^([A-D]) · (\d+) 分$/, '$1 · $2 pts'],
+  [/^(\d+) 回合后涨潮$/, 'Tide in $1 turns'],
+  [/^第\s*(\d+)\s*夜 ‧ 黑夜行动$/, 'Night $1'],
+  [/^(\d+) 狼 · (\d+) 神 · (\d+) 民$/, '$1 wolves · $2 special · $3 villagers'],
+  [/^暗影议会开启（(\d+) 人 · (屠边|屠城)），第 1 夜降临，请闭眼。$/, 'Night falls on $1 players. Close your eyes.'],
+  [/^阶段 (\d+) \/ (\d+)$/, 'Phase $1 / $2'],
+  [/^([东西南北]军) · (.+)$/, (_, army, name) => t(army) + ' · ' + t(name)],
+  [/^([东西南北]军)(军旗|工兵|地雷|炸弹|司令|军长|师长|旅长|团长|营长|连长|排长|暗子)( · 可进攻)?$/,
+    (_, army, rank, attack) => t(army) + ' ' + t(rank) + (attack ? ' · Attack' : '')],
+  [/^(余子|战果) (\d+)$/, (_, name, n) => t(name) + ' ' + n],
+  [/^待开局 #(\d+)$/, 'Ready · #$1'],
+  [/^(\d+) \/ (\d+) 步$/, '$1 / $2 moves'],
+  [/^第(\d+)帝国$/, 'Empire $1'],
+  [/^(\d+) 国 · (\d+) 星系$/, '$1 empires · $2 systems'],
+  [/^✦ (.+)$/, (_, name) => '✦ ' + t(name)],
+  [/^\/ (\d+) 轮$/, '/ $1'],
+  [/^(\d+) 格$/, '$1 spaces'],
+  [/^当前种子 (\d+) · 试玩不计入战绩$/, 'Seed $1 · Practice is unranked'],
+  [/^(内圈|外圈|你) · (.+)$/, (_, name, site) => t(name) + ' · ' + t(site)],
+  [/^第 (\d+) 回合 · (.+)$/, (_, n, event) => 'Turn ' + n + ' · ' + t(event)],
+  [/^夺宝 ×(\d+)$/, 'Relics ×$1'],
+  [/^修为 (\d+)\/(\d+)$/, 'Qi $1/$2'],
+  [/^反弹 (\d+) 次击毁$/, 'Bank shot ×$1'],
+  [/^([A-D]) 击毁了 ([A-D])$/, '$1 eliminated $2'],
+  [/^淘汰于第 (\d+) 回合$/, 'Out on turn $1'],
+  [/^对局 #(\d+) 详情与操作$/, 'Match #$1 details'],
+  [/^对局 #(\d+)$/, 'Match #$1'],
+  [/^当前对局 #(\d+)$/, 'Current match #$1'],
+  [/^降级 (\d+) 次$/, 'Fallbacks: $1'],
+  [/^(暂停|回放|播放|重试本回合) \(空格\)$/, (_, action) => t(action) + ' (Space)'],
+  [/^(本地演示|赛事|实况|回放|直播|待机|决策中) #(\d+)( · \d+\/\d+)?$/, (_, action, id, suffix) =>
+    t(action) + ' #' + id + (suffix || '')],
+  [/^(.+) · 种子 (\d+)$/, (_, result, n) => label(result) + ' · Seed ' + n],
+]
+
+function label(value) {
+  if (!/[一-鿿]/.test(value)) return value
+  const text = value.trim()
+  let translated = t(text)
+  if (translated === text) {
+    const pair = labels.find(([pattern]) => pattern.test(text))
+    if (!pair) return value
+    translated = text.replace(...pair)
+  }
+  return value.replace(text, () => translated)
+}
+
+const attributes = ['title', 'aria-label', 'aria-valuetext', 'alt', 'placeholder']
+const ranks = { 司令: 'Cmd', 军长: 'Gen', 师长: 'Div', 旅长: 'Bde', 团长: 'Rgt',
+  营长: 'Bn', 连长: 'Co', 排长: 'Plt', 工兵: 'Eng', 地雷: 'Min', 炸弹: 'Bmb', 军旗: 'Flg' }
+const original = 'script,style,textarea,pre,code,[translate=no],[contenteditable],.speech,.dialogue,.thought,.thought-text,.thought-log-resp,.radio,.quote,.bubble-text,.message-content'
+function translate(node) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const next = node.parentElement?.matches('.cell .piece') && Object.hasOwn(ranks, node.data)
+      ? ranks[node.data] : label(node.data)
+    if (next !== node.data) node.data = next
+  } else if (node.nodeType === Node.ELEMENT_NODE && !node.matches(original)) {
+    for (const key of attributes) {
+      const value = node.getAttribute(key)
+      if (!value) continue
+      const next = label(value)
+      if (next !== value) node.setAttribute(key, next)
+    }
+    for (const child of node.childNodes) translate(child)
+  }
+}
+
+if (english) {
+  translate(document.body)
+  const updates = new MutationObserver(records => {
+    for (const record of records) {
+      const el = record.target.nodeType === 1 ? record.target : record.target.parentElement
+      if (!el?.isConnected || el.closest(original)) continue
+      if (record.type === 'attributes') {
+        const value = el.getAttribute(record.attributeName)
+        const next = value && label(value)
+        if (value !== next) el.setAttribute(record.attributeName, next)
+      } else if (record.type === 'characterData') translate(record.target)
+      else for (const node of record.addedNodes) if (node.isConnected) translate(node)
+    }
+  })
+  updates.observe(document.body, { childList: true, characterData: true, subtree: true, attributeFilter: attributes })
+}

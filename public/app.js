@@ -1,5 +1,6 @@
 import { speakerText } from './shared/model-names.js'
-import { replayId, replayLink, viewing } from './shared/replay.js'
+import { localPath } from './shared/locale.js'
+import { replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
 import { campaignAt, headline } from './director.js'
 import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
 import { fillHistoryCosts } from './shared/history-costs.js'
@@ -517,6 +518,7 @@ function transport() {
   $('next').disabled = at === latest() && (status.spectator || !live() || !!match().result || status.busy || status.running)
   $('back').disabled = $('begin').disabled = at === 0
   $('scrub').max = latest()
+  $('scrub').dataset.playing = String(playing)
   $('scrub').value = at
   if (panel === 'new' && $('startGame'))
     $('startGame').disabled = loading || !Object.keys(status.models).length
@@ -3453,7 +3455,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'watch') {
     if (replayId !== null) {
-      location.href = '/games/starorbit?match=' + Number(key)
+      location.href = localPath('/games/starorbit?match=' + Number(key))
       return
     }
     while (syncing) await new Promise((r) => setTimeout(r, 60))
@@ -3557,7 +3559,7 @@ if (frame() && (query.has('turn') || query.has('replay'))) {
       state().events.find((e) => e.kind === 'battle' && visible(state(), e))
     if (fight) open('star', fight.at, 'fleet')
   }
-  if (query.has('replay') && at < latest()) {
+  if (query.has('replay') && !replayPaused && at < latest()) {
     replay = true
     stream = false
     transport()
