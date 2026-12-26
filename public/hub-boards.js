@@ -1,4 +1,5 @@
 import * as THREE from './three.module.min.js'
+import { junqi, junqiFallback } from './games/junqi/showcase.js'
 import { ease, clamp, tau, random } from './hub-draw.js'
 
 // Share one WebGL context. Composite to the lobby canvas for crossfades.
@@ -10,8 +11,9 @@ export function createBoards() {
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   const worlds = {}
+  const factories = { tank: battlefield, junqi: () => junqi({ room, box, disk, flare, solid }) }
   return (ctx, w, h, id) => {
-    const world = (worlds[id] ??= id === 'tank' ? battlefield() : chessboard())
+    const world = (worlds[id] ??= (factories[id] || chessboard)())
     const { camera, scene } = world
     if (canvas.width !== w || canvas.height !== h) renderer.setSize(w, h, false)
     const aspect = w / h
@@ -448,6 +450,7 @@ function chessboard() {
 
 // Lightweight alternate projection for browsers with no WebGL 2 context.
 function fallback(c, w, h, id) {
+  if (id === 'junqi') return junqiFallback(c, w, h)
   const chess = id === 'chess',
     n = chess ? 8 : 13
   const unit = (Math.min(w, h) * 0.89) / n

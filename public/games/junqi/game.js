@@ -1,5 +1,6 @@
-import { cast } from '../bubble/characters.js'
-import { createCast, identity, previewFigures } from './cast.js'
+import { actorName, createCast, identity, portraitCanvas } from './cast.js'
+import { createInsights, effortText } from './insights.js'
+import { createSound } from './sound.js'
 import { createBoard, names, colors, rank } from './board.js'
 import {
   createModelPicker,
@@ -10,17 +11,18 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { viewing, replayId } from '/shared/replay.js'
+import { viewing, replayId, replayPaused, replayTurn } from '/shared/replay.js'
 
 const $ = (id) => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const seats = Object.keys(names)
+const sound = createSound()
 const picker = createModelPicker()
 const providers = createProvidersModal({
   gameLimit: 256,
   onUpdate(models, profiles) {
     Object.assign(status, { models, profiles })
-    picks()
+    if (!$('new-modal').hidden) picks()
   },
 })
 const usage = createUsageModal({ game: 'junqi', seatColors: colors })
@@ -32,12 +34,14 @@ let map,
   status,
   current,
   setup = false,
-  human = true,
+  human = false,
   token = ''
 let following = true,
   playing = false,
   frameTimer,
   replayFrame,
+  refreshing,
+  pollTimer,
   noticeTimer,
   choices = {},
   speed = 1,
@@ -62,6 +66,8 @@ async function api(path, body) {
   return data
 }
 async function guard(fn) {
+  // Never lose a button press to a stream poll or a piece still in flight.
+  if (busy && (refreshing || replayFrame)) await (refreshing || replayFrame)
   if (busy) return
   busy = true
   try {
@@ -94,12 +100,15 @@ function eventLine(e) {
     ${info.length ? '<small>' + info.join(' · ') + '</small>' : ''}
     </button>`
 }
+const rail = createInsights(switchModel)
+let showMoves = false
+let canLogin = false
 const stage = createCast($('roster'), render)
 function player(s) {
-  const model = human ? null : current.config.models[s]
+  const model = human ? null : rail.model(s)
   const id = identity(s, model, status.models[model])
   const local = human || model === 'local'
-  const label = local ? cast[id].name : modelName(model)
+  const label = local ? actorName(id) : modelName(model)
   const role = human ? { A: '我方', B: '敌方', C: '盟友', D: '敌方' }[s] : local ? '本地' : ''
   return { s, id, label, role, local: local && (!human || s !== 'A') }
 }
@@ -125,11 +134,19 @@ function render() {
       : rank(st.board[selected]) +
         ' · ' +
         (setup ? '再选一枚己方棋子交换' : Object.keys(legal[selected] || {}).length + ' 个可选落点')
-  $('human').setAttribute('aria-pressed', human)
-  $('watch').setAttribute('aria-pressed', !human)
+  $('human').hidden = human
+  $('watch').hidden = !human && replayId === null
+  $('usage').hidden = human
+  $('btn-new').hidden = $('btn-providers').hidden = human || status.spectator
+  $('btn-login').hidden = human || !canLogin || !status.spectator || replayId !== null
+  $('rail-tabs').hidden = human
+  $('rail-list').hidden = human || showMoves
+  $('insights').setAttribute('aria-pressed', !showMoves)
+  $('moves').setAttribute('aria-pressed', showMoves)
+  if (!human) rail.render(st, status, current, following)
   $('playback').hidden = human
   $('setup').hidden = $('formation').hidden = !setup
-  $('dispatch').hidden = setup
+  $('dispatch').hidden = setup || (!human && !showMoves)
   $('fast').textContent = speed + '×'
   $('play').hidden = !human || setup
   $('last').disabled = !last
@@ -138,14 +155,25 @@ function render() {
   $('counter').textContent = setup ? '25 枚棋子' : `${st.turn} / ${limit} 步`
   $('headline').textContent = st.result
     ? st.result.split(' · ')[0]
-    : setup
-      ? '南军布阵'
-      : human && self
-        ? '轮到你行军'
-        : phaseName(st.active) + '行动'
+    : !human && !current.latest && !status.running
+      ? status.spectator
+        ? '等待开局'
+        : '选择参战模型'
+      : setup
+        ? '南军布阵'
+        : human && self
+          ? '轮到你行军'
+          : phaseName(st.active) + '行动'
   const reason = st.result?.split(' · ')[1]
   $('hint').textContent = !human
-    ? status.error || ''
+    ? status.error ||
+      (following &&
+      !status.running &&
+      !current.result &&
+      !status.spectator &&
+      Object.values(current.config.models).some((m) => m !== 'local')
+        ? '使用云模型开局或继续会产生 API 费用'
+        : '')
     : st.result
       ? reason || '对方两军已出局'
       : hint ||
@@ -156,7 +184,7 @@ function render() {
             : st.players.A.alive
               ? '等待其他三军行棋'
               : '南军已出局，观战至终局')
-  stage.render(st, seats.map(player), setup, human, $('perspective').value)
+  stage.render(st, seats.map(player), setup, human, $('perspective').value, human ? token : current.id)
   document.body.dataset.mode = setup ? 'setup' : human ? 'play' : 'watch'
 
   $('log-heading').textContent = last ? '行军记录' : '棋盘图例'
@@ -168,7 +196,8 @@ function render() {
     $('log').scrollTop = 0
   } else $('log').querySelector('.traced')?.classList.remove('traced')
   $('cast-btn').hidden = !setup
-  if (!human) toolbar()
+  if (human) sound.music(st.result ? 0 : setup ? 0.65 : 1)
+  else toolbar()
   board.draw(st, selected, st.active === 'A' ? legal : {}, human ? 'A' : $('perspective').value, last, setup)
   if (setup) {
     for (const button of $('formation').children)
@@ -197,6 +226,7 @@ $('formation').onclick = (e) => {
   const matches = map.slots.filter((i) => st.board[i] === 'A' + target.dataset.rank)
   const next = matches[(matches.indexOf(selected) + 1) % matches.length]
   selected = next === selected ? null : next
+  if (selected !== null) sound.cue('pick', 0.68, 1.15)
   $('notice').hidden = true
   render()
 }
@@ -212,6 +242,7 @@ function cell(i) {
       const error = valid(i, st.board[a]) || valid(a, st.board[i])
       if (error) return notice(error)
       ;[st.board[a], st.board[i]] = [st.board[i], st.board[a]]
+      sound.cue('place')
       selected = null
     } else if (!setup && !legal[i]) {
       return notice(
@@ -221,11 +252,20 @@ function cell(i) {
             ? '地雷不能移动'
             : '这枚棋子无路可走',
       )
-    } else selected = i
+    } else {
+      selected = i
+      sound.cue('pick', 0.68, 1.15)
+    }
   } else selected = null
   render()
 }
 let lastRound = []
+function animateMove(next, duration) {
+  const event = next.log[0]
+  const ms = reduced.matches ? 0 : duration
+  sound.travel(event, map.points, ms)
+  return board.animate(event, ms, () => sound.land(next, map.points, human ? 'A' : $('perspective').value))
+}
 function stop() {
   playing = false
   clearTimeout(frameTimer)
@@ -242,11 +282,16 @@ async function practice(action, data = {}) {
   } catch {}
   setup = result.setup
   legal = result.legal
+  if (action === 'new') {
+    sound.clear()
+    sound.cue('place', 0.75)
+  }
+  if (action === 'start') sound.cue('flag', 0.65)
   lastRound = action === 'move' || action === 'continue' ? [st, ...result.frames] : []
   $('last').querySelector('span').textContent = lastRound.length ? '复看本轮' : '查看上步'
   for (const frame of result.frames) {
     const moving = ['move', 'continue'].includes(action)
-    if (moving) await board.animate(frame.log[0], reduced.matches ? 0 : 340 / speed)
+    if (moving) await animateMove(frame, 340 / speed)
     st = frame
     render()
     if (moving && !reduced.matches && st.active !== 'A') await new Promise((r) => setTimeout(r, 235 / speed))
@@ -257,6 +302,7 @@ async function openHuman() {
     location.assign('/games/junqi?play')
     return
   }
+  window.history.replaceState(null, '', '/games/junqi?play')
   try {
     token = sessionStorage.getItem(cacheKey) || ''
   } catch {}
@@ -268,9 +314,20 @@ async function openHuman() {
     }
   return practice('new')
 }
-$('human').onclick = () => {
+$('human').onclick = async () => {
+  stop()
+  await replayFrame
   if (!human) guard(openHuman)
 }
+$('insights').onclick = () => {
+  showMoves = false
+  render()
+}
+$('moves').onclick = () => {
+  showMoves = true
+  render()
+}
+$('btn-login').onclick = () => location.assign('/?login=junqi')
 $('start').onclick = () => guard(() => practice('start', { pieces: pieces() }))
 $('restart').onclick = () =>
   guard(() => {
@@ -293,6 +350,7 @@ $('restore').onclick = () =>
     )
       return notice('本机暂无可用阵型')
     map.slots.forEach((i, j) => (st.board[i] = 'A' + saved[j]))
+    sound.cue('place', 0.75)
     selected = null
     render()
   })
@@ -333,7 +391,7 @@ $('last').onclick = () =>
       for (const next of lastRound.slice(1)) {
         $('phase').textContent = '本轮回看'
         await new Promise((r) => setTimeout(r, 380))
-        await board.animate(next.log[0], reduced.matches ? 0 : 480)
+        await animateMove(next, 480)
         st = next
         render()
       }
@@ -354,7 +412,23 @@ $('roster').onclick = (e) => {
   render()
 }
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
+  if (e.key === 'Escape' && !$('shared-model-picker').hidden) return picker.close()
+  if (
+    e.key === 'Escape' &&
+    !$('new-modal').hidden &&
+    !document.querySelector('.ar-modal:not([hidden]):not(#new-modal)')
+  )
+    return $('cancel').click()
+  if (document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
+  if (!human && st && !e.target.closest('input,select,textarea') && !(e.key === ' ' && e.target.closest('button,a'))) {
+    const action = { ArrowLeft: 'prev', ArrowRight: 'next', ' ': 'toggle' }[e.key]
+    if (action) {
+      e.preventDefault()
+      if (!e.repeat) $(action).click()
+      return
+    }
+  }
+  if (e.key !== 'Escape') return
   if (selected !== null) {
     selected = null
     render()
@@ -381,13 +455,14 @@ $('guide').onclick = (e) => {
 }
 
 function toolbar() {
+  sound.music(!st.result && (playing || (following && status.running)) ? 1 : 0)
   const controllable = following && !status.spectator && !current.result
   $('toggle').textContent = controllable
     ? status.running
       ? '暂停'
       : st.turn
         ? '继续'
-        : '开局'
+        : '开始对局'
     : playing || (following && status.running)
       ? '暂停'
       : st.turn === current.latest
@@ -396,10 +471,12 @@ function toolbar() {
   $('toggle').title = $('toggle').textContent
   $('toggle').classList.toggle('pause', $('toggle').textContent === '暂停')
   $('toggle').classList.toggle('command', controllable && !status.running)
-  $('toggle').disabled = !controllable && !current.latest && !status.running
-  $('prev').disabled = !st.turn
-  $('next').disabled = st.turn >= current.latest && (!controllable || status.running)
+  $('toggle').disabled =
+    (!controllable && !current.latest && !status.running) || (controllable && status.busy && !status.running)
+  $('first').disabled = $('prev').disabled = !st.turn
+  $('next').disabled = st.turn >= current.latest && (!controllable || status.running || status.busy)
   $('latest').disabled = st.turn === current.latest && (following || replayId !== null)
+  $('scrub').dataset.playing = String(!!playing)
   $('scrub').max = current.latest
   if (!$('scrub').matches(':active')) $('scrub').value = st.turn
   $('scrub').disabled = !current.latest
@@ -407,39 +484,55 @@ function toolbar() {
   $('speed').textContent = (controllable ? status.speed : speed) + '×'
 }
 async function sync() {
-  status = viewing(await api('status'))
+  const raw = await api('status')
+  // A pinned replay is read-only, including when the owner is watching.
+  const ownerView = !raw.spectator
+  status = Object.assign(viewing(raw), { ownerView })
   providers.setProfiles(status.profiles)
   current = status.matches.find((m) => m.id === status.id)
 }
 async function show(turn, animate = false) {
-  const frame = await api(`frame?id=${current.id}&turn=${turn}`)
-  if (animate && st && st.turn + 1 === turn) await board.animate(frame.state.log[0], reduced.matches ? 0 : 225 / speed)
+  const [frame] = await Promise.all([api(`frame?id=${current.id}&turn=${turn}`), rail.sync(api, status, current, turn)])
+  if (animate && st && st.turn + 1 === turn) await animateMove(frame.state, 225 / speed)
   human = setup = false
   selected = null
   legal = {}
   st = frame.state
   render()
 }
-async function watch() {
+async function watch(refresh = true) {
   stop()
-  await sync()
-  following = replayId === null
-  await show(following ? current.latest : 0)
-  if (!following && !reduced.matches) play()
+  sound.clear()
+  if (refresh) await sync()
+  if (replayId === null && location.search) window.history.replaceState(null, '', '/games/junqi')
+  following = replayId === null && !(status.spectator && current.result && current.latest)
+  await show(following ? current.latest : replayTurn(current.latest))
+  if (!following && !reduced.matches && !replayPaused && replayTurn(current.latest) < current.latest) play()
 }
 async function control(action, body = {}) {
   if (status.spectator) return
   await api('control', { action, ...body })
+  if (action === 'new') {
+    $('perspective').value = ''
+    showMoves = false
+  }
   await watch()
+  if (action === 'new') sound.cue('flag', 0.65)
+  // Do not wait out an idle poll interval when the first tokens arrive.
+  if (status.running) {
+    clearTimeout(pollTimer)
+    pollTimer = setTimeout(poll, 150)
+  }
 }
 // Let the current piece land, even if the viewer pauses or seeks mid-flight.
-async function seek(turn, live = false) {
+async function seek(turn, live = false, animate = false) {
   stop()
   await replayFrame
   if (human) return
+  sound.clear()
   return guard(async () => {
     following = live && replayId === null
-    await show(Math.max(0, Math.min(turn, current.latest)))
+    await show(Math.max(0, Math.min(turn, current.latest)), animate)
   })
 }
 function play() {
@@ -467,6 +560,7 @@ function play() {
 $('toggle').onclick = async () => {
   if (playing) {
     stop()
+    sound.clear()
     toolbar()
     return
   }
@@ -484,10 +578,15 @@ $('toggle').onclick = async () => {
   })
 }
 $('watch').onclick = () => {
-  if (human) guard(watch)
+  if (replayId !== null) return location.assign('/games/junqi')
+  if (human) {
+    showMoves = false
+    guard(watch)
+  }
 }
+$('first').onclick = () => seek(0)
 $('prev').onclick = () => seek(st.turn - 1)
-$('next').onclick = () => (st.turn < current.latest ? seek(st.turn + 1) : guard(() => control('step')))
+$('next').onclick = () => (st.turn < current.latest ? seek(st.turn + 1, false, true) : guard(() => control('step')))
 $('latest').onclick = () => seek(current.latest, true)
 function updateScrub() {
   const slider = $('scrub')
@@ -504,7 +603,7 @@ $('scrub').oninput = () => {
   updateScrub()
 }
 $('scrub').onchange = () => seek(+$('scrub').value)
-const nextSpeed = (n) => (n === 4 ? 1 : n * 2)
+const nextSpeed = (n) => (n === 4 ? (human ? 1 : 0.5) : n * 2)
 $('fast').onclick = () => {
   speed = nextSpeed(speed)
   $('fast').textContent = speed + '×'
@@ -542,17 +641,33 @@ $('btn-matches').onclick = () =>
     await sync()
     history()
   })
+function switchModel(s) {
+  if (human || status.spectator || current.result || status.running || status.busy || !following) return
+  const id = current.id
+  picker.open({
+    title: '切换' + phaseName(s) + '模型',
+    current: current.config.models[s],
+    models: status.models,
+    profiles: status.profiles,
+    onManage: () => providers.open(status.profiles),
+    pick: (model) =>
+      guard(async () => {
+        await sync()
+        if (id !== current.id || current.result || status.running || status.busy)
+          return notice('对局状态已变化，请重新选择')
+        await control('seat_model', { seat: s, model })
+      }),
+  })
+}
 function picks() {
   $('picks').innerHTML = seats
     .map((s) => {
       const id = identity(s, choices[s], status.models[choices[s]])
-      const avatar = id
-        ? `<canvas width="320" height="320" aria-hidden="true" data-actor="${id}"></canvas>`
-        : '<span class="unknown" aria-hidden="true">AI</span>'
-      return `<button data-pick="${s}" data-side="${s}">${avatar}<strong>${phaseName(s)}</strong>　${esc(modelName(choices[s]))}</button>`
+      const avatar = portraitCanvas(id, 128)
+      return `<button data-pick="${s}" data-side="${s}">${avatar}<strong>${phaseName(s)}</strong><span class="pick-model">${esc(modelName(choices[s]))}<small>${esc(effortText(choices[s], status.profiles))}</small></span></button>`
     })
     .join('')
-  previewFigures($('picks'))
+  stage.preview($('picks'))
   $('cost').textContent = Object.values(choices).some((m) => m !== 'local')
     ? '云模型按步调用，可能产生 API 费用。'
     : '全部使用本地电脑'
@@ -560,8 +675,15 @@ function picks() {
 $('btn-new').onclick = () =>
   guard(async () => {
     await sync()
-    if (status.running || status.busy) return notice('请先到 AI 观战暂停当前对局')
-    choices = Object.fromEntries(seats.map((s) => [s, 'local']))
+    if (status.running || status.busy) return notice('请暂停并等待当前行动结束')
+    stop()
+    if (!human) toolbar()
+    choices = Object.fromEntries(
+      seats.map((s) => {
+        const key = current.config.models[s]
+        return [s, status.models[key] && key.includes('|') ? key : 'local']
+      }),
+    )
     $('seed').value = Math.floor(Math.random() * 900000 + 100000)
     $('new-error').textContent = ''
     picks()
@@ -590,39 +712,71 @@ $('picks').onclick = (e) => {
 $('btn-providers').onclick = () => providers.open(status.profiles)
 $('launch').onclick = () =>
   guard(async () => {
-    if (!$('seed').reportValidity()) return
+    if (!$('seed').reportValidity() || status.spectator) return
+    $('launch').disabled = true
     try {
       await control('new', { models: choices, seed: +$('seed').value, max_turns: +$('limit').value })
-      $('new-modal').hidden = true
+      closeNew()
     } catch (e) {
       $('new-error').textContent = e.message
+    } finally {
+      $('launch').disabled = false
     }
   })
-$('new-modal').querySelector('.ar-modal-close').onclick = () => ($('new-modal').hidden = true)
+function closeNew() {
+  $('new-modal').hidden = true
+  stage.resume()
+}
+$('cancel').onclick = $('new-modal').querySelector('.ar-modal-close').onclick = closeNew
 $('new-modal').onclick = (e) => {
-  if (e.target === $('new-modal')) e.target.hidden = true
+  if (e.target === $('new-modal')) closeNew()
 }
 async function poll() {
   if (!document.hidden && !busy && st) {
     if (human && !setup && !st.result && !st.players.A.alive) await guard(() => practice('continue'))
-    if (!human && replayId === null)
-      await guard(async () => {
-        const old = current.id
+    if (!human && replayId === null) {
+      refreshing = guard(async () => {
+        const previous = status
+        const old = current
         await sync()
-        if (old !== current.id) {
+        if (old.id !== current.id || previous.spectator !== status.spectator) {
           stop()
           following = true
           await show(current.latest)
         } else if (following && current.latest !== st.turn) await show(current.latest, true)
-        else if (!playing) render()
+        else if (!playing) {
+          if (
+            current.latest !== old.latest ||
+            previous.running !== status.running ||
+            previous.busy !== status.busy ||
+            previous.error !== status.error ||
+            previous.speed !== status.speed ||
+            seats.some((s) => current.config.models[s] !== old.config.models[s])
+          )
+            render()
+          else rail.render(st, status, current, following)
+        }
       })
+      await refreshing
+      refreshing = null
+    }
   }
-  setTimeout(poll, !human && status?.running ? 450 : 1200)
+  const streaming = !human && following && status?.busy && status.ownerView
+  pollTimer = setTimeout(poll, streaming ? 200 : !human && status?.running ? 360 : 1200)
 }
 guard(async () => {
   ;[map] = await Promise.all([api('map'), sync()])
   board = createBoard(map, cell)
-  if (replayId !== null || (status.running && !location.search.includes('play'))) await watch()
-  else await openHuman()
+  if (status.spectator && replayId === null) {
+    fetch('/api/hub/summary', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data) => {
+        canLogin = !!data.can_login
+        $('btn-login').hidden = human || !canLogin || !status.spectator
+      })
+      .catch(() => {})
+  }
+  if (replayId === null && new URLSearchParams(location.search).has('play')) await openHuman()
+  else await watch(false)
   poll()
 })

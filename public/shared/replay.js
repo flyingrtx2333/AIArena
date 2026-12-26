@@ -1,9 +1,15 @@
 // A shared replay URL pins only this tab. Never select a match in the simulation.
 const params = new URLSearchParams(location.search)
 export const replayId = params.has('match') && params.has('replay') ? Number(params.get('match')) : null
+export const replayPaused = replayId !== null && params.get('paused') === '1'
 
 export function replayLink(game, id) {
   return `/games/${game}?match=${id}&replay`
+}
+
+export function replayTurn(latest) {
+  const turn = Number(params.get('turn'))
+  return replayId !== null && Number.isSafeInteger(turn) ? Math.max(0, Math.min(latest, turn)) : 0
 }
 
 export function viewing(data) {

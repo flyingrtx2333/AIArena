@@ -9,27 +9,25 @@
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/games/junqi/game.css" />
   </head>
-  <body>
+  <body data-mode="watch">
     <header>
       <a href="/" aria-label="返回大厅" title="返回大厅"
         ><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg
       ></a>
       <h1>四国军棋</h1>
       <span class="seal">四暗</span>
-      <div id="modes" role="group" aria-label="游戏模式">
-        <button id="human" aria-pressed="true">
+      <nav aria-label="对局管理">
+        <button id="human" aria-label="亲自上场" title="亲自上场" hidden>
           <svg viewBox="0 0 24 24">
             <path d="M7 5h10q3 0 4 6l1 6q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-6q1-6 4-6Z M6 11h4m-2-2v4m7-1h.1m2-2h.1" /></svg
           >亲自上场
         </button>
-        <button id="watch" aria-pressed="false">
+        <button id="watch" aria-label="返回观战" title="返回观战" hidden>
           <svg viewBox="0 0 24 24">
             <path d="M1.5 12Q12-4 22.5 12Q12 28 1.5 12Z" />
             <circle cx="12" cy="12" r="3.5" /></svg
-          >AI 观战
+          >返回观战
         </button>
-      </div>
-      <nav>
         <button id="cast-btn" hidden aria-label="更换我的形象" title="更换我的形象">
           <svg viewBox="0 0 24 24"><path d="M3 4l6 3q3-1 6 0l6-3-1 8a8 8 0 0 1-16 0zM8 12v1m8-1v1M10 16q2 2 4 0" /></svg
           >换形象
@@ -43,11 +41,42 @@
         <button id="rules" aria-label="规则" title="规则">
           <svg viewBox="0 0 24 24"><path d="M4 18V4h7l1 1 1-1h7v14h-6l-2 2-2-2zM12 5v14" /></svg>规则
         </button>
-        <button id="btn-matches" aria-label="历史对局" title="历史对局">
-          <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg>历史
+        <button id="usage" title="AI 用量" aria-label="AI 用量" hidden>
+          <svg viewBox="0 0 24 24"><path d="M3 4v17h18M8 16v-5m5 5V4m5 12V8" /></svg>AI 用量
         </button>
-        <button id="btn-new" hidden>新建 AI 对局</button>
+        <button id="btn-providers" aria-label="模型中心" title="模型中心" hidden>
+          <svg viewBox="0 0 24 24">
+            <path d="M2 6h5m4 0h11M2 17h11m4 0h5" />
+            <circle cx="9" cy="6" r="2.3" />
+            <circle cx="15" cy="17" r="2.3" /></svg
+          >模型中心
+        </button>
+        <button id="btn-matches" aria-label="历史对局" title="历史对局">
+          <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg>历史对局
+        </button>
+        <button id="btn-login" hidden title="站主登录" aria-label="站主登录">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="7" r="4" />
+            <path d="M4 21v-2a8 7 0 0 1 16 0v2" /></svg
+          >站主登录
+        </button>
+        <button id="btn-sound" aria-label="声音设置" title="声音设置" aria-controls="sound-panel" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3Z" />
+            <path class="waves" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />
+            <path class="cross" d="m16 9 6 6m0-6-6 6" />
+          </svg>
+        </button>
+        <button id="btn-new" aria-haspopup="dialog" title="新建对局" aria-label="新建对局" hidden>
+          <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg>新建对局
+        </button>
       </nav>
+      <section id="sound-panel" aria-label="声音设置" hidden>
+        <div><strong>声音设置</strong><button id="mute" aria-pressed="false">静音</button></div>
+        <label>背景音乐<input type="range" min="0" max="100" id="music" /><output for="music"></output></label>
+        <label>动作音效<input type="range" min="0" max="100" id="effects" /><output for="effects"></output></label>
+        <p id="sound-error" role="alert" hidden></p>
+      </section>
     </header>
     <main>
       <div id="viewport">
@@ -123,38 +152,11 @@
           </button>
           <button id="fast" title="行军动画速度"></button>
         </div>
-        <div id="playback" hidden>
-          <div class="view-tools">
-            <label>
-              <svg viewBox="0 0 24 24">
-                <path d="M1.5 12Q12-4 22.5 12Q12 28 1.5 12Z" />
-                <circle cx="12" cy="12" r="3.5" />
-              </svg>
-              <select id="perspective" aria-label="观战视角">
-                <option value="">全局明棋</option>
-                <option value="A">南军视角</option>
-                <option value="B">西军视角</option>
-                <option value="C">北军视角</option>
-                <option value="D">东军视角</option>
-              </select>
-            </label>
-            <button id="usage">
-              <svg viewBox="0 0 24 24"><path d="M3 4v17h18M8 16v-5m5 5V4m5 12V8" /></svg>用量
-            </button>
-          </div>
-          <input type="range" id="scrub" min="0" max="0" value="0" aria-label="回放进度" />
-          <div class="transport">
-            <button id="speed" title="播放速度">1×</button>
-            <button id="prev" aria-label="上步" title="上步">
-              <svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 8 12l11 7Z" /></svg>
-            </button>
-            <button id="toggle">播放</button>
-            <button id="next" aria-label="下步" title="下步">
-              <svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l11 7-11 7Z" /></svg>
-            </button>
-            <button id="latest" title="跳至最新一步">最新</button>
-          </div>
+        <div id="rail-tabs" hidden>
+          <button id="insights" aria-pressed="true" aria-controls="rail-list">AI 思考</button>
+          <button id="moves" aria-pressed="false" aria-controls="dispatch">行军记录</button>
         </div>
+        <section id="rail-list" aria-label="四军思考" hidden></section>
         <section id="dispatch" hidden>
           <div class="line">
             <h3 id="log-heading"></h3>
@@ -164,6 +166,45 @@
         </section>
       </aside>
     </main>
+    <footer id="playback" aria-label="观战控制" hidden>
+      <div class="view-tools">
+        <label>
+          <svg viewBox="0 0 24 24">
+            <path d="M1.5 12Q12-4 22.5 12Q12 28 1.5 12Z" />
+            <circle cx="12" cy="12" r="3.5" />
+          </svg>
+          <select id="perspective" aria-label="观战视角">
+            <option value="">全局明棋</option>
+            <option value="A">南军视角</option>
+            <option value="B">西军视角</option>
+            <option value="C">北军视角</option>
+            <option value="D">东军视角</option>
+          </select>
+        </label>
+      </div>
+      <input type="range" id="scrub" min="0" max="0" value="0" aria-label="回放进度" />
+      <div class="transport">
+        <button id="speed" title="播放速度">1×</button>
+        <button id="first" aria-label="回到开局" title="回到开局">
+          <svg viewBox="0 0 24 24"><path d="M3 5v14M20 5 9 12l11 7Z" /></svg>
+        </button>
+        <button id="prev" aria-label="上步" title="上步">
+          <svg viewBox="0 0 24 24"><path d="M16 5 9 12l7 7" /></svg>
+        </button>
+        <button id="toggle">播放</button>
+        <button id="next" aria-label="下步" title="下步">
+          <svg viewBox="0 0 24 24"><path d="M8 5l7 7-7 7" /></svg>
+        </button>
+        <button id="latest" title="跳至最新一步">最新</button>
+      </div>
+    </footer>
+    <dialog id="notes" aria-labelledby="notes-title">
+      <div class="line">
+        <h2 id="notes-title">思考记录</h2>
+        <button id="notes-close" aria-label="关闭">×</button>
+      </div>
+      <div id="notes-list"></div>
+    </dialog>
     <div id="notice" role="alert" hidden></div>
     <dialog id="cast-dialog" aria-labelledby="cast-title">
       <div class="line">
@@ -197,7 +238,7 @@
     <div class="ar-modal" id="new-modal" role="dialog" aria-modal="true" aria-label="新建 AI 对局" hidden>
       <div class="ar-modal-card narrow">
         <div class="ar-modal-head">
-          <h3>新建 AI 对局</h3>
+          <h3>新建四国军棋</h3>
           <button class="ar-modal-close" aria-label="关闭">×</button>
         </div>
         <div class="ar-modal-body">
@@ -214,8 +255,7 @@
           <p id="new-error" role="alert"></p>
         </div>
         <div class="ar-modal-foot">
-          <button id="btn-providers" class="ar-btn">模型中心</button
-          ><button class="ar-btn primary" id="launch">开始对战</button>
+          <button id="cancel" class="ar-btn">取消</button><button class="ar-btn primary" id="launch">开始对局</button>
         </div>
       </div>
     </div>

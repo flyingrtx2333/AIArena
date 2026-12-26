@@ -121,11 +121,12 @@ export function createBoard(map, onCell) {
       }
     })
   }
-  async function animate(e, duration) {
+  async function animate(e, duration, onLand) {
     previews = null
-    if (!duration || !e) return
+    if (!e) return
+    if (!duration) return onLand?.()
     const chip = cells[e.path[0]].querySelector('.piece')
-    if (!chip) return
+    if (!chip) return onLand?.()
     const light = document.createElement('span')
     light.className = 'flight ' + chip.parentElement.className
     light.dataset.side = e.seat
@@ -147,6 +148,7 @@ export function createBoard(map, onCell) {
     }
     try {
       await light.animate(steps, { duration, easing: 'ease-in-out', fill: 'forwards' }).finished
+      onLand?.()
       if (e.enemy) {
         const target = cells[e.path.at(-1)]
         const flash = target.animate([{ filter: 'brightness(2.4)' }, { filter: 'none' }], duration * 0.38)

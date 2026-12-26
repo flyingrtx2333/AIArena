@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from games.junqi import ai, practice
 from games.junqi import engine as g
+from games.junqi.dialogue import dialogue
 
 
 def scenario(pieces):
@@ -152,7 +153,112 @@ class Rules(unittest.TestCase):
                 g.step(st, {"A": move})
 
 
+class Dialogue(unittest.TestCase):
+    models = {
+        "A": "openai|gpt-6-luna",
+        "B": "gemini|models/gemini-3.5-flash-lite",
+        "C": "fly|tencent_tokenhub:hy4-flash",
+        "D": "fly|dashscope:deepseek-v4.1-flash-1214",
+    }
+
+    def test_player_names_and_choices_are_distinct(self):
+        speak = dialogue(self.models)
+        self.assertEqual(speak("AC对BD。"), "GPT、混元四对Gemini、蓝色大肥鱼。")
+        self.assertEqual(speak("B|和C一起攻D。"), "和混元四一起攻蓝色大肥鱼。")
+        self.assertEqual(speak("选项B，防B反攻。"), "选项2，防Gemini反攻。")
+        self.assertEqual(speak("1号走法能拦住B。"), "第1种走法能拦住Gemini。")
+        self.assertEqual(speak("候选A-J，第A项和B项。"), "候选1至10，第1项和2项。")
+        self.assertEqual(speak("1", streaming=True), "")
+        self.assertEqual(speak("10｜对付D，留意B。"), "对付蓝色大肥鱼，留意Gemini。")
+        self.assertEqual(speak("AI、API、GPT、GLM-5.4、HY4、Qwen"), "AI、API、GPT、智谱、混元四、千问")
+
+    def test_duplicates_use_werewolf_names(self):
+        speak = dialogue(dict.fromkeys(g.SEATS, self.models["D"]))
+        self.assertEqual(speak("ABCD"), "蓝色大肥鱼、蓝色小肥鱼、蓝色胖头鱼、蓝色河豚")
+        self.assertEqual(speak("A守旗，我和D推进。"), "蓝色大肥鱼守旗，我和蓝色河豚推进。")
+
+    def test_numbered_prompt_and_actual_move_agree(self):
+        st = g.create(0)
+        view = g.view(st, "A")
+        menu = ai.menu_for(view)
+        messages = ai.prompts(view, menu, dialogue(self.models))
+        prompt = "\n".join(m["content"] for m in messages)
+        self.assertIn("你是GPT，队友是混元四", prompt)
+        self.assertNotRegex(prompt, r"(?<![A-Za-z])[A-J]+(?![A-Za-z])")
+        with (
+            patch.object(ai.connections, "token_for", return_value=""),
+            patch.object(ai.connections, "chat", return_value=("2｜我去拦住D，掩护C。", {})),
+        ):
+            decision = ai.decide_turn(st, {"models": self.models})["A"]
+        self.assertEqual(tuple(decision["action"]), menu["B"][:2])
+        self.assertEqual(decision["broadcast"]["text"], "我去拦住蓝色大肥鱼，掩护混元四。")
+        self.assertEqual(decision["response"], "2｜我去拦住D，掩护C。")
+
+
 class Privacy(unittest.TestCase):
+    def test_stream_and_public_comment_are_separate(self):
+        st = g.create(0)
+        config = {"models": {"A": "test|mock"}}
+        chunks = []
+        for mode in ("auto", "on", "off"):
+            opts = {"mode": mode, "budget": 1024, "effort": "high"}
+
+            def chat(
+                provider,
+                token,
+                name,
+                prompt,
+                budget,
+                settings,
+                publish,
+                expected=opts,
+                **kwargs,
+            ):
+                self.assertEqual(settings, expected)
+                self.assertEqual(budget, 256 if expected["mode"] == "off" else 1024)
+                publish("第一段")
+                publish("第一段，第二段")
+                return "B|先封住铁路。", {"_thought": "仅站主可读"}
+
+            with (
+                patch.object(ai.connections, "settings", return_value=opts),
+                patch.object(ai.connections, "token_for", return_value=""),
+                patch.object(ai.connections, "chat", side_effect=chat),
+            ):
+                row = ai.decide_turn(st, config, lambda s, t: chunks.append((s, t)))[
+                    "A"
+                ]
+            self.assertEqual(chunks[-2:], [("A", "第一段"), ("A", "第一段，第二段")])
+            self.assertEqual(row["thought"], "仅站主可读")
+            report = row["broadcast"]
+            self.assertEqual(report["effort"], "high" if mode == "on" else mode)
+            self.assertEqual(report["text"], "先封住铁路。")
+            self.assertEqual(report["source"], "model")
+            self.assertNotIn("仅站主可读", json.dumps(report, ensure_ascii=False))
+            self.assertEqual(
+                tuple(row["action"]), ai.menu_for(g.view(st, "A"))["B"][:2]
+            )
+
+    def test_no_comment_or_failed_reply_uses_board_text(self):
+        st = g.create(0)
+        for reply in ("A", "A|<b>markup</b>", "A|第一行\n第二行", "Z|无效"):
+            with (
+                patch.object(ai.connections, "chat", return_value=(reply, {})),
+                patch.object(ai.connections, "token_for", return_value=""),
+                patch.object(
+                    ai.connections,
+                    "settings",
+                    return_value={"mode": "auto", "budget": 512},
+                ),
+            ):
+                row = ai.decide_turn(st, {"models": {"A": "test|mock"}})["A"]
+            self.assertEqual(
+                row["broadcast"]["source"],
+                "fallback" if reply.startswith("Z") else "board",
+            )
+            self.assertTrue(row["broadcast"]["text"])
+            self.assertEqual(tuple(row["action"]), ai.best_move(st))
+
     def test_other_ranks_do_not_change_decision(self):
         st = g.create(0)
         other = copy.deepcopy(st)
