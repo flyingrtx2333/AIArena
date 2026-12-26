@@ -7,6 +7,7 @@
   <title>暗影议会 · 狼人杀 | AI Arena</title>
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/games/mafia/mafia.css">
+  <link rel="preload" href="/games/mafia/sigils.webp" as="image">
 </head>
 <body>
   <div id="shell">
@@ -37,6 +38,8 @@
             <strong id="core-phase">暗影议会</strong><div id="core-potions"></div>
           </div>
           <div id="table-seats"></div>
+          <canvas id="spell" aria-hidden="true" hidden></canvas>
+          <div id="action-caption" role="status" hidden><strong></strong><span></span></div>
         </div>
         <div id="err-bar" hidden role="alert"></div>
       </section>
@@ -67,6 +70,14 @@
       </div>
       <div class="options">
         <button id="fee" title="AI 用量"></button>
+        <button id="btn-sound" aria-label="声音设置" aria-expanded="false" aria-controls="mixer" data-icon="volume"></button>
+        <div id="mixer" role="group" aria-label="声音设置" hidden>
+          <div><strong>声音</strong><button id="btn-mute" aria-pressed="false" aria-keyshortcuts="M"></button></div>
+          <label>背景音乐<input type="range" min="0" max="100" data-bus="music"><output></output></label>
+          <label>环境声<input type="range" min="0" max="100" data-bus="ambience"><output></output></label>
+          <label>动作音效<input type="range" min="0" max="100" data-bus="effects"><output></output></label>
+          <small id="sound-error" role="status" hidden></small>
+        </div>
         <button id="btn-speed" title="切换速度">1×</button>
         <button id="expand" title="全屏" data-icon="expand"></button>
       </div>

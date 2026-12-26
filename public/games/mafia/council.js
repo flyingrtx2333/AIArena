@@ -3,6 +3,7 @@ import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { portraitFor } from '/shared/portraits.js'
 import { councilCue, tablePosition } from '/shared/seat-cues.js'
 import { icon } from './icons.js'
+import { caption } from './actions.js'
 import { winReason, winRules } from './lobby.js'
 
 const el = id => document.getElementById(id)
@@ -59,7 +60,7 @@ function trace(v, positions) {
 }
 
 function stage(v) {
-  const { state:t, speech, data, match, reveal } = v
+  const { state:t, speech, data, match, reveal, action } = v
   const { seats, players, pk = [], day } = t
   const alive = seats.filter(s => players[s].alive)
   const wolf = alive.filter(s => players[s].team === 'wolf').length
@@ -69,6 +70,19 @@ function stage(v) {
   const label = pk.length ? (phase === 'day_vote' ? '加赛复投' : '平票辩护') : labels[phase]
   const symbol = ({ night:'moon',day_speech:'sun',day_vote:'dagger',done:'crown' })[phase]
   el('council-stage').dataset.phase = phase
+  const board = el('council-table'), title = el('action-caption')
+  title.hidden = !action
+  if (action) {
+    board.dataset.action = action.kind
+    board.dataset.hit = String(action.hit)
+    const [name,note] = caption(action,match.names)
+    title.firstElementChild.textContent = name
+    title.lastElementChild.textContent = note
+    title.lastElementChild.title = note
+  } else {
+    delete board.dataset.action
+    delete board.dataset.hit
+  }
   const isNight = phase === 'night' || t.finish_phase === 'night'
   el('phase-pill').innerHTML = icon(symbol) + '第 ' + day + (isNight ? ' 夜' : ' 天') + ' ‧ ' + label
   el('core-stats').innerHTML = rule.name + ' · ' + icon('people') + alive.length + ' / ' + seats.length
@@ -109,6 +123,8 @@ function stage(v) {
     canvas.hidden = true
   }
   trace(v, positions)
+  const casting = s => action?.sources.includes(s) && action.kind !== 'vote'
+  const struck = s => action?.hit && action.targets.includes(s)
   const actors = seats.map((s,i) => {
     const p = players[s], node = table.children[i], voting = t.last_votes?.[s]
     const talking = speech?.seat === s, accused = speech?.suspect === s
@@ -116,7 +132,8 @@ function stage(v) {
     const win = t.winner_team === p.team
     const guess = !reveal && guesses.has(s)
     const tag = node.querySelector('.role-badge')
-    node.className = ['seat-node',talking && 'speaking',accused && 'accused',!p.alive && 'dead',win && 'winner'].filter(Boolean).join(' ')
+    node.className = ['seat-node',talking && 'speaking',accused && 'accused',!p.alive && 'dead',win && 'winner',
+      casting(s) && 'casting',struck(s) && 'struck'].filter(Boolean).join(' ')
     tag.textContent = role(v,s)
     tag.className = 'role-badge ' + (reveal || !p.alive ? p.role : 'fog')
     node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? '发言中' : accused ? '被怀疑' : thinking ? '思考中'
@@ -125,8 +142,20 @@ function stage(v) {
     if (talking && name) canvas.hidden = false
     return { seat:s, name, id:match.id, side:positions[s].side, thinking, panel:node.querySelector('canvas'), closeup:talking ? canvas : null }
   })
-  const event = JSON.stringify([match.id,t.day,speech || t.turn])
-  animate(actors,event,(s,now) => councilCue(t,s,now,speech,v.duration))
+  const event = JSON.stringify([match.id,t.day,speech || t.turn,action?.kind,action?.hit])
+  animate(actors,event,(s,now) => {
+    const cue = councilCue(t,s,now,speech,v.duration)
+    if (!action) return cue
+    const harm = !['heal','seer'].includes(action.kind)
+    const effect = struck(s) ? harm ? 'hit' : action.kind === 'heal' ? 'block' : 'lock'
+      : casting(s) && !action.hit ? 'attack' : ''
+    const toward = positions[casting(s) ? action.targets[0] : action.sources[0]]
+    if (toward && (casting(s) || struck(s))) {
+      const {x,y,side} = positions[s]
+      cue.sight = [(toward.x-x) / (side ? -92 : 92), (toward.y-y) / 97]
+    }
+    return {...cue, start:effect ? now : null, effect, danger:struck(s) && harm, power:.95}
+  })
 }
 function decision(v, row, p) {
   if (!row) return '等待行动'
@@ -179,7 +208,7 @@ function feed(v) {
   }
   let day
   const items = []
-  if (!v.turn && !v.live) {
+  if (!v.turn && !v.live && !v.action) {
     const count = t.seats.filter(s => v.match.config.models[s] === 'local').length
     items.push(`<div class="roster"><h3>本局阵容</h3>
       <div>2 狼人 · 预言家 · 女巫 · ${t.seats.length === 8 ? '猎人 · 3 村民' : '2 村民'}</div>
@@ -236,12 +265,12 @@ export function council(getView, swap) {
     filter.hidden = !v.reveal || pane !== 'log'
     filter.textContent = secrets ? '含密语' : '仅公开'
     filter.setAttribute('aria-pressed', String(secrets))
-    const key = JSON.stringify([pane,v.match.id,v.turn,v.line,v.reveal,v.live,secrets,v.data.live_speeches?.length,layout,v.calls.length,v.data.acting,[...guesses]])
+    const key = JSON.stringify([pane,v.match.id,v.turn,v.line,v.reveal,v.live,secrets,v.action?.kind,v.action?.hit,v.data.live_speeches?.length,layout,v.calls.length,v.data.acting,[...guesses]])
     if (lastLog !== key) {
       const atEnd = !lastLog || pinned || list.scrollHeight - list.scrollTop - list.clientHeight < 45
       const old = list.scrollTop
       list.innerHTML = feed(v)
-      list.scrollTop = pane === 'log' && v.turn && (atEnd || !list.lastTurn || v.turn < list.lastTurn) ? list.scrollHeight : old
+      list.scrollTop = pane === 'log' && (v.turn || v.action) && (atEnd || !list.lastTurn || v.turn < list.lastTurn) ? list.scrollHeight : old
       list.lastTurn = v.turn
       lastLog = key
       list.onscroll()

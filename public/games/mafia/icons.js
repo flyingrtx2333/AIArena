@@ -9,6 +9,8 @@ const paths = {
   back: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7',
   play: 'M6 3v18l14-9z', pause: 'M6 4h4v16H6zM14 4h4v16h-4z',
   expand: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
+  volume: 'M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
+  muted: 'M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6',
   eye: 'M2 12Q12-4 22 12 12 28 2 12zm7 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
   mask: 'M2 6q10 5 20 0l-1 9q-4 5-9 0-5 5-9 0zM6 11l3 1m6 0 3-1',
   people: 'M3 20v-2a6 5 0 0 1 12 0v2 M5 7a4 4 0 1 1 8 0 4 4 0 1 1-8 0m12-3q5 3 0 6m0 3q5 1 4 7',
