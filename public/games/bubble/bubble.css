@@ -98,6 +98,16 @@ main { position: relative; min-height: 0; overflow: hidden; container-type: size
 .racer canvas { width: 112%; aspect-ratio: 1; display: block; margin-left: -9% }
 .racer b, .racer small, .racer em { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .racer b { font-size: clamp(14px,1.25vw,20px); font-weight: 900 }
+.racer b.long-name {
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 .racer small { color: color-mix(in srgb,var(--seat) 54%,white); font-size: 12px; margin-top: 2px }
 .stats, .racer em { grid-column: 1 / -1 }
 .stats { display: flex; align-items: center; justify-content: space-around; border-top: 1px solid #bfe9ff24; padding-top: 8px; margin-top: 5px }
@@ -163,6 +173,7 @@ kbd { margin-left: 6px; border: 1px solid #7491a2; color: white; border-radius: 
 }
 @container (min-aspect-ratio: 13/10) and (min-width: 816px) and (min-height: 510px) {
   #seats .racer { grid-template-columns: minmax(0,1fr); gap: 2px; text-align: center }
+  .racer b.long-name { font-size: clamp(12px,1vw,16px) }
   .racer .actor { width: min(88%,21cqh); justify-self: center; margin: -8px 0 0; filter: drop-shadow(0 4px 1px #051b3270) }
   .racer small { font-weight: 800; font-size: 13px }
   .racer em { padding-top: 1px }
@@ -182,11 +193,13 @@ kbd { margin-left: 6px; border: 1px solid #7491a2; color: white; border-radius: 
 }
 @container (max-width: 540px) {
   .racer b { font-size: 10.5px; font-weight: 650; letter-spacing: -.25px }
+  .racer b.long-name { font-size: 10px }
 }
 @container (max-width: 540px) and (min-height: 418px) {
   #stage { inset: 125px 0 0 }
   #seats .racer { grid-template-columns: minmax(0,1fr); height: 115px; text-align: center }
   .racer > canvas { max-width: 55px; margin: -5px auto 0 }
+  .racer:has(.long-name) > canvas { max-width: 44px }
   .racer b { font-size: 11.5px; font-weight: 750; letter-spacing: -.1px }
 }
 @media (pointer:coarse), (max-width:815px) {

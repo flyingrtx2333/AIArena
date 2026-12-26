@@ -3,7 +3,7 @@ import { bot, create, depth, possible, step } from './practice.js'
 import { paint } from './stage.js'
 import { cast, characterFor, defaults, loadActor, pose, portrait, practiceCast } from './characters.js'
 import { createDressingRoom } from './dressing-room.js'
-import { createProvidersModal, createModelPicker, describeModel, escHtml as esc } from '/shared/providers-modal.js'
+import { createProvidersModal, createModelPicker, describeModel, shortModelName, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 import { replayId, viewing } from '/shared/replay.js'
@@ -116,7 +116,11 @@ const thinking = s => match() && follow && status.streams?.[s] && !status.stream
 const actorId = (s, key) => key === 'local' ? (match() ? defaults[s] : skins[s]) :
   characterFor(key, status.models[key])
 function title(s) {
-  if (model(s) !== 'local') return describeModel(model(s), status.models, status.profiles).model
+  if (model(s) !== 'local') {
+    const name = shortModelName(describeModel(model(s), status.models, status.profiles).model)
+    return name.replace(/^gpt-/, 'GPT-').replace(/^gemini-/, 'Gemini ')
+      .replace(/-(luna|terra|sol|flash|lite|helium|hydrogen)\b/g, (_, word) => ' ' + word[0].toUpperCase() + word.slice(1))
+  }
   return (practice() && s === 'A' ? '你 · ' : '') + cast[actorId(s, 'local')].name
 }
 function actionLabel(s) {
@@ -151,7 +155,9 @@ function racers() {
     }
     button.classList.toggle('out', !p.alive)
     button.classList.toggle('won', st.winner === s)
-    button.querySelector('b').textContent = practice() && s === 'A' && innerWidth < 380 ? '你' : title(s)
+    const name = button.querySelector('b')
+    name.textContent = practice() && s === 'A' && innerWidth < 380 ? '你' : title(s)
+    name.classList.toggle('long-name', name.textContent.length > 14)
     button.title = title(s) + ' · ' + actionLabel(s)
     button.querySelector('small').textContent = s + ' · ' + (match() && model(s) === 'local' ? '本地 · ' : '') +
       (p.alive ? p.score + ' 分' : '出局')
