@@ -140,7 +140,7 @@ python3 server.py
 - 使用 FRP 同时保留本地入口时，在同一个进程中设置 `ORBIT_PUBLIC_HOST`、`ORBIT_EDGE_PORT` 和 `ORBIT_EDGE_FILE`。本地入口继续使用 `ORBIT_PORT`，frpc 只转到 `127.0.0.1:$ORBIT_EDGE_PORT`。两端共用存档和游戏进程，登录会话各自独立。
 - `ORBIT_EDGE_FILE` 指向项目外的独立密钥文件，权限为 `0600`，首次启动自动生成。云端 HTTPS 代理须覆盖客户端的 `X-Arena-Edge` 请求头，填入该文件的值，保留原始 Origin 并将 Host 固定为公开域名。使用加密隧道，勿将站主密码或 FRP 认证令牌用作转发密钥。
 - 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
-- 「精彩集锦」的视频与封面由腾讯云 COS 存储，经 `arena-cdn.flyingrtx.com` 播放。离线预览前两期可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定本地视频，线上服务请留空。
+- 「精彩集锦」的视频与封面由腾讯云 COS 存储，官网按需签发 10 分钟有效的 CDN 链接。运行[集锦发布脚本](tools/tetris-reel/README.md#发布到精彩集锦)后首页自动读取 `public/highlights/catalog.json`。迁移时需单独安全配置 CDN 签名密钥。本地预览副本存放在 `runs/highlights/preview/`。离线预览前两期也可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定视频，线上服务请留空。
 
 ## 星海博弈 · 本地推理与进阶说明
 

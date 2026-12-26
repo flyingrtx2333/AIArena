@@ -20,7 +20,8 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import gallery, pages as arena_pages, rooms, usage_audit
+from games import gallery, media, rooms, usage_audit
+from games import pages as arena_pages
 from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
@@ -461,10 +462,22 @@ class HTTP(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         raw_path = url.path
         if target := gallery.redirect(raw_path):
+            if not media.from_lobby(self.headers, access.host):
+                return self.send({}, 403)
+            if not access.host:
+                # Local and LAN previews never require public CDN exceptions.
+                preview = gallery.HIGHLIGHTS / "preview" / target.rsplit("/", 1)[-1]
+                if preview.is_file():
+                    return gallery.stream_movie(self, raw_path, preview=preview)
+            try:
+                target = media.signed_url(target)
+            except (ValueError, OSError):
+                return self.send({"error": "视频暂时不可用"}, 503)
             self.send_response(307)
             self.send_header("Location", target)
             self.send_header("Content-Length", "0")
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", "private, no-store")
+            self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
             self.end_headers()
             return
         if gallery.LOCAL and raw_path in gallery.MOVIES:
@@ -524,7 +537,7 @@ class HTTP(BaseHTTPRequestHandler):
                 tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
                 tokens_by_game=tokens,
             )
-            films = gallery.published_films()
+            films = gallery.lobby_films()
             account = access.profile(self)
             member = None if account else self.server.players.profile(access, self)
             if member:
@@ -672,7 +685,7 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({}, 400)
         root = PUBLIC.resolve()
         path = (root / name).resolve()
-        if not path.is_relative_to(root) or not path.is_file():
+        if not path.is_relative_to(root) or not path.is_file() or path == gallery.CATALOG:
             return self.send({}, 404)
         if page:
             if page[1] == "/history":

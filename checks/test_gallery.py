@@ -162,7 +162,7 @@ class Credentials(unittest.TestCase):
 
 
 class ViewerHTTP(unittest.TestCase):
-    def start(self, public="", *, tunnel=False):
+    def start(self, public="", *, tunnel=False, cdn=False):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
@@ -195,6 +195,12 @@ class ViewerHTTP(unittest.TestCase):
             "ORBIT_HIGHLIGHT": str(movie),
             "ORBIT_HIGHLIGHT_2": str(self.second_movie),
         }
+        if cdn:
+            signer = folder / "cdn.key"
+            signer.write_text(secrets.token_hex(16))
+            signer.chmod(0o600)
+            env.update(ORBIT_HIGHLIGHT="", ORBIT_HIGHLIGHT_2="", ORBIT_CDN_KEY_FILE=str(signer))
+            self.signer = signer
         proc = subprocess.Popen(
             [sys.executable, "server.py"], env=env, stdout=subprocess.DEVNULL
         )
@@ -233,6 +239,32 @@ class ViewerHTTP(unittest.TestCase):
             return res.status, res.headers, res.read()
         finally:
             conn.close()
+
+    def test_private_highlights(self):
+        self.start("arena.example", cdn=True)
+        films = json.loads(self.request("/api/hub/summary")[2])["films"]
+        self.assertTrue(films)
+        self.assertEqual(self.request("/highlights/catalog.json")[0], 404)
+        for name in ("src", "cover"):
+            path = films[0][name]
+            self.assertTrue(path.startswith("/") and "?" not in path)
+            self.assertEqual(self.request(path)[0], 403)
+            for ref in ("https://arena.example.invalid/", "http://arena.example/"):
+                self.assertEqual(self.request(path, headers={"Referer": ref})[0], 403)
+            headers = {"Referer": self.origin + "/en/"}
+            cross = dict(headers, **{"Sec-Fetch-Site": "cross-site"})
+            self.assertEqual(self.request(path, headers=cross)[0], 403)
+            self.assertEqual(self.request(path, headers={**headers, "Origin": "https://other.test"})[0], 403)
+            code, response, _ = self.request(path + "?renew=1", headers=headers)
+            self.assertEqual(code, 307)
+            self.assertEqual(response["Referrer-Policy"], "strict-origin-when-cross-origin")
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertRegex(response["Location"], r"^https://arena-cdn\.flyingrtx\.com/[^?]+\?sign=[0-9a-f]{64}&t=\d+$")
+        self.assertEqual(self.request("/media/other.mp4", headers=headers)[0], 404)
+        self.signer.chmod(0o644)
+        self.assertEqual(self.request(path, headers=headers)[0], 503)
+        self.signer.unlink()
+        self.assertEqual(self.request(path, headers=headers)[0], 503)
 
     def provision(self):
         code, headers, data = self.request("/api/login", self.auth)

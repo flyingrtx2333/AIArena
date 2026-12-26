@@ -5,10 +5,12 @@ import os
 import re
 from pathlib import Path
 
+from games import media
+
 ROOT = Path(__file__).resolve().parents[1]
 HIGHLIGHTS = ROOT / "runs/highlights"
 CATALOG = ROOT / "public/highlights/catalog.json"
-CDN = "https://arena-cdn.flyingrtx.com"
+CDN = media.CDN
 # Local release overrides are used for offline previews and isolated tests.
 LOCAL = bool(os.getenv("ORBIT_HIGHLIGHT") or os.getenv("ORBIT_HIGHLIGHT_2"))
 MOVIE_ROUTE = "/media/tetris-01-05.mp4"
@@ -39,6 +41,14 @@ def published_films():
                 continue
         films.append(film)
     return films
+
+
+def lobby_films():
+    # A tab may sit open for hours. Sign on playback, not on page load.
+    return [
+        dict(film, src=f"/media/{film['id']}.mp4", cover=f"/highlights/{film['id']}.webp")
+        for film in published_films()
+    ]
 
 
 def redirect(path):
@@ -95,9 +105,9 @@ def byte_range(header, length):
     return start, end
 
 
-def stream_movie(request, route):
+def stream_movie(request, route, *, preview=None):
     try:
-        file = MOVIES[route].open("rb")
+        file = (preview if preview is not None else MOVIES[route]).open("rb")
     except OSError:
         return request.send({}, 404)
     with file:
@@ -113,7 +123,7 @@ def stream_movie(request, route):
             return
         remaining = end - start + 1
         request.send_response(206 if header else 200)
-        request.send_header("Content-Type", "video/mp4")
+        request.send_header("Content-Type", "image/webp" if route.endswith(".webp") else "video/mp4")
         request.send_header("Accept-Ranges", "bytes")
         request.send_header("Content-Length", str(remaining))
         request.send_header("Cache-Control", "public, max-age=3600")

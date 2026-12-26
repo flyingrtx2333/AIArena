@@ -95,3 +95,25 @@ done
 ```sh
 python3 tools/tetris-reel/series.py --out replay/AIArena-01-05.mp4
 ```
+
+## 发布到精彩集锦
+
+定稿后统一使用 `publish.py`。在运行官网的 Mac mini 项目根目录执行。成片用 H.264、AAC 的 MP4，需保留从 0 秒开始的章节。封面用游戏原版人物的 16:9 横图。PNG 和 JPG 可直接传入，发布时自动转成 640 × 360 WebP。依赖 ffprobe、cwebp 和能以 SSH 访问云端 COS 签名环境的账号。将 `ARENA_COS_SSH` 设为站点云服务器在本机 SSH 配置中的主机名。
+
+```sh
+.venv/bin/python tools/tetris-reel/publish.py \
+  --id tetris-17-21 --episode 第二期 --title '谁是最强的国产模型' \
+  --video runs/highlights/tetris-17-21.mp4 \
+  --cover public/highlights/tetris-17-21.webp
+```
+
+- 新视频用新 ID。默认游戏名为「俄罗斯方块」，其他游戏用 `--game` 指定。脚本从 MP4 提取时长和章节，`ROUND 01  模型名 VS 模型名` 会拆成两个选手，单独的章节标题会保留原文。
+- 视频和封面以内容摘要命名，以私有权限上传到成都标准 COS 桶 `aiarena-media-1304905407` 的 `arena/highlights/`。`--stage` 仅上传并检查 COS，不在首页列出。COS 长期密钥保留在云端，由 `flyingrtx-backend-1` 内的 COS SDK 签发仅限该文件的临时上传与校验地址。共享后端的 `COS_BUCKET` 属于其他业务，发布和续签脚本均独立指定集锦桶。
+- 脚本核对 COS 摘要、匿名读取被拒、签名 CDN 封面字节和视频首尾分段，保存本地预览副本，再原子更新 `public/highlights/catalog.json`。刷新官网即可查看，无需重启。相同 ID 更新原位置，改版使用新的文件地址。校验失败时原清单不变。回退时恢复清单的上一版，保留旧 COS 文件和本地副本。
+
+### 防盗链与迁移
+
+- 官网仅给已发布的条目签发链接。签名密钥保存在服务用户的 `~/.config/star-orbit/arena-cdn.key`，可用 `ORBIT_CDN_KEY_FILE` 指定路径。文件须为本人所有、权限 0600，内容与 CDN Type D 配置一致，为 32 位字母数字串。勿将密钥或带签名的地址写入仓库、日志或清单。密钥不可用时官网返回 503。
+- CDN 使用 Type D、SHA-256、十进制时间戳、有效期 600 秒。视频和封面只允许来源 `arena.flyingrtx.com`，不允许空来源。公网代理须允许浏览器向 CDN 发送站点来源，例如首页和媒体重定向使用 `strict-origin-when-cross-origin`。本机看 `runs/highlights/preview/` 中已校验的副本，不向公网白名单添加本地域名。
+- CDN 通过 HTTPS 直连 `aiarena-media-1304905407.cos.ap-chengdu.myqcloud.com`，回源目录为 `/arena/highlights/`，启用私有桶访问。桶策略仅给本账号 CDN 服务身份授权 `arena/highlights/*` 的 GetObject、HeadObject、OptionsObject。迁移时同步更新发布脚本和云端续签脚本，用新路径验证签名请求可读、COS 匿名读返回 403。已有 CDN 缓存无法证明回源成功。回源失败时检查授权，保留原清单，勿打开公有读。
+- 当前官网签发入口按 IP 限制每秒 2 次，突发 15 次。CDN 按 IP 限制每秒 20 次，MP4 单连接限速 2048 KB/s。带宽阈值 100 Mbps，每自然日流量阈值 10 GB，70% 告警。触发封顶会关闭加速域名并返回 404，确认异常结束后需在腾讯云 CDN 控制台重新上线。封顶有延迟，不能保证账单绝对上限。
