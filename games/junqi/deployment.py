@@ -82,7 +82,7 @@ def _intent(response):
     }
 
 
-def _submit(seat, model, messages, local, publish, on_done):
+def submit(seat, model, messages, local=None, publish=None, on_done=None):
     started = time.monotonic()
     row = {"model": model, "response": "", "failed": ""}
     usage = {}
@@ -104,9 +104,7 @@ def _submit(seat, model, messages, local, publish, on_done):
         try:
             opts = connections.settings(platform, name)
             effort = ai.effort_for(model, opts)
-            budget = (
-                min(opts["budget"], 256) if opts["mode"] == "off" else opts["budget"]
-            )
+            budget, opts = ai.request_settings(opts, deploy=True)
             text, usage = connections.chat(
                 platform,
                 connections.token_for(platform, ""),
@@ -122,6 +120,7 @@ def _submit(seat, model, messages, local, publish, on_done):
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
             # Isolate transport and validation failures. Never substitute a random army.
             usage = getattr(exc, "usage", None) or usage
+            row["failure_kind"] = "invalid" if row["response"] else ai.failure_kind(exc)
             row["failed"] = f"{type(exc).__name__} · 布阵未完成"
         ai.record_usage(row, usage)
     # Keep the command, private positions and provider thoughts out of public reports.
@@ -155,7 +154,7 @@ def decide(state, config, publish=None, on_done=None):
             local = g.layout(rng) if "local" in models.values() else None
             if s not in ready:
                 jobs[s] = pool.submit(
-                    _submit,
+                    submit,
                     s,
                     models[s],
                     prompts(s, models, state["first"]),

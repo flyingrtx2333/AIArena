@@ -1,10 +1,12 @@
 """Decisions use exactly the information visible at the active seat."""
 
+import re
 import time
 
 import connections
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
+from games.tetris.banter import voice
 
 
 def distance(a, b):
@@ -110,43 +112,111 @@ def best_move(state):
     return menu_for(g.view(state, state["active"]))["A"][:2]
 
 
-def prompts(view, menu, speak):
+def quip_cue(view, speak):
+    """Invite a reaction to an already public event, never predict this move's result."""
+    seat = view["active"]
+    log = view["log"]
+    if view["turn"] < 3 or any(
+        e.get("report", {}).get("quip") and (i < 4 or e["seat"] == seat)
+        for i, e in enumerate(log[:8])
+    ):
+        return ""
+    partner = next(s for s in g.team(seat) if s != seat)
+    if any(seat in e["reveal"] for e in log[:4]):
+        if view["players"][partner]["alive"]:
+            return f"你刚亮旗，赶紧跟{speak(partner)}求救"
+        return "你刚亮旗又孤军奋战，装可怜求放过"
+    for e in log[:4]:
+        if not e["enemy"] or seat not in (e["seat"], e["enemy"]):
+            continue
+        attacking = e["seat"] == seat
+        rival = speak(e["enemy"] if attacking else e["seat"])
+        if e["outcome"] == "同归于尽":
+            return f"刚和{rival}同归于尽，调侃这笔买卖"
+        if e["outcome"] == "夺旗":
+            return f"刚夺了{rival}的旗，假装谦虚一下"
+        won = attacking != (e["outcome"] == "失利")
+        if not won:
+            return f"刚输给{rival}一子，嘴硬找借口或求饶"
+        if not attacking:
+            return f"刚挡下{rival}，激他再撞一次"
+        return f"刚赢了{rival}一仗，得意地逗逗对方"
+    if not any(e.get("report", {}).get("quip") for e in log[:6]):
+        if view["turn"] == 3:
+            return "开局跟对手开个玩笑叫阵"
+        if view["players"][partner]["alive"]:
+            return f"跟{speak(partner)}开个玩笑，催他配合"
+        return "你在孤军奋战，跟对手虚张声势"
+    return ""
+
+
+def public_quip(line, speak, log):
+    # Only accept a short, separate speech field. Keep commands, ranks and
+    # positions out of the bubble even if a model ignores the format.
+    if "|" in line or "｜" in line:
+        return ""
+    line = speak(line.strip(' “”"「」'))
+    if (
+        not 2 <= len(line) <= 18
+        or not re.fullmatch(r"[一-鿿a-zA-Z ，。！？、…～~,.!?]+", line)
+        or not re.search(r"[一-鿿]", line)
+        or re.search(r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列", line)
+        or (re.search("[旗雷]", line) and re.search("[左右东西南北]", line))
+        or any(rank in line for rank in g.ARMY if rank != "旗")
+        or any(line == e.get("report", {}).get("quip") for e in log)
+    ):
+        return ""
+    return line
+
+
+def prompts(view, menu, speak, cue="", *, correction=False):
     seat = view["active"]
     board = view["board"]
     partner = next(s for s in g.team(seat) if s != seat)
-    lineup = "，".join(f"{g.NAMES[s]}军是{speak(s)}" for s in g.SEATS)
+    lineup = " ".join(f"{g.NAMES[s]}:{speak(s)}" for s in g.SEATS)
 
-    def label(i):
+    def label(i, *, hq=False):
         p = board[i]
-        return (
-            (g.NAMES[p[0]] + p[1:] if p else "空")
-            + str(g.POINTS[i])
-            + ("营" if i in g.CAMPS else "本部" if i in g.HQ else "")
-        )
+        x, y = g.POINTS[i]
+        piece = "" if not p else p[1:] if p[0] == seat else g.NAMES[p[0]] + p[1:]
+        site = "营" if i in g.CAMPS else "本部" if i in g.HQ and not hq else ""
+        return f"{piece}({x},{y}){site}"
 
     lines = [
         (
             f"{lineup}。你是{speak(seat)}，队友是{speak(partner)}。"
-            f"己旗{label(board.index(seat + '旗'))}，第{view['turn'] + 1}步。"
+            f"己{label(board.index(seat + '旗'), hq=True)}，第{view['turn'] + 1}步。"
         )
     ]
     lines.append(
         "对方本部 "
         + " ".join(
-            label(i)
+            label(i, hq=True)
             for i in sorted(g.HQ)
             if g.SEATS[i // 30] not in g.team(seat) and board[i]
         )
     )
-    lines.extend(
-        f"{i} {label(a)}→{label(b)} {note}"
-        for i, (a, b, note) in enumerate(menu.values(), 1)
+    for i, (a, b, note) in enumerate(menu.values(), 1):
+        # Ordinary pushes, contacts and camps are visible in the destination.
+        hint = "" if note in ("逼近大本营", "进入行营", "试探敌阵") else note
+        lines.append(f"{i}. {label(a)}→{label(b)}{hint}")
+    if cue:
+        lines.append(
+            f"喊话：{cue}。像朋友打棋，说一两句，合计18字内，别复述战术、泄密或骂人。"
+        )
+    fields = "编号|战术" + ("|喊话" if cue else "")
+    rules = (
+        "四国暗棋，右下为正，?为暗子。夺两敌旗护己旗，工兵排雷，炸弹同灭。"
+        f"候选按评分降序，只选1至{len(menu)}中的一个整数。"
+    )
+    output = (
+        "上次未能识别走法。这次只输出一个合法编号，不要解释、标点或其他文字。"
+        if correction
+        else f"只回一行：{fields}。战术用中文第一人称说目标和风险，限24字。"
+        "用给定人名，不泄露暗子、旗位或编号。"
     )
     return [
-        {
-            "role": "system",
-            "content": "四国暗棋。右下为正坐标，?为暗子。夺双方敌旗并保己旗，工兵可排雷，炸弹同灭。候选按本地评价排序。只回一行：数字编号|一句中文战术解说。用第一人称说目标和风险，提到别人用给定的名字，解说不提编号、暗子身份或己旗位置，限40字。",
-        },
+        {"role": "system", "content": rules + output},
         {"role": "user", "content": "\n".join(lines)},
     ]
 
@@ -157,6 +227,16 @@ def effort_for(model, opts=None):
     provider, name = model.split("|", 1)
     opts = opts or connections.settings(provider, name)
     return opts.get("effort", "low") if opts["mode"] == "on" else opts["mode"]
+
+
+def request_settings(opts, *, deploy=False):
+    """Keep manual effort intact. Some gateways require low even when off."""
+    if opts["mode"] == "auto":
+        # Bound the gateway's low-effort fallback as well as the initial request.
+        opts = dict(opts, mode="off", budget=min(opts["budget"], 512))
+        return (opts["budget"] if deploy else min(opts["budget"], 256)), opts
+    limit = min(opts["budget"], 256) if opts["mode"] == "off" else opts["budget"]
+    return limit, opts
 
 
 def describe_move(src, dst, note, view, speak):
@@ -207,7 +287,28 @@ def record_usage(row, usage):
     )
 
 
-def decide_turn(state, config, publish=None, on_done=None):
+def failure_kind(exc):
+    """Only a small controlled category may leave the provider boundary."""
+    if isinstance(exc, connections.EmptyReply):
+        return "filtered" if exc.finish == "content_filter" else "empty"
+    if isinstance(exc, connections.PlatformError):
+        if exc.status in (401, 403):
+            return "auth"
+        if exc.status == 402:
+            return "credit"
+        if exc.status == 429:
+            return "rate"
+        if exc.status in (400, 404, 422):
+            return "config"
+        return "service"
+    if isinstance(exc, OSError):
+        return "service"
+    return "config"
+
+
+def decide_turn(
+    state, config, publish=None, on_done=None, *, banter=False, correction=False
+):
     start = time.monotonic()
     seat = state["active"]
     model = config["models"][seat]
@@ -218,15 +319,17 @@ def decide_turn(state, config, publish=None, on_done=None):
     row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
     comment = ""
+    quip = ""
     effort = "local" if model == "local" else "auto"
     if model != "local" and not row["forced"]:
         platform, name = model.split("|", 1)
         try:
             opts = connections.settings(platform, name)
             effort = effort_for(model, opts)
-            budget = (
-                min(opts["budget"], 256) if opts["mode"] == "off" else opts["budget"]
-            )
+            budget, opts = request_settings(opts)
+            cue = quip_cue(view, speak) if banter else ""
+            if cue:
+                cue = f"{voice(model)}。{cue}"
             text, usage = connections.chat(
                 platform,
                 connections.token_for(platform, ""),
@@ -235,21 +338,34 @@ def decide_turn(state, config, publish=None, on_done=None):
                 budget,
                 opts,
                 (lambda text: publish(seat, text)) if publish else None,
-                messages=prompts(view, menu, speak),
+                messages=prompts(view, menu, speak, cue, correction=correction),
             )
+            if not isinstance(text, str):
+                text = ""
             row["response"] = text
-            choice, _, explanation = text.strip().replace("｜", "|", 1).partition("|")
+            choice, _, rest = text.strip().replace("｜", "|").partition("|")
             key = choice.strip().strip("`\"'").upper()
+            # Accept a labelled number, never extract one from a sentence,
+            # coordinates, or a list of conflicting moves.
+            if match := re.fullmatch(
+                r"(?:(?:选项|编号|我选)\s*[:：]?\s*)?(\d{1,2})[。.]?", key
+            ):
+                key = match[1]
             # Keep accepting legacy letter replies, but never prompt with seat letters.
             if key.isdecimal() and len(key) <= 2 and 1 <= int(key) <= len(menu):
                 key = list(menu)[int(key) - 1]
             if key not in menu:
+                row["failure_kind"] = "invalid" if text.strip() else "empty"
                 raise ValueError("无效选项")
             action = key
-            if "\n" not in explanation and "<" not in explanation:
+            explanation, _, line = rest.partition("|")
+            if not re.search(r"[\r\n<>]", rest):
                 comment = explanation.strip()[:64]
+                if cue and comment and line:
+                    quip = public_quip(line, speak, view["log"])
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
             usage = getattr(exc, "usage", None) or usage
+            row.setdefault("failure_kind", failure_kind(exc))
             row["failed"] = f"{type(exc).__name__} · 本地接管"
         record_usage(row, usage)
     elif not row["forced"]:
@@ -269,6 +385,8 @@ def decide_turn(state, config, publish=None, on_done=None):
         },
         seconds=round(time.monotonic() - start, 3),
     )
+    if quip:
+        row["broadcast"]["quip"] = quip
     if on_done:
         on_done(seat, row)
     return {seat: row}

@@ -284,6 +284,7 @@ class Dialogue(unittest.TestCase):
         messages = ai.prompts(view, menu, dialogue(self.models))
         prompt = "\n".join(m["content"] for m in messages)
         self.assertIn("你是GPT，队友是混元四", prompt)
+        self.assertIn(f"只选1至{len(menu)}", prompt)
         self.assertNotRegex(prompt, r"(?<![A-Za-z])[A-J]+(?![A-Za-z])")
         with (
             patch.object(ai.connections, "token_for", return_value=""),
@@ -298,8 +299,95 @@ class Dialogue(unittest.TestCase):
         )
         self.assertEqual(decision["response"], "2｜我去拦住D，掩护C。")
 
+    def test_quip_is_one_field_of_the_same_call(self):
+        st = g.create(0)
+        st["turn"] = 3
+        reply = "2｜先封铁路。｜D，给条活路呗！"
+        with (
+            patch.object(ai.connections, "token_for", return_value=""),
+            patch.object(
+                ai.connections, "chat", return_value=(reply, {"_thought": "私有分析"})
+            ) as chat,
+        ):
+            row = ai.decide_turn(st, {"models": self.models}, banter=True)["A"]
+            chat.assert_called_once()
+            self.assertIn("|喊话", chat.call_args.kwargs["messages"][0]["content"])
+            self.assertEqual(row["broadcast"]["text"], "先封铁路。")
+            self.assertEqual(row["broadcast"]["quip"], "蓝色大肥鱼，给条活路呗！")
+            self.assertEqual(row["thought"], "私有分析")
+            self.assertEqual(dialogue(self.models)(reply, streaming=True), "先封铁路。")
+            self.assertEqual(
+                tuple(row["action"]), ai.menu_for(g.view(st, "A"))["B"][:2]
+            )
+            # No invitation in private rooms or on ordinary turns.
+            private = ai.decide_turn(st, {"models": self.models})["A"]
+            self.assertNotIn("喊话", str(chat.call_args.kwargs["messages"]))
+            self.assertNotIn("quip", private["broadcast"])
+            chat.return_value = ("11|越界|你输了", {})
+            invalid = ai.decide_turn(st, {"models": self.models}, banter=True)["A"]
+            self.assertTrue(invalid["failed"])
+            self.assertNotIn("quip", invalid["broadcast"])
+
+    def test_quip_context_cooldown_and_filters(self):
+        speak = dialogue(self.models)
+        event = {"seat": "B", "enemy": "A", "outcome": "攻克", "reveal": []}
+        view = g.create(0)
+        view.update(turn=4, log=[event])
+        self.assertIn("输给Gemini", ai.quip_cue(view, speak))
+        event["outcome"] = "失利"
+        self.assertIn("挡下Gemini", ai.quip_cue(view, speak))
+        event["reveal"] = ["A"]
+        self.assertIn("求救", ai.quip_cue(view, speak))
+        event["report"] = {"quip": "还敢来吗？"}
+        self.assertFalse(ai.quip_cue(view, speak))
+        for line in (
+            "还敢来吗？",
+            "来|来",
+            "1｜跟我来",
+            "左边埋了雷",
+            "司令在左路",
+            "旗在(1,8)",
+            "<b>偷袭</b>",
+            "哈" * 25,
+        ):
+            self.assertFalse(ai.public_quip(line, speak, view["log"]))
+
 
 class Privacy(unittest.TestCase):
+    def test_auto_payload_and_low_effort_fallback_are_bounded(self):
+        opts = {"mode": "auto", "budget": 8192, "effort": "low"}
+        answer = {"choices": [{"message": {"content": "1|沿铁路试探。"}}]}
+        with (
+            patch.object(ai.connections, "token_for", return_value=""),
+            patch.object(ai.connections, "settings", return_value=opts),
+            patch.object(ai.connections, "call", return_value=answer) as call,
+        ):
+            for name, effort, cap in (
+                ("tencent_tokenhub:hy4-flash", "none", 256),
+                ("dashscope:qwen4-35b-a3b", "none", 256),
+                ("tencent_tokenhub:glm-5.4", "low", 512),
+            ):
+                config = {"models": {"A": "flyingrtx|" + name}}
+                row = ai.decide_turn(g.create(0), config)["A"]
+                self.assertFalse(row["failed"])
+                payload = call.call_args.args[2]
+                self.assertEqual(payload["reasoning_effort"], effort)
+                self.assertEqual(payload["max_tokens"], cap)
+            model = "flyingrtx|dashscope:qwen4-35b-a3b"
+            self.assertFalse(deployment.submit("A", model, [])["failed"])
+            self.assertEqual(call.call_args.args[2]["max_tokens"], 512)
+            call.side_effect = [
+                ai.connections.PlatformError("http", "mock", 400),
+                answer,
+            ]
+            row = ai.decide_turn(g.create(0), {"models": {"A": model}})["A"]
+            self.assertFalse(row["failed"])
+            payload = call.call_args.args[2]
+            self.assertEqual(payload["reasoning_effort"], "low")
+            self.assertEqual(payload["max_tokens"], 512)
+            self.assertEqual(opts["mode"], "auto")
+            self.assertEqual(opts["budget"], 8192)
+
     def test_stream_and_public_comment_are_separate(self):
         st = g.create(0)
         config = {"models": {"A": "test|mock"}}
@@ -318,8 +406,11 @@ class Privacy(unittest.TestCase):
                 expected=opts,
                 **kwargs,
             ):
-                self.assertEqual(settings, expected)
-                self.assertEqual(budget, 256 if expected["mode"] == "off" else 1024)
+                if expected["mode"] == "auto":
+                    self.assertEqual(settings, dict(expected, mode="off", budget=512))
+                else:
+                    self.assertEqual(settings, expected)
+                self.assertEqual(budget, 1024 if expected["mode"] == "on" else 256)
                 publish("第一段")
                 publish("第一段，第二段")
                 return "B|先封住铁路。", {"_thought": "仅站主可读"}

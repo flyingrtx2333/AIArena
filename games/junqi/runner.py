@@ -77,7 +77,7 @@ class JunqiManager(ArcadeManager):
             return {}
         # Pass only the explicitly public commentary to the archived board.
         # Provider streams, responses and diagnostics stay in the owner ledger.
-        decisions = ai.decide_turn(state, config, **callbacks)
+        decisions = ai.decide_turn(state, config, banter=True, **callbacks)
         for row in decisions.values():
             row["action"] = (row["action"], row.pop("broadcast"))
         return decisions
@@ -164,6 +164,8 @@ class JunqiManager(ArcadeManager):
         for row in [*st["players"].values(), *st["log"], *frame["events"]]:
             if report := row.get("report"):
                 report["text"] = speak(report["text"])
+                if report.get("quip"):
+                    report["quip"] = speak(report["quip"])
         return frame
 
     def calls(self, mid, after=0):

@@ -36,7 +36,12 @@ def dialogue(models):
             return text
         if streaming and _PARTIAL.fullmatch(text):
             return ""
-        text = _PREFIX.sub("", text)
+        if streaming and _PREFIX.match(text):
+            # Some providers stream the final answer directly. The optional
+            # third field belongs to the landed piece, not the live analysis.
+            text = re.split(r"[|｜]", text, maxsplit=2)[1]
+        else:
+            text = _PREFIX.sub("", text)
         text = _RANGE.sub("1至10", text)
         text = _OPTION.sub(lambda m: m[1] + re.sub("[A-J]", _number, m[2]), text)
         text = _ITEM.sub(_number, text)
