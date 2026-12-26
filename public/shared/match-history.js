@@ -98,6 +98,8 @@ export function createMatchHistory({ game, colors, status, act }) {
   }
 
   function matchRow(m) {
+    const room = !!m.roomSeats
+    const title = room ? '真人局 ' + Math.abs(m.id) : '#' + m.id
     const { id, spectator, running, busy: deciding } = status()
     const active = m.id === id
     const playing = active && (running || deciding)
@@ -110,7 +112,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     const resume = !spectator && !m.result && !playing && !locked
     const primary = resume ? 'resume' : canReplay ? 'replay' : ''
     const button = (action, text) =>
-      `<button data-${action}="${m.id}" class="mh-${action}" aria-label="${text}对局 #${m.id}">${action === 'replay' ? icon('play') : ''}${text}</button>`
+      `<button data-${action}="${m.id}" class="mh-${action}" aria-label="${text}对局 ${title}">${action === 'replay' ? icon('play') : ''}${text}</button>`
     const failed = m.usage?.failed || 0
     const missing = m.usage?.missing || 0
     const warning = failed ? `降级 ${failed} 次` : missing ? '用量不全' : ''
@@ -138,27 +140,27 @@ export function createMatchHistory({ game, colors, status, act }) {
       </div>`
       })
       .join('')
-    return `<article class="mh-match ${active ? 'is-current' : ''}" aria-label="对局 #${m.id}">
+    return `<article class="mh-match ${active ? 'is-current' : ''}" aria-label="对局 ${title}">
       <div class="mh-row">
-        <div class="mh-key"><div><strong>#${m.id}</strong>${active ? '<span>当前</span>' : ''}</div><time>${timeLabel(m.created)}</time></div>
+        <div class="mh-key"><div><strong>${title}</strong>${active && !room ? '<span>当前</span>' : ''}</div><time>${timeLabel(m.created)}</time></div>
         <div class="mh-players">${players}</div>
         <div class="mh-turn">${progress}<small> / ${max}</small>${!m.winner ? `<em>${escHtml(result)}</em>` : ''}</div>
         <div class="mh-tokens">
-          <span>${m.usage?.tokens ? m.usage.tokens.toLocaleString() : '—'}</span>
-          <b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用">…</b>
+          <span>${room ? escHtml(result) : m.usage?.tokens ? m.usage.tokens.toLocaleString() : '—'}</span>
+          ${room ? (m.start ? '<small>残局回放</small>' : '') : `<b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用">…</b>`}
           ${warning ? `<small>${warning}</small>` : ''}
         </div>
         <div class="mh-actions">
           ${primary ? button(primary, resume ? (m.latest ? '继续' : '开始') : '回放') : ''}
-          <button class="mh-expand" title="详情与操作" aria-label="对局 #${m.id} 详情与操作" aria-controls="mh-detail-${m.id}" aria-expanded="false">${icon('open')}</button>
+          <button class="mh-expand" title="详情与操作" aria-label="对局 ${title} 详情与操作" aria-controls="mh-detail-${m.id}" aria-expanded="false">${icon('open')}</button>
         </div>
       </div>
       <div class="mh-detail" id="mh-detail-${m.id}" hidden>
-        <span>${escHtml(result)} · 种子 ${m.seed}${missing ? ` · ${missing} 次未返回用量` : ''}</span>
+        <span>${escHtml(result)} · ${room ? (m.start ? `仅保留第 ${m.start + 1}–${m.latest} 步` : '仅参与者可见') : '种子 ' + m.seed}${missing ? ` · ${missing} 次未返回用量` : ''}</span>
         ${failed ? `<span class="mh-fallback" data-match="${m.id}"></span>` : ''}
         <div>${canReplay && resume ? button('replay', '回放') : ''}
-          ${!active && !spectator && !locked ? button('select', '查看') : ''}
-          ${!spectator && !playing && !locked ? button('del', '删除') : ''}</div>
+          ${!room && !active && !spectator && !locked ? button('select', '查看') : ''}
+          ${!room && !spectator && !playing && !locked ? button('del', '删除') : ''}</div>
       </div>
     </article>`
   }
@@ -178,20 +180,23 @@ export function createMatchHistory({ game, colors, status, act }) {
     const q = search.value.trim().toLowerCase()
     const matches = (key) => label(key).toLowerCase().includes(q)
     const rows = rank
-      ? standings(done).filter((r) => matches(r.key))
+      ? standings(done.filter((m) => !m.roomSeats)).filter((r) => matches(r.key))
       : groups[filter].filter(
           (m) =>
-            String(m.seed).includes(q) || `#${m.id}`.includes(q) || Object.values(m.config.models).some(matches) || Object.values(m.names || {}).some(name => name.toLowerCase().includes(q)),
+            (m.roomSeats ? `真人局 ${Math.abs(m.id)}` : String(m.seed)).includes(q) ||
+            `#${Math.abs(m.id)}`.includes(q) ||
+            Object.values(m.config.models).some(matches) ||
+            Object.values(m.names || {}).some(name => name.toLowerCase().includes(q)),
         )
     const header = `<div class="mh-heading mh-row">
       <span>对局</span><div class="mh-stats"><span>选手</span><span>${tycoon ? '总资产' : junqi ? '战果' : '得分'}</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
-      <span>${isMafia ? '天数' : '回合'}</span><span>Token / 预估</span><span>操作</span></div>`
+      <span>${isMafia ? '天数' : junqi ? '步数' : '回合'}</span><span>${junqi && rows.some((m) => m.roomSeats) ? '结果 / 用量' : 'Token / 预估'}</span><span>操作</span></div>`
     list.innerHTML = !rows.length
       ? `<div class="mh-empty">${q ? '没有匹配的记录' : rank ? '暂无完赛记录' : '暂无对局'}</div>`
       : rank
         ? rankTable(rows)
         : header + rows.map(matchRow).join('')
-    if (!rank) fillHistoryCosts(list, game, rows)
+    if (!rank) fillHistoryCosts(list, game, rows.filter((m) => !m.roomSeats))
   }
 
   // Fetch individual failures only on expansion. Keep match list loading independent of replay size.

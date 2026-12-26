@@ -59,9 +59,9 @@ export function createBoard(map, onCell) {
     <path d="${rail}" stroke="#f3faff" stroke-width="9" stroke-dasharray="11 6"/>
   </g>
   ${map.points.map((_, i) => station(i)).join('')}`
-  let previews
+  let previews, previewSeat
   function preview(i) {
-    if (previews) trail(previews[i] ? { seat: 'A', path: previews[i] } : null)
+    if (previews) trail(previews[i] ? { seat: previewSeat, path: previews[i] } : null)
   }
   const cells = map.points.map(([x, y], i) => {
     const el = document.createElement('button')
@@ -91,6 +91,7 @@ export function createBoard(map, onCell) {
       : ''
   }
   function draw(st, selected, legal, seat, event, setup) {
+    previewSeat = seat
     previews = legal[selected]
     trail(selected === null ? event : null)
     cells.forEach((el, i) => {
@@ -100,7 +101,7 @@ export function createBoard(map, onCell) {
       const camp = el.hasAttribute('data-camp')
       const role = camp ? '行营' : map.bases.includes(i) ? '大本营' : ''
       const mark = !!legal[selected]?.[i],
-        mine = seat === 'A' && p[0] === 'A'
+        mine = !!seat && p[0] === seat
       const can = mark || (mine && (setup || !!legal[i]))
       const label =
         (p ? names[p[0]] + '军' + rank(p) : role || '空位') +

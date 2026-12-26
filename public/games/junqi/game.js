@@ -1,3 +1,5 @@
+import { createTable, orient, waitingBoard } from './room.js'
+import { roomPlayers } from '/shared/room-players.js'
 import { localPath } from '/shared/locale.js'
 import { actorName, createCast, identity, portraitCanvas } from './cast.js'
 import { createInsights, effortText } from './insights.js'
@@ -14,7 +16,7 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { viewing, replayId, replayPaused, replayTurn } from '/shared/replay.js'
+import { viewing, replayId, replayLink, replayPaused, replayTurn } from '/shared/replay.js'
 
 const $ = (id) => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -28,6 +30,7 @@ const providers = createProvidersModal({
   gameLimit: 256,
   onUpdate(models, profiles) {
     Object.assign(status, { models, profiles })
+    if (table.data) guard(table.poll)
     if (!$('new-modal').hidden) picks()
   },
 })
@@ -94,6 +97,7 @@ const position = (i) =>
     : names[seats[Math.floor(i / 30)]] + (map.camps.includes(i) ? '营' : map.bases.includes(i) ? '本部' : '阵')
 function eventLine(e) {
   const info = [
+    ...(e.assisted ? ['本地代走'] : []),
     ...e.reveal.map((s) => names[s] + '军亮旗'),
     ...Object.entries(e.out).map(([s, r]) => names[s] + '军' + r),
   ]
@@ -118,9 +122,87 @@ const layer = () => {
   return !human && opening && (topic === 'force' || topic === 'mines') ? topic : ''
 }
 let showMoves = false
+let replayPlayers = null
 let canLogin = false
 const stage = createCast($('roster'), render)
+let me = 'A',
+  baseMap
+const table = createTable({
+  guard,
+  notice,
+  picker,
+  manage: () => providers.open(status.profiles),
+  update: async (next, old) => {
+    if (!old) {
+      stop()
+      sound.clear()
+      human = true
+    }
+    if (me !== next.me) {
+      me = next.me
+      baseMap ??= map
+      map = orient(baseMap, me)
+      $('cells').replaceChildren()
+      board = createBoard(map, cell)
+    }
+    const frame = next.state || waitingBoard(map)
+    const moving = old?.state && frame.turn === st.turn + 1 && frame.log[0]
+    if (moving) {
+      stage.thinking(null)
+      await animateMove(frame, 310 / speed)
+    }
+    token = table.id
+    st = frame
+    selected = null
+    lastRound = []
+    setup = !!next.prompt?.formations
+    legal = next.prompt?.legal || {}
+    render()
+    if (!next.state) phases.clear()
+    else if (setup && !old?.state) phases.deploy(speed)
+    else if (st.phase === 'play' && old?.state?.phase === 'deploy' && !st.turn) phases.start(st, speed)
+    else if (moving) phases.turn(st, speed)
+  },
+})
+function roomControls() {
+  const r = table.data
+  const lobby = !r.state
+  // Only a public AI turn signals a wait. Deployment choices stay sealed.
+  const waiting = r.phase === 'playing' && !r.paused && st.phase === 'play' && !st.result
+  stage.thinking(waiting && r.seats[st.active]?.human === false ? st.active : null)
+  $('situation').hidden = lobby
+  $('btn-matches').hidden = !r.replay_id
+  $('last').querySelector('span').textContent = r.replay_id ? '回放本局' : '查看上步'
+  $('cast-btn').hidden = true
+  $('room-reset').hidden = lobby || !r.owner || (!setup && !r.paused && st.phase !== 'deploy')
+  $('room-reset').textContent = r.paused ? '恢复对局' : '返回选人'
+  $('restart').hidden = !r.owner
+  $('restart').textContent = st.result ? '再来一局' : '返回选人'
+  $('play').hidden = lobby || setup || (st.phase === 'deploy' && !r.paused)
+  $('dispatch').hidden = lobby || setup
+  if (lobby) return
+  const ally = seats.find((s) => table.player(s).corner === 'C')
+  $('phase').textContent = phaseName(me) + ' · 盟友 ' + r.seats[ally].name
+  if (st.phase === 'deploy' && !setup) {
+    $('headline').textContent = '布阵已锁定'
+    $('hint').textContent = '等待其他玩家确认布阵'
+  }
+  if (r.paused) {
+    $('headline').textContent = '对局暂停'
+    $('hint').textContent = r.owner ? r.pause_reason || '棋局已保留，点击「恢复对局」继续' : '等待房主恢复对局'
+  }
+}
+function returnToLineup() {
+  if (st.result || confirm('中止本局并返回选人？')) return table.send('reset')
+}
+$('room-reset').onclick = () => guard(() => (table.data.paused ? table.send('resume') : returnToLineup()))
+
 function player(s) {
+  if (table.data) return table.player(s)
+  if (replayPlayers) {
+    const p = replayPlayers[s]
+    return { s, id: p.art, label: p.name, human: p.human, role: p.human ? '真人' : '', detail: p.detail }
+  }
   const model = human ? null : rail.model(s)
   const id = identity(s, model, status.models[model])
   const local = human || model === 'local'
@@ -137,6 +219,7 @@ const legend = `<div class="legend">
 
 function phaseText() {
   if (human) return '本地试玩'
+  if (replayPlayers) return current.start ? '残局回放 · 部分棋子未知' : '真人局回放'
   if (replayOpening) return '复盘 #' + current.id
   if (st.phase === 'deploy' && (status.running || status.busy || status.deployment?.failed.length))
     return '布阵 #' + current.id
@@ -154,9 +237,10 @@ function phaseText() {
 function render() {
   const topic = layer()
   const deployment = !human && st.phase === 'deploy' && status.deployment
-  const arranging = deployment && (status.running || status.busy || deployment.failed.length || deployment.ready.length)
+  const arranging =
+    deployment && (status.running || status.busy || deployment.failed.length || deployment.ready.length)
   const last = st.log[0],
-    self = st.active === 'A'
+    self = st.active === me
   const hint =
     selected === null
       ? ''
@@ -165,18 +249,19 @@ function render() {
         (setup ? '再选一枚己方棋子交换' : Object.keys(legal[selected] || {}).length + ' 个可选落点')
   $('human').hidden = human
   $('watch').hidden = !human && replayId === null
-  $('usage').hidden = human
+  $('usage').hidden = human || !!replayPlayers
   $('btn-new').hidden = $('btn-providers').hidden = human || status.spectator
   $('btn-login').hidden = human || !canLogin || !status.spectator || replayId !== null
-  $('rail-tabs').hidden = human
-  $('tactics').hidden = human || replayOpening || st.phase === 'deploy' || (!current.latest && !opening)
+  $('rail-tabs').hidden = human || !!replayPlayers
+  $('tactics').hidden = human || !!replayPlayers || replayOpening || st.phase === 'deploy' || (!current.latest && !opening)
   $('tactics').setAttribute('aria-pressed', !!topic)
   $('leave-plan').hidden = !topic
   $('leave-plan').textContent = topic && tour() ? (status.spectator && following ? '收起' : '跳过') : '返回'
   $('rail-list').hidden = human || (showMoves && !topic)
   $('insights').setAttribute('aria-pressed', !showMoves && !topic)
   $('moves').setAttribute('aria-pressed', showMoves && !topic)
-  if (!human) rail.render(topic ? opening : st, status, current, following && !topic, replayOpening ? null : opening)
+  if (!human && !replayPlayers)
+    rail.render(topic ? opening : st, status, current, following && !topic, replayOpening ? null : opening)
   $('playback').hidden = human
   $('setup').hidden = $('formation').hidden = !setup
   $('dispatch').hidden = setup || (!human && (!showMoves || !!topic))
@@ -193,7 +278,7 @@ function render() {
         ? '等待开局'
         : '选择参战模型'
       : setup
-        ? '南军布阵'
+        ? phaseName(me) + '布阵'
         : human && self
           ? '轮到你行军'
           : phaseName(st.active) + '行动'
@@ -225,9 +310,9 @@ function render() {
           ? '点选两枚棋子交换位置'
           : self
             ? '点选棋子，查看行军路线'
-            : st.players.A.alive
+            : st.players[me].alive
               ? '等待其他三军行棋'
-              : '南军已出局，观战至终局')
+              : phaseName(me) + '已出局，观战至终局')
   stage.render(
     topic ? { ...opening, active: '' } : st,
     seats.map(player),
@@ -240,7 +325,9 @@ function render() {
   document.body.dataset.mode = setup ? 'setup' : human ? 'play' : 'watch'
 
   $('log-heading').textContent = last ? '行军记录' : '棋盘图例'
-  $('peace').textContent = !last ? '' : !human && reason ? reason : '未交战 ' + st.quiet + ' / 70'
+  $('peace').textContent = current?.start && replayPlayers
+    ? '仅保留第 ' + (current.start + 1) + '–' + current.latest + ' 步'
+    : !last ? '' : !human && reason ? reason : '未交战 ' + st.quiet + ' / 70'
   const log = setup ? '' : last ? st.log.map(eventLine).join('') : legend
   if (logMarkup !== log) {
     logMarkup = log
@@ -248,20 +335,21 @@ function render() {
     $('log').scrollTop = 0
   } else $('log').querySelector('.traced')?.classList.remove('traced')
   $('cast-btn').hidden = !setup
-  if (human) sound.music(st.result ? 0 : setup ? 0.65 : 1)
+  if (table.data) roomControls()
+  if (human) sound.music(st, st.phase !== 'lobby', setup)
   else toolbar()
   board.draw(
     topic ? opening : st,
     selected,
-    st.active === 'A' ? legal : {},
-    human ? 'A' : replayOpening ? '?' : $('perspective').value,
+    st.active === me ? legal : {},
+    human ? me : replayOpening ? '?' : $('perspective').value,
     topic ? null : last,
     setup,
   )
   tactics.draw(opening, topic, $('perspective').value)
   if (setup) {
     for (const button of $('formation').children)
-      button.setAttribute('aria-pressed', selected !== null && st.board[selected] === 'A' + button.dataset.rank)
+      button.setAttribute('aria-pressed', selected !== null && st.board[selected] === me + button.dataset.rank)
     if (selected !== null) {
       for (const i of map.slots) {
         if (valid(i, st.board[selected]) || valid(selected, st.board[i])) {
@@ -277,28 +365,30 @@ function pieces() {
 function valid(i, p) {
   const k = p.slice(1)
   if (k === '旗' && !map.bases.includes(i)) return '军旗只能放在大本营'
-  if (k === '地雷' && i < 20) return '地雷只能放在后两排'
-  if (k === '炸弹' && i < 5) return '炸弹不能放在第一排'
+  if (k === '地雷' && i % 30 < 20) return '地雷只能放在后两排'
+  if (k === '炸弹' && i % 30 < 5) return '炸弹不能放在第一排'
 }
-$('formation').onclick = (e) => {
+$('formation').onclick = async (e) => {
+  if (table.data && refreshing) await refreshing
   const target = e.target.closest('[data-rank]')
   if (!target || busy || !setup) return
-  const matches = map.slots.filter((i) => st.board[i] === 'A' + target.dataset.rank)
+  const matches = map.slots.filter((i) => st.board[i] === me + target.dataset.rank)
   const next = matches[(matches.indexOf(selected) + 1) % matches.length]
   selected = next === selected ? null : next
   if (selected !== null) sound.cue('pick', 0.68, 1.15)
   $('notice').hidden = true
   render()
 }
-function cell(i) {
+async function cell(i) {
+  if (table.data && refreshing) await refreshing
   if (layer()) return tactics.select(i)
-  if (!human || busy || st.result || st.active !== 'A') return
+  if (!human || busy || st.result || (!setup && st.active !== me) || (table.data && !table.data.prompt)) return
   $('notice').hidden = true
   const a = selected
   if (i === a) selected = null
   else if (a !== null && legal[a]?.[i]) {
-    return guard(() => practice('move', { move: [a, i] }))
-  } else if (st.board[i].startsWith('A')) {
+    return guard(() => (table.data ? table.act(a + '-' + i) : practice('move', { move: [a, i] })))
+  } else if (st.board[i].startsWith(me)) {
     if (setup && a !== null) {
       const error = valid(i, st.board[a]) || valid(a, st.board[i])
       if (error) return notice(error)
@@ -309,7 +399,7 @@ function cell(i) {
       return notice(
         map.bases.includes(i)
           ? '大本营内的棋子不能移动'
-          : st.board[i] === 'A地雷'
+          : st.board[i] === me + '地雷'
             ? '地雷不能移动'
             : '这枚棋子无路可走',
       )
@@ -324,8 +414,9 @@ let lastRound = []
 function animateMove(next, duration) {
   const event = next.log[0]
   const ms = reduced.matches ? 0 : duration
+  const before = st.board
   sound.travel(event, map.points, ms)
-  return board.animate(event, ms, () => sound.land(next, map.points, human ? 'A' : $('perspective').value))
+  return board.animate(event, ms, () => sound.land(next, map, human ? me : $('perspective').value, before, duration))
 }
 function stop(finished = false) {
   playing = false
@@ -369,6 +460,7 @@ async function openHuman() {
     location.assign(localPath('/games/junqi?play'))
     return
   }
+  if (await table.enter()) return
   window.history.replaceState(null, '', localPath('/games/junqi?play'))
   try {
     token = sessionStorage.getItem(cacheKey) || ''
@@ -430,12 +522,34 @@ $('moves').onclick = () => {
   render()
 }
 $('btn-login').onclick = () => location.assign(localPath('/?login=junqi'))
-$('start').onclick = () => guard(() => practice('start', { pieces: pieces() }))
+$('start').onclick = () =>
+  guard(() =>
+    table.data
+      ? table.act(
+          'deploy',
+          pieces()
+            .map((p) => (p === '地雷' ? '雷' : p[0]))
+            .join(''),
+        )
+      : practice('start', { pieces: pieces() }),
+  )
 $('restart').onclick = () =>
   guard(() => {
+    if (table.data) return returnToLineup()
     if (st.result || confirm('放弃当前对局并重新布阵？')) return practice('new')
   })
-$('shuffle').onclick = () => guard(() => practice('new'))
+let preset = 0
+$('shuffle').onclick = () =>
+  guard(() => {
+    if (!table.data) return practice('new')
+    const options = Object.entries(table.data.prompt.formations)
+    const [title, ranks] = options[preset++ % options.length]
+    map.slots.forEach((i, j) => (st.board[i] = me + ranks[j]))
+    selected = null
+    sound.cue('place')
+    render()
+    notice(title)
+  })
 $('save').onclick = () =>
   guard(() => {
     localStorage.setItem(formationKey, JSON.stringify(pieces()))
@@ -448,10 +562,10 @@ $('restore').onclick = () =>
       !Array.isArray(saved) ||
       saved.length !== 25 ||
       saved.slice().sort().join() !== pieces().sort().join() ||
-      saved.some((p, j) => valid(map.slots[j], 'A' + p))
+      saved.some((p, j) => valid(map.slots[j], me + p))
     )
       return notice('本机暂无可用阵型')
-    map.slots.forEach((i, j) => (st.board[i] = 'A' + saved[j]))
+    map.slots.forEach((i, j) => (st.board[i] = me + saved[j]))
     sound.cue('place', 0.75)
     selected = null
     render()
@@ -460,7 +574,7 @@ function trace(event) {
   if (!event) return
   selected = null
   render()
-  board.draw(st, null, legal, 'A', event, false)
+  board.draw(st, null, legal, me, event, false)
   const line = $('log').querySelector('[data-turn="' + event.turn + '"]')
   line?.classList.add('traced')
   $('hint').textContent =
@@ -484,6 +598,7 @@ $('log').onclick = (e) => {
 }
 $('last').onclick = () =>
   guard(async () => {
+    if (table.data?.replay_id) return location.assign(replayLink('junqi', table.data.replay_id))
     if (!lastRound.length) return trace(st.log[0])
     const saved = st
     selected = null
@@ -507,6 +622,7 @@ $('roster').onclick = (e) => {
   const target = e.target.closest('button.portrait')
   if (!target) return
   const side = target.parentElement.dataset.side
+  if (table.data) return table.choose(side)
   if (human) {
     if (setup && !busy) stage.open(side)
     return
@@ -523,7 +639,12 @@ document.addEventListener('keydown', (e) => {
   )
     return $('cancel').click()
   if (document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
-  if (!human && st && !e.target.closest('input,select,textarea') && !(e.key === ' ' && e.target.closest('button,a'))) {
+  if (
+    !human &&
+    st &&
+    !e.target.closest('input,select,textarea') &&
+    !(e.key === ' ' && e.target.closest('button,a'))
+  ) {
     const action = { ArrowLeft: 'prev', ArrowRight: 'next', ' ': 'toggle' }[e.key]
     if (action) {
       e.preventDefault()
@@ -559,7 +680,7 @@ $('guide').onclick = (e) => {
 
 function toolbar() {
   const arranging = replayOpening || !!layer() || st.phase === 'deploy'
-  sound.music(!st.result && (playing || (following && (status.running || status.busy))) ? (arranging ? 0.54 : 1) : 0)
+  sound.music(st, playing || (following && (status.running || status.busy)), arranging)
   const controllable = following && !status.spectator && !current.result
   $('toggle').textContent = controllable
     ? status.running
@@ -579,10 +700,11 @@ function toolbar() {
   $('toggle').classList.toggle('command', controllable && !status.running)
   $('toggle').disabled =
     (!controllable && !current.latest && !status.running) || (controllable && status.busy && !status.running)
-  $('first').disabled = $('prev').disabled = !st.turn
+  $('first').disabled = $('prev').disabled = st.turn <= (current.start || 0)
   $('next').disabled = st.turn >= current.latest && (!controllable || status.running || status.busy)
   $('latest').disabled = st.turn === current.latest && (following || replayId !== null)
   $('scrub').dataset.playing = String(!!playing)
+  $('scrub').min = current.start || 0
   $('scrub').max = current.latest
   if (!$('scrub').matches(':active')) $('scrub').value = st.turn
   $('scrub').disabled = !current.latest
@@ -596,10 +718,19 @@ async function sync() {
   status = Object.assign(viewing(raw), { ownerView })
   providers.setProfiles(status.profiles)
   current = status.matches.find((m) => m.id === status.id)
+  replayPlayers = current.roomSeats ? roomPlayers(current.roomSeats) : null
+  if (replayPlayers) {
+    status.ownerView = false
+    showMoves = true
+  }
 }
 let previousId, wasRunning
 async function show(turn, animate = false) {
-  const [frame] = await Promise.all([api(`frame?id=${current.id}&turn=${turn}`), rail.sync(api, status, current, turn)])
+  turn = Math.max(turn, current.start || 0)
+  const [frame] = await Promise.all([
+    api(`frame?id=${current.id}&turn=${turn}`),
+    !replayPlayers && rail.sync(api, status, current, turn),
+  ])
   if (previousId !== current.id) {
     dismissed = false
     opening = null
@@ -672,7 +803,6 @@ function play() {
   if (fromReview) render()
   playing = true
   $('phase').textContent = phaseText()
-  toolbar()
   const tick = async () => {
     if (!playing) return
     if (!busy) {
@@ -688,7 +818,8 @@ function play() {
     }
     if (playing) frameTimer = setTimeout(tick, 660 / speed)
   }
-  if (!fromReview && st.turn === 0 && st.phase === 'play') {
+  // Legacy replays have a complete opening board but no phase field.
+  if (!replayPlayers && !fromReview && st.turn === 0 && opening && st.phase !== 'deploy') {
     replayOpening = true
     render()
     finishTour = () => {
@@ -706,7 +837,10 @@ function play() {
       replayOpening = false
       section('mines', () => section('force', finishTour))
     }, phases.deploy(speed))
-  } else frameTimer = setTimeout(tick, 600 / speed)
+  } else {
+    toolbar()
+    frameTimer = setTimeout(tick, 600 / speed)
+  }
 }
 $('toggle').onclick = async () => {
   if (playing) {
@@ -740,7 +874,7 @@ $('toggle').onclick = async () => {
   })
 }
 $('watch').onclick = () => {
-  if (replayId !== null) return location.assign(localPath('/games/junqi'))
+  if (table.data || replayId !== null) return location.assign(localPath('/games/junqi'))
   if (human) {
     showMoves = false
     guard(watch)
@@ -752,7 +886,7 @@ $('next').onclick = () => (st.turn < current.latest ? seek(st.turn + 1, false, t
 $('latest').onclick = () => seek(current.latest, true)
 function updateScrub() {
   const slider = $('scrub')
-  slider.style.setProperty('--played', (+slider.value / (+slider.max || 1)) * 100 + '%')
+  slider.style.setProperty('--played', ((slider.value - slider.min) / (slider.max - slider.min || 1)) * 100 + '%')
   slider.setAttribute('aria-valuetext', '第 ' + slider.value + ' 步')
 }
 $('scrub').oninput = () => {
@@ -772,7 +906,8 @@ $('fast').onclick = () => {
 }
 $('speed').onclick = () =>
   guard(async () => {
-    if (following && !status.spectator && !current.result) await control('speed', { speed: nextSpeed(status.speed) })
+    if (following && !status.spectator && !current.result)
+      await control('speed', { speed: nextSpeed(status.speed) })
     else {
       speed = nextSpeed(speed)
       toolbar()
@@ -782,12 +917,12 @@ $('perspective').onchange = render
 $('usage').onclick = () =>
   guard(async () => {
     const { rows: calls } = await api('calls?id=' + current.id)
-    usage.open({ match: current, matches: status.matches, models: status.models, calls })
+    usage.open({ match: current, matches: status.matches.filter((m) => !m.roomSeats), models: status.models, calls })
   })
 const history = createMatchHistory({
   game: 'junqi',
   colors,
-  status: () => status,
+  status: () => table.data ? { ...status, spectator: true, id: table.data.replay_id } : status,
   act: async (action, target) => {
     if (busy) throw Error('请稍候')
     busy = true
@@ -895,7 +1030,11 @@ $('new-modal').onclick = (e) => {
 }
 async function poll() {
   if (!document.hidden && !busy && st) {
-    if (human && !setup && !st.result && !st.players.A.alive) await guard(() => practice('continue'))
+    if (table.data) {
+      refreshing = guard(table.poll)
+      await refreshing
+      refreshing = null
+    } else if (human && !setup && !st.result && !st.players.A.alive) await guard(() => practice('continue'))
     if (!human && replayId === null) {
       refreshing = guard(async () => {
         const previous = status
@@ -952,7 +1091,15 @@ async function poll() {
   const streaming = !human && following && status?.busy && status.ownerView
   const behind =
     !document.hidden && !human && following && current?.latest > st?.turn && performance.now() >= openingUntil
-  const interval = streaming ? 200 : !human && status?.running ? Math.min(360, 580 / status.speed) : 1200
+  const interval = table.data
+    ? table.data.state
+      ? 600
+      : 1050
+    : streaming
+      ? 200
+      : !human && status?.running
+        ? Math.min(360, 580 / status.speed)
+        : 1200
   pollTimer = setTimeout(poll, behind ? 75 : interval)
 }
 guard(async () => {
@@ -962,12 +1109,12 @@ guard(async () => {
     fetch('/api/hub/summary', { cache: 'no-store' })
       .then((r) => r.json())
       .then((data) => {
-        canLogin = !!data.can_login
+        canLogin = !!data.can_login && !data.account
         $('btn-login').hidden = human || !canLogin || !status.spectator
       })
       .catch(() => {})
   }
-  if (replayId === null && new URLSearchParams(location.search).has('play')) await openHuman()
+  if (replayId === null && (table.id || new URLSearchParams(location.search).has('play'))) await openHuman()
   else await watch(false)
   poll()
 })

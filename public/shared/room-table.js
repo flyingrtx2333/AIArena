@@ -1,0 +1,240 @@
+import { localPath } from '/shared/locale.js'
+import { escHtml as esc } from '/shared/providers-modal.js'
+import { roomPlayers, logo } from '/shared/room-players.js'
+
+const $ = (id) => document.getElementById(id)
+const params = new URLSearchParams(location.search)
+const invitation = new URLSearchParams(location.hash.slice(1)).get('invite')
+
+async function request(action, body = {}) {
+  const res = await fetch('/api/rooms', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, ...body }),
+    signal: AbortSignal.timeout(12000),
+  })
+  const result = await res.json()
+  if (res.status === 403) throw Object.assign(Error('邀请已失效或你已离开房间'), { expired: true })
+  if (!res.ok) throw Error(result.error || '房间操作失败')
+  return result
+}
+
+export function createRoomTable({
+  game,
+  guard,
+  notice,
+  update,
+  picker,
+  manage,
+  relation = (s, me) => (s === me ? '我' : ''),
+  startLabel = '开始游戏',
+  costLabel = '对局',
+  invitationText = (next) => '参加 ' + next.title,
+}) {
+  const url = localPath('/games/' + game)
+  const path = (id) => url + '?room=' + encodeURIComponent(id)
+  const wing = (s) => people[s].position
+  const panel = $('room-panel')
+  $('room-error').oncancel = () => location.replace(url)
+  let id = params.get('room'),
+    data,
+    people
+  function seatRow(s) {
+    const p = people[s]
+    const label = wing(s)
+    const ai = !p.human && data.owner
+    const tag = ai ? 'button' : 'div'
+    const subtitle = p.reserved
+      ? '等待好友加入'
+      : p.human
+        ? p.host
+          ? p.name === '房主'
+            ? '已入座'
+            : '房主'
+          : p.ready
+            ? '已准备'
+            : '未准备'
+        : p.detail
+    const info = `<${tag} class="seat-choice" ${ai ? `data-model="${s}" aria-haspopup="dialog" title="选择${label}模型"` : ''}>
+      <i style="background-image:url('/games/tetris/${p.art}.webp')"></i>
+      <span><b>${logo(p)}${esc(p.reserved ? '真人' : p.name)}${ai ? '<em>⌄</em>' : ''}</b>
+      <small title="${esc(subtitle)}">${esc(subtitle)}</small></span>
+    </${tag}>`
+    let buttons = ''
+    if (data.owner) {
+      if (p.host) buttons = '<button data-room="rename">改昵称</button>'
+      else if (ai) buttons = `<button data-room="reserve" aria-label="邀请真人加入${label}">邀请真人</button>`
+      else if (p.reserved)
+        buttons = `<button data-room="copy" aria-label="复制${label}邀请链接">复制链接</button><button data-room="cancel_invite" aria-label="${label}换回 AI">换回 AI</button>`
+      else buttons = `<button data-room="remove" aria-label="移出${label}玩家">移出</button>`
+    }
+    return `<div class="chair" data-side="${s}"><strong>${label}<small>${relation(s, data.me)}</small></strong>${info}<div class="seat-actions">${buttons}</div></div>`
+  }
+  function lobby() {
+    const sides = Object.keys(people)
+    if (data.invited) {
+      panel.innerHTML = `<form id="take-seat">
+        <h2>加入${esc(data.position)}</h2>
+        <p>${esc(data.host)} 邀请你${esc(invitationText(data, people))}</p>
+        <label>你的昵称<input name="name" required maxlength="12" autocomplete="off" placeholder="输入昵称" value="${esc(data.nickname)}"></label>
+        <button class="primary-action" id="room-go">确认加入</button></form>`
+      return
+    }
+    const players = Object.values(people)
+    const cloud = players.filter((p) => !p.human && p.model !== 'local').length
+    const disabled = data.owner && Object.values(data.models).some((k) => !Object.hasOwn(data.options, k))
+    const waiting = players.some((p) => p.human && !p.ready)
+    const pending = players.some((p) => p.reserved)
+    const title = disabled ? '请更换已停用模型' : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
+    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI</h2><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
+      ${
+        data.sizes?.length > 1
+          ? `<div class="room-sizes">${[...data.sizes]
+              .sort((a, b) => a - b)
+              .map((n) => `<button data-size="${n}" aria-pressed="${n === sides.length}">${n} 人</button>`)
+              .join('')}</div>`
+          : ''
+      }
+      <div class="chairs">${sides.map(seatRow).join('')}</div>
+      <input hidden readonly aria-label="邀请链接" id="room-link">
+      ${cloud ? `<p>${cloud} 位云端 AI · ${costLabel}会产生 API 费用</p>` : ''}
+      <button id="room-go" class="primary-action" data-room="${data.owner ? 'start' : 'ready'}" ${data.owner && (waiting || disabled) ? 'disabled' : ''}>${data.owner ? title : people[data.me].ready ? '取消准备' : '准备'}</button>`
+  }
+  async function apply(next) {
+    if (next.unchanged) return
+    if (next.left) return location.replace(url)
+    if (next.game !== game) throw Error('请使用对应游戏的邀请链接')
+    const old = data
+    data = next
+    id = next.id || id
+    if (next.invited) data.me = next.seat
+    else if (!old || old.invited) window.history.replaceState(null, '', path(id))
+    people = roomPlayers(next.seats)
+    if (old?.ticket !== next.ticket) picker.close()
+    panel.hidden = !!next.state
+    if (!panel.hidden) {
+      const scroll = panel.querySelector('.chairs')?.scrollTop || 0
+      const editor = panel.querySelector('#rename-seat')
+      lobby()
+      const list = panel.querySelector('.chairs')
+      if (list) list.scrollTop = scroll
+      if (editor && next.owner && next.me === old.me && people[next.me].name === old.seats[old.me].name) {
+        panel.querySelector('[data-side="' + next.me + '"]').replaceChildren(editor)
+        editor.elements.name.focus({ preventScroll: true })
+      }
+    }
+    await update(next, old)
+  }
+  async function enter() {
+    let index
+    if (!id) {
+      index = await request('index', { game })
+      id = index.owner ? index.rooms.find((r) => r.game === game && r.host !== false)?.id : index.joined
+      if (!id && !index.owner) return false
+    }
+    if (id) await poll()
+    else await apply(await request('create', { game, size: index.games[game].sizes[0], name: '房主' }))
+    return true
+  }
+  async function poll() {
+    if (!id || data?.invited) return
+    try {
+      await apply(await request('read', { id, invite: invitation, seen: data?.stamp }))
+    } catch (e) {
+      if (!e.expired) throw e
+      id = null
+      picker.close()
+      $('room-error').querySelector('p').textContent = e.message
+      $('room-error').showModal()
+    }
+  }
+  async function send(action, extras = {}) {
+    await apply(await request(action, { id, ticket: data.ticket, ...extras }))
+  }
+  function choose(s) {
+    if (!data.owner || !data.models?.[s]) return
+    const ticket = data.ticket
+    const set = (model, all = false) => {
+      if (data.ticket !== ticket) return notice('座位已变化，请重新选择')
+      guard(() => send('model', { seat: s, model, all, ticket }))
+    }
+    picker.open({
+      title: '选择' + wing(s) + '选手',
+      seatActions: [
+        { label: '我坐' + wing(s), run: () => guard(() => send('swap', { seat: s, ticket })) },
+        { label: '邀请真人', run: () => guard(() => send('reserve', { seat: s, ticket })) },
+      ],
+      current: data.models[s],
+      models: data.options,
+      pick: set,
+      pickAll: Object.keys(data.models).length > 1 ? (k) => set(k, true) : null,
+      applyAllLabel: '应用到全部 AI',
+      onManage: data.canManageModels ? manage : null,
+    })
+  }
+  async function copy(seat) {
+    const url = (data.origin || location.origin) + path(id) + '#invite=' + data.invites[seat]
+    try {
+      await navigator.clipboard.writeText(url)
+      notice(wing(seat) + '邀请链接已复制')
+    } catch {
+      const input = $('room-link')
+      if (input) {
+        input.hidden = false
+        input.value = url
+        input.select()
+      }
+    }
+  }
+  panel.onclick = (e) => {
+    const btn = e.target.closest('button')
+    if (!btn) return
+    if (btn.dataset.size) {
+      if (+btn.dataset.size !== Object.keys(people).length) guard(() => send('size', { size: +btn.dataset.size }))
+      return
+    }
+    if (btn.dataset.model) return choose(btn.dataset.model)
+    const action = btn.dataset.room
+    if (!action) return
+    const seat = btn.closest('[data-side]')?.dataset.side
+    if (action === 'copy') return copy(seat)
+    if (action === 'rename') {
+      const chair = btn.closest('.chair')
+      const editor = document.createElement('form')
+      editor.id = 'rename-seat'
+      editor.innerHTML = `<input name="name" value="${esc(people[data.me].name)}" maxlength="12" aria-label="你的昵称" required><button>保存</button><button type="button">取消</button>`
+      editor.querySelector('button[type=button]').onclick = lobby
+      editor.onkeydown = (event) => {
+        if (event.key === 'Escape') lobby()
+      }
+      chair.replaceChildren(editor)
+      editor.elements.name.select()
+      return
+    }
+    if (action === 'close' && !confirm('解散房间并使全部邀请失效？')) return
+    if (action === 'remove' && !confirm('移出' + people[seat].name + '并换回 AI？')) return
+    guard(() => send(action, { seat, ticket: data.ticket, ready: !people[data.me].ready }))
+  }
+  panel.onsubmit = (e) => {
+    e.preventDefault()
+    const name = e.target.elements.name.value
+    if (e.target.id === 'rename-seat') return guard(() => send('rename', { name }))
+    guard(() => send('join', { invite: invitation, name, seat: data.seat }))
+  }
+  return {
+    enter,
+    poll,
+    choose,
+    send,
+    get people() {
+      return people
+    },
+    get data() {
+      return data
+    },
+    get id() {
+      return id
+    },
+    act: (choice, text = '') => send('act', { choice, text, ticket: data.prompt.ticket }),
+  }
+}

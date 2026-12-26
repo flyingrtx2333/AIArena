@@ -1,0 +1,91 @@
+/* Seat assignment replaces the native right-hand inspector while assembling a match. */
+#room-panel { grid-column:1/-1; min-width:0; }
+.room-top,.chair,.seat-choice,.seat-choice b { display:flex; align-items:center; }
+.room-top,.chair { justify-content:space-between; gap:12px; }
+.room-top { margin-bottom:10px; }
+.room-top button { color:var(--secondary); font-size:13px; }
+.chair { min-height:78px; border-top:1px solid var(--rule); }
+.chair strong { font-size:14px; color:var(--tint); white-space:nowrap; }
+.chair small { display:block; margin-top:4px; color:var(--secondary); font:400 12px/1.35 var(--font); }
+.chair strong small { text-align:center; }
+.seat-choice { gap:9px; flex:1; min-width:0; justify-content:flex-start; text-align:left; padding:4px; border-radius:10px; }
+button.seat-choice:hover { background:var(--hover); }
+.seat-choice i { flex:none; width:43px; height:43px; border-radius:50%; background-color:var(--hover); background-size:330% auto; background-position:1.5% 0; border:1px solid var(--rule); }
+.seat-choice span { min-width:0; }
+.seat-choice small { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.seat-choice b { font:650 15px/1.3 var(--font); gap:6px; overflow-wrap:anywhere; }
+.seat-choice em { font:700 15px/1 var(--font); color:var(--secondary); }
+.seat-choice svg { width:17px; height:17px; flex:none; }
+.seat-actions { display:grid; gap:3px; }
+.seat-actions button { border:1px solid var(--rule); background:var(--hover); border-radius:8px; min-height:33px; font-size:13px; padding:0 10px; }
+.seat-actions button+button { border:0; background:none; color:var(--secondary); min-height:28px; font-size:12px; }
+#room-panel p { font-size:13px; color:var(--secondary); margin:10px 0; }
+#room-panel input { width:100%; margin:10px 0; height:42px; color:white; border:1px solid var(--rule); border-radius:8px; background:#091a47; padding:0 12px; font-size:16px; }
+#room-go { width:100%; margin-top:15px; min-height:49px; border-radius:9px; font-weight:750; font-size:17px; color:#442b16; background:linear-gradient(110deg,#ffe49a,#ffefbb 50%,#ffce65); box-shadow:0 3px #c7913f; }
+#room-go:enabled:hover { color:#291b05; filter:brightness(1.08); }
+#room-error a { display:block; padding:12px; }
+@media(max-width:640px),(max-height:650px) {
+  .chair { min-height:58px; gap:8px; }
+  .seat-choice i { width:35px; height:35px; }
+  .seat-choice b { font-size:14px; }
+  .chair small { margin-top:2px; }
+  .room-top { margin-bottom:3px; }
+  .room-top h2 { font-size:19px; }
+  #room-go { margin-top:8px; min-height:41px; font-size:16px; }
+  #room-panel p { margin:6px 0; }
+}
+@media(max-width:400px) {
+
+  .seat-actions button { padding:0 7px; }
+}
+
+#rename-seat,.mp-seat-actions { display:flex; gap:10px; align-items:center; }
+#rename-seat { width:100%; }
+#rename-seat button { white-space:nowrap; }
+#rename-seat input { min-width:0; }
+.mp-seat-actions { padding:10px 16px; border-bottom:1px solid var(--line); }
+.mp-seat-actions button { flex:1; }
+.seat-choice svg.model-logo { stroke:none; fill:currentColor; }
+@media(max-width:480px) {
+  #shared-model-picker { padding:10px; }
+  #shared-model-picker .mp-foot { flex-wrap:wrap; padding:8px; gap:5px; }
+  #shared-model-picker .mp-foot .ar-btn { padding:7px 9px; font-size:12px; }
+}
+
+#room-panel[hidden],#room-panel [hidden] { display:none }
+#room-panel h2 { font-size:19px; margin:0; font-weight:700 }
+#room-panel .room-sizes { display:flex; gap:3px; padding:3px; background:var(--hover); border-radius:10px; margin-bottom:9px; flex:none }
+#room-panel .room-sizes button { flex:1; border-radius:8px; color:var(--secondary); padding:7px 0; font:600 14px/1.3 var(--font) }
+#room-panel .room-sizes button[aria-pressed=true] { color:var(--tint); background:var(--hover); box-shadow:0 1px 4px #0001 }
+#room-panel .chair { min-width:0 }
+#room-panel .seat-actions button { white-space:nowrap }
+#room-panel .seat-choice b { min-width:0; line-height:1.3 }
+#room-panel .seat-choice i { background-repeat:no-repeat }
+#room-panel .seat-choice em { margin-left:auto }
+#room-panel .seat-choice span { flex:1; overflow:hidden }
+#room-panel .seat-choice small { text-align:left }
+#room-panel .room-top { flex:none }
+#room-panel .room-top button { padding:7px 0 }
+#room-panel #room-go { flex:none }
+#room-panel #room-go:disabled { opacity:.57; cursor:not-allowed }
+#room-panel #take-seat { margin:auto 0; padding-block:12px }
+#room-panel #take-seat label { display:block; margin-top:18px }
+#room-panel #room-link { flex:none }
+body[data-room] #room-panel:not([hidden]) { display:flex; flex-direction:column; flex:1; min-height:0; padding:16px 0 20px; overflow-y:auto }
+body[data-room] .chairs { overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; flex:1; min-height:92px }
+body[data-room] .chair { gap:8px; min-height:70px }
+body[data-room] .chair strong { font-size:13px; min-width:30px; text-align:center }
+body[data-room] .seat-choice i { width:38px; height:38px }
+body[data-room] .seat-choice b { font-size:14px; gap:4px }
+body[data-room] .seat-actions button { font-size:12px; padding:0 8px }
+body[data-room] #room-panel input { color:inherit; background:var(--hover); box-sizing:border-box }
+#room-error { color:#eee; background:#151821; border:1px solid #ffffff30; border-radius:16px; padding:22px; text-align:center }
+#room-error::backdrop { background:#010512aa }
+#room-error a { color:#efc884 }
+@media(max-width:650px),(max-height:680px) {
+  body[data-room] #room-panel:not([hidden]) { padding:8px 0 13px }
+  body[data-room] .chair { min-height:59px }
+  body[data-room] .room-top { margin-bottom:4px }
+  #room-panel h2 { font-size:17px }
+  #room-panel .room-sizes button { padding:5px 0 }
+}

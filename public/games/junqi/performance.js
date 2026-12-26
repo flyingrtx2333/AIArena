@@ -10,7 +10,7 @@ export function idleCue() {
 
 // Trigger gestures when the piece lands. Only the public, completed move can
 // drive speech, never an owner's live stream or a future step in a replay.
-export function junqiCue(state, seat, start) {
+export function junqiCue(state, seat, start, positions = corners) {
   const cue = idleCue()
   const player = state.players[seat]
   const event = state.log[0]
@@ -36,12 +36,12 @@ export function junqiCue(state, seat, start) {
   } else if (defending) cue.effect = 'block'
   const target = moving ? event.enemy : event.seat
   if (target) {
-    const [x, y] = corners[seat]
-    const [tx, ty] = corners[target]
+    const [x, y] = positions[seat]
+    const [tx, ty] = positions[target]
     cue.sight = [tx === x ? 0.1 : 0.83, (ty - y) * 0.32]
   }
   if (start != null && event.report?.text) {
-    const line = dialogue(event.report.text, 2.6)
+    const line = dialogue(event.report.quip || event.report.text, 2.6)
     if (moving) cue.line = line
     else if (player.alive) cue.reply = line
   }

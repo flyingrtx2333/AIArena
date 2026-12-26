@@ -20,7 +20,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import gallery, pages as arena_pages, usage_audit
+from games import gallery, pages as arena_pages, rooms, usage_audit
 from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
@@ -47,6 +47,16 @@ lock = threading.Condition()
 ai = Inference()
 status = {"running": False, "busy": False, "phase": "", "error": "", "speed": 1}
 default = {"models": {c: "local" for c in IDS}, "limit": 72}
+
+
+def meter_room(game, model, record):
+    usage = record.get("usage") or {}
+    counts = {key + "_tokens": usage.get(key, record.get(key + "_tokens"))
+              for key in ("input", "output", "cached", "reasoning")}
+    usage_audit.record_extra(archive.db, lock, game, model, counts, record["seconds"], bool(record["failed"]))
+
+
+private_rooms = rooms.Rooms(rooms.path(), meter_room)
 
 
 def usage_rows(db, params, *, orbit=False):
@@ -438,6 +448,11 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 404)
         return self.do_GET()
 
+    def junqi_records(self, role, mid=None, turn=None):
+        member = None if role == "owner" else self.server.players.profile(self.server.access, self)
+        actor = "owner" if role == "owner" else member["id"] if member else None
+        return private_rooms.junqi_history(self, actor, mid, turn)
+
     def do_GET(self):
         access = self.server.access
         role = access.role(self)
@@ -514,6 +529,10 @@ class HTTP(BaseHTTPRequestHandler):
             member = None if account else self.server.players.profile(access, self)
             if member:
                 account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
+            can_host = role == "owner" or bool(member)
+            # Personal games are visible here, never in the public leaderboard.
+            actor = "owner" if role == "owner" else member["id"] if member else None
+            archives["junqi"] = archives["junqi"] + private_rooms.junqi_history(self, actor)
             return self.send(
                 {
                     "catalog": games.CATALOG,
@@ -522,6 +541,9 @@ class HTTP(BaseHTTPRequestHandler):
                     "highlights": [film["src"] for film in films],
                     "highlight": next((film["src"] for film in films if film["id"] == "tetris-01-05"), None),
                     "can_login": access.audience(self) == "login",
+                    "roomGames": list(rooms.GAMES),
+                    "joinedRooms": {} if can_host else private_rooms.joined_rooms(self),
+                    "canCreateRooms": can_host,
                     "account": account,
                     "mailReady": bool(self.server.players.mail.config),
                     "models": MODELS.copy() if role == "owner" else {},
@@ -546,11 +568,24 @@ class HTTP(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in ARENAS:
             mgr = ARENAS[parts[2]].manager
             if parts[3] == "status":
-                return self.send(viewer_status(mgr.status_payload(include_models=True), role))
+                data = viewer_status(mgr.status_payload(include_models=True), role)
+                if parts[2] == "junqi":
+                    data["matches"] = sorted(
+                        data["matches"] + self.junqi_records(role),
+                        key=lambda m: m["created"], reverse=True,
+                    )
+                if data["spectator"] and parts[2] in rooms.GAMES:
+                    member = self.server.players.profile(access, self)
+                    data["canCreateRooms"] = bool(member)
+                    data["joinedRoom"] = None if member else private_rooms.joined(self, parts[2])
+                return self.send(data)
             if parts[3] == "frame":
                 try:
                     params = parse_qs(url.query)
-                    return self.send(mgr.frame(int(params["id"][0]), int(params["turn"][0])))
+                    mid, turn = int(params["id"][0]), int(params["turn"][0])
+                    if parts[2] == "junqi" and mid < 0:
+                        return self.send(self.junqi_records(role, mid, turn))
+                    return self.send(mgr.frame(mid, turn))
                 except (ValueError, KeyError, OverflowError):
                     return self.send({}, 404)
             if parts[3] != "calls":
@@ -640,6 +675,19 @@ class HTTP(BaseHTTPRequestHandler):
         if not path.is_relative_to(root) or not path.is_file():
             return self.send({}, 404)
         if page:
+            if page[1] == "/history":
+                records = self.junqi_records(role)
+
+                def personal_matches(game, **filters):
+                    rows = page_matches(game, **filters)
+                    if game != "junqi":
+                        return rows
+                    return rows + gallery.recent_matches({game: records}, limit=None)
+
+                return self.send(
+                    arena_pages.render(*page, url.query, personal_matches),
+                    mime="text/html; charset=utf-8", cache="private, no-store",
+                )
             return self.send(arena_pages.render(*page, url.query, page_matches), mime="text/html; charset=utf-8")
         self.send(
             path.read_bytes(),
@@ -655,7 +703,7 @@ class HTTP(BaseHTTPRequestHandler):
         if session:
             if access.audience(self) != "login":
                 return self.send({}, 403)
-        elif self.path == "/api/games/junqi/practice":
+        elif self.path in ("/api/games/junqi/practice", "/api/rooms"):
             if access.role(self) == "deny":
                 return self.send({}, 403)
         elif self.path not in (
@@ -679,6 +727,14 @@ class HTTP(BaseHTTPRequestHandler):
                 except members.Limit as exc:
                     return self.send({"error": str(exc), "retry": exc.retry}, 429)
                 return self.send(result, code, cookie=cookie)
+            if self.path == "/api/rooms":
+                try:
+                    result, cookie = private_rooms.request(
+                        self, access.role(self), body, self.server.players.profile(access, self)
+                    )
+                except PermissionError:
+                    return self.send({"error": "无法进入房间，请检查邀请或重新登录"}, 403)
+                return self.send(result, cookie=cookie)
             if self.path in ("/api/login", "/api/account"):
                 code, result, cookie = access.authenticate(
                     self, body, change=self.path == "/api/account"

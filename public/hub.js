@@ -62,6 +62,13 @@ function selectGame(index, animate = true) {
   if (!len) return
   activeIdx = (index + len) % len
   const g = summary.catalog[activeIdx]
+  const rooms = byId('btn-rooms')
+  const joined = summary.joinedRooms?.[g.id]
+  rooms.hidden = !joined && (!summary.canCreateRooms || !summary.roomGames?.includes(g.id))
+  const label = joined ? '返回对局' : '真人 VS AI'
+  rooms.onclick = () => location.assign(localPath(g.route + (joined ? '?room=' + encodeURIComponent(joined) : '?play')))
+  rooms.title = rooms.querySelector('span').textContent = label
+  rooms.setAttribute('aria-label',label)
   const live = summary.live[g.id] || {}
   const locked = g.status !== 'live' || !g.route
   const archived = summary.spectator && !live.running && summary.recent?.find(m => m.game === g.id)
@@ -74,7 +81,7 @@ function selectGame(index, animate = true) {
   alignSelection(animate)
   byId('hero-title').textContent = g.title
   byId('tele-state').textContent = locked ? '即将推出' : demo ? '本地演示' : play ? '可试玩' : live.running ? '对战进行中'
-    : archived ? `最新完赛 #${archived.id}` : summary.spectator ? '暂无比赛' : '已就绪'
+    : archived ? (archived.id < 0 ? '真人局回放' : `最新完赛 #${archived.id}`) : summary.spectator ? '暂无比赛' : '已就绪'
   byId('tele-players').textContent = g.players
   byId('tele-matches').textContent = locked || demo ? '' : `${live.matches || 0} 场`
   byId('btn-hero-lb').hidden = false
@@ -349,7 +356,7 @@ async function load() {
   updateModelPill()
   mountGallery(summary, updateMotion)
   if (location.search === '?login=junqi' && summary.can_login) {
-    if (!summary.spectator && !summary.account?.setup) return location.replace(localPath('/games/junqi'))
+    if (summary.canCreateRooms && !summary.account?.setup) return location.replace(localPath('/games/junqi'))
     byId('account').click()
   }
   for (const id of ['btn-leaderboard', 'btn-hero-lb']) byId(id).disabled = false

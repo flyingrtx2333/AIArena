@@ -50,11 +50,13 @@ def search(rows, query, games):
         return []
     results = []
     for row in rows:
-        number = str(row["id"])
+        number = str(abs(row["id"]))
         if numbers and number not in numbers:
             continue
         if words:
             haystack = " ".join((games[row["game"]], *map(model_terms, row["players"])))
+            if row["id"] < 0:
+                haystack += " 真人局"
             if not all(word == number or word in haystack for word in words):
                 continue
         results.append(row)
@@ -90,6 +92,7 @@ def _player(name, count, english):
 
 def _row(row, title, prefix, english):
     game, mid, players = row["game"], row["id"], row["players"]
+    badge = f"#{mid}" if mid > 0 else ("Private" if english else "真人局")
     if len(players) == 2:
         lineup = "<em>VS</em>".join(_player(p, 1, english) for p in players)
     else:
@@ -102,7 +105,7 @@ def _row(row, title, prefix, english):
     suffix = unit[1] + ("s" if turns != 1 else "") if english else unit[0]
     watch = "Replay" if english else "回放"
     return f"""<a class="record" href="{prefix}/games/{game}?match={mid}&amp;replay">
-      <span class="game"><i data-icon="{game}"></i>{escape(title)} <small>#{mid}</small></span>
+      <span class="game"><i data-icon="{game}"></i>{escape(title)} <small>{badge}</small></span>
       <span class="lineup" translate="no">{lineup}</span>
       <span class="turns">{turns} {suffix}</span>
       <time datetime="{played.isoformat()}">{played:%Y-%m-%d %H:%M} UTC</time>

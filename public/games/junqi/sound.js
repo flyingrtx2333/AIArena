@@ -1,5 +1,31 @@
 const storage = 'arena.junqi.sound'
-const clips = ['deploy', 'march', 'pick', 'place', 'clash', 'flag', 'victory', 'defeat']
+const clips = [
+  'deploy', 'march', 'pick', 'slide', 'place', 'rail', 'shelter',
+  'capture', 'rebuff', 'clash', 'blast', 'mine', 'defuse',
+  'warning', 'flag', 'victory', 'defeat',
+]
+
+function score(state, arranging) {
+  if (arranging) return 'council'
+  const exposed = Object.values(state.players).some((p) => !p.alive || p.revealed)
+  return exposed || state.turn >= state.max_turns * 0.75 ? 'siege' : 'strategy'
+}
+
+// Full replay frames include hidden ranks. Only a public flag reveal can
+// identify a fallen commander when watching through another army's eyes.
+export function combatCue(event, before, viewer) {
+  const visible = (i) => (!viewer || before[i][0] === viewer ? before[i].slice(1) : '')
+  const attacker = visible(event.path[0])
+  const defender = visible(event.path.at(-1))
+  const trade = event.outcome === '同归于尽'
+  const lost = event.outcome === '失利'
+  const general = ((trade || lost) && attacker === '军长') || (!lost && defender === '军长')
+  const officer = event.reveal.length ? '司令' : general ? '军长' : ''
+  let impact = trade ? 'clash' : lost ? 'rebuff' : 'capture'
+  if (attacker === '炸弹' || defender === '炸弹') impact = 'blast'
+  else if (defender === '地雷') impact = event.outcome === '攻克' ? 'defuse' : 'mine'
+  return { impact, officer }
+}
 
 export function createSound() {
   const $ = (id) => document.getElementById(id)
@@ -26,9 +52,10 @@ export function createSound() {
     emphasis,
     effectsBus,
     track,
-    origin,
-    offset = 0,
-    generation = 0
+    theme = 'strategy',
+    paused,
+    generation = 0,
+    signalUntil = 0
   let level = 0,
     preview = false,
     away = false
@@ -79,22 +106,33 @@ export function createSound() {
     if (!ready() || !prefs.effects) clear()
     const gain = ready() ? volume() : 0
     musicBus.gain.setTargetAtTime(gain, now, gain ? 0.14 : 0.035)
-    // Leave room for the four seats during setup, then open up the score.
-    tone.frequency.setTargetAtTime(level > 0 && level < 1 ? 2400 : 18000, now, 0.19)
+    tone.frequency.setTargetAtTime(theme === 'council' ? 8200 : 18000, now, 0.19)
     if (!gain && track) {
-      offset = (now - origin) % track.buffer.duration
-      track.stop(now + 0.12)
+      paused = { name: track.name, offset: (now - track.origin) % track.source.buffer.duration }
+      track.source.stop(now + 0.12)
       track = null
     }
-    if (!gain || track) return
-    const buffer = await load('strategy')
-    if (!buffer || track || !ready() || !volume()) return
-    track = ctx.createBufferSource()
-    track.buffer = buffer
-    track.loop = true
-    track.connect(musicBus)
-    origin = ctx.currentTime - offset
-    track.start(ctx.currentTime, offset)
+    if (!gain || track?.name === theme) return
+    const name = theme
+    const buffer = await load(name)
+    if (!buffer || name !== theme || track?.name === name || !ready() || !volume()) return
+    // Keep the current phrase audible until the next score has decoded.
+    const at = ctx.currentTime
+    const source = ctx.createBufferSource()
+    const fade = ctx.createGain()
+    source.buffer = buffer
+    source.loop = true
+    source.connect(fade).connect(musicBus)
+    if (track) {
+      track.fade.gain.setTargetAtTime(0, at, 0.28)
+      track.source.stop(at + 1.4)
+      fade.gain.setValueAtTime(0, at)
+      fade.gain.setTargetAtTime(1, at, 0.36)
+    }
+    const offset = paused?.name === name ? paused.offset : 0
+    paused = null
+    track = { name, source, fade, origin: at - offset }
+    source.start(at, offset)
   }
 
   function unlock() {
@@ -133,6 +171,7 @@ export function createSound() {
 
   function clear() {
     generation++
+    signalUntil = 0
     for (const voice of voices) voice.stop()
     voices.clear()
     if (emphasis) {
@@ -149,7 +188,7 @@ export function createSound() {
     emphasis.gain.setTargetAtTime(1, now + seconds, 0.21)
   }
 
-  async function cue(name, gain = 1, rate = 1, pan = 0, delay = 0) {
+  async function cue(name, gain = 1, rate = 1, pan = 0, delay = 0, fadeAt = 0) {
     if (!ready() || !prefs.effects) return
     const at = ctx.currentTime + delay,
       token = generation
@@ -168,11 +207,16 @@ export function createSound() {
     } else amp.connect(effectsBus)
     voices.add(voice)
     voice.onended = () => voices.delete(voice)
-    voice.start(Math.max(at, ctx.currentTime))
+    const start = Math.max(at, ctx.currentTime)
+    if (fadeAt) amp.gain.setTargetAtTime(0, start + fadeAt, 0.03)
+    voice.start(start)
   }
 
-  function music(next) {
-    if (level === next) return
+  function music(state, running, arranging) {
+    const name = score(state, arranging)
+    const next = !running || state.result ? 0 : arranging ? 0.78 : 0.7
+    if (level === next && theme === name) return
+    theme = name
     level = next
     if (level && !ctx) unlock()
     mix()
@@ -241,29 +285,62 @@ export function createSound() {
   paint()
 
   function travel(event, points, ms) {
-    if (ms < 130) return
+    if (ms < 90) return
     const path = event.path
-    const ticks = Math.min(3, path.length - 1, Math.floor(ms / 100))
-    for (let i = 0; i < ticks; i++) {
-      const station = path[Math.floor((i * (path.length - 1)) / ticks)]
-      cue('pick', i ? 0.2 : 0.42, 1.24 + i * 0.12, points[station][0] / 14, (ms * i) / ticks / 1000)
+    const gain = ctx?.currentTime < signalUntil ? 0.45 : 1
+    const pan = points[path[0]][0] / 14
+    if (path.length > 2 && ms >= 180) {
+      cue('rail', 0.38 * gain, Math.min(1.9, 390 / ms), pan)
     }
+    cue('slide', 0.21 * gain, Math.max(0.8, 165 / ms), pan, Math.max(0, ms - 190) / 1000)
   }
 
-  function land(state, points, viewer) {
+  function land(state, map, viewer, before, duration) {
+    if (!ready() || !prefs.effects) return
     const event = state.log[0]
-    const pan = points[event.path.at(-1)][0] / 14
-    const trade = event.outcome === '同归于尽'
-    cue('place', 0.95, event.enemy ? 0.88 : 1 + ((state.turn % 3) - 1) * 0.045, pan)
-    if (event.enemy) duck(0.19)
-    if (event.enemy) cue('clash', trade ? 1 : 0.78, trade ? 0.72 : event.outcome === '失利' ? 0.86 : 1.06, pan, 0.025)
+    const dst = event.path.at(-1)
+    const pan = map.points[dst][0] / 14
+    const fast = duration < 180
+    const rate = 1 + ((state.turn % 3) - 1) * 0.055
+    const gain = ctx.currentTime < signalUntil ? 0.42 : 1
+    const { impact, officer } = event.enemy ? combatCue(event, before, viewer) : {}
+    // Leave the trigger click before a mine, and clear the blast tail for the first drum.
+    let delay = ({ blast: 0.25, mine: 0.34, rebuff: 0.36 })[impact] ?? (fast ? 0.09 : 0.18)
+    if (!impact) {
+      cue('place', gain, rate, pan)
+      if (map.camps.includes(dst)) cue('shelter', 0.36 * gain, 1, pan, 0.055)
+    } else if (impact === 'rebuff') {
+      cue('place', gain, 0.76, pan)
+      cue('rebuff', (fast ? 0.31 : 0.43) * gain, rate * (fast ? 1.21 : 1), pan, 0.045, officer ? 0.25 : 0)
+    } else if (impact === 'defuse') {
+      cue('defuse', gain, 1, pan)
+      cue('shelter', 0.4 * gain, 1.3, pan, 0.11)
+    } else {
+      const strength = { capture: 0.86, clash: 1, blast: 0.52, mine: 0.66 }
+      cue(impact, strength[impact] * gain, rate, pan, 0, officer ? delay - 0.08 : 0)
+    }
+
+    // Let the hit land first, then the two drum strokes, then the bugle.
+    // A double knockout still gets only one signal. Keep it audible at 2×/4×.
+    if (officer) {
+      const commander = officer === '司令'
+      cue('warning', commander ? 0.59 : 0.5, commander ? 1 : 1.17, 0, delay)
+      delay += commander ? 0.39 : 0.34
+    }
+    if (event.reveal.length || (event.outcome === '夺旗' && !state.result)) {
+      cue('flag', 0.41, fast ? 1.18 : 1, 0, delay, fast ? 0.37 : 0.49)
+      delay += fast ? 0.45 : 0.57
+    }
     if (state.result) {
       const won = !viewer || state.winner?.split(',').includes(viewer)
-      cue(!state.winner ? 'flag' : won ? 'victory' : 'defeat', 0.84, 1, 0, 0.24)
-    } else if (Object.keys(event.out).length) {
-      cue('flag', 0.8, 0.82, pan, 0.12)
-      cue('victory', 0.63, 1.14, pan, 0.25)
-    } else if (event.reveal.length) cue('flag', 0.7, 1.12, pan, 0.12)
+      cue(!state.winner ? 'march' : won ? 'victory' : 'defeat', 0.62, 1, 0, delay + 0.12)
+    } else if (Object.keys(event.out).length && event.outcome !== '夺旗') {
+      cue('defeat', 0.4, 1.2, 0, delay)
+    }
+    if (officer || event.outcome === '夺旗') {
+      signalUntil = ctx.currentTime + delay
+      duck(delay)
+    } else if (impact && gain === 1) duck(impact === 'blast' ? 0.35 : 0.16)
   }
   return { music, travel, land, cue, clear, duck }
 }

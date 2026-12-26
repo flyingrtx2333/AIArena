@@ -69,7 +69,7 @@ export function createPhases(board, sound, reduced) {
     const duration = 1180 / Math.max(1, speed)
     banner('start', '开战', names[st.active] + '军先行', duration)
     sound.duck(duration / 2100)
-    sound.cue('march', 0.87, 0.87 * Math.min(1.45, Math.max(1, speed)))
+    sound.cue('march', 0.65, Math.min(1.35, Math.max(1, speed)))
     if (!reduced.matches) {
       for (const piece of board.querySelectorAll('.cell .piece')) {
         const row = Math.floor((Number(piece.parentElement.dataset.index) % 30) / 5)
@@ -107,9 +107,6 @@ export function createPhases(board, sound, reduced) {
       duration,
       color,
     )
-    if (!highlights.length && !last.enemy && speed < 2) {
-      sound.cue('pick', 0.29, 1.38, { A: 0, B: -0.36, C: 0, D: 0.36 }[st.active], 0.13)
-    }
   }
 
   return { clear, deploy, ready, start, turn }

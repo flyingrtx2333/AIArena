@@ -8,6 +8,7 @@
     <link rel="icon" href="/mark.svg" />
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/games/junqi/game.css" />
+    <link rel="stylesheet" href="/shared/room-table.css" />
   </head>
   <body data-mode="watch">
     <header>
@@ -18,10 +19,10 @@
       <span class="seal">四暗</span>
       <nav aria-label="对局管理">
         <!--locale-->
-        <button id="human" aria-label="亲自上场" title="亲自上场" hidden>
+        <button id="human" aria-label="真人 VS AI" title="真人 VS AI" hidden>
           <svg viewBox="0 0 24 24">
             <path d="M7 5h10q3 0 4 6l1 6q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-6q1-6 4-6Z M6 11h4m-2-2v4m7-1h.1m2-2h.1" /></svg
-          >亲自上场
+          >真人 VS AI
         </button>
         <button id="watch" aria-label="返回观战" title="返回观战" hidden>
           <svg viewBox="0 0 24 24">
@@ -29,6 +30,7 @@
             <circle cx="12" cy="12" r="3.5" /></svg
           >返回观战
         </button>
+        <button id="room-reset" hidden>返回选人</button>
         <button id="cast-btn" hidden aria-label="更换我的形象" title="更换我的形象">
           <svg viewBox="0 0 24 24"><path d="M3 4l6 3q3-1 6 0l6-3-1 8a8 8 0 0 1-16 0zM8 12v1m8-1v1M10 16q2 2 4 0" /></svg
           >换形象
@@ -55,11 +57,11 @@
         <button id="btn-matches" aria-label="历史对局" title="历史对局">
           <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg>历史对局
         </button>
-        <button id="btn-login" hidden title="站主登录" aria-label="站主登录">
+        <button id="btn-login" hidden title="登录 / 注册" aria-label="登录 / 注册">
           <svg viewBox="0 0 24 24">
             <circle cx="12" cy="7" r="4" />
             <path d="M4 21v-2a8 7 0 0 1 16 0v2" /></svg
-          >站主登录
+          >登录 / 注册
         </button>
         <button id="btn-sound" aria-label="声音设置" title="声音设置" aria-controls="sound-panel" aria-expanded="false">
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -99,6 +101,7 @@
         </section>
       </div>
       <aside aria-label="对局操作">
+        <section id="room-panel" hidden></section>
         <section id="situation">
           <div id="spotlight">
             <div id="lead-art" aria-hidden="true"></div>
@@ -209,6 +212,7 @@
         <button id="latest" title="跳至最新一步">最新</button>
       </div>
     </footer>
+    <dialog id="room-error"><p></p><a href="/games/junqi">返回观战</a></dialog>
     <dialog id="notes" aria-labelledby="notes-title">
       <div class="line">
         <h2 id="notes-title">思考记录</h2>

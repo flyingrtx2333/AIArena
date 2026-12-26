@@ -437,10 +437,9 @@ main {
   z-index: 5;
   filter: drop-shadow(0 0.7cqw 0.3cqw #10113974);
 }
-
-/* The four commanders face inward from the corners of the board. */
+/* The pennant sits on the edge nearest the army, even on a narrow board. */
 .player {
-  width: 30cqw;
+  width: 31cqw;
   position: absolute;
   display: flex;
   flex-direction: column;
@@ -449,21 +448,21 @@ main {
   transform: translate(-50%, -50%);
   color: white;
 }
-.player[data-side='A'] {
-  left: 16.6%;
-  top: 83.4%;
+.player[data-corner='A'] {
+  left: 82%;
+  top: 83%;
 }
-.player[data-side='B'] {
-  left: 16.6%;
-  top: 16.55%;
+.player[data-corner='B'] {
+  left: 16.5%;
+  top: 82%;
 }
-.player[data-side='C'] {
-  left: 83.4%;
-  top: 16.55%;
+.player[data-corner='C'] {
+  left: 18%;
+  top: 16.5%;
 }
-.player[data-side='D'] {
-  left: 83.4%;
-  top: 83.4%;
+.player[data-corner='D'] {
+  left: 83.5%;
+  top: 17.5%;
 }
 .portrait {
   width: 25cqw;
@@ -551,12 +550,12 @@ button.portrait {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.7cqw;
+  gap: 0.6cqw;
   background: #162a63ed;
   border: 0.18cqw solid var(--tint);
   box-shadow: 0 0.22cqw 0.4cqw #1224566b;
   border-radius: 2.8cqw;
-  padding: 0.58cqw 1.65cqw;
+  padding: 0.45cqw 1.1cqw;
   min-height: 3.85cqw;
   min-width: 15cqw;
   max-width: 29cqw;
@@ -568,19 +567,26 @@ button.portrait {
 }
 .nameplate strong {
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   font-size: 2.1cqw;
   line-height: 1.28;
   font-weight: 750;
 }
+.nameplate.long {
+  padding-inline: 0.68cqw;
+}
 .tally {
   display: flex;
   align-items: center;
-  gap: 1.15cqw;
+  gap: 0.9cqw;
   margin-top: 0.7cqw;
   color: #e4ecff;
-  font-size: 1.46cqw;
+  font-size: 1.62cqw;
   line-height: 1.4;
   font-weight: 500;
   white-space: nowrap;
@@ -588,9 +594,46 @@ button.portrait {
   text-shadow: 0 1px 2px #183064;
 }
 .tally em {
-  font-weight: 750;
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 3.6cqw;
+  height: 8.7cqw;
+  padding-bottom: 0.65cqw;
+  background: linear-gradient(var(--base), var(--edge));
+  border-top: 0.36cqw solid var(--tint);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 88%, 0 100%);
+  font: 800 2.15cqw/1 var(--font);
+  letter-spacing: 0.25cqw;
+  writing-mode: vertical-rl;
+  color: white;
+}
+.player[data-corner='A'] em {
+  left: 0;
+  top: 18%;
+}
+.player[data-corner='C'] em {
+  right: 0;
+  top: 18%;
+}
+.player[data-corner='B'] em {
+  left: 0;
+  top: 0;
+}
+.player[data-corner='D'] em {
+  right: 0;
+  bottom: 0;
+}
+.player[data-corner='D'] .nameplate {
+  max-width: 26cqw;
+  margin-right: 4cqw;
+}
+.player[data-corner='C'] :is(small, .change) {
+  left: 0;
+  right: auto;
+}
+.tally b {
   color: var(--tint);
-  font-style: normal;
 }
 .player small {
   position: absolute;
@@ -1459,10 +1502,15 @@ dialog .line {
     gap: 1cqw;
     min-width: 21cqw;
     max-width: 31cqw;
-    height: 5.4cqw;
+    min-height: 5.4cqw;
+    padding-block: 0.2cqw;
   }
   .nameplate strong {
-    font-size: 2.85cqw;
+    font-size: 2.75cqw;
+    line-height: 1.13;
+  }
+  .nameplate.long strong {
+    font-size: 2.48cqw;
   }
   .brand {
     width: 3.25cqw;
@@ -1475,6 +1523,17 @@ dialog .line {
   .tally {
     font-size: 2.4cqw;
     gap: 1.4cqw;
+  }
+  .tally em {
+    width: 4.2cqw;
+    height: 10cqw;
+    font-size: 2.8cqw;
+  }
+  .player[data-corner='C'] em {
+    right: 0.6cqw;
+  }
+  .player[data-corner='A'] em {
+    left: 0.6cqw;
   }
   .tally span:last-child {
     display: none;
@@ -1831,6 +1890,163 @@ body[data-mode='watch'] header {
 body[data-mode='watch'] main {
   min-height: var(--stage);
   padding: 5px 0 11px;
+}
+.player :is(.quip, .ponder) {
+  position: absolute;
+  top: 19.5cqw;
+  translate: 0 -100%;
+  z-index: 2;
+  width: max-content;
+  max-width: 29cqw;
+  padding: 0.9cqw 1.4cqw;
+  background: #fffef8;
+  color: #18223e;
+  border: 0.32cqw solid var(--tint);
+  border-radius: 1.8cqw;
+  box-shadow: 0 0.6cqw 2cqw #08163450;
+  font-size: 2.7cqw;
+  line-height: 1.3;
+  font-weight: 700;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+:is(.quip, .ponder)::before {
+  content: '';
+  position: absolute;
+  background: inherit;
+  width: 1.6cqw;
+  height: 1.6cqw;
+  left: calc(50% - 0.8cqw);
+  top: -0.7cqw;
+  transform: rotate(45deg);
+}
+.player .ponder {
+  top: 0;
+  translate: none;
+  white-space: nowrap;
+  border-radius: 4cqw;
+  line-height: 1.15;
+  font-size: clamp(10px, 2.8cqw, 18px);
+}
+.ponder::before {
+  top: auto;
+  bottom: -0.7cqw;
+}
+.ponder i {
+  display: inline-block;
+  vertical-align: middle;
+  width: 0.28em;
+  height: 0.28em;
+  margin-left: 0.18em;
+  border-radius: 50%;
+  background: var(--inkside);
+}
+/* Reserve headroom inside the corner on compact boards. */
+.player:has(.ponder:not([hidden])) .portrait canvas {
+  width: 12.5cqw;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .player:has(.ponder) .portrait canvas {
+    transition: width 180ms ease-out;
+  }
+  .player :is(.quip, .ponder):not([hidden]) {
+    animation: speak-up 240ms ease-out;
+  }
+  .ponder i {
+    animation: thinking-dot 1.05s ease-in-out infinite;
+  }
+  .ponder i:nth-child(2) { animation-delay: 130ms; }
+  .ponder i:nth-child(3) { animation-delay: 260ms; }
+  @keyframes thinking-dot {
+    0%, 50%, 100% { opacity: 0.4; transform: translateY(0.1em); }
+    25% { opacity: 1; transform: translateY(-0.28em); }
+  }
+  @keyframes speak-up {
+    from { opacity: 0; transform: translateY(0.7cqw) scale(0.92); }
+    75% { transform: scale(1.025); }
+  }
+}
+/* Allow room for the east and west portraits without stretching the board. */
+@media (min-width: 1101px) and (min-aspect-ratio: 6/5) and (min-height: 581px),
+       (min-width: 960px) and (min-aspect-ratio: 3/2) and (min-height: 581px) {
+  body[data-mode='watch'] {
+    --tray: clamp(332px, 29vw, 520px);
+    --gap: 2vw;
+  }
+  #viewport {
+    --board-size: min(var(--size), (96vw - var(--tray) - var(--gap)) / 1.42);
+    width: calc(var(--board-size) * 1.42);
+    height: var(--board-size);
+  }
+  #board {
+    margin-inline: auto;
+    width: var(--board-size);
+  }
+  .player {
+    width: 21cqw;
+  }
+  .player[data-corner='A'] {
+    left: 77.5%;
+    top: 82.7%;
+  }
+  .player[data-corner='C'] {
+    left: 22.5%;
+    top: 16.5%;
+  }
+  .player[data-corner='B'] {
+    left: -10.5%;
+    top: 49.3%;
+  }
+  .player[data-corner='D'] {
+    left: 110.5%;
+    top: 49.3%;
+  }
+  .player :is(.quip, .ponder) {
+    top: auto;
+    translate: none;
+    bottom: calc(100% + 1.7cqw);
+    font-size: clamp(12px, 2.2cqw, 19px);
+  }
+  .player[data-corner='B'] .quip { left: 0.6cqw; }
+  .player[data-corner='D'] .quip { right: 0.6cqw; }
+  .quip::before { top: auto; bottom: -0.7cqw; }
+  .player:is([data-corner='A'], [data-corner='C']) .quip { bottom: 50%; }
+  .player[data-corner='C'] .ponder { bottom: 65%; }
+  .player[data-corner='A'] .quip { left: 100%; }
+  .player[data-corner='C'] :is(.quip, .ponder) { right: 100%; }
+  .player[data-corner='A'] .quip::before { bottom: 30%; left: -0.7cqw; }
+  .player[data-corner='C'] :is(.quip, .ponder)::before { bottom: 30%; left: auto; right: -0.7cqw; }
+  .portrait {
+    width: 20cqw;
+    height: 21.5cqw;
+  }
+  .portrait canvas,
+  .player:has(.ponder:not([hidden])) .portrait canvas {
+    width: 17.5cqw;
+  }
+  #roster .nameplate {
+    max-width: 20.5cqw;
+    margin-right: 0;
+  }
+  .player .nameplate strong {
+    font-size: max(10px, 2.02cqw);
+    line-height: 1.14;
+  }
+  .player .nameplate.long strong {
+    font-size: 1.82cqw;
+  }
+  .player:is([data-corner='B'], [data-corner='C']) em {
+    inset: 4% -0.4cqw auto auto;
+  }
+  .player:is([data-corner='D'], [data-corner='A']) em {
+    inset: 4% auto auto -0.4cqw;
+  }
+  .player[data-corner='B'] :is(small, .change) {
+    left: 0;
+    right: auto;
+  }
 }
 body[data-mode='watch'] aside {
   display: flex;
@@ -2903,4 +3119,11 @@ header {
   body:has(#plan-key:not([hidden])) #scrub {
     display: none;
   }
+}
+
+@media(max-width:1020px) {
+  header nav #room-reset:not([hidden]) { width:auto; font-size:13px; white-space:nowrap; padding:0 5px; }
+}
+@media(max-width:400px) {
+  header:has(#room-reset:not([hidden])) .seal {display:none;}
 }

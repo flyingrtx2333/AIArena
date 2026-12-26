@@ -26,7 +26,7 @@ function row({ game, id, created, players, turns }) {
     `<span class="group-logos">${players.map(p => brandSvg(matchModelBrand(p), 'logo')).join('')}</span>
     <span>${players.length} ${game === 'starorbit' ? '国对局' : '人局'}</span>`
   return `<a class="match" href="${replayLink(game, id)}" title="${escHtml(players.join(' / '))} · ${date.toLocaleString(english ? 'en' : 'zh-CN')}">
-    <span class="game"><svg viewBox="0 0 24 24" aria-hidden="true">${games[game]}</svg>${escHtml(titles.get(game))}<small>#${id}</small></span>
+    <span class="game"><svg viewBox="0 0 24 24" aria-hidden="true">${games[game]}</svg>${escHtml(titles.get(game))}<small>${id < 0 ? (english ? 'Private' : '真人局') : '#' + id}</small></span>
     <span class="pair">${lineup}</span>
     <span class="turns">${turns} ${game === 'mafia' ? '阶段' : game === 'junqi' ? '步' : '回合'}</span>
     <time datetime="${date.toISOString()}">${stamp}</time>

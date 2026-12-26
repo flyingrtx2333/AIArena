@@ -93,7 +93,7 @@ CATALOG = [
         "accent": "#e9bf75",
         "cover": "",
         "desc": "四军暗布，对家结盟。工兵转轨排雷，司令阵亡亮旗，合力攻下两座敌营。",
-        "players": "4 AI · 亲自上场",
+        "players": "4 人 · 真人 VS AI",
     },
     {
         "id": "chess",

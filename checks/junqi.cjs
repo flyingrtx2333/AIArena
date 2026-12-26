@@ -68,7 +68,8 @@ def fake_call(provider, token, payload, publish):
             yield b"data: " + json.dumps({"choices":[{"delta":{"reasoning_content":part}}]}).encode()
             time.sleep(.8)
         enemy = dict(zip(samples, "BADC"))[payload["model"]]
-        yield b"data: " + json.dumps({"choices":[{"delta":{"content":f"1|沿铁路试探，防止{enemy}反扑。"},"finish_reason":"stop"}]}).encode()
+        quip = f"|{enemy}，给条活路呗！" if "|喊话" in payload["messages"][0]["content"] else ""
+        yield b"data: " + json.dumps({"choices":[{"delta":{"content":f"1|沿铁路试探，防止{enemy}反扑。{quip}"},"finish_reason":"stop"}]}).encode()
     return connections.read_stream(chunks(),token,publish)
 connections.call = fake_call
 runpy.run_path('server.py',run_name='__main__')
@@ -157,6 +158,23 @@ runpy.run_path('server.py',run_name='__main__')
     const following = await frames()
     for (let i = 0; i < 4; i++) assert.ok(first[i] !== following[i], 'seat ' + i + ' should keep moving while idle')
     assert.deepEqual(following.slice(0, 4), following.slice(4))
+    // The four faces must read as part of their own arm of the board.
+    const checkPositions = (wide) => {
+      const box = document.querySelector('#board').getBoundingClientRect()
+      const faces = [...document.querySelectorAll('#roster .portrait')].map((node) => {
+        const r = node.getBoundingClientRect()
+        return [(r.left + r.width / 2 - box.x) / box.width, (r.top + r.height / 2 - box.y) / box.height]
+      })
+      const [south, west, north, east] = faces
+      return (
+        south[0] > 0.66 && south[1] > 0.66 &&
+        north[0] < 0.34 && north[1] < 0.34 &&
+        (wide
+          ? west[0] < 0 && east[0] > 1 && [west, east].every(([, y]) => Math.abs(y - 0.5) < 0.1)
+          : west[0] < 0.34 && west[1] > 0.66 && east[0] > 0.66 && east[1] < 0.34)
+      )
+    }
+    assert.ok(await desktop.evaluate(checkPositions, true))
     assert.equal(
       await desktop.evaluate(() =>
         performance.getEntriesByType('resource').some((e) => e.name.includes('/games/bubble/')),
@@ -260,6 +278,7 @@ runpy.run_path('server.py',run_name='__main__')
     await phone.waitForSelector('#login-name:visible')
     await phone.goto(url + '/games/junqi?play')
     await phone.waitForSelector('#start')
+    assert.ok(await phone.evaluate(checkPositions, false))
     await shot(phone, 'mobile')
     assert.ok(await phone.locator('#start').evaluate((b) => b.getBoundingClientRect().bottom <= innerHeight))
     await phone.tap('.player[data-side="D"] button')
@@ -391,12 +410,40 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(await phone.locator('.plan:disabled').count(), 3)
     await phone.click('#leave-plan')
     await phone.waitForFunction(() => +document.querySelector('#scrub').value > 0)
+    // Only visible casualties and public reveals may change the audio.
+    const cues = await desktop.evaluate(async () => {
+      const { combatCue } = await import('/games/junqi/sound.js')
+      const battle = (a, d, outcome, viewer = '', reveal = []) => {
+        const event = { path: [0, 1], outcome, reveal }
+        const { impact, officer } = combatCue(event, ['A' + a, 'B' + d], viewer)
+        return [impact, officer]
+      }
+      return [
+        battle('军长', '师长', '攻克'),
+        battle('师长', '军长', '失利'),
+        battle('军长', '司令', '失利'),
+        battle('司令', '军长', '攻克'),
+        battle('连长', '连长', '同归于尽'),
+        battle('炸弹', '司令', '同归于尽', '', ['B']),
+        battle('军长', '地雷', '失利'),
+        battle('工兵', '地雷', '攻克'),
+        battle('炸弹', '军长', '同归于尽', 'C'),
+        battle('连长', '地雷', '失利', 'A'),
+        battle('炸弹', '司令', '同归于尽', 'C', ['B']),
+      ]
+    })
+    assert.deepEqual(cues, [
+      ['capture', ''], ['rebuff', ''], ['rebuff', '军长'], ['capture', '军长'], ['clash', ''],
+      ['blast', '司令'], ['mine', '军长'], ['defuse', ''], ['clash', ''], ['rebuff', ''], ['clash', '司令'],
+    ])
     // Exercise the real decoder, mixer settings and paused replay in isolation.
     await desktop.addInitScript(() => {
       window.audioStarts = []
+      window.scores = []
       const start = AudioBufferSourceNode.prototype.start
       AudioBufferSourceNode.prototype.start = function (...args) {
         window.audioStarts.push(this.loop ? 'music' : 'effect')
+        if (this.loop) window.scores.push(this.buffer.duration)
         return start.apply(this, args)
       }
     })
@@ -441,6 +488,7 @@ runpy.run_path('server.py',run_name='__main__')
     await desktop.click('#leave-plan')
     await desktop.waitForSelector('#orders[data-phase=start]:visible')
     assert.equal(await desktop.locator('.concealed').count(), 0)
+    await desktop.waitForFunction(() => new Set(window.scores).size === 2)
     await desktop.waitForFunction(() => {
       if (!document.querySelector('.flight')) return false
       document.querySelector('#toggle').click()
@@ -554,6 +602,8 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(frame.state.players.A.report.source, 'model')
     assert.equal(frame.state.players.A.report.text, '沿铁路试探，防止Gemini反扑。')
     assert.equal(frame.state.players.D.report.text, '沿铁路试探，防止混元四反扑。')
+    assert.equal(frame.state.players.D.report.quip, '混元四，给条活路呗！')
+    assert.equal(await desktop.locator('.player[data-side="D"] .quip:visible').innerText(), '混元四，给条活路呗！')
     assert.doesNotMatch(JSON.stringify(frame), /我先抢铁路口/)
     assert.equal((await get('calls?id=' + id)).rows[0].thought, undefined)
     for (const page of [desktop, phone]) {
@@ -562,6 +612,23 @@ runpy.run_path('server.py',run_name='__main__')
       await page.waitForSelector('#playback:visible')
       await page.click('#latest')
       await page.waitForFunction((q) => document.querySelector(q).textContent.includes('铁路'), south)
+      await page.waitForSelector('.player[data-side="D"] .quip:visible')
+      assert.equal(await page.locator('.quip:visible').count(), 1)
+      assert.ok(await page.locator('.quip').evaluateAll((bubbles) => {
+        const keepClear = [...document.querySelectorAll('.cell, .nameplate')].map((el) => el.getBoundingClientRect())
+        return bubbles.every((el) => {
+          const { hidden, textContent } = el
+          el.hidden = false
+          el.textContent = '混元四，这条路我包了，有本事再来呀！'
+          const r = el.getBoundingClientRect()
+          el.textContent = textContent
+          el.hidden = hidden
+          return r.left >= 0 && r.right <= innerWidth && !keepClear.some(
+            (c) => r.right > c.left && c.right > r.left && r.bottom > c.top && c.bottom > r.top,
+          )
+        })
+      }))
+      await shot(page, page === desktop ? 'quip' : 'quip-mobile')
       assert.equal(await page.locator('.swap:visible').count(), 0)
       const body = await page.textContent(south)
       if (page === desktop) {

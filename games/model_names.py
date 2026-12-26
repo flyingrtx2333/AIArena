@@ -29,15 +29,17 @@ def portrait_models(seats, models):
     }
 
 
-def roster(models):
+def roster(models, *, reserved=()):
     names = {}
+    taken = {name.casefold() for name in reserved}
     for seat, key in sorted(models.items()):
         if not key or key == "local":
             base = CAST["locals"][ord(seat) - ord("A")]
         else:
             base = family(key)
         options = CAST["variants"].get(base) or [p + base for p in CAST["prefixes"]]
-        names[seat] = next(name for name in options if name not in names.values())
+        names[seat] = next(name for name in options if name.casefold() not in taken)
+        taken.add(names[seat].casefold())
     return names
 
 
@@ -45,8 +47,25 @@ _SEAT = re.compile(CAST["seat"])
 _BRAND = re.compile(CAST["brand"], re.I)
 
 
+def seat_text(names, *, numbered=True):
+    """Expand engine references once, without interpreting nicknames as model IDs."""
+    def expand(m):
+        seats = m[1] or m[2].upper()
+        numbers = "12345678一二三四五六七八"
+        if len(seats) == 1 and seats in numbers:
+            if not numbered:
+                return m[0]
+            seats = "ABCDEFGH"[numbers.index(seats) % 8]
+        if any(s not in names for s in seats):
+            return m[0]
+        return "、".join(names[s] for s in seats)
+
+    return lambda text: _SEAT.sub(expand, text)
+
+
 def speaker_text(models, *, numbered=True):
     names = roster(models)
+    expand = seat_text(names, numbered=numbered)
     ids = {}
     for seat in names:
         key = models[seat]
@@ -61,22 +80,11 @@ def speaker_text(models, *, numbered=True):
         key = model_id(m[0]) if "|" in m[0] else m[0]
         return ids.get(key.lower()) or family(key)
 
-    def expand(m):
-        seats = m[1] or m[2].upper()
-        numbers = "12345678一二三四五六七八"
-        if len(seats) == 1 and seats in numbers:
-            if not numbered:
-                return m[0]
-            seats = "ABCDEFGH"[numbers.index(seats) % 8]
-        if any(s not in names for s in seats):
-            return m[0]
-        return "、".join(names[s] for s in seats)
-
     def render(text):
         if not text:
             return text
         text = _BRAND.sub(brand, text)
-        text = _SEAT.sub(expand, text)
+        text = expand(text)
         return re.sub(r"(?<=[\u4e00-\u9fff]) +(?=[a-zA-Z\u4e00-\u9fff])|(?<=[a-zA-Z]) +(?=[\u4e00-\u9fff])", "", text)
 
     return render

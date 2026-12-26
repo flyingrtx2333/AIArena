@@ -1,0 +1,690 @@
+"""Private multiplayer control plane. Game adapters never handle credentials or room policy."""
+
+import hashlib
+import json
+import logging
+import os
+import re
+import secrets
+import sqlite3
+import string
+import threading
+import time
+from http.cookies import CookieError, SimpleCookie
+from pathlib import Path
+
+from games import model_names
+from games.junqi import replays
+from games.junqi import room as junqi
+from provider import MODELS, ROOT
+
+GAMES = {"junqi": junqi}
+TTL = 24 * 3600
+MAX_ROOMS = 8
+log = logging.getLogger(__name__)
+
+
+class _RoomPause(ValueError):
+    """A fixed message safe for the host. Never wrap a provider exception."""
+
+
+def path():
+    main = os.environ.get("ORBIT_DB")
+    if main == ":memory:":
+        return main
+    return (Path(main).parent if main else ROOT / "runs") / "rooms.sqlite3"
+
+
+def _name(body):
+    name = body.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"[\w.· -]{1,12}", name.strip()):
+        raise ValueError("昵称限 1 至 12 个字，可用中文、字母或数字")
+    return name.strip()
+
+
+def _models(room):
+    if room.get("creator", "owner") != "owner":
+        return {"local": "本地策略"}
+    return {"local": "本地策略", **{k: v for k, v in MODELS.copy().items() if "|" in k}}
+
+
+def _hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _guest(request, cookie):
+    try:
+        item = SimpleCookie(request.headers.get("Cookie", "")).get(cookie)
+        if item and re.fullmatch(r"[a-zA-Z0-9_-]{43}", item.value):
+            return _hash(item.value)
+    except CookieError:
+        pass
+    return ""
+
+
+def _desk(room):
+    return {
+        s: model
+        for s, model in room["models"].items()
+        if s not in room["members"] and s not in room.get("invites", {})
+    }
+
+
+def _seat(room, identity):
+    return next((s for s, m in room["members"].items() if m["id"] == identity), None)
+
+
+def _tasks(room):
+    if room["phase"] != "playing":
+        return {}
+    return GAMES[room["game"]].pending(room["state"], room["answers"])
+
+
+def _new_ticket():
+    return secrets.token_urlsafe(12)
+
+
+def _unready(room):
+    for member in room["members"].values():
+        member["ready"] = member["id"] == "owner"
+
+
+def _lobby(room):
+    room.pop("pause_reason", None)
+    room.pop("capture", None)
+    room.pop("replay_id", None)
+    room.update(
+        phase="lobby",
+        invite="",
+        invites={},
+        state=None,
+        answers={},
+        paused=False,
+    )
+    _unready(room)
+
+
+def _settle(room):
+    """Resolve complete simultaneous decisions atomically. Never fill in a missing human."""
+    game = GAMES[room["game"]]
+    while room["phase"] == "playing" and not _tasks(room):
+        state = game.resolve(room["state"], room["answers"])
+        room.update(state=state, answers={}, ticket=_new_ticket())
+        if state["result"]:
+            room["phase"] = "finished"
+
+
+def _view(room, seat, seen=None):
+    game = GAMES[room["game"]]
+    models = _desk(room)
+    names = {s: m["name"] for s, m in room["members"].items()}
+    names.update(model_names.roster(models, reserved=names.values()))
+    seats = {}
+    for s in room["models"]:
+        m = room["members"].get(s)
+        if m:
+            seats[s] = {"name": m["name"], "human": True, "ready": m["ready"]}
+            if m.get("avatar"):
+                seats[s]["avatar"] = m["avatar"]
+        elif s in room.get("invites", {}):
+            seats[s] = {
+                "name": "待加入",
+                "human": True,
+                "reserved": True,
+                "ready": False,
+            }
+        else:
+            seats[s] = {
+                "name": names[s],
+                "human": False,
+                "model": model_names.model_id(models[s]),
+            }
+        seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
+        if m and m["id"] == "owner":
+            seats[s]["host"] = True
+    data = {
+        "id": room["id"],
+        "game": room["game"],
+        "title": game.title,
+        "phase": room["phase"],
+        "seats": seats,
+        "me": seat,
+        "owner": seat == _seat(room, "owner"),
+        "paused": room["paused"],
+    }
+    if data["owner"] and room["paused"] and room.get("pause_reason"):
+        data["pause_reason"] = room["pause_reason"]
+    if room.get("replay_id"):
+        data["replay_id"] = room["replay_id"]
+    if room["phase"] == "lobby":
+        data["ticket"] = room["ticket"]
+        if data["owner"]:
+            data.update(options=_models(room), models=models)
+            data["invites"] = room.get("invites", {}).copy()
+            data["sizes"] = game.sizes
+            data["canManageModels"] = room.get("creator", "owner") == "owner"
+            host = os.environ.get("ORBIT_PUBLIC_HOST")
+            if host:
+                data["origin"] = "https://" + host
+    else:
+        # Render only the visible copy. The engine, AI and action keys keep
+        # their compact identifiers, including when two models are identical.
+        display = model_names.seat_text(names)
+        state = data["state"] = game.view(room["state"], seat)
+        state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
+        state["result"] = display(state["result"])
+        if not room["paused"]:
+            for slot, task in _tasks(room).items():
+                if task[0] == seat:
+                    prompt = data["prompt"] = dict(
+                        game.prompt(room["state"], task), ticket=room["ticket"] + slot
+                    )
+                    for key in ("title", "hint"):
+                        if prompt.get(key):
+                            prompt[key] = display(prompt[key])
+                    prompt["choices"] = {
+                        key: display(label) for key, label in prompt["choices"].items()
+                    }
+    # Poll only the seat's projection. Other seats' sealed choices must not
+    # change this identifier or even signal a pending action to a spectator.
+    stamp = _hash(json.dumps(data, ensure_ascii=False))
+    if stamp == seen:
+        return {"unchanged": True}
+    if room["phase"] == "lobby" and hasattr(game, "preview"):
+        data["preview"] = game.preview(list(seats))
+    data["stamp"] = stamp
+    return data
+
+
+def _record(db, room, timestamp):
+    state = room.get("state")
+    if room["game"] == "junqi" and state and state.get("phase") == "play":
+        seats = _view(room, _seat(room, "owner"))["seats"] if state["result"] else None
+        replays.save(db, room, timestamp, seats)
+
+
+def import_finished(db):
+    """Archive pre-upgrade results before a room expires or gets reused."""
+    replays.initialize(db)
+    for timestamp, raw in db.execute(
+        """SELECT updated,data FROM rooms WHERE json_extract(data,'$.game')='junqi'
+        AND json_extract(data,'$.phase')='finished'
+        AND json_extract(data,'$.replay_id') IS NULL"""
+    ).fetchall():
+        room = json.loads(raw)
+        _record(db, room, timestamp)
+        db.execute(
+            "UPDATE rooms SET data=? WHERE id=? AND data=?",
+            (json.dumps(room, ensure_ascii=False), room["id"], raw),
+        )
+
+
+class Rooms:
+    def __init__(self, filename, meter=None, pace=1.1):
+        self.lock = threading.Lock()
+        self.meter = meter
+        self.pace = pace
+        self.workers = set()
+        self.db = sqlite3.connect(filename, check_same_thread=False)
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, updated INTEGER, data TEXT)"
+        )
+        with self.db:
+            import_finished(self.db)
+            self.db.execute("DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,))
+            replays.prune(self.db)
+            # Recovery is explicit. Restarting the process must not retry a paid call.
+            for room in self._all():
+                if room["phase"] == "playing":
+                    room["paused"] = True
+                    self.db.execute(
+                        "UPDATE rooms SET data=? WHERE id=?",
+                        (json.dumps(room), room["id"]),
+                    )
+
+    def _all(self):
+        return [
+            json.loads(row[0])
+            for row in self.db.execute(
+                "SELECT data FROM rooms WHERE updated >= ? ORDER BY updated DESC",
+                (time.time() - TTL,),
+            )
+        ]
+
+    def _load(self, rid):
+        row = self.db.execute(
+            "SELECT data FROM rooms WHERE id=? AND updated >= ?",
+            (rid, time.time() - TTL),
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _save(self, room, *, discard=False):
+        with self.db:
+            _record(self.db, room, time.time())
+            expired = self.db.execute(
+                "DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,)
+            ).rowcount
+            self.db.execute(
+                "INSERT OR REPLACE INTO rooms VALUES (?,?,?)",
+                (room["id"], time.time(), json.dumps(room, ensure_ascii=False)),
+            )
+            if expired or discard:
+                replays.prune(self.db)
+        rid = room["id"]
+        if (
+            rid not in self.workers
+            and not room["paused"]
+            and any(t[0] not in room["members"] for t in _tasks(room).values())
+        ):
+            self.workers.add(rid)
+            threading.Thread(target=self._run, args=(rid,), daemon=True).start()
+
+    def _bot(self, room, task, models, **options):
+        model = models[task[0]]
+        game = GAMES[room["game"]]
+        if model not in _models(room):
+            if game is junqi:
+                raise _RoomPause(junqi.pause_reason(room["state"], task[0], "disabled"))
+            raise ValueError("模型已停用")
+        answer, row = game.bot(room["state"], task, models, **options)
+        if row and model != "local" and self.meter:
+            self.meter(room["game"], model, row)
+        return answer, row
+
+    def _run(self, rid):
+        """One writer per table. Polls and player submissions never wait for model I/O."""
+        room = None
+        try:
+            while True:
+                with self.lock:
+                    room = self._load(rid)
+                    jobs = _tasks(room) if room and not room["paused"] else {}
+                    job = next(
+                        (
+                            (k, t)
+                            for k, t in jobs.items()
+                            if t[0] not in room["members"]
+                        ),
+                        None,
+                    )
+                    if not job:
+                        self.workers.discard(rid)
+                        return
+                    slot, task = job
+                    models = _desk(room)
+                    game = GAMES[room["game"]]
+                    model = models[task[0]]
+                then = time.monotonic()
+                answer, row = self._bot(room, task, models)
+                move = game is junqi and task[1] == "move" and model != "local"
+                if move and row and row.get("failure_kind") in ("invalid", "empty"):
+                    # A reset during the first request must not incur a retry.
+                    with self.lock:
+                        latest = self._load(rid)
+                        if (
+                            not latest
+                            or latest["ticket"] != room["ticket"]
+                            or latest["paused"]
+                        ):
+                            continue
+                    answer, row = self._bot(room, task, models, correction=True)
+                assisted = False
+                if row and model != "local" and row.get("failed"):
+                    if game is not junqi or not row.get("failure_kind"):
+                        raise ValueError("模型未返回合法行动")
+                    reason = junqi.pause_reason(
+                        room["state"], task[0], row["failure_kind"]
+                    )
+                    if reason:
+                        raise _RoomPause(reason)
+                    # decide_turn already selected the leading legal move using
+                    # this seat's masked board. Keep the model for its next turn.
+                    assisted = True
+                if task[1] in game.paced:
+                    time.sleep(max(0, self.pace - (time.monotonic() - then)))
+                with self.lock:
+                    latest = self._load(rid)
+                    if not latest or latest["ticket"] != room["ticket"]:
+                        continue
+                    latest["answers"][slot] = answer
+                    _settle(latest)
+                    if assisted:
+                        latest["state"]["log"][0]["assisted"] = True
+                    self._save(latest)
+        except Exception as exc:  # noqa: BLE001 - pause on any adapter failure
+            log.warning("Room paused (%s)", type(exc).__name__)
+            with self.lock:
+                self.workers.discard(rid)
+                latest = self._load(rid)
+                if latest:
+                    if not room or latest["ticket"] == room["ticket"]:
+                        latest["paused"] = True
+                        if isinstance(exc, _RoomPause):
+                            latest["pause_reason"] = str(exc)
+                    self._save(latest)
+
+    def _create(self, body, actor, member):
+        key, size = body.get("game"), body.get("size")
+        if (
+            not isinstance(key, str)
+            or key not in GAMES
+            or type(size) is not int
+            or size not in GAMES[key].sizes
+        ):
+            raise ValueError("请选择有效的游戏和人数")
+        existing = self._all()
+        mine = [r for r in existing if r.get("creator", "owner") == actor]
+        if member and any(r["game"] == key for r in mine):
+            raise ValueError("已有该游戏的房间，请返回原房间")
+        if len(mine) >= MAX_ROOMS or (member and len(existing) >= MAX_ROOMS * 4):
+            raise ValueError("房间数量已达上限，请稍后重试或解散闲置房间")
+        host = {"id": "owner", "name": member["name"] if member else _name(body)}
+        if member:
+            host["avatar"] = member["avatar"]
+        room = {
+            "id": secrets.token_urlsafe(12),
+            "game": key,
+            "ticket": _new_ticket(),
+            "models": dict.fromkeys(string.ascii_uppercase[:size], "local"),
+            "creator": actor,
+            "members": {"A": host},
+        }
+        _lobby(room)
+        return room
+
+    @staticmethod
+    def _identity(request, room, actor):
+        if actor and room.get("creator", "owner") == actor:
+            return "owner"
+        if actor and _seat(room, "player:" + actor):
+            return "player:" + actor
+        return _guest(request, request.server.access.cookie + "_room_" + room["id"])
+
+    def junqi_history(self, request, actor, mid=None, turn=None):
+        def participant(audience):
+            return _seat(audience, self._identity(request, audience, actor))
+
+        with self.lock:
+            if mid is None:
+                return replays.listing(self.db, participant)
+            return replays.frame(self.db, participant, mid, turn)
+
+    def joined(self, request, game=None, actor=None):
+        return next(iter(self.joined_rooms(request, game, actor).values()), None)
+
+    def joined_rooms(self, request, game=None, actor=None):
+        if (
+            not actor
+            and request.server.access.cookie + "_room_"
+            not in request.headers.get("Cookie", "")
+        ):
+            return {}
+        result = {}
+        with self.lock:
+            for r in self._all():
+                if game and r["game"] != game:
+                    continue
+                if _seat(r, self._identity(request, r, actor)):
+                    result.setdefault(r["game"], r["id"])
+        return result
+
+    def _index(self, request, actor):
+        if not actor:
+            return {"owner": False}
+        records = []
+        for r in self._all():
+            identity = self._identity(request, r, actor)
+            if not _seat(r, identity):
+                continue
+            records.append(
+                {
+                    "id": r["id"],
+                    "game": r["game"],
+                    "title": GAMES[r["game"]].title,
+                    "phase": r["phase"],
+                    "paused": r["paused"],
+                    "host": identity == "owner",
+                    "count": len(r["members"]),
+                    "size": len(r["models"]),
+                }
+            )
+        return {
+            "owner": True,
+            "games": {
+                k: {"title": g.title, "sizes": g.sizes} for k, g in GAMES.items()
+            },
+            "rooms": records,
+        }
+
+    def request(self, request, role, body, member=None):
+        """The site role, player account and room capability are distinct."""
+        action = body.get("action")
+        if role == "deny":
+            raise PermissionError
+        actor = "owner" if role == "owner" else member["id"] if member else None
+        if action == "index" and not actor and body.get("game"):
+            return {"owner": False, "joined": self.joined(request, body["game"])}, None
+        with self.lock:
+            if action == "index":
+                return self._index(request, actor), None
+            if action == "create":
+                if not actor:
+                    raise PermissionError
+                room = self._create(body, actor, member)
+                self._save(room)
+                return _view(room, "A"), None
+            rid = body.get("id")
+            if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16}", rid):
+                raise PermissionError
+            room = self._load(rid)
+            if not room:
+                raise PermissionError
+            access = request.server.access
+            key = access.cookie + "_room_" + rid
+            identity = self._identity(request, room, actor)
+            if identity != "owner" and action not in (
+                "read",
+                "join",
+                "ready",
+                "leave",
+                "act",
+            ):
+                raise PermissionError
+            seat = _seat(room, identity)
+            cookie = None
+            if action in ("read", "join") and not seat:
+                invite = body.get("invite")
+                if room["phase"] != "lobby" or not isinstance(invite, str):
+                    raise PermissionError
+                game = GAMES[room["game"]]
+                # Each invitation grants one chair. Only saved pre-migration
+                # lobbies can have a previously issued, unbound invitation.
+                seat = next(
+                    (
+                        s
+                        for s, token in room.get("invites", {}).items()
+                        if secrets.compare_digest(token.encode(), invite.encode())
+                    ),
+                    None,
+                )
+                if (
+                    not seat
+                    and not hasattr(game, "positions")
+                    and room.get("invite")
+                    and secrets.compare_digest(room["invite"].encode(), invite.encode())
+                ):
+                    seat = next(iter(_desk(room)), None)
+                if (
+                    not seat
+                    or seat in room["members"]
+                    or body.get("seat", seat) != seat
+                ):
+                    raise PermissionError
+                if action == "read":
+                    view = _view(room, seat)
+                    return {
+                        "invited": True,
+                        "nickname": member["name"] if member else "",
+                        "game": room["game"],
+                        "title": game.title,
+                        "size": len(room["models"]),
+                        "host": room["members"][_seat(room, "owner")]["name"],
+                        "seat": seat,
+                        "position": view["seats"][seat]["position"],
+                        "seats": view["seats"],
+                        **({"preview": view["preview"]} if "preview" in view else {}),
+                    }, None
+                name = (
+                    member["name"] if member and not body.get("name") else _name(body)
+                )
+                if any(
+                    m["name"].casefold() == name.casefold()
+                    for m in room["members"].values()
+                ):
+                    raise ValueError("昵称已经有人用了")
+                room.get("invites", {}).pop(seat, None)
+                if actor:
+                    identity = "player:" + actor
+                else:
+                    token = secrets.token_urlsafe(32)
+                    cookie = f"{key}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={2 * TTL}"
+                    if access.host:
+                        cookie += "; Secure"
+                    identity = _hash(token)
+                room["members"][seat] = {"id": identity, "name": name, "ready": False}
+                if member:
+                    room["members"][seat]["avatar"] = member["avatar"]
+                room["ticket"] = _new_ticket()
+            elif not seat:
+                raise PermissionError
+            elif action in ("read", "join"):
+                return _view(
+                    room, seat, body.get("seen") if action == "read" else None
+                ), None
+            elif action == "close":
+                with self.db:
+                    self.db.execute("DELETE FROM rooms WHERE id=?", (rid,))
+                    if room.get("capture") and room["phase"] != "finished":
+                        replays.prune(self.db)
+                return {"left": True}, None
+            elif action == "reset":
+                _lobby(room)
+                room["ticket"] = _new_ticket()
+            elif action == "resume" and room["paused"]:
+                room["paused"] = False
+                room.pop("pause_reason", None)
+            elif room["phase"] == "lobby":
+                if body.get("ticket") != room["ticket"]:
+                    raise ValueError("座位已变化，请确认最新房间")
+                self._edit(room, seat, action, body)
+                seat = _seat(room, identity)
+                room["ticket"] = _new_ticket()
+                if action == "leave":
+                    self._save(room)
+                    return {"left": True}, None
+            elif action == "act" and not room["paused"]:
+                self._act(room, seat, body)
+            else:
+                raise ValueError("当前阶段不能执行该操作")
+            self._save(room, discard=action == "reset" and room["game"] == "junqi")
+            return _view(room, seat), cookie
+
+    def _edit(self, room, seat, action, body):
+        members = room["members"]
+        target = body.get("seat")
+        host = _seat(room, "owner")
+        if action == "ready" and seat != host and type(body.get("ready")) is bool:
+            members[seat]["ready"] = body["ready"]
+        elif action == "leave" and seat != host:
+            del members[seat]
+            _unready(room)
+        elif action == "rename" and seat == host:
+            name = _name(body)
+            if any(
+                m["name"].casefold() == name.casefold()
+                for s, m in members.items()
+                if s != seat
+            ):
+                raise ValueError("昵称已经有人用了")
+            members[seat]["name"] = name
+        elif action == "size":
+            size = body.get("size")
+            if type(size) is not int or size not in GAMES[room["game"]].sizes:
+                raise ValueError("请选择有效人数")
+            seats = string.ascii_uppercase[:size]
+            if (members.keys() | room.get("invites", {}).keys()) - set(seats):
+                raise ValueError("请先换座、移出玩家或取消对应座位的邀请")
+            room["models"] = {s: room["models"].get(s, "local") for s in seats}
+            _unready(room)
+        elif action == "swap" and seat == host:
+            if not isinstance(target, str) or target not in _desk(room):
+                raise ValueError("只能与 AI 换座")
+            members[target] = members.pop(seat)
+            models = room["models"]
+            models[seat], models[target] = models[target], models[seat]
+            _unready(room)
+        elif action == "reserve":
+            if (
+                not isinstance(target, str)
+                or target not in room["models"]
+                or target in members
+            ):
+                raise ValueError("请选择空闲席位")
+            room["invite"] = ""
+            room.setdefault("invites", {})[target] = secrets.token_urlsafe(32)
+            _unready(room)
+        elif (
+            action == "cancel_invite"
+            and isinstance(target, str)
+            and target in room.get("invites", {})
+        ):
+            del room["invites"][target]
+            _unready(room)
+        elif action == "remove" and target in members and target != host:
+            del members[target]
+            _unready(room)
+            room["invite"] = ""
+        elif (
+            action == "model"
+            and target in _desk(room)
+            and body.get("model") in _models(room)
+        ):
+            targets = _desk(room) if body.get("all") is True else [target]
+            for s in targets:
+                room["models"][s] = body["model"]
+            _unready(room)
+        elif action == "start":
+            if room.get("invites") or not all(m["ready"] for m in members.values()):
+                raise ValueError("请等好友准备好")
+            if not set(_desk(room).values()) <= _models(room).keys():
+                raise ValueError("有模型已停用，请重新选择")
+            room.update(
+                phase="playing",
+                invite="",
+                state=GAMES[room["game"]].begin(list(room["models"])),
+            )
+            _settle(room)
+        else:
+            raise ValueError("无效的房间操作")
+
+    def _act(self, room, seat, body):
+        game = GAMES[room["game"]]
+        for slot, task in _tasks(room).items():
+            if task[0] == seat and body.get("ticket") == room["ticket"] + slot:
+                prompt = game.prompt(room["state"], task)
+                choice, text = body.get("choice", ""), body.get("text", "")
+                if choice not in (prompt["choices"] or {"": ""}):
+                    raise ValueError("请从可用行动中选择")
+                if (
+                    not isinstance(text, str)
+                    or len(text) > prompt.get("limit", 0)
+                    or not text.isprintable()
+                    or (prompt.get("required") and not text.strip())
+                ):
+                    raise ValueError("发言为空、过长或含特殊字符")
+                room["answers"][slot] = game.human(
+                    room["state"], task, choice, text.strip()
+                )
+                _settle(room)
+                return
+        raise ValueError("这一步已经结束或还没轮到你")

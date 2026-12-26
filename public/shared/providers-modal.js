@@ -600,6 +600,7 @@ export function createModelPicker() {
 
   let onPick = null
   let onPickAll = null
+  let seatActions = []
   let onManage = null
   let groups = []
   let activeProvider = 'local'
@@ -652,6 +653,9 @@ export function createModelPicker() {
           <h3>${escHtml(modalTitle)}</h3>
           <button type="button" class="ar-modal-close" data-mp="close" aria-label="关闭">×</button>
         </div>
+        ${seatActions.length ? `<div class="mp-seat-actions">${seatActions.map(({ label }, i) =>
+          `<button type="button" class="ar-btn" data-mp="seat" data-index="${i}">${escHtml(label)}</button>`
+        ).join('')}</div>` : ''}
         <div class="mp-grid">
           <div class="mp-providers">
             ${groups
@@ -700,10 +704,12 @@ export function createModelPicker() {
     pickAll = null,
     applyAllLabel: nextApplyLabel = '应用到全部席位',
     onManage: nextManage = null,
+    seatActions: actions = [],
   }) {
     modalTitle = title
     onPick = pick
     onPickAll = pickAll
+    seatActions = actions
     onManage = nextManage
     applyAllLabel = nextApplyLabel
     selectedKey = current || 'local'
@@ -713,6 +719,10 @@ export function createModelPicker() {
     activeProvider = found ? found.id : groups[0]?.id || 'local'
     render()
     root.hidden = false
+    // Keep the current provider and model visible even in a horizontal mobile strip.
+    root.querySelectorAll('.mp-p-btn.active, .mp-m-btn.active').forEach((item) => {
+      item.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
   }
 
   function close() {
@@ -725,6 +735,10 @@ export function createModelPicker() {
     if (!btn) return
     const act = btn.dataset.mp
     if (act === 'close') return close()
+    if (act === 'seat') {
+      close()
+      return seatActions[Number(btn.dataset.index)]?.run()
+    }
     if (act === 'provider') {
       activeProvider = btn.dataset.id
       root.querySelectorAll('.mp-p-btn').forEach((b) => {

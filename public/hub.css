@@ -767,3 +767,8 @@ dialog button.dismiss:hover { color: white }
   .hub-nav #account span { display: none; }
   .hub-nav #account svg { display: block; }
 }
+@media (max-width: 350px) {
+  .hub-top:has(#btn-rooms:not([hidden])) { padding-inline: 8px; }
+  .hub-top:has(#btn-rooms:not([hidden])) .hub-brand { width: 76px; }
+  .hub-top:has(#btn-rooms:not([hidden])) .hub-nav :is(button, .history-link, #account) { width: 30px; }
+}
