@@ -3,10 +3,13 @@
 import math
 import re
 from collections import Counter
+from copy import deepcopy
 from functools import lru_cache
 from itertools import combinations
 
+import campaign
 from orders import Invalid, issue
+from world import order_limit
 
 
 @lru_cache(maxsize=1)
@@ -35,6 +38,7 @@ def spec(s, c, phase, offers=None):
     n = s["nations"][c]
     return {
         "me": c,
+        "limit": order_limit(s, c),
         "phase": phase,
         "found": not s["turn"],
         "choices": n.get("choices"),
@@ -45,6 +49,19 @@ def spec(s, c, phase, offers=None):
         "wars": [k.replace(c, "") for k in s["wars"] if c in k],
         "allies": [k.replace(c, "") for k in s["allies"] if c in k],
         "bank": n["bank"],
+        "modern": campaign.modern(s),
+        "frontier": s.get("ruleset",1) >= 3,
+        "linked": [
+            i for i, x in enumerate(s["stars"]) if x["owner"] == c and x.get("linked")
+        ],
+        "contacts": {
+            i: k["owner"]
+            for i, k in n["known"].items()
+            if k["owner"] and k["owner"] != c
+        },
+        "agents": n.get("agents", {}),
+        "treaties": [k.replace(c, "") for k in s.get("pacts", {}) if c in k],
+        "branches": n.get("branches", []),
         "tech": n["tech"],
         "known": list(n["known"]),
         "offers": [k for k, v in (offers or {}).items() if v[1] == c],
@@ -55,19 +72,37 @@ class Grammar:
     """Token trie with free-text fields for diplomacy, plans and invention names."""
 
     def __init__(self, tok, data):
+        data = deepcopy(data)
         self.tok = tok
         self.previous = []
         self.moving = {}
         self.sim = {
             "serial": 100000,
+            "ruleset": 2 if data.get("modern") else 1,
+            "allies": [],
             "events": [],
             "ships": data["units"],
             "nations": {
-                data["me"]: {"bank": data["bank"], "tech": data["tech"], "scans": []}
+                **{peer: {"dead": False} for peer in data["parties"]},
+                data["me"]: {
+                    "bank": data["bank"],
+                    "tech": data["tech"],
+                    "scans": [],
+                    "branches": data.get("branches", []),
+                    "dead": False,
+                    "agents": data.get("agents", {}),
+                    "known": {
+                        i: {"owner": peer}
+                        for i, peer in data.get("contacts", {}).items()
+                    },
+                },
             },
             "stars": [
                 {
                     "links": v,
+                    "id": i,
+                    "name": str(i),
+                    "linked": i in data.get("linked", []),
                     "guard": 0,
                     "works": [],
                     "owner": data["me"] if i in data["land"] else None,
@@ -141,7 +176,43 @@ class Grammar:
                 targets = [x for x in targets if x not in d["allies"]]
             return [targets]
         if op == "解":
-            return [d["allies"]]
+            return [list("".join(d["allies"])) + d.get("treaties", [])]
+        if op in ("互", "通", "密"):
+            return [self.roster]
+        if op == "科":
+            if d.get("frontier") and any(line.startswith("科 ") for line in prev):
+                return [[]]
+            got = d.get("branches", [])
+            return [
+                [
+                    k
+                    for k, prev in campaign.BRANCHES.items()
+                    if k not in got
+                    and (not prev or prev in got)
+                    and all(
+                        have >= amount
+                        for have, amount in zip(
+                            d["bank"], [16, 12, 12] if prev else [8, 6, 6]
+                        )
+                    )
+                ]
+            ]
+        if op == "治":
+            return [d["land"], list(campaign.FOCUS)]
+        if op == "议":
+            return [campaign.POLICIES] + (
+                [[d["me"], *self.roster]]
+                if len(p) > 1 and p[1] in ("救援", "制裁")
+                else []
+            )
+        if op == "谍":
+            target = p[1] if len(p) > 1 else ""
+            missions = (
+                ["反谍"]
+                if target not in d["contacts"]
+                else (["破坏", "窃取", "误导"] if target in d["agents"] else ["渗透"])
+            )
+            return [[*d["land"], *d["contacts"]], missions]
         if op == "收":
             return [[k for k in d["offers"] if "收 " + k not in prev]]
         if op == "探":
@@ -174,9 +245,14 @@ class Grammar:
             ]
         if op == "造":
             m, e, z = d["bank"]
+            room = campaign.navy(self.sim, d["me"])["room"] if d.get("modern") else 12
             can = {
                 k: min(
-                    12, m // sum(v), e // 2, z // (sum(v) - 10) if sum(v) > 10 else 12
+                    room,
+                    12,
+                    m // sum(v),
+                    e // 2,
+                    z // (sum(v) - 10) if sum(v) > 10 else 12,
                 )
                 for k, v in d["tech"].items()
             }
@@ -192,7 +268,9 @@ class Grammar:
             for f in sorted(d["units"], key=lambda f: -f["stats"][2]):
                 if f["id"] in self.moving:
                     continue
-                energy[f["at"]] += max(1, 4 - f["stats"][2])
+                energy[f["at"]] += max(
+                    1, 4 - f["stats"][2] - int("跃迁" in d.get("branches", []))
+                )
                 if energy[f["at"]] <= d["bank"][1]:
                     num[f["at"]] += 1
             i = int(p[1]) if len(p) > 1 and p[1].isdigit() else 0
@@ -200,7 +278,7 @@ class Grammar:
                 [k for k, v in num.items() if v > 0],
                 d["links"][i],
                 range(1, num[i] + 1),
-            ]
+            ] + ([campaign.TACTICS] if d.get("modern") else [])
         return []
 
     def allowed(self):
@@ -223,15 +301,27 @@ class Grammar:
                 ops = ["计划"]
             else:
                 ops = ["信", "换", "盟", "和", "待"]
+                if d.get("modern") and self.roster:
+                    ops.extend(["互", "通", "密"])
         else:
             ops = ["待", "信", "盟", "和", "战", "研", "建", "探"]
             if self.fields("收", [], prev)[0]:
                 ops.append("收")
-            if d["allies"] and not any(q.startswith("解 ") for q in prev):
+            if (d["allies"] or d.get("treaties")) and not any(
+                q.startswith("解 ") for q in prev
+            ):
                 ops.append("解")
             if self.fields("造", [], prev)[1]:
                 ops.append("造")
             m, e, z = d["bank"]
+            if d.get("modern"):
+                ops.append("议")
+                if self.fields("科", [], prev)[0]:
+                    ops.append("科")
+                if m >= 6 and e >= 4:
+                    ops.append("治")
+                if e >= 5 and z >= 2:
+                    ops.append("谍")
             if z < 1 or e < 3:
                 ops.remove("探")
             if z < 2 or m < 5 or e < 10:
@@ -243,7 +333,7 @@ class Grammar:
         ops = [
             v for v in ops if v not in ("盟", "战", "和") or self.fields(v, [], prev)[0]
         ]
-        if len(prev) >= 8 or (prev and prev[-1] == "待"):
+        if len(prev) >= d.get("limit", 8) or (prev and prev[-1] == "待"):
             return {self.eos}
         p = last.split(" ")
         offset = len(self.tokens)
@@ -298,6 +388,11 @@ class Grammar:
             elif len(p) == 1 and v == "待":
                 allowed.add(self.eos)
             else:
+                if p[0] == "进" and len(p) == 4 and d.get("modern"):
+                    allowed.update([self.nl, self.eos])
+                if p[0] == "议" and len(p) == 2 and v in ("制裁", "救援"):
+                    allowed.add(self.space)
+                    continue
                 allowed.add(end)
                 if end == self.nl:
                     allowed.add(self.eos)
@@ -345,9 +440,7 @@ def lan_talk(data):
     menu = data.get("choices")
     first = ""
     if menu:
-        mark_rule = (
-            ' " " ' + choices(menu["marks"]) if menu.get("marks") else ""
-        )
+        mark_rule = ' " " ' + choices(menu["marks"]) if menu.get("marks") else ""
         first = (
             '"国名 " [一-龥]{2,5} " " '
             + choices(menu["colors"])
@@ -359,7 +452,7 @@ def lan_talk(data):
             [
                 "root ::= " + first + r'"计划 " [^\n\r]{1,90} ("\n" message){0,8}',
                 "party ::= " + choices(data["parties"]),
-                r'message ::= "信 " ("全" | party+) " " [^\n\r]{1,100} | ("盟 " | "和 ") party | "换 " party " " item " " (item | "无")',
+                r'message ::= "信 " ("全" | party+) " " [^\n\r]{1,100} | ("盟 " | "和 " | "互 " | "通 " | "密 ") party | "换 " party " " item " " (item | "无")',
                 r'item ::= [矿能晶星舰报] [0-9]{1,5} | "图" [一-龥]{1,12}',
             ]
         )
@@ -381,9 +474,42 @@ def lan_orders(data, quality):
         '"建 " land " " name (" " [0-5]){3}',
         '"造 " land " " ([1-9] | "1" [0-2]) (" " tech)?',
     ]
+    paths = [
+        k
+        for k, prev in campaign.BRANCHES.items()
+        if k not in data.get("branches", [])
+        and (not prev or prev in data.get("branches", []))
+    ]
+    if paths:
+        ops.append('"科 " ' + choices(paths))
+    ops.extend(
+        [
+            '"治 " land " " ' + choices(campaign.FOCUS),
+            '"谍 " star " " ' + choices(campaign.MISSIONS),
+            '"议 " ("科研共享" | "弃权" | ("制裁 " | "救援 "'
+            + ("" if data.get("modern") else ' | "推举 "')
+            + ") "
+            + choices([data["me"], *data["parties"]])
+            + ")",
+            '"调 " name " " star',
+        ]
+    )
     for i, count in ships.items():
+        ids = choices(f["id"] for f in data["units"] if f["at"] == i)
+        ops.append(
+            '"编 " name " " '
+            + choices(campaign.TACTICS)
+            + ' " " '
+            + ids
+            + (f' ("," {ids}){{0,{min(count - 1, 24)}}}' if count > 1 else "")
+        )
         ops.append(
             f'"进 {i} " {choices(data["links"][i])} " " {choices(range(1, min(count, 999) + 1))}'
+            + (
+                ' (" " ' + choices(campaign.TACTICS) + ")?"
+                if data.get("modern")
+                else ""
+            )
         )
     future = ["order", '"造 " star " " [1-9] (" " name)?']
     for i in sorted(map(int, data["known"])):
@@ -392,10 +518,15 @@ def lan_orders(data, quality):
     if repair:
         root = r"order" + r' ("\n" order)' * (repair - 1)
     else:
-        root = r'command ("\n" command){0,7}'
+        limit = data.get("limit", 8)
+        root = rf'command ("\n" command){{0,{limit - 1}}}'
         if quality:
-            root += r' (("\n明日 " future){1,8} ("\n后日 " future){0,8} ("\n重议 " condition)?)?'
-    command = r'order | ("战 " | "盟 " | "和 " | "解 ") party | "信 " (party | "全") " " [^\n\r]{1,90}'
+            root += rf' (("\n明日 " future){{1,{limit}}} ("\n后日 " future){{0,{limit}}} ("\n重议 " condition)?)?'
+    command = r'order | ("战 " | "盟 " | "和 " | "解 " | "互 " | "通 " | "密 ") party | "信 " (party | "全") " " [^\n\r]{1,90}'
+    if data.get("frontier"):
+        command += ' | "战 " party " " star'
+    if len(data["parties"]) >= 3:
+        command += ' | "联 " party party+'
     if data["offers"]:
         command += ' | "收 " ' + choices(data["offers"])
     return (

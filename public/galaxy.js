@@ -1,3 +1,6 @@
+import { warship } from './shipyard.js'
+import { createSystem } from './system.js'
+import { createRoutes } from './routes.js'
 import * as T from './three.module.min.js'
 const original = { A: '#55e4ff', B: '#ffab62', C: '#63edbd', D: '#ce9aff' }
 export const colors = { ...original }
@@ -27,7 +30,7 @@ const planetShader =
     'varying vec3 pos;varying vec3 n;uniform vec3 tint;uniform float seed;uniform float sun;',
     'void main(){vec3 p=normalize(pos);float surf=fb(p*4.+seed);float cloud=fb(p*8.+surf+seed);',
     'float edge=pow(1.-abs(n.z),2.1);vec3 col;',
-    'if(sun>0.){float a=fb(p*12.+cloud*4.);col=tint*(.53+1.2*a)+mix(tint,vec3(1.),.42)*smoothstep(.39,.88,a)+edge*.31;}',
+    'if(sun>0.){float a=fb(p*12.+cloud*4.);col=tint*(.68+1.15*a)+mix(tint,vec3(1.),.65)*smoothstep(.28,.94,a)+edge*.34+vec3(.45)*pow(abs(n.z),3.);}',
     'else{float light=dot(n,normalize(vec3(.74,.42,.32)));float land=smoothstep(.45,.54,surf);',
     'col=mix(vec3(.022,.08,.20),tint*.49,land);col=mix(col,vec3(1.),smoothstep(.51,.78,cloud)*.74);',
     'if(sun<0.){float stripe=sun< -1.?fb(vec3(p.y*24.+surf,2.,seed)) : cloud;col=tint*(.5+stripe)+.12*stripe;}',
@@ -38,17 +41,22 @@ const planetShader =
 const territoryShader = (count) =>
   noise +
   [
-    'varying vec2 v;uniform vec3 pts[' + count + '];uniform vec3 dyes[9];',
+    'varying vec2 v;uniform vec3 pts[' + count + '];uniform vec3 dyes[9];uniform vec3 change[' + count + '];',
     'void main(){vec2 q=(v-.5)*vec2(38.,-38.);float w=fb(vec3(q*.65,1.1));q+=vec2(w-.5,fb(vec3(q*.65,7.1))-.5)*1.65;',
-    'float a=100.,b=100.;vec3 col=vec3(0.),other=vec3(0.);',
+    'float a=100.,b=100.;vec3 col=vec3(0.),other=vec3(0.);int nearId=0;',
     'for(int i=0;i<' +
       count +
-      ';i++){float d=distance(q,pts[i].xy);if(d<a){b=a;other=col;a=d;col=dyes[int(pts[i].z)];}else if(d<b){b=d;other=dyes[int(pts[i].z)];}}',
-    'if(length(col)<.01||a>4.65)discard;',
-    'float diff=length(other-col)<.02?3.:.5*(b-a);float edge=min(diff,4.4-a);',
-    'float line=1.-smoothstep(0.,max(.046,fwidth(edge)*1.5),abs(edge));',
-    'float m=(.095+w*.076+.13*exp(-edge*2.5))*smoothstep(-.05,.05,edge)+.48*line;',
-    'gl_FragColor=vec4(col,m);}',
+      ';i++){float d=distance(q,pts[i].xy);if(d<a){b=a;other=col;nearId=i;a=d;col=dyes[int(pts[i].z)];}else if(d<b){b=d;other=dyes[int(pts[i].z)];}}',
+    'vec3 status=change[nearId];float wave=clamp(status.y*6.4-.6, -.6,5.8)-a;',
+    'float f=smoothstep(-.48,.48,wave);float pulse=1.-smoothstep(.0,.28,abs(wave));',
+    'col=mix(dyes[int(status.x)],col,f);col*=mix(1.,status.z,f);',
+    'if(length(col)<.01||a>4.55)discard;',
+    'float diff=length(other-col)<.02?3.:.5*(b-a);float edge=min(diff,' +
+      (count < 33 ? '4.4' : '3.12') +
+      '-a);if(edge<-.1) discard;',
+    'float line=1.-smoothstep(0.,clamp(fwidth(edge)*1.35,.04,.09),abs(edge));',
+    'float m=(.068+w*.045+.108*exp(-edge*3.))*smoothstep(-.05,.05,edge)+.57*line;',
+    'gl_FragColor=vec4(col,m+pulse*.42);}',
   ].join('\n')
 function glowTexture() {
   const c = document.createElement('canvas')
@@ -170,262 +178,69 @@ function blackHole(parent, r) {
   hole.userData.disc = disc
   return hole
 }
-const solarPlanets = [
-  [0.53, 0.045, '#c7b9aa'],
-  [0.71, 0.071, '#edc685'],
-  [0.94, 0.081, '#56b380'],
-  [1.15, 0.059, '#fe7143'],
-  [1.51, 0.161, '#d7965b'],
-  [1.98, 0.138, '#ffe1b4'],
-  [2.39, 0.094, '#a6eeee'],
-  [2.72, 0.092, '#537af8'],
-]
-function populate(near, r, star) {
-  if (star.kind === '黑洞') return []
-  const solar = star.name === '太阳系',
-    i = star.id
-  const bodies = solar
-    ? solarPlanets
-    : [1, 2, 3].map((j) => [
-        r + 0.5 + j * 0.5,
-        j === 2 ? 0.26 : 0.115,
-        ['#b37a66', '#91d198', '#d68a49'][(i + j) % 3],
-      ])
-  return bodies.map(([radius, size, tint], j) => {
-    const pivot = group(near)
-    const p = globe(pivot, size, tint, i + 5 * (j + 1), solar && j !== 2 ? (j >= 4 ? -2 : -1) : 0)
-    p.position.x = radius
-    ring(near, radius, '#bbd5f4', 0.23)
-    if (solar ? j === 5 : j === 2) {
-      const innerR = size * 1.28,
-        outerR = size * 2.08
-      const b = mesh(
-        pivot,
-        new T.RingGeometry(innerR, outerR, 96, 1),
-        new T.ShaderMaterial({
-          vertexShader:
-            'varying vec3 p; void main(){ p = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-          fragmentShader: `
-            varying vec3 p;
-            uniform float r0;
-            uniform float r1;
-            uniform vec3 col;
-            void main(){
-              float r = length(p.xy);
-              float u = clamp((r - r0) / (r1 - r0), 0., 1.);
-              float fade = smoothstep(0., 0.08, u) * (1. - smoothstep(0.86, 1., u));
-              float cassini = 1. - 0.85 * exp(-pow((u - 0.57) * 26., 2.));
-              float gap2 = 1. - 0.55 * exp(-pow((u - 0.81) * 34., 2.));
-              float bands = 0.62 + 0.25 * sin(u * 62.) + 0.14 * sin(u * 145. + 1.3) + 0.08 * sin(u * 290.);
-              float angle = atan(p.y, p.x);
-              float lit = smoothstep(-0.35, 0.55, cos(angle - 0.65));
-              float shadow = mix(0.28, 1.0, lit);
-              vec3 c = mix(col * 0.72, vec3(0.96, 0.90, 0.78), bands * 0.65) * shadow;
-              float alpha = clamp(fade * cassini * gap2 * bands * 0.78, 0., 0.88);
-              if (alpha < 0.01) discard;
-              gl_FragColor = vec4(c, alpha);
-            }`,
-          uniforms: {
-            r0: { value: innerR },
-            r1: { value: outerR },
-            col: { value: new T.Color('#d8c09a') },
-          },
-          transparent: true,
-          depthWrite: false,
-          side: T.DoubleSide,
-        }),
-      )
-      b.position.x = radius
-      b.rotation.x = -1.16
-      b.rotation.y = 0.34
-    }
-    return pivot
-  })
-}
-function ship(parent, c, stats = [3, 3, 2, 1, 1]) {
-  const o = group(parent)
-  const [atk, armor, speed, range, scan] = stats
-  const armorW = 0.012 * armor
-  const hullMat = new T.MeshStandardMaterial({
-    color: 0x8ea4bc,
-    metalness: 0.76,
-    roughness: 0.32,
-  })
-  const darkMat = new T.MeshStandardMaterial({
-    color: 0x263140,
-    metalness: 0.7,
-    roughness: 0.45,
-  })
-  const trimMat = new T.MeshStandardMaterial({
-    color: c,
-    emissive: c,
-    emissiveIntensity: 0.55,
-    metalness: 0.3,
-    roughness: 0.35,
-  })
-  const glowMat = new T.MeshBasicMaterial({ color: c })
-  const winMat = new T.MeshBasicMaterial({ color: 0xe6f6ff })
-
-  // Sculpted bevelled main fuselage (extruded in XY, rotated so nose points +Z)
-  const hullShape = new T.Shape()
-  hullShape.moveTo(0, 0.46)
-  hullShape.lineTo(0.055, 0.16)
-  hullShape.lineTo(0.115 + armorW * 0.5, -0.06)
-  hullShape.lineTo(0.105 + armorW * 0.4, -0.27)
-  hullShape.lineTo(0.045, -0.31)
-  hullShape.lineTo(-0.045, -0.31)
-  hullShape.lineTo(-0.105 - armorW * 0.4, -0.27)
-  hullShape.lineTo(-0.115 - armorW * 0.5, -0.06)
-  hullShape.lineTo(-0.055, 0.16)
-  hullShape.closePath()
-  const hullGeo = new T.ExtrudeGeometry(hullShape, {
-    depth: 0.058,
-    bevelEnabled: true,
-    bevelThickness: 0.018,
-    bevelSize: 0.014,
-    bevelSegments: 2,
-  })
-  hullGeo.rotateX(Math.PI / 2)
-  hullGeo.translate(0, 0.029, 0)
-  mesh(o, hullGeo, hullMat)
-
-  // Recessed dorsal deck spine
-  const spineGeo = new T.ExtrudeGeometry(
-    (() => {
-      const s = new T.Shape()
-      s.moveTo(0, 0.28)
-      s.lineTo(0.042, 0.04)
-      s.lineTo(0.056, -0.22)
-      s.lineTo(-0.056, -0.22)
-      s.lineTo(-0.042, 0.04)
-      s.closePath()
-      return s
-    })(),
-    { depth: 0.032, bevelEnabled: true, bevelThickness: 0.009, bevelSize: 0.008, bevelSegments: 2 },
-  )
-  spineGeo.rotateX(Math.PI / 2)
-  spineGeo.translate(0, 0.068, 0)
-  mesh(o, spineGeo, darkMat)
-
-  // Sleek tapered command bridge + illuminated visor
-  const bridge = mesh(o, new T.BoxGeometry(0.068, 0.032, 0.11), hullMat)
-  bridge.position.set(0, 0.088, -0.075)
-  const visor = mesh(o, new T.BoxGeometry(0.052, 0.008, 0.022), winMat)
-  visor.position.set(0, 0.094, -0.018)
-  const dorsalTrim = mesh(o, new T.BoxGeometry(0.012, 0.006, 0.34), trimMat)
-  dorsalTrim.position.set(0, 0.074, 0.07)
-
-  // Optional sensor mast for high-scan ships
-  if (scan > 2) {
-    const mast = mesh(o, new T.CylinderGeometry(0.003, 0.006, 0.105, 8), darkMat)
-    mast.position.set(0, 0.145, -0.1)
-    const tip = mesh(o, new T.SphereGeometry(0.008, 8, 8), glowMat)
-    tip.position.set(0, 0.198, -0.1)
-  }
-
-  // Symmetrical swept wing-sponsons, engine nacelles, turrets & soft plasma plumes
-  const wingShape = new T.Shape()
-  wingShape.moveTo(0, 0.12)
-  wingShape.lineTo(0.11 + armorW * 0.6, -0.09)
-  wingShape.lineTo(0.105 + armorW * 0.6, -0.21)
-  wingShape.lineTo(0, -0.18)
-  wingShape.closePath()
-  for (const side of [-1, 1]) {
-    const wGeo = new T.ExtrudeGeometry(wingShape, {
-      depth: 0.018,
-      bevelEnabled: true,
-      bevelThickness: 0.005,
-      bevelSize: 0.005,
-      bevelSegments: 1,
-    })
-    if (side === -1) wGeo.scale(-1, 1, 1)
-    wGeo.rotateX(Math.PI / 2)
-    wGeo.translate(side * (0.095 + armorW * 0.35), 0.008, -0.02)
-    mesh(o, wGeo, hullMat)
-
-    // Thin faction accent stripe along wing edge
-    const stripe = mesh(o, new T.BoxGeometry(0.01, 0.008, 0.11), trimMat)
-    stripe.position.set(side * (0.195 + armorW * 0.8), 0.004, -0.16)
-
-    // Sleek turret barrels scaled subtly by atk/range
-    for (let k = 0; k < Math.min(2, Math.ceil(atk / 2)); k++) {
-      const barrelLen = 0.095 + Math.min(range, 4) * 0.018
-      const barrel = mesh(o, new T.CylinderGeometry(0.0045, 0.007, barrelLen, 8), darkMat)
-      barrel.rotation.x = Math.PI / 2
-      barrel.position.set(side * (0.056 + 0.024 * k), 0.056, 0.08 - 0.055 * k)
-    }
-
-    // Twin cylindrical engine nacelle + dark nozzle ring
-    const nx = side * 0.095
-    const nacelle = mesh(o, new T.CylinderGeometry(0.032, 0.038, 0.22, 12), darkMat)
-    nacelle.rotation.x = Math.PI / 2
-    nacelle.position.set(nx, 0.006, -0.22)
-    const shroud = mesh(o, new T.CylinderGeometry(0.036, 0.04, 0.09, 12), hullMat)
-    shroud.rotation.x = Math.PI / 2
-    shroud.position.set(nx, 0.006, -0.18)
-
-    // Volumetric soft plasma exhaust plume (GLSL gradient, no hard cone edges)
-    const plumeLen = 0.22 + Math.min(speed, 5) * 0.045
-    const plume = mesh(
-      o,
-      new T.ConeGeometry(0.028, plumeLen, 16, 1, true),
-      new T.ShaderMaterial({
-        vertexShader:
-          'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.); }',
-        fragmentShader: `
-          varying vec2 vUv;
-          uniform vec3 col;
-          void main(){
-            float along = vUv.y;
-            float alpha = pow(along, 1.8) * (1. - smoothstep(0.92, 1., along)) * 0.78;
-            vec3 c = mix(col, vec3(0.95, 0.98, 1.), smoothstep(0.62, 0.98, along) * 0.85);
-            gl_FragColor = vec4(c, alpha);
-          }`,
-        uniforms: { col: { value: new T.Color(c) } },
-        transparent: true,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-        side: T.DoubleSide,
-      }),
-    )
-    plume.rotation.x = -Math.PI / 2
-    plume.position.set(nx, 0.006, -0.33 - plumeLen * 0.5)
-
-    const spark = halo(o, c, 0.22, 0.85)
-    spark.position.set(nx, 0.006, -0.33)
-  }
-  return o
-}
-function station(parent, c) {
-  const o = group(parent)
-  const alloy = new T.MeshStandardMaterial({ color: '#a8c1d8', roughness: 0.35, metalness: 0.38 })
-  const light = new T.MeshBasicMaterial({ color: c })
-  mesh(o, new T.CylinderGeometry(0.105, 0.084, 0.46, 8), alloy)
-  mesh(o, new T.TorusGeometry(0.32, 0.036, 6, 28), alloy).rotation.x = Math.PI / 2
-  for (let i = 0; i < 6; i++) {
-    const arm = group(o)
-    arm.rotation.y = (Math.PI * i) / 3
-    mesh(arm, new T.BoxGeometry(0.05, 0.04, 0.33), alloy).position.z = 0.16
-    mesh(arm, new T.BoxGeometry(0.13, 0.12, 0.1), light).position.z = 0.32
-  }
-  return o
-}
 function dispose(obj) {
   obj.traverse((o) => {
-    o.geometry?.dispose()
+    if (o.isInstancedMesh) o.dispose()
+    if (!o.isSprite) o.geometry?.dispose()
     o.material?.dispose()
   })
   obj.removeFromParent()
 }
+// Each movement flies its own world-space arc. Opposite orders pass on
+// opposite sides of the same lane, even after the viewer rotates the map.
+function convoy(world, move, from, to) {
+  const color = colors[move.c]
+  const axis = to.clone().sub(from)
+  const normal = V(-axis.z, 0, axis.x).normalize()
+  const high = from
+    .clone()
+    .lerp(to, 0.5)
+    .addScaledVector(normal, Math.min(1.9, axis.length() * 0.4))
+  high.y += 1.18
+  const arc = new T.QuadraticBezierCurve3(from, high, to)
+  const root = group(world)
+  const craft = []
+  const hull = warship(color, [3, 3, 2, 1, 1], false)
+  hull.scale.multiplyScalar(0.077)
+  for (let i = 0; i < Math.min(move.num, 7); i++) {
+    const wing = group(root)
+    wing.add(i ? hull.clone() : hull)
+    const engine = halo(wing, color, 0.58, 1)
+    engine.position.x = -0.32
+    halo(wing, color, 0.74, 0.33)
+    craft.push(wing)
+  }
+  const wake = line(root, arc.getPoints(40), color, 0.94)
+  return (u, enabled) => {
+    root.visible = enabled && u < 1
+    if (!root.visible) return
+    const p = 0.08 + 0.86 * T.MathUtils.smootherstep(u, 0, 1)
+    const head = Math.round(40 * p)
+    wake.geometry.setDrawRange(Math.max(0, head - 11), Math.min(12, head + 1))
+    for (const [i, wing] of craft.entries()) {
+      const row = Math.ceil(i / 2)
+      const t = clamp(p - (row * 0.48) / Math.max(axis.length(), 2), 0, 1)
+      const direction = arc.getTangent(t)
+      wing.position.copy(arc.getPoint(t)).addScaledVector(normal, (i % 2 ? 1 : -1) * row * 0.31)
+      wing.rotation.y = Math.atan2(-direction.z, direction.x)
+      wing.rotation.z = Math.asin(direction.y)
+      if (i) wing.scale.setScalar(0.74)
+    }
+    return craft[0].position
+  }
+}
+
 export function createGalaxy(onSelect, onDrag) {
   const canvas = document.querySelector('#space'),
     labels = document.querySelector('#labels')
+  const routes = createRoutes(document.getElementById('routes'))
   const renderer = new T.WebGLRenderer({
     canvas,
     alpha: true,
     antialias: true,
     powerPreference: 'high-performance',
   })
+  const local = createSystem({ renderer, halo, blackHole, spectra, colors })
   const scene = new T.Scene(),
     cam = new T.OrthographicCamera(-20, 20, 10, -10, 0.1, 180)
   const sun = new T.DirectionalLight(0xffedcc, 3)
@@ -443,24 +258,32 @@ export function createGalaxy(onSelect, onDrag) {
     labelOrder = [],
     realms = [],
     fleetGroups = [],
-    effects = [],
     diploGroup = null,
     diploTags = [],
     diploWarMats = [],
     links,
     region,
     world,
-    pick = null,
-    view = null,
+    preview = null,
+    moves = [],
+    battles = [],
     clock = 0,
+    elapsed = 0,
     rate = 1,
-    age = 10
+    stopped = false,
+    arrive = null,
+    convoys = [],
+    captures = [],
+    badges = [],
+    broadcast = null,
+    span = 5.5
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const center = V(),
     goal = V()
-  let inset = 0,
-    zoom = 1,
+  let zoom = 1,
     aim = 1,
     yaw = 0,
+    rotated = false,
     pitch = 0.6,
     base = 0.6,
     depth = 10,
@@ -483,6 +306,23 @@ export function createGalaxy(onSelect, onDrag) {
     }),
   )
   scene.add(stars)
+  // The arms share the galactic plane; keep the core aligned while orbiting.
+  const spiralMap = new T.TextureLoader().load('/spiral.webp')
+  spiralMap.colorSpace = T.SRGBColorSpace
+  const disc = mesh(
+    scene,
+    new T.PlaneGeometry(46, 46),
+    new T.MeshBasicMaterial({
+      map: spiralMap,
+      transparent: true,
+      depthWrite: false,
+      blending: T.AdditiveBlending,
+    }),
+  )
+  disc.geometry.translate(0.55, -0.55, 0)
+  disc.rotation.x = -Math.PI / 2
+  disc.position.y = -0.18
+  disc.renderOrder = -5
   const orbitDust = group(scene),
     spiral = []
   for (let i = 0; i < 4900; i++) {
@@ -496,41 +336,70 @@ export function createGalaxy(onSelect, onDrag) {
     new T.Points(
       dustGeo,
       new T.PointsMaterial({
-        color: '#ffdbab',
+        color: '#ffe5b2',
         size: 1.14,
-        opacity: 0.29,
+        opacity: 0.15,
         transparent: true,
         blending: T.AdditiveBlending,
         depthWrite: false,
       }),
     ),
   )
+  // Recalculate the screen space occupied by floating controls only when their layout changes.
+  const railPanel = document.getElementById('rail')
+  const inspector = document.getElementById('drawer')
+  const controls = ['views', 'zoom', 'diplo-legend', 'result', 'rail-tab', 'broadcast', 'encounter'].map((id) =>
+    document.getElementById(id),
+  )
+  let mobileEncounter = false,
+    railWidth = 0,
+    drawerWidth = 0,
+    occluded = []
+  function measureUI() {
+    mobileEncounter = !!document.getElementById('encounter').offsetWidth
+    railWidth = W > 800 && railPanel.offsetWidth ? railPanel.getBoundingClientRect().right + 12 : 0
+    drawerWidth = W > 800 && inspector.offsetWidth ? W - inspector.getBoundingClientRect().left + 12 : 0
+    occluded = controls.filter((el) => el.offsetWidth).map((el) => el.getBoundingClientRect())
+  }
+  const observer = new ResizeObserver(measureUI)
+  for (const el of [...controls, railPanel, inspector]) observer.observe(el)
+  const blocked = (x, y, w, h) =>
+    occluded.some(
+      (r) => x + w > r.left - 6 && x - w < r.right + 6 && y + h > r.top - 6 && y - h < r.bottom + 6,
+    )
+
   function resize() {
     W = innerWidth
     H = innerHeight
+    measureUI()
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.8))
     renderer.setSize(W, H, false)
+    routes.resize(W, H, renderer.getPixelRatio())
     half = Math.max((16.8 * H) / W, 9.1)
     base = Math.asin(clamp(half * 0.052, 0.49, 0.94))
     if (aim < 1.1) pitch = base
   }
   resize()
   window.addEventListener('resize', resize)
-  function load(data, fog, animate = true) {
+  function load(data, fog) {
+    preview = null
+    elapsed = 0
+    stopped = false
+    arrive = null
     if (world) dispose(world)
     labels.replaceChildren()
     world = group(scene)
-    view = data
-    age = animate ? 0 : 10
-    effects = []
     fleetGroups = []
     const s = data.state,
       known = fog ? s.nations[fog].known : null
+    broadcast = data.shot
+    span = data.span || 5.5
     const info = (x) => (known ? known[x.id] || {} : x)
     const position = (i) => V(...s.stars[i].p)
     const players = Object.keys(s.nations)
     for (const k of Object.keys(colors)) delete colors[k]
     for (const c of players) colors[c] = s.nations[c].color || original[c]
+    local.load(data, fog)
     const dyes = Array.from({ length: 9 }, (_, i) => new T.Color(colors[players[i - 1]] || 0))
     const scale = Math.min(1, Math.sqrt(36 / s.stars.length))
     region = mesh(
@@ -542,6 +411,11 @@ export function createGalaxy(onSelect, onDrag) {
         uniforms: {
           pts: { value: s.stars.map((x) => V(x.p[0], x.p[2], players.indexOf(info(x).owner) + 1)) },
           dyes: { value: dyes },
+          change: {
+            value: s.stars.map((x) =>
+              V(players.indexOf(info(x).owner) + 1, 1, broadcast?.isolated.includes(x.id) ? 0.34 : 1),
+            ),
+          },
         },
         transparent: true,
         depthWrite: false,
@@ -550,7 +424,7 @@ export function createGalaxy(onSelect, onDrag) {
       }),
     )
     region.rotation.x = -Math.PI / 2
-    region.position.y = -0.28
+    region.position.y = -0.12
     region.renderOrder = -3
     links = group(world)
     for (const x of s.stars)
@@ -558,7 +432,7 @@ export function createGalaxy(onSelect, onDrag) {
         if (j > x.id) {
           const c = info(x).owner,
             same = c && info(s.stars[j]).owner === c
-          line(links, [position(x.id), position(j)], same ? colors[c] : '#9fb9dc', same ? 0.58 : 0.35)
+          line(links, [position(x.id), position(j)], same ? '#ced6ee' : '#aec7ed', same ? 0.53 : 0.31)
         }
     nodes = s.stars.map((x) => {
       const i = x.id,
@@ -584,16 +458,17 @@ export function createGalaxy(onSelect, onDrag) {
               : old
                 ? 0.095
                 : 0.164
-      const star = hole ? blackHole(o, r) : globe(o, r, light, i + 1, 1)
-      const glow = halo(o, light, r * (hole ? 7 : 11), 0.8)
+      const body = group(o)
+      const star = hole ? blackHole(body, r) : globe(body, r, light, i + 1, 1)
+      const glow = halo(body, light, r * (hole ? 7 : 11), 0.8)
       if (hole) glow.scale.setScalar(6 * r)
-      const ray = halo(o, light, 1, hole ? 0.13 : 0.53)
+      const ray = halo(body, light, 1, hole ? 0.13 : 0.53)
       ray.scale.set(r * 15, r * 0.62, 1)
       if (x.kind === '中子星') {
         for (const sign of [1, -1]) {
           const jetH = r * 7.8
           const jet = mesh(
-            o,
+            body,
             new T.ConeGeometry(r * 0.62, jetH, 24, 1, true),
             new T.ShaderMaterial({
               vertexShader:
@@ -624,28 +499,28 @@ export function createGalaxy(onSelect, onDrag) {
         }
       }
       const radius = Math.max(r * 1.6, 0.34 * scale)
-      const circle = ring(o, radius, color, old ? 0.15 : c ? 0.88 : 0.18)
+      const circle = ring(body, radius, color, old ? 0.15 : c ? 0.88 : 0.18)
       circle.visible = !hole || !!c
-      if (s.core && i === 0) {
-        for (let k = 0; k < 3; k++) {
-          const angle = k * Math.PI * 2 / 3
-          ring(o, radius * 1.42, '#ffd276', k < s.core.days ? 1 : 0.42, angle, angle + 1.94)
-        }
-      }
-      const select = ring(o, Math.max(r * 2.3, 0.72), '#ffebb6', 0.93)
       if (home)
-        for (let v = 0; v < 4; v++) ring(o, radius * 1.35, color, 0.93, v * 1.571, v * 1.571 + 0.97)
-      const near = group(o)
-      const count = old ? 0 : known ? k.works : x.works.length
-      for (let j = 0; j < Math.min(6, count + (home ? 1 : 0)); j++) {
-        const dock = station(near, color)
-        dock.scale.setScalar(0.39)
-        dock.position.set(0.8 * Math.cos(j * 2), 0.08, 0.8 * Math.sin(j * 2))
-      }
+        for (let v = 0; v < 4; v++) ring(body, radius * 1.35, color, 0.93, v * 1.571, v * 1.571 + 0.97)
       const tag = document.createElement('button')
-      tag.className = 'tag' + (home ? ' capital' : '') + (old ? ' shadow' : '')
+      tag.className = 'tag' + (core ? ' nucleus' : '') + (home ? ' capital' : '') + (old ? ' shadow' : '')
       tag.style.setProperty('--c', color)
-      tag.textContent = (s.core && i === 0 ? '◆ 银心 · ' : home ? '✦ ' : '') + x.name
+      tag.textContent = (home ? '✦ ' : '') + x.name
+      if (x.vein && s.deadline) {
+        const resource = document.createElement('span')
+        const offline = !old && k.offline >= s.turn
+        resource.textContent = '◆ '
+        resource.className = offline ? 'resource-off' : 'resource-on'
+        tag.prepend(resource)
+      }
+      const port = s.ruleset >= 6 && !old && (known ? k.port >= 3 : x.focus === '贸易' && x.population >= 3)
+      if (port) {
+        const marker = document.createElement('span')
+        marker.className = 'port-marker'
+        marker.textContent = '港 '
+        tag.prepend(marker)
+      }
       const qty = old
         ? 0
         : known
@@ -658,22 +533,35 @@ export function createGalaxy(onSelect, onDrag) {
       }
       tag.onclick = () => onSelect(i)
       labels.append(tag)
-      tag.title = x.name + (x.kind ? ' · ' + x.kind : '')
+      tag.title =
+        x.name +
+        (x.kind ? ' · ' + x.kind : '') +
+        (x.vein && s.deadline ? ' · 稀有晶脉' : '') +
+        (port ? ' · 商港' : '')
       return {
         i,
         o,
         tag,
         star,
+        body,
+        home,
         glow,
-        select,
-        near,
-        planets: null,
         r,
         old,
         x,
         owner: c,
-        priority: home ? 5 : core || ['太阳系', '天津四'].includes(x.name) ? 4 : c ? 3 : qty ? 2 : 1,
-        halfWidth: 12 + (x.name.length + (home ? 1 : 0)) * 8 + (qty ? 16 : 0),
+        priority: home
+          ? 5
+          : x.vein || port || core || ['太阳系', '天津四'].includes(x.name)
+            ? 4
+            : c
+              ? 3
+              : qty
+                ? 2
+                : 1,
+        halfWidth: core
+          ? 78
+          : 12 + (x.name.length + (home ? 1 : 0) + (x.vein ? 2 : 0) + (port ? 2 : 0)) * 8 + (qty ? 16 : 0),
       }
     })
     labelOrder = nodes.slice().sort((a, b) => b.priority - a.priority)
@@ -710,6 +598,15 @@ export function createGalaxy(onSelect, onDrag) {
       }
     }
     realms.sort((a, b) => b.group.length - a.group.length)
+    const seen = new Set()
+    realms = realms.filter(({ tag }) => {
+      if (seen.has(tag.dataset.key)) {
+        tag.remove()
+        return false
+      }
+      seen.add(tag.dataset.key)
+      return true
+    })
     diploGroup = group(world)
     diploGroup.visible = params.diplomacy
     diploTags = []
@@ -764,112 +661,77 @@ export function createGalaxy(onSelect, onDrag) {
       btn.className = 'diplo-tag ' + kind
       btn.dataset.open = isWar ? 'log' : 'mail'
       btn.textContent = isWar ? '交战' : '结盟'
-      btn.title =
-        (data.identities[a]?.nick || a) +
-        (isWar ? ' ⚔ ' : ' — ') +
-        (data.identities[b]?.nick || b)
+      btn.title = (data.identities[a]?.nick || a) + (isWar ? ' ⚔ ' : ' — ') + (data.identities[b]?.nick || b)
       btn.hidden = !params.diplomacy
       labels.append(btn)
       diploTags.push({ pos: curve.getPoint(0.5), tag: btn })
     }
-    for (const p of s.allies || []) addArc(p, 'ally')
+    for (const bloc of s.allies || [])
+      for (let i = 0; i < bloc.length; i++)
+        for (const peer of bloc.slice(i + 1)) addArc(bloc[i] + peer, 'ally')
     for (const p of s.wars || []) addArc(p, 'war')
     const events = data.visible || s.events
-    const moves = events.filter((e) => e.kind === 'move')
+    moves = events.filter((e) => e.kind === 'move').sort((a, b) => b.num - a.num)
+    battles = events.filter((e) => e.kind === 'battle')
+    convoys = moves.map((e) => convoy(world, e, position(e.src), position(e.at)))
+    captures = events
+      .filter((e) => e.kind === 'claim')
+      .map((e) => {
+        const node = nodes[e.at]
+        const spot = region.material.uniforms.change.value[e.at]
+        spot.x = players.indexOf(e.old) + 1
+        const duration = battles.some((b) => b.at === e.at) ? 5 : 3.25
+        return (u) => {
+          const changed = u >= duration
+          spot.y = clamp((u - duration + 1.1) / 1.35, 0, 1)
+          node.tag.style.setProperty('--c', colors[changed ? e.c : e.old] || '#a5c8ed')
+          node.body.scale.multiplyScalar(1 + (changed ? 0.7 * Math.exp(-3 * (u - duration)) : 0))
+        }
+      })
+    badges = battles.map((e) => {
+      const el = document.createElement('button')
+      el.className = 'map-engagement'
+      el.onclick = () => onSelect(e.at, 'fleet')
+      el.innerHTML = '<strong></strong><span class="balance"></span><small></small>'
+      const balance = el.querySelector('.balance')
+      for (const [seat, count] of Object.entries(e.forces)) {
+        const value = document.createElement('b')
+        value.style.setProperty('--c', colors[seat])
+        value.textContent = count
+        balance.append(value)
+      }
+      el.querySelector('strong').textContent = s.stars[e.at].name
+      const names = Object.keys(e.forces).map((c) => data.identities[c].nick + ' ' + e.forces[c])
+      el.title = s.stars[e.at].name + ' · ' + names.join(' 对 ')
+      el.setAttribute('aria-label', el.title)
+      labels.append(el)
+      return { e, el, phase: el.querySelector('small') }
+    })
     for (const x of s.stars) {
       const k = info(x)
       if (known && k.turn !== s.turn) continue
-      for (const [index, c] of Object.keys(colors).entries()) {
+      for (const c of Object.keys(colors)) {
         const units = known ? k.ships[c] || 0 : s.ships.filter((f) => f.of === c && f.at === x.id).length
         if (!units) continue
-        const g = group(world),
-          size = Math.min(4, 1 + Math.floor(units / 3))
-        for (let l = 0; l < size; l++) {
-          const design = s.ships.filter((f) => f.of === c && f.at === x.id)[l]
-          const hull = ship(g, colors[c], design?.stats)
-          hull.scale.setScalar(l ? 0.53 : 0.82)
-          hull.position.set((l % 2 ? 1 : -1) * Math.ceil(l / 2) * 0.36, 0, -l * 0.25)
-        }
-        const at = position(x.id),
-          a = Math.atan2(-at.x, -at.z) + 0.42 + index * 0.15
-        const dst = at.clone().add(V(Math.sin(a) * 1.05, 0.26, Math.cos(a) * 1.05))
-        g.position.copy(dst)
-        g.rotation.y = a
-        fleetGroups.push({ g, dst, a, at: x.id, c })
+        fleetGroups.push({ at: x.id, c, units })
       }
-    }
-    for (const e of moves) {
-      const a = position(e.src),
-        b = position(e.at),
-        obj = ship(world, colors[e.c])
-      obj.scale.setScalar(0.88)
-      const trail = line(world, [a, b], colors[e.c], 0.85)
-      obj.position.copy(a)
-      obj.lookAt(b)
-      effects.push({ a, b, obj, trail, type: 'move' })
-    }
-    for (const e of events.filter((e) => e.kind === 'battle')) {
-      const g = group(world)
-      g.position.copy(position(e.at))
-      g.position.y += 0.38
-      const combatants = []
-      for (let i = 0; i < e.participants.length; i++) {
-        const a = ship(g, colors[e.participants[i]]),
-          theta = (i * 2 * Math.PI) / e.participants.length
-        a.position.set(-Math.cos(theta) * 1.31, 0.04, Math.sin(theta) * 1.31)
-        a.lookAt(g.position)
-        combatants.push(a)
-        mesh(
-          a,
-          new T.SphereGeometry(0.56, 16, 12),
-          new T.MeshBasicMaterial({
-            color: colors[e.participants[i]],
-            transparent: true,
-            opacity: 0.21,
-            wireframe: true,
-          }),
-        )
-      }
-      const beam = line(g, [V(-1.18, 0.04, 0), V(1.18, 0.04, 0)], '#ffedb8')
-      const shot = halo(g, '#fff1be', 0.61, 1)
-      const wave = ring(g, 1, '#ffb557', 0.92)
-      const blast = halo(g, '#ffa647', 3, 1)
-      effects.push({
-        type: 'battle',
-        g,
-        beam,
-        blast,
-        shot,
-        wave,
-        combatants,
-        e,
-        lost: Object.values(e.lost).reduce((a, b) => a + b, 0),
-      })
     }
   }
-  function focus(i, level = 3.9) {
-    if (!nodes[i]) return
-    pick = i
-    goal.copy(nodes[i].o.position)
-    aim =
-      level === 4.8 && nodes[i].x.name === '太阳系'
-        ? clamp(
-            ((W - (W > 800 ? document.getElementById('drawer').offsetWidth + 24 : 0)) * half) /
-              (6.25 * H),
-            2.6,
-            4.6,
-          )
-        : level
+  function focus(i, mode) {
+    if (nodes[i]) local.focus(i, mode)
   }
   function home() {
+    arrive = null
     goal.set(0, 0, 0)
     aim = 1
-    pick = null
+    local.leave()
     yaw = 0
+    rotated = false
     pitch = base
   }
   function scroll(f) {
-    aim = clamp(aim * f, 0.78, 14)
+    if (local.active) return local.scroll(f)
+    aim = clamp(aim * f, 0.78, 3.2)
     if (aim <= 1.02) goal.set(0, 0, 0)
   }
   function project(p) {
@@ -881,7 +743,7 @@ export function createGalaxy(onSelect, onDrag) {
     (e) => {
       e.preventDefault()
       onDrag()
-      if (e.deltaY < 0) {
+      if (!local.active && e.deltaY < 0) {
         const v = V((e.clientX / W) * 2 - 1, 1 - (e.clientY / H) * 2, 0).unproject(cam)
         const ray = cam.getWorldDirection(V())
         v.addScaledVector(ray, -v.y / ray.y)
@@ -912,7 +774,10 @@ export function createGalaxy(onSelect, onDrag) {
       const before = dist()
       fingers.set(e.pointerId, [e.clientX, e.clientY])
       scroll(dist() / Math.max(before, 1))
+    } else if (local.active) {
+      local.turn(dx, dy)
     } else if (drag.rotate) {
+      rotated = true
       yaw -= dx * 0.007
       pitch = clamp(pitch + dy * 0.005, 0.24, 1.5)
     } else {
@@ -931,6 +796,11 @@ export function createGalaxy(onSelect, onDrag) {
   canvas.onpointerup = (e) => {
     fingers.delete(e.pointerId)
     if (drag && drag.d < 5 && !drag.rotate) {
+      if (local.active) {
+        drag = null
+        local.pick(e.clientX, e.clientY)
+        return
+      }
       const list = nodes
         .map(({ o }, i) => {
           const [x, y] = project(o.position)
@@ -949,33 +819,38 @@ export function createGalaxy(onSelect, onDrag) {
   function frame(now) {
     requestAnimationFrame(frame)
     if (document.hidden || now - last < 22) return
-    const dt = Math.min(0.09, (now - last) / 1000)
+    const dt = Math.min(0.15, (now - last) / 1000)
     last = now
-    age += dt * rate
-    clock += dt
+    if (!stopped) elapsed += dt * rate
+    if (local.active) return local.draw(dt, rate, W, H)
+    if (arrive && elapsed >= 3.85) {
+      const enter = arrive
+      arrive = null
+      enter()
+      if (local.active) return
+    }
+    if (!stopped) clock += dt * rate
     const smoothing = 1 - Math.exp(-dt * 7)
     zoom += (aim - zoom) * smoothing
     center.lerp(goal, smoothing)
+    // Panels only occlude labels. Keep the projection stable even when a panel hides the rail.
+    const gutter = clamp((W - 800) * 0.41, 0, 305)
+    const offset = W > 1250 ? 0 : clamp((W - 800) * 0.12, 0, 44)
     depth = half / zoom
-    const aspect = W / H,
-      offset =
-        document.body.classList.contains('open') && W > 800
-          ? document.getElementById('drawer').offsetWidth + 24
-          : 0
-    inset += (offset - inset) * smoothing
-    depth *= 1 + (W / (W - inset) - 1) * clamp(2 - zoom, 0, 1)
+    const aspect = W / H
+    const available = Math.max(250, W - 2 * gutter)
+    const fit = Math.max((18.4 * H) / available, 10.6)
+    const far = clamp(2 - zoom, 0, 1)
+    depth += ((fit - half) * far) / zoom
+    if (!drag && aim <= 1.02 && !rotated) {
+      base = Math.asin(clamp(fit * (W <= 800 ? 0.051 : 0.046), 0.46, 0.94))
+      pitch += (base - pitch) * smoothing
+    }
     cam.left = -depth * aspect
     cam.right = depth * aspect
     cam.top = depth
     cam.bottom = -depth
-    cam.setViewOffset(
-      W,
-      H,
-      inset / 2,
-      document.body.classList.contains('open') && W <= 800 && zoom > 1.8 ? H * 0.2 : 0,
-      W,
-      H,
-    )
+    cam.setViewOffset(W, H, -offset, (W <= 800 ? 12 : 8) * far, W, H)
     cam.position
       .copy(center)
       .addScaledVector(
@@ -986,8 +861,8 @@ export function createGalaxy(onSelect, onDrag) {
     cam.updateProjectionMatrix()
     cam.updateMatrixWorld()
     if (world) {
-      region.visible = params.borders
-      links.visible = params.lanes
+      region.visible = params.borders && zoom < 3.3
+      links.visible = params.lanes && zoom < 3.3
       if (diploGroup) diploGroup.visible = params.diplomacy
       if (params.diplomacy && diploWarMats.length) {
         const pulse = 0.65 + 0.3 * Math.sin(clock * 4.5)
@@ -1004,16 +879,81 @@ export function createGalaxy(onSelect, onDrag) {
           tag.style.transform =
             'translate(' + Math.round(dx) + 'px,' + Math.round(dy) + 'px) translate(-50%,-50%)'
       }
+      disc.rotation.z = 0.18 + clock * 0.0014
+      disc.material.opacity = 0.38 * clamp(2.75 - zoom, 0, 1)
+      disc.visible = disc.material.opacity > 0
       orbitDust.rotation.y = clock * 0.012
+      orbitDust.children[0].material.size = W <= 800 ? 0.68 : 1.14
       const used = []
-      const order =
-        pick != null && nodes[pick]
-          ? [nodes[pick], ...labelOrder.filter((n) => n.i !== pick)]
-          : labelOrder
-      const positions = nodes.map((n) => [...project(n.o.position), (n.r * H * 0.5) / depth])
-      const top = W <= 800 ? 106 : 76
+      const positions = nodes.map((n) => {
+        const farSize = n.i === 0 ? 0.68 : n.home ? 0.72 : 0.46
+        n.body.scale.setScalar(1 - (1 - farSize) * far)
+        return [...project(n.o.position), (n.r * n.body.scale.x * H * 0.5) / depth]
+      })
+      const time = reduced.matches ? 6 : elapsed * (5.5 / Math.min(5.5, span))
+      const transit = clamp(time / 3.05, 0, 1)
+      const enabled = params.ships && !params.diplomacy
+      const leaders = convoys.map((advance) => {
+        const head = advance(transit, enabled)
+        return head && project(head)
+      })
+      for (const update of captures) update(time)
+      const mobileFocus = broadcast?.main?.fight || broadcast?.second?.fight || battles[0]
       const overview = params.realms && zoom < 1.65
-      const right = W - inset
+      for (const { e, el, phase } of badges) {
+        if (W < 700 && (e !== mobileFocus || mobileEncounter)) {
+          el.hidden = true
+          continue
+        }
+        const [x, y, r] = positions[e.at]
+        const focus = e === mobileFocus || !overview
+        const w = (focus ? (W < 700 ? 59 : 81) : 36) + Math.max(0, e.participants.length - 2) * 16
+        const h = focus ? 24 : 14
+        const shift = r + h + (focus ? 20 : 14)
+        el.classList.toggle('satellite', !focus)
+        const py = [y + shift, y - shift].find(
+          (v) =>
+            !blocked(x, v, w, h) &&
+            !positions.some(([a, b, rr], j) => j !== e.at && Math.abs(a - x) < w + rr && Math.abs(b - v) < h + rr + 5) &&
+            v > 97 &&
+            v < H - 125 &&
+            !used.some(([u, vv, l]) => Math.abs(u - x) < l + w && Math.abs(vv - v) < 55),
+        )
+        el.hidden = !enabled || !py || x < railWidth + w || x > W - w - drawerWidth
+        if (el.hidden) continue
+        const lost = Object.values(e.lost).reduce((a, b) => a + b, 0)
+        const info =
+          time < 2.35 && moves.some((m) => m.at === e.at)
+            ? '接近中'
+            : time < 5.15
+              ? '接战'
+              : '损失 ' + lost + ' 艘'
+        if (phase.textContent !== info) phase.textContent = info
+        el.classList.toggle('above', py < y)
+        el.style.transform =
+          'translate(' + Math.round(x) + 'px,' + Math.round(py) + 'px) translate(-50%,-50%)'
+        used.push([x, py, w, h])
+      }
+      routes.draw(
+        positions,
+        moves,
+        battles,
+        fleetGroups,
+        colors,
+        clock,
+        zoom,
+        params.ships && !params.diplomacy,
+        used,
+        blocked,
+        preview,
+        leaders,
+        broadcast,
+        time,
+        (site, p) => project(nodes[site].o.position.clone().addScaledVector(V(...p), 0.052)),
+      )
+      const top = W <= 640 ? 110 : 74
+      const left = railWidth,
+        right = W - drawerWidth
       for (const { group, tag } of realms) {
         if (!overview) {
           tag.hidden = true
@@ -1021,34 +961,30 @@ export function createGalaxy(onSelect, onDrag) {
         }
         const visible = group
           .map((i) => positions[i])
-          .filter(([x, y]) => x > 0 && x < right && y > top && y < H)
+          .filter(([x, y]) => x > left && x < right && y > top && y < H)
         if (!visible.length) {
           tag.hidden = true
           continue
         }
         const cx = visible.reduce((a, p) => a + p[0], 0) / visible.length
         const cy = visible.reduce((a, p) => a + p[1], 0) / visible.length
-        const w = W <= 800 ? 55 : 83,
-          h = W <= 800 ? 19 : 24
+        const w = W <= 800 ? 42 : 68,
+          h = W <= 800 ? 18 : 27
         let best,
           score = Infinity
         for (const [x, y, r] of visible) {
           for (const dy of [-1, 1, -2, 2]) {
-            const px = clamp(x, w + 4, right - w - 4),
+            const px = clamp(x, left + w + 4, right - w - 4),
               py = y + dy * (r + h + 5)
-            if (py < top + h || py > H - h) continue
+            if (py < top + h || py > H - h - 100 || blocked(px, py, w, h)) continue
             let cost =
               Math.hypot(px - cx, py - cy) * (W <= 800 ? 3 : 1) + Math.abs(dy) * 30 + (dy > 0 ? 5 : 0)
             if (used.some(([a, b, l]) => Math.abs(px - a) < w + l && Math.abs(py - b) < h * 2 + 3))
               cost += 5000
-            if (
-              (py < top + 78 && (px < 320 + w || px > W - 130 - w)) ||
-              (py > H - 110 && Math.abs(px - W / 2) < 340 + w) ||
-              (py > H - 150 && px < 260 + w)
-            )
+            if ((py < top + 78 && (px < 320 + w || px > W - 130 - w)) || (py > H - 150 && px < 260 + w))
               cost += 280
             for (const [a, b, l] of positions)
-              if (Math.abs(px - a) < w + l && Math.abs(py - b) < h + l) cost += W <= 800 ? 12 : 35
+              if (Math.abs(px - a) < w + l && Math.abs(py - b) < h + l) cost += W <= 800 ? 32 : 140
             if (cost < score) {
               score = cost
               best = [px, py, w]
@@ -1057,90 +993,89 @@ export function createGalaxy(onSelect, onDrag) {
         }
         tag.hidden = !best || score >= 5000
         if (!tag.hidden) {
-          used.push(best)
+          used.push([...best, h])
           tag.style.transform =
             'translate(' + Math.round(best[0]) + 'px,' + Math.round(best[1]) + 'px) translate(-50%,-50%)'
         }
       }
-      for (const n of order) {
+      for (const n of labelOrder) {
         const i = n.i
         const [x, y, radius] = positions[i]
         const w = n.halfWidth * (W <= 800 ? 0.81 : 1)
         const height = W <= 800 ? 21 : 25
-        const shift = radius + 6 + height / 2
+        const contested = battles.some((e) => e.at === i)
+        const shift = radius + (i === 0 || contested ? 16 : 6) + height / 2
         const fits = (py) =>
           py > top + height / 2 &&
-          py < H - height / 2 &&
-          !used.some(([xx, yy, ww]) => Math.abs(x - xx) < w + ww && Math.abs(py - yy) < height + 10) &&
+          py < H - 106 &&
+          !blocked(x, py, w, height / 2) &&
+          !used.some(([xx, yy, ww, hh = 12]) => Math.abs(x - xx) < w + ww && Math.abs(py - yy) < hh + height / 2 + 6) &&
           !positions.some(
-            ([xx, yy, rr], j) =>
-              j !== i && Math.abs(x - xx) < w + rr && Math.abs(py - yy) < height / 2 + rr,
+            ([xx, yy, rr], j) => j !== i && Math.abs(x - xx) < w + rr && Math.abs(py - yy) < height / 2 + rr,
           )
-        const py =
-          params.names && (!overview || (!n.owner && zoom >= 0.94) || i === pick) && x > 0 && x < W
-            ? [y - shift, y + shift].find(fits)
-            : undefined
+        const landmark = W > 800 && (n.home || n.priority === 4)
+        const border = !n.owner && zoom >= 0.94 && (nodes.length < 42 || n.priority >= 2)
+        const show =
+          !overview ||
+          i === 0 ||
+          landmark ||
+          border ||
+          broadcast?.critical.includes(i) ||
+          broadcast?.main?.at === i
+        const anchors = [y - shift, y + shift]
+        if (i === 0 && W > 800) anchors.push(y - shift - 34, y + shift + 34)
+        const named = badges.some(({e,el}) => e.at === i && !el.hidden && !el.classList.contains('satellite'))
+        const py = !named && params.names && show && x > left + w && x < right - w ? anchors.find(fits) : undefined
         n.tag.hidden = py === undefined
         if (!n.tag.hidden) {
           used.push([x, py, w])
           n.tag.style.transform =
             'translate(' + Math.round(x) + 'px,' + Math.round(py) + 'px) translate(-50%,-50%)'
         }
-        n.select.visible = i === pick
         n.star.rotation.y = clock * 0.07
         if (n.star.userData.disc) n.star.userData.disc.material.uniforms.t.value = clock
-        n.glow.material.opacity = n.old ? 0.26 : 0.82 + 0.085 * Math.sin(clock * 1.8 + i)
-        n.near.visible =
-          zoom > 1.85 &&
-          (pick === null ? Math.abs(x - W / 2) < W * 0.27 && Math.abs(y - H / 2) < H * 0.3 : i === pick)
-        if (n.near.visible && !n.planets) n.planets = populate(n.near, n.r, n.x)
-        if (n.near.visible)
-          n.planets.forEach((p, j) => {
-            p.rotation.y = i + j * 2 + (clock * 0.17) / (1 + j)
-            p.children[0].rotation.y = clock * 0.17
-          })
-      }
-      for (const { g, dst, a, at, c } of fleetGroups) {
-        g.visible =
-          params.ships &&
-          !(
-            age < 5.35 &&
-            effects.some((x) => x.type === 'battle' && x.e.at === at && x.e.participants.includes(c))
-          )
-        g.position.y = dst.y + 0.07 * Math.sin(clock * 1.6 + a)
-        g.rotation.y = a + 0.09 * Math.sin(clock * 0.64 + a)
-      }
-      for (const e of effects) {
-        if (e.type === 'move') {
-          e.obj.visible = e.trail.visible = params.ships && age < 2.35
-          e.obj.position.lerpVectors(e.a, e.b, clamp(age / 2.3, 0, 1))
-          e.obj.position.y += 0.38
-          e.trail.material.opacity = 0.7 * (1 - age / 2.35)
-        } else {
-          e.g.visible = params.ships && age > 1.65 && age < 5.35
-          const step = clamp((age - 1.65) / 3.7, 0, 1),
-            phase = (step * 9) % 1
-          const hit = e.combatants.findIndex((a, k) => e.e.lost[e.e.participants[k]])
-          e.beam.visible = phase < 0.46 && step < 0.78
-          e.shot.visible = step < 0.78
-          e.shot.position.x = (phase - 0.5) * 2.47 * (Math.floor(step * 9) % 2 ? 1 : -1)
-          e.blast.position.copy(e.combatants[Math.max(0, hit)].position)
-          e.blast.material.opacity = e.lost ? Math.max(0, 1 - Math.abs(step - 0.74) * 6) : 0
-          e.wave.position.copy(e.blast.position)
-          e.wave.visible = step > 0.66 && hit !== -1
-          e.wave.scale.setScalar((step - 0.66) * 4)
-          e.wave.material.opacity = 1 - (step - 0.66) * 3
-          e.combatants.forEach((unit, k) => {
-            const c = e.e.participants[k]
-            unit.visible = !(step > 0.75 && e.e.lost[c] >= e.e.forces[c])
-            unit.position.y = 0.07 * Math.sin(k + step * 17)
-            unit.rotation.z = 0.12 * Math.sin(k + step * 8)
-          })
-        }
+        n.glow.material.opacity = n.old ? 0.26 : 0.9 + 0.08 * Math.sin(clock * 1.8 + i)
       }
     }
     renderer.render(scene, cam)
   }
   requestAnimationFrame(frame)
-  return { load, focus, home, scroll, params, setRate: (v) => (rate = v) }
+  return {
+    load,
+    focus,
+    home,
+    leave: local.leave,
+    pinBody: local.pinBody,
+    syncSelection: local.syncSelection,
+    scroll,
+    params,
+    setRate: (v) => (rate = v),
+    get elapsed() {
+      return elapsed
+    },
+    get pending() {
+      return !!arrive || local.pending
+    },
+    get held() {
+      return local.held
+    },
+    playback(playing) {
+      stopped = !playing
+      if (local.pending) local.playback(playing)
+    },
+    stopFollow() {
+      arrive = null
+    },
+    follow(e, enter) {
+      const point = nodes[e.at].o.position
+      const inbound = moves.find((m) => m.at === e.at)
+      goal.copy(point)
+      if (inbound) goal.lerp(nodes[inbound.src].o.position, 0.21)
+      aim = W <= 800 ? 1.35 : enter ? 1.95 : 1.48
+      if (!reduced.matches && enter) arrive = enter
+    },
+    previewRoute: (value) => {
+      preview = value || null
+    },
+  }
 }

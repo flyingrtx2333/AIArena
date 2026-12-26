@@ -7,58 +7,128 @@
     <title>星海博弈 · 银河观测台</title>
     <link rel="stylesheet" href="/skin.css" />
     <link rel="stylesheet" href="/thoughts.css" />
+    <link rel="stylesheet" href="/system.css" />
+    <link rel="stylesheet" href="/command.css" />
   </head>
   <body>
     <main id="sky" aria-label="三维星图">
       <canvas id="space"></canvas>
+      <canvas id="routes" aria-hidden="true"></canvas>
       <div id="labels"></div>
     </main>
-    <header>
-      <a id="hub-back" href="/" title="返回竞技场大厅">← 大厅</a>
-      <button id="brand" title="回到银河全景">
-        <svg viewBox="0 0 60 60" aria-hidden="true">
-          <circle r="19" cx="30" cy="30" />
-          <path
-            d="M30 0L33 25L52 8L35 27L60 30L35 33L52 52L33 35L30 60L27 35L8 52L25 33L0 30L25 27L8 8L27 25Z"
-          />
-          <circle cx="30" cy="30" r="4" /></svg
-        >星海博弈
-      </button>
-      <button id="rail-toggle" data-act="toggleRail" data-icon="sidebar" title="收起/展开帝国侧栏" aria-pressed="true">帝国</button>
-      <nav id="nav">
-        <button data-open="rank" data-icon="rank" title="帝国排行榜">排行</button>
-        <button data-open="usage" data-icon="usage" title="AI 调用与用量">用量</button>
-        <button data-act="providers" data-icon="settings" title="模型设置">模型设置</button>
-        <button data-open="mail" data-icon="mail">外交</button
-        ><button data-open="log" data-icon="book">战报</button
-        ><button data-open="archive" data-icon="archive">对局</button>
-      </nav>
-    </header>
-    <aside id="rail" aria-label="参战帝国">
-      <div class="rail-head">
-        <span id="rail-title">参战帝国</span>
-        <button type="button" class="rail-close" data-act="toggleRail" title="收起侧栏" aria-label="收起侧栏">«</button>
+    <canvas id="hull-bars" aria-hidden="true"></canvas>
+    <div id="combat-hud"></div>
+    <div id="local-labels"></div>
+    <div id="local-tools">
+      <div class="local-top">
+        <button id="local-back" data-icon="arrow" title="返回银河星图">银河星图</button>
+        <div class="local-title"><strong id="local-name"></strong><span id="local-kind"></span></div>
+        <div class="local-views">
+          <button id="local-orbit" data-icon="atlas" title="星系总览">星系总览</button>
+          <button id="local-fleet" data-icon="advance" title="舰队近景"><span>舰队近景</span></button>
+        </div>
+        <button id="local-tags" data-icon="eye" aria-pressed="true" title="天体标记"></button>
+        <button id="local-sheet" data-icon="sidebar" title="星系情报">情报</button>
       </div>
-      <div id="nations"></div>
-    </aside>
-    <button type="button" id="rail-tab" data-act="toggleRail" title="展开帝国侧栏" aria-label="展开帝国侧栏">›</button>
+      <div class="local-camera">
+        <button id="local-in" data-icon="plus" title="拉近"></button>
+        <button id="local-out" data-icon="minus" title="拉远"></button>
+        <button id="local-reset" data-icon="target" title="重置镜头"></button>
+      </div>
+      <section id="salvo" hidden>
+        <button id="salvo-toggle" aria-label="暂停交战">Ⅱ</button>
+        <span id="salvo-kind"></span><b id="salvo-phase"></b>
+        <button id="salvo-prev" data-icon="prev" title="上个交战节点" aria-label="上个交战节点"></button>
+        <div class="salvo-rail">
+          <input id="salvo-time" type="range" min="0" max="1000" value="0" aria-label="战斗进度" />
+          <div id="salvo-marks" aria-hidden="true"></div>
+        </div>
+        <button id="salvo-next" data-icon="next" title="下个交战节点" aria-label="下个交战节点"></button>
+        <button id="local-replay" data-icon="again" title="重播战斗"></button>
+      </section>
+    </div>
+    <header>
+      <div class="brand-group">
+        <a id="hub-back" href="/" aria-label="返回竞技场大厅" title="返回竞技场大厅" data-icon="arrow"></a>
+        <button id="brand" title="回到银河全景">
+          <svg aria-hidden="true" viewBox="0 0 40 40" fill="none">
+            <g transform="rotate(-32 20 20)">
+              <circle r="14" cx="20" cy="20" stroke-width="2.4" stroke-dasharray="33 11" stroke-dashoffset="-5"/>
+              <ellipse cx="20" cy="20" rx="21" ry="5" stroke-width="2.2"/>
+              <circle cx="20" cy="20" r="5" fill="currentColor"/>
+            </g>
+          </svg>星海博弈
+        </button>
+        <button id="rail-toggle" data-act="toggleRail" data-icon="sidebar" title="收起或展开帝国侧栏" aria-pressed="true"></button>
+      </div>
+      <nav id="nav" aria-label="对局导航">
+        <button id="map-tab" data-icon="chart" title="银河星图">星图</button>
+        <button data-open="rank" data-icon="rank" title="帝国排行">排行</button>
+        <button data-open="mail" data-icon="mail" title="外交通讯">外交</button>
+        <button data-open="log" data-icon="book" title="银河战报">战报</button>
+        <button data-open="archive" data-icon="archive" title="对局档案">对局</button>
+      </nav>
+      <div class="tools">
+        <button data-open="usage" data-icon="usage" title="AI 调用与用量"></button>
+        <button data-act="providers" data-icon="settings" title="模型设置"></button>
+        <button data-open="rules" title="规则与操作" data-icon="help"></button>
+        <button id="fresh" data-open="new" data-icon="plus">新对局</button>
+      </div>
+    </header>
+    <div id="command">
+      <button id="result" hidden></button>
+      <aside id="rail" aria-label="参战帝国">
+        <section class="roster">
+          <div class="rail-head">
+            <h2><svg class="dial" viewBox="0 0 32 32" aria-hidden="true">
+              <circle cx="16" cy="16" r="12" stroke-dasharray="15 4"/>
+              <path d="M16 0L19 13L32 16L19 19L16 32L13 19L0 16L13 13Z" fill="currentColor"/>
+              <circle cx="16" cy="16" r="2" fill="#171b20"/>
+            </svg>帝国态势</h2>
+            <span id="rail-title"></span>
+            <button type="button" class="rail-close" data-icon="collapse" data-act="toggleRail" title="收起侧栏"></button>
+          </div>
+          <div id="territories"></div>
+          <div class="columns">
+            <span>参战帝国</span><span id="trail-title">领地走势</span>
+            <button data-sort="stars" title="按控制星系数排列" aria-pressed="false">星系</button>
+            <button data-sort="ships" title="按舰艇数排列" aria-pressed="false">舰艇</button>
+          </div>
+          <div id="nations"></div>
+        </section>
+        <section id="updates">
+          <div class="rail-head">
+            <button id="front-tab" aria-controls="front" aria-pressed="true">前线动态</button>
+            <button id="feed-tab" aria-controls="feed" aria-pressed="false">大事记</button>
+            <button data-open="log" title="查看全部战报" data-icon="more"></button>
+          </div>
+          <div id="front"></div>
+          <div id="feed" hidden></div>
+        </section>
+      </aside>
+      <button type="button" id="rail-tab" data-act="toggleRail" data-icon="sidebar" title="展开帝国侧栏">帝国</button>
+    </div>
+    <div id="broadcast" hidden aria-label="战役动态"></div>
+    <button type="button" id="encounter" data-act="news" hidden></button>
     <div id="views">
-      <button data-open="fog" id="vision"></button
-      ><button id="diplo-btn" data-act="diplomacy" title="外交模式地图">外交</button
-      ><button data-open="atlas" title="星系图鉴" data-icon="atlas">图鉴</button
-      ><button data-open="layers" title="图层" data-icon="layers"></button
-      ><button data-open="rules" title="规则与操作" data-icon="help"></button>
+      <select id="broadcast-mode" aria-label="观战模式">
+        <option value="wide">战略全景</option>
+        <option value="auto" selected>自动导播</option>
+        <option value="epic">史诗回放</option>
+      </select>
+      <button data-open="fog" id="vision"></button>
+      <button id="diplo-btn" data-act="diplomacy" data-icon="relations" title="外交关系图">关系</button>
+      <button data-open="atlas" title="星系图鉴" data-icon="atlas">图鉴</button>
+      <button data-open="layers" title="星图图层" data-icon="layers"></button>
     </div>
     <div id="diplo-legend" hidden></div>
-    <button id="fresh" data-open="new" data-icon="plus">新对局</button>
-    <div id="result" hidden></div>
-    <section id="feed" aria-label="近期事件"></section>
     <div id="zoom">
-      <button id="up" data-icon="plus" title="放大"></button
-      ><button id="down" data-icon="minus" title="缩小"></button
-      ><button id="home" data-icon="target" title="全景"></button
-      ><button id="follow" data-icon="focus" title="跟随战事"></button>
+      <button id="up" data-icon="plus" title="放大"></button>
+      <button id="down" data-icon="minus" title="缩小"></button>
+      <button id="home" data-icon="target" title="全景"></button>
+      <button id="follow" data-icon="focus" title="跟随战事"></button>
     </div>
+    <button id="immersive" data-icon="expand" title="隐藏界面 (F)" aria-pressed="false"></button>
     <div id="fault" hidden role="alert"></div>
     <div id="note" hidden role="status"></div>
     <footer>
@@ -70,7 +140,11 @@
         ><button id="next" data-icon="next" title="后一天"></button
         ><button id="live" data-icon="last" title="最新日期"></button>
       </div>
-      <input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="星历日期" />
+      <div id="timeline">
+        <div id="activity" aria-hidden="true"></div>
+        <input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="星历日期" />
+        <output id="day-detail" for="scrub" hidden></output>
+      </div>
       <button id="speed" title="播放速度">1×</button>
     </footer>
     <aside id="drawer" hidden>

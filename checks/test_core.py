@@ -1,42 +1,51 @@
 import unittest
 
 from engine import resolve
-from world import core_goal, start
+from skirmish import step
+from world import start
 
 
-class SilverCoreTests(unittest.TestCase):
-    def setUp(self):
-        self.s = start(6, {"mode": "core", "models": dict.fromkeys("ABCD", "local")})
-        self.s["ships"][0]["at"] = 0
+class TerritoryVictoryTests(unittest.TestCase):
+    def test_center_counts_like_any_other_system(self):
+        for mode in ("classic", "core"):
+            with self.subTest(mode=mode):
+                s = start(6, {"mode": mode, "models": dict.fromkeys("ABCD", "local")})
+                self.assertNotIn("core", s)
+                s["ships"][0]["at"] = 0
+                for _ in range(4):
+                    s = resolve(s, {})
+                self.assertEqual(s["stars"][0]["owner"], "A")
+                self.assertIsNone(s["result"])
+                self.assertNotIn("core", s)
 
-    def test_three_days(self):
-        s = self.s
-        for day in range(1, 4):
-            s = resolve(s, {})
-            self.assertEqual(s["core"], {"holder": "A", "days": day})
-            self.assertEqual(bool(s["result"]), day == 3)
-        self.assertEqual(s["result"], {"winners": "A", "reason": "银心霸主"})
-
-    def test_ally_interrupts(self):
-        s = resolve(resolve(self.s, {}), {})
-        s["allies"] = ["AB"]
-        s["ships"][5]["at"] = 0
-        s = resolve(s, {})
-        self.assertIsNone(s["result"])
-        self.assertEqual(s["core"]["days"], 0)
-        self.assertTrue(any(e["kind"] == "core" for e in s["events"]))
-
-    def test_withdrawal(self):
-        s = resolve(self.s, {})
-        s = resolve(s, {"A": [f"进 0 {s['stars'][0]['links'][0]} 1"]})
-        self.assertEqual(s["core"]["days"], 0)
-        self.assertEqual(s["stars"][0]["owner"], "A")
-
-    def test_classic(self):
-        s = start(6)
-        s["ships"][0]["at"] = 0
-        for _ in range(4):
-            s = resolve(s, {})
+    def test_resume_preserves_old_snapshot_but_drops_countdown(self):
+        old = start(6)
+        old["ships"][0]["at"] = 0
+        old["stars"][0]["owner"] = "A"
+        old["core"] = {"holder": "A", "days": 2}
+        s = resolve(old, {})
+        self.assertEqual(old["core"]["days"], 2)
         self.assertIsNone(s["result"])
         self.assertNotIn("core", s)
-        self.assertFalse(core_goal(s))
+        self.assertFalse(any(e["kind"] == "core" for e in s["events"]))
+
+    def test_territory_streak_still_wins(self):
+        s = start(6)
+        for x in s["stars"]:
+            if x["owner"] is None and x["id"] != 0:
+                x["owner"] = "A"
+        for day in range(1, 4):
+            s = resolve(s, {})
+            self.assertEqual(s["streak"], {"A": day})
+            self.assertEqual(bool(s["result"]), day == 3)
+        self.assertEqual(s["result"], {"winners": "A", "reason": "独立称霸"})
+
+    def test_exhibition_expands_and_finishes(self):
+        s = start(6, {"width": 4, "models": dict.fromkeys("ABCD", "电脑")})
+        for _ in range(60):
+            s, _ = step(s)
+            self.assertFalse(any(e["kind"] in ("invalid", "core") for e in s["events"]))
+            if s["result"]:
+                break
+        self.assertIsNotNone(s["result"])
+        self.assertIn(s["result"]["reason"], ("独立称霸", "唯一幸存帝国"))

@@ -454,6 +454,10 @@ def chat(
             body["grammar"] = preference["grammar"]
         body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
         body["max_tokens"] = min(limit, 4096)
+    elif p == "openai" and name == "gpt-6-luna" and tools and mode == "auto":
+        # Luna Chat Completions rejects function tools with its default effort.
+        # Set this explicitly so the generic HTTP 400 retry never drops orders.
+        body["reasoning_effort"] = "none"
     elif mode == "off":
         if always_think_low:
             body["reasoning_effort"] = "low"
@@ -531,6 +535,10 @@ def chat(
                 if tools:
                     msgs = [dict(m) for m in fallback["messages"]]
                     note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
+                    # Compact turn prompts carry legal routes and choices in the
+                    # schema. Preserve them even if the endpoint rejected tools.
+                    if len(tools) == 1 and tools[0].get("function", {}).get("name") == "submit_turn":
+                        note += "\n" + json.dumps(tools[0]["function"], ensure_ascii=False, separators=(",", ":"))
                     if msgs and msgs[0].get("role") == "system":
                         msgs[0]["content"] = msgs[0].get("content", "") + note
                     fallback["messages"] = msgs

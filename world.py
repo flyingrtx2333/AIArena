@@ -62,6 +62,7 @@ def start(seed, config=None):
     width = config.get("width", 6)
     s = {
         "seed": seed,
+        "ruleset": 15,
         "turn": 0,
         "serial": 0,
         "stars": layout(seed, len(ids), width),
@@ -69,6 +70,8 @@ def start(seed, config=None):
         "nations": {},
         "allies": [],
         "wars": [],
+        "pacts": {},
+        "council": {},
         "streak": {},
         "events": [],
         "quiet": 0,
@@ -90,9 +93,10 @@ def start(seed, config=None):
         }
         for _ in range(5):
             new_ship(s, c, h, "标准", BASE)
-    if config.get("mode") == "core":
-        s["core"] = {"holder": "", "days": 0}
     prepare(s, config)
+    from frontier import seed_frontiers
+
+    seed_frontiers(s, width)
     observe(s)
     return s
 
@@ -110,7 +114,13 @@ def observe(s):
         for i in owned(s, c):
             seen.update(reach(s, i, 1))
         for f in fleet(s, c):
-            seen.update(reach(s, f["at"], 1 + (f["stats"][4] - 1) // 2))
+            seen.update(
+                reach(
+                    s,
+                    f["at"],
+                    1 + (f["stats"][4] - 1) // 2 + (f.get("tactic") == "侦察"),
+                )
+            )
         for i in seen:
             x = s["stars"][i]
             n["known"][str(i)] = {
@@ -119,22 +129,35 @@ def observe(s):
                 "guard": x["guard"],
                 "ships": dict(Counter(f["of"] for f in fleet(s, at=i))),
                 "works": len(x["works"]),
+                **(
+                    {"port": x.get("population", 1)}
+                    if s.get("ruleset", 1) >= 6 and x.get("focus") == "贸易"
+                    else {}
+                ),
+                **(
+                    {"offline": x.get("offline", -1)}
+                    if s.get("ruleset", 1) >= 3 and x.get("vein")
+                    else {}
+                ),
             }
         n["scans"] = []
+    # Exchange fresh observations only, never relay a third party's intelligence.
+    for key, kind in s.get("pacts", {}).items():
+        if kind != "密":
+            continue
+        for src, dst in (key, key[::-1]):
+            for i, info in s["nations"][src]["known"].items():
+                other = s["nations"][dst]["known"]
+                if (
+                    info["turn"] == s["turn"]
+                    and not info.get("source")
+                    and other.get(i, {}).get("turn", -1) < s["turn"]
+                ):
+                    other[i] = dict(info, source=src)
 
 
 def emit(s, kind, text, c="", at=None, private="", **info):
     s["events"].append(dict(kind=kind, text=text, c=c, at=at, private=private, **info))
-
-
-def core_goal(s):
-    if "core" not in s:
-        return ""
-    core = s["core"]
-    return (
-        f"另可派舰独占银心0号星连续3天单独获胜，任何他国舰队进入并存活即打断（含盟友）。"
-        f"入口星系{s['stars'][0]['links']}，当前{core['holder'] or '无人'}守住{core['days']}/3天。"
-    )
 
 
 def active(s, c):
@@ -169,12 +192,57 @@ def alliance(s, c):
     return next((v.replace(c, "") for v in s["allies"] if c in v), None)
 
 
+def order_limit(s, c):
+    return min(16, 8 + len(owned(s, c)) // 3)
+
+
+TREATIES = {
+    "盟": "正式联盟",
+    "互": "互不侵犯",
+    "通": "军事通行",
+    "密": "秘密同盟",
+    "和": "停战",
+}
+
+
+def pact(s, a, b):
+    if a == b or b in (alliance(s, a) or ""):
+        return "盟"
+    return s.get("pacts", {}).get(pair(a, b))
+
+
+def withdraw(s, c, d, breach=False):
+    k = pair(c, d)
+    kind = pact(s, c, d)
+    if not kind:
+        return
+    if kind == "盟":
+        block = next(g for g in s["allies"] if c in g and d in g)
+        s["allies"].remove(block)
+        s["streak"].pop(block, None)
+        peers = block.replace(c, "")
+        if len(peers) > 1:
+            s["allies"].append(peers)
+    else:
+        del s["pacts"][k]
+        peers = d
+    for peer in peers:
+        s.get("exchanges", {}).pop(pair(c, peer), None)
+        label = "毁约" if breach else "退出"
+        emit(
+            s,
+            "pact",
+            f"{c} {label} · 与 {peer} 的{TREATIES[kind]}终止",
+            c,
+            private=k if kind == "密" else "",
+            other=peer,
+            relation=label,
+        )
+
+
 def war(s, c, d):
     k = pair(c, d)
-    if k in s["allies"]:
-        s["allies"].remove(k)
-        s["streak"].pop(k, None)
-        emit(s, "pact", f"{c} 退出与 {d} 的联盟", c, other=d, relation="退出")
+    withdraw(s, c, d, breach=True)
     if k not in s["wars"]:
         s["wars"].append(k)
         emit(s, "war", f"{c} 与 {d} 开战", c, other=d, relation="交战")

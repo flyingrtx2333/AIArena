@@ -4,8 +4,14 @@
 !/arena.py
 !/archive.py
 !/brain.py
+!/campaign.py
+!/cabinet.py
+!/operations.py
+!/counterplay.py
+!/frontier.py
 !/connections.py
 !/engine.py
+!/tactical.py
 !/founding.py
 !/grammar.py
 !/network.py
@@ -28,6 +34,12 @@
 !/public/skin.css
 !/public/thoughts.css
 !/public/deep.png
+!/public/spiral.webp
+!/public/planets/
+!/public/planets/*.webp
+!/public/planets/CREDITS.md
+!/public/system.css
+!/public/command.css
 !/public/mark.svg
 !/public/logos/
 !/public/logos/*.svg
@@ -54,6 +66,7 @@
 !/checks/smoke.py
 !/checks/limits.cjs
 !/checks/seat-cues.cjs
+!/checks/director.cjs
 !/README.md
 !/LICENSE
 !/preview.png

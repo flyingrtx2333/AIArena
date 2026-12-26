@@ -4,15 +4,17 @@ import json
 import mimetypes
 import os
 import threading
-import skirmish
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 import archive
+import cabinet
 import connections
+import counterplay
 import games
 import network
+import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
@@ -67,6 +69,15 @@ def style(value):
     return value
 
 
+BUDGETS = (100000,150000,200000)
+
+
+def budget(value):
+    if type(value) is not int or value not in BUDGETS:
+        raise ValueError("整局预算仅支持 10、15 或 20 万 Token")
+    return value
+
+
 def control(body):
     action = body["action"]
     mid = archive.active_id()
@@ -74,6 +85,14 @@ def control(body):
         raise ValueError("另一窗口已切换对局，请刷新")
     if action == "pause":
         status["running"] = False
+    elif action == "budget":
+        if status["busy"] or status["running"]:
+            raise ValueError("调整预算请先暂停")
+        if not info(mid)["config"].get("targetTokens"):
+            raise ValueError("此局未启用整局预算")
+        with archive.db:
+            archive.update_config(mid, targetTokens=budget(body.get("targetTokens")))
+        status["error"] = ""
     elif action == "style":
         with archive.db:
             archive.update_config(mid, style=style(body["style"]))
@@ -111,7 +130,6 @@ def control(body):
             data = body["config"]
             conf = {
                 "models": data["models"],
-                "mode": "core" if data.get("mode") == "core" else "classic",
                 "style": style(data.get("style", "quality")),
                 "width": data.get("width", 6),
                 "parallel": data.get("parallel", 8),
@@ -127,6 +145,11 @@ def control(body):
                 raise ValueError("不支持的预算")
             if not 0 < int(body["seed"]) < 2**31:
                 raise ValueError("种子范围为 1 至 2147483647")
+            if data.get("targetTokens") is not None and any(
+                "|" in key and not connections.is_lan(key.partition("|")[0])
+                for key in conf["models"].values()
+            ):
+                conf["targetTokens"] = budget(data["targetTokens"])
             conf["versions"] = {k: MODELS[v] for k, v in conf["models"].items()}
             mid = archive.create(int(body["seed"]), conf)
         if action == "resume":
@@ -190,15 +213,34 @@ def configure_inference(mid, match, s):
     def preflight(costs):
         with lock:
             ensure_active()
+            target = match["config"].get("targetTokens")
+            if not target:
+                return
+            # Account completed phases and resumed partial days before parallel dispatch.
+            used = info(mid)["usage"]
+            reserve = sum(costs.values())
+            if used["tokens"] + reserve > target:
+                raise ValueError(
+                    f"整局预算保护 · 已用 {used['tokens']:,} / {target:,} Token，"
+                    f"下一批预留 {reserve:,}。可在用量中调整预算后继续"
+                )
 
     def reserve(c, cost):
         with lock:
             ensure_active()
 
+    ai.pace = 2000
+    if match["config"].get("targetTokens") and s.get("deadline"):
+        seats = sum(not n["dead"] for n in s["nations"].values())
+        remaining = match["config"]["targetTokens"] - match["usage"]["tokens"]
+        ai.pace = remaining // max(1, (s["deadline"] - s["turn"]) * seats)
     ai.preflight = preflight
     ai.reserve = reserve
     ai.publish = publish
     ai.style = match["config"].get("style", "custom")
+    ai.compact_campaign = s.get("ruleset", 1) >= 9 and cabinet.eligible(
+        s, match["config"]
+    )
 
     def log_call(c, model, response, error):
         with lock, archive.db:
@@ -242,9 +284,9 @@ def loop():
             saved_talk = archive.pending_phase(mid, s, match["config"], "talk")
             saved = {
                 p: archive.pending_phase(mid, s, match["config"], p)
-                for p in ("joint", "confirm")
+                for p in ("joint", "command", "replan", "confirm", "retry")
             }
-            if all(
+            if not saved["command"] and not saved["joint"] and all(
                 n["dead"]
                 or c in saved_talk
                 or (
@@ -462,6 +504,21 @@ class HTTP(BaseHTTPRequestHandler):
                             for c, n in preview["nations"].items()
                         }
             return self.send(data)
+        if name == "api/counterplay":
+            try:
+                params = parse_qs(url.query)
+                mid, day, index, dest = (int(params[k][0]) for k in ("id","turn","order","dest"))
+                with lock:
+                    if not info(mid)["result"]:
+                        raise ValueError("请在对局结束后推演")
+                    before = archive.frame(mid,day-1)["state"]
+                    frame = archive.frame(mid,day)
+                tactic = params.get("tactic", [""])[0]
+                return self.send(
+                    counterplay.variants(before, frame, params["seat"][0], index, dest, tactic)
+                )
+            except (ValueError,KeyError) as e:
+                return self.send({"error":str(e)},400)
         if name == "api/frame":
             try:
                 params = parse_qs(url.query)

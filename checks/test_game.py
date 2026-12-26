@@ -190,6 +190,7 @@ class EngineTests(unittest.TestCase):
 
     def test_ceasefires_are_not_battles(self):
         s = start(5)
+        s["ruleset"] = 2  # Original ten quiet days in overtime.
         s["turn"] = 39
         s["quiet"] = 9
         s["wars"] = ["AB"]
@@ -210,6 +211,7 @@ class EngineTests(unittest.TestCase):
 
     def test_overtime(self):
         s = start(4)
+        s["ruleset"] = 2
         for _ in range(39):
             s = resolve(s, {})
         self.assertIsNone(s["result"])

@@ -1,0 +1,191 @@
+// The broadcast is derived from the same visible events as the log. Never read a later day.
+const sum = (obj) => Object.values(obj || {}).reduce((a, b) => a + b, 0)
+const loss = (e) => sum(e?.lost)
+const mass = (e) => sum(e?.forces)
+const hot = (e) => mass(e) + 2 * loss(e)
+
+export function campaignAt(frames, day, visible, fog) {
+  const s = frames[day].state
+  const previous = frames[Math.max(0, day - 1)].state
+  const today = s.events.filter((e) => visible(s, e))
+  const fights = today.filter((e) => e.kind === 'battle')
+  const claims = today.filter((e) => e.kind === 'claim')
+  const moves = today.filter((e) => e.kind === 'move')
+  const sites = new Set([...fights, ...claims, ...moves].map((e) => e.at))
+  const actions = new Map()
+  let first = true
+  for (let i = 1; i <= day; i++) {
+    const snap = frames[i].state
+    for (const e of snap.events) {
+      if (!(e.kind === 'battle' || (e.kind === 'claim' && e.old)) || !visible(snap, e)) continue
+      if (i < day && e.kind === 'battle') first = false
+      const record = actions.get(e.at) || { first: i, transfers: 0, lost: 0, fights: 0, dates: [] }
+      if (e.kind === 'battle') {
+        record.lost += loss(e)
+        record.fights++
+      } else record.transfers++
+      if (record.dates.at(-1) !== i) record.dates.push(i)
+      actions.set(e.at, record)
+    }
+  }
+  let leader, goal, count
+  for (const [c, n] of Object.entries(s.nations)) {
+    const race = Object.entries(n.progress || {}).sort((a, b) => b[1] - a[1])[0]
+    if (race && (!count || race[1] > count)) [leader, goal, count] = [c, ...race]
+  }
+  let rulers
+  for (const [bloc, days] of Object.entries(s.streak || {})) {
+    if (!count || days > count) {
+      rulers = [...bloc]
+      leader = rulers[0]
+      goal = '领土胜利'
+      count = days
+    }
+  }
+  if (s.result && !s.result.winners?.includes(leader)) leader = null
+  const supply = new Set(),
+    critical = []
+  const current = (x) => !fog || fog === x.owner
+  // The shortest paths below are visual aids, not claims of exclusive supply.
+  if (leader && (!fog || leader === fog) && ['科技胜利', '经济胜利'].includes(goal)) {
+    const home = s.nations[leader].home
+    const queue = [home],
+      parent = new Map([[home, null]])
+    for (const i of queue) {
+      const x = s.stars[i]
+      if (!x || x.owner !== leader || !x.linked) continue
+      if (
+        goal === '科技胜利' ? x.vein && (x.offline ?? -1) < s.turn : x.focus === '贸易' && x.population >= 3
+      ) {
+        critical.push(i)
+        for (let b = i; parent.get(b) != null; b = parent.get(b)) supply.add(parent.get(b) + '>' + b)
+      }
+      for (const j of x.links)
+        if (!parent.has(j) && s.stars[j].owner === leader && s.stars[j].linked) {
+          queue.push(j)
+          parent.set(j, i)
+        }
+    }
+  }
+  const fronts = [],
+    isolated = []
+  for (const x of s.stars) {
+    if (!x.owner || !current(x)) continue
+    if (x.linked === false) isolated.push(x.id)
+    for (const j of x.links) {
+      if (
+        !fog &&
+        j > x.id &&
+        s.stars[j].owner &&
+        s.wars.some((w) => w.includes(x.owner) && w.includes(s.stars[j].owner)) &&
+        x.owner !== s.stars[j].owner
+      )
+        fronts.push([x.id, j, x.owner, s.stars[j].owner])
+    }
+  }
+  const candidates = [...sites]
+    .map((i) => {
+      const star = s.stars[i],
+        fight = fights.find((e) => e.at === i),
+        claim = claims.find((e) => e.at === i)
+      const inbound = moves.filter((e) => e.at === i).sort((a, b) => b.num - a.num)
+      const capital = !fog && Object.values(previous.nations).some((n) => n.home === i)
+      let weight = inbound.reduce((v, e) => v + e.num, 0)
+      if (fight) weight += hot(fight) * 2 + (capital ? 35 : 0)
+      if (claim) weight += (claim.old ? 25 : 6) + (claim.old && capital ? 86 : 0) + (star.vein ? 65 : 0)
+      if (claim && critical.includes(i) && leader === claim.c) weight += 200
+      return { at: i, star, fight, claim, inbound, capital, weight, record: actions.get(i) }
+    })
+    .sort((a, b) => b.weight - a.weight || a.at - b.at)
+  const main = candidates[0],
+    second =
+      candidates
+        .slice(1)
+        .filter((o) => o.fight)
+        .sort((a, b) => hot(b.fight) - hot(a.fight))[0] || candidates[1]
+  const battle = main?.fight
+  const cut = !!(
+    battle &&
+    !s.result &&
+    !count &&
+    (first || (Math.min(...Object.values(battle.forces)) >= 2 && (loss(battle) >= 3 || mass(battle) >= 8)))
+  )
+  const moment = !!(
+    count ||
+    s.result ||
+    cut ||
+    (main?.claim?.old && (main.capital || main.star.vein)) ||
+    today.some((e) => ['war', 'fall', 'race', 'cede'].includes(e.kind))
+  )
+  return {
+    main,
+    rulers,
+    second,
+    cut,
+    moment,
+    leader,
+    goal,
+    count,
+    actions,
+    critical,
+    supply: [...supply].map((x) => x.split('>').map(Number)),
+    fronts,
+    isolated,
+  }
+}
+
+export function headline(shot, s, name) {
+  const { main: m, goal, count, leader, critical } = shot
+  if (!m && !s.result && !count) return null
+  const race = !!count && (!s.result || s.result.reason === goal)
+  const of = race
+    ? leader
+    : s.result?.winners?.[0] || m?.claim?.c || m?.inbound[0]?.c || m?.fight?.participants[0]
+  const x = m?.star.name
+  const rec = m?.record
+  const timeline =
+    rec?.transfers > 1 ? '第 ' + rec.transfers + ' 次易主' : rec?.fights > 1 ? rec.fights + ' 次交战' : ''
+  const winner = s.result && ([...(s.result.winners || '')].map((c) => name(c)).join(' × ') || '平局')
+  const raceSites = critical.map((i) => s.stars[i].name).join('、')
+  let tag, title, detail
+  if (s.result || count) {
+    tag = s.result ? '终局' : count === 1 ? '胜利倒计时' : '最后一次行动'
+    title = s.result
+      ? winner + ' · ' + s.result.reason
+      : (shot.rulers || [leader]).map((c) => name(c)).join(' × ') + ' · ' + goal + ' ' + count + '/3'
+    detail = raceSites
+      ? raceSites + (goal === '科技胜利' ? '  ·  晶脉运转' : '  ·  商港连通')
+      : m?.claim?.old
+        ? name(m.claim.c) + '夺取' + x
+        : m?.fight
+          ? x + '交火 · 损失 ' + loss(m.fight) + ' 艘'
+          : ''
+  } else if (m.claim && (m.claim.old || m.star.vein)) {
+    tag = m.capital && m.claim.old ? '首都易主' : m.star.vein ? '晶脉争夺' : '领土易主'
+    title = name(m.claim.c) + (m.claim.old ? '攻占' : '控制') + x
+    detail = [
+      m.claim.old ? name(m.claim.old) + ' → ' + name(m.claim.c) : '新领地',
+      timeline,
+      rec?.lost ? '累计战损 ' + rec.lost + ' 艘' : '',
+    ]
+      .filter(Boolean)
+      .join('  ·  ')
+  } else if (m.fight) {
+    tag = m.capital ? '首都会战' : shot.cut ? '舰队会战' : '前线交火'
+    title = x + (rec?.fights > 1 ? '争夺战' : '之战')
+    detail =
+      m.fight.participants.map((k) => name(k) + ' ' + m.fight.forces[k]).join('  ×  ') +
+      '   ·   ' +
+      (timeline ? timeline + '  ·  累计损失 ' + rec.lost + ' 艘' : '战损 ' + loss(m.fight) + ' 艘')
+  } else {
+    tag = m.claim ? '开拓' : '舰队调动'
+    title = name(of) + (m.claim ? '接管' : '驶向') + x
+    detail = m.inbound.length
+      ? m.inbound
+          .map((e) => s.stars[e.src].name + '  ' + e.num + ' 艘')
+          .slice(0, 3)
+          .join('  ·  ')
+      : ''
+  }
+  return { tag, title, detail, of }
+}

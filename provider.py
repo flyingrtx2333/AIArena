@@ -69,6 +69,33 @@ def remote(key, prompt, limit, preference=None, publish=None):
         start = time.monotonic()
         token = connections.token_for(platform, "")
         is_struct = isinstance(prompt, dict)
+        if is_struct and prompt.get("dispatch"):
+            text, usage = connections.chat(
+                platform,
+                token,
+                model,
+                prompt["messages"][0]["content"],
+                limit,
+                preference,
+                publish,
+            )
+            orders = (
+                agent.select_plan(prompt, text)
+                if prompt.get("plans")
+                else agent.dispatch_orders(prompt["dispatch"], text)
+            )
+            if not orders:
+                raise connections.EmptyReply(
+                    {"finish_reason": usage.get("_finish")}, usage, limit
+                )
+            return {
+                "text": orders,
+                "finish": usage.get("_finish"),
+                "input": usage.get("prompt_tokens"),
+                "output": usage.get("completion_tokens"),
+                "cached": _cached_tokens(usage),
+                "seconds": round(time.monotonic() - start, 2),
+            }
         if not is_struct:
             text, usage = connections.chat(
                 platform, token, model, prompt, limit, preference, publish
@@ -264,18 +291,37 @@ def remote(key, prompt, limit, preference=None, publish=None):
     }
 
 
+# Per completion, for automatic cloud command turns only. Leave more room
+# for the full order set than for repairs or accepting a treaty.
+CAMPAIGN_LIMITS = {"command": 1024, "replan": 1024, "retry": 192, "confirm": 128}
+CAMPAIGN_MODELS = {
+    "openai|gpt-6-luna",
+    "gemini|models/gemini-3.5-flash-lite",
+    "gemini|gemini-3.5-flash-lite",
+}
+
+
 class Inference:
     def __init__(self):
         self.preflight = lambda costs: None
         self.reserve = lambda c, cost: None
         self.publish = None
         self.style = "custom"
+        self.compact_campaign = False
         self.phase = "talk"
         self.structured = True
         self.quick = set()
         self.worker = None
         self.parallel = 8
         self.log = lambda *args: None
+
+    def constrained_lan(self, key):
+        """Honour a host's explicit GBNF setting on two-phase non-thinking turns."""
+        platform = key.partition("|")[0]
+        return bool(self.style == "quality" and self.publish
+                    and connections.is_lan(platform)
+                    and connections.profiles.get(platform, {}).get("gbnf")
+                    and self.options(key)["mode"] != "on")
 
     def stop(self):
         if self.worker and self.worker.poll() is None:
@@ -286,11 +332,23 @@ class Inference:
     @staticmethod
     def reservation(prompt, limit):
         raw = (
-            json.dumps(prompt.get("messages", []), ensure_ascii=False)
+            json.dumps(
+                [prompt.get("messages", []), prompt.get("tools", [])],
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
             if isinstance(prompt, dict)
             else str(prompt)
         )
         return len(raw.encode("utf-8")) + 128 + limit
+
+    def request_budget(self, key, prompt):
+        cap = self.options(key)["budget"]
+        return (
+            min(cap, 160)
+            if isinstance(prompt, dict) and prompt.get("dispatch")
+            else cap
+        )
 
     def batch(self, requests, models, limit, spec):
         local = [c for c in requests if models[c] == "local"]
@@ -300,7 +358,7 @@ class Inference:
 
         # Reserve enough for every concurrent seat before dispatching any request.
         costs = {
-            c: self.reservation(requests[c], self.options(models[c])["budget"])
+            c: self.reservation(requests[c], self.request_budget(models[c], requests[c]))
             for c in cloud
         }
         self.preflight(costs)
@@ -352,21 +410,43 @@ class Inference:
             if "|" in key
             else connections.options()
         )
-        return phase_options(opts, self.style, self.phase)
+        opts = phase_options(opts, self.style, self.phase)
+        if (
+            self.compact_campaign
+            and self.style == "quality"
+            and self.phase in CAMPAIGN_LIMITS
+            and key in CAMPAIGN_MODELS
+            and opts["mode"] == "auto"
+        ):
+            return dict(opts, budget=min(opts["budget"], CAMPAIGN_LIMITS[self.phase]))
+        return opts
 
     def run_remote(self, c, key, prompt, limit, failed, spec=None):
         start = time.monotonic()
         meta = {"style": self.style}
         try:
             opts = self.options(key)
-            budget = opts["budget"]
+            budget = self.request_budget(key, prompt)
+            if isinstance(prompt, dict) and prompt.get("dispatch"):
+                meta["dispatch"] = True
             quick = (
                 self.style == "quality"
                 and self.phase == "action"
                 and c in self.quick
                 and opts["mode"] == "auto"
             )
-            if quick:
+            if (
+                self.style == "quality"
+                and self.phase in ("command", "replan", "retry")
+                and (isinstance(prompt, str) or self.phase != "retry")
+                and opts["mode"] == "auto"
+                and "|" in key
+                and not connections.is_lan(key.partition("|")[0])
+            ):
+                budget = min(budget, 512 if self.phase == "retry" else 1536)
+                if self.phase == "retry" or key == "openai|gpt-6-luna":
+                    opts = dict(opts, mode="off")
+            elif quick:
                 opts = dict(opts, mode="off")
             elif (
                 self.phase in ("talk", "confirm")
