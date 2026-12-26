@@ -187,7 +187,7 @@ function table(rows,{ history, calls, active, failure, unit, expanded }) {
         : `${calls ? `<small>#${r.turn}</small>` : ''}
           ${r.model === 'local' ? '' : modelLogoSvg(r.full)}
           <strong>${escHtml(r.name)}</strong><span class="${!calls && r.name === r.seat ? 'um-model-id' : ''}">${escHtml(shortModelName(r.full))}</span>`
-      const status = calls ? (r.failed ? `<em>${failure}</em>` : '成功')
+      const status = calls ? (r.failed ? `<em>${r.retry ? '重试失败' : failure}</em>` : r.retry ? '重试成功' : '成功')
         : fmtNum(r.count) + (r.failed ? ` <em title="${failure} ${r.failed} 次">(${r.failed} 异常)</em>` : '')
       const note = r.cost && costNote(r.cost)
       const title = [r.cost?.USD ? money(r.cost.USD,'$',6) : '',note].filter(Boolean).join(' · ')
@@ -222,7 +222,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   document.body.appendChild(root)
 
   const unit = game === 'mafia' ? '阶段' : '回合'
-  const failure = game === 'tank' ? '失败' : '失败 / 降级'
+  const failure = game === 'tank' || game === 'tetris' ? '失败' : '失败 / 降级'
   let ctx = { match:null, matches:[], calls:[], models:{} }
   let scope = 'current', tab = 'models', metric, filter, expanded
   let prices = false, details = false, limit = 40
@@ -272,6 +272,16 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       for (const r of data.models) r.color = colors.get(r.turn) || '#8190a8'
     }
     const showCalls = !all && tab !== 'models'
+    if (showCalls && game === 'tetris') {
+      const attempts = new Set()
+      // Calls are newest first. Count attempts before filtering or pagination.
+      for (let i = data.calls.length - 1; i >= 0; i--) {
+        const r = data.calls[i]
+        const key = [r.turn, r.seat, r.model].join(':')
+        r.retry = attempts.has(key)
+        attempts.add(key)
+      }
+    }
     let rows = showCalls ? data.calls : data.models
     if (tab === 'errors') rows = rows.filter(r => r.failed)
     if (filter?.ids) rows = rows.filter(r => filter.ids.includes(r.turn))

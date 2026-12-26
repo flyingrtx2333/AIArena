@@ -1,4 +1,4 @@
-"""AI decision layer for Tetris Arena with cloud SSE streaming and heuristic fallback."""
+"""Tetris decisions. Only explicitly local seats use the heuristic player."""
 
 import json
 import re
@@ -290,11 +290,11 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
     next_pieces = [queue[(turn_idx + i) % len(queue)] for i in range(1, 4)]
 
     start = time.monotonic()
-    if not model_key or model_key == "local" or "|" not in model_key:
+    if model_key == "local":
         act, thought = choose_heuristic(p["board"], piece_type, p["garbage_pending"])
         return {
             "seat": seat,
-            "model": model_key or "local",
+            "model": model_key,
             "action": act,
             "thought": thought,
             "response": json.dumps(act, ensure_ascii=False),
@@ -306,6 +306,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             "cached_tokens": None,
         }
 
+    if not model_key or "|" not in model_key:
+        raise ValueError(f"{seat} 席缺少有效模型，无法决策")
     upcoming = next_pieces[:max(0, state["max_turns"] - turn_idx - 1)]
     rivals = [other for s, other in state["players"].items() if s != seat and other["alive"]]
     candidates = tactics.candidates(p, piece_type, upcoming, opponent=rivals[0] if len(rivals) == 1 else None)
@@ -343,10 +345,10 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
     limit = opts["budget"]
     if arcade_pref["mode"] == "off":
         # Some gateways still generate reasoning when asked to disable it.
-        # Allow headroom on the next turn only, never resend the same board.
-        needs_room = previous.get(seat, {}).get("needs_reasoning_room")
+        info = previous.get(seat, {})
+        needs_room = info.get("needs_reasoning_room")
         cap = AUTO_REASONING_LIMIT if opts["mode"] == "auto" and needs_room else FAST_LIMIT
-        limit = min(limit, cap)
+        limit = min(limit, max(cap, info.get("retry_limit", 0)))
         if connections.is_lan(platform) and connections.profiles.get(platform, {}).get("gbnf"):
             rule = f'root ::= [0-{len(candidates) - 1}] "|" [一-龥]{{2,8}}'
             if prediction:
@@ -377,6 +379,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             publish(seat, text)
 
     text = ""
+    usage = {}
     try:
         token = connections.token_for(platform, "")
         text, usage = connections.chat(
@@ -392,6 +395,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
                 {"role": "user", "content": user_prompt},
             ],
         )
+        if usage.get("_finish") in ("length", "max_tokens"):
+            raise connections.PlatformError("length", "输出被截断", usage=usage)
         parsed = _parse_reply(text, len(candidates), user_prompt)
         if parsed is None:
             raise connections.PlatformError("response", "未返回有效落点编号", usage=usage)
@@ -423,14 +428,16 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             "reasoning_tokens": reason_tok,
             "cached_tokens": cached_tok,
         }
-    except Exception as exc:  # noqa: BLE001 - fallback cleanly and report error
-        fallback, fb_thought = choose_heuristic(p["board"], piece_type, p["garbage_pending"])
-        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(getattr(exc, "usage", None))
+    except Exception as exc:  # noqa: BLE001 - the supervisor records and retries this seat
+        usage = getattr(exc, "usage", None) or usage
+        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(usage)
+        truncated = (getattr(exc, "finish", None) or usage.get("_finish")) in ("length", "max_tokens")
         return {
             "seat": seat,
             "model": model_key,
-            "action": fallback,
-            "thought": fb_thought,
+            "action": None,
+            "thought": "",
+            "retry_limit": min(opts["budget"], 2 * max(limit, out_tok or 0)) if truncated else limit,
             "response": text,
             "failed": f"{type(exc).__name__}: {str(exc)[:120]}",
             "seconds": round(time.monotonic() - start, 2),
@@ -441,16 +448,16 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
         }
 
 
-def decide_turn(state, config, publish=None, on_ready=None, previous=None):
-    """Run all alive players' decisions in parallel."""
+def decide_turn(state, config, publish=None, on_ready=None, previous=None, skip=()):
+    """Run undecided players in parallel, always with the full original roster."""
     models = (config or {}).get("models") or {}
-    alive_seats = [s for s in state["seats"] if state["players"][s]["alive"]]
+    alive_seats = [s for s in state["seats"] if state["players"][s]["alive"] and s not in skip]
     results = {}
     if not alive_seats:
         return results
     with ThreadPoolExecutor(max_workers=min(4, len(alive_seats))) as pool:
         futs = {
-            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish, models, previous): s
+            pool.submit(_decide_seat, state, s, models.get(s), publish, models, previous): s
             for s in alive_seats
         }
         for fut in as_completed(futs):

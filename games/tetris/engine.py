@@ -304,11 +304,9 @@ def step_turn(state, actions):
             events.append({"type": "ko", "seat": seat, "reason": "top_out"})
             continue
 
-        rot = act.get("rot", options[0]["rot"])
-        ox = act.get("x", options[0]["x"])
-        valid = any(o["rot"] == rot and o["x"] == ox for o in options)
-        if not valid:
-            rot, ox = options[0]["rot"], options[0]["x"]
+        rot, ox = act.get("rot"), act.get("x")
+        if not any(o["rot"] == rot and o["x"] == ox for o in options):
+            raise ValueError(f"{seat} 席缺少合法落点，回合未结算")
 
         new_board, lines, topped = _apply_placement(p["board"], piece_type, rot, ox)
         p["board"] = new_board
