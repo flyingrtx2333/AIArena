@@ -146,10 +146,13 @@ def board_metrics(board):
     return heights, max_h, agg_h, holes, bumpiness
 
 
+CLEAR_WEIGHT = 3.4
+
+
 def _heuristic_score(lines, max_h, agg_h, holes, bumpiness, landing_y):
     # Dellacherie-inspired fast evaluation
     return round(
-        lines * 3.4
+        lines * CLEAR_WEIGHT
         - agg_h * 0.51
         - holes * 0.92
         - bumpiness * 0.19
@@ -180,7 +183,7 @@ def legal_placements(board, piece_type):
                 if 0 <= ny < BOARD_H and 0 <= nx < BOARD_W:
                     sim[ny][nx] = pid
             sim, lines = _clear_lines(sim)
-            heights, max_h, agg_h, holes, bumpiness = board_metrics(sim)
+            _, max_h, agg_h, holes, bumpiness = board_metrics(sim)
             score = _heuristic_score(lines, max_h, agg_h, holes, bumpiness, oy)
             results.append(
                 {
@@ -250,6 +253,15 @@ def _choose_target(state, attacker):
     return alive_opponents[0]
 
 
+def garbage_effect(lines, combo_before, pending):
+    """Return rows cancelled and attack left after a prospective clear."""
+    if not lines:
+        return 0, 0
+    attack = GARBAGE_TABLE.get(lines, 4) + int(combo_before > 0)
+    cancelled = min(attack, pending)
+    return cancelled, attack - cancelled
+
+
 def board_ascii(board, top_rows=12):
     """Compact ASCII view of the board for LLM prompts."""
     # Show top populated slice or bottom top_rows
@@ -280,6 +292,8 @@ def step_turn(state, actions):
 
     for seat in nxt["seats"]:
         p = nxt["players"][seat]
+        # A player who tops out before placing cannot repeat last turn's speech.
+        p["taunt"] = ""
         if not p["alive"]:
             continue
         act = actions.get(seat) or {}
@@ -316,16 +330,12 @@ def step_turn(state, actions):
         events.append({"type": "place", "seat": seat, "piece": piece_type, "rot": rot, "x": ox, "lines": lines})
 
         if lines > 0:
+            cancel, garbage = garbage_effect(lines, p["combo"], p["garbage_pending"])
+            p["garbage_pending"] -= cancel
             p["combo"] += 1
             p["lines"] += lines
             bonus = (p["combo"] - 1) * 50 if p["combo"] >= 2 else 0
             p["score"] += SCORE_TABLE.get(lines, 800) + bonus
-            garbage = GARBAGE_TABLE.get(lines, 4) + (1 if p["combo"] >= 2 else 0)
-            # Cancel incoming garbage first
-            if garbage > 0 and p["garbage_pending"] > 0:
-                cancel = min(garbage, p["garbage_pending"])
-                garbage -= cancel
-                p["garbage_pending"] -= cancel
             target = None
             if garbage > 0:
                 target = _choose_target(nxt, seat)

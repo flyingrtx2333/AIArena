@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <meta name="theme-color" content="#050506" />
     <link rel="icon" href="/mark.svg" />
-    <title>方块对决 · TETRIS ARENA</title>
+    <title>俄罗斯方块 · TETRIS ARENA</title>
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/games/tetris/tetris.css" />
   </head>
@@ -23,14 +23,14 @@
               <rect width="9" height="9" rx="1.6" x="10.5" y="10.5" fill="#54e2b7" />
               <rect width="9" height="9" rx="1.6" x="21" y="10.5" fill="#ff9562" />
             </svg>
-            方块对决
+            俄罗斯方块
           </h1>
         </div>
         <nav aria-label="对局管理">
           <button id="btn-usage" aria-label="AI 用量" title="AI 用量" aria-haspopup="dialog">
             <svg viewBox="0 0 24 24"><path d="M4 19v-5m5 5V9m6 10V4m5 15v-8" /></svg><span>AI 用量</span>
           </button>
-          <button id="btn-providers" aria-label="模型中心" title="模型中心" aria-haspopup="dialog">
+          <button id="btn-providers" hidden aria-label="模型中心" title="模型中心" aria-haspopup="dialog">
             <svg viewBox="0 0 24 24">
               <path d="M2 6h5m4 0h11M2 17h11m4 0h5" />
               <circle cx="9" cy="6" r="2.3" />
@@ -41,7 +41,7 @@
             <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.7 7.6M3 4v7h6m3-4v5l3 2" /></svg
             ><span>历史对局</span>
           </button>
-          <button id="btn-new" class="primary" aria-label="新建对局" title="新建对局" aria-haspopup="dialog">
+          <button id="btn-new" hidden class="primary" aria-label="新建对局" title="新建对局" aria-haspopup="dialog">
             <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" /></svg><span>新建对局</span>
           </button>
         </nav>
@@ -119,6 +119,13 @@
           </button>
         </div>
         <div class="options">
+          <button id="btn-sound" aria-label="游戏音效" aria-pressed="true" title="关闭音效">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 9h4l5-4v14l-5-4H3z" />
+              <path class="waves" d="M16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" />
+              <path class="muted" d="m16 9 6 6m0-6-6 6" />
+            </svg>
+          </button>
           <button id="btn-speed" title="切换播放速度">1×</button>
           <button id="btn-fullscreen" title="全屏" aria-label="全屏" aria-pressed="false">
             <svg viewBox="0 0 24 24">
@@ -183,7 +190,7 @@
     <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建方块对局">
       <div class="ar-modal-card narrow">
         <div class="ar-modal-head">
-          <h3>新建方块对决</h3>
+          <h3>新建俄罗斯方块</h3>
           <button class="ar-modal-close" aria-label="关闭" data-close="new-modal">×</button>
         </div>
         <div class="ar-modal-body" id="new-body"></div>

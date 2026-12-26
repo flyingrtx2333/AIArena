@@ -1,3 +1,4 @@
+import { replayId, viewing } from '/shared/replay.js'
 import { gameSound, turnSounds } from './sound.js'
 import { PIECE_COLORS, PIECE_IDS, MINI_SHAPES, SHAPES, collidesBoard, computePlacement } from './pieces.js'
 import { layoutBoards, tile, drawWell } from './stage.js'
@@ -916,7 +917,7 @@ async function poll() {
   try {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
-    statusData = await apiGet('/api/games/tetris/status')
+    statusData = viewing(await apiGet('/api/games/tetris/status'))
     // An already running server may not report per-turn timing until its next restart.
     if (!statusData.busy || prevId !== statusData.id || prevLatest !== currentMatch()?.latest) busySince = 0
     if (statusData.busy) {
@@ -924,10 +925,6 @@ async function poll() {
       statusData.elapsed ??= Math.floor((performance.now() - busySince) / 1000)
     }
     providerModal.setProfiles(statusData.profiles)
-    if (statusData.spectator) {
-      document.getElementById('btn-providers').hidden = true
-      document.getElementById('btn-new').hidden = true
-    }
     if (statusData.id !== prevId) {
       stopReplay()
       frameCache.clear()
@@ -944,7 +941,11 @@ async function poll() {
       lastSeq = callsRes.rows[callsRes.rows.length - 1].seq
     }
     const latest = currentMatch()?.latest || 0
-    if (followLive) {
+    if (replayId !== null && followLive) {
+      viewTurn = 0
+      await ensureFrame(0)
+      await startReplay()
+    } else if (followLive) {
       const advanced = latest > prevLatest && statusData.id === prevId
       viewTurn = latest
       await ensureFrame(viewTurn, advanced)
@@ -1078,22 +1079,10 @@ const openMatches = createMatchHistory({
   colors: SEAT_COLORS,
   status: () => statusData,
   async act(action, target) {
-    if (action === 'delete') {
-      await apiPost({ action, target })
-      await poll()
-      return
-    }
     stopReplay()
-    if (action === 'resume') await apiPost({ action, target })
-    else if (target !== statusData.id) await apiPost({ action: 'select', target })
+    await apiPost({ action, target })
     followLive = true
     await poll()
-    if (action === 'replay' && target === statusData.id) {
-      followLive = false
-      viewTurn = 0
-      await ensureFrame(0, false)
-      await startReplay()
-    }
   },
 })
 
@@ -1352,5 +1341,8 @@ function raf(now) {
 }
 requestAnimationFrame(raf)
 
-poll()
-setInterval(poll, 750)
+async function schedulePoll() {
+  await poll()
+  if (replayId === null || !activeFrame) setTimeout(schedulePoll, 750)
+}
+schedulePoll()

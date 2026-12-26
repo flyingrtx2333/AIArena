@@ -926,17 +926,6 @@ h1 svg {
     white-space: nowrap;
     padding: 8px 4px;
   }
-  .um-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .um-kpi {
-    padding: 10px;
-  }
-  .um-kpi-val {
-    font-size: 18px;
-    overflow-wrap: anywhere;
-  }
   .ar-modal-foot {
     flex-wrap: wrap;
     gap: 6px;

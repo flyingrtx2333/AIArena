@@ -7,8 +7,9 @@ import threading
 import time
 from pathlib import Path
 
+from games.tetris import banter
 from games.tetris.ai import FAST_LIMIT, decide_turn
-from games.tetris.engine import SEAT_IDS, new_state, step_turn
+from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
 from provider import MODELS, ROOT
 
 FAILURE_LIMIT = 3
@@ -378,6 +379,8 @@ class TetrisManager:
             if t != turn:
                 continue
             info = previous[seat] = {"score": before.get(seat, {}).get("score")}
+            if seat in before:
+                info["height"] = board_metrics(before[seat]["board"])[1]
             if models.get(seat) != model:
                 info["changed"] = True
             elif model != "local":
@@ -412,12 +415,12 @@ class TetrisManager:
                 self.status["busy"] = True
                 self.status["streams"] = {}
 
-            def publish(seat, thought, **details):
+            def publish(seat, thought, *, match_id=mid, turn=cur["turn"] + 1, **details):
                 with self.lock:
-                    if self.active_id() == mid:
+                    if self.active_id() == match_id:
                         self.status["streams"][seat] = {
                             "seat": seat,
-                            "turn": cur["turn"] + 1,
+                            "turn": turn,
                             "thought": thought,
                             **details,
                         }
@@ -437,6 +440,11 @@ class TetrisManager:
                 ]
                 actions = {s: d["action"] for s, d in decisions.items()}
                 nxt, events = step_turn(cur, actions)
+                earlier = banter.transcript(cur, previous)
+                if earlier:
+                    nxt["earlier_speech"] = earlier
+                else:
+                    nxt.pop("earlier_speech", None)
                 now = int(time.time())
                 with self.lock:
                     self.db.execute(
