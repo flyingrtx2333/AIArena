@@ -293,9 +293,9 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit } = {}) {
                   <tr>
                     <th style="width:92px">状态</th>
                     <th>模型 ID</th>
-                    <th style="width:86px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
-                    <th style="width:80px">思考</th>
-                    <th style="width:68px">强度</th>
+                    <th style="width:94px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
+                    <th style="width:84px">思考</th>
+                    <th style="width:74px">强度</th>
                     <th style="width:104px">操作</th>
                   </tr>
                 </thead>

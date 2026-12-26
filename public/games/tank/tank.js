@@ -612,7 +612,7 @@ function renderNewModal() {
   const body = document.getElementById('new-body')
   body.innerHTML = `
     <div style="display:flex;gap:12px;margin-bottom:14px;align-items:center">
-      <select class="ar-input" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option></select>
+      <select class="ar-select" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option></select>
       <span>无限反弹 · 一击淘汰</span>
       <label style="font-size:12px;color:var(--muted);margin-left:auto">种子</label>
       <input class="ar-input" id="nm-seed" type="number" style="width:120px" value="${draftSeed}" />

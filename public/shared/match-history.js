@@ -32,10 +32,11 @@ function standings(matches) {
   const tally = new Map()
   for (const m of matches) {
     const models = m.config.models
+    const winners = new Set(String(m.winner || '').split(',').filter(Boolean))
     for (const key of new Set(Object.values(models))) {
       const row = tally.get(key) || { key, wins: 0, played: 0 }
       row.played++
-      if (m.winner && models[m.winner] === key) row.wins++
+      if ([...winners].some((s) => models[s] === key)) row.wins++
       tally.set(key, row)
     }
   }
@@ -50,7 +51,8 @@ export function createMatchHistory({ game, colors, status, act }) {
   const close = modal.querySelector('.ar-modal-close')
   close.setAttribute('aria-label', '关闭历史对局')
   const blocks = game === 'tetris'
-  const metrics = blocks ? ['消行', '攻击'] : ['击杀', 'HP']
+  const isMafia = game === 'mafia'
+  const metrics = blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
   let filter = 'all'
   let busy = false
   const label = (key) => (!key || key === 'local' ? '本地启发式' : status().models?.[key] || key.split('|').pop())
@@ -106,11 +108,18 @@ export function createMatchHistory({ game, colors, status, act }) {
     const failed = m.usage?.failed || 0
     const missing = m.usage?.missing || 0
     const warning = failed ? `降级 ${failed} 次` : missing ? '用量不全' : ''
+    const winners = new Set(String(m.winner || '').split(',').filter(Boolean))
     const players = seats
       .map((seat) => {
         const p = m.summary?.[seat]
-        const winner = seat === m.winner
-        const stats = !p ? ['—', '—'] : blocks ? [p.lines, p.garbage_sent] : [p.kills, `${p.hp}/${p.max_hp}`]
+        const winner = winners.has(seat)
+        const stats = !p
+          ? ['—', '—']
+          : blocks
+            ? [p.lines, p.garbage_sent]
+            : isMafia
+              ? [p.role_name || (p.team === 'wolf' ? '狼人' : '好人'), p.alive ? '存活' : '出局']
+              : [p.kills, `${p.hp}/${p.max_hp}`]
         return `<div class="mh-stats ${winner ? 'mh-winner' : ''}">
         <div class="mh-player">
           <span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>

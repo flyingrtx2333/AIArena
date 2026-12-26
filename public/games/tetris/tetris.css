@@ -606,7 +606,7 @@ h1 svg {
 }
 .ar-select,
 .ar-input {
-  background: var(--bg-card);
+  background-color: var(--bg-card);
   font-size: 13px;
   height: 36px;
   min-width: 0;

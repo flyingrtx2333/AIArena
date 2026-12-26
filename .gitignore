@@ -42,6 +42,8 @@
 !/games/tetris/*.py
 !/games/tank/
 !/games/tank/*.py
+!/games/mafia/
+!/games/mafia/*.py
 !/checks/
 !/checks/test_*.py
 !/checks/providers.cjs

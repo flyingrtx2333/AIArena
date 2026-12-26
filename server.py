@@ -16,6 +16,7 @@ import network
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
+from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
 from games.tetris import runner as tetris_runner
 from provider import MODELS, ROOT, Inference
@@ -315,6 +316,8 @@ class HTTP(BaseHTTPRequestHandler):
             name = "games/tetris/index.html"
         elif raw_path in ("/games/tank", "/games/tank/"):
             name = "games/tank/index.html"
+        elif raw_path in ("/games/mafia", "/games/mafia/"):
+            name = "games/mafia/index.html"
         else:
             name = raw_path[1:] or "hub.html"
         if name == "api/hub/summary":
@@ -328,8 +331,13 @@ class HTTP(BaseHTTPRequestHandler):
                 }
             te_status = tetris_runner.manager.status_payload(include_models=False)
             tk_status = tank_runner.manager.status_payload(include_models=False)
+            mf_status = mafia_runner.manager.status_payload(include_models=False)
             board = games.global_leaderboard(
-                so_matches, te_status["matches"], tk_status["matches"], MODELS
+                so_matches,
+                te_status["matches"],
+                tk_status["matches"],
+                MODELS,
+                mafia_matches=mf_status["matches"],
             )
             return self.send(
                 {
@@ -357,25 +365,64 @@ class HTTP(BaseHTTPRequestHandler):
                                 0,
                             ),
                         },
+                        "mafia": {
+                            "running": mf_status["running"],
+                            "busy": mf_status["busy"],
+                            "matches": len(mf_status["matches"]),
+                            "latest": next(
+                                (m["latest"] for m in mf_status["matches"] if m["id"] == mf_status["id"]),
+                                0,
+                            ),
+                        },
                     },
                     "leaderboard": board,
                 }
             )
-        if name in ("api/games/tetris/status", "api/games/tank/status"):
-            mgr = tetris_runner.manager if "tetris" in name else tank_runner.manager
+        if name in (
+            "api/games/tetris/status",
+            "api/games/tank/status",
+            "api/games/mafia/status",
+        ):
+            mgr = (
+                tetris_runner.manager
+                if "tetris" in name
+                else tank_runner.manager
+                if "tank" in name
+                else mafia_runner.manager
+            )
             data = mgr.status_payload(include_models=True)
             data["profiles"] = connections.public() if role == "owner" else {}
             data["spectator"] = role != "owner"
             return self.send(data)
-        if name in ("api/games/tetris/frame", "api/games/tank/frame"):
-            mgr = tetris_runner.manager if "tetris" in name else tank_runner.manager
+        if name in (
+            "api/games/tetris/frame",
+            "api/games/tank/frame",
+            "api/games/mafia/frame",
+        ):
+            mgr = (
+                tetris_runner.manager
+                if "tetris" in name
+                else tank_runner.manager
+                if "tank" in name
+                else mafia_runner.manager
+            )
             try:
                 params = parse_qs(url.query)
                 return self.send(mgr.frame(int(params["id"][0]), int(params["turn"][0])))
             except (ValueError, KeyError):
                 return self.send({}, 404)
-        if name in ("api/games/tetris/calls", "api/games/tank/calls"):
-            mgr = tetris_runner.manager if "tetris" in name else tank_runner.manager
+        if name in (
+            "api/games/tetris/calls",
+            "api/games/tank/calls",
+            "api/games/mafia/calls",
+        ):
+            mgr = (
+                tetris_runner.manager
+                if "tetris" in name
+                else tank_runner.manager
+                if "tank" in name
+                else mafia_runner.manager
+            )
             try:
                 params = parse_qs(url.query)
                 rows = mgr.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
@@ -452,6 +499,7 @@ class HTTP(BaseHTTPRequestHandler):
                 "/api/providers",
                 "/api/games/tetris/control",
                 "/api/games/tank/control",
+                "/api/games/mafia/control",
             ]
             or self.role() != "owner"
             or self.headers.get("Origin")
@@ -469,6 +517,9 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"ok": True})
             if self.path == "/api/games/tank/control":
                 tank_runner.manager.control(body)
+                return self.send({"ok": True})
+            if self.path == "/api/games/mafia/control":
+                mafia_runner.manager.control(body)
                 return self.send({"ok": True})
             if self.path == "/api/providers":
                 p = body["platform"]
@@ -544,6 +595,7 @@ if __name__ == "__main__":
     threading.Thread(target=loop, daemon=True).start()
     tetris_runner.manager.start()
     tank_runner.manager.start()
+    mafia_runner.manager.start()
     print("http://" + HOST, flush=True)
     try:
         server.serve_forever()

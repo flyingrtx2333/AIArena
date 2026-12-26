@@ -44,10 +44,10 @@ CATALOG = [
         "id": "mafia",
         "title": "暗影议会",
         "en_title": "SHADOW COUNCIL",
-        "genre": "多智能体心理博弈 · 隐藏身份",
-        "badge": "SOON",
-        "status": "soon",
-        "route": "",
+        "genre": "多智能体狼人杀 · 隐藏身份",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/mafia",
         "accent": "#ef4444",
         "cover": "",
         "desc": "推理、伪装、质询与投票。检验各大模型在信息不对称社交场中的说服与识破能力。",
@@ -101,22 +101,30 @@ def _extract_simple_winners(match):
     return {w for w in str(winner).split(",") if w}
 
 
-def global_leaderboard(starorbit_matches, tetris_matches, tank_matches, labels=None):
+def global_leaderboard(
+    starorbit_matches, tetris_matches, tank_matches, labels=None, mafia_matches=None
+):
     """Aggregate per-model win/match statistics across all live games."""
     labels = labels or {}
     stats = {}
+    include_mafia = mafia_matches is not None
 
     def ensure(model_key):
         if model_key not in stats:
             raw_label = labels.get(model_key, model_key)
+            games_bd = {"starorbit": 0, "tetris": 0, "tank": 0}
+            matches_bd = {"starorbit": 0, "tetris": 0, "tank": 0}
+            if include_mafia:
+                games_bd["mafia"] = 0
+                matches_bd["mafia"] = 0
             stats[model_key] = {
                 "model_key": model_key,
                 "label": raw_label,
                 "wins": 0,
                 "matches": 0,
                 "win_rate": 0.0,
-                "games_breakdown": {"starorbit": 0, "tetris": 0, "tank": 0},
-                "matches_breakdown": {"starorbit": 0, "tetris": 0, "tank": 0},
+                "games_breakdown": games_bd,
+                "matches_breakdown": matches_bd,
             }
         return stats[model_key]
 
@@ -125,6 +133,8 @@ def global_leaderboard(starorbit_matches, tetris_matches, tank_matches, labels=N
         ("tetris", tetris_matches or [], _extract_simple_winners),
         ("tank", tank_matches or [], _extract_simple_winners),
     ]
+    if include_mafia:
+        sources.append(("mafia", mafia_matches or [], _extract_simple_winners))
 
     for game_id, matches, winner_fn in sources:
         for m in matches:

@@ -821,10 +821,28 @@ a {
   padding: 0 10px;
   border-radius: 8px;
   border: 1px solid var(--line-strong);
-  background: rgba(5, 8, 14, 0.9);
+  background-color: rgba(5, 8, 14, 0.9);
   color: var(--text);
   font-size: 12px;
   outline: none;
+}
+
+.ar-select,
+select.ar-input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0 28px 0 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+  cursor: pointer;
+}
+
+.pm-models-table .ar-select {
+  padding: 0 24px 0 9px;
+  background-position: right 8px center;
+  background-size: 11px 11px;
 }
 
 .ar-input:focus,
@@ -1243,7 +1261,7 @@ a {
   }
   .pm-models-table .ar-select {
     width: 100%;
-    padding-inline: 5px;
+    padding: 0 26px 0 8px;
     height: 32px !important;
     font-size: 12px !important;
   }
@@ -2082,8 +2100,11 @@ a {
 .mp-grid {
   display: grid;
   grid-template-columns: 208px minmax(0, 1fr);
-  min-height: 300px;
-  max-height: 440px;
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  height: min(62vh, 440px);
+  overflow: hidden;
 }
 
 .mp-providers {
@@ -2093,7 +2114,9 @@ a {
   padding: 10px;
   border-right: 1px solid var(--line);
   background: rgba(6, 10, 18, 0.45);
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .mp-p-btn {
@@ -2175,6 +2198,7 @@ a {
   flex-direction: column;
   gap: 6px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   min-height: 0;
   flex: 1;
   padding-right: 2px;
@@ -2261,6 +2285,9 @@ a {
   padding: 10px 14px;
   border-top: 1px solid var(--line);
   background: rgba(6, 10, 18, 0.45);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
 }
 
 .mp-link {
@@ -2280,7 +2307,8 @@ a {
 @media (max-width: 640px) {
   .mp-grid {
     grid-template-columns: 1fr;
-    max-height: 62vh;
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 62vh;
   }
   .mp-providers {
     flex-direction: row;

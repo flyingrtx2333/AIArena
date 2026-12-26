@@ -142,6 +142,7 @@ function openLeaderboard() {
                     <span class="lb-pill">星海 ${b.starorbit || 0}</span>
                     <span class="lb-pill">方块 ${b.tetris || 0}</span>
                     <span class="lb-pill">坦克 ${b.tank || 0}</span>
+                    <span class="lb-pill">狼人杀 ${b.mafia || 0}</span>
                   </td>
                 </tr>`
             })
