@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="240" fill="none" stroke-linecap="round">
+  <defs><path id="wave" d="M0 0q6 6 12 0t12 0t12 0m-24 7q6-6 12 0"/></defs>
+  <g stroke="#a2f9ff" opacity=".36" stroke-width="2">
+    <use href="#wave" x="53" y="16"/><use href="#wave" x="221" y="146"/><use href="#wave" x="23" y="178"/>
+    <path d="M115 86h8m34 122h4M232 47h11M58 134h4M198 185h8M170 14h3M147 151h8"/>
+    <path d="M0 124Q100 130 163 74T300 26M0 134Q100 140 168 82T300 36" opacity=".22"/>
+  </g>
+</svg>

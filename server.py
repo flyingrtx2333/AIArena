@@ -26,6 +26,8 @@ from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
 from games.tetris import runner as tetris_runner
 from games.junqi import practice as junqi_practice, runner as junqi_runner
+from games.tycoon import runner as tycoon_runner
+from games.tycoon.ai import practice as tycoon_practice
 from provider import MODELS, ROOT, Inference
 from world import IDS, RULESET
 
@@ -37,6 +39,7 @@ ARENAS = {
     "tank": tank_runner,
     "mafia": mafia_runner,
     "bubble": bubble_runner,
+    "tycoon": tycoon_runner,
     "junqi": junqi_runner,
 }
 CONTROLS = {f"/api/games/{name}/control": module.manager for name, module in ARENAS.items()}
@@ -503,7 +506,7 @@ class HTTP(BaseHTTPRequestHandler):
             board = games.global_leaderboard(
                 so_matches, archives["tetris"], archives["tank"], MODELS,
                 mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
-                junqi_matches=archives["junqi"],
+                tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
                 tokens_by_game=tokens,
             )
             films = gallery.published_films()
@@ -530,6 +533,15 @@ class HTTP(BaseHTTPRequestHandler):
             )
         if name == "api/games/junqi/map":
             return self.send(junqi_practice.engine.MAP)
+        if name == "api/games/tycoon/practice":
+            try:
+                params = parse_qs(url.query)
+                return self.send(tycoon_practice(
+                    int(params["seed"][0]), params.get("moves", [""])[0],
+                    classic=params.get("map") == ["classic"],
+                ))
+            except (ValueError, KeyError):
+                return self.send({"error": "无效的试玩种子或记录"}, 400)
         parts = name.split("/")
         if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in ARENAS:
             mgr = ARENAS[parts[2]].manager

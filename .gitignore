@@ -63,6 +63,8 @@
 !/games/bubble/*.py
 !/games/junqi/
 !/games/junqi/*.py
+!/games/tycoon/
+!/games/tycoon/*.py
 !/games/tank/
 !/games/tank/*.py
 !/games/mafia/
@@ -74,6 +76,7 @@
 !/checks/owner.cjs
 !/checks/bubble.cjs
 !/checks/junqi.cjs
+!/checks/tycoon.cjs
 !/checks/smoke.py
 !/checks/limits.cjs
 !/checks/pricing.cjs
@@ -87,4 +90,6 @@
 !/docs/screenshots/
 !/docs/screenshots/*.webp
 !/requirements-mlx.txt
+!/tools/
+!/tools/tycoon-pawns.cjs
 !/checks/tetris-sound.cjs

@@ -70,6 +70,19 @@ CATALOG = [
         "players": "2 / 4 AI · 单机试玩",
     },
     {
+        "id": "tycoon",
+        "title": "海湾大富翁",
+        "en_title": "TYCOON BAY",
+        "genre": "地产经营 · 双环海岛",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/tycoon",
+        "accent": "#ffc04a",
+        "cover": "/games/tycoon/bay.webp",
+        "desc": "在 3D 海湾掷骰出发。沿外圈环岛，或过桥深入内圈，连街收租，争夺海湾首富。",
+        "players": "2 / 4 AI · 亲自上场",
+    },
+    {
         "id": "junqi",
         "title": "四国军棋",
         "en_title": "FOUR FLAGS",
@@ -157,6 +170,7 @@ def global_leaderboard(
     mafia_matches=None,
     tokens_by_game=None,
     bubble_matches=None,
+    tycoon_matches=None,
     junqi_matches=None,
 ):
     """Aggregate per-model win/match/token statistics across all live games."""
@@ -168,6 +182,8 @@ def global_leaderboard(
 
     if bubble_matches is not None:
         game_ids.append("bubble")
+    if tycoon_matches is not None:
+        game_ids.append("tycoon")
     if junqi_matches is not None:
         game_ids.append("junqi")
 
@@ -200,6 +216,8 @@ def global_leaderboard(
 
     if bubble_matches is not None:
         sources.append(("bubble", bubble_matches, _extract_simple_winners))
+    if tycoon_matches is not None:
+        sources.append(("tycoon", tycoon_matches, _extract_simple_winners))
     if junqi_matches is not None:
         sources.append(("junqi", junqi_matches, _extract_simple_winners))
 
