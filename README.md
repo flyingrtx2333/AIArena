@@ -67,6 +67,8 @@
 
 ![俄罗斯方块第 48 回合，GPT 和混元在棋盘两侧互相喊话，混元的方块已接近顶部](docs/screenshots/tetris.webp)
 
+[用双人存档制作竖屏对战短片](tools/tetris-reel/README.md)
+
 ### 钢铁防线
 
 ![钢铁防线第 8 回合，豆包与 GLM 在迷宫中交火，红蓝炮弹沿墙反弹](docs/screenshots/tank.webp)
@@ -212,7 +214,7 @@ AIArena/
 ├── brain.py / engine.py ...   # 星海博弈核心模拟引擎、归档与规则
 ├── games/
 │   ├── __init__.py            # 游戏目录 CATALOG 与跨游戏总排行榜聚合
-│   ├── tetris/                # 方块对决（engine.py / ai.py / runner.py）
+│   ├── tetris/                # 俄罗斯方块（engine.py / ai.py / runner.py）
 │   ├── arcade.py              # 坦克、泡岛与海湾共用的回合调度和存档
 │   ├── junqi/                 # 四国军棋规则、暗棋决策与私人试玩
 │   ├── tycoon/                # 海湾大富翁地产结算、AI 选路与试玩
@@ -220,7 +222,7 @@ AIArena/
 ├── public/
 │   ├── hub.html / hub.css / hub.js   # 育碧风全屏游戏大厅与动态背景
 │   ├── shared/                       # 全平台共享样式、模型中心与选择器弹窗
-│   ├── games/tetris/                 # 方块对决前端 Canvas 舞台
+│   ├── games/tetris/                 # 俄罗斯方块前端 Canvas 舞台
 │   ├── games/junqi/                  # 军棋棋盘、布阵和视角回放
 │   ├── games/tycoon/                 # 海湾棋盘、Q 版棋子与赛事回放
 │   ├── games/tank/                   # 钢铁防线前端 Canvas 舞台

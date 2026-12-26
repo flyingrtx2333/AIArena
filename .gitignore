@@ -93,4 +93,10 @@
 !/requirements-mlx.txt
 !/tools/
 !/tools/tycoon-pawns.cjs
+!/tools/tetris-reel/
+!/tools/tetris-reel/*.py
+!/tools/tetris-reel/*.js
+!/tools/tetris-reel/*.cjs
+!/tools/tetris-reel/*.json
+!/tools/tetris-reel/*.md
 !/checks/tetris-sound.cjs
