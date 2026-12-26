@@ -1,7 +1,7 @@
 import { speakerText } from './shared/model-names.js'
 import { localPath } from './shared/locale.js'
 import { replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
-import { campaignAt, headline } from './director.js'
+import { campaignAt, headline, countryTitle } from './director.js'
 import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
 import { fillHistoryCosts } from './shared/history-costs.js'
 import { modelPlanets } from './system.js'
@@ -14,6 +14,8 @@ const esc = (v) =>
     (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[s],
   )
 const icons = {
+  incident: 'M12 2L22 20H2Z M12 8V13 M12 16V17',
+  discovery: 'M12 2L15 9L22 12L15 15L12 22L9 15L2 12L9 9Z',
   shield: 'M12 2L21 5V10Q21 17 12 22Q3 17 3 10V5Z M12 6V17 M7 10H17',
   fleet: 'M12 2L17 16L12 13L7 16Z M5 11L2 21L8 18 M19 11L22 21L16 18',
   relay: 'M5 17L12 4L20 17H5 M2 17L5 14L8 17L5 20Z M17 17L20 14L23 17L20 20Z M9 5L12 2L15 5L12 8Z',
@@ -114,7 +116,7 @@ const names = {
   claim: '占领',
   tech: '研究',
   intel: '情报',
-  anomaly: '异象',
+  anomaly: '星系事件',
   colony: '殖民',
   command: '编队',
   attrition: '退役',
@@ -390,6 +392,9 @@ const empireName = (c, n = nations()) => {
   if (nick && !/^(?:帝国)?[A-H]$/.test(nick)) return nick
   return '第' + (c.charCodeAt(0) - 64) + '帝国'
 }
+const countryOf = (s, c) => s.ruleset >= 17 ? s.allies.find(k => k.includes(c)) || c : c
+const countryName = (bloc) => countryTitle(bloc, empireName)
+const livingCountries = (s) => [...new Set(Object.keys(s.nations).filter(c => !s.nations[c].dead).map(c => countryOf(s, c)))]
 const formatPairs = (list, n = nations()) =>
   (list || [])
     .map((p) => [...p].map((c) => empireName(c, n)).join(' — '))
@@ -527,6 +532,7 @@ const rank = (e) =>
   [
     'end',
     'fall',
+    'anomaly',
     'battle',
     'claim',
     'pact',
@@ -574,6 +580,9 @@ const railObserver = new ResizeObserver(fitUpdates)
 for (const element of [document.querySelector('.roster'), $('result'), $('updates')]) railObserver.observe(element)
 window.addEventListener('resize', fitUpdates)
 
+const storyIcon = e => e.topic === 'front' ? 'target' : ['revolt', 'meteor', 'flare'].includes(e.topic) ? 'incident' : 'discovery'
+const storyTime = (e, day) => e.topic === 'front' ? '明日' : e.phase === 'closed' ? '中止' : e.phase ? '结果' : '余 ' + (e.due - day) + ' 天'
+
 function renderContacts(s, events) {
   const ordered = ['battle', 'move'].flatMap((kind) =>
     events.filter((e) => e.kind === kind).sort((a, b) => totalForce(b) - totalForce(a)),
@@ -612,7 +621,13 @@ function renderContacts(s, events) {
     )
     if (contacts.length === 5) break
   }
-  $('front').innerHTML = contacts.join('') || '<p class="quiet">暂无交火或调动</p>'
+  const stories = shot.incidents.map(e => `
+    <button class="contact local-story ${storyIcon(e)}" data-act="news" data-key="${e.at}" title="${esc(e.detail || e.story)}">
+      ${icon(storyIcon(e))}<strong>${esc(e.title)}</strong><span>${esc(s.stars[e.at].name)}</span>
+      <small>${storyTime(e, s.turn)}</small>
+    </button>`)
+  contacts.splice(ordered[0]?.kind === 'battle' ? 1 : 0, 0, ...stories)
+  $('front').innerHTML = contacts.slice(0,5).join('') || '<p class="quiet">暂无交火或调动</p>'
 }
 
 // Compare only dates the spectator has reached. Intel never uses hidden fleets or planets.
@@ -664,15 +679,22 @@ function renderRoster(s) {
   })
   const max = Math.max(1, ...rows.flatMap((r) => r.series))
   const unclaimed = s.stars.length - rows.reduce((sum, r) => sum + r.count, 0)
-  $('rail-title').textContent = ids.length + ' 国 · ' + s.stars.length + ' 星系'
+  const blocs = [...new Set(ids.map(c => countryOf(s, c)))].map(key => {
+    const members = rows.filter(r => key.includes(r.c))
+    const count = members.reduce((v, r) => v + r.count, 0)
+    const ships = fog ? null : members.reduce((v, r) => v + r.ships, 0)
+    return { key, count, ships, members }
+  })
+  const alive = s.ruleset >= 17 ? livingCountries(s).length : ids.length
+  $('rail-title').textContent = alive + ' 国 · ' + s.stars.length + ' 星系'
   const trailLabel = fog ? '可见领地' : '领地走势'
   $('trail-title').textContent = fog ? '可见' : '走势'
   $('trail-title').title = trailLabel
   $('territories').innerHTML =
-    rows
-      .map(({ c, count }) =>
+    blocs
+      .map(({ key, count }) =>
         count
-          ? `<i style="--c:${color(c)};flex:${count}" title="${esc(empireName(c))} · ${count} 星系"></i>`
+          ? `<i style="--c:${color(key[0])};flex:${count}" title="${esc(countryName(key))} · ${count} 星系"></i>`
           : '',
       )
       .join('') +
@@ -682,23 +704,28 @@ function renderRoster(s) {
   const change = (v) => v
     ? '<small class="change ' + (v > 0 ? 'gain' : 'loss') + '">' + (v > 0 ? '+' : '−') + Math.abs(v) + '</small>'
     : '<small class="change steady">—</small>'
-  $('nations').innerHTML = rows
-    .map(({ c, count, ships, series, delta }) => {
-      const n = s.nations[c]
-      const model = seatModelName(c)
-      const detail = model + (n.dead ? ' · 已覆灭' : '')
-      const preview = seriesGraph(series, max, trailLabel + ' · ' + samples.length + ' 天')
-      return `<div class="empire-card${n.dead ? ' dead' : ''}" data-seat="${c}" data-stars="${count}" data-ships="${ships ?? -1}" style="--c:${color(c)}">
-      <button data-act="nation" data-key="${c}" title="${esc(label(c))}" class="country">
-        ${standard(c)}
-        <span class="identityName"><strong>${esc(empireName(c))}</strong><small>${esc(detail)}</small></span>
-        ${preview}
-        <b aria-label="${count} 星系" title="星系数与当日净变化">${count}${change(series.length>1 ? count-series.at(-2) : 0)}</b>
-        <span class="force" aria-label="${ships === null ? '舰艇数未知' : ships + ' 艘舰艇'}">${ships ?? '—'}${ships === null ? '' : change(delta)}</span>
-      </button>
-    </div>`
-    })
-    .join('')
+  const card = ({ c, count, ships, series, delta }) => {
+    const n = s.nations[c]
+    const model = seatModelName(c)
+    const detail = model + (n.dead ? ' · 已覆灭' : '')
+    const preview = seriesGraph(series, max, trailLabel + ' · ' + samples.length + ' 天')
+    return `<div class="empire-card${n.dead ? ' dead' : ''}" data-seat="${c}" data-stars="${count}" data-ships="${ships ?? -1}" style="--c:${color(c)}">
+    <button data-act="nation" data-key="${c}" title="${esc(label(c))}" class="country">
+      ${standard(c)}
+      <span class="identityName"><strong>${esc(empireName(c))}</strong><small>${esc(detail)}</small></span>
+      ${preview}
+      <b aria-label="${count} 星系" title="星系数与当日净变化">${count}${change(series.length>1 ? count-series.at(-2) : 0)}</b>
+      <span class="force" aria-label="${ships === null ? '舰艇数未知' : ships + ' 艘舰艇'}">${ships ?? '—'}${ships === null ? '' : change(delta)}</span>
+    </button>
+  </div>`
+  }
+  $('nations').innerHTML = blocs.map(({ key, count, ships, members }) => {
+    if (members.length === 1) return card(members[0])
+    return `<section class="federation-roster" data-seat="${key}" data-stars="${count}" data-ships="${ships ?? -1}" style="--c:${color(key[0])}">
+      <div class="federation-heading"><strong>${esc(countryName(key))}</strong><b>${count}</b><b>${ships ?? '—'}</b></div>
+      ${members.map(card).join('')}
+    </section>`
+  }).join('')
   const hidden = !!fog
   document.querySelector('#rail [data-sort="ships"]').disabled = hidden
   if (hidden && rosterSort === 'ships') rosterSort = ''
@@ -711,6 +738,7 @@ function turningPoints(day) {
   const previous = frames[day - 1].state
   const points = s.events.filter(e => visible(s, e) && (
     ['race', 'end', 'fall', 'cede'].includes(e.kind) ||
+    (e.phase === 'resolved' && ['meteor', 'revolt', 'contact', 'vault'].includes(e.topic)) ||
     (e.kind === 'battle' && Object.values(e.lost).reduce((a,b) => a+b, 0) >= 4) ||
     (e.kind === 'claim' && e.old && (s.stars[e.at].vein || previous.nations[e.old]?.home === e.at)) ||
     (e.kind === 'intel' && (e.text.includes('停产') || e.text.includes('摧毁')))
@@ -726,16 +754,16 @@ function turningPoints(day) {
 
 function renderObjective(s) {
   const el = $('result')
-  const winners = (keys) => [...keys].map((c) => empireName(c)).join(' × ')
+  const winners = (keys) => s.ruleset >= 17 ? countryName(keys) : [...keys].map((c) => empireName(c)).join(' × ')
   const remaining = v => v === 2 ? ' · 剩最后一次行动' : ' · 还需保持 ' + (3 - v) + ' 天'
   const ready = s.joint?.ready || []
   const text = s.result
-    ? (winners(s.result.winners || '') || '平局') + ' · ' + s.result.reason + '  ›'
+    ? (s.result.winners ? winners(s.result.winners) + ' · ' : '') + s.result.reason + '  ›'
     : Object.entries(s.streak)
         .map(([k, v]) => winners(k) + (k.length > 1 ? ' 联合称霸' : ' 独立称霸') + remaining(v))
         .concat(ready.map(k => winners(k) + ' · 明日可启动联合称霸倒计时'))
         .concat(ids.flatMap((c) => Object.entries(s.nations[c].progress || {})
-          .map(([name, count]) => winners(c) + '　' + name + remaining(count))))
+          .map(([name, count]) => winners(countryOf(s, c)) + '　' + name + remaining(count))))
         .join(' · ')
   const reversal = turningPoints(at).find(e => e.kind === 'reversal')
   const headline = text || (reversal ? displayEvent(reversal) : '')
@@ -828,10 +856,12 @@ function broadcast(s, shot) {
   const before=rec?.dates.filter(i=>i<at).at(-1)
   const heading = esc(title.title)
   const headlineText = result ? heading.replace(/ · ([^·]+)$/, ' <span class="outcome-label">$1</span>') : heading
-  box.style.setProperty('--signal',color(title.of))
+  const bloc = s.ruleset >= 17 && (s.result?.winners ?? s.science?.bloc)
+  const signal = bloc?.length > 1 ? [...bloc].map(c => crest(c)).join('') : title.of ? crest(title.of) : icon('atlas')
+  box.style.setProperty('--signal',color(bloc?.[0] || title.of))
   box.innerHTML=`
     <button class="headline" ${target}>
-      <span class="signal">${title.of?crest(title.of):icon('atlas')}</span>
+      <span class="signal">${signal}</span>
       <span class="bulletin"><span class="kicker">${esc(title.tag)}<i></i>第 ${at} 日</span>
       <strong>${headlineText}</strong>${meter}
       ${title.detail?'<span class="subtitle">'+esc(title.detail)+'</span>':''}</span>
@@ -870,7 +900,8 @@ function render(animate = true) {
   const identities = Object.fromEntries(
     ids.map((c) => {
       const prefix = seatModelName(c) || cleanModel(n[c].prefix || '')
-      return [c, { prefix, nick: empireName(c), crest: crest(c) }]
+      const bloc = countryOf(s, c)
+      return [c, { prefix, nick: empireName(c), crest: crest(c), bloc, country: countryName(bloc) }]
     }),
   )
   shot=campaignAt(frames,at,visible,fog)
@@ -969,7 +1000,10 @@ function open(name, value, view='orbit') {
     chosenTurn = 0
   }
   if (panel === 'star' && name !== 'star') galaxy.leave()
-  if (name === 'star') galaxy.focus(value, view)
+  if (name === 'star') {
+    galaxy.focus(value, view === 'incident' ? 'orbit' : view)
+    if (view === 'incident' && innerWidth <= 800) document.body.classList.add('system-sheet')
+  }
   panel = name
   arg = value
   filter = ''
@@ -1005,6 +1039,8 @@ function chronicle() {
     const events = s.events.filter(e=>visible(s,e))
     for (const e of events) {
       const c=e.c, x=s.stars[e.at], name=empireName(c)
+      if (e.kind === 'anomaly' && e.phase === 'resolved')
+        add(e.topic === 'revolt' && !x.owner ? 89 : 64, x.name + ' · ' + e.title, name + '　' + e.detail, c, e.at)
       if (e.kind === 'battle') {
         const lost = Object.values(e.lost).reduce((n,v)=>n+v,0)
         if (firstContact || lost >= 3 || totalForce(e) >= 8)
@@ -1042,7 +1078,7 @@ function chronicle() {
     }
     if (s.result) {
       const win = [...s.result.winners]
-      add(100,s.result.reason,win.length?win.map(c=>label(c)).join(' × '):'并列第一',win[0])
+      add(100,s.result.reason,win.length?win.map(c=>label(c)).join(' × '):s.ruleset >= 17 ? '未决出胜负' : '并列第一',win[0])
     }
     if (candidates.length) chapters.push(candidates.sort((a,b)=>b.score-a.score)[0])
   }
@@ -1072,7 +1108,7 @@ function eventPanel(mail) {
   let html = mail || filter ? '' : recap(events.map(e=>({...e,text:displayEvent(e)})), row, action, stardate)
   if (mail) {
     html +=
-      row('正式联盟', formatPairs(state().allies)) + accords(state()) + row('交战', formatPairs(state().wars))
+      row(state().ruleset >= 17 ? '联邦' : '正式联盟', formatPairs(state().allies)) + accords(state()) + row('交战', formatPairs(state().wars))
     for (const [sides, id] of Object.entries(state().objectives || {}))
       html += row(empireName(sides[0]) + ' 的战争目标', state().stars[id].name, sides[0])
     for (const [sides, { until, payer }] of Object.entries(state().truces || {}))
@@ -1110,7 +1146,7 @@ function eventPanel(mail) {
   }
   const filters = mail
     ? { '': '全部', mail: '密谈', offer: '提案', trade: '交割', pact: '条约' }
-    : { '': '全部', story: '战史', fronts: '战役', moments: '转折', battle: '战斗', move: '调动', claim: '领土', build: '建设', invalid: '未执行' }
+    : { '': '全部', story: '战史', fronts: '战役', moments: '转折', battle: '战斗', move: '调动', claim: '领土', build: '建设', anomaly: '事件', invalid: '未执行' }
   html +=
     '<div class="tabs">' +
     Object.entries(filters)
@@ -1169,6 +1205,18 @@ function eventPanel(mail) {
       .join('') || info('当前没有记录'))
   )
 }
+function victoryProgress(s, c) {
+  if (s.nations[c].dead) return row('已覆灭', '失去全部星系')
+  const bloc = countryOf(s, c)
+  const others = livingCountries(s).filter(k => k !== bloc)
+  const level = key => Math.max(...[...key].map(d => s.nations[d].branches?.length || 0))
+  const best = Math.max(0, ...others.map(level))
+  const days = s.science?.bloc === bloc ? s.science.days : 0
+  return row('军事统一', others.length ? '剩余 ' + others.length + ' 个对手' : '已统一', c) +
+    row('科技胜利', level(bloc) + ' / 6 项' + (others.length ? ' · 最强对手 ' + best + ' 项' : ''), c) +
+    (days ? row('领先至少两项', days + ' / 3 天', c) : '')
+}
+
 function empirePaths(s, c) {
   if (!s.council) return ''
   const n = s.nations[c],
@@ -1210,6 +1258,7 @@ function empirePaths(s, c) {
       .join('') +
     '</div>' +
     panelTitle('atlas', '胜利进度', linked + ' 星连通') +
+    (s.ruleset >= 17 ? victoryProgress(s, c) : (
     line('科技胜利', paths.length + ' / 6 项 · ' + linked + ' / 3 星') +
     (s.deadline
       ? row('运转晶脉', s.stars.filter(x => x.owner === c && x.vein && x.linked && !(x.offline >= s.turn)).length + ' / 2 处', c) +
@@ -1224,7 +1273,8 @@ function empirePaths(s, c) {
       ? modern
         ? line('外交胜利', (n.partners?.length || 0) + ' / ' + goal + ' 伙伴 · ' + race)
         : line('外交胜利 · 旧规则', votes + ' / ' + (Math.floor(majority / 2) + 1) + ' 票')
-      : '') +
+      : '')
+    )) +
     (modern && partners ? row('有效伙伴', partners, c) : '') +
     (n.navy
       ? row('舰队保障', n.navy.ships + ' / ' + n.navy.supported + ' 艘 · 上限 ' + n.navy.limit) +
@@ -1295,7 +1345,7 @@ function empire(c) {
     panelTitle('layers', '资源储备') +
     stores(n.bank, n.income) +
     row(
-      '联盟',
+      s.ruleset >= 17 ? '联邦成员' : '联盟',
       s.allies
         .filter((k) => k.includes(c))
         .map((k) => formatPairs([k.replace(c, '')], s.nations))
@@ -1453,6 +1503,7 @@ function banner(c, label, title, end, surface, tint) {
   </div>`
 }
 function firingLine(battle) {
+  const field = battle.action.field
   const tracks = battle.action.tracks
   const teams = [...new Set(tracks.map(a=>a.of))]
   const columns = teams.map(c=>{
@@ -1471,6 +1522,7 @@ function firingLine(battle) {
     </section>`
   })
   return `<div id="fire-control">
+      ${field ? `<div class="field-effect"><strong>${esc([field.source, field.title].filter(Boolean).join(' · '))}</strong><span>${esc(field.rule)}</span></div>` : ''}
       ${panelTitle('clash','交战记录','')}
       <div class="hit-feed"></div>
       ${panelTitle('fleet','参战编队',totalForce(battle)+' 艘')}
@@ -1479,6 +1531,12 @@ function firingLine(battle) {
 }
 
 function battleReport(battle) {
+  const field = battle.action?.field
+  const hits = field?.hits.map(({src, dst, delta}) => {
+    const ship = battle.action.tracks.find(a => a.id === (delta > 0 ? src : dst))
+    const effect = field.key === 'rescue' ? '剩 1 点舰体' : (delta > 0 ? '增伤 ' : '减伤 ') + Math.abs(delta)
+    return row(empireName(ship.of) + ' · ' + ship.id + ' 号舰', effect, ship.of)
+  }).join('')
   const lost = Object.values(battle.lost).reduce((a, b) => a + b, 0)
   const count = totalForce(battle)
   const losses = Object.entries(battle.forces)
@@ -1501,9 +1559,10 @@ function battleReport(battle) {
       <strong>${lost} <small>损失</small></strong>
     </div>
     ${losses}
+    ${field ? panelTitle('target', esc(field.title)) + (hits || info('本次交火未触发')) : ''}
   </section>`
 }
-function fleetList(i, s, k) {
+function fleetList(i, s, k, battle) {
   if (!k) return ''
   if (fog && k.turn !== s.turn) {
     return (
@@ -1523,9 +1582,11 @@ function fleetList(i, s, k) {
       const units = group
         .map((f) => {
           const health = 6 + 3 * f.stats[1]
-          return `<div class="vessel"><span>${esc(f.name)} <small>#${f.id}</small>${f.tactic && (!fog || c===fog) ? `<small> ${f.wing ? esc(resolveNames(f.wing)) + " · " : ""}${esc(f.tactic)}</small>` : ''}</span>
+          const start = battle ? '<div class="vessel">' :
+            `<button class="vessel" data-vessel="${f.id}" title="跟随${esc(f.name)} #${f.id}" aria-pressed="false">`
+          return `${start}<span>${esc(f.name)} <small>#${f.id}</small>${f.tactic && (!fog || c===fog) ? `<small> ${f.wing ? esc(resolveNames(f.wing)) + " · " : ""}${esc(f.tactic)}</small>` : ''}</span>
         <i class="hull" style="--hp:${(100 * f.hp) / health}%"></i>
-        <b>耐久 ${f.hp}/${health}</b></div>`
+        <b>耐久 ${f.hp}/${health}</b>${battle ? '</div>' : '</button>'}`
         })
         .join('')
       return `<details class="garrison" data-seq="fleet-${i}-${c}" style="--c:${color(c)}">
@@ -1537,6 +1598,22 @@ function fleetList(i, s, k) {
   return panelTitle('fleet', '驻留舰队', local.length ? local.length + ' 艘' : '暂无驻军') + fleets
 }
 
+function incidentPanel(s, i) {
+  const e = shot.incidents.find(e => e.at === i)
+  if (!e) return ''
+  const prior = s.events.find(v => v.at === i && ['next', 'transfer'].includes(v.phase) && visible(s, v))
+  const options = (e.options || []).map(([condition, result]) => {
+    const scanned = condition === '侦察本星' && e.scanned && (!fog || fog === e.c)
+    return `<li><b>${scanned ? '已侦察' : esc(condition)}</b><span>${esc(result)}</span></li>`
+  }).join('')
+  return `<article class="incident-card ${storyIcon(e)}">
+    <div>${icon(storyIcon(e))}<strong>${esc(e.title)}</strong><time>${storyTime(e, s.turn)}</time></div>
+    ${prior ? '<small>' + esc((prior.phase === 'transfer' ? empireName(prior.c) : prior.title) + ' · ' + prior.detail) + '</small>' : ''}
+    <p>${esc(e.story)}</p>
+    ${e.topic === 'front' ? '<small>仅下次行动日 · 各国限一次</small>' : options ? '<ol>' + options + '</ol>' : '<b>' + esc(e.detail) + '</b>'}
+    ${e.field && e.topic !== 'front' ? '<small>交战 · ' + esc(e.field.title + '　' + e.field.rule) + '</small>' : ''}
+  </article>`
+}
 function system(i) {
   const s = state()
   const x = s.stars[i]
@@ -1566,8 +1643,14 @@ function system(i) {
     tint,
   )
   if (fog && k) html += row('上次确认', stardate(k.turn) + (k.source ? ' · 来自 ' + empireName(k.source) : ''))
+  html += incidentPanel(s, i)
   if (battle) html += battleReport(battle)
-  html += panelTitle('layers', '星系资源') + stores(x.prod)
+  const suspended = (!fog || k?.turn === s.turn) && x.shutdown >= s.turn
+  html += panelTitle('layers', '星系资源') + stores(suspended ? [0, 0, 0] : x.prod)
+  if (!fog || k?.turn === s.turn) {
+    if (x.shutdown >= s.turn) html += row('基础产出暂停', stardate(x.shutdown + 1) + ' 恢复')
+    if (x.landmark) html += row(x.landmark.name, '连通时每日 +' + (x.landmark.bonus[2] ? '1 晶' : '2 能'))
+  }
   if (x.vein && s.deadline) {
     const known = k && (!fog || k.turn === s.turn)
     const status = !known ? '连通后每日 +3 晶' : k.offline >= s.turn ? '停产至 ' + stardate(k.offline)
@@ -1617,7 +1700,7 @@ function system(i) {
         .join('') +
       '</div>'
   }
-  html += fleetList(i,s,k)
+  html += fleetList(i, s, k, battle)
   if(battle?.action) return firingLine(battle)+'<div id="after-action" hidden>'+html+'</div>'
   return html
 }
@@ -1782,7 +1865,7 @@ function renderCommandCards(response, limit = 4) {
 }
 function showThoughts() {
   const rows = []
-  for (const card of $('nations').children) {
+  for (const card of $('nations').querySelectorAll('.empire-card')) {
     const c = card.dataset.seat
     const n = nations()[c]
     const r = seatThoughts(c)[0]
@@ -1986,6 +2069,7 @@ function decisionPanel(c) {
       'battle',
       'conquest',
       'claim',
+      'anomaly',
       'pact',
       'intel',
       'trade',
@@ -2736,6 +2820,7 @@ function mapOptions(count, width) {
   }).join('')
 }
 function mapGoal(count, width) {
+  if (status.ruleset >= 17) return '军事统一 · 成为唯一幸存国\n科技胜利 · 点满 6 项，连续 3 天领先至少 2 项'
   const total = count * width + 1
   const solo = `连续 3 天控制 ${Math.ceil(total * 2 / 3)} / ${total} 星系`
   if (count === 2) return '单国' + solo
@@ -2839,7 +2924,7 @@ function renderLegend() {
   const allies = (s.allies || []).map((p) => '<div><i class="ally"></i>' + pairLabel(p) + '</div>')
   const wars = (s.wars || []).map((p) => '<div><i class="war"></i>' + pairLabel(p) + '</div>')
   el.innerHTML =
-    '<div class="dl-head"><span><i class="ally"></i>结盟 ' +
+    '<div class="dl-head"><span><i class="ally"></i>' + (s.ruleset >= 17 ? '联邦 ' : '结盟 ') +
     allies.length +
     '</span><span><i class="war"></i>交战 ' +
     wars.length +
@@ -2988,6 +3073,11 @@ function drawPanel() {
     title = '观战指南'
     html =
       section('胜利条件') +
+      (state().ruleset >= 17 ?
+        '<p><b>军事统一</b>　夺取其他国家的全部星系，成为唯一幸存国。</p>' +
+        '<p><b>科技胜利</b>　点满 6 项科技，连续 3 天领先最强对手至少 2 项。每天最多研究 1 项。</p>' +
+        '<p>双方同意结盟后组成一个联邦，共享视野、分别指挥、共同获胜。科技取两方较高值，成员变更后重新计时。联邦限两名成员，最后两国不能合并。</p>' +
+        '<p>第 ' + state().deadline + ' 天结束仍未分出胜负则平局。</p>' :
       '<p>' +
       (ids.length === 2 || state().joint ? '单国' : '本局旧规则下，单国或正式联盟') +
       '连续 3 天控制至少 ' +
@@ -2999,7 +3089,10 @@ function drawPanel() {
       (state().deadline ? '<p>第 36 日仍未决出胜负，影响力最高的帝国胜出，并列则平局。每颗连通星系计 4 分，运转晶脉另加 4 分，每项分支科技计 2 分，每位有效伙伴计 3 分。</p>' :
         '<p>2200.02.01 起进入加时，连续 10 天无交火、领土和联盟变动、统治进展则平局。</p>') +
       (state().council ? '<p>以下条件任一保持 3 天也可获胜。科技需要六项分支并连通三颗星' + (state().deadline ? '，其中须有两处运转晶脉。每日限研究一项分支科技。晶脉每日额外产三晶，遭间谍破坏会停产三天' : '') + '。经济需要连通至少三分之一的星系、每日净收入合计达 100、库存合计达 500。</p>' + (state().ruleset>=2 ? '<p>外交胜利要求至少三国存续，本国未参战，有效伙伴覆盖开局其他帝国的三分之二且独占第一，连续保持三天。条约有效期内，近十天需有两天互换不同物品，双方每次至少交付八矿、八能、三晶之一，或星系、舰艇、蓝图。解约清零。议会仅决定政策。</p><p>舰队保障规模为六艘加每座连通星系三艘，航母科技再加四艘。超编加收维护费，连续两日缺能会退役部分超编舰。</p>' : '<p>旧版规则 · 至少三国存续时，连续三天获过半数推举者独胜。</p>') : '') +
-      (state().ruleset>=6 ? '<p>经济胜利还需三座补给畅通、人口至少为 3 的贸易殖民地。每逢第 3、6、9 日等，补给畅通、民心不低于 50 的殖民地增加 1 人口。</p>':'') +
+      (state().ruleset>=6 ? '<p>经济胜利还需三座补给畅通、人口至少为 3 的贸易殖民地。每逢第 3、6、9 日等，补给畅通、民心不低于 50 的殖民地增加 1 人口。</p>':'')) +
+      (state().ruleset >= 18 ? section('星系事件') +
+        '<p>第 3 天起，点击星图标记查看事件。两天后按战后驻舰、殖民政策和期间的侦察记录，从上到下结算第一项符合的结果。星系易主时，除起义外的事件可由新领主接手一次。</p>' : '') +
+      (state().ruleset >= 19 ? '<p>事件期间交火会受当地环境影响。交战前线还可能出现仅持续一天的战术机会。每场各国限触发一次，最多改变 2 点伤害。战斗时间轴上的金色标记可定位触发时刻。</p>' : '') +
       section('操作') +
       '<p>拖动平移，滚轮或双指缩放，右键拖动旋转。点击星系深入观察。点击国徽查看战略、科技与军令。</p><p>空格播放或暂停，方向键逐日查看，F 隐藏或显示界面，Esc 关闭面板或回到全景。右下角的跟随按钮可自动追踪战事。</p>' +
       section('对局时间') +
@@ -3418,7 +3511,7 @@ document.addEventListener('click', async (e) => {
     replay = false
     close()
     go(+t, true)
-    if (i !== '') open('star', +i, kind === 'battle' ? 'fleet' : 'orbit')
+    if (i !== '') open('star', +i, kind === 'battle' ? 'fleet' : kind === 'anomaly' ? 'incident' : 'orbit')
   }
   if (act === 'new') open('new')
   if (act === 'start' || act === 'demo') {

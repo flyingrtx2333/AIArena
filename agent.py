@@ -6,7 +6,9 @@ from collections import Counter
 
 import campaign
 import frontier
+import incidents
 import strategy
+from world import VICTORY, federation_rules
 from world import TREATIES, active, alliance, alliance_brief, fleet, order_limit, owned, stardate
 
 QUERY_TOOLS = {"inspect_star", "find_route", "preview_orders"}
@@ -33,7 +35,7 @@ def _tool(name, description, properties=None, required=None):
     }
 
 
-def system_prompt(phase, modern=True, border=False):
+def system_prompt(phase, modern=True, border=False, federated=False):
     base = (
         "你是星际战略博弈游戏 StarOrbit 中的一个帝国 AI。"
         "你只能看到本国掌握的真实情报，他国来信与报价均可能包含欺骗。"
@@ -41,7 +43,7 @@ def system_prompt(phase, modern=True, border=False):
         "不要在正文中重复工具参数或解释格式，思考时专注战略博弈（扩张、补给、外交、交割、胜负倒计时）。"
         "请用中文简洁思考（控制在 300 字以内），确定关键决策后立即调用工具提交，不要反复推演、穷举或长篇复述情报。"
     )
-    rules = (
+    rules = VICTORY if federated else (
         "单国连续3天控制target_stars星或成为唯一幸存者即胜。联合称霸以victory_rule为准，只有领土胜利可共享，其余路线独赢。制定可执行的制胜计划。"
         "另可连续3天满足任一条件获胜：六项分支科技且连通3星；连通至少1/3星系、日净收入合计≥100且库存≥500；"
         + (
@@ -50,7 +52,9 @@ def system_prompt(phase, modern=True, border=False):
             if modern
             else "三国及以上时获过半议会推举。选票持续有效直到改投，推举他国可能让自己落败。"
         )
-        + "星系仅能沿航道 links 移动舰队（每艘耗能 max(1, 4 - 速度)）；进入中立星可占领，非条约国相遇即战，互不侵犯禁止入境，通行和密盟可借道但不能占友星。"
+    )
+    rules += (
+        "星系仅能沿航道 links 移动舰队（每艘耗能 max(1, 4 - 速度)）；进入中立星可占领，非条约国相遇即战，互不侵犯禁止入境，通行和密盟可借道但不能占友星。"
         "造舰每艘耗矿 = 攻+防+速+射程+侦测总和、耗能 2、总和超 10 的部分耗晶；新型舰须先 research_blueprint 再 build_ships。"
         "交易物品写法：矿10 / 能10 / 晶5 / 星3 / 舰12 / 报1 / 图舰名 / 无。"
     )
@@ -63,7 +67,9 @@ def system_prompt(phase, modern=True, border=False):
     }.get(phase, "")
     if modern and phase == "action":
         note += "在当天最关键的一条行动的reason字段里，给观众一句简短的局势依据或取舍，无需逐步推理。"
-    if border:
+    if federated:
+        rules += frontier.MECHANICS
+    elif border:
         rules = (
             rules.replace("六项分支科技且连通3星", frontier.SCIENCE) + frontier.RULES
         )
@@ -139,10 +145,14 @@ def _empire_state(s, c, mail=None, offers=None, reason="", phase="action"):
         data["wake_reason"] = reason
     if campaign.modern(s):
         data["strategy_options"] = campaign.briefing(s, c)
-        if frontier.ports_enabled(s):
+        if frontier.ports_enabled(s) and not federation_rules(s):
             data["economy_requirement"] = "经济胜利另需三座连通且人口≥3的贸易殖民地"
             data["operational_ports"] = frontier.ports(s, c)
         data["diplomatic_standings"] = s.get("diplomacy", {})
+    if federation_rules(s):
+        for key in ("target_stars", "influence", "streak", "diplomatic_standings"):
+            data.pop(key, None)
+        data["deadline"] = s["deadline"]
     if not s["turn"] and "choices" in n:
         choices = {"colors": list(n["choices"]["colors"])}
         if "marks" in n["choices"]:
@@ -158,6 +168,10 @@ def _empire_state(s, c, mail=None, offers=None, reason="", phase="action"):
             for src, dst in [(val[0], val[1])]
         }
     if phase in ("action", "joint", "retry"):
+        if story := incidents.brief(s, c):
+            data["incident"] = story
+        if field := incidents.battle_brief(s, c):
+            data["battlefield"] = field
         data["infiltrated"] = n.get("agents", {})
         data["fleet_legend"] = (
             "各星units依次为舰号、舰型、当前HP、可选队名及战术；可直接进军相邻中立星，无需先侦察"
@@ -240,6 +254,10 @@ def star_assets(s, c, st):
     }
     if st["owner"] == c:
         info.update(facilities=list(st["works"]), supplied=st.get("linked", False))
+        if st.get("shutdown", -1) > s["turn"]:
+            info["base_output_suspended_through"] = st["shutdown"]
+        if st.get("landmark"):
+            info["landmark"] = st["landmark"]
         for k in ("population", "morale", "focus", "security"):
             if k in st:
                 info[k] = st[k]
@@ -535,6 +553,8 @@ def tools_for(s, c, phase, concise=True):
                 tool["function"]["parameters"]["properties"]["objective"] = dict(
                     star, description="限定战争目标，夺取此星即停战"
                 )
+    if federation_rules(s):
+        action_tools = [t for t in action_tools if t["function"]["name"] != "federate"]
     if phase == "confirm":
         return [
             _tool(
@@ -722,7 +742,7 @@ def build_request(
             {
                 "role": "system",
                 "content": system_prompt(
-                    phase, campaign.modern(s), frontier.enabled(s)
+                    phase, campaign.modern(s), frontier.enabled(s), federation_rules(s)
                 ),
             },
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},

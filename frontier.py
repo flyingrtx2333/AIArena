@@ -6,11 +6,13 @@ from world import active, emit, owned, pact, pair, require, site, target, war
 
 DEADLINE = 36
 SCIENCE = "六项科技、连通至少三星且其中至少两座晶脉运转"
-RULES = (
+MECHANICS = (
     "每日限一项分支科技。晶脉连通后额外日产3晶，渗透后可破坏使其停产3天。"
     "战 国 星号可向已知敌星发起有限战争，夺取目标即停战。和约停战3天。"
     "战时可用换 国 和 矿20（索赔，可换成星号如星3、能、晶或属），对调付求即主动赔付。"
     "附属国停战4天，每天向对方缴纳矿能净产的两成。"
+)
+RULES = MECHANICS + (
     "第36日仍无赢家按影响力决胜，每连通星4分、运转晶脉再加4分、每分支科技2分、每有效伙伴3分。"
 )
 # First research grants one optional 12-point design. Further hulls can be

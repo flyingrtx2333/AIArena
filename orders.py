@@ -14,6 +14,7 @@ from world import (
     alliance,
     cost,
     emit,
+    federation_rules,
     fleet,
     new_ship,
     numbers,
@@ -81,6 +82,9 @@ def diplomacy(s, orders, offers):
         for line in seq:
             op, *a = line.split()
             if op == "联":
+                if federation_rules(s):
+                    emit(s, "invalid", "联邦限两个成员，须双方同意盟约", c, private=c)
+                    continue
                 peers = "".join(a)
                 if (
                     len(a) == 1
@@ -207,6 +211,9 @@ def diplomacy(s, orders, offers):
                     relation=TREATIES[op],
                 )
         if op == "盟" and d not in (alliance(s, c) or ""):
+            if federation_rules(s) and not any(active(s, p) and p not in k for p in s["nations"]):
+                emit(s, "invalid", "最后两个帝国不能合并为联邦", c, private=k)
+                continue
             if alliance(s, c) or alliance(s, d):
                 emit(s, "invalid", f"{c} 与 {d} 结盟失败，已有盟友", c, private=k)
                 continue
@@ -214,7 +221,8 @@ def diplomacy(s, orders, offers):
                 s["wars"].remove(k)
             s.get("pacts", {}).pop(k, None)
             s["allies"].append(k)
-            emit(s, "pact", f"{c} 与 {d} 缔结正式联盟", c, other=d, relation="结盟")
+            label = "组建联邦" if federation_rules(s) else "缔结正式联盟"
+            emit(s, "pact", f"{c} 与 {d} {label}", c, other=d, relation="结盟")
 
     for c, d, give, take, oid in contracts:
         try:

@@ -6,6 +6,7 @@ from math import ceil
 
 import frontier
 from world import active, cost, emit, fleet, numbers, owned, pact, require, site
+from world import federation_rules, research_levels
 
 BRANCHES = {
     "激光": "",
@@ -317,9 +318,34 @@ def recent_races(s, c):
     }
 
 
+def science_race(s):
+    levels = research_levels(s)
+    ranked = sorted(levels, key=levels.get, reverse=True)
+    old = s.get("science", {})
+    race = s["science"] = {"levels": levels, "days": 0}
+    for n in s["nations"].values():
+        n["progress"] = {}
+    if len(ranked) < 2:
+        return "", ""
+    best, second = ranked[:2]
+    if levels[best] < len(BRANCHES) or levels[best] - levels[second] < 2:
+        return "", ""
+    days = 1 + (old["days"] if old.get("bloc") == best else 0)
+    race.update(bloc=best, days=days)
+    # One public countdown per country, including a two-commander federation.
+    lead = max(best, key=lambda c: len(s["nations"][c].get("branches", [])))
+    s["nations"][lead]["progress"] = {"科技胜利": days}
+    if days >= 3:
+        return best, "科技胜利"
+    emit(s, "race", f"{best} 科技领先 {levels[best]} 比 {levels[second]} · {days}/3", lead)
+    return "", ""
+
+
 def races(s, live):
     law = assembly(s, live)
     leader = diplomatic_leader(s, live) if modern(s) else ""
+    if federation_rules(s):
+        return science_race(s)
     for c in live:
         n = s["nations"][c]
         linked = sum(bool(s["stars"][i].get("linked")) for i in owned(s, c))
@@ -365,6 +391,12 @@ def foreign_brief(s, c):
     treaties = [k + v for k, v in s.get("pacts", {}).items() if c in k or v != "密"]
     races_now = {k: v["progress"] for k, v in s["nations"].items() if v.get("progress")}
     rumors = [r["report"] for r in n.get("rumors", []) if r["turn"] >= s["turn"] - 1]
+    if federation_rules(s):
+        return (
+            f"条约{treaties}。互禁入境，通可借道，密另享情报。信任{n.get('trust', {})}。"
+            + frontier.MECHANICS + frontier.prototype_brief(s, c)
+            + (f"未核实消息{rumors}" if rumors else "") + "\n"
+        )
     return (
         f"条约{treaties}。互禁入境，通可借道，密另享情报。信任{n.get('trust', {})}。"
         f"领土倒计时{s['streak']}，其他倒计时{races_now}。议会票{s.get('council', {}).get('ballots', {})}。"
@@ -492,7 +524,8 @@ def diplomatic_leader(s, live):
     leaders = [c for c, peers in partners.items() if len(peers) == best]
     leader = ""
     if (
-        len(live) >= 3
+        not federation_rules(s)
+        and len(live) >= 3
         and best >= required
         and len(leaders) == 1
         and not any(leaders[0] in war for war in s["wars"])

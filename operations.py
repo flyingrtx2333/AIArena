@@ -7,6 +7,7 @@ import campaign
 import frontier
 import strategy
 from engine import visible
+from world import VICTORY, federation_rules
 from world import BASE, active, alliance, alliance_brief, fleet, order_limit, owned, pact, pair
 
 
@@ -183,6 +184,9 @@ def notation(line, *, compact=False):
 
 def proposals(s, c):
     """Each row authorizes a complete, ordered set of commands, including any builds."""
+    if federation_rules(s) and s.get("science", {}).get("days"):
+        # A research lead requires unrestricted orders, not a blockade of old mine objectives.
+        return None
     n = s["nations"][c]
     own = set(owned(s, c))
     intel = {int(i): k for i, k in n["known"].items() if k["turn"] == s["turn"]}
@@ -702,6 +706,7 @@ def proposals(s, c):
             for i, k in intel.items()
             if k["owner"]
             and k["owner"] != c
+            and (not federation_rules(s) or pact(s, c, k["owner"]) != "盟")
             and s["stars"][i].get("vein")
             and k.get("offline", -1) < s["turn"]
         ),
@@ -825,7 +830,7 @@ def briefing(s, c, choices, tomorrow, weak, risks, shield, mines, ports, quota, 
     if timed and (claims := claims_against(s, c)):
         goals = " ".join(f"{d}索取{i}" for i, d in sorted(claims.items()))
         rows.append(goals + ("，失守强制停战3日" if strategic else "，对方夺取目标后强制停战3日"))
-    if warning := race_warning(s, c):
+    if not federation_rules(s) and (warning := race_warning(s, c)):
         rows.append(warning)
     if strategic and any(
         c not in d and days == 2 for d, _, days in races
@@ -859,24 +864,28 @@ def briefing(s, c, choices, tomorrow, weak, risks, shield, mines, ports, quota, 
         )
     if not races:
         rows.append(n["doctrine"].split("，")[0] + " " + n["plan"][:14])
-    score = " ".join(f"{d}{v}" for d, v in s["influence"].items())
-    own = owned(s, c)
-    linked = sum(s["stars"][i]["linked"] for i in own)
-    need = ceil(len(s["stars"]) / 3)
-    economy = f"港{len(ports)}/3"
-    if linked >= need - 2 or len(ports) >= 2:
-        economy += f"通{linked}/{need}收{sum(n['income'])}/100存{sum(n['bank'])}/500"
-    rows.append(
-        f"截止高分胜 {score} 能{n['bank'][1]}净{n['income'][1]} "
-        f"舰{quota['ships']}/{quota['supported']}"
-    )
-    if compact and (decisive(s) or races):
-        rows.append(f"运转◆{mines} 成熟港{ports}")
+    if federation_rules(s):
+        rows.extend([VICTORY, alliance_brief(s, c)])
+        rows.append(f"能{n['bank'][1]}净{n['income'][1]} 舰{quota['ships']}/{quota['supported']}")
     else:
+        score = " ".join(f"{d}{v}" for d, v in s["influence"].items())
+        own = owned(s, c)
+        linked = sum(s["stars"][i]["linked"] for i in own)
+        need = ceil(len(s["stars"]) / 3)
+        economy = f"港{len(ports)}/3"
+        if linked >= need - 2 or len(ports) >= 2:
+            economy += f"通{linked}/{need}收{sum(n['income'])}/100存{sum(n['bank'])}/500"
         rows.append(
-            f"连3日胜 科技{len(n.get('branches', []))}/6连通≥3星含2运转◆现{mines} "
-            f"经济{economy} 领土{len(own)}/{s['target']}"
+            f"截止高分胜 {score} 能{n['bank'][1]}净{n['income'][1]} "
+            f"舰{quota['ships']}/{quota['supported']}"
         )
+        if compact and (decisive(s) or races):
+            rows.append(f"运转◆{mines} 成熟港{ports}")
+        else:
+            rows.append(
+                f"连3日胜 科技{len(n.get('branches', []))}/6连通≥3星含2运转◆现{mines} "
+                f"经济{economy} 领土{len(own)}/{s['target']}"
+            )
     for i, (seq, label) in enumerate(choices.items(), 1):
         commands = seq.splitlines()
         if shield and len(commands) > len(shield) and commands[:len(shield)] == shield:

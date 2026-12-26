@@ -131,7 +131,7 @@ class Expansion(unittest.TestCase):
         self.assertIn(128, gram.fields("探", [], [])[0])
         self.assertIn("星128", gram.fields("换", [], [])[2])
         self.assertIn("G", d["parties"])
-        self.assertIn("86星", talk_prompt(s, "H"))
+        self.assertIn("消灭所有外敌", talk_prompt(s, "H"))
         state, events, offers = open_round(
             s, {"H": {"text": "信 AG 会合\n换 G 晶3 矿2"}}
         )
@@ -143,6 +143,7 @@ class Expansion(unittest.TestCase):
         self.assertIn(114, owned(nxt, "H"))
         self.assertIn("128", nxt["nations"]["H"]["known"])
 
+    @patch("world.RULESET", 16)
     def test_victory(self):
         for n in range(2, 9):
             s = game(n, 8)

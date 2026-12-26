@@ -34,6 +34,15 @@ function formation(data, x, battle, units) {
       const path = []
       for (let t = 0; t <= steps; t++) {
         const u = t / steps
+        if (!battle && src == null) {
+          // Stagger the patrol in orbit, leaving a full hull between neighbours.
+          // Combat tracks and recorded arrivals keep their original paths.
+          const row = Math.floor(i / 5)
+          const r = 8.6 + row * 3.2
+          const phase = angle + u * .72 + ((i % 5) - 2) * .44 + (row % 2) * .22
+          path.push([r * Math.cos(phase), 2.65 + .48 * row, r * Math.sin(phase)])
+          continue
+        }
         const a = angle + u * (i % 2 ? -0.88 : 1.27) + ((i % 7) - 3) * 0.145
         const r =
           (src != null || battle ? 20 - 14 * Math.sin(u * 1.9) : 10 - 1.9 * u) + Math.floor(i / 7) * 1.8
@@ -43,6 +52,7 @@ function formation(data, x, battle, units) {
         i < (battle?.lost[of] || 0) ? 24 + Math.floor((21 * (i + 1)) / battle.lost[of]) : undefined
       tracks.push({
         id: tracks.length + 1,
+        vessel: battle ? null : own[i]?.id,
         of,
         stats: own[i]?.stats || own[0]?.stats || [3, 3, 2, 1, 1],
         path,
@@ -112,7 +122,7 @@ function explosion(stage, halo, camera, position, id) {
 
 // A shot is [launch tick, impact tick, firing unit, target unit, applied HP loss].
 // Endpoints are fixed in space, so a missile can land after the shooter dies.
-function weapons(stage, halo, ships, shots, colors) {
+function weapons(stage, halo, ships, shots, colors, camera) {
   const up = V(0, 1, 0)
   const bolts = []
   const paths = shots.map(([start, end, from, to, damage]) => {
@@ -128,14 +138,36 @@ function weapons(stage, halo, ships, shots, colors) {
     return { start, end, src, dst, rotation, length, color: colors[a.of], damage }
   })
   function bolt() {
-    const line = new T.Group()
-    for (const [r, opacity] of [
-      [0.033, 1],
-      [0.085, 0.66],
-      [0.18, 0.16],
-    ]) {
-      line.add(new T.Mesh(new T.CylinderGeometry(r, r, 1, 6), new T.MeshBasicMaterial({ ...glow, opacity })))
-    }
+    // A camera-facing ribbon with a hot core and a feathered wake. Project
+    // its width in view space to keep a close shot from blanketing the ship.
+    const line = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShaderMaterial({
+      ...glow,
+      side: T.DoubleSide,
+      forceSinglePass: true,
+      uniforms: { tint: { value: new T.Color() } },
+      vertexShader: `
+        varying vec2 trace;
+        void main(){
+          trace=uv;
+          vec4 view=modelViewMatrix*vec4(0.,position.y,0.,1.);
+          vec2 axis=modelViewMatrix[1].xy;
+          vec2 lateral=vec2(-axis.y,axis.x)/max(.0001,length(axis));
+          float width=clamp(-view.z*.022,.082,.36);
+          view.xy+=lateral*position.x*width;
+          gl_Position=projectionMatrix*view;
+        }`,
+      fragmentShader: `
+        uniform vec3 tint;
+        varying vec2 trace;
+        void main(){
+          float u=trace.y;
+          float x=(trace.x-.5)*2.;
+          float profile=exp(-x*x*5.);
+          float core=exp(-x*x*95.);
+          float fade=smoothstep(.0,.56,u)*(1.-smoothstep(.94,1.,u));
+          gl_FragColor=vec4(mix(tint,vec3(1.),core),fade*(.76*core+.54*profile));
+        }`,
+    }))
     stage.add(line)
     return { line, impact: halo(stage, 0xffb86c, 2.72, 1), pulse: halo(stage, 0xeeeeff, 1.85, 1) }
   }
@@ -150,12 +182,13 @@ function weapons(stage, halo, ships, shots, colors) {
       const tail = clamp(t - 0.36, 0, 1)
       pulse.visible = line.visible = t < 1
       if (line.visible) {
-        for (const layer of line.children.slice(1)) layer.material.color.set(color)
+        line.material.uniforms.tint.value.set(color)
         line.position.lerpVectors(src, dst, (t + tail) / 2)
         line.quaternion.copy(rotation)
         line.scale.y = length * (t - tail)
         pulse.position.lerpVectors(src, dst, t)
         pulse.material.color.set(color)
+        pulse.scale.setScalar(clamp(camera.position.distanceTo(pulse.position) * .105, .48, 1.85))
       }
       impact.visible = !!damage && tick >= end
       impact.position.copy(dst)
@@ -168,13 +201,62 @@ function weapons(stage, halo, ships, shots, colors) {
   }
 }
 
-function milestones(firstShot, cues, losses, run) {
+// Rebuild the local effect from its recorded impact time so seeking works in both directions.
+function fieldVisual(stage, ships, field, hit, camera, halo) {
+  const {src, dst, tick} = hit
+  const point = ships.get(dst).sample(tick).clone()
+  const toward = ships.get(src).sample(tick - 1).clone().sub(point).normalize()
+  const root = new T.Group()
+  stage.add(root)
+  if (field.key === 'cover') {
+    const shards = new T.InstancedMesh(new T.IcosahedronGeometry(1, 0),
+      new T.MeshStandardMaterial({color: 0x99856f, roughness: .9, flatShading: true}), 25)
+    const piece = new T.Object3D()
+    root.add(shards)
+    root.position.copy(point).addScaledVector(toward, 1.1)
+    const spark = halo(root, '#ffcc7a', 2.5, 1)
+    return t => {
+      const dt = (t - tick) * stepTime
+      root.visible = dt > -1.4 && dt < 1.3
+      if (!root.visible) return
+      const spread = Math.max(0, dt) * 2.4
+      const size = Math.max(0, Math.min(1, (dt + 1.4) * 2, (1.3 - dt) * 2))
+      spark.material.opacity = dt < 0 ? 0 : 2.3 * Math.exp(-6 * dt)
+      for (let i = 0; i < shards.count; i++) {
+        const a = i * 2.4 + dst
+        const r = (.16 + i * .038) * (1 + spread)
+        piece.position.set(r * Math.cos(a), r * Math.sin(a), r * Math.sin(i * 13)).addScaledVector(toward, -spread * .5)
+        piece.rotation.set(a, a + dt * 3, dt * 2)
+        piece.scale.set(.86, .64, 1.37).multiplyScalar((.036 + (i % 6) * .018) * size)
+        piece.updateMatrix()
+        shards.setMatrixAt(i, piece.matrix)
+      }
+      shards.instanceMatrix.needsUpdate = true
+    }
+  }
+  const rescue = field.key === 'rescue'
+  const tint = rescue ? 0x62ffb3 : field.key === 'echo' ? 0x55dfff : 0xffaf59
+  const arc = new T.Mesh(new T.RingGeometry(.95, 1, 64), new T.MeshBasicMaterial({...glow, color: tint}))
+  root.add(arc)
+  return t => {
+    const dt = (t - tick) * stepTime
+    root.visible = dt >= 0 && dt < .95
+    if (!root.visible) return
+    root.position.copy(rescue ? ships.get(dst).sample(t) : point)
+    arc.quaternion.copy(camera.quaternion)
+    arc.scale.setScalar(rescue ? 1.8 - dt : .55 + dt * 2)
+    arc.material.opacity = .95 - dt
+  }
+}
+
+function milestones(firstShot, cues, losses, run, effects) {
   const marks = $('salvo-marks')
   marks.replaceChildren()
   const ticks = new Map()
   if (Number.isFinite(firstShot)) ticks.set(firstShot, 'launch')
   for (const a of losses) ticks.set(a.death || a.exit, 'loss')
   for (const [tick] of cues) ticks.set(tick, 'order')
+  for (const {tick} of effects) ticks.set(tick, 'terrain')
   const times = [...ticks.keys()]
     .sort((a, b) => a - b)
     .map((tick) => {
@@ -198,7 +280,7 @@ function milestones(firstShot, cues, losses, run) {
   }
 }
 
-function liveReport(ships, shots, teams, identities, colors, steps, cues) {
+function liveReport(ships, shots, teams, identities, colors, steps, cues, effects) {
   const history = []
   for (const id of teams) {
     const group = [...ships.values()].filter((a) => a.of === id && a.id)
@@ -206,6 +288,10 @@ function liveReport(ships, shots, teams, identities, colors, steps, cues) {
       history.push({ time: 0, of: id, text: identities[id].nick + ' · ' + group.length + ' 艘就位' })
   }
   const name = (id) => (id ? '舰 ' + String(id).padStart(2, '0') : '星防')
+  for (const {tick, id, cue} of effects) {
+    const of = ships.get(id).of
+    history.push({ time: tick, of, terrain: true, text: identities[of].nick + ' ' + name(id) + ' · ' + cue })
+  }
   for (const [time, src, verb, dst] of cues) {
     const of = ships.get(src).of
     history.push({
@@ -234,7 +320,7 @@ function liveReport(ships, shots, teams, identities, colors, steps, cues) {
         text: who + (a.exit ? ' 撤出' : a.id ? ' 被击毁' : ' 星防瓦解'),
       })
   }
-  const rank = (r) => (r.order ? 2 : r.critical ? 1 : 0)
+  const rank = (r) => (r.terrain ? 3 : r.order ? 2 : r.critical ? 1 : 0)
   history.sort((a, b) => b.time - a.time || rank(b) - rank(a))
   let previous, lastStep
   return (tick) => {
@@ -252,6 +338,7 @@ function liveReport(ships, shots, teams, identities, colors, steps, cues) {
       line.style.setProperty('--c', colors[row.of])
       if (row.critical) line.className = 'critical'
       if (row.order) line.className = 'order'
+      if (row.terrain) line.className = 'terrain'
       const time = document.createElement('small')
       time.textContent = '+' + (row.time * stepTime).toFixed(1) + 's'
       line.append(time, document.createTextNode(row.text))
@@ -275,6 +362,7 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
   const authentic = !!battle?.action
   const models = new Map(),
     ships = new Map()
+  const docked = new Map()
   const panel = $('combat-hud')
   const first = tracks.find((a) => a.src != null) || tracks[0]
   const entry = first.path[0]
@@ -293,12 +381,35 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
     }
     const tint = colors[a.of]
     const key = [a.of, ...a.stats].join('/')
-    if (!models.has(key)) models.set(key, a.id ? warship(tint, a.stats, tracks.length <= 16) : shipyard(tint))
+    const compact = a.id && tracks.length > 16
+    if (!models.has(key)) models.set(key, a.id ? warship(tint, a.stats, !compact) : shipyard(tint))
     const obj = models.get(key).clone()
     obj.scale.multiplyScalar(!a.id ? 0.38 : (tracks.length > 28 ? 0.176 : 0.233) + 0.011 * a.stats[1])
+    if (compact) {
+      // A large battle uses light meshes except for the ship the spectator pins.
+      const parts = obj.children.slice()
+      obj.userData.inspect = () => {
+        const full = warship(tint, a.stats, true)
+        const scale = obj.scale.clone()
+        full.scale.setScalar(1)
+        obj.scale.set(scale.x / 1.03, scale.y / .8, scale.z / .76)
+        parts.forEach(mesh => mesh.visible = false)
+        obj.add(full)
+        return () => {
+          obj.scale.copy(scale)
+          parts.forEach(mesh => mesh.visible = true)
+          obj.remove(full)
+          for (const mesh of full.children) {
+            mesh.geometry.dispose()
+            mesh.material.dispose()
+          }
+        }
+      }
+    }
+    if (a.vessel != null) docked.set(a.vessel, obj)
     obj.rotation.order = 'YXZ'
     stage.add(obj)
-    const jet = halo(obj, tint, 3, 0.93)
+    const jet = halo(obj, tint, 3.9, 0.93)
     jet.position.set(-4.15, 0, 0)
     jet.visible = !!a.id
     const end = a.death || a.exit || Infinity
@@ -322,7 +433,7 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
     stage.add(shield)
     ships.set(a.id, { ...a, obj, sample, end, line, flash, shield, jet, hits: [], fire: [] })
   }
-  const shoot = weapons(stage, halo, ships, shots, colors)
+  const shoot = weapons(stage, halo, ships, shots, colors, camera)
   const firstShot = shots.reduce((v, s) => Math.min(v, s[0]), Infinity)
   const teams = Array.from(new Set(tracks.map((t) => t.of)))
   panel.replaceChildren()
@@ -348,8 +459,14 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
     })
   }
   const cues = (battle?.action?.cues || []).filter(([, id]) => !fog || ships.get(id).of === fog)
-  const jump = milestones(firstShot, cues, killFeed, run)
-  const report = authentic ? liveReport(ships, shots, teams, data.identities, colors, steps, cues) : null
+  const field = battle?.action?.field
+  const effects = (field?.hits || []).map(hit => ({
+    tick: hit.tick, id: hit.delta > 0 ? hit.src : hit.dst,
+    cue: field.key === 'rescue' ? '抢救 · 余 1' : (hit.delta > 0 ? '增伤 +' : '抵消 ') + Math.abs(hit.delta),
+    draw: fieldVisual(stage, ships, field, hit, camera, halo),
+  }))
+  const jump = milestones(firstShot, cues, killFeed, run, effects)
+  const report = authentic ? liveReport(ships, shots, teams, data.identities, colors, steps, cues, effects) : null
   const canvas = $('hull-bars'),
     ctx = canvas.getContext('2d')
   let ratio = 0
@@ -363,6 +480,7 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
     ctx.clearRect(0, 0, W, H)
     for (const a of ships.values()) {
       if (!a.obj.visible) continue
+      if (selected && (!authentic || selected === a.obj)) continue
       const p = a.obj.position.clone().project(camera)
       if (Math.abs(p.z) >= 1) continue
       const x = Math.round(((p.x + 1) * W) / 2),
@@ -466,6 +584,14 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
       const target = dst ? '舰 ' + String(dst).padStart(2, '0') : '星防'
       message = data.identities[a.of].nick + (verb === '转火' ? ' 转火 ' + target : ' · 伤舰后撤')
     }
+    for (const {tick, id, cue, draw} of effects) {
+      draw(t)
+      if (tick > t || t - tick >= 5) continue
+      const a = ships.get(id)
+      a.cue = cue
+      a.targeted = true
+      message = field.title + ' · ' + cue
+    }
     if (t >= steps + 3) {
       const claim = data.visible.find((e) => e.kind === 'claim' && e.at === x.id)
       if (claim) message = data.identities[claim.c].nick + '占领' + x.name
@@ -489,6 +615,7 @@ export function theatre({ stage, halo, camera, data, x, battle, units, colors, f
     run,
     authentic,
     ship: (id) => ships.get(id)?.obj,
+    vessel: (id) => docked.get(id),
     objects: [...ships.values()].map((a) => a.obj),
   }
 }

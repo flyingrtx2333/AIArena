@@ -1,3 +1,4 @@
+import { cosmos } from './cosmos.js'
 import { theatre } from './battle.js'
 import * as T from './three.module.min.js'
 import { planet, star, orbit, debris } from './orbits.js'
@@ -54,11 +55,11 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
   const scene = new T.Scene(),
     stage = new T.Group()
   scene.add(stage)
-  const key = new T.DirectionalLight(0xffeed4, 2.44)
-  key.position.set(4, 8, 5)
-  const back = new T.DirectionalLight(0xbad9ff, 3.1)
+  const key = new T.DirectionalLight(0xffeed4, 3.35)
+  key.position.set(6, 5, 3)
+  const back = new T.DirectionalLight(0xaacfff, 3.65)
   back.position.set(-3, 2, -6)
-  scene.add(key, back, new T.HemisphereLight(0xc0d9ff, 0x516799, 1.04))
+  scene.add(key, back, new T.HemisphereLight(0xc0d9ff, 0x516799, 1.2))
   const center = V(),
     target = V()
   const still = matchMedia('(prefers-reduced-motion: reduce)')
@@ -85,6 +86,13 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     paused = false,
     update = [],
     selected = null
+  let viewed = null, releaseDetail
+  function inspect(object) {
+    if (viewed === object) return
+    releaseDetail?.()
+    viewed = object
+    releaseDetail = object?.userData.inspect?.()
+  }
   let frameWidth = 0,
     frameHeight = 0,
     manualReplay = false,
@@ -118,12 +126,17 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       pinned = object
       syncSelection()
       // Show the sunlit hemisphere in three-quarter view on first approach.
-      if (type === 'planet') {
+      if (type === 'planet' || type === 'moon') {
+        pitch = type === 'moon' ? .2 : .36
         const light = Math.atan2(-object.position.x, -object.position.z)
         const angle = T.MathUtils.euclideanModulo(light - yaw + Math.PI, Math.PI * 2) - Math.PI
-        yawGoal = yaw + Math.sign(angle) * Math.max(0, Math.abs(angle) - 1.02)
+        yawGoal = yaw + angle - (Math.sign(angle) || 1) * 1.04
       }
-      zoomGoal = mode === 'fleet' ? 2.42 : clamp(5.4 / Math.max(1.6, size), 1.65, 3.7)
+      if (type === 'flotilla') {
+        pitch = .31
+        yawGoal = -.68
+      }
+      zoomGoal = 1
       $('local-reset').disabled = false
     }
     tagLayer.append(el)
@@ -157,6 +170,55 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     update.push(body.tick)
     return body.root
   }
+  function localIncident(e, body, radius) {
+    const alert = ['revolt', 'meteor', 'flare'].includes(e.topic)
+    const tint = alert ? '#ff9858' : '#69eedf'
+    if (e.topic === 'meteor') {
+      // The orbit preview approaches the target but never anticipates the impact roll.
+      const rock = new T.Mesh(new T.IcosahedronGeometry(.47, 2), new T.MeshStandardMaterial({
+        color: 0x937363, flatShading: true, roughness: .92,
+      }))
+      rock.scale.set(1.19, .83, .92)
+      const path = V(-.72, .96, .12).normalize()
+      const tail = new T.Group()
+      stage.add(rock, tail)
+      const near = data.state.turn + 1 === e.due
+      for (let i = 0; i < 24; i++) {
+        const u = i / 24
+        const ember = halo(tail, i < 4 ? '#ffd69a' : tint, 1.7 - .4 * u, .68 * (1 - u))
+        ember.position.copy(path).multiplyScalar(.38 + 5.2 * u)
+      }
+      mark(rock, '来袭陨石', .58, 'dock', tint)
+      update.push((t, dt) => {
+        rock.rotation.z += dt * .3
+        rock.rotation.x += dt * .21
+        const gap = (near ? 2.5 : 6) + 2.1 * Math.exp(-t * .24)
+        rock.position.copy(body.position).addScaledVector(path, radius + gap)
+        tail.position.copy(rock.position)
+      })
+      return
+    }
+    const beacon = new T.Group()
+    stage.add(beacon)
+    halo(beacon, tint, 1.5, 1)
+    const waves = [0,1,2].map(() => {
+      const ring = new T.Mesh(new T.RingGeometry(.972, 1, 80), new T.MeshBasicMaterial({
+        color: tint, transparent: true, depthWrite: false, side: T.DoubleSide,
+      }))
+      beacon.add(ring)
+      return ring
+    })
+    mark(beacon, e.title, .48, 'dock beacon', tint)
+    update.push(t => {
+      beacon.position.copy(body.position).add(V(0, radius + 1.2, 0))
+      beacon.quaternion.copy(camera.quaternion)
+      waves.forEach((wave, i) => {
+        const u = (t * .32 + i / 3) % 1
+        wave.scale.setScalar(.24 + u * 2.55)
+        wave.material.opacity = .85 * (1 - u)
+      })
+    })
+  }
   function buildOrbit(x, k) {
     const sun = V()
     const hole = x.kind === '黑洞'
@@ -166,6 +228,9 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     const home = owner && data.state.nations[owner].home === x.id && (!fog || fog === owner)
     const docked = home || (k && (fog ? k.works : x.works.length))
     const planets = modelPlanets(x)
+    const incident = mode === 'orbit' && data.shot?.incidents.find(e => e.at === x.id && !e.phase)
+    const origin = planets.find(p => p[3] === 'earth_daymap') || planets[1]
+    if (incident?.topic === 'flare') localIncident(incident, primary, r)
     if (docked && !battle?.action?.tracks.some((a) => !a.id)) {
       const dock = shipyard(colors[owner] || '#c2dafa')
       dock.position.set(-1.2, 0.61, 11.52)
@@ -186,6 +251,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       orbit(stage, radius, tex === 'earth_daymap' ? 0.35 : 0.19)
       const body = solarBody(tex, size, V(radius * Math.cos(a), 0, radius * Math.sin(a)), sun)
       body.name = 'planet-' + label
+      if (incident && incident.topic !== 'flare' && label === origin[4]) localIncident(incident, body, size)
       mark(body, label, size, 'planet', tex === 'earth_daymap' ? '#90ccff' : '#c5d9e9')
       let phase = a
       update.push((_, dt) => {
@@ -194,6 +260,8 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       })
       if (tex === 'earth_daymap') {
         const moon = solarBody('moon', 0.34, body.position, sun)
+        moon.name = 'moon'
+        mark(moon, '月球', .34, 'moon', '#d9e4ef')
         update.push((t) =>
           moon.position
             .copy(body.position)
@@ -228,18 +296,21 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       const squad = new T.Group()
       squad.position.set(...berths[j++])
       stage.add(squad)
-      const hull = warship(colors[c], list[0].stats, false)
+      const hull = warship(colors[c], list[0].stats, true)
       for (let n = 0; n < Math.min(7, list.length); n++) {
-        const craft = n ? hull.clone() : hull
-        craft.scale.setScalar(n ? 0.134 : 0.236)
-        craft.position.set(Math.ceil(n / 2) * 1.16, (n % 3) * 0.09, (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 0.7)
+        const craft = hull.clone()
+        craft.scale.multiplyScalar(n ? .155 : .265)
+        const row = Math.ceil(n / 2)
+        craft.position.set(row * 1.62, (n % 3) * .28, (n % 2 ? 1 : -1) * row * 1.03)
         craft.rotation.y = 2.79
+        const exhaust = halo(craft, colors[c], 4.4, .86)
+        exhaust.position.x = -4.36
         squad.add(craft)
       }
       mark(
         squad,
         data.identities[c].nick + '  ·  ' + list.length + ' 艘',
-        0.6,
+        .92,
         'flotilla',
         colors[c],
         data.identities[c].crest,
@@ -276,6 +347,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     framing += (view - framing) * (1 - Math.exp(-dt * 2.2))
   }
   function clear() {
+    inspect(null)
     release(stage)
     tagLayer.replaceChildren()
     markers = []
@@ -287,12 +359,9 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
   }
   function focus(i, view = 'orbit', keep = false) {
     const same = i === index && !!fight && fightFrame === data.state
-    const prior = keep && pinned ? markers.find((m) => m.object === pinned)?.object.name : null
+    const prior = keep && pinned ? pinned.name : null
     clear()
-    if (!sky) {
-      sky = mapSky()
-      scene.background = sky
-    }
+    sky ??= cosmos(scene)
     index = i
     const s = data.state,
       x = s.stars[i]
@@ -329,18 +398,15 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       if (still.matches && !manualReplay) age = fight.run
     }
     if (!keep) {
+      distance = mode === 'orbit' && !battle ? 35 : 54
       framing = 54
       reset()
     }
     if (prior != null) {
       pinned = selected = prior ? markers.find((m) => m.object.name === prior)?.object : null
       if (!pinned) reset()
+      else syncSelection()
     }
-  }
-  function mapSky() {
-    const tex = new T.TextureLoader().load('/planets/sky.webp')
-    tex.colorSpace = T.SRGBColorSpace
-    return tex
   }
   function leave() {
     if (index === null) return
@@ -355,7 +421,7 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     if (index !== null) focus(index, mode, true)
   }
   function scroll(factor) {
-    zoomGoal = clamp(zoomGoal * factor, 0.67, 4.3)
+    zoomGoal = pinned ? clamp(zoomGoal * factor, .22, 1.85) : clamp(zoomGoal * factor, .67, 4.3)
     $('local-reset').disabled = false
   }
   function turn(dx, dy) {
@@ -367,19 +433,14 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
   function draw(dt, rate, W, H) {
     const mobile = W <= 800
     const hidden = document.body.classList.contains('immersive')
-    const side = mobile ? 0 : Math.min(370, W * 0.28)
+    const side = mobile || hidden ? 0 : clamp(W * .234, 314, 400) + 24
     const width = W - side
     const top = mobile && !hidden ? (H < 520 ? 58 : 111) : 0,
       bottom = mobile && !hidden ? (H < 520 ? 88 : 137) : 0
     const height = Math.max(195, H - top - bottom)
-    if (frameWidth !== W || frameHeight !== H) {
-      frameWidth = W
-      frameHeight = H
-      const ar = W / H,
-        img = 1902 / 827
-      sky.repeat.set(Math.min(1, ar / img), Math.min(1, img / ar))
-    }
-    sky.offset.set((1 - sky.repeat.x) * 0.5 + 0.035 * Math.sin(yaw), (1 - sky.repeat.y) * 0.5)
+    frameWidth = W
+    frameHeight = H
+    sky(dt, W / H, renderer.getPixelRatio(), zoom, index)
     camera.aspect = W / H
     camera.setViewOffset(W, H, side / 2, (bottom - top) / 2, W, H)
     const blend = still.matches ? 1 : 1 - Math.exp(-dt * 7)
@@ -389,14 +450,24 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     else if (pinned) reset()
     center.lerp(target, blend)
     zoom += (zoomGoal - zoom) * blend
-    distance =
-      ((mode === 'orbit' ? (battle ? 54 : 35) : framing) *
-        Math.max(
-          H / height,
-          ((mode === 'orbit' ? (mobile ? 1.72 : 1.44) : mobile ? 1.22 : 1.29) * H) / width,
-        )) /
-      zoom
-    const tilt = clamp(pitch + (mode === 'orbit' ? 0.58 : 0.13) * clamp(1.64 - width / H, 0, 1), -0.09, 1.48)
+    const overview = (mode === 'orbit' ? (battle ? 54 : 35) : framing) *
+      Math.max(H / height, ((mode === 'orbit' ? (mobile ? 1.72 : 1.44) : mobile ? 1.22 : 1.29) * H) / width)
+    // A close-up is sized from the subject's own radius, not the extent of
+    // the fleet. Mercury and a ship stay legible even in very large battles.
+    let range = overview
+    const subject = pinned && markers.find(m => m.object === pinned)
+    if (subject) {
+      const ringed = pinned.userData.surface === 'saturn'
+      const wide = subject.el.classList.contains('flotilla') || subject.el.classList.contains('dock')
+      const diameter = ringed ? Math.min(height * .41, width * .34)
+        : wide ? Math.min(height * .54, width * .56) : Math.min(height * .56, width * .79)
+      const radius = subject.el.classList.contains('dock') ? 1.82 : subject.size
+      range = radius * Math.hypot(1, H / (diameter * Math.tan(camera.fov * Math.PI / 360)))
+    } else if (pinned) {
+      range = pinned.scale.x * 9.6 * H / (Math.min(height * .68, width * .67) * .768)
+    }
+    distance += (range / zoom - distance) * blend
+    const tilt = clamp(pitch + (pinned ? 0 : mode === 'orbit' ? 0.58 : 0.13) * clamp(1.64 - width / H, 0, 1), -0.09, 1.48)
     camera.position
       .set(Math.sin(yaw) * Math.cos(tilt), Math.sin(tilt), Math.cos(yaw) * Math.cos(tilt))
       .multiplyScalar(distance)
@@ -411,7 +482,8 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
       const p = object.position.clone().project(camera)
       const x = (p.x + 1) * 0.5 * W,
         y = (1 - p.y) * 0.5 * H
-      const r = (size * H) / (0.768 * camera.position.distanceTo(object.position))
+      const range = camera.position.distanceTo(object.position)
+      const r = (size * H) / (0.768 * Math.sqrt(Math.max(.001, range * range - size * size)))
       const wide = el.classList.contains('planet')
         ? mobile || width < 680
           ? 29
@@ -423,8 +495,10 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
         v > (H < 520 ? 58 : mobile ? 121 : 94) &&
         v < H - (H < 520 ? 86 : mobile ? 157 : 110) &&
         !placed.some(([a, b, w]) => Math.abs(x - a) < w + wide && Math.abs(b - v) < 32)
-      const py = [y + r + 20, y - r - 20].find(fits)
-      el.hidden = !object.visible || p.z >= 1 || py === undefined || x < wide || x > width - wide || p.z <= -1
+      const anchors = [y + r + 20, y - r - 20]
+      if (el.classList.contains('moon') || el.classList.contains('beacon')) anchors.reverse()
+      const py = anchors.find(fits)
+      el.hidden = (!!pinned && pinned !== object) || !object.visible || p.z >= 1 || py === undefined || x < wide || x > width - wide || p.z <= -1
       if (el.hidden) continue
       placed.push([x, py, wide])
       el.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(py) + 'px) translate(-50%,-50%)'
@@ -477,6 +551,16 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
   $('salvo-time').oninput = (e) => seek((Number(e.target.value) * fight.run) / 1000)
   $('local-sheet').onclick = () => document.body.classList.toggle('system-sheet')
   $('drawer').addEventListener('click', (event) => {
+    const docked = event.target.closest('[data-vessel]')
+    if (docked && !battle) {
+      document.body.classList.remove('system-sheet')
+      if (mode !== 'fleet') focus(index, 'fleet')
+      if (fight) {
+        fight.show(age)
+        trackShip(fight.vessel(+docked.dataset.vessel))
+      }
+      return
+    }
     const row = event.target.closest('[data-track]')
     if (!fight || !row) return
     const object = fight.ship(+row.dataset.track)
@@ -486,11 +570,18 @@ export function createSystem({ renderer, halo, blackHole, spectra, colors }) {
     if (!object?.visible) return
     if (pinned === object) return reset()
     selected = pinned = object
-    zoomGoal = mode === 'orbit' ? 3.6 : clamp(framing / 15, 1.25, 4)
+    pitch = .36
+    const angle = object.rotation.y - .59 - yaw
+    yawGoal = yaw + T.MathUtils.euclideanModulo(angle + Math.PI, Math.PI * 2) - Math.PI
+    zoomGoal = 1
     $('local-reset').disabled = false
     syncSelection()
   }
   function syncSelection() {
+    inspect(pinned)
+    document.querySelectorAll('#drawer [data-vessel]').forEach(button => {
+      button.setAttribute('aria-pressed', String(!!pinned && fight?.vessel(+button.dataset.vessel) === pinned))
+    })
     document.querySelectorAll('#drawer [data-track]').forEach((button) => {
       button.setAttribute('aria-pressed', String(!!pinned && fight?.ship(+button.dataset.track) === pinned))
     })

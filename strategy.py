@@ -6,6 +6,7 @@ from copy import deepcopy
 
 import campaign
 import frontier
+import incidents
 from engine import visible
 from orders import diplomacy, issue
 from world import TREATIES, Invalid, alliance, fleet, order_limit, owned, pact, stardate
@@ -173,6 +174,8 @@ def wake(s, c):
     plan = n.get("standing")
     if not plan:
         return ""
+    if (story := incidents.pending(s, c)) and story["start"] == s["turn"]:
+        return story["title"] + "，复核预令"
     if plan["issued"] + plan.get("done", 0) != s["turn"]:
         return "计划过期"
     orders, reason = scheduled(s, c)

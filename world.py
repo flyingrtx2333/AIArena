@@ -6,7 +6,7 @@ from founding import prepare, roster
 from sectors import layout
 
 IDS = roster(4)
-RULESET = 16
+RULESET = 19
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -95,7 +95,7 @@ def start(seed, config=None):
         for _ in range(5):
             new_ship(s, c, h, "标准", BASE)
     prepare(s, config)
-    if len(ids) > 2:
+    if s["ruleset"] == 16 and len(ids) > 2:
         # Persist the thresholds with the match. Older saves share the solo target.
         s["joint"] = {
             "target": (4 * len(s["stars"]) + 4) // 5,
@@ -151,9 +151,10 @@ def observe(s):
             }
         n["scans"] = []
     # Exchange fresh observations only, never relay a third party's intelligence.
-    for key, kind in s.get("pacts", {}).items():
-        if kind != "密":
-            continue
+    shared = [k for k, v in s.get("pacts", {}).items() if v == "密"]
+    if federation_rules(s):
+        shared.extend(s["allies"])
+    for key in shared:
         for src, dst in (key, key[::-1]):
             for i, info in s["nations"][src]["known"].items():
                 other = s["nations"][dst]["known"]
@@ -201,8 +202,42 @@ def alliance(s, c):
     return next((v.replace(c, "") for v in s["allies"] if c in v), None)
 
 
+def federation_rules(s):
+    return s.get("ruleset", 1) >= 17
+
+
+def countries(s):
+    """Formal pairs share sovereignty. Command seats remain independent."""
+    live = {c for c in s["nations"] if active(s, c)}
+    if len(s["nations"]) == 2:
+        return sorted(live)
+    pairs = {g for g in s["allies"] if len(g) == 2 and set(g) <= live}
+    return sorted(pairs | (live - set("".join(pairs))))
+
+
+def research_levels(s):
+    return {g: max(len(s["nations"][c].get("branches", [])) for c in g) for g in countries(s)}
+
+
+VICTORY = (
+    "仅两种胜法：消灭所有外敌，或点满6项科技并连续3日领先最强对手至少2项。"
+    "盟约须双方同意，联邦限两国，共享视野、分头指挥、共同获胜，科技取较高者。仅剩两国不能合并。到期未胜则平局。"
+)
+
+
 def alliance_brief(s, c):
-    """Public treaty ages and alerts only, never enemy holdings behind fog."""
+    """Public research and alliance alerts, never enemy holdings behind fog."""
+    if federation_rules(s):
+        scores = research_levels(s)
+        levels = " ".join(f"{group}{v}" for group, v in scores.items())
+        race = s.get("science", {})
+        status = f"科技进度（联邦合列）{levels}。"
+        if race.get("days"):
+            reply = "守住领地" if c in race["bloc"] else "速追至5项或消灭领先方"
+            status += f"{race['bloc']}科技领先{race['days']}/3，{reply}。"
+        elif any(v >= 5 and c not in group for group, v in scores.items()):
+            status += "对手已达5项，其存续时无法拉开两项差距，优先军事统一。"
+        return status
     rule = s.get("joint")
     if not rule:
         return ""
@@ -246,6 +281,8 @@ def withdraw(s, c, d, breach=False):
     if kind == "盟":
         block = next(g for g in s["allies"] if c in g and d in g)
         s["allies"].remove(block)
+        if s.get("science", {}).get("bloc") == block:
+            s.pop("science")
         s["streak"].pop(block, None)
         if rule := s.get("joint"):
             rule["since"].pop(block, None)
@@ -258,10 +295,11 @@ def withdraw(s, c, d, breach=False):
     for peer in peers:
         s.get("exchanges", {}).pop(pair(c, peer), None)
         label = "毁约" if breach else "退出"
+        name = "联邦" if kind == "盟" and federation_rules(s) else TREATIES[kind]
         emit(
             s,
             "pact",
-            f"{c} {label} · 与 {peer} 的{TREATIES[kind]}终止",
+            f"{c} {label} · 与 {peer} 的{name}终止",
             c,
             private=k if kind == "密" else "",
             other=peer,

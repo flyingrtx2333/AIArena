@@ -1,5 +1,5 @@
 import { estimate, charge, costLabel, costNote, usdCny, reviewed } from './shared/pricing.js'
-import { territoryTarget } from './director.js'
+import { territoryTarget, countryTitle } from './director.js'
 
 function diagnostic(r, info) {
   const d = r.diagnostics
@@ -158,7 +158,7 @@ export function leaderboard({
         ? '<i class="rb-winner">' + esc(s.result.reason) + '</i>'
         : r.k.dead
         ? '<i class="rb-dead">已覆灭</i>'
-        : (r.allies ? '<i class="rb-ally">盟友 ' + r.allies + '</i>' : '') +
+        : (r.allies ? '<i class="rb-ally">' + (s.ruleset >= 17 ? '联邦 ' : '盟友 ') + r.allies + '</i>' : '') +
           (r.wars ? '<i class="rb-war">交战 ' + r.wars + '</i>' : '')
       const val = r[rankSort]
       return `<button class="rank-row${r.k.dead ? ' dead' : ''}" data-act="nation" data-key="${r.c}" style="--c:${color(r.c)}" title="${name} · ${model}">
@@ -181,7 +181,8 @@ export function leaderboard({
     rankChart(history, rows, stats, rankSort, color, stardate) +
     list +
     (rankSort === 'score'
-      ? s.deadline ? '<details class="score-help"><summary>第 ' + s.deadline + ' 日影响力规则</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
+      ? s.ruleset >= 17 ? '<details class="score-help"><summary>影响力仅供参考</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
+        : s.deadline ? '<details class="score-help"><summary>第 ' + s.deadline + ' 日影响力规则</summary>连通星系 × 4 ＋ 运转晶脉 × 4 ＋ 分支科技 × 2 ＋ 有效伙伴 × 3</details>'
         : '<details class="score-help"><summary>综合分怎么算</summary>星系 × 100 ＋ 舰艇 × 15 ＋ 产能 × 6 ＋ 科技 × 25 ＋ 资源储备</details>'
       : '')
   )
@@ -198,7 +199,16 @@ function victoryReason(s, winners) {
         : ''
       return `${alliance}连续 3 天控制至少 ${target} 个星系。`
     }
+    case '军事统一':
+      return '其他国家均已失去全部星系，' + (winners.length > 1 ? '该联邦' : '该帝国') + '成为唯一幸存国。'
+    case '平局':
+      return s.turn >= s.deadline ? '第 ' + s.turn + ' 天结束，无人实现军事统一或科技胜利。' : '所有国家均已覆灭。'
     case '科技胜利':
+      if (s.ruleset >= 17) {
+        const rival = Math.max(0, ...Object.entries(s.science.levels).filter(([k]) => k !== s.result.winners).map(([, v]) => v))
+        return '已点满 6 项科技，连续 3 天领先至少 2 项。最强对手掌握 ' + rival + ' 项。' +
+          (winners.length > 1 ? '联邦按成员最高进度计算。' : '')
+      }
       return '连续 3 天掌握六项科技并连通至少三颗星' + (s.deadline ? '，含两处运转晶脉。' : '。')
     case '经济胜利':
       return `连续 3 天连通至少 ${Math.ceil(s.stars.length / 3)} 星，净收入达 100、库存达 500${s.ruleset >= 6 ? '，且有三座成熟商港' : ''}。`
@@ -224,7 +234,9 @@ export function settlement({ frames, stats, color, crest, empireName, modelName,
   if (!s.result) return ''
   const winners = [...s.result.winners]
   const name = (c) => esc(empireName(c))
-  const title = winners.map(name).join(' × ') || '平局'
+  const title = s.ruleset >= 17 && winners.length > 1
+    ? esc(countryTitle(s.result.winners, empireName))
+    : winners.map(name).join(' × ') || (s.ruleset >= 17 ? '未决出胜负' : '平局')
   const territory = ['联合称霸', '独立称霸'].includes(s.result.reason)
   const totalHeld = s.stars.filter((x) => winners.includes(x.owner)).length
   const target = territoryTarget(s, winners)

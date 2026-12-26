@@ -1,5 +1,6 @@
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -155,6 +156,7 @@ class EngineTests(unittest.TestCase):
         self.assertIn("AB", s["wars"])
         self.assertNotIn("AB", resolve(s, {"A": ["和 B"], "B": ["和 A"]})["wars"])
 
+    @patch("world.RULESET", 16)
     def test_alliance_clock_and_territory_are_separate(self):
         import cabinet
         from world import alliance_brief
@@ -191,6 +193,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(day(), 0)
         self.assertEqual(s["joint"]["since"], {"BC": s["turn"]})
 
+    @patch("world.RULESET", 16)
     def test_alliance_membership_resets_clock(self):
         s = start(42)
         s["allies"] = ["AB"]
@@ -205,6 +208,7 @@ class EngineTests(unittest.TestCase):
         finish(s)
         self.assertEqual(s["joint"]["since"], {"AB": 8})
 
+    @patch("world.RULESET", 16)
     def test_legacy_victory(self):
         s = start(42)
         s["ruleset"] = 15

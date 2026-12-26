@@ -5,10 +5,38 @@ function map(name) {
   if (!maps.has(name)) {
     const t = new T.TextureLoader().load('/planets/' + name + '.webp')
     t.wrapS = T.RepeatWrapping
-    t.anisotropy = 4
+    t.anisotropy = 8
     maps.set(name, t)
   }
   return maps.get(name)
+}
+
+// The overview keeps the original light maps. Only the inspected body owns
+// full-size GPU textures, and a late network response cannot replace a new target.
+function closeup(root, uniforms, name) {
+  root.userData.surface = name
+  root.userData.inspect = () => {
+    let active = true
+    const restore = []
+    function upgrade(slot, source) {
+      const preview = slot.value
+      const texture = new T.TextureLoader().load('/planets/hd_' + source + '.webp', (hd) => {
+        if (active) slot.value = hd
+      })
+      texture.wrapS = T.RepeatWrapping
+      texture.anisotropy = 8
+      restore.push(() => {
+        slot.value = preview
+        texture.dispose()
+      })
+    }
+    upgrade(uniforms.albedo, name)
+    if (name === 'earth_daymap') upgrade(uniforms.cloud, 'earth_clouds')
+    return () => {
+      active = false
+      for (const release of restore) release()
+    }
+  }
 }
 
 const vertex = `
@@ -27,21 +55,41 @@ const surface = `
   varying vec3 worldNormal, point;
   uniform sampler2D albedo, cloud, night, bandsMap;
   uniform vec3 sun, air, tint;
-  uniform bool water, storms;
+  uniform bool water, storms, rock, ice, rings;
   uniform float time;
   void main(){
     vec3 n=normalize(worldNormal), v=normalize(cameraPosition-point), l=normalize(sun-point);
-    float facing=max(0.,dot(n,v));
+    float facing=clamp(dot(n,v),0.,1.);
     float day=dot(n,l);
     float rim=pow(1.-facing,3.3);
     vec3 a=texture2D(albedo,tex).rgb;
+    // Preserve the small-scale contrast of terrain and gas bands at oblique angles.
+    vec2 du=vec2(max(fwidth(tex.x),.0007),0.);
+    vec2 dv=vec2(0.,max(fwidth(tex.y),.0014));
+    vec3 avg=(texture2D(albedo,tex-du).rgb+texture2D(albedo,tex+du).rgb+
+              texture2D(albedo,tex-dv).rgb+texture2D(albedo,tex+dv).rgb)*.25;
+    a=max(vec3(0.),a+.58*(a-avg));
+    if(ice){
+      float wind=texture2D(bandsMap,tex+vec2(time*.001,.003*sin(tex.y*104.))).g;
+      a*=.78+.32*wind+.023*sin(tex.y*164.);
+    }
+    if(rock){
+      float h=dot(a,vec3(.36,.51,.13));
+      vec3 dx=dFdx(point), dy=dFdy(point);
+      vec3 tx=cross(dy,n), ty=cross(n,dx);
+      float det=dot(dx,tx);
+      vec3 slope=(dFdx(h)*tx+dFdy(h)*ty)*sign(det);
+      vec3 relief=normalize(max(abs(det),1e-9)*n-.004*slope);
+      day=mix(day,dot(relief,l),.51*facing);
+      a=pow(a,vec3(1.18))*1.17;
+    }
     vec3 city=vec3(0.);
     if(storms){
       vec2 q=vec2(tex.x+.002*time,tex.y);
       float f=texture2D(cloud,q).r;
       vec3 wind=texture2D(bandsMap,tex+vec2(.0012*time,(f-.5)*.012)).rgb;
       float bands=dot(wind,vec3(.40,.44,.16));
-      a*=.14+bands*1.08;
+      a*=.37+bands*.89;
       a+=air*.14*smoothstep(.24,.9,f);
       a=mix(a,vec3(.72,.89,.98),f*f*.31);
     }
@@ -49,15 +97,29 @@ const surface = `
       vec2 q=vec2(tex.x+time*.0007,tex.y);
       float fog=texture2D(cloud,q).r;
       float sea=smoothstep(.035,.15,a.b-a.r);
-      a=mix(a,vec3(.024,.18,.35)+a*.3,sea);
-      a*=1.-.45*texture2D(cloud,q+vec2(.002,0.)).r;
-      a+=sea*pow(max(dot(reflect(-l,n),v),0.),68.)*vec3(.68,.82,1.);
-      a=mix(a,vec3(1.),smoothstep(.07,.94,fog)*.92);
-      city=pow(texture2D(night,tex).rgb,vec3(1.5)) * vec3(2.55,1.95,1.18) * (1.-smoothstep(-.3,.035,day)) * (1.-fog*.64);
+      a=mix(a,vec3(.012,.110,.26)+a*.47,sea);
+      float shadow=texture2D(cloud,q+vec2(.0016,-.0008)).r;
+      a*=1.-.52*shadow;
+      a+=sea*pow(max(dot(reflect(-l,n),v),0.),95.)*vec3(.89,.81,.69);
+      a=mix(a,vec3(1.,.994,.985),smoothstep(.055,.90,fog)*.98);
+      city=pow(texture2D(night,tex).rgb,vec3(1.46))*vec3(2.8,2.12,1.32)
+        *(1.-smoothstep(-.27,.02,day))*(1.-fog*.63);
     }
-    vec3 color=a*(.105+1.04*pow(max(0.,(day+.2)/1.2),.51))+city;
-    color+=air*(.1+1.32*smoothstep(-.38,.56,day))*(rim+.18*pow(1.-facing,1.3));
-    color+=vec3(.33,.15,.06)*pow(1.-abs(day),10.)*rim;
+    float sunlit=pow(clamp((day+.135)/1.135,0.,1.),.54);
+    if(rings){
+      vec3 axis=normalize(vec3(.304,.948,.09));
+      float denom=dot(l,axis);
+      float t=-dot(n,axis)/(abs(denom)<.001?.001:denom);
+      float d=length(n+t*l);
+      float occ=smoothstep(1.22,1.32,d)*(1.-smoothstep(2.24,2.34,d))*smoothstep(.014,.046,abs(d-1.98));
+      if(t>0.) sunlit*=1.-.42*occ*(.92+.08*cos(d*75.));
+    }
+    vec3 color=a*(vec3(.069,.087,.128)+vec3(1.11,1.06,1.0)*sunlit)+city;
+    if(!rock){
+      float haze=(.12+1.38*smoothstep(-.27,.61,day))*(rim+.15*pow(1.-facing,1.6));
+      color+=air*haze+vec3(.76,.84,1.)*pow(1.-facing,9.)*sunlit*.53;
+      color+=vec3(.41,.18,.07)*pow(max(0.,1.-abs(day)),12.)*rim;
+    } else color+=vec3(.17,.23,.39)*rim*.27;
     gl_FragColor=vec4(color*tint,1.);
   }`
 
@@ -66,7 +128,9 @@ export function planet(parent, name, radius, pos, sun, variant = 0) {
   root.position.copy(pos)
   parent.add(root)
   const water = name === 'earth_daymap'
-  const storms = variant > 0
+  const rock = ['moon','mercury','mars'].includes(name)
+  const ice = name === 'neptune' || name === 'uranus'
+  const storms = variant > 0 && !rock
   const air = new T.Color(
     storms && ['neptune', 'uranus'].includes(name)
       ? '#3585fa'
@@ -90,20 +154,24 @@ export function planet(parent, name, radius, pos, sun, variant = 0) {
       sun: { value: sun },
       air: { value: air },
       storms: { value: storms },
+      rock: { value: rock },
+      ice: { value: ice },
+      rings: { value: name === 'saturn' },
       cloud: { value: water || storms ? map('earth_clouds') : null },
-      bandsMap: { value: storms ? map('jupiter') : null },
+      bandsMap: { value: ice || storms ? map('jupiter') : null },
       night: { value: water ? map('earth_nightmap') : null },
       time: { value: 0 },
     },
   })
-  const world = new T.Mesh(new T.SphereGeometry(radius, 96, 64), material)
+  closeup(root, material.uniforms, name)
+  const world = new T.Mesh(new T.SphereGeometry(radius, 160, 96), material)
   root.add(world)
   world.rotation.y = variant ? 0.91 * variant : water ? -1.38 : 0.64
   world.rotation.z = storms && name !== 'saturn' ? -0.37 : name === 'saturn' ? -0.31 : water ? 0.26 : 0.08
-  if (water || storms) {
+  if (!rock) {
     root.add(
       new T.Mesh(
-        new T.SphereGeometry(radius * 1.055, 96, 64),
+        new T.SphereGeometry(radius * (water ? 1.043 : 1.028), 144, 88),
         new T.ShaderMaterial({
           vertexShader: vertex,
           transparent: true,
@@ -117,7 +185,7 @@ export function planet(parent, name, radius, pos, sun, variant = 0) {
           vec3 n=normalize(worldNormal);
           float d=abs(dot(n,normalize(cameraPosition-point)));
           float shade=smoothstep(-.52,.52,dot(n,normalize(sun-point)));
-          gl_FragColor=vec4(air,pow(smoothstep(.015,.335,d),3.)*(.13+shade*.82));
+          gl_FragColor=vec4(air,pow(smoothstep(.015,.29,d),3.)*(.11+shade*.77));
         }`,
         }),
       ),
@@ -131,15 +199,24 @@ export function planet(parent, name, radius, pos, sun, variant = 0) {
         transparent: true,
         side: T.DoubleSide,
         depthWrite: false,
+        uniforms: { sun: { value: sun }, center: { value: root.position }, radius: { value: radius } },
         fragmentShader: `
         varying vec2 tex;
+        varying vec3 point;
+        uniform vec3 sun;
+        uniform vec3 center;
+        uniform float radius;
         void main(){
           vec2 xy=(tex-.5)*4.68; float d=length(xy);
           float aa=fwidth(d);
           float band=.77+.10*sin(d*24.)+.085*sin(d*73.)*(1.-smoothstep(.014,.065,aa))+.06*sin(d*212.)*(1.-smoothstep(.005,.023,aa));
           float shade=smoothstep(1.23,1.65,d)*(1.-smoothstep(2.22,2.34,d));
           shade*=smoothstep(.018,.052+aa,abs(d-1.98))*smoothstep(.0,.022,abs(d-2.21));
-          shade*=.7+.3*smoothstep(-.4,.8,xy.x);
+          band+=.058*sin(d*418.)*(1.-smoothstep(.001,.012,aa));
+          vec3 p=(point-center)/radius, l=normalize(sun-point);
+          float cover=length(p-l*min(dot(p,l),0.));
+          band*=.19+.81*smoothstep(.94,1.04,cover);
+          shade*=.6+.4*smoothstep(1.34,1.56,d);
           gl_FragColor=vec4(vec3(1.,.85,.67)*band,shade*.9);
         }`,
       }),
@@ -171,20 +248,21 @@ export function star(parent, radius, tint, pos, halo) {
       varying vec2 tex; varying vec3 worldNormal,point;
       uniform sampler2D albedo;uniform vec3 hue;uniform float time;
       void main(){
-        vec2 u=tex;
+        vec2 u=tex+vec2(time*.0014,0.);
         float n=texture2D(albedo,u).g;
-        float f=texture2D(albedo,u*vec2(2.,1.)+vec2(time*.001,0.)).g;
-        float core=max(0.,dot(normalize(worldNormal),normalize(cameraPosition-point)));
-        float v=smoothstep(.18,.76,n*.76+f*.24);
-        vec3 c=mix(hue*hue*hue*.62,hue*1.08,v)+.105*core+.17*pow(1.-core,4.);
-        c+=.14*smoothstep(.65,1.,v);
+        float f=texture2D(albedo,u*vec2(3.,1.)-vec2(time*.001,0.)).g;
+        float core=clamp(dot(normalize(worldNormal),normalize(cameraPosition-point)),0.,1.);
+        float v=smoothstep(.17,.89,n*.8+f*.2);
+        vec3 c=mix(hue*hue*hue*hue*.49,hue*1.06,v)+.09*core+.19*pow(1.-core,4.);
+        c+=.15*smoothstep(.75,1.,v);
         gl_FragColor=vec4(c,1.);
       }`,
   })
-  root.add(new T.Mesh(new T.SphereGeometry(radius, 96, 64), mat))
+  closeup(root, mat.uniforms, 'sun')
+  root.add(new T.Mesh(new T.SphereGeometry(radius, 160, 96), mat))
   const haloColor = hue.clone().multiply(hue)
-  halo(root, haloColor, radius * 12, 0.62)
-  halo(root, haloColor, radius * 30, 0.22)
+  halo(root, haloColor, radius * 10, 0.46)
+  halo(root, haloColor, radius * 22, 0.15)
   halo(root, tint, radius * 11, 0.58).scale.y = radius * 0.2
   const glow = new T.Mesh(
     new T.PlaneGeometry(4 * radius, 4 * radius),
@@ -238,8 +316,17 @@ export function debris(parent, radius, seed) {
     seed = (1664525 * seed + 1013904223) >>> 0
     return seed / 4294967296
   }
+  const stone = new T.IcosahedronGeometry(1, 1)
+  const vertices = stone.attributes.position
+  const p = new T.Vector3()
+  for (let i = 0; i < vertices.count; i++) {
+    p.fromBufferAttribute(vertices, i)
+    p.multiplyScalar(.9 + .13 * Math.sin(14 * p.x + 11 * p.z) * Math.cos(6 * p.y))
+    vertices.setXYZ(i, p.x, p.y, p.z)
+  }
+  stone.computeVertexNormals()
   const rocks = new T.InstancedMesh(
-    new T.IcosahedronGeometry(1),
+    stone,
     new T.MeshStandardMaterial({
       roughness: 1,
       flatShading: true,
@@ -250,13 +337,22 @@ export function debris(parent, radius, seed) {
   for (let i = 0; i < rocks.count; i++) {
     const a = rand() * Math.PI * 2,
       r = radius + (rand() + rand() - 1) * 1.65,
-      size = 0.009 + Math.pow(rand(), 6) * 0.065
+      size = 0.007 + Math.pow(rand(), 6) * 0.043
     rock.position.set(r * Math.cos(a), (rand() - 0.5) * 0.44, r * Math.sin(a))
     rock.scale.set(size, size * (0.4 + rand() * 0.5), size * (0.66 + rand()))
     rock.rotation.set(rand() * 6, rand() * 5, rand() * 4)
     rock.updateMatrix()
     rocks.setMatrixAt(i, rock.matrix)
     rocks.setColorAt(i, new T.Color(0xa89782).multiplyScalar(0.33 + rand() * 0.91))
+  }
+  // Feather nearby fragments out of the lens rather than crossing the
+  // camera with a single enormous rock when inspecting a moon.
+  rocks.material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vec3 center=(modelMatrix*instanceMatrix[3]).xyz;
+      transformed*=smoothstep(.85,4.8,distance(cameraPosition,center));
+    `)
   }
   parent.add(rocks)
   return rocks

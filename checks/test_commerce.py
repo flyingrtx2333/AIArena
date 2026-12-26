@@ -119,6 +119,7 @@ class Commerce(unittest.TestCase):
         )
 
     def test_coalition_rivals_can_cut_off_diplomatic_win(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         signed = resolve(
             self.s,
             {"B": ["收 A1"], "C": ["收 A2"]},
@@ -172,6 +173,7 @@ class Commerce(unittest.TestCase):
         self.assertEqual(resolve(resolve(s, {}), {})["result"]["reason"], "经济胜利")
 
     def test_only_confirmed_interception_and_exact_movement(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         from world import observe
 
         s = self.s

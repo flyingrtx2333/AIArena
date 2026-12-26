@@ -35,6 +35,7 @@ class Frontier(unittest.TestCase):
         self.assertEqual(s["influence"]["A"], 12)
 
     def test_cannot_rush_research_or_win_behind_closed_borders(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         s = self.s
         n = s["nations"]["A"]
         n["bank"] = [1000] * 3
@@ -108,6 +109,7 @@ class Frontier(unittest.TestCase):
         )
 
     def test_deadline_and_precedence(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         self.s["turn"] = 35
         self.assertEqual(resolve(self.s, {})["result"]["reason"], "影响力平局")
         self.s["stars"][2]["owner"] = "C"

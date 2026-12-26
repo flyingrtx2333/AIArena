@@ -28,6 +28,7 @@ class Plans(unittest.TestCase):
         observe(self.s)
 
     def crisis(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         s = self.s
         s["turn"] = 21
         s["ships"] = [f for f in s["ships"] if f["of"] != "A"]
@@ -175,6 +176,7 @@ class Plans(unittest.TestCase):
         self.assertEqual(agent.select_plan(p, "1\n重议"), p["dispatch"][0])
 
     def test_relief_targets_the_blocked_link_and_does_not_count_a_second_blockade(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         s = self.s
         s["wars"] = ["AD"]
         s["nations"]["A"].update(interrupted={"科技胜利": 2}, bank=[100, 100, 100])

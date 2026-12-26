@@ -3,6 +3,7 @@
 from collections import Counter, defaultdict
 from math import atan2, ceil, cos, dist, hypot, pi, sin
 
+from incidents import fields
 from world import emit, fleet, pact
 
 STEPS = 64
@@ -138,6 +139,29 @@ def focus_key(target, hp):
     return (not target["id"], -target["stats"][0], hp[target["id"]], target["id"])
 
 
+def field_hit(key, shooter, target, damage, hp, penetration, scouts, used):
+    """Apply at impact, after armour. Do not consume a bonus on a miss or overkill."""
+    if not damage or not target["id"]:
+        return 0
+    side = target["of"] if key in ("cover", "rescue") else shooter["of"]
+    if side in used:
+        return 0
+    delta = 0
+    if key == "cover":
+        blocked = 2 if target["tactic"] == "防御" else 1
+        delta = min(hp, max(0, penetration - blocked)) - damage
+    elif key == "rescue" and damage == hp and penetration <= hp + 1:
+        # The recorded damage is capped at current HP. A saved ship always has 1 left.
+        delta = -1
+    elif key == "sling" and shooter["src"] is not None:
+        delta = min(hp - damage, 2 if shooter["tactic"] == "突击" else 1)
+    elif key == "echo" and side in scouts:
+        delta = min(hp - damage, 2)
+    if delta:
+        used.add(side)
+    return delta
+
+
 def engage(s, x):
     """Fire from post-move positions. Already launched rounds survive their shooter."""
     at = x["id"]
@@ -149,6 +173,10 @@ def engage(s, x):
         for fid in e["ship_ids"]
     }
     tracks = deploy(s, x, units, sources)
+    field = next((e["field"] for e in fields(s) if e["at"] == at and e["start"] < s["turn"] <= e["due"]), None)
+    used, assists = set(), []
+    scouts = {c for c, n in s["nations"].items() if at in n.get("scans", ())}
+    scouts.update(a["of"] for a in tracks.values() if a["tactic"] == "侦察")
     owners = {a["of"] for a in tracks.values()}
     foes = {
         c: {k for k, a in tracks.items() if not pact(s, c, a["of"])} for c in owners
@@ -285,6 +313,11 @@ def engage(s, x):
             if adaptive:
                 pending[tracks[k]["of"], j] -= penetration
             damage = min(hp[j], penetration) if j in alive else 0
+            if field and damage and (k or field["key"] in ("cover", "rescue")):
+                delta = field_hit(field["key"], tracks[k], target, damage, hp[j], penetration, scouts, used)
+                if delta:
+                    damage += delta
+                    assists.append(dict(tick=tick, src=k, dst=j, delta=delta))
             shots.append([launch, tick, k, j, damage])
             hp[j] -= damage
             if damage and hp[j] == 0:
@@ -317,6 +350,7 @@ def engage(s, x):
     return lost, {
         "tracks": list(tracks.values()),
         "shots": shots,
+        **({"field": dict(field, hits=assists)} if field else {}),
         **({"cues": cues} if cues else {}),
         "steps": max(
             max(len(a["path"]) for a in tracks.values()) - 1,

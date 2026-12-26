@@ -8,7 +8,9 @@ import agent
 import cabinet
 import campaign
 import frontier
+import incidents
 import strategy
+from world import VICTORY, federation_rules
 from engine import resolve, visible
 from founding import adopt, opening
 from grammar import spec
@@ -27,12 +29,17 @@ PHASES = {
 def brief(s, c):
     n = s["nations"][c]
     alive = "".join(d for d in s["nations"] if d != c and active(s, d))
+    victory = VICTORY if federation_rules(s) else (
+        f"{'单独或正式联盟' if len(s['nations']) > 2 and not s.get('joint') else '单独'}占{s.get('target', 17)}星连续3天即胜。"
+    )
     return (
         f"你是{c}国{n.get('nick', '')}，其他国家{alive}。星历{stardate(s['turn'] + 1)}，"
-        f"{'单独或正式联盟' if len(s['nations']) > 2 and not s.get('joint') else '单独'}占{s.get('target', 17)}星连续3天即胜。"
+        f"{victory}"
         f"{alliance_brief(s, c)}"
         f"盟友{alliance(s, c) or '无'}，战争{','.join(s['wars']) or '无'}。领土{owned(s, c)}。"
         f"矿能晶库存{n['bank']}。你有{len(fleet(s, c))}艘战舰。上次目标 {n['plan'] or '暂无'}。\n"
+        + incidents.brief(s, c)
+        + incidents.battle_brief(s, c)
         + strategy.history(n)
     )
 
@@ -153,7 +160,7 @@ def military(s, c, mail, compact=False, concise=False):
 {";".join(parts) or "没有舰队"}。敌情(星国舰@日期){seen}
 可用舰型（攻防速距探）{",".join(k + "".join(str(x) for x in v) for k, v in list(n["tech"].items())[-8:])}。来信可能有诈：{"；".join(mail) or "无"}。
 仅收加编号才接受对方交割或盟约。每艘消耗属性和对应的矿、2能及超过10的晶，航行消耗至少1能。
-你的任务是从{len(s["stars"])}颗星中占领{s.get("target", 17)}颗即可争取领土胜利，目前只控制{len(owned(s, c))}颗星。每个起点箭头后的星都是可以直接进军的目标。自行下达军令，每行一条，可重复，最多{order_limit(s, c)}条。创造的舰艇和设施需要独特名字。
+全图{len(s["stars"])}颗星，目前控制{len(owned(s, c))}颗星。每个起点箭头后的星都是可以直接进军的目标。自行下达军令，每行一条，可重复，最多{order_limit(s, c)}条。创造的舰艇和设施需要独特名字。
 进 起点 终点 艘数
 造 己方星 艘数（默认标准，例：造 1 2。仅可追加已研发的蓝图名，新型先研后造）
 建 己方星 设施名 矿 能 防 (各0-5)

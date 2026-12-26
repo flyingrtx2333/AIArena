@@ -4,6 +4,7 @@ from random import Random
 
 import archive
 import campaign
+import incidents
 from engine import resolve
 from founding import adopt
 from world import fleet, owned, start
@@ -44,7 +45,23 @@ def step(s):
             continue
         rng = Random(f"{s['seed']}:{c}:{s['turn']}")
         seq = orders[c] = []
-        mineral, energy, _ = n["bank"]
+        mineral, energy, crystal = n["bank"]
+        # Exhibition captains only. Live commanders decide through their own orders.
+        story = incidents.pending(s, c)
+        hold = None
+        if story:
+            i, topic = story["at"], story["topic"]
+            if topic in ("meteor", "yard"):
+                hold = i
+            if topic in ("signal", "ruins", "flare") and not story.get("scanned") and energy >= 3 and crystal:
+                seq.append(f"探 {i}")
+                energy -= 3
+            policy = {"contact": "民生", "vault": "科研", "market": "贸易",
+                      "refugees": "民生", "revolt": "民生"}.get(topic)
+            if policy and stars[i].get("focus") != policy and mineral >= 6 and energy >= 4:
+                seq.append(f"治 {i} {policy}")
+                mineral -= 6
+                energy -= 4
         land = owned(s, c)
         # Route reinforcements toward the nearest frontier, including disconnected holdings.
         queue = [x["id"] for x in stars if x["owner"] != c]
@@ -67,6 +84,8 @@ def step(s):
         groups[at] += count
         assigned = set()
         for i, size in groups.most_common():
+            if i == hold:
+                size = max(0, size - 2)
             links = sorted(stars[i]["links"], key=lambda j: (
                 distance[j], j in assigned, stars[j]["owner"] is not None, rng.random()
             ))

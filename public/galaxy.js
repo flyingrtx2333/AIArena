@@ -1,9 +1,23 @@
 import { warship } from './shipyard.js'
+import { cosmos } from './cosmos.js'
 import { createSystem } from './system.js'
 import { createRoutes } from './routes.js'
 import * as T from './three.module.min.js'
 const original = { A: '#55e4ff', B: '#ffab62', C: '#63edbd', D: '#ce9aff' }
 export const colors = { ...original }
+function federationColor(a, b) {
+  const blend = new T.Color(colors[a]).lerp(new T.Color(colors[b]), 0.5)
+  const rivals = Object.keys(colors).filter(c => c !== a && c !== b)
+    .map(c => new T.Color(colors[c]).getHSL({}).h)
+  const separation = tint => {
+    const { h, s } = tint.getHSL({})
+    return s < 0.35 ? 0 : Math.min(...rivals.map(r => Math.min(Math.abs(h - r), 1 - Math.abs(h - r))))
+  }
+  // Preserve the blend unless it looks neutral or too close to a neighbour.
+  if (separation(blend) >= 0.1) return '#' + blend.getHexString()
+  const palette = ['#ffae53', '#c796ff', '#62efba', '#ff627c', '#54defe', '#fada4b']
+  return palette.sort((x, y) => separation(new T.Color(y)) - separation(new T.Color(x)))[0]
+}
 export const spectra = {
   黄矮星: ['#ffd779', 0.216],
   红矮星: ['#ff7649', 0.136],
@@ -55,7 +69,7 @@ const territoryShader = (count) =>
       (count < 33 ? '4.4' : '3.12') +
       '-a);if(edge<-.1) discard;',
     'float line=1.-smoothstep(0.,clamp(fwidth(edge)*1.35,.04,.09),abs(edge));',
-    'float m=(.068+w*.045+.108*exp(-edge*3.))*smoothstep(-.05,.05,edge)+.57*line;',
+    'float m=(.068+w*.045+.108*exp(-edge*3.))*smoothstep(-.05,.05,edge)+.73*line;',
     'gl_FragColor=vec4(col,m+pulse*.42);}',
   ].join('\n')
 function glowTexture() {
@@ -275,6 +289,7 @@ export function createGalaxy(onSelect, onDrag) {
     convoys = [],
     captures = [],
     badges = [],
+    notices = [],
     broadcast = null,
     span = 5.5
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -290,61 +305,7 @@ export function createGalaxy(onSelect, onDrag) {
     W,
     H,
     half
-  const rand = () => Math.random() - 0.5
-  const dust = new T.BufferGeometry(),
-    pts = []
-  for (let i = 0; i < 3200; i++) pts.push(rand() * 96, rand() * 38 - 4, rand() * 90)
-  dust.setAttribute('position', new T.Float32BufferAttribute(pts, 3))
-  const stars = new T.Points(
-    dust,
-    new T.PointsMaterial({
-      size: 1.3,
-      transparent: true,
-      opacity: 0.66,
-      color: '#bdd6ff',
-      depthWrite: false,
-    }),
-  )
-  scene.add(stars)
-  // The arms share the galactic plane; keep the core aligned while orbiting.
-  const spiralMap = new T.TextureLoader().load('/spiral.webp')
-  spiralMap.colorSpace = T.SRGBColorSpace
-  const disc = mesh(
-    scene,
-    new T.PlaneGeometry(46, 46),
-    new T.MeshBasicMaterial({
-      map: spiralMap,
-      transparent: true,
-      depthWrite: false,
-      blending: T.AdditiveBlending,
-    }),
-  )
-  disc.geometry.translate(0.55, -0.55, 0)
-  disc.rotation.x = -Math.PI / 2
-  disc.position.y = -0.18
-  disc.renderOrder = -5
-  const orbitDust = group(scene),
-    spiral = []
-  for (let i = 0; i < 4900; i++) {
-    const r = 0.78 + Math.random() ** 1.8 * 7,
-      theta = ((i % 3) * Math.PI * 2) / 3 + r * 0.89 + rand() * (0.24 + r * 0.24)
-    spiral.push(Math.cos(theta) * r, 0.1 * rand(), Math.sin(theta) * r)
-  }
-  const dustGeo = new T.BufferGeometry()
-  dustGeo.setAttribute('position', new T.Float32BufferAttribute(spiral, 3))
-  orbitDust.add(
-    new T.Points(
-      dustGeo,
-      new T.PointsMaterial({
-        color: '#ffe5b2',
-        size: 1.14,
-        opacity: 0.15,
-        transparent: true,
-        blending: T.AdditiveBlending,
-        depthWrite: false,
-      }),
-    ),
-  )
+  const backdrop = cosmos(scene, true)
   // Recalculate the screen space occupied by floating controls only when their layout changes.
   const controls = document.querySelectorAll(
     'header, #nav, #views, #zoom, #immersive, #diplo-legend, #command, #result, #drawer, #broadcast, #encounter, footer',
@@ -368,7 +329,8 @@ export function createGalaxy(onSelect, onDrag) {
     W = innerWidth
     H = innerHeight
     measureUI()
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.8))
+    // Keep 2× displays sharp without allocating an unbounded MSAA buffer on ultrawide screens.
+    renderer.setPixelRatio(Math.min(Math.max(1.25, devicePixelRatio), 2.5, Math.sqrt(6800000 / (W * H))))
     renderer.setSize(W, H, false)
     routes.resize(W, H, renderer.getPixelRatio())
     half = Math.max((16.8 * H) / W, 9.1)
@@ -393,8 +355,13 @@ export function createGalaxy(onSelect, onDrag) {
     const info = (x) => (known ? known[x.id] || {} : x)
     const position = (i) => V(...s.stars[i].p)
     const players = Object.keys(s.nations)
+    const sovereign = c => data.identities[c]?.bloc?.[0] || c
+    const regionId = c => players.indexOf(sovereign(c)) + 1
     for (const k of Object.keys(colors)) delete colors[k]
     for (const c of players) colors[c] = s.nations[c].color || original[c]
+    if (s.ruleset >= 17) {
+      for (const [a, b] of s.allies) colors[a] = colors[b] = federationColor(a, b)
+    }
     local.load(data, fog)
     const dyes = Array.from({ length: 9 }, (_, i) => new T.Color(colors[players[i - 1]] || 0))
     const scale = Math.min(1, Math.sqrt(36 / s.stars.length))
@@ -405,11 +372,11 @@ export function createGalaxy(onSelect, onDrag) {
         vertexShader: vertex,
         fragmentShader: territoryShader(s.stars.length),
         uniforms: {
-          pts: { value: s.stars.map((x) => V(x.p[0], x.p[2], players.indexOf(info(x).owner) + 1)) },
+          pts: { value: s.stars.map((x) => V(x.p[0], x.p[2], regionId(info(x).owner))) },
           dyes: { value: dyes },
           change: {
             value: s.stars.map((x) =>
-              V(players.indexOf(info(x).owner) + 1, 1, broadcast?.isolated.includes(x.id) ? 0.34 : 1),
+              V(regionId(info(x).owner), 1, broadcast?.isolated.includes(x.id) ? 0.34 : 1),
             ),
           },
         },
@@ -427,8 +394,8 @@ export function createGalaxy(onSelect, onDrag) {
       for (const j of new Set(x.links))
         if (j > x.id) {
           const c = info(x).owner,
-            same = c && info(s.stars[j]).owner === c
-          line(links, [position(x.id), position(j)], same ? '#ced6ee' : '#aec7ed', same ? 0.53 : 0.31)
+            same = c && sovereign(info(s.stars[j]).owner) === sovereign(c)
+          line(links, [position(x.id), position(j)], same ? '#ced6ee' : '#aec7ed', same ? 0.64 : 0.39)
         }
     nodes = s.stars.map((x) => {
       const i = x.id,
@@ -563,31 +530,43 @@ export function createGalaxy(onSelect, onDrag) {
     labelOrder = nodes.slice().sort((a, b) => b.priority - a.priority)
     realms = []
     for (const c of players) {
-      const land = new Set(nodes.filter((n) => n.owner === c && !n.old).map((n) => n.i))
+      if (sovereign(c) !== c) continue
+      const members = data.identities[c].bloc || c
+      const land = new Set(nodes.filter((n) => sovereign(n.owner) === c && !n.old).map((n) => n.i))
       while (land.size) {
         const group = [land.values().next().value]
         land.delete(group[0])
         for (const i of group) for (const j of nodes[i].x.links) if (land.delete(j)) group.push(j)
-        const tag = document.createElement('button')
-        const { prefix, nick, crest } = data.identities[c]
-        tag.className = 'realm'
-        tag.dataset.act = 'nation'
+        const united = members.length > 1
+        const tag = document.createElement(united ? 'div' : 'button')
+        tag.className = united ? 'realm federation' : 'realm'
         tag.dataset.key = c
         tag.style.setProperty('--c', colors[c])
-        tag.innerHTML = crest + '<span><strong></strong><small></small></span>'
-        const clean = (() => {
-          const last = (prefix || '').split('/').pop()
-          const i = last.indexOf(':')
-          if (i > 0) {
-            const after = last.slice(i + 1)
-            if (after && !/^\d/.test(after)) return after
+        if (united) {
+          const title = document.createElement('strong')
+          title.textContent = data.identities[c].country
+          tag.append(title)
+          tag.title = title.textContent
+          for (const d of members) {
+            const { crest, prefix, nick } = data.identities[d]
+            const member = document.createElement('button')
+            member.dataset.act = 'nation'
+            member.dataset.key = d
+            member.innerHTML = crest + '<small></small>'
+            member.querySelector('small').textContent = prefix
+            member.title = nick + ' · ' + prefix
+            member.setAttribute('aria-label', member.title)
+            tag.append(member)
           }
-          return last
-        })()
-        tag.querySelector('strong').textContent = nick
-        tag.querySelector('small').textContent =
-          clean.length > 32 ? clean.slice(0, 20) + '…' + clean.slice(-11) : clean
-        tag.title = nick + ' · ' + clean
+        } else {
+          const { nick, crest, prefix = '' } = data.identities[c]
+          tag.dataset.act = 'nation'
+          tag.innerHTML = crest + '<span><strong></strong><small></small></span>'
+          tag.querySelector('strong').textContent = nick
+          tag.querySelector('small').textContent =
+            prefix.length > 32 ? prefix.slice(0, 20) + '…' + prefix.slice(-11) : prefix
+          tag.title = nick + ' · ' + prefix
+        }
         tag.setAttribute('aria-label', tag.title)
         labels.append(tag)
         realms.push({ group, tag, home: group.find((i) => nodes[i].home) })
@@ -662,11 +641,24 @@ export function createGalaxy(onSelect, onDrag) {
       labels.append(btn)
       diploTags.push({ pos: curve.getPoint(0.5), tag: btn })
     }
-    for (const bloc of s.allies || [])
+    for (const bloc of s.ruleset >= 17 ? [] : s.allies || [])
       for (let i = 0; i < bloc.length; i++)
         for (const peer of bloc.slice(i + 1)) addArc(bloc[i] + peer, 'ally')
     for (const p of s.wars || []) addArc(p, 'war')
     const events = data.visible || s.events
+    notices = (broadcast?.incidents || []).map(e => {
+      const el = document.createElement('button')
+      const urgent = ['meteor', 'revolt', 'flare'].includes(e.topic)
+      el.className = 'map-notice ' + (urgent ? 'incident' : 'discovery')
+      el.textContent = e.title
+      const progress = document.createElement('small')
+      progress.textContent = e.topic === 'front' ? '明日' : e.phase ? (e.phase === 'closed' ? '中止' : '结果') : (e.due - s.turn) + '天'
+      el.append(progress)
+      el.title = s.stars[e.at].name + ' · ' + (e.detail || e.story)
+      el.onclick = () => onSelect(e.at, 'incident')
+      labels.append(el)
+      return { e, el, w: 29 + 6 * e.title.length }
+    })
     moves = events.filter((e) => e.kind === 'move').sort((a, b) => b.num - a.num)
     battles = events.filter((e) => e.kind === 'battle')
     convoys = moves.map((e) => convoy(world, e, position(e.src), position(e.at)))
@@ -675,7 +667,7 @@ export function createGalaxy(onSelect, onDrag) {
       .map((e) => {
         const node = nodes[e.at]
         const spot = region.material.uniforms.change.value[e.at]
-        spot.x = players.indexOf(e.old) + 1
+        spot.x = regionId(e.old)
         const duration = battles.some((b) => b.at === e.at) ? 5 : 3.25
         return (u) => {
           const changed = u >= duration
@@ -825,7 +817,7 @@ export function createGalaxy(onSelect, onDrag) {
       enter()
       if (local.active) return
     }
-    if (!stopped) clock += dt * rate
+    if (!stopped && !reduced.matches) clock += dt * rate
     const smoothing = 1 - Math.exp(-dt * 7)
     zoom += (aim - zoom) * smoothing
     center.lerp(goal, smoothing)
@@ -875,11 +867,6 @@ export function createGalaxy(onSelect, onDrag) {
           tag.style.transform =
             'translate(' + Math.round(dx) + 'px,' + Math.round(dy) + 'px) translate(-50%,-50%)'
       }
-      disc.rotation.z = 0.18 + clock * 0.0014
-      disc.material.opacity = 0.38 * clamp(2.75 - zoom, 0, 1)
-      disc.visible = disc.material.opacity > 0
-      orbitDust.rotation.y = clock * 0.012
-      orbitDust.children[0].material.size = W <= 800 ? 0.68 : 1.14
       const used = []
       const positions = nodes.map((n) => {
         const farSize = n.i === 0 ? 0.68 : n.home ? 0.72 : 0.46
@@ -928,6 +915,21 @@ export function createGalaxy(onSelect, onDrag) {
           'translate(' + Math.round(x) + 'px,' + Math.round(py) + 'px) translate(-50%,-50%)'
         used.push([x, py, w, h])
       }
+      for (const {e, el, w} of notices) {
+        const [x, y, r] = positions[e.at]
+        const px = clamp(x, w + 6, W - w - 6)
+        const gap = r + 27
+        const py = [y - gap, y + gap].find(v =>
+          !blocked(px, v, w, 14) &&
+          !positions.some(([a,b,rr], j) => j !== e.at && Math.abs(a-px) < w+rr && Math.abs(b-v) < 17+rr) &&
+          !used.some(([a,b,ww,hh]) => Math.abs(a-px) < w+ww && Math.abs(b-v) < 19+hh))
+        el.hidden = params.diplomacy || !py || Math.abs(px - x) > w - 12
+        if (el.hidden) continue
+        el.classList.toggle('above', py < y)
+        el.style.setProperty('--pointer', Math.round(x-px) + 'px')
+        el.style.transform = 'translate(' + Math.round(px) + 'px,' + Math.round(py) + 'px) translate(-50%,-50%)'
+        used.push([px, py, w, 14])
+      }
       routes.draw(
         positions,
         moves,
@@ -960,8 +962,9 @@ export function createGalaxy(onSelect, onDrag) {
         const cx = visible.reduce((a, p) => a + p[0], 0) / visible.length
         const cy = visible.reduce((a, p) => a + p[1], 0) / visible.length
         const capital = positions[home]
-        const w = W <= 800 ? 42 : 78,
-          h = W <= 800 ? 14 : 22
+        const united = tag.classList.contains('federation')
+        const w = united ? (W <= 800 ? 65 : 87) : (W <= 800 ? 42 : 78),
+          h = united ? (W <= 800 ? 26 : 33) : (W <= 800 ? 14 : 22)
         let best,
           score = Infinity
         for (const anchor of visible) {
@@ -1003,7 +1006,7 @@ export function createGalaxy(onSelect, onDrag) {
           !positions.some(
             ([xx, yy, rr], j) => j !== i && Math.abs(x - xx) < w + rr && Math.abs(py - yy) < height / 2 + rr,
           )
-        const landmark = W > 800 && (n.home || n.priority === 4)
+        const landmark = (W > 800 && (n.home || n.priority === 4)) || notices.some(({e,el}) => e.at === i && !el.hidden)
         const border = !n.owner && zoom >= 0.94 && (nodes.length < 42 || n.priority >= 2)
         const show =
           !overview ||
@@ -1027,6 +1030,7 @@ export function createGalaxy(onSelect, onDrag) {
         n.glow.material.opacity = n.old ? 0.26 : 0.9 + 0.08 * Math.sin(clock * 1.8 + i)
       }
     }
+    backdrop(dt, aspect, renderer.getPixelRatio(), zoom)
     renderer.render(scene, cam)
   }
   requestAnimationFrame(frame)

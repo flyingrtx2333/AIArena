@@ -8,13 +8,16 @@ from itertools import combinations
 
 import campaign
 import frontier
+import incidents
 import tactical
 from orders import diplomacy, issue
 from world import (
     Invalid,
     active,
     alliance,
+    countries,
     emit,
+    federation_rules,
     fleet,
     observe,
     order_limit,
@@ -225,8 +228,12 @@ def upkeep(s):
             campaign.colony(x, income, s["turn"])
             if not x["linked"]:
                 continue
-            for j in range(3):
-                income[j] += x["prod"][j]
+            if x.get("shutdown", -1) < s["turn"]:
+                for j in range(3):
+                    income[j] += x["prod"][j]
+            if x.get("landmark"):
+                for j, bonus in enumerate(x["landmark"]["bonus"]):
+                    income[j] += bonus
             if frontier.enabled(s) and frontier.running(x, s["turn"]):
                 income[2] += 3
             cap = 7 if i == n["home"] else 0
@@ -253,6 +260,19 @@ def upkeep(s):
 
 def finish(s):
     live = [c for c in s["nations"] if active(s, c)]
+    if federation_rules(s):
+        s["streak"] = {}
+        winners, why = campaign.races(s, live)
+        frontier.standings(s, live)
+        blocs = countries(s)
+        if len(blocs) == 1:
+            winners, why = blocs[0], "军事统一"
+        elif not winners and (not blocs or s["turn"] >= s["deadline"]):
+            why = "平局"
+        if winners or why:
+            s["result"] = {"winners": winners, "reason": why}
+            emit(s, "end", "、".join(winners) + " · " + why if winners else why)
+        return
     counters = {}
     joint = s["allies"] if len(s["nations"]) > 2 else []
     rule = s.get("joint")
@@ -368,16 +388,23 @@ def resolve(snapshot, orders, offers=None, messages=None):
     for f in s["ships"]:
         if "retreat" in f:
             f["at"] = f.pop("retreat")
+    if s.get("ruleset", 1) >= 18:
+        incidents.advance(s)
     if frontier.enabled(s):
         frontier.after_battles(s)
     upkeep(s)
     if frontier.enabled(s):
         frontier.tribute(s)
-    campaign.events(s)
+    if s.get("ruleset", 1) < 18:
+        campaign.events(s)
     if frontier.commerce(s):
         frontier.deliveries(s,campaign.record_exchange)
     observe(s)
     finish(s)
+    if s.get("ruleset", 1) >= 18 and not s["result"]:
+        incidents.spawn(s)
+    if s.get("ruleset", 1) >= 19:
+        incidents.forecast(s)
     for c, n in s["nations"].items():
         notes = [e["text"] for e in s["events"] if visible(s, c, e)]
         n["report"] = (n["report"] + [f"{stardate(s['turn'])} " + x for x in notes])[

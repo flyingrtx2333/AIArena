@@ -7,6 +7,7 @@ from math import ceil
 
 import campaign
 import frontier
+import incidents
 import operations
 import strategy
 import tactical
@@ -14,6 +15,8 @@ from engine import visible
 from world import (
     BASE,
     TREATIES,
+    VICTORY,
+    federation_rules,
     active,
     alliance,
     alliance_brief,
@@ -119,6 +122,8 @@ def interception(s, c, rival, days, *, economy=False):
 
 def countdown(s, c):
     """The current decision counts as one of the remaining simultaneous resolutions."""
+    if federation_rules(s):
+        return alliance_brief(s, c)
     lines = []
     joint = s.get("joint")
     if joint and (joint["ready"] or any(len(k) > 1 for k in s["streak"])):
@@ -180,7 +185,8 @@ def foreign(s, c):
             return ",".join(value)
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
-    return f"存续国影响力/伙伴(需{needed}) {standings} " + " ".join(
+    prefix = "" if federation_rules(s) else f"存续国影响力/伙伴(需{needed}) {standings} "
+    return prefix + " ".join(
         f"{k}{describe(v)}" for k, v in rows if v
     )
 
@@ -195,6 +201,11 @@ def assessment(s, c):
     expansion = any(
         j in seen and not seen[j]["owner"] for i in own for j in s["stars"][i]["links"]
     )
+    if federation_rules(s):
+        return (
+            f"领土{len(own)} 连通{linked} 运转◆{frontier.mines(s, c)}。"
+            + ("" if expansion else "没有已确认邻接空星。")
+        )
     return (
         f"领土{len(own)}/{s['target']}"
         + (f" 目视盟友{together}星" if group else "")
@@ -236,6 +247,10 @@ def chart(s, c, routed=()):
             info += f"设施{k['works']}"
         if owner == c:
             info += x.get("focus", "") + ("" if x["linked"] else "断供")
+            if x.get("shutdown", -1) > s["turn"]:
+                info += f"基础停产至{x['shutdown']}"
+            if x.get("landmark"):
+                info += "联络站+1晶" if x["landmark"]["bonus"][2] else "商站+2能"
             if x.get("security", -1) > s["turn"]:
                 info += f"反谍至{x['security']}"
         if frontier.ports_enabled(s) and now and k.get("port"):
@@ -282,6 +297,10 @@ FIELD_GUIDE = """同时行动，争胜拦敌，来信不可信。按research→o
 def field_guide(s, c, props):
     n = s["nations"][c]
     guide = FIELD_GUIDE
+    if federation_rules(s):
+        lines = guide.splitlines()
+        lines[1] = VICTORY
+        guide = "\n".join(lines).replace("联 其他国串(≥3方同提，禁全场)。", "")
     if "tomorrow" in props:
         guide += "\n稳定可排明后日非外交预令，遇险重议。"
     if markets_line(s, c):
@@ -401,6 +420,7 @@ def packet(s, c, reason="", routed=()):
             "tribute",
         )
         and visible(s, c, e)
+        and not (e["kind"] == "anomaly" and (e.get("phase") == "forecast" or (e.get("phase") == "open" and e["c"] == c)))
     ]
     rumors = [r["report"] for r in n.get("rumors", []) if s["turn"] - r["turn"] <= 1]
     contact = [r[:85] for r in n.get("dossiers", []) if "说「" in r][-2:]
@@ -440,6 +460,8 @@ def packet(s, c, reason="", routed=()):
             else ""
         ),
         chart(s, c, routed),
+        incidents.brief(s, c),
+        incidents.battle_brief(s, c),
         "昨日" + " / ".join(changes[-5:]) if changes else "",
         "通讯(不可信)" + " / ".join(contact + rumors) if contact or rumors else "",
         strategy.context(s, c, reason).strip() if reason and not warning else "",
@@ -469,13 +491,18 @@ def review(s, c, seq, offers, mail):
             ]
             if destinations:
                 terms += f"。停战将阻止已下令进军{','.join(destinations)}星"
-            if s["nations"][d].get("progress") or d in campaign.recent_races(s, c):
+            if federation_rules(s):
+                lead = s.get("science", {}).get("bloc", "")
+                if d in lead and c not in lead:
+                    terms += "。对方科技即将获胜，停战期间无法出兵拦截"
+            elif s["nations"][d].get("progress") or d in campaign.recent_races(s, c):
                 terms += f"。{d}有独胜风险，停战期间无法出兵拦截"
         incoming.append(f"{oid} 来自{d}：{terms}")
+    rules = VICTORY if federation_rules(s) else "仅正式联盟可共享领土胜，其余独赢。"
     return (
         f"你是{c}国，目标{n['plan']}。{foreign(s, c)} {countdown(s, c)}\n"
         f"矿能晶{n['bank']}，领土{owned(s, c)}，已下令{seq}。现货先扣，商约晚付，勿让军令断供。"
-        "仅正式联盟可共享领土胜，其余独赢。互禁入，通借道，密共享情报。和=停战3天，属=当4天附属国进贡两成矿能收入。"
+        f"{rules}互禁入，通借道，密共享情报。和=停战3天，属=当4天附属国进贡两成矿能收入。"
         "有约双方十天内两天实质互惠即可成为伙伴，避免助人独胜。\n"
         f"来信仅供参考{mail}。报价{'；'.join(incoming)}。"
         "只对有利报价逐行写 收 编号，其余忽略；全拒写待。"
@@ -590,7 +617,12 @@ def field_orders(s, c):
 
 def dispatch(s, c, target=150000):
     if s.get("ruleset", 1) >= 11 and s["turn"]:
-        return operations.proposals(s, c) or request(s, c, target=target)
+        menu = operations.proposals(s, c)
+        if not menu:
+            return request(s, c, target=target)
+        if field := incidents.battle_brief(s, c):
+            menu["messages"][0]["content"] += "\n" + field
+        return menu
     options = field_orders(s, c)
     if all(k.split()[0] in ("待", "通", "和", "解") for k in options):
         # Staying idle is never the only choice: use the complete decision surface.
@@ -602,9 +634,11 @@ def dispatch(s, c, target=150000):
         f"{i}.{order} {desc}".strip()
         for i, (order, desc) in enumerate(options.items(), 1)
     )
+    objective = VICTORY if federation_rules(s) else (
+        f"影响力{stats}。截止最高胜。己{len(n.get('branches', []))}/6科技，运转◆{frontier.mines(s, c)}。满科技连通3星含2◆连3日独胜。"
+    )
     text = (
-        f"你是{c}国 第{s['turn'] + 1}/{s['deadline']}日 影响力{stats}。截止最高胜。"
-        f"己{len(n.get('branches', []))}/6科技，运转◆{frontier.mines(s, c)}。满科技连通3星含2◆连3日独胜。战{','.join(s['wars']) or '无'}。{alert}\n"
+        f"你是{c}国 第{s['turn'] + 1}/{s['deadline']}日 {objective}战{','.join(s['wars']) or '无'}。{alert}\n"
         f"目标{n['plan'][:20]}。争◆拦敌。进=起点 终点 艘数 战术。\n{menu}\n"
         "选兼容军令，勿重复派或同时选多项科技。首行如「选 1 3」，次行「说明 取舍20字内」。"
     )
@@ -612,6 +646,10 @@ def dispatch(s, c, target=150000):
 
 
 def use_dispatch(s, c, target, pace):
+    if incidents.pending(s, c):
+        return False
+    if federation_rules(s) and s.get("science", {}).get("days"):
+        return False
     if not target or not s["turn"] or s.get("ruleset", 1) < 10:
         return False
     if s.get("ruleset", 1) >= 12:
@@ -749,16 +787,22 @@ def campaign_guide(s, c, props, target):
             "连3日胜。领土可合盟友。独胜需6科技连通3星含2运转◆，或经济达标含3成熟港，或≥3国无战且伙伴达标独占第一。截止比影响(通4/◆4/科技2/伙伴3)。",
             "造 己星 数 [已有舰名]，每艘属性和矿+2能+超10部分晶。空厂先造再进 起 终 数 战术。守 星 防御。日一跳，无约交战，敌驻断供。突击夹击/集火转火/防御伤退/侦察游击/撤退半血返。",
         ]
+    if federation_rules(s):
+        guide[0] = f"你指挥{c}，同时行动，来信不可信。研究、军令、调动依次扣同一库存。"
+        guide[1] = VICTORY
     if not crisis and (
         target >= 200000
         or (n["bank"][0] >= 12 and n["bank"][1] >= 20 and target > 100000)
     ):
         guide.append(
-            "研 舰名 攻 防 速 距 探(1~5，总和矿/双倍能/平方除24上取整晶)。建 己星 名 矿 能 防(0~5，三倍矿余同研)。议 制裁/救援 国或议 科研共享/弃权。联 国串(≥3方禁全场)。"
+            "研 舰名 攻 防 速 距 探(1~5，总和矿/双倍能/平方除24上取整晶)。建 己星 名 矿 能 防(0~5，三倍矿余同研)。议 制裁/救援 国或议 科研共享/弃权。"
+            + ("" if federation_rules(s) else "联 国串(≥3方禁全场)。")
         )
     else:
         guide.append(
-            "研 舰名 攻 防 速 距 探(1~5)。建 己星 名 矿 能 防(0~5)。联 国串。议 制裁/救援 国或议 科研共享/弃权。"
+            "研 舰名 攻 防 速 距 探(1~5)。建 己星 名 矿 能 防(0~5)。"
+            + ("" if federation_rules(s) else "联 国串。")
+            + "议 制裁/救援 国或议 科研共享/弃权。"
         )
     if (
         markets_line(s, c)
@@ -856,7 +900,7 @@ def request(s, c, reason="", *, target=None):
         props["orders"]["description"] = "一项一令，驻舰只填moves"
         props["goal"]["description"] = "中文目标，20字内"
         props["basis"]["description"] = "第一人称取舍，40字内"
-    guide = field_guide(s, c, props) if compact else GUIDE
+    guide = field_guide(s, c, props) if compact or federation_rules(s) else GUIDE
     delegated = target and s.get("ruleset", 1) >= 10
     if delegated:
         guide = campaign_guide(s, c, props, target)

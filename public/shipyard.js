@@ -42,15 +42,21 @@ function armourShader(shader) {
     vec2 local=fract(cell);
     vec2 edge=min(local,1.-local);
     float grain=fract(sin(dot(floor(xy*109.),vec2(11.943,13.643)))*18367.);
+    grain=mix(grain,.5,smoothstep(.003,.011,length(fwidth(xy))));
     float panel=fract(sin(dot(floor(cell),vec2(17.789,56.341)))*36281.);
     float fade=1.-smoothstep(.12,.56,length(fwidth(xy)*vec2(4.5,8.)));
-    float seam=smoothstep(.01,.10,min(edge.x,edge.y));
+    float seam=smoothstep(.0,.075,min(edge.x,edge.y));
     float rivet=1.-smoothstep(.04,.09,length(edge-vec2(.11,.18)));
     float vent=step(.85,panel)*step(.21,local.y)*step(local.y,.76)*step(.18,edge.x)*step(.46,fract(local.x*7.));
-    diffuseColor.rgb*=mix(.89,(.61+.57*panel+.17*grain)*(.3+.7*seam)*(1.-.73*vent),fade);
+    diffuseColor.rgb*=mix(.92,(.70+.42*panel+.14*grain)*(.45+.55*seam)*(1.-.73*vent),fade);
+    diffuseColor.rgb*=.66+.34*smoothstep(-.52,.14,hullPosition.y);
     diffuseColor.rgb+=fade*rivet*.13;
   `,
-    )
+    ).replace('#include <opaque_fragment>', `
+      float edgeLight=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);
+      outgoingLight+=edgeLight*vec3(.09,.17,.27);
+      #include <opaque_fragment>
+    `)
 }
 
 function forge() {
@@ -130,6 +136,64 @@ function forge() {
     return result
   }
   return { block, lamp, shell, part, finish }
+}
+
+// Four concentric ion streams share a draw call. Their local X axis follows
+// the nozzles even while the craft rolls or turns into the camera.
+function drives(width, color) {
+  const xyz = [], uv = [], radial = [], indices = []
+  for (const sign of [-1, 1]) for (const main of [false, true]) {
+    const center = width * sign * (main ? 1 : .38)
+    const radius = main ? .29 : .21
+    for (const length of [1, 2.65]) {
+      const start = xyz.length / 3
+      for (let i = 0; i <= 12; i++) {
+        const angle = Math.PI * i / 6
+        for (const end of [0, 1]) {
+          const r = radius * (end ? .055 : 1)
+          xyz.push(-4.04 - length * end, r * Math.sin(angle), center + r * Math.cos(angle))
+          uv.push(end, length)
+          radial.push(Math.sin(angle), Math.cos(angle))
+        }
+        if (i) {
+          const k = start + i * 2
+          indices.push(k - 2, k, k + 1, k + 1, k - 1, k - 2)
+        }
+      }
+    }
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(xyz, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geometry.setAttribute('radial', new T.Float32BufferAttribute(radial, 2))
+  geometry.setIndex(indices)
+  return new T.Mesh(geometry, new T.ShaderMaterial({
+    transparent: true,
+    blending: T.AdditiveBlending,
+    side: T.DoubleSide,
+    depthWrite: false,
+    uniforms: { tint: { value: new T.Color(color).lerp(new T.Color(0x49caff), .65) } },
+    vertexShader: `
+      attribute vec2 radial;
+      varying vec2 plume;
+      varying float facing;
+      void main(){
+        plume=uv;
+        vec3 v=normalize(-(modelViewMatrix*vec4(position,1.)).xyz);
+        facing=dot(normalize(normalMatrix*vec3(0.,radial)),v);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader: `
+      varying vec2 plume;
+      uniform vec3 tint;
+      varying float facing;
+      void main(){
+        float core=1.-step(1.1,plume.y);
+        float alpha=pow(max(0.,1.-plume.x),1.8)*(.31+core*.32);
+        alpha*=smoothstep(0.,.86,abs(facing)+.06);
+        gl_FragColor=vec4(mix(tint,vec3(.68,.94,1.),core),alpha);
+      }`,
+  }))
 }
 
 export function warship(color, stats, detailed) {
@@ -240,6 +304,13 @@ export function warship(color, stats, detailed) {
       part(tube, light, -4.036, 0, zz, r * 0.58, 0.04, r * 0.58, 0, 0, Math.PI / 2, true)
     }
     if (!detailed) continue
+    // Recessed navigation lights and the paired livery bands on the foredeck.
+    for (let k = 0; k < 3; k++) {
+      const x = 3.47 + k * .127
+      block(k === 2 ? brass : team, x, .268, .29 * side, .086, .053, .081, -.51 * side, 0, -.05)
+    }
+    block(team, .98, .268, .59 * side, 1.42, .071, .115, 0, .052 * side, -.034)
+    lamp(side < 0 ? 0xff7963 : 0x64ffcb, 1.68, .282, .56 * side, .13, .057, .085)
     // Side hangars, armour ribs and cooling manifolds.
     const outrigger = 1.61 * side
     shell(
@@ -335,6 +406,7 @@ export function warship(color, stats, detailed) {
       part(tube, steel, 4.19, y, 0, 0.083, 0.71 + 0.105 * attack, 0.083, 0, 0, Math.PI / 2)
   }
   const hull = finish()
+  if (detailed) hull.add(drives(width, color))
   hull.scale.x = 0.88 + 0.04 * speed
   if (!detailed) hull.scale.multiply(new T.Vector3(1.03, 0.8, 0.76))
   return hull

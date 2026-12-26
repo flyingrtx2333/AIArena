@@ -61,6 +61,15 @@ body.in-system {
   background-color: #122136;
   outline: 1px solid var(--rim);
 }
+button.vessel {
+  width: 100%;
+  text-align: left;
+  border-radius: 4px;
+}
+button.vessel[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--c) 13%, transparent);
+  color: var(--warm);
+}
 .marker.primary-star {
   color: #ffdea1;
   letter-spacing: 2px;
@@ -467,6 +476,19 @@ body.in-system {
 #salvo-marks .launch {
   background: #cddff6;
 }
+#salvo-marks .terrain {
+  height: 7px;
+  width: 5px;
+  background: #ffdb77;
+  box-shadow: 0 0 7px #ffc655aa;
+}
+.field-effect, .hit-feed div.terrain {
+  border-left: 2px solid #f2c66d;
+  color: #ffdb93;
+  background: linear-gradient(95deg,#ffb7441a,transparent);
+}
+.field-effect { padding: 8px 10px; margin-top: 8px; font-size: 13px }
+.field-effect span { display: block; font-size: 12px; line-height: 1.55; color: #cfdeef; margin-top: 3px }
 #salvo :is(#salvo-prev, #salvo-next) {
   padding: 0;
   min-width: 24px;

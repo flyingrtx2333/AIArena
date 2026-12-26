@@ -5,6 +5,7 @@
 !/archive.py
 !/brain.py
 !/campaign.py
+!/incidents.py
 !/cabinet.py
 !/operations.py
 !/counterplay.py

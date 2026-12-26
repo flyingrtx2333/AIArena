@@ -4,6 +4,13 @@ const loss = (e) => sum(e?.lost)
 const mass = (e) => sum(e?.forces)
 const hot = (e) => mass(e) + 2 * loss(e)
 
+export function countryTitle(bloc, name) {
+  const members = [...bloc].map(c => name(c))
+  if (members.length < 2) return members[0] || ''
+  const stems = members.map(n => [...n].slice(0, 2).join(''))
+  return (stems[0] === stems[1] ? members.join('·') : stems.join('')) + '联邦'
+}
+
 export function territoryTarget(s, group) {
   return group.length > 1 && s.joint ? s.joint.target : s.target || 17
 }
@@ -15,7 +22,12 @@ export function campaignAt(frames, day, visible, fog) {
   const fights = today.filter((e) => e.kind === 'battle')
   const claims = today.filter((e) => e.kind === 'claim')
   const moves = today.filter((e) => e.kind === 'move')
-  const sites = new Set([...fights, ...claims, ...moves].map((e) => e.at))
+  const incidents = [
+    ...(s.result ? [] : (s.incidents || []).filter(e => visible(s, e))),
+    ...(s.front_event && !s.result && visible(s, s.front_event) ? [s.front_event] : []),
+    ...today.filter(e => e.kind === 'anomaly' && ['resolved', 'closed'].includes(e.phase)),
+  ]
+  const sites = new Set([...fights, ...claims, ...moves, ...incidents].map((e) => e.at))
   const actions = new Map()
   let first = true
   for (let i = 1; i <= day; i++) {
@@ -51,7 +63,7 @@ export function campaignAt(frames, day, visible, fog) {
     critical = []
   const current = (x) => !fog || fog === x.owner
   // The shortest paths below are visual aids, not claims of exclusive supply.
-  if (leader && (!fog || leader === fog) && ['科技胜利', '经济胜利'].includes(goal)) {
+  if (!(s.ruleset >= 17) && leader && (!fog || leader === fog) && ['科技胜利', '经济胜利'].includes(goal)) {
     const home = s.nations[leader].home
     const queue = [home],
       parent = new Map([[home, null]])
@@ -93,12 +105,15 @@ export function campaignAt(frames, day, visible, fog) {
         fight = fights.find((e) => e.at === i),
         claim = claims.find((e) => e.at === i)
       const inbound = moves.filter((e) => e.at === i).sort((a, b) => b.num - a.num)
+      const incident = incidents.find(e => e.at === i)
       const capital = !fog && Object.values(previous.nations).some((n) => n.home === i)
       let weight = inbound.reduce((v, e) => v + e.num, 0)
       if (fight) weight += hot(fight) * 2 + (capital ? 35 : 0)
+      if (fight?.action?.field?.hits.length) weight += 14
       if (claim) weight += (claim.old ? 25 : 6) + (claim.old && capital ? 86 : 0) + (star.vein ? 65 : 0)
       if (claim && critical.includes(i) && leader === claim.c) weight += 200
-      return { at: i, star, fight, claim, inbound, capital, weight, record: actions.get(i) }
+      if (incident) weight += incident.phase === 'closed' ? 0 : incident.start === day || incident.phase ? 24 : 5
+      return { at: i, star, fight, claim, inbound, capital, weight, incident, record: actions.get(i) }
     })
     .sort((a, b) => b.weight - a.weight || a.at - b.at)
   const main = candidates[0],
@@ -118,11 +133,13 @@ export function campaignAt(frames, day, visible, fog) {
     count ||
     s.result ||
     cut ||
+    (main?.incident && (main.incident.start === day || main.incident.phase === 'resolved')) ||
     (main?.claim?.old && (main.capital || main.star.vein)) ||
     today.some((e) => ['war', 'fall', 'race', 'cede'].includes(e.kind))
   )
   return {
     main,
+    incidents,
     rulers,
     second,
     cut,
@@ -150,6 +167,15 @@ export function headline(shot, s, name) {
     }
   }
   if (!m && !s.result && !count) return null
+  if (m?.incident && !m.fight && !m.claim?.old && !count && !s.result) {
+    const e = m.incident
+    return {
+      tag: e.phase ? '事件结果' : '星系事件',
+      title: m.star.name + ' · ' + e.title,
+      detail: e.topic === 'front' ? '明日 · ' + e.field.rule : e.detail || name(e.c) + ' · 剩 ' + (e.due - s.turn) + ' 天',
+      of: e.c,
+    }
+  }
   const race = !!count && (!s.result || s.result.reason === goal)
   const of = race
     ? leader
@@ -174,6 +200,16 @@ export function headline(shot, s, name) {
         : m?.fight
           ? x + '交火 · 损失 ' + loss(m.fight) + ' 艘'
           : ''
+    if (s.ruleset >= 17) {
+      const bloc = s.result?.winners ?? s.science?.bloc ?? ''
+      const nation = countryTitle(bloc, name)
+      if (s.result) title = (nation ? nation + ' · ' : '') + s.result.reason
+      else if (s.science?.days) {
+        const rival = Math.max(0, ...Object.entries(s.science.levels).filter(([k]) => k !== bloc).map(([, v]) => v))
+        title = nation + ' · 科技领先 ' + count + '/3'
+        detail = '科技 6 比 ' + rival + ' · 还需保持 ' + (3 - count) + ' 天'
+      }
+    }
     if (s.result) detail = '查看终局结算'
     else if (shot.rulers) {
       detail = `守住至少 ${territoryTarget(s, shot.rulers)} 个星系，还需 ${3 - count} 天`
@@ -189,7 +225,8 @@ export function headline(shot, s, name) {
       .filter(Boolean)
       .join('  ·  ')
   } else if (m.fight) {
-    tag = m.capital ? '首都会战' : shot.cut ? '舰队会战' : '前线交火'
+    const field = m.fight.action?.field
+    tag = field?.hits.length ? field.title : m.capital ? '首都会战' : shot.cut ? '舰队会战' : '前线交火'
     title = x + (rec?.fights > 1 ? '争夺战' : '之战')
     detail =
       m.fight.participants.map((k) => name(k) + ' ' + m.fight.forces[k]).join('  ×  ') +

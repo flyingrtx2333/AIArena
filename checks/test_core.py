@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from engine import resolve
 from skirmish import step
@@ -29,6 +30,7 @@ class TerritoryVictoryTests(unittest.TestCase):
         self.assertNotIn("core", s)
         self.assertFalse(any(e["kind"] == "core" for e in s["events"]))
 
+    @patch("world.RULESET", 16)
     def test_territory_streak_still_wins(self):
         s = start(6)
         for x in s["stars"]:
@@ -48,4 +50,4 @@ class TerritoryVictoryTests(unittest.TestCase):
             if s["result"]:
                 break
         self.assertIsNotNone(s["result"])
-        self.assertIn(s["result"]["reason"], ("独立称霸", "唯一幸存帝国"))
+        self.assertEqual(s["result"]["reason"], "军事统一")

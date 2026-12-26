@@ -96,6 +96,7 @@ class Planning(unittest.TestCase):
         observe(s)
 
     def test_last_action_brief_uses_only_visible_intel(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         self.crisis()
         s = self.s
         req = cabinet.request(s, "A")
@@ -193,6 +194,7 @@ class Planning(unittest.TestCase):
         self.assertEqual(strategy.preflight(s, "A", ["战 D 5"]), {0: "停战保护期内"})
 
     def test_replay_stops_victory_without_touching_the_original(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         self.crisis()
         fleet(self.s, "D")[0]["at"] = 24
         fleet(self.s, "D")[1]["at"] = 24

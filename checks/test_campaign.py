@@ -111,6 +111,7 @@ class CampaignTests(unittest.TestCase):
         self.assertNotIn("trust", s["nations"]["C"])
 
     def test_unanimous_federation_exit(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         votes = {"A": ["联 BC"], "B": ["联 AC"], "C": ["联 AB"]}
         self.assertEqual(resolve(self.s, dict(list(votes.items())[:2]))["allies"], [])
         s = resolve(self.s, votes)
@@ -144,6 +145,7 @@ class CampaignTests(unittest.TestCase):
         )
 
     def test_economic_path_and_council(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         s = self.s
         for i in [2, 3, 4, 0, 16]:
             s["stars"][i]["owner"] = "A"
@@ -220,6 +222,7 @@ class CampaignTests(unittest.TestCase):
 
     def test_events_and_repairs_are_reproducible(self):
         s = self.s
+        s["ruleset"] = 17  # Legacy saves retain the simultaneous day-six anomaly.
         for _ in range(5):
             s = resolve(s, {})
         a, b = resolve(s, {}), resolve(s, {})
@@ -271,6 +274,7 @@ class CampaignTests(unittest.TestCase):
         self.assertNotIn("推举", str(agent.tools_for(s, "A", "action")))
 
     def test_diplomatic_victory_needs_two_trade_days_and_three_days_ahead(self):
+        self.s["ruleset"] = 16  # Archived campaign rules.
         s = self.s
         s["allies"] = ["AB"]
         s["pacts"] = {"AC": "通"}
