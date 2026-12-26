@@ -7,10 +7,12 @@ import sys
 import time
 import urllib.request
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from itertools import islice
 from pathlib import Path
 from threading import Event
 
 import agent
+import brain
 import connections
 from grammar import lan_orders, lan_talk
 
@@ -301,10 +303,15 @@ CAMPAIGN_MODELS = {
 }
 
 
+class RetryDecision(ValueError):
+    """A failed, already accounted attempt that can be repeated on the same seat."""
+
+
 class Inference:
     def __init__(self):
         self.preflight = lambda costs: None
         self.reserve = lambda c, cost: None
+        self.retry_wait = lambda attempt, delay: time.sleep(delay)
         self.publish = None
         self.style = "custom"
         self.compact_campaign = False
@@ -368,11 +375,14 @@ class Inference:
         out = {}
         slots = min(self.parallel, len(cloud))
         pending = iter(cloud)
+        attempts = dict.fromkeys(cloud, 0)
+        retry = {}
         failed = Event()
         with ThreadPoolExecutor(max_workers=slots + bool(local)) as pool:
 
             def submit(c):
                 self.reserve(c, costs[c])
+                attempts[c] += 1
                 return pool.submit(
                     self.run_remote,
                     c,
@@ -381,26 +391,43 @@ class Inference:
                     limit,
                     failed,
                     spec.get(c),
+                    attempts[c],
                 )
 
-            jobs = {submit(next(pending)) for _ in range(slots)}
-            local_job = None
+            jobs = {submit(c): c for c in islice(pending, slots)}
             if local:
                 local_job = pool.submit(
                     self.run_local, local, requests, models, limit, spec
                 )
-                jobs.add(local_job)
+                jobs[local_job] = None
             while jobs:
-                done, jobs = wait(jobs, return_when=FIRST_COMPLETED)
+                done, _ = wait(jobs, return_when=FIRST_COMPLETED)
                 # Propagate failures before refilling. Exiting the pool waits
                 # for all in-flight requests and their accounting callbacks.
                 for job in done:
-                    out.update(job.result())
-                for job in done:
-                    if job is not local_job and not failed.is_set():
-                        c = next(pending, None)
-                        if c is not None:
-                            jobs.add(submit(c))
+                    seat = jobs.pop(job)
+                    try:
+                        out.update(job.result())
+                    except RetryDecision as exc:
+                        if attempts[seat] > len(connections.DECISION_DELAYS):
+                            raise ValueError(f"{exc} · 已尝试 {attempts[seat]} 次，本日未结算") from None
+                        retry[seat] = attempts[seat]
+                if failed.is_set():
+                    # Finish metering in-flight work before reserving another batch.
+                    if jobs:
+                        continue
+                    attempt = max(retry.values())
+                    self.retry_wait(attempt, connections.DECISION_DELAYS[attempt - 1])
+                    self.preflight({c: costs[c] for c in cloud if c not in out})
+                    failed.clear()
+                    jobs = {submit(c): c for c in cloud if c in retry}
+                    retry.clear()
+                    continue
+                while sum(c is not None for c in jobs.values()) < slots:
+                    c = next(pending, None)
+                    if c is None:
+                        break
+                    jobs[submit(c)] = c
         # Network timing must never decide diplomatic message order.
         return {c: out[c] for c in requests}
 
@@ -421,9 +448,9 @@ class Inference:
             return dict(opts, budget=min(opts["budget"], CAMPAIGN_LIMITS[self.phase]))
         return opts
 
-    def run_remote(self, c, key, prompt, limit, failed, spec=None):
+    def run_remote(self, c, key, prompt, limit, failed, spec=None, attempt=1):
         start = time.monotonic()
-        meta = {"style": self.style}
+        meta = {"style": self.style, "attempt": attempt}
         try:
             opts = self.options(key)
             budget = self.request_budget(key, prompt)
@@ -489,6 +516,13 @@ class Inference:
                 )
             else:
                 reply = remote(key, prompt, budget)
+            if not brain.recognized_decision(self.phase, reply.get("text", ""), c):
+                raise connections.PlatformError(
+                    "response", "未收到可识别的决策",
+                    usage={"prompt_tokens": reply.get("input"),
+                           "completion_tokens": reply.get("output"),
+                           "prompt_cache_hit_tokens": reply.get("cached")},
+                )
         except Exception as exc:  # noqa: BLE001 - account for every dispatched request
             failed.set()
             empty = isinstance(exc, connections.EmptyReply)
@@ -536,7 +570,8 @@ class Inference:
                 },
                 reason,
             )
-            raise ValueError(f"{c} · {key} · {reason}") from None
+            error = RetryDecision if connections.retryable(exc) else ValueError
+            raise error(f"{c} · {key} · {reason}") from None
         reply = dict(reply, diagnostics=dict(meta, finish=reply.get("finish")))
         if quick and self.publish:
             reply["quick"] = True

@@ -181,6 +181,28 @@ def lines(text):
             yield line.strip()
 
 
+def recognized_decision(phase, text, seat):
+    """Reject non-decisions before caching. Legality stays with the simulation."""
+    if phase == "talk":
+        return bool(text.strip())
+    for raw in lines(text):
+        line = cabinet.canonical(raw, seat) if phase in ("command", "replan") else raw
+        if line == "待" or (phase == "command" and line == "重议"):
+            return True
+        op, _, args = line.partition(" ")
+        if not args:
+            continue
+        if op == "收":
+            return True
+        if phase == "confirm":
+            continue
+        if op in campaign.SPECIAL or op in TREATIES or op in (
+            "进", "守", "造", "研", "建", "探", "联", "解", "战", "信", "换", "商"
+        ):
+            return True
+    return False
+
+
 def normalize(line, s, c):
     op, *args = line.split()
     if frontier.single_orders(s):

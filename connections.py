@@ -387,6 +387,23 @@ class EmptyReply(ValueError):
         super().__init__(f"正文为空 · {reason} · 上限 {limit} · {note} · {tip}")
 
 
+DECISION_DELAYS = (1, 2)
+
+
+def retryable(exc):
+    """Retry transient failures only. chat already retries a 503 once."""
+    if isinstance(exc, EmptyReply):
+        return exc.finish != "content_filter"
+    if isinstance(exc, (PlatformError, urllib.error.HTTPError)):
+        status = exc.status
+        if status:
+            return status in (408, 429, 500, 502, 504)
+        return getattr(exc, "category", None) in (
+            "network", "response", "provider", "stream_error", "stream_incomplete"
+        )
+    return isinstance(exc, (OSError, json.JSONDecodeError))
+
+
 def reasoning(message, token, strip=True):
     for field in ("reasoning_content", "reasoning", "thinking"):
         value = message.get(field)

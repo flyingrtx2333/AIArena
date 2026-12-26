@@ -233,6 +233,13 @@ def configure_inference(mid, match, s):
         with lock:
             ensure_active()
 
+    def retry_wait(attempt, delay):
+        with lock:
+            ensure_active()
+            status["phase"] = f"重试 {attempt}/{len(connections.DECISION_DELAYS)}"
+            lock.wait_for(lambda: not status["running"] or archive.active_id() != mid, timeout=delay)
+            ensure_active()
+
     ai.pace = 2000
     if match["config"].get("targetTokens") and s.get("deadline"):
         seats = sum(not n["dead"] for n in s["nations"].values())
@@ -240,6 +247,7 @@ def configure_inference(mid, match, s):
         ai.pace = remaining // max(1, (s["deadline"] - s["turn"]) * seats)
     ai.preflight = preflight
     ai.reserve = reserve
+    ai.retry_wait = retry_wait
     ai.publish = publish
     ai.style = match["config"].get("style", "custom")
     ai.compact_campaign = s.get("ruleset", 1) >= 9 and cabinet.eligible(
@@ -507,6 +515,7 @@ class HTTP(BaseHTTPRequestHandler):
                 data = dict(
                     status,
                     ruleset=RULESET,
+                    decisionRetries=len(connections.DECISION_DELAYS),
                     id=archive.active_id(),
                     matches=archive.listing(),
                     models=MODELS.copy(),

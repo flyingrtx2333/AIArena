@@ -843,6 +843,9 @@ def _call_to_lines(name, args):
                 data = data.splitlines()
             if not isinstance(data, list):
                 continue
+            if field == "orders" and not data and args.get("moves", []) == []:
+                # An explicitly empty turn is distinct from a missing tool result.
+                out.append("待")
             for order in data:
                 if field == "moves" and isinstance(order, dict):
                     route = re.fullmatch(
@@ -1064,6 +1067,4 @@ def tool_calls_to_dsl(tool_calls, content="", phase="action"):
     if justification:
         body.append("说明 " + justification)
     lines = head + body + tail
-    if not lines and phase in ("action", "retry", "confirm"):
-        return "待"
     return "\n".join(lines)
