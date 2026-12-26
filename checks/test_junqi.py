@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import threading
 import unittest
 from typing import ClassVar
@@ -156,6 +157,85 @@ class Rules(unittest.TestCase):
 
 
 class Deployment(unittest.TestCase):
+    def test_labelled_numbers_do_not_bypass_swap_validation(self):
+        for command in ("阵号 3 可选换位", "阵号 3 ", "阵号：３", "3 不换位"):
+            self.assertEqual(deployment.parse(command + "｜守左路｜侧翼支援"), deployment.parse("3"))
+        self.assertEqual(deployment.parse("阵号 2 换位：1-5 27-29"), deployment.parse("2 1-5 27-29"))
+        for invalid in ("阵号 3 4", "阵号 3 换位：7-8", "阵号 3 可选换位 1-27", "选3或4", "阵号 5"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                deployment.parse(invalid)
+
+    def test_only_exhausted_seat_retries_with_openrouter_controls(self):
+        models = dict.fromkeys(g.SEATS, "local")
+        models.update(C="flyingrtx|dashscope:qwen4-35b-a3b", D="openrouter|deepseek/deepseek-v4.1-flash-1214")
+        settings = {"mode": "auto", "budget": 4096}
+        attempts, rejected, done = [], [], []
+
+        def send(provider, token, body):
+            if provider == "flyingrtx":
+                text = "阵号 3 可选换位|守住侧翼|司令接应"
+            else:
+                self.assertEqual(provider, "openrouter")
+                self.assertEqual(body["reasoning"], {"effort": "none"})
+                self.assertNotIn("thinking", body)
+                attempts.append(body["max_tokens"])
+                if len(attempts) == 1:
+                    return {
+                        "choices": [{"message": {"content": ""}, "finish_reason": "length"}],
+                        "usage": {"completion_tokens": 512, "completion_tokens_details": {"reasoning_tokens": 512}},
+                    }
+                self.assertIn("只回一个数字", body["messages"][0]["content"])
+                text = "4"
+            return {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+
+        st = g.create(0, deploying=True)
+        with (
+            patch("connections.settings", return_value=settings),
+            patch("connections.token_for", return_value=""),
+            patch("connections.call", side_effect=send) as call,
+        ):
+            rows = deployment.decide(
+                st, {"models": models},
+                on_retry=lambda s, row: rejected.append((s, row["failure_kind"], row["reasoning_tokens"])) or True,
+                on_done=lambda s, row: done.append(s),
+            )
+        self.assertEqual(attempts, [4096, 4096])
+        self.assertEqual(settings, {"mode": "auto", "budget": 4096})
+        self.assertEqual(call.call_count, 3)
+        self.assertEqual(rejected, [("D", "budget", 512)])
+        self.assertCountEqual(done, g.SEATS)
+        self.assertEqual(rows["C"]["action"]["pieces"], deployment.parse("3"))
+        self.assertEqual(rows["D"]["action"]["pieces"], deployment.parse(deployment.OPENINGS["中央突击"][0]))
+        self.assertFalse(any(row["failed"] for row in rows.values()))
+
+    def test_pending_legacy_match_revalidates_only_the_same_model_and_seat(self):
+        with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
+            from games.junqi.runner import JunqiManager
+            manager = JunqiManager()
+        self.addCleanup(manager.db.close)
+        models = dict.fromkeys(g.SEATS, "test|shared")
+        mid = manager.create(1, models)
+        state = manager.frame(mid, 0)["state"]
+        state["pending"] = {
+            s: {"model": models[s], "effort": "auto", "pieces": deployment.parse("2") if s in "AB" else None}
+            for s in g.SEATS
+        }
+        with manager.db:
+            manager.db.execute("UPDATE frames SET state=? WHERE match_id=?", (json.dumps(state), mid))
+            for s, text in (("C", "阵号 3 |护旗|支援中路"), ("D", "")):
+                manager._record_call(mid, 0, s, {
+                    "model": models[s], "thought": "", "seconds": 1, "response": text,
+                    "failed": ("ValueError" if text else "EmptyReply") + " · 布阵未完成",
+                })
+        with patch("connections.settings", return_value={"mode": "auto"}):
+            info = manager.status_payload()["deployment"]
+        self.assertEqual(info, {"ready": list("ABC"), "failed": ["D"]})
+        self.assertNotIn("pending", manager.frame(mid, 0)["state"])
+        self.assertEqual(manager.acting_seats(state), ["D"])
+        self.assertEqual(state["pending"]["C"]["pieces"], deployment.parse("3"))
+        self.assertNotIn("C", deployment.saved(state, dict(models, C="test|changed")))
+        self.assertEqual(len(manager.calls(mid)), 2)
+
     def test_formations_and_swaps(self):
         for number, (_, code) in enumerate(deployment.FORMATIONS, 1):
             self.assertEqual(deployment.parse(str(number)), deployment.parse(code))
@@ -311,7 +391,7 @@ class Dialogue(unittest.TestCase):
         ):
             row = ai.decide_turn(st, {"models": self.models}, banter=True)["A"]
             chat.assert_called_once()
-            self.assertIn("|喊话", chat.call_args.kwargs["messages"][0]["content"])
+            self.assertIn("speech", chat.call_args.kwargs["messages"][0]["content"])
             self.assertEqual(row["broadcast"]["text"], "先封铁路。")
             self.assertEqual(row["broadcast"]["quip"], "蓝色大肥鱼，给条活路呗！")
             self.assertEqual(row["thought"], "私有分析")
@@ -323,7 +403,7 @@ class Dialogue(unittest.TestCase):
             private = ai.decide_turn(st, {"models": self.models})["A"]
             self.assertNotIn("喊话", str(chat.call_args.kwargs["messages"]))
             self.assertNotIn("quip", private["broadcast"])
-            chat.return_value = ("11|越界|你输了", {})
+            chat.return_value = ("9999|越界|你输了", {})
             invalid = ai.decide_turn(st, {"models": self.models}, banter=True)["A"]
             self.assertTrue(invalid["failed"])
             self.assertNotIn("quip", invalid["broadcast"])
@@ -354,7 +434,7 @@ class Dialogue(unittest.TestCase):
 
 
 class Privacy(unittest.TestCase):
-    def test_auto_payload_and_low_effort_fallback_are_bounded(self):
+    def test_auto_uses_configured_ceiling_and_can_retry_without_effort(self):
         opts = {"mode": "auto", "budget": 8192, "effort": "low"}
         answer = {"choices": [{"message": {"content": "1|沿铁路试探。"}}]}
         with (
@@ -363,9 +443,9 @@ class Privacy(unittest.TestCase):
             patch.object(ai.connections, "call", return_value=answer) as call,
         ):
             for name, effort, cap in (
-                ("tencent_tokenhub:hy4-flash", "none", 256),
-                ("dashscope:qwen4-35b-a3b", "none", 256),
-                ("tencent_tokenhub:glm-5.4", "low", 512),
+                ("tencent_tokenhub:hy4-flash", "medium", 8192),
+                ("dashscope:qwen4-35b-a3b", "medium", 8192),
+                ("tencent_tokenhub:glm-5.4", "medium", 8192),
             ):
                 config = {"models": {"A": "flyingrtx|" + name}}
                 row = ai.decide_turn(g.create(0), config)["A"]
@@ -375,7 +455,8 @@ class Privacy(unittest.TestCase):
                 self.assertEqual(payload["max_tokens"], cap)
             model = "flyingrtx|dashscope:qwen4-35b-a3b"
             self.assertFalse(deployment.submit("A", model, [])["failed"])
-            self.assertEqual(call.call_args.args[2]["max_tokens"], 512)
+            self.assertEqual(call.call_args.args[2]["max_tokens"], 8192)
+            self.assertEqual(call.call_args.args[2]["reasoning_effort"], "high")
             call.side_effect = [
                 ai.connections.PlatformError("http", "mock", 400),
                 answer,
@@ -383,8 +464,8 @@ class Privacy(unittest.TestCase):
             row = ai.decide_turn(g.create(0), {"models": {"A": model}})["A"]
             self.assertFalse(row["failed"])
             payload = call.call_args.args[2]
-            self.assertEqual(payload["reasoning_effort"], "low")
-            self.assertEqual(payload["max_tokens"], 512)
+            self.assertNotIn("reasoning_effort", payload)
+            self.assertEqual(payload["max_tokens"], 8192)
             self.assertEqual(opts["mode"], "auto")
             self.assertEqual(opts["budget"], 8192)
 
@@ -407,10 +488,10 @@ class Privacy(unittest.TestCase):
                 **kwargs,
             ):
                 if expected["mode"] == "auto":
-                    self.assertEqual(settings, dict(expected, mode="off", budget=512))
+                    self.assertEqual(settings, dict(expected, effort="low", native_reasoning=True))
                 else:
                     self.assertEqual(settings, expected)
-                self.assertEqual(budget, 1024 if expected["mode"] == "on" else 256)
+                self.assertEqual(budget, 1024)
                 publish("第一段")
                 publish("第一段，第二段")
                 return "B|先封住铁路。", {"_thought": "仅站主可读"}
@@ -452,7 +533,8 @@ class Privacy(unittest.TestCase):
                 "fallback" if reply.startswith("Z") else "board",
             )
             self.assertTrue(row["broadcast"]["text"])
-            self.assertEqual(tuple(row["action"]), ai.best_move(st))
+            expected = ai.best_move(st) if row["failed"] else ai.menu_for(g.view(st, "A"))["A"][:2]
+            self.assertEqual(tuple(row["action"]), expected)
 
     def test_other_ranks_do_not_change_decision(self):
         st = g.create(0)

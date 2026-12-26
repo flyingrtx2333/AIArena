@@ -423,6 +423,7 @@ def chat(
     messages=None,
     tools=None,
     tool_choice=None,
+    response_format=None,
 ):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
@@ -434,6 +435,8 @@ def chat(
         if messages
         else [{"role": "user", "content": prompt}],
     }
+    if response_format:
+        body["response_format"] = response_format
     if tools:
         body["tools"] = tools
         body["tool_choice"] = tool_choice or "auto"
@@ -477,7 +480,10 @@ def chat(
         # Set this explicitly so the generic HTTP 400 retry never drops orders.
         body["reasoning_effort"] = "none"
     elif mode == "off":
-        if always_think_low:
+        if p == "openrouter" and (deep or name.startswith("hy4")):
+            # Gateways may ignore enable_thinking and spend the entire reply on reasoning.
+            body["reasoning"] = {"effort": "none"}
+        elif always_think_low:
             body["reasoning_effort"] = "low"
             body[limit_key] = max(limit, min(opts["budget"], 1024))
         elif p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
@@ -488,7 +494,17 @@ def chat(
             body["thinking"] = {"type": "disabled"}
         else:
             body["enable_thinking"] = False
-    elif mode == "on" or (mode == "auto" and auto_reason):
+    elif (
+        mode == "auto" and p == "openrouter" and deep
+        and preference and preference.get("native_reasoning")
+    ):
+        body["reasoning"] = {"effort": opts["effort"]}
+    elif mode == "on" or (
+        mode == "auto" and (
+            auto_reason or (preference and preference.get("native_reasoning")
+                            and name.startswith(("gpt-6", "qwen4")))
+        )
+    ):
         if mode == "on" and p not in ("flyingrtx", "gemini"):
             if deep or p == "deepseek":
                 if dash:
@@ -533,10 +549,10 @@ def chat(
         else:
             strip_effort = mode == "auto" and "reasoning_effort" in body
             if flyingrtx_none_rejected or (
-                exc.status == 400 and (tools or strip_effort or retry_none)
+                exc.status == 400 and (tools or response_format or strip_effort or retry_none)
             ):
                 # Fallback once for models/endpoints rejecting tool schemas, auto reasoning_effort, or reasoning_effort="none".
-                drop = set()
+                drop = {"response_format"}
                 if tools:
                     drop.update(("tools", "tool_choice", "parallel_tool_calls"))
                 if strip_effort:

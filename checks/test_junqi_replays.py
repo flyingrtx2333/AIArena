@@ -68,7 +68,7 @@ class JunqiReplays(unittest.TestCase):
         self.assertEqual(self.manage("read")["replay_id"], mid)
         self.assertNotIn("player:friend", json.dumps(rec))
         for turn, expected in enumerate(states):
-            self.assertEqual(self.history("friend", mid, turn)["state"], expected)
+            self.assertEqual(self.history("friend", mid, turn)["state"], engine.public_state(expected))
         self.assertEqual(self.history(None), [])
         with self.assertRaises(KeyError):
             self.history("stranger", mid, 1)
@@ -106,7 +106,7 @@ class JunqiReplays(unittest.TestCase):
             rooms.import_finished(db)
         [rec] = self.history()
         self.assertEqual((rec["start"], rec["latest"]), (8, 24))
-        self.assertEqual(self.history("owner", rec["id"], 24)["state"], state)
+        self.assertEqual(self.history("owner", rec["id"], 24)["state"], engine.public_state(state))
         with self.assertRaises(KeyError):
             self.history("owner", rec["id"], 7)
         for event in state["log"]:

@@ -5,111 +5,19 @@ import time
 
 import connections
 from games.junqi import engine as g
+from games.junqi import orders
+from games.junqi.briefing import briefing as prompts
 from games.junqi.dialogue import dialogue
+from games.junqi.tactics import Position, distance
 from games.tetris.banter import voice
 
 
-def distance(a, b):
-    x, y = g.POINTS[a]
-    u, v = g.POINTS[b]
-    return abs(x - u) + abs(y - v)
-
-
 def menu_for(view):
-    seat = view["active"]
-    board = view["board"]
-    friends = g.team(seat)
-    targets = [
-        i
-        for i in g.HQ
-        if board[i]
-        and board[i][0] not in friends
-        and board[i][1:] in ("?", "旗")
-        and (board[i][1:] == "旗" or not view["players"][board[i][0]]["revealed"])
-    ]
-    # Captured headquarters can be empty or hold a piece of another army.
-    targets = [i for i in targets if g.SEATS[i // 30] == board[i][0]]
-    mine = board.index(seat + "旗")
-    history = view["log"]
-    # Track surviving pieces by their public trajectories. A defender that
-    # repelled multiple probes is a better bomb target than an unknown piece.
-    wins = {}
-    for event in reversed(history):
-        a, b = event["path"][0], event["path"][-1]
-        count = wins.pop(a, 0)
-        outcome = event["outcome"]
-        if outcome == "失利":
-            wins[b] = wins.get(b, 0) + 1
-        elif outcome == "同归于尽":
-            wins.pop(b, None)
-        else:
-            wins[b] = count + int(outcome == "攻克")
-    moves = []
-    for src, options in g.moves(view).items():
-        kind = board[src][1:]
-        for dst in options:
-            target = board[dst]
-            goal = min(
-                targets,
-                key=lambda i: distance(dst, i) + (0 if board[i][1:] == "旗" else 2),
-            )
-            dist = distance(dst, goal)
-            score = (
-                (distance(src, goal) - dist) * 2.4
-                - 1.25 * dist
-                + (4 if board[goal][1:] == "旗" else 0)
-            )
-            note = "逼近大本营"
-            if dst in g.CAMPS:
-                score += 2
-                note = "进入行营"
-            if target:
-                possible_mine = (
-                    dst < 120 and dst % 30 >= 20 and g.SEATS[dst // 30] == target[0]
-                )
-                score += 15
-                note = "试探敌阵"
-                if possible_mine:
-                    score += (
-                        18 if kind == "工兵" else -9 if kind in ("司令", "军长") else 0
-                    )
-                    note = "工兵排雷" if kind == "工兵" else "突破后防"
-                if wins.get(dst):
-                    if kind == "炸弹" or (kind == "工兵" and possible_mine):
-                        note = "截击强子" if kind == "炸弹" else "工兵排雷"
-                        score += 26
-                    elif kind not in ("司令", "军长"):
-                        score -= 18 + min(12, wins[dst] * 5)
-                elif not possible_mine:
-                    score += (
-                        7
-                        if kind in ("军长", "师长", "司令")
-                        else -6
-                        if kind == "炸弹"
-                        else 0
-                    )
-                if distance(dst, mine) <= 3:
-                    score += 45
-                    note = "回防军旗"
-                if dst in targets:
-                    score += 250 if target[1:] == "旗" else 85
-                    note = "争夺军旗"
-            else:
-                for e in history:
-                    if e["seat"] == seat and dst == e["path"][0]:
-                        score -= 21
-                if distance(src, mine) <= 1 and any(
-                    p and p[0] not in friends and distance(i, mine) < 4
-                    for i, p in enumerate(board)
-                ):
-                    score -= 28
-            moves.append((score, src, dst, note))
-    moves.sort(reverse=True)
-    return {chr(65 + i): (a, b, n) for i, (_, a, b, n) in enumerate(moves[:10])}
+    return Position(view).menu()
 
 
 def best_move(state):
-    return menu_for(g.view(state, state["active"]))["A"][:2]
+    return Position(g.command_view(state, state["active"])).best()
 
 
 def quip_cue(view, speak):
@@ -169,58 +77,6 @@ def public_quip(line, speak, log):
     return line
 
 
-def prompts(view, menu, speak, cue="", *, correction=False):
-    seat = view["active"]
-    board = view["board"]
-    partner = next(s for s in g.team(seat) if s != seat)
-    lineup = " ".join(f"{g.NAMES[s]}:{speak(s)}" for s in g.SEATS)
-
-    def label(i, *, hq=False):
-        p = board[i]
-        x, y = g.POINTS[i]
-        piece = "" if not p else p[1:] if p[0] == seat else g.NAMES[p[0]] + p[1:]
-        site = "营" if i in g.CAMPS else "本部" if i in g.HQ and not hq else ""
-        return f"{piece}({x},{y}){site}"
-
-    lines = [
-        (
-            f"{lineup}。你是{speak(seat)}，队友是{speak(partner)}。"
-            f"己{label(board.index(seat + '旗'), hq=True)}，第{view['turn'] + 1}步。"
-        )
-    ]
-    lines.append(
-        "对方本部 "
-        + " ".join(
-            label(i, hq=True)
-            for i in sorted(g.HQ)
-            if g.SEATS[i // 30] not in g.team(seat) and board[i]
-        )
-    )
-    for i, (a, b, note) in enumerate(menu.values(), 1):
-        # Ordinary pushes, contacts and camps are visible in the destination.
-        hint = "" if note in ("逼近大本营", "进入行营", "试探敌阵") else note
-        lines.append(f"{i}. {label(a)}→{label(b)}{hint}")
-    if cue:
-        lines.append(
-            f"喊话：{cue}。像朋友打棋，说一两句，合计18字内，别复述战术、泄密或骂人。"
-        )
-    fields = "编号|战术" + ("|喊话" if cue else "")
-    rules = (
-        "四国暗棋，右下为正，?为暗子。夺两敌旗护己旗，工兵排雷，炸弹同灭。"
-        f"候选按评分降序，只选1至{len(menu)}中的一个整数。"
-    )
-    output = (
-        "上次未能识别走法。这次只输出一个合法编号，不要解释、标点或其他文字。"
-        if correction
-        else f"只回一行：{fields}。战术用中文第一人称说目标和风险，限24字。"
-        "用给定人名，不泄露暗子、旗位或编号。"
-    )
-    return [
-        {"role": "system", "content": rules + output},
-        {"role": "user", "content": "\n".join(lines)},
-    ]
-
-
 def effort_for(model, opts=None):
     if model == "local":
         return "local"
@@ -229,14 +85,39 @@ def effort_for(model, opts=None):
     return opts.get("effort", "low") if opts["mode"] == "on" else opts["mode"]
 
 
-def request_settings(opts, *, deploy=False):
-    """Keep manual effort intact. Some gateways require low even when off."""
+def request_settings(opts, *, deploy=False, critical=False, correction=False, model=""):
+    """Use the configured ceiling. A correction needs one integer, not another long search."""
     if opts["mode"] == "auto":
-        # Bound the gateway's low-effort fallback as well as the initial request.
-        opts = dict(opts, mode="off", budget=min(opts["budget"], 512))
-        return (opts["budget"] if deploy else min(opts["budget"], 256)), opts
-    limit = min(opts["budget"], 256) if opts["mode"] == "off" else opts["budget"]
-    return limit, opts
+        # With the four measured fast models, unbounded auto reasoning can
+        # consume all 4096 tokens before producing a command.
+        fast = model.startswith(
+            (
+                "openrouter|deepseek/deepseek-v4.1-flash",
+                "openrouter|tencent/hy4.1-flash",
+                "gemini|models/gemini-3.5-flash-lite",
+                "openai|gpt-6-luna",
+            )
+        )
+        if correction or opts["budget"] <= 512 or fast:
+            opts = dict(opts, mode="off")
+        else:
+            effort = "high" if deploy or critical else "medium"
+            if opts["budget"] < 2048:
+                effort = "low"
+            opts = dict(opts, effort=effort, native_reasoning=True)
+    return opts["budget"], opts
+
+
+def public_tactic(comment, dst):
+    if not comment or len(comment) > 40:
+        return ""
+    if any(rank in comment for rank in (*g.RANKS, "炸弹")):
+        return ""
+    if re.search(r"坐标|编号|旗位|旗在|雷在|[0-9]", comment):
+        return ""
+    if dst not in g.CAMPS and re.search(r"入行?营|占领?行营|进驻行营", comment):
+        return ""
+    return comment
 
 
 def describe_move(src, dst, note, view, speak):
@@ -261,6 +142,8 @@ def describe_move(src, dst, note, view, speak):
         return f"攻入{enemy}的大本营。若这座营里是军旗，就能直接淘汰对手。"
     if note == "回防军旗":
         return f"{enemy}已经逼近后方，先拦住这枚棋子，保护大本营。"
+    if note == "救援队友":
+        return f"{enemy}正在威胁队友的军旗，赶紧拦截。"
     if note == "截击强子":
         return f"{enemy}的这枚棋子刚赢过交锋。争取兑掉它，阻止它继续推进。"
     if note in ("工兵排雷", "突破后防"):
@@ -313,9 +196,11 @@ def decide_turn(
     seat = state["active"]
     model = config["models"][seat]
     speak = dialogue(config["models"])
-    view = g.view(state, seat)
-    menu = menu_for(view)
-    action = "A"
+    view = g.command_view(state, seat)
+    position = Position(view)
+    menu = position.menu()
+    src, dst = position.best()
+    note = position.notes[src, dst]
     row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
     comment = ""
@@ -326,10 +211,31 @@ def decide_turn(
         try:
             opts = connections.settings(platform, name)
             effort = effort_for(model, opts)
-            budget, opts = request_settings(opts)
+            critical = bool(
+                position.intruders
+                or position.raiders
+                or position.ally_intruders
+                or position.confirmed
+                or any(p["revealed"] for p in view["players"].values())
+                or any(
+                    view["board"][b] and view["board"][a][1:] in ("司令", "军长")
+                    for a, b in position.scores
+                )
+            )
+            budget, opts = request_settings(
+                opts, critical=critical, correction=correction, model=model
+            )
             cue = quip_cue(view, speak) if banter else ""
             if cue:
                 cue = f"{voice(model)}。{cue}"
+
+            def preview(text):
+                # Owner-only streams may contain provider commentary. Withhold
+                # partial JSON until the tactical caption has been validated.
+                if text.lstrip().startswith(("{", "`", "[")):
+                    text = "正在研判局面…"
+                publish(seat, text)
+
             text, usage = connections.chat(
                 platform,
                 connections.token_for(platform, ""),
@@ -337,40 +243,40 @@ def decide_turn(
                 "",
                 budget,
                 opts,
-                (lambda text: publish(seat, text)) if publish else None,
-                messages=prompts(view, menu, speak, cue, correction=correction),
+                preview if publish else None,
+                messages=prompts(
+                    view, menu, speak, cue, correction=correction, position=position
+                ),
+                **orders.format_for(
+                    platform, count=len(menu), speech=bool(cue), correction=correction
+                ),
             )
             if not isinstance(text, str):
                 text = ""
             row["response"] = text
-            choice, _, rest = text.strip().replace("｜", "|").partition("|")
-            key = choice.strip().strip("`\"'").upper()
-            # Accept a labelled number, never extract one from a sentence,
-            # coordinates, or a list of conflicting moves.
-            if match := re.fullmatch(
-                r"(?:(?:选项|编号|我选)\s*[:：]?\s*)?(\d{1,2})[。.]?", key
-            ):
-                key = match[1]
-            # Keep accepting legacy letter replies, but never prompt with seat letters.
-            if key.isdecimal() and len(key) <= 2 and 1 <= int(key) <= len(menu):
-                key = list(menu)[int(key) - 1]
-            if key not in menu:
+            if usage.get("_finish") in ("length", "max_tokens"):
+                row["failure_kind"] = "empty"
+                raise ValueError("回复截断")
+            try:
+                key, comment, line, plan = orders.choice(text, menu)
+            except ValueError:
                 row["failure_kind"] = "invalid" if text.strip() else "empty"
-                raise ValueError("无效选项")
-            action = key
-            explanation, _, line = rest.partition("|")
-            if not re.search(r"[\r\n<>]", rest):
-                comment = explanation.strip()[:64]
-                if cue and comment and line:
-                    quip = public_quip(line, speak, view["log"])
+                raise
+            src, dst, note = menu[key]
+            comment = public_tactic(comment, dst)
+            if plan:
+                row["plan"] = plan
+            if cue and line:
+                quip = public_quip(line, speak, view["log"])
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
             usage = getattr(exc, "usage", None) or usage
             row.setdefault("failure_kind", failure_kind(exc))
             row["failed"] = f"{type(exc).__name__} · 本地接管"
         record_usage(row, usage)
     elif not row["forced"]:
-        row["response"] = action
-    src, dst, note = menu[action]
+        row["response"] = str(
+            next(i for i, move in enumerate(menu.values(), 1) if move[:2] == (src, dst))
+        )
     summary = speak(comment) or describe_move(src, dst, note, view, speak)
     row.update(
         action=[src, dst],
@@ -388,5 +294,5 @@ def decide_turn(
     if quip:
         row["broadcast"]["quip"] = quip
     if on_done:
-        on_done(seat, row)
+        on_done(seat, dict(row, thought=summary))
     return {seat: row}

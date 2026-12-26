@@ -8,6 +8,7 @@ from games.junqi import engine as g
 title = "四国军棋"
 sizes = (4,)
 paced = {"move"}
+retryable = deployment.RETRYABLE
 positions = {s: side + "军" for s, side in g.NAMES.items()}
 
 
@@ -82,11 +83,16 @@ def bot(state, task, models, *, correction=False):
         if models[seat] == "local":
             return _pieces(state, seat), None
         row = deployment.submit(
-            seat, models[seat], deployment.prompts(seat, lineup, "A")
+            seat,
+            models[seat],
+            deployment.prompts(seat, lineup, "A", correction=correction),
+            correction=correction,
         )
-        return row["action"]["pieces"], row
+        return row["action"], row
     row = ai.decide_turn(state, {"models": lineup}, correction=correction)[seat]
-    return row["action"], None if row["forced"] else row
+    return {"move": row["action"], "plan": row.get("plan", "")}, None if row[
+        "forced"
+    ] else row
 
 
 def pause_reason(state, seat, failure):
@@ -100,7 +106,11 @@ def pause_reason(state, seat, failure):
     if reason:
         return positions[seat] + reason
     if state["phase"] == "deploy":
-        return positions[seat] + "布阵失败，请恢复对局重试布阵"
+        return (
+            positions[seat]
+            + deployment.FAILURES.get(failure, "布阵失败")
+            + "，请重试布阵"
+        )
     # The public log retains 16 moves, enough for the last two turns of any
     # surviving army. A successful turn or a new game clears the streak.
     previous = [e for e in state["log"] if e["seat"] == seat][:2]
@@ -119,9 +129,19 @@ def pause_reason(state, seat, failure):
 def resolve(state, answers):
     if state["phase"] == "deploy":
         for s in g.SEATS:
-            _place(state, s, answers[s])
+            answer = answers[s]
+            if isinstance(answer, dict):
+                g.remember(state, s, answer.get("plan"))
+                answer = answer["pieces"]
+            _place(state, s, answer)
         state.update(phase="play", active="A")
         return state
+    seat = state["active"]
+    answer = answers[seat]
+    if isinstance(answer, dict):
+        nxt = g.step(state, {seat: answer["move"]})[0]
+        g.remember(nxt, seat, answer.get("plan"))
+        return nxt
     return g.step(state, answers)[0]
 
 

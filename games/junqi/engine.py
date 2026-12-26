@@ -3,6 +3,8 @@
 from collections import Counter, deque
 from random import Random
 
+from games.junqi.formations import local_layout
+
 SEATS = "ABCD"  # clockwise starting in the south
 NAMES = dict(zip(SEATS, "南西北东"))
 TEAMS = ("AC", "BD")
@@ -149,25 +151,11 @@ def moves(state):
     }
 
 
+SYMBOLS = {("雷" if k == "地雷" else k[0]): k for k in ARMY}
+
+
 def layout(rng):
-    # Keep a mobile officer in each wing, cover the flag, avoid locking a general in HQ.
-    army = {}
-    flag = rng.choice([26, 28])
-    army[flag] = "旗"
-    army[54 - flag] = rng.choice(["排长", "连长", "营长"])
-    mines = rng.sample([i for i in range(20, 30) if i not in HQ], 3)
-    if flag - 5 not in mines and rng.random() < 0.7:
-        mines[0] = flag - 5
-    for i in mines:
-        army[i] = "地雷"
-    wings = rng.sample(["师长", "军长", "旅长", "团长", "工兵", "司令"], 2)
-    rng.shuffle(wings)
-    army[0], army[4] = wings
-    for i in rng.sample([i for i in SLOTS if i not in army and 5 <= i < 20], 2):
-        army[i] = "炸弹"
-    rest = list((ARMY - Counter(army.values())).elements())
-    rng.shuffle(rest)
-    return [army[i] if i in army else rest.pop() for i in SLOTS]
+    return local_layout(rng, SYMBOLS)
 
 
 def validate(pieces):
@@ -223,10 +211,19 @@ def create(seed, seats=SEATS, max_turns=320, *, human=False, deploying=False):
     return state
 
 
+def public_state(state):
+    """Internal intelligence and orders must never enter a client frame."""
+    return {
+        k: v
+        for k, v in state.items()
+        if k not in ("_tracks", "_plans", "_campaign", "_orders", "pending", "seed")
+    }
+
+
 def view(state, seat):
     """Public movement history contains no private ranks, even for lost battles."""
     # Opening explanations belong to spectators, not the opposing players.
-    visible = state.copy()
+    visible = public_state(state)
     visible.pop("plans", None)
     return dict(
         visible,
@@ -239,6 +236,102 @@ def view(state, seat):
             for p in state["board"]
         ],
     )
+
+
+def command_view(state, seat):
+    """An observer knows its own casualties, never the rank lost by a third party."""
+    observed = view(state, seat)
+    observed["plan"] = state.get("_plans", {}).get(seat, "")
+    observed["orders"] = state.get("_orders", {}).get(seat, [])
+    observed["campaign"] = state.get("_campaign", {})
+    # Old saves can lack part of the move history. An apparently stationary
+    # piece on their front row could have arrived there after deployment.
+    observed["tracked_from_start"] = state["turn"] == sum(
+        stats.get(region, 0)
+        for stats in observed["campaign"].values()
+        for region in (*SEATS, "center")
+    )
+    tracks = {}
+    for key, track in state.get("_tracks", {}).items():
+        i = int(key)
+        if observed["board"][i] and not observed["board"][i].startswith(seat):
+            tracks[i] = {
+                "moved": track["moved"],
+                "engineer": track["engineer"],
+                "wins": track["wins"],
+                "defeated": track["losses"].get(seat, []),
+                "origin": track.get("origin", i),
+                "trail": track.get("trail", []),
+            }
+    observed["tracks"] = tracks
+    return observed
+
+
+def _track_survivor(before, after, event):
+    """Move observations with the surviving token. Never copy a captured token's record."""
+    src, dst = event["path"][0], event["path"][-1]
+    records = before.get("_tracks", {}).copy()
+    attacker = records.pop(str(src), {})
+    defender = records.pop(str(dst), {})
+    turning = attacker.get("engineer", False)
+    if not turning and len(event["path"]) > 2:
+        # A legal non-engineer route across an outer arc is not evidence.
+        board = before["board"].copy()
+        board[src] = event["seat"] + "排长"
+        turning = dst not in destinations(board, src)
+    surviving = after["board"][dst]
+    if surviving:
+        moved = surviving[0] == event["seat"]
+        previous = attacker if moved else defender
+        engineer = turning if moved else previous.get("engineer", False)
+        trail = previous.get("trail", [])
+        if moved:
+            trail = [*trail[-2:], dst]
+        losses = previous.get("losses", {}).copy()
+        if event["enemy"]:
+            lost = before["board"][dst if moved else src]
+            losses[lost[0]] = [*losses.get(lost[0], []), lost[1:]]
+        records[str(dst)] = {
+            "origin": previous.get("origin", src if moved else dst),
+            "trail": trail,
+            "moved": moved or previous.get("moved", False),
+            "engineer": engineer,
+            "wins": previous.get("wins", 0) + int(bool(event["enemy"])),
+            "losses": losses,
+        }
+    if event["out"]:
+        records = {k: v for k, v in records.items() if after["board"][int(k)]}
+    after["_tracks"] = records
+    # This ledger is public evidence only. Never inspect actual ranks here.
+    campaign = before.get("_campaign", {}).copy()
+    side, rival = event["seat"], event["enemy"]
+    stats = campaign.get(side, {}).copy()
+    wing = SEATS[dst // 30] if dst < 120 else "center"
+    stats[wing] = stats.get(wing, 0) + 1
+    if rival:
+        stats["contacts"] = stats.get("contacts", 0) + 1
+        if turning and event["outcome"] in ("失利", "同归于尽"):
+            stats["engineers"] = stats.get("engineers", 0) + 1
+        if defender.get("engineer") and event["outcome"] in ("攻克", "同归于尽"):
+            other = campaign.get(rival, {})
+            campaign[rival] = {**other, "engineers": other.get("engineers", 0) + 1}
+    recent = stats.get("moves", [])
+    stats["moves"] = [*recent[-7:], [event["turn"], src, dst, event["outcome"]]]
+    if rival:
+        stats["last_contact"] = [event["turn"], dst, rival, event["outcome"]]
+    campaign[side] = stats
+    after["_campaign"] = campaign
+
+
+def remember(state, seat, plan):
+    if plan:
+        orders = state.get("_orders", {})
+        prior = orders.get(seat, [])
+        if not prior or prior[-1][1] != plan:
+            # Preserve the original objective and the two most recent revisions.
+            trail = [*prior, [state["turn"], plan]]
+            state["_orders"] = {**orders, seat: trail[:1] + trail[1:][-2:]}
+        state["_plans"] = {**state.get("_plans", {}), seat: plan}
 
 
 def duel(attacker, defender):
@@ -341,5 +434,6 @@ def step(state, actions):
             players[seat]["flags"] += 1
             _out(st, d[0], event, "军旗被夺")
     _advance(st, seat, event)
+    _track_survivor(state, st, event)
     st["log"] = [event, *state["log"][:15]]
     return st, [event]

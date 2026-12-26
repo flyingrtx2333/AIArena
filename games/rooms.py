@@ -318,8 +318,7 @@ class Rooms:
                     model = models[task[0]]
                 then = time.monotonic()
                 answer, row = self._bot(room, task, models)
-                move = game is junqi and task[1] == "move" and model != "local"
-                if move and row and row.get("failure_kind") in ("invalid", "empty"):
+                if game is junqi and row and row.get("failure_kind") in junqi.retryable:
                     # A reset during the first request must not incur a retry.
                     with self.lock:
                         latest = self._load(rid)

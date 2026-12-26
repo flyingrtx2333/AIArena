@@ -346,6 +346,7 @@ class Table(unittest.TestCase):
                 "connections.chat",
                 side_effect=[
                     ("1 1-27", usage),
+                    ("阵号 2 换位 29-1", usage),
                     ("2|保密阵型|封路", usage),
                     ("1|私人决策", usage),
                 ],
@@ -367,6 +368,9 @@ class Table(unittest.TestCase):
             failed = wait_for(self.host, lambda v: v["paused"])
             self.assertEqual(failed["state"]["phase"], "deploy")
             self.assertNotIn("prompt", failed)
+            self.assertIn("阵型或换位不合法", failed["pause_reason"])
+            self.assertEqual(chat.call_count, 2)
+            self.assertIn("只回一个数字", chat.call_args.kwargs["messages"][0]["content"])
             self.send(self.host, "resume")
             for actor in (self.host, self.guest):
                 task = self.send(actor)["prompt"]
@@ -386,10 +390,10 @@ class Table(unittest.TestCase):
                 metered,
                 [
                     ("junqi", "fixture|mock", 42, failed)
-                    for failed in (True, False, False)
+                    for failed in (True, True, False, False)
                 ],
             )
-            self.assertEqual(chat.call_count, 3)
+            self.assertEqual(chat.call_count, 4)
             for req in chat.call_args_list:
                 self.assertNotIn("仅限真人昵称", str(req.kwargs["messages"]))
             for actor in (self.host, self.guest):
@@ -441,7 +445,7 @@ class Table(unittest.TestCase):
 
         state = self._junqi_midgame(
             [
-                ("11|私有原文", {"completion_tokens": 70}),
+                ("9999|私有原文", {"completion_tokens": 70}),
                 ("编号：2。", {"completion_tokens": 3}),
             ]
         )

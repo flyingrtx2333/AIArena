@@ -35,7 +35,27 @@ class JunqiManager(ArcadeManager):
             state.update(
                 self.new_state(match["seed"], state["seats"], state["max_turns"])
             )
-        return state.get("phase") == "deploy"
+        if state.get("phase") != "deploy":
+            return False
+        # Revalidate the last command of an old, still-sealed game. A labelled
+        # number rejected by the old parser need not cost another model call.
+        for seat, row in state.get("pending", {}).items():
+            if row["pieces"] or row["model"] != match["config"]["models"][seat]:
+                continue
+            last = self.db.execute(
+                "SELECT failed,response FROM calls WHERE match_id=? AND turn=0 "
+                "AND seat=? AND model=? ORDER BY seq DESC LIMIT 1",
+                (match["id"], seat, row["model"]),
+            ).fetchone()
+            if last and last[0] == "ValueError · 布阵未完成" and last[1]:
+                try:
+                    row.update(
+                        pieces=deployment.parse(last[1]),
+                        intent=deployment._intent(last[1]),
+                    )
+                except ValueError:
+                    pass
+        return True
 
     def control(self, body):
         with self.lock:
@@ -64,10 +84,21 @@ class JunqiManager(ArcadeManager):
             self._briefing = None
             return self.status["running"]
 
+    def _retry(self, seat, row, turn=0):
+        # The scheduler saves the final answer with the frame. Meter a rejected
+        # attempt separately only if the seat is about to make another call.
+        with self.lock, self.db:
+            if not self.status["running"]:
+                return False
+            self._record_call(self.active_id(), turn, seat, row)
+            return True
+
     def decide_turn(self, state, config, **callbacks):
         if state.get("phase") == "deploy":
             started = time.monotonic()
-            decisions = deployment.decide(state, config, **callbacks)
+            decisions = deployment.decide(
+                state, config, on_retry=self._retry, **callbacks
+            )
             # Give even instantaneous local openings one visible deployment beat.
             with self.lock:
                 duration = 1.45 / max(1, self.status["speed"])
@@ -77,9 +108,18 @@ class JunqiManager(ArcadeManager):
             return {}
         # Pass only the explicitly public commentary to the archived board.
         # Provider streams, responses and diagnostics stay in the owner ledger.
+        seat = state["active"]
+        done = callbacks.pop("on_done", None)
         decisions = ai.decide_turn(state, config, banter=True, **callbacks)
-        for row in decisions.values():
-            row["action"] = (row["action"], row.pop("broadcast"))
+        row = decisions[seat]
+        if row.get("failure_kind") in ("empty", "invalid") and self._retry(
+            seat, row, state["turn"] + 1
+        ):
+            decisions = ai.decide_turn(state, config, correction=True, **callbacks)
+            row = decisions[seat]
+        if done:
+            done(seat, dict(row, thought=row["broadcast"]["text"]))
+        row["action"] = (row["action"], row.pop("broadcast"), row.pop("plan", ""))
         return decisions
 
     def simulate(self, state, actions):
@@ -104,8 +144,9 @@ class JunqiManager(ArcadeManager):
             # Pausing the tour does not consume a turn or invoke a model.
             return state, []
         seat = state["active"]
-        move, report = actions[seat]
+        move, report, plan = actions[seat]
         nxt, events = engine.step(state, {seat: move})
+        engine.remember(nxt, seat, plan)
         nxt["players"][seat]["report"] = report
         nxt["log"][0]["report"] = report
         return nxt, events
@@ -154,6 +195,7 @@ class JunqiManager(ArcadeManager):
             if self._opening(st, match):
                 st.pop("pending", None)
                 st.pop("seed", None)
+            frame["state"] = st = engine.public_state(st)
         for seat, player in st["players"].items():
             if report := player.get("report"):
                 models[seat] = report["model"]

@@ -30,7 +30,7 @@ async function run() {
 import connections, json, runpy, threading, time
 barrier = threading.Barrier(4, timeout=5)
 complete = set()
-rejected = set()
+rejected = {}
 samples = {
     "gpt-6-luna": ("我先抢铁路口，", "逼B回防。C就能从另一侧包抄，但我的侧翼会露出空当。"),
     "gemini-3.5-flash-lite": ("A在试探我。", "我得先封住中线，给D留一条支援通道。"),
@@ -48,8 +48,8 @@ def fake_call(provider, token, payload, publish):
         assert len(complete) == 4, "move before deployment"
     def chunks():
         if retry_game:
-            answer = "4" if model in rejected else "1 1-27"
-            rejected.add(model)
+            rejected[model] = rejected.get(model, 0) + 1
+            answer = "阵号 4" if rejected[model] > 2 else "1 1-27"
             yield b"data: " + json.dumps({"choices":[{"delta":{"content":answer},"finish_reason":"stop"}]}).encode()
             return
         if opening:
@@ -68,8 +68,10 @@ def fake_call(provider, token, payload, publish):
             yield b"data: " + json.dumps({"choices":[{"delta":{"reasoning_content":part}}]}).encode()
             time.sleep(.8)
         enemy = dict(zip(samples, "BADC"))[payload["model"]]
-        quip = f"|{enemy}，给条活路呗！" if "|喊话" in payload["messages"][0]["content"] else ""
-        yield b"data: " + json.dumps({"choices":[{"delta":{"content":f"1|沿铁路试探，防止{enemy}反扑。{quip}"},"finish_reason":"stop"}]}).encode()
+        command = {"move": 1, "tactic": f"沿铁路试探，防止{enemy}反扑。", "plan":"下次换到侧翼"}
+        if "speech" in payload["messages"][0]["content"]:
+            command["speech"] = f"{enemy}，给条活路呗！"
+        yield b"data: " + json.dumps({"choices":[{"delta":{"content":json.dumps(command)},"finish_reason":"stop"}]}).encode()
     return connections.read_stream(chunks(),token,publish)
 connections.call = fake_call
 runpy.run_path('server.py',run_name='__main__')
@@ -604,7 +606,7 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(frame.state.players.D.report.text, '沿铁路试探，防止混元四反扑。')
     assert.equal(frame.state.players.D.report.quip, '混元四，给条活路呗！')
     assert.equal(await desktop.locator('.player[data-side="D"] .quip:visible').innerText(), '混元四，给条活路呗！')
-    assert.doesNotMatch(JSON.stringify(frame), /我先抢铁路口/)
+    assert.doesNotMatch(JSON.stringify(frame), /我先抢铁路口|下次换到侧翼|_tracks|_plans|_orders|_campaign/)
     assert.equal((await get('calls?id=' + id)).rows[0].thought, undefined)
     for (const page of [desktop, phone]) {
       await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -649,21 +651,21 @@ runpy.run_path('server.py',run_name='__main__')
         await shot(page, 'stream-mobile')
       }
     }
-    // Reject an illegal flag swap, then retry only that seat in a mixed match.
+    // An illegal flag swap and a failed correction must not discard other seats.
     await desktop.goto(url + '/games/junqi')
     await desktop.waitForSelector('#playback:visible')
     assert.equal(
       await control({
         action: 'new',
         seed: 176,
-        models: { A: 'flyingrtx|' + models[0], B: 'local', C: 'local', D: 'local' },
+        models: { A: 'local', B: 'local', C: 'local', D: 'flyingrtx|' + models[3] },
       }),
       200,
     )
     await desktop.waitForFunction(() => document.querySelector('#toggle').textContent === '重试布阵')
     const stalled = await get('status')
-    assert.deepEqual(stalled.deployment.ready, ['B', 'C', 'D'])
-    assert.deepEqual(stalled.deployment.failed, ['A'])
+    assert.deepEqual(stalled.deployment.ready, ['A', 'B', 'C'])
+    assert.deepEqual(stalled.deployment.failed, ['D'])
     assert.equal(stalled.matches[0].latest, 0)
     assert.equal(stalled.running, false)
     const waiting = (await get('frame?id=' + stalled.id + '&turn=0')).state
@@ -678,9 +680,9 @@ runpy.run_path('server.py',run_name='__main__')
     const retried = (await get('calls?id=' + stalled.id)).rows.filter((r) => !r.turn)
     assert.deepEqual(
       retried.map((r) => r.seat),
-      ['A', 'B', 'C', 'D', 'A'],
+      ['D', 'A', 'B', 'C', 'D', 'D'],
     )
-    assert.equal(retried.filter((r) => r.failed).length, 1)
+    assert.equal(retried.filter((r) => r.failed).length, 2)
     assert.deepEqual(errors, [])
     console.log('Junqi E2E passed')
   } finally {

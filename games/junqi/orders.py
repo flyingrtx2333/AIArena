@@ -1,0 +1,123 @@
+"""Junqi command wire format. The referee alone translates IDs into moves."""
+
+import json
+import re
+
+import connections
+from games.junqi.formations import OPENINGS
+
+
+def _unique(pairs):
+    data = dict(pairs)
+    if len(pairs) != len(data):
+        raise ValueError("重复指令字段")
+    return data
+
+
+def read(text):
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        fence = re.fullmatch(
+            r"```(?:json)?\s*(\{.*\})\s*```", stripped, re.DOTALL | re.IGNORECASE
+        )
+        if fence:
+            stripped = fence[1]
+    if not stripped.startswith("{"):
+        return None
+    try:
+        return json.loads(stripped, object_pairs_hook=_unique)
+    except RecursionError as exc:
+        raise ValueError("指令嵌套过深") from exc
+
+
+def clean(value, limit):
+    if not isinstance(value, str) or re.search(r"[\r\n<>|｜]", value):
+        return ""
+    return value.strip()[:limit]
+
+
+def format_for(platform, *, count=0, speech=False, correction=False):
+    """Non-schema gateways still receive the same JSON contract in the prompt."""
+    if (
+        platform not in ("openai", "gemini") and not connections.is_lan(platform)
+    ) or correction:
+        return {}
+    string = {"type": "string"}
+    if count:
+        props = {
+            "move": {"type": "integer", "enum": list(range(1, count + 1))},
+            "tactic": string,
+            "plan": string,
+        }
+        if speech:
+            props["speech"] = string
+    else:
+        props = {
+            "formation": string,
+            "mirror": {"type": "boolean"},
+            "swaps": {
+                "type": "array",
+                "items": {"type": "array", "items": {"type": "integer"}},
+            },
+            "mines": string,
+            "force": string,
+            "plan": string,
+        }
+        if connections.is_lan(platform) or platform == "gemini":
+            props["formation"] = {"type": "string", "enum": list(OPENINGS)}
+            props["swaps"]["items"].update(minItems=2, maxItems=2)
+    return {
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "junqi_move" if count else "junqi_deploy",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": props,
+                    "required": list(props),
+                    "additionalProperties": False,
+                },
+            },
+        }
+    }
+
+
+def choice(text, menu):
+    command = read(text)
+    if command is not None:
+        if command.keys() - {"move", "tactic", "plan", "speech"}:
+            raise ValueError("未知决策字段")
+        number = command.get("move")
+        if type(number) is not int or not 1 <= number <= len(menu):
+            raise ValueError("编号越界")
+        return (
+            list(menu)[number - 1],
+            clean(command.get("tactic"), 64),
+            clean(command.get("speech"), 64),
+            clean(command.get("plan"), 180),
+        )
+
+    # Numeric correction requests and legacy providers. Never extract a number
+    # from an ambiguous sentence, a list of choices or a partial JSON object.
+    raw, _, rest = text.strip().replace("｜", "|").partition("|")
+    key = raw.strip().strip("`\"'").upper()
+    match = re.fullmatch(r"(?:(?:选项|编号|我选)\s*[:：]?\s*)?(\d{1,4})[。.]?", key)
+    if match and 1 <= int(match[1]) <= len(menu):
+        key = list(menu)[int(match[1]) - 1]
+    if key not in menu:
+        raise ValueError("无效选项")
+    explanation, _, line = rest.partition("|")
+    if re.search(r"[\r\n<>]", rest):
+        explanation = line = ""
+    return key, clean(explanation, 64), line, ""
+
+
+def messages(system, payload):
+    return [
+        {"role": "system", "content": system},
+        {
+            "role": "user",
+            "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        },
+    ]

@@ -4,6 +4,8 @@ import json
 import zlib
 from copy import deepcopy
 
+from games.junqi.engine import public_state
+
 
 def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS junqi_replays (
@@ -23,7 +25,9 @@ def prune(db):
 
 
 def _write(db, key, state):
-    payload = json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode()
+    payload = json.dumps(
+        public_state(state), ensure_ascii=False, separators=(",", ":")
+    ).encode()
     db.execute(
         "INSERT OR IGNORE INTO junqi_frames VALUES (?,?,?)",
         (key, state["turn"], zlib.compress(payload, 3)),
