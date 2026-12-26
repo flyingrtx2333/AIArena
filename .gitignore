@@ -32,6 +32,9 @@
 !/public/hub.css
 !/public/hub.js
 !/public/hub-mask.webp
+!/public/highlights/
+!/public/highlights/*.webp
+!/public/highlights/catalog.json
 !/public/skin.css
 !/public/thoughts.css
 !/public/deep.png

@@ -19,6 +19,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
+from games import gallery
 from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
@@ -387,9 +388,13 @@ class HTTP(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'",
+            f"default-src 'self'; img-src 'self' data: {gallery.CDN}; "
+            f"media-src 'self' {gallery.CDN}; style-src 'self' 'unsafe-inline'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
         )
         self.end_headers()
+        if self.command == "HEAD":
+            return
         try:
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
@@ -407,6 +412,15 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
+        if target := gallery.redirect(raw_path):
+            self.send_response(307)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        if gallery.LOCAL and raw_path in gallery.MOVIES:
+            return gallery.stream_movie(self, raw_path)
         if raw_path == "/":
             name = "hub.html"
         elif raw_path in ("/games/starorbit", "/games/starorbit/"):
@@ -443,9 +457,14 @@ class HTTP(BaseHTTPRequestHandler):
                 mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
                 tokens_by_game=tokens,
             )
+            films = gallery.published_films()
             return self.send(
                 {
                     "catalog": games.CATALOG,
+                    "recent": gallery.recent_matches(archives),
+                    "films": films,
+                    "highlights": [film["src"] for film in films],
+                    "highlight": next((film["src"] for film in films if film["id"] == "tetris-01-05"), None),
                     "can_login": access.audience(self) == "login",
                     "account": access.profile(self),
                     "models": MODELS.copy() if role == "owner" else {},

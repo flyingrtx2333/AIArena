@@ -1,0 +1,134 @@
+"""Read-only lobby data and explicitly published movies."""
+
+import json
+import os
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HIGHLIGHTS = ROOT / "runs/highlights"
+CATALOG = ROOT / "public/highlights/catalog.json"
+CDN = "https://arena-cdn.flyingrtx.com"
+# Local release overrides are used for offline previews and isolated tests.
+LOCAL = bool(os.getenv("ORBIT_HIGHLIGHT") or os.getenv("ORBIT_HIGHLIGHT_2"))
+MOVIE_ROUTE = "/media/tetris-01-05.mp4"
+# Only named releases are public. Never resolve a request against the media directory.
+MOVIES = {
+    "/media/tetris-17-21.mp4": Path(os.getenv("ORBIT_HIGHLIGHT_2", HIGHLIGHTS / "tetris-17-21.mp4")),
+    MOVIE_ROUTE: Path(os.getenv("ORBIT_HIGHLIGHT", HIGHLIGHTS / "tetris-01-05.mp4")),
+}
+
+
+def published_films():
+    # Read an atomically replaced catalog so publishing never restarts the games.
+    films = []
+    for film in json.loads(CATALOG.read_text(encoding="utf-8")):
+        slug = film["id"]
+        if not re.fullmatch(r"[a-z0-9-]+", slug):
+            continue
+        if LOCAL:
+            src = f"/media/{slug}.mp4"
+            if src not in MOVIES or not MOVIES[src].is_file():
+                continue
+            film.update(src=src, cover=f"/highlights/{slug}.webp")
+        else:
+            prefix = re.escape(f"{CDN}/{slug}/") + r"[a-f0-9]{20}\."
+            if not re.fullmatch(prefix + "mp4", film["src"]) or not re.fullmatch(
+                prefix + "webp", film["cover"]
+            ):
+                continue
+        films.append(film)
+    return films
+
+
+def redirect(path):
+    """Preserve old bookmarks without routing video bodies through the Mac."""
+    if LOCAL or not path.startswith(("/media/", "/highlights/")):
+        return None
+    for film in published_films():
+        if path == f"/media/{film['id']}.mp4":
+            return film["src"]
+        if path == f"/highlights/{film['id']}.webp":
+            return film["cover"]
+    return None
+
+
+def recent_matches(archives, limit=12):
+    """Keep a few finished matches per game, even when another game dominates."""
+    rows = []
+    for game, matches in archives.items():
+        played = [
+            m
+            for m in matches
+            if m["latest"] and m["result"] and not m["config"].get("demo")
+        ]
+        for m in sorted(
+            played, key=lambda row: (row["created"], row["id"]), reverse=True
+        )[:limit]:
+            models = m["config"]["models"]
+            rows.append(
+                {
+                    "game": game,
+                    "id": m["id"],
+                    "created": m["created"],
+                    "turns": m["latest"],
+                    "players": [
+                        model.split("|")[-1].split("/")[-1].split(":")[-1]
+                        for model in models.values()
+                    ],
+                }
+            )
+    return sorted(rows, key=lambda row: row["created"], reverse=True)
+
+
+def byte_range(header, length):
+    if header is None:
+        return 0, length - 1
+    match = re.fullmatch(r"bytes=(\d{0,18})-(\d{0,18})", header)
+    if not match or not any(match.groups()):
+        raise ValueError
+    left, right = match.groups()
+    start = int(left) if left else max(0, length - int(right))
+    end = min(length - 1, int(right)) if left and right else length - 1
+    if start > end:
+        raise ValueError
+    return start, end
+
+
+def stream_movie(request, route):
+    try:
+        file = MOVIES[route].open("rb")
+    except OSError:
+        return request.send({}, 404)
+    with file:
+        length = os.fstat(file.fileno()).st_size
+        header = request.headers.get("Range")
+        try:
+            start, end = byte_range(header, length)
+        except ValueError:
+            request.send_response(416)
+            request.send_header("Content-Range", f"bytes */{length}")
+            request.send_header("Content-Length", "0")
+            request.end_headers()
+            return
+        remaining = end - start + 1
+        request.send_response(206 if header else 200)
+        request.send_header("Content-Type", "video/mp4")
+        request.send_header("Accept-Ranges", "bytes")
+        request.send_header("Content-Length", str(remaining))
+        request.send_header("Cache-Control", "public, max-age=3600")
+        if header:
+            request.send_header("Content-Range", f"bytes {start}-{end}/{length}")
+        request.end_headers()
+        if request.command == "HEAD":
+            return
+        file.seek(start)
+        try:
+            while remaining:
+                chunk = file.read(min(remaining, 256 * 1024))
+                if not chunk:
+                    break
+                request.wfile.write(chunk)
+                remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass

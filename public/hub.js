@@ -1,6 +1,8 @@
 import { createProvidersModal, escHtml, shortModelName } from '/shared/providers-modal.js'
 import { matchModelBrand, brandSvg } from './logos.js'
 import { createShowcase } from './hub-scenes.js'
+import { mountGallery } from './hub-gallery.js'
+import { replayLink } from './shared/replay.js'
 
 const modelLogoSvg = (label) => brandSvg(matchModelBrand(label), 'model-logo')
 const byId = (id) => document.getElementById(id)
@@ -24,6 +26,7 @@ const providerModal = createProvidersModal({
 function updateModelPill() {
   const count = Object.keys(summary.models).filter((k) => k.includes('|')).length
   const pill = byId('model-count-pill')
+  pill.hidden = summary.spectator
   pill.textContent = count ? `${count} 个云模型` : '本地模式'
   pill.classList.add('ready')
 }
@@ -66,17 +69,24 @@ function selectGame(index, animate = true) {
   const g = summary.catalog[activeIdx]
   const live = summary.live[g.id] || {}
   const locked = g.status !== 'live' || !g.route
+  const archived = summary.spectator && !live.running && summary.recent?.find(m => m.game === g.id)
+  const demo = g.id === 'bubble' && summary.spectator && !live.running && !live.latest && !archived
   dock.querySelectorAll('.dock-card').forEach((el, i) => {
     el.classList.toggle('active', i === activeIdx)
     el.setAttribute('aria-pressed', String(i === activeIdx))
   })
   alignSelection(animate)
   byId('hero-title').textContent = g.title
-  byId('tele-state').textContent = locked ? '即将推出' : live.running ? '对战进行中' : '已就绪'
+  byId('tele-state').textContent = locked ? '即将推出' : demo ? '本地演示' : live.running ? '对战进行中'
+    : archived ? `最新完赛 #${archived.id}` : summary.spectator ? '暂无比赛' : '已就绪'
   byId('tele-players').textContent = g.players
-  byId('tele-matches').textContent = locked ? '' : `${live.matches || 0} 场`
+  byId('tele-matches').textContent = locked || demo ? '' : `${live.matches || 0} 场`
+  byId('btn-hero-lb').hidden = false
+  byId('btn-hero-lb').textContent = '查看战绩'
   launch.disabled = locked
-  launch.querySelector('span').textContent = locked ? '敬请期待' : live.running ? '进入观战' : '进入游戏'
+  launch.querySelector('span').textContent = locked ? '敬请期待'
+    : demo ? '进入游戏' : archived ? '观看回放' : live.running || summary.spectator ? '进入观战' : '进入游戏'
+  launch.dataset.route = archived ? replayLink(g.id, archived.id) : g.route
   if (animate && !reduced.matches) {
     const details = byId('details')
     details.getAnimations().forEach((a) => a.cancel())
@@ -93,8 +103,7 @@ function selectGame(index, animate = true) {
 
 function launchActive() {
   if (failed) return load()
-  const g = summary.catalog[activeIdx]
-  if (g?.status === 'live' && g.route) location.href = g.route
+  if (!launch.disabled && launch.dataset.route) location.href = launch.dataset.route
 }
 
 const LB_TABS = [
@@ -249,12 +258,22 @@ leaderboard.onclick = (e) => {
   if (e.target === leaderboard || e.target.closest('[data-lb="close"]')) leaderboard.hidden = true
 }
 const stage = byId('hub-stage')
+const gallery = byId('gallery')
+let onScreen = true
+function updateMotion() {
+  showcase.pause(!onScreen || !!currentModal() || !!document.querySelector('dialog[open]'))
+}
+new IntersectionObserver(([entry]) => {
+  onScreen = entry.isIntersecting
+  updateMotion()
+}).observe(byId('visual'))
 let priorFocus
 function currentModal() {
   return document.querySelector('.ar-modal:not([hidden])')
 }
 const modalObserver = new MutationObserver(() => {
   const modal = currentModal()
+  gallery.inert = !!modal
   if (modal) {
     priorFocus = document.activeElement
     stage.inert = true
@@ -263,11 +282,12 @@ const modalObserver = new MutationObserver(() => {
     stage.inert = false
     priorFocus?.focus()
   }
-  showcase.pause(!!modal)
+  updateMotion()
 })
 document.querySelectorAll('.ar-modal').forEach((el) => modalObserver.observe(el, { attributeFilter: ['hidden'] }))
 
 window.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]') || gallery.contains(e.target)) return
   if (currentModal()) {
     if (e.key === 'Escape') {
       leaderboard.hidden = true
@@ -322,6 +342,7 @@ async function load() {
   providerModal.setProfiles(summary.profiles)
   updateModelPill()
   byId('btn-providers').hidden = summary.spectator
+  mountGallery(summary, updateMotion)
   for (const id of ['btn-providers', 'btn-leaderboard', 'btn-hero-lb']) byId(id).disabled = false
   const leader = summary.leaderboard[0]
   if (leader?.wins > 0) {
@@ -334,3 +355,6 @@ async function load() {
 }
 
 load()
+window.addEventListener('pageshow', event => {
+  if (event.persisted) location.reload()
+})

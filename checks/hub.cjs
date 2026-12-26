@@ -71,6 +71,7 @@ async function checkDuel(page) {
   const proc = cp.spawn(process.env.PYTHON || 'python3', ['server.py'], {
     env: {
       ...process.env,
+      ORBIT_OWNER_FILE: path.join(tmp, 'owner.key'),
       ORBIT_DB: path.join(tmp, 'orbit.db'),
       ORBIT_PROFILES: path.join(tmp, 'private', 'profiles.json'),
       ORBIT_PORT: '8776',
@@ -79,7 +80,11 @@ async function checkDuel(page) {
   const b = await chromium.launch({ channel: 'chrome', headless: true })
   try {
     await waitForServer('http://127.0.0.1:8776/api/hub/summary')
-    const page = await b.newPage({ viewport: { width: 1440, height: 900 } })
+    const context = await b.newContext({ viewport: { width: 1440, height: 900 } })
+    const page = await context.newPage()
+    const origin = 'http://127.0.0.1:8776'
+    await page.goto(origin)
+    await require('./owner.cjs')(page, path.join(tmp, 'owner.key'))
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.setDefaultTimeout(6000)
@@ -257,11 +262,51 @@ async function checkDuel(page) {
     await page.setViewportSize({ width: 320, height: 568 })
     assert.ok(await page.locator('.mh-list').evaluate(el => el.scrollWidth <= el.clientWidth))
     await page.click('[data-replay="2"]')
+    await page.waitForURL('**/games/tetris?match=2&replay')
     await page.waitForSelector('#matches-modal', { state: 'hidden' })
     await page.waitForFunction(() => document.querySelector('#turn-label').textContent.startsWith('回合 0 /'))
     await page.setViewportSize({ width: 1440, height: 900 })
 
     await checkDuel(page)
+
+    // A fresh visitor can watch a replay even when it is not the selected match.
+    const selected = await page.request.post(origin + '/api/games/tetris/control', {
+      headers: { Origin: origin }, data: { action: 'select', target: 1 },
+    })
+    assert(selected.ok())
+    const guest = await b.newPage({ viewport: { width: 390, height: 844 } })
+    guest.on('pageerror', e => errors.push(e.message))
+    const writes = []
+    guest.on('request', req => { if (req.method() === 'POST') writes.push(req.url()) })
+    await guest.goto(origin)
+    await guest.waitForSelector('#account')
+    assert(await guest.locator('#btn-providers').isHidden())
+    await guest.waitForSelector('#gallery')
+    const releases = (await (await guest.request.get(origin + '/api/hub/summary')).json()).films
+    const episodes = guest.locator('#episodes button')
+    assert.equal(await episodes.count(), releases.length)
+    for (const [index, film] of releases.entries()) {
+      const { src, cover, chapters, title } = film
+      assert.equal(await episodes.nth(index).locator('img').getAttribute('src'), cover)
+      await episodes.nth(index).click()
+      await guest.waitForFunction(() => document.querySelector('video').currentTime > 0)
+      assert.equal(await guest.getAttribute('#cinema video', 'src'), src)
+      assert.equal(await guest.locator('#chapters button').count(), chapters.length)
+      assert.equal(await guest.textContent('#film-title'), title)
+      await guest.click('#chapters button:last-child')
+      await guest.waitForFunction(t => document.querySelector('video').currentTime > t, chapters.at(-1)[0])
+      await guest.keyboard.press('Escape')
+      await guest.waitForFunction(() => !document.querySelector('video').hasAttribute('src'))
+    }
+    await guest.goto(page.url())
+    await guest.waitForFunction(() => document.querySelector('#scrub').valueAsNumber > 0)
+    await guest.click('#btn-play')
+    assert(await guest.isHidden('#btn-new'))
+    await guest.click('#btn-matches')
+    assert.equal(await guest.locator('[data-resume],[data-select],[data-del]').count(), 0)
+    assert.deepEqual(writes, [])
+    assert.equal((await (await guest.request.get(origin + '/api/games/tetris/status')).json()).id, 1)
+    await guest.close()
 
     // 4. Tank Arena: create match, step 3 turns
     await page.goto('http://127.0.0.1:8776/games/tank')

@@ -1,3 +1,4 @@
+import { replayId, viewing } from '/shared/replay.js'
 import { cuesFor, playCue, silence } from './sound.js'
 import {
   animateCommanders,
@@ -705,12 +706,8 @@ async function poll() {
   try {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
-    statusData = await apiGet('/api/games/tank/status')
+    statusData = viewing(await apiGet('/api/games/tank/status'))
     providerModal.setProfiles(statusData.profiles)
-    if (statusData.spectator) {
-      document.getElementById('btn-providers').hidden = true
-      document.getElementById('btn-new').hidden = true
-    }
     if (statusData.id !== prevId) {
       stopReplay()
       frameCache.clear()
@@ -720,7 +717,7 @@ async function poll() {
       followLive = true
       renderKillfeed()
     }
-    if (!replayTimer && !currentMatch()?.result && statusData.speed) {
+    if (!replayTimer && !statusData.spectator && !currentMatch()?.result && statusData.speed) {
       localSpeed = statusData.speed
     }
     const callsRes = await apiGet(`/api/games/tank/calls?id=${statusData.id}&after=${lastSeq}`)
@@ -729,11 +726,15 @@ async function poll() {
       lastSeq = callsRes.rows[callsRes.rows.length - 1].seq
     }
     const latest = currentMatch()?.latest || 0
-    if (followLive) {
+    if (replayId !== null && followLive) {
+      viewTurn = 0
+      await ensureFrame(0)
+      await startReplay()
+    } else if (followLive) {
       const advanced = latest > prevLatest && statusData.id === prevId
       viewTurn = latest
       await ensureFrame(viewTurn, advanced)
-    } else {
+    } else if (!replayTimer) {
       renderRail()
       updateFooter()
     }
@@ -1248,6 +1249,6 @@ requestAnimationFrame(raf)
 async function schedulePoll() {
   await poll()
   clearTimeout(pollTimer)
-  pollTimer = setTimeout(schedulePoll, statusData.busy ? 350 : 750)
+  if (replayId === null || !activeFrame) pollTimer = setTimeout(schedulePoll, statusData.busy ? 350 : 750)
 }
 schedulePoll()

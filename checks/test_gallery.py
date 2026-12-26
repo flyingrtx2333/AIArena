@@ -1,0 +1,436 @@
+"""Exercise the real access boundary and media endpoint without making AI calls."""
+
+import http.client
+import json
+import os
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import owner
+from games import gallery
+
+
+class Gallery(unittest.TestCase):
+    def test_cdn_catalog_and_legacy_urls(self):
+        with patch.object(gallery, "LOCAL", False):
+            films = gallery.published_films()
+            by_id = {f["id"]: f for f in films}
+            self.assertEqual(by_id["tetris-17-21"]["title"], "谁是最强的国产模型")
+            self.assertEqual(by_id["tetris-17-21"]["chapters"][-1][1], "最终擂主")
+            for film in films:
+                slug = film["id"]
+                self.assertTrue(film["src"].startswith(gallery.CDN + "/"))
+                self.assertTrue(film["cover"].startswith(gallery.CDN + "/"))
+                self.assertEqual(gallery.redirect(f"/media/{slug}.mp4"), film["src"])
+                self.assertEqual(gallery.redirect(f"/highlights/{slug}.webp"), film["cover"])
+            self.assertIsNone(gallery.redirect("/media/other.mp4"))
+            with tempfile.TemporaryDirectory() as directory:
+                catalog = Path(directory) / "catalog.json"
+                catalog.write_text(json.dumps([dict(films[0], src="https://other.example/video.mp4")]))
+                with patch.object(gallery, "CATALOG", catalog):
+                    self.assertEqual(gallery.published_films(), [])
+
+    def test_recent(self):
+        def match(i, done=True, demo=False):
+            return {
+                "id": i,
+                "created": i,
+                "result": done,
+                "latest": 5,
+                "config": {"models": {"A": "test|models/gpt-6-luna"}, "demo": demo},
+            }
+
+        recent = gallery.recent_matches(
+            {
+                "tetris": [match(9, False), match(8, demo=True), match(1), match(6)],
+                "tank": [match(2)],
+            },
+            limit=1,
+        )
+        self.assertEqual([m["id"] for m in recent], [6, 2])
+        self.assertEqual(recent[0]["players"], ["gpt-6-luna"])
+
+
+class Credentials(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "owner"
+        self.account = owner.Account(self.path)
+        self.access = owner.Access(self.account, 8770)
+        self.auth = {"username": "arena", "password": self.account.initial}
+        self.req = SimpleNamespace(
+            headers={"Host": "macmini.local:8770"},
+            server=SimpleNamespace(server_address=("127.0.0.1", 8770)),
+            client_address=("127.0.0.1", 12345),
+        )
+
+    def test_login_limits(self):
+        login = self.access.authenticate
+        with patch("owner.time.monotonic", return_value=0):
+            for i in range(5):
+                self.req.headers["X-Real-IP"] = f"192.0.2.{i}"
+                self.assertEqual(login(self.req, {"password": "wrong"})[0], 401)
+            self.assertEqual(login(self.req, self.auth)[0], 429)
+        with patch("owner.time.monotonic", return_value=61):
+            self.assertEqual(login(self.req, self.auth)[0], 200)
+        with self.account.verifying:
+            self.assertEqual(login(self.req, self.auth)[0], 429)
+
+    def test_expiry_and_read_only_network(self):
+        req = self.req
+        access = self.access
+        with patch("owner.time.time", return_value=1):
+            req.headers["Cookie"] = access.authenticate(req, self.auth)[2].split(";")[0]
+            self.assertEqual(access.role(req), "spectator")
+            self.assertTrue(access.profile(req)["setup"])
+        with patch("owner.time.time", return_value=601):
+            self.assertIsNone(access.profile(req))
+        self.account.update("站长", secrets.token_urlsafe())
+        with patch("owner.time.time", return_value=1):
+            req.headers["Cookie"] = access.header(
+                *self.account.issue(access.cookie)
+            ).split(";")[0]
+            self.assertEqual(access.role(req), "owner")
+        with patch("owner.time.time", return_value=1 + owner.SESSION_TTL):
+            self.assertEqual(access.role(req), "spectator")
+        req.server.server_address = ("192.168.1.2", 8770)
+        req.client_address = ("192.168.1.3", 12345)
+        self.assertEqual(access.audience(req), "spectator")
+
+    def test_session_persists_across_restart(self):
+        req = self.req
+        self.account.update("站长", secrets.token_urlsafe())
+        token, lifetime = self.account.issue(self.access.cookie)
+        self.assertEqual(lifetime, owner.SESSION_TTL)
+        cookie = self.access.header(token, lifetime).split(";")[0]
+        req.headers["Cookie"] = cookie
+        sessions_file = self.account.sessions_file
+        self.assertTrue(sessions_file.exists())
+        self.assertEqual(sessions_file.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(token, sessions_file.read_text(encoding="utf-8"))
+
+        restarted = owner.Account(self.path)
+        restarted_access = owner.Access(restarted, 8770)
+        self.assertEqual(restarted_access.role(req), "owner")
+
+        restarted_access.logout(req)
+        self.assertFalse(sessions_file.exists())
+        after_logout = owner.Access(owner.Account(self.path), 8770)
+        self.assertEqual(after_logout.role(req), "spectator")
+
+        token2, lifetime2 = restarted.issue(self.access.cookie)
+        req.headers["Cookie"] = self.access.header(token2, lifetime2).split(";")[0]
+        self.assertTrue(sessions_file.exists())
+        restarted.update("站长", secrets.token_urlsafe())
+        self.assertFalse(sessions_file.exists())
+        after_reset = owner.Access(owner.Account(self.path), 8770)
+        self.assertEqual(after_reset.role(req), "spectator")
+
+    def test_credentials_at_rest(self):
+        initial = self.account.initial_file
+        self.assertEqual(initial.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.account.initial, owner.Account(self.path).initial)
+        initial.chmod(0o644)
+        with self.assertRaises(ValueError):
+            owner.Account(self.path)
+        initial.chmod(0o600)
+        password = secrets.token_urlsafe()
+        self.account.update("站长", password)
+        self.assertFalse(initial.exists())
+        record = self.account.path
+        self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(password, record.read_text())
+        self.assertTrue(owner.Account(self.path).verify("站长", password))
+        record.chmod(0o644)
+        with self.assertRaises(ValueError):
+            owner.Account(self.path)
+
+    def test_failed_save_keeps_old_credentials(self):
+        with patch("owner.os.replace", side_effect=OSError()), self.assertRaises(OSError):
+            self.account.update("other", secrets.token_urlsafe())
+        self.assertTrue(self.account.verify(**self.auth))
+        self.assertEqual(list(self.path.parent.iterdir()), [self.account.initial_file])
+
+
+class ViewerHTTP(unittest.TestCase):
+    def start(self, public="", *, tunnel=False):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.port = s.getsockname()[1]
+            if tunnel:
+                with socket.socket() as edge:
+                    edge.bind(("127.0.0.1", 0))
+                    self.edge_port = edge.getsockname()[1]
+        self.host = (public if not tunnel else "") or f"127.0.0.1:{self.port}"
+        self.origin = ("https://" if public and not tunnel else "http://") + self.host
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        movie = folder / "sample.mp4"
+        movie.write_bytes(b"1234567890")
+        self.second_movie = folder / "second.mp4"
+        key = folder / "key"
+        self.edge_file = folder / "edge"
+        env = {
+            **os.environ,
+            "ORBIT_PORT": str(self.port),
+            "ORBIT_DB": str(folder / "test.sqlite"),
+            "ORBIT_TETRIS_DB": str(folder / "tetris.db"),
+            "ORBIT_TANK_DB": str(folder / "tank.db"),
+            "ORBIT_MAFIA_DB": str(folder / "mafia.db"),
+            "ORBIT_PROFILES": str(folder / "empty"),
+            "ORBIT_PUBLIC_HOST": public,
+            "ORBIT_EDGE_PORT": str(self.edge_port) if tunnel else "",
+            "ORBIT_EDGE_FILE": str(self.edge_file),
+            "ORBIT_OWNER_FILE": str(key),
+            "ORBIT_HIGHLIGHT": str(movie),
+            "ORBIT_HIGHLIGHT_2": str(self.second_movie),
+        }
+        proc = subprocess.Popen(
+            [sys.executable, "server.py"], env=env, stdout=subprocess.DEVNULL
+        )
+        self.addCleanup(proc.wait, 5)
+        self.addCleanup(proc.terminate)
+        for _ in range(80):
+            try:
+                self.assertEqual(self.request("/api/hub/summary")[0], 200)
+                self.key = key.with_suffix(".initial").read_text().strip()
+                self.auth = {"username": "arena", "password": self.key}
+                self.credentials = {
+                    "username": "新站长",
+                    "password": secrets.token_urlsafe(),
+                }
+                return
+            except OSError:
+                time.sleep(0.05)
+        self.fail("server startup")
+
+    def request(self, url, body=None, *, cookie="", headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(
+                "GET" if body is None else "POST",
+                url,
+                None if body is None else json.dumps(body),
+                {
+                    "Host": self.host,
+                    "Origin": self.origin,
+                    "Content-Type": "application/json",
+                    "Cookie": cookie,
+                    **(headers or {}),
+                },
+            )
+            res = conn.getresponse()
+            return res.status, res.headers, res.read()
+        finally:
+            conn.close()
+
+    def provision(self):
+        code, headers, data = self.request("/api/login", self.auth)
+        self.assertEqual(code, 200)
+        self.assertTrue(json.loads(data)["setup"])
+        temporary = headers["Set-Cookie"].split(";")[0]
+        self.assertEqual(
+            self.request("/api/control", {"action": "pause"}, cookie=temporary)[0], 403
+        )
+        change = {
+            "username": self.credentials["username"],
+            "password": self.key,
+            "new_password": self.credentials["password"],
+        }
+        code, headers, data = self.request("/api/account", change, cookie=temporary)
+        self.assertEqual(code, 200)
+        self.assertFalse(json.loads(data)["setup"])
+        self.assertIsNone(
+            json.loads(self.request("/api/hub/summary", cookie=temporary)[2])["account"]
+        )
+        return headers["Set-Cookie"].split(";")[0]
+
+    def test_change(self):
+        self.start()
+        self.assertIsNone(json.loads(self.request("/api/hub/summary")[2])["account"])
+        self.assertEqual(self.request("/api/account", self.auth)[0], 403)
+        self.assertEqual(self.request("/api/login", {"key": self.key})[0], 401)
+        cookie = self.provision()
+        self.assertEqual(self.request("/api/login", self.auth)[0], 401)
+        name_only = {**self.credentials, "username": "另一个账号"}
+        self.assertEqual(
+            self.request(
+                "/api/account",
+                name_only,
+                cookie=cookie,
+                headers={"Origin": "https://other.test"},
+            )[0],
+            403,
+        )
+        self.assertEqual(
+            self.request(
+                "/api/account", {**name_only, "password": "wrong"}, cookie=cookie
+            )[0],
+            401,
+        )
+        for weak in ("short", "12345678901234567890", "aaaaaaaaaaaaaaaaaaaa"):
+            self.assertEqual(
+                self.request(
+                    "/api/account", {**name_only, "new_password": weak}, cookie=cookie
+                )[0],
+                400,
+            )
+        code, h, _ = self.request("/api/account", name_only, cookie=cookie)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.request("/api/account", name_only, cookie=cookie)[0], 403)
+        self.assertEqual(self.request("/api/login", self.credentials)[0], 401)
+        self.assertEqual(self.request("/api/login", name_only)[0], 200)
+        cookie = h["Set-Cookie"].split(";")[0]
+        new = secrets.token_urlsafe()
+        self.assertEqual(
+            self.request(
+                "/api/account", {**name_only, "new_password": new}, cookie=cookie
+            )[0],
+            200,
+        )
+        self.assertEqual(self.request("/api/login", name_only)[0], 401)
+        self.assertEqual(
+            self.request("/api/login", {**name_only, "password": new})[0], 200
+        )
+
+    def test_controls(self):
+        self.start()
+        for route in [
+            "control",
+            "providers",
+            "games/tetris/control",
+            "games/tank/control",
+            "games/mafia/control",
+            "games/bubble/control",
+        ]:
+            self.assertEqual(self.request("/api/" + route, {"action": "new"})[0], 403)
+        for route in [
+            "hub/summary",
+            "status",
+            "games/tetris/status",
+            "games/mafia/status",
+            "games/bubble/status",
+            "games/tank/status",
+        ]:
+            data = json.loads(self.request("/api/" + route)[2])
+            self.assertTrue(data["spectator"])
+            self.assertFalse(data["profiles"])
+        self.assertEqual(self.request("/api/login", {"key": "bad"})[0], 401)
+        cookie = self.provision()
+        url = "/api/games/tetris/control"
+        self.assertEqual(self.request(url, {"action": "pause"}, cookie=cookie)[0], 200)
+        self.assertEqual(
+            self.request(
+                url,
+                {"action": "pause"},
+                cookie=cookie,
+                headers={"Origin": "https://other.test"},
+            )[0],
+            403,
+        )
+        self.assertEqual(self.request("/api/logout", {}, cookie=cookie)[0], 200)
+        self.assertEqual(self.request(url, {"action": "pause"}, cookie=cookie)[0], 403)
+
+    def test_separate_tunnel(self):
+        self.start("arena.example", tunnel=True)
+        route = "/api/hub/summary"
+        private = self.provision()
+        local = self.port, self.host, self.origin
+        self.assertFalse(
+            json.loads(self.request(route, cookie=private)[2])["spectator"]
+        )
+        self.port = self.edge_port
+        self.host, self.origin = "arena.example", "https://arena.example"
+        self.assertEqual(self.request(route)[0], 403)
+        self.assertEqual(self.request("/api/login", self.auth)[0], 403)
+        headers = {"X-Arena-Edge": self.edge_file.read_text().strip()}
+        self.assertEqual(
+            self.request(route, headers={**headers, "Host": "wrong"})[0], 403
+        )
+        forged = "__Host-arena=" + private.split("=", 1)[1].split(";")[0]
+        guest = json.loads(self.request(route, headers=headers, cookie=forged)[2])
+        self.assertTrue(guest["spectator"] and guest["can_login"])
+        code, response, _ = self.request(
+            "/api/login", self.credentials, headers=headers
+        )
+        self.assertEqual(code, 200)
+        cookie = response["Set-Cookie"].split(";")[0]
+        self.assertEqual(self.request(route, cookie=cookie)[0], 403)
+        self.assertFalse(
+            json.loads(self.request(route, headers=headers, cookie=cookie)[2])[
+                "spectator"
+            ]
+        )
+
+        self.assertEqual(
+            self.request(
+                "/api/account",
+                {**self.credentials, "new_password": secrets.token_urlsafe()},
+                cookie=cookie,
+                headers=headers,
+            )[0],
+            200,
+        )
+        self.port, self.host, self.origin = local
+        self.assertTrue(json.loads(self.request(route, cookie=private)[2])["spectator"])
+
+    def test_published_episodes(self):
+        self.start("arena.example")
+        first, second = gallery.MOVIE_ROUTE, "/media/tetris-17-21.mp4"
+
+        def summary():
+            return json.loads(self.request("/api/hub/summary")[2])
+
+        self.assertEqual(summary()["highlights"], [first])
+        self.assertEqual(self.request(second)[0], 404)
+        self.second_movie.write_bytes(b"abcdef")
+        self.assertEqual(summary()["highlights"], [second, first])
+        self.assertEqual(summary()["highlight"], first)
+        code, headers, body = self.request(second, headers={"Range": "bytes=1-3"})
+        self.assertEqual((code, headers["Content-Range"], body), (206, "bytes 1-3/6", b"bcd"))
+        self.assertEqual(self.request("/media/second.mp4")[0], 404)
+        self.second_movie.with_name("sample.mp4").unlink()
+        self.assertEqual(summary()["highlights"], [second])
+        self.assertIsNone(summary()["highlight"])
+        self.second_movie.unlink()
+        self.assertEqual(summary()["highlights"], [])
+
+    def test_public_host_and_video(self):
+        self.start("arena.example")
+        self.assertEqual(
+            self.request("/", headers={"Host": f"127.0.0.1:{self.port}"})[0], 403
+        )
+        self.assertEqual(
+            self.request(
+                "/api/login",
+                self.auth,
+                headers={"Origin": "http://arena.example"},
+            )[0],
+            403,
+        )
+        code, headers, _ = self.request("/api/login", self.auth)
+        self.assertEqual(code, 200)
+        for field in ["__Host-", "HttpOnly", "SameSite=Strict", "Secure"]:
+            self.assertIn(field, headers["Set-Cookie"])
+        for ranges, expected in [
+            ("bytes=1-3", b"234"),
+            ("bytes=7-", b"890"),
+            ("bytes=-2", b"90"),
+        ]:
+            code, h, body = self.request(gallery.MOVIE_ROUTE, headers={"Range": ranges})
+            self.assertEqual((code, body), (206, expected))
+            self.assertEqual(h["Content-Length"], str(len(body)))
+        self.assertEqual(
+            self.request(gallery.MOVIE_ROUTE, headers={"Range": "bytes=10-"})[0], 416
+        )
+        self.assertEqual(self.request("/media/sample.mp4")[0], 404)

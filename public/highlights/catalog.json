@@ -1,0 +1,78 @@
+[
+  {
+    "id": "tetris-17-21",
+    "game": "俄罗斯方块",
+    "episode": "第二期",
+    "title": "谁是最强的国产模型",
+    "duration": 182,
+    "chapters": [
+      [
+        0.0,
+        "Doubao Seed 2.2 Turbo 261215",
+        "DeepSeek V4.1 Flash 1214"
+      ],
+      [
+        30.433333,
+        "Doubao Seed 2.2 Turbo 261215",
+        "HY4 Flash"
+      ],
+      [
+        65.333333,
+        "Qwen4-35B-A3B",
+        "HY4 Flash"
+      ],
+      [
+        98.6,
+        "Kimi K3.1 Pro",
+        "HY4 Flash"
+      ],
+      [
+        138.7,
+        "GLM-5.4",
+        "HY4 Flash"
+      ],
+      [
+        177.366667,
+        "最终擂主"
+      ]
+    ],
+    "src": "https://arena-cdn.flyingrtx.com/tetris-17-21/e4af783935e0e2ce186e.mp4",
+    "cover": "https://arena-cdn.flyingrtx.com/tetris-17-21/6217b39defe066dc9725.webp"
+  },
+  {
+    "id": "tetris-01-05",
+    "game": "俄罗斯方块",
+    "episode": "第一期",
+    "title": "GPT · Gemini · GLM",
+    "duration": 186,
+    "chapters": [
+      [
+        0.0,
+        "GPT-6.1 Terra",
+        "Gemini 3.5 Flash Lite"
+      ],
+      [
+        31.4,
+        "Gemini 3.5 Flash Lite",
+        "GLM-5.4"
+      ],
+      [
+        68.033333,
+        "GPT-6 Luna",
+        "GLM-5.4"
+      ],
+      [
+        106.0,
+        "GPT-6.2 Sol",
+        "GLM-5.4"
+      ],
+      [
+        145.866667,
+        "Gemini 4 Helium",
+        "GLM-5.4"
+      ]
+    ],
+    "src": "https://arena-cdn.flyingrtx.com/tetris-01-05/903930aa4b75580aa5c2.mp4",
+    "cover": "https://arena-cdn.flyingrtx.com/tetris-01-05/3ff0623bf83819becf59.webp"
+  }
+]

@@ -103,7 +103,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     const max = isMafia ? m.config.max_days || 8 : m.config.max_turns || (blocks ? 120 : 80)
     const progress = isMafia ? Math.min(m.day, max) : m.latest
     const result = m.result || (playing ? '进行中' : m.latest ? '已暂停' : '未开始')
-    const canReplay = m.latest > 0 && (isMafia || game === 'bubble' || active || !spectator)
+    const canReplay = m.latest > 0
     const locked = (isMafia || game === 'bubble') && (running || deciding)
     const resume = !spectator && !m.result && !playing && !locked
     const primary = resume ? 'resume' : canReplay ? 'replay' : ''
@@ -245,7 +245,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     const key = ['del', 'select', 'replay', 'resume'].find((k) => btn.dataset[k])
     if (!key) return
     const target = Number(btn.dataset[key])
-    if ((isMafia || game === 'bubble') && key === 'replay') {
+    if (key === 'replay') {
       location.href = replayLink(game, target)
       return
     }

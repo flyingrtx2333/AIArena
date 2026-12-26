@@ -1,4 +1,4 @@
-// Real local server, disposable archives. No provider calls.
+// Real local server, disposable account and archives. No provider calls.
 const { chromium } = require('playwright')
 const assert = require('node:assert/strict')
 const cp = require('node:child_process')
@@ -71,10 +71,11 @@ async function checkCast(page, capture) {
 async function run() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-island-'))
   const port = await freePort(), url = 'http://127.0.0.1:' + port
+  const key = path.join(tmp, 'owner')
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ORBIT_')))
   const server = cp.spawn(process.env.PYTHON || 'python3', ['server.py'], {
     env: { ...env, ORBIT_DB: path.join(tmp, 'db'), ORBIT_PORT: String(port),
-      ORBIT_PROFILES: path.join(tmp, 'profiles') },
+      ORBIT_PROFILES: path.join(tmp, 'profiles'), ORBIT_OWNER_FILE: key },
   })
   let browser
   try {
@@ -98,6 +99,7 @@ async function run() {
       await page.waitForTimeout(100)
     }
     await page.goto(url)
+    await require('./owner.cjs')(page, key)
     await page.click('[data-game="bubble"]')
     await page.waitForTimeout(800)
     await capture('island-hub')
@@ -143,10 +145,10 @@ async function run() {
     assert(Object.values(opening.state.players).every(p => p.alive && p.crates > 0))
     assert(Object.values(final.summary).some(p => p.kills > 0))
     const hub = await summary()
-    assert.equal(hub.live.bubble.latest, final.latest)
+    assert(hub.recent.some(m => m.game === 'bubble' && m.id === final.id))
     assert(hub.leaderboard.some(r => r.matches_breakdown.bubble === 4))
     const { rows } = await (await fetch(url + '/api/games/bubble/calls?id=' + final.id)).json()
-    assert(rows.length > 30 && rows.every(r => r.model === 'local'))
+    assert(rows.length > 30 && rows.every(r => !('thought' in r || 'response' in r)))
     await page.click('#btn-matches')
     await page.waitForSelector('.mh-match.is-current')
     await page.click('.mh-match.is-current .mh-replay')
