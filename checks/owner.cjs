@@ -15,5 +15,5 @@ module.exports = async function signIn(page, file) {
     await page.fill('#confirm-password', password)
     await page.click('#login [type=submit]')
   }
-  await page.waitForSelector('#btn-providers:visible')
+  await page.waitForSelector('#model-count-pill.ready:not([hidden])', { state: 'attached' })
 }

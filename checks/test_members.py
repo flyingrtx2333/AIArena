@@ -1,0 +1,253 @@
+"""Isolated player sessions, mail controls and user management."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import members
+import owner
+
+EMAIL = "summer@example.test"
+PASS = "Royal sand and clouds 123"
+NEW = "Tangerines and quinces 345"
+SMTP = {
+    "host": "smtp.example.test",
+    "port": 465,
+    "user": "test-user",
+    "sender": "arena@example.test",
+    "secret": "fixture-only",
+    "daily": 50,
+}
+
+
+class MembersTest(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.base = Path(root.name) / "owner"
+        self.access = owner.Access(owner.Account(self.base), 18770)
+        self.req = self.client()
+        self.api = members.Members(self.base)
+        self.addCleanup(self.api.db.close)
+        self.api.mail.save(SMTP)
+        self.mailer = patch("smtplib.SMTP_SSL").start()
+        self.addCleanup(patch.stopall)
+
+    def client(self):
+        return SimpleNamespace(
+            headers={"Host": "127.0.0.1:18770"},
+            client_address=("127.0.0.1", 123),
+            server=SimpleNamespace(
+                server_address=("127.0.0.1", 18770), access=self.access
+            ),
+        )
+
+    def action(self, action, req=None, **data):
+        return self.api.request(self.access, req or self.req, action, data)
+
+    def apply(self, action, req=None, **data):
+        req = req or self.req
+        status, result, cookie = self.action(action, req, **data)
+        self.assertEqual(status, 200, result)
+        if cookie:
+            self.assertIn("HttpOnly", cookie)
+            req.headers["Cookie"] = cookie.split(";")[0]
+        return result
+
+    def code(self, purpose="register", email=EMAIL, req=None):
+        result = self.apply("code", req, purpose=purpose, email=email)
+        message = (
+            self.mailer.return_value.__enter__.return_value.send_message.call_args.args[
+                0
+            ]
+        )
+        self.assertEqual(str(message["To"]), email)
+        code = message.get_content().split("验证码  ")[1][:6]
+        self.assertTrue(code.isdigit())
+        self.assertNotIn(code, json.dumps(result))
+        return code
+
+    def register(self):
+        self.apply(
+            "register",
+            email=EMAIL.upper(),
+            name="听雪",
+            new_password=PASS,
+            code=self.code(),
+        )
+        return self.me()
+
+    def me(self, req=None):
+        return self.api.profile(self.access, req or self.req)
+
+    def test_registration_session_storage_and_scope(self):
+        profile = self.register()
+        self.assertEqual(profile["email"], EMAIL)
+        self.assertEqual(self.access.role(self.req), "spectator")
+        for action in ("smtp", "smtp-save", "smtp-test"):
+            self.assertEqual(self.action(action, **SMTP)[0], 403)
+        for name in ("members.sqlite3", "members.key", "smtp.json"):
+            path = self.base.with_suffix("." + name)
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+        cookie = self.req.headers["Cookie"]
+        store = self.base.with_suffix(".members.sqlite3").read_bytes()
+        for value in (PASS, cookie.split("=")[1], SMTP["secret"]):
+            self.assertNotIn(value.encode(), store)
+        other = owner.Access(self.access.account, 17770, "example.test")
+        foreign = self.client()
+        foreign.headers.update(
+            Host=other.host, Cookie=other.cookie + "=" + cookie.split("=")[1]
+        )
+        self.assertIsNone(self.api.profile(other, foreign))
+        self.apply("profile", name="月光", avatar="gemini")
+        again = members.Members(self.base)
+        self.addCleanup(again.db.close)
+        restored = again.profile(self.access, self.req)
+        self.assertEqual(restored["avatar"], "gemini")
+        self.assertEqual(restored["name"], "月光")
+        self.api.logout(self.access, self.req)
+        self.assertIsNone(self.me())
+        self.assertEqual(self.action("login", email=EMAIL, password="wrong")[0], 401)
+        self.assertEqual(
+            self.action("login", email="absent@example.test", password=PASS)[0], 401
+        )
+
+    def test_codes_expire_lock_out_and_cannot_replay(self):
+        code = self.code()
+        with self.assertRaises(members.Limit):
+            self.code()
+        with self.assertRaises(ValueError):
+            self.apply("reset", email=EMAIL, new_password=NEW, code=code)
+        for _ in range(5):
+            with self.assertRaisesRegex(ValueError, "验证码"):
+                self.api._consume(EMAIL, "register", "", "wrong")
+        with self.assertRaises(ValueError):
+            self.api._consume(EMAIL, "register", "", code)
+        with patch("members.time.time", return_value=2000000000):
+            code = self.code()
+        with patch("members.time.time", return_value=2000000301):
+            with self.assertRaises(ValueError):
+                self.api._consume(EMAIL, "register", "", code)
+            code = self.code()
+            self.api._consume(EMAIL, "register", "", code)
+            with self.assertRaises(ValueError):
+                self.api._consume(EMAIL, "register", "", code)
+
+    def test_change_password_email_and_reset(self):
+        pid = self.register()["id"]
+        other = self.client()
+
+        def login(mail, password):
+            self.apply("login", other, email=mail, password=password)
+            self.assertEqual(self.me(other)["id"], pid)
+
+        login(EMAIL, PASS)
+        self.assertEqual(self.me()["devices"], 2)
+        self.assertEqual(
+            self.action("password", password="wrong", new_password=NEW)[0], 401
+        )
+        self.apply("password", password=PASS, new_password=NEW)
+        self.assertIsNone(self.me(other))
+        login(EMAIL, NEW)
+        new = "new@example.test"
+        code = self.code("email", new)
+        with self.assertRaises(ValueError):
+            self.api._consume(new, "email", "different", code)
+        self.apply("email", email=new, code=code, password=NEW)
+        self.assertIsNone(self.me(other))
+        self.assertEqual(self.me()["email"], new)
+        with patch("members.time.time", return_value=2000000000):
+            code = self.code("reset", new, other)
+            self.apply("reset", other, email=new, new_password=PASS, code=code)
+            self.assertIsNone(self.me(other))
+            self.assertIsNone(self.me())
+            self.assertEqual(self.action("login", email=new, password=NEW)[0], 401)
+            login(new, PASS)
+            self.apply("logout-all", other)
+            self.assertIsNone(self.me(other))
+
+    def test_mail_configuration_and_status(self):
+        self.api.mail.config = {}
+        self.assertEqual(self.action("code", email=EMAIL, purpose="register")[0], 503)
+        with self.assertRaises(ValueError):
+            self.api.mail.save(dict(SMTP, secret=""))
+        self.api.mail.save(dict(SMTP, daily=2))
+        self.api.mail.save(dict(SMTP, daily=2, secret=""))
+        with self.assertRaises(ValueError):
+            self.api.mail.save(dict(SMTP, secret="", host="other.example.test"))
+        self.mailer.side_effect = OSError("local failure")
+        status, data, _ = self.action("code", email=EMAIL, purpose="register")
+        self.assertEqual(status, 503)
+        self.assertNotIn("local failure", str(data))
+        self.assertEqual(
+            self.api.db.execute("SELECT count(*) FROM codes").fetchone()[0], 0
+        )
+        self.mailer.side_effect = None
+        self.code(email="b@example.test")
+        with self.assertRaisesRegex(members.Limit, "今日"):
+            self.code(email="c@example.test")
+        dash = self.api.dashboard()
+        self.assertEqual(dash["today"], 2)
+        self.assertEqual([r["status"] for r in dash["recent"]], ["accepted", "failed"])
+        self.assertNotIn(SMTP["secret"], str(dash))
+        self.assertNotIn(EMAIL, str(dash))
+
+    def test_starttls_and_invalid_address(self):
+        self.api.mail.save(dict(SMTP, port=587))
+        with patch("smtplib.SMTP") as plain:
+            for mail in ["malformed", "a@host", "a@xyz.test\r\nCc: b@xyz.test"]:
+                with self.assertRaises(ValueError):
+                    self.action("code", email=mail, purpose="register")
+            plain.assert_not_called()
+            self.apply("code", email=EMAIL, purpose="register")
+            conn = plain.return_value.__enter__.return_value
+            self.assertEqual(
+                [item[0] for item in conn.method_calls],
+                ["starttls", "login", "send_message"],
+            )
+            self.assertTrue(conn.starttls.call_args.kwargs["context"].check_hostname)
+
+    def test_owner_user_management(self):
+        player = self.register()
+        admin = self.client()
+        self.assertEqual(self.action("users", admin)[0], 403)
+        self.assertEqual(self.action("users", operation="suspend", id=player["id"])[0], 403)
+
+        def issue_owner():
+            token, _ = self.access.account.issue(self.access.cookie)
+            admin.headers["Cookie"] = f"{self.access.cookie}={token}"
+
+        issue_owner()
+        self.assertEqual(self.action("users", admin)[0], 403)  # Setup incomplete.
+        self.access.account.update("manager", NEW)
+        issue_owner()
+        result = self.apply("users", admin, query=EMAIL.upper(), state="signedIn")
+        self.assertEqual((result["found"], result["signedIn"], result["sessions"]), (1, 1, 1))
+        self.assertNotIn(EMAIL, json.dumps(result))
+        self.assertEqual(
+            set(result["users"][0]), {"id", "name", "avatar", "email", "created", "suspended", "devices"}
+        )
+        self.apply("users", admin, operation="revoke", id=player["id"])
+        self.assertIsNone(self.me())
+        self.apply("login", email=EMAIL, password=PASS)
+        self.apply("users", admin, operation="suspend", id=player["id"])
+        self.assertIsNone(self.me())
+        self.assertEqual(self.apply("users", admin, state="suspended")["found"], 1)
+        with self.assertRaisesRegex(ValueError, "停用"):
+            self.apply("login", email=EMAIL, password=PASS)
+        self.apply("users", admin, operation="enable", id=player["id"])
+        self.assertIsNone(self.me())  # A revoked session cannot be restored.
+        self.apply("login", email=EMAIL, password=PASS)
+        self.assertEqual(self.me()["id"], player["id"])
+
+    def test_login_throttling(self):
+        with patch("owner.derive", return_value=b"invalid"):
+            for _ in range(10):
+                self.assertEqual(
+                    self.action("login", email=EMAIL, password="wrong")[0], 401
+                )
+            with self.assertRaises(members.Limit):
+                self.action("login", email=EMAIL, password="wrong")

@@ -8,6 +8,7 @@
     <title>AI Arena · 智核竞技场</title>
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/hub.css" />
+    <link rel="stylesheet" href="/shared/account.css" />
   </head>
   <body>
     <div class="hub-stage" id="hub-stage">
@@ -36,19 +37,11 @@
             </svg>
             <span>总排行榜</span>
           </button>
-          <button id="btn-providers" aria-label="模型中心" aria-haspopup="dialog" hidden disabled>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M2 6h5m4 0h11M2 17h11m4 0h5" />
-              <circle cx="9" cy="6" r="2.3" />
-              <circle cx="15" cy="17" r="2.3" />
-            </svg>
-            <span>模型中心</span>
-          </button>
-          <button id="account" aria-label="站主登录" aria-haspopup="dialog" hidden>
+          <button id="account" aria-label="登录 / 注册" aria-haspopup="dialog" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="7.5" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/>
             </svg>
-            <span>站主登录</span>
+            <span>登录 / 注册</span>
           </button>
         </nav>
       </header>
@@ -107,40 +100,14 @@
       </aside>
     </dialog>
     <dialog id="login" aria-labelledby="login-title">
-      <form method="post">
-        <div class="section-heading">
-          <h2 id="login-title">站主登录</h2>
-          <button type="button" class="dismiss" aria-label="关闭">×</button>
-        </div>
-        <label for="login-name">账号名</label>
-        <input id="login-name" name="username" autocomplete="username" autocapitalize="none"
-               spellcheck="false" maxlength="64" required autofocus />
-        <div id="current-field">
-          <label id="password-label" for="login-password">密码</label>
-          <div class="password-field">
-            <input id="login-password" type="password" name="password" autocomplete="current-password" required />
-            <button type="button" id="reveal" aria-label="显示密码" aria-pressed="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
-                <circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-        <fieldset hidden disabled id="change-password">
-          <label for="new-password">新密码 <span id="password-hint">留空则不修改</span></label>
-          <input id="new-password" type="password" name="new_password" autocomplete="new-password"
-                 placeholder="15 至 128 个字符" minlength="15" maxlength="256" />
-          <div id="confirm-field" hidden>
-            <label for="confirm-password">确认新密码</label>
-            <input id="confirm-password" type="password" autocomplete="new-password" />
-          </div>
-        </fieldset>
-        <p role="alert" hidden></p>
-        <p role="status" hidden></p>
-        <button type="submit">登录</button>
-        <button type="button" id="logout" hidden>退出登录</button>
-      </form>
+      <div class="section-heading">
+        <img src="/mark.svg" width="28" height="28" alt="">
+        <h2 id="login-title">登录</h2>
+        <button type="button" class="dismiss" aria-label="关闭">×</button>
+      </div>
+      <div id="account-content"></div>
+      <p id="account-error" role="alert" hidden></p>
+      <p id="account-ok" role="status" hidden></p>
     </dialog>
     <div class="ar-modal" id="lb-modal" hidden role="dialog" aria-modal="true" aria-label="总排行榜">
       <div class="ar-modal-card wide">

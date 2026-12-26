@@ -16,6 +16,7 @@ export function normalizeCall(row) {
   const output = known(row.output) ? row.output : null
   const cached = known(row.cached) && input !== null && row.cached <= input ? row.cached : null
   const missing = input === null || output === null
+  const cost = charge(row).cost
   const total = !missing
     ? input + output
     : known(row.reported_total)
@@ -33,7 +34,10 @@ export function normalizeCall(row) {
     cached,
     missing,
     total,
-    cost: charge(row).cost,
+    cost,
+    // Zero-rate calls can be priced even when the model didn't report tokens.
+    unbilled: row.failed ? 0 : cost.missing + cost.unpriced,
+    noRate: row.failed ? 0 : cost.unpriced,
     day: created ? dayKey(created) : '',
     clock: created ? created.toTimeString().slice(0, 8) : '',
     matchKey: row.game + (row.match == null ? '' : ' #' + row.match),
@@ -50,6 +54,7 @@ export function filterCalls(calls, filters) {
       (status === 'failed' && !r.failed) ||
       (status === 'ok' && r.failed) ||
       (status === 'deleted' && !r.deleted) ||
+      (status === 'unbilled' && !r.unbilled) ||
       (status === 'missing' && !r.missing) ||
       (status === 'unpriced' && !r.cost.unpriced)
     )
@@ -65,6 +70,8 @@ export function summarize(rows) {
     count: rows.length,
     failed: 0,
     missing: 0,
+    unbilled: 0,
+    noRate: 0,
     seconds: 0,
     timed: 0,
     cost: emptyCost(),
@@ -79,6 +86,8 @@ export function summarize(rows) {
   for (const row of rows) {
     s.failed += Number(!!row.failed)
     s.missing += Number(row.missing)
+    s.unbilled += row.unbilled
+    s.noRate += row.noRate
     if (Number.isFinite(row.seconds)) {
       s.seconds += row.seconds
       s.timed++
@@ -105,6 +114,44 @@ export function groupCalls(rows, by) {
   return Array.from(groups, ([key, calls]) => ({ key, sample: calls[0], ...summarize(calls) })).sort((a, b) =>
     by === 'day' ? b.key.localeCompare(a.key) : b.total - a.total || b.count - a.count,
   )
+}
+
+// Treat local calendar days as consecutive integers, including across DST changes.
+export function usageTimeline(rows, start, end) {
+  const dated = rows.filter((r) => r.day)
+  if (!dated.length) return []
+  const day = (key) => Date.parse(key) / 86400000
+  const date = (n) => new Date(n * 86400000).toISOString().slice(0, 10)
+  const days = dated.map((r) => day(r.day))
+  const first = start ? day(start) : days.reduce((a, b) => Math.min(a, b))
+  const last = end ? day(end) : days.reduce((a, b) => Math.max(a, b))
+  const hourly = last - first < 2
+  // Bound the number of points even for a long custom range.
+  const stride = Math.ceil((last - first + 1) / 90)
+  const size = hourly ? (last - first + 1) * 24 : Math.ceil((last - first + 1) / stride)
+  const bins = Array.from({ length: size }, () => [])
+  dated.forEach((r, i) => {
+    const offset = days[i] - first
+    const index = hourly ? offset * 24 + Number(r.clock.slice(0, 2)) : Math.floor(offset / stride)
+    bins[index].push(r)
+  })
+  const now = new Date()
+  if (hourly && date(last) === dayKey(now)) {
+    const elapsed = (last - first) * 24 + now.getHours() + 1
+    while (bins.length > elapsed && !bins.at(-1).length) bins.pop()
+  }
+  // All time starts at the first observed hour. Explicit ranges keep their quiet hours.
+  const skip = hourly && !start ? bins.findIndex((bin) => bin.length) : 0
+  return bins.slice(skip).map((calls, index) => {
+    const i = index + skip
+    const from = first + (hourly ? Math.floor(i / 24) : i * stride)
+    const to = Math.min(last, from + stride - 1)
+    const clock = hourly ? pad(i % 24) + ':00' : ''
+    const title = hourly ? date(from) + ' ' + clock : date(from) + (to > from ? ' – ' + date(to) : '')
+    const dayStart = hourly && first !== last && i % 24 === 0
+    const tick = hourly && !dayStart ? clock : date(from).slice(5).replace('-', '/')
+    return { title, tick, dayStart, calls, ...summarize(calls) }
+  })
 }
 
 function csvCell(value) {

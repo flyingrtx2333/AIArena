@@ -17,6 +17,8 @@
 !/grammar.py
 !/network.py
 !/owner.py
+!/members.py
+!/member_mail.py
 !/orders.py
 !/provider.py
 !/sectors.py

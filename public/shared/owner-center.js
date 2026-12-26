@@ -1,0 +1,200 @@
+import { createProvidersModal, escHtml as esc } from './providers-modal.js'
+import { localPath } from './locale.js'
+import { games as gameIcons } from './game-icons.js'
+import { mountUsageAudit } from './usage-audit.js'
+
+const pages = {
+  home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
+  users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
+  models: ['模型中心', 'M2 6h5m4 0h11M2 17h11m4 0h5M7 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
+  usage: ['AI 用量审计', 'M4 20v-9m5 9V4m6 16v-6m5 6V7'],
+  rooms: ['我的房间', 'M3 10l9-7 9 7v11H3zM9 21v-8h6v8'],
+  smtp: ['邮件服务', 'M3 5h18v14H3zM3 6l9 7 9-7'],
+  owner: ['站长账号设置', 'M12 2l8 4v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-5'],
+}
+const icon = path => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path}"/></svg>`
+const format = n => n.toLocaleString('zh-CN')
+const stat = (name, value) => `<div><small>${name}</small><strong>${format(value)}</strong></div>`
+const actions = { suspend: '停用', enable: '恢复', revoke: '退出所有会话' }
+
+function userManager(panel, api, face, initialState = 'all') {
+  panel.innerHTML = `<div class="oc-stats"></div>
+    <div class="oc-filters">
+      <input type="search" placeholder="搜索昵称或邮箱" aria-label="搜索昵称或邮箱" maxlength="254" autocomplete="off">
+      <select aria-label="用户状态"><option value="all">全部用户</option><option value="enabled">正常</option>
+        <option value="signedIn">已登录</option><option value="suspended">已停用</option></select>
+    </div>
+    <p role="status" class="oc-status"></p><div class="oc-users"></div><div class="oc-pages"></div>`
+  const find = sel => panel.querySelector(sel)
+  const search = find('input'), state = find('select'), status = find('.oc-status')
+  const list = find('.oc-users'), pagination = find('.oc-pages')
+  state.value = initialState
+  let timer, request = 0, results, saving = false
+  async function load(page = 1) {
+    const id = ++request
+    status.textContent = '正在读取…'
+    list.replaceChildren()
+    pagination.replaceChildren()
+    try {
+      const data = await api('member/users', { query:search.value, state:state.value, page })
+      if (id !== request || !panel.isConnected) return
+      results = data
+      find('.oc-stats').innerHTML = stat('注册用户', data.total) + stat('已登录用户', data.signedIn)
+        + stat('有效会话', data.sessions) + stat('已停用', data.suspended)
+      status.textContent = data.found ? '' : data.total ? '没有匹配的用户' : '暂无注册玩家'
+      if (!data.found) return
+      list.innerHTML = `<div class="oc-user oc-columns"><span>用户</span><span>注册日期</span><span>会话</span><span>状态</span><span>操作</span></div>`
+        + data.users.map((u, i) => `<div class="oc-user" data-row="${i}">
+          <div translate="no">${face(u.avatar)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div></div>
+          <time>${new Date(u.created*1000).toLocaleDateString('zh-CN')}</time>
+          <span>${u.devices}<span class="oc-mobile"> 个会话</span></span>
+          <span class="${u.suspended?'oc-red':'oc-green'}">${u.suspended?'已停用':'正常'}</span>
+          <div>${u.devices ? '<button data-operation="revoke">退出会话</button>' : ''}
+            ${u.suspended?'<button data-operation="enable">恢复</button>':'<button class="oc-red" data-operation="suspend">停用</button>'}
+          </div></div>`).join('')
+      const last = Math.ceil(data.found / data.size)
+      pagination.innerHTML = `共 ${format(data.found)} 人 <button data-jump="-1" ${data.page===1?'disabled':''}>上一页</button>
+        ${data.page} / ${last}<button data-jump="1" ${data.page===last?'disabled':''}>下一页</button>`
+    } catch (e) {
+      if (id === request) status.textContent = e.message
+    }
+  }
+  search.oninput = () => {
+    request++
+    clearTimeout(timer)
+    list.replaceChildren()
+    pagination.replaceChildren()
+    timer = setTimeout(() => load(), 200)
+  }
+  state.onchange = () => { clearTimeout(timer); load() }
+  pagination.onclick = e => {
+    const jump = e.target.dataset.jump
+    if (jump) load(results.page + Number(jump))
+  }
+  list.onclick = async e => {
+    const operation = e.target.dataset.operation
+    if (!operation || saving) return
+    const user = results.users[e.target.closest('[data-row]').dataset.row]
+    const consequence = operation === 'suspend' ? '该用户将退出所有登录会话，恢复前不能登录。'
+      : operation === 'revoke' ? '用户需要重新登录。' : '该用户可以重新登录。'
+    const question = operation === 'revoke' ? `让「${user.name}」退出所有登录会话？` : `确定${actions[operation]}「${user.name}」的账号？`
+    if (!confirm(`${question}\n${consequence}`)) return
+    saving = true
+    panel.inert = true
+    try {
+      await api('member/users', {operation, id:user.id})
+      if (panel.isConnected) await load(results.page)
+    } catch (e) { status.textContent = e.message }
+    finally { saving = false; panel.inert = false }
+  }
+  load()
+  return () => { clearTimeout(timer); request++ }
+}
+
+function overview(summary, users, rooms) {
+  const games = summary.catalog.filter(g => Number.isInteger(summary.live[g.id]?.matches))
+  const total = games.reduce((n, g) => n + summary.live[g.id].matches, 0)
+  const models = Object.keys(summary.models).filter(k => k.includes('|')).length
+  return `<div class="oc-stats">${stat('注册用户', users.total)}${stat('已登录用户', users.signedIn)}
+      ${stat('历史对局', total)}${stat('已启用模型', models)}</div>
+    <div class="oc-split">
+      <section class="oc-widget"><h3>游戏运行情况<a href="${localPath('/history')}">历史对局 ↗</a></h3>
+        ${games.map(g => {
+          const live = summary.live[g.id]
+          return `<a class="oc-game" href="${esc(g.route)}">
+            <svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>
+            <b>${esc(g.title)}</b><span class="${live.running || live.busy ? 'oc-green':''}">${live.busy?'处理中':live.running?'进行中':'空闲'}</span>
+            <span>${format(live.matches)} 场</span>›</a>`
+        }).join('')}
+      </section>
+      <div>
+        <section class="oc-widget"><h3>站点服务</h3>
+          <button data-page="rooms">我的房间<small>${rooms.rooms.length} 间</small>›</button>
+          <button data-page="smtp">邮件服务<small>${summary.mailReady?'已配置':'未配置'}</small>›</button>
+          <button data-page="models">模型中心<small>${models} 个模型</small>›</button>
+          <button data-page="usage">AI 用量审计<small>用量与费用</small>›</button>
+        </section>
+        <section class="oc-widget"><h3>账号与安全</h3>
+          <button data-page="users" data-state="signedIn">有效会话<small>${users.sessions} 个</small>›</button>
+          <button data-page="users" data-state="suspended">已停用用户<small>${users.suspended} 人</small>›</button>
+          <button data-page="owner">修改站主账号和密码<span>›</span></button>
+        </section>
+      </div>
+    </div>`
+}
+
+export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel }) {
+  for (const file of ['owner-center', 'usage-audit']) {
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = '/shared/' + file + '.css'
+    document.head.append(link)
+  }
+  dialog.classList.add('owner-center')
+  const providers = createProvidersModal({
+    embedded: true,
+    onUpdate(models, profiles) {
+      Object.assign(summary, { models, profiles })
+      dialog.dispatchEvent(new Event('models-updated'))
+    },
+  })
+  const roomIndex = () => summary.roomGames?.length ? api('rooms', { action: 'index' }) : { rooms: [], games: {} }
+  let dispose
+  function clear() {
+    dispose?.()
+    dispose = null
+  }
+  async function show(page, state) {
+    clear()
+    const [title] = pages[page]
+    const refresh = ['home','rooms','users'].includes(page)
+    content.innerHTML = `<aside class="oc-side">
+      <div class="oc-identity"><img src="/mark.svg" alt="" width="32" height="32">
+        <div><b translate="no">${esc(summary.account.username)}</b><small>站长</small></div></div>
+      <nav aria-label="个人中心">${Object.entries(pages).map(([id,[name,path]]) =>
+        `<button data-page="${id}" ${id===page?'aria-current="page"':''}>${icon(path)}${name}</button>`).join('')}</nav>
+      <button id="logout">${icon('M10 4H4v16h6M9 12h12m-5-5 5 5-5 5')}退出登录</button>
+    </aside>
+    <section class="oc-pane" aria-label="${title}">
+      <header class="oc-head"><h2>${title}</h2>
+        ${refresh?`<button data-page="${page}" aria-label="刷新" title="刷新">${icon('M20 5v6h-6M4 19v-6h6M4 9a8 8 0 0 1 15.8 1M20 15A8 8 0 0 1 4 14')}</button>`:''}
+      </header>
+      <section class="oc-body" data-view="${page}">正在读取…</section>
+    </section>`
+    const selected = content.querySelector('[aria-current]')
+    selected.scrollIntoView({block:'nearest', inline:'nearest'})
+    const panel = content.querySelector('.oc-body')
+    if (page === 'usage') {
+      dispose = mountUsageAudit(summary.catalog, content.querySelector('.oc-pane'))
+    } else if (page === 'models') {
+      providers.open(summary.profiles, undefined, panel)
+      dispose = providers.close
+    } else if (page === 'users') {
+      dispose = userManager(panel, api, face, state)
+    } else if (page === 'owner') {
+      panel.innerHTML = forms()
+    } else if (page === 'smtp') {
+      panel.innerHTML = smtpPanel(await api('member/smtp'))
+    } else if (page === 'rooms') {
+      const {rooms,games} = await roomIndex()
+      if (!rooms) throw Error('请重新登录站长账号')
+      const links = summary.catalog.filter(g => games[g.id]).map(g =>
+        `<a href="${esc(g.route)}?play"><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>${esc(g.title)} ↗</a>`)
+      panel.innerHTML = (links.length ? `<div class="oc-create">进入游戏开房 ${links.join('')}</div>` : '') + (rooms.length ? rooms.map(r => `<a class="oc-room"
+        href="${esc(localPath('/games/'+r.game+'?room='+encodeURIComponent(r.id)))}">
+        <b>${esc(r.title)}</b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>
+        <span>${roomLabel(r)} ›</span></a>`).join('') : '<p class="oc-status">暂无房间</p>')
+    } else {
+      const [users,rooms,response] = await Promise.all([
+        api('member/users',{operation:'summary'}), roomIndex(),
+        fetch('/api/hub/summary', {cache:'no-store'}),
+      ])
+      if (!response.ok) throw Error('站点概览加载失败，请刷新重试')
+      const latest = await response.json()
+      if (latest.spectator !== false) throw Error('请重新登录站长账号')
+      if (!panel.isConnected) return
+      panel.innerHTML = overview({...latest, catalog:summary.catalog}, users, rooms)
+    }
+  }
+  return { show, clear }
+}

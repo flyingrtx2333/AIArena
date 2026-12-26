@@ -1,0 +1,394 @@
+import { escHtml as esc } from './providers-modal.js'
+import { localPath } from './locale.js'
+
+const $ = (id) => document.getElementById(id)
+const avatars = ['baichuan', 'yi', 'cohere', 'mistral', 'meta', 'stepfun', 'qwen', 'deepseek', 'gemini', 'openai']
+const face = (id) =>
+  `<i class="account-face" style="background-image:url(/games/tetris/${avatars.includes(id) ? id : avatars[0]}.webp)"></i>`
+const titles = {
+  login: '登录',
+  register: '注册',
+  reset: '找回密码',
+  home: '个人中心',
+  profile: '编辑资料',
+  password: '修改密码',
+  email: '更换邮箱',
+  setup: '设置站主账号',
+  owner: '账号设置',
+  smtp: '邮件服务',
+}
+const go = (page, text = titles[page]) => `<button type="button" data-page="${page}">${text}</button>`
+const primary = (text) => `<button type="submit">${text}</button>`
+const input = (id, label, attrs, value = '') =>
+  `<label for="${id}">${label}</label><input id="${id}" name="${id}" ${attrs} value="${esc(value)}">`
+const emailField = (value = '', label = '邮箱') =>
+  input(
+    'email',
+    label,
+    'type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required maxlength="254" placeholder="name@example.com"',
+    value,
+  )
+const nickField = (value) =>
+  input(
+    'nickname',
+    '昵称',
+    'autocomplete="nickname" required maxlength="12" placeholder="在游戏中显示的名字"',
+    value,
+  )
+const passField = (id, label, isNew = false, optional = false) => `<label for="${id}">${label}</label>
+  <div class="password-field"><input id="${id}" type="password" name="${id}" ${optional ? '' : 'required'} ${isNew ? 'minlength="15"' : ''} autocomplete="${isNew ? 'new' : 'current'}-password" maxlength="256" placeholder="${isNew ? '15 至 128 个字符' : ''}">
+  <button type="button" aria-label="显示密码" data-reveal="${id}" aria-pressed="false">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/><path d="M3 3l18 18"/></svg></button></div>`
+const pair = (optional = false) =>
+  passField('new-password', optional ? '新密码（选填）' : '新密码', true, optional) +
+  passField('confirm-password', '确认新密码', true, optional)
+const current = () => passField('login-password', '当前密码')
+const roomLabel = (r) => (r.paused ? '暂停中' : { lobby: '选人中', playing: '游戏中', finished: '已结束' }[r.phase])
+const key = 'arena.mail.cooldown'
+const read = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem(key)) || {}
+  } catch {
+    return {}
+  }
+}
+
+async function api(action, body = {}) {
+  const response = await fetch('/api/' + action, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30000),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok)
+    throw Object.assign(
+      new Error(
+        data.error ||
+          { 401: '账号或密码不正确', 403: '请重新登录', 429: '操作频繁，请稍后再试' }[response.status] ||
+          '操作失败，请重试',
+      ),
+      { retry: data.retry },
+    )
+  return data
+}
+
+function smtpPanel({ settings: s, today, recent }) {
+  const ready = !!s.host
+  const limit = s.daily || 50
+  return `<div class="smtp-grid">
+    <form id="smtp-settings">
+    ${input('smtp-host', 'SMTP 服务器', 'required placeholder="smtp.example.com" autocomplete="off"', s.host)}
+    <div class="account-row">
+      <div><label for="smtp-port">加密端口</label><select id="smtp-port"><option value="465">465 · TLS</option><option value="587" ${s.port === 587 ? 'selected' : ''}>587 · STARTTLS</option></select></div>
+      <div>${input('smtp-daily', '每日上限（封）', 'type="number" required min="1" max="10000"', s.daily || 50)}</div>
+    </div>
+    ${input('smtp-sender', '发件邮箱', 'type="email" required autocomplete="off"', s.sender)}
+    ${input('smtp-user', 'SMTP 用户名', 'required autocomplete="off"', s.user)}
+    ${input('smtp-secret', 'SMTP 授权码', `type="password" autocomplete="off" ${ready ? 'placeholder="留空保留已保存的授权码"' : 'required'}`)}
+    ${primary('保存发信配置')}</form>
+    <div class="smtp-activity">
+      <div class="mail-usage"><b>${ready ? '已配置' : '未配置'}</b><span>今日已用 ${today} / ${limit} 封</span></div>
+      <progress max="${limit}" value="${Math.min(today, limit)}" aria-label="今日发信量"></progress>
+      <form id="smtp-test">
+        <label for="test-email">测试收件邮箱</label>
+        <div class="verify-row"><input id="test-email" type="email" name="recipient" required autocomplete="off" ${ready ? '' : 'disabled placeholder="请先保存发信配置"'}>
+        <button type="submit" ${ready ? '' : 'disabled'}>发测试邮件</button></div>
+      </form>
+      <div class="delivery-log"><h3>最近发信</h3>${recent.length ? recent.map((r) => `<div><time>${new Date(r.ts * 1000).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time><span>${esc(r.masked)}</span><b data-result="${r.status}">${{ accepted: '已提交', failed: '失败', pending: '发送中' }[r.status]}</b></div>`).join('') : '<small>暂无发信记录</small>'}</div>
+    </div>
+  </div>`
+}
+
+export function account(summary) {
+  const button = $('account'),
+    dialog = $('login'),
+    content = $('account-content')
+  const profile = summary.account
+  const admin = profile && !profile.member
+  const ownerView = admin && !profile.setup && summary.spectator === false
+  let center
+  const name = profile?.name || profile?.username
+  const label = profile ? '个人中心' : '登录 / 注册'
+  button.hidden = !summary.can_login
+  if (button.hidden) return
+  button.title = label
+  button.setAttribute('aria-label', label)
+  if (name) button.querySelector('span').setAttribute('translate', 'no')
+  button.querySelector('span').textContent = name || label
+  if (profile?.member) {
+    button.querySelector('svg').remove()
+    button.insertAdjacentHTML('afterbegin', face(profile.avatar))
+  }
+  let page,
+    currentMail = profile?.email || '',
+    countdown,
+    busy = false,
+    version = 0,
+    initial = '',
+    cooldown = read()
+  function message(text = '', ok = false) {
+    $('account-error').hidden = ok || !text
+    $('account-ok').hidden = !ok || !text
+    const node = ok ? $('account-ok') : $('account-error')
+    node.textContent = text
+    if (text) node.scrollIntoView({ block: 'nearest' })
+  }
+  function updateTimer() {
+    const send = $('send-code')
+    if (!send) return
+    const same = $('email').value.trim().toLowerCase() === cooldown.email
+    const seconds = same ? Math.ceil((cooldown.until - Date.now()) / 1000) : 0
+    send.disabled = busy || seconds > 0 || !summary.mailReady
+    if (busy) return
+    send.textContent = seconds > 0 ? seconds + ' 秒后重发' : same ? '重新发送' : '发送验证码'
+  }
+  function verification() {
+    return `<label for="mail-code">邮箱验证码</label>
+      <div class="verify-row"><input id="mail-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位数字" required>
+      <button id="send-code" type="button">发送验证码</button></div>
+      ${summary.mailReady ? '' : '<div class="mail-unavailable">邮件服务尚未配置，请联系站主。</div>'}`
+  }
+  function forms() {
+    if (page === 'login')
+      return `<form>${input('login-name', '邮箱或站主账号', 'required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com"', currentMail)}
+      ${passField('login-password', '密码')}<div class="forgot">${go('reset', '忘记密码？')}</div>
+      ${primary('登录')}</form><div class="account-other">还没有账号？ ${go('register', '注册账号')}</div>`
+    if (page === 'register' || page === 'reset' || page === 'email')
+      return `<form>${emailField(page === 'email' ? '' : currentMail, page === 'email' ? '新邮箱' : '邮箱')}${verification()}
+      ${page === 'register' ? nickField('') : ''}${page === 'email' ? current() : pair()}
+      ${primary({ register: '注册并登录', reset: '重置密码', email: '确认更换' }[page])}</form>`
+    if (page === 'password') return `<form>${current()}${pair()}${primary('保存新密码')}</form>`
+    if (page === 'profile')
+      return `<form><div class="avatar-grid">${avatars.map((id, i) => `<button aria-label="头像 ${i + 1}" type="button" data-face="${id}" aria-pressed="${id === profile.avatar}">${face(id)}</button>`).join('')}</div>${nickField(name)}${primary('保存资料')}</form>`
+    if (page === 'owner' || page === 'setup')
+      return `<form>${input('login-name', '站主账号名', 'required autocomplete="username" maxlength="32"', name || 'arena')}
+      ${initial ? '' : current()}${pair(page === 'owner')}${primary(page === 'setup' ? '保存并进入大厅' : '保存修改')}</form>`
+    if (page === 'home')
+      return `<div class="account-id">${face(profile.avatar)}
+      <div><strong translate="no">${esc(name)}</strong><small>${esc(profile.email)}</small></div>
+      ${go('profile', '编辑')}</div>
+      <div class="account-info">加入于 ${new Date(profile.created * 1000).toLocaleDateString('zh-CN')}<span>${profile.devices} 个登录会话</span></div>
+      <section id="my-rooms"><h3>我的房间</h3><div>正在读取…</div></section>
+      <div class="account-menu">${go('password')}${go('email')}<button type="button" id="logout-all">退出所有设备</button></div>
+      <button type="button" id="logout">退出登录</button>`
+    return '正在读取…'
+  }
+  async function render(mode, state) {
+    page = mode
+    const token = ++version
+    clearInterval(countdown)
+    message()
+    if (ownerView) {
+      $('login-title').textContent = titles.home
+      try {
+        if (!center) {
+          const { ownerCenter } = await import('./owner-center.js')
+          if (token !== version) return
+          center = ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel })
+        }
+        await center.show(mode, state)
+      } catch (e) {
+        if (token !== version) return
+        const panel = content.querySelector('.oc-body')
+        if (panel) panel.textContent = e.message
+        else message(e.message)
+      }
+      return
+    }
+    $('login-title').textContent = titles[page]
+    const back =
+      page === 'home' || page === 'login' || page === 'setup'
+        ? ''
+        : go(profile ? 'home' : 'login', '‹ 返回' + (profile ? '个人中心' : '登录'))
+    content.innerHTML = back + forms()
+    dialog.scrollTop = 0
+    if ($('send-code')) {
+      if (!summary.mailReady) content.querySelector('[type=submit]').disabled = true
+      $('email').oninput = updateTimer
+      updateTimer()
+      countdown = setInterval(updateTimer, 500)
+    }
+    if (page !== 'home') return
+    if (!summary.roomGames?.length) {
+      $('my-rooms').hidden = true
+      return
+    }
+    try {
+      const data = await api('rooms', { action: 'index' })
+      if (token !== version) return
+      $('my-rooms').lastElementChild.innerHTML = data.rooms.length
+        ? data.rooms
+            .map(
+              (r) =>
+                `<a href="${localPath('/games/' + r.game + '?room=' + encodeURIComponent(r.id))}"><span>${esc(r.title)} <small>${r.host ? '房主' : '已加入'}</small></span><b>${roomLabel(r)} ›</b></a>`,
+            )
+            .join('')
+        : '<small>暂无房间</small>'
+    } catch (e) {
+      if (token === version) message(e.message)
+    }
+  }
+  function reload(center = false) {
+    try {
+      sessionStorage.removeItem(key)
+      if (center) sessionStorage.setItem('arena.center', '1')
+    } catch {}
+    location.reload()
+  }
+  async function run(task) {
+    if (busy) return
+    busy = true
+    message()
+    content.inert = true
+    try {
+      await task()
+    } catch (e) {
+      message(e.message || '操作失败，请稍后再试')
+    } finally {
+      busy = false
+      content.inert = false
+      updateTimer()
+    }
+  }
+  async function sendCode() {
+    const field = $('email')
+    if (!field.reportValidity()) return
+    const email = field.value.trim().toLowerCase()
+    const wait = (seconds) => {
+      cooldown = { email, until: Date.now() + seconds * 1000, purpose: page }
+      try {
+        sessionStorage.setItem(key, JSON.stringify(cooldown))
+      } catch {}
+    }
+    $('send-code').textContent = '发送中…'
+    try {
+      const result = await api('member/code', { email, purpose: page })
+      wait(result.retry)
+      message('验证码已发送，5 分钟内有效。', true)
+      requestAnimationFrame(() => $('mail-code')?.focus())
+    } catch (e) {
+      if (e.retry) wait(e.retry)
+      throw e
+    }
+  }
+  const val = (id) => $(id)?.value || ''
+  async function submit(form) {
+    const password = val('login-password'),
+      new_password = val('new-password'),
+      code = val('mail-code'),
+      email = val('email').trim()
+    if (new_password !== val('confirm-password')) throw Error('两次输入的新密码不一致')
+    if (page === 'login') {
+      const user = val('login-name').trim()
+      const data = user.includes('@')
+        ? await api('member/login', { email: user, password })
+        : await api('login', { username: user, password })
+      if (data.setup) {
+        initial = password
+        return render('setup')
+      }
+      return reload()
+    }
+    if (page === 'owner' || page === 'setup') {
+      await api('account', { username: val('login-name').trim(), password: initial || password, new_password })
+      initial = ''
+      return reload(page === 'owner')
+    }
+    if (page === 'smtp') {
+      const test = form.id === 'smtp-test'
+      if (test) await api('member/smtp-test', { email: val('test-email') })
+      else {
+        await api('member/smtp-save', {
+          host: val('smtp-host'),
+          port: +val('smtp-port'),
+          daily: +val('smtp-daily'),
+          sender: val('smtp-sender'),
+          user: val('smtp-user'),
+          secret: val('smtp-secret'),
+        })
+        summary.mailReady = true
+      }
+      await render('smtp')
+      return message(test ? '邮件服务器已接收，请检查收件箱。' : '发信配置已保存。', true)
+    }
+    await api('member/' + page, {
+      password,
+      new_password,
+      code,
+      email,
+      name: val('nickname'),
+      avatar: content.querySelector('[data-face][aria-pressed=true]')?.dataset.face,
+    })
+    if (page === 'reset') {
+      cooldown = {}
+      try {
+        sessionStorage.removeItem(key)
+      } catch {}
+      currentMail = email
+      await render('login')
+      return message('密码已重置，请用新密码登录。', true)
+    }
+    reload(page !== 'register')
+  }
+  content.addEventListener('input', (e) => {
+    if (e.target.form?.id === 'smtp-settings') {
+      const field = $('test-email')
+      field.value = ''
+      field.placeholder = '请先保存发信配置'
+      field.disabled = field.form.querySelector('button').disabled = true
+    }
+  })
+  content.onsubmit = (e) => {
+    e.preventDefault()
+    if (!e.target.closest('#usage-audit')) run(() => submit(e.target))
+  }
+  content.onclick = (e) => {
+    const b = e.target.closest('button')
+    if (!b || busy) return
+    if (b.dataset.page) {
+      if (page === 'login') currentMail = val('login-name').includes('@') ? val('login-name') : ''
+      else if (!profile) currentMail = val('email')
+      return render(b.dataset.page, b.dataset.state)
+    }
+    if (b.dataset.reveal) {
+      const input = $(b.dataset.reveal),
+        show = input.type === 'password'
+      input.type = show ? 'text' : 'password'
+      b.setAttribute('aria-pressed', String(show))
+      b.setAttribute('aria-label', show ? '隐藏密码' : '显示密码')
+      input.focus()
+    }
+    if (b.dataset.face)
+      content.querySelectorAll('[data-face]').forEach((n) => n.setAttribute('aria-pressed', String(n === b)))
+    if (b.id === 'send-code') run(sendCode)
+    if (b.id === 'logout' || b.id === 'logout-all')
+      run(async () => {
+        await api(b.id === 'logout' ? 'logout' : 'member/logout-all')
+        reload()
+      })
+  }
+  button.onclick = () => {
+    if (busy) return
+    const resume = !profile && cooldown.until > Date.now() && ['register', 'reset'].includes(cooldown.purpose)
+    if (resume) currentMail = cooldown.email
+    render(profile ? (profile.setup ? 'setup' : 'home') : resume ? cooldown.purpose : 'login')
+    dialog.showModal()
+    content.querySelector('input')?.focus({ preventScroll: true })
+  }
+  dialog.addEventListener('close', () => {
+    version++
+    center?.clear()
+    clearInterval(countdown)
+    content.replaceChildren()
+    initial = ''
+    message()
+  })
+  if (ownerView) window.addEventListener('pagehide', () => dialog.close())
+  try {
+    if (sessionStorage.getItem('arena.center') && profile) {
+      sessionStorage.removeItem('arena.center')
+      button.click()
+    }
+  } catch {}
+}

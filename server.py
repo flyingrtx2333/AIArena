@@ -13,6 +13,7 @@ import cabinet
 import connections
 import counterplay
 import games
+import members
 import network
 import owner
 import skirmish
@@ -506,6 +507,10 @@ class HTTP(BaseHTTPRequestHandler):
                 tokens_by_game=tokens,
             )
             films = gallery.published_films()
+            account = access.profile(self)
+            member = None if account else self.server.players.profile(access, self)
+            if member:
+                account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
             return self.send(
                 {
                     "catalog": games.CATALOG,
@@ -514,7 +519,8 @@ class HTTP(BaseHTTPRequestHandler):
                     "highlights": [film["src"] for film in films],
                     "highlight": next((film["src"] for film in films if film["id"] == "tetris-01-05"), None),
                     "can_login": access.audience(self) == "login",
-                    "account": access.profile(self),
+                    "account": account,
+                    "mailReady": bool(self.server.players.mail.config),
                     "models": MODELS.copy() if role == "owner" else {},
                     "profiles": connections.public() if role == "owner" else {},
                     "spectator": role != "owner",
@@ -630,7 +636,8 @@ class HTTP(BaseHTTPRequestHandler):
 
     def do_POST(self):
         access = self.server.access
-        session = self.path in ("/api/login", "/api/logout", "/api/account")
+        member_api = self.path.startswith("/api/member/")
+        session = member_api or self.path in ("/api/login", "/api/logout", "/api/account")
         if not access.same_origin(self) or self.headers.get_content_type() != "application/json":
             return self.send({}, 403)
         if session:
@@ -652,12 +659,21 @@ class HTTP(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise TypeError("无效参数")
+            if member_api:
+                try:
+                    code, result, cookie = self.server.players.request(
+                        access, self, self.path.removeprefix("/api/member/"), body
+                    )
+                except members.Limit as exc:
+                    return self.send({"error": str(exc), "retry": exc.retry}, 429)
+                return self.send(result, code, cookie=cookie)
             if self.path in ("/api/login", "/api/account"):
                 code, result, cookie = access.authenticate(
                     self, body, change=self.path == "/api/account"
                 )
                 return self.send(result, code, cookie=cookie)
             if self.path == "/api/logout":
+                self.server.players.logout(access, self)
                 return self.send({"ok": True}, cookie=access.logout(self))
             if self.path == "/api/games/junqi/practice":
                 return self.send(junqi_practice.play(body))
@@ -719,6 +735,9 @@ class ArenaServer(ThreadingHTTPServer):
 
     def __init__(self, addr, access):
         self.access = access
+        if not hasattr(access.account, "players"):
+            access.account.players = members.Members(access.account.path.with_suffix(""))
+        self.players = access.account.players
         super().__init__(addr, HTTP)
 
     def background(self):

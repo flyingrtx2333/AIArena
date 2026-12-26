@@ -1,5 +1,5 @@
 import { english, localPath, t } from './shared/locale.js'
-import { createProvidersModal, escHtml, shortModelName } from '/shared/providers-modal.js'
+import { escHtml, shortModelName } from '/shared/providers-modal.js'
 import { matchModelBrand, brandSvg } from './logos.js'
 import { createShowcase } from './hub-scenes.js'
 import { mountGallery } from './hub-gallery.js'
@@ -16,13 +16,7 @@ let summary = { catalog: [], models: {}, profiles: {}, live: {}, leaderboard: []
 let activeIdx = 0
 let failed = false
 
-const providerModal = createProvidersModal({
-  onUpdate(models, profiles) {
-    summary.models = models
-    summary.profiles = profiles
-    updateModelPill()
-  },
-})
+byId('login').addEventListener('models-updated', updateModelPill)
 
 function updateModelPill() {
   const count = Object.keys(summary.models).filter((k) => k.includes('|')).length
@@ -255,7 +249,6 @@ byId('btn-hero-lb').onclick = () => {
   const g = summary.catalog[activeIdx]
   openLeaderboard(g?.status === 'live' ? g.id : 'all')
 }
-byId('btn-providers').onclick = () => providerModal.open(summary.profiles)
 const leaderboard = byId('lb-modal')
 leaderboard.onclick = (e) => {
   if (e.target === leaderboard || e.target.closest('[data-lb="close"]')) leaderboard.hidden = true
@@ -297,7 +290,6 @@ window.addEventListener('keydown', (e) => {
   if (currentModal()) {
     if (e.key === 'Escape') {
       leaderboard.hidden = true
-      providerModal.close()
     }
     return
   }
@@ -351,20 +343,13 @@ async function load() {
     return
   }
   failed = false
-  providerModal.setProfiles(summary.profiles)
   updateModelPill()
-  byId('btn-providers').hidden = summary.spectator
   mountGallery(summary, updateMotion)
-  if (summary.spectator === false) {
-    import('./shared/usage-audit.js').then(({ mountUsageAudit }) => {
-      mountUsageAudit(summary.catalog, byId('btn-providers'), updateMotion)
-    })
-  }
   if (location.search === '?login=junqi' && summary.can_login) {
     if (!summary.spectator && !summary.account?.setup) return location.replace(localPath('/games/junqi'))
     byId('account').click()
   }
-  for (const id of ['btn-providers', 'btn-leaderboard', 'btn-hero-lb']) byId(id).disabled = false
+  for (const id of ['btn-leaderboard', 'btn-hero-lb']) byId(id).disabled = false
   const leader = summary.leaderboard[0]
   if (leader?.wins > 0) {
     byId('tele-leader-wrap').hidden = false

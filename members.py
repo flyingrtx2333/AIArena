@@ -1,0 +1,487 @@
+"""Email-verified players. Never grant a player a site administration session."""
+
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+import owner
+from member_mail import Mail, address
+
+AVATARS = (
+    "baichuan",
+    "yi",
+    "cohere",
+    "mistral",
+    "meta",
+    "stepfun",
+    "qwen",
+    "deepseek",
+    "gemini",
+    "openai",
+)
+LIFETIME = 30 * 86400
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS players (
+    id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, avatar TEXT NOT NULL,
+    salt BLOB NOT NULL, digest BLOB NOT NULL, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY, scope TEXT NOT NULL, player TEXT NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS by_player ON sessions(player);
+CREATE TABLE IF NOT EXISTS suspended_players (player TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS codes (
+    email TEXT, purpose TEXT, player TEXT, digest TEXT, expires INTEGER, attempts INTEGER,
+    PRIMARY KEY(email,purpose)
+);
+CREATE TABLE IF NOT EXISTS events (
+    ts INTEGER, kind TEXT, ip TEXT, recipient TEXT, masked TEXT, status TEXT
+);
+CREATE INDEX IF NOT EXISTS recent ON events(ts);
+"""
+
+
+class Limit(Exception):
+    def __init__(self, message, retry=None):
+        super().__init__(message)
+        self.retry = retry
+
+
+def nickname(value):
+    name = owner.text(value).strip()
+    if not re.fullmatch(r"[\w.· -]{1,12}", name) or not any(c.isalnum() for c in name):
+        raise ValueError("昵称限 1 至 12 个字，可用中文、字母或数字")
+    if name.casefold() in (
+        "站主",
+        "站长",
+        "管理员",
+        "admin",
+        "administrator",
+        "系统",
+        "待加入",
+    ):
+        raise ValueError("请换一个昵称")
+    return name
+
+
+def avatar(value):
+    if value not in AVATARS:
+        raise ValueError("请选择头像")
+    return value
+
+
+class Members:
+    def __init__(self, base=None):
+        base = str(
+            Path(
+                base or os.getenv("ORBIT_OWNER_FILE", "~/.config/star-orbit/owner")
+            ).expanduser()
+        )
+        self.key = owner.private_key(base + ".members.key").encode()
+        self.mail = Mail(base + ".smtp.json")
+        path = base + ".members.sqlite3"
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        os.close(fd)
+        if os.stat(path).st_mode & 0o077:
+            raise ValueError("账号数据库权限应为 0600")
+        self.lock = threading.RLock()
+        self.verifying = threading.Lock()
+        self.sending = threading.BoundedSemaphore(2)
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+        with self.db:
+            self._prune(time.time())
+
+    def tag(self, *values):
+        return hmac.new(
+            self.key, "\0".join(values).encode(), hashlib.sha256
+        ).hexdigest()
+
+    def _prune(self, now):
+        self.db.execute("DELETE FROM events WHERE ts<?", (now - 7 * 86400,))
+        self.db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
+        self.db.execute("DELETE FROM codes WHERE expires<=?", (now,))
+
+    def profile(self, access, req):
+        if access.audience(req) != "login":
+            return None
+        scope, token = access.session_id(req)
+        if not token:
+            return None
+        with self.lock:
+            row = self.db.execute(
+                """SELECT p.id,p.email,p.name,p.avatar,p.created,
+                (SELECT count(*) FROM sessions WHERE player=p.id AND expires>?) AS devices
+                FROM sessions s JOIN players p ON s.player=p.id
+                WHERE token=? AND scope=? AND expires>?
+                AND NOT EXISTS (SELECT 1 FROM suspended_players WHERE player=p.id)""",
+                (time.time(), self.tag("session", token), scope, time.time()),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def logout(self, access, req):
+        scope, token = access.session_id(req)
+        with self.lock, self.db:
+            self.db.execute(
+                "DELETE FROM sessions WHERE token=? AND scope=?",
+                (self.tag("session", token), scope),
+            )
+
+    def _issue(self, db, access, player):
+        if db.execute(
+            "SELECT 1 FROM suspended_players WHERE player=?", (player,)
+        ).fetchone():
+            raise ValueError("该账号已停用，请联系站主")
+        token = secrets.token_urlsafe(32)
+        now = int(time.time())
+        db.execute(
+            "DELETE FROM sessions WHERE token IN (SELECT token FROM sessions WHERE player=? ORDER BY expires DESC,rowid DESC LIMIT -1 OFFSET 9)",
+            (player,),
+        )
+        db.execute(
+            "INSERT INTO sessions VALUES(?,?,?,?)",
+            (self.tag("session", token), access.cookie, player, now + LIFETIME),
+        )
+        return access.header(token, LIFETIME)
+
+    def _budget(self, kind, ip, email):
+        now = int(time.time())
+        with self.lock, self.db:
+            self._prune(now)
+            label = self.tag("recipient", email)
+            client = self.tag("ip", ip)
+            since = now - (3600 if kind == "mail" else 300)
+            total, source, target, last = self.db.execute(
+                """SELECT count(*),sum(ip=?),sum(recipient=?),
+                max(CASE WHEN recipient=? THEN ts END) FROM events WHERE kind=? AND ts>?""",
+                (client, label, label, kind, since),
+            ).fetchone()
+            if kind == "mail":
+                if last and now - last < 60:
+                    raise Limit("请稍后再发送验证码", 60 - (now - last))
+                if (source or 0) >= 12 or (target or 0) >= 5:
+                    raise Limit("发送次数过多，请稍后再试")
+                if self._daily(now) >= self.mail.config["daily"]:
+                    raise Limit("今日发信额度已用完")
+                masked = email[0] + "***@" + email.split("@")[1]
+            else:
+                if (source or 0) >= 20 or (target or 0) >= 10 or total >= 200:
+                    raise Limit("尝试次数过多，稍后再试")
+                masked = ""
+            return self.db.execute(
+                "INSERT INTO events VALUES (?,?,?,?,?,?)",
+                (now, kind, client, label, masked, "pending"),
+            ).lastrowid
+
+    def _daily(self, now):
+        start = ((int(now) + 28800) // 86400) * 86400 - 28800
+        return self.db.execute(
+            "SELECT count(*) FROM events WHERE kind='mail' AND ts>=?", (start,)
+        ).fetchone()[0]
+
+    def dashboard(self):
+        with self.lock:
+            events = self.db.execute(
+                "SELECT ts,masked,status FROM events WHERE kind='mail' ORDER BY rowid DESC LIMIT 10"
+            ).fetchall()
+            return {
+                "settings": self.mail.settings(),
+                "today": self._daily(time.time()),
+                "recent": [dict(row) for row in events],
+            }
+
+    def deliver(self, ip, email, purpose, player=""):
+        if not self.mail.config:
+            return 503, {"error": "邮件服务尚未配置，请联系站主"}, None
+        if not self.sending.acquire(blocking=False):
+            raise Limit("邮件服务繁忙，请稍后重试")
+        try:
+            event = self._budget("mail", ip, email)
+            code = f"{secrets.randbelow(1000000):06d}"
+            try:
+                self.mail.send(email, purpose, code)
+            except (OSError, ValueError, RuntimeError, UnicodeError):
+                with self.lock, self.db:
+                    self.db.execute(
+                        "UPDATE events SET status='failed' WHERE rowid=?", (event,)
+                    )
+                return (
+                    503,
+                    {"error": "邮件发送失败，请 60 秒后重试或联系站主", "retry": 60},
+                    None,
+                )
+            with self.lock, self.db:
+                if purpose != "test":
+                    digest = self.tag("otp", email, purpose, player, code)
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO codes VALUES (?,?,?,?,?,0)",
+                        (email, purpose, player, digest, int(time.time()) + 300),
+                    )
+                self.db.execute(
+                    "UPDATE events SET status='accepted' WHERE rowid=?", (event,)
+                )
+            return 200, {"ok": True, "retry": 60}, None
+        finally:
+            self.sending.release()
+
+    def _consume(self, email, purpose, player, code):
+        invalid = "验证码错误或已过期"
+        with self.lock, self.db:
+            row = self.db.execute(
+                "SELECT * FROM codes WHERE email=? AND purpose=? AND player=? AND expires>? AND attempts<5",
+                (email, purpose, player, time.time()),
+            ).fetchone()
+            if not row:
+                raise ValueError(invalid)
+            digest = self.tag("otp", email, purpose, player, owner.text(code))
+            if secrets.compare_digest(row["digest"], digest):
+                self.db.execute(
+                    "DELETE FROM codes WHERE email=? AND purpose=?", (email, purpose)
+                )
+                return
+            self.db.execute(
+                "UPDATE codes SET attempts=attempts+1 WHERE email=? AND purpose=?",
+                (email, purpose),
+            )
+        raise ValueError(invalid)
+
+    def _manage_users(self, body):
+        operation = body.get("operation", "list")
+        with self.lock, self.db as db:
+            if operation in ("suspend", "enable", "revoke"):
+                player = owner.text(body.get("id"))
+                if not db.execute(
+                    "SELECT 1 FROM players WHERE id=?", (player,)
+                ).fetchone():
+                    raise ValueError("用户不存在")
+                if operation == "enable":
+                    db.execute(
+                        "DELETE FROM suspended_players WHERE player=?", (player,)
+                    )
+                else:
+                    if operation == "suspend":
+                        db.execute(
+                            "INSERT OR IGNORE INTO suspended_players VALUES (?)",
+                            (player,),
+                        )
+                    db.execute("DELETE FROM sessions WHERE player=?", (player,))
+                return {"ok": True}
+            if operation not in ("list", "summary"):
+                raise ValueError("无效操作")
+            now = int(time.time())
+            stats = dict(
+                db.execute(
+                    """SELECT (SELECT count(*) FROM players) AS total,
+                (SELECT count(*) FROM suspended_players) AS suspended,
+                count(*) AS sessions, count(DISTINCT player) AS signedIn
+                FROM sessions WHERE expires>?""",
+                    (now,),
+                ).fetchone()
+            )
+            if operation == "summary":
+                return stats
+            query = owner.text(body.get("query")).strip().lower()
+            state = body.get("state", "all")
+            page = body.get("page", 1)
+            if (
+                type(page) is not int
+                or not 1 <= page <= 1000000
+                or len(query) > 254
+                or state not in ("all", "enabled", "suspended", "signedIn")
+            ):
+                raise ValueError("无效筛选条件")
+            selection = """
+                FROM players p LEFT JOIN suspended_players b ON b.player=p.id
+                LEFT JOIN (SELECT player, count(*) AS devices FROM sessions
+                    WHERE expires>?1 GROUP BY player) s ON s.player=p.id
+                WHERE (instr(lower(p.name), ?2) OR instr(lower(p.email), ?2))
+                AND (?3='all' OR (?3='enabled' AND b.player IS NULL)
+                     OR (?3='suspended' AND b.player IS NOT NULL)
+                     OR (?3='signedIn' AND s.devices>0))"""
+            args = (now, query, state)
+            found = db.execute("SELECT count(*) " + selection, args).fetchone()[0]
+            size = 20
+            page = min(page, max(1, (found + size - 1) // size))
+            rows = db.execute(
+                """SELECT p.id,p.name,p.avatar,p.created,b.player IS NOT NULL AS suspended,
+                coalesce(s.devices,0) AS devices,
+                substr(p.email,1,1) || '***' || substr(p.email,instr(p.email,'@')) AS email """
+                + selection
+                + " ORDER BY p.created DESC,p.id LIMIT ?4 OFFSET ?5",
+                (*args, size, (page - 1) * size),
+            )
+            return dict(
+                stats,
+                found=found,
+                page=page,
+                size=size,
+                users=[dict(row) for row in rows],
+            )
+
+    def request(self, access, req, action, body):
+        if access.audience(req) != "login":
+            return 403, {}, None
+        ip = req.client_address[0]
+        if access.edge_key:
+            ip = req.headers.get("X-Real-IP", ip)
+        admin = access.profile(req)
+        if action == "users":
+            if not admin or admin["setup"]:
+                return 403, {}, None
+            return 200, self._manage_users(body), None
+        if action.startswith("smtp"):
+            if not admin or admin["setup"]:
+                return 403, {}, None
+            if action == "smtp-test":
+                return self.deliver(ip, address(body.get("email")), "test")
+            if action == "smtp-save":
+                with self.lock:
+                    self.mail.save(body)
+            elif action != "smtp":
+                return 404, {}, None
+            return 200, {"ok": True, **self.dashboard()}, None
+        if admin:
+            return 403, {"error": "请先退出站主登录"}, None
+        me = self.profile(access, req)
+        if action == "code":
+            purpose = body.get("purpose")
+            if purpose not in ("register", "reset", "email"):
+                raise ValueError("验证码用途无效")
+            if (purpose == "email") != bool(me):
+                return 403, {}, None
+            if me and me["email"] == address(body.get("email")):
+                raise ValueError("请输入新邮箱")
+            return self.deliver(
+                ip,
+                address(body.get("email")),
+                purpose,
+                me["id"] if purpose == "email" else "",
+            )
+        if action not in (
+            "register",
+            "login",
+            "reset",
+            "profile",
+            "password",
+            "email",
+            "logout-all",
+        ):
+            return 404, {}, None
+        if not self.verifying.acquire(blocking=False):
+            raise Limit("操作繁忙，请重试")
+        try:
+            me = self.profile(access, req)
+            if action in ("register", "login", "reset"):
+                if me:
+                    return 403, {"error": "请先退出当前账号"}, None
+                email = address(body.get("email"))
+            elif not me:
+                return 401, {"error": "登录已过期，请重新登录"}, None
+            else:
+                email = me["email"]
+            return self._account(access, action, body, ip, email, me)
+        finally:
+            self.verifying.release()
+
+    def _account(self, access, action, body, ip, email, me):
+        db = self.db
+        player = me["id"] if me else ""
+        if action == "logout-all":
+            with self.lock, db:
+                db.execute("DELETE FROM sessions WHERE player=?", (player,))
+            return 200, {"ok": True}, access.header()
+        if action == "profile":
+            with self.lock, db:
+                db.execute(
+                    "UPDATE players SET name=?,avatar=? WHERE id=?",
+                    (nickname(body.get("name")), avatar(body.get("avatar")), player),
+                )
+            return 200, {"ok": True}, None
+        password = owner.text(body.get("password"))
+        if action in ("login", "password", "email"):
+            attempt = self._budget("auth", ip, email)
+            with self.lock:
+                row = db.execute(
+                    "SELECT * FROM players WHERE email=?", (email,)
+                ).fetchone()
+            digest = owner.derive(password, row["salt"] if row else self.key[:16])
+            if not row or not secrets.compare_digest(row["digest"], digest):
+                return (
+                    401,
+                    {
+                        "error": "邮箱或密码不正确"
+                        if action == "login"
+                        else "当前密码不正确"
+                    },
+                    None,
+                )
+            player = row["id"]
+            with self.lock, db:
+                db.execute("DELETE FROM events WHERE rowid=?", (attempt,))
+        if action == "login":
+            with self.lock, db:
+                cookie = self._issue(db, access, player)
+            return 200, {"ok": True}, cookie
+        if action == "email":
+            new = address(body.get("email"))
+            if email == new:
+                raise ValueError("请输入新邮箱")
+            self._consume(new, "email", player, body.get("code"))
+        else:
+            next_password = owner.text(body.get("new_password"))
+            if action == "password" and next_password == password:
+                raise ValueError("请使用不同的新密码")
+            owner.validate_password(email.split("@")[0], next_password)
+            if action in ("register", "reset"):
+                if action == "register":
+                    name = nickname(body.get("name"))
+                    face = avatar(body.get("avatar", AVATARS[0]))
+                self._consume(email, action, "", body.get("code"))
+            salt = secrets.token_bytes(16)
+            digest = owner.derive(next_password, salt)
+        try:
+            with self.lock, db:
+                if action == "register":
+                    player = secrets.token_urlsafe(18)
+                    db.execute(
+                        "INSERT INTO players VALUES (?,?,?,?,?,?,?)",
+                        (player, email, name, face, salt, digest, int(time.time())),
+                    )
+                else:
+                    if action == "reset":
+                        row = db.execute(
+                            "SELECT id FROM players WHERE email=?", (email,)
+                        ).fetchone()
+                        if not row:
+                            raise ValueError("该邮箱尚未注册")
+                        player = row["id"]
+                    if action == "email":
+                        db.execute(
+                            "UPDATE players SET email=? WHERE id=?", (new, player)
+                        )
+                        db.execute("DELETE FROM codes WHERE email=?", (new,))
+                    else:
+                        db.execute(
+                            "UPDATE players SET salt=?,digest=? WHERE id=?",
+                            (salt, digest, player),
+                        )
+                    db.execute("DELETE FROM sessions WHERE player=?", (player,))
+                db.execute(
+                    "DELETE FROM codes WHERE email=? OR (player<>'' AND player=?)",
+                    (email, player),
+                )
+                cookie = (
+                    access.header()
+                    if action == "reset"
+                    else self._issue(db, access, player)
+                )
+        except sqlite3.IntegrityError:
+            raise ValueError("邮箱已注册，请直接登录或找回密码") from None
+        return 200, {"ok": True}, cookie

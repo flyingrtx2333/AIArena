@@ -179,13 +179,23 @@ async function checkDuel(page) {
     await page.click('#lb-modal [data-lb="close"]')
     await page.waitForSelector('#lb-modal', { state: 'hidden' })
 
-    // Open shared Provider Settings modal
-    await page.click('#btn-providers')
-    await page.waitForSelector('#shared-providers-modal:not([hidden])')
+    // Settings live inside the owner center. Keep the full catalog searchable
+    // but don't mount hundreds of selects for rows outside the current page.
+    assert.equal(await page.locator('.hub-nav #btn-providers, .hub-nav #btn-audit').count(), 0)
+    await page.click('#account')
+    await page.click('.oc-side [data-page=models]')
+    await page.waitForSelector('#login[open] .pm-embedded')
     // A catalog row without a saved option must use the same budget for display, test and save.
     const payloads = []
     await page.route('**/api/providers', async (route) => {
-      payloads.push(route.request().postDataJSON())
+      const body = route.request().postDataJSON()
+      if (body.platform === 'openrouter') {
+        if (body.action === 'catalog')
+          return route.fulfill({ json: { items: Array.from({ length: 426 }, (_, i) => 'demo/model-' + i) } })
+        if (body.action === 'test')
+          return route.fulfill({ status: 429, json: { error: 'HTTP 429' } })
+      }
+      payloads.push(body)
       await route.fulfill({ json: { ok: true } })
     })
     await page.click('[data-pm="vendor"][data-key="openai"]')
@@ -200,9 +210,35 @@ async function checkDuel(page) {
     assert.equal(payloads[0].options['test-new'].budget, 4096)
     assert.equal(payloads[1].options['test-new'].budget, 4096)
     assert.equal(payloads[1].options['test-custom'].budget, 8192)
+    await page.click('[data-key=openrouter]')
+    await page.click('[data-pm=catalog]')
+    await page.waitForSelector('[data-pm=next]:enabled')
+    assert.equal(await page.locator('#sp-tbody tr').count(), 20)
+    await page.click('[data-pm=next]')
+    await page.selectOption('[data-pm-budget="demo/model-21"]', '2048')
+    await page.click('[data-pm=toggle][data-model="demo/model-21"]')
+    await page.selectOption('.pm-page', '22')
+    assert.equal(await page.locator('#sp-tbody tr').count(), 6)
+    await page.click('[data-pm=toggle][data-model="demo/model-425"]')
+    await page.fill('#sp-filter', 'MODEL-21')
+    assert.equal(await page.inputValue('[data-pm-budget="demo/model-21"]'), '2048')
+    await page.fill('#sp-filter', '')
+    await page.click('[data-pm=enabled]')
+    assert.equal(await page.locator('#sp-tbody tr').count(), 2)
+    const row = await page.locator('#sp-tbody tr').first().elementHandle()
+    await page.click('[data-pm=test][data-model="demo/model-21"]')
+    await page.waitForSelector('.pm-message.error')
+    assert.match(await page.textContent('.pm-message'), /429/)
+    assert(await row.evaluate(el => el.isConnected))
+    await page.click('.oc-side [data-page=users]')
+    await page.click('.oc-side [data-page=models]')
+    await page.click('[data-pm=save]')
+    await page.waitForSelector('[data-pm=save]:enabled')
+    assert.deepEqual(payloads[2].models, ['demo/model-21', 'demo/model-425'])
+    assert.equal(payloads[2].options['demo/model-21'].budget, 2048)
     await page.unroute('**/api/providers')
-    await page.click('#shared-providers-modal [data-pm="close"]')
-    await page.waitForSelector('#shared-providers-modal', { state: 'hidden' })
+    await page.click('#login .dismiss')
+    await page.waitForSelector('.pm-embedded', { state: 'detached' })
 
     // 2. Navigate to StarOrbit and verify back-to-hub link
     await page.goto('http://127.0.0.1:8776/games/starorbit')
@@ -280,7 +316,7 @@ async function checkDuel(page) {
     guest.on('request', req => { if (req.method() === 'POST') writes.push(req.url()) })
     await guest.goto(origin)
     await guest.waitForSelector('#account')
-    assert(await guest.locator('#btn-providers').isHidden())
+    assert.equal(await guest.locator('.oc-side,.pm-embedded').count(), 0)
     await guest.waitForSelector('#gallery')
     const releases = (await (await guest.request.get(origin + '/api/hub/summary')).json()).films
     const episodes = guest.locator('#episodes button')

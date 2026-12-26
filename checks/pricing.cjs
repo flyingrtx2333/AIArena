@@ -137,3 +137,52 @@ test('owner audit counts retries, reported-only cache rates and partial costs', 
   assert(!csv.includes('PRIVATE'))
   assert(csv.includes("'=1+2"))
 })
+
+test('audit warnings count only successful calls that could not be priced', () => {
+  const { normalizeCall, summarize, groupCalls, filterCalls } = require('../public/shared/audit-data.js')
+  const calls = [
+    { model:'lan-3070ti|local-model' },
+    { model:'flyingrtx|zhipu:glm-4.7-flash' },
+    { model:terra, failed:1 },
+    { model:terra, output:20 },
+    { model:terra, input:100, output:20 },
+    { model:'unknown', input:100, output:20 },
+    { model:'unknown', failed:1 },
+  ].map(normalizeCall)
+  const total = summarize(calls)
+  assert.equal(total.missing, 5)
+  assert.equal(total.failed, 2)
+  assert.equal(total.cost.priced, 3)
+  assert.equal(total.cost.missing + total.cost.unpriced, 4)
+  assert.equal(total.unbilled, 2)
+  assert.equal(total.noRate, 1)
+  assert.equal(groupCalls(calls, 'model').find(g => g.key === terra).unbilled, 1)
+  assert.deepEqual(filterCalls(calls, {query:'',status:'unbilled'}), [calls[3], calls[5]])
+})
+
+test('audit trend preserves quiet hours, unknown values and the exact calls behind each point', () => {
+  const { normalizeCall, usageTimeline } = require('../public/shared/audit-data.js')
+  const row = { model:terra, input:100, output:20, cached:50 }
+  const stamp = (d,h) => new Date(2024, 0, d, h).getTime() / 1000
+  const calls = [
+    { ...row, created:stamp(2, 0) },
+    { ...row, created:stamp(2, 0), cached:null },
+    { ...row, created:stamp(1, 22), input:null, output:null, cached:null },
+    { ...row, created:null },
+  ].map(normalizeCall)
+  const points = usageTimeline(calls)
+  assert.equal(points[0].title, '2024-01-01 22:00')
+  assert.equal(points[0].count, 1)
+  assert.equal(points[0].total, null)
+  assert.equal(points[1].count, 0)
+  assert.equal(points[2].tick, '01/02')
+  assert.equal(points[2].total, 240)
+  assert.equal(points[2].cacheInput, 100)
+  assert.deepEqual(points[2].calls, calls.slice(0, 2))
+  assert.deepEqual(usageTimeline([calls[3]]), [])
+  const week = usageTimeline(calls, '2024-01-01', '2024-01-07')
+  assert.deepEqual(week.map(p => p.count), [1,2,0,0,0,0,0])
+  const year = usageTimeline(calls, '2024-01-01', '2024-12-31')
+  assert.ok(year.length <= 90)
+  assert.equal(year.reduce((sum, p) => sum + p.count, 0), 3)
+})
