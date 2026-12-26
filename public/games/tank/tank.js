@@ -62,7 +62,6 @@ let manualFocus = null
 let killBannerTimer = null
 let cutinTimer = null
 let recHintTimer = null
-let highlightShells = null
 let replayTimerPending = false
 let frameRequest = 0
 let cues = []
@@ -71,6 +70,7 @@ let needsDraw = true
 let viewTurn = 0
 let followLive = true
 let frameCache = new Map()
+let inFlightFrames = new Map()
 let callRows = []
 let lastSeq = 0
 let activeFrame = null
@@ -293,6 +293,7 @@ function drawStage(now) {
     const dt = lastDrawNow ? Math.min(80, Math.max(0, now - lastDrawNow)) : 0
     lastDrawNow = now
 
+    let rawProgress = animProgress
     if (animActive && st.motion) {
       if (now < holdUntil) {
         // Brief dramatic hit-stop freeze frame
@@ -303,7 +304,8 @@ function drawStage(now) {
           if (distToHit > -0.04 && distToHit < 0.22) rate = 0.22
           else if (distToHit >= 0.22 && distToHit < 0.34) rate = 0.55
         }
-        animProgress = Math.min(1, animProgress + (dt / Math.max(120, duration)) * rate)
+        rawProgress = animProgress + (dt / Math.max(120, duration)) * rate
+        animProgress = Math.min(1, rawProgress)
       }
       while (cues.length && cues[0].at <= animProgress) {
         const cue = cues.shift()
@@ -312,11 +314,7 @@ function drawStage(now) {
         if (cue.kind === 'destroy' && killCam) {
           killCam.impactAt = now
           holdUntil = now + (killCam.holdMs || 680)
-          showKillBanner(cue)
-          const ev = (st.events || []).find((e) => e.type === 'kill' && Math.abs(e.x - cue.x) < 0.02 && Math.abs(e.y - cue.y) < 0.02)
-          if (directorMode && ev && ev.bounces >= 2 && ev.owner !== ev.seat) {
-            triggerCutIn(ev.owner, `${ev.bounces} 弹反弹绝杀！`, true)
-          }
+          showKillBanner(cue.event)
         }
       }
     }
@@ -348,14 +346,14 @@ function drawStage(now) {
         shakeY,
         vignette: (zoom - 1) * 0.42,
         showTrails: showTrails || zoom > 1.2,
-        highlightShells,
+        highlightShells: zoom > 1.2 ? killCam.shells : null,
       }
       camActive = zoom > 1.01 || Boolean(killCam.impactAt && now < killCam.impactAt + 1530)
     } else if (manualFocus && now < manualFocus.until) {
       const t = st.tanks[manualFocus.seat]
       if (t) {
         const remain = manualFocus.until - now
-        const enter = Math.min(1, (2200 - remain) / 260)
+        const enter = Math.min(1, (2000 - remain) / 260)
         const exit = Math.min(1, remain / 340)
         const k = Math.min(enter, exit)
         camera = {
@@ -364,12 +362,11 @@ function drawStage(now) {
           y: t.y,
           vignette: 0.28 * k,
           showTrails,
-          highlightShells,
         }
         camActive = true
       }
     } else if (showTrails) {
-      camera = { zoom: 1, showTrails: true, highlightShells }
+      camera = { zoom: 1, showTrails: true }
     }
 
     const ready = drawArena(ctx, st, w, h, animProgress, seatModelLabel, flashes, now, camera)
@@ -380,12 +377,39 @@ function drawStage(now) {
       if (killCam) {
         killCam.releaseAt = killCam.impactAt ? killCam.impactAt + 1450 : now
       }
-      renderRail()
-      updateFooter()
-      if (replayTimer && !camActive) scheduleReplayNext()
-    } else if (!animActive && replayTimer && !camActive && killCam && now >= (killCam.releaseAt || 0)) {
+      if (replayTimer && !camActive) {
+        const latest = currentMatch()?.latest || 0
+        if (viewTurn >= latest) {
+          stopReplay()
+          renderRail()
+          updateFooter()
+        } else {
+          const nextTurn = viewTurn + 1
+          const nextData = frameCache.get(`${statusData.id}:${nextTurn}`)
+          if (nextData) {
+            const overflow = Math.max(0, Math.min(0.25, rawProgress - 1))
+            viewTurn = nextTurn
+            applyFrame(nextTurn, nextData, true, overflow)
+            needsDraw = true
+          } else {
+            renderRail()
+            updateFooter()
+            scheduleReplayNext(0)
+          }
+        }
+      } else {
+        renderRail()
+        updateFooter()
+      }
+    } else if (!animActive && !camActive && killCam && now >= killCam.releaseAt) {
       killCam = null
-      scheduleReplayNext()
+      if (!replayTimer) return
+      const latest = currentMatch()?.latest || 0
+      if (viewTurn >= latest) {
+        stopReplay()
+      } else {
+        scheduleReplayNext(0)
+      }
     }
     return
   }
@@ -499,7 +523,11 @@ function drawStage(now) {
 
 function latestCallFor(seat) {
   for (let i = callRows.length - 1; i >= 0; i--) {
-    if (callRows[i].seat === seat && callRows[i].turn <= viewTurn) return callRows[i]
+    const row = callRows[i]
+    if (row.seat !== seat) continue
+    if (row.turn <= viewTurn) return row
+    if (followLive && !statusData.running && !statusData.busy && row.turn === viewTurn + 1 &&
+      row.model === currentMatch()?.config.models[seat]) return row
   }
   return null
 }
@@ -526,7 +554,7 @@ function renderRail() {
       let badge = `<span class="st-badge idle">待命</span>`
       if (!t.alive) badge = `<span class="st-badge dead">已摧毁</span>`
       else if (stream) badge = `<span class="st-badge live"><i class="spin-dot"></i>思考中…</span>`
-      else if (last?.failed) badge = `<span class="st-badge err">! 降级</span>`
+      else if (last?.failed) badge = `<span class="st-badge err">! 指令失败</span>`
       else if (last) badge = `<span class="st-badge done">✓ ${last.seconds}s</span>`
 
       const thoughtText = stream?.thought || last?.thought || t.plan || '等待战术指令'
@@ -553,7 +581,7 @@ function renderRail() {
           <div class="seat-thought">${escHtml(speak(thoughtText))}</div>
           <div class="seat-chips">${chips.join('')}</div>
           <div class="seat-actions">
-            <button class="seat-mini-btn" data-act="switch" data-seat="${seat}">换模型</button>
+            ${statusData.spectator ? '' : `<button class="seat-mini-btn" data-act="switch" data-seat="${seat}">换模型</button>`}
             <button class="seat-mini-btn" data-act="history" data-seat="${seat}">思考记录</button>
           </div>
         </div>`
@@ -578,7 +606,9 @@ function updateFooter() {
   const finished = viewTurn === m?.latest && !Number.isFinite(motionStart) && m?.result
   const maxT = m?.config?.max_turns || 80
   const latest = m?.latest || 0
-  document.getElementById('turn-label').textContent = `回合 ${viewTurn} / ${maxT}`
+  const frame = activeFrame?.state
+  const speed = frame?.muzzle_speed > frame?.shell_speed ? ` · 弹速 ${frame.muzzle_speed.toFixed(1)}` : ''
+  document.getElementById('turn-label').textContent = `回合 ${viewTurn} / ${maxT}${speed}`
   document.getElementById('state-label').textContent = replayTimer
     ? finished
       ? `${m.result} · 回放中`
@@ -593,11 +623,18 @@ function updateFooter() {
   const scrub = document.getElementById('scrub')
   scrub.max = String(latest)
   scrub.value = String(viewTurn)
+  const pending = !statusData.running && !statusData.busy && !m?.result && viewTurn === latest &&
+    !replayTimer && callRows.some(row => row.turn === latest + 1)
+  const retry = pending && !statusData.spectator
+  if (pending) document.getElementById('state-label').textContent = retry ? '等待重试' : '已暂停'
   const play = document.getElementById('btn-play')
-  const playing = Boolean(replayTimer || statusData.running)
+  play.title = retry ? '重试未完成的指令' : '播放/暂停'
+  play.disabled = statusData.spectator && !latest
+  document.getElementById('btn-step').disabled = statusData.spectator && viewTurn >= latest
+  const playing = Boolean(replayTimer || (followLive && statusData.running && !statusData.spectator))
   scrub.dataset.playing = String(playing)
   play.classList.toggle('playing', playing)
-  play.setAttribute('aria-label', playing ? '暂停' : '播放')
+  play.setAttribute('aria-label', playing ? '暂停' : retry ? '重试未完成的指令' : '播放')
   document.getElementById('round-no').textContent = 'ROUND ' + String(viewTurn).padStart(2, '0')
   scrub.style.setProperty('--played', (100 * viewTurn / (latest || 1)) + '%')
   document.getElementById('btn-speed').textContent = `${localSpeed || statusData.speed || 1}×`
@@ -609,25 +646,32 @@ function updateFooter() {
     banner.hidden = true
   }
   const errBar = document.getElementById('err-bar')
-  if (statusData.error) {
+  if ((statusData.error || retry) && !replayTimer && viewTurn === latest) {
     errBar.hidden = false
-    errBar.textContent = statusData.error
+    errBar.textContent = statusData.error || `第 ${latest + 1} 回合未结算 · 点播放重试`
   } else {
     errBar.hidden = true
   }
 }
 
-async function ensureFrame(turn, emitFx = false) {
-  const mid = statusData.id
+function prefetchFrames(mid, startTurn, count = 3) {
   if (!mid) return
-  const request = ++frameRequest
-  const key = `${mid}:${turn}`
-  let data = frameCache.get(key)
-  if (!data) {
-    data = await apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`)
-    frameCache.set(key, data)
+  const latest = currentMatch()?.latest || 0
+  for (let t = startTurn; t < startTurn + count && t <= latest; t++) {
+    const key = `${mid}:${t}`
+    if (frameCache.has(key) || inFlightFrames.has(key)) continue
+    const req = apiGet(`/api/games/tank/frame?id=${mid}&turn=${t}`)
+      .then((data) => {
+        if (statusData.id === mid) frameCache.set(key, data)
+        return data
+      })
+      .catch(() => null)
+      .finally(() => inFlightFrames.delete(key))
+    inFlightFrames.set(key, req)
   }
-  if (request !== frameRequest) return
+}
+
+function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
   needsDraw = true
   if (data !== activeFrame) {
     const speak = portraitDialogue(currentMatch(), callRows, turn)
@@ -648,12 +692,12 @@ async function ensureFrame(turn, emitFx = false) {
     duration = (replayTimer ? 680 : 940) / localSpeed
     const animate = Boolean(emitFx && data.state.motion)
     animActive = animate
-    animProgress = animate ? 0 : 1
-    lastDrawNow = 0
+    animProgress = animate ? initialProgress : 1
+    lastDrawNow = animate ? performance.now() : 0
     holdUntil = 0
     motionStart = animate ? performance.now() : -Infinity
     killCam = null
-    highlightShells = null
+    document.getElementById('kill-banner').hidden = true
     if (!animate) {
       silence()
       flashes = []
@@ -662,28 +706,27 @@ async function ensureFrame(turn, emitFx = false) {
       ? cuesFor(data.state, activeFrame?.turn === turn - 1 ? activeFrame.state : null).sort((a, b) => a.at - b.at)
       : []
     if (animate && directorMode) {
-      const killEv = (data.events || []).find((e) => e.type === 'kill')
+      // Keep the battlefield unobstructed. Commander cut-ins are manual only.
+      const kills = (data.events || []).filter((e) => e.type === 'kill')
+      const killEv = kills[0]
       if (killEv && data.state.motion?.length) {
         const endTick = data.state.motion.at(-1)[0] || 80
         killCam = {
           x: killEv.x,
           y: killEv.y,
           hitAt: killEv.tick / endTick,
-          owner: killEv.owner,
-          seat: killEv.seat,
-          bounces: killEv.bounces || 0,
+          shells: new Set(kills.map(e => e.shell_id)),
           holdMs: 680,
           impactAt: 0,
           releaseAt: Infinity,
         }
-      } else {
-        const turnCalls = callRows.filter((r) => r.turn === turn)
-        const star = turnCalls.find((r) => (r.reasoning_tokens || 0) >= 120)
-        if (star) triggerCutIn(star.seat, `深度思考 ${star.reasoning_tokens} tok`, false)
       }
     }
-    shell.classList.toggle('mini', data.state.mode === 'ricochet')
-    resizeCanvas()
+    const wantMini = data.state.mode === 'ricochet'
+    if (shell.classList.contains('mini') !== wantMini) {
+      shell.classList.toggle('mini', wantMini)
+      resizeCanvas()
+    }
   }
   activeFrame = data
   if (emitFx && data.events) {
@@ -707,6 +750,22 @@ async function ensureFrame(turn, emitFx = false) {
   }
   renderRail()
   updateFooter()
+  if (replayTimer) prefetchFrames(statusData.id, turn + 1, 3)
+}
+
+async function ensureFrame(turn, emitFx = false) {
+  const mid = statusData.id
+  if (!mid) return
+  const request = ++frameRequest
+  const key = `${mid}:${turn}`
+  let data = frameCache.get(key)
+  if (!data) {
+    const pending = inFlightFrames.get(key)
+    data = pending ? await pending : await apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`)
+    if (data && statusData.id === mid) frameCache.set(key, data)
+  }
+  if (!data || request !== frameRequest) return
+  applyFrame(turn, data, emitFx, 0)
 }
 
 async function poll() {
@@ -718,6 +777,7 @@ async function poll() {
     if (statusData.id !== prevId) {
       stopReplay()
       frameCache.clear()
+      inFlightFrames.clear()
       callRows = []
       killfeed = []
       lastSeq = 0
@@ -775,12 +835,19 @@ function openNewModal() {
 
 function renderNewModal() {
   const body = document.getElementById('new-body')
+  const rules = statusData.new_match_rules
+  const pace = rules?.accelerate_after
+    ? `弹速 ${Number(rules.shell_speed)} → ${Number(rules.speed_cap)} 格/回合 · 第 ${Number(rules.accelerate_after) + 1} 回合起加速`
+    : rules ? `弹速 ${Number(rules.shell_speed)} 格/回合` : ''
   body.innerHTML = `
-    <div style="display:flex;gap:12px;margin-bottom:14px;align-items:center">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <select class="ar-select" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option></select>
-      <span>无限反弹 · 一击淘汰</span>
-      <label style="font-size:12px;color:var(--muted);margin-left:auto">种子</label>
-      <input class="ar-input" id="nm-seed" type="number" style="width:120px" value="${draftSeed}" />
+      <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-left:auto;white-space:nowrap">种子
+        <input class="ar-input" id="nm-seed" type="number" style="width:100px" value="${draftSeed}" />
+      </label>
+    </div>
+    <div style="font-size:12px;line-height:1.7;margin:10px 0 14px">
+      ${rules ? `${pace} · ` : ''}<span style="white-space:nowrap">${rules ? `最多反弹 ${Number(rules.max_bounces)} 次 · ` : ''}一击淘汰</span>
     </div>
     <div class="setup-grid">
       ${['A', 'B', 'C', 'D'].slice(0, draftCount)
@@ -871,7 +938,7 @@ function renderThoughtHistory(seat) {
         typeof r.reasoning_tokens === 'number'
           ? ` <span class="thought-tok-tag">思考 ${r.reasoning_tokens} tok</span>`
           : ''
-      const actionLine = formatActionSummary(r.response)
+      const actionLine = r.failed ? '' : formatActionSummary(r.response)
       return `
         <div class="thought-log-item">
           <div class="thought-log-head">
@@ -879,7 +946,7 @@ function renderThoughtHistory(seat) {
             <span>${r.failed ? '⚠ ' + escHtml(r.failed) : `${r.seconds}s`}</span>
           </div>
           <div class="thought-log-body">${escHtml(speak(cleanThought(r.thought)) || '（无思考内容）')}</div>
-          ${actionLine ? `<div class="thought-log-resp">${escHtml(actionLine)}</div>` : r.response ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
+          ${actionLine ? `<div class="thought-log-resp">${escHtml(actionLine)}</div>` : r.response && !r.failed ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
         </div>`
     })
     .join('')
@@ -905,56 +972,46 @@ const openMatches = createMatchHistory({
   colors: SEAT_COLORS,
   status: () => statusData,
   async act(action, target) {
-    if (action === 'delete') {
-      await apiPost({ action, target })
-      await poll()
-      return
-    }
     stopReplay()
-    if (action === 'resume') await apiPost({ action, target })
-    else if (target !== statusData.id) await apiPost({ action: 'select', target })
+    await apiPost({ action, target })
     followLive = true
     await poll()
-    if (action === 'replay' && target === statusData.id) {
-      followLive = false
-      viewTurn = 0
-      await ensureFrame(0, false)
-      await startReplay()
-    }
   },
 })
 
-function showKillBanner(cue) {
+function showKillBanner(ev) {
   const el = document.getElementById('kill-banner')
-  if (!el || !activeFrame?.state) return
-  const ev = (activeFrame.state.events || []).find((e) => e.type === 'kill' && Math.abs(e.x - cue.x) < 0.02 && Math.abs(e.y - cue.y) < 0.02)
-  if (!ev) return
+  const trade = ev.owner !== ev.seat && activeFrame.state.events.find(e =>
+    e.type === 'kill' && e.tick === ev.tick && e.owner === ev.seat && e.seat === ev.owner)
+  if (trade && ev.owner > ev.seat) return
   const killerInfo = portraitInfoFor(ev.owner, currentMatch(), statusData)
   const victimInfo = portraitInfoFor(ev.seat, currentMatch(), statusData)
-  const tag =
-    ev.owner === ev.seat
-      ? `${ev.bounces}弹自伤`
-      : ev.bounces >= 2
-        ? `${ev.bounces}弹幽灵绝杀`
-        : ev.bounces === 1
-          ? '1弹反弹击杀'
-          : '0弹直射爆头'
+  const tag = trade ? '同时击毁' : ev.owner === ev.seat ? '反弹自伤' : ev.bounces ? `反弹 ${ev.bounces} 次击毁` : '直射击毁'
   el.innerHTML = `
     <span class="kb-side" style="--c:${killerInfo.color}">${killerInfo.brand ? brandSvg(killerInfo.brand, 'kb-logo') : ''}<b>${escHtml(killerInfo.title)}</b></span>
     <span class="kb-tag">${escHtml(tag)}</span>
-    <span class="kb-side victim" style="--c:${victimInfo.color}">${victimInfo.brand ? brandSvg(victimInfo.brand, 'kb-logo') : ''}<b>${escHtml(victimInfo.title)}</b></span>
+    <span class="kb-side${trade ? '' : ' victim'}" style="--c:${victimInfo.color}">${victimInfo.brand ? brandSvg(victimInfo.brand, 'kb-logo') : ''}<b>${escHtml(victimInfo.title)}</b></span>
   `
   el.hidden = false
   clearTimeout(killBannerTimer)
   killBannerTimer = setTimeout(() => { el.hidden = true }, 2400)
 }
 
-function triggerCutIn(seat, subtitle = '', focusCamera = true) {
+function closeCutIn() {
+  clearTimeout(cutinTimer)
+  const el = document.getElementById('cutin-overlay')
+  el.hidden = true
+  el.classList.remove('play')
+  manualFocus = null
+  needsDraw = true
+}
+
+function triggerCutIn(seat) {
   const st = activeFrame?.state
   if (!st || !st.tanks[seat]) return
   const info = portraitInfoFor(seat, currentMatch(), statusData)
   const last = latestCallFor(seat)
-  const line = portraitDialogue(currentMatch())(subtitle || cleanThought(last?.thought, st.tanks[seat]?.plan || st.tanks[seat]?.radio || '战术推演中…'))
+  const line = portraitDialogue(currentMatch())(cleanThought(last?.thought, st.tanks[seat]?.plan || st.tanks[seat]?.radio || '战术推演中…'))
   const quote = st.tanks[seat]?.radio ? `“${st.tanks[seat].radio}”` : ''
   const el = document.getElementById('cutin-overlay')
   if (el) {
@@ -973,15 +1030,10 @@ function triggerCutIn(seat, subtitle = '', focusCamera = true) {
     void el.offsetWidth
     el.classList.add('play')
     clearTimeout(cutinTimer)
-    cutinTimer = setTimeout(() => {
-      el.hidden = true
-      el.classList.remove('play')
-    }, 2000)
+    cutinTimer = setTimeout(closeCutIn, 2000)
   }
-  if (focusCamera) {
-    manualFocus = { seat, until: performance.now() + 2200 }
-    needsDraw = true
-  }
+  manualFocus = { seat, until: performance.now() + 2000 }
+  needsDraw = true
 }
 
 function replayKillCam() {
@@ -1030,7 +1082,7 @@ function stopReplay() {
   updateFooter()
 }
 
-function scheduleReplayNext() {
+function scheduleReplayNext(delay = 0) {
   if (!replayTimer || replayTimerPending) return
   replayTimerPending = true
   clearTimeout(replayTimer)
@@ -1049,12 +1101,12 @@ function scheduleReplayNext() {
       stopReplay()
       return
     }
-    if (!animActive && !killCam) scheduleReplayNext()
-  }, 120)
+    if (!animActive && !killCam) scheduleReplayNext(0)
+  }, delay)
 }
 
 function scheduleReplayTick() {
-  scheduleReplayNext()
+  scheduleReplayNext(0)
 }
 
 async function startReplay() {
@@ -1066,13 +1118,21 @@ async function startReplay() {
     viewTurn = 0
     await ensureFrame(0, false)
   }
-  replayTimer = setTimeout(() => scheduleReplayNext(), 80)
+  prefetchFrames(statusData.id, viewTurn + 1, 4)
+  replayTimer = setTimeout(() => scheduleReplayNext(0), 0)
   updateFooter()
 }
 
 // Events
 document.getElementById('btn-director').onclick = () => {
   directorMode = !directorMode
+  if (!directorMode) {
+    closeCutIn()
+    document.getElementById('kill-banner').hidden = true
+    if (killCam && !animActive && replayTimer) scheduleReplayNext(0)
+    killCam = null
+    holdUntil = 0
+  }
   localStorage.setItem('arena.tank.director', directorMode ? '1' : '0')
   syncDirectorButtons()
 }
@@ -1115,17 +1175,18 @@ document.getElementById('btn-play').onclick = async () => {
     stopReplay()
     return
   }
-  if (m?.result || (!followLive && viewTurn < latest)) {
+  if (statusData.spectator || m?.result || (!followLive && viewTurn < latest)) {
     await startReplay()
     return
   }
+  followLive = true
   await apiPost({ action: statusData.running ? 'pause' : 'play' })
   await poll()
 }
 document.getElementById('btn-step').onclick = async () => {
   const m = currentMatch()
   const latest = m?.latest || 0
-  if (m?.result || (!followLive && viewTurn < latest)) {
+  if (statusData.spectator || m?.result || (!followLive && viewTurn < latest)) {
     stopReplay()
     followLive = false
     viewTurn = Math.min(latest, viewTurn + 1)
@@ -1181,7 +1242,7 @@ document.getElementById('rail-list').addEventListener('click', (e) => {
   if (btn) {
     const seat = btn.dataset.seat
     if (btn.dataset.act === 'cutin') {
-      triggerCutIn(seat, '', true)
+      triggerCutIn(seat)
       return
     }
     if (btn.dataset.act === 'history') openThoughtHistory(seat)
@@ -1229,7 +1290,10 @@ document.addEventListener('click', e => {
   if (!e.target.closest('.tank-menu summary')) menu.open = false
 })
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') menu.open = false
+  if (e.key === 'Escape') {
+    menu.open = false
+    closeCutIn()
+  }
   if (e.target.closest('input, textarea, select')) return
   const k = e.key.toLowerCase()
   if (k === 'd') document.getElementById('btn-director').click()
@@ -1238,7 +1302,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'k') replayKillCam()
   else if (['1', '2', '3', '4'].includes(e.key)) {
     const seat = activeFrame?.state?.seats?.[Number(e.key) - 1]
-    if (seat) triggerCutIn(seat, '', true)
+    if (seat) triggerCutIn(seat)
   } else if (e.key === ',' || e.key === 'ArrowLeft') {
     document.getElementById('btn-prev').click()
   } else if (e.key === '.' || e.key === 'ArrowRight') {

@@ -1,0 +1,111 @@
+"""Identical axis order, radii and time steps for prediction and live play."""
+
+import math
+from collections import defaultdict
+from functools import lru_cache
+
+STEPS = 80
+MOVE_DIST = 0.85
+SHELL_SPEED = 2.6
+MAX_SHELL_SPEED = 4.6
+MAX_BOUNCES = 10
+TANK_R = 0.23
+SHELL_R = 0.055
+HIT_R = 0.265
+SEP_R = 0.46
+
+
+def shell_speed(st, ahead=0):
+    """Muzzle speed for the next decision. In-flight shells keep their velocity."""
+    base = st.get("shell_speed", 2.0)
+    if "accelerate_after" not in st:
+        return base
+    steps = max(0, st["turn"] + ahead + 1 - st["accelerate_after"])
+    return min(st["speed_cap"], round(base + steps * st["speed_step"], 2))
+
+
+def reach(st, turns=1):
+    return turns * (shell_speed(st) + MOVE_DIST) + HIT_R
+
+
+def vector(angle, speed):
+    if angle is None:
+        return 0.0, 0.0
+    rad = math.radians(angle)
+    return math.cos(rad) * speed, math.sin(rad) * speed
+
+
+def contact_time(tick, tank0, tank1, shot0, shot1):
+    """Refine a confirmed hit within one linear step, in relative coordinates."""
+    # A bounce reverses an axis at the step boundary and can arm an own
+    # shell. Never extrapolate that contact backwards through the wall.
+    if shot0[2] != shot1[2]:
+        return tick
+    x, y = shot0[0] - tank0[0], shot0[1] - tank0[1]
+    dx, dy = shot1[0] - tank1[0] - x, shot1[1] - tank1[1] - y
+    # First intersection of |(x,y) + t*(dx,dy)| with the hit circle.
+    c = x * x + y * y - HIT_R * HIT_R
+    if c <= 0:
+        return tick - 1
+    approach = -(x * dx + y * dy)
+    disc = approach * approach - (dx * dx + dy * dy) * c
+    fraction = c / (approach + math.sqrt(max(0.0, disc)))
+    # Mirrored trajectories must tie despite trigonometric roundoff.
+    return round(tick - 1 + min(1.0, fraction), 6)
+
+
+def obstacles(walls, radius):
+    return _index(tuple(map(tuple, walls)), radius)
+
+
+@lru_cache(maxsize=64)
+def _index(walls, radius):
+    """Bucket expanded wall rectangles by tile; preserve strict edge comparisons."""
+    tiles = defaultdict(list)
+    for a, b, c, d in walls:
+        left, right = min(a, c) - radius, max(a, c) + radius
+        top, bottom = min(b, d) - radius, max(b, d) + radius
+        for i in range(math.floor(left), math.floor(right) + 1):
+            for j in range(math.floor(top), math.floor(bottom) + 1):
+                tiles[i, j].append((left, top, right, bottom))
+
+    def blocked(x, y):
+        for left, top, right, bottom in tiles.get((math.floor(x), math.floor(y)), ()):
+            if left < x < right and top < y < bottom:
+                return True
+        return False
+
+    return blocked
+
+
+def drive(x, y, dx, dy, blocked, others):
+    for axis in (0, 1):
+        nx, ny = (x + dx, y) if axis == 0 else (x, y + dy)
+        if blocked(nx, ny):
+            continue
+        for other in others:
+            if other["alive"] and math.hypot(nx - other["x"], ny - other["y"]) < SEP_R:
+                break
+        else:
+            x, y = nx, ny
+    return x, y
+
+
+def advance(b, blocked, max_bounces=None):
+    """Return False on the terminating impact, before testing tank contact."""
+    reflected = False
+    for axis in ("x", "y"):
+        speed = "v" + axis
+        delta = b[speed] / STEPS
+        b[axis] += delta
+        if blocked(b["x"], b["y"]):
+            b[axis] -= delta
+            # A simultaneous corner strike counts once. Legacy frames keep
+            # their original per-axis tally and unlimited reflections.
+            if not reflected or max_bounces is None:
+                if max_bounces is not None and b["bounces"] >= max_bounces:
+                    return False
+                b["bounces"] += 1
+                reflected = True
+            b[speed] *= -1
+    return True

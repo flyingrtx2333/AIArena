@@ -1,4 +1,4 @@
-"""AI decision layer for Tank Arena with cloud SSE streaming and tactical heuristic fallback."""
+"""Each tank is controlled exclusively by its configured player."""
 
 import json
 import re
@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
 from games.model_names import portrait_models, roster, speaker_text
+from games.tank import ricochet, tactics
 from games.tank.engine import (
     ACTIONS,
     BRICK,
@@ -20,20 +21,17 @@ from games.tank.engine import (
 )
 
 
-from games.tank import ricochet
-
-
 def _extract_json(text):
     text = (text or "").strip()
     if not text:
         return None
-    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S)
+    fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
     if fenced:
         text = fenced.group(1)
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", text, re.S)
+        match = re.search(r"\{.*\}", text, re.DOTALL)
         if match:
             try:
                 return json.loads(match.group(0))
@@ -91,7 +89,7 @@ def choose_heuristic(state, seat):
             return False
         if state["grid"][ny][nx] not in (EMPTY, BUSH):
             return False
-        for s, ot in state["tanks"].items():
+        for ot in state["tanks"].values():
             if ot["alive"] and ot["x"] == nx and ot["y"] == ny:
                 return False
         return True
@@ -165,7 +163,7 @@ def choose_heuristic(state, seat):
                     best_score = dist
                     best_d = d
         if best_d:
-            label = "抢占补给" if "kind" in goal else f"包抄敌坦"
+            label = "抢占补给" if "kind" in goal else "包抄敌坦"
             return (
                 {"action": f"move_{best_d.lower()}", "plan": f"{label} · 向{best_d}推进", "radio": ""},
                 f"安全无直接射击线，朝目标 ({goal['x']},{goal['y']}) 方向 {best_d} 推进。",
@@ -176,7 +174,7 @@ def choose_heuristic(state, seat):
                 nx, ny = x + dx, y + dy
                 if 0 <= nx < SIZE and 0 <= ny < SIZE and state["grid"][ny][nx] == BRICK:
                     return (
-                        {"action": f"fire_{d.lower()}", "plan": f"爆破砖墙开路", "radio": ""},
+                        {"action": f"fire_{d.lower()}", "plan": "爆破砖墙开路", "radio": ""},
                         f"周边移动受阻，向 {d} 开炮打通砖墙。",
                     )
 
@@ -231,141 +229,242 @@ def _build_user_prompt(state, seat, models=None):
         f"T{state['turn'] + 1}/{state['max_turns']} 缩:{state['storm_inset']} 安{state['storm_inset']}..{SIZE - 1 - state['storm_inset']}\n"
         f"我({seat}):({t['x']},{t['y']}) {t['dir']} HP{t['hp']}/{t['max_hp']} CD{t['cd']} 盾{t['shield']} 连{t['rapid']} 杀{t['kills']} 分{t['score']}\n"
         f"敌:" + " | ".join(enemies) + "\n"
-        f"补:" + (",".join(pus) or "无") + "\n"
+        "补:" + (",".join(pus) or "无") + "\n"
         f"{map_ascii(state)}"
     )
 
 
 def _build_prompt(state, seat, models=None):
-    return _build_system_prompt(state, seat, models=models) + "\n" + _build_user_prompt(state, seat, models=models)
+    return (
+        _build_system_prompt(state, seat, models=models)
+        + "\n"
+        + _build_user_prompt(state, seat, models=models)
+    )
 
 
 def _is_structured_reply(text):
     s = (text or "").lstrip()
-    if not s or s.startswith(("{", "```")):
+    if not s or s.startswith(("{", "`", "*", "编号", "方案", "选", "第", "我选")):
         return True
-    return bool(re.match(r"^[01]\s*\|", s))
+    return bool(re.match(r"^\d{1,2}(?:[\s,，、|｜。.!！]|$)", s))
 
 
-def _decide_seat(state, seat, model_key, publish=None, models=None, shell_tracks=None):
+def _result(
+    seat, model, start, *, action=None, thought="", response="", error="", usage=None
+):
+    inp, out, reasoning, cached = _extract_usage_tokens(usage)
+    return {
+        "seat": seat,
+        "model": model,
+        "action": action,
+        "thought": thought,
+        "response": response,
+        "failed": error,
+        "seconds": round(time.monotonic() - start, 2),
+        "input_tokens": inp,
+        "output_tokens": out,
+        "reasoning_tokens": reasoning,
+        "cached_tokens": cached,
+    }
+
+
+def _classic_action(text):
+    parsed = _extract_json(text)
+    if not isinstance(parsed, dict) or parsed.get("action") not in ACTIONS:
+        return None
+    return {
+        "action": parsed["action"],
+        "plan": str(parsed.get("plan") or parsed["action"])[:60],
+        "radio": str(parsed.get("radio") or "")[:40],
+    }
+
+
+def _decide_seat(
+    state, seat, model_key, publish=None, models=None, choices=None, on_attempt=None
+):
     start = time.monotonic()
-    actors = portrait_models(state["seats"], models or {seat: model_key})
-    speak = speaker_text(actors, numbered=False)
-    if not model_key or model_key == "local" or "|" not in model_key:
-        act, thought = choose_heuristic(state, seat)
-        act["radio"] = speak(act["radio"])
-        return {
-            "seat": seat,
-            "model": model_key or "local",
-            "action": act,
-            "thought": thought,
-            "response": json.dumps(act, ensure_ascii=False),
-            "failed": "",
-            "seconds": round(time.monotonic() - start, 2),
-            "input_tokens": None,
-            "output_tokens": None,
-            "reasoning_tokens": None,
-            "cached_tokens": None,
-        }
-
-    platform, model = model_key.split("|", 1)
     arcade = state.get("mode") == "ricochet"
+    if arcade and choices is None:
+        choices = tactics.options(state, seat)
+
+    actors = portrait_models(state["seats"], models or {seat: model_key})
+
+    def record(**kwargs):
+        row = _result(seat, model_key or "", start, **kwargs)
+        if on_attempt:
+            on_attempt(seat, row)
+        return row
+
+    if model_key == "local":
+        if arcade:
+            act = choices.choose()
+            thought = act["plan"]
+        else:
+            act, thought = choose_heuristic(state, seat)
+            act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
+        return record(
+            action=act, thought=thought, response=json.dumps(act, ensure_ascii=False)
+        )
+
+    if not isinstance(model_key, str) or "|" not in model_key:
+        return record(error="席位未配置有效模型")
+    platform, model = model_key.split("|", 1)
+    if not platform or not model:
+        return record(error="席位未配置有效模型")
+    try:
+        opts = connections.settings(platform, model)
+        token = connections.token_for(platform, "")
+    except ValueError:
+        return record(error="请检查模型配置和凭据")
+
+    preference = dict(opts, mode="off") if opts["mode"] == "auto" else dict(opts)
+    limit = min(opts["budget"], 256) if preference["mode"] == "off" else opts["budget"]
     if arcade:
-        sys_prompt, user_prompt = ricochet.prompts(state, seat, shell_tracks=shell_tracks)
-        user_prompt += "\n调侃称呼 " + " ".join(f"{s}={name}" for s, name in roster(actors).items())
+        system, prompt = tactics.build_prompts(state, seat, choices=choices)
+        prompt += "\n调侃称呼 " + " ".join(f"{s}={name}" for s, name in roster(actors).items())
+        count = len(choices.menu)
+        if not count:
+            return record(error="当前没有可选指令")
+        valid = "、".join(str(i) for i in range(1, count + 1))
+        repair = f"刚才的指令无效。只输出一个数字，可选 {valid}。"
+        if (
+            connections.is_lan(platform)
+            and preference["mode"] == "off"
+            and connections.profiles.get(platform, {}).get("gbnf")
+        ):
+            digit = f"[1-{count}]" if count > 1 else '"1"'
+            preference["grammar"] = (
+                "root ::= "
+                + digit
+                + r' ("|" [一-龥] [一-龥0-9，。！？、…,.!?~]{0,15})?'
+                + "\n"
+            )
     else:
-        sys_prompt = _build_system_prompt(state, seat, models=models)
-        user_prompt = _build_user_prompt(state, seat, models=models)
-    opts = connections.settings(platform, model)
-    arcade_pref = dict(opts, mode="off") if opts["mode"] == "auto" else dict(opts)
-    limit = min(opts["budget"], 256) if arcade_pref["mode"] == "off" else opts["budget"]
-    latest_stream = [""]
+        system = _build_system_prompt(state, seat, models=models)
+        prompt = _build_user_prompt(state, seat, models=models)
+        repair = '刚才的指令无效。只返回合法的 {"action":"动作"}。'
 
     def on_chunk(text):
-        latest_stream[0] = text
         if publish and not _is_structured_reply(text):
             publish(seat, text)
 
-    try:
-        token = connections.token_for(platform, "")
-        text, usage = connections.chat(
-            platform,
-            token,
-            model,
-            "",
-            limit,
-            arcade_pref,
-            on_chunk if publish else None,
-            messages=[
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+    # At most one correction, by the same player on the same frame. Never
+    # reinterpret missing, ambiguous or truncated replies as a legal move.
+    for attempt in range(2):
+        start = time.monotonic()
+        if attempt and publish:
+            publish(seat, "等待原模型重新出招…")
+        try:
+            text, usage = connections.chat(
+                platform,
+                token,
+                model,
+                "",
+                limit,
+                preference,
+                on_chunk if publish else None,
+                messages=[
+                    {"role": "system", "content": system},
+                    {
+                        "role": "user",
+                        "content": prompt + ("\n" + repair if attempt else ""),
+                    },
+                ],
+            )
+        except connections.EmptyReply as exc:
+            failed = record(error="模型未返回完整指令", usage=exc.usage)
+            if exc.finish == "content_filter":
+                return failed
+            continue
+        except connections.PlatformError as exc:
+            reason = f"模型服务 HTTP {exc.status}" if exc.status else "模型服务响应异常"
+            failed = record(error=reason, usage=exc.usage)
+            # The shared transport already retries 503. Never loop on auth,
+            # quota, or configuration failures.
+            if exc.category in ("network", "stream_incomplete") or exc.status in (
+                502,
+                504,
+            ):
+                continue
+            return failed
+        except (TimeoutError, ConnectionError):
+            failed = record(error="模型连接中断或超时")
+            continue
+        except Exception as exc:  # noqa: BLE001 - record errors without provider secrets
+            return record(
+                error=f"模型调用失败 · {type(exc).__name__}",
+                usage=getattr(exc, "usage", None),
+            )
+
+        finish = usage.get("_finish")
+        act = choices.parse(text) if arcade else _classic_action(text)
+        if not act or finish in (
+            "length",
+            "max_tokens",
+            "content_filter",
+            "tool_calls",
+        ):
+            failed = record(
+                error="模型未返回完整指令"
+                if finish in ("length", "max_tokens")
+                else "指令无效",
+                response=json.dumps(
+                    {"raw": text, "rejected": True}, ensure_ascii=False
+                ),
+                usage=usage,
+            )
+            if finish == "content_filter":
+                return failed
+            continue
+
+        if act["radio"]:
+            act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
+        response = json.dumps(
+            {**act, "raw": text, "adjusted": False}, ensure_ascii=False
         )
-        if arcade:
-            act = ricochet.parse_reply(text)
-            if act is None:
-                raise ValueError("无法解析坦克指令")
-        else:
-            parsed = _extract_json(text) or {}
-            action_name = str(parsed.get("action") or "").strip().lower()
-            if action_name not in ACTIONS:
-                fb, _ = choose_heuristic(state, seat)
-                action_name = fb["action"]
-            act = {
-                "action": action_name,
-                "plan": str(parsed.get("plan") or action_name)[:60],
-                "radio": str(parsed.get("radio") or "")[:40],
-            }
-        if act.get("radio"):
-            act["radio"] = speak(act["radio"])
-        raw_thought = (usage.get("_thought") or "").strip()
-        if not raw_thought and latest_stream[0] and not _is_structured_reply(latest_stream[0]):
-            raw_thought = latest_stream[0].strip()
-        thought = raw_thought or act["plan"]
-        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(usage)
-        return {
-            "seat": seat,
-            "model": model_key,
-            "action": act,
-            "thought": thought,
-            "response": text or json.dumps(act, ensure_ascii=False),
-            "failed": "",
-            "seconds": round(time.monotonic() - start, 2),
-            "input_tokens": in_tok,
-            "output_tokens": out_tok,
-            "reasoning_tokens": reason_tok,
-            "cached_tokens": cached_tok,
-        }
-    except Exception as exc:  # noqa: BLE001
-        fb, fb_thought = choose_heuristic(state, seat)
-        fb["radio"] = speak(fb["radio"])
-        in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(getattr(exc, "usage", None))
-        return {
-            "seat": seat,
-            "model": model_key,
-            "action": fb,
-            "thought": fb_thought,
-            "response": "",
-            "failed": f"{type(exc).__name__}: {str(exc)[:120]}",
-            "seconds": round(time.monotonic() - start, 2),
-            "input_tokens": in_tok,
-            "output_tokens": out_tok,
-            "reasoning_tokens": reason_tok,
-            "cached_tokens": cached_tok,
-        }
+        return record(
+            action=act,
+            thought=(usage.get("_thought") or "").strip() or act["plan"],
+            response=response,
+            usage=usage,
+        )
+    return failed
 
 
-def decide_turn(state, config, publish=None, on_done=None):
+def decide_turn(
+    state, config, publish=None, on_done=None, *, pending=None, on_attempt=None
+):
     models = (config or {}).get("models") or {}
-    alive_seats = [s for s in state["seats"] if state["tanks"][s]["alive"]]
+    alive = [s for s in state["seats"] if state["tanks"][s]["alive"]]
     results = {}
-    if not alive_seats:
+    for seat in alive:
+        saved = (pending or {}).get(seat)
+        if (
+            saved
+            and saved["model"] == models.get(seat)
+            and saved["action"]
+            and not saved["failed"]
+        ):
+            results[seat] = saved
+            if on_done:
+                on_done(seat, saved)
+    missing = [s for s in alive if s not in results]
+    if not missing:
         return results
-    shell_tracks = ricochet.tactics.simulate_shells(state) if state.get("mode") == "ricochet" else None
-    with ThreadPoolExecutor(max_workers=min(4, len(alive_seats))) as pool:
+    menus = tactics.turn_options(state) if state.get("mode") == "ricochet" else {}
+    with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
         futs = {
-            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish, models, shell_tracks): s
-            for s in alive_seats
+            pool.submit(
+                _decide_seat,
+                state,
+                s,
+                models.get(s),
+                publish,
+                models,
+                menus.get(s),
+                on_attempt,
+            ): s
+            for s in missing
         }
         for fut in as_completed(futs):
             s = futs[fut]

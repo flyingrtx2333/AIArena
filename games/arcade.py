@@ -9,6 +9,10 @@ from games import usage_audit
 from provider import MODELS
 
 
+class TurnPaused(Exception):
+    """A recoverable interruption with an operator-facing message."""
+
+
 class ArcadeManager:
     def __init__(self, path):
         self.lock = threading.Condition()
@@ -361,6 +365,33 @@ class ArcadeManager:
                     "done": True,
                 }
 
+    def _collect_turn(self, mid, state, config):
+        """Return actions and any calls still to save with the frame."""
+        decisions = self.decide_turn(
+            state, config, publish=self._publish, on_done=self._on_done
+        )
+        return {s: d["action"] for s, d in decisions.items()}, decisions
+
+    def _record_call(self, mid, turn, s, d):
+        self.db.execute(
+            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                mid,
+                turn,
+                s,
+                d["model"],
+                d["thought"],
+                d["response"],
+                d["failed"],
+                d["seconds"],
+                int(time.time()),
+                d.get("input_tokens"),
+                d.get("output_tokens"),
+                d.get("reasoning_tokens"),
+                d.get("cached_tokens"),
+            ),
+        )
+
     def acting_seats(self, state):
         return [s for s in state["seats"] if state[self.player_key][s]["alive"]]
 
@@ -397,17 +428,13 @@ class ArcadeManager:
 
             start = time.monotonic()
             try:
-                decisions = self.decide_turn(
-                    cur, m["config"], publish=self._publish, on_done=self._on_done
-                )
-                actions = {s: d["action"] for s, d in decisions.items()}
+                actions, decisions = self._collect_turn(mid, cur, m["config"])
                 nxt, events = self.simulate(cur, actions)
                 # Forced moves belong to the replay, not the provider call ledger.
                 for seat in alive_seats:
                     if decisions.get(seat, {}).get("forced"):
                         events.append({"type": "forced", "seat": seat})
                         del decisions[seat]
-                now = int(time.time())
                 with self.lock, self.db:
                     self.db.execute(
                         "INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,?,?,?)",
@@ -419,24 +446,7 @@ class ArcadeManager:
                         ),
                     )
                     for s, d in decisions.items():
-                        self.db.execute(
-                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (
-                                mid,
-                                nxt["turn"],
-                                s,
-                                d["model"],
-                                d["thought"],
-                                d["response"],
-                                d["failed"],
-                                d["seconds"],
-                                now,
-                                d.get("input_tokens"),
-                                d.get("output_tokens"),
-                                d.get("reasoning_tokens"),
-                                d.get("cached_tokens"),
-                            ),
-                        )
+                        self._record_call(mid, nxt["turn"], s, d)
                     self.db.execute(
                         "UPDATE matches SET latest=?, winner=?, result=? WHERE id=?",
                         (
@@ -463,5 +473,5 @@ class ArcadeManager:
                         running=False,
                         busy=False,
                         streams={},
-                        error=f"{self.title}推理暂停 · {type(exc).__name__}: {str(exc)[:100]}",
+                        error=str(exc) if isinstance(exc, TurnPaused) else f"{self.title}推理暂停 · {type(exc).__name__}: {str(exc)[:100]}",
                     )

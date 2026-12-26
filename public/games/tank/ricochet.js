@@ -151,15 +151,16 @@ function backdrop(ctx, st, unit, left, top, zoomed = false) {
   ctx.restore()
 }
 
-function tank(c, s, t, label, x, y, recoil, wheel) {
+function tank(c, s, t, label, x, y, recoil, hull, wheel) {
   const paint = colors[s] || t.color
   const angle = (t.angle * Math.PI) / 180
   c.save()
   c.translate(x, y)
   glow(c, 0.02, 0.11, 0.49, '#18204668')
   c.save()
-  c.rotate(angle)
-  c.translate(-recoil * 0.035, 0)
+  c.translate(-Math.cos(angle) * recoil * 0.035, -Math.sin(angle) * recoil * 0.035)
+  c.save()
+  c.rotate(hull)
   box(c, -0.27, -0.19, 0.54, 0.38, 0.065, '#171729')
   for (const side of [-0.253, 0.132]) {
     box(c, -0.3, side, 0.6, 0.121, 0.05, '#101221')
@@ -173,6 +174,8 @@ function tank(c, s, t, label, x, y, recoil, wheel) {
   box(c, -0.275, -0.176, 0.535, 0.352, 0.05, paint)
   box(c, -0.275, -0.176, 0.535, 0.352, 0.05, vertical(c, -0.176, 0.352, '#fff9', '#fff0', '#040e4770'))
   for (const y of [-0.13, 0.095]) box(c, 0.21, y, 0.043, 0.036, 0.01, '#fffad0')
+  c.restore()
+  c.rotate(angle)
   c.translate(-0.081 * recoil, 0)
   box(c, 0.12, -0.075, 0.367, 0.15, 0.02, '#181929')
   box(c, 0.15, -0.06, 0.295, 0.12, 0.009, paint)
@@ -229,13 +232,42 @@ function projectile(c, x, y, color, points) {
   disc(c, x - 0.029, y - 0.044, 0.025, 'white')
 }
 
+// Follow the actual path, including wall slides. Reverse the tracks instead
+// of spinning the hull through 180 degrees when backing out of a corridor.
+function hullPoses(st, frames, previous) {
+  const poses = []
+  for (const [, positions] of frames) {
+    const row = {}
+    for (const [seat, [x, y]] of Object.entries(positions)) {
+      const prev = poses.at(-1)?.[seat] || previous?.[seat]
+      let angle = prev?.angle ?? (st.tanks[seat].angle * Math.PI) / 180
+      let wheel = poses.length && prev ? prev.wheel : 0
+      if (prev && poses.length) {
+        const dx = x - prev.x, dy = y - prev.y
+        const length = Math.hypot(dx, dy)
+        if (length > 0.001) {
+          const reverse = dx * Math.cos(angle) + dy * Math.sin(angle) < -1e-6
+          const target = Math.atan2(dy, dx) + (reverse ? Math.PI : 0)
+          const turn = Math.atan2(Math.sin(target - angle), Math.cos(target - angle))
+          angle += Math.max(-0.62, Math.min(0.62, turn))
+          wheel += (reverse ? length : -length) / 0.065
+        }
+      }
+      row[seat] = { x, y, angle, wheel }
+    }
+    poses.push(row)
+  }
+  return poses
+}
+
 // Keep the previous turn's samples for tails that cross a decision boundary.
-let tracks, lastState
-function trails(st) {
+let tracks, lastState, hulls
+function trails(st, frames) {
   if (lastState === st) return tracks
   const consecutive = lastState?.seed === st.seed && lastState.turn + 1 === st.turn
-  const frames = consecutive ? lastState.motion?.slice(-6, -1) || [] : []
-  tracks = [...frames, ...(st.motion || [])].map((row) => new Map(row[2].map(([id, , x, y]) => [id, [x, y]])))
+  const tail = consecutive ? lastState.motion?.slice(-6, -1) || [] : []
+  tracks = [...tail, ...frames].map((row) => new Map(row[2].map(([id, , x, y]) => [id, [x, y]])))
+  hulls = hullPoses(st, frames, consecutive ? hulls.at(-1) : null)
   lastState = st
   return tracks
 }
@@ -249,6 +281,16 @@ function burst(c, cue, now) {
   c.save()
   c.translate(cue.x, cue.y)
   c.globalAlpha = 1 - age
+  if (cue.expired) {
+    // A spent shell breaks into short, cool sparks instead of an explosion.
+    for (let j = 0; j < 7; j++) {
+      const a = j * TAU / 7 + cue.id
+      const dx = Math.cos(a) * travel, dy = Math.sin(a) * travel
+      stroke(c, dx * age, dy * age, dx, dy, 0.04, j % 2 ? '#fff' : '#64748b')
+    }
+    c.restore()
+    return
+  }
   if (explosion) {
     c.beginPath()
     c.arc(0, 0, travel, 0.01, TAU)
@@ -312,7 +354,7 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
   const [end, next] = frames[i + 1] || frames[i]
   const f = (tick - start) / (end - start || 1)
   const mix = (a, b = a) => a + (b - a) * f
-  const history = trails(st)
+  const history = trails(st, frames)
   const head = history.length - frames.length + i
   const showTrails = Boolean(camera?.showTrails)
   const trailLen = showTrails ? 14 : 5
@@ -329,8 +371,9 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
   }
   for (const [id, s, x, y] of shots) {
     const target = history[head + 1]?.get(id)
-    const a = mix(x, target?.[0]),
-      b = mix(y, target?.[1])
+    const impact = !target && st.impacts?.find(e => e.expired && e.id === id && e.tick === end)
+    const a = mix(x, target?.[0] ?? impact?.x),
+      b = mix(y, target?.[1] ?? impact?.y)
     const points = [[a, b]]
     for (let j = head; j >= 0 && j > head - trailLen; j--) {
       const point = history[j].get(id)
@@ -354,7 +397,9 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera =
   for (const [s, [x, y]] of Object.entries(positions)) {
     const fire = flashes.find((e) => e.kind === 'fire' && e.seat === s)
     const recoil = fire && !reduced.matches ? Math.sin((Math.PI * (now - fire.start)) / 155) : 0
-    tank(ctx, s, st.tanks[s], label(s), mix(x, next[s]?.[0]), mix(y, next[s]?.[1]), recoil, (tick / 6) % 1)
+    const pose = hulls[i][s], endPose = hulls[i + 1]?.[s]
+    tank(ctx, s, st.tanks[s], label(s), mix(x, next[s]?.[0]), mix(y, next[s]?.[1]),
+      recoil, mix(pose.angle, endPose?.angle), (mix(pose.wheel, endPose?.wheel) + 20) % 1)
   }
   if (!reduced.matches) for (const cue of flashes) burst(ctx, cue, now)
   ctx.restore()

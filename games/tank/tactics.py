@@ -1,408 +1,740 @@
-"""Zero-extra-round local physics perception & tactical solver for Ricochet Tank Arena.
+"""Legal joint choices for the ricochet arena, based only on the last public frame."""
 
-Computes exact wall/shell trajectories, coupled move×shell collision matrices,
-and mirror-reflection firing solutions in Python so LLMs get full global awareness
-with minimal prompt tokens and static Prompt-Cache-friendly system instructions.
-"""
-
+import json
 import math
+import random
+import re
+import unicodedata
+from collections import deque
+from dataclasses import dataclass, field
+from functools import lru_cache
 
-MOVE_DIST = 0.85
-SHELL_SPEED = 2.0
-STEPS = 80
-TANK_R = 0.23
-SHELL_R = 0.055
-HIT_R = 0.265
-SEP_R = 0.46
-
-DIRECTIONS = [
-    (None, "原地"),
-    (0, "东0°"),
-    (45, "东南45°"),
-    (90, "南90°"),
-    (135, "西南135°"),
-    (180, "西180°"),
-    (225, "西北225°"),
-    (270, "北270°"),
-    (315, "东北315°"),
-]
-
-SYSTEM_PROMPT = (
-    "反弹坦克12×8：无限反射、永不消失、反弹可杀己、1HP淘汰。\n"
-    "角度:东0 东南45 南90 西南135 西180 西北225 北270 东北315。\n"
-    "规则:禁选「必死/贴墙」避「下轮危」,优先「★射位」或逼近敌(防「窄」死角);禁射「禁射」角,优先「命中/预判」,弹少可打「安全角」。\n"
-    "只输出一行：开火(1/0)|射角(或-)|移角(或-表示原地)|短战术(≤12字)|短喊话(或-)\n"
-    "例：1|285|45|绕墙探头|接招！"
+from games.tank import escape, exchange
+from games.tank.physics import (
+    HIT_R,
+    MOVE_DIST,
+    SHELL_R,
+    STEPS,
+    TANK_R,
+    advance,
+    drive,
+    obstacles,
+    reach,
+    shell_speed,
+    vector,
 )
+
+# The model still chooses both movement and fire. A miss is possible: enemies
+# are free to change course, and their new shots are not known at decision time.
+SYSTEM_PROMPT = (
+    "坦克一击淘汰。胜负为预估，抢先命中，留退路。只回一个行号，可加|短调侃。"
+)
+
+
+@lru_cache(maxsize=1024)
+def _flight(blocked, limit, x, y, vx, vy, bounces):
+    # Reuse an airborne shell's tail on the next public frame. The wall
+    # index, bounce budget and actual velocity are all part of the key.
+    b = {"x": x, "y": y, "vx": vx, "vy": vy, "bounces": bounces}
+    pts = []
+    for _ in range(STEPS):
+        if not advance(b, blocked, limit):
+            break
+        pts.append((b["x"], b["y"], b["bounces"]))
+    return tuple(pts), b["vx"], b["vy"]
+
+
+def _track(shell, blocked, horizon, limit):
+    pts = [(shell["x"], shell["y"], shell["bounces"])]
+    vx, vy = shell["vx"], shell["vy"]
+    while horizon > 0:
+        x, y, bounces = pts[-1]
+        segment, vx, vy = _flight(blocked, limit, x, y, vx, vy, bounces)
+        pts.extend(segment[:horizon])
+        if len(segment) < STEPS:
+            break
+        horizon -= STEPS
+    return pts
+
+
+def simulate_shells(st, horizon=None):
+    if horizon is None:
+        horizon = (st["max_turns"] - st["turn"]) * STEPS
+    blocked = obstacles(st["walls"], SHELL_R)
+    return {
+        b["id"]: {
+            "id": b["id"],
+            "owner": b["owner"],
+            "pts": _track(b, blocked, horizon, st.get("max_bounces")),
+        }
+        for b in st["shells"]
+    }
+
+
+def _danger(path, tracks, blocked, others):
+    """Survival now, then check for an exit if holding next round would be fatal."""
+    hit = min(
+        (exchange.hit_tick(path, pts, own) for pts, own in tracks), default=STEPS + 1
+    )
+    if hit <= STEPS:
+        return hit, 0
+    hold = [path[-1]] * (STEPS + 1)
+    threats = [(pts, own) for pts, own in tracks if len(pts) > STEPS + 1]
+    if any(exchange.hit_tick(hold, pts, own, STEPS) <= STEPS for pts, own in threats):
+        for angle in escape.HEADINGS:
+            route = escape.path(path[-1], angle, blocked, others)
+            if not any(
+                exchange.hit_tick(route, pts, own, STEPS) <= STEPS
+                for pts, own in threats
+            ):
+                return None, 0.55
+        return None, math.inf
+    return None, 0
 
 
 def _bearing(dx, dy):
     return round(math.degrees(math.atan2(dy, dx))) % 360
 
 
-def _blocked(x, y, walls, radius):
-    for a, b, c, d in walls:
-        if min(a, c) - radius < x < max(a, c) + radius and min(b, d) - radius < y < max(b, d) + radius:
-            return True
-    return False
-
-
-def simulate_shells(st, horizon=240):
-    """Pre-simulate every active shell forward `horizon` ticks matching ricochet.step()."""
-    walls = st["walls"]
-    tracks = {}
-    for b in st.get("shells") or []:
-        x, y = b["x"], b["y"]
-        vx, vy = b["vx"] / STEPS, b["vy"] / STEPS
-        bounces = b.get("bounces", 0)
-        pts = [(x, y, bounces)]
-        for _ in range(horizon):
-            x += vx
-            if _blocked(x, y, walls, SHELL_R):
-                x -= vx
-                vx = -vx
-                bounces += 1
-            y += vy
-            if _blocked(x, y, walls, SHELL_R):
-                y -= vy
-                vy = -vy
-                bounces += 1
-            pts.append((x, y, bounces))
-        tracks[b["id"]] = {"id": b["id"], "owner": b["owner"], "pts": pts}
-    return tracks
-
-
-def _nearest_enemy_dist(st, seat, x, y):
-    dists = [
-        math.hypot(v["x"] - x, v["y"] - y)
-        for s, v in st["tanks"].items()
-        if s != seat and v["alive"]
-    ]
-    return min(dists) if dists else 0.0
-
-
-def evaluate_moves(st, seat, shell_tracks=None):
-    """Evaluate all 9 candidate moves (stay + 8 directions) against exact shell tracks."""
-    if shell_tracks is None:
-        shell_tracks = simulate_shells(st, horizon=160)
-    t = st["tanks"][seat]
-    walls = st["walls"]
-    others = [v for s, v in st["tanks"].items() if s != seat and v["alive"]]
-    cur_enemy_d = _nearest_enemy_dist(st, seat, t["x"], t["y"])
-    track_list = list(shell_tracks.values())
-    horizon_next = min((len(tr["pts"]) - 1 for tr in track_list), default=0)
-    horizon_next = min(horizon_next, STEPS * 2)
-
-    lethal, next_risk, stuck, safe = [], [], [], []
-    results = {}
-
-    for deg, label in DIRECTIONS:
-        if deg is None:
-            dx = dy = 0.0
-        else:
-            rad = math.radians(deg)
-            dx = math.cos(rad) * MOVE_DIST / STEPS
-            dy = math.sin(rad) * MOVE_DIST / STEPS
-
-        x, y = t["x"], t["y"]
-        sx, sy = x, y
-        hit_now = None
-        for tick in range(1, STEPS + 1):
-            if dx or dy:
-                nx = x + dx
-                if not _blocked(nx, y, walls, TANK_R) and all(
-                    math.hypot(nx - v["x"], y - v["y"]) >= SEP_R for v in others
-                ):
-                    x = nx
-                ny = y + dy
-                if not _blocked(x, ny, walls, TANK_R) and all(
-                    math.hypot(x - v["x"], ny - v["y"]) >= SEP_R for v in others
-                ):
-                    y = ny
-            for tr in track_list:
-                if tick >= len(tr["pts"]):
-                    continue
-                bx, by, bb = tr["pts"][tick]
-                if tr["owner"] == seat and not bb:
-                    continue
-                if math.hypot(bx - x, by - y) < 0.30:
-                    hit_now = (tr["id"], tick)
-                    break
-            if hit_now:
-                break
-
-        dist_moved = math.hypot(x - sx, y - sy)
-        if hit_now:
-            lethal.append(f"{label}(撞#{hit_now[0]})")
-            results[deg] = {"status": "lethal", "shell": hit_now[0], "tick": hit_now[1], "dist": dist_moved}
-            continue
-
-        hit_next = None
-        for tick in range(STEPS + 1, horizon_next + 1):
-            for tr in track_list:
-                if tick >= len(tr["pts"]):
-                    continue
-                bx, by, bb = tr["pts"][tick]
-                if tr["owner"] == seat and not bb:
-                    continue
-                if math.hypot(bx - x, by - y) < 0.36:
-                    hit_next = (tr["id"], tick)
-                    break
-            if hit_next:
-                break
-
-        if hit_next:
-            next_risk.append(f"{label}(#{hit_next[0]})")
-            results[deg] = {"status": "risk", "shell": hit_next[0], "tick": hit_next[1], "dist": dist_moved}
-            continue
-
-        if deg is not None and dist_moved < 0.20:
-            stuck.append(label)
-            results[deg] = {"status": "stuck", "dist": dist_moved}
-            continue
-
-        new_enemy_d = _nearest_enemy_dist(st, seat, x, y)
-        delta_d = new_enemy_d - cur_enemy_d
-        tag = label
-        if deg is not None:
-            if delta_d <= -0.35:
-                tag += "近"
-            elif delta_d >= 0.35:
-                tag += "远"
-        # Check 4-way exits at landing to flag dead-end pockets ("窄")
-        exits = 0
-        for edeg in (0, 90, 180, 270):
-            erad = math.radians(edeg)
-            if not _blocked(x + math.cos(erad) * 0.55, y + math.sin(erad) * 0.55, walls, TANK_R):
-                exits += 1
-        if deg is not None and exits <= 1:
-            tag += "窄"
-        # Check if landing gives a clean direct line of sight ("★射位")
-        if deg is not None and others and _has_direct_los(x, y, others, walls):
-            tag += "★射位"
-        safe.append(tag)
-        results[deg] = {"status": "safe", "dist": dist_moved, "enemy_delta": delta_d, "exits": exits}
-
-    parts = []
-    if safe:
-        parts.append(f"安全:{','.join(safe)}")
-    else:
-        parts.append("安全:无")
-    if next_risk:
-        parts.append(f"下轮危:{','.join(next_risk)}")
-    if lethal:
-        parts.append(f"必死(禁选):{','.join(lethal)}")
-    if stuck:
-        parts.append(f"贴墙:{','.join(stuck)}")
-    return " | ".join(parts), results
-
-
-def _has_direct_los(tx, ty, enemies, walls):
-    for v in enemies:
-        ex, ey = v["x"], v["y"]
-        d = math.hypot(ex - tx, ey - ty)
-        steps = max(4, int(d / 0.18))
-        clear = True
-        for i in range(1, steps):
-            f = i / steps
-            if _blocked(tx + (ex - tx) * f, ty + (ey - ty) * f, walls, SHELL_R):
-                clear = False
-                break
-        if clear:
-            return True
-    return False
-
-
-def _predictive_angles(t, enemies, walls):
-    """Add lead angles predicting where moving enemies will be in ~1.25 turns."""
-    angles = set()
-    tx, ty = t["x"], t["y"]
-    w_max, h_max = 12.0, 8.0
-    for s, v in enemies:
-        evx, evy = v.get("vx", 0.0) or 0.0, v.get("vy", 0.0) or 0.0
-        if abs(evx) + abs(evy) < 0.25:
-            continue
-        px = max(0.4, min(w_max - 0.4, v["x"] + evx * 1.25))
-        py = max(0.4, min(h_max - 0.4, v["y"] + evy * 1.25))
-        angles.add((_bearing(px - tx, py - ty), s))
-        for ang in _mirror_bounce_angles(t, [(s, {"x": px, "y": py})], walls):
-            angles.add((ang, s))
-    return angles
-
-
-def _mirror_bounce_angles(t, enemies, walls):
-    """Analytically reflect each enemy across every axis-aligned wall segment to find exact 1-bounce angles."""
-    angles = set()
-    tx, ty = t["x"], t["y"]
-    for _, v in enemies:
-        ex, ey = v["x"], v["y"]
-        for x1, y1, x2, y2 in walls:
-            if y1 == y2:
-                # Horizontal wall at y = y1
-                wy = y1
-                min_x, max_x = min(x1, x2), max(x1, x2)
-                my = 2 * wy - ey
-                if my == ty or (ty - wy) * (ey - wy) < 0:
-                    continue
-                frac = (wy - ty) / (my - ty)
-                if 0 < frac < 1:
-                    hx = tx + frac * (ex - tx)
-                    if min_x <= hx <= max_x:
-                        angles.add(_bearing(ex - tx, my - ty))
-            elif x1 == x2:
-                # Vertical wall at x = x1
-                wx = x1
-                min_y, max_y = min(y1, y2), max(y1, y2)
-                mx = 2 * wx - ex
-                if mx == tx or (tx - wx) * (ex - wx) < 0:
-                    continue
-                frac = (wx - tx) / (mx - tx)
-                if 0 < frac < 1:
-                    hy = ty + frac * (ey - ty)
-                    if min_y <= hy <= max_y:
-                        angles.add(_bearing(mx - tx, ey - ty))
-    return angles
-
-
-def _trace_shot(st, seat, deg, max_steps=400, stride=2):
-    t = st["tanks"][seat]
-    walls = st["walls"]
-    tanks = st["tanks"]
-    rad = math.radians(deg)
-    x, y = t["x"], t["y"]
-    vx = SHELL_SPEED * math.cos(rad) / STEPS * stride
-    vy = SHELL_SPEED * math.sin(rad) / STEPS * stride
-    bounces = 0
-    for tick in range(stride, max_steps + 1, stride):
-        x += vx
-        if _blocked(x, y, walls, SHELL_R):
-            x -= vx
-            vx = -vx
-            bounces += 1
-        y += vy
-        if _blocked(x, ny := y, walls, SHELL_R):
-            y = ny - vy
-            vy = -vy
-            bounces += 1
-        for s, v in tanks.items():
-            if not v["alive"]:
+def _routes(enemies, blocked, width, height):
+    """Unit walls lie on tile edges. Flood across open edges from live opponents."""
+    queue = deque((int(t["x"]), int(t["y"])) for t in enemies)
+    cost = dict.fromkeys(queue, 0)
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = x + dx, y + dy
+            if n in cost or not (0 <= n[0] < width and 0 <= n[1] < height):
                 continue
-            if s == seat and not bounces:
-                continue
-            hit_r = 0.55 if (s == seat and tick <= 40) else HIT_R
-            if math.hypot(x - v["x"], y - v["y"]) < hit_r:
-                if s == seat:
-                    return ("self", tick, bounces)
-                return ("enemy", s, tick, bounces)
-    return ("clear", max_steps, bounces)
+            if not blocked(x + 0.5 + dx / 2, y + 0.5 + dy / 2):
+                cost[n] = cost[x, y] + 1
+                queue.append(n)
+    return cost
 
 
-def _merge_angles(angles, step=15):
-    """Merge sorted degree samples into compact ranges like '135°~225°,270°'."""
-    if not angles:
-        return "无"
-    pts = sorted(set(angles))
-    ranges = []
-    start = prev = pts[0]
-    for a in pts[1:]:
-        if a - prev <= step:
-            prev = a
-        else:
-            ranges.append(f"{start}°" if start == prev else f"{start}°~{prev}°")
-            start = prev = a
-    ranges.append(f"{start}°" if start == prev else f"{start}°~{prev}°")
-    return ",".join(ranges)
+def _route_distance(x, y, cost, blocked):
+    # Distance to the next open crossing makes progress visible inside a tile,
+    # including when the shortest path initially leads away from the enemy.
+    i, j = int(x), int(y)
+    if not cost.get((i, j)):
+        return 0
+    distance = math.inf
+    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        u, v = i + 0.5 + dx / 2, j + 0.5 + dy / 2
+        steps = cost.get((i + dx, j + dy), math.inf)
+        if steps < cost[i, j] and not blocked(u, v):
+            distance = min(distance, steps + math.hypot(x - u, y - v))
+    return distance
 
 
-def solve_shots(st, seat, max_steps=400, stride=2):
-    """Find top direct/mirror-bounce hits and merged close-range suicide angles."""
-    t = st["tanks"][seat]
-    enemies = [(s, v) for s, v in st["tanks"].items() if s != seat and v["alive"]]
-    grid_angles = list(range(0, 360, 15))
-    direct_angles = {_bearing(v["x"] - t["x"], v["y"] - t["y"]) for _, v in enemies}
-    mirror_angles = _mirror_bounce_angles(t, enemies, st["walls"])
-    lead_pairs = _predictive_angles(t, enemies, st["walls"])
-    lead_set = {ang for ang, _ in lead_pairs}
-    all_angles = sorted(set(grid_angles) | direct_angles | mirror_angles | lead_set)
+@dataclass
+class Move:
+    angle: int | None
+    path: list
+    score: float
+    hit: int | None
 
-    suicides = []
-    hits = []
-    safe_angles = []
-    for deg in all_angles:
-        res = _trace_shot(st, seat, deg, max_steps=max_steps, stride=stride)
-        if res[0] == "self" and res[1] <= 120:
-            suicides.append(deg)
-        elif res[0] == "enemy":
-            _, target, tick, bounces = res
-            hits.append((bounces, tick, deg, target, False))
-        elif deg % 15 == 0 or deg in direct_angles or deg in mirror_angles or deg in lead_set:
-            safe_angles.append(deg)
-
-    # Also test predicted lead angles directly against predicted enemy positions
-    suicide_set = set(suicides)
-    lead_hits = []
-    for deg, target in lead_pairs:
-        if deg in suicide_set:
-            continue
-        lead_hits.append((1, 0, deg, target, True))
-
-    # Deduplicate near-identical hit angles per target
-    hits.sort()
-    chosen_hits = []
-    for b, tk, deg, target, is_lead in hits:
-        if any(
-            t2 == target and min(abs(deg - d2), 360 - abs(deg - d2)) <= 4
-            for _, _, d2, t2, _ in chosen_hits
-        ):
-            continue
-        chosen_hits.append((b, tk, deg, target, is_lead))
-        if len(chosen_hits) >= 2:
-            break
-    if len(chosen_hits) < 3 and lead_hits:
-        for b, tk, deg, target, is_lead in sorted(lead_hits)[:1]:
-            if any(min(abs(deg - d2), 360 - abs(deg - d2)) <= 4 for _, _, d2, _, _ in chosen_hits):
-                continue
-            chosen_hits.append((b, tk, deg, target, is_lead))
-
-    parts = []
-    if chosen_hits:
-        hs = [
-            f"{deg}°(预判{target})" if is_lead else f"{deg}°({'直' if b == 0 else f'{b}弹'}{target},{tk / STEPS:.1f}轮)"
-            for b, tk, deg, target, is_lead in chosen_hits
-        ]
-        parts.append(f"命中:{','.join(hs)}")
-    else:
-        parts.append("命中:无")
-
-    suicide_grid = [d for d in suicides if d % 15 == 0]
-    parts.append(f"禁射:{_merge_angles(suicide_grid or suicides, step=15)}")
-
-    if not chosen_hits and enemies and safe_angles:
-        nearest = min(enemies, key=lambda kv: math.hypot(kv[1]["x"] - t["x"], kv[1]["y"] - t["y"]))[1]
-        nearest_ang = _bearing(nearest["x"] - t["x"], nearest["y"] - t["y"])
-        best_safe = min(safe_angles, key=lambda d: min(abs(d - nearest_ang), 360 - abs(d - nearest_ang)))
-        parts.append(f"安全角:{best_safe}°")
-
-    return " | ".join(parts), {"hits": chosen_hits, "suicides": suicides, "safe": safe_angles}
+    @property
+    def key(self):
+        return self.angle if self.angle is not None else "-"
 
 
-def build_prompts(st, seat, shell_tracks=None):
-    """Build static cached system prompt and compact global-awareness user summary."""
-    if shell_tracks is None:
-        shell_tracks = simulate_shells(st, horizon=240)
-    t = st["tanks"][seat]
-    enemies = [
-        f"{s}({v['x']:.1f},{v['y']:.1f},距{math.hypot(v['x']-t['x'],v['y']-t['y']):.1f},{_bearing(v['x']-t['x'],v['y']-t['y'])}°)"
-        for s, v in st["tanks"].items()
-        if s != seat and v["alive"]
-    ]
-    move_str, _ = evaluate_moves(st, seat, shell_tracks=shell_tracks)
-    shot_str, _ = solve_shots(st, seat)
-    shells = st.get("shells") or []
-    last = t.get("last_action") or "无"
-    user = (
-        f"T{st['turn']+1} {seat}({t['x']:.1f},{t['y']:.1f}) 敌:{' '.join(enemies) or '无'} | 上轮:{last} | 场弹:{len(shells)}\n"
-        f"移：{move_str}\n"
-        f"射：{shot_str}"
+def _moves(st, seat, enemies, tracks, blocked):
+    me = st["tanks"][seat]
+    start = me["x"], me["y"]
+    last = start[0] - me.get("vx", 0), start[1] - me.get("vy", 0)
+    routes = _routes(enemies, blocked, st["width"], st["height"])
+    enemy = min(enemies, key=lambda e: math.hypot(e["x"] - start[0], e["y"] - start[1]))
+    ex, ey = enemy["x"] - start[0], enemy["y"] - start[1]
+    dist = math.hypot(ex, ey)
+    # A nearby tank behind a partition is still a navigation problem.
+    wall = obstacles(st["walls"], SHELL_R)
+    # Keep the same reaction time when shells get faster. Start traversing
+    # a clear firing lane sooner, without backing away from a solid wall.
+    speed = shell_speed(st)
+    exposed = dist <= 1.4 * speed and not any(
+        wall(start[0] + ex * i / STEPS, start[1] + ey * i / STEPS)
+        for i in range(1, STEPS)
     )
-    return SYSTEM_PROMPT, user
+
+    def assess(angle):
+        path = escape.path(start, angle, blocked, enemies)
+        x, y = path[-1]
+        moved = math.dist(start, (x, y))
+        hit, risk = _danger(path, tracks, blocked, enemies)
+        near = min(math.hypot(e["x"] - x, e["y"] - y) for e in enemies)
+        # At range favour closing the maze distance. Up close, drive across
+        # the likely firing line instead of straight down the barrel.
+        if not exposed:
+            score = -_route_distance(x, y, routes, blocked) - 0.35 * near
+        else:
+            lateral = abs(ex * (y - start[1]) - ey * (x - start[0])) / max(0.01, dist)
+            # Faster late volleys shouldn't make both tanks retreat in lockstep.
+            score = 1.7 * lateral - abs(near - 0.825 * st.get("shell_speed", 2.0))
+        score += 0.55 * moved - risk
+        if moved < 0.2:
+            score -= 1 if angle is None else 2
+        if moved > 0.35 and math.dist(last, (x, y)) < 0.38:
+            score -= 1.4
+        return Move(angle, path, score, hit)
+
+    candidates = [assess(None)] + [assess(a) for a in sorted(escape.HEADINGS)]
+    if sum(not m.hit and math.isfinite(m.score) for m in candidates) < 6:
+        # Search the narrow gaps between the normal directions in an emergency.
+        candidates.extend(assess(a) for a in range(5, 360, 5) if a % 45)
+        if all(m.hit for m in candidates):
+            tried = {m.angle for m in candidates}
+            candidates.extend(assess(a) for a in range(360) if a not in tried)
+    safe = [m for m in candidates if m.hit is None]
+    latest = max(m.hit or 0 for m in candidates)
+    pool = safe or [m for m in candidates if m.hit == latest]
+    pool.sort(key=lambda m: -m.score)
+    # Near a live gun, score dodges against enemy fire *before* pruning
+    # retreats. A short wall slide may be the only way off the firing line.
+    choices = []
+    # A shot that cannot reach us yet can still seal an exit next turn.
+    close = dist <= reach(st) or (
+        bool(tracks)
+        and (dist <= reach(st) + MOVE_DIST or any(m.hit for m in candidates))
+    )
+    for move in pool:
+        if not close and move.score < pool[0].score - 1.15:
+            break
+        if not math.isfinite(move.score) and math.isfinite(pool[0].score):
+            break
+        if all(math.dist(m.path[-1], move.path[-1]) > 0.26 for m in choices):
+            choices.append(move)
+            if len(choices) == (9 if close else 5):
+                break
+    # A short slide can stay behind a wall tip while a slightly longer
+    # one clears it. Keep fine alternatives in a constrained gunfight.
+    target = 6 if dist <= reach(st) and len(choices) <= 3 else 3
+    if len(choices) < target and any(m.hit for m in candidates):
+        for move in pool:
+            if math.isfinite(move.score) and all(
+                math.dist(m.path[-1], move.path[-1]) > 0.07 for m in choices
+            ):
+                choices.append(move)
+                if len(choices) == target:
+                    break
+    # When multiple opponents can box us in, reserve one small correction
+    # per route. Taking all refinements from the highest-scoring route
+    # would leave the other flank at the coarse steering resolution.
+    if (
+        len(enemies) > 1
+        and len(choices) < 6
+        and dist <= reach(st)
+        and any(own for _, own in tracks)
+    ):
+        for route in list(choices):
+            for move in pool:
+                if not math.isfinite(move.score):
+                    continue
+                end = move.path[-1]
+                if math.dist(route.path[-1], end) < 0.26 and all(
+                    math.dist(m.path[-1], end) > SHELL_R for m in choices
+                ):
+                    choices.append(move)
+                    break
+    return choices
+
+
+def _angles(start, goal, walls):
+    """Direct bearing and single-bank mirror solutions, verified by simulation below."""
+    x, y = start
+    u, v = goal
+    yield _bearing(u - x, v - y)
+    for a, b, c, d in walls:
+        vertical = a == c
+        origin, target, wall = (x, u, a) if vertical else (y, v, b)
+        if (origin - wall) * (target - wall) <= 0:
+            continue
+        face = wall + math.copysign(SHELL_R, origin - wall)
+        mirror = 2 * face - target
+        if mirror == origin:
+            continue
+        f = (face - origin) / (mirror - origin)
+        if not 0 < f < 1:
+            continue
+        if vertical and min(b, d) <= y + f * (v - y) <= max(b, d):
+            yield _bearing(mirror - x, v - y)
+        if not vertical and min(a, c) <= x + f * (u - x) <= max(a, c):
+            yield _bearing(u - x, mirror - y)
+
+
+@dataclass
+class Shot:
+    angle: int
+    target: str
+    lead: bool
+    bounces: int
+    tick: int
+    forbidden: list
+    path: list = field(repr=False)
+    cuts: int = 0
+
+
+def _shots(st, seat, enemies, tracks, blocked, routes):
+    moves = routes[seat]
+    speed = shell_speed(st)
+    me = st["tanks"][seat]
+    start = me["x"], me["y"]
+    shell_blocked = obstacles(st["walls"], SHELL_R)
+    paths = {}
+    remaining = (st["max_turns"] - st["turn"]) * STEPS
+    probe = min(remaining, 6 * STEPS)
+
+    def trajectory(angle, horizon):
+        vx, vy = vector(angle, speed)
+        shell = {"x": start[0], "y": start[1], "vx": vx, "vy": vy, "bounces": 0}
+        return _track(shell, shell_blocked, horizon, st.get("max_bounces"))
+
+    found = []
+    for enemy in enemies:
+        pos = enemy["x"], enemy["y"]
+        vx, vy = enemy.get("vx", 0), enemy.get("vy", 0)
+        goals = [(pos, None, st["walls"])]
+        if math.hypot(vx, vy) > 0.15:
+            # Extrapolate at most one turn; respect walls on the predicted course.
+            forecast = [pos]
+            for _ in range(STEPS):
+                forecast.append(
+                    drive(*forecast[-1], vx / STEPS, vy / STEPS, blocked, ())
+                )
+            # At close range the shell can arrive well before the turn ends.
+            intercept = next(
+                (
+                    p
+                    for i, p in enumerate(forecast)
+                    if math.dist(start, p) <= speed * i / STEPS
+                ),
+                forecast[-1],
+            )
+            if math.dist(pos, intercept) > HIT_R:
+                goals.append((intercept, forecast, st["walls"]))
+        # Lead the opponent along viable escape paths too. Last-turn velocity
+        # alone misses sudden lateral dodges and enforced turns at a wall.
+        if math.dist(start, pos) <= reach(st):
+            for route in routes[enemy["seat"]]:
+                for i, point in enumerate(route.path):
+                    if math.dist(start, point) <= speed * i / STEPS:
+                        goals.append((point, route.path, ()))
+                        break
+        for goal, prediction, walls in goals:
+            for angle in dict.fromkeys(_angles(start, goal, walls)):
+                if angle not in paths:
+                    paths[angle] = trajectory(angle, probe)
+                pts = paths[angle]
+                for tick, (x, y, bounces) in enumerate(pts[1:], 1):
+                    target = prediction[min(STEPS, tick)] if prediction else goal
+                    if math.hypot(x - target[0], y - target[1]) < HIT_R:
+                        found.append(
+                            (
+                                tick + bounces * 16,
+                                angle,
+                                enemy["seat"],
+                                bool(prediction),
+                                bounces,
+                                tick,
+                            )
+                        )
+                        break
+
+    shots = []
+    for _, angle, target, lead, bounces, tick in sorted(found):
+        if any(shot.angle == angle for shot in shots):
+            continue
+        # Test against the moving shooter even if the intended target dodges.
+        # A first-turn hit or no escape early next turn vetoes this pairing.
+        pts = paths[angle]
+        forbidden = []
+        for move in moves:
+            hit, risk = _danger(move.path, [*tracks, (pts, True)], blocked, enemies)
+            if hit or not math.isfinite(risk):
+                forbidden.append(move.key)
+        if len(forbidden) < len(moves):
+            # Aim search is short; if the target dodges, the projectile can
+            # remain dangerous to the shooter long after the intended hit.
+            if remaining > probe and len(pts) > probe:
+                pts = trajectory(angle, remaining)
+            shots.append(Shot(angle, target, lead, bounces, tick, forbidden, pts))
+        if len(shots) == 5:
+            break
+    return shots
+
+
+@dataclass
+class Options:
+    moves: list[Move]
+    shots: list[Shot]
+    seed: str
+
+    races: dict = field(default_factory=dict)
+    counters: dict = field(default_factory=dict)
+    menu: dict = field(default_factory=dict)
+    space: dict[str, escape.Space] = field(default_factory=dict)
+    mirrored: bool = False
+
+    def replies(self, index, move):
+        for j, shot in enumerate(self.shots, 1):
+            if move.key in shot.forbidden:
+                continue
+            # Long banks into an empty lane mostly add returning hazards.
+            budget = (4, 3, 2)[min(2, shot.bounces)]
+            if shot.bounces <= 2 and shot.tick <= budget * STEPS:
+                yield f"{index}{j}", shot
+        yield f"{index}0", None
+
+    def shortlist(self, crowding=0, *, duel=True):
+        ranked = []
+        for i, move in enumerate(self.moves, 1):
+            for key, shot in self.replies(i, move):
+                race = self.races.get(key)
+                # In a close duel, winning the shot race outranks path length.
+                counter = self.counters.get(key)
+                score = 8 * race.value if race else 0
+                if counter:
+                    score += 3 * (counter.value - race.value)
+                threat = counter or race
+                if threat:
+                    score -= threat.trade_penalty
+                    # A slightly less favoured reply can still trade on the
+                    # same tick. Don't lose that risk in the best-reply filter.
+                    if counter and race.trades and not counter.trades:
+                        score -= 1.2 * race.trades / race.trials
+                score += (
+                    0.4 * max(-3, move.score - self.moves[0].score)
+                    if math.isfinite(move.score)
+                    else 0
+                )
+                if shot:
+                    score += 0.65 - 0.12 * shot.tick / STEPS - 0.10 * shot.bounces
+                    score += 0.12 * min(shot.cuts, 3)
+                    # Don't crowd the arena with speculative shots that
+                    # neither hit nor close exits.
+                    if not (race and race.wins):
+                        speculative = 1 - min(shot.cuts, 3) / 3
+                        score -= (
+                            crowding
+                            * speculative
+                            * min(1.8, 0.65 + 0.4 * shot.tick / STEPS)
+                        )
+                space = self.space.get(key)
+                if space:
+                    # Only the final kill ends play. In a melee even a sure
+                    # kill leaves other opponents and their shells in play.
+                    unresolved = 1 - race.wins / race.trials if duel and race else 1
+                    if counter:
+                        unresolved = max(unresolved, 1 - counter.wins / counter.trials)
+                    if space.trapped:
+                        penalty = 3 + 7 * space.trapped / space.trials
+                        if not duel:
+                            penalty = (
+                                0.5
+                                + 3 * space.trapped / space.trials
+                                + 6 * space.strong_risk
+                            )
+                        score -= unresolved * penalty
+                    else:
+                        score -= unresolved * 0.24 * (3 - space.exits)
+                    if space.return_turn:
+                        score -= unresolved * 0.9 / (space.return_turn - 1)
+                ranked.append((score, key, move, shot))
+        ranked.sort(key=lambda item: -item[0])
+        # Retain distinct manoeuvres, alternate targets, and the choice to
+        # hold fire when a long shot has no immediate tactical advantage.
+        drives, aims = set(), set()
+        shortlist = [item for item in ranked if item[0] >= ranked[0][0] - 0.92]
+        # Reserve room for a different line of travel before an angle variant
+        # takes the last slot. Never pad the menu with losing continuations.
+        for score, key, move, shot in shortlist:
+            aim = shot.angle if shot else None
+            if move.key in drives and aim in aims:
+                continue
+            if (
+                len(self.menu) == 5
+                and move.key in drives
+                and len(drives) < 3
+                and any(m.key not in drives for _, _, m, _ in shortlist)
+            ):
+                continue
+            if len(drives) >= 4 and aim in aims and aims != {None}:
+                continue
+            self.menu[key] = move, shot
+            drives.add(move.key)
+            aims.add(aim)
+            if len(self.menu) == 6:
+                break
+
+        # Two nearly identical aims can leave the model no way to dodge a
+        # particular counter. Offer a competitive alternative only if it
+        # survives a counter that beats the entire current menu.
+        if self.counters and len(drives) == 1 and len(self.menu) < 6:
+            best = next(iter(self.menu))
+            threats = self.counters[best].exposed
+            for key in self.menu:
+                threats &= self.counters[key].exposed
+            if not threats:
+                return
+            for _, key, move, shot in ranked:
+                space = self.space.get(key)
+                counter = self.counters[key]
+                race = self.races[key]
+                if (
+                    move.key not in drives
+                    and not move.hit
+                    and space
+                    and not space.trapped
+                    and space.exits >= 2
+                    and threats & ~counter.exposed
+                    and counter.losses + counter.trades
+                    <= self.counters[best].losses + self.counters[best].trades
+                    and counter.wins >= self.counters[best].wins - 1
+                    and race.wins > race.losses
+                    and race.wins >= self.races[best].wins - 1
+                    and race.losses <= self.races[best].losses + 1
+                ):
+                    self.menu[key] = move, shot
+                    break
+
+    def vary_approach(self, offset):
+        """Break mirror approaches before contact without dropping any choices."""
+        self.mirrored = True
+        first = next(iter(self.menu))
+        best, attack = self.menu[first]
+        exits = self.space.get(first)
+        if best.hit or (exits and exits.trapped):
+            return
+        # Before a mirrored exchange, allow a slightly longer approach
+        # with the same shot if it opens another escape route.
+        routes = []
+        for key, (move, shot) in self.menu.items():
+            if shot is not attack or move.hit:
+                continue
+            space = self.space.get(key)
+            cost = best.score - move.score
+            if (space == exits and cost <= 0.32) or (
+                exits
+                and space
+                and not space.trapped
+                and space.exits > exits.exits
+                and cost <= 1
+            ):
+                routes.append(key)
+        if len(routes) > 1:
+            key = routes[offset % len(routes)]
+            self.menu = {key: self.menu[key], **self.menu}
+
+    def pairs(self):
+        """Public row numbers. Internal move/shot IDs never cross the wire."""
+        return {str(i): pair for i, pair in enumerate(self.menu.values(), 1)}
+
+    def parse(self, text):
+        """Accept exactly one offered row. Never infer a choice from prose or angles."""
+        if not isinstance(text, str) or len(text) > 512:
+            return None
+        line = unicodedata.normalize("NFKC", text).strip()
+        fenced = re.fullmatch(
+            r"```(?:json|text)?\s*(.*?)\s*```", line, re.DOTALL | re.IGNORECASE
+        )
+        if fenced:
+            line = fenced[1]
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line, object_pairs_hook=_unique_fields)
+            except ValueError:
+                return None
+            if set(obj) - {"choice", "radio"} or "choice" not in obj:
+                return None
+            if not isinstance(obj["choice"], (int, str)):
+                return None
+            head, radio = str(obj["choice"]), obj.get("radio", "")
+            if not isinstance(radio, str):
+                return None
+        else:
+            head, _, radio = line.partition("|")
+            # Some models put the optional radio separator on its own line.
+            # Strip only around the separator, never merge multiple commands.
+            head = head.strip()
+            radio = radio.removesuffix("|-")
+        radio = radio.strip()
+        if "|" in radio or len(head.splitlines()) > 1 or len(radio.splitlines()) > 1:
+            return None
+        match = re.fullmatch(
+            r"(?:我选|选择|选|答案)?\s*(?:方案|选项|编号|行号|行)?\s*:?\s*"
+            r"第?\s*[\[(]?([1-6一二三四五六])[\])]?\s*(?:号|个|项|行|个方案)?[。.!]?",
+            head.strip("*` "),
+        )
+        if not match:
+            return None
+        code = match[1].translate(str.maketrans("一二三四五六", "123456"))
+        pair = self.pairs().get(code)
+        if not pair or re.match(
+            r"^(?:方案|选项|编号)?\s*[0-9一二三四五六]+\s*$", radio
+        ):
+            return None
+        return _command(*pair, radio)
+
+    def choose(self):
+        """For seats explicitly assigned to the local player only."""
+        # Mirrored positions already have a reproducible approach order.
+        move, shot = next(iter(self.menu.values()))
+        if not self.races and not self.mirrored:
+            candidates = [
+                (m, s)
+                for m, s in self.menu.values()
+                if m.score >= move.score - 0.32 and bool(s) == bool(shot)
+            ]
+            move, shot = random.Random(self.seed).choice(candidates)
+        return _command(move, shot)
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("重复字段")
+    return fields
+
+
+def _radio(text, shot):
+    if (
+        not text
+        or text in ("开火", "停火", "无", "-")
+        or re.match(r"^\d+\s*[°上下左右]", text)
+    ):
+        return ""
+    if re.search(
+        "停火|别开炮|不开火" if shot else "开火|开炮|发射|吃我一炮|火力全开", text
+    ):
+        return ""
+    return text[:40]
+
+
+def _command(move, shot, radio=""):
+    return {
+        "fire": shot is not None,
+        "aim": shot.angle if shot else None,
+        "move": move.angle,
+        "plan": _plan(move, shot),
+        "radio": _radio(radio, shot),
+    }
+
+
+def _heading(angle):
+    return (
+        "原地"
+        if angle is None
+        else ("右", "右下", "下", "左下", "左", "左上", "上", "右上")[
+            int((angle + 22.5) // 45) % 8
+        ]
+    )
+
+
+def _plan(move, shot):
+    drive = (
+        "原地" if move.angle is None else f"向{_heading(move.angle)}移动 {move.angle}°"
+    )
+    if shot is None:
+        return drive + " · 停火"
+    kind = "反弹" if shot.bounces else "直射"
+    return f"{drive} · {'预判' if shot.lead else ''}{kind} {shot.angle}°"
+
+
+def turn_options(st, shell_tracks=None):
+    tracks = simulate_shells(st) if shell_tracks is None else shell_tracks
+    alive = {s: t for s, t in st["tanks"].items() if t["alive"]}
+    blocked = obstacles(st["walls"], TANK_R)
+    enemies = {s: [t for other, t in alive.items() if other != s] for s in alive}
+    near = {
+        s: [
+            (tr["pts"], tr["owner"] == s)
+            for tr in tracks.values()
+            if math.dist(tr["pts"][0][:2], (tank["x"], tank["y"])) <= reach(st, 2)
+        ]
+        for s, tank in alive.items()
+    }
+    routes = {s: _moves(st, s, enemies[s], near[s], blocked) for s in alive}
+    choices = {
+        s: Options(
+            routes[s],
+            _shots(st, s, enemies[s], near[s], blocked, routes),
+            f"{st['seed']}/{s}/{st['turn']}",
+        )
+        for s in alive
+    }
+    exchange.evaluate(st, choices, tracks)
+    for seat in choices:
+        escape.evaluate(st, seat, choices, tracks, blocked)
+    density = (len(st["shells"]) + 2 * max(0, len(alive) - 2)) / (
+        st["width"] * st["height"]
+    )
+    crowding = min(1.5, max(0, (density - 0.125) * 6))
+    for option in choices.values():
+        option.shortlist(crowding, duel=len(alive) == 2)
+    if len(alive) == 2 and not any(o.races for o in choices.values()):
+        a, b = alive.values()
+        # The maze is rotationally symmetric. Near opposite positions, use
+        # different first rows for comparable routes. A retry gets the same
+        # row numbers regardless of which player has already answered.
+        mirror = (st["width"] - b["x"], st["height"] - b["y"])
+        if math.dist((a["x"], a["y"]), mirror) <= HIT_R:
+            offset = random.Random(f"{st['seed']}/{st['turn']}").getrandbits(32)
+            for index, seat in enumerate(sorted(choices)):
+                choices[seat].vary_approach(offset + index)
+    return choices
+
+
+def options(st, seat, shell_tracks=None):
+    return turn_options(st, shell_tracks)[seat]
+
+
+def build_prompts(st, seat, shell_tracks=None, choices=None):
+    choices = choices or options(st, seat, shell_tracks)
+    me = st["tanks"][seat]
+    enemies = " ".join(
+        f"{s}相对({t['x'] - me['x']:+.1f},{t['y'] - me['y']:+.1f})"
+        for s, t in st["tanks"].items()
+        if s != seat and t["alive"]
+    )
+    lines = [f"右下为正 {enemies}"]
+    contact_risk = False
+    for number, (key, (move, shot)) in enumerate(choices.menu.items(), 1):
+        label = "停" if move.angle is None else f"{_heading(move.angle)}{move.angle}"
+        desc = "停火"
+        if shot:
+            kind = "反" if shot.bounces else "直"
+            desc = f"{'预' if shot.lead else ''}{kind}{shot.target}{shot.angle}°"
+        race = choices.races.get(key)
+        tags = []
+        if race:
+            odds = "".join(
+                f"{n}{kind}"
+                for n, kind in (
+                    (race.wins, "胜"),
+                    (race.losses, "负"),
+                    (race.trades, "同归"),
+                )
+                if n
+            )
+            if odds:
+                tags.append(odds)
+        space = choices.space.get(key)
+        threat = choices.counters.get(key) or race
+        if threat and (threat.point_blank or threat.shared_exit):
+            contact_risk = True
+            if threat.point_blank:
+                tags.append(f"贴脸{threat.point_blank}/{threat.trials}")
+            if threat.shared_exit:
+                tags.append(f"出掩体贴脸{threat.shared_exit}/{threat.trials}")
+        if (
+            space
+            and space.exits < 2
+            and not (choices.counters and race and race.wins == race.trials)
+        ):
+            tags.append("或被困" if space.trapped else "退路窄")
+        lines.append(" ".join([str(number), label, desc, *tags]))
+    count = len(choices.menu)
+    if contact_risk and count > 1:
+        lines[0] += " 贴脸风险=危险应对数/推演数，越低越好"
+    lines.append(f"选哪行？限1至{count}" if count > 1 else "仅一行，回复1确认")
+    return SYSTEM_PROMPT, "\n".join(lines)

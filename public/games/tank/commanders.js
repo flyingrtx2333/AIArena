@@ -107,7 +107,7 @@ export function formatActionSummary(responseRaw) {
   }
   try {
     const obj = JSON.parse(stripped)
-    if (!obj || typeof obj !== 'object') return ''
+    if (!obj || typeof obj !== 'object' || obj.rejected) return ''
     const parts = []
     const fire = obj.fire !== false
     if (fire && obj.aim != null) parts.push(`开火 ${obj.aim}°`)
@@ -149,7 +149,7 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live)
   } else if (isDoneStream) {
     if (stream.failed) {
       cls += ' err'
-      headHtml = `<span class="pilot-stream-head">! 已降级${stream.seconds != null ? ` · ${stream.seconds}s` : ''}</span>`
+      headHtml = `<span class="pilot-stream-head">! 指令失败${stream.seconds != null ? ` · ${stream.seconds}s` : ''}</span>`
       bodyText = stream.failed
     } else {
       cls += ' done'
@@ -158,8 +158,11 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live)
     }
   } else if (last?.failed) {
     cls += ' err'
-    headHtml = `<span class="pilot-stream-head">! 上回合降级 · ${last.seconds}s</span>`
+    headHtml = `<span class="pilot-stream-head">! 指令失败 · ${last.seconds}s</span>`
     bodyText = last.failed
+  } else if (last?.turn > st.turn) {
+    headHtml = '<span class="pilot-stream-head">✓ 已提交，等待结算</span>'
+    bodyText = cleanThought(last.thought, formatActionSummary(last.response))
   } else if (last?.thought) {
     headHtml = `<span class="pilot-stream-head">上回合思考 · ${last.seconds}s</span>`
     bodyText = cleanThought(last.thought, st.tanks?.[seat]?.plan || formatActionSummary(last.response))
@@ -243,7 +246,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
       : !moving && st.winner === seat
         ? '胜出'
         : (stream?.done ? stream.failed : last?.failed)
-          ? '降级'
+          ? '指令失败'
           : isThinking
             ? '思考中'
             : ''
