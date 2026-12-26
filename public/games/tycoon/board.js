@@ -1,3 +1,4 @@
+import { settle } from './settlement.js'
 import { pose, defaults } from '../bubble/characters.js'
 import { previews, pawn, animateActor } from './pawns.js'
 
@@ -24,6 +25,7 @@ export function die(n, spinning = false) {
 }
 
 const $ = (id) => document.getElementById(id)
+const landingAt = 0.74
 const track = $('track'),
   sites = $('sites'),
   canvas = $('actors'),
@@ -44,6 +46,7 @@ let w,
   cast,
   island,
   move,
+  receipt,
   preview,
   began,
   ms,
@@ -67,16 +70,6 @@ function project(p, dy = 0) {
   temp.copy(p).addScaledVector(up, dy).project(camera)
   return [((1 + temp.x) * (w + bleed)) / 2, ((1 - temp.y) * h) / 2]
 }
-// Single-ink signs distinguish event spaces without a second set of route colours.
-const symbols = {
-  10: '<circle cx="12" cy="5" r="2.5"/><path d="M12 8v13M7 11h10M3 14q1 6 9 7 8-1 9-7m-18 4v-4l4 1m14 3v-4l-4 1"/>',
-  11: '<path d="M3 10V8q0-4 4-4h10q4 0 4 4v11H3zM3 10h18M7 4v15M17 4v15"/><path fill="currentColor" d="M11 10h2v3h-2z"/>',
-  12: '<path d="m12 2 2.8 7 6.7 3-6.7 2.9L12 22l-3-7.1L2 12l7-3zM19 2v4m-2-2h4"/>',
-  13: '<ellipse cx="9" cy="7" rx="6.5" ry="3"/><path d="M2.5 7v8q0 3 6 3M2.5 11q0 3 6 3m7-7v2"/><circle cx="16" cy="15.5" r="5.5"/>',
-  14: '<path d="M10 16C-1 6 7 2 12 2s13 4 2 14ZM12 2q-5 6 0 14 5-8 0-14zM10 20h4"/>',
-  15: '<path d="m12 3 8 3v6q-1 6-8 9-7-3-8-9V6zM8.5 12l2.4 2.5 4.6-5"/>',
-  22: '<path d="M3 16h18l-3 4H6zM11 2v11H3zM15 6v7h6z"/>',
-}
 function siteButton(t, i) {
   const b = sites.children[i] || document.createElement('button')
   const { name, price, detail, level, rent, pair, owner } = t
@@ -86,16 +79,45 @@ function siteButton(t, i) {
   b.title =
     name +
     ' · ' +
-    (owner ? `${st.labels?.[owner] || owner} 的地产 · ${level} 级 · 租金 ${rent}${pair ? ' · 连街' : ''}` : price ? '售价 ' + price : detail)
+    (owner
+      ? `${st.labels?.[owner] || owner} 的地产 · ${level} 级 · 租金 ${rent}${pair ? ' · 连街' : ''}`
+      : price
+        ? '售价 ' + price
+        : detail)
   b.setAttribute('aria-label', b.title)
-  const icon = price ? '' : `<svg viewBox="0 0 24 24" aria-hidden="true">${symbols[t.icon]}</svg>`
-  const amount = owner ? `${st.labels ? '' : owner+' · '}租 ${rent}` : `售价 ${price}`
-  b.innerHTML = `${icon}<b>${name}</b>${price ? `<small>${amount}</small>` : ''}`
+  const amount = owner ? `${st.labels ? '' : owner + ' · '}租 ${rent}` : `售价 ${price}`
+  b.classList.toggle('linked', pair)
+  const partner = price && st.board.findIndex((other, j) => i !== j && other.icon === t.icon)
+  const signal = (on) => {
+    if (price && partner >= 0) labels[partner].classList.toggle('partner', on)
+  }
+  b.onpointerenter = b.onfocus = () => signal(true)
+  b.onpointerleave = b.onblur = () => signal(false)
+  b.innerHTML = `${owner ? '' : art(t.icon)}<b>${name}</b>${price ? `<small>${amount}</small>` : ''}`
   if (!b.isConnected) sites.append(b)
   return b
 }
 function invalidate() {
   dirty = true
+}
+const light = $('light')
+light.hidden = !gpu
+function setNight(value) {
+  light.setAttribute('aria-pressed', String(value))
+  $('sea').classList.toggle('night', value)
+  invalidate()
+}
+let daylight = false
+try {
+  daylight = localStorage.getItem('tycoon.lighting') === 'day'
+} catch {}
+setNight(!!gpu && !daylight)
+light.onclick = () => {
+  const enabled = light.getAttribute('aria-pressed') !== 'true'
+  setNight(enabled)
+  try {
+    localStorage.setItem('tycoon.lighting', enabled ? 'night' : 'day')
+  } catch {}
 }
 function reframe(duration) {
   from = view
@@ -191,6 +213,7 @@ export function board(state, team, duration = 0) {
   island?.update(st)
   preview = null
   move = duration && !reduced.matches ? state.log[0] : null
+  receipt = move
   ms = duration
   began = performance.now()
   if (move) {
@@ -207,8 +230,8 @@ function location(now) {
   const seat = move?.seat || st.active || st.winner || st.log[0]?.seat
   const p = points[st.players[seat].pos].clone()
   let action = 'idle'
-  if (move && progress < 0.78) {
-    const u = clamp((progress - 0.21) / 0.57, 0, 0.99999) * move.steps
+  if (move && progress < landingAt) {
+    const u = clamp((progress - 0.19) / (landingAt - 0.19), 0, 0.99999) * move.steps
     const n = Math.floor(u),
       k = u - n,
       a = points[move.path[n]],
@@ -232,7 +255,7 @@ function framing(now, actor) {
   const azimuth = panoramic ? yaw - 0.485 : yaw
   let span = 0,
     target = actor.p.clone(),
-    angle = 0.846,
+    angle = 0.787,
     offset = 0.023
   if (wide) {
     const a = Math.abs(Math.cos(azimuth)),
@@ -312,8 +335,10 @@ function units(i) {
   const right = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
   return project(right.add(new T.Vector3(x, y, z)))[0] - project(points[i])[0]
 }
-function drawRoute() {
-  const path = preview?.path || move?.path
+function routeAt(progress) {
+  return preview || (progress < landingAt ? move : null)
+}
+function drawRoute(time, path) {
   if (!path) return
   const stops = path.map((i) => projected[i])
   const unit = h / view.span
@@ -342,7 +367,12 @@ function drawRoute() {
   for (let i = 1; i < path.length; i++) {
     const [x, y] = stops[i]
     const last = i === path.length - 1
-    const radius = last ? r * 1.28 : r
+    const radius = last ? r * 1.1 : r
+    if (last && preview) {
+      const outer = radius * (1.22 + 0.073 * Math.cos(time * 5))
+      disc(x, y, outer + 2, '#965623')
+      disc(x, y, outer, '#ffe088')
+    }
     disc(x, y, radius + 1.8, '#fffaf0')
     disc(x, y, radius, last ? '#ffbc36' : '#153858')
     c.fillStyle = last ? '#232e40' : '#fff'
@@ -365,8 +395,8 @@ const corners = points.map((p, i) => {
     [-1, 1],
   ].map(([x, z]) => p.clone().add(new T.Vector3(x * dx * 0.491, 0.026, z * dz * 0.491)))
 })
-function renderLabels(occupied) {
-  const path = (preview || move)?.path
+function renderLabels(occupied, progress) {
+  const path = routeAt(progress)?.path
   const close = track.dataset.camera === 'follow' && !move
   const cos = Math.abs(Math.cos(view.yaw)),
     sin = Math.abs(Math.sin(view.yaw))
@@ -379,12 +409,33 @@ function renderLabels(occupied) {
     const inner = i >= 28
     // On the narrow sides, reserve a column for the pawn instead of
     // extending its head over the name of the tile directly behind it.
+    const standing = occupied.has(i)
+    const group = st.seats.filter((s) => st.players[s].alive && st.players[s].pos === i).length > 1
+    const landing = move?.pos === i && progress >= landingAt
+    const share = !!(
+      island &&
+      st.board[i].owner &&
+      standing &&
+      width >= 93 &&
+      height >= 55 &&
+      !group &&
+      !path?.includes(i)
+    )
     const lateral =
-      i >= 32 && cos > 0.82 && width >= 58 && height > 30 && occupied.has(i) && !move && !path?.includes(i)
+      !share &&
+      !group &&
+      i >= 32 &&
+      cos > 0.82 &&
+      width >= 58 &&
+      height > 30 &&
+      occupied.has(i) &&
+      !move &&
+      !path?.includes(i)
     const beside = width >= (inner ? 58 : close ? 72 : 115) && height > 32
-    const scale = beside ? (inner || width < 115 ? 0.68 : 0.78) : inner ? 0.57 : 0.85
-    const offset = beside ? 0.425 : width < 55 ? 0 : inner ? 0.144 : 0.235
-    lotLayout[i] = { beside, offset, scale, lateral, yaw: view.yaw }
+    const scale = beside ? (inner || width < 115 ? 0.73 : 0.915) : inner ? 0.61 : 0.92
+    const offset = share ? 0.495 : beside ? 0.425 : width < 55 ? 0 : inner ? 0.144 : 0.235
+    const growth = landing && move.cost ? ease(clamp((progress - landingAt) / 0.19, 0.01, 1)) : 1
+    lotLayout[i] = { beside, offset, scale: share ? 0.74 : scale, lateral, share, growth, yaw: view.yaw }
     b.classList.toggle('along', !!path?.includes(i))
     b.hidden = x < 0 || y < 0 || x > w || y > h
     if (b.hidden) continue
@@ -400,10 +451,13 @@ function renderLabels(occupied) {
     const textWidth = lateral || (st.board[i].owner && beside && !occupied.has(i)) ? width * 0.462 : width
     const font = clamp(Math.min(textWidth / 3.17, height * (width >= 58 ? 0.303 : 0.48)), 10, close ? 21 : 17)
     b.style.fontSize = font + 'px'
-    b.classList.toggle('standing', occupied.has(i))
+    b.classList.toggle('standing', standing)
+    b.classList.toggle('illustrated', width > 65 && height > 42)
+    b.style.setProperty('--picture', Math.floor(Math.min(height * 0.56, width * 0.452, 79)) + 'px')
     b.classList.toggle('beside', beside)
     b.classList.toggle('lateral', lateral)
-    b.classList.toggle('group', st.seats.filter((s) => st.players[s].alive && st.players[s].pos === i).length > 1)
+    b.classList.toggle('group', group)
+    b.classList.toggle('crowded', standing && !lateral && height < 48)
     b.style.setProperty('--pad', Math.max(2, height * 0.081) + 'px')
     b.classList.toggle('tiny', width < 58 || height < 32)
     b.classList.toggle('micro', width < 33 || height < 16)
@@ -412,7 +466,7 @@ function renderLabels(occupied) {
       'here',
       preview &&
         path?.includes(i) &&
-        height > 85 &&
+        height > 83 &&
         path.every((j) => j === i || Math.abs(projected[j][0] - x) > width * 0.36 || projected[j][1] < y + 14),
     )
   }
@@ -421,7 +475,7 @@ function actors(actor, time) {
   const seats = st.seats.filter((s) => st.players[s].alive || s === move?.seat)
   const groups = new Map()
   for (const s of seats) {
-    const key = move?.seat === s && actor.progress < 0.78 ? 'moving' : st.players[s].pos
+    const key = move?.seat === s && actor.progress < landingAt ? 'moving' : st.players[s].pos
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(s)
   }
@@ -433,14 +487,19 @@ function actors(actor, time) {
     const place = active ? actor.p : points[i]
     const [x, y] = project(place, 0.064)
     const unit = project(place.clone().add(new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)), 0.064)[0] - x
-    if (!active && (preview || move)?.path?.includes(i)) continue
-    const size = clamp(unit * (active ? (i >= 28 ? 0.946 : 1.049) : i >= 28 ? 0.686 : 0.89), 25, 136)
+    if (!active && routeAt(actor.progress)?.path?.includes(i)) continue
+    const share = lotLayout[i]?.share
+    const size = clamp(
+      unit * (share ? (active ? 1.02 : 0.802) : active ? (i >= 28 ? 1.07 : 1.21) : i >= 28 ? 0.74 : 0.96),
+      25,
+      136,
+    )
     const remaining = seats.filter((s) => s !== seat)
     const lateral = lotLayout[i]?.lateral && !remaining.length
     const item = {
       seat,
-      x: x - (lateral ? unit * 0.421 : 0),
-      y: y + size * (lateral ? 0.303 : i >= 28 ? -0.076 : 0.013),
+      x: x + (share ? unit * 0.404 : lateral ? -unit * 0.421 : 0),
+      y: y + size * (lateral ? 0.303 : i >= 28 ? -0.098 : -0.061),
       size,
       active,
       remaining,
@@ -486,7 +545,7 @@ function actors(actor, time) {
         if (st.labels) {
           c.save()
           c.clip()
-          pawn(c,cast[s],s,dx,dy+r*1.85,r*2.86)
+          pawn(c, cast[s], s, dx, dy + r * 1.85, r * 2.86)
           c.restore()
         } else c.fillText(s, dx, dy + 0.5)
       })
@@ -497,7 +556,7 @@ function actors(actor, time) {
   tag.hidden = !focus || !!st.result
   if (!tag.hidden) {
     const { seat, x, y, size, lateral } = focus
-    const label=st.labels?.[seat] || seat
+    const label = st.labels?.[seat] || seat
     if (tag.textContent !== label) tag.textContent = label
     const right = x < w - 1.05 * size
     tag.style.left = clamp(x + (right ? 1 : -1) * (size * 0.38 + 3), 14, w - 14) + 'px'
@@ -595,7 +654,7 @@ function paint(now) {
   requestAnimationFrame(paint)
   if (!st || !w || !h || document.hidden) return
   const moving = !!move || now - changed < transition || drag?.moved
-  if (!dirty && (reduced.matches || now - last < (moving ? 14 : 48))) return
+  if (!dirty && (reduced.matches || now - last < (moving || receipt ? 14 : 48))) return
   last = now
   const t = reduced.matches ? 0 : now * 0.001
   const actor = location(now)
@@ -606,14 +665,22 @@ function paint(now) {
     st.seats.filter((s) => st.players[s].alive && s !== move?.seat).map((s) => st.players[s].pos),
   )
   if (move) occupied.add(move.pos)
-  for (const i of (preview || move)?.path || []) occupied.add(i)
-  if (dirty || moving || transition) renderLabels(occupied)
-  if (island) island.paint(camera, t, occupied, lotLayout)
+  for (const i of routeAt(actor.progress)?.path || []) occupied.add(i)
+  if (dirty || moving || transition) renderLabels(occupied, actor.progress)
+  if (island) island.paint(camera, t, occupied, lotLayout, light.getAttribute('aria-pressed') === 'true')
   else plan(occupied)
   if (now - changed >= transition) transition = 0
   dirty = false
-  drawRoute()
+  drawRoute(t, routeAt(actor.progress)?.path)
   actors(actor, t)
+  if (receipt) {
+    const u = (now - began - landingAt * ms) / Math.min(615, ms * 0.56)
+    if (u >= 1 || reduced.matches) receipt = null
+    else if (u >= 0) {
+      const i = receipt.pos
+      settle(c, receipt, ...projected[i], units(i), u, w)
+    }
+  }
   bearings(actor)
   if (move && actor.progress === 1) {
     move = null

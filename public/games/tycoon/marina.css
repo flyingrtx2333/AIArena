@@ -1,0 +1,173 @@
+/* Nautical instruments sit above the water. A single gold edge marks the turn. */
+#sea {
+  --deep:#102748;
+  --navy:#192e50;
+  --mist:#b5cbe3;
+  --gold:#ffcf72;
+  --wire:#f6cb805c;
+  --deck:linear-gradient(150deg,#224467f7,#122a4afc 58%,#182845fc);
+  --lip:inset 0 1px #ffffff40,inset 0 -2px #091934,0 3px 0 #051932ad,0 9px 24px #02133348;
+}
+#sea #viewbar>div, #sea #viewbar a, #sea #console, #sea #map {
+  color:#fff9e9; background:var(--deck); border:1px solid #ffdb9982; box-shadow:var(--lip);
+}
+#sea #viewbar button[aria-pressed=true], #sea .primary-btn, #sea #deal footer button.buy {
+  background:linear-gradient(#fff0a1,#ffc451 66%,#f9ab31);
+  color:#40260d; border:1px solid #fce393; box-shadow:inset 0 1px #fffbe3,0 2px 0 #b26b1d,0 4px 8px #04112628;
+}
+#sea #viewbar button { border:1px solid transparent }
+#sea #viewbar #light { width:34px; padding:0 }
+#sea #viewbar #light[aria-pressed=true] { color:var(--gold); background:#091e3bb0; border:1px solid #7396b467; box-shadow:none }
+#sea #viewbar #light[aria-pressed=false] { color:#a8c9df }
+#sea #viewbar :is(#closer,#farther) { width:34px }
+#sea #console {
+  border:2px solid #f2c16a; border-radius:48px;
+  padding:9px 11px 10px 8px; gap:clamp(14px,1.9cqw,28px);
+}
+#sea #controls .primary-btn { height:clamp(42px,5.3cqw,63px); border-radius:44px; font-size:1.09em; padding:0 1.45em; min-width:7.4em }
+#sea #roll .die { font-size:1.17em; color:#a52322; background:#fff; box-shadow:0 .09em #c08f63,0 .16em .21em #74390366 }
+#turn-face {
+  width:clamp(53px,6.6cqw,81px); margin:-10px 0 -9px -8px; aspect-ratio:1; position:relative;
+  border:2px solid #ffe48e; border-radius:50%; background:radial-gradient(ellipse at 50% 35%,#fff4cb, var(--seat) 80%);
+  box-shadow:0 0 0 2px #b57b2b, 0 3px 7px #04081784; flex:none
+}
+#turn-face canvas { width:100%; border-radius:50%; display:block; filter:drop-shadow(0 2px 2px #00103680) }
+#turn-face span { position:absolute; right:-6px; bottom:-3px; display:flex; align-items:center; justify-content:center; gap:3px; color:#fff8df; padding:2px 6px; font-size:13px; line-height:1.1; border:1px solid var(--gold); border-radius:16px; background:#17355c }
+#sea #turn-face span svg { width:16px; height:16px; color:#82f2f8; transform:rotate(-14deg) }
+#sea #turn-shield[hidden] { display:none }
+#sea #turn-shield { position:absolute; left:-5px; top:-3px; fill:#069c93; stroke:white; width:24px; height:24px }
+#sea #round { border-color:var(--wire); color:var(--mist); font-weight:600 }
+#round strong { color:var(--gold); font-size:1.45em }
+#sea #banner { letter-spacing:.02em; text-shadow:0 2px #051832 }
+#sea #deal { border:2px solid #ffc562; box-shadow:inset 0 0 0 2px #fffce0,0 4px #c48732,0 15px 30px #02132860 }
+#sea #deal .route[aria-pressed=true],#sea .pill { background:linear-gradient(#23557a,#173b64); color:#fff }
+#sea .offer .art { filter:drop-shadow(0 3px 3px #7845263b) }
+
+#sea .player {
+  padding:0 12px 0 0; gap:9px; isolation:isolate; border-radius:15px;
+  color:white; background:linear-gradient(110deg,color-mix(in srgb,var(--seat) 90%, #172641) 0%,#152f51 75%);
+  border:1px solid color-mix(in srgb,var(--seat) 62%, #ccd9fc);
+  box-shadow:inset 0 1px 0 #ffffff23,0 2px 3px #01163624;
+}
+#sea .player.current {
+  background:linear-gradient(120deg,#ffc04d,#ffdf9b 64%,#ffeab7); color:#3a270f;
+  border:1px solid #ffe8a0; box-shadow:inset 0 0 0 2px #efa135,0 2px 0 #bc691d,0 2px 12px #ffa61d3b;
+}
+#sea .avatar {
+  width:28%; max-width:96px; height:100%; overflow:hidden; min-height:0; border-radius:14px 0 0 14px;
+  background:radial-gradient(ellipse at 30% 77%,#fffbd37a,transparent 66%);
+}
+#sea .avatar canvas {
+  width:112%; max-width:none; height:auto; margin-left:-6%; position:relative; top:4%;
+  background:transparent; border:none; border-radius:0; box-shadow:none; filter:drop-shadow(2px 3px 2px #06153b5c);
+}
+#sea .avatar i { left:5px; bottom:5px; right:auto; box-shadow:0 0 0 1.5px #fff,0 2px 4px #12183780 }
+#sea .player .holding, #sea .player .total small { color:#d8ecff }
+#sea .current .holding,#sea .current .total small { color:#6b3f11 }
+#sea .total b { font-family:var(--sans); font-weight:800; line-height:1.3 }
+#sea .current .total small { font-weight:800 }
+#sea .player.leader:not(.current) .total b { color:var(--gold) }
+#sea .wealth { position:absolute; inset:auto 12px 9% 30%; height:3px; border-radius:2px; background:#08112e3b }
+#sea .wealth::before { content:''; display:block; width:var(--wealth); height:100%; border-radius:2px; background:color-mix(in srgb,var(--seat) 46%,white) }
+#sea .current .wealth::before { background:#ad6314 }
+#sea #players { gap:clamp(6px,.99dvh,11px) }
+#sea .player .stats, #sea .total { padding-bottom:4px }
+#sea #rank .heading svg { color:#ebb450 }
+#sea .player.leader .total b::before {
+  content:''; display:inline-block; margin-right:4px; vertical-align:2px; width:.77em; height:.69em; background:currentColor;
+  clip-path:polygon(0 13%,29% 42%,50% 0,71% 42%,100% 13%,89% 78%,11% 78%,12% 88%,88% 88%,87% 100%,13% 100%);
+}
+@media(min-width:921px) {
+  #sea aside {
+    --pad:clamp(12px,1.13vw,21px); --rim:#88b5e538; --muted:var(--mist);
+    background:var(--deck); color:#fff9ee; border:1px solid #f6ce86a6; box-shadow:var(--lip);
+  }
+  #sea aside header { border-color:#ffd580; border-bottom-width:2px }
+  #sea .heading { padding-inline:3px }
+  #sea .heading svg, #sea .routes b { color:var(--gold) }
+  #sea #btn-speed { color:var(--gold); background:#6ea8db23; border:1px solid #98bbd546 }
+  #sea #ledger { margin-top:clamp(11px,1.67vh,26px) }
+  #sea .entry { border-color:var(--rim); padding-inline:3px }
+  #sea .entry strong { color:#ffac90 }
+  #sea .entry strong.plus { color:#6df4c7 }
+  #sea #transport input { accent-color:#ffca61 }
+  #sea #transport button:hover, #sea nav .round-btn:hover { background:#fff2 }
+  #sea nav .pill, #sea aside nav #room-resume { border:1px solid #f7c2678a; color:#ffdb8d; background:#132342c9 }
+  #sea aside nav [id^=room-] { color:#ffde9e }
+  #sea #room-panel { background:var(--paper); color:#163751; margin:0 calc(-1 * var(--pad)); padding:0 var(--pad) }
+  #sea aside:has(#room-panel:not([hidden])) { background:var(--paper); color:var(--ink) }
+  #sea aside:has(#room-panel:not([hidden])) nav button { color:var(--ink) }
+  #sea .identity b { font-weight:800 }
+  #sea .holding { margin-top:6px }
+}
+@media (min-width:921px) and (max-height:730px) {
+  #sea #players { gap:5px }
+  #sea .avatar { max-width:72px }
+  #sea .wealth { bottom:6%; height:2px }
+  #sea .player .holding { margin-top:2px }
+  #sea .total small { font-size:11px }
+  #sea .total b { font-size:18px }
+}
+@media(max-width:600px) {
+  #sea #viewbar { gap:5px }
+  #sea #viewbar button { padding:0 7px }
+  #sea #viewbar :is(#closer,#farther,#light) { width:29px }
+  #sea #console { gap:10px; padding:6px 7px 7px 4px; bottom:14px; width:calc(100% - 24px) }
+  #sea #turn-face { width:46px; margin:-5px 0 -6px -4px }
+  #sea #turn-face span { font-size:10px; padding:1px 4px; right:-1px; bottom:-5px }
+  #sea #turn-face span svg { width:11px; height:11px }
+  #sea #turn-shield { width:16px; height:16px }
+  #sea #controls .primary-btn { height:38px; font-size:14px; min-width:5.5em; padding:0 13px }
+  #sea .player { padding-right:6px; gap:4px; border-radius:12px }
+  #sea .avatar { width:26% }
+  #sea .avatar canvas { width:126%; margin-left:-13% }
+  #sea .avatar i { left:3px; bottom:4px; width:13px; height:13px; font-size:9px }
+  #sea .player.leader .total b::before { display:none }
+  #sea .wealth { height:2px; right:7px }
+  #sea #players { gap:6px }
+  #sea #round { padding-right:9px }
+}
+@media(max-width:374px) {
+  #sea #viewbar { gap:4px }
+  #sea #viewbar button { padding:0 6px }
+  #sea #viewbar :is(#follow,#wide) svg { display:none }
+  #sea #console { gap:6px }
+  #sea #round { padding-right:5px; font-size:10px }
+  #sea #controls .primary-btn { padding:0 9px; font-size:13px }
+  #sea .avatar { width:21% }
+}
+
+#sea .balance { flex:none; margin-left:auto; padding-left:16px; border-left:1px dashed #caad78; text-align:right }
+#sea .balance small { color:#466071; font-size:.82em }
+#sea .balance b { display:block; margin-top:3px; font-size:1.16em }
+#sea .balance .coin { font-size:.82em }
+#sea #table #viewbar #arena-locale { background:var(--deck); color:white; border:1px solid #ffdb9982; box-shadow:var(--lip); align-self:center }
+#sea.night #map { background:#081836de }
+@media(max-width:600px) {
+  #sea .offer { gap:8px }
+  #sea .balance { padding-left:7px }
+  #sea .balance b { font-size:1.02em }
+}
+
+#sheet:has(.landscape) { border:2px solid #ffda84; padding:0 18px 18px; background:#fffcf4 }
+#sheet:has(.landscape) .heading { min-height:50px; border:0 }
+#sheet .landscape {
+  display:flex; align-items:center; gap:1rem; padding:14px; border-radius:14px; color:#fff6df;
+  background:radial-gradient(ellipse farthest-side at 18% 90%,#ffffff4a,transparent 70%),
+    url('waves.svg'),linear-gradient(120deg,var(--flag),#122b51);
+}
+#sheet .landscape>div { min-width:0; line-height:1.68; overflow-wrap:anywhere }
+#sheet .landscape .art { width:35%; max-width:118px; margin:0; flex:none; filter:drop-shadow(0 5px 3px #071c3555) }
+#sheet .landscape strong { display:block; color:#ffd879; font-size:1.19em }
+#sheet .rents { width:100%; border-collapse:collapse; font-size:1.02em; margin:12px 0; text-align:right }
+#sheet .rents :is(td,th) { padding:9px 12px; border-bottom:1px solid #eaddc8; font-variant-numeric:tabular-nums }
+#sheet .rents th:first-child { text-align:left }
+#sheet .rents thead { color:#597182; font-size:.88em }
+#sheet .rents .held { background:#ffedbd }
+#sheet .rents .earning { background:#ffc855; color:#563312; font-weight:800 }
+#sheet .neighbour { display:flex; width:100%; align-items:center; gap:8px; text-align:left; border-radius:12px; background:#eef1ed; padding:9px; color:#24405a }
+#sheet .neighbour:hover { background:#dfede7 }
+#sheet .neighbour .art { width:45px; flex:none; margin:0 }
+#sheet .neighbour span { font-size:.81em; flex:none }
+#sheet .neighbour b { font-size:1.22em; display:block }
+#sheet .neighbour strong { margin-left:auto; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap }

@@ -2,6 +2,9 @@
 import * as T from '/three.module.min.js'
 import { kit, flag, lighthouse, boat } from './town.js'
 
+import { regatta } from './festival.js'
+import { festoon } from './lanterns.js'
+
 const pi = Math.PI,
   cream = '#fff3d3',
   snow = '#fffbef',
@@ -99,11 +102,11 @@ function villa(k, x, y, z, scale, wall, roof, floors = 2, yaw = 0, awning = fals
     p('box', cream, 0, a + 0.02, 0, 0.835, 0.05, 0.683)
     for (const side of [-1, 1]) {
       for (const v of [-0.25, 0, 0.25]) {
-        p('box', navy, v, a + 0.17, side * 0.323, 0.117, 0.195, 0.021)
+        p('pane', navy, v, a + 0.17, side * 0.323, 0.117, 0.195, 0.021)
         p('box', '#ffefbb', v - 0.02, a + 0.197, side * 0.337, 0.036, 0.105, 0.014)
         p('box', snow, v, a + 0.069, side * 0.339, 0.171, 0.034, 0.066)
       }
-      for (const dz of [-0.15, 0.15]) p('box', teal, side * 0.402, a + 0.18, dz, 0.028, 0.192, 0.127)
+      for (const dz of [-0.15, 0.15]) p('pane', teal, side * 0.402, a + 0.18, dz, 0.028, 0.192, 0.127)
     }
   }
   p('box', snow, 0, h, 0, 0.864, 0.053, 0.705)
@@ -128,18 +131,24 @@ function clockTower(k, x, y, z, s) {
   p('box', '#f4bd72', 0, 0.667, 0, 0.557, 1.34, 0.547)
   for (const side of [-1, 1]) {
     for (const j of [-1, 1]) p('box', cream, 0.24 * side, 0.68, j * 0.24, 0.098, 1.35, 0.094)
-    for (let j = 0; j < 2; j++) p('box', navy, 0, 0.233 + j * 0.387, side * 0.283, 0.194, 0.219, 0.024)
+    for (let j = 0; j < 2; j++) p('pane', navy, 0, 0.233 + j * 0.387, side * 0.283, 0.194, 0.219, 0.024)
   }
   for (const dy of [0.745, 1.31]) p('box', cream, 0, dy, 0, 0.682, 0.088, 0.675)
   p('cylinder', navy, 0, 1.04, 0.304, 0.44, 0.088, 0.44, 0, pi / 2)
-  p('cylinder', cream, 0, 1.04, 0.351, 0.358, 0.022, 0.358, 0, pi / 2)
+  p('beacon', cream, 0, 1.04, 0.351, 0.358, 0.022, 0.358, 0, pi / 2)
   p('box', navy, 0.037, 1.083, 0.373, 0.027, 0.142, 0.024, -0.62)
   p('box', navy, -0.041, 1.06, 0.373, 0.027, 0.104, 0.024, 1.1)
   p('hip', teal, 0, 1.437, 0, 0.78, 0.237, 0.75)
   p('cylinder', cream, 0, 1.588, 0, 0.361, 0.243)
   p('dome', '#249399', 0, 1.7, 0, 0.498, 0.546, 0.498)
   p('cylinder', honey, 0, 1.997, 0, 0.045, 0.302)
-  p('ball', honey, 0, 2.17, 0, 0.116)
+  p('bulb', honey, 0, 2.17, 0, 0.116)
+  p('halo', '#ffd069', 0, 2.17, 0, 0.78)
+  for (let i = 0; i < 8; i++) {
+    const a = (i * pi) / 4
+    p('bulb', cream, 0.2 * Math.cos(a), 1.69, 0.2 * Math.sin(a), 0.056)
+    p('box', honey, 0.164 * Math.cos(a), 1.612, 0.164 * Math.sin(a), 0.045, 0.203, 0.045)
+  }
 }
 function spinning(scene, tick, x, y, z, yaw, speed, build) {
   const pivot = new T.Group(),
@@ -207,6 +216,13 @@ function fair(k, scene, tick, x, z) {
   const seats = []
   const wheel = spinning(scene, tick, x, 1.064, z + 0.158, 0.236, 0.147, ({ part, pole }) => {
     part('ring', terracotta, 0, 0, 0, 1.59, 1.59, 1.59)
+    for (let j = 0; j < 40; j++) {
+      const a = (j * pi) / 20
+      const x = 0.674 * Math.cos(a),
+        y = 0.674 * Math.sin(a)
+      part('bulb', j % 2 ? '#fff2d6' : '#ffaf5f', x, y, 0.087, 0.047)
+      if (!(j % 4)) part('halo', '#ffad5a', x, y, 0.102, 0.35)
+    }
     part('ring', cream, 0, 0, 0.05, 1.427, 1.427, 1.427)
     part('cylinder', honey, 0, 0, 0.03, 0.296, 0.282, 0.296, 0, pi / 2)
     part('ball', snow, 0, 0, 0.149, 0.16)
@@ -244,10 +260,11 @@ function yacht(k, x, z, s, yaw) {
     p('cylinder', snow, d * 0.661, 0.305, 0, 0.031, 0.157)
     p('box', cream, d * 0.679, 0.362, 0, 0.109, 0.045, 0.35)
   }
+  p('halo', '#ffa544', 0, 0.425, 0.285, 1.045, 0.639, 1)
   p('box', terracotta, -0.086, 0.222, 0, 1.039, 0.074, 0.524)
   p('box', snow, -0.14, 0.374, 0, 0.746, 0.314, 0.412)
   for (let i = -1; i <= 1; i++)
-    for (const a of [-1, 1]) p('box', navy, -0.136 + i * 0.222, 0.389, a * 0.208, 0.172, 0.134, 0.034)
+    for (const a of [-1, 1]) p('pane', navy, -0.136 + i * 0.222, 0.389, a * 0.208, 0.172, 0.134, 0.034)
   p('box', cream, -0.122, 0.548, 0, 0.915, 0.072, 0.5)
   p('box', teal, 0.247, 0.391, 0, 0.037, 0.176, 0.373, 0, 0, 0)
   p('cylinder', navy, -0.223, 0.672, 0, 0.105, 0.246)
@@ -276,7 +293,8 @@ function plaza(k) {
   for (const x of [-1.01, -0.574, 0.362, 0.885]) {
     const z = 1.041 - 0.145 * Math.abs(x)
     p('cylinder', navy, x, 0.51, z, 0.031, 0.482)
-    p('ball', '#fff0ad', x, 0.776, z, 0.137)
+    p('bulb', '#fff0ad', x, 0.776, z, 0.137)
+    p('halo', '#ff9f3c', x, 0.776, z + 0.04, 0.82)
     p('cone', navy, x, 0.861, z, 0.166, 0.088)
   }
 }
@@ -326,12 +344,13 @@ function fort(k, x, z) {
       p('cylinder', cream, u, 0.772, v, 0.32, 0.916)
       p('cone', '#d54b42', u, 1.464, v, 0.451, 0.633)
       p('ball', honey, u, 1.782, v, 0.07)
-      p('box', navy, u, 0.963, v + 0.164, 0.059, 0.141, 0.023)
+      p('pane', navy, u, 0.963, v + 0.164, 0.059, 0.141, 0.023)
     }
   p('box', wood, x, 0.57, z + 0.47, 0.29, 0.496, 0.041)
   flag(k, x, 1.289, z, 1.058, teal)
 }
 function promenade(k, scene, tick) {
+  regatta(scene, tick)
   // Detached islands sit in the four broad bays between the routes.
   mill(k, scene, tick, 5.61, -2.064)
   fair(k, scene, tick, -5.63, 1.976)
@@ -411,6 +430,18 @@ function promenade(k, scene, tick) {
         palm(k, 9.542 + 0.192 * Math.sin(i * 3), 0.325, 1.862 + i * 0.693, 1.286 + (i % 2) * 0.378)
     }
     sail(scene, tick, side * 9.72, 0.605, 0.885, -1.17, honey)
+  }
+  festoon(k, [-7.22, 7.4], [-4.25, 7.39], 1.15, 9)
+  festoon(k, [4.02, 7.46], [7.48, 7.44], 1.2, 10)
+  festoon(k, [-1.64, -6.127], [1.55, -6.111], 1.039, 9)
+  festoon(k, [-10.18, 1.997], [-9.01, 3.988], 1.21, 7)
+  festoon(k, [9.21, 1.653], [9.21, 4.138], 1.426, 7)
+  for (const side of [-1, 1]) {
+    const x = side * 2.46
+    for (const dx of [-0.365, 0.365]) {
+      k.part('bulb', '#ffec9a', x + dx, 0.432, 7.943, 0.098, 0.142, 0.098)
+      k.part('halo', '#ffaa4f', x + dx, 0.45, 7.943, 0.847)
+    }
   }
   // Two open-water excursions regularly pass the jetties.
   for (const side of [-1, 1]) {

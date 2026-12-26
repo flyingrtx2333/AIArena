@@ -1,4 +1,5 @@
 import * as T from '/three.module.min.js'
+import { sky } from './lanterns.js'
 import { haven } from './coast.js'
 import { kit, house } from './town.js'
 
@@ -20,7 +21,7 @@ export const sizeOf = (i) => (i < 28 ? outer : inner)
 
 function waterMaterial() {
   return new T.ShaderMaterial({
-    uniforms: { time: { value: 0 } },
+    uniforms: { time: { value: 0 }, night: { value: 0 } },
     vertexShader: `varying vec2 water;
       void main(){
         vec4 p=modelMatrix*vec4(position,1.);
@@ -28,7 +29,7 @@ function waterMaterial() {
         gl_Position=projectionMatrix*viewMatrix*p;
       }`,
     fragmentShader: `varying vec2 water;
-      uniform float time;
+      uniform float time, night;
       float hash(vec2 p){
         vec3 p3=fract(vec3(p.xyx)*.1031);
         p3+=dot(p3,p3.yzx+33.33);
@@ -48,6 +49,10 @@ function waterMaterial() {
         float v=abs(p.y)-.294-p.x*.21+noiseVal*.115;
         float foam=(1.-smoothstep(.024,.112,abs(v)))*fade;
         return (foam+.24*fade*(1.-smoothstep(.04,.201,v)))*(.367+noiseVal);
+      }
+      float gleam(vec2 p, vec2 extent) {
+        vec2 v = p / extent;
+        return 1. / (1. + 3. * dot(v,v));
       }
       void main(){
         vec2 p=water;
@@ -83,11 +88,39 @@ function waterMaterial() {
         c+=.031*smoothstep(.831,.995,cos(shore*20.-t*2.8+tide*3.5))*(1.-smoothstep(.19,1.87,shore));
         c=mix(c,vec3(.45,.776,.714),.4*(1.-smoothstep(1.,1.65,isle)));
         c+=.14*smoothstep(.89,1.,cos(isle*36.-t*2.2+swell*3.))*(1.-smoothstep(.98,1.35,isle));
+        // Blue hour. The darkest open water frames the ring. Lanterns break
+        // into horizontal flecks near the quays and beneath the moving ferries.
+        vec2 jitter=vec2(wave-.5,swell-.5);
+        float flicker = smoothstep(.31,.88, .63*wave+.37*light);
+        vec2 qv = p + jitter * vec2(.235,.184);
+        if(night>.5){
+          float band=cos(.29*p.x+.37*p.y+tide*.69);
+          vec3 deep=mix(vec3(.026,.095,.229),vec3(.087,.211,.421),.54+.45*band);
+          deep+=vec3(.134,.05,.109)*smoothstep(-4.,5.,p.x-p.y)*(.58+.42*band);
+          vec3 shallows=mix(vec3(.026,.207,.422), vec3(.039,.54,.665),1.-smoothstep(.03,.93,shore+.28*jitter.x));
+          vec3 sea=mix(shallows,deep,smoothstep(.24,2.4,shore+.5*jitter.x));
+          sea+=.11*(grain-.5)+.029*flicker;
+          sea+=vec3(.04,.215,.299)*smoothstep(.69,1.,foam)*(1.-smoothstep(.04,.56,shore));
+          sea+=vec3(.02,.23,.273)*(1.-smoothstep(-.02,.226,shore));
+          float lit=gleam(qv-vec2(.02,1.04),vec2(1.99,1.26));
+          #ifdef DOUBLE_RING
+          vec2 quays=abs(qv);
+          lit+=gleam(quays-vec2(5.63,2.3),vec2(1.349,1.92));
+          lit+=gleam(quays-vec2(5.67,6.766),vec2(2.968,1.56));
+          lit+=gleam(quays-vec2(9.77,2.77),vec2(1.16,3.23));
+          lit+=gleam(quays-vec2(2.46,7.92),vec2(.669,1.02));
+          lit+=gleam(qv-vec2(.0,-6.916),vec2(2.613,1.72));
+          #endif
+          c=sea+vec3(.97,.354,.075)*lit*lit*(.39+1.14*flicker);
+        }
+        float glint = smoothstep(.818,.983,.4*light+.6*wave);
+        c+=vec3(.96,1.,1.)*glint*(.35+night*.24);
         c*=.8+.20*smoothstep(-.01,.38,d);
         c*=.65+.35*smoothstep(-.06,.13,d);
         #ifdef DOUBLE_RING
         vec2 ferryA=vec2(mod(time*.763+6.,30.)-15.,8.83);
         vec2 ferryB=vec2(mod(time*.763+15.,30.)-15.,8.83);
+        c+=night*vec3(1.,.472,.109)*flicker*(gleam(ferryA-qv,vec2(1.1,1.5))+gleam(ferryB+qv,vec2(1.1,1.5)));
         c+=.573*(wake(ferryA-p,wave)+wake(ferryB+p,wave));
         #endif
         gl_FragColor=vec4(c,1.);
@@ -127,7 +160,8 @@ function ceramic({ dx, dz, top }, bend) {
     const y = position.getY(i)
     uv.setXY(i, position.getX(i) / dx + 0.5, 0.5 - position.getZ(i) / dz)
     const shade = 0.61 + 0.39 * T.MathUtils.smoothstep(y, 0, top - 0.06)
-    tint.setRGB(shade, shade, shade)
+    if (y < top - 0.081) tint.set(y > 0.09 ? (top === inner.top ? '#389580' : '#db923c') : '#25334c')
+    else tint.setRGB(shade, shade, shade)
     tints.push(tint.r, tint.g, tint.b)
   }
   mesh.setAttribute('color', new T.Float32BufferAttribute(tints, 3))
@@ -162,8 +196,8 @@ function enamel({ dx, dz }, bend, colour) {
   }
   const corners = [1, 0, 3, 2]
   for (const [inset, stroke] of [
-    [21, '#fff9'],
-    [18, mint ? '#41967899' : '#bf8a41a6'],
+    [23, '#fff9'],
+    [18, mint ? '#419678b5' : '#bf8a41dc'],
   ]) {
     ctx.beginPath()
     ctx.roundRect(
@@ -174,13 +208,14 @@ function enamel({ dx, dz }, bend, colour) {
       corners.map((j) => (j === bend ? Math.min(165, h * 0.67) : 22)),
     )
     ctx.strokeStyle = stroke
-    ctx.lineWidth = 3
+    ctx.lineWidth = 4
     ctx.stroke()
   }
+  // A pair of pinstripes follows the bevel, engraved into the glaze.
   const texture = new T.CanvasTexture(canvas)
   texture.colorSpace = T.SRGBColorSpace
   texture.anisotropy = 4
-  return new T.MeshStandardMaterial({ map: texture, vertexColors: true, roughness: 0.508 })
+  return new T.MeshStandardMaterial({ map: texture, emissiveMap: texture, vertexColors: true, roughness: 0.63 })
 }
 function lane(scene, coords, start, shape, paint) {
   const { across, down } = shape
@@ -226,7 +261,8 @@ function bridge(k, a, b) {
       const [x, , z] = deck(d, side * 0.482)
       k.part('cylinder', '#985331', x, 0.31, z, 0.146, 0.706)
       k.part('cylinder', '#ffcc67', x, 0.639, z, 0.176, 0.085)
-      k.part('cylinder', '#ffebae', x, 0.694, z, 0.113, 0.048)
+      k.part('bulb', '#ffebae', x, 0.714, z, 0.132, 0.118)
+      k.part('halo', '#ffac34', x, 0.74, z, 0.615)
     }
     for (const d of [mid - 0.162, mid + 0.142]) {
       const [x, , z] = deck(d, side * 0.113)
@@ -252,9 +288,6 @@ export function makeIsland(canvas, state, colors) {
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.normalBias = 0.016
   sun.shadow.bias = -0.00016
-  const rim = new T.DirectionalLight('#c3edff', 0.56)
-  rim.position.set(3, 5, -6)
-  scene.add(sun, rim, new T.HemisphereLight('#ecf7ff', '#f3dbbe', 1.54))
   const ocean = new T.Mesh(new T.PlaneGeometry(140, 140), waterMaterial())
   ocean.rotation.x = -pi / 2
   ocean.position.y = -0.066
@@ -268,16 +301,18 @@ export function makeIsland(canvas, state, colors) {
   for (const [start, end] of Object.entries(state.bridges || {})) bridge(k, points[start], points[end])
   haven(k, scene, tick, state.board.length > 28)
   k.finish()
+  const light = sky(scene, sun, ocean.material)
 
   // Build the three estate sizes once for each player and share their geometry.
   const templates = new Map()
   const estates = new Map()
-  const template = (owner, level) => {
-    const key = owner + level
+  const template = (owner, level, icon) => {
+    const style = [6, 9, 17, 21].includes(icon) ? 1 : [4, 7, 8, 18, 20].includes(icon) ? 2 : 0
+    const key = owner + level + ':' + style
     if (!templates.has(key)) {
       const group = new T.Group(),
         pieces = kit(group)
-      house(pieces, level, colors[owner])
+      house(pieces, level, colors[owner], style)
       pieces.finish()
       templates.set(key, group)
     }
@@ -294,7 +329,7 @@ export function makeIsland(canvas, state, colors) {
         estates.delete(i)
       }
       if (site.owner) {
-        const building = template(site.owner, site.level).clone()
+        const building = template(site.owner, site.level, site.icon).clone()
         building.position.copy(points[i])
         building.name = key
         scene.add(building)
@@ -309,19 +344,25 @@ export function makeIsland(canvas, state, colors) {
       renderer.setPixelRatio(dpr)
       renderer.setSize(w, h, false)
     },
-    paint(camera, t, occupied, layout) {
+    paint(camera, t, occupied, layout, night) {
+      light(night)
       for (const [i, group] of estates) {
-        const visible = !occupied.has(i)
+        const visible = !occupied.has(i) || layout[i].share
         const prev = group.userData.layout,
           next = layout[i]
-        if (visible !== group.visible || prev?.yaw !== next.yaw || prev?.offset !== next.offset)
+        if (
+          visible !== group.visible ||
+          prev?.yaw !== next.yaw ||
+          prev?.offset !== next.offset ||
+          prev?.growth !== next.growth
+        )
           renderer.shadowMap.needsUpdate = true
         group.userData.layout = next
         group.visible = visible
         // Face the camera while leaving the front half of the tile for its name.
         const { yaw, offset, scale, beside } = layout[i]
         group.rotation.y = yaw
-        group.scale.setScalar(scale)
+        group.scale.setScalar(scale * next.growth)
         group.position.copy(points[i])
         if (beside) group.translateX(-offset)
         else group.translateZ(-offset)

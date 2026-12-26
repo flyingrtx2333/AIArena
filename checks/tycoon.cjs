@@ -64,8 +64,16 @@ async function run() {
     await desktop.waitForSelector('#roll')
     assert.equal(await desktop.locator('.site').count(), 44)
     await desktop.waitForSelector('#track[data-renderer="3d"][data-camera="wide"]')
-    assert.equal(await desktop.locator('.site.event svg').count(), 12)
+    assert.equal(await desktop.locator('.site.event .art').count(), 12)
     assert.equal(await desktop.locator('.site.owned').count(), 0)
+    assert.equal(await desktop.locator('.site .art').count(), 44)
+    assert.equal(await desktop.getAttribute('#light', 'aria-pressed'), 'true')
+    assert.equal(await desktop.isVisible('#turn-shield'), false)
+    assert.equal(await desktop.innerText('#turn-reserve'), '2')
+    await desktop.click('#light')
+    assert.equal(await desktop.getAttribute('#light', 'aria-pressed'), 'false')
+    assert.equal(await desktop.locator('#sea.night').count(), 0)
+    await desktop.click('#light')
     assert.equal(await desktop.innerText('#banner'), '外圈 · 启航港')
     const position = async (i) =>
       desktop.locator('.site[data-pos="' + i + '"]').evaluate((b) => [b.style.left, b.style.top])
@@ -95,6 +103,9 @@ async function run() {
     )
     assert.deepEqual(misses, [])
     assert.ok(await desktop.locator('h1 img').evaluate((image) => image.naturalWidth > 0))
+    await desktop.hover('[data-pos="1"]')
+    assert.equal(await desktop.getAttribute('.site.partner', 'data-pos'), '2')
+    await desktop.mouse.move(15, 20)
     await shot(desktop, 'start')
     await desktop.click('#cast')
     assert.equal(await desktop.locator('#figures button').count(), 18)
@@ -119,6 +130,7 @@ async function run() {
     await desktop.waitForTimeout(510)
     const landing = await desktop.locator('[data-pos="30"]').boundingBox()
     assert.ok(landing.y + landing.height < (await desktop.locator('#deal').boundingBox()).y)
+    assert.equal((await desktop.innerText('#deal .balance b')).trim(), '1,500')
     await shot(desktop, 'crossing')
     await desktop.evaluate(() => {
       const track = document.querySelector('#track')
@@ -150,9 +162,16 @@ async function run() {
     assert.equal(await desktop.locator('#log .entry').count(), 4)
     await desktop.click('.site[data-pos="1"]')
     await desktop.waitForSelector('dialog[open]')
+    assert.equal(await desktop.locator('#sheet tbody tr').count(), 3)
+    await desktop.click('#pair')
+    assert.equal(await desktop.innerText('#sheet-title'), '风铃巷')
+    assert.equal(await desktop.getAttribute('#pair', 'data-site'), '1')
     await desktop.keyboard.press('Escape')
+    await desktop.click('#light')
     await desktop.reload()
     await desktop.waitForSelector('[data-pos="30"].owned')
+    assert.equal(await desktop.getAttribute('#light', 'aria-pressed'), 'false')
+    await desktop.click('#light')
     assert.match(await desktop.getAttribute('[data-pos="30"]', 'title'), /A 的地产/)
     await desktop.waitForSelector('#roll')
     assert.equal(await desktop.locator('#log .entry').count(), 4)
@@ -238,10 +257,13 @@ async function run() {
     await phone.waitForFunction(() => +document.querySelector('#scrub').value > 0)
     await phone.click('#btn-play')
     // The board marker stays compact. The replay caption names the same commander.
-    await phone.waitForFunction((names) => {
-      const active = document.querySelector('#beacon').textContent
-      return document.querySelector('#banner').textContent.startsWith(names[active] + ' · ')
-    }, { A: '蓝色大肥鱼', B: 'Grok', C: 'GPT', D: 'Gemini' })
+    await phone.waitForFunction(
+      (names) => {
+        const active = document.querySelector('#beacon').textContent
+        return document.querySelector('#banner').textContent.startsWith(names[active] + ' · ')
+      },
+      { A: '蓝色大肥鱼', B: 'Grok', C: 'GPT', D: 'Gemini' },
+    )
     await shot(phone, 'replay')
     await phone.click('#practice')
     await phone.waitForSelector('#roll')

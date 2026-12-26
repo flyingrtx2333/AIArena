@@ -124,16 +124,21 @@ function avatar(canvas, seat, id, whole = false) {
     if (!canvas.isConnected) return
     const c = canvas.getContext('2d')
     const size = canvas.width
+    c.clearRect(0, 0, size, size)
+    c.imageSmoothingQuality = 'high'
     pawn(c, id, seat, size / 2, size * (whole ? 0.98 : 1.52), size * (whole ? 0.9 : 1.56))
   })
 }
 
 function rankings(acting = st.active) {
   const order = [...st.seats].sort((a, b) => st.players[b].score - st.players[a].score)
+  const high = st.players[order[0]].score
   $('players').innerHTML = order
     .map((s) => {
       const p = st.players[s],
         name = esc(names[s])
+      const leader = p.score === high && high > st.players[order[1]].score
+      const progress = high ? (100 * p.score) / high : 0
       const active = acting === s
       const sub = !p.alive
         ? '已破产'
@@ -144,11 +149,12 @@ function rankings(acting = st.active) {
               ? '你的回合'
               : '本回合'
             : st.board[p.pos].name
-      return `<button data-seat="${s}" class="player ${active ? 'current' : ''} ${p.alive ? '' : 'out'}" style="--seat:${colors[s]}" title="${name} · 现金 ${p.cash} · 地产 ${p.plots} · 顺风券 ${p.tickets}${p.shield ? ' · 免租保护' : ''}">
+      return `<button data-seat="${s}" class="player ${leader ? 'leader' : ''} ${active ? 'current' : ''} ${p.alive ? '' : 'out'}" style="--seat:${colors[s]};--wealth:${progress}%" title="${name} · 现金 ${p.cash} · 地产 ${p.plots} · 顺风券 ${p.tickets}${p.shield ? ' · 免租保护' : ''}">
       <span class="avatar"><canvas width="184" height="184" aria-hidden="true"></canvas><i>${s}</i></span>
       <span class="stats"><span class="identity"><b>${name}</b></span>
       <span class="holding">${coin}${money(p.cash)}${house}${p.plots}</span></span>
-      <span class="total"><b>${money(p.score)}</b><small>${sub}</small></span></button>`
+      <span class="total"><b>${money(p.score)}</b><small>${sub}</small></span>
+      <span class="wealth" aria-hidden="true"></span></button>`
     })
     .join('')
   for (const button of $('players').children) {
@@ -176,6 +182,16 @@ function ledger() {
        ${st.board.length > 28 ? '<div><i></i><b>内圈</b>16 格<span>珍珠港 ＋200</span></div>' : ''}</div>`
   $('log').scrollTop = 0
 }
+function showTurn(seat) {
+  const badge = $('turn-face')
+  badge.hidden = !seat
+  if (!seat) return
+  badge.style.setProperty('--seat', colors[seat])
+  const canvas = badge.querySelector('canvas')
+  avatar(canvas, seat, team[seat])
+  $('turn-reserve').textContent = st.players[seat].tickets
+  $('turn-shield').toggleAttribute('hidden', !st.players[seat].shield)
+}
 function render(state, ms = 0) {
   st = state
   for (const s of st.seats) {
@@ -183,6 +199,7 @@ function render(state, ms = 0) {
     names[s] = playerName(s)
   }
   $('round').innerHTML = `第 <strong>${st.round}</strong> / ${st.rounds} 轮`
+  showTurn(ms && !reduced.matches ? st.log[0].seat : st.active || st.winner)
   board(st, team, ms)
   $('prize').hidden = !st.winner
   if (st.winner) {
@@ -197,6 +214,7 @@ function render(state, ms = 0) {
     setTimeout(() => {
       if (state !== st) return
       moving = null
+      showTurn(st.active || st.winner)
       rankings()
       if (!local) toolbar()
     }, ms)
@@ -319,8 +337,11 @@ function offer(boost, cross = false) {
   if (route.shield) facts.push('免租保护')
   if (route.fee) facts.push(`付租给 ${esc(names[site.owner])} −${route.fee}`)
   if (site.detail) facts.push(site.detail)
-  if (buy) facts.push((buy.pair ? '连街双租 ' : '租金 ') + buy.rent)
-  else if (site.price && !site.owner) facts.push('现金不足')
+  const balance = buy ? st.players[st.active].cash + reward - route.fee - buy.cost : null
+  if (buy) {
+    const rent = site.owner === st.active ? `${site.rent} → ${buy.rent}` : buy.rent
+    facts.push((buy.pair ? '连街双租 ' : '租金 ') + rent)
+  } else if (site.price && !site.owner) facts.push('现金不足')
   if (route.fee > st.players.A.cash + reward) facts.push('<em>现金不足，将清算</em>')
   const routeButton = (value, label) =>
     `<button class="route" data-boost="${+value}" aria-pressed="${value === boost}">${label}</button>`
@@ -338,7 +359,8 @@ function offer(boost, cross = false) {
      ${routeButton(false, '前进 ' + route.die + ' 格')}${menu.C ? routeButton(true, '用券走 ' + menu.C.steps + ' 格（余' + st.players.A.tickets + '）') : ''}</div>
 ${crossing}
     <div class="offer">${art(site.icon)}<div><strong>${route.pos >= 28 ? '内圈' : '外圈'} · ${site.name}</strong>
-    <p>${facts.join(' · ') || '你的地产'}</p></div></div>
+    <p>${facts.join(' · ') || '你的地产'}</p></div>
+    ${buy ? `<div class="balance"><small>成交后现金</small><b>${coin} ${money(balance)}</b></div>` : ''}</div>
     <footer><button data-key="${key}" class="${buy ? '' : 'buy'}">${buy ? (route.fee ? '只付租金' : '路过') : '确认前进'}</button>
     ${buy ? `<button data-key="${trade}" class="buy">${buy.action} ${coin} ${buy.cost}</button>` : ''}</footer>`
   highlight(route)
@@ -412,7 +434,8 @@ $('deal').onclick = guarded(async (e) => {
       const ms = 620 + event.steps * 126
       $('controls').innerHTML = die(event.die, true)
       const speak = commentary()
-      $('banner').textContent = speak(event.seat) + ' · ' + frame.state.board[event.pos].name + ' · ' + speak(event.text)
+      $('banner').textContent =
+        speak(event.seat) + ' · ' + frame.state.board[event.pos].name + ' · ' + speak(event.text)
       render(frame.state, ms / speed)
       await time(ms + 300)
     }
@@ -633,7 +656,7 @@ function sheet(title, content) {
   }
   $('sheet-title').textContent = title
   $('sheet-body').innerHTML = content
-  $('sheet').showModal()
+  if (!$('sheet').open) $('sheet').showModal()
 }
 $('close').onclick = () => $('sheet').close()
 $('cast').onclick = () => {
@@ -668,28 +691,49 @@ $('sheet').onclick = (e) => {
 $('sites').onclick = (e) => {
   const idx = e.target.closest('[data-pos]')?.dataset.pos
   if (!idx) return
+  inspectSite(Number(idx))
+}
+function inspectSite(idx) {
   const t = st.board[idx]
-  const pair = st.board.find((x) => x.icon === t.icon && x !== t)
-  const rows = !t.price
-    ? `<p>${t.detail}</p>`
-    : `<p>${t.owner ? esc(names[t.owner]) + ' · ' + t.level + ' 级 · 当前租金 ' + t.rent : '在售 · ' + t.price + ' 金币'}</p>
-    <p>与<b> ${pair.name} </b>同属一人时，两处租金翻倍。</p>` +
-      [40, 85, 145]
-        .map(
-          (n, i) =>
-            `<div class="deed"><b>${i + 1} 级</b><span>租金 ${Math.floor((t.price * n) / 100)}</span><span>连街 ${Math.floor((t.price * n * 2) / 100)}</span></div>`,
-        )
-        .join('') +
-      `<p>地价 ${t.price}　升级 ${t.price / 2} / 次</p>`
+  const pairIndex = st.board.findIndex((x) => x.icon === t.icon && x !== t)
+  const pair = st.board[pairIndex]
   const bridge = st.bridges?.[idx]
+  const owner = (lot) => (lot.owner ? esc(names[lot.owner]) : '在售')
+  const summary = t.owner ? `${owner(t)} · ${t.level} 级` : '在售'
+  const facts = t.price
+    ? `<strong>${summary}</strong><div>地价 ${coin} ${t.price}</div><div>升级 ${coin} ${t.price / 2}</div>`
+    : `<strong>${idx >= 28 ? '内圈' : '外圈'}</strong><div>${t.detail}</div>`
+  const rents = !t.price
+    ? ''
+    : `<table class="rents">
+    <thead><tr><th>等级</th><th>租金</th><th>连街双租</th></tr></thead>
+    <tbody>${[40, 85, 145]
+      .map((rate, i) => {
+        const active = t.level === i + 1
+        const rent = (rate * t.price) / 100
+        return `<tr class="${active ? 'held' : ''}"><th scope="row">${i + 1} 级</th>
+      <td class="${active && !t.pair ? 'earning' : ''}">${Math.floor(rent)}</td>
+      <td class="${active && t.pair ? 'earning' : ''}">${Math.floor(rent * 2)}</td></tr>`
+      })
+      .join('')}</tbody></table>
+    <button class="neighbour" id="pair" data-site="${pairIndex}">${art(pair.icon)}
+      <span>同街区<b>${pair.name}</b></span>
+      <strong>${owner(pair)}</strong>
+      <svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></svg>
+    </button>`
   sheet(
     t.name,
-    art(t.icon) +
+    `<div class="landscape" style="--flag:${colors[t.owner] || '#226688'}">${art(t.icon)}<div>${facts}</div></div>` +
+      rents +
       (bridge != null
         ? `<p><b>单向桥</b>　可走一格到${bridge >= 28 ? '内圈' : '外圈'}的${st.board[bridge].name}</p>`
-        : '') +
-      rows,
+        : ''),
   )
+  if ($('pair'))
+    $('pair').onclick = () => {
+      inspectSite(pairIndex)
+      $('pair').focus({ preventScroll: true })
+    }
 }
 $('players').onclick = (e) => {
   const s = e.target.closest('[data-seat]')?.dataset.seat
@@ -733,7 +777,7 @@ $('rules').onclick = () => {
     <p><b>地产经营</b>　停在空地可以买下，再次到访可花一半地价升级，最高三级。拥有同一街区两处地产时，整条街租金翻倍。点击地块查看地契。</p>
     <p><b>收购与免租</b>　停在对手地盘要付租，免租保护自动生效一次。未连街的一级地产可再付 1.5 倍地价向原主收购。</p>
     <p><b>决胜</b>　资金不足按价值从低到高六折卖地，仍欠款则破产。独自存活或 ${st.rounds} 轮后总资产最高者获胜。总资产为现金加地价及升级费，收购溢价不计入。</p>
-    <p>当前种子 ${st.seed} · ${local ? '试玩不计入战绩' : '每轮按 ' + st.order.map(s => esc(commentary()(s))).join(' → ') + ' 行动'}</p>` +
+    <p>当前种子 ${st.seed} · ${local ? '试玩不计入战绩' : '每轮按 ' + st.order.map((s) => esc(commentary()(s))).join(' → ') + ' 行动'}</p>` +
       (local && !busy ? '<button class="primary-btn" id="restart">重新开局</button>' : ''),
   )
   if ($('restart'))

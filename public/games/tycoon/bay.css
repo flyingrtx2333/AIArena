@@ -30,8 +30,26 @@ main { display:grid; grid-template-columns:minmax(0,1fr) var(--spill); height:ma
   gap:.1em; pointer-events:none; transform:translate(-50%,-50%); color:#183852;
   font-family:var(--serif); line-height:1.2; border-radius:14%; text-shadow:0 1px 0 #fff7; white-space:nowrap;
 }
-#sites .site b { font-weight:900; letter-spacing:.025em }
-#sea #sites .site svg { width:1.35em; height:1.35em; stroke-width:2.1 }
+#sites .site b { font-weight:900; letter-spacing:.015em }
+#sea #sites .site .art { display:none }
+#sea #sites .site:is(.illustrated,.event):not(.along,.standing) .art {
+  display:block; width:var(--picture); flex:none; filter:drop-shadow(0 1px 1px #6026052a);
+}
+#sea #sites .event.tiny:not(.along,.standing) .art { width:min(66%, 2.45em) }
+#sea #sites .site.owned:not(.along)::after {
+  content:''; position:absolute; bottom:0; width:48%; height:clamp(3px,.4cqw,6px);
+  background:var(--seat); border-radius:6px; box-shadow:0 0 0 1px #fff9;
+}
+#sea #sites .site.owned.linked:not(.along)::after {
+  background:linear-gradient(115deg,var(--seat) 40%,#ffec83 40% 46%,var(--seat) 46% 54%,#ffec83 54% 60%,var(--seat) 60%);
+}
+#sea #sites .site.owned:not(.along,.beside,.standing) { padding-bottom:calc(var(--pad) + 3px) }
+#sea #sites .site.illustrated:not(.event,.standing,.along,.detail) .art { width:calc(var(--picture)*.81); filter:saturate(.72) }
+#sea #sites .site.detail:not(.event,.standing,.owned,.along) .art { position:absolute; left:8%; top:50%; transform:translateY(-50%); width:min(36%,var(--picture)) }
+#sea #sites .site.detail:not(.event,.standing,.owned,.along) :is(b,small) { position:relative; left:19% }
+#sea #sites .site.illustrated:not(.event,.detail,.standing,.owned,.along) b { font-size:.87em }
+#sea #sites .site.event:not(.along,.standing) { gap:0 }
+#sea #sites .site.detail:not(.owned) small { color:#425064 }
 #sites .site small { display:none; font:650 .73em var(--sans); color:#526768 }
 #sites .site.detail small { display:block }
 
@@ -39,12 +57,14 @@ main { display:grid; grid-template-columns:minmax(0,1fr) var(--spill); height:ma
 #sea #sites .site:is(.owned.beside:not(.standing),.lateral) { justify-content:center; padding-bottom:0 }
 #sea #sites .site:is(.owned.beside:not(.standing),.lateral) :is(b,small) { position:relative; left:22.5% }
 #sites .site.owned small { color:var(--seat) }
-#sites .site.standing svg,#sites .site.standing small,#sites .site.tiny:is(.event,.owned,.standing) b,#sites .site.group b,#sites .site.micro b,#sites .site.along>* { display:none }
-#sea #sites .site.tiny svg { width:1.35em; height:1.35em }
+#sites .site.standing small,#sites .site.tiny:is(.event,.owned,.standing) b,#sites .site.group b,#sites .site.crowded b,#sites .site.micro b,#sites .site.along>* { display:none }
 #sea #sites .site::before { content:''; position:absolute; inset:-65%; clip-path:var(--bounds); pointer-events:auto }
-#sea #sites .site:is(:focus-visible,:hover):not(.along)::before { background:#ffc33242 }
-#sea #sites .site.standing { padding-bottom:.18em }
-#sites .site.along.here b { display:block; position:absolute; bottom:10%; font:800 min(17px,.9em) var(--sans) }
+#sea #sites .site:is(:focus-visible,:hover,.partner):not(.along)::before { background:#ffc33257 }
+#sea #sites .site.partner b { color:#713b0e }
+#sea #sites .site.standing { padding-bottom:.19em }
+#sea #sites .site.standing b { font-size:.86em }
+#sea #sites .site.standing.owned:not(.lateral) { padding-bottom:clamp(4px,.45cqw,8px) }
+#sites .site.along.here b { display:block; position:absolute; bottom:4%; font:800 min(17px,.9em) var(--sans) }
 #beacon { position:absolute; z-index:3; transform:translate(-50%,-50%); pointer-events:none; color:#fff; font-size:14px; font-weight:800; display:grid; place-items:center; width:1.9em; height:1.9em; border:2px solid white; border-radius:50%; background:var(--seat); box-shadow:0 2px 6px #002e3944 }
 #viewbar { position:absolute; inset:var(--gap) var(--gap) auto; z-index:6; display:flex; gap:10px; pointer-events:none }
 #viewbar>div,#viewbar a { display:flex; align-items:center; pointer-events:auto; padding:4px; border-radius:14px; background:var(--paper); box-shadow:var(--edge) }
