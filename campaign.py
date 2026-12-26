@@ -306,6 +306,17 @@ def events(s):
         emit(s, "anomaly", f"{star['name']} · {kind} · {detail}", c, i)
 
 
+def recent_races(s, c):
+    """Public near-wins only. A fresh run needs three more resolutions."""
+    if s.get("ruleset", 1) < 15 or s["deadline"] - s["turn"] < 3:
+        return {}
+    return {
+        d: n["interrupted"]
+        for d, n in s["nations"].items()
+        if d != c and not n["dead"] and n.get("interrupted")
+    }
+
+
 def races(s, live):
     law = assembly(s, live)
     leader = diplomatic_leader(s, live) if modern(s) else ""
@@ -326,6 +337,17 @@ def races(s, live):
         }
         old = n.get("progress", {})
         n["progress"] = {k: old.get(k, 0) + 1 for k, ok in checks.items() if ok}
+        if s.get("ruleset", 1) >= 15:
+            # Record the date the public countdown broke, never why it broke.
+            recent = {
+                k: day for k, day in n.get("interrupted", {}).items()
+                if s["turn"] - day < 3 and not checks[k]
+            }
+            recent.update({k: s["turn"] for k, v in old.items() if v == 2 and not checks[k]})
+            if recent:
+                n["interrupted"] = recent
+            else:
+                n.pop("interrupted", None)
         for name, days in n["progress"].items():
             if days == 1:
                 emit(s, "race", f"{c} 启动{name}倒计时 · 1/3", c)

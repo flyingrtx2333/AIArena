@@ -759,6 +759,8 @@ def select_plan(prompt, text):
     lines = [line.strip().strip("*。「」") for line in text.splitlines() if line.strip()]
     if not lines:
         return ""
+    if prompt.get("reopen") and lines == ["重议"]:
+        return "重议"
     first, _, reason = lines[0].partition("说明")
     match = re.fullmatch(
         r"(?:选择?)?[：: ]*(?:方案|编号)?\s*N?([0-9]{1,3})(?:[\s,，]*续(?:号)?[：: ]*N?([0-9]{1,3}))?",

@@ -1269,7 +1269,7 @@ function empire(c) {
     '</p>' + action('thought', '查看决策记录', c, 'decision-link')
   if (t) {
     if (t.preflight)
-      html += row('军令预检', t.repaired ? '修订通过' : '修订未通过，保留原令') + info(resolveNames(t.preflight))
+      html += row('军令预检', t.repaired ? '修订通过' : t.kept_valid ? '修订未通过，仅保留有效军令' : '修订未通过，保留原令') + info(resolveNames(t.preflight))
     if (t.action?.quick) html += row('推理方式', 'AI 自选快决')
     if (t.scheduled) html += row('执行预令', stardate(t.scheduled) + ' · 另确认报价')
     if (t.executed) html += row('执行预令', stardate(t.executed) + ' · 无调用')
@@ -1297,7 +1297,7 @@ function empire(c) {
     if (!t.executed)
       html +=
         '<details><summary>查看模型指令</summary>' +
-        ['command', 'joint', 'confirm', 'talk', 'action', 'retry']
+        ['command', 'replan', 'joint', 'confirm', 'talk', 'action', 'retry']
           .filter((k) => t[k])
           .map((k) => section(phases[k]) + '<pre>' + esc(resolveNames(t[k].text)) + '</pre>')
           .join('') +
@@ -1578,7 +1578,7 @@ let callRows = [],
   phase = '',
   chosenTurn = 0
 const fmt = (v) => Number(v || 0).toLocaleString('en-US')
-const phases = { command: '战役决策', joint: '联合决策', confirm: '确认报价', talk: '外交', action: '军令', retry: '纠错' }
+const phases = { command: '战役决策', replan: '自主重议', joint: '联合决策', confirm: '确认报价', talk: '外交', action: '军令', retry: '纠错' }
 async function fetchCalls() {
   const id = mid
   try {
@@ -1742,7 +1742,7 @@ function showThoughts() {
       return
     }
     const cls = r?.active ? 'live' : r?.failed ? 'err' : 'done'
-    const phase = r?.active ? '决策中' : r?.failed ? '中断' : t?.executed || t?.scheduled ? '预令' : t?.command?.diagnostics?.dispatch ? '军令' : '决策'
+    const phase = r?.active ? '决策中' : r?.failed ? '中断' : t?.executed || t?.scheduled ? '预令' : t?.replan ? '重议' : t?.command?.diagnostics?.dispatch ? '军令' : '决策'
     const summary =
       (n.rationale?.day === at && n.rationale.text) ||
       (t?.command?.diagnostics?.dispatch && t.orders?.length ? parseCommands(t.orders.join('\n')).map(({tag,text}) => tag === '待命' ? text : tag+' '+text).join(' · ') : '') ||
@@ -1878,6 +1878,14 @@ function decisionPanel(c) {
   const failed = events.filter((e) => e.kind === 'invalid')
   const orders = t.orders || []
   const approved = orders.filter((line) => !failed.some((e) => e.text.startsWith(line + ' · ')))
+  // A conquest may have changed the flag by the time this frame was saved.
+  const prior = frames[at - 1]?.state
+  const destinations = new Set(events.filter((e) => e.kind === 'move' && e.c === c).map((e) => e.at))
+  const targets = [...destinations].map((id) => {
+    const seen = prior?.nations[c]?.known?.[id]
+    const owner = !seen || seen.turn !== prior.turn ? '未探明' : seen.owner ? empireName(seen.owner) : '中立'
+    return resolveNames(s.stars[id].name) + ' · ' + owner
+  })
   const record = (title, content, count = '') =>
     content
       ? `<section class="decision-stage"><h3>${esc(title)}<small>${esc(count)}</small></h3>${content}</section>`
@@ -1940,8 +1948,9 @@ function decisionPanel(c) {
     usage +
     (n.motto && at===1?record('开国誓言',note('「'+n.motto+'」')):'') +
     branchControls(c, failed) +
-    record(t.executed || t.scheduled || t.command?.diagnostics?.dispatch ? '既定目标' : '战略目标', note(n.plan) || info('尚未提交目标'), statusText) +
+    record(t.executed || t.scheduled || (!t.replan && t.command?.diagnostics?.dispatch) ? '既定目标' : '战略目标', note(n.plan) || info('尚未提交目标'), statusText) +
     record('决策依据', n.rationale?.day === at ? note(n.rationale.text) : '') +
+    record('调动目标', targets.map((text) => '<p>' + esc(text) + '</p>').join(''), '出发时归属') +
     record('重新决策', note(t.wake)) +
     record(
       '外交通讯',
@@ -1964,7 +1973,7 @@ function decisionPanel(c) {
       t.preflight
         ? '<details data-seq="preflight"><summary>预检详情</summary>' + note(t.preflight) + '</details>'
         : '',
-      t.repaired ? '已修订' : '保留原令',
+      t.repaired ? '已修订' : t.kept_valid ? '仅保留有效军令' : '保留原令',
     ) +
     record('战报与交割', list(outcomes)) +
     record(

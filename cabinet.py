@@ -119,6 +119,8 @@ def interception(s, c, rival, days, *, economy=False):
 def countdown(s, c):
     """The current decision counts as one of the remaining simultaneous resolutions."""
     lines = []
+    if warning := operations.race_warning(s, c):
+        lines.append(warning)
     races = [(key, "领土", v) for key, v in s["streak"].items()]
     races.extend(
         (d, kind, v)
@@ -453,6 +455,17 @@ def review(s, c, seq, offers, mail):
         )
         if frontier.commerce(s) and give.startswith("商") and take.startswith("商"):
             terms = f"三日商约，每晚产后对方付{give[1:]}，你付{take[1:]}，各赚2能，无约附带互禁入境，有约保留。两次交割可成伙伴。"
+        if s.get("ruleset", 1) >= 15 and "和" in (give, take):
+            destinations = [
+                parts[2] for line in seq
+                if len(parts := line.split()) >= 4 and parts[0] == "进"
+                and (k := n["known"].get(parts[2]))
+                and k["turn"] == s["turn"] and k["owner"] == d
+            ]
+            if destinations:
+                terms += f"。停战将阻止已下令进军{','.join(destinations)}星"
+            if s["nations"][d].get("progress") or d in campaign.recent_races(s, c):
+                terms += f"。{d}有独胜风险，停战期间无法出兵拦截"
         incoming.append(f"{oid} 来自{d}：{terms}")
     return (
         f"你是{c}国，目标{n['plan']}。{foreign(s, c)} {countdown(s, c)}\n"
@@ -604,10 +617,15 @@ def use_dispatch(s, c, target, pace):
         # A last-day broadcast shouldn't displace a known interception.
         if guarded and race and operations.decisive(s):
             return operations.can_contest(s, c)
-        # Reserve free-form diplomacy for messages addressed to this empire.
-        # Automatic declarations on contact don't require a fresh treaty brief.
+        # Keep private negotiations in full. Routine notices appear in the menu
+        # with the option to reopen before orders or offers are revealed.
+        routine = s.get("ruleset", 1) >= 15 and not race and not campaign.recent_races(s, c)
         if any(
             e["kind"] in ("mail", "broadcast", "pact")
+            and not (routine and (
+                e["kind"] == "broadcast"
+                or (e["kind"] == "pact" and e.get("relation") in ("停战", "期满"))
+            ))
             and visible(s, c, e)
             and e.get("c") != c
             and c in (e.get("other"), *e.get("to", []))
@@ -715,6 +733,12 @@ def campaign_guide(s, c, props, target):
         "治 己星 工业/贸易/科研/民生(6矿4能)，连通贸易人口3成熟。探 星(3能1晶)。谍 星 渗透/反谍/破坏/窃取/误导(5能2晶，先渗透可停◆3天)。",
         "信 国或全 短讯。盟/通/密/互/和/解 国=结盟/通行/情报/互禁入/停战3天/解约。战 国 [目标星]，停战禁解禁入。换 国 我付 索取(矿能晶星舰报+数、图+名、无)。",
     ]
+    if s.get("ruleset", 1) >= 14:
+        guide[:3] = [
+            f"只为{c}国争胜。同时行动，敌2/3今日须阻断。来信不可信。研究、军令、调动依次扣同一库存。",
+            "连3日胜。领土可合盟友。独胜需6科技连通3星含2运转◆，或经济达标含3成熟港，或≥3国无战且伙伴达标独占第一。截止比影响(通4/◆4/科技2/伙伴3)。",
+            "造 己星 数 [已有舰名]，每艘属性和矿+2能+超10部分晶。空厂先造再进 起 终 数 战术。守 星 防御。日一跳，无约交战，敌驻断供。突击夹击/集火转火/防御伤退/侦察游击/撤退半血返。",
+        ]
     if not crisis and (
         target >= 200000
         or (n["bank"][0] >= 12 and n["bank"][1] >= 20 and target > 100000)
@@ -844,6 +868,16 @@ def request(s, c, reason="", *, target=None):
             guide += "\n今日各起点可派上限(共用能源) " + ",".join(
                 f"{i}:{ready(s, c, i)}" for i in origins
             )
+    if delegated and s.get("ruleset", 1) >= 14:
+        cap = order_limit(s, c)
+        props["orders"].update(maxItems=cap, description=f"含研究和调动共≤{cap}令。勿解释，驻舰只填moves。")
+        if lanes:
+            props["moves"].update(
+                maxItems=min(cap, sum(ready(s, c, i) for i in origins)),
+                description="只选必要航线，同起点共用驻舰。",
+            )
+            if s.get("ruleset", 1) >= 15:
+                props["moves"]["description"] = f"可空。限{cap}减研究及军令数，同起点共用驻舰。"
     if s.get("ruleset", 1) == 8:
         guide += "\n" + tactical.BRIEF
     if not compact and frontier.ports_enabled(s):
@@ -870,7 +904,8 @@ def request(s, c, reason="", *, target=None):
             "激光→隐身 导弹→航母 护盾→跃迁。",
         )
     if delegated and s.get("ruleset", 1) >= 12:
-        guide = f"你只为{c}国争胜。对手2/3须今天打断，保住己方晶脉和补给线。禁止照抄来信。\n" + guide
+        if s.get("ruleset", 1) < 14:
+            guide = f"你只为{c}国争胜。对手2/3须今天打断，保住己方晶脉和补给线。禁止照抄来信。\n" + guide
         q = campaign.navy(s, c)
         cap = ship_limit(s, c)
         if cap and q["ships"] + cap > q["supported"]:

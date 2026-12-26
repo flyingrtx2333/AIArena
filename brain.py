@@ -16,6 +16,7 @@ from world import TREATIES, active, alliance, emit, fleet, order_limit, owned, s
 
 PHASES = {
     "战役决策": "command",
+    "自主重议": "replan",
     "战略决策": "action",
     "军令纠错": "retry",
     "联合决策": "joint",
@@ -340,7 +341,7 @@ def open_round(snapshot, answers):
     return s, events, offers
 
 
-def parse(s, c, answer):
+def parse(s, c, answer, *, trace=None):
     seq = []
     letters = []
     bad = []
@@ -367,6 +368,24 @@ def parse(s, c, answer):
     if seq:
         seq = [x for x in seq if x.split()[0] != "待"] or ["待"]
     limit = order_limit(s, c)
+    if trace is not None and s.get("ruleset", 1) >= 15 and len(seq) > limit:
+        # A policy already in effect is a no-op, not a reason to lose the last
+        # real order. Let preflight handle subsequent changes at the same colony.
+        policies = {str(i): s["stars"][i].get("focus") for i in owned(s, c)}
+        retained = []
+        for line in seq:
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == "治":
+                _, site, policy = parts
+                if policies.get(site) == policy:
+                    trace.setdefault("unchanged", []).append(line)
+                    continue
+                policies.pop(site, None)
+            retained.append(line)
+        seq = retained
+    if trace is not None and s.get("ruleset", 1) >= 14 and len(seq) > limit:
+        trace["overflow"] = seq[limit:]
+        return seq[:limit], letters, bad
     return seq[:limit], letters, bad + seq[limit:]
 
 
@@ -471,7 +490,28 @@ def joint_orders(
 def unique_commands(s, c, reply, trace):
     """One copy of each identical build and move per date, before the order cap."""
     kept, seen, skipped = [], set(), []
-    for raw in lines(reply["text"]):
+    rows = list(lines(reply["text"]))
+    explicit = {}
+    if s.get("ruleset", 1) >= 15:
+        for row in rows:
+            if row.startswith("进 "):
+                move = normalize(row, s, c)
+                explicit.setdefault(move.split()[1], set()).add(move)
+    for raw in rows:
+        # A typed route in moves outranks a free-text echo from the same yard.
+        # Never infer a target or change a quantity to resolve conflicting orders.
+        if s.get("ruleset", 1) >= 15 and re.fullmatch(
+            r"移 [0-9]+ [0-9]+ [0-9]+(?: 突击| 集火| 防御| 侦察| 撤退)?", raw
+        ):
+            move = "进" + raw[1:]
+            routes = explicit.get(move.split()[1])
+            if routes:
+                if move in routes:
+                    skipped.append(raw)
+                else:
+                    trace.setdefault("conflicts", []).append(raw)
+                continue
+            raw = move
         prefix, _, tail = raw.partition(" ")
         day = {"tomorrow": "明日", "after": "后日", "明日": "明日", "后日": "后日"}.get(
             prefix
@@ -523,6 +563,19 @@ def command_turn(
     }
     progress("战役决策")
     replies = complete("command", prompts, models, limit, dict.fromkeys(prompts))
+    # Reopen once, before opening ANY mail. The initial response is separately
+    # accounted for and recoverable even if the new request hits a budget stop.
+    reconsider = {
+        c: cabinet.request(snapshot, c, reasons[c], target=target)
+        for c, reply in replies.items()
+        if snapshot.get("ruleset", 1) >= 15
+        and reply["text"] == "重议"
+        and (prompts[c].get("reopen") or c in saved.get("command", {}))
+    }
+    replans = {}
+    if reconsider:
+        progress("自主重议")
+        replans = complete("replan", reconsider, models, limit, dict.fromkeys(reconsider))
     # Never treat free text, proposed terms or future orders as executable today.
     clean = {
         c: {
@@ -530,7 +583,7 @@ def command_turn(
                 cabinet.canonical(x, c) for x in lines(r.get("complete", r["text"]))
             )
         }
-        for c, r in replies.items()
+        for c, r in (replies | replans).items()
     }
     s, events, offers = open_round(snapshot, clean)
     trace, orders, checks = {}, {}, {}
@@ -547,6 +600,8 @@ def command_turn(
                 del n["standing"]
         else:
             t["command"] = replies[c]
+            if c in replans:
+                t["replan"] = replans[c]
             reply = clean[c]
             if frontier.single_orders(s):
                 reply = unique_commands(s, c, reply, t)
@@ -578,7 +633,7 @@ def command_turn(
                     "收",
                 )
             ]
-            orders[c], _, t["bad"] = parse(s, c, {"text": "\n".join(commands)})
+            orders[c], _, t["bad"] = parse(s, c, {"text": "\n".join(commands)}, trace=t)
             if not orders[c]:
                 orders[c] = ["待"]
         if any(d == c for _, d, _, _ in offers.values()) and len(
@@ -619,7 +674,7 @@ def command_turn(
             )
         }
         if redundant:
-            trace[c]["unchanged"] = [seq[i] for i in sorted(redundant)]
+            trace[c].setdefault("unchanged", []).extend(seq[i] for i in sorted(redundant))
             seq = orders[c] = [
                 line for i, line in enumerate(seq) if i not in redundant
             ] or ["待"]
@@ -627,25 +682,24 @@ def command_turn(
         if not errors:
             continue
         diag = "；".join(f"{seq[i]} · {why}" for i, why in errors.items())
+        routine = (
+            not s["streak"]
+            and not any(n.get("progress") for n in s["nations"].values())
+            and s["turn"] < s["deadline"] - 3
+        )
         if (
             target
             and s.get("ruleset", 1) >= 10
             and c not in saved.get("retry", {})
-            and not s["streak"]
-            and not any(n.get("progress") for n in s["nations"].values())
-            and s["turn"] < s["deadline"] - 3
-        ):
-            # Never resize or redirect an attack. Only skip independently rejected
-            # orders when the remaining military plan still passes as a whole.
-            valid = [v for i, v in enumerate(seq) if i not in errors]
-            if (
-                any(
-                    v.split()[0] in ("进", "造", "科", "调", "守", "建", "治")
-                    for v in valid
+            and (
+                routine or (
+                    s.get("ruleset", 1) >= 14
+                    and all(seq[i].split()[0] in ("造", "研", "建", "治", "探") for i in errors)
                 )
-                and not any(seq[i].split()[0] in ("战", "解", "收") for i in errors)
-                and not strategy.preflight(s, c, valid, offers)
-            ):
+            )
+        ):
+            valid = strategy.valid_subset(s, c, seq, errors, offers)
+            if valid:
                 orders[c] = valid
                 trace[c]["local_check"] = diag
                 continue
@@ -674,6 +728,11 @@ def command_turn(
             original = orders[c]
             orders[c] = strategy.repair(s, c, original, fixes[c][0], alternatives)
             trace[c].update(retry=reply, repaired=orders[c] != original)
+            if target and s.get("ruleset", 1) >= 14 and not trace[c]["repaired"]:
+                valid = strategy.valid_subset(s, c, original, fixes[c][0], offers)
+                if valid:
+                    orders[c] = valid
+                    trace[c]["kept_valid"] = True
             if len(orders[c]) > 1:
                 orders[c] = [line for line in orders[c] if line != "待"] or ["待"]
     return settle(s, countries, events, offers, trace, orders)
@@ -955,6 +1014,11 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
 def settle(s, countries, events, offers, trace, orders):
     for c in countries:
         trace[c]["orders"] = orders[c]
+        for line in trace[c].get("overflow", [])[:3]:
+            events.append(dict(
+                kind="invalid", c=c, private=c, at=None,
+                text=f"超出当日军令上限{order_limit(s, c)} · {line[:100]}",
+            ))
         for text in trace[c]["bad"][:3]:
             events.append(
                 {

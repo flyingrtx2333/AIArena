@@ -225,6 +225,8 @@ def wake(s, c):
             return event["text"][:90]
     if s["streak"] or any(v.get("progress") for v in s["nations"].values()):
         return "胜利倒计时"
+    if campaign.recent_races(s, c):
+        return "对手倒计时刚中断，复核封锁"
     for cond in plan["conditions"]:
         if cond.startswith("敌到"):
             k = n["known"].get(str(int(cond[2:])), {})
@@ -396,6 +398,16 @@ def preflight(s, c, orders, offers=None, *, reserve=False):
                     if j < i or msg in ("航道不相连", "参数数量不符", "数值超出范围")
                 }
     return errors
+
+
+def valid_subset(s, c, seq, errors, offers):
+    """Recheck the surviving original orders. Never resize, retarget or add a move."""
+    if any(seq[i].split()[0] in ("战", "解", "收") for i in errors):
+        return []
+    valid = [line for i, line in enumerate(seq) if i not in errors]
+    if not any(line.split()[0] in ("进", "造", "科", "调", "守", "建", "治") for line in valid):
+        return []
+    return [] if preflight(s, c, valid, offers) else valid
 
 
 def needs_correction(s, orders, errors):

@@ -71,7 +71,7 @@ def variants(before, frame, c, index, destination, tactic=""):
     answers = {}
     for seat, t in trace.items():
         if "command" in t:
-            reply = t["command"]
+            reply = t.get("replan", t["command"])
             lines = brain.lines(reply.get("complete", reply["text"]))
             answers[seat] = {
                 "text": "\n".join(cabinet.canonical(x, seat) for x in lines)

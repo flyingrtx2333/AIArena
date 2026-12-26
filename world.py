@@ -62,7 +62,7 @@ def start(seed, config=None):
     width = config.get("width", 6)
     s = {
         "seed": seed,
-        "ruleset": 13,
+        "ruleset": 15,
         "turn": 0,
         "serial": 0,
         "stars": layout(seed, len(ids), width),

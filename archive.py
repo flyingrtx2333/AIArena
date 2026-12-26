@@ -71,7 +71,7 @@ def record(mid, turn, c, phase, model, response, failed="", stamp=None):
 
 
 def restore(mid, turn, trace):
-    for phase in ("talk", "action", "retry", "joint", "command", "confirm"):
+    for phase in ("talk", "action", "retry", "joint", "command", "replan", "confirm"):
         for c, entry in trace.items():
             if phase in entry:
                 record(mid, turn, c, phase, entry.get("model", ""), entry[phase])

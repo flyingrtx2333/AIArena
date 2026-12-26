@@ -260,7 +260,7 @@ def loop():
             saved_talk = archive.pending_phase(mid, s, match["config"], "talk")
             saved = {
                 p: archive.pending_phase(mid, s, match["config"], p)
-                for p in ("joint", "command", "confirm", "retry")
+                for p in ("joint", "command", "replan", "confirm", "retry")
             }
             if not saved["command"] and not saved["joint"] and all(
                 n["dead"]

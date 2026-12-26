@@ -293,7 +293,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
 
 # Per completion, for automatic cloud command turns only. Leave more room
 # for the full order set than for repairs or accepting a treaty.
-CAMPAIGN_LIMITS = {"command": 1024, "retry": 192, "confirm": 128}
+CAMPAIGN_LIMITS = {"command": 1024, "replan": 1024, "retry": 192, "confirm": 128}
 CAMPAIGN_MODELS = {
     "openai|gpt-6-luna",
     "gemini|models/gemini-3.5-flash-lite",
@@ -437,13 +437,13 @@ class Inference:
             )
             if (
                 self.style == "quality"
-                and self.phase in ("command", "retry")
-                and (isinstance(prompt, str) or self.phase == "command")
+                and self.phase in ("command", "replan", "retry")
+                and (isinstance(prompt, str) or self.phase != "retry")
                 and opts["mode"] == "auto"
                 and "|" in key
                 and not connections.is_lan(key.partition("|")[0])
             ):
-                budget = min(budget, 1536 if self.phase == "command" else 512)
+                budget = min(budget, 512 if self.phase == "retry" else 1536)
                 if self.phase == "retry" or key == "openai|gpt-6-luna":
                     opts = dict(opts, mode="off")
             elif quick:

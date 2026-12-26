@@ -166,6 +166,12 @@ with server.lock:
     server.control(dict(action="budget",id=mid,targetTokens=150000))
 assert archive.config(mid)["targetTokens"]==150000
 assert list(archive.pending_phase(mid,s,cfg,"command"))==["A"]
+with archive.db:
+    archive.record(mid,1,"B","command",models["B"],{"text":"重议","input":200,"output":2})
+    archive.record(mid,1,"B","replan",models["B"],{"text":"造 7 1","input":1500,"output":22})
+assert archive.pending_phase(mid,s,cfg,"command")["B"]["text"]=="重议"
+assert archive.pending_phase(mid,s,cfg,"replan")["B"]["text"]=="造 7 1"
+assert server.info(mid)["usage"]["tokens"]==97600+202+1522
 """,
             ],
             check=True,
