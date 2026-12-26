@@ -1,0 +1,168 @@
+import { charge, addCost, emptyCost, usdCny } from './pricing.js'
+
+const known = (n) => Number.isSafeInteger(n) && n >= 0
+const pad = (n) => String(n).padStart(2, '0')
+
+export function dayKey(date) {
+  return [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-')
+}
+
+export function normalizeCall(row) {
+  const model = row.model || ''
+  const pipe = model.indexOf('|')
+  const provider = pipe < 0 ? model || '—' : model.slice(0, pipe)
+  const created = row.created ? new Date(row.created * 1000) : null
+  const input = known(row.input) ? row.input : null
+  const output = known(row.output) ? row.output : null
+  const cached = known(row.cached) && input !== null && row.cached <= input ? row.cached : null
+  const missing = input === null || output === null
+  const total = !missing
+    ? input + output
+    : known(row.reported_total)
+      ? row.reported_total
+      : input !== null || output !== null
+        ? (input ?? 0) + (output ?? 0)
+        : null
+  return {
+    ...row,
+    model,
+    provider,
+    name: model.slice(pipe + 1) || '—',
+    input,
+    output,
+    cached,
+    missing,
+    total,
+    cost: charge(row).cost,
+    day: created ? dayKey(created) : '',
+    clock: created ? created.toTimeString().slice(0, 8) : '',
+    matchKey: row.game + (row.match == null ? '' : ' #' + row.match),
+  }
+}
+
+export function filterCalls(calls, filters) {
+  const { game, provider, status, start, end, query } = filters
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  return calls.filter((r) => {
+    if ((game && game !== r.game) || (provider && provider !== r.provider)) return false
+    if ((start && r.day < start) || (end && (!r.day || r.day > end))) return false
+    if (
+      (status === 'failed' && !r.failed) ||
+      (status === 'ok' && r.failed) ||
+      (status === 'deleted' && !r.deleted) ||
+      (status === 'missing' && !r.missing) ||
+      (status === 'unpriced' && !r.cost.unpriced)
+    )
+      return false
+    return words.every((w) =>
+      w.startsWith('#') ? r.match != null && '#' + r.match === w : r.model.toLowerCase().includes(w),
+    )
+  })
+}
+
+export function summarize(rows) {
+  const s = {
+    count: rows.length,
+    failed: 0,
+    missing: 0,
+    seconds: 0,
+    timed: 0,
+    cost: emptyCost(),
+    input: null,
+    output: null,
+    total: null,
+    reasoning: null,
+    cached: null,
+    cacheInput: 0,
+    cacheReports: 0,
+  }
+  for (const row of rows) {
+    s.failed += Number(!!row.failed)
+    s.missing += Number(row.missing)
+    if (Number.isFinite(row.seconds)) {
+      s.seconds += row.seconds
+      s.timed++
+    }
+    for (const name of ['input', 'output', 'total', 'reasoning', 'cached']) {
+      if (known(row[name])) s[name] = (s[name] ?? 0) + row[name]
+    }
+    // An absent cache field is not a reported miss.
+    if (row.cached != null) {
+      s.cacheInput += row.input
+      s.cacheReports++
+    }
+    addCost(s.cost, row.cost)
+  }
+  return s
+}
+
+export function groupCalls(rows, by) {
+  const groups = new Map()
+  for (const r of rows) {
+    if (!groups.has(r[by])) groups.set(r[by], [])
+    groups.get(r[by]).push(r)
+  }
+  return Array.from(groups, ([key, calls]) => ({ key, sample: calls[0], ...summarize(calls) })).sort((a, b) =>
+    by === 'day' ? b.key.localeCompare(a.key) : b.total - a.total || b.count - a.count,
+  )
+}
+
+function csvCell(value) {
+  if (value == null) return ''
+  let text = String(value)
+  if (typeof value === 'string' && /^\s*[=+@-]/.test(text)) text = "'" + text
+  return '"' + text.replaceAll('"', '""') + '"'
+}
+
+export function auditCsv(rows) {
+  const fields = [
+    'game',
+    'seq',
+    'match',
+    'turn',
+    'seat',
+    'phase',
+    'provider',
+    'model',
+    'created',
+    'seconds',
+    'failed',
+    'deleted',
+    'input',
+    'cached',
+    'output',
+    'reasoning',
+    'total',
+    'missing',
+  ]
+  const lines = [
+    [
+      ...fields,
+      'CNY',
+      'USD',
+      'USD_CNY',
+      'estimated_CNY',
+      'unpriced',
+      'missing_usage_for_cost',
+      'cache_assumed',
+    ].join(','),
+  ]
+  for (const r of rows) {
+    const c = r.cost
+    lines.push(
+      [
+        ...fields.map((k) => r[k]),
+        c.priced ? c.CNY : null,
+        c.priced ? c.USD : null,
+        usdCny,
+        c.priced ? (c.CNY + c.USD * usdCny).toFixed(9) : null,
+        c.unpriced,
+        c.missing,
+        c.noCacheInfo,
+      ]
+        .map(csvCell)
+        .join(','),
+    )
+  }
+  return '\uFEFF' + lines.join('\r\n') + '\r\n'
+}

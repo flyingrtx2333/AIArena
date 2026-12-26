@@ -239,6 +239,7 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertTrue(json.loads(data)["setup"])
         temporary = headers["Set-Cookie"].split(";")[0]
+        self.assertEqual(self.request("/api/hub/usage", cookie=temporary)[0], 403)
         self.assertEqual(
             self.request("/api/control", {"action": "pause"}, cookie=temporary)[0], 403
         )
@@ -254,6 +255,21 @@ class ViewerHTTP(unittest.TestCase):
             json.loads(self.request("/api/hub/summary", cookie=temporary)[2])["account"]
         )
         return headers["Set-Cookie"].split(";")[0]
+
+    def test_owner_usage_access(self):
+        self.start()
+        endpoint = "/api/hub/usage"
+        self.assertEqual(self.request(endpoint)[0], 403)
+        self.assertEqual(self.request(endpoint + "?cursor=tank:5")[0], 403)
+        cookie = self.provision()
+        status, headers, body = self.request(endpoint, cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["X-Robots-Tag"], "noindex")
+        self.assertNotIn("response", json.loads(body)["fields"])
+        self.assertEqual(self.request(endpoint + "?cursor=unknown:1", cookie=cookie)[0], 400)
+        self.assertEqual(self.request("/api/logout", {}, cookie=cookie)[0], 200)
+        self.assertEqual(self.request(endpoint, cookie=cookie)[0], 403)
 
     def test_change(self):
         self.start()

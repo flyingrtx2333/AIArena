@@ -19,7 +19,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import gallery, pages as arena_pages
+from games import gallery, pages as arena_pages, usage_audit
 from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
@@ -465,6 +465,17 @@ class HTTP(BaseHTTPRequestHandler):
             return
         page = arena_pages.page_for(raw_path)
         name = arena_pages.PAGES[page[1]] if page else raw_path[1:]
+        if name == "api/hub/usage":
+            if role != "owner":
+                return self.send({"error": "仅限站主"}, 403)
+            sources = {"starorbit": (archive.db, lock)}
+            sources.update({game: (module.manager.db, module.manager.lock) for game, module in ARENAS.items()})
+            try:
+                cursor = parse_qs(url.query).get("cursor", [""])[0]
+                data = usage_audit.batch(sources, cursor)
+            except ValueError:
+                return self.send({"error": "无效分页参数"}, 400)
+            return self.send(data)
         if name == "api/hub/summary":
             with lock:
                 so_matches = archive.listing()
@@ -660,7 +671,8 @@ class HTTP(BaseHTTPRequestHandler):
                 if action == "catalog":
                     return self.send({"items": connections.catalog(p, key)})
                 if action == "test":
-                    _, _usage = connections.chat(
+                    chat = usage_audit.metered(connections.chat, archive.db, lock, "test")
+                    chat(
                         p,
                         connections.token_for(p, key),
                         body["model"],

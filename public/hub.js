@@ -355,6 +355,11 @@ async function load() {
   updateModelPill()
   byId('btn-providers').hidden = summary.spectator
   mountGallery(summary, updateMotion)
+  if (summary.spectator === false) {
+    import('./shared/usage-audit.js').then(({ mountUsageAudit }) => {
+      mountUsageAudit(summary.catalog, byId('btn-providers'), updateMotion)
+    })
+  }
   if (location.search === '?login=junqi' && summary.can_login) {
     if (!summary.spectator && !summary.account?.setup) return location.replace(localPath('/games/junqi'))
     byId('account').click()

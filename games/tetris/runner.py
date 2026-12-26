@@ -7,6 +7,7 @@ import threading
 import time
 from pathlib import Path
 
+from games import usage_audit
 from games.tetris import banter
 from games.tetris.ai import FAST_LIMIT, decide_turn
 from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
@@ -321,7 +322,7 @@ class TetrisManager:
                 target = int(body["target"])
                 self.match_info(target)
                 self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
-                self.db.execute("DELETE FROM calls WHERE match_id=?", (target,))
+                usage_audit.delete_match_calls(self.db, target)
                 self.db.execute("DELETE FROM matches WHERE id=?", (target,))
                 self.db.commit()
                 if target == mid:

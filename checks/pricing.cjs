@@ -111,3 +111,29 @@ test('legacy history reads stay separate, failed reads can retry, active data is
   assert.deepEqual(retry.get(23), estimate([{...call, input:23}]))
   assert.deepEqual(ids, [22,23,23])
 })
+
+test('owner audit counts retries, reported-only cache rates and partial costs', () => {
+  const { normalizeCall, summarize, filterCalls, groupCalls, auditCsv } = require('../public/shared/audit-data.js')
+  const base = {game:'tank',model:terra,match:1,input:100,output:50,reasoning:25,cached:30,created:1750000000,seconds:1}
+  const calls = [base, {...base,failed:1,deleted:1,cached:null,game:'tetris'},
+    {...base,match:2,model:'unknown',input:null,output:null,cached:null,reported_total:90,created:null},
+  ].map(normalizeCall)
+  const total = summarize(calls)
+  assert.equal(total.total,390)
+  assert.equal(total.reasoning,75)
+  assert.equal(total.cacheInput,100)
+  assert.equal(total.cached,30)
+  assert.equal(total.cacheReports,1)
+  assert.equal(total.failed,1)
+  assert.equal(total.missing,1)
+  assert.equal(total.cost.unpriced,1)
+  assert.equal(total.cost.priced,2)
+  assert.equal(total.cost.noCacheInfo,1)
+  assert.equal(groupCalls(calls,'matchKey').length,3)
+  assert.equal(filterCalls(calls,{query:'GPT #1',status:'failed'}).length,1)
+  assert.equal(filterCalls(calls,{query:'',status:'deleted'})[0].game,'tetris')
+  assert.equal(filterCalls(calls,{query:'',start:'2020-01-01'}).length,2)
+  const csv = auditCsv([{...calls[0],seat:'=1+2',response:'PRIVATE',thought:'PRIVATE'}])
+  assert(!csv.includes('PRIVATE'))
+  assert(csv.includes("'=1+2"))
+})

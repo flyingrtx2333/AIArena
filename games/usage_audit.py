@@ -1,0 +1,172 @@
+"""Owner-only usage projection. Never load prompts, replies, credentials or error text."""
+
+import logging
+import sqlite3
+import time
+
+logger = logging.getLogger(__name__)
+
+FIELDS = (
+    "game",
+    "seq",
+    "match",
+    "turn",
+    "seat",
+    "phase",
+    "model",
+    "input",
+    "output",
+    "cached",
+    "reasoning",
+    "seconds",
+    "created",
+    "failed",
+    "reported_total",
+    "deleted",
+)
+PAGE_SIZE = 2000
+
+# These expressions are fixed for the two database schemas; no SQL comes from the client.
+_BASE = "seq,match_id,turn,seat"
+_TAIL = "coalesce(failed, '') != '', NULL, 0"
+_ORBIT = f"{_BASE},phase,model,input,output,cached,NULL,seconds,stamp,{_TAIL}"
+_METER = (
+    "model,input_tokens,output_tokens,cached_tokens,reasoning_tokens,seconds,created"
+)
+_GAME = f"{_BASE},'',{_METER},{_TAIL}"
+_EXTRA = "kind,seq,NULL,NULL,'','',model,input,output,cached,reasoning,seconds,created,failed,total,0"
+# Bare "local" in the arcade games is a rule-based move. StarOrbit can run a real local model.
+_MODEL_CALL = (
+    "(model IS NOT 'local' OR input_tokens IS NOT NULL OR output_tokens IS NOT NULL)"
+)
+
+
+def delete_match_calls(db, match_id):
+    """Retain only usage as part of the game's existing deletion transaction."""
+    # All three game managers use AUTOINCREMENT for calls and matches.
+    db.execute("""CREATE TABLE IF NOT EXISTS usage_retired (
+        seq INTEGER PRIMARY KEY, match_id INTEGER, turn INTEGER, seat TEXT, model TEXT,
+        input_tokens INTEGER, output_tokens INTEGER, cached_tokens INTEGER,
+        reasoning_tokens INTEGER, seconds REAL, created INTEGER, failed INTEGER)""")
+    db.execute(
+        f"""INSERT INTO usage_retired
+        SELECT {_BASE},{_METER},coalesce(failed, '') != '' FROM calls WHERE match_id=? AND {_MODEL_CALL}""",
+        (match_id,),
+    )
+    db.execute("DELETE FROM calls WHERE match_id=?", (match_id,))
+
+
+def _has_table(db, table):
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).fetchone()
+
+
+def batch(sources, cursor=""):
+    """Read one bounded keyset page. Each source is locked only during its own query."""
+    names = [*sources, "extra"]
+    index, before = 0, None
+    if cursor:
+        name, sep, value = cursor.partition(":")
+        if not sep or name not in names or not value.isdecimal() or len(value) > 19:
+            raise ValueError("Invalid cursor")
+        index, before = names.index(name), int(value)
+        if not 0 < before < 2**63:
+            raise ValueError("Invalid cursor")
+
+    rows = []
+    for name in names[index:]:
+        extra = name == "extra"
+        db, lock = sources["starorbit" if extra else name]
+        bound = " WHERE seq <= ?1"
+        args = [before if before is not None else 2**63 - 1]
+        before = None
+        args.append(PAGE_SIZE + 1 - len(rows))
+        with lock:
+            if extra:
+                if not _has_table(db, "usage_extra"):
+                    continue
+                stmt = f"SELECT {_EXTRA} FROM usage_extra{bound}"
+            elif name == "starorbit":
+                stmt = f"SELECT {_ORBIT} FROM calls{bound}"
+            else:
+                stmt = f"SELECT {_GAME} FROM calls{bound} AND {_MODEL_CALL}"
+                if _has_table(db, "usage_retired"):
+                    stmt += f" UNION ALL SELECT {_BASE},'',{_METER},failed,NULL,1 FROM usage_retired{bound}"
+            records = db.execute(stmt + " ORDER BY seq DESC LIMIT ?", args).fetchall()
+        if len(records) == args[-1]:
+            last = records.pop()
+            before = last[1 if extra else 0]
+        rows.extend(records if extra else ((name, *r) for r in records))
+        if before is not None:
+            return {"fields": FIELDS, "rows": rows, "next": f"{name}:{before}"}
+    return {"fields": FIELDS, "rows": rows, "next": None}
+
+
+def _tokens(data, *keys):
+    for key in keys:
+        n = data.get(key) if isinstance(data, dict) else None
+        if type(n) is int and 0 <= n < 2**53:
+            return n
+    return None
+
+
+def record_extra(db, lock, kind, model, usage, seconds, failed):
+    """Store metering only for operations without a match ledger."""
+    usage = usage if isinstance(usage, dict) else {}
+    cached = _tokens(usage.get("prompt_tokens_details"), "cached_tokens")
+    if cached is None:
+        cached = _tokens(usage, "prompt_cache_hit_tokens", "cached_tokens")
+    reasoning = _tokens(usage.get("completion_tokens_details"), "reasoning_tokens")
+    if reasoning is None:
+        reasoning = _tokens(usage, "reasoning_tokens")
+    with lock, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS usage_extra (
+            seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, model TEXT NOT NULL, created INTEGER NOT NULL,
+            seconds REAL NOT NULL, failed INTEGER NOT NULL, input INTEGER, output INTEGER, cached INTEGER,
+            reasoning INTEGER, total INTEGER)""")
+        db.execute(
+            """INSERT INTO usage_extra(kind,model,created,seconds,failed,input,output,cached,reasoning,total)
+                      VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (
+                kind,
+                model,
+                int(time.time()),
+                seconds,
+                int(failed),
+                _tokens(usage, "prompt_tokens", "input_tokens"),
+                _tokens(usage, "completion_tokens", "output_tokens"),
+                cached,
+                reasoning,
+                _tokens(usage, "total_tokens"),
+            ),
+        )
+
+
+def metered(chat, db, lock, kind):
+    def call(platform, token, model, *args, **kwargs):
+        start = time.monotonic()
+        failed, usage = True, None
+        try:
+            response, usage = chat(platform, token, model, *args, **kwargs)
+            failed = False
+            return response, usage
+        except Exception as exc:
+            usage = getattr(exc, "usage", None)
+            raise
+        finally:
+            try:
+                record_extra(
+                    db,
+                    lock,
+                    kind,
+                    f"{platform}|{model}",
+                    usage,
+                    time.monotonic() - start,
+                    failed,
+                )
+            except sqlite3.Error:
+                # Don't turn a successful paid call into a retry on storage failure.
+                logger.error("AI Arena could not save an auxiliary usage record")
+
+    return call

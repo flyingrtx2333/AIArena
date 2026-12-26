@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 
+from games import usage_audit
 from provider import MODELS
 
 
@@ -301,7 +302,7 @@ class ArcadeManager:
                 target = int(body["target"])
                 self.match_info(target)
                 self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
-                self.db.execute("DELETE FROM calls WHERE match_id=?", (target,))
+                usage_audit.delete_match_calls(self.db, target)
                 self.db.execute("DELETE FROM matches WHERE id=?", (target,))
                 self.db.commit()
                 if target == mid:

@@ -1,0 +1,293 @@
+/* The lobby's private usage dialog. Keep the table header and actions in view. */
+#usage-audit {
+  --au-line: #ffffff1a;
+  --au-muted: #a3a4af;
+  --au-pad: clamp(16px, 2vw, 28px);
+  --au-accent: #72dec5;
+  color-scheme: dark;
+  color: #f5f5f7;
+  width: 1140px;
+  height: min(810px, 91dvh);
+  background: #111115;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 30px 96px #0009;
+}
+#usage-audit[open] { display: flex; flex-direction: column; }
+#usage-audit [hidden] { display: none; }
+#usage-audit :is(button, input, select) { font: inherit; }
+#usage-audit :is(button, select, summary) { cursor: pointer; }
+#usage-audit :is(button, input, select, summary):focus-visible { outline: 2px solid var(--au-accent); outline-offset: 1px; }
+#usage-audit button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  color: #c8c9d1;
+  border-radius: 8px;
+}
+#usage-audit button:disabled { cursor: default; opacity: .4; }
+#usage-audit button:enabled:hover { color: #fff; background: #ffffff0c; }
+#usage-audit :is(header, footer, .au-tabs, .au-scope, .au-filters, .au-dates, h2, label) {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+#usage-audit header {
+  padding: 13px var(--au-pad);
+  gap: 10px;
+  border-bottom: 1px solid var(--au-line);
+}
+#usage-audit h2 {
+  margin: 0 auto 0 0;
+  gap: 11px;
+  font-size: 19px;
+  font-weight: 620;
+}
+#usage-audit .au-icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#usage-audit h2 .au-icon { color: var(--au-accent); width: 21px; height: 21px; }
+#usage-audit header button { min-width: 34px; }
+#usage-audit header [data-act=export] {
+  font-size: 13px;
+  border: 1px solid #ffffff25;
+  padding: 0 12px;
+  background: #ffffff06;
+}
+#usage-audit [data-act=close] { margin-right: -8px; }
+#usage-audit [data-act=close] svg { width: 21px; height: 21px; }
+#usage-audit .au-filters {
+  padding: 18px var(--au-pad) 0;
+  gap: 9px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+#usage-audit :is(select, label, input[type=date]) {
+  min-width: 0;
+  border: 1px solid #ffffff24;
+  border-radius: 9px;
+  height: 36px;
+  background-color: #19191f;
+  padding-inline: 11px;
+}
+#usage-audit select { min-width: 114px; max-width: 170px; }
+#usage-audit .au-dates { width: 100%; gap: 12px; }
+#usage-audit label {
+  margin-left: auto;
+  flex: 1 1 184px;
+  max-width: 272px;
+  gap: 8px;
+  color: var(--au-muted);
+}
+#usage-audit input[type=search] {
+  background: none;
+  padding: 0;
+  border: 0;
+  color: white;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  outline: 0;
+}
+#usage-audit label:focus-within { border-color: var(--au-accent); }
+#usage-audit .au-metrics {
+  margin: 22px var(--au-pad);
+  display: grid;
+  grid-template-columns: 1.18fr 1fr 1fr 1fr;
+}
+#usage-audit .au-metrics:empty { display: none; }
+#usage-audit .au-metrics > div { min-width: 0; }
+#usage-audit .au-metrics > div + div { border-left: 1px solid var(--au-line); padding-left: clamp(12px, 2vw, 25px); }
+#usage-audit .au-metrics :is(span,small) { color: var(--au-muted); font-size: 12px; overflow-wrap: anywhere; }
+#usage-audit .au-metrics b {
+  display: block;
+  margin: 5px 0 4px;
+  letter-spacing: -.035em;
+  font-size: clamp(22px, 2.1vw, 29px);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+#usage-audit .au-metrics > div:last-child b { color: var(--au-accent); }
+#usage-audit .au-tabs {
+  padding: 0 var(--au-pad);
+  gap: clamp(16px, 2.2vw, 32px);
+  border-bottom: 1px solid var(--au-line);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+#usage-audit .au-tabs button {
+  min-height: 44px;
+  white-space: nowrap;
+  border-radius: 0;
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--au-muted);
+  border-bottom: 2px solid transparent;
+}
+#usage-audit .au-tabs button[aria-pressed=true] { color: #fff; border-bottom-color: var(--au-accent); }
+#usage-audit .au-scope { padding: 6px var(--au-pad); gap: 18px; overflow-wrap: anywhere; }
+#usage-audit [data-act=back] { flex: none; color: var(--au-accent); }
+#usage-audit .au-scroll {
+  flex: 1;
+  min-height: 110px;
+  overflow: auto;
+  background: #0e0e12;
+  color: var(--au-muted);
+  padding: 18px var(--au-pad);
+  overscroll-behavior: contain;
+}
+#usage-audit .au-scroll:has(table) { padding: 0; }
+#usage-audit .au-empty { text-align: center; margin-top: 28px; }
+#usage-audit table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 13px;
+  color: #ebebee;
+  text-align: right;
+  white-space: nowrap;
+}
+#usage-audit tr:hover { background: #ffffff05; }
+#usage-audit :is(th,td) { padding: 11px 10px; border-bottom: 1px solid var(--au-line); }
+#usage-audit th { position: sticky; top: 0; z-index: 1; background: #19191e; font-weight: 500; color: #b4b5bf; font-size: 12px; }
+#usage-audit :is(th,td):first-child {
+  min-width: 206px;
+  max-width: 290px;
+  padding-left: var(--au-pad);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#usage-audit :is(th,td):last-child { padding-right: var(--au-pad); }
+#usage-audit td small { font-size: 11.5px; color: var(--au-muted); display: block; margin-top: 3px; }
+#usage-audit .au-group { color: white; justify-content: start; text-align: left; max-width: 100%; gap: 10px; }
+#usage-audit .au-group span { min-width: 0; }
+#usage-audit .au-brand { height: 21px; width: 21px; flex: none; }
+#usage-audit .au-error { color: #ff927e !important; }
+#usage-audit .au-warn { color: #f8c777; }
+#usage-audit .au-ok { color: var(--au-accent); }
+#usage-audit footer {
+  padding: 5px var(--au-pad);
+  border-top: 1px solid var(--au-line);
+  gap: 12px;
+  font-size: 12px;
+}
+#usage-audit footer button { width: 32px; font-size: 22px; }
+#usage-audit footer [role=status] { color: var(--au-muted); margin-right: auto; }
+#usage-audit details { color: var(--au-muted); padding: 2px var(--au-pad) 12px; font-size: 12px; line-height: 1.6; }
+#usage-audit details p { margin: 5px 0; }
+@media (max-width: 1020px) {
+  #usage-audit .au-filters { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+  #usage-audit .au-filters :is(select,label) { min-width: 0; width: 100%; max-width: none; }
+  #usage-audit .au-filters label { grid-column: 1/4; }
+  #usage-audit .au-dates { grid-column: 1/-1; }
+  #usage-audit table { font-size: 12px; }
+}
+@media (max-width: 720px) {
+  #usage-audit {
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    max-width: 100vw;
+    border: none;
+    border-radius: 0;
+    --au-pad: 14px;
+  }
+  #usage-audit header { padding-block: 9px; gap: 6px; }
+  #usage-audit h2 { font-size: 16px; gap: 7px; }
+  #usage-audit header [data-act=export] { padding: 0; border: 0; background: transparent; }
+  #usage-audit [data-act=export] span { display: none; }
+  #usage-audit .au-filters { padding-top: 12px; gap: 7px; grid-template-columns: repeat(2,minmax(0,1fr)) 42px; }
+  #usage-audit .au-filters select:nth-child(2n) { grid-column: 2/4; }
+  #usage-audit .au-filters label { grid-column: 1/3; }
+  #usage-audit :is(select, label, input[type=date]) { padding-inline: 7px; }
+  #usage-audit .au-metrics { margin: 17px var(--au-pad) 10px; grid-template-columns: 1fr 1fr; gap: 13px 12px; }
+  #usage-audit .au-metrics > div + div { padding-left: 0; border: none; }
+  #usage-audit .au-metrics :is(span, small) { font-size: 11px; }
+  #usage-audit .au-metrics b { font-size: 21px; margin: 3px 0; }
+  #usage-audit .au-tabs { gap: 18px; }
+  #usage-audit .au-tabs button { font-size: 13px; }
+  #usage-audit :is(th,td) { padding: 9px 8px; }
+  #usage-audit :is(th,td):first-child { min-width: 145px; max-width: 165px; }
+  #usage-audit .au-group { gap: 5px; }
+  #usage-audit .au-brand { width: 17px; height: 17px; }
+  #usage-audit footer { gap: 4px; }
+  #usage-audit details { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+}
+@media (max-height: 590px) {
+  #usage-audit header { position: sticky; top: 0; z-index: 2; background: #111115; }
+  #usage-audit .au-scroll { min-height: 240px; }
+}
+@media (max-width: 1130px) {
+  .hub-nav:has(#btn-audit) #model-count-pill { display: none; }
+}
+@media (max-width: 860px) {
+  .hub-nav:has(#btn-audit) button span { display: none; }
+  .hub-nav:has(#btn-audit) button { width: 38px; }
+}
+@media (max-width: 470px) {
+  .hub-nav:has(#btn-audit) #account { width: 32px; padding: 0; }
+  .hub-nav:has(#btn-audit) #account span { display: none; }
+  .hub-nav:has(#btn-audit) #account svg { display: block; }
+  .hub-stage .hub-nav:has(#btn-audit) :is(button, .history-link) { width: 31px; }
+}
+@media (max-width: 345px) {
+  .hub-stage .hub-top:has(#btn-audit) { padding-inline: 10px; }
+  .hub-stage .hub-nav:has(#btn-audit) :is(button, .history-link) { width: 29px; }
+}
+
+#usage-audit .au-breakdown {
+  display: flex;
+  gap: 4px 18px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: #e1e1e7;
+}
+@media (max-width: 720px) {
+  #usage-audit .au-tabs { gap: 15px; }
+  #usage-audit table, #usage-audit tbody { display: block; }
+  #usage-audit thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  #usage-audit tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0,1fr));
+    gap: 10px 7px;
+    padding: 12px var(--au-pad);
+    border-bottom: 1px solid var(--au-line);
+  }
+  #usage-audit tr td, #usage-audit tr td:first-child, #usage-audit tr td:last-child {
+    text-align: left;
+    padding: 0;
+    border: none;
+    min-width: 0;
+    max-width: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #usage-audit td:first-child { grid-column: 1/-1; font-size: 14px; }
+  #usage-audit td:not(:first-child)::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    margin-bottom: 3px;
+    color: var(--au-muted);
+  }
+  #usage-audit .au-group { gap: 8px; min-height: 28px; }
+  #usage-audit .au-group small { display: inline-block; margin-left: 8px; }
+  #usage-audit .au-call small { font-size: 11px; line-height: 1.25; }
+  #usage-audit td:last-child { color: var(--au-accent); }
+  #usage-audit details[open] { overflow: auto; max-height: 26dvh; }
+}

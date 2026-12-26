@@ -7,6 +7,7 @@ import threading
 import time
 from pathlib import Path
 
+from games import usage_audit
 from games.mafia.ai import decide_day_speech, decide_day_vote, decide_night
 from games.mafia.names import roster, speaker_text, view_frame, view_response
 from games.mafia.engine import (
@@ -318,7 +319,7 @@ class MafiaManager:
                 target = int(body["target"])
                 self.match_info(target)
                 self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
-                self.db.execute("DELETE FROM calls WHERE match_id=?", (target,))
+                usage_audit.delete_match_calls(self.db, target)
                 self._clear_ballot(target)
                 self.db.execute("DELETE FROM matches WHERE id=?", (target,))
                 remaining = self.db.execute("SELECT id FROM matches ORDER BY id DESC LIMIT 1").fetchone()
