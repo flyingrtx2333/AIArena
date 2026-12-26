@@ -6,6 +6,9 @@ from collections import Counter
 from copy import deepcopy
 from itertools import combinations
 
+import campaign
+import frontier
+import tactical
 from orders import diplomacy, issue
 from world import (
     Invalid,
@@ -14,11 +17,108 @@ from world import (
     emit,
     fleet,
     observe,
+    order_limit,
     owned,
+    pact,
     pair,
     stardate,
     war,
 )
+
+
+def _legacy_salvos(s, x, present, hostile, group):
+    """Exact pre-spatial resolution for saves through ruleset 7."""
+    i, owner = x["id"], x["owner"]
+    destroyed = Counter()
+    branches = {c: s["nations"][c].get("branches", []) for c in present}
+    # Determine every shot before applying damage, including return fire.
+    for dist in [5, 4, 3, 2, 1]:
+        units = fleet(s, at=i)
+        power = Counter()
+        priority = set()
+        for f in units:
+            c = f["of"]
+            atk, _, _, rng, _ = f["stats"]
+            tech = branches[c]
+            if "导弹" in tech:
+                rng += 1
+            if "激光" in tech and dist <= 2:
+                atk += 1
+            if f.get("tactic") == "突击" and dist == 1:
+                atk += 1
+            power[c] += atk * (2 if dist == 1 else 1) if rng >= dist else 0
+            if "航母" in tech and dist >= 4:
+                power[c] += 1
+            if f.get("tactic") == "集火":
+                priority.add(c)
+        if owner and x["guard"] > 0:
+            power[owner] += math.ceil(x["guard"] / 3) if dist <= 3 else 0
+        incoming = Counter()
+        focused = set()
+        for c, strength in power.items():
+            enemies = {group(d) for d in power if hostile(c, d)}
+            for g in enemies:
+                candidates = tuple(d for d in g if d in power and hostile(c, d))
+                incoming[candidates] += strength / len(enemies)
+                if c in priority and strength:
+                    focused.add(candidates)
+        if not incoming:
+            break
+        for g in sorted(incoming):
+            hit = int(incoming[g])
+            if owner and owner in g:
+                absorb = min(x["guard"], hit)
+                x["guard"] -= absorb
+                hit -= absorb
+            targets = sorted(
+                (
+                    f
+                    for f in units
+                    if f["of"] in g
+                    and f["hp"] > 0
+                    and not (dist >= 4 and "隐身" in branches[f["of"]])
+                ),
+                key=lambda f: (
+                    (-f["stats"][0], f["hp"])
+                    if g in focused
+                    else (f["hp"], -f["stats"][0])
+                ),
+            )
+            for f in targets:
+                if hit <= 0:
+                    break
+                shield = (
+                    f["stats"][1] // 3
+                    + int("护盾" in branches[f["of"]])
+                    + int(f.get("tactic") == "防御")
+                )
+                damage = min(f["hp"], max(1, hit - shield))
+                hit -= damage + shield
+                f["hp"] -= damage
+                if f["hp"] <= 0:
+                    destroyed[f["of"]] += 1
+        s["ships"] = [f for f in s["ships"] if f["hp"] > 0]
+        for f in units:
+            if (
+                f.get("tactic") != "撤退"
+                or not 0 < f["hp"] * 2 <= 6 + 3 * f["stats"][1]
+            ):
+                continue
+            dest = next(
+                (j for j in x["links"] if s.get("_rear", {}).get(j) == f["of"]),
+                None,
+            )
+            if dest is not None:
+                f["at"] = -1
+                f["retreat"] = dest
+                emit(
+                    s,
+                    "retreat",
+                    f"{f['of']} 第{f['id']}舰撤往 {dest} 星",
+                    f["of"],
+                    i,
+                )
+    return destroyed
 
 
 def combat(s, x):
@@ -27,52 +127,27 @@ def combat(s, x):
     present = {f["of"] for f in fleet(s, at=i)}
     if owner:
         present.add(owner)
+
+    def hostile(a, b):
+        return not pact(s, a, b)
+
     for a, b in combinations(sorted(present), 2):
-        if pair(a, b) not in s["allies"]:
+        if hostile(a, b):
             war(s, a, b)
 
     def group(c):
-        return pair(c, alliance(s, c)) if alliance(s, c) else c
+        return "".join(sorted(c + (alliance(s, c) or "")))
 
-    armed = {group(f["of"]) for f in fleet(s, at=i)}
+    armed = {f["of"] for f in fleet(s, at=i)}
     if owner and x["guard"]:
-        armed.add(group(owner))
-    if len(armed) > 1:
+        armed.add(owner)
+    if any(hostile(a, b) for a, b in combinations(armed, 2)):
         before = Counter(f["of"] for f in fleet(s, at=i))
-        destroyed = Counter()
-        # Simultaneous salvos. Each coalition splits fire across hostile groups.
-        for dist in [5, 4, 3, 2, 1]:
-            units = fleet(s, at=i)
-            power = Counter()
-            for f in units:
-                atk, _armor, _speed, rng, _scan = f["stats"]
-                power[group(f["of"])] += (
-                    atk * (2 if dist == 1 else 1) if rng >= dist else 0
-                )
-            if owner and x["guard"] > 0:
-                power[group(owner)] += math.ceil(x["guard"] / 3) if dist <= 3 else 0
-            if len(power) < 2:
-                break
-            for g in sorted(power):
-                hit = sum(power[h] for h in power if h != g) // (len(power) - 1)
-                if owner and owner in g:
-                    absorb = min(x["guard"], hit)
-                    x["guard"] -= absorb
-                    hit -= absorb
-                targets = sorted(
-                    (f for f in units if f["of"] in g),
-                    key=lambda f: (f["hp"], -f["stats"][0]),
-                )
-                for f in targets:
-                    if hit <= 0:
-                        break
-                    shield = f["stats"][1] // 3
-                    damage = min(f["hp"], max(1, hit - shield))
-                    hit -= damage + shield
-                    f["hp"] -= damage
-                    if f["hp"] <= 0:
-                        destroyed[f["of"]] += 1
-            s["ships"] = [f for f in s["ships"] if f["hp"] > 0]
+        record = {}
+        if s.get("ruleset", 1) >= 8:
+            destroyed, record["action"] = tactical.engage(s, x)
+        else:
+            destroyed = _legacy_salvos(s, x, present, hostile, group)
         emit(
             s,
             "battle",
@@ -86,11 +161,15 @@ def combat(s, x):
             participants=sorted(present),
             lost=dict(destroyed),
             forces=dict(before),
+            **record,
         )
+    else:
+        for ship in fleet(s, at=i):
+            ship.pop("orbit", None)
     remaining = Counter(f["of"] for f in fleet(s, at=i))
     if len(set(map(group, remaining))) == 1 and remaining:
         winner = remaining.most_common()[0][0]
-        if owner and (owner in group(winner) or x["guard"] > 0):
+        if owner and (pact(s, owner, winner) or x["guard"] > 0):
             return
         if len(remaining) > 1 and len(set(remaining.values())) == 1:
             winner = random.Random(s["seed"] + i * 100 + s["turn"]).choice(
@@ -115,8 +194,11 @@ def upkeep(s):
         if not land:
             n["dead"] = True
             s["ships"] = [f for f in s["ships"] if f["of"] != c]
-            for name in ["allies", "wars"]:
-                s[name] = [k for k in s[name] if c not in k]
+            s["wars"] = [k for k in s["wars"] if c not in k]
+            s["allies"] = [
+                k.replace(c, "") for k in s["allies"] if len(k.replace(c, "")) >= 2
+            ]
+            s["pacts"] = {k: v for k, v in s.get("pacts", {}).items() if c not in k}
             emit(s, "fall", f"{c} 失去最后一颗星，帝国覆灭", c)
             continue
         if n["home"] not in land:
@@ -140,10 +222,13 @@ def upkeep(s):
         for i in land:
             x = s["stars"][i]
             x["linked"] = i in supplied
+            campaign.colony(x, income, s["turn"])
             if not x["linked"]:
                 continue
             for j in range(3):
                 income[j] += x["prod"][j]
+            if frontier.enabled(s) and frontier.running(x, s["turn"]):
+                income[2] += 3
             cap = 7 if i == n["home"] else 0
             for w in x["works"]:
                 mine, power, fort = w["stats"]
@@ -152,7 +237,11 @@ def upkeep(s):
                 cap += fort * 4
             x["guard"] = min(cap, x["guard"] + 2)
         ships = fleet(s, c)
-        income[1] -= math.ceil(len(ships) / 3)
+        if campaign.modern(s):
+            campaign.maintain(s, c, income)
+            ships = fleet(s, c)
+        else:
+            income[1] -= math.ceil(len(ships) / 3)
         n["income"] = income
         n["bank"] = [max(0, v + inc) for v, inc in zip(n["bank"], income)]
         for f in ships:
@@ -172,41 +261,53 @@ def finish(s):
     s["streak"] = counters
     winners = next((k for k, v in counters.items() if v >= 3), "")
     why = "联合称霸" if len(winners) > 1 else "独立称霸"
-    if "core" in s:
-        previous = s["core"]
-        forces = {f["of"] for f in fleet(s, at=0)}
-        owner = s["stars"][0]["owner"]
-        holder = owner if owner and forces == {owner} else ""
-        days = (previous["days"] if previous["holder"] == holder else 0) + 1 if holder else 0
-        s["core"] = {"holder": holder, "days": days}
-        if previous["holder"] and previous["holder"] != holder:
-            emit(s, "core", f"{previous['holder']} 的银心控制被打断", previous["holder"], 0)
-        if holder:
-            emit(s, "core", f"{holder} 独占银心 · {days}/3 天", holder, 0)
-            if days >= 3 and not winners:
-                winners, why = holder, "银心霸主"
+    alt, reason = campaign.races(s, live)
+    if not winners and alt:
+        winners, why = alt, reason
     if len(live) == 1:
         winners, why = live[0], "唯一幸存帝国"
-    if s["turn"] > 30:
+    if frontier.enabled(s):
+        frontier.standings(s, live)
+        if not winners and s["turn"] >= s["deadline"]:
+            score = s["influence"]
+            leaders = [c for c in live if score[c] == max(score.values())]
+            if len(leaders) == 1:
+                winners, why = leaders[0], "影响力胜利"
+            else:
+                why = "影响力平局"
+    elif s["turn"] > 30:
         changes = any(
-            e["kind"] in ("battle", "claim", "fall", "cede", "core")
+            e["kind"] in ("battle", "claim", "fall", "cede")
             or (e["kind"] == "pact" and "联盟" in e["text"])
             for e in s["events"]
         )
         s["quiet"] = 0 if counters or changes else s["quiet"] + 1
-        if not winners and s["quiet"] >= 10:
+        if (
+            not winners
+            and s["quiet"] >= 10
+            and not any(s["nations"][c].get("progress") for c in live)
+        ):
             why = "加时僵局"
-    if winners or why == "加时僵局":
+    if winners or why in ("加时僵局", "影响力平局"):
         s["result"] = {"winners": winners, "reason": why}
         emit(s, "end", ("、".join(winners) or "平局") + " · " + why)
-    elif s["turn"] == 30:
+    elif s["turn"] == 30 and (s.get("ruleset", 1) < 11 or not s.get("deadline")):
         emit(s, "extra", "常规赛结束，进入加时")
 
 
 def visible(s, c, e):
     if e["private"]:
         return c in e["private"]
-    if e["kind"] in ["war", "fall", "pact", "extra", "end", "broadcast", "core"]:
+    if e["kind"] in [
+        "war",
+        "fall",
+        "pact",
+        "extra",
+        "end",
+        "broadcast",
+        "council",
+        "race",
+    ]:
         return True
     if c in [e["c"], e.get("old")] or c in e.get("participants", []):
         return True
@@ -216,9 +317,14 @@ def visible(s, c, e):
 
 def resolve(snapshot, orders, offers=None, messages=None):
     s = deepcopy(snapshot)
+    s.pop(
+        "core", None
+    )  # Retire the old objective on resume, without rewriting archived turns.
     s["turn"] += 1
     s["events"] = list(messages or [])
-    orders = {c: orders.get(c, [])[:8] for c in s["nations"] if active(s, c)}
+    orders = {
+        c: orders.get(c, [])[: order_limit(s, c)] for c in s["nations"] if active(s, c)
+    }
     diplomacy(s, orders, offers or {})
     moving = {}
     for c, seq in orders.items():
@@ -227,11 +333,32 @@ def resolve(snapshot, orders, offers=None, messages=None):
                 issue(s, c, line, moving)
             except Invalid as e:
                 emit(s, "invalid", f"{line} · {e}", c, private=c)
+    campaign.intelligence(s)
     for f in s["ships"]:
-        f["at"] = moving.get(f["id"], f["at"])
+        if f["id"] in moving:
+            f.pop("orbit", None)
+            f["at"] = moving[f["id"]]
+    # Withdrawing vessels rejoin only after every system has fired.
+    s["_rear"] = {
+        x["id"]: x["owner"]
+        for x in s["stars"]
+        if x["owner"]
+        and all(pact(s, x["owner"], f["of"]) for f in fleet(s, at=x["id"]))
+    }
     for x in s["stars"]:
         combat(s, x)
+    del s["_rear"]
+    for f in s["ships"]:
+        if "retreat" in f:
+            f["at"] = f.pop("retreat")
+    if frontier.enabled(s):
+        frontier.after_battles(s)
     upkeep(s)
+    if frontier.enabled(s):
+        frontier.tribute(s)
+    campaign.events(s)
+    if frontier.commerce(s):
+        frontier.deliveries(s,campaign.record_exchange)
     observe(s)
     finish(s)
     for c, n in s["nations"].items():

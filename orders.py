@@ -4,9 +4,13 @@ import math
 import random
 from copy import deepcopy
 
+import campaign
+import frontier
 from world import (
     RES,
+    TREATIES,
     Invalid,
+    active,
     alliance,
     cost,
     emit,
@@ -19,6 +23,7 @@ from world import (
     site,
     target,
     war,
+    withdraw,
 )
 
 
@@ -47,6 +52,9 @@ def transfer(s, c, d, token):
         fid = numbers([v], 1, 99999)[0]
         f = next((f for f in fleet(s, c) if f["id"] == fid), None)
         require(f, "舰船无效")
+        f.pop("tactic", None)
+        f.pop("orbit", None)
+        f.pop("wing", None)
         f["of"] = d
         f["at"] = dst["home"] if dst["home"] in owned(s, d) else owned(s, d)[0]
     elif kind == "图":
@@ -64,14 +72,34 @@ def transfer(s, c, d, token):
 
 def diplomacy(s, orders, offers):
     proposed = set()
-    blocked = set()
+    protected = set(s.get("truces", {})) if frontier.enabled(s) else set()
+    blocked = set(protected)
     accepted = []
+    contracts = []
+    leagues = {}
     for c, seq in orders.items():
         for line in seq:
             op, *a = line.split()
-            if op not in ["盟", "解", "战", "和", "收"]:
+            if op == "联":
+                peers = "".join(a)
+                if (
+                    len(a) == 1
+                    and 2 <= len(peers) < len(s["nations"]) - 1
+                    and c not in peers
+                    and len(set(peers)) == len(peers)
+                    and all(active(s, d) for d in peers)
+                ):
+                    leagues.setdefault("".join(sorted(c + peers)), set()).add(c)
+                else:
+                    emit(s, "invalid", "多国联盟须至少三国且不可包含全场", c, private=c)
+                continue
+            if op not in TREATIES and op not in ("解", "战", "收"):
                 continue
             try:
+                if op == "战" and len(a) == 2 and frontier.enabled(s):
+                    frontier.declare(s, c, *a)
+                    blocked.add(pair(c, a[0]))
+                    continue
                 require(len(a) == 1, "外交参数不符")
                 d = a[0]
                 if op == "收":
@@ -80,19 +108,10 @@ def diplomacy(s, orders, offers):
                         accepted.append(d)
                 else:
                     key = target(s, c, d)
+                    require(key not in protected, "停战保护期内")
                     if op == "解":
                         blocked.add(key)
-                        if key in s["allies"]:
-                            s["allies"].remove(key)
-                            s["streak"].pop(key, None)
-                            emit(
-                                s,
-                                "pact",
-                                f"{c} 主动退出与 {d} 的联盟",
-                                c,
-                                other=d,
-                                relation="退出",
-                            )
+                        withdraw(s, c, d)
                     elif op == "战":
                         blocked.add(key)
                         war(s, c, d)
@@ -108,15 +127,26 @@ def diplomacy(s, orders, offers):
         c, d, give, take = offers[oid]
         try:
             k = target(s, c, d)
-            if give == take and give in ["盟", "和"]:
+            if frontier.commerce(s) and give.startswith("商") and take.startswith("商"):
+                require(k not in blocked, "商约与宣战、解约或停战冲突")
+                contracts.append((c, d, give[1:], take[1:], oid))
+                continue
+            if give == take and give in TREATIES:
                 proposed.update([(give, c, d), (give, d, c)])
                 continue
             require(give != take, "交易物相同")
             copy = deepcopy(s)
+            if frontier.enabled(s) and "和" in (give, take):
+                require(k not in blocked, "交战指令与议和冲突")
+                frontier.demands(copy, c, d, give, take, transfer)
+                s.update(copy)
+                blocked.add(k)
+                continue
             transfer(deepcopy(s), d, c, take)
             transfer(copy, c, d, give)
             transfer(copy, d, c, take)
             s.update(copy)
+            campaign.record_exchange(s, k, give, take)
             emit(
                 s,
                 "trade",
@@ -126,9 +156,27 @@ def diplomacy(s, orders, offers):
                 offer=oid,
                 other=d,
                 relation="交易",
+                donor=c if take == "无" else d if give == "无" else None,
             )
         except Invalid as e:
             emit(s, "invalid", f"交易 {oid} 失败 · {e}", c, private=c + d)
+    for block, supporters in sorted(leagues.items()):
+        keys = {pair(a, b) for a in block for b in block if a < b}
+        if (
+            set(block) != supporters
+            or keys & blocked
+            or any(set(alliance(s, c) or "") - set(block) for c in block)
+        ):
+            continue
+        for g in list(s["allies"]):
+            if set(g) <= set(block):
+                s["allies"].remove(g)
+        for k in keys:
+            s.get("pacts", {}).pop(k, None)
+            if k in s["wars"]:
+                s["wars"].remove(k)
+        s["allies"].append(block)
+        emit(s, "pact", f"{block} 组建多国联盟", block[0], participants=list(block))
     pairs = sorted(
         {(op, pair(c, d)) for op, c, d in proposed if (op, d, c) in proposed}
     )
@@ -138,41 +186,64 @@ def diplomacy(s, orders, offers):
         if k in blocked:
             continue
         if op == "和" and k in s["wars"]:
+            if frontier.enabled(s):
+                frontier.cease(s, k)
+                blocked.add(k)
+                continue
             s["wars"].remove(k)
             emit(s, "pact", f"{c} 与 {d} 停战", c, other=d, relation="停战")
-        if op == "盟" and k not in s["allies"]:
+        if op in ("互", "通", "密") and d not in (alliance(s, c) or ""):
+            if k in s["wars"]:
+                s["wars"].remove(k)
+            if s.setdefault("pacts", {}).get(k) != op:
+                s["pacts"][k] = op
+                emit(
+                    s,
+                    "pact",
+                    f"{c} 与 {d} 缔结{TREATIES[op]}",
+                    c,
+                    private=k if op == "密" else "",
+                    other=d,
+                    relation=TREATIES[op],
+                )
+        if op == "盟" and d not in (alliance(s, c) or ""):
             if alliance(s, c) or alliance(s, d):
                 emit(s, "invalid", f"{c} 与 {d} 结盟失败，已有盟友", c, private=k)
                 continue
             if k in s["wars"]:
                 s["wars"].remove(k)
+            s.get("pacts", {}).pop(k, None)
             s["allies"].append(k)
             emit(s, "pact", f"{c} 与 {d} 缔结正式联盟", c, other=d, relation="结盟")
+
+    for c, d, give, take, oid in contracts:
+        try:
+            frontier.subscribe(s, c, d, give, take, oid)
+        except Invalid as e:
+            emit(s, "invalid", f"商约 {oid} 失败 · {e}", c, private=c + d)
 
 
 def issue(s, c, line, moving):
     op, *a = line.split()
-    if op in ["盟", "解", "战", "和", "收", "待"]:
+    if op in TREATIES or op in ("联", "解", "战", "收", "待"):
         return
     n = s["nations"][c]
 
     def count(*choices):
         require(len(a) in choices, "参数数量不符")
 
-    if op == "进":
-        count(3)
+    if op in ("进", "调"):
+        campaign.dispatch(s, c, op, a, moving)
+    elif op == "守" and s.get("ruleset", 1) >= 8:
+        count(2)
         i = site(s, a[0])
-        j = site(s, a[1])
-        num = numbers(a[2:], 1)[0]
-        require(j in s["stars"][i]["links"], "航道不相连")
         ships = [f for f in fleet(s, c, i) if f["id"] not in moving]
-        require(num <= len(ships), f"{i}星仅余{len(ships)}艘待命")
-        ships.sort(key=lambda f: -f["stats"][2])
-        chosen = ships[:num]
-        cost(n, [0, sum(max(1, 4 - f["stats"][2]) for f in chosen), 0])
-        for f in chosen:
-            moving[f["id"]] = j
-        emit(s, "move", f"{c} 派 {num} 艘舰艇从 {i} 驶向 {j}", c, j, src=i, num=num)
+        require(ships and a[1] in campaign.TACTICS, "没有待命舰船或战术无效")
+        for f in ships:
+            f["tactic"] = a[1]
+        emit(s, "command", f"{c} 驻守 {i} 星 · {len(ships)} 艘 · {a[1]}", c, i, c)
+    elif op in campaign.SPECIAL:
+        campaign.policy(s, c, op, a, moving)
     elif op == "造":
         count(2, 3)
         i = site(s, a[0], c)
@@ -181,6 +252,11 @@ def issue(s, c, line, moving):
         require(name in n["tech"], "没有该蓝图")
         stats = n["tech"][name]
         v = sum(stats)
+        if campaign.modern(s):
+            quota = campaign.navy(s, c)
+            require(
+                num <= quota["room"], f"舰队运力不足，今日最多增建{quota['room']}艘"
+            )
         cost(n, [v * num, 2 * num, max(0, v - 10) * num])
         for _ in range(num):
             new_ship(s, c, i, name, stats)

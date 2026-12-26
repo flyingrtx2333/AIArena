@@ -1,0 +1,494 @@
+import * as T from './three.module.min.js'
+import { warship, shipyard } from './shipyard.js'
+
+const V = (...p) => new T.Vector3(...p)
+const $ = (id) => document.getElementById(id)
+const clamp = T.MathUtils.clamp
+const glow = { transparent: true, blending: T.AdditiveBlending, depthWrite: false }
+const stepTime = 0.24
+const coast = 1.35
+const capacity = (a) => (a.id && a.hp ? 6 + a.stats[1] * 3 : a.hp || 1)
+
+// Archives predating spatial combat only recorded aggregate losses. Illustrate
+// their routes and counts without inventing ship IDs, damage or weapon telemetry.
+function formation(data, x, battle, units) {
+  const tracks = [],
+    steps = 48
+  const groups =
+    battle?.forces ||
+    Object.fromEntries(
+      Object.keys(data.identities)
+        .map((c) => [c, units.filter((f) => f.of === c).length])
+        .filter(([, n]) => n),
+    )
+  const moves = data.visible.filter((e) => e.kind === 'move' && e.at === x.id)
+  for (const [side, [of, count]] of Object.entries(groups).entries()) {
+    const own = units.filter((f) => f.of === of)
+    const arrivals = moves.filter((e) => e.c === of).flatMap((e) => Array(e.num).fill(e.src))
+    for (let i = 0; i < count; i++) {
+      const src = arrivals[i]
+      const p = data.state.stars[src]?.p
+      const angle = p
+        ? Math.atan2(p[2] - x.p[2], p[0] - x.p[0])
+        : (side * 2 * Math.PI) / Object.keys(groups).length + 0.32
+      const path = []
+      for (let t = 0; t <= steps; t++) {
+        const u = t / steps
+        const a = angle + u * (i % 2 ? -0.88 : 1.27) + ((i % 7) - 3) * 0.145
+        const r =
+          (src != null || battle ? 20 - 14 * Math.sin(u * 1.9) : 10 - 1.9 * u) + Math.floor(i / 7) * 1.8
+        path.push([Math.cos(a) * r, 2 + (i % 3) * 0.65, Math.sin(a) * r])
+      }
+      const death =
+        i < (battle?.lost[of] || 0) ? 24 + Math.floor((21 * (i + 1)) / battle.lost[of]) : undefined
+      tracks.push({
+        id: tracks.length + 1,
+        of,
+        stats: own[i]?.stats || own[0]?.stats || [3, 3, 2, 1, 1],
+        path,
+        death,
+        src,
+      })
+    }
+  }
+  return { tracks, steps, shots: [] }
+}
+
+function trail(stage, color) {
+  const geometry = new T.BufferGeometry()
+  const count = 20
+  const xyz = new T.BufferAttribute(new Float32Array(count * 3), 3)
+  const colors = new T.BufferAttribute(new Float32Array(count * 3), 3)
+  for (let i = 0; i < count; i++) {
+    new T.Color(color).multiplyScalar((1 - i / count) ** 2).toArray(colors.array, i * 3)
+  }
+  geometry.setAttribute('position', xyz)
+  geometry.setAttribute('color', colors)
+  const line = new T.Line(geometry, new T.LineBasicMaterial({ ...glow, vertexColors: true }))
+  line.frustumCulled = false
+  stage.add(line)
+  return (sample, tick, opacity) => {
+    line.visible = opacity > 0 && tick > 0
+    if (!line.visible) return
+    line.material.opacity = opacity
+    for (let i = 0; i < count; i++) sample(Math.max(0, tick - i * 0.38)).toArray(xyz.array, i * 3)
+    xyz.needsUpdate = true
+  }
+}
+
+function explosion(stage, halo, camera, position, id) {
+  const flare = halo(stage, 0xff9427, 7.8, 1)
+  const fire = halo(stage, 0xfff1b0, 3.5, 1)
+  const shock = new T.Mesh(
+    new T.RingGeometry(0.96, 1, 64),
+    new T.MeshBasicMaterial({ ...glow, color: 0xffb867, side: T.DoubleSide }),
+  )
+  const debris = new T.BufferGeometry()
+  const xyz = new Float32Array(60 * 3)
+  for (let i = 0; i < 60; i++) {
+    const theta = i * 2.399 + id,
+      y = (i + 0.5) / 30 - 1,
+      r = Math.sqrt(1 - y * y)
+    V(r * Math.cos(theta), y, r * Math.sin(theta))
+      .multiplyScalar(0.5 + ((i * 7) % 11) * 0.13)
+      .toArray(xyz, i * 3)
+  }
+  debris.setAttribute('position', new T.BufferAttribute(xyz, 3))
+  const dust = new T.Points(debris, new T.PointsMaterial({ ...glow, color: 0xffd494, size: 0.095 }))
+  stage.add(shock, dust)
+  for (const o of [flare, fire, shock, dust]) o.position.copy(position)
+  return (p) => {
+    shock.visible = flare.visible = dust.visible = fire.visible = p >= 0 && p < 1.3
+    if (!flare.visible) return
+    shock.quaternion.copy(camera.quaternion)
+    shock.scale.setScalar(0.35 + 3.7 * p)
+    shock.material.opacity = 0.95 * Math.exp(-4.2 * p)
+    dust.scale.setScalar(0.1 + 3.2 * p)
+    dust.material.opacity = Math.exp(-2.1 * p)
+    flare.material.opacity = 2.7 * Math.exp(-4 * p)
+    fire.material.opacity = 3 * Math.exp(-7 * p)
+  }
+}
+
+// A shot is [launch tick, impact tick, firing unit, target unit, applied HP loss].
+// Endpoints are fixed in space, so a missile can land after the shooter dies.
+function weapons(stage, halo, ships, shots, colors) {
+  const up = V(0, 1, 0)
+  const bolts = []
+  const paths = shots.map(([start, end, from, to, damage]) => {
+    const a = ships.get(from),
+      b = ships.get(to)
+    const src = a.sample(start).clone(),
+      dst = b.sample(end).clone()
+    const delta = dst.clone().sub(src)
+    const length = delta.length()
+    const rotation = new T.Quaternion().setFromUnitVectors(up, delta.normalize())
+    b.hits.push({ end, damage })
+    a.fire.push(start)
+    return { start, end, src, dst, rotation, length, color: colors[a.of], damage }
+  })
+  function bolt() {
+    const line = new T.Group()
+    for (const [r, opacity] of [
+      [0.033, 1],
+      [0.085, 0.66],
+      [0.18, 0.16],
+    ]) {
+      line.add(new T.Mesh(new T.CylinderGeometry(r, r, 1, 6), new T.MeshBasicMaterial({ ...glow, opacity })))
+    }
+    stage.add(line)
+    return { line, impact: halo(stage, 0xffb86c, 2.72, 1), pulse: halo(stage, 0xeeeeff, 1.85, 1) }
+  }
+  return (tick) => {
+    let used = 0
+    for (const shot of paths) {
+      const { start, end, src, dst, color, length, rotation, damage } = shot
+      if (tick < start || tick > end + 1.65) continue
+      const { line, impact, pulse } = (bolts[used] ||= bolt())
+      used++
+      const t = clamp((tick - start) / (end - start), 0, 1)
+      const tail = clamp(t - 0.36, 0, 1)
+      pulse.visible = line.visible = t < 1
+      if (line.visible) {
+        for (const layer of line.children.slice(1)) layer.material.color.set(color)
+        line.position.lerpVectors(src, dst, (t + tail) / 2)
+        line.quaternion.copy(rotation)
+        line.scale.y = length * (t - tail)
+        pulse.position.lerpVectors(src, dst, t)
+        pulse.material.color.set(color)
+      }
+      impact.visible = !!damage && tick >= end
+      impact.position.copy(dst)
+      impact.material.opacity = 2.1 * Math.exp(-2 * (tick - end))
+    }
+    for (let i = used; i < bolts.length; i++) {
+      const b = bolts[i]
+      b.line.visible = b.pulse.visible = b.impact.visible = false
+    }
+  }
+}
+
+function milestones(firstShot, cues, losses, run) {
+  const marks = $('salvo-marks')
+  marks.replaceChildren()
+  const ticks = new Map()
+  if (Number.isFinite(firstShot)) ticks.set(firstShot, 'launch')
+  for (const a of losses) ticks.set(a.death || a.exit, 'loss')
+  for (const [tick] of cues) ticks.set(tick, 'order')
+  const times = [...ticks.keys()]
+    .sort((a, b) => a - b)
+    .map((tick) => {
+      // Freeze just after the event so the shot or the explosion is already visible.
+      const at = tick * stepTime + 0.1
+      const dot = document.createElement('i')
+      dot.className = ticks.get(tick)
+      dot.style.left = (100 * at) / run + '%'
+      marks.append(dot)
+      return at
+    })
+  const prev = $('salvo-prev'),
+    next = $('salvo-next')
+  prev.hidden = next.hidden = !times.length
+  return (age) => {
+    const before = times.findLast((t) => t < age - 0.03)
+    const after = times.find((t) => t > age + 0.03)
+    if (prev.disabled !== (before == null)) prev.disabled = before == null
+    if (next.disabled !== (after == null)) next.disabled = after == null
+    return { before, after }
+  }
+}
+
+function liveReport(ships, shots, teams, identities, colors, steps, cues) {
+  const history = []
+  for (const id of teams) {
+    const group = [...ships.values()].filter((a) => a.of === id && a.id)
+    if (group.length)
+      history.push({ time: 0, of: id, text: identities[id].nick + ' · ' + group.length + ' 艘就位' })
+  }
+  const name = (id) => (id ? '舰 ' + String(id).padStart(2, '0') : '星防')
+  for (const [time, src, verb, dst] of cues) {
+    const of = ships.get(src).of
+    history.push({
+      time,
+      of,
+      order: true,
+      text: identities[of].nick + ' ' + name(src) + (verb === '转火' ? ' 转火 ' : ' 后撤 · 依托') + name(dst),
+    })
+  }
+  for (const [, end, src, dst, damage] of shots) {
+    if (!damage) continue
+    const actor = ships.get(src)
+    history.push({
+      time: end,
+      of: actor.of,
+      text: identities[actor.of].nick + ' ' + name(src) + ' → ' + name(dst) + '  −' + damage,
+    })
+  }
+  for (const a of ships.values()) {
+    const who = identities[a.of].nick + (a.id ? ' · ' + a.ship + ' ' + String(a.id).padStart(2, '0') : '')
+    if (a.death || a.exit)
+      history.push({
+        time: a.death || a.exit,
+        of: a.of,
+        critical: true,
+        text: who + (a.exit ? ' 撤出' : a.id ? ' 被击毁' : ' 星防瓦解'),
+      })
+  }
+  const rank = (r) => (r.order ? 2 : r.critical ? 1 : 0)
+  history.sort((a, b) => b.time - a.time || rank(b) - rank(a))
+  let previous, lastStep
+  return (tick) => {
+    const box = $('fire-control')
+    if (!box || (previous === box && lastStep === Math.floor(tick))) return
+    lastStep = Math.floor(tick)
+    previous = box
+    box.hidden = tick >= steps + 3
+    $('after-action').hidden = !box.hidden
+    if (box.hidden) return
+    const log = box.querySelector('.hit-feed')
+    log.replaceChildren()
+    for (const row of history.filter((r) => r.time <= tick).slice(0, 4)) {
+      const line = document.createElement('div')
+      line.style.setProperty('--c', colors[row.of])
+      if (row.critical) line.className = 'critical'
+      if (row.order) line.className = 'order'
+      const time = document.createElement('small')
+      time.textContent = '+' + (row.time * stepTime).toFixed(1) + 's'
+      line.append(time, document.createTextNode(row.text))
+      log.append(line)
+    }
+    for (const row of box.querySelectorAll('[data-track]')) {
+      const a = ships.get(Number(row.dataset.track))
+      row.disabled = !a.obj.visible
+      row.querySelector('b').textContent = a.obj.visible
+        ? a.left + ' / ' + capacity(a)
+        : a.exit
+          ? '已撤离'
+          : '损毁'
+      row.style.setProperty('--hp', a.obj.visible ? (100 * a.left) / capacity(a) + '%' : '0%')
+    }
+  }
+}
+
+export function theatre({ stage, halo, camera, data, x, battle, units, colors, fog }) {
+  const { tracks, shots, steps } = battle?.action || formation(data, x, battle, units)
+  const authentic = !!battle?.action
+  const models = new Map(),
+    ships = new Map()
+  const panel = $('combat-hud')
+  const first = tracks.find((a) => a.src != null) || tracks[0]
+  const entry = first.path[0]
+  const yaw = Math.atan2(entry[2], -entry[0])
+  const run = steps * stepTime + coast
+  const readouts = []
+  const killFeed = tracks
+    .filter((a) => a.death || a.exit)
+    .sort((a, b) => (a.death || a.exit) - (b.death || b.exit))
+  for (const a of tracks) {
+    const points = a.path.map((p) => V(...p))
+    const temp = V()
+    function sample(t) {
+      const i = clamp(Math.floor(t), 0, points.length - 1)
+      return temp.lerpVectors(points[i], points[Math.min(i + 1, points.length - 1)], clamp(t - i, 0, 1))
+    }
+    const tint = colors[a.of]
+    const key = [a.of, ...a.stats].join('/')
+    if (!models.has(key)) models.set(key, a.id ? warship(tint, a.stats, tracks.length <= 16) : shipyard(tint))
+    const obj = models.get(key).clone()
+    obj.scale.multiplyScalar(!a.id ? 0.38 : (tracks.length > 28 ? 0.176 : 0.233) + 0.011 * a.stats[1])
+    obj.rotation.order = 'YXZ'
+    stage.add(obj)
+    const jet = halo(obj, tint, 3, 0.93)
+    jet.position.set(-4.15, 0, 0)
+    jet.visible = !!a.id
+    const end = a.death || a.exit || Infinity
+    const flash = a.death ? explosion(stage, halo, camera, sample(end).clone(), a.id) : null
+    const line = a.id ? trail(stage, tint) : null
+    const shield = new T.Mesh(
+      new T.SphereGeometry(a.id ? 1.39 : 2, 28, 16),
+      new T.ShaderMaterial({
+        ...glow,
+        uniforms: { tint: { value: new T.Color(tint) }, pulse: { value: 0 } },
+        vertexShader: `varying float edge;
+          void main(){
+            vec4 v=modelViewMatrix*vec4(position,1.);
+            edge=1.-max(0.,dot(normalize(normalMatrix*normal),normalize(-v.xyz)));
+            gl_Position=projectionMatrix*v;
+          }`,
+        fragmentShader: `uniform vec3 tint;uniform float pulse;varying float edge;
+          void main(){gl_FragColor=vec4(tint*1.8,pulse*(.04+pow(edge,2.)*1.6));}`,
+      }),
+    )
+    stage.add(shield)
+    ships.set(a.id, { ...a, obj, sample, end, line, flash, shield, jet, hits: [], fire: [] })
+  }
+  const shoot = weapons(stage, halo, ships, shots, colors)
+  const firstShot = shots.reduce((v, s) => Math.min(v, s[0]), Infinity)
+  const teams = Array.from(new Set(tracks.map((t) => t.of)))
+  panel.replaceChildren()
+  for (const ofc of teams) {
+    const group = [...ships.values()].filter((a) => a.of === ofc)
+    const who = data.identities[ofc]
+    const el = document.createElement('div')
+    el.style.setProperty('--c', colors[ofc])
+    el.innerHTML = who.crest + '<div><strong></strong><small></small></div><b></b><i></i>'
+    el.querySelector('strong').textContent = who.nick
+    const tactics = [...new Set(group.filter((a) => a.id).map((a) => a.tactic))].filter(Boolean)
+    const mode = (!fog || ofc === fog) && tactics.length ? ' · ' + tactics.join('/') : ''
+    el.querySelector('small').textContent = who.prefix + mode
+    panel.append(el)
+    const size = group.filter((a) => a.id).length
+    const max = group.reduce((v, a) => v + capacity(a), 0)
+    readouts.push(() => {
+      const count = group.filter((a) => a.id && a.obj.visible).length
+      const hp = group.reduce((v, a) => v + (a.obj.visible ? a.left : 0), 0)
+      const text = size ? count + ' / ' + size : '星防 ' + hp
+      if (el.querySelector('b').textContent !== text) el.querySelector('b').textContent = text
+      el.style.setProperty('--health', (100 * hp) / max + '%')
+    })
+  }
+  const cues = (battle?.action?.cues || []).filter(([, id]) => !fog || ships.get(id).of === fog)
+  const jump = milestones(firstShot, cues, killFeed, run)
+  const report = authentic ? liveReport(ships, shots, teams, data.identities, colors, steps, cues) : null
+  const canvas = $('hull-bars'),
+    ctx = canvas.getContext('2d')
+  let ratio = 0
+  function drawBars(W, H, selected) {
+    if (!ratio || canvas.width !== Math.round(W * ratio) || canvas.height !== Math.round(H * ratio)) {
+      ratio = Math.min(2, devicePixelRatio)
+      canvas.width = Math.round(W * ratio)
+      canvas.height = Math.round(H * ratio)
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+    }
+    ctx.clearRect(0, 0, W, H)
+    for (const a of ships.values()) {
+      if (!a.obj.visible) continue
+      const p = a.obj.position.clone().project(camera)
+      if (Math.abs(p.z) >= 1) continue
+      const x = Math.round(((p.x + 1) * W) / 2),
+        y = Math.round(((1 - p.y) * H) / 2)
+      const size = clamp((H * 1.3) / camera.position.distanceTo(a.obj.position), 10, 72)
+      const w = Math.round(size * 0.84 + 6)
+      const h = y + Math.round(size * (a.id ? 0.84 : 1.45))
+      if (authentic && a.id && (a.cue || (W > 800 && ships.size <= 18))) {
+        const label = String(a.id).padStart(2, '0') + (a.cue ? ' · ' + a.cue : '')
+        ctx.font = '600 11px system-ui'
+        ctx.textAlign = 'center'
+        const width = Math.ceil(ctx.measureText(label).width) + 8
+        ctx.fillStyle = a.cue ? '#98f5df' : '#03121acc'
+        ctx.fillRect(x - width / 2, h + 4, width, 15)
+        ctx.fillStyle = a.cue ? '#081b2b' : colors[a.of]
+        ctx.fillText(label, x, h + 15)
+      }
+      if (selected === a.obj || a.targeted) {
+        ctx.strokeStyle = a.targeted ? '#ffc987' : colors[a.of]
+        ctx.lineWidth = 1.5
+        for (let i = 0; i < 4; i++) {
+          ctx.beginPath()
+          ctx.arc(x, y, size * 1.65, (i * Math.PI) / 2 - 0.24, (i * Math.PI) / 2 + 0.24)
+          ctx.stroke()
+        }
+      }
+      ctx.fillStyle = '#010813d9'
+      ctx.fillRect(x - w / 2 - 1, h - 1, w + 2, 5)
+      ctx.fillStyle = colors[a.of]
+      ctx.fillRect(x - w / 2, h, Math.ceil((w * a.left) / capacity(a)), 3)
+      if (a.hit && authentic) {
+        ctx.font = 'bold 13px system-ui'
+        ctx.textAlign = 'center'
+        ctx.fillStyle = '#ffdaa1'
+        ctx.fillText('−' + a.hit.damage, x, y - size * 0.75 - 5)
+      }
+    }
+  }
+  function show(age) {
+    const t = age / stepTime
+    const bounds = new T.Box3()
+    for (const a of ships.values()) {
+      const { obj, sample, end, shield } = a
+      a.cue = ''
+      a.targeted = false
+      obj.visible = t < end
+      a.flash?.((t - end) * stepTime)
+      a.line?.(sample, Math.min(t, end), clamp(1 - (t - end) * 0.45, 0, 1))
+      if (!obj.visible) {
+        shield.visible = false
+        continue
+      }
+      const q = sample(t + 1.65)
+        .clone()
+        .sub(sample(t - 1.65))
+      obj.position.copy(sample(t))
+      if (a.id) {
+        if (q.length() > 0.001) {
+          obj.rotation.y = Math.atan2(-q.z, q.x)
+          obj.rotation.z = Math.atan2(q.y, Math.hypot(q.x, q.z))
+        }
+        const next = sample(t + 3)
+          .clone()
+          .sub(obj.position)
+        obj.rotation.x =
+          next.length() > 0.01
+            ? clamp(Math.sin(obj.rotation.y - Math.atan2(-next.z, next.x)) * 1.5, -0.57, 0.57)
+            : 0
+        a.jet.material.opacity = 0.79 + 0.2 * Math.cos(t * 3 + a.id)
+      } else obj.rotation.y = t * 0.023
+      a.left = a.hp || 1
+      a.hit = null
+      for (const hit of a.hits) {
+        if (hit.end > t) break
+        a.left -= hit.damage
+        if (t - hit.end < 2.2 && hit.damage) a.hit = hit
+      }
+      shield.visible = !!a.hit
+      if (a.hit) {
+        shield.position.copy(obj.position)
+        shield.material.uniforms.pulse.value = 1.6 * Math.exp(-(t - a.hit.end) * 1.3)
+      }
+      if (a.id || a.fire.some((i) => Math.abs(i - t) < 8) || a.hit) bounds.expandByPoint(obj.position)
+    }
+    report?.(t)
+    shoot(t)
+    for (const update of readouts) update()
+    const event = killFeed.filter((a) => t >= (a.death || a.exit)).at(-1)
+    let message = t >= steps ? '本日结束' : t < firstShot ? (authentic ? '舰队接近' : '编队机动') : '交火中'
+    if (event && t - (event.death || event.exit) < 5) {
+      message =
+        data.identities[event.of].nick +
+        ' · ' +
+        (event.exit ? '撤出战场' : !event.id ? '星防瓦解' : '损失一舰')
+    }
+    for (const [tick, id, verb, dst] of cues) {
+      if (tick > t || t - tick >= 4) continue
+      const a = ships.get(id)
+      a.cue = verb
+      if (verb === '转火') ships.get(dst).targeted = true
+      const target = dst ? '舰 ' + String(dst).padStart(2, '0') : '星防'
+      message = data.identities[a.of].nick + (verb === '转火' ? ' 转火 ' + target : ' · 伤舰后撤')
+    }
+    if (t >= steps + 3) {
+      const claim = data.visible.find((e) => e.kind === 'claim' && e.at === x.id)
+      if (claim) message = data.identities[claim.c].nick + '占领' + x.name
+      else if (
+        authentic &&
+        teams.filter((c) => [...ships.values()].some((a) => a.of === c && a.obj.visible)).length > 1
+      )
+        message = '交战持续至次日'
+      else message = '交战结束'
+    }
+    if ($('salvo-phase').textContent !== message) $('salvo-phase').textContent = message
+    jump(age)
+    $('salvo-time').value = Math.min(1000, Math.round((age / run) * 1000))
+    return bounds
+  }
+  return {
+    show,
+    jump,
+    drawBars,
+    yaw,
+    run,
+    authentic,
+    ship: (id) => ships.get(id)?.obj,
+    objects: [...ships.values()].map((a) => a.obj),
+  }
+}

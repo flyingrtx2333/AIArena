@@ -4,11 +4,13 @@ import re
 from collections import deque
 from copy import deepcopy
 
+import campaign
+import frontier
 from engine import visible
-from orders import issue
-from world import Invalid, fleet, owned, stardate
+from orders import diplomacy, issue
+from world import TREATIES, Invalid, alliance, fleet, order_limit, owned, pact, stardate
 
-HELP = """可选预令：每行用明日或后日加一条军令，连续排期，每日≤8条，仅进造建研探待。例：明日 造 1 1。预令日免议，来信、交战、失地、失效等重议。可加一行 重议 矿<20 或 重议 敌到 5。"""
+HELP = """可选预令：每行用明日或后日加一条军令，连续排期，每日不超当日上限，仅进造建研探编调科治待。例：明日 造 1 1。预令日免议，来信、交战、失地、失效等重议。可加一行 重议 矿<20 或 重议 敌到 5。"""
 
 
 def route(s, c, start, goal):
@@ -24,7 +26,11 @@ def route(s, c, start, goal):
             if j == goal:
                 return path + [j]
             k = s["nations"][c]["known"].get(str(j))
-            if k and k["owner"] in (None, c) and k["turn"] == s["turn"]:
+            if (
+                k
+                and k["turn"] == s["turn"]
+                and (not k["owner"] or pact(s, c, k["owner"]) in ("盟", "通", "密"))
+            ):
                 q.append(path + [j])
     return []
 
@@ -33,17 +39,20 @@ def logistics(s, c):
     n = s["nations"][c]
     m, e, x = n["bank"]
     caps = []
+    room = campaign.navy(s, c)["room"] if campaign.modern(s) else 12
     for name, stats in n["tech"].items():
         v = sum(stats)
-        cap = min(12, m // v, e // 2, x // (v - 10) if v > 10 else 12)
+        cap = min(room, 12, m // v, e // 2, x // (v - 10) if v > 10 else 12)
         caps.append(f"{name}≤{cap}")
     ships = fleet(s, c)
     moves = []
     for i in sorted({f["at"] for f in ships}):
         energy = 0
         costs = []
-        for f in sorted(fleet(s, c, i), key=lambda f: -f["stats"][2]):
-            energy += max(1, 4 - f["stats"][2])
+        for f in sorted(
+            fleet(s, c, i), key=lambda f: (bool(f.get("wing")), -f["stats"][2])
+        ):
+            energy += max(1, 4 - f["stats"][2] - int("跃迁" in n.get("branches", [])))
             if energy > e:
                 break
             costs.append(energy)
@@ -81,19 +90,37 @@ def split(answer, lines, normalize, s, c):
                 malformed = True
         elif line.startswith(("明日", "后日")):
             raw = line[2:].strip(" :：")
-            if not raw or raw.split()[0] not in ("进", "造", "建", "研", "探", "待"):
+            if not raw or raw.split()[0] not in (
+                "进",
+                "造",
+                "建",
+                "研",
+                "探",
+                "编",
+                "调",
+                "科",
+                "治",
+                "待",
+                *(("推", "守") if s.get("ruleset", 1) >= 10 else ()),
+            ):
                 malformed = True
                 continue
             days[int(line.startswith("后日"))].append(normalize(raw, s, c))
         else:
             now.append(line)
     plan = None
-    if days[0] and not malformed and max(map(len, days)) <= 8:
+    if days[0] and not malformed and max(map(len, days)) <= order_limit(s, c):
         plan = {
             "issued": s["turn"] + 1,
             "days": [d for d in days if d],
             "conditions": conditions,
         }
+        if frontier.enabled(s):
+            plan["threats"] = {
+                i: k["ships"]
+                for i, k in s["nations"][c]["known"].items()
+                if k["turn"] == s["turn"]
+            }
         plan["owners"] = {
             str(k): v["owner"]
             for k, v in s["nations"][c]["known"].items()
@@ -108,6 +135,39 @@ def check(s, c, orders):
     return ""
 
 
+def scheduled(s, c):
+    """Compile only explicitly authorized next-day orders using current own intel."""
+    n = s["nations"][c]
+    raw = n["standing"]["days"][0]
+    if s.get("ruleset", 1) < 10:
+        return raw, ""
+    result = []
+    for line in raw:
+        if not line.startswith("推 "):
+            result.append(line)
+            continue
+        cmd = re.fullmatch(r"推 (\d{1,3}) (\d{1,3}) (\d{1,2}) (\d{1,3}) (\S+)", line)
+        if not cmd or cmd[5] not in campaign.TACTICS:
+            return [], "推进预令格式有误"
+        src, dest, count, ceiling = map(int, cmd.groups()[:4])
+        if not 1 <= count <= 12 or len(raw) != 1:
+            return [], "推进须单独授权1至12艘"
+        k = n["known"].get(str(dest), {})
+        if k.get("turn") != s["turn"]:
+            return [], "推进目标情报过期"
+        if s.get("ruleset",1)>=11 and k["owner"]==c:
+            return [], "推进目标已属我方"
+        if sum(v for d, v in k["ships"].items() if d != c) > ceiling:
+            return [], "目标外舰超过授权上限"
+        deficit = count - len(fleet(s, c, src))
+        if deficit > 0:
+            result.append(f"造 {src} {deficit} 标准")
+        result.append(f"进 {src} {dest} {count} {cmd[5]}")
+    if len(result) > order_limit(s, c):
+        return [], "军令额度变化"
+    return result, ""
+
+
 def wake(s, c):
     n = s["nations"][c]
     plan = n.get("standing")
@@ -115,17 +175,55 @@ def wake(s, c):
         return ""
     if plan["issued"] + plan.get("done", 0) != s["turn"]:
         return "计划过期"
+    orders, reason = scheduled(s, c)
+    if reason:
+        return reason
+    rolling = s.get("ruleset", 1) >= 10 and plan.get("delegated")
+    allies = set(c + (alliance(s, c) or ""))
+    route_stars = {
+        a for line in orders if line.startswith("进 ") for a in line.split()[1:3]
+    }
+    if rolling:
+        route_stars.update(
+            line.split()[1]
+            for line in orders
+            if len(line.split()) > 1
+            and line.split()[0] in ("守", "造", "建", "治", "探")
+        )
+        protected = {n["home"], *s["stars"][n["home"]]["links"]}
+        protected.update(int(i) for i in route_stars if i.isdecimal() and len(i) <= 3)
+        protected.update(frontier.mines(s, c))
     for event in s["events"]:
         if not visible(s, c, event):
             continue
         kind = event["kind"]
+        if (
+            rolling
+            and kind == "battle"
+            and event.get("at") not in protected
+            and sum(event.get("lost", {}).values()) < 3
+        ):
+            continue
+        if frontier.planning(s) and kind in ("war", "battle", "pact"):
+            # Public wars outside our coalition and away from the planned route
+            # don't void a standing order. Reinforcements and races still interrupt.
+            parties = {
+                event.get("c"),
+                event.get("other"),
+                *event.get("participants", ()),
+            }
+            if (
+                not parties.intersection(allies)
+                and str(event.get("at")) not in route_stars
+            ):
+                continue
         if (
             kind in ("war", "pact", "fall", "trade", "cede", "battle", "invalid")
             or event.get("old") == c
             or (kind in ("mail", "broadcast") and event["c"] != c)
         ):
             return event["text"][:90]
-    if s["streak"] or s.get("core", {}).get("days"):
+    if s["streak"] or any(v.get("progress") for v in s["nations"].values()):
         return "胜利倒计时"
     for cond in plan["conditions"]:
         if cond.startswith("敌到"):
@@ -141,20 +239,46 @@ def wake(s, c):
                 cond[1] == ">" and value > threshold
             ):
                 return cond
-    for i in [n["home"], *s["stars"][n["home"]]["links"]]:
+    if frontier.enabled(s):
+        if s["turn"] >= s["deadline"] - 3:
+            return "临近最终结算"
+        if any(
+            e["kind"] in ("intel", "attrition") and visible(s, c, e)
+            for e in s["events"]
+        ):
+            return "情报或补给发生变化"
+        for i, k in n["known"].items():
+            if k["turn"] != s["turn"]:
+                continue
+            for d, amount in k["ships"].items():
+                if (
+                    d != c
+                    and not pact(s, c, d)
+                    and amount > plan.get("threats", {}).get(i, {}).get(d, 0)
+                    and (not rolling or int(i) in protected)
+                ):
+                    return "发现敌方增援"
+    # Standing plans include the known garrisons. New arrivals were checked above.
+    perimeter = (
+        []
+        if frontier.planning(s) and "threats" in plan
+        else [n["home"], *s["stars"][n["home"]]["links"]]
+    )
+    for i in perimeter:
         k = n["known"].get(str(i), {})
         if k.get("turn") == s["turn"] and any(
-            d != c and v and "".join(sorted((c, d))) not in s["allies"]
-            for d, v in k["ships"].items()
+            d != c and v and not pact(s, c, d) for d, v in k["ships"].items()
         ):
             return "首都附近出现外舰"
-    for line in plan["days"][0]:
+    for line in orders:
         args = line.split()
-        if args[0] == "进" and len(args) == 4:
+        if args[0] == "进" and len(args) >= 4:
             k = n["known"].get(args[2], {})
             if k.get("owner") not in (None, c, plan.get("owners", {}).get(args[2])):
                 return "进军目标已属他国"
-    return check(s, c, plan["days"][0])
+    if frontier.planning(s) and len(plan["days"][0]) > order_limit(s, c):
+        return "军令额度变化"
+    return check(s, c, orders)
 
 
 def context(s, c, reason):
@@ -176,10 +300,31 @@ def delta(n):
     return "昨日净变(星舰矿能晶)" + " ".join(f"{v:+d}" for v in n["delta"]) + "\n"
 
 
+def rehearsal(s, c, orders):
+    trial = deepcopy(s)
+    if frontier.enabled(s):
+        trial["turn"] += 1
+        # Only model the player's own unilateral diplomacy. Never inspect a rival's orders.
+        declarations = [x for x in orders if x.split()[0] in ("战", "解")]
+        diplomacy(trial, {c: declarations}, {})
+    return trial
+
+
 def preflight(s, c, orders, offers=None):
     """Validate sequentially against own inventory. Trades settle separately."""
-    trial = deepcopy(s)
+    trial = rehearsal(s, c, orders)
     moving, errors = {}, {}
+    if frontier.planning(s):
+        invalid = {
+            e["text"].rsplit(" · ", 1)[0]: e["text"].rsplit(" · ", 1)[-1]
+            for e in trial["events"][len(s["events"]) :]
+            if e["kind"] == "invalid"
+        }
+        errors.update(
+            (i, line_err)
+            for i, line in enumerate(orders)
+            if (line_err := invalid.get(line))
+        )
     for i, line in enumerate(orders):
         try:
             issue(trial, c, line, moving)
@@ -192,7 +337,7 @@ def preflight(s, c, orders, offers=None):
     # errors that cannot be resolved by any pending transfer.
     incoming, outgoing = set(), set()
     for oid, (src, dst, give, take) in (offers or {}).items():
-        if give in ("盟", "和"):
+        if give in TREATIES:
             continue
         if src == c or (dst == c and "收 " + oid in orders):
             incoming.add(take if src == c else give)
@@ -228,8 +373,31 @@ def preflight(s, c, orders, offers=None):
     return errors
 
 
+def needs_correction(s, orders, errors):
+    """Keep the original order in the audit log. Don't pay for a new plan for
+    a blocked secondary action when a meaningful command can still proceed."""
+    if (
+        not frontier.planning(s)
+        or s["streak"]
+        or any(n.get("progress") for n in s["nations"].values())
+        or s["turn"] >= s["deadline"] - 3
+    ):
+        return True
+    if not any(
+        i not in errors
+        and x.split()[0] in ("造", "进", "科", "建", "研", "治", "谍", "调", "编", "探")
+        for i, x in enumerate(orders)
+    ):
+        return True
+    return any(
+        reason not in ("需先渗透", "停战保护期内", "目标必须是已知对方星系")
+        and not reason.endswith("星仅余0艘待命")
+        for reason in errors.values()
+    )
+
+
 def available(s, c, original, errors):
-    trial, moving = deepcopy(s), {}
+    trial, moving = rehearsal(s, c, original), {}
     for i, line in enumerate(original):
         if i not in errors:
             try:
@@ -237,6 +405,8 @@ def available(s, c, original, errors):
             except Invalid:
                 # A pending trade may supply a missing blueprint.
                 continue
+    if frontier.enabled(s):
+        trial["_room"] = campaign.navy(trial, c)["room"]
     trial["ships"] = [f for f in trial["ships"] if f["id"] not in moving]
     return trial
 
@@ -253,7 +423,7 @@ def correction_prompt(s, c, original, errors):
         f"你是{c}国，修复无效军令。扣除保留军令后剩余矿能晶{n['bank']}，己星{owned(s, c)}，舰型{'、'.join(n['tech'])}。\n"
         f"{routes}\n保留军令（勿重复）：{'；'.join(remaining) or '无'}\n"
         "允许：造 星号 艘数（省略舰名即标准舰），进 起点 终点 艘数，探 星号，"
-        "研 新名 攻 防 速 距 探，建 星号 名 矿 能 防，或单独写待放弃该条。\n"
+        "研 新名 攻 防 速 距 探，建 星号 名 矿 能 防(各0至5)。若要放弃该条，只回复一个字「待」。\n"
         f"预检失败：\n{detail}\n仅按顺序回复{len(errors)}行替代军令。不要编号、解释、通信或排期。"
     )
 
@@ -264,11 +434,34 @@ def repair(s, c, original, errors, replacements):
         line == replacements[i] for i, line in enumerate(original) if i not in errors
     ):
         replacements = [replacements[i] for i in errors]
+    # A model may echo preserved orders in a different order during a repair.
+    if len(replacements) > len(errors):
+        replacements = list(replacements)
+        for i, line in enumerate(original):
+            if (
+                i not in errors
+                and line in replacements
+                and len(replacements) > len(errors)
+            ):
+                replacements.remove(line)
     if len(errors) != len(replacements):
         return original
     revised = original.copy()
     for i, line in zip(errors, replacements):
-        if line.split()[0] not in ("进", "造", "研", "建", "探", "待"):
+        if not line.split() or line.split()[0] not in (
+            "进",
+            "造",
+            "研",
+            "建",
+            "探",
+            "编",
+            "调",
+            "科",
+            "治",
+            "谍",
+            "议",
+            "待",
+        ):
             return original
         revised[i] = line
     if preflight(s, c, revised):
@@ -301,7 +494,14 @@ def remember(s, c):
         kind = e.get("relation", e["kind"])
         if kind == "退出" and e["c"] == c:
             kind = "我退出"
+        if kind == "毁约" and e["c"] == c:
+            kind = "我毁约"
+        if e.get("donor"):
+            kind = "援助我" if peer == e["donor"] else "我援助"
         counts[kind] = counts.get(kind, 0) + 1
+        score = n.setdefault("trust", {})
+        change = {"毁约": -4, "退出": -1, "援助我": 2, "交易": 1}.get(kind, 0)
+        score[peer] = max(-10, min(10, score.get(peer, 0) + change))
 
 
 def history(n):
