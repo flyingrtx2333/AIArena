@@ -1,10 +1,11 @@
 """Archived AI games. Human games never enter the scheduler."""
 
 import os
+import time
 from pathlib import Path
 
 from games.arcade import ArcadeManager
-from games.junqi import ai, engine
+from games.junqi import ai, deployment, engine
 from games.junqi.dialogue import dialogue
 from provider import ROOT
 
@@ -23,10 +24,57 @@ class JunqiManager(ArcadeManager):
     player_key = "players"
     summary_keys = ("score", "count", "flags", "revealed", "alive", "ko_turn")
     default_seed = 4
-    new_state = staticmethod(engine.create)
 
     @staticmethod
-    def decide_turn(state, config, **callbacks):
+    def new_state(seed, seats, max_turns):
+        return engine.create(seed, seats, max_turns, deploying=True)
+
+    def _opening(self, state, match):
+        # Only unopened pre-deployment matches need migration. Never mask a replay.
+        if not match["latest"] and "phase" not in state:
+            state.update(
+                self.new_state(match["seed"], state["seats"], state["max_turns"])
+            )
+        return state.get("phase") == "deploy"
+
+    def control(self, body):
+        with self.lock:
+            if body.get("action") == "skip_briefing":
+                if self._briefing and body.get("id") == self.active_id():
+                    self._briefing = None
+                    self.lock.notify_all()
+                return
+            super().control(body)
+            if body.get("action") in ("pause", "select", "new", "resume", "delete"):
+                self._briefing = None
+
+    def _explain_opening(self):
+        # The board has been archived. Let spectators compare the four armies
+        # before the first paid move. Waiting releases the scheduler lock.
+        with self.lock:
+            for topic, remaining in (("mines", 4.8), ("force", 4.8), ("start", 1.15)):
+                if not self._briefing:
+                    break
+                self._briefing = topic
+                while self._briefing and self.status["running"] and remaining > 0:
+                    speed = max(1, self.status["speed"])
+                    now = time.monotonic()
+                    self.lock.wait(timeout=remaining / speed)
+                    remaining -= (time.monotonic() - now) * speed
+            self._briefing = None
+            return self.status["running"]
+
+    def decide_turn(self, state, config, **callbacks):
+        if state.get("phase") == "deploy":
+            started = time.monotonic()
+            decisions = deployment.decide(state, config, **callbacks)
+            # Give even instantaneous local openings one visible deployment beat.
+            with self.lock:
+                duration = 1.45 / max(1, self.status["speed"])
+            time.sleep(max(0, duration - (time.monotonic() - started)))
+            return decisions
+        if not state["turn"] and self._briefing and not self._explain_opening():
+            return {}
         # Pass only the explicitly public commentary to the archived board.
         # Provider streams, responses and diagnostics stay in the owner ledger.
         decisions = ai.decide_turn(state, config, **callbacks)
@@ -34,8 +82,27 @@ class JunqiManager(ArcadeManager):
             row["action"] = (row["action"], row.pop("broadcast"))
         return decisions
 
-    @staticmethod
-    def simulate(state, actions):
+    def simulate(self, state, actions):
+        if state.get("phase") == "deploy":
+            nxt, events = deployment.settle(state, actions)
+            if nxt["phase"] == "deploy":
+                missing = "、".join(
+                    engine.NAMES[s] + "军"
+                    for s, row in actions.items()
+                    if not row["pieces"]
+                )
+                with self.lock:
+                    self.status.update(
+                        running=False, error=f"{missing}布阵失败，请重试布阵"
+                    )
+            else:
+                with self.lock:
+                    if self.status["running"] and not self.status.get("single"):
+                        self._briefing = "mines"
+            return nxt, events
+        if not actions and not state["turn"]:
+            # Pausing the tour does not consume a turn or invoke a model.
+            return state, []
         seat = state["active"]
         move, report = actions[seat]
         nxt, events = engine.step(state, {seat: move})
@@ -46,24 +113,54 @@ class JunqiManager(ArcadeManager):
     def status_payload(self, include_models=True):
         with self.lock:
             data = super().status_payload(include_models)
-            models = self.match_info(data["id"])["config"]["models"]
+            match = self.match_info(data["id"])
+            models = match["config"]["models"]
+            if not match["latest"]:
+                state = super().frame(data["id"], 0)["state"]
+                if self._briefing and state.get("phase") == "play":
+                    data["briefing"] = self._briefing
+                    data["streams"] = {}
+                if self._opening(state, match):
+                    ready = list(deployment.saved(state, models))
+                    failed = []
+                    for seat, row in state.get("pending", {}).items():
+                        if (
+                            not row["pieces"]
+                            and row["model"] == models[seat]
+                            and not data["busy"]
+                        ):
+                            failed.append(seat)
+                    for seat, stream in data["streams"].items():
+                        data["streams"][seat] = dict(stream, turn=0)
+                        if stream["done"]:
+                            (failed if stream.get("failed") else ready).append(seat)
+                    data["deployment"] = {"ready": ready, "failed": failed}
             data["efforts"] = {s: ai.effort_for(m) for s, m in models.items()}
         if data["streams"]:
             speak = dialogue(models)
             for seat, stream in data["streams"].items():
-                data["streams"][seat] = dict(stream, thought=speak(stream["thought"], streaming=True))
+                data["streams"][seat] = dict(
+                    stream, thought=speak(stream["thought"], streaming=True)
+                )
         return data
 
     def frame(self, mid, turn):
         # Apply the same names to old replays without rewriting stored frames.
         with self.lock:
             frame = super().frame(mid, turn)
-            models = self.match_info(mid)["config"]["models"]
-        st = frame["state"]
+            match = self.match_info(mid)
+            models = match["config"]["models"]
+            st = frame["state"]
+            if self._opening(st, match):
+                st.pop("pending", None)
+                st.pop("seed", None)
         for seat, player in st["players"].items():
             if report := player.get("report"):
                 models[seat] = report["model"]
         speak = dialogue(models)
+        for plan in st.get("plans", {}).values():
+            for topic, text in plan.items():
+                plan[topic] = speak(text)
         for row in [*st["players"].values(), *st["log"], *frame["events"]]:
             if report := row.get("report"):
                 report["text"] = speak(report["text"])
@@ -78,21 +175,22 @@ class JunqiManager(ArcadeManager):
             # A seat may change models while paused. Resolve references at the
             # recorded turn, including when the client requests incremental rows.
             history = self.db.execute(
-                "SELECT turn,seat,model FROM calls WHERE match_id=? ORDER BY turn", (mid,)
+                "SELECT seq,seat,model FROM calls WHERE match_id=? ORDER BY seq", (mid,)
             ).fetchall()
         for _, seat, model in reversed(history):
             models[seat] = model
         speak = dialogue(models)
-        by_turn = {row["turn"]: row for row in rows}
-        for turn, seat, model in history:
+        by_seq = {row["seq"]: row for row in rows}
+        for seq, seat, model in history:
             if models[seat] != model:
                 models[seat] = model
                 speak = dialogue(models)
-            if row := by_turn.get(turn):
+            if row := by_seq.get(seq):
                 row["thought"] = speak(row["thought"])
         return rows
 
     def __init__(self):
+        self._briefing = None
         super().__init__(_db_path())
 
     def initial_match(self):
@@ -104,6 +202,11 @@ class JunqiManager(ArcadeManager):
         super().validate_models(models)
 
     def acting_seats(self, state):
+        if not state["turn"]:
+            match = self.match_info(self.active_id())
+            if self._opening(state, match):
+                ready = deployment.saved(state, match["config"]["models"])
+                return [s for s in engine.SEATS if s not in ready]
         return [state["active"]]
 
     @staticmethod

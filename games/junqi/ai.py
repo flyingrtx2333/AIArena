@@ -125,8 +125,10 @@ def prompts(view, menu, speak):
         )
 
     lines = [
-        f"{lineup}。你是{speak(seat)}，队友是{speak(partner)}。"
-        f"己旗{label(board.index(seat + '旗'))}，第{view['turn'] + 1}步。"
+        (
+            f"{lineup}。你是{speak(seat)}，队友是{speak(partner)}。"
+            f"己旗{label(board.index(seat + '旗'))}，第{view['turn'] + 1}步。"
+        )
     ]
     lines.append(
         "对方本部 "
@@ -192,6 +194,19 @@ def describe_move(src, dst, note, view, speak):
     return f"试探{enemy}的暗子。若对手守住这个位置，下次交锋就要格外小心。"
 
 
+def record_usage(row, usage):
+    row.update(
+        input_tokens=usage.get("prompt_tokens"),
+        output_tokens=usage.get("completion_tokens"),
+        reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(
+            "reasoning_tokens"
+        ),
+        cached_tokens=(usage.get("prompt_tokens_details") or {}).get(
+            "cached_tokens", usage.get("prompt_cache_hit_tokens")
+        ),
+    )
+
+
 def decide_turn(state, config, publish=None, on_done=None):
     start = time.monotonic()
     seat = state["active"]
@@ -236,16 +251,7 @@ def decide_turn(state, config, publish=None, on_done=None):
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
             usage = getattr(exc, "usage", None) or usage
             row["failed"] = f"{type(exc).__name__} · 本地接管"
-        row.update(
-            input_tokens=usage.get("prompt_tokens"),
-            output_tokens=usage.get("completion_tokens"),
-            reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(
-                "reasoning_tokens"
-            ),
-            cached_tokens=(usage.get("prompt_tokens_details") or {}).get(
-                "cached_tokens", usage.get("prompt_cache_hit_tokens")
-            ),
-        )
+        record_usage(row, usage)
     elif not row["forced"]:
         row["response"] = action
     src, dst, note = menu[action]

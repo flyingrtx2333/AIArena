@@ -334,7 +334,7 @@ main {
   transform: translateY(-0.55cqw) scale(1.09);
 }
 @media (hover: hover) {
-  .cell.possible:not(.selected):hover .piece {
+  .cell.possible:not(.selected, [data-camp]):hover .piece {
     transform: translateY(-0.4cqw);
   }
 }
@@ -354,7 +354,7 @@ main {
     0 0 0 0.21cqw #075343,
     0 0.22cqw 0.5cqw #6533158c;
 }
-.cell.move:not(.occupied):before {
+.cell.move:not(.occupied, [data-camp]):before {
   content: '';
   z-index: 1;
   width: 17%;
@@ -382,6 +382,55 @@ main {
   background: #c83218;
   border: 0.18cqw solid #fff4cf;
   border-radius: 50%;
+}
+/* Keep the camp above path previews and reserve its own strip when occupied. */
+.cell[data-camp] {
+  --camp-edge: #215b74;
+}
+.cell[data-camp]::before {
+  content: '营';
+  position: absolute;
+  width: 66%;
+  border-radius: 50%;
+  color: #154965;
+  background: #d5f0f6;
+  font: 800 2.48cqw/3.64cqw var(--font);
+  text-align: center;
+  pointer-events: none;
+}
+.cell[data-camp].occupied::before {
+  top: 0;
+  width: 76%;
+  height: 60%;
+  border-radius: 36% 36% 0 0;
+  background: var(--camp-edge);
+  color: white;
+  font: 800 1.84cqw/2.1cqw var(--font);
+}
+.cell[data-camp].occupied .piece {
+  height: 55%;
+  top: 18%;
+  transform: none;
+  border-color: var(--camp-edge);
+  box-shadow:
+    inset 0 0 0 0.12cqw #ffffffc9,
+    0 0 0 0.13cqw var(--camp-edge),
+    0 0.25cqw 0 0.1cqw var(--camp-edge);
+}
+.cell[data-camp].occupied:not(.concealed) .piece {
+  background: linear-gradient(#f1ffff, #bce8ee);
+}
+.cell[data-camp].occupied .piece::before {
+  display: none;
+}
+.cell[data-camp]:is(.selected, .arrived)::after {
+  inset: -2% 0 -4%;
+}
+.cell[data-camp].move:not(.occupied)::after {
+  inset: 5%;
+  background: transparent;
+  border-color: #23b982;
+  box-shadow: 0 0 0 0.16cqw #075343;
 }
 .flight {
   pointer-events: none;
@@ -2497,4 +2546,361 @@ header {
 #sound-error {
   color: #ffc2b5;
   margin-top: 8px;
+}
+
+/* Phase calligraphy sits over the board alone. The smaller turn marker
+   clears the central stations before the next piece leaves its square. */
+#orders {
+  --trim: #e4bd73;
+  position: absolute;
+  z-index: 6;
+  inset: 41% 17% auto;
+  height: 16.8%;
+  pointer-events: none;
+  text-align: center;
+  line-height: 1;
+  color: var(--army);
+  user-select: none;
+  filter: drop-shadow(0 0.6cqw 0.65cqw #0007);
+}
+#orders:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-items: center;
+  gap: 1.2cqw 1.6cqw;
+}
+#orders::before,
+#orders::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  clip-path: polygon(0 0, 100% 0, 94% 50%, 100% 100%, 0 100%, 6% 50%);
+  background: linear-gradient(100deg, #74583a30, var(--trim) 21%, #fff1b9 50%, var(--trim) 79%, #74583a30);
+}
+#orders::after {
+  inset: 0.42cqw 0.35cqw;
+  background:
+    radial-gradient(ellipse at top, #24355c, transparent 75%), linear-gradient(90deg, #162544, #0b1123 21% 79%, #162544);
+}
+#orders strong {
+  font:
+    900 7.1cqw/1.09 'Songti SC',
+    'STSong',
+    'Noto Serif CJK SC',
+    serif;
+  letter-spacing: 0.13em;
+  padding-left: 0.13em;
+  white-space: nowrap;
+  text-shadow:
+    0 0.24cqw 0.12cqw #814719,
+    0 0 2cqw #f5c77942;
+}
+#orders span {
+  margin-left: 36%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--trim));
+}
+#orders span:nth-of-type(2) {
+  transform: rotate(180deg);
+}
+#orders span::after {
+  display: block;
+  content: '';
+  width: 0.85cqw;
+  aspect-ratio: 1;
+  margin-left: auto;
+  background: var(--trim);
+  transform: translateY(-50%) rotate(45deg);
+  outline: 0.12cqw solid var(--trim);
+  outline-offset: 0.25cqw;
+}
+#orders small {
+  grid-column: 1 / -1;
+  font: 600 2.05cqw/1.2 var(--font);
+  letter-spacing: 0.24em;
+  color: #fff0ce;
+  padding-left: 0.24em;
+}
+#orders[data-phase='turn'] {
+  --trim: var(--army);
+  inset: 44.8% 34% auto;
+  height: 9.1%;
+}
+#orders[data-phase='turn']:not([hidden]) {
+  gap: 0.61cqw 1cqw;
+}
+#orders[data-phase='turn'] strong {
+  font: 800 3.35cqw/1.08 var(--font);
+  text-shadow: 0 0.2cqw 0.22cqw #0006;
+}
+#orders[data-phase='turn'] small {
+  font-size: 1.75cqw;
+  color: #f9fafc;
+}
+#orders[data-phase='turn']::after {
+  inset: 0.22cqw 0.16cqw;
+}
+#rail-list .deployed time {
+  color: #74e8cb;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #rail-list .deployed time {
+    animation: order-ready 0.34s ease-out;
+  }
+  @keyframes order-ready {
+    from {
+      opacity: 0.45;
+      transform: translateY(-0.35em);
+    }
+    60% {
+      transform: translateY(0.08em);
+      color: #e2fff6;
+    }
+  }
+}
+
+/* The briefing uses the central nine stations for its key. No piece is covered. */
+#plan-key {
+  position: absolute;
+  z-index: 4;
+  inset: 39.9% 39.5% 41.3%;
+  background: linear-gradient(155deg, #233c72, #101d43);
+  border: 0.24cqw solid #e4ecff;
+  border-radius: 2.25cqw;
+  padding: 1.15cqw;
+  box-shadow:
+    0 0.6cqw 1.5cqw #12285f66,
+    inset 0 0 0 0.22cqw #6076a6;
+}
+#plan-key:not([hidden]) {
+  display: grid;
+  grid-template-rows: 1fr 1fr;
+  gap: 0.7cqw;
+}
+#plan-key button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  cursor: pointer;
+  font-family: var(--font);
+  font-size: 2.83cqw;
+  font-weight: 800;
+  min-height: 0;
+  padding: 0;
+  gap: 1cqw;
+  border-radius: 1.24cqw;
+  color: #c0d0f2;
+  background: transparent;
+}
+#plan-key svg {
+  width: 3.6cqw;
+  height: 3.6cqw;
+  fill: none;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+#plan-key [aria-pressed='true'] {
+  background: linear-gradient(#ffe7a9, #f4bc50);
+  box-shadow: inset 0 0.2cqw #fff7;
+  color: #4c2a05;
+}
+#plan-key [data-layer='force'][aria-pressed='true'] {
+  background: linear-gradient(#aff9fb, #58d5f4);
+  color: #0d335d;
+}
+:is(#field, #rail-list)[data-topic='mines'] {
+  --accent: #ffda83;
+  --accent-ink: #542c06;
+  --accent-edge: #a65609;
+}
+:is(#field, #rail-list)[data-topic='force'] {
+  --accent: #7eedff;
+  --accent-ink: #00375c;
+  --accent-edge: #0777a3;
+}
+#field:is([data-topic='mines'], [data-topic='force']) .cell:not(.marked) .piece,
+#field .cell.marked.subdued .piece {
+  color: #919fbc;
+  background: #edf2fc;
+  border-color: #a5b6d4;
+  box-shadow: 0 0.18cqw #adbfdd;
+  text-shadow: none;
+}
+#field .cell.marked {
+  cursor: pointer;
+}
+#field .cell.marked:not(.subdued) .piece {
+  color: var(--accent-ink);
+  background: linear-gradient(165deg, white -65%, var(--accent) 78%);
+  border-color: var(--accent-edge);
+  box-shadow:
+    0 0.32cqw var(--accent-edge),
+    0 0.6cqw 0.43cqw #202d6660;
+  text-shadow: 0 0.08cqw #fff9;
+  font-weight: 950;
+}
+#field .cell.marked.flag:not(.subdued) .piece {
+  background: linear-gradient(165deg, var(--top), var(--base));
+  color: white;
+  border-color: var(--edge);
+  text-shadow: 0 0.14cqw var(--edge);
+  box-shadow:
+    0 0.32cqw var(--edge),
+    0 0 0 0.23cqw #ffeab2;
+}
+#rail-tabs #leave-plan {
+  margin-left: auto;
+  color: #cfdefb;
+  font-size: 0.92em;
+}
+#rail-tabs #leave-plan::after {
+  content: '›';
+  padding-left: 4px;
+}
+#rail-list[data-topic=''] .plan,
+#rail-list:not([data-topic='']) :is(.read, .swap, .seat-meta time) {
+  display: none;
+}
+#rail-list:not([data-topic='']) article {
+  background: none;
+  box-shadow: none;
+  grid-template-rows: auto minmax(0, 1fr);
+  padding-block: clamp(7px, 1.3vh, 16px);
+  align-items: start;
+  --face: clamp(48px, 4.2vw, 72px);
+}
+#rail-list:not([data-topic='']) article.studying {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tint) 22%, transparent), transparent);
+  box-shadow: inset 3px 0 var(--tint);
+}
+#rail-list:not([data-topic='']) .seat-face {
+  grid-row: 1/3;
+}
+#rail-list:not([data-topic='']) .seat-meta {
+  grid-area: 1/3;
+  align-self: center;
+  font-size: 12px;
+}
+#rail-list .plan {
+  display: block;
+  min-height: 0;
+  grid-area: 2/2/3/4;
+  height: 100%;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  text-align: left;
+  font-weight: 450;
+  font-size: clamp(14px, 1.06vw, 18px);
+  line-height: 1.43;
+  color: #f1f6ff;
+}
+.plan :is(b, span, q) {
+  display: block;
+}
+.plan b {
+  color: var(--accent);
+  font-weight: 750;
+  margin-bottom: 0.16em;
+}
+.plan q {
+  quotes: '「' '」';
+  color: #c8d8ff;
+  font-size: 0.94em;
+  margin-top: 0.24em;
+}
+.plan q::before {
+  content: '自述 ' open-quote;
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #field[data-topic='mines'] .marked .piece {
+    animation: mark-mines 0.38s ease-out;
+  }
+  #field[data-topic='force'] .marked .piece {
+    animation: mark-force 0.38s ease-out;
+  }
+  @keyframes mark-mines {
+    45% {
+      transform: translateY(-0.6cqw) scale(1.08);
+    }
+  }
+  @keyframes mark-force {
+    45% {
+      transform: translateY(-0.6cqw) scale(1.08);
+    }
+  }
+}
+@media (max-width: 1100px), (max-height: 760px) {
+  #rail-list:not([data-topic='']) article {
+    --face: 42px;
+    column-gap: 9px;
+  }
+  #rail-list .plan {
+    font-size: 13px;
+    line-height: 1.34;
+  }
+}
+@media (max-width: 639px) {
+  #rail-tabs {
+    gap: 13px;
+  }
+  #rail-tabs #leave-plan {
+    font-size: 13px;
+  }
+  #rail-list:not([data-topic='']) article {
+    --face: 27px;
+    grid-template-rows: auto auto;
+    padding: 5px 5px 3px 7px;
+    row-gap: 3px;
+  }
+  #rail-list:not([data-topic='']) .seat-meta {
+    display: none;
+  }
+  #rail-list:not([data-topic='']) .seat-name b {
+    grid-area: 1/3;
+    font-size: 11px;
+  }
+  #rail-list:not([data-topic='']) .seat-face {
+    grid-row: 1;
+  }
+  #rail-list:not([data-topic='']) .seat-name strong {
+    align-self: center;
+  }
+  #rail-list .plan {
+    grid-column: 1/-1;
+    height: auto;
+    overflow: visible;
+    font-size: 12px;
+    line-height: 1.22;
+  }
+  #rail-list .plan :is(q, b) {
+    margin-block: 0;
+  }
+  #rail-list:not([data-topic='']) {
+    grid-template-rows: repeat(2, minmax(116px, max-content));
+  }
+}
+@media (max-width: 639px) {
+  body:has(#plan-key:not([hidden])) #playback {
+    position: static;
+  }
+}
+@media (max-width: 639px) and (max-height: 780px) {
+  body[data-mode='watch']:has(#plan-key:not([hidden])) {
+    --size: min(99vw, max(268px, 100svh - 430px));
+    --footer: 46px;
+  }
+  body:has(#plan-key:not([hidden])) #playback {
+    grid-template-rows: 46px;
+  }
+  body:has(#plan-key:not([hidden])) #scrub {
+    display: none;
+  }
 }

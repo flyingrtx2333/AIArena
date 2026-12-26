@@ -27,7 +27,10 @@ async function run() {
   }
   fs.writeFileSync(path.join(tmp, 'profiles'), JSON.stringify({ flyingrtx: fixtures }))
   const isolated = `
-import connections, json, runpy, time
+import connections, json, runpy, threading, time
+barrier = threading.Barrier(4, timeout=5)
+complete = set()
+rejected = set()
 samples = {
     "gpt-6-luna": ("我先抢铁路口，", "逼B回防。C就能从另一侧包抄，但我的侧翼会露出空当。"),
     "gemini-3.5-flash-lite": ("A在试探我。", "我得先封住中线，给D留一条支援通道。"),
@@ -36,7 +39,31 @@ samples = {
 }
 def fake_call(provider, token, payload, publish):
     assert provider == "flyingrtx" and payload["stream"]
+    opening = "同时秘密布阵" in payload["messages"][0]["content"]
+    model = payload["model"]
+    retry_game = opening and model in complete
+    if opening and not retry_game:
+        barrier.wait()
+    elif not opening:
+        assert len(complete) == 4, "move before deployment"
     def chunks():
+        if retry_game:
+            answer = "4" if model in rejected else "1 1-27"
+            rejected.add(model)
+            yield b"data: " + json.dumps({"choices":[{"delta":{"content":answer},"finish_reason":"stop"}]}).encode()
+            return
+        if opening:
+            i = list(samples).index(model)
+            for part in ("正在布阵，", ("两翼先探路。", "先抢中线。", "准备纵深防守。", "选择侧翼突破。")[i]):
+                yield b"data: " + json.dumps({"choices":[{"delta":{"reasoning_content":part}}]}).encode()
+                time.sleep(.74 + .24 * i)
+            complete.add(model)
+            plans = ("我想逼对方绕到右路。|我让军长先探路，司令在后面接应。",
+                     "我在左路留雷，防止对手绕后。|我要用司令抢下中路。",
+                     "我想守住旗前，给回援争取时间。|我把大子留在中路，等对手深入。",
+                     "我得防着敌军沿铁路直扑大本营。|我准备用军长和师长从左路突破。")
+            yield b"data: " + json.dumps({"choices":[{"delta":{"content":f"{i+1}|{plans[i]}"},"finish_reason":"stop"}]}).encode()
+            return
         for part in samples[payload["model"]]:
             yield b"data: " + json.dumps({"choices":[{"delta":{"reasoning_content":part}}]}).encode()
             time.sleep(.8)
@@ -201,13 +228,17 @@ runpy.run_path('server.py',run_name='__main__')
       await desktop.click('#fast')
       assert.equal(await desktop.textContent('#fast'), speed)
     }
-    await desktop.click('.cell.possible')
-    await desktop.waitForSelector('.move')
-    await desktop.hover('.move')
+    assert.equal(await desktop.locator('[data-camp]').count(), 20)
+    await desktop.click('.cell.possible[data-index="0"]')
+    const camp = desktop.locator('[data-camp][data-index="6"]')
+    await camp.hover()
+    assert.equal(await camp.getAttribute('aria-label'), '行营 · 可到达')
     await desktop.waitForSelector('#trail path', { state: 'attached' })
     await shot(desktop, 'selected')
-    await desktop.click('.move')
+    await camp.click()
     await desktop.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('4 /'))
+    assert.match(await camp.getAttribute('aria-label'), /行营内，受保护/)
+    assert.equal(await camp.evaluate((el) => getComputedStyle(el, '::before').content), '"营"')
     await desktop.click('#log [data-turn="2"]')
     await desktop.waitForSelector('#log .traced')
     await desktop.reload()
@@ -353,6 +384,12 @@ runpy.run_path('server.py',run_name='__main__')
     await phone.waitForSelector('#playback:visible')
     assert.equal(await phone.locator('#btn-new:visible').count(), 0)
     await phone.click('#toggle')
+    await phone.waitForSelector('#field[data-topic=mines]')
+    await phone.selectOption('#perspective', 'B')
+    assert.equal(await phone.locator('.marked').count(), 4)
+    assert.equal(await phone.locator('.concealed.marked').count(), 0)
+    assert.equal(await phone.locator('.plan:disabled').count(), 3)
+    await phone.click('#leave-plan')
     await phone.waitForFunction(() => +document.querySelector('#scrub').value > 0)
     // Exercise the real decoder, mixer settings and paused replay in isolation.
     await desktop.addInitScript(() => {
@@ -389,6 +426,21 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(await desktop.locator('#sound-error:visible').count(), 0)
     await desktop.emulateMedia({ reducedMotion: 'no-preference' })
     await desktop.goto(url + '/games/junqi?match=' + completed.id + '&replay')
+    await desktop.waitForSelector('#orders[data-phase=deploy]:visible')
+    assert.equal(await desktop.locator('.concealed').count(), 100)
+    await desktop.waitForSelector('#field[data-topic=mines]')
+    assert.equal(await desktop.locator('.cell.marked').count(), 16)
+    assert.equal(await desktop.locator('.plan q:visible').count(), 0)
+    await desktop.click('#toggle')
+    await desktop.click('[data-layer=force]')
+    assert.equal(await desktop.locator('.cell.marked').count(), 16)
+    await desktop.click('#leave-plan')
+    await desktop.click('#toggle')
+    await desktop.waitForSelector('#orders[data-phase=deploy]:visible')
+    await desktop.waitForSelector('#plan-key:visible')
+    await desktop.click('#leave-plan')
+    await desktop.waitForSelector('#orders[data-phase=start]:visible')
+    assert.equal(await desktop.locator('.concealed').count(), 0)
     await desktop.waitForFunction(() => {
       if (!document.querySelector('.flight')) return false
       document.querySelector('#toggle').click()
@@ -409,13 +461,15 @@ runpy.run_path('server.py',run_name='__main__')
       await desktop
         .locator('#notes-list b')
         .allTextContents()
-        .then((a) => a.map((s) => parseInt(s.split(' ')[1]))),
-      [13, 9, 5, 1],
+        .then((a) => a.map((s) => (s.startsWith('布阵') ? 0 : parseInt(s.split(' ')[1])))),
+      [13, 9, 5, 1, 0],
     )
     await desktop.click('#notes-close')
     await desktop.click('#first')
     await desktop.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('0 /'))
-    assert.deepEqual(await desktop.locator('#rail-list .read p').allTextContents(), Array(4).fill('尚未行动'))
+    for (const summary of await desktop.locator('#rail-list .read p').allTextContents()) {
+      assert.match(summary, /营.*(雷|封旗)/)
+    }
     await desktop.locator('#scrub').press('End')
     await desktop.waitForFunction(() => document.querySelector('#headline').textContent === '和棋')
     await desktop.goto(url + '/games/junqi')
@@ -425,9 +479,50 @@ runpy.run_path('server.py',run_name='__main__')
       await desktop.click('[data-mp="provider"][data-id="flyingrtx"]')
       await desktop.click('[data-mp="pick"][data-key="flyingrtx|' + models[i] + '"]')
     }
+    await control({ action: 'speed', speed: 1 })
     await desktop.fill('#seed', '176')
     await shot(desktop, 'model-picks')
     await desktop.click('#launch')
+    await desktop.waitForSelector('#orders[data-phase=deploy]:visible')
+    assert.equal(await desktop.locator('.concealed').count(), 100)
+    await shot(desktop, 'deployment')
+    await desktop.waitForFunction(() => document.querySelectorAll('#rail-list .receiving').length === 4)
+    await desktop.waitForFunction(() => document.querySelectorAll('#rail-list .deployed').length >= 1)
+    const arranging = await get('status')
+    assert.equal(arranging.matches[0].latest, 0)
+    assert.deepEqual(arranging.streams, {})
+    const masked = (await get('frame?id=' + arranging.id + '&turn=0')).state
+    assert.equal(masked.active, '')
+    assert.equal(masked.pending, undefined)
+    assert.equal(masked.board.filter((p) => p.endsWith('?')).length, 100)
+    await shot(desktop, 'ready-progress')
+    await desktop.waitForSelector('#field[data-topic=mines]')
+    assert.equal(await desktop.locator('.cell.marked.flag').count(), 4)
+    assert.equal(await desktop.locator('.cell.marked:not(.flag)').count(), 12)
+    assert.equal(await desktop.locator('.plan q:visible').count(), 4)
+    assert.match(await desktop.textContent('.plan b'), /左营.*双雷护旗/)
+    await shot(desktop, 'mine-analysis')
+    await desktop.waitForSelector('#field[data-topic=force]')
+    const reviewing = await get('status')
+    assert.equal(reviewing.matches[0].latest, 0)
+    assert.equal(reviewing.matches[0].usage.count, 4)
+    assert.deepEqual(reviewing.streams, {})
+    assert.match(await desktop.textContent('.plan b'), /右翼.*3 枚强子/)
+    assert.equal(await desktop.locator('.cell.marked').count(), 16)
+    await desktop.click('[data-index="9"][data-piece="A司令"]')
+    assert.equal(await desktop.locator('.marked:not(.subdued)').count(), 4)
+    await shot(desktop, 'army-analysis')
+    await desktop.waitForSelector('#orders[data-phase=start]:visible')
+    await shot(desktop, 'start')
+    const initial = (await get('frame?id=' + arranging.id + '&turn=0')).state
+    assert.equal(initial.active, 'A')
+    assert.equal(initial.phase, 'play')
+    assert.match(initial.plans.A.mines, /绕到右路/)
+    assert.doesNotMatch(JSON.stringify(initial), /正在布阵|两翼先探路/)
+    assert.deepEqual(
+      [0, 30, 60, 90].map((i) => initial.board[i].slice(1)),
+      ['师长', '旅长', '工兵', '军长'],
+    )
     const south = '#rail-list [data-side="A"] .read p'
     await desktop.waitForFunction((q) => document.querySelector(q).textContent === '我先抢铁路口，', south)
     assert.deepEqual(await desktop.locator('#rail-list strong').allTextContents(), models)
@@ -442,6 +537,7 @@ runpy.run_path('server.py',run_name='__main__')
       (q) => document.querySelector(q).textContent.includes('我先抢铁路口，逼Gemini回防。混元四就能'),
       south,
     )
+    await desktop.waitForSelector('#orders[data-phase=turn]:visible')
     await desktop.waitForFunction(
       () =>
         document.querySelector('#rail-list [data-side="A"].receiving') && +document.querySelector('#scrub').max === 4,
@@ -453,6 +549,7 @@ runpy.run_path('server.py',run_name='__main__')
     const result = await get('status')
     const id = result.id
     const frame = await get('frame?id=' + id + '&turn=4')
+    assert.equal(frame.state.plans, undefined)
     assert.equal(frame.state.players.A.report.effort, 'high')
     assert.equal(frame.state.players.A.report.source, 'model')
     assert.equal(frame.state.players.A.report.text, '沿铁路试探，防止Gemini反扑。')
@@ -485,6 +582,38 @@ runpy.run_path('server.py',run_name='__main__')
         await shot(page, 'stream-mobile')
       }
     }
+    // Reject an illegal flag swap, then retry only that seat in a mixed match.
+    await desktop.goto(url + '/games/junqi')
+    await desktop.waitForSelector('#playback:visible')
+    assert.equal(
+      await control({
+        action: 'new',
+        seed: 176,
+        models: { A: 'flyingrtx|' + models[0], B: 'local', C: 'local', D: 'local' },
+      }),
+      200,
+    )
+    await desktop.waitForFunction(() => document.querySelector('#toggle').textContent === '重试布阵')
+    const stalled = await get('status')
+    assert.deepEqual(stalled.deployment.ready, ['B', 'C', 'D'])
+    assert.deepEqual(stalled.deployment.failed, ['A'])
+    assert.equal(stalled.matches[0].latest, 0)
+    assert.equal(stalled.running, false)
+    const waiting = (await get('frame?id=' + stalled.id + '&turn=0')).state
+    assert.equal(waiting.pending, undefined)
+    assert.equal(waiting.board.filter((p) => p.endsWith('?')).length, 100)
+    await desktop.click('#toggle')
+    await desktop.waitForSelector('#field[data-topic=mines]')
+    await desktop.click('#toggle')
+    await desktop.waitForFunction(() => document.querySelector('#toggle').textContent === '继续')
+    assert.equal((await get('status')).matches[0].latest, 0)
+    await desktop.waitForSelector('#field[data-topic=mines]')
+    const retried = (await get('calls?id=' + stalled.id)).rows.filter((r) => !r.turn)
+    assert.deepEqual(
+      retried.map((r) => r.seat),
+      ['A', 'B', 'C', 'D', 'A'],
+    )
+    assert.equal(retried.filter((r) => r.failed).length, 1)
     assert.deepEqual(errors, [])
     console.log('Junqi E2E passed')
   } finally {

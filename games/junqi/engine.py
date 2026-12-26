@@ -139,7 +139,7 @@ def destinations(board, src):
 
 
 def moves(state):
-    if state["result"]:
+    if state["result"] or not state["active"]:
         return {}
     board = state["board"]
     return {
@@ -187,15 +187,16 @@ def validate(pieces):
             raise ValueError("炸弹不能放在第一排")
 
 
-def create(seed, seats=SEATS, max_turns=320, *, human=False):
+def create(seed, seats=SEATS, max_turns=320, *, human=False, deploying=False):
     if list(seats) != list(SEATS):
         raise ValueError("四国军棋须有南、西、北、东四席")
     rng = Random(seed)
     board = [""] * len(POINTS)
     for j, seat in enumerate(SEATS):
-        for i, kind in zip(SLOTS, layout(rng)):
+        pieces = ["?"] * len(SLOTS) if deploying else layout(rng)
+        for i, kind in zip(SLOTS, pieces):
             board[j * 30 + i] = seat + kind
-    return {
+    state = {
         "board": board,
         "seats": list(SEATS),
         "active": "A" if human else SEATS[seed % 4],
@@ -217,12 +218,18 @@ def create(seed, seats=SEATS, max_turns=320, *, human=False):
             for s in SEATS
         },
     }
+    if deploying:
+        state.update(seed=seed, phase="deploy", first=state["active"], active="")
+    return state
 
 
 def view(state, seat):
     """Public movement history contains no private ranks, even for lost battles."""
+    # Opening explanations belong to spectators, not the opposing players.
+    visible = state.copy()
+    visible.pop("plans", None)
     return dict(
-        state,
+        visible,
         board=[
             p
             if not p
@@ -300,6 +307,7 @@ def step(state, actions):
         turn=state["turn"] + 1,
         quiet=state["quiet"] + 1,
     )
+    st.pop("plans", None)
     a, d = board[src], board[dst]
     event = {
         "turn": st["turn"],

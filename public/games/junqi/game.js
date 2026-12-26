@@ -1,6 +1,8 @@
 import { localPath } from '/shared/locale.js'
 import { actorName, createCast, identity, portraitCanvas } from './cast.js'
 import { createInsights, effortText } from './insights.js'
+import { createTactics } from './tactics.js'
+import { createPhases } from './phases.js'
 import { createSound } from './sound.js'
 import { createBoard, names, colors, rank } from './board.js'
 import {
@@ -18,6 +20,9 @@ const $ = (id) => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const seats = Object.keys(names)
 const sound = createSound()
+const phases = createPhases($('board'), sound, reduced)
+let replayOpening = false
+let openingUntil = 0
 const picker = createModelPicker()
 const providers = createProvidersModal({
   gameLimit: 256,
@@ -102,6 +107,16 @@ function eventLine(e) {
     </button>`
 }
 const rail = createInsights(switchModel)
+const tactics = createTactics()
+let opening,
+  review = '',
+  replayTopic = '',
+  dismissed = false
+const tour = () => (playing ? replayTopic : following && replayId === null && !dismissed ? status.briefing : '')
+const layer = () => {
+  const topic = review || tour()
+  return !human && opening && (topic === 'force' || topic === 'mines') ? topic : ''
+}
 let showMoves = false
 let canLogin = false
 const stage = createCast($('roster'), render)
@@ -122,11 +137,24 @@ const legend = `<div class="legend">
 
 function phaseText() {
   if (human) return '本地试玩'
-  const label = !following || current.result ? '复盘' : status.running ? '进行中' : current.latest ? '已暂停' : '待开局'
+  if (replayOpening) return '复盘 #' + current.id
+  if (st.phase === 'deploy' && (status.running || status.busy || status.deployment?.failed.length))
+    return '布阵 #' + current.id
+  const label =
+    !following || current.result
+      ? '复盘'
+      : status.running
+        ? '进行中'
+        : current.latest || st.phase === 'play'
+          ? '已暂停'
+          : '待开局'
   return label + ' #' + current.id
 }
 
 function render() {
+  const topic = layer()
+  const deployment = !human && st.phase === 'deploy' && status.deployment
+  const arranging = deployment && (status.running || status.busy || deployment.failed.length || deployment.ready.length)
   const last = st.log[0],
     self = st.active === 'A'
   const hint =
@@ -141,13 +169,17 @@ function render() {
   $('btn-new').hidden = $('btn-providers').hidden = human || status.spectator
   $('btn-login').hidden = human || !canLogin || !status.spectator || replayId !== null
   $('rail-tabs').hidden = human
-  $('rail-list').hidden = human || showMoves
-  $('insights').setAttribute('aria-pressed', !showMoves)
-  $('moves').setAttribute('aria-pressed', showMoves)
-  if (!human) rail.render(st, status, current, following)
+  $('tactics').hidden = human || replayOpening || st.phase === 'deploy' || (!current.latest && !opening)
+  $('tactics').setAttribute('aria-pressed', !!topic)
+  $('leave-plan').hidden = !topic
+  $('leave-plan').textContent = topic && tour() ? (status.spectator && following ? '收起' : '跳过') : '返回'
+  $('rail-list').hidden = human || (showMoves && !topic)
+  $('insights').setAttribute('aria-pressed', !showMoves && !topic)
+  $('moves').setAttribute('aria-pressed', showMoves && !topic)
+  if (!human) rail.render(topic ? opening : st, status, current, following && !topic, replayOpening ? null : opening)
   $('playback').hidden = human
   $('setup').hidden = $('formation').hidden = !setup
-  $('dispatch').hidden = setup || (!human && !showMoves)
+  $('dispatch').hidden = setup || (!human && (!showMoves || !!topic))
   $('fast').textContent = speed + '×'
   $('play').hidden = !human || setup
   $('last').disabled = !last
@@ -156,7 +188,7 @@ function render() {
   $('counter').textContent = setup ? '25 枚棋子' : `${st.turn} / ${limit} 步`
   $('headline').textContent = st.result
     ? st.result.split(' · ')[0]
-    : !human && !current.latest && !status.running
+    : !human && !current.latest && !status.running && st.phase !== 'play'
       ? status.spectator
         ? '等待开局'
         : '选择参战模型'
@@ -165,6 +197,17 @@ function render() {
         : human && self
           ? '轮到你行军'
           : phaseName(st.active) + '行动'
+  if (topic) {
+    $('headline').textContent = topic === 'mines' ? '雷区与军旗' : '主力分布'
+    $('phase').textContent = '开局阵型'
+    $('counter').textContent = topic === 'mines' ? '每军 3 枚地雷' : '司令 · 军长 · 师长'
+  } else if (arranging) {
+    $('headline').textContent = deployment.failed.length && !status.busy ? '布阵未完成' : '四军布阵'
+    $('counter').textContent = '已就绪 ' + deployment.ready.length + ' / 4'
+  } else if (replayOpening) {
+    $('headline').textContent = '四军布阵'
+    $('counter').textContent = '布阵回放'
+  }
   const reason = st.result?.split(' · ')[1]
   $('hint').textContent = !human
     ? status.error ||
@@ -185,7 +228,15 @@ function render() {
             : st.players.A.alive
               ? '等待其他三军行棋'
               : '南军已出局，观战至终局')
-  stage.render(st, seats.map(player), setup, human, $('perspective').value, human ? token : current.id)
+  stage.render(
+    topic ? { ...opening, active: '' } : st,
+    seats.map(player),
+    setup,
+    human,
+    $('perspective').value,
+    human ? token : current.id,
+    arranging ? deployment : null,
+  )
   document.body.dataset.mode = setup ? 'setup' : human ? 'play' : 'watch'
 
   $('log-heading').textContent = last ? '行军记录' : '棋盘图例'
@@ -199,7 +250,15 @@ function render() {
   $('cast-btn').hidden = !setup
   if (human) sound.music(st.result ? 0 : setup ? 0.65 : 1)
   else toolbar()
-  board.draw(st, selected, st.active === 'A' ? legal : {}, human ? 'A' : $('perspective').value, last, setup)
+  board.draw(
+    topic ? opening : st,
+    selected,
+    st.active === 'A' ? legal : {},
+    human ? 'A' : replayOpening ? '?' : $('perspective').value,
+    topic ? null : last,
+    setup,
+  )
+  tactics.draw(opening, topic, $('perspective').value)
   if (setup) {
     for (const button of $('formation').children)
       button.setAttribute('aria-pressed', selected !== null && st.board[selected] === 'A' + button.dataset.rank)
@@ -232,6 +291,7 @@ $('formation').onclick = (e) => {
   render()
 }
 function cell(i) {
+  if (layer()) return tactics.select(i)
   if (!human || busy || st.result || st.active !== 'A') return
   $('notice').hidden = true
   const a = selected
@@ -267,9 +327,16 @@ function animateMove(next, duration) {
   sound.travel(event, map.points, ms)
   return board.animate(event, ms, () => sound.land(next, map.points, human ? 'A' : $('perspective').value))
 }
-function stop() {
+function stop(finished = false) {
   playing = false
   clearTimeout(frameTimer)
+  if (!finished) phases.clear()
+  replayTopic = review = ''
+  openingUntil = 0
+  if (replayOpening) {
+    replayOpening = false
+    render()
+  }
 }
 async function practice(action, data = {}) {
   $('notice').hidden = true
@@ -283,18 +350,17 @@ async function practice(action, data = {}) {
   } catch {}
   setup = result.setup
   legal = result.legal
-  if (action === 'new') {
-    sound.clear()
-    sound.cue('place', 0.75)
-  }
-  if (action === 'start') sound.cue('flag', 0.65)
+  if (action === 'new') sound.clear()
   lastRound = action === 'move' || action === 'continue' ? [st, ...result.frames] : []
   $('last').querySelector('span').textContent = lastRound.length ? '复看本轮' : '查看上步'
   for (const frame of result.frames) {
     const moving = ['move', 'continue'].includes(action)
-    if (moving) await animateMove(frame, 340 / speed)
+    if (moving && !layer()) await animateMove(frame, 340 / speed)
     st = frame
     render()
+    if (action === 'new') phases.deploy(speed, true)
+    if (action === 'start') phases.start(st, speed)
+    if (moving) phases.turn(st, speed)
     if (moving && !reduced.matches && st.active !== 'A') await new Promise((r) => setTimeout(r, 235 / speed))
   }
 }
@@ -320,11 +386,46 @@ $('human').onclick = async () => {
   await replayFrame
   if (!human) guard(openHuman)
 }
+function closeReview() {
+  review = ''
+  if (tour()) {
+    dismissed = true
+    if (playing) finishTour()
+  }
+}
+$('plan-key').onclick = (event) => {
+  const button = event.target.closest('[data-layer]')
+  if (!button || !layer()) return
+  review = button.dataset.layer
+  sound.cue('pick', 0.48, 1.18)
+  render()
+}
+$('tactics').onclick = () =>
+  guard(async () => {
+    if (layer()) return
+    if (playing) stop()
+    if (!opening) opening = (await api('frame?id=' + current.id + '&turn=0')).state
+    showMoves = false
+    review = 'mines'
+    phases.clear()
+    render()
+  })
+$('leave-plan').onclick = () =>
+  guard(async () => {
+    if (tour() && !playing && !status.spectator && following) {
+      await api('control', { action: 'skip_briefing', id: current.id })
+      phases.start(st, status.speed)
+    }
+    closeReview()
+    render()
+  })
 $('insights').onclick = () => {
+  closeReview()
   showMoves = false
   render()
 }
 $('moves').onclick = () => {
+  closeReview()
   showMoves = true
   render()
 }
@@ -395,6 +496,7 @@ $('last').onclick = () =>
         await animateMove(next, 480)
         st = next
         render()
+        phases.turn(st, 1)
       }
     } finally {
       st = saved
@@ -456,14 +558,17 @@ $('guide').onclick = (e) => {
 }
 
 function toolbar() {
-  sound.music(!st.result && (playing || (following && status.running)) ? 1 : 0)
+  const arranging = replayOpening || !!layer() || st.phase === 'deploy'
+  sound.music(!st.result && (playing || (following && (status.running || status.busy))) ? (arranging ? 0.54 : 1) : 0)
   const controllable = following && !status.spectator && !current.result
   $('toggle').textContent = controllable
     ? status.running
       ? '暂停'
-      : st.turn
-        ? '继续'
-        : '开始对局'
+      : st.phase === 'deploy' && status.deployment?.failed.length
+        ? '重试布阵'
+        : st.turn || st.phase === 'play'
+          ? '继续'
+          : '开始对局'
     : playing || (following && status.running)
       ? '暂停'
       : st.turn === current.latest
@@ -492,14 +597,33 @@ async function sync() {
   providers.setProfiles(status.profiles)
   current = status.matches.find((m) => m.id === status.id)
 }
+let previousId, wasRunning
 async function show(turn, animate = false) {
   const [frame] = await Promise.all([api(`frame?id=${current.id}&turn=${turn}`), rail.sync(api, status, current, turn)])
-  if (animate && st && st.turn + 1 === turn) await animateMove(frame.state, 225 / speed)
+  if (previousId !== current.id) {
+    dismissed = false
+    opening = null
+    review = ''
+  }
+  if (!turn && frame.state.phase !== 'deploy') opening = frame.state
+  const entering =
+    frame.state.phase === 'deploy' &&
+    (status.running || status.busy) &&
+    (human || current.id !== previousId || st?.phase !== 'deploy' || !wasRunning)
+  const starting = animate && st?.phase === 'deploy' && frame.state.phase === 'play'
+  const moving = animate && st && st.turn + 1 === turn && !starting
+  const rate = following ? status.speed : speed
+  if (moving && !layer()) await animateMove(frame.state, 225 / rate)
   human = setup = false
   selected = null
   legal = {}
   st = frame.state
+  previousId = current.id
+  wasRunning = status.running || status.busy
   render()
+  if (entering) phases.deploy(rate)
+  if (starting && !tour()) openingUntil = performance.now() + phases.start(st, rate) * 0.82
+  if (animate && st.turn > 0 && !layer()) phases.turn(st, rate)
 }
 async function watch(refresh = true) {
   stop()
@@ -517,8 +641,13 @@ async function control(action, body = {}) {
     $('perspective').value = ''
     showMoves = false
   }
-  await watch()
-  if (action === 'new') sound.cue('flag', 0.65)
+  if (action === 'speed') {
+    await sync()
+    render()
+  } else {
+    if (action === 'play' || action === 'step') wasRunning = false
+    await watch()
+  }
   // Do not wait out an idle poll interval when the first tokens arrive.
   if (status.running) {
     clearTimeout(pollTimer)
@@ -536,8 +665,11 @@ async function seek(turn, live = false, animate = false) {
     await show(Math.max(0, Math.min(turn, current.latest)), animate)
   })
 }
+let finishTour
 function play() {
+  const fromReview = !!review
   stop()
+  if (fromReview) render()
   playing = true
   $('phase').textContent = phaseText()
   toolbar()
@@ -547,7 +679,7 @@ function play() {
       replayFrame = guard(async () => {
         if (st.turn < current.latest) await show(st.turn + 1, true)
         if (st.turn >= current.latest) {
-          stop()
+          stop(true)
           toolbar()
         }
       })
@@ -556,19 +688,48 @@ function play() {
     }
     if (playing) frameTimer = setTimeout(tick, 660 / speed)
   }
-  frameTimer = setTimeout(tick, 600 / speed)
+  if (!fromReview && st.turn === 0 && st.phase === 'play') {
+    replayOpening = true
+    render()
+    finishTour = () => {
+      clearTimeout(frameTimer)
+      review = replayTopic = ''
+      render()
+      frameTimer = setTimeout(tick, phases.start(st, speed))
+    }
+    const section = (topic, next) => {
+      replayTopic = topic
+      render()
+      frameTimer = setTimeout(next, 4800 / Math.max(1, speed))
+    }
+    frameTimer = setTimeout(() => {
+      replayOpening = false
+      section('mines', () => section('force', finishTour))
+    }, phases.deploy(speed))
+  } else frameTimer = setTimeout(tick, 600 / speed)
 }
 $('toggle').onclick = async () => {
   if (playing) {
+    const topic = layer()
     stop()
     sound.clear()
-    toolbar()
+    review = topic
+    render()
     return
   }
   await replayFrame
   return guard(async () => {
-    if (following && !status.spectator && !current.result) return control(status.running ? 'pause' : 'play')
+    if (following && !status.spectator && !current.result) {
+      const hold = status.running && layer()
+      await control(status.running ? 'pause' : 'play')
+      if (hold) {
+        review = hold
+        render()
+      }
+      return
+    }
     if (following && status.running) {
+      review = layer()
       following = false
       render()
       return
@@ -670,7 +831,7 @@ function picks() {
     .join('')
   stage.preview($('picks'))
   $('cost').textContent = Object.values(choices).some((m) => m !== 'local')
-    ? '云模型按步调用，可能产生 API 费用。'
+    ? '每个云模型席位布阵时调用一次，之后按步调用，可能产生 API 费用。'
     : '全部使用本地电脑'
 }
 $('btn-new').onclick = () =>
@@ -744,9 +905,35 @@ async function poll() {
           stop()
           following = true
           await show(current.latest)
-        } else if (following && current.latest !== st.turn) await show(current.latest, true)
-        else if (!playing) {
+        } else if (following && st.phase === 'deploy' && (!status.deployment || (previous.busy && !status.busy))) {
+          // Deployment replaces frame zero; the move counter has not advanced.
+          await show(0, true)
+        } else if (
+          following &&
+          !dismissed &&
+          status.briefing !== previous.briefing &&
+          st.phase === 'play' &&
+          !st.turn
+        ) {
+          if (status.briefing === 'start') {
+            review = ''
+            openingUntil = performance.now() + phases.start(st, status.speed) * 0.82
+          }
+          if (status.briefing === 'force') sound.cue('pick', 0.5, 1.14)
+          render()
+        } else if (following && current.latest !== st.turn && performance.now() >= openingUntil) {
+          // A very quick local move can arrive while the opening is still on
+          // screen. Play through short gaps, but jump to live after a long absence.
+          await show(current.latest - st.turn <= 3 ? st.turn + 1 : current.latest, true)
+        } else if (!playing) {
+          if (following && st.phase === 'deploy') {
+            if (!previous.running && status.running) phases.deploy(status.speed)
+            const ready = status.deployment?.ready || []
+            const arrivals = ready.filter((s) => !previous.deployment?.ready.includes(s))
+            if (arrivals.length && ready.length < 4) phases.ready(arrivals[0], ready.length)
+          }
           if (
+            JSON.stringify(previous.deployment) !== JSON.stringify(status.deployment) ||
             current.latest !== old.latest ||
             previous.running !== status.running ||
             previous.busy !== status.busy ||
@@ -755,7 +942,7 @@ async function poll() {
             seats.some((s) => current.config.models[s] !== old.config.models[s])
           )
             render()
-          else rail.render(st, status, current, following)
+          else if (!layer()) rail.render(st, status, current, following, opening)
         }
       })
       await refreshing
@@ -763,7 +950,10 @@ async function poll() {
     }
   }
   const streaming = !human && following && status?.busy && status.ownerView
-  pollTimer = setTimeout(poll, streaming ? 200 : !human && status?.running ? 360 : 1200)
+  const behind =
+    !document.hidden && !human && following && current?.latest > st?.turn && performance.now() >= openingUntil
+  const interval = streaming ? 200 : !human && status?.running ? Math.min(360, 580 / status.speed) : 1200
+  pollTimer = setTimeout(poll, behind ? 75 : interval)
 }
 guard(async () => {
   ;[map] = await Promise.all([api('map'), sync()])

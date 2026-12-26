@@ -82,6 +82,14 @@
     <main>
       <div id="viewport">
         <section id="board" aria-label="四国军棋棋盘">
+          <div id="plan-key" role="group" aria-label="开局战术标注" hidden>
+            <button data-layer="mines" aria-pressed="true">
+              <svg viewBox="0 0 24 24"><path d="M3 16h18v4H3zM5 16a7 7 0 1 1 14 0M12 9V3m-7 8L2 8m17 3 3-3M10 3h4"/></svg>雷区
+            </button>
+            <button data-layer="force" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><path d="m3 4 9 5 9-5v5l-9 5-9-5zM3 14l9 5 9-5"/></svg>主力
+            </button>
+          </div>
           <div id="roster" aria-label="四军战况"></div>
           <div id="field">
             <svg id="network" viewBox="-850 -850 1700 1700" aria-hidden="true"></svg>
@@ -155,7 +163,9 @@
         </div>
         <div id="rail-tabs" hidden>
           <button id="insights" aria-pressed="true" aria-controls="rail-list">AI 思考</button>
+          <button id="tactics" aria-pressed="false" aria-controls="rail-list plan-key" hidden>布阵解读</button>
           <button id="moves" aria-pressed="false" aria-controls="dispatch">行军记录</button>
+          <button id="leave-plan" hidden>跳过</button>
         </div>
         <section id="rail-list" aria-label="四军思考" hidden></section>
         <section id="dispatch" hidden>

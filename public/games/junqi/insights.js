@@ -1,5 +1,6 @@
 import { brandSvg } from '../../logos.js'
 import { names } from './board.js'
+import { readOpening } from './tactics.js'
 import { actorName, identity, portraitCanvas } from './cast.js'
 import { escHtml as esc, describeModel, shortModelName } from '/shared/providers-modal.js'
 
@@ -65,7 +66,7 @@ export function createInsights(changeModel) {
       calls = []
       $('notes').close()
     }
-    if (!status.ownerView || !turn || seen >= turn) return
+    if (!status.ownerView || (seen >= turn && calls.length >= match.usage.count)) return
     const result = await api(`calls?id=${match.id}&after=${after}`)
     if (key !== next) return
     calls.push(...result.rows)
@@ -74,7 +75,7 @@ export function createInsights(changeModel) {
   }
 
   function info(s) {
-    const { st, status, match, following } = data
+    const { st, status, match, following, opening } = data
     const p = st.players[s]
     const live = following && st.turn === match.latest && !st.result
     const event = st.log.find((e) => e.seat === s)
@@ -82,38 +83,80 @@ export function createInsights(changeModel) {
     const report = p.report
     const call = rows.at(-1)
     const model = live ? match.config.models[s] : report?.model || call?.model || match.config.models[s]
-    const thinking = live && status.busy && st.active === s
-    const stream = thinking && status.streams?.[s]
-    const pending = stream && stream.turn === st.turn + 1
-    const updated = report?.turn || event?.turn || call?.turn
+    const deployment = live && st.phase === 'deploy' && status.deployment
+    const ready = deployment && deployment.ready.includes(s)
+    const retry = deployment && deployment.failed.includes(s)
+    const thinking = live && status.busy && !status.briefing && (deployment ? !ready && !retry : st.active === s)
+    const stream = (thinking || deployment) && status.streams?.[s]
+    const pending = stream && stream.turn === (deployment ? 0 : st.turn + 1)
+    const updated = report?.turn ?? event?.turn ?? call?.turn
     const latest = call?.turn === updated && call?.model === model ? call : null
     const first = pending ? streamText(stream.thought) : ''
     const saved =
       live && (pending || model !== report?.model)
         ? status.efforts?.[s]
         : report?.effort || (live ? status.efforts?.[s] : null)
-    const failed = !thinking && !!(latest?.failed || (report?.model === model && report?.source === 'fallback'))
+    const failed = deployment
+      ? retry
+      : !thinking && !!(latest?.failed || (report?.model === model && report?.source === 'fallback'))
     let text = latest?.thought || report?.text || (event ? route(event) : '')
     if (failed && report?.text) text = report.text
-    if (pending) text = first || '正在评估走法…'
+    if (deployment) {
+      text =
+        first ||
+        (retry
+          ? '布阵未通过，等待重试'
+          : ready
+            ? latest?.thought || '阵型已锁定'
+            : thinking
+              ? '正在推演阵型…'
+              : '等待布阵')
+    } else if (pending) text = first || '正在评估走法…'
     else if (live && (report || call) && (report || call).model !== model) text = '模型已更换，等待行动'
     else if (!text) text = !match.latest ? (s === st.active ? '首手' : '待命') : '尚未行动'
-    const stamp = !p.alive
-      ? '已出局'
-      : thinking
-        ? stream?.done
-          ? '已决策'
-          : '思考中'
-        : failed
-          ? '本地接管'
-          : updated
-            ? '第 ' +
-              updated +
-              ' 步' +
-              (latest?.seconds && model !== 'local' ? ' · ' + Number(latest.seconds).toFixed(1) + 's' : '')
+    if (!deployment && !pending && report?.turn === 0 && report.model === model) {
+      const visible = !$('perspective').value || $('perspective').value === s
+      if (!visible) text = '暗棋视角 · 阵型隐藏'
+      else if (!opening) text = '等待行军'
+      else if (!latest?.thought || model === 'local') {
+        const defense = readOpening(opening, s, 'mines')
+        const attack = readOpening(opening, s, 'force')
+        if (defense && attack) {
+          const goals = [defense.intent, attack.intent].filter(Boolean)
+          text = goals.length
+            ? '自述「' + goals.join(' ') + '」'
+            : defense.title + '。' + attack.title + '。' + attack.reason
+        }
+      }
+    }
+    const stamp = deployment
+      ? ready
+        ? '已就绪'
+        : retry
+          ? '待重试'
+          : thinking
+            ? '布阵中'
             : ''
+      : !p.alive
+        ? '已出局'
+        : thinking
+          ? stream?.done
+            ? '已决策'
+            : '思考中'
+          : failed
+            ? '本地接管'
+            : updated
+              ? '第 ' +
+                updated +
+                ' 步' +
+                (latest?.seconds && model !== 'local' ? ' · ' + Number(latest.seconds).toFixed(1) + 's' : '')
+              : updated === 0
+                ? '已布阵'
+                : ''
     return {
       model,
+      thinking,
+      ready,
       rows,
       report,
       pending,
@@ -124,11 +167,11 @@ export function createInsights(changeModel) {
     }
   }
 
-  function render(st, status, match, following) {
-    data = { st, status, match, following }
+  function render(st, status, match, following, opening) {
+    data = { st, status, match, following, opening }
     for (const [i, s] of seats.entries()) {
       const el = list.children[i]
-      const { model, pending, text, stamp, effort, failed } = info(s)
+      const { model, pending, text, stamp, effort, failed, thinking, ready } = info(s)
       models[s] = model
       const id = identity(s, model, status.models[model])
       const name =
@@ -145,10 +188,11 @@ export function createInsights(changeModel) {
         title.textContent = name
         title.title = name
       }
-      const active = s === st.active && !st.result
+      const active = thinking || (s === st.active && !st.result)
+      el.classList.toggle('deployed', !!ready)
       el.classList.toggle('acting', active)
       el.classList.toggle('out', !st.players[s].alive)
-      el.classList.toggle('receiving', !!pending)
+      el.classList.toggle('receiving', !!pending && !!thinking)
       el.classList.toggle('failed', !!failed)
       el.classList.toggle('won', !!st.winner?.split(',').includes(s))
       el.querySelector('.seat-meta span').textContent = effort
@@ -182,11 +226,11 @@ export function createInsights(changeModel) {
       }
     }
     records.sort((a, b) => b[0] - a[0])
-    if (pending) records.unshift([data.st.turn + 1, text, model])
+    if (pending) records.unshift([data.st.phase === 'deploy' ? 0 : data.st.turn + 1, text, model])
     const html = records
       .map(
         ([turn, body, model]) =>
-          `<section><b>第 ${turn} 步 ${esc(model && model !== 'local' ? shortModelName(model.split('|').at(-1)) : model === 'local' ? '本地策略' : '')}</b><p>${esc(body)}</p></section>`,
+          `<section><b>${turn ? '第 ' + turn + ' 步' : '布阵'} ${esc(model && model !== 'local' ? shortModelName(model.split('|').at(-1)) : model === 'local' ? '本地策略' : '')}</b><p>${esc(body)}</p></section>`,
       )
       .join('')
     if (!dialog.open || dialog.dataset.side !== s) {

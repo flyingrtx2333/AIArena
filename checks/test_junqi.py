@@ -2,10 +2,12 @@
 
 import copy
 import json
+import threading
 import unittest
+from typing import ClassVar
 from unittest.mock import patch
 
-from games.junqi import ai, practice
+from games.junqi import ai, deployment, practice
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
 
@@ -153,8 +155,101 @@ class Rules(unittest.TestCase):
                 g.step(st, {"A": move})
 
 
+class Deployment(unittest.TestCase):
+    def test_formations_and_swaps(self):
+        for number, (_, code) in enumerate(deployment.FORMATIONS, 1):
+            self.assertEqual(deployment.parse(str(number)), deployment.parse(code))
+            g.validate(deployment.parse(f"{number} 1-5 27-29｜我先试探。"))
+        for invalid in ("1 27-1", "2 30-1", "1 7-8", "工旗", "", "5", "1 1-6"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                deployment.parse(invalid)
+
+    def test_parallel_same_model_and_retry(self):
+        st = g.create(5, deploying=True)
+        self.assertFalse(g.moves(st))
+        self.assertFalse(st["active"])
+        cfg = {"models": dict.fromkeys(g.SEATS, "test|mock")}
+        barrier = threading.Barrier(4, timeout=3)
+        published = {}
+
+        def submit(*args, messages):
+            barrier.wait()
+            args[-1]("私有分析")
+            text = messages[1]["content"]
+            return ("错误" if "你是西军" in text else "3|我先稳住防线"), {
+                "_thought": "私有分析",
+                "prompt_tokens": 54,
+            }
+
+        def run(state):
+            decisions = deployment.decide(state, cfg, publish=published.__setitem__)
+            return deployment.settle(
+                state, {s: d["action"] for s, d in decisions.items()}
+            )[0], decisions
+
+        with (
+            patch.object(ai.connections, "chat", side_effect=submit) as chat,
+            patch.object(ai.connections, "token_for", return_value=""),
+            patch.object(
+                ai.connections, "settings", return_value={"mode": "off", "budget": 512}
+            ),
+        ):
+            waiting, rows = run(st)
+            self.assertEqual(len(published), 4)
+            self.assertEqual(waiting["phase"], "deploy")
+            self.assertEqual(waiting["board"], st["board"])
+            self.assertEqual(rows["B"]["input_tokens"], 54)
+            self.assertTrue(rows["B"]["failed"])
+            self.assertEqual(
+                list(deployment.saved(waiting, cfg["models"])), list("ACD")
+            )
+            chat.side_effect = None
+            chat.return_value = ("4", {})
+            opened, retried = run(waiting)
+            self.assertEqual(list(retried), ["B"])
+            self.assertEqual(chat.call_count, 5)
+        self.assertEqual(
+            (opened["phase"], opened["active"], opened["turn"]), ("play", "B", 0)
+        )
+        self.assertEqual(opened["board"][30], "B军长")
+        self.assertTrue(g.moves(opened))
+        self.assertNotIn("pending", opened)
+        self.assertNotIn("私有分析", json.dumps(opened, ensure_ascii=False))
+        self.assertEqual(sum(p.endswith("?") for p in g.view(opened, "A")["board"]), 75)
+
+    def test_spectator_intent_is_separate_from_moves_and_hidden_views(self):
+        st = g.create(0, deploying=True)
+        plans = deployment._intent("4｜我想守住铁路口。｜由军长打开左路。")
+        self.assertEqual(plans["force"], "由军长打开左路。")
+        for reply in ("1|只有一句", "1|<b>注入|1-5", "2|信息|说明|更多", "3"):
+            self.assertEqual(deployment._intent(reply), {})
+        actions = {
+            s: {
+                "model": "test|mock",
+                "pieces": deployment.parse("4 27-29"),
+                "effort": "low",
+                "intent": plans,
+            }
+            for s in g.SEATS
+        }
+        opened, _ = deployment.settle(st, actions)
+        self.assertEqual(opened["plans"]["A"], plans)
+        self.assertNotIn("plans", g.view(opened, "A"))
+        moved, _ = g.step(opened, {"A": ai.best_move(opened)})
+        self.assertNotIn("plans", moved)
+        self.assertEqual(opened["plans"]["A"], plans)
+
+    def test_local_opening_preserves_seed(self):
+        cfg = {"models": dict.fromkeys(g.SEATS, "local")}
+        st = g.create(176, deploying=True)
+        with patch.object(ai.connections, "chat", side_effect=AssertionError):
+            rows = deployment.decide(st, cfg)
+        opened, _ = deployment.settle(st, {s: d["action"] for s, d in rows.items()})
+        self.assertEqual(opened["board"], g.create(176)["board"])
+
+
 class Dialogue(unittest.TestCase):
-    models = {
+    models: ClassVar = {
         "A": "openai|gpt-6-luna",
         "B": "gemini|models/gemini-3.5-flash-lite",
         "C": "fly|tencent_tokenhub:hy4-flash",
@@ -170,12 +265,17 @@ class Dialogue(unittest.TestCase):
         self.assertEqual(speak("候选A-J，第A项和B项。"), "候选1至10，第1项和2项。")
         self.assertEqual(speak("1", streaming=True), "")
         self.assertEqual(speak("10｜对付D，留意B。"), "对付蓝色大肥鱼，留意Gemini。")
-        self.assertEqual(speak("AI、API、GPT、GLM-5.4、HY4、Qwen"), "AI、API、GPT、智谱、混元四、千问")
+        self.assertEqual(
+            speak("AI、API、GPT、GLM-5.4、HY4、Qwen"),
+            "AI、API、GPT、智谱、混元四、千问",
+        )
 
     def test_duplicates_use_werewolf_names(self):
         speak = dialogue(dict.fromkeys(g.SEATS, self.models["D"]))
         self.assertEqual(speak("ABCD"), "蓝色大肥鱼、蓝色小肥鱼、蓝色胖头鱼、蓝色河豚")
-        self.assertEqual(speak("A守旗，我和D推进。"), "蓝色大肥鱼守旗，我和蓝色河豚推进。")
+        self.assertEqual(
+            speak("A守旗，我和D推进。"), "蓝色大肥鱼守旗，我和蓝色河豚推进。"
+        )
 
     def test_numbered_prompt_and_actual_move_agree(self):
         st = g.create(0)
@@ -187,11 +287,15 @@ class Dialogue(unittest.TestCase):
         self.assertNotRegex(prompt, r"(?<![A-Za-z])[A-J]+(?![A-Za-z])")
         with (
             patch.object(ai.connections, "token_for", return_value=""),
-            patch.object(ai.connections, "chat", return_value=("2｜我去拦住D，掩护C。", {})),
+            patch.object(
+                ai.connections, "chat", return_value=("2｜我去拦住D，掩护C。", {})
+            ),
         ):
             decision = ai.decide_turn(st, {"models": self.models})["A"]
         self.assertEqual(tuple(decision["action"]), menu["B"][:2])
-        self.assertEqual(decision["broadcast"]["text"], "我去拦住蓝色大肥鱼，掩护混元四。")
+        self.assertEqual(
+            decision["broadcast"]["text"], "我去拦住蓝色大肥鱼，掩护混元四。"
+        )
         self.assertEqual(decision["response"], "2｜我去拦住D，掩护C。")
 
 

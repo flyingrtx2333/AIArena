@@ -29,7 +29,7 @@ export function createBoard(map, onCell) {
       glyph = `<circle r="42" fill="#d6e3fc" stroke="#677da7" stroke-width="4"/><circle r="34" fill="url(#inlay)" stroke="#96aada" stroke-width="3"/><path fill="#fff8ce" d="M0 -31 6 -9 18 -18 9 -6 31 0 9 6 18 18 6 9 0 31 -6 9 -18 18 -9 6 -31 0 -9 -6 -18 -18 -6 -9Z"/><path d="M0-10 10 0 0 10-10 0Z" fill="#2563eb"/>`
     if (map.camps.includes(i))
       glyph =
-        '<circle r="36" stroke="#7294bf" fill="#f8fbff" stroke-width="3"/><circle r="30" stroke="#c3d1f0" fill="#e3ecfc" stroke-width="2"/><text>营</text>'
+        '<circle r="41" stroke="#28617a" fill="#f5feff" stroke-width="4"/><circle r="34" stroke="#8cbfcf" fill="#d5f0f6" stroke-width="2"/>'
     if (map.bases.includes(i))
       glyph = '<path d="M-40 30V-15L0-36 40-15V30Z" stroke="#7190ba" fill="#e7f4ff" stroke-width="4"/><text>本</text>'
     return `<g transform="translate(${x} ${y})">${glyph}</g>`
@@ -69,6 +69,8 @@ export function createBoard(map, onCell) {
     el.style.left = ((x + 8.5) / 17) * 100 + '%'
     el.style.top = ((y + 8.5) / 17) * 100 + '%'
     el.dataset.index = i
+    // The camp belongs to the square, never to a travelling piece.
+    if (map.camps.includes(i)) el.dataset.camp = ''
     el.onclick = () => onCell(i)
     el.onpointerenter = (e) => {
       if (e.pointerType === 'mouse') preview(i)
@@ -95,11 +97,15 @@ export function createBoard(map, onCell) {
       let p = st.board[i]
       if (p && seat && p[0] !== seat && !(p.slice(1) === '旗' && st.players[p[0]].revealed)) p = p[0] + '?'
       const hidden = p.endsWith('?')
-      const role = map.camps.includes(i) ? '行营' : map.bases.includes(i) ? '大本营' : ''
+      const camp = el.hasAttribute('data-camp')
+      const role = camp ? '行营' : map.bases.includes(i) ? '大本营' : ''
       const mark = !!legal[selected]?.[i],
         mine = seat === 'A' && p[0] === 'A'
       const can = mark || (mine && (setup || !!legal[i]))
-      const label = (p ? names[p[0]] + '军' + rank(p) : role || '空位') + (mark ? (p ? ' · 可进攻' : ' · 可到达') : '')
+      const label =
+        (p ? names[p[0]] + '军' + rank(p) : role || '空位') +
+        (camp && p ? ' · 行营内，受保护' : '') +
+        (mark ? (p ? ' · 可进攻' : ' · 可到达') : '')
       el.setAttribute('aria-label', label)
       el.setAttribute('aria-pressed', selected === i)
       el.title = label

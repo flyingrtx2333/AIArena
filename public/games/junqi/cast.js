@@ -101,7 +101,7 @@ export function createCast(root, onPick) {
   }
   panel.onclose = () => updateBoard?.()
 
-  function render(st, people, setup, human, perspective, gameId) {
+  function render(st, people, setup, human, perspective, gameId, deployment) {
     const lead = human && spotlight(st, people, setup)
     const next = JSON.stringify([people, setup, human])
     if (next !== stamp) {
@@ -125,7 +125,9 @@ export function createCast(root, onPick) {
     const seats = people.map(({ s, id }, i) => {
       const el = root.children[i],
         p = st.players[s]
-      const active = st.active === s && !st.result
+      const ready = deployment?.ready.includes(s)
+      const failed = deployment?.failed.includes(s)
+      const active = deployment ? !ready && !failed : st.active === s && !st.result
       el.classList.toggle('active', active)
       el.classList.toggle('out', !p.alive)
       const button = el.querySelector('button')
@@ -136,8 +138,8 @@ export function createCast(root, onPick) {
         button.setAttribute('aria-pressed', chosen)
       }
       const counters = el.querySelectorAll('.tally span')
-      counters[0].textContent = '余子 ' + p.count
-      counters[1].textContent = '战果 ' + p.score
+      counters[0].textContent = deployment ? (ready ? '已就绪' : failed ? '待重试' : '布阵中') : '余子 ' + p.count
+      counters[1].textContent = deployment ? '' : '战果 ' + p.score
       const badge = el.querySelector('small')
       badge.textContent = !p.alive ? '出局' : p.revealed ? '亮旗' : p.flags ? '夺旗 ×' + p.flags : ''
       badge.hidden = !badge.textContent

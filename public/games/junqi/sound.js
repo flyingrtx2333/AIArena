@@ -1,5 +1,5 @@
 const storage = 'arena.junqi.sound'
-const clips = ['pick', 'place', 'clash', 'flag', 'victory', 'defeat']
+const clips = ['deploy', 'march', 'pick', 'place', 'clash', 'flag', 'victory', 'defeat']
 
 export function createSound() {
   const $ = (id) => document.getElementById(id)
@@ -22,6 +22,8 @@ export function createSound() {
     voices = new Set()
   let ctx,
     musicBus,
+    tone,
+    emphasis,
     effectsBus,
     track,
     origin,
@@ -77,6 +79,8 @@ export function createSound() {
     if (!ready() || !prefs.effects) clear()
     const gain = ready() ? volume() : 0
     musicBus.gain.setTargetAtTime(gain, now, gain ? 0.14 : 0.035)
+    // Leave room for the four seats during setup, then open up the score.
+    tone.frequency.setTargetAtTime(level > 0 && level < 1 ? 2400 : 18000, now, 0.19)
     if (!gain && track) {
       offset = (now - origin) % track.buffer.duration
       track.stop(now + 0.12)
@@ -108,7 +112,12 @@ export function createSound() {
         musicBus = ctx.createGain()
         musicBus.gain.value = 0
         effectsBus = ctx.createGain()
-        musicBus.connect(limiter)
+        tone = ctx.createBiquadFilter()
+        tone.type = 'lowpass'
+        tone.frequency.value = 18000
+        tone.Q.value = -0.5
+        emphasis = ctx.createGain()
+        musicBus.connect(tone).connect(emphasis).connect(limiter)
         effectsBus.connect(limiter)
         ctx.onstatechange = mix
         if (prefs.effects) clips.forEach(load)
@@ -126,6 +135,18 @@ export function createSound() {
     generation++
     for (const voice of voices) voice.stop()
     voices.clear()
+    if (emphasis) {
+      emphasis.gain.cancelScheduledValues(ctx.currentTime)
+      emphasis.gain.setTargetAtTime(1, ctx.currentTime, 0.05)
+    }
+  }
+
+  function duck(seconds) {
+    if (!ready() || !prefs.effects || !track) return
+    const now = ctx.currentTime
+    emphasis.gain.cancelScheduledValues(now)
+    emphasis.gain.setTargetAtTime(0.45, now, 0.025)
+    emphasis.gain.setTargetAtTime(1, now + seconds, 0.21)
   }
 
   async function cue(name, gain = 1, rate = 1, pan = 0, delay = 0) {
@@ -234,6 +255,7 @@ export function createSound() {
     const pan = points[event.path.at(-1)][0] / 14
     const trade = event.outcome === '同归于尽'
     cue('place', 0.95, event.enemy ? 0.88 : 1 + ((state.turn % 3) - 1) * 0.045, pan)
+    if (event.enemy) duck(0.19)
     if (event.enemy) cue('clash', trade ? 1 : 0.78, trade ? 0.72 : event.outcome === '失利' ? 0.86 : 1.06, pan, 0.025)
     if (state.result) {
       const won = !viewer || state.winner?.split(',').includes(viewer)
@@ -243,5 +265,5 @@ export function createSound() {
       cue('victory', 0.63, 1.14, pan, 0.25)
     } else if (event.reveal.length) cue('flag', 0.7, 1.12, pan, 0.12)
   }
-  return { music, travel, land, cue, clear }
+  return { music, travel, land, cue, clear, duck }
 }
