@@ -7,7 +7,10 @@
   <title>暗影议会 · 狼人杀 | AI Arena</title>
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/games/mafia/mafia.css">
+  <link rel="stylesheet" href="/games/mafia/seat-lens.css">
   <link rel="preload" href="/games/mafia/sigils.webp" as="image">
+  <link rel="stylesheet" href="/shared/room-table.css">
+  <link rel="stylesheet" href="/games/mafia/room.css">
 </head>
 <body>
   <div id="shell">
@@ -22,6 +25,10 @@
         <button id="btn-matches" title="历史对局" data-icon="history"><span>历史对局</span></button>
         <button id="btn-usage" title="AI 用量" data-icon="chart"><span>AI 用量</span></button>
         <button id="btn-providers" title="模型中心" hidden data-icon="models"><span>模型中心</span></button>
+        <button id="room-resume" hidden>恢复对局</button>
+        <button id="room-reset" hidden>返回选人</button>
+        <button id="room-exit" hidden>返回观战</button>
+        <button id="btn-rooms" title="真人 VS AI" hidden data-icon="people"><span>真人 VS AI</span></button>
         <button class="gold" id="btn-new" hidden data-icon="plus">新建对局</button>
         <a id="guest" hidden href="/" title="观战模式 · 站主请在大厅登录后新建对局">观战中</a>
         <a class="gold" id="exit-replay" hidden href="/games/mafia/">退出回放</a>
@@ -45,6 +52,8 @@
         <div id="err-bar" hidden role="alert"></div>
       </section>
       <aside class="journal">
+        <section id="room-panel" hidden></section>
+        <div id="room-role" hidden></div>
         <div class="tabs">
           <button data-pane="log" class="chosen" data-icon="chat">实录</button>
           <button data-pane="seats" data-icon="people">席位</button>
@@ -56,6 +65,7 @@
           <div><b></b><p></p></div>
         </div>
         <div id="feed-list"></div>
+        <section id="room-actions" hidden></section>
         <button id="jump" hidden>回到最新 ↓</button>
       </aside>
     </main>
@@ -110,5 +120,6 @@
     </div>
   </div>
   <script type="module" src="/games/mafia/mafia.js"></script>
+  <dialog id="room-error"><p></p><a href="/games/mafia">返回游戏</a></dialog>
 </body>
 </html>

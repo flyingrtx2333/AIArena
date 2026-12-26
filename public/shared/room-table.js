@@ -238,3 +238,69 @@ export function createRoomTable({
     act: (choice, text = '') => send('act', { choice, text, ticket: data.prompt.ticket }),
   }
 }
+
+// Games keep their own renderer, sound and input handlers. Serialize polls
+// with actions so an older read never replaces a newer move or a seat change.
+export function mountRoom({ game, picker, notice, manage, update, exit }) {
+  const home = localPath('/games/' + game)
+  let pending = Promise.resolve(),
+    active = false
+  function guard(fn) {
+    pending = pending.then(fn).catch((error) => notice(error.message))
+    return pending
+  }
+  function updateRoom(next, old) {
+    document.body.dataset.room = next.phase || 'invite'
+    $('room-reset').hidden = !next.owner || !next.state
+    $('room-resume').hidden = !next.owner || !next.paused
+    $('room-exit').hidden = false
+    return update(next, old, table)
+  }
+  const table = createRoomTable({ game, guard, picker, notice, manage, update: updateRoom })
+  $('room-reset').onclick = () => {
+    if (table.data.phase === 'finished' || confirm('结束当前对局并返回选人？本局进度将被清除。'))
+      guard(() => table.send('reset'))
+  }
+  $('room-resume').onclick = () => guard(() => table.send('resume'))
+  $('room-exit').onclick = () => location.assign(home)
+  async function tick() {
+    if (!document.hidden && !table.data?.invited) await guard(table.poll)
+    if (table.id) setTimeout(tick, 650)
+  }
+  async function open() {
+    if (active) return
+    active = true
+    try {
+      if (!(await table.enter())) {
+        active = false
+        return exit()
+      }
+      if (table.id) setTimeout(tick, 650)
+    } catch (e) {
+      active = false
+      $('room-error').querySelector('p').textContent = e.message
+      $('room-error').showModal()
+    }
+  }
+  return {
+    open,
+    requested: params.has('play') || params.has('room'),
+    get active() {
+      return active
+    },
+    get data() {
+      return table.data
+    },
+    get people() {
+      return table.people
+    },
+    refresh: () => guard(table.poll),
+    act(choice, text) {
+      const ticket = table.data.prompt?.ticket
+      if (!ticket) return
+      return guard(() => {
+        if (ticket === table.data.prompt?.ticket) return table.act(choice, text)
+      })
+    },
+  }
+}

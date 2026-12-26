@@ -1,0 +1,63 @@
+/* The council table stays put. Only the journal changes between seating and play. */
+body[data-room] #shell { grid-template-rows:clamp(48px,7dvh,60px) minmax(0,1fr) }
+body[data-room] #shell > footer,body[data-room] .journal :is(.tabs,#live-callout,#jump) { display:none }
+body[data-room] #room-panel { margin-inline:18px; --rule:var(--line); --tint:var(--gold); --secondary:var(--muted); --hover:#ffffff0d; --font:system-ui,sans-serif }
+#room-panel .model-logo { margin:0 }
+body[data-room] .seat-node:disabled { opacity:1 }
+body[data-room] .seat-node.mine .seat-model { border-color:var(--gold); color:var(--gold) }
+body[data-room] #feed-list { flex:1 }
+body[data-room] .portrait { display:inline-block; width:var(--face,32px); height:var(--face,32px); flex:none; border-radius:50%; background-color:#ffffff0d; background-size:330% auto; background-position:1.5% 0; box-shadow:inset 0 0 0 1px #ffffff21 }
+#room-role { padding:16px 18px; border-bottom:1px solid var(--line); --face:44px }
+.my-role { display:flex; gap:12px; align-items:center }
+.my-role h2 { font-size:17px; color:var(--gold); margin:0 0 5px; overflow-wrap:anywhere }
+.my-role h2.wolf { color:#ffa394 }
+.my-role small { color:var(--muted) }
+body[data-room] .entry { line-height:1.65; overflow-wrap:anywhere; color:#d8dce8 }
+body[data-room] .entry strong { color:var(--gold); margin-right:8px }
+body[data-room] .entry.secret,body[data-room] .entry.secret strong { color:#c5b2ff }
+body[data-room] .entry em { margin-right:8px; padding:1px 4px; border:1px solid #ffffff35; border-radius:4px; font:12px system-ui }
+body[data-room] .entry.speech strong { display:block; margin-bottom:4px }
+body[data-room] .entry:is(.system,.death) { color:#cfa77b }
+#room-actions { max-height:52%; overflow:auto; padding:16px 18px; border-top:1px solid var(--line); color:var(--gold); flex:none }
+#room-actions h3,#room-actions p { font-size:16px; margin:0 }
+#room-actions .waiting { color:var(--muted); text-align:center }
+#move { display:grid; gap:10px }
+#move .choices { display:flex; flex-wrap:wrap; gap:6px; --face:24px }
+#move label { cursor:pointer; flex:auto; position:relative }
+#move label span { display:flex; justify-content:center; align-items:center; padding:6px 8px; border:1px solid var(--line); border-radius:9px; color:#eee }
+#move .portrait { margin-right:6px }
+#move input[type=radio] { position:absolute; opacity:0 }
+#move input:is(:checked,:focus-visible)+span { color:var(--gold); border-color:var(--gold); background:#ecbf7222 }
+#move input[type=text] { border:1px solid #ffffff24; color:white; border-radius:8px; background:#ffffff08; min-width:0; padding:9px; font-size:16px }
+#move button { min-height:40px; border-radius:8px }
+#move small { overflow-wrap:anywhere }
+@media(max-width:1030px) {
+  .top nav button#btn-rooms span { display:inline; white-space:nowrap }
+  #btn-rooms .glyph { display:none }
+  .top nav #btn-rooms { border:1px solid #efce9640; color:var(--gold); border-radius:8px; padding:0 7px }
+}
+@media(max-width:850px) and (min-height:560px),(max-width:659px) {
+  body[data-room] main { grid-template-rows:min(46dvh,100vw) minmax(0,1fr) }
+  body[data-room] #room-panel { margin-inline:14px }
+  #room-role,#room-actions { padding:8px 13px; --face:34px }
+  #room-actions { max-height:57% }
+  #move { gap:6px }
+  #move h3,.my-role h2 { font-size:14px }
+  #move label span { padding:4px 6px; font-size:13px }
+  #move button { min-height:34px }
+  .my-role h2 { margin:0 }
+  .top nav button { font-size:12px; white-space:nowrap }
+}
+@media(max-width:510px) {
+  .top:has(#btn-rooms:not([hidden])) h1 { display:none }
+  .top nav { gap:0; justify-content:space-between }
+  .top:has(#btn-rooms:not([hidden])) nav { flex:1 }
+  .top nav button { padding-inline:3px }
+}
+@media(max-width:370px),(max-height:530px) {
+  body[data-room] .top h1 { display:none }
+  .top:has(#btn-rooms:not([hidden])) nav :is(#btn-rooms,#btn-new) { padding-inline:4px; font-size:11px }
+  .top:has(#btn-rooms:not([hidden])) nav .glyph { width:16px; height:16px }
+  #room-role small { display:none }
+  #room-actions { max-height:52% }
+}

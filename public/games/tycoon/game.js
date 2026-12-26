@@ -1,3 +1,5 @@
+import { bayCast, joinBay, roomToolbar } from './room.js'
+import { logo, portrait as roomPortrait } from '/shared/room-players.js'
 import { tycoonDialogue } from './dialogue.js'
 import { board, art, coin, colors, die, reduced, highlight } from './board.js'
 import { cast, defaults, characterFor, loadActor, pose, portrait, practiceCast } from '../bubble/characters.js'
@@ -23,6 +25,7 @@ const providers = createProvidersModal({
   gameLimit: 256,
   onUpdate(models, profiles) {
     Object.assign(status, { models, profiles })
+    if(room.active) return room.refresh()
     picks()
   },
 })
@@ -114,6 +117,7 @@ function actor(s, model) {
   return (model !== 'local' && characterFor(model, status.models[model])) || defaults[s]
 }
 function playerName(s) {
+  if (room.data) return room.people[s].name
   const key = local ? 'local' : current.config.models[s]
   const name =
     key === 'local' ? cast[team[s]].name : shortModelName(describeModel(key, status.models, status.profiles).model)
@@ -145,12 +149,12 @@ function rankings(acting = st.active) {
         : st.winner === s
           ? '首富'
           : active
-            ? local && s === 'A'
+            ? local && s === (room.data?.me || 'A')
               ? '你的回合'
               : '本回合'
             : st.board[p.pos].name
       return `<button data-seat="${s}" class="player ${leader ? 'leader' : ''} ${active ? 'current' : ''} ${p.alive ? '' : 'out'}" style="--seat:${colors[s]};--wealth:${progress}%" title="${name} · 现金 ${p.cash} · 地产 ${p.plots} · 顺风券 ${p.tickets}${p.shield ? ' · 免租保护' : ''}">
-      <span class="avatar"><canvas width="184" height="184" aria-hidden="true"></canvas><i>${s}</i></span>
+      <span class="avatar"><canvas width="184" height="184" aria-hidden="true"></canvas><i>${room.data ? (room.people[s].human ? s===room.data.me ? '我' : '友' : logo(room.people[s])) : s}</i></span>
       <span class="stats"><span class="identity"><b>${name}</b></span>
       <span class="holding">${coin}${money(p.cash)}${house}${p.plots}</span></span>
       <span class="total"><b>${money(p.score)}</b><small>${sub}</small></span>
@@ -163,6 +167,7 @@ function rankings(acting = st.active) {
   }
 }
 function commentary() {
+  if (room.data) return text=>text
   return tycoonDialogue(st.seats, team, local ? null : current.config.models)
 }
 function ledger() {
@@ -172,8 +177,8 @@ function ledger() {
     ? st.log
         .map((e) => {
           const failed = !local && calls.find((row) => row.turn === e.turn)?.failed
-          return `<div class="entry"><i class="letter" style="--seat:${colors[e.seat]}">${e.seat}</i>
-      ${die(e.die)}<span><b>${st.board[e.pos].name}</b>${e.boost ? ' · 顺风' : ''}
+          return `<div class="entry">${room.data ? roomPortrait(room.people[e.seat]) : `<i class="letter" style="--seat:${colors[e.seat]}">${e.seat}</i>`}
+      ${die(e.die)}<span><b>${room.data ? esc(names[e.seat])+' · ' : ''}${st.board[e.pos].name}</b>${e.boost ? ' · 顺风' : ''}
       <small>${esc(speak(e.text))}${failed ? ' · 本地接管' : ''}</small></span>
       <strong class="${e.delta > 0 ? 'plus' : ''}">${e.delta > 0 ? '+' : ''}${e.delta ? money(e.delta) : ''}</strong></div>`
         })
@@ -194,8 +199,9 @@ function showTurn(seat) {
 }
 function render(state, ms = 0) {
   st = state
+  const roomTeam=room.data && bayCast(room.people)
   for (const s of st.seats) {
-    team[s] = local ? skins[s] : actor(s, current.config.models[s])
+    team[s] = roomTeam ? roomTeam[s] : local ? skins[s] : actor(s, current.config.models[s])
     names[s] = playerName(s)
   }
   $('round').innerHTML = `第 <strong>${st.round}</strong> / ${st.rounds} 轮`
@@ -216,7 +222,7 @@ function render(state, ms = 0) {
       moving = null
       showTurn(st.active || st.winner)
       rankings()
-      if (!local) toolbar()
+      if (!local || room.data) toolbar()
     }, ms)
   ledger()
   toolbar()
@@ -229,13 +235,15 @@ function action(id, text, dice) {
   return `<button id="${id}" class="primary-btn">${dice ? die(dice) : ''}${text}</button>`
 }
 function toolbar() {
+  if (room.data) return roomToolbar(room.data,moving,action,die)
   $('cast').hidden = !local
   $('cast').disabled = busy
   $('btn-new').hidden = status.spectator
   $('btn-new').disabled = !!(status.running || status.busy || busy)
   $('btn-matches').hidden = !current || (local && !status.matches.some((m) => m.latest))
-  $('practice').hidden = local && !current?.latest && !status.running && !status.busy
-  $('practice').textContent = local ? '返回赛事' : '亲自上场'
+  const joined = status.joinedRoom && replayId === null
+  $('practice').hidden = !joined && !status.canCreateRooms && status.spectator && local && !current?.latest && !status.running && !status.busy
+  $('practice').textContent = joined ? '返回对局' : local && status.spectator && !status.canCreateRooms ? '返回赛事' : '真人 VS AI'
   $('practice').disabled = busy
   $('transport').hidden = local
   $('btn-speed').textContent = speed + '×'
@@ -327,6 +335,7 @@ function saveTrail() {
   } catch {}
 }
 function offer(boost, cross = false) {
+  const me = st.players[room.data?.me || 'A']
   const [key, trade] = cross ? (boost ? 'GH' : 'EF') : boost ? 'CD' : 'AB'
   const route = menu[key],
     buy = menu[trade],
@@ -342,10 +351,10 @@ function offer(boost, cross = false) {
     const rent = site.owner === st.active ? `${site.rent} → ${buy.rent}` : buy.rent
     facts.push((buy.pair ? '连街双租 ' : '租金 ') + rent)
   } else if (site.price && !site.owner) facts.push('现金不足')
-  if (route.fee > st.players.A.cash + reward) facts.push('<em>现金不足，将清算</em>')
+  if (route.fee > me.cash + reward) facts.push('<em>现金不足，将清算</em>')
   const routeButton = (value, label) =>
     `<button class="route" data-boost="${+value}" aria-pressed="${value === boost}">${label}</button>`
-  const inner = st.players.A.pos >= 28
+  const inner = me.pos >= 28
   const branch = menu.E || menu.G
   const crossing = branch
     ? `<div class="choices crossing">
@@ -356,7 +365,7 @@ function offer(boost, cross = false) {
   $('console').hidden = true
   $('deal').hidden = false
   $('deal').innerHTML = `<div class="choices">${die(route.die)}
-     ${routeButton(false, '前进 ' + route.die + ' 格')}${menu.C ? routeButton(true, '用券走 ' + menu.C.steps + ' 格（余' + st.players.A.tickets + '）') : ''}</div>
+     ${routeButton(false, '前进 ' + route.die + ' 格')}${menu.C ? routeButton(true, '用券走 ' + menu.C.steps + ' 格（余' + me.tickets + '）') : ''}</div>
 ${crossing}
     <div class="offer">${art(site.icon)}<div><strong>${route.pos >= 28 ? '内圈' : '外圈'} · ${site.name}</strong>
     <p>${facts.join(' · ') || '你的地产'}</p></div>
@@ -393,12 +402,12 @@ async function toss(n) {
 }
 $('controls').onclick = guarded(async (e) => {
   const id = e.target.closest('button')?.id
-  if (busy || !id) return
+  if (busy || !id || (room.data && !room.data.prompt)) return
   if (id === 'btn-play') return toggle()
   if (id === 'again') return startPractice(true)
   if (id !== 'roll' || rolling) return
   rolling = true
-  animateActor(team.A)
+  animateActor(team[room.data?.me || 'A'])
   const v = version
   chime([400, 520, 460, 740])
   $('controls').dataset.markup = ''
@@ -420,6 +429,11 @@ $('deal').onclick = guarded(async (e) => {
     return offer(boost, !!crossing && !!menu[boost ? 'G' : 'E'])
   }
   const key = button.dataset.key
+  if(room.data) {
+    busy=true
+    try { await room.act(key) } finally { busy=false }
+    return
+  }
   busy = true
   toolbar()
   try {
@@ -468,7 +482,7 @@ async function sync(enter = false) {
     toolbar()
     return
   }
-  if (!st && replayId === null && !status.busy && !status.running) return startPractice()
+  if (!st && replayId === null && !status.busy && !status.running && !status.joinedRoom) return startPractice()
   if (changed || enter) {
     stop()
     local = rolling = false
@@ -493,6 +507,7 @@ async function sync(enter = false) {
   usage.update(usageData())
 }
 async function poll() {
+  if(room.active) return
   if (!polling && !controlling && !busy && !document.hidden && (!st || replayId === null)) {
     polling = true
     try {
@@ -571,7 +586,20 @@ $('btn-speed').onclick = guarded(async () => {
   else if (playing) play()
   toolbar()
 })
+const room=joinBay({
+  picker,notice,manage:guarded(async()=>providers.open((await api('status')).profiles)),
+  exit:poll,
+  show(state,ms){
+    stop()
+    version++
+    local=true
+    busy=rolling=false
+    menu=room.data.prompt?.routes
+    render(state,ms)
+  }
+})
 $('practice').onclick = guarded(async () => {
+  if (replayId === null && (!status.spectator || status.canCreateRooms || status.joinedRoom)) return room.open()
   if (!local) return startPractice()
   await sync(true)
 })
@@ -754,9 +782,9 @@ $('players').onclick = (e) => {
         .reverse()
         .map((c) => `<p>第 ${c.turn} 步　${esc(c.failed || speak(c.thought) || c.response || '已行动')}</p>`)
         .join('')
-  const model = local
+  const model = room.data ? esc(room.people[s].detail || '真人玩家') : local
     ? s === 'A'
-      ? '亲自上场'
+      ? '真人玩家'
       : '本地对手'
     : current.config.models[s] === 'local'
       ? '本地引擎'
@@ -777,8 +805,8 @@ $('rules').onclick = () => {
     <p><b>地产经营</b>　停在空地可以买下，再次到访可花一半地价升级，最高三级。拥有同一街区两处地产时，整条街租金翻倍。点击地块查看地契。</p>
     <p><b>收购与免租</b>　停在对手地盘要付租，免租保护自动生效一次。未连街的一级地产可再付 1.5 倍地价向原主收购。</p>
     <p><b>决胜</b>　资金不足按价值从低到高六折卖地，仍欠款则破产。独自存活或 ${st.rounds} 轮后总资产最高者获胜。总资产为现金加地价及升级费，收购溢价不计入。</p>
-    <p>当前种子 ${st.seed} · ${local ? '试玩不计入战绩' : '每轮按 ' + st.order.map((s) => esc(commentary()(s))).join(' → ') + ' 行动'}</p>` +
-      (local && !busy ? '<button class="primary-btn" id="restart">重新开局</button>' : ''),
+    ${room.data ? '' : `<p>当前种子 ${st.seed} · ${local ? '试玩不计入战绩' : '每轮按 ' + st.order.map(s => esc(commentary()(s))).join(' → ') + ' 行动'}</p>`}` +
+      (local && !room.data && !busy ? '<button class="primary-btn" id="restart">重新开局</button>' : ''),
   )
   if ($('restart'))
     $('restart').onclick = guarded(async () => {
@@ -788,7 +816,7 @@ $('rules').onclick = () => {
     })
 }
 window.addEventListener('keydown', (e) => {
-  if ($('sheet').open) return
+  if ($('sheet').open || (room.data && !room.data.prompt)) return
   const modal = [...document.querySelectorAll('.ar-modal:not([hidden])')].at(-1)
   if (modal) {
     if (e.key === 'Escape') modal.querySelector('.ar-modal-close')?.click()
@@ -799,4 +827,5 @@ window.addEventListener('keydown', (e) => {
     if ($('deal').hidden) $('controls').querySelector('button')?.click()
   }
 })
-poll()
+if (room.requested && replayId===null) room.open()
+else poll()

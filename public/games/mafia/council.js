@@ -1,8 +1,10 @@
 import { escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
+import { logo as playerLogo } from '/shared/room-players.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { portraitFor } from '/shared/portraits.js'
 import { councilCue, tablePosition } from '/shared/seat-cues.js'
 import { icon } from './icons.js'
+import { createSeatLens } from './seat-lens.js'
 import { caption, stagePhase, voteTotal } from './actions.js'
 import { lineup, winReason, winRules } from './lobby.js'
 
@@ -20,12 +22,14 @@ function seatName(v, seat) {
   return v.match.names[seat]
 }
 function identity(v, seat) {
+  if (v.people) return playerLogo(v.people[seat]) + esc(seatName(v,seat))
   const key = v.match.config.models[seat]
   const logo = key === 'local' ? '' : modelLogoSvg(shortModelName(key.split('|').pop()))
   return logo + esc(seatName(v,seat))
 }
 function role(v, seat) {
   const p = v.state.players[seat]
+  if (v.people) return p.role_name || '未知'
   return v.reveal || !p.alive || p.revealed ? p.role_name : '未知'
 }
 const wolfCount = state => state.seats.filter(s => state.players[s].team === 'wolf').length
@@ -108,7 +112,8 @@ function stage(v) {
     : reveal ? '狼人 ' + wolf + '   /   好人 ' + (alive.length-wolf)
     : '身份隐藏')
 
-  const playersKey = JSON.stringify(match.config.models)
+  const playersKey = JSON.stringify(v.people || match.config.models)
+  const portrait = (s,i) => v.people?.[s].art || portraitFor(match.config.models[s],seatName(v,s),i)
   const positions = Object.fromEntries(seats.map((s,i) => [s,pos(i,seats.length)]))
   if (layout !== playersKey) {
     layout = playersKey
@@ -117,8 +122,8 @@ function stage(v) {
       const { x,y } = positions[s]
       const key = match.config.models[s]
       const name = seatName(v,s)
-      const art = portraitFor(key, name, i)
-      return `<button class="seat-node" data-seat="${s}" style="--x:${x}%;--y:${y}%;--ink:${colors[s]}" title="${esc(name)} · ${esc(key === 'local' ? '本地模拟 · ' + name : key)}">
+      const art = portrait(s,i)
+      return `<button class="seat-node" data-seat="${s}" style="--x:${x}%;--y:${y}%;--ink:${colors[s]}" aria-label="${esc(name)} · ${esc(key === 'local' ? '本地模拟' : key)}">
         <span class="seat-art">${art ? '<canvas width="240" height="325" aria-hidden="true"></canvas>' : modelLogoSvg(key)}</span>
         <span class="stamp"></span><span class="badge" title="警长 · 放逐票计 1.5 票" hidden>${icon('crown')}</span>
         <span class="seat-model">${identity(v,s)}</span>
@@ -142,7 +147,7 @@ function stage(v) {
     const talking = speech?.seat === s, accused = speech?.suspect === s
     const thinking = reveal && v.live && data.acting?.includes(s)
     const win = t.winner_team && t.winner_team === p.team
-    const guess = !reveal && guesses.has(s)
+    const guess = !v.people && !reveal && guesses.has(s)
     const tag = node.querySelector('.role-badge')
     node.className = ['seat-node',talking && 'speaking',accused && 'accused',!p.alive && 'dead',win && 'winner',
       !speech && !action && positions[voting] && !thinking && !t.election?.includes(s) && 'voted',
@@ -150,9 +155,17 @@ function stage(v) {
     node.querySelector('.badge').hidden = t.sheriff !== s
     tag.textContent = p.revealed && p.alive ? '愚者 · 无票' : role(v,s)
     tag.className = 'role-badge ' + (reveal || !p.alive || p.revealed ? p.role : 'fog')
+    if (v.people) {
+      const person = v.people[s]
+      node.classList.toggle('mine',s===v.me)
+      node.disabled = v.lobby && (!v.owner || person.human)
+      node.setAttribute('aria-label',person.name+' · '+person.position)
+      if (v.lobby) tag.textContent = s===v.me ? '我' : person.reserved ? person.position : person.host ? '房主' : person.human ? person.ready ? '已准备' : '未准备' : person.position
+      else if (p.role) tag.className = 'role-badge '+p.role
+    }
     node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? '发言中' : accused ? '被怀疑' : thinking ? '思考中'
       : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : ''
-    const name = portraitFor(match.config.models[s],seatName(v,s),i)
+    const name = portrait(s,i)
     if (talking && name) canvas.hidden = false
     return { seat:s, name, id:match.id, side:positions[s].side, thinking, panel:node.querySelector('canvas'), closeup:talking ? canvas : null }
   })
@@ -170,6 +183,7 @@ function stage(v) {
     }
     return {...cue, start:effect ? now : null, effect, danger:struck(s) && harm, power:.95}
   })
+  return positions
 }
 function decision(v, row, p) {
   if (!row) return '等待行动'
@@ -274,6 +288,7 @@ function feed(v) {
 export function council(getView, swap) {
   let selected = null
   let pinned = true
+  const lens = createSeatLens(el('council-stage'),document.querySelector('.journal'))
   new ResizeObserver(() => {
     if (pinned && pane === 'log' && list.lastTurn) list.scrollTop = list.scrollHeight
   }).observe(list)
@@ -283,6 +298,12 @@ export function council(getView, swap) {
   function render() {
     const v = getView()
     if (!v) return
+    if (v.people) {
+      const positions = stage(v)
+      lens.update(v.lobby ? null : {id:v.match.id, state:v.state, names:v.match.names,
+        rows:v.state.log, positions, me:v.me, privateFor:v.me})
+      return
+    }
     if (v.match.id !== lastMatch) {
       if (selected) el('thought-modal').hidden = true
       selected = null
@@ -350,6 +371,7 @@ export function council(getView, swap) {
     const btn = e.target.closest('button')
     if (!btn) return
     const { seat, guess, switch: changeSeat } = btn.dataset
+    if (seat && getView()?.people) return getView().choose(seat)
     if (seat) readSeat(seat)
     if (changeSeat) { el('thought-modal').hidden = true; swap(changeSeat) }
     if (guess) {
@@ -372,7 +394,7 @@ export function council(getView, swap) {
       <p>警长在常规发言中最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>
       <h4>愚者翻牌</h4><p>愚者被放逐时自动翻牌，仍计入存活神职，可发言，不能投票或再被放逐。若持有警徽则警徽作废。狼刀和毒药仍然有效。</p>` : ''}
       <h4>白天议会</h4><p>出局翻牌。依次发言后投票放逐。最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。第 ${t.max_days} 天投票结束仍未分胜负则平局。</p>
-      <h4>观战与竞猜</h4><p>点角色查看决策，暂停并回到最新阶段后可换模型。切换迷雾视角，最多标记 ${wolfCount(t)} 名角色猜狼，终局揭晓。</p></section>`
+      ${getView().people ? '' : `<h4>观战与竞猜</h4><p>点角色查看决策，暂停并回到最新阶段后可换模型。切换迷雾视角，最多标记 ${wolfCount(t)} 名角色猜狼，终局揭晓。</p>`}</section>`
     el('thought-modal').hidden = false
     el('thought-body').scrollTop = 0
   }

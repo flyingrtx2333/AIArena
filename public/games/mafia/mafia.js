@@ -1,3 +1,4 @@
+import { joinCouncil } from './room.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { createModelPicker, createProvidersModal } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
@@ -21,6 +22,7 @@ const provider = createProvidersModal({
   limitNote:'自动或关闭思考时，上警报名和移交警徽 48、夜间和开枪 96、投票 112、发言 192、末位发言含密票 256。必须推理的模型最多 256，发言最多 512。手动开启思考时按模型设置。',
   onUpdate(models,profiles) {
     Object.assign(data,{ models, profiles })
+    if (room.active) return room.refresh()
     refreshSetup()
     render()
   },
@@ -37,7 +39,9 @@ const match = () => data.matches.find(m => m.id === data.id)
 const isReplay = () => !follow || data.spectator || !!match()?.result
 const canPlay = () => !data.spectator && !match()?.result
 const currentSpeed = () => isReplay() ? speed : data.speed
+let privateView
 function view() {
+  if (privateView) return privateView
   if (!state) return
   const live = !scene && follow && data.busy && match().latest === turn
   const speeches = live ? data.live_speeches?.slice(0,speechIndex + 1) : []
@@ -114,6 +118,11 @@ function render(mode) {
   $('btn-providers').disabled = data.running || data.busy
   $('exit-replay').hidden = replayId === null
   $('guest').hidden = replayId !== null || !data.spectator
+  $('btn-rooms').hidden = (data.spectator && !data.canCreateRooms && !data.joinedRoom) || replayId !== null
+  const roomLabel = data.joinedRoom ? '返回对局' : '真人 VS AI'
+  if ($('btn-rooms').title !== roomLabel) {
+    $('btn-rooms').title = $('btn-rooms').querySelector('span').textContent = roomLabel
+  }
   $('btn-godview').innerHTML = icon(god ? 'eye':'mask') + '<span>' + (god ? '上帝视角' : '迷雾视角') + '</span>'
   $('btn-godview').setAttribute('aria-pressed',String(god))
   $('btn-godview').setAttribute('aria-label',god ? '切换到迷雾视角':'切换到上帝视角')
@@ -196,6 +205,7 @@ function schedulePoll() {
   if (replayId === null || !state) pollTimer = setTimeout(refresh, data.busy || data.running ? 280 : 1600)
 }
 async function refresh() {
+  if (room.active) return
   clearTimeout(pollTimer)
   const token = ++version
   try {
@@ -367,6 +377,21 @@ $('btn-godview').onclick = () => {
   } else render()
 }
 $('btn-providers').onclick = manage
+const room = joinCouncil({
+  picker, notice:flash, manage:()=>safely(async()=>provider.open((await request('status')).profiles)),
+  exit:refresh,
+  show(v) {
+    if (!privateView) {
+      ++version
+      clearTimeout(pollTimer)
+      stop()
+      state = null
+    }
+    privateView = v
+    draw()
+  },
+})
+$('btn-rooms').onclick = room.open
 $('btn-matches').onclick = () => { if (state) history() }
 $('fee').onclick = $('btn-usage').onclick = () => {
   if (!state) return
@@ -399,4 +424,5 @@ document.addEventListener('keydown', e => {
   const id = { ' ':'btn-play',ArrowLeft:'btn-prev',ArrowRight:'btn-step' }[e.key]
   if (id && !e.repeat) { e.preventDefault(); $(id).click() }
 })
-refresh()
+if (room.requested && replayId === null) room.open()
+else refresh()

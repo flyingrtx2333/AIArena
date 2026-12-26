@@ -16,9 +16,11 @@ from pathlib import Path
 from games import model_names
 from games.junqi import replays
 from games.junqi import room as junqi
+from games.mafia import room as council
+from games.tycoon import room as bay
 from provider import MODELS, ROOT
 
-GAMES = {"junqi": junqi}
+GAMES = {"mafia": council, "tycoon": bay, "junqi": junqi}
 TTL = 24 * 3600
 MAX_ROOMS = 8
 log = logging.getLogger(__name__)
@@ -429,10 +431,9 @@ class Rooms:
         return result
 
     def _index(self, request, actor):
-        if not actor:
-            return {"owner": False}
         records = []
-        for r in self._all():
+        has_cookie = request.server.access.cookie + "_room_" in request.headers.get("Cookie", "")
+        for r in self._all() if actor or has_cookie else ():
             identity = self._identity(request, r, actor)
             if not _seat(r, identity):
                 continue
@@ -444,12 +445,13 @@ class Rooms:
                     "phase": r["phase"],
                     "paused": r["paused"],
                     "host": identity == "owner",
+                    "hostName": r["members"][_seat(r, "owner")]["name"],
                     "count": len(r["members"]),
                     "size": len(r["models"]),
                 }
             )
         return {
-            "owner": True,
+            "owner": bool(actor),
             "games": {
                 k: {"title": g.title, "sizes": g.sizes} for k, g in GAMES.items()
             },

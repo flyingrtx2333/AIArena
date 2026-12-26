@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="/games/tycoon/marina.css">
   <link rel="preload" href="/games/tycoon/pawns.webp" as="image" fetchpriority="high">
   <link rel="modulepreload" href="/three.module.min.js">
+  <link rel="stylesheet" href="/shared/room-table.css">
+  <link rel="stylesheet" href="/games/tycoon/room.css">
 </head>
 <body>
   <div id="sea">
@@ -60,6 +62,7 @@
         <header>
           <h1><img src="/games/tycoon/riviera.webp" alt="海湾大富翁" width="1200" height="400"></h1>
         </header>
+        <section id="room-panel" hidden></section>
         <section class="panel" id="rank">
           <div class="heading">
             <svg viewBox="0 0 24 24"><path d="M7 3h10v7a5 5 0 0 1-10 0zM7 5H3v2a5 5 0 0 0 5 5M17 5h4v2a5 5 0 0 1-5 5M12 15v5M8 21h8"/></svg>
@@ -92,7 +95,10 @@
         <button id="rules" class="round-btn" aria-label="玩法" title="玩法"><svg viewBox="0 0 24 24"><path d="M8 9a4 4 0 1 1 6 3.5l-2 1V15m0 3v.1"/></svg></button>
         <button id="btn-matches" class="round-btn" aria-label="历史对局" title="历史对局" hidden><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 5v6h6m3-4v6l3 2"/></svg></button>
         <button id="btn-new" class="pill" hidden>AI 对战</button>
-        <button id="practice" class="pill" hidden>亲自上场</button>
+        <button id="room-resume" hidden>恢复对局</button>
+        <button id="room-reset" hidden>返回选人</button>
+        <button id="room-exit" hidden>返回观战</button>
+        <button id="practice" class="pill" hidden>真人 VS AI</button>
       </nav>
       </aside>
     </main>
@@ -124,5 +130,6 @@
     </div>
   </div>
   <script type="module" src="/games/tycoon/game.js"></script>
+  <dialog id="room-error"><p></p><a href="/games/tycoon">返回游戏</a></dialog>
 </body>
 </html>

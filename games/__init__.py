@@ -54,7 +54,7 @@ CATALOG = [
         "accent": "#ef4444",
         "cover": "",
         "desc": "推理、伪装、质询与投票。检验各大模型在信息不对称社交场中的说服与识破能力。",
-        "players": "6–8 AI",
+        "players": "6 / 8 / 12 人 · 真人 VS AI",
     },
     {
         "id": "bubble",
@@ -80,7 +80,7 @@ CATALOG = [
         "accent": "#ffc04a",
         "cover": "/games/tycoon/bay.webp",
         "desc": "在 3D 海湾掷骰出发。沿外圈环岛，或过桥深入内圈，连街收租，争夺海湾首富。",
-        "players": "2 / 4 AI · 亲自上场",
+        "players": "2 至 4 人 · 真人 VS AI",
     },
     {
         "id": "junqi",

@@ -1,0 +1,43 @@
+#sea #room-panel {
+  --rule:var(--rim); --secondary:#536c76; --tint:#19575a; --hover:#07535e0d;
+  --font:var(--sans);
+}
+#sea #room-panel .seat-choice { padding:5px 2px; gap:7px; border-radius:8px; text-align:left }
+#sea #room-panel button.seat-choice:hover { background:var(--hover) }
+#sea #room-panel .seat-actions button { border:1px solid #c1d2ca; color:#16595f; background:#ecf3ec; border-radius:8px; padding:0 7px; font-size:12px; font-weight:600 }
+#sea #room-panel .seat-actions button + button { border:0; background:none; font-size:12px }
+#sea #room-panel .room-top button { font-size:13px; color:var(--secondary) }
+#sea #room-go { color:white; background:#176270; border-radius:12px; font:700 16px var(--sans); box-shadow:0 3px #0f4954 }
+#sea #room-panel .room-sizes button[aria-pressed=true] { background:var(--paper) }
+#sea #room-panel input { background:white }
+#sea #room-panel .model-logo, #sea .player .model-logo { width:16px; height:16px; color:inherit !important; fill:currentColor; stroke:none }
+#sea .player .model-logo { width:75%; height:75% }
+#sea .portrait { display:inline-block; width:28px; height:28px; border-radius:50%; background-size:330% auto; background-position:1.5% 0; flex:none }
+body[data-room] #beacon { width:auto; max-width:9em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; text-align:center; line-height:1.7em; padding:0 .53em; border-radius:2em }
+#sea nav [id^=room-] { font-size:13px; font-weight:600; color:#16595f; white-space:nowrap; padding:6px 2px }
+#sea #room-resume { background:#16595f; color:white; border-radius:7px; padding-inline:7px }
+@media(min-width:921px) {
+  body[data-room] { --rail:clamp(330px,26vw,404px) }
+  #sea:has(#btn-new:not([hidden])) .pill { padding:0 7px; font-size:13px }
+}
+@media(max-width:920px) {
+  #sea #room-panel { order:2; margin:0 15px; padding-bottom:max(13px,env(safe-area-inset-bottom)) }
+  body:is([data-room=lobby],[data-room=invite]) main { height:100dvh; min-height:550px }
+  body:is([data-room=lobby],[data-room=invite]) #table { flex:none; height:clamp(230px, min(45dvh,100dvh - 475px),520px) }
+  body[data-room=invite] #table { height:clamp(230px,56dvh,580px) }
+  #sea #room-panel .chairs { min-height:72px }
+  #sea nav { gap:4px }
+  #sea nav [id^=room-] { font-size:12px }
+  #sea:has(#btn-new:not([hidden])) h1 { width:clamp(86px,calc(100vw - 307px),145px) }
+}
+@media(max-width:520px) {
+  #sea:has(#btn-new:not([hidden])) h1 { width:min(26vw,110px) }
+  #sea:has(#btn-new:not([hidden])) .pill { padding:0 6px; font-size:12px }
+  #sea:has(#btn-new:not([hidden])) nav { gap:2px }
+  #sea:has(#room-resume:not([hidden])) h1 { width:22vw }
+  #sea:has(#room-resume:not([hidden])) #sound { display:none }
+}
+@media(max-width:360px) {
+  #sea:has(#btn-new:not([hidden])) h1 { width:23vw }
+  #sea:has(#room-resume:not([hidden])) h1 { display:none }
+}

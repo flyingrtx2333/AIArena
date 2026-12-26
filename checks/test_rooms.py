@@ -1,6 +1,8 @@
 """Control plane boundaries, private views and mixed-seat engine regressions."""
 
 import json
+import random
+import string
 import tempfile
 import time
 import unittest
@@ -9,6 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from games import rooms
+from games.mafia import engine
+from games.mafia import room as council
+from games.tycoon import room as bay
 
 
 def request():
@@ -39,13 +44,163 @@ class Table(unittest.TestCase):
             actor.headers["Cookie"] = cookie.split(";")[0]
         return data
 
-    def create(self, game="junqi", size=4):
+    def create(self, game="tycoon", size=2):
         out = self.send(self.host, "create", name="房主", game=game, size=size)
         self.rid = out["id"]
         return out
 
+    def join(self):
+        return self.send(self.guest, "join", name="七七", invite=self.reserve("B"))
+
     def start(self):
         return self.send(self.host, "start", ticket=self.send(self.host)["ticket"])
+
+    def test_invitation_and_revocation(self):
+        owner = self.create()
+        index = self.send(self.guest, "index")
+        self.assertFalse(index["owner"])
+        self.assertEqual(index["rooms"], [])
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, "read")
+        self.assertNotIn("invite", owner)
+        first = self.reserve("B")
+        self.send(
+            self.host, "cancel_invite", seat="B", ticket=self.send(self.host)["ticket"]
+        )
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, "join", invite=first, name="小北")
+        guest = self.join()
+        listing = self.send(self.guest, "index")["rooms"]
+        self.assertEqual([r["id"] for r in listing], [self.rid])
+        self.assertFalse(listing[0]["host"])
+        self.assertFalse({"invites", "members", "state", "models"}.intersection(listing[0]))
+        for field in ("options", "models", "invite", "members", "answers"):
+            self.assertNotIn(field, guest)
+        self.assertEqual(self.api.joined(self.guest), self.rid)
+        for action in (
+            "create",
+            "rotate",
+            "reset",
+            "remove",
+            "model",
+            "start",
+            "close",
+            "resume",
+        ):
+            with self.assertRaises(PermissionError):
+                self.send(self.guest, action, seat="A", ticket=guest["ticket"])
+        with self.assertRaises(ValueError):
+            self.start()
+        old = self.send(self.host)
+        with self.assertRaises(PermissionError):
+            self.send(request(), "join", invite=first, name="无座")
+        self.send(self.host, "remove", ticket=old["ticket"], seat="B")
+        with self.assertRaises(PermissionError):
+            self.send(self.guest)
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, "join", name="小北", invite=first)
+
+    def test_shared_chairs_and_size(self):
+        for game, small, large in (("mafia", 6, 12), ("tycoon", 2, 4)):
+            room = self.create(game, small)
+            self.assertNotIn("invite", room)
+            self.assertEqual(room["invites"], {})
+            with self.assertRaises(PermissionError):
+                self.send(self.guest, invite="")
+
+            def change(size):
+                return self.send(
+                    self.host, "size", ticket=self.send(self.host)["ticket"], size=size
+                )
+
+            grown = change(large)
+            self.assertEqual(len(grown["seats"]), large)
+            last = list(grown["seats"])[-1]
+            link = self.reserve(last)
+            with self.assertRaises(ValueError):
+                change(small)
+            with self.assertRaises(PermissionError):
+                self.send(self.guest, "join", invite=link, name="访客", seat="B")
+            guest = self.send(self.guest, "join", invite=link, name="访客")
+            self.assertEqual(guest["me"], last)
+            with self.assertRaises(PermissionError):
+                self.send(request(), invite=link)
+            with self.assertRaises(ValueError):
+                change(small)
+            with self.assertRaises(PermissionError):
+                self.send(self.guest, "size", size=small, ticket=guest["ticket"])
+            self.send(self.guest, "leave", ticket=guest["ticket"])
+            self.assertEqual(len(change(small)["seats"]), small)
+
+    def test_pre_migration_links(self):
+        self.create("mafia", 6)
+        saved = self.api._load(self.rid)
+        saved.pop("invites")
+        saved.update(invite="legacy")
+        self.api._save(saved)
+        self.assertEqual(self.send(self.guest, invite="legacy")["seat"], "B")
+        self.reserve("D")
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, invite="legacy")
+
+    def test_reconnect_stale_moves_and_room_isolation(self):
+        self.create()
+        guest = self.join()
+        self.send(self.guest, "ready", ticket=guest["ticket"], ready=True)
+        owner = self.start()
+        prompt = owner["prompt"]
+        move = {"ticket": prompt["ticket"], "choice": next(iter(prompt["choices"]))}
+        with self.assertRaises(ValueError):
+            self.send(self.guest, "act", seat="A", **move)
+        with self.assertRaises(ValueError):
+            self.send(self.host, "act", ticket=prompt["ticket"], choice="not-a-move")
+        self.send(self.host, "act", **move)
+        with self.assertRaises(ValueError):
+            self.send(self.host, "act", **move)
+        guest = self.send(self.guest)
+        self.assertIn("prompt", guest)
+        self.assertNotIn("seed", guest["state"])
+        self.api = rooms.Rooms(self.path, pace=0)
+        self.addCleanup(self.api.db.close)
+        self.assertTrue(self.send(self.guest)["paused"])
+        self.send(self.host, "resume")
+        self.assertEqual(self.send(self.guest)["prompt"], guest["prompt"])
+        self.create("mafia", 8)
+        with self.assertRaises(PermissionError):
+            self.send(self.guest)
+
+    def test_expiration(self):
+        self.create()
+        self.join()
+        with patch("games.rooms.time.time", return_value=time.time() + rooms.TTL + 1):
+            with self.assertRaises(PermissionError):
+                self.send(self.guest)
+            self.assertEqual(self.send(self.host, "index")["rooms"], [])
+
+    def test_cloud_failure_does_not_replace_player(self):
+        with (
+            patch.dict(rooms.MODELS, {"mock|example": "mock"}),
+            patch.object(
+                bay, "bot", return_value=("A", {"failed": "private detail"})
+            ) as bot,
+        ):
+            r = self.create()
+            self.send(
+                self.host, "model", model="mock|example", seat="B", ticket=r["ticket"]
+            )
+            p = self.start()["prompt"]
+            self.send(
+                self.host, "act", choice=next(iter(p["choices"])), ticket=p["ticket"]
+            )
+            for _ in range(100):
+                view = self.send(self.host)
+                if view["paused"]:
+                    break
+                time.sleep(0.01)
+            self.assertTrue(view["paused"])
+            self.assertEqual(view["state"]["turn"], 1)
+            self.assertNotIn("private detail", json.dumps(view))
+            bot.assert_called_once()
 
     def reserve(self, seat):
         owner = self.send(self.host)
@@ -363,3 +518,173 @@ class Table(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(self.send(self.host)["phase"], "lobby")
         self.chat.assert_called_once()
+
+    def test_same_prompt_hidden_ballots(self):
+        self.create("mafia", 6)
+        self.join()
+        room = self.api._load(self.rid)
+        state = engine.new_state(123)
+        state.update(phase="day_vote")
+        room.update(state=state, phase="playing")
+        owner = rooms._view(room, "A")
+        guest = rooms._view(room, "B")
+        self.api._act(
+            room,
+            "B",
+            {"choice": "A", "ticket": guest["prompt"]["ticket"], "text": "这是密票"},
+        )
+        self.assertEqual(rooms._view(room, "A", owner["stamp"]), {"unchanged": True})
+        self.assertEqual(rooms._view(room, "A"), owner)
+        self.assertNotIn("prompt", rooms._view(room, "B"))
+
+    def test_bulk_picker_and_mixed_names(self):
+        model = "test|dashscope:qwen3-35b-a3b"
+        with patch.dict(rooms.MODELS, {model: "测试 / qwen3-35b-a3b"}):
+            owner = self.create("mafia", 6)
+            guest = self.send(self.guest, "join", name="千问", invite=self.reserve("B"))
+            with self.assertRaises(ValueError):
+                self.send(
+                    self.host,
+                    "model",
+                    seat="C",
+                    model=model,
+                    all=True,
+                    ticket=owner["ticket"],
+                )
+            with self.assertRaises(PermissionError):
+                self.send(
+                    self.guest,
+                    "model",
+                    seat="C",
+                    model=model,
+                    all=True,
+                    ticket=guest["ticket"],
+                )
+            ready = self.send(self.guest, "ready", ticket=guest["ticket"], ready=True)
+            picked = self.send(
+                self.host,
+                "model",
+                seat="C",
+                model=model,
+                all=True,
+                ticket=ready["ticket"],
+            )
+            self.assertEqual(picked["models"], dict.fromkeys("CDEF", model))
+            self.assertEqual(self.send(self.guest)["seats"], picked["seats"])
+            self.assertFalse(picked["seats"]["B"]["ready"])
+            self.assertEqual(picked["seats"]["B"]["name"], "千问")
+            self.assertEqual(picked["seats"]["C"]["model"], "qwen3-35b-a3b")
+            self.assertEqual(len({p["name"] for p in picked["seats"].values()}), 6)
+
+            room = self.api._load(self.rid)
+            state = engine.new_state(123)
+            state["phase"] = "day_vote"
+            text = "A号跟B，C、D 号里有狼。AI、GPT、PK"
+            state["log"].append(
+                {"type": "speech", "text": text, "secret": False, "seat": "F"}
+            )
+            room.update(state=state, phase="playing")
+            view = rooms._view(room, "A")
+            self.assertEqual(
+                view["state"]["log"][-1]["text"],
+                "房主跟千问，小千问、老千问里有狼。AI、GPT、PK",
+            )
+            self.assertEqual(state["log"][-1]["text"], text)
+            self.assertEqual(view["prompt"]["choices"]["B"], "千问")
+            self.assertEqual(view["prompt"]["choices"]["C"], "小千问")
+
+    def test_rent_and_winner_names_do_not_change_routes(self):
+        self.create()
+        self.join()
+        room = self.api._load(self.rid)
+        state = bay.begin(["A", "B"])
+        state["log"] = [{"seat": "A", "text": "付租给 B −60"}]
+        room.update(state=state, phase="playing")
+        view = rooms._view(room, "A")
+        self.assertIn("A", view["prompt"]["choices"])
+        self.assertEqual(view["state"]["log"][0]["text"], "付租给 七七 −60")
+        state.update(result="B 胜 · 总资产 5000", winner="B")
+        room["phase"] = "finished"
+        result = rooms._view(room, "B")["state"]
+        self.assertEqual(result["result"], "七七 胜 · 总资产 5000")
+        self.assertEqual(result["winner"], "B")
+
+    def test_private_roles_and_night_decisions(self):
+        state = engine.new_state(6)
+        wolves = engine.alive_seats(state, team="wolf")
+        seer = engine.alive_seats(state, role="seer")[0]
+        villager = engine.alive_seats(state, role="villager")[0]
+        witch = engine.alive_seats(state, role="witch")[0]
+        choices = {
+            wolves[0]: {"target": villager, "note": "先刀他"},
+            seer: {"target": wolves[0]},
+        }
+        plan = council.pending(state, choices)
+        self.assertEqual(set(plan), {wolves[1]})
+        self.assertIn("先刀他", council.prompt(state, plan[wolves[1]])["hint"])
+        choices[wolves[1]] = {"target": villager}
+        self.assertIn(
+            "save",
+            council.prompt(state, council.pending(state, choices)[witch])["choices"],
+        )
+        choices[witch] = {"action": "save"}
+        nxt = council.resolve(state, choices)
+        for s in state["seats"]:
+            view = council.view(nxt, s)
+            revealed = {key for key, p in view["players"].items() if "role" in p}
+            self.assertEqual(revealed, set(wolves) if s in wolves else {s})
+            self.assertEqual(bool(view["potions"]), s == witch)
+            for key in (
+                "seed",
+                "last_night",
+                "wolf_history",
+                "seer_checks",
+                "pending_dawn",
+            ):
+                self.assertNotIn(key, view)
+            secrets = {row["type"] for row in view["log"] if row["secret"]}
+            expected = (
+                {"wolf_chat"}
+                if s in wolves
+                else {"seer"}
+                if s == seer
+                else {"witch"}
+                if s == witch
+                else set()
+            )
+            self.assertEqual(secrets, expected)
+
+    def test_all_sizes_complete_with_mixed_seats(self):
+        rng = random.Random(71)
+        for name, game in rooms.GAMES.items():
+            for size in game.sizes:
+                for seed in range(6):
+                    seats = list(string.ascii_uppercase[:size])
+                    with patch("secrets.randbits", return_value=seed):
+                        state = game.begin(seats)
+                    match = {
+                        "state": state,
+                        "game": name,
+                        "answers": {},
+                        "phase": "playing",
+                    }
+                    for _ in range(1000):
+                        rooms._settle(match)
+                        if match["phase"] == "finished":
+                            break
+                        slot, task = next(iter(rooms._tasks(match).items()))
+                        if task[0] in ("A", "B"):
+                            prompt = game.prompt(match["state"], task)
+                            key = rng.choice(list(prompt["choices"]) or [""])
+                            answer = game.human(
+                                match["state"],
+                                task,
+                                key,
+                                "大家说说看" if prompt.get("required") else "",
+                            )
+                        else:
+                            answer, _ = game.bot(
+                                match["state"], task, dict.fromkeys(seats, "local")
+                            )
+                        match["answers"][slot] = answer
+                    self.assertTrue(match["state"]["result"])

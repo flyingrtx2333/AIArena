@@ -290,3 +290,55 @@ class MembersTest(unittest.TestCase):
                 )
             with self.assertRaises(members.Limit):
                 self.action("login", email=EMAIL, password="wrong")
+
+    def test_member_rooms_are_private_and_local(self):
+        tables = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(tables.db.close)
+        member = {"id": "summer", "name": "夏天", "avatar": "gemini"}
+        friend = {"id": "autumn", "name": "秋天", "avatar": "yi"}
+
+        def send(actor, action, **data):
+            view, _ = tables.request(
+                self.client(), "spectator", dict(action=action, **data), actor
+            )
+            return view
+
+        def create(actor):
+            return send(actor, "create", game="tycoon", size=2)
+
+        with self.assertRaises(PermissionError):
+            create(None)
+        with patch.dict(rooms.MODELS, {"demo|paid": "paid"}):
+            first = create(member)
+            self.assertEqual(list(first["options"]), ["local"])
+            self.assertNotIn("summer", str(first))
+            self.assertFalse(first["canManageModels"])
+            self.assertFalse(send(friend, "index")["rooms"])
+            rid = first["id"]
+            with self.assertRaises(ValueError):
+                create(member)
+            with self.assertRaises(ValueError):
+                send(
+                    member,
+                    "model",
+                    seat="B",
+                    model="demo|paid",
+                    ticket=first["ticket"],
+                    id=rid,
+                )
+            reserved = send(member, "reserve", id=rid, seat="B", ticket=first["ticket"])
+            joined = send(friend, "join", id=rid, invite=reserved["invites"]["B"])
+            self.assertFalse(joined["owner"])
+            self.assertEqual(send(friend, "read", id=rid)["me"], "B")
+            self.assertEqual(send(friend, "read", id=rid)["seats"]["B"]["avatar"], "yi")
+            second = create(friend)
+            self.assertNotEqual(second["id"], rid)
+            self.assertEqual(
+                [r["host"] for r in send(friend, "index")["rooms"]], [True, False]
+            )
+            for actor in (None, friend):
+                for op in ("start", "close", "reset", "remove", "model"):
+                    with self.assertRaises(PermissionError):
+                        send(actor, op, id=rid, ticket=joined["ticket"])
+            send(friend, "ready", id=rid, ticket=joined["ticket"], ready=True)
+            self.assertTrue(send(member, "read", id=rid)["seats"]["B"]["ready"])
