@@ -1,0 +1,67 @@
+import { dialogue } from '../games/tetris/actors/performance.js'
+
+const quiet = dialogue()
+
+// Use the same sampled projectile clock as the board and sound. A kill is
+// present in the saved turn before the shell reaches its victim on screen.
+export function tankCue(state, seat, now, motion) {
+  const { tanks, events = [], shells = [], turn, winner } = state
+  const t = tanks[seat]
+  const own = type => events.find(e => e.seat === seat && e.type === type)
+  const hit = own('kill') || own('hit')
+  const kill = events.find(e => e.type === 'kill' && e.owner === seat && e.seat !== seat)
+  const active = t.alive || !!hit
+  const fired = active && (t.fired ?? !!(own('fire') || state.motion?.[0]?.[1]?.[seat]))
+  const near = shells.some(b => (b.owner !== seat || b.bounces) && Math.hypot(b.x - t.x, b.y - t.y) < 1.4)
+  const partner = state.seats.find(s => s !== seat && (tanks[s].alive || state.motion?.[0]?.[1]?.[s]) && tanks[s].radio)
+  const end = state.motion?.at(-1)?.[0] || 1
+  const seconds = motion ? motion.duration / 1000 : 0
+  const impact = (seconds * (hit?.tick ?? kill?.tick ?? end)) / end
+  const budget = motion?.replay && !state.result ? seconds : 2.8
+  return {
+    turn,
+    start: active && turn ? motion?.start ?? now : null,
+    impact,
+    rate: seconds ? Math.min(2.5, 0.8 / seconds) : 1,
+    effect: hit ? 'hit' : own('shield_hit') ? 'block' : own('pickup') ? 'clear' : fired ? 'attack' : '',
+    fire: fired,
+    celebrate: !!kill && !hit,
+    power: hit ? 1 : fired ? 0.68 : 0.8,
+    danger: t.alive && near,
+    outcome: winner === seat ? 'win' : !t.alive || winner ? 'loss' : '',
+    line: active && t.radio ? dialogue(t.radio, budget) : quiet,
+    reply: active && partner ? dialogue(tanks[partner].radio, budget) : quiet,
+    speechStart: motion?.start ?? now,
+    replyStart: motion?.start ?? now,
+  }
+}
+
+// Only public dialogue, revealed votes, deaths and the final result drive the
+// council. Private model streams and hidden night actions are never speech.
+export function councilCue(state, seat, now, speech, budget) {
+  const { turn, players, last_votes = {}, winner_team, phase } = state
+  const player = players[seat]
+  const won = phase === 'done' && winner_team === player.team
+  const lost = phase === 'done' && winner_team && winner_team !== 'draw' && !won
+  const eliminated = !player.alive && player.death_turn === turn
+  const talking = player.alive && speech?.seat === seat
+  const accused = player.alive && speech?.suspect === seat
+  const votes = Object.values(last_votes).filter(s => s === seat).length
+  const voting = !!last_votes[seat] && last_votes[seat] !== 'abstain'
+  const challenges = (talking && speech.suspect) || voting
+  const effect = eliminated || accused || votes ? 'hit' : challenges ? 'attack' : ''
+  const line = speech ? dialogue(speech.text, budget) : quiet
+  return {
+    turn,
+    start: effect || talking || won || lost ? now : null,
+    rate: 1,
+    impact: accused ? Math.min(0.4, line.duration / 3) : 0,
+    effect,
+    power: eliminated ? 1 : votes ? Math.min(1, 0.48 + votes * 0.15) : 0.55,
+    danger: accused || votes > 0,
+    outcome: won ? 'win' : lost || !player.alive ? 'loss' : '',
+    line: talking ? line : quiet,
+    reply: player.alive && !talking ? line : quiet,
+    replyStart: now,
+  }
+}

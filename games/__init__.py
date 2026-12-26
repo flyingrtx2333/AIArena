@@ -1,5 +1,8 @@
 """AI Arena multi-game catalog and cross-game global leaderboard."""
 
+import sqlite3
+from pathlib import Path
+
 CATALOG = [
     {
         "id": "starorbit",
@@ -16,7 +19,7 @@ CATALOG = [
     },
     {
         "id": "tetris",
-        "title": "方块对决",
+        "title": "俄罗斯方块",
         "en_title": "TETRIS ARENA",
         "genre": "垃圾行对抗 · 同步竞速",
         "badge": "NEW",
@@ -101,30 +104,56 @@ def _extract_simple_winners(match):
     return {w for w in str(winner).split(",") if w}
 
 
+def sqlite_token_totals(db_path, in_col="input_tokens", out_col="output_tokens"):
+    """Read cumulative input+output tokens per model from a game SQLite DB (read-only)."""
+    path = Path(db_path)
+    if not path.is_file():
+        return {}
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            rows = conn.execute(
+                f"SELECT model, SUM(COALESCE({in_col},0)+COALESCE({out_col},0)) FROM calls "
+                "WHERE model IS NOT NULL AND model != '' GROUP BY model"
+            ).fetchall()
+            return {m: int(total) for m, total in rows if total}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {}
+
+
 def global_leaderboard(
-    starorbit_matches, tetris_matches, tank_matches, labels=None, mafia_matches=None
+    starorbit_matches,
+    tetris_matches,
+    tank_matches,
+    labels=None,
+    mafia_matches=None,
+    tokens_by_game=None,
 ):
-    """Aggregate per-model win/match statistics across all live games."""
+    """Aggregate per-model win/match/token statistics across all live games."""
     labels = labels or {}
+    tokens_by_game = tokens_by_game or {}
     stats = {}
     include_mafia = mafia_matches is not None
+    game_ids = ["starorbit", "tetris", "tank"] + (["mafia"] if include_mafia else [])
 
     def ensure(model_key):
         if model_key not in stats:
             raw_label = labels.get(model_key, model_key)
-            games_bd = {"starorbit": 0, "tetris": 0, "tank": 0}
-            matches_bd = {"starorbit": 0, "tetris": 0, "tank": 0}
-            if include_mafia:
-                games_bd["mafia"] = 0
-                matches_bd["mafia"] = 0
+            games_bd = {gid: 0 for gid in game_ids}
+            matches_bd = {gid: 0 for gid in game_ids}
+            tokens_bd = {gid: 0 for gid in game_ids}
             stats[model_key] = {
                 "model_key": model_key,
                 "label": raw_label,
                 "wins": 0,
                 "matches": 0,
                 "win_rate": 0.0,
+                "tokens": 0,
                 "games_breakdown": games_bd,
                 "matches_breakdown": matches_bd,
+                "tokens_breakdown": tokens_bd,
             }
         return stats[model_key]
 
@@ -159,6 +188,10 @@ def global_leaderboard(
 
     rows = list(stats.values())
     for row in rows:
+        mk = row["model_key"]
+        for gid in game_ids:
+            row["tokens_breakdown"][gid] = int((tokens_by_game.get(gid) or {}).get(mk, 0))
+        row["tokens"] = sum(row["tokens_breakdown"].values())
         row["win_rate"] = round(row["wins"] / row["matches"], 4) if row["matches"] else 0.0
     rows.sort(key=lambda r: (-r["wins"], -r["win_rate"], -r["matches"], r["model_key"]))
     return rows

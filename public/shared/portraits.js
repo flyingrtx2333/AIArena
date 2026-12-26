@@ -1,0 +1,132 @@
+import { matchModelBrand } from '/logos.js'
+import { prepareActors, renderActors, drawActor, needsFallback } from '/games/tetris/actors/renderer.js'
+
+// Portrait sheets in reading order: idle, thinking, cheering, attacking, hit, defeated.
+// Boundaries between columns on the 1254px sheets vary with hair and gestures.
+function sheet(color, a = 418, b = 836, c = 418, d = 836) {
+  return {
+    color,
+    cuts: [
+      [0, a, b, 1254],
+      [0, c, d, 1254],
+    ],
+  }
+}
+
+const portraits = {
+  deepseek: sheet('#70baff', 419, 831, 442, 834),
+  claude: sheet('#ffa965', 432, 831, 432, 840),
+  doubao: sheet('#ff6759', 418, 836, 445),
+  qwen: sheet('#a783ff'),
+  gemini: sheet('#ac9dff', 418, 832, 445, 837),
+  openai: sheet('#e5dcff'),
+  minimax: sheet('#ff719f'),
+  grok: sheet('#ffb064', 418, 836, 428),
+  hunyuan: sheet('#54e9bb'),
+  nvidia: sheet('#a5e348', 418, 836, 430),
+  meta: sheet('#629eff', 418, 836, 440),
+  mistral: sheet('#ff9035', 418, 836, 448),
+  kimi: sheet('#7697ff', 418, 836, 430),
+  baichuan: sheet('#46cfcc'),
+  yi: sheet('#ef9b73', 418, 836, 461, 851),
+  stepfun: sheet('#9790ff', 418, 836, 460),
+  zhipu: sheet('#62c2ff', 418, 836, 418, 840),
+  // The raised elbow and the next portrait's curls overlap horizontally.
+  cohere: { ...sheet('#65e3c7', 418, 836, 418), elbow: true },
+}
+
+function portraitName(key) {
+  const id = String(key || '')
+    .split('|')
+    .pop()
+    .trim()
+    .toLowerCase()
+  if (Object.hasOwn(portraits, id)) return id
+  if (/^(gpt|chatgpt)\b/.test(id)) return 'openai'
+  return matchModelBrand(id)
+}
+
+const localCast = ['deepseek', 'claude', 'qwen', 'hunyuan', 'gemini', 'openai', 'kimi', 'zhipu']
+
+export function portraitFor(key, label, index) {
+  if (!key || key === 'local') return localCast[index]
+  const name = portraitName(key) || portraitName(label)
+  return Object.hasOwn(portraits, name) ? name : ''
+}
+
+export const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+
+export function preparePortraits(cast, now, width, invalidate) {
+  const reducedMotion = reduced.matches
+  prepareActors(reducedMotion ? [] : cast.map(a => a?.name), invalidate)
+  for (const actor of cast) {
+    if (!actor) continue
+    const { name } = actor
+    const dt = Math.max(0, now - (actor.lastSample ?? now))
+    actor.lastSample = now
+    actor.attention += (Number(actor.thinking) - actor.attention) * (1 - Math.exp(-dt / 100))
+    actor.fallback = reducedMotion || needsFallback(name)
+    if (actor.fallback && !portraits[name].image) {
+      const image = new Image()
+      image.onload = invalidate
+      image.src = '/games/tetris/' + name + '.webp'
+      portraits[name].image = image
+    }
+  }
+  if (!reducedMotion) renderActors(cast, now, width)
+}
+
+function fallbackPose({ current, thinking }) {
+  if (current.outcome) return current.outcome === 'win' ? 2 : 5
+  if (current.effect === 'hit') return 4
+  if (current.effect === 'attack') return 3
+  if (current.effect === 'clear' || current.effect === 'block') return 2
+  if (thinking) return 1
+  return current.danger ? 4 : current.line.text ? 3 : 0
+}
+
+// Old sheets stay available for reduced motion, missing assets and WebGL loss.
+function fallback(ctx, actor, width, h, top, cx) {
+  const pose = fallbackPose(actor)
+  const flip = (actor.name === 'claude') !== (actor.side === 1)
+  actor = portraits[actor.name]
+  if (!actor.image?.naturalWidth) return false
+  const row = Math.floor(pose / 3)
+  const x = actor.cuts[row][pose % 3]
+  const sw = actor.cuts[row][(pose % 3) + 1] - x
+  ctx.save()
+  ctx.translate(cx, top)
+  if (flip) ctx.scale(-1, 1)
+  if (actor.elbow && (pose === 3 || pose === 4)) {
+    ctx.scale(width / 448, h / 627)
+    ctx.translate(-x - sw / 2, -627)
+    const edge = pose === 3 ? 0 : 836
+    ctx.beginPath()
+    ctx.moveTo(edge, 627)
+    ctx.lineTo(418, 627)
+    ctx.lineTo(418, 990)
+    ctx.lineTo(444, 1036)
+    ctx.lineTo(444, 1254)
+    ctx.lineTo(edge, 1254)
+    ctx.clip()
+    ctx.drawImage(actor.image, 0, 0)
+  } else {
+    ctx.drawImage(actor.image, x + 1, row * 627 + 1, sw - 2, 624, -width / 2, 0, width, h)
+  }
+  ctx.restore()
+  return true
+}
+
+export function drawPortrait(ctx, actor, cx, top, width, h, glow = true) {
+  if (glow) {
+    const cy = top + h / 2
+    const light = ctx.createRadialGradient(cx, cy, 0, cx, cy, width * 0.84)
+    light.addColorStop(0, portraits[actor.name].color + '52')
+    light.addColorStop(1, portraits[actor.name].color + '00')
+    ctx.fillStyle = light
+    ctx.fillRect(cx - width, cy - width, width * 2, width * 2)
+  }
+  return actor.fallback
+    ? fallback(ctx, actor, width, h, top, cx)
+    : drawActor(ctx, actor, cx - width / 2, top, width, h)
+}

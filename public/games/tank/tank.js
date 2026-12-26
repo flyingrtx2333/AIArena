@@ -1,6 +1,15 @@
 import { cuesFor, playCue, silence } from './sound.js'
-import { renderCommanders } from './commanders.js'
+import {
+  animateCommanders,
+  cleanThought,
+  formatActionSummary,
+  portraitInfoFor,
+  renderCommanders,
+  seatThinkingMeta,
+} from './commanders.js'
+import { brandSvg } from '/logos.js'
 import { drawArena, effectDuration } from './ricochet.js'
+import { portraitFor } from '/shared/portraits.js'
 import {
   createModelPicker,
   createProvidersModal,
@@ -39,6 +48,19 @@ let statusData = { id: 0, matches: [], models: {}, profiles: {}, running: false,
 let draftCount = 2
 let motionStart = -Infinity
 let duration = 650
+let animActive = false
+let animProgress = 1
+let lastDrawNow = 0
+let holdUntil = 0
+let directorMode = localStorage.getItem('arena.tank.director') === '1'
+let showTrails = localStorage.getItem('arena.tank.trails') === '1'
+let killCam = null
+let manualFocus = null
+let killBannerTimer = null
+let cutinTimer = null
+let recHintTimer = null
+let highlightShells = null
+let replayTimerPending = false
 let frameRequest = 0
 let cues = []
 let flashes = []
@@ -55,6 +77,8 @@ let draftSeats = {}
 let draftSeed = 8842
 let replayTimer = null
 let localSpeed = 1
+let openThoughtSeat = null
+let pollTimer = null
 
 const providerModal = createProvidersModal({
   gameLimit: 256,
@@ -65,7 +89,7 @@ const providerModal = createProvidersModal({
   },
 })
 const modelPicker = createModelPicker()
-const usageModal = createUsageModal({ seatColors: SEAT_COLORS })
+const usageModal = createUsageModal({ game: 'tank', seatColors: SEAT_COLORS })
 
 async function apiGet(path) {
   const res = await fetch(path, { cache: 'no-store' })
@@ -250,7 +274,7 @@ function drawStage(now) {
   const h = canvas.clientHeight
   if (!w || !h) return
   // A paused table is static once the last visual effect has disappeared.
-  if (activeFrame?.state.mode === 'ricochet' && !needsDraw && !flashes.length && !Number.isFinite(motionStart)) return
+  if (activeFrame?.state.mode === 'ricochet' && !needsDraw && !flashes.length && !animActive && !manualFocus && !killCam) return
   needsDraw = false
   ctx.clearRect(0, 0, w, h)
   if (!activeFrame?.state) {
@@ -263,18 +287,102 @@ function drawStage(now) {
 
   const st = activeFrame.state
   if (st.mode === 'ricochet') {
-    const progress = Math.max(0, Math.min(1, (now - motionStart) / duration))
-    while (cues.length && cues[0].at <= progress) {
-      const cue = cues.shift()
-      playCue(cue, st.width)
-      if (cue.kind !== 'win') flashes.push({ ...cue, start: now })
+    const dt = lastDrawNow ? Math.min(80, Math.max(0, now - lastDrawNow)) : 0
+    lastDrawNow = now
+
+    if (animActive && st.motion) {
+      if (now < holdUntil) {
+        // Brief dramatic hit-stop freeze frame
+      } else {
+        let rate = 1
+        if (killCam) {
+          const distToHit = killCam.hitAt - animProgress
+          if (distToHit > -0.04 && distToHit < 0.22) rate = 0.22
+          else if (distToHit >= 0.22 && distToHit < 0.34) rate = 0.55
+        }
+        animProgress = Math.min(1, animProgress + (dt / Math.max(120, duration)) * rate)
+      }
+      while (cues.length && cues[0].at <= animProgress) {
+        const cue = cues.shift()
+        playCue(cue, st.width)
+        if (cue.kind !== 'win') flashes.push({ ...cue, start: now })
+        if (cue.kind === 'destroy' && killCam) {
+          killCam.impactAt = now
+          holdUntil = now + (killCam.holdMs || 680)
+          showKillBanner(cue)
+          const ev = (st.events || []).find((e) => e.type === 'kill' && Math.abs(e.x - cue.x) < 0.02 && Math.abs(e.y - cue.y) < 0.02)
+          if (directorMode && ev && ev.bounces >= 2 && ev.owner !== ev.seat) {
+            triggerCutIn(ev.owner, `${ev.bounces} 弹反弹绝杀！`, true)
+          }
+        }
+      }
     }
-    flashes = flashes.filter(c => now - c.start < effectDuration(c.kind))
-    needsDraw = !drawArena(ctx, st, w, h, progress, seatModelLabel, flashes, now)
-    if (progress === 1 && Number.isFinite(motionStart)) {
+
+    flashes = flashes.filter((c) => now - c.start < effectDuration(c.kind))
+
+    let camera = null
+    let camActive = false
+    if (killCam && (animActive || now < (killCam.releaseAt || 0))) {
+      const distToHit = killCam.hitAt - animProgress
+      let zoom = 1
+      if (distToHit < 0.26 && now < (killCam.impactAt ? killCam.impactAt + 1150 : Infinity)) {
+        zoom = 2.1
+      } else if (killCam.impactAt) {
+        const fade = Math.max(0, 1 - (now - (killCam.impactAt + 1150)) / 380)
+        zoom = 1 + 1.1 * fade
+      }
+      let shakeX = 0, shakeY = 0
+      if (killCam.impactAt && now - killCam.impactAt < 420) {
+        const s = (1 - (now - killCam.impactAt) / 420) * 11
+        shakeX = Math.sin(now * 0.085) * s
+        shakeY = Math.cos(now * 0.097) * s
+      }
+      camera = {
+        zoom,
+        x: killCam.x,
+        y: killCam.y,
+        shakeX,
+        shakeY,
+        vignette: (zoom - 1) * 0.42,
+        showTrails: showTrails || zoom > 1.2,
+        highlightShells,
+      }
+      camActive = zoom > 1.01 || Boolean(killCam.impactAt && now < killCam.impactAt + 1530)
+    } else if (manualFocus && now < manualFocus.until) {
+      const t = st.tanks[manualFocus.seat]
+      if (t) {
+        const remain = manualFocus.until - now
+        const enter = Math.min(1, (2200 - remain) / 260)
+        const exit = Math.min(1, remain / 340)
+        const k = Math.min(enter, exit)
+        camera = {
+          zoom: 1 + 0.85 * k,
+          x: t.x,
+          y: t.y,
+          vignette: 0.28 * k,
+          showTrails,
+          highlightShells,
+        }
+        camActive = true
+      }
+    } else if (showTrails) {
+      camera = { zoom: 1, showTrails: true, highlightShells }
+    }
+
+    const ready = drawArena(ctx, st, w, h, animProgress, seatModelLabel, flashes, now, camera)
+    needsDraw = !ready || animActive || camActive || now < holdUntil
+    if (animActive && animProgress >= 1 && now >= holdUntil) {
+      animActive = false
       motionStart = -Infinity
+      if (killCam) {
+        killCam.releaseAt = killCam.impactAt ? killCam.impactAt + 1450 : now
+      }
       renderRail()
       updateFooter()
+      if (replayTimer && !camActive) scheduleReplayNext()
+    } else if (!animActive && replayTimer && !camActive && killCam && now >= (killCam.releaseAt || 0)) {
+      killCam = null
+      scheduleReplayNext()
     }
     return
   }
@@ -398,17 +506,19 @@ function renderRail() {
   const st = activeFrame?.state
   if (!st) return
   if (st.mode === 'ricochet') {
-    renderCommanders(list, st, currentMatch(), statusData, seatModelLabel, latestCallFor, followLive, Number.isFinite(motionStart))
+    const motion = Number.isFinite(motionStart) ? { start: motionStart, duration, replay: !!replayTimer } : null
+    renderCommanders(list, st, currentMatch(), statusData, seatModelLabel, latestCallFor, followLive, motion)
     return
   }
   list.classList.remove('squad')
+  const portraits = Array.from(list.children, card => card.querySelector('.tank-avatar'))
   list.innerHTML = st.seats
-    .map((seat) => {
+    .map((seat, index) => {
       const t = st.tanks[seat]
-      const stream = statusData.streams?.[seat]
+      const stream = followLive && statusData.streams?.[seat]
       const last = latestCallFor(seat)
       const label = seatModelLabel(seat)
-      const isLocal = (currentMatch()?.config?.models?.[seat] || 'local') === 'local'
+      const portrait = portraitFor(currentMatch()?.config?.models?.[seat], label, index)
       let badge = `<span class="st-badge idle">待命</span>`
       if (!t.alive) badge = `<span class="st-badge dead">已摧毁</span>`
       else if (stream) badge = `<span class="st-badge live"><i class="spin-dot"></i>思考中…</span>`
@@ -425,7 +535,7 @@ function renderRail() {
       return `
         <div class="seat-card ${t.alive ? '' : 'dead'}" style="--seat-color:${escHtml(t.color || SEAT_COLORS[seat])}" data-seat="${seat}">
           <div class="seat-top">
-            <div class="seat-logo">${isLocal ? '⚡' : modelLogoSvg(label)}</div>
+            ${portrait ? '<canvas class="tank-avatar" width="144" height="195" aria-hidden="true"></canvas>' : modelLogoSvg(label)}
             <div class="seat-title">
               <div class="seat-name">${seat} 号坦克</div>
               <div class="seat-model" title="${escHtml(label)}">${escHtml(shortModelName(label))}</div>
@@ -445,6 +555,10 @@ function renderRail() {
         </div>`
     })
     .join('')
+  portraits.forEach((prior, i) => {
+    if (prior) list.children[i]?.querySelector('.tank-avatar')?.replaceWith(prior)
+  })
+  animateCommanders(list, st, currentMatch(), statusData, followLive, null)
 }
 
 function renderKillfeed() {
@@ -512,15 +626,54 @@ async function ensureFrame(turn, emitFx = false) {
   if (request !== frameRequest) return
   needsDraw = true
   if (data !== activeFrame) {
-    duration = (replayTimer ? 650 : 940) / localSpeed
-    motionStart = emitFx && data.state.motion ? performance.now() : -Infinity
-    if (!emitFx || !data.state.motion) {
+    // Flush any unfinished destroy cues from the previous turn so late-tick kills always explode!
+    if (emitFx && cues.length) {
+      const prevSt = activeFrame?.state
+      const nowFlush = performance.now()
+      for (const cue of cues) {
+        if (cue.kind === 'destroy') {
+          playCue(cue, prevSt?.width || 12)
+          flashes.push({ ...cue, start: nowFlush })
+        }
+      }
+    }
+    duration = (replayTimer ? 680 : 940) / localSpeed
+    const animate = Boolean(emitFx && data.state.motion)
+    animActive = animate
+    animProgress = animate ? 0 : 1
+    lastDrawNow = 0
+    holdUntil = 0
+    motionStart = animate ? performance.now() : -Infinity
+    killCam = null
+    highlightShells = null
+    if (!animate) {
       silence()
       flashes = []
     }
-    cues = emitFx && data.state.motion
-      ? cuesFor(data.state, activeFrame?.turn === turn - 1 ? activeFrame.state : null).sort((a,b) => a.at-b.at)
+    cues = animate
+      ? cuesFor(data.state, activeFrame?.turn === turn - 1 ? activeFrame.state : null).sort((a, b) => a.at - b.at)
       : []
+    if (animate && directorMode) {
+      const killEv = (data.events || []).find((e) => e.type === 'kill')
+      if (killEv && data.state.motion?.length) {
+        const endTick = data.state.motion.at(-1)[0] || 80
+        killCam = {
+          x: killEv.x,
+          y: killEv.y,
+          hitAt: killEv.tick / endTick,
+          owner: killEv.owner,
+          seat: killEv.seat,
+          bounces: killEv.bounces || 0,
+          holdMs: 680,
+          impactAt: 0,
+          releaseAt: Infinity,
+        }
+      } else {
+        const turnCalls = callRows.filter((r) => r.turn === turn)
+        const star = turnCalls.find((r) => (r.reasoning_tokens || 0) >= 120)
+        if (star) triggerCutIn(star.seat, `深度思考 ${star.reasoning_tokens} tok`, false)
+      }
+    }
     shell.classList.toggle('mini', data.state.mode === 'ricochet')
     resizeCanvas()
   }
@@ -590,8 +743,11 @@ async function poll() {
       calls: callRows,
       models: statusData.models,
     })
+    if (openThoughtSeat && !document.getElementById('thought-modal').hidden) {
+      renderThoughtHistory(openThoughtSeat)
+    }
   } catch (e) {
-    // Silent retry
+    console.error('tank poll error:', e)
   }
 }
 
@@ -674,24 +830,63 @@ function renderNewModal() {
   })
 }
 
-function openThoughtHistory(seat) {
+function renderThoughtHistory(seat) {
   const rows = callRows.filter((r) => r.seat === seat).slice().reverse()
-  document.getElementById('thought-title').textContent = `${seat} 号坦克 · 思考记录（${rows.length} 条）`
-  document.getElementById('thought-body').innerHTML = rows.length
-    ? rows
-        .map(
-          (r) => `
+  const stream = followLive ? statusData.streams?.[seat] : null
+  const last = rows[0] || null
+  const meta = seatThinkingMeta(seat, currentMatch(), statusData, last, stream)
+  const titleEl = document.getElementById('thought-title')
+  titleEl.innerHTML = `${seat} 号坦克 · ${escHtml(shortModelName(seatModelLabel(seat)))} <span class="pilot-pill ${meta.cls}" title="${escHtml(meta.title)}">${escHtml(meta.text)}</span>`
+
+  const liveHtml =
+    stream && !stream.done
+      ? (() => {
+          const elapsed = stream.started
+            ? Math.max(0, Math.round((Date.now() / 1000 - stream.started) * 10) / 10).toFixed(1)
+            : ''
+          return `
+        <div class="thought-log-item thought-log-live">
+          <div class="thought-log-head">
+            <span><i class="live-dot"></i>回合 ${stream.turn} · 实时思考中</span>
+            <span>${elapsed ? `${elapsed}s` : ''}</span>
+          </div>
+          <div class="thought-log-body live-scroll">${escHtml(cleanThought(stream.thought, '等待模型响应…') || '等待模型响应…')}</div>
+        </div>`
+        })()
+      : ''
+
+  const rowsHtml = rows
+    .map((r) => {
+      const tokTag =
+        typeof r.reasoning_tokens === 'number'
+          ? ` <span class="thought-tok-tag">思考 ${r.reasoning_tokens} tok</span>`
+          : ''
+      const actionLine = formatActionSummary(r.response)
+      return `
         <div class="thought-log-item">
           <div class="thought-log-head">
-            <span>回合 ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}</span>
+            <span>回合 ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
             <span>${r.failed ? '⚠ ' + escHtml(r.failed) : `${r.seconds}s`}</span>
           </div>
-          <div class="thought-log-body">${escHtml(r.thought || '（无思考内容）')}</div>
-          ${r.response ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
+          <div class="thought-log-body">${escHtml(cleanThought(r.thought) || '（无思考内容）')}</div>
+          ${actionLine ? `<div class="thought-log-resp">${escHtml(actionLine)}</div>` : r.response ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
         </div>`
-        )
-        .join('')
-    : '<div style="text-align:center;color:var(--muted);padding:32px 0">暂无思考记录</div>'
+    })
+    .join('')
+
+  const bodyEl = document.getElementById('thought-body')
+  const html = liveHtml + rowsHtml || '<div style="text-align:center;color:var(--muted);padding:32px 0">暂无思考记录</div>'
+  if (bodyEl._lastHtml !== html) {
+    bodyEl._lastHtml = html
+    bodyEl.innerHTML = html
+    const liveBody = bodyEl.querySelector('.live-scroll')
+    if (liveBody) liveBody.scrollTop = liveBody.scrollHeight
+  }
+}
+
+function openThoughtHistory(seat) {
+  openThoughtSeat = seat
+  renderThoughtHistory(seat)
   document.getElementById('thought-modal').hidden = false
 }
 
@@ -719,17 +914,118 @@ const openMatches = createMatchHistory({
   },
 })
 
+function showKillBanner(cue) {
+  const el = document.getElementById('kill-banner')
+  if (!el || !activeFrame?.state) return
+  const ev = (activeFrame.state.events || []).find((e) => e.type === 'kill' && Math.abs(e.x - cue.x) < 0.02 && Math.abs(e.y - cue.y) < 0.02)
+  if (!ev) return
+  const killerInfo = portraitInfoFor(ev.owner, currentMatch(), statusData)
+  const victimInfo = portraitInfoFor(ev.seat, currentMatch(), statusData)
+  const tag =
+    ev.owner === ev.seat
+      ? `${ev.bounces}弹自伤`
+      : ev.bounces >= 2
+        ? `${ev.bounces}弹幽灵绝杀`
+        : ev.bounces === 1
+          ? '1弹反弹击杀'
+          : '0弹直射爆头'
+  el.innerHTML = `
+    <span class="kb-side" style="--c:${killerInfo.color}">${killerInfo.brand ? brandSvg(killerInfo.brand, 'kb-logo') : ''}<b>${escHtml(killerInfo.title)}</b></span>
+    <span class="kb-tag">${escHtml(tag)}</span>
+    <span class="kb-side victim" style="--c:${victimInfo.color}">${victimInfo.brand ? brandSvg(victimInfo.brand, 'kb-logo') : ''}<b>${escHtml(victimInfo.title)}</b></span>
+  `
+  el.hidden = false
+  clearTimeout(killBannerTimer)
+  killBannerTimer = setTimeout(() => { el.hidden = true }, 2400)
+}
+
+function triggerCutIn(seat, subtitle = '', focusCamera = true) {
+  const st = activeFrame?.state
+  if (!st || !st.tanks[seat]) return
+  const info = portraitInfoFor(seat, currentMatch(), statusData)
+  const last = latestCallFor(seat)
+  const line = subtitle || cleanThought(last?.thought, st.tanks[seat]?.plan || st.tanks[seat]?.radio || '战术推演中…')
+  const quote = st.tanks[seat]?.radio ? `“${st.tanks[seat].radio}”` : ''
+  const el = document.getElementById('cutin-overlay')
+  if (el) {
+    el.style.setProperty('--cutin-color', info.color)
+    el.innerHTML = `
+      <div class="cutin-band">
+        ${info.src ? `<div class="cutin-art"><img src="${info.src}" alt="" /></div>` : ''}
+        <div class="cutin-text">
+          <div class="cutin-top">${info.brand ? brandSvg(info.brand, 'cutin-logo') : ''}<b>${escHtml(info.title)}</b><span>${seat} 号指挥官</span></div>
+          <div class="cutin-line">${escHtml(line)}</div>
+          ${quote ? `<div class="cutin-quote">${escHtml(quote)}</div>` : ''}
+        </div>
+      </div>`
+    el.hidden = false
+    el.classList.remove('play')
+    void el.offsetWidth
+    el.classList.add('play')
+    clearTimeout(cutinTimer)
+    cutinTimer = setTimeout(() => {
+      el.hidden = true
+      el.classList.remove('play')
+    }, 2000)
+  }
+  if (focusCamera) {
+    manualFocus = { seat, until: performance.now() + 2200 }
+    needsDraw = true
+  }
+}
+
+function replayKillCam() {
+  if (!activeFrame?.state?.events?.some((e) => e.type === 'kill')) return
+  const prevDirector = directorMode
+  directorMode = true
+  const turn = viewTurn
+  activeFrame = null
+  ensureFrame(turn, true).finally(() => {
+    directorMode = prevDirector
+  })
+}
+
+function syncDirectorButtons() {
+  const db = document.getElementById('btn-director')
+  if (db) {
+    db.textContent = directorMode ? '导演 开' : '导演 关'
+    db.classList.toggle('active', directorMode)
+    db.setAttribute('aria-pressed', String(directorMode))
+  }
+  const tb = document.getElementById('btn-trails')
+  if (tb) {
+    tb.textContent = showTrails ? '弹道 开' : '弹道 关'
+    tb.classList.toggle('active', showTrails)
+    tb.setAttribute('aria-pressed', String(showTrails))
+  }
+}
+
+function toggleRecordingMode() {
+  const on = shell.classList.toggle('recording')
+  const hint = document.getElementById('rec-hint')
+  if (hint) {
+    hint.hidden = !on
+    clearTimeout(recHintTimer)
+    if (on) recHintTimer = setTimeout(() => { hint.hidden = true }, 2400)
+  }
+  requestAnimationFrame(resizeCanvas)
+}
+
 function stopReplay() {
   if (replayTimer) {
     clearTimeout(replayTimer)
     replayTimer = null
   }
+  replayTimerPending = false
   updateFooter()
 }
 
-function scheduleReplayTick() {
-  const delay = Math.max(120, Math.round(650 / (localSpeed || 1)))
+function scheduleReplayNext() {
+  if (!replayTimer || replayTimerPending) return
+  replayTimerPending = true
+  clearTimeout(replayTimer)
   replayTimer = setTimeout(async () => {
+    replayTimerPending = false
     if (!replayTimer) return
     const latest = currentMatch()?.latest || 0
     if (viewTurn >= latest) {
@@ -739,12 +1035,16 @@ function scheduleReplayTick() {
     viewTurn += 1
     await ensureFrame(viewTurn, true)
     if (!replayTimer) return
-    if (viewTurn >= latest) {
+    if (viewTurn >= latest && !animActive) {
       stopReplay()
       return
     }
-    scheduleReplayTick()
-  }, delay)
+    if (!animActive && !killCam) scheduleReplayNext()
+  }, 120)
+}
+
+function scheduleReplayTick() {
+  scheduleReplayNext()
 }
 
 async function startReplay() {
@@ -756,11 +1056,24 @@ async function startReplay() {
     viewTurn = 0
     await ensureFrame(0, false)
   }
-  scheduleReplayTick()
+  replayTimer = setTimeout(() => scheduleReplayNext(), 80)
   updateFooter()
 }
 
 // Events
+document.getElementById('btn-director').onclick = () => {
+  directorMode = !directorMode
+  localStorage.setItem('arena.tank.director', directorMode ? '1' : '0')
+  syncDirectorButtons()
+}
+document.getElementById('btn-trails').onclick = () => {
+  showTrails = !showTrails
+  localStorage.setItem('arena.tank.trails', showTrails ? '1' : '0')
+  syncDirectorButtons()
+  needsDraw = true
+}
+syncDirectorButtons()
+
 document.getElementById('btn-rail').onclick = () => setRail(!shell.classList.contains('rail-collapsed'))
 document.getElementById('btn-rail-close').onclick = () => setRail(true)
 document.getElementById('btn-rail-tab').onclick = () => setRail(false)
@@ -857,6 +1170,10 @@ document.getElementById('rail-list').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]')
   if (btn) {
     const seat = btn.dataset.seat
+    if (btn.dataset.act === 'cutin') {
+      triggerCutIn(seat, '', true)
+      return
+    }
     if (btn.dataset.act === 'history') openThoughtHistory(seat)
     if (btn.dataset.act === 'switch') {
       modelPicker.open({
@@ -882,11 +1199,18 @@ document.getElementById('rail-list').addEventListener('click', (e) => {
 })
 
 document.querySelectorAll('[data-close]').forEach((btn) => {
-  btn.onclick = () => (document.getElementById(btn.dataset.close).hidden = true)
+  btn.onclick = () => {
+    const id = btn.dataset.close
+    document.getElementById(id).hidden = true
+    if (id === 'thought-modal') openThoughtSeat = null
+  }
 })
 document.querySelectorAll('.ar-modal').forEach((m) => {
   m.addEventListener('click', (e) => {
-    if (e.target === m) m.hidden = true
+    if (e.target === m) {
+      m.hidden = true
+      if (m.id === 'thought-modal') openThoughtSeat = null
+    }
   })
 })
 
@@ -896,6 +1220,20 @@ document.addEventListener('click', e => {
 })
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') menu.open = false
+  if (e.target.closest('input, textarea, select')) return
+  const k = e.key.toLowerCase()
+  if (k === 'd') document.getElementById('btn-director').click()
+  else if (k === 't') document.getElementById('btn-trails').click()
+  else if (k === 'h') toggleRecordingMode()
+  else if (k === 'k') replayKillCam()
+  else if (['1', '2', '3', '4'].includes(e.key)) {
+    const seat = activeFrame?.state?.seats?.[Number(e.key) - 1]
+    if (seat) triggerCutIn(seat, '', true)
+  } else if (e.key === ',' || e.key === 'ArrowLeft') {
+    document.getElementById('btn-prev').click()
+  } else if (e.key === '.' || e.key === 'ArrowRight') {
+    if (!statusData.running) document.getElementById('btn-step').click()
+  }
 })
 new ResizeObserver(resizeCanvas).observe(canvas.parentElement)
 window.addEventListener('resize', resizeCanvas)
@@ -907,5 +1245,9 @@ function raf(now) {
 }
 requestAnimationFrame(raf)
 
-poll()
-setInterval(poll, 750)
+async function schedulePoll() {
+  await poll()
+  clearTimeout(pollTimer)
+  pollTimer = setTimeout(schedulePoll, statusData.busy ? 350 : 750)
+}
+schedulePoll()

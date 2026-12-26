@@ -174,9 +174,43 @@ export function matchModelBrand(raw) {
   return ''
 }
 
+export const BRAND_COLORS = {
+  openai: '#f4f4f5',
+  deepseek: '#4d6bfe',
+  claude: '#d97757',
+  qwen: '#7c6eff',
+  zhipu: '#4f8bff',
+  hunyuan: '#00a4ff',
+  nvidia: '#76b900',
+  kimi: '#f4f4f5',
+  minimax: '#ff6b6b',
+  grok: '#f4f4f5',
+  meta: '#1d8bf8',
+  mistral: '#ff7000',
+  doubao: '#38bdf8',
+  stepfun: '#38bdf8',
+  baichuan: '#f97316',
+  yi: '#22d3ee',
+  cohere: '#39d353',
+  alibabacloud: '#ff6a00',
+  tencentcloud: '#00a4ff',
+  openrouter: '#a78bfa',
+}
+
+let gradSeq = 0
+
 export function brandSvg(slug, cls = 'seal', color = '') {
   const item = BRAND_SVGS[slug]
   if (!item) return ''
-  const style = color ? ` style="color:${color}"` : ''
+  if (color) {
+    return `<svg class="${cls}" viewBox="${item.viewBox}" fill="currentColor" fill-rule="evenodd" style="color:${color}" aria-hidden="true">${item.body}</svg>`
+  }
+  if (slug === 'gemini') {
+    const gid = `gemini-grad-${++gradSeq}`
+    const defs = `<defs><linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#4796e3"/><stop offset="52%" stop-color="#9177c7"/><stop offset="100%" stop-color="#ca6673"/></linearGradient></defs>`
+    return `<svg class="${cls}" viewBox="${item.viewBox}" fill="url(#${gid})" fill-rule="evenodd" aria-hidden="true">${defs}${item.body}</svg>`
+  }
+  const brandColor = BRAND_COLORS[slug]
+  const style = brandColor ? ` style="color:${brandColor}"` : ''
   return `<svg class="${cls}" viewBox="${item.viewBox}" fill="currentColor" fill-rule="evenodd"${style} aria-hidden="true">${item.body}</svg>`
 }

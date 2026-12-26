@@ -1,80 +1,20 @@
+import { gameSound, turnSounds } from './sound.js'
+import { PIECE_COLORS, PIECE_IDS, MINI_SHAPES, SHAPES, collidesBoard, computePlacement } from './pieces.js'
 import { layoutBoards, tile, drawWell } from './stage.js'
-import { duelCast, drawDuelist, reaction } from './duel.js'
+import { duelCast, drawDuelist, prepareDuel } from './duel.js'
+import { brandSvg, matchModelBrand } from '/logos.js'
 import {
   createModelPicker,
   createProvidersModal,
   describeModel,
   escHtml,
-  modelLogoSvg,
   providerIconSvg,
   shortModelName,
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 
-const PIECE_COLORS = {
-  0: null,
-  1: '#22d3ee', // I
-  2: '#facc15', // O
-  3: '#c084fc', // T
-  4: '#4ade80', // S
-  5: '#fb7185', // Z
-  6: '#60a5fa', // J
-  7: '#fb923c', // L
-  8: '#64748b', // Garbage
-}
-
-// prettier-ignore
-const MINI_SHAPES = {
-  I: [[0, 1], [1, 1], [2, 1], [3, 1]],
-  O: [[0, 0], [1, 0], [0, 1], [1, 1]],
-  T: [[1, 0], [0, 1], [1, 1], [2, 1]],
-  S: [[1, 0], [2, 0], [0, 1], [1, 1]],
-  Z: [[0, 0], [1, 0], [1, 1], [2, 1]],
-  J: [[0, 0], [0, 1], [1, 1], [2, 1]],
-  L: [[2, 0], [0, 1], [1, 1], [2, 1]],
-}
-
-// Exact SRS rotation tables matching games/tetris/engine.py
-// prettier-ignore
-const SHAPES = {
-  I: [
-    [[0, 1], [1, 1], [2, 1], [3, 1]],
-    [[2, 0], [2, 1], [2, 2], [2, 3]],
-  ],
-  O: [
-    [[0, 0], [1, 0], [0, 1], [1, 1]],
-  ],
-  T: [
-    [[1, 0], [0, 1], [1, 1], [2, 1]],
-    [[1, 0], [1, 1], [2, 1], [1, 2]],
-    [[0, 1], [1, 1], [2, 1], [1, 2]],
-    [[1, 0], [0, 1], [1, 1], [1, 2]],
-  ],
-  S: [
-    [[1, 0], [2, 0], [0, 1], [1, 1]],
-    [[1, 0], [1, 1], [2, 1], [2, 2]],
-  ],
-  Z: [
-    [[0, 0], [1, 0], [1, 1], [2, 1]],
-    [[2, 0], [1, 1], [2, 1], [1, 2]],
-  ],
-  J: [
-    [[0, 0], [0, 1], [1, 1], [2, 1]],
-    [[1, 0], [2, 0], [1, 1], [1, 2]],
-    [[0, 1], [1, 1], [2, 1], [2, 2]],
-    [[1, 0], [1, 1], [0, 2], [1, 2]],
-  ],
-  L: [
-    [[2, 0], [0, 1], [1, 1], [2, 1]],
-    [[1, 0], [1, 1], [1, 2], [2, 2]],
-    [[0, 1], [1, 1], [2, 1], [0, 2]],
-    [[0, 0], [1, 0], [1, 1], [1, 2]],
-  ],
-}
-
-const PIECE_IDS = { I: 1, O: 2, T: 3, S: 4, Z: 5, J: 6, L: 7 }
-
+const sound = gameSound(document.getElementById('btn-sound'))
 const SEAT_COLORS = { A: '#4bd4ff', B: '#ff8068', C: '#b094ff', D: '#4ee4b1' }
 const compact = matchMedia('(max-width: 1039px), (max-height: 540px)')
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -106,6 +46,16 @@ let draftSeats = {}
 let draftCount = 4
 let draftSeed = 202601
 let replayTimer = null
+let pausedAt = null
+let pausedDuration = 0
+const stageTime = (now = performance.now()) => (pausedAt ?? now) - pausedDuration
+
+function resumeStage() {
+  if (pausedAt === null) return
+  pausedDuration += performance.now() - pausedAt
+  pausedAt = null
+}
+
 let localSpeed = 1
 let frameReqSeq = 0
 
@@ -119,7 +69,7 @@ const providerModal = createProvidersModal({
   },
 })
 const modelPicker = createModelPicker()
-const usageModal = createUsageModal({ seatColors: SEAT_COLORS })
+const usageModal = createUsageModal({ game: 'tetris', seatColors: SEAT_COLORS })
 
 async function apiGet(path) {
   const res = await fetch(path, { cache: 'no-store' })
@@ -149,7 +99,60 @@ function seatModelLabel(seat) {
 }
 
 function seatLogoHtml(label) {
-  return label === '本地启发式' ? providerIconSvg('local') : modelLogoSvg(label)
+  if (label === '本地启发式') return providerIconSvg('local')
+  const brand = matchModelBrand(label) || 'openai'
+  return brandSvg(brand, `model-logo mark-${brand}`)
+}
+
+function seatThinkingMeta(seat, last) {
+  const key = currentMatch()?.config?.models?.[seat] || 'local'
+  if (key === 'local') {
+    return { cls: 'off', text: '本地启发式', title: '本地启发式引擎，不调用大模型' }
+  }
+  const bar = key.indexOf('|')
+  const provider = bar > 0 ? key.slice(0, bar) : ''
+  const modelId = bar > 0 ? key.slice(bar + 1) : key
+  const cfg = statusData.profiles?.[provider]?.options?.[modelId] || { mode: 'auto', effort: 'low' }
+  const mode = cfg.mode || 'auto'
+  const effort = cfg.effort || 'low'
+  const effortZh = { low: '低', medium: '中', high: '高', max: '极高' }[effort] || effort
+  const modeZh = { auto: '自动', on: '开启', off: '关闭' }[mode] || mode
+  const effMode = mode === 'auto' ? 'off' : mode
+  const shortLower = modelId.toLowerCase().split(':').pop().split('/').pop()
+  const isGemini = provider === 'gemini' || shortLower.startsWith('gemini-')
+  const geminiAlwaysThink = isGemini && /^(gemini-4|gemini-2\.5-pro|gemini-3-pro)/.test(shortLower)
+
+  let active = false
+  let base = '思考 · 关'
+  let policyTip = '关（俄罗斯方块自动提速，发 reasoning_effort=none）'
+  if (effMode === 'on') {
+    active = true
+    base = `思考 · ${effortZh}`
+    policyTip = `开启（强度：${effortZh}）`
+  } else if (geminiAlwaysThink) {
+    active = true
+    base = '思考 · 低 (模型强制)'
+    policyTip = '模型不支持关闭思考，已强制降为最低档 low'
+  } else if (mode === 'off') {
+    policyTip = '关闭'
+  }
+
+  const rt = last?.reasoning_tokens
+  let cls = active ? 'on' : 'off'
+  let text = base
+  let measuredTip = '尚未返回思考 token 明细'
+  if (typeof rt === 'number' && rt > 0) {
+    cls = 'on'
+    text = `${active ? base : '隐式思考'} · ${rt} tok`
+    measuredTip = `上回合实测思考 ${rt} tokens`
+  } else if (typeof rt === 'number' && rt === 0) {
+    cls = active ? 'on' : 'off'
+    text = active ? `${base} · 0 tok` : '思考 · 关 · 0 tok'
+    measuredTip = '上回合实测思考 0 tokens'
+  }
+
+  const title = `模型中心配置：${modeZh}${mode === 'on' ? `（${effortZh}）` : ''}\n实际下发策略：${policyTip}\n${measuredTip}`
+  return { cls, text, title }
 }
 
 function setRail(collapsed, remember = true) {
@@ -171,13 +174,21 @@ function positionLanes() {
   if (!seats) return
   boards = layoutBoards(canvas.clientWidth, canvas.clientHeight, seats.length, cast.some(Boolean))
   document.querySelectorAll('.lane').forEach((lane, i) => {
-    const { bx, by, bw, bh, labelWidth, header, footer } = boards[i]
+    const { bx, by, bw, bh, labelWidth, header, footer, portrait } = boards[i]
     lane.style.left = `${bx + bw / 2}px`
     lane.style.top = `${by - header}px`
     lane.style.width = `${labelWidth}px`
     lane.style.height = `${header + bh + footer}px`
     lane.querySelector('.seat-line').style.height = `${header}px`
     lane.querySelector('.stats').style.height = `${footer}px`
+    lane.classList.toggle('has-portrait', !!portrait)
+    if (portrait) {
+      const label = lane.querySelector('.lane-identity')
+      label.classList.toggle('inline', portrait.inline)
+      label.style.left = `${portrait.cx - bx - bw / 2 + labelWidth / 2}px`
+      label.style.top = `${portrait.top + portrait.h - by + header}px`
+      label.style.setProperty('--caption-width', `${portrait.space}px`)
+    }
   })
   dirty = true
 }
@@ -202,58 +213,6 @@ function easeOutCubic(t) {
 
 function easeInQuad(t) {
   return t * t
-}
-
-function collidesBoard(board, cells, ox, oy) {
-  for (const [cx, cy] of cells) {
-    const nx = ox + cx
-    const ny = oy + cy
-    if (nx < 0 || nx >= 10 || ny >= 20) return true
-    if (ny >= 0 && board[ny][nx] !== 0) return true
-  }
-  return false
-}
-
-function computePlacement(board, piece, rotIdx, ox) {
-  const rots = SHAPES[piece]
-  if (!rots || !board) return null
-  const spawnCells = rots[0]
-  const cells = rots[((rotIdx % rots.length) + rots.length) % rots.length]
-  const pid = PIECE_IDS[piece] || 1
-  const minCy = Math.min(...cells.map((c) => c[1]))
-  const spawnY = -minCy
-  if (collidesBoard(board, cells, ox, spawnY)) return null
-  let landY = spawnY
-  while (!collidesBoard(board, cells, ox, landY + 1)) {
-    landY += 1
-  }
-  const preClearBoard = board.map((row) => row.slice())
-  const landedCells = []
-  for (const [cx, cy] of cells) {
-    const nx = ox + cx
-    const ny = landY + cy
-    if (ny >= 0 && ny < 20 && nx >= 0 && nx < 10) {
-      preClearBoard[ny][nx] = pid
-      landedCells.push([nx, ny])
-    }
-  }
-  const clearedRows = []
-  for (let y = 0; y < 20; y++) {
-    if (preClearBoard[y].every((v) => v !== 0)) clearedRows.push(y)
-  }
-  return {
-    piece,
-    pid,
-    spawnCells,
-    cells,
-    spawnX: piece === 'O' ? 4 : 3,
-    ox,
-    spawnY,
-    landY,
-    preClearBoard,
-    landedCells,
-    clearedRows,
-  }
 }
 
 function buildTurnAnim(prevState, nextState, events) {
@@ -289,8 +248,12 @@ function buildTurnAnim(prevState, nextState, events) {
     }
   }
   return {
-    start: performance.now(),
+    sounds: turnSounds(list, nextState.result),
+    start: stageTime(),
     dur: Math.max(260, Math.round(640 / (localSpeed || 1))),
+    resultAt: nextState.result && nextState.seats.length === 2
+      ? list.some(e => e.type === 'garbage_in') ? .8 : .56
+      : 0,
     seats,
     attacks,
   }
@@ -364,6 +327,12 @@ function drawStage(now) {
   let pAnim = 1
   if (turnAnim) {
     pAnim = Math.max(0, (now - turnAnim.start) / turnAnim.dur)
+    while (turnAnim.sounds.length && turnAnim.sounds[0].at <= pAnim) sound.play(turnAnim.sounds.shift())
+    if (turnAnim.resultAt && pAnim >= turnAnim.resultAt) {
+      turnAnim.resultAt = 0
+      renderLineup(activeFrame.state)
+      updateFooter()
+    }
     if (pAnim >= 1) {
       turnAnim = null
       pAnim = 1
@@ -372,9 +341,10 @@ function drawStage(now) {
 
   const st = activeFrame.state
   const seats = st.seats || []
-  const wing = boards[0].bx
-  const { castHeight, header } = boards[0]
-  const showCast = castHeight || (wing >= 110 && h >= 360)
+  if (boards[0].portrait) {
+    const width = boards[0].portrait.width * Math.max(1.7, ctx.getTransform().a)
+    prepareDuel(cast, now, width, followLive ? statusData : null, () => { dirty = true })
+  }
   boardCenters = {}
 
   seats.forEach((seat, idx) => {
@@ -535,23 +505,8 @@ function drawStage(now) {
       if (!sa) drawCallout(bx + bw / 2, by + bh * 0.44, `待压 +${p.garbage_pending}`, '#ff918a')
     }
 
-    const beforeLock = sa && pAnim < 0.56
-    const portrait =
-      showCast &&
-      cast[idx] &&
-      drawDuelist(
-        ctx,
-        cast[idx],
-        beforeLock ? 1 : reaction(st, seat, followLive && statusData.busy && !statusData.streams?.[seat]?.ready),
-        beforeLock || castHeight ? '' : p.taunt,
-        castHeight ? bx + bw / 2 : idx ? w - wing / 2 : wing / 2,
-        castHeight ? by - header - castHeight / 2 : by + bh / 2,
-        castHeight ? bw : wing - 8,
-        castHeight ? castHeight * 1.42 : h,
-        now,
-        pAnim,
-      )
-    if (p.taunt && (!portrait || castHeight) && !sa && p.alive && !st.result && bw >= 140) {
+    const portrait = boards[idx].portrait && cast[idx] && drawDuelist(ctx, cast[idx], boards[idx].portrait)
+    if (p.taunt && !portrait && !sa && p.alive && !st.result && bw >= 140) {
       // Leave room for the punchline on narrow boards.
       const chars = Array.from(p.taunt)
       const limit = Math.floor((bw - 14) / 13)
@@ -563,7 +518,7 @@ function drawStage(now) {
     }
 
     // KO overlay
-    if (!p.alive) {
+    if (!p.alive && !turnAnim?.resultAt) {
       drawRoundedRect(bx, by, bw, bh, 6)
       ctx.fillStyle = 'rgba(5, 8, 15, 0.72)'
       ctx.fill()
@@ -685,13 +640,16 @@ function renderLineup(st) {
   const lineupKey = JSON.stringify([statusData.id, seats, names, cast.some(Boolean)])
   if (lineup.dataset.key !== lineupKey) {
     lineup.dataset.key = lineupKey
+    const titles = names.map(shortModelName)
     lineup.innerHTML = seats
       .map(
         (seat, i) => `
-      <section class="lane" style="--seat-color:${SEAT_COLORS[seat]}" aria-label="${seat} 号选手">
+      <section class="lane${seats.length === 2 ? ' duel' : ''}" style="--seat-color:${SEAT_COLORS[seat]}" aria-label="${seat} 号选手">
         <div class="seat-line">
-          <span class="seat-logo">${seatLogoHtml(names[i])}</span>
-          <span class="lane-name" title="${escHtml(names[i])}">${names[i] === '本地启发式' ? '本地<span>启发式</span>' : escHtml(shortModelName(names[i]))}</span>
+          <span class="lane-identity">
+            <span class="seat-logo">${seatLogoHtml(names[i])}</span>
+            <span class="lane-name${titles[i].length > 22 ? ' long' : ''}" title="${escHtml(names[i])}">${names[i] === '本地启发式' ? '本地<span>启发式</span>' : escHtml(titles[i])}</span>
+          </span>
           <strong title="得分"></strong>
         </div>
         <div class="stats"><span>消行<b></b></span><span>攻击<b></b></span><span>连击<b></b></span></div>
@@ -703,8 +661,8 @@ function renderLineup(st) {
   seats.forEach((seat, i) => {
     const lane = lineup.children[i]
     const player = st.players[seat]
-    lane.classList.toggle('dead', !player.alive)
-    lane.classList.toggle('winner', st.winner === seat)
+    lane.classList.toggle('dead', !turnAnim?.resultAt && !player.alive)
+    lane.classList.toggle('winner', !turnAnim?.resultAt && st.winner === seat)
     lane.querySelector('strong').textContent = player.score.toLocaleString('en-US')
     const numbers = lane.querySelectorAll('b')
     numbers[0].textContent = player.lines
@@ -752,6 +710,7 @@ function renderRail() {
           }
           </div>
         </div>
+        <div class="think-meta"></div>
         <div class="decision"></div>
         <p class="brief"></p><p class="quote"></p>
       </article>`,
@@ -771,6 +730,15 @@ function renderRail() {
       pilot.title = label
       card.querySelector('.seat-logo').innerHTML = seatLogoHtml(label)
       pilot.textContent = shortModelName(label)
+    }
+    const thinkMeta = seatThinkingMeta(seat, last)
+    const thinkEl = card.querySelector('.think-meta')
+    if (thinkEl) {
+      const thinkKey = `${thinkMeta.cls}|${thinkMeta.text}|${thinkMeta.title}`
+      if (thinkEl.dataset.key !== thinkKey) {
+        thinkEl.dataset.key = thinkKey
+        thinkEl.innerHTML = `<span class="think-pill ${thinkMeta.cls}" title="${escHtml(thinkMeta.title)}">${escHtml(thinkMeta.text)}</span>`
+      }
     }
     const time = card.querySelector('time')
     if (pending) {
@@ -878,7 +846,7 @@ function updateFooter() {
   document.getElementById('btn-live').disabled = followLive
   document.getElementById('btn-speed').textContent = `${localSpeed || statusData.speed || 1}×`
   const banner = document.getElementById('banner')
-  banner.hidden = !finished
+  banner.hidden = !finished || !!turnAnim?.resultAt
   if (finished && banner.querySelector('b').textContent !== m.result)
     banner.querySelector('b').textContent = m.result
   const errBar = document.getElementById('err-bar')
@@ -919,15 +887,26 @@ async function ensureFrame(turn, animate = false) {
     }
   }
   if (reqId !== frameReqSeq) return
+  if (activeFrame !== data) {
+    resumeStage()
+    if (!animate) sound.silence()
+    else if (reduceMotion.matches) {
+      for (const cue of turnSounds(data.events || [], data.state.result)) {
+        if (!['drop', 'send'].includes(cue.clip)) sound.play(cue)
+      }
+    }
+  }
   if (activeFrame !== data || cast.some(Boolean)) dirty = true
   activeFrame = data
-  cast = duelCast(data.state.seats, currentMatch()?.config?.models || {}, statusData.models)
   if (!reduceMotion.matches && animate && prevFrame?.state && data?.state) {
     turnAnim = buildTurnAnim(prevFrame.state, data.state, data.events || [])
   } else if (turnAnim?.frame !== data) {
     turnAnim = null
   }
   if (turnAnim) turnAnim.frame = data
+  cast = duelCast(data, currentMatch()?.config?.models || {}, statusData.models, cast, {
+    id: mid, animation: turnAnim, replay: !!replayTimer,
+  })
   renderRail()
   updateFooter()
 }
@@ -966,7 +945,7 @@ async function poll() {
     }
     const latest = currentMatch()?.latest || 0
     if (followLive) {
-      const advanced = latest > prevLatest
+      const advanced = latest > prevLatest && statusData.id === prevId
       viewTurn = latest
       await ensureFrame(viewTurn, advanced)
     } else {
@@ -1150,6 +1129,7 @@ async function startReplay() {
   const latest = currentMatch()?.latest || 0
   if (!latest) return
   stopReplay()
+  resumeStage()
   followLive = false
   if (viewTurn >= latest) {
     viewTurn = 0
@@ -1200,6 +1180,8 @@ document.getElementById('btn-play').onclick = async () => {
   const m = currentMatch()
   const latest = m?.latest || 0
   if (replayTimer) {
+    sound.silence()
+    pausedAt = performance.now()
     stopReplay()
     return
   }
@@ -1350,13 +1332,20 @@ document.addEventListener('keydown', (e) => {
 
 new ResizeObserver(resizeCanvas).observe(canvas)
 reduceMotion.addEventListener('change', () => {
-  if (reduceMotion.matches) turnAnim = null
+  if (reduceMotion.matches) {
+    turnAnim = null
+    if (activeFrame) renderLineup(activeFrame.state)
+    updateFooter()
+  }
   dirty = true
 })
 
+let lastPaint = -Infinity
 function raf(now) {
-  if (dirty || turnAnim || (!reduceMotion.matches && cast.some(Boolean))) {
-    drawStage(now)
+  const moving = !reduceMotion.matches && cast.some(Boolean) && now - lastPaint >= 1000 / 30 - 1
+  if (dirty || (pausedAt === null && (turnAnim || moving))) {
+    drawStage(stageTime(now))
+    lastPaint = now
     dirty = false
   }
   requestAnimationFrame(raf)

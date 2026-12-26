@@ -364,6 +364,76 @@ class AgentTools(unittest.TestCase):
             )
         self.assertEqual(mock_call.call_args.args[2].get("reasoning_effort"), "low")
 
+        # 4. Infer Gemini hidden reasoning_tokens from total - prompt - completion.
+        hidden_reply = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "0|稳健"}}],
+            "usage": {"prompt_tokens": 81, "completion_tokens": 7, "total_tokens": 171},
+        }
+        with patch.object(connections, "call", return_value=hidden_reply):
+            _, inferred_usage = connections.chat(
+                "gemini",
+                "tok-1234567890",
+                "models/gemini-4-helium",
+                "hi",
+                4096,
+                {"mode": "auto", "effort": "low", "budget": 4096},
+            )
+        self.assertEqual(
+            inferred_usage.get("completion_tokens_details", {}).get("reasoning_tokens"),
+            83,
+        )
+
+    def test_flyingrtx_glm_reasoning_effort_and_fallback(self):
+        reply = {
+            "choices": [{"finish_reason": "stop", "message": {"content": "OK"}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 4},
+        }
+        # 1. tencent_tokenhub:glm-5.4 and zhipu:glm-4.7-flash in mode="off" send reasoning_effort="low" and bump max_tokens to 1024.
+        for model in ("tencent_tokenhub:glm-5.4", "zhipu:glm-4.7-flash"):
+            with patch.object(connections, "call", return_value=reply) as mock_call:
+                connections.chat(
+                    "flyingrtx",
+                    "tok-1234567890",
+                    model,
+                    "hi",
+                    128,
+                    {"mode": "off", "effort": "low", "budget": 4096},
+                )
+            sent = mock_call.call_args.args[2]
+            self.assertEqual(sent.get("reasoning_effort"), "low", model)
+            self.assertEqual(sent.get("max_tokens"), 1024, model)
+
+        # 2. Other flyingrtx models rejecting reasoning_effort="none" via stream_error or HTTP 503 retry once with "low".
+        for err in (
+            connections.PlatformError(
+                "stream_error", "流式响应异常 · Model provider unavailable"
+            ),
+            connections.PlatformError("http", "HTTP 503 · 服务过载或暂时不可用", 503),
+        ):
+            calls = []
+
+            def reject_none_once(p, token, body, *args):
+                calls.append(dict(body))
+                if body.get("reasoning_effort") == "none":
+                    raise err
+                return reply
+
+            with patch.object(connections, "call", side_effect=reject_none_once):
+                text, _ = connections.chat(
+                    "flyingrtx",
+                    "tok-1234567890",
+                    "tencent_tokenhub:glm-4.9-test",
+                    "hi",
+                    128,
+                    {"mode": "off", "effort": "low", "budget": 4096},
+                    publish=lambda _: None,
+                )
+            self.assertEqual(text, "OK")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[0].get("reasoning_effort"), "none")
+            self.assertEqual(calls[1].get("reasoning_effort"), "low")
+            self.assertEqual(calls[1].get("max_tokens"), 1024)
+
     def test_system_prompt_requests_concise_chinese_thinking(self):
         prompt = agent.system_prompt("action")
         self.assertIn("请用中文简洁思考", prompt)

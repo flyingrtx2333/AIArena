@@ -31,6 +31,21 @@ status = {"running": False, "busy": False, "phase": "", "error": "", "speed": 1}
 default = {"models": {c: "local" for c in IDS}, "limit": 72}
 
 
+def usage_rows(db, params, *, orbit=False):
+    """Batch history pricing without loading responses, thoughts or game frames."""
+    ids = list(dict.fromkeys(int(i) for i in params["id"]))
+    if not 1 <= len(ids) <= 40 or any(i < 1 or i >= 2**63 for i in ids):
+        raise ValueError("无效对局")
+    fields = "input,output,cached,stamp" if orbit else "input_tokens,output_tokens,cached_tokens,created"
+    placeholders = ",".join("?" for _ in ids)
+    groups = {mid: [] for mid in ids}
+    for mid, model, inp, out, cached, stamp in db.execute(
+        f"SELECT match_id,model,{fields} FROM calls WHERE match_id IN ({placeholders})", ids
+    ):
+        groups[mid].append(dict(model=model, input=inp, output=out, cached=cached, stamp=stamp))
+    return {"by_match": groups}
+
+
 def info(mid):
     m = next((m for m in archive.listing() if m["id"] == mid), None)
     if not m:
@@ -323,6 +338,7 @@ class HTTP(BaseHTTPRequestHandler):
         if name == "api/hub/summary":
             with lock:
                 so_matches = archive.listing()
+                so_tokens = archive.token_totals()
                 so_live = {
                     "running": status["running"],
                     "busy": status["busy"],
@@ -338,6 +354,12 @@ class HTTP(BaseHTTPRequestHandler):
                 tk_status["matches"],
                 MODELS,
                 mafia_matches=mf_status["matches"],
+                tokens_by_game={
+                    "starorbit": so_tokens,
+                    "tetris": games.sqlite_token_totals(tetris_runner._db_path()),
+                    "tank": games.sqlite_token_totals(tank_runner._db_path()),
+                    "mafia": games.sqlite_token_totals(mafia_runner._db_path()),
+                },
             )
             return self.send(
                 {
@@ -425,6 +447,10 @@ class HTTP(BaseHTTPRequestHandler):
             )
             try:
                 params = parse_qs(url.query)
+                if params.get("usage") == ["1"]:
+                    with mgr.lock:
+                        usage = usage_rows(mgr.db, params)
+                    return self.send(usage)
                 rows = mgr.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
                 return self.send({"rows": rows})
             except (ValueError, KeyError):
@@ -476,10 +502,13 @@ class HTTP(BaseHTTPRequestHandler):
             try:
                 with lock:
                     params = parse_qs(url.query)
-                    rows = archive.calls(
-                        int(params["id"][0]), int(params.get("after", ["0"])[0])
-                    )
-                return self.send({"rows": rows})
+                    if params.get("usage") == ["1"]:
+                        data = usage_rows(archive.db, params, orbit=True)
+                    else:
+                        data = {"rows": archive.calls(
+                            int(params["id"][0]), int(params.get("after", ["0"])[0])
+                        )}
+                return self.send(data)
             except (KeyError, ValueError):
                 return self.send({}, 400)
         root = PUBLIC.resolve()

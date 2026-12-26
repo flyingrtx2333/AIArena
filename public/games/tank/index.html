@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="/games/tank/tank.css" />
   </head>
   <body>
-    <div class="arena-shell" id="shell">
+    <div class="arena-shell mini" id="shell">
       <header class="arena-bar">
         <a class="game-brand" href="/" title="返回大厅" aria-label="钢铁防线，返回大厅">
           <img src="/mark.svg" width="30" height="30" alt="" />
@@ -46,6 +46,9 @@
 
       <main class="arena-stage">
         <div class="arena-banner" id="banner" hidden></div>
+        <div class="kill-banner" id="kill-banner" hidden></div>
+        <div class="cutin-overlay" id="cutin-overlay" hidden></div>
+        <div class="rec-hint" id="rec-hint" hidden>纯净录屏模式 · 按 H 恢复界面</div>
         <div class="arena-error" id="err-bar" hidden></div>
         <div class="killfeed" id="killfeed" aria-live="polite"></div>
         <canvas id="tank-canvas" aria-label="坦克大战战术地图"></canvas>
@@ -64,6 +67,8 @@
           <button class="foot-btn" id="btn-live" title="最新回合" aria-label="最新回合"><svg viewBox="0 0 24 24"><path d="M21 5h-2v14h2zM4 5v14l10-7zM13 5v14l6-7z"/></svg></button>
         </div>
         <input class="foot-scrub" id="scrub" aria-label="回合进度" type="range" min="0" max="0" value="0" />
+        <button class="foot-speed" id="btn-director" title="导演模式：击杀慢动作特写与高光演出（快捷键 D）" aria-pressed="false">导演 关</button>
+        <button class="foot-speed" id="btn-trails" title="显示炮弹追踪轨迹线（快捷键 T）" aria-pressed="false">弹道 关</button>
         <button class="foot-speed" id="btn-sound" aria-label="游戏音效">音效 开</button>
         <button class="foot-speed" id="btn-speed">1×</button>
       </footer>

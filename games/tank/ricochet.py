@@ -3,10 +3,13 @@ import math
 import random
 from copy import deepcopy
 
+from games.tank import tactics
 from games.tank.engine import new_state
 
 W, H = 12, 8
 STEPS = 80
+MOVE_DIST = 0.85
+SHELL_SPEED = 2.0
 
 
 def create(seed, seats, max_turns):
@@ -39,23 +42,85 @@ def suggest(st, seat):
     enemy = min((v for v in st["tanks"].values() if v["alive"] and v != t),
                 key=lambda v: distance(v, t))
     aim = bearing(enemy["x"]-t["x"], enemy["y"]-t["y"])
-    return dict(aim=aim, move=(aim + (55 if st["turn"] % 4 < 2 else -55)) % 360,
+    return dict(fire=True, aim=aim, move=(aim + (55 if st["turn"] % 4 < 2 else -55)) % 360,
                 plan="侧移追击", radio="")
 
 
-def prompts(st, seat):
-    system = ("极简坦克对战。每轮自动发射一枚炮弹并移动，碰墙无限反射，反弹能杀自己，一击淘汰。"
-              "右0度下90左180上270。只输出JSON："
-              '{"aim":射击角度整数,"move":移动角度整数,"plan":"简短战术","radio":"短喊话"}')
-    tanks = {k: [round(t["x"], 2), round(t["y"], 2)] for k,t in st["tanks"].items() if t["alive"]}
-    shells = [[round(b[k], 2) for k in ("x","y","vx","vy")] for b in st["shells"]]
-    return system, (f"你是{seat}。坐标{tanks}。最近敌人方位{suggest(st,seat)['aim']}度。"
-                    f"墙段[x1,y1,x2,y2]{st['walls']}。炮弹[x,y,每轮dx,dy]{shells}。每轮移动0.85。")
+def prompts(st, seat, shell_tracks=None):
+    return tactics.build_prompts(st, seat, shell_tracks=shell_tracks)
 
 
 def command(data):
-    return {**{k: int(data[k]) % 360 for k in ("aim","move")},
-            "plan": str(data.get("plan",""))[:60], "radio": str(data.get("radio",""))[:40]}
+    raw_fire = data.get("fire", True)
+    if isinstance(raw_fire, bool):
+        fire = raw_fire
+    elif isinstance(raw_fire, (int, float)):
+        fire = bool(raw_fire)
+    elif isinstance(raw_fire, str):
+        fire = raw_fire.strip().lower() not in ("false", "0", "no", "off", "")
+    else:
+        fire = bool(raw_fire)
+
+    raw_aim = data.get("aim")
+    if fire:
+        aim = int(raw_aim) % 360
+    elif raw_aim is None or (isinstance(raw_aim, str) and raw_aim.strip().lower() in ("", "none", "null")):
+        aim = None
+    else:
+        aim = int(raw_aim) % 360
+
+    raw_move = data.get("move")
+    if raw_move is None or raw_move is False:
+        move = None
+    elif isinstance(raw_move, str) and raw_move.strip().lower() in ("", "stay", "hold", "none", "null"):
+        move = None
+    else:
+        move = int(raw_move) % 360
+
+    return {
+        "fire": fire,
+        "aim": aim,
+        "move": move,
+        "plan": str(data.get("plan", ""))[:60],
+        "radio": str(data.get("radio", ""))[:40],
+    }
+
+
+def parse_reply(text):
+    """Parse compact pipe format `fire|aim|move|plan|radio`, falling back to JSON."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    # Strip optional markdown code fences
+    cleaned = raw.strip("`").strip()
+    if cleaned.lower().startswith("json"):
+        cleaned = cleaned[4:].strip()
+    for line in cleaned.splitlines():
+        s = line.strip()
+        if not s or s.startswith("{") or s.startswith("}"):
+            continue
+        if s.count("|") >= 2:
+            parts = [p.strip() for p in s.split("|", 4)]
+            f_raw = parts[0].lower()
+            if f_raw in ("0", "1", "true", "false"):
+                def _opt(v):
+                    return None if (not v or v.lower() in ("-", "null", "none", "stay", "hold")) else v
+                return command({
+                    "fire": f_raw in ("1", "true"),
+                    "aim": _opt(parts[1]),
+                    "move": _opt(parts[2]),
+                    "plan": "" if len(parts) < 4 or parts[3] == "-" else parts[3],
+                    "radio": "" if len(parts) < 5 or parts[4] == "-" else parts[4],
+                })
+    # Fallback: extract JSON object
+    import json, re
+    m = re.search(r"\{.*\}", raw, re.S)
+    if m:
+        try:
+            return command(json.loads(m.group(0)))
+        except (ValueError, KeyError, TypeError):
+            return None
+    return None
 
 
 def blocked(x, y, walls, radius):
@@ -70,17 +135,33 @@ def step(state, actions):
     tanks, walls = st["tanks"], st["walls"]
     events, frames, moves = [], [], {}
     st.update(turn=st["turn"]+1, events=events, motion=frames)
+    prev_pos = {s: (t["x"], t["y"]) for s, t in tanks.items() if t["alive"]}
     for s,t in tanks.items():
         if not t["alive"]:
             continue
         act = actions.get(s) or suggest(st,s)
-        angle, move = map(math.radians, (act["aim"],act["move"]))
-        moves[s] = (math.cos(move)*.85/STEPS, math.sin(move)*.85/STEPS)
-        t.update(angle=act["aim"], plan=act.get("plan",""), radio=act.get("radio",""),
-                 last_action=f"射击 {act['aim']}°")
-        st["serial"] += 1
-        st["shells"].append(dict(id=st["serial"], owner=s, x=t["x"], y=t["y"],
-                                 vx=4*math.cos(angle), vy=4*math.sin(angle), bounces=0))
+        fire = bool(act.get("fire", True))
+        raw_aim = act.get("aim")
+        raw_move = act.get("move")
+        if raw_move is None:
+            moves[s] = (0.0, 0.0)
+        else:
+            move_rad = math.radians(raw_move)
+            moves[s] = (math.cos(move_rad)*MOVE_DIST/STEPS, math.sin(move_rad)*MOVE_DIST/STEPS)
+        if raw_aim is not None:
+            t["angle"] = raw_aim
+        if fire:
+            aim_angle = t["angle"] if raw_aim is None else raw_aim
+            last_action = f"原地射击 {aim_angle}°" if raw_move is None else f"射击 {aim_angle}°"
+        else:
+            last_action = "原地警戒" if raw_move is None else f"移动 {raw_move}°"
+        t.update(fired=fire, plan=act.get("plan",""), radio=act.get("radio",""),
+                 last_action=last_action)
+        if fire:
+            aim_rad = math.radians(t["angle"])
+            st["serial"] += 1
+            st["shells"].append(dict(id=st["serial"], owner=s, x=t["x"], y=t["y"],
+                                     vx=SHELL_SPEED*math.cos(aim_rad), vy=SHELL_SPEED*math.sin(aim_rad), bounces=0))
     for tick in range(STEPS+1):
         if tick:
             for s,(dx,dy) in moves.items():
@@ -127,6 +208,10 @@ def step(state, actions):
                            [[b["id"],b["owner"],round(b["x"],3),round(b["y"],3)] for b in st["shells"]]])
         if len(alive)<2:
             break
+    for s, (px, py) in prev_pos.items():
+        t = tanks[s]
+        t["vx"] = round(t["x"] - px, 3)
+        t["vy"] = round(t["y"] - py, 3)
     if len(alive)==1:
         st.update(winner=alive[0], result=alive[0]+" 胜出")
     elif not alive or st["turn"]>=st["max_turns"]:

@@ -215,6 +215,14 @@ def frame(mid, k):
     return {"state": json.loads(row[0]), "trace": json.loads(row[1]), "seconds": row[2]}
 
 
+def token_totals():
+    rows = db.execute(
+        "SELECT model, SUM(COALESCE(input,0)+COALESCE(output,0)) FROM calls "
+        "WHERE model IS NOT NULL AND model != '' GROUP BY model"
+    ).fetchall()
+    return {m: int(total) for m, total in rows if total}
+
+
 def import_trial(seed):
     with (ROOT / "runs" / f"{seed}.jsonl").open() as stream:
         init = json.loads(next(stream))

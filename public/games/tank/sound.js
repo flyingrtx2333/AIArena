@@ -69,6 +69,7 @@ export function cuesFor(st, previous) {
   const cues = []
   const end = st.motion.at(-1)[0]
   Object.entries(st.motion[0][1]).forEach(([seat,[x,y]],id) => {
+    if (st.tanks[seat]?.fired === false) return
     const angle = st.tanks[seat].angle * Math.PI / 180
     cues.push({kind:'fire', seat, at:0, x:x+.51*Math.cos(angle), y:y+.51*Math.sin(angle), id})
   })

@@ -401,21 +401,50 @@ class TankManager:
                         (mid, m["latest"]),
                     ).fetchone()[0]
                 )
+                alive_seats = [s for s in cur["seats"] if cur["tanks"][s]["alive"]]
+                started_at = time.time()
                 self.status["busy"] = True
-                self.status["streams"] = {}
+                self.status["streams"] = {
+                    s: {
+                        "seat": s,
+                        "turn": cur["turn"] + 1,
+                        "thought": "",
+                        "started": started_at,
+                        "done": False,
+                    }
+                    for s in alive_seats
+                }
 
             def publish(seat, thought):
                 with self.lock:
                     if self.active_id() == mid:
+                        prev = self.status["streams"].get(seat) or {}
                         self.status["streams"][seat] = {
                             "seat": seat,
                             "turn": cur["turn"] + 1,
                             "thought": thought,
+                            "started": prev.get("started", started_at),
+                            "done": False,
+                        }
+
+            def on_done(seat, d):
+                with self.lock:
+                    if self.active_id() == mid:
+                        prev = self.status["streams"].get(seat) or {}
+                        self.status["streams"][seat] = {
+                            "seat": seat,
+                            "turn": cur["turn"] + 1,
+                            "thought": d.get("thought") or "",
+                            "failed": d.get("failed") or "",
+                            "seconds": d.get("seconds"),
+                            "reasoning_tokens": d.get("reasoning_tokens"),
+                            "started": prev.get("started", started_at),
+                            "done": True,
                         }
 
             start = time.monotonic()
             try:
-                decisions = decide_turn(cur, m["config"], publish=publish)
+                decisions = decide_turn(cur, m["config"], publish=publish, on_done=on_done)
                 actions = {s: d["action"] for s, d in decisions.items()}
                 simulate = ricochet.step if cur.get("mode") == "ricochet" else step_turn
                 nxt, events = simulate(cur, actions)

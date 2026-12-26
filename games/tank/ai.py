@@ -3,7 +3,7 @@
 import json
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
 from games.tank.engine import (
@@ -250,7 +250,14 @@ def _build_prompt(state, seat, models=None):
     return _build_system_prompt(state, seat, models=models) + "\n" + _build_user_prompt(state, seat, models=models)
 
 
-def _decide_seat(state, seat, model_key, publish=None, models=None):
+def _is_structured_reply(text):
+    s = (text or "").lstrip()
+    if not s or s.startswith(("{", "```")):
+        return True
+    return bool(re.match(r"^[01]\s*\|", s))
+
+
+def _decide_seat(state, seat, model_key, publish=None, models=None, shell_tracks=None):
     start = time.monotonic()
     if not model_key or model_key == "local" or "|" not in model_key:
         act, thought = choose_heuristic(state, seat)
@@ -271,7 +278,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None):
     platform, model = model_key.split("|", 1)
     arcade = state.get("mode") == "ricochet"
     if arcade:
-        sys_prompt, user_prompt = ricochet.prompts(state, seat)
+        sys_prompt, user_prompt = ricochet.prompts(state, seat, shell_tracks=shell_tracks)
     else:
         sys_prompt = _build_system_prompt(state, seat, models=models)
         user_prompt = _build_user_prompt(state, seat, models=models)
@@ -282,7 +289,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None):
 
     def on_chunk(text):
         latest_stream[0] = text
-        if publish and not (text or "").lstrip().startswith("{"):
+        if publish and not _is_structured_reply(text):
             publish(seat, text)
 
     try:
@@ -300,10 +307,12 @@ def _decide_seat(state, seat, model_key, publish=None, models=None):
                 {"role": "user", "content": user_prompt},
             ],
         )
-        parsed = _extract_json(text) or {}
         if arcade:
-            act = ricochet.command(parsed)
+            act = ricochet.parse_reply(text)
+            if act is None:
+                raise ValueError("无法解析坦克指令")
         else:
+            parsed = _extract_json(text) or {}
             action_name = str(parsed.get("action") or "").strip().lower()
             if action_name not in ACTIONS:
                 fb, _ = choose_heuristic(state, seat)
@@ -314,7 +323,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None):
                 "radio": str(parsed.get("radio") or "")[:40],
             }
         raw_thought = (usage.get("_thought") or "").strip()
-        if not raw_thought and latest_stream[0] and not latest_stream[0].lstrip().startswith("{"):
+        if not raw_thought and latest_stream[0] and not _is_structured_reply(latest_stream[0]):
             raw_thought = latest_stream[0].strip()
         thought = raw_thought or act["plan"]
         in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(usage)
@@ -349,17 +358,22 @@ def _decide_seat(state, seat, model_key, publish=None, models=None):
         }
 
 
-def decide_turn(state, config, publish=None):
+def decide_turn(state, config, publish=None, on_done=None):
     models = (config or {}).get("models") or {}
     alive_seats = [s for s in state["seats"] if state["tanks"][s]["alive"]]
     results = {}
     if not alive_seats:
         return results
+    shell_tracks = ricochet.tactics.simulate_shells(state) if state.get("mode") == "ricochet" else None
     with ThreadPoolExecutor(max_workers=min(4, len(alive_seats))) as pool:
         futs = {
-            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish, models): s
+            pool.submit(_decide_seat, state, s, models.get(s, "local"), publish, models, shell_tracks): s
             for s in alive_seats
         }
-        for fut, s in futs.items():
-            results[s] = fut.result()
+        for fut in as_completed(futs):
+            s = futs[fut]
+            res = fut.result()
+            results[s] = res
+            if on_done:
+                on_done(s, res)
     return results

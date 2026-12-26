@@ -1,0 +1,245 @@
+import { perform } from './performance.js'
+
+// One offscreen context, one mesh and one viewport per seat. Seats using the
+// same model share a texture, but have independent timing and expressions.
+const surface = document.createElement('canvas')
+const assets = name => new URL(name, import.meta.url).href
+const textures = new Map()
+let pipeline,
+  manifest,
+  unavailable = false,
+  lost = false
+let revision = 0,
+  active = '',
+  last = -Infinity,
+  refresh
+
+async function read(name) {
+  const res = await fetch(assets(name))
+  if (!res.ok) throw new Error(name + ' HTTP ' + res.status)
+  return res.text()
+}
+
+function program(gl, vertex, fragment, variant) {
+  const p = gl.createProgram()
+  for (const [type, code] of [
+    [gl.VERTEX_SHADER, vertex],
+    [gl.FRAGMENT_SHADER, fragment],
+  ]) {
+    const shader = gl.createShader(type)
+    gl.shaderSource(shader, variant ? code.replace('300 es', '300 es\n#define ' + variant) : code)
+    gl.compileShader(shader)
+    gl.attachShader(p, shader)
+    gl.deleteShader(shader)
+  }
+  gl.linkProgram(p)
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    const errors = gl
+      .getAttachedShaders(p)
+      .map(s => gl.getShaderInfoLog(s))
+      .join(' ')
+    throw new Error(errors || gl.getProgramInfoLog(p))
+  }
+  const uniforms = []
+  for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
+    const { name, type } = gl.getActiveUniform(p, i)
+    if (name === 'base' || name === 'part') continue
+    uniforms.push([name, type, gl.getUniformLocation(p, name)])
+  }
+  const part = gl.getUniformLocation(p, 'part')
+  return (values, noBack) => {
+    gl.useProgram(p)
+    for (const [name, type, loc] of uniforms) {
+      if (type === gl.FLOAT_MAT3) gl.uniformMatrix3fv(loc, false, values[name])
+      else if (type === gl.FLOAT_VEC3) gl.uniform3fv(loc, values[name])
+      else gl.uniform4fv(loc, values[name])
+    }
+    for (let i = noBack ? 1 : 0; i < 3; i++) {
+      gl.uniform1i(part, i)
+      gl.drawElements(gl.TRIANGLES, subdivisions ** 2 * 6, gl.UNSIGNED_SHORT, 0)
+    }
+  }
+}
+
+// Facial detail is sampled per fragment. A grid just needs to resolve the neck,
+// sleeve and free hair weights at the size of an in-game portrait.
+const subdivisions = 72
+function init() {
+  const gl = surface.getContext('webgl2', {
+    alpha: true,
+    premultipliedAlpha: true,
+    antialias: false,
+    depth: false,
+    preserveDrawingBuffer: true,
+  })
+  if (!gl) return null
+  const coords = [],
+    indices = [],
+    n = subdivisions
+  for (let y = 0; y <= n; y++) {
+    for (let x = 0; x <= n; x++) {
+      coords.push(x / n, y / n)
+      const k = y * (n + 1) + x
+      if (y < n && x < n) indices.push(k, k + 1, k + n + 1, k + n + 1, k + 1, k + n + 2)
+    }
+  }
+  for (const [target, data] of [
+    [gl.ARRAY_BUFFER, new Float32Array(coords)],
+    [gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices)],
+  ]) {
+    gl.bindBuffer(target, gl.createBuffer())
+    gl.bufferData(target, data, gl.STATIC_DRAW)
+  }
+  gl.enableVertexAttribArray(0)
+  gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+  gl.enable(gl.BLEND)
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+  return { gl, programs: new Map() }
+}
+
+// Per-atlas anchors are in source pixels. Each eye has separate corners,
+// eyelid extrema, iris center and radii, and a brow baseline.
+function binding(meta, index) {
+  const { bind, prop, tint = [1, 0.867, 0.817], brow = 0.77 } = meta
+  if (!bind) return {}
+  const [headFit, [mid, edge, limit, bottom, scale, dy = 0], [hx, hy, sx, sy, dx, top = -151], near, far, lips] = bind
+  const unpack = ([l, r, a, b, h, d, x, y, w, v, br]) => [
+    [l, r, a, b],
+    [h, d, br, brow],
+    [x, y, w, v],
+  ]
+  const [nearEdge, nearCurve, nearIris] = unpack(near)
+  const [farEdge, farCurve, farIris] = unpack(far)
+  return {
+    accessory: [+!!meta.glasses, index, 0, 0],
+    headFit,
+    bodyFit: [mid, limit, scale, bottom],
+    backFit: [hx, hy, sx, sy],
+    neckFit: [dy, dx, top, edge],
+    nearEdge,
+    nearCurve,
+    nearIris,
+    farEdge,
+    farCurve,
+    farIris,
+    lips,
+    tint,
+    prop,
+  }
+}
+
+async function loadActor(name, version) {
+  const image = new Image()
+  image.src = assets(name + '.webp')
+  const [[entries, vertex, fragment]] = await Promise.all([manifest, image.decode()])
+  if (version !== revision || lost) return
+  const index = entries.findIndex(a => a.key === name)
+  const meta = entries[index]
+  if (!meta || image.naturalWidth !== 1536 || image.naturalHeight !== 1024) throw new Error('Invalid atlas ' + name)
+  const { gl, programs } = pipeline
+  const variant = name === 'openai' ? 'GPT' : name === 'hunyuan' ? '' : 'CAST'
+  if (!programs.has(variant)) programs.set(variant, program(gl, vertex, fragment, variant))
+  const texture = gl.createTexture()
+  const target = gl.TEXTURE_2D
+  gl.bindTexture(target, texture)
+  gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  textures.set(name, { meta, index, texture, uniforms: binding(meta, index), draw: programs.get(variant) })
+}
+
+export function prepareActors(names, invalidate) {
+  refresh = invalidate
+  const key = names.join('/')
+  if (key === active || lost || unavailable) return
+  active = key
+  const version = ++revision
+  last = -Infinity
+  if (!pipeline && names.some(Boolean)) {
+    pipeline = init()
+    if (!pipeline) {
+      unavailable = true
+      return
+    }
+    manifest = Promise.all([read('cast.json').then(JSON.parse), read('actor.vert'), read('actor.frag')])
+  }
+  for (const [name, entry] of textures) {
+    if (!names.includes(name)) {
+      if (entry.texture) pipeline.gl.deleteTexture(entry.texture)
+      textures.delete(name)
+    }
+  }
+  for (const name of new Set(names.filter(Boolean))) {
+    if (textures.has(name)) continue
+    loadActor(name, version)
+      .catch(err => {
+        if (version !== revision || lost) return
+        console.warn('角色加载失败，使用备用立绘', name, err)
+        textures.set(name, { failed: true })
+      })
+      .finally(() => {
+        if (version !== revision) return
+        last = -Infinity
+        refresh?.()
+      })
+  }
+}
+
+surface.addEventListener('webglcontextlost', event => {
+  event.preventDefault()
+  lost = true
+  revision++
+  textures.clear()
+  refresh?.()
+})
+surface.addEventListener('webglcontextrestored', () => {
+  lost = false
+  active = ''
+  pipeline = null
+  refresh?.()
+})
+
+export function needsFallback(name) {
+  return unavailable || lost || textures.get(name)?.failed
+}
+
+export function renderActors(cast, now, width) {
+  if (!pipeline || lost || unavailable || !cast.length) return
+  const { gl } = pipeline
+  const w = Math.min(640, Math.ceil(width / 16) * 16)
+  const h = Math.round((w * 732) / 540)
+  const columns = Math.ceil(Math.sqrt(cast.length))
+  const rows = Math.ceil(cast.length / columns)
+  if (surface.width !== columns * w || surface.height !== rows * h) {
+    surface.width = columns * w
+    surface.height = rows * h
+    last = -Infinity
+  }
+  if (now >= last && now - last < 1000 / 30 - 1 && cast.every(a => !a || a.viewport || !textures.get(a.name)?.texture)) return
+  last = now
+  gl.clear(gl.COLOR_BUFFER_BIT)
+  cast.forEach((actor, i) => {
+    if (!actor) return
+    const entry = textures.get(actor.name)
+    if (!entry?.texture) return
+    const { meta, index, uniforms, texture, draw } = entry
+    const pose = perform(actor.current, now, actor.attention, index, i, meta.energy)
+    if (uniforms.accessory) {
+      uniforms.accessory[2] = 0.116 * pose.eye[3] - 0.084 * pose.mood[1] + 0.076 * pose.nuance[0] - 0.07 * pose.mood[2]
+    }
+    const x = (i % columns) * w
+    const y = Math.floor(i / columns) * h
+    actor.viewport = [x, y, w, h]
+    gl.viewport(x, surface.height - y - h, w, h)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
+    draw({ ...uniforms, ...pose, camera: [270, 318 + (meta.lift || 0), meta.zoom || 1, actor.side ? -1 : 1] }, meta.noBack)
+  })
+}
+
+export function drawActor(ctx, actor, x, y, width, height) {
+  if (!actor.viewport || !textures.get(actor.name)?.texture || lost) return false
+  ctx.drawImage(surface, ...actor.viewport, x, y, width, height)
+  return true
+}

@@ -125,7 +125,7 @@ function tabletop(c, st, scale) {
 }
 
 let table
-function backdrop(ctx, st, unit, left, top) {
+function backdrop(ctx, st, unit, left, top, zoomed = false) {
   const { width, height } = ctx.canvas
   const key = [width, height, unit, st.seed, st.walls.length].join('/')
   if (table?.key !== key) {
@@ -133,15 +133,21 @@ function backdrop(ctx, st, unit, left, top) {
     layer.width = width
     layer.height = height
     const c = layer.getContext('2d')
-    c.setTransform(ctx.getTransform())
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    c.setTransform(dpr, 0, 0, dpr, 0, 0)
     c.translate(left, top)
     c.scale(unit, unit)
     tabletop(c, st, c.getTransform().a)
     table = { key, layer }
   }
   ctx.save()
-  ctx.resetTransform()
-  ctx.drawImage(table.layer, 0, 0)
+  if (!zoomed) {
+    ctx.resetTransform()
+    ctx.drawImage(table.layer, 0, 0)
+  } else {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    ctx.drawImage(table.layer, 0, 0, width / dpr, height / dpr)
+  }
   ctx.restore()
 }
 
@@ -246,42 +252,57 @@ function burst(c, cue, now) {
   if (explosion) {
     c.beginPath()
     c.arc(0, 0, travel, 0.01, TAU)
-    c.lineWidth = 0.062 * (1 - age)
+    c.lineWidth = 0.082 * (1 - age)
     c.strokeStyle = '#ff9528'
     c.stroke()
-    for (let j = 0; j < 10; j++) {
+    c.beginPath()
+    c.arc(0, 0, travel * 1.28, 0.01, TAU)
+    c.lineWidth = 0.036 * (1 - age)
+    c.strokeStyle = '#ffe999'
+    c.stroke()
+    for (let j = 0; j < 12; j++) {
       const a = j * 2.4
-      const r = travel * (0.28 + 0.28 * (j % 2))
-      disc(c, Math.cos(a) * r, Math.sin(a) * r - age * 0.28, 0.12 + age * 0.16, j % 2 ? '#5d677d91' : '#394052b0')
+      const r = travel * (0.28 + 0.34 * (j % 2))
+      disc(c, Math.cos(a) * r, Math.sin(a) * r - age * 0.32, 0.14 + age * 0.18, j % 2 ? '#5d677d99' : '#394052b8')
     }
   }
-  glow(c, 0, 0, radius * (1 - age) * 0.82 + 0.05, '#ffae00fa')
-  const count = explosion ? 26 : 9
+  glow(c, 0, 0, radius * (1 - age) * (explosion ? 1.15 : 0.82) + 0.06, '#ffae00fa')
+  const count = explosion ? 32 : 9
   for (let j = 0; j < count; j++) {
     const a = j * 2.4 + cue.x
-    const dist = travel * (0.57 + 0.43 * Math.sin(j * 31) ** 2)
+    const dist = travel * (0.55 + 0.52 * Math.sin(j * 31) ** 2)
     const dx = Math.cos(a) * dist,
       dy = Math.sin(a) * dist
-    const size = (explosion ? 0.07 : 0.042) * (1 - age * 0.8)
-    stroke(c, dx * 0.5, dy * 0.5, dx, dy, size, j % 3 ? '#ff8313' : '#ffd224')
-    stroke(c, dx * 0.52, dy * 0.52, dx * 0.84, dy * 0.84, size * 0.45, '#fff9b3')
+    const size = (explosion ? 0.082 : 0.042) * (1 - age * 0.72)
+    stroke(c, dx * 0.45, dy * 0.45, dx, dy, size, j % 3 ? '#ff8313' : '#ffd224')
+    stroke(c, dx * 0.48, dy * 0.48, dx * 0.86, dy * 0.86, size * 0.48, '#fff9b3')
     if (explosion && j % 2) {
       const y = dy + age * age * 0.56
-      stroke(c, dx, y, dx + 0.05, y + 0.035, 0.048, '#171c35')
+      stroke(c, dx, y, dx + 0.055, y + 0.038, 0.052, '#171c35')
     }
   }
-  const core = radius * (explosion ? 0.52 : 0.22) * (1 - age) ** 2
+  const core = radius * (explosion ? 0.62 : 0.22) * (1 - age) ** 1.8
   disc(c, 0, 0, core, '#ff7e0b')
-  disc(c, 0, 0, core * 0.74, '#ffe32d')
-  disc(c, 0, 0, core * 0.49, '#fffde7')
+  disc(c, 0, 0, core * 0.76, '#ffe32d')
+  disc(c, 0, 0, core * 0.52, '#fffde7')
   c.restore()
 }
 
-export function drawArena(ctx, st, w, h, progress, label, flashes, now) {
+export function drawArena(ctx, st, w, h, progress, label, flashes, now, camera = null) {
   const unit = Math.min(w / (st.width + 1), h / (st.height + 1.28))
   const left = (w - st.width * unit) / 2,
     top = (h - st.height * unit) / 2
-  backdrop(ctx, st, unit, left, top)
+  const zoom = camera?.zoom || 1
+  const zoomed = zoom > 1.001
+  ctx.save()
+  if (zoomed) {
+    const fx = left + (camera.x ?? st.width / 2) * unit
+    const fy = top + (camera.y ?? st.height / 2) * unit
+    ctx.translate(w / 2 + (camera.shakeX || 0), h / 2 + (camera.shakeY || 0))
+    ctx.scale(zoom, zoom)
+    ctx.translate(-fx, -fy)
+  }
+  backdrop(ctx, st, unit, left, top, zoomed)
   const frames = st.motion || [
     [0, Object.fromEntries(st.seats.map((s) => [s, [st.tanks[s].x, st.tanks[s].y]])), []],
   ]
@@ -293,6 +314,9 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now) {
   const mix = (a, b = a) => a + (b - a) * f
   const history = trails(st)
   const head = history.length - frames.length + i
+  const showTrails = Boolean(camera?.showTrails)
+  const trailLen = showTrails ? 14 : 5
+  const highlightSet = camera?.highlightShells
   ctx.save()
   ctx.translate(left, top)
   ctx.scale(unit, unit)
@@ -308,12 +332,24 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now) {
     const a = mix(x, target?.[0]),
       b = mix(y, target?.[1])
     const points = [[a, b]]
-    for (let j = head; j >= 0 && j > head - 5; j--) {
+    for (let j = head; j >= 0 && j > head - trailLen; j--) {
       const point = history[j].get(id)
       if (!point) break
       points.push(point)
     }
-    projectile(ctx, a, b, colors[s], points)
+    const isHighlight = highlightSet && highlightSet.has(id)
+    if (showTrails && points.length > 1) {
+      ctx.save()
+      ctx.strokeStyle = isHighlight ? '#ffba08ee' : (colors[s] || '#64748b') + '66'
+      ctx.lineWidth = isHighlight ? 0.065 : 0.03
+      ctx.setLineDash([0.14, 0.12])
+      ctx.beginPath()
+      ctx.moveTo(points[0][0], points[0][1])
+      for (let j = 1; j < points.length; j++) ctx.lineTo(points[j][0], points[j][1])
+      ctx.stroke()
+      ctx.restore()
+    }
+    projectile(ctx, a, b, isHighlight ? '#ffaa00' : colors[s], points)
   }
   for (const [s, [x, y]] of Object.entries(positions)) {
     const fire = flashes.find((e) => e.kind === 'fire' && e.seat === s)
@@ -322,5 +358,18 @@ export function drawArena(ctx, st, w, h, progress, label, flashes, now) {
   }
   if (!reduced.matches) for (const cue of flashes) burst(ctx, cue, now)
   ctx.restore()
+  ctx.restore()
+  if (zoomed || (camera?.vignette || 0) > 0.01) {
+    const vAlpha = Math.max(0, Math.min(0.62, camera?.vignette ?? (zoom - 1) * 0.45))
+    if (vAlpha > 0.01) {
+      ctx.save()
+      const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.72)
+      vg.addColorStop(0, 'rgba(10, 14, 28, 0)')
+      vg.addColorStop(1, `rgba(10, 14, 28, ${vAlpha.toFixed(3)})`)
+      ctx.fillStyle = vg
+      ctx.fillRect(0, 0, w, h)
+      ctx.restore()
+    }
+  }
   return [...logos.values()].every((img) => img.complete)
 }

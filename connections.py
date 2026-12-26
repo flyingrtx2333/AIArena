@@ -429,6 +429,9 @@ def chat(
     deep = name.startswith("deepseek-v4")
     is_gemini = p == "gemini" or name.startswith("gemini-")
     gemini_always_think = name.startswith(("gemini-4", "gemini-2.5-pro", "gemini-3-pro"))
+    always_think_low = (is_gemini and gemini_always_think) or (
+        p == "flyingrtx" and name.startswith(("glm-5", "glm-4.7"))
+    )
     auto_reason = deep or name.startswith(
         (
             "deepseek-r",
@@ -452,7 +455,7 @@ def chat(
         body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
         body["max_tokens"] = min(limit, 4096)
     elif mode == "off":
-        if is_gemini and gemini_always_think:
+        if always_think_low:
             body["reasoning_effort"] = "low"
             body[limit_key] = max(limit, min(opts["budget"], 1024))
         elif p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
@@ -490,13 +493,26 @@ def chat(
     try:
         data = send(body)
     except PlatformError as exc:
-        if exc.status == 503:
+        retry_none = body.get("reasoning_effort") == "none"
+        flyingrtx_none_rejected = (
+            p == "flyingrtx"
+            and retry_none
+            and (
+                exc.status == 503
+                or (
+                    exc.category == "stream_error"
+                    and "unavailable" in str(exc).lower()
+                )
+            )
+        )
+        if exc.status == 503 and not flyingrtx_none_rejected:
             time.sleep(1.5)
             data = send(body)
         else:
             strip_effort = mode == "auto" and "reasoning_effort" in body
-            retry_none = body.get("reasoning_effort") == "none"
-            if exc.status == 400 and (tools or strip_effort or retry_none):
+            if flyingrtx_none_rejected or (
+                exc.status == 400 and (tools or strip_effort or retry_none)
+            ):
                 # Fallback once for models/endpoints rejecting tool schemas, auto reasoning_effort, or reasoning_effort="none".
                 drop = set()
                 if tools:
@@ -505,7 +521,7 @@ def chat(
                     drop.add("reasoning_effort")
                 fallback = {k: v for k, v in body.items() if k not in drop}
                 if retry_none:
-                    if is_gemini:
+                    if is_gemini or p == "flyingrtx":
                         fallback["reasoning_effort"] = "low"
                         fallback[limit_key] = max(
                             fallback.get(limit_key, limit), min(opts["budget"], 1024)
@@ -529,6 +545,22 @@ def chat(
         text = message.get("content")
         tool_calls = message.get("tool_calls") or []
         usage = dict(data.get("usage") or {})
+        if is_gemini:
+            out_details = usage.get("completion_tokens_details") or {}
+            if not isinstance(out_details.get("reasoning_tokens"), int):
+                total_tok = usage.get("total_tokens")
+                prompt_tok = usage.get("prompt_tokens")
+                comp_tok = usage.get("completion_tokens")
+                if (
+                    type(total_tok) is int
+                    and type(prompt_tok) is int
+                    and type(comp_tok) is int
+                    and total_tok - prompt_tok - comp_tok >= 0
+                ):
+                    usage["completion_tokens_details"] = dict(
+                        out_details,
+                        reasoning_tokens=total_tok - prompt_tok - comp_tok,
+                    )
         finish = choice.get("finish_reason")
         usage["_finish"] = (
             finish
