@@ -1,11 +1,12 @@
 // Lobby previews are self-contained illustrations, never game state or model requests.
 import { starMap } from './hub-stars.js'
 import { blockDuel, council } from './hub-duels.js'
+import { showcase as bubble } from './games/bubble/stage.js'
 
 export function createShowcase(canvas) {
   const ctx = canvas.getContext('2d', { alpha: false })
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council }
+  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council, bubble }
   const mask = new Image()
   mask.src = '/hub-mask.webp'
   let board,
@@ -38,7 +39,7 @@ export function createShowcase(canvas) {
   function prepare() {
     if (!selected) return
     const { width, height } = canvas
-    if (scenes[selected]) render = scenes[selected](ctx, width, height, mask)
+    if (scenes[selected]) render = scenes[selected](ctx, width, height, mask, request)
     else if (board) render = board(ctx, width, height, selected)
     else render = null
     request()

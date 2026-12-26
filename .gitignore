@@ -40,6 +40,8 @@
 !/games/*.py
 !/games/tetris/
 !/games/tetris/*.py
+!/games/bubble/
+!/games/bubble/*.py
 !/games/tank/
 !/games/tank/*.py
 !/games/mafia/
@@ -48,6 +50,7 @@
 !/checks/test_*.py
 !/checks/providers.cjs
 !/checks/hub.cjs
+!/checks/bubble.cjs
 !/checks/smoke.py
 !/checks/limits.cjs
 !/checks/seat-cues.cjs

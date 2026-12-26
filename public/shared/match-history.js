@@ -1,3 +1,4 @@
+import { replayLink } from './replay.js'
 import { escHtml, modelLogoSvg, shortModelName } from './providers-modal.js'
 
 const paths = {
@@ -52,7 +53,7 @@ export function createMatchHistory({ game, colors, status, act }) {
   close.setAttribute('aria-label', '关闭历史对局')
   const blocks = game === 'tetris'
   const isMafia = game === 'mafia'
-  const metrics = blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
+  const metrics = game === 'bubble' ? ['击倒', '破箱'] : blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
   let filter = 'all'
   let busy = false
   const label = (key) => (!key || key === 'local' ? '本地启发式' : status().models?.[key] || key.split('|').pop())
@@ -100,8 +101,9 @@ export function createMatchHistory({ game, colors, status, act }) {
     const seats = m.config.seats || Object.keys(m.config.models)
     const max = m.config.max_turns || (blocks ? 120 : 80)
     const result = m.result || (playing ? '进行中' : m.latest ? '已暂停' : '未开始')
-    const canReplay = m.latest > 0 && (active || !spectator)
-    const resume = !spectator && !m.result && !playing
+    const canReplay = m.latest > 0 && (game === 'bubble' || active || !spectator)
+    const locked = game === 'bubble' && (running || deciding)
+    const resume = !spectator && !m.result && !playing && !locked
     const primary = resume ? 'resume' : canReplay ? 'replay' : ''
     const button = (action, text) =>
       `<button data-${action}="${m.id}" class="mh-${action}" aria-label="${text}对局 #${m.id}">${action === 'replay' ? icon('play') : ''}${text}</button>`
@@ -119,7 +121,7 @@ export function createMatchHistory({ game, colors, status, act }) {
             ? [p.lines, p.garbage_sent]
             : isMafia
               ? [p.role_name || (p.team === 'wolf' ? '狼人' : '好人'), p.alive ? '存活' : '出局']
-              : [p.kills, `${p.hp}/${p.max_hp}`]
+              : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
         return `<div class="mh-stats ${winner ? 'mh-winner' : ''}">
         <div class="mh-player">
           <span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>
@@ -150,8 +152,8 @@ export function createMatchHistory({ game, colors, status, act }) {
         <span>${escHtml(result)} · 种子 ${m.seed}${missing ? ` · ${missing} 次未返回用量` : ''}</span>
         ${failed ? `<span class="mh-fallback" data-match="${m.id}"></span>` : ''}
         <div>${canReplay && resume ? button('replay', '回放') : ''}
-          ${!active && !spectator ? button('select', '查看') : ''}
-          ${!spectator && !playing ? button('del', '删除') : ''}</div>
+          ${!active && !spectator && !locked ? button('select', '查看') : ''}
+          ${!spectator && !playing && !locked ? button('del', '删除') : ''}</div>
       </div>
     </article>`
   }
@@ -238,6 +240,10 @@ export function createMatchHistory({ game, colors, status, act }) {
     const key = ['del', 'select', 'replay', 'resume'].find((k) => btn.dataset[k])
     if (!key) return
     const target = Number(btn.dataset[key])
+    if (game === 'bubble' && key === 'replay') {
+      location.href = replayLink(game, target)
+      return
+    }
     if (key === 'del' && !confirm(`确定删除对局 #${target} 及其所有回放与思考记录吗？`)) return
     busy = true
     btn.disabled = true

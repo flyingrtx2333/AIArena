@@ -345,11 +345,14 @@ body {
   }
   #hub-dock {
     width: min(100%, 440px);
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: 6px;
   }
   #hub-dock .dock-card {
     font-size: clamp(0.75rem, 3.35vw, 0.875rem);
-    flex: 1 0 0;
-    padding-inline: 0;
+    flex: 0 0 25%;
+    scroll-snap-align: start;
+    padding-inline: 2px;
     letter-spacing: 0;
     gap: 3px;
   }

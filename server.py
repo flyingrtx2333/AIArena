@@ -16,6 +16,7 @@ import network
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
+from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
 from games.tetris import runner as tetris_runner
@@ -25,6 +26,13 @@ from world import IDS
 PORT = int(os.environ.get("ORBIT_PORT", "8770"))
 HOST = f"127.0.0.1:{PORT}"
 PUBLIC = ROOT / "public"
+ARENAS = {
+    "tetris": tetris_runner,
+    "tank": tank_runner,
+    "mafia": mafia_runner,
+    "bubble": bubble_runner,
+}
+CONTROLS = {f"/api/games/{name}/control": module.manager for name, module in ARENAS.items()}
 lock = threading.Condition()
 ai = Inference()
 status = {"running": False, "busy": False, "phase": "", "error": "", "speed": 1}
@@ -290,6 +298,33 @@ def loop():
             ai.stop()
 
 
+def viewer_status(data, role):
+    data["spectator"] = role != "owner"
+    data["profiles"] = {} if data["spectator"] else connections.public()
+    if data["spectator"]:
+        used = {k for m in data["matches"] for k in m["config"]["models"].values()}
+        data["models"] = {k: label for k, label in data["models"].items() if k in used}
+        data["streams"] = {}
+        if data.get("error"):
+            data["error"] = "对局已中断，等待站主处理"
+    return data
+
+
+def viewer_calls(rows, role):
+    if role != "owner":
+        public_fields = {
+            "seq", "match_id", "turn", "seat", "phase", "model", "seconds",
+            "stamp", "input", "output", "cached", "created", "input_tokens",
+            "output_tokens", "reasoning_tokens", "cached_tokens",
+        }
+        rows = [
+            {k: v for k, v in row.items() if k in public_fields}
+            | {"failed": "推理失败" if row.get("failed") else ""}
+            for row in rows
+        ]
+    return {"rows": rows}
+
+
 class HTTP(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -327,12 +362,8 @@ class HTTP(BaseHTTPRequestHandler):
             name = "hub.html"
         elif raw_path in ("/games/starorbit", "/games/starorbit/"):
             name = "index.html"
-        elif raw_path in ("/games/tetris", "/games/tetris/"):
-            name = "games/tetris/index.html"
-        elif raw_path in ("/games/tank", "/games/tank/"):
-            name = "games/tank/index.html"
-        elif raw_path in ("/games/mafia", "/games/mafia/"):
-            name = "games/mafia/index.html"
+        elif raw_path.removesuffix("/") in {f"/games/{game}" for game in ARENAS}:
+            name = raw_path.strip("/") + "/index.html"
         else:
             name = raw_path[1:] or "hub.html"
         if name == "api/hub/summary":
@@ -345,106 +376,47 @@ class HTTP(BaseHTTPRequestHandler):
                     "matches": len(so_matches),
                     "latest": next((m["latest"] for m in so_matches if m["id"] == archive.active_id()), 0),
                 }
-            te_status = tetris_runner.manager.status_payload(include_models=False)
-            tk_status = tank_runner.manager.status_payload(include_models=False)
-            mf_status = mafia_runner.manager.status_payload(include_models=False)
+            archives = {"starorbit": so_matches}
+            live = {"starorbit": so_live}
+            tokens = {"starorbit": so_tokens}
+            for game, module in ARENAS.items():
+                data = module.manager.status_payload(include_models=False)
+                matches = archives[game] = data["matches"]
+                live[game] = {
+                    "running": data["running"],
+                    "busy": data["busy"],
+                    "matches": len(matches),
+                    "latest": next((m["latest"] for m in matches if m["id"] == data["id"]), 0),
+                }
+                tokens[game] = games.sqlite_token_totals(module._db_path())
             board = games.global_leaderboard(
-                so_matches,
-                te_status["matches"],
-                tk_status["matches"],
-                MODELS,
-                mafia_matches=mf_status["matches"],
-                tokens_by_game={
-                    "starorbit": so_tokens,
-                    "tetris": games.sqlite_token_totals(tetris_runner._db_path()),
-                    "tank": games.sqlite_token_totals(tank_runner._db_path()),
-                    "mafia": games.sqlite_token_totals(mafia_runner._db_path()),
-                },
+                so_matches, archives["tetris"], archives["tank"], MODELS,
+                mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
+                tokens_by_game=tokens,
             )
             return self.send(
                 {
                     "catalog": games.CATALOG,
-                    "models": MODELS.copy(),
+                    "models": MODELS.copy() if role == "owner" else {},
                     "profiles": connections.public() if role == "owner" else {},
                     "spectator": role != "owner",
-                    "live": {
-                        "starorbit": so_live,
-                        "tetris": {
-                            "running": te_status["running"],
-                            "busy": te_status["busy"],
-                            "matches": len(te_status["matches"]),
-                            "latest": next(
-                                (m["latest"] for m in te_status["matches"] if m["id"] == te_status["id"]),
-                                0,
-                            ),
-                        },
-                        "tank": {
-                            "running": tk_status["running"],
-                            "busy": tk_status["busy"],
-                            "matches": len(tk_status["matches"]),
-                            "latest": next(
-                                (m["latest"] for m in tk_status["matches"] if m["id"] == tk_status["id"]),
-                                0,
-                            ),
-                        },
-                        "mafia": {
-                            "running": mf_status["running"],
-                            "busy": mf_status["busy"],
-                            "matches": len(mf_status["matches"]),
-                            "latest": next(
-                                (m["latest"] for m in mf_status["matches"] if m["id"] == mf_status["id"]),
-                                0,
-                            ),
-                        },
-                    },
+                    "live": live,
                     "leaderboard": board,
                 }
             )
-        if name in (
-            "api/games/tetris/status",
-            "api/games/tank/status",
-            "api/games/mafia/status",
-        ):
-            mgr = (
-                tetris_runner.manager
-                if "tetris" in name
-                else tank_runner.manager
-                if "tank" in name
-                else mafia_runner.manager
-            )
-            data = mgr.status_payload(include_models=True)
-            data["profiles"] = connections.public() if role == "owner" else {}
-            data["spectator"] = role != "owner"
-            return self.send(data)
-        if name in (
-            "api/games/tetris/frame",
-            "api/games/tank/frame",
-            "api/games/mafia/frame",
-        ):
-            mgr = (
-                tetris_runner.manager
-                if "tetris" in name
-                else tank_runner.manager
-                if "tank" in name
-                else mafia_runner.manager
-            )
-            try:
-                params = parse_qs(url.query)
-                return self.send(mgr.frame(int(params["id"][0]), int(params["turn"][0])))
-            except (ValueError, KeyError):
+        parts = name.split("/")
+        if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in ARENAS:
+            mgr = ARENAS[parts[2]].manager
+            if parts[3] == "status":
+                return self.send(viewer_status(mgr.status_payload(include_models=True), role))
+            if parts[3] == "frame":
+                try:
+                    params = parse_qs(url.query)
+                    return self.send(mgr.frame(int(params["id"][0]), int(params["turn"][0])))
+                except (ValueError, KeyError, OverflowError):
+                    return self.send({}, 404)
+            if parts[3] != "calls":
                 return self.send({}, 404)
-        if name in (
-            "api/games/tetris/calls",
-            "api/games/tank/calls",
-            "api/games/mafia/calls",
-        ):
-            mgr = (
-                tetris_runner.manager
-                if "tetris" in name
-                else tank_runner.manager
-                if "tank" in name
-                else mafia_runner.manager
-            )
             try:
                 params = parse_qs(url.query)
                 if params.get("usage") == ["1"]:
@@ -452,7 +424,7 @@ class HTTP(BaseHTTPRequestHandler):
                         usage = usage_rows(mgr.db, params)
                     return self.send(usage)
                 rows = mgr.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
-                return self.send({"rows": rows})
+                return self.send(viewer_calls(rows, role))
             except (ValueError, KeyError):
                 return self.send({}, 400)
         if name == "api/status":
@@ -526,9 +498,7 @@ class HTTP(BaseHTTPRequestHandler):
             not in [
                 "/api/control",
                 "/api/providers",
-                "/api/games/tetris/control",
-                "/api/games/tank/control",
-                "/api/games/mafia/control",
+                *CONTROLS,
             ]
             or self.role() != "owner"
             or self.headers.get("Origin")
@@ -541,14 +511,8 @@ class HTTP(BaseHTTPRequestHandler):
             if not 0 < size < 8192:
                 raise ValueError("无效参数")
             body = json.loads(self.rfile.read(size))
-            if self.path == "/api/games/tetris/control":
-                tetris_runner.manager.control(body)
-                return self.send({"ok": True})
-            if self.path == "/api/games/tank/control":
-                tank_runner.manager.control(body)
-                return self.send({"ok": True})
-            if self.path == "/api/games/mafia/control":
-                mafia_runner.manager.control(body)
+            if self.path in CONTROLS:
+                CONTROLS[self.path].control(body)
                 return self.send({"ok": True})
             if self.path == "/api/providers":
                 p = body["platform"]
@@ -622,9 +586,8 @@ if __name__ == "__main__":
             reason = "旧记录未保存具体错误"
         status["error"] = f"上次推理中断 · {last[0]} · {reason}"
     threading.Thread(target=loop, daemon=True).start()
-    tetris_runner.manager.start()
-    tank_runner.manager.start()
-    mafia_runner.manager.start()
+    for module in ARENAS.values():
+        module.manager.start()
     print("http://" + HOST, flush=True)
     try:
         server.serve_forever()

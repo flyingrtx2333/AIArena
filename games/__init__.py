@@ -57,6 +57,19 @@ CATALOG = [
         "players": "6–8 AI",
     },
     {
+        "id": "bubble",
+        "title": "泡岛突围",
+        "en_title": "SPLASH BLITZ",
+        "genre": "水泡爆破 · 潮汐生存",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/bubble",
+        "accent": "#41ead2",
+        "cover": "",
+        "desc": "布下水泡，连锁冲开补给箱。海潮一圈圈涌上来，谁能站到最后？",
+        "players": "2 / 4 AI · 单机试玩",
+    },
+    {
         "id": "chess",
         "title": "弈境争锋",
         "en_title": "CHESS ARENA",
@@ -130,6 +143,7 @@ def global_leaderboard(
     labels=None,
     mafia_matches=None,
     tokens_by_game=None,
+    bubble_matches=None,
 ):
     """Aggregate per-model win/match/token statistics across all live games."""
     labels = labels or {}
@@ -137,6 +151,9 @@ def global_leaderboard(
     stats = {}
     include_mafia = mafia_matches is not None
     game_ids = ["starorbit", "tetris", "tank"] + (["mafia"] if include_mafia else [])
+
+    if bubble_matches is not None:
+        game_ids.append("bubble")
 
     def ensure(model_key):
         if model_key not in stats:
@@ -164,6 +181,9 @@ def global_leaderboard(
     ]
     if include_mafia:
         sources.append(("mafia", mafia_matches or [], _extract_simple_winners))
+
+    if bubble_matches is not None:
+        sources.append(("bubble", bubble_matches, _extract_simple_winners))
 
     for game_id, matches, winner_fn in sources:
         for m in matches:

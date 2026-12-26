@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#071f32">
+  <title>泡岛突围 · SPLASH BLITZ</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/shared/arena.css">
+  <link rel="stylesheet" href="/games/bubble/bubble.css">
+</head>
+<body>
+  <div id="island">
+    <header>
+      <a class="brand" href="/" aria-label="返回大厅"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>泡岛突围</a>
+      <div class="actions">
+        <button id="btn-cast" title="角色" aria-label="角色"><svg viewBox="0 0 24 24"><path d="M3 4l5 3a10 10 0 0 1 8 0l5-3-1 8c2 11-18 11-16 0zM8.5 12v1m7-1v1M11 16l1 1 1-1"/></svg><span>角色</span></button>
+        <button id="rules" aria-label="游戏规则" title="游戏规则"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2l-2 2v1m0 3h.01"/></svg></button>
+        <button id="btn-matches" title="历史对局" aria-label="历史对局" hidden><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg></button>
+        <details id="options">
+          <summary title="设置" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg></summary>
+          <nav>
+            <button id="rules-phone">游戏规则</button>
+            <button id="sound">音效 关</button>
+            <button id="hints">爆破预警 开</button>
+            <button id="btn-usage" hidden>AI 用量</button>
+            <button id="btn-providers" hidden>模型中心</button>
+          </nav>
+        </details>
+        <button id="btn-new" hidden>新建对局</button>
+        <button id="practice">亲自上场</button>
+      </div>
+    </header>
+    <main>
+      <div id="stage"><canvas id="board" aria-label="泡岛突围对战棋盘"></canvas></div>
+      <div id="seats" aria-label="选手"></div>
+      <div id="result" role="status" hidden><canvas width="320" height="320" id="final-actor" aria-hidden="true"></canvas><strong></strong><button id="again">再来一局</button></div>
+      <div id="notice" role="alert" hidden></div>
+    </main>
+    <section id="pads" hidden aria-label="单机操作">
+      <div id="cross">
+        <button data-key="U" aria-label="向上">▲</button><button data-key="L" aria-label="向左">◀</button>
+        <button data-key="R" aria-label="向右">▶</button><button data-key="D" aria-label="向下">▼</button>
+      </div>
+      <button data-key="!" id="drop">放泡</button>
+    </section>
+    <footer>
+      <div id="status"><b id="turn-label"></b><span id="mode"></span></div>
+      <div id="transport">
+        <button id="btn-first" title="回到开局" aria-label="回到开局"><svg viewBox="0 0 24 24"><path d="M5 5v14m14-14L8 12l11 7z"/></svg></button>
+        <button id="btn-prev" aria-label="上一回合" title="上一回合"><svg viewBox="0 0 24 24"><path d="m17 5-11 7 11 7z"/></svg></button>
+        <button id="btn-play" aria-label="播放"><svg viewBox="0 0 24 24"><path d="M6 3v18l15-9Z"/></svg></button>
+        <button id="btn-step" aria-label="下一回合" title="下一回合"><svg viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></svg></button>
+        <button id="btn-live" aria-label="最新回合" title="最新回合"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5v14l11-7z"/></svg></button>
+      </div>
+      <input id="scrub" type="range" min="0" max="0" value="0" aria-label="回合进度">
+      <div id="keys" hidden><kbd>WASD</kbd> / 方向键移动 <kbd>空格</kbd> 放泡 <kbd>P</kbd> 暂停</div>
+      <button id="btn-speed" aria-label="切换速度">1×</button>
+      <span id="tide"></span>
+    </footer>
+  </div>
+  <dialog id="cast-room" aria-labelledby="cast-title">
+    <div class="ar-modal-head"><h3 id="cast-title">泡岛角色</h3><button class="ar-modal-close" aria-label="关闭">×</button></div>
+    <div class="cast-body">
+      <section class="preview">
+        <div class="podium">
+          <canvas id="preview-actor" width="560" height="560" aria-hidden="true"></canvas>
+          <b id="cast-name" aria-live="polite"></b>
+        </div>
+        <div id="cast-actions" role="group" aria-label="预览动作"></div>
+      </section>
+      <div id="cast-grid" role="group" aria-label="模型角色"></div>
+    </div>
+    <div class="cast-footer"><span>单机试玩</span><button id="wear">使用角色</button></div>
+  </dialog>
+  <div class="ar-modal" id="new-modal" role="dialog" aria-modal="true" aria-label="新建对局" hidden>
+    <div class="ar-modal-card narrow">
+      <div class="ar-modal-head"><h3>新建泡岛对局</h3><button class="ar-modal-close" aria-label="关闭">×</button></div>
+      <div class="ar-modal-body">
+        <div class="setup"><select class="ar-select" id="nm-count" aria-label="人数"><option value="4">四人混战</option><option value="2">双人对决</option></select>
+          <label>种子 <input id="nm-seed" class="ar-input" type="number" min="0" max="999999999"></label></div>
+        <div class="setup-grid" id="picks"></div>
+        <p id="new-error" role="alert"></p>
+      </div>
+      <div class="ar-modal-foot"><button class="ar-btn primary" id="btn-start-match">开战</button></div>
+    </div>
+  </div>
+  <div class="ar-modal" id="matches-modal" role="dialog" aria-modal="true" aria-label="历史对局" hidden>
+    <div class="ar-modal-card wide">
+      <div class="ar-modal-head"><h3>历史对局</h3><button class="ar-modal-close">×</button></div>
+      <div class="ar-modal-body" id="matches-body"></div>
+    </div>
+  </div>
+  <div class="ar-modal" id="info" role="dialog" aria-modal="true" aria-labelledby="info-title" hidden>
+    <div class="ar-modal-card narrow">
+      <div class="ar-modal-head"><h3 id="info-title"></h3><button class="ar-modal-close" aria-label="关闭">×</button></div>
+      <div class="ar-modal-body" id="info-body"></div>
+    </div>
+  </div>
+  <script type="module" src="/games/bubble/game.js"></script>
+</body>
+</html>

@@ -103,6 +103,7 @@ const LB_TABS = [
   { id: 'tetris', label: '俄罗斯方块' },
   { id: 'tank', label: '钢铁防线' },
   { id: 'mafia', label: '暗影议会' },
+  { id: 'bubble', label: '泡岛突围' },
 ]
 let activeLbTab = 'all'
 
@@ -214,6 +215,7 @@ function renderLeaderboard(tab = activeLbTab) {
                     <span class="lb-pill">方块 ${b.tetris || 0}</span>
                     <span class="lb-pill">坦克 ${b.tank || 0}</span>
                     <span class="lb-pill">狼人杀 ${b.mafia || 0}</span>
+                    <span class="lb-pill">泡岛 ${b.bubble || 0}</span>
                   </td>`
                       : ''
                   }

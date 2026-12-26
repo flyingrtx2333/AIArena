@@ -1,0 +1,322 @@
+:root {
+  --accent: #48f0d5;
+  --accent-rgb: 72,240,213;
+  --navy: #071f32;
+  --quiet: #accddc;
+  --sun: #ffdc62;
+  --font: 'Avenir Next', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+#island {
+  display: grid;
+  height: 100dvh;
+  grid-template-rows: auto minmax(0,1fr) auto auto;
+  background: var(--navy);
+}
+#island button, #island summary, .brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  border-radius: 10px;
+  color: white;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  background: transparent;
+  min-width: 38px;
+  min-height: 38px;
+  touch-action: manipulation;
+}
+#island button:disabled { opacity: .4; cursor: default }
+#island button:enabled:hover, #island summary:hover { background-color: #ffffff1c }
+#island button:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid var(--accent) }
+#island button:enabled:active, #pads button.pressed { transform: translateY(2px); filter: brightness(.87) }
+header, footer, .actions, #transport, .setup, #keys, #pads { display: flex; align-items: center }
+header, footer { gap: 18px; padding: 9px clamp(12px,2.25vw,44px); z-index: 3; justify-content: space-between }
+header { border-bottom: 2px solid #a6fcff47 }
+.brand { font-size: 21px; gap: 6px; font-weight: 900; letter-spacing: .04em }
+#island svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+.actions { gap: 5px }
+#island #btn-cast { color: var(--accent); gap: 5px; padding-inline: 9px; background: #18445a }
+#island #practice, #island #again, #island #btn-new {
+  padding: 0 18px;
+  margin-left: 6px;
+  background: var(--sun);
+  color: var(--navy);
+  box-shadow: inset 0 -3px #e69c39;
+  font-weight: 850;
+}
+#island #btn-new { background: #17445b; color: #e6ffff; box-shadow: none }
+#options { position: relative }
+#options summary::-webkit-details-marker { display: none }
+#options nav {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  width: 154px;
+  background: var(--navy);
+  border: 1px solid #a2f6ff40;
+  padding: 6px;
+  border-radius: 12px;
+  box-shadow: 0 12px 30px #03234050;
+}
+#options nav button { display: flex; width: 100%; font-size: 13px }
+#island #rules-phone { display: none }
+.stats i { font-style: normal }
+main { position: relative; min-height: 0; overflow: hidden; container-type: size; background: #10bbcd }
+#stage { position: absolute; inset: 0; display: flex; align-items: center }
+#board { display: block; width: 100%; height: 100% }
+#seats {
+  position: absolute;
+  inset: 0;
+  padding-inline: min(2.2vw,32px);
+  display: grid;
+  align-content: center;
+  justify-content: space-between;
+  gap: clamp(16px,4vh,50px);
+  grid-template-columns: repeat(2, clamp(146px,15.5vw,235px));
+  pointer-events: none;
+}
+#seats .racer {
+  display: grid;
+  text-align: left;
+  background: radial-gradient(ellipse at 50% 25%,color-mix(in srgb,var(--seat) 38%,transparent),transparent 65%),#092944f5;
+  border: 2px solid #d6ffff6b;
+  box-shadow: 0 5px 0 #07507896, inset 0 2px #ffffff14;
+  border-radius: 20px;
+  padding: 12px;
+  grid-template-columns: 34% minmax(0,1fr);
+  gap: 4px;
+  pointer-events: auto;
+  min-width: 0;
+  align-items: center;
+}
+#seats .racer:hover { filter: brightness(1.1) }
+#seats .racer.out { filter: grayscale(.8); opacity: .74 }
+#seats .racer.won { border-color: var(--sun) }
+.racer canvas { width: 112%; aspect-ratio: 1; display: block; margin-left: -9% }
+.racer b, .racer small, .racer em { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.racer b { font-size: clamp(14px,1.25vw,20px); font-weight: 900 }
+.racer small { color: color-mix(in srgb,var(--seat) 54%,white); font-size: 12px; margin-top: 2px }
+.stats, .racer em { grid-column: 1 / -1 }
+.stats { display: flex; align-items: center; justify-content: space-around; border-top: 1px solid #bfe9ff24; padding-top: 8px; margin-top: 5px }
+.stats span { display:flex; align-items:center; font: bold 14px var(--mono); gap: 4px }
+.stats img, .stats canvas { width: 24px; margin: 0 }
+.racer em { font: 600 12px/1.55 var(--font); color: #d3edfa; padding-top: 4px; text-align: center }
+#result, #notice {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%,-50%);
+  border-radius: 22px;
+  border: 2px solid #ffffffad;
+  background: #072943f7;
+  box-shadow: 0 10px 30px #06294e66;
+  padding: 22px 32px;
+  text-align: center;
+  white-space: nowrap;
+}
+#result strong { display: block; max-width: 70vw; white-space: normal; overflow-wrap: anywhere; font-size: 24px }
+#final-actor { width: min(18dvh,150px); margin-top: -10px }
+#result #again { margin: 14px 0 0 }
+#notice { top: 12%; padding: 10px 16px; font-size: 13px; max-width: 94vw; white-space: normal; background: #7e2437 }
+footer { grid-row: 4; min-height: 64px; border-top: 2px solid #1e5266; padding-bottom: max(10px,env(safe-area-inset-bottom)) }
+#status { min-width: 102px }
+#turn-label, #mode { display: block; white-space: nowrap }
+#turn-label { font: bold 14px var(--mono) }
+#mode { font-size: 12px; color: var(--quiet); margin-top: 3px }
+#transport { gap: 4px }
+#transport svg { width: 18px }
+#transport #btn-play { background: var(--accent); color: var(--navy); width: 45px }
+#btn-play svg { fill: currentColor }
+#scrub { flex: 1; min-width: 10px; accent-color: var(--accent); cursor: pointer }
+#island #btn-speed { width: 48px; background: #ffffff15 }
+#tide { min-width: 100px; font-weight: 700; font-size: 13px; color: #88e9ff; text-align: right }
+#tide.hot { color: var(--sun) }
+#keys { font-size: 13px; gap: 7px; color: var(--quiet) }
+kbd { margin-left: 6px; border: 1px solid #7491a2; color: white; border-radius: 6px; padding: 4px 7px }
+#pads { display: none; touch-action: none; user-select: none; -webkit-user-select: none }
+#pads button { touch-action: none; background: #245675; font-size: 20px; box-shadow: inset 0 -3px #123647 }
+#cross { position: relative; width: 134px; height: 124px }
+#cross button { position: absolute; width: 44px; height: 42px }
+[data-key="U"] { left: 45px; top: 0 }
+[data-key="L"] { left: 0; top: 41px }
+[data-key="R"] { right: 0; top: 41px }
+[data-key="D"] { left: 45px; bottom: 0 }
+#pads #drop { width: 76px; height: 76px; border-radius: 50%; background: var(--sun); box-shadow: inset 0 -5px #fc943b; color: var(--navy) }
+.setup { justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px }
+.setup label { font-size: 13px; color: var(--muted) }
+#nm-seed { width: 114px }
+#picks .ar-btn { display: flex; justify-content: flex-start; gap: 10px; width: 100%; height: auto; padding: 10px; min-width: 0 }
+#picks canvas { width: 58px }
+#picks span { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+#new-error { font-size: 13px; color: #ff98a8 }
+#info-body { white-space: pre-line; font-size: 14px; line-height: 1.8; overflow-wrap: anywhere }
+#info-body b { color: var(--accent) }
+#info-body p { margin: 0 0 16px }
+#info-body canvas { vertical-align: middle; width: 32px }
+@container (max-aspect-ratio: 17/10) {
+  #seats { padding-inline: 1.2%; grid-template-columns: repeat(2,16.8%) }
+  #seats .racer { padding: 8px }
+  .stats span { font-size: 12px; gap: 1px }
+}
+@container (min-aspect-ratio: 13/10) and (min-width: 816px) and (min-height: 510px) {
+  #seats .racer { grid-template-columns: minmax(0,1fr); gap: 2px; text-align: center }
+  .racer .actor { width: min(88%,21cqh); justify-self: center; margin: -8px 0 0; filter: drop-shadow(0 4px 1px #051b3270) }
+  .racer small { font-weight: 800; font-size: 13px }
+  .racer em { padding-top: 1px }
+  .stats { padding-top: 5px; margin-top: 3px }
+}
+@container (max-aspect-ratio: 13/10) or (max-width: 815px) {
+  #stage { inset: 83px 0 0 }
+  #seats { grid-template-columns: repeat(var(--count,4),minmax(0,1fr)); gap: 4px; padding: 5px; inset: 0 0 auto; background: #086e90 }
+  #seats .racer { padding: 4px; border-radius: 11px; border-width: 1px; gap: 1px; height: 73px; box-shadow: none }
+  .stats { margin-top: 0; padding-top: 2px }
+  .stats span { font-size: 11px }
+  .stats canvas { width: 17px }
+  .racer b { font-size: 12px }
+  .racer small { font-size: 10px }
+  .racer em { display: none }
+  .racer > canvas { max-width: 42px; justify-self: center }
+}
+@container (max-width: 540px) {
+  .racer b { font-size: 10.5px; font-weight: 650; letter-spacing: -.25px }
+}
+@container (max-width: 540px) and (min-height: 418px) {
+  #stage { inset: 125px 0 0 }
+  #seats .racer { grid-template-columns: minmax(0,1fr); height: 115px; text-align: center }
+  .racer > canvas { max-width: 55px; margin: -5px auto 0 }
+  .racer b { font-size: 11.5px; font-weight: 750; letter-spacing: -.1px }
+}
+@media (pointer:coarse), (max-width:815px) {
+  #pads:not([hidden]) { display: flex; justify-content: space-around; padding: 6px }
+  #keys { display: none }
+}
+@media (max-width: 815px) {
+  header, footer { padding: 6px 8px; gap: 4px }
+  .actions, #transport { gap: 0 }
+  .brand { font-size: 16px; gap: 0; letter-spacing: 0 }
+  #island #btn-new, #island #practice { margin-left: 3px; font-size: 12px; padding-inline: 8px }
+  #island header button, #island header summary { min-width: 32px; min-height: 36px }
+  footer { flex-wrap: wrap; min-height: 54px }
+  #turn-label { font-size: 12px }
+  #mode { font-size: 11px }
+  #status { min-width: 80px }
+  #tide { min-width: 0; font-size: 11px }
+  #transport button { min-width: 32px }
+  #scrub { order: 5; flex-basis: 100% }
+  #island #btn-speed { width: 34px; min-width: 32px; font-size: 12px }
+}
+@media (max-width: 480px) {
+  #island #btn-cast { padding-inline: 0 }
+  #btn-cast span { display: none }
+  #island:not(.playing) #tide { display: none }
+  #transport #btn-play { width: 38px }
+  #island #rules { display: none }
+  #island #rules-phone { display: block }
+}
+@media (max-width:359px) {
+  #transport #btn-first { display:none }
+  .brand { font-size: 14px }
+  #island #btn-new, #island #practice { padding-inline: 5px }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  #island.playing #pads { position: absolute; left: 0; right: 0; bottom: 56px; pointer-events: none; justify-content: space-between; padding-inline: 8px }
+  #pads button { pointer-events: auto }
+  #island.playing #stage { inset: 0 }
+  #island.playing #seats { display: none }
+  #island.playing #cross { transform: scale(.88); transform-origin: 0 50% }
+  #seats .racer { padding: 5px }
+  .racer em { display: none }
+  header,footer { padding-block: 4px; min-height: 42px }
+}
+@media (max-width: 370px) {
+  .stats canvas { width: 14px }
+  #seats .racer { padding: 3px; gap: 0 }
+}
+
+/* Locally preview and equip a character, independent of model credentials. */
+#cast-room {
+  width: min(986px,96vw);
+  max-width: none;
+  max-height: 96dvh;
+  padding: 0;
+  border: 1px solid #5ccbe766;
+  border-radius: 22px;
+  background: #08233b;
+  color: white;
+  box-shadow: 0 24px 90px #00182966;
+}
+#cast-room[open] { display: flex; flex-direction: column }
+#cast-room::backdrop { background: #001527bd; backdrop-filter: blur(7px) }
+#cast-room button { cursor: pointer; touch-action: manipulation }
+#cast-room button:focus-visible { outline: 2px solid white; outline-offset: -2px }
+#cast-room .ar-modal-head { border: 0; padding: 13px 18px }
+#cast-room h3 { font-size: 18px; font-weight: 900 }
+#cast-room .ar-modal-close { color: #cbebff; background: #ffffff14; font-size: 22px }
+.cast-body { display: grid; grid-template-columns: 32% 1fr; padding: 0 18px; gap: 16px; min-height: 0 }
+.preview { display: flex; flex-direction: column; gap: 12px }
+.podium {
+  min-height: 0;
+  flex: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 17px;
+  box-shadow: inset 0 0 0 1px #99ffff36;
+  background: radial-gradient(ellipse at 50% 65%,#7ef2e0,#178aab 55%,#124373);
+}
+.podium::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-conic-gradient(from 4deg at 50% 60%,#fff1 0deg 11deg,transparent 11deg 23deg);
+  z-index: -1;
+}
+#preview-actor { width: 94%; max-height: calc(100% - 38px); object-fit: contain; filter: drop-shadow(0 5px 3px #00376175) }
+#cast-name { font-weight: 900; font-size: 21px; padding-bottom: 6px; text-shadow: 0 2px 2px #04345688 }
+#cast-actions,#cast-grid { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px }
+#cast-actions button,#cast-grid button {
+  border: 1px solid #82d7ff23;
+  padding: 4px;
+  background: #113653;
+  border-radius: 10px;
+  color: #d7ecff;
+  font-size: 13px;
+  font-weight: 750;
+  min-height: 32px;
+}
+#cast-grid { grid-template-columns: repeat(6,minmax(0,1fr)); grid-auto-rows: minmax(70px,1fr); gap: 8px; overflow-y: auto }
+#cast-grid button { display: flex; flex-direction: column; align-items: center; padding: 0 0 8px; border-radius: 14px; background: linear-gradient(170deg,#205275,#10314f) }
+#cast-grid canvas { display: block; width: 100%; object-fit: contain; flex: 1; min-height: 0; margin-bottom: 5px }
+#cast-room button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: #124e5e }
+#cast-room button:hover { filter: brightness(1.18) }
+.cast-footer { display: flex; align-items: center; justify-content: flex-end; gap: 15px; padding: 16px 18px; font-size: 13px; color: var(--quiet) }
+#wear { background: var(--sun); color: #08243b; font-weight: 900; font-size: 15px; border: none; border-radius: 12px; box-shadow: inset 0 -3px #dc8c2d; padding: 11px 20px }
+@media (max-width: 760px) and (orientation: portrait) {
+  .cast-body { grid-template-columns: 1fr; grid-template-rows: min(23dvh,42vw) minmax(0,min(97vw,55dvh)); padding-inline: 10px; gap: 10px }
+  .preview { flex-direction: row; gap: 8px }
+  #cast-actions { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; width: 53% }
+  #cast-actions button { font-size: 12px; min-height: 0; padding: 0 }
+  #cast-name { font-size: 14px; padding-bottom: 4px }
+  #preview-actor { max-height: calc(100% - 22px) }
+  #cast-grid { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 4px }
+  #cast-grid button { font-size: clamp(10px,2.85vw,14px); font-weight: 650; padding-bottom: 4px; border-radius: 9px }
+  #cast-grid canvas { margin-bottom: 2px }
+  #cast-room .ar-modal-head, .cast-footer { padding: 10px 12px }
+}
+@media (max-height: 525px) and (orientation: landscape) {
+  #cast-room .ar-modal-head, .cast-footer { padding: 6px 12px }
+  .cast-body { grid-template-columns: 37% 1fr; padding-inline: 10px; gap: 10px }
+  .preview { min-height: 0; gap: 6px }
+  #cast-name { font-size: 14px; padding-bottom: 4px }
+  #cast-actions button { min-height: 22px; font-size: 11px; padding: 0 }
+  #cast-grid { gap: 4px; grid-auto-rows: minmax(60px,1fr) }
+  #cast-grid button { font-size: 10px; padding-bottom: 3px }
+  #cast-grid canvas { margin-bottom: 2px }
+}
