@@ -173,6 +173,73 @@ class Plans(unittest.TestCase):
         prompt = cabinet.request(s, "A", target=150000)
         self.assertNotIn("连续缺能会退役", prompt["messages"][-1]["content"])
 
+    def test_reserve_includes_launch_cost_and_does_not_change_legal_orders(self):
+        s = self.s
+        s["nations"]["A"]["bank"] = [300, 10, 50]
+        order = ["造 1 3", "进 1 2 2 集火"]
+        self.assertFalse(strategy.preflight(s, "A", order[:1], reserve=True))
+        self.assertIn("两日", strategy.preflight(s, "A", order, reserve=True)[0])
+        self.assertFalse(strategy.preflight(s, "A", order))
+        n = s["nations"]["A"]
+        _, plan = strategy.split(
+            {"text": "明日 造 1 3\n明日 进 1 2 2 集火"},
+            brain.lines, brain.normalize, s, "A",
+        )
+        n["standing"] = dict(plan, delegated=True)
+        s["turn"] += 1
+        observe(s)
+        self.assertIn("两日", strategy.wake(s, "A"))
+        self.assertEqual(strategy.wake(dict(s, ruleset=12), "A"), "")
+
+    def test_overextended_navy_gets_recovery_options_on_review_day(self):
+        s = self.s
+        s["turn"] = 5
+        s["nations"]["A"].update(bank=[300, 40, 50], income=[12, -10, 3])
+        s["ships"] += [dict(f, id=f["id"] + 100) for f in fleet(s, "A")]
+        observe(s)
+        self.assertFalse(cabinet.use_dispatch(dict(s, ruleset=12), "A", 150000, 1100))
+        self.assertTrue(cabinet.use_dispatch(s, "A", 150000, 1100))
+        menu = cabinet.dispatch(s, "A")["dispatch"]
+        self.assertIn("治 1 贸易", menu)
+        self.assertIn("建 1 电站 0 5 0", menu)
+        self.assertFalse(any("造 " in order for order in menu))
+        before = deepcopy(s)
+        recovered = engine.resolve(s, {"A": ["建 1 电站 0 5 0"]})
+        idle = engine.resolve(s, {})
+        self.assertEqual(s, before)
+        self.assertEqual(
+            recovered["nations"]["A"]["income"][1] - idle["nations"]["A"]["income"][1],
+            5,
+        )
+
+    def test_one_gap_can_reconnect_a_cluster_but_not_a_blockaded_colony(self):
+        s = self.s
+        for i, links in {1: [2], 2: [1, 3], 3: [2, 4], 4: [3]}.items():
+            s["stars"][i].update(links=links, owner="B" if i == 2 else "A", linked=i == 1)
+        observe(s)
+        prompt = cabinet.dispatch(s, "A")
+        self.assertIn("可复联2星", prompt["messages"][0]["content"])
+        s["wars"] = ["AB"]
+        fleet(s, "B")[0]["at"] = 3
+        observe(s)
+        self.assertNotIn("可复联", cabinet.dispatch(s, "A")["messages"][0]["content"])
+
+    def test_final_interception_takes_priority_over_a_broadcast_and_energy_saving(self):
+        self.crisis()
+        s = self.s
+        s["nations"]["A"].update(bank=[80, 18, 0], income=[8, -50, 0])
+        s["events"] = [
+            {"kind": "broadcast", "c": "B", "to": "ACD", "private": "", "text": "停火", "body": "停火"}
+        ]
+        self.assertTrue(cabinet.use_dispatch(s, "A", 150000, 1100))
+        self.assertFalse(cabinet.use_dispatch(dict(s, ruleset=12), "A", 150000, 1100))
+        menu = cabinet.dispatch(s, "A")["dispatch"]
+        self.assertIn("进 1 5 ", menu[0])
+        self.assertIn("待", menu)
+        s["nations"]["D"]["progress"]["科技胜利"] = 1
+        self.assertFalse(cabinet.use_dispatch(s, "A", 150000, 1100))
+        self.assertFalse(any("造 " in seq for seq in cabinet.dispatch(s, "A")["dispatch"]))
+
     def test_provider_preserves_exact_orders_before_archiving(self):
         prompt = cabinet.dispatch(self.s, "A")
         key = self.cfg["models"]["A"]

@@ -599,6 +599,11 @@ def use_dispatch(s, c, target, pace):
     if s.get("ruleset", 1) >= 12:
         if pace < 650:
             return True
+        guarded = s.get("ruleset", 1) >= 13
+        race = bool(s["streak"] or any(n.get("progress") for n in s["nations"].values()))
+        # A last-day broadcast shouldn't displace a known interception.
+        if guarded and race and operations.decisive(s):
+            return operations.can_contest(s, c)
         # Reserve free-form diplomacy for messages addressed to this empire.
         # Automatic declarations on contact don't require a fresh treaty brief.
         if any(
@@ -609,8 +614,12 @@ def use_dispatch(s, c, target, pace):
             for e in s["events"]
         ):
             return False
-        if s["streak"] or any(n.get("progress") for n in s["nations"].values()):
+        if race:
             return operations.can_contest(s, c)
+        if guarded:
+            quota = campaign.navy(s, c)
+            if quota["excess"] and strategy.energy_balance(s["nations"][c], quota, 1) < 0:
+                return True
         # Each empire still writes independent orders on a staggered schedule.
         return (s["turn"] + list(s["nations"]).index(c)) % 5 != 0
     if s.get("ruleset", 1) >= 11:
@@ -656,6 +665,10 @@ def use_dispatch(s, c, target, pace):
 def next_orders(s, c):
     """Offer a small, known set. No exploration of hidden targets or enemy orders."""
     n = s["nations"][c]
+    cap = ship_limit(s, c)
+    if s.get("ruleset", 1) >= 13:
+        cap = strategy.build_limit(n, campaign.navy(s, c), cap)
+    launch = min(cap, ship_limit(s, c, launch=True))
     options = []
     advances = []
     for i in sorted(owned(s, c)):
@@ -671,7 +684,7 @@ def next_orders(s, c):
             if outside > 8:
                 continue
             size = min(12, max(2, outside + 2 + int(bool(k["owner"]))))
-            if len(fleet(s, c, i)) + ship_limit(s, c, launch=True) < size:
+            if len(fleet(s, c, i)) + launch < size:
                 continue
             line = f"推 {i} {j} {size} {outside} " + ("集火" if outside else "突击")
             advances.append(
@@ -682,8 +695,8 @@ def next_orders(s, c):
         if j not in used and len(used) < 3:
             options.append(line)
             used.add(j)
-    if amount := ship_limit(s, c):
-        options.append(f"造 {n['home']} {min(amount, 2)}")
+    if cap:
+        options.append(f"造 {n['home']} {min(cap, 2)}")
     options.extend(f"科 {key}" for key in campaign.affordable_research(n, s))
     for i in frontier.mines(s, c):
         if fleet(s, c, i):
@@ -861,10 +874,16 @@ def request(s, c, reason="", *, target=None):
         q = campaign.navy(s, c)
         cap = ship_limit(s, c)
         if cap and q["ships"] + cap > q["supported"]:
-            extra = campaign.upkeep(q["ships"] + cap, q["supported"]) - q["energy_per_day"]
-            net = n["income"][1] - extra
+            if s.get("ruleset", 1) >= 13:
+                net = strategy.energy_balance(n, q, cap)
+            else:
+                extra = campaign.upkeep(q["ships"] + cap, q["supported"]) - q["energy_per_day"]
+                net = n["income"][1] - extra
             if net < 0:
                 report += f"\n按现有补给增造{cap}艘后日净能约{net}，连续缺能会退役。"
+                if s.get("ruleset", 1) >= 13 and not operations.decisive(s):
+                    safe = strategy.build_limit(n, q, cap)
+                    report += f"留两日维护费最多增造{safe}艘，出征另计。"
     return {
         "phase": "command",
         "messages": [

@@ -9,6 +9,15 @@ import strategy
 from world import BASE, active, fleet, order_limit, owned, pact, pair
 
 
+def decisive(s):
+    """One simultaneous resolution remains to protect or break a win."""
+    return (
+        s["turn"] + 1 >= s["deadline"]
+        or 2 in s["streak"].values()
+        or any(2 in n.get("progress", {}).values() for n in s["nations"].values())
+    )
+
+
 def can_contest(s, c):
     """Don't constrain the commander to a menu when the threat is out of sight."""
     n = s["nations"][c]
@@ -54,6 +63,32 @@ def supply_risks(s, c, sites):
     return risks
 
 
+def reconnects(s, c, intel):
+    """For each visible gap, count own colonies that capturing it could resupply."""
+    own = set(owned(s, c))
+    connected = {i for i in own if s["stars"][i]["linked"]}
+    border = {j for i in connected for j in s["stars"][i]["links"] if j in intel} - own
+    # Ships at war still block the lane after the gap has been taken.
+    isolated = {
+        i
+        for i in own - connected
+        if i in intel
+        and not any(pair(c, d) in s["wars"] for d in intel[i]["ships"] if d != c)
+    }
+    result = {}
+    for gap in border:
+        todo = [gap]
+        reached = set()
+        while todo:
+            for j in s["stars"][todo.pop()]["links"]:
+                if j in isolated and j not in reached:
+                    reached.add(j)
+                    todo.append(j)
+        if reached:
+            result[gap] = len(reached)
+    return result
+
+
 def notation(line):
     """Short notation for an already validated command. Keep every quantity explicit."""
     op, *args = line.split()
@@ -63,6 +98,8 @@ def notation(line):
         return f"造{args[0]}×{args[1]}"
     if op == "治":
         return f"贸易{args[0]}"
+    if op == "建":
+        return f"在{args[0]}建{args[1]}({','.join(args[2:])})"
     if op == "守":
         return f"守{args[0]}防御"
     if op == "科":
@@ -80,8 +117,15 @@ def proposals(s, c):
     quota = campaign.navy(s, c)
     mines = frontier.mines(s, c)
     ports = frontier.ports(s, c)
-    progress = {d: v["progress"] for d, v in s["nations"].items() if v.get("progress")}
     focused = s.get("ruleset", 1) >= 12
+    guarded = s.get("ruleset", 1) >= 13
+    progress = {d: v["progress"] for d, v in s["nations"].items() if v.get("progress")}
+    if guarded and s["turn"] + 1 == s["deadline"]:
+        progress = {
+            d: {k: v for k, v in races.items() if v == 2}
+            for d, races in progress.items() if 2 in races.values()
+        }
+    gaps = reconnects(s, c, intel) if guarded else {}
     race = progress.get(c, {})
     assets = mines if "科技胜利" in race else ports if "经济胜利" in race else []
     risks = supply_risks(s, c, assets) if focused and assets else {}
@@ -104,12 +148,16 @@ def proposals(s, c):
             or (extra <= room and energy - 2 * extra >= 2 * (burden - n["income"][1]))
         )
 
+    reserve = guarded and not decisive(s)
     while capacity and not sustainable(capacity):
         capacity -= 1
+    if reserve:
+        capacity = strategy.build_limit(n, quota, capacity)
     # The 12-ship limit is per build order. Separate yards can reinforce and
     # attack in parallel, subject to the same fleet and resource constraints.
     total_build = quota["room"] if focused and urgent else capacity
     choices = {}
+    priority_orders = set()
     # Combat telemetry is immutable input to the viewer, irrelevant to order legality.
     trial = dict(s, events=[])
 
@@ -119,19 +167,22 @@ def proposals(s, c):
         return (
             built <= total_build
             and len(seq) <= order_limit(s, c)
-            and not strategy.preflight(trial, c, seq)
+            and not strategy.preflight(trial, c, seq, reserve=reserve)
         )
 
     def feasible(seq):
         return affordable(tuple(seq))
 
-    def add(label, orders, *extras):
+    def add(label, orders, *extras, critical=False):
         if not orders or not feasible(orders):
             return
         for extra in extras:
             if extra and extra not in orders and feasible([*orders, extra]):
                 orders = [*orders, extra]
-        choices.setdefault("\n".join(orders), label)
+        key = "\n".join(orders)
+        choices.setdefault(key, label)
+        if critical:
+            priority_orders.add(key)
 
     def enemies(i):
         return sum(
@@ -168,25 +219,36 @@ def proposals(s, c):
     # We don't know the rival's network. Only flag possible links where both
     # endpoints have been observed this turn, never read their linked flags.
     approaches = {}
+    objectives = set()
     if focused:
         for i, k in sorted(intel.items()):
             d = k["owner"]
             if not d or d == c or not (
-                ("科技胜利" in progress.get(d, {}) and s["stars"][i].get("vein")
-                 and k.get("offline", -1) <= s["turn"])
+                (
+                    "科技胜利" in progress.get(d, {})
+                    and s["stars"][i].get("vein")
+                    and k.get("offline", -1) <= s["turn"]
+                )
                 or ("经济胜利" in progress.get(d, {}) and k.get("port", 0) >= 3)
             ):
                 continue
+            objectives.add(i)
             for j in s["stars"][i]["links"]:
                 if j in intel and intel[j]["owner"] == d:
                     approaches.setdefault(j, i)
+    targets_to_block = objectives.union(approaches)
+
+    def intercept(j):
+        if guarded:
+            return j in targets_to_block
+        return focused and intel[j]["owner"] in contenders and bool(landmark(j))
 
     # Protect the whole route to the capital. A mine can stop counting even if
     # its owner doesn't change. Use only ships and yards on currently seen lanes.
     shield = []
     weak = []
     if risks:
-        for i, lost in risks.items():
+        for i in risks:
             nearby = [j for j in s["stars"][i]["links"] if j in intel]
             threat = enemies(i) + sum(enemies(j) for j in nearby)
             border = any(
@@ -228,7 +290,7 @@ def proposals(s, c):
                 and feasible(shield + [sweep])
             ):
                 shield.append(sweep)
-        add("保连胜", shield)
+        add("保连胜", shield, critical=True)
 
     # Pair at most one source per target with an exact build deficit. No overflight.
     routes = []
@@ -251,7 +313,7 @@ def proposals(s, c):
             foe = enemies(j)
             defense = foe + ceil(k["guard"] / 2)
             kind = landmark(j)
-            denies = focused and (
+            denies = j in objectives if guarded else focused and (
                 (kind == "◆" and "科技胜利" in progress.get(d, {}))
                 or (kind == "港" and "经济胜利" in progress.get(d, {}))
             )
@@ -273,7 +335,8 @@ def proposals(s, c):
             priority = (
                 12 * linked
                 + 150 * denies
-                + 110 * (j in approaches)
+                + (180 if guarded else 110) * (j in approaches)
+                + min(95, 30 * gaps.get(j, 0))
                 + 120 * (d in contenders and bool(kind))
                 + 48 * (kind == "◆")
                 + 20 * (kind == "港")
@@ -312,6 +375,8 @@ def proposals(s, c):
         label = (k["owner"] or "空") + landmark(j)
         if j in approaches:
             label += f"尝试断供{approaches[j]}"
+        if j in gaps:
+            label += f"可复联{gaps[j]}星"
         if not any(
             x in own and s["stars"][x]["linked"] for x in s["stars"][j]["links"]
         ):
@@ -325,14 +390,15 @@ def proposals(s, c):
             break
     if focused:
         strikes = [
-            (j, seq) for j, (_, seq) in advances.items()
-            if intel[j]["owner"] in contenders and landmark(j)
+            (j, seq)
+            for j, (_, seq) in advances.items()
+            if intercept(j)
         ]
         if len(strikes) >= 2:
             (i, a), (j, b) = strikes[:2]
             if not set(a).intersection(b):
                 rivals = "".join(dict.fromkeys([intel[i]["owner"], intel[j]["owner"]]))
-                add(f"双线阻{rivals}", a + b, research(0))
+                add(f"双线阻{rivals}", a + b, research(0), critical=True)
         if shield:
             for j, (_, seq) in advances.items():
                 if not landmark(j):
@@ -353,7 +419,7 @@ def proposals(s, c):
                             combined[index] = f"造 {src} {count}"
                             combined.pop(len(shield))
                             break
-                add("保线兼夺" + landmark(j), combined)
+                add("保线兼夺" + landmark(j), combined, critical=True)
     expansion = [(j, seq) for j, (_, seq) in advances.items() if not intel[j]["owner"]]
     if len(expansion) > 1:
         (i, a), (j, b) = expansion[:2]
@@ -361,9 +427,10 @@ def proposals(s, c):
         if not set(a).intersection(b):
             add(f"开拓{landmark(i)}{i}及{landmark(j)}{j}", a + b, research(0))
     for index, (j, (label, seq)) in enumerate(advances.items()):
-        if focused and intel[j]["owner"] in contenders and landmark(j):
+        block = intercept(j)
+        if block:
             label = "阻" + label
-        add(label, seq, research(index))
+        add(label, seq, research(index), critical=block)
         if index == 0 and enemies(j) and not (focused and progress):
             add(
                 label + "·保舰",
@@ -412,6 +479,13 @@ def proposals(s, c):
         key=lambda i: (-s["stars"][i].get("population", 1), i),
     )
     port = f"治 {sites[0]} 贸易" if sites and len(ports) < 3 else ""
+    if guarded and n["income"][1] < 0 and not decisive(s):
+        # One new trade colony can raise energy immediately if supply holds.
+        # Don't append research to the recovery order or disrupt a mature port.
+        if sites:
+            add("回能", [f"治 {sites[0]} 贸易"])
+        if n["home"] in own and s["stars"][n["home"]]["linked"]:
+            add("日产能+5", [f"建 {n['home']} 电站 0 5 0"])
     if port:
         add("", [port], research(2))
     if techs:
@@ -432,7 +506,7 @@ def proposals(s, c):
         action = "破坏" if n.get("agents", {}).get(str(i)) == d else "渗透"
         if focused and action == "渗透" and progress.get(d, {}).get("科技胜利") == 2:
             continue  # Only sabotage can take effect in time.
-        add(d + "◆", [f"谍 {i} {action}"], research(1) or port)
+        add(d + "◆", [f"谍 {i} {action}"], research(1) or port, critical=i in objectives)
 
     for d in s["nations"]:
         if (
@@ -443,7 +517,7 @@ def proposals(s, c):
         ):
             continue
         if "外交胜利" in progress.get(d, {}) and pair(c, d) not in s["wars"]:
-            add("阻外交胜利", ["战 " + d], research(0))
+            add("阻外交胜利", ["战 " + d], research(0), critical=True)
         if d in contenders and pact(s, c, d):
             add("解约阻胜", ["解 " + d], research(0))
         elif pair(c, d) in s["wars"] and d not in contenders:
@@ -452,6 +526,15 @@ def proposals(s, c):
             add("议通行", ["通 " + d], research(1) or port)
     if not choices or all(cmd.split()[0] in ("和", "通", "解") for cmd in choices):
         return None
+
+    if guarded and priority_orders and progress:
+        # Keep a non-race alternative and an explicit pass. A combined
+        # defense still refers to the first plan, always the shield if present.
+        other = next((seq for seq in choices if seq not in priority_orders), None)
+        selected = {seq: choices[seq] for seq in choices if seq in priority_orders}
+        if other:
+            selected[other] = choices[other]
+        choices = selected
 
     tomorrow = []
     if not urgent:
@@ -516,8 +599,11 @@ def briefing(s, c, choices, tomorrow, weak, risks, shield, mines, ports, quota):
         for d, empire in s["nations"].items()
         for kind, days in empire.get("progress", {}).items()
     ]
+    compact = s.get("ruleset", 1) >= 13
     rows = [f"只为{c}国获胜 {s['turn'] + 1}/{s['deadline']}日 同时行动"]
     for d, kind, days in sorted(races, key=lambda r: (-r[2], c not in r[0])):
+        if compact and 3 - days > s["deadline"] - s["turn"]:
+            continue
         ours = c in d
         action = "守住" if ours else "阻断"
         when = "今日决胜" if days == 2 else "还剩两次行动"
@@ -539,11 +625,17 @@ def briefing(s, c, choices, tomorrow, weak, risks, shield, mines, ports, quota):
     economy = f"港{len(ports)}/3"
     if linked >= need - 2 or len(ports) >= 2:
         economy += f"通{linked}/{need}收{sum(n['income'])}/100存{sum(n['bank'])}/500"
-    rows.append(f"截止高分胜 {score} 能{n['bank'][1]}净{n['income'][1]} 舰{quota['ships']}/{quota['supported']}")
     rows.append(
-        f"连3日胜 科技{len(n.get('branches', []))}/6连通≥3星含2运转◆现{mines} "
-        f"经济{economy} 领土{len(own)}/{s['target']}"
+        f"截止高分胜 {score} 能{n['bank'][1]}净{n['income'][1]} "
+        f"舰{quota['ships']}/{quota['supported']}"
     )
+    if compact and (decisive(s) or races):
+        rows.append(f"运转◆{mines} 成熟港{ports}")
+    else:
+        rows.append(
+            f"连3日胜 科技{len(n.get('branches', []))}/6连通≥3星含2运转◆现{mines} "
+            f"经济{economy} 领土{len(own)}/{s['target']}"
+        )
     for i, (seq, label) in enumerate(choices.items(), 1):
         commands = seq.splitlines()
         if shield and len(commands) > len(shield) and commands[:len(shield)] == shield:
@@ -556,10 +648,13 @@ def briefing(s, c, choices, tomorrow, weak, risks, shield, mines, ports, quota):
             + " ".join(f"{i}.{notation(cmd)}" for i, cmd in enumerate(tomorrow, 1))
         )
     follow = "。明天可不选或只续一项，格式如2续1" if tomorrow else ""
-    rows.append(
-        f"今日整组单选，首行只写一个编号(1至{len(choices)}){follow}。"
-        "次行写「说明 具体取舍」，限20字。"
-    )
+    if compact:
+        rows.append(f"首行只写一个编号(1至{len(choices)}){follow}。次行「说明 取舍」限20字。")
+    else:
+        rows.append(
+            f"今日整组单选，首行只写一个编号(1至{len(choices)}){follow}。"
+            "次行写「说明 具体取舍」，限20字。"
+        )
     return {
         "dispatch": list(choices),
         "plans": True,

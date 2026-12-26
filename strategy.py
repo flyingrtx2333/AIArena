@@ -129,8 +129,8 @@ def split(answer, lines, normalize, s, c):
     return {"text": "\n".join(now)}, plan
 
 
-def check(s, c, orders):
-    for i, reason in preflight(s, c, orders).items():
+def check(s, c, orders, *, reserve=False):
+    for i, reason in preflight(s, c, orders, reserve=reserve).items():
         return f"{orders[i]} · {reason}"
     return ""
 
@@ -278,7 +278,8 @@ def wake(s, c):
                 return "进军目标已属他国"
     if frontier.planning(s) and len(plan["days"][0]) > order_limit(s, c):
         return "军令额度变化"
-    return check(s, c, orders)
+    reserve = rolling and s.get("ruleset", 1) >= 13 and s["turn"] + 1 < s["deadline"]
+    return check(s, c, orders, reserve=reserve)
 
 
 def context(s, c, reason):
@@ -310,7 +311,22 @@ def rehearsal(s, c, orders):
     return trial
 
 
-def preflight(s, c, orders, offers=None):
+def energy_balance(n, quota, extra):
+    """Forecast net energy at current production. Don't count speculative captures."""
+    charged = n.get("navy", quota)["energy_per_day"]
+    return n["income"][1] + charged - campaign.upkeep(
+        quota["ships"] + extra, quota["supported"]
+    )
+
+
+def build_limit(n, quota, cap):
+    """Largest standard build with two days of reserve before other orders."""
+    while cap and n["bank"][1] - 2 * cap + 2 * energy_balance(n, quota, cap) < 0:
+        cap -= 1
+    return cap
+
+
+def preflight(s, c, orders, offers=None, *, reserve=False):
     """Validate sequentially against own inventory. Trades settle separately."""
     trial = rehearsal(s, c, orders)
     moving, errors = {}, {}
@@ -333,6 +349,15 @@ def preflight(s, c, orders, offers=None):
             if reason == "没有该蓝图":
                 reason += "，已研发：" + "、".join(trial["nations"][c]["tech"])
             errors[i] = reason
+    # Only filter recommendations and wake delegated plans. An explicit model
+    # order is legal even when the commander chooses to risk a shortage.
+    if reserve and not errors:
+        builds = [i for i, line in enumerate(orders) if line.startswith("造 ")]
+        if builds:
+            count = sum(int(orders[i].split()[2]) for i in builds)
+            net = energy_balance(s["nations"][c], campaign.navy(s, c), count)
+            if trial["nations"][c]["bank"][1] + 2 * net < 0:
+                errors[builds[-1]] = "造舰和出征后预计两日内能源不足"
     # A counterparty may accept our offer after this check. Only flag
     # errors that cannot be resolved by any pending transfer.
     incoming, outgoing = set(), set()
