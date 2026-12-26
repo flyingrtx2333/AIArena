@@ -18,7 +18,7 @@ export function create(seed, count = 4, max_turns = 80) {
   const players = {}
   seats.forEach((s, i) => {
     players[s] = { pos: [0, N - 1, W - 1, N - W][i], alive: true, reach: 2, capacity: 1,
-      shield: false, kills: 0, crates: 0, score: 0, move: 'S', dropped: false }
+      shield: false, kills: 0, crates: 0, score: 0, move: 'S', dropped: false, trail: [] }
   })
   return { seed, turn: 0, max_turns, players, seats, grid: Array.from({ length: N }, (_, i) => tile(seed, i)),
     bombs: [], items: {}, winner: '', result: '' }
@@ -76,6 +76,7 @@ function moveAll(st, actions, events) {
   }
   for (const seat of live) {
     const p = st.players[seat]
+    p.trail = [...(p.trail || []).slice(-7), p.pos]
     p.pos = targets[seat]
     const item = st.items[p.pos]
     if (!item) continue
@@ -160,39 +161,123 @@ export function step(state, actions) {
 function distance(a, b) {
   return Math.abs(a % W - b % W) + Math.abs(Math.floor(a / W) - Math.floor(b / W))
 }
-// Practice bots check escape paths through the entire fuse, including chained bubbles.
-function safety(st, pos, extra) {
+// Practice uses the same order of operations as step(): move, burst, then tide.
+const neighbors = Array.from({ length: N }, (_, i) => dirs.map(m => next(i, m)).filter(j => j >= 0))
+function forecast(st, extra) {
   const sim = { bombs: structuredClone(st.bombs), grid: [...st.grid], players: {}, items: {}, seed: st.seed }
   for (const s of st.seats) sim.players[s] = { crates: 0, score: 0 }
   if (extra) sim.bombs.push(extra)
-  let cells = new Set([pos]), exposure = 0
-  for (let t = 1; t <= 5; t++) {
-    if (t > 1) for (const i of [...cells]) for (const m of dirs) {
-      const j = next(i, m)
-      if (sim.grid[j] === '.' && !sim.bombs.some(b => b.pos === j)) cells.add(j)
+  const ticks = [], events = []
+  let end = Math.min(st.turn + 5, st.max_turns)
+  if (end < st.max_turns && depth(end + 1, st.max_turns) > depth(end, st.max_turns)) end++
+  for (let t = 1; t <= end - st.turn; t++) {
+    const blocked = new Set(sim.bombs.map(b => b.pos))
+    sim.grid.forEach((cell, i) => { if (cell !== '.') blocked.add(i) })
+    const hits = burst(sim, events)
+    const water = depth(st.turn + t, st.max_turns)
+    ticks.push({ blocked, hits, water })
+    if (water > depth(st.turn + t - 1, st.max_turns)) {
+      sim.bombs = sim.bombs.filter(b => edge(b.pos) >= water)
+      sim.grid.forEach((_, i) => { if (edge(i) < water) sim.grid[i] = '~' })
     }
-    const hits = burst(sim, [])
-    if (hits.has(pos)) exposure += 4
-    for (const i of cells) if (hits.has(i) || edge(i) < depth(st.turn + t, st.max_turns)) cells.delete(i)
-    if (!cells.size) return -100 * (6 - t)
   }
-  return -exposure
+  return { ticks, events, grid: sim.grid }
 }
-export function bot(st, seat) {
-  const p = st.players[seat], pos = p.pos
-  const foes = st.seats.filter(s => s !== seat && st.players[s].alive).map(s => st.players[s].pos)
-  const cells = footprint(st.grid, pos, p.reach)
-  const impact = cells.filter(i => st.grid[i] === '+').length * 6 + (foes.some(i => cells.includes(i)) ? 10 : 0)
-  let best = -Infinity, action = 'S'
-  for (const a of possible(st, seat)) {
-    const j = next(pos, a[0])
-    const drop = a.endsWith('!')
-    const near = Math.min(...foes.map(i => distance(i, j)))
-    let score = safety(st, j, drop && { owner: seat, pos, reach: p.reach, fuse: 5 })
-    score += (st.items[j] ? 10 : 0) - near + edge(j) * (st.turn >= 32 ? 1.6 : 0.2)
-    score += (a[0] === 'S' ? -2 : 0) - (foes.includes(j) ? 5 : 0) + Math.random() * 2.2
-    if (drop) score += impact + (near <= 3 ? 4 : -2)
-    if (score > best) { best = score; action = a }
+
+// Keep the least exposed route to each cell. A held shield absorbs exactly one hit.
+function escape(ticks, start, shield, foes, planting) {
+  let cells = new Map([[start, 0]]), cost = 0
+  for (const [t, tick] of ticks.entries()) {
+    const out = new Map()
+    for (const [i, prev] of cells) {
+      for (const j of t ? [i, ...neighbors[i]] : [i]) {
+        if ((j !== i && tick.blocked.has(j)) || edge(j) < tick.water) continue
+        const hit = tick.hits.has(j)
+        if (hit && (!shield || prev >= 100)) continue
+        let risk = prev + (hit ? 100 : 0)
+        if (ticks.some((wave, n) => n >= t && wave.hits.has(j))) risk++
+        if (t < 3 && foes.includes(j)) risk += 5
+        if (planting && t > 0 && t < 3 && ticks.some((wave, n) => n >= t - 1 && wave.hits.has(i)) &&
+          foes.some(f => distance(f, j) <= t + 1)) risk += 3
+        if (risk < (out.get(j) ?? Infinity)) out.set(j, risk)
+      }
+    }
+    if (!out.size) return { steps: t, cost, space: 0 }
+    cells = out
+    cost = Math.min(...cells.values())
   }
-  return action
+  return { steps: ticks.length, cost, space: Math.min(6, cells.size) }
+}
+
+// Price a route through boxes by the time needed to open each one.
+function field(grid, goals, crates) {
+  const cost = Array(N).fill(999), queue = [...goals]
+  for (const i of goals) cost[i] = 0
+  for (const i of queue) {
+    for (const j of neighbors[i]) {
+      const step = grid[j] === '.' ? 1 : crates && grid[j] === '+' ? 5 : Infinity
+      if (cost[i] + step < cost[j]) {
+        cost[j] = cost[i] + step
+        queue.push(j)
+      }
+    }
+  }
+  return cost
+}
+
+const core = neighbors.map((_, i) => i).filter(i => edge(i) >= 4)
+export function bot(st, seat) {
+  const p = st.players[seat], pos = p.pos, trail = p.trail || []
+  const foes = st.seats.filter(s => s !== seat && st.players[s].alive).map(s => st.players[s].pos)
+  const legal = possible(st, seat), before = forecast(st)
+  const grid = before.grid.map((cell, i) => cell === '~' ? st.grid[i] : cell)
+  const destinations = core.filter(i => grid[i] === '.')
+  const pursuit = field(grid, foes, true), inland = field(grid, destinations, true)
+  const isolated = st.turn + 2 * inland[pos] >= st.max_turns * 7 / 8 && field(grid, destinations, false)[pos] === 999
+  const loot = field(grid, Object.keys(st.items).map(Number), false)
+  const upcoming = depth(st.turn + 10, st.max_turns)
+  const stalled = trail.slice(-4).includes(pos) && !st.bombs.some(b => b.owner === seat)
+  const retreat = before.ticks.some(t => t.hits.has(pos))
+  const plans = []
+  for (const drop of [false, true]) {
+    if (drop && !legal.includes('S!')) continue
+    const sim = drop ? forecast(st, { owner: seat, pos, reach: p.reach, fuse: 5 }) : before
+    const blast = drop && sim.events.find(e => e.type === 'burst' && e.pos === pos)
+    const boxes = sim.grid.filter((v, i) => v === '.' && before.grid[i] === '+').length
+    const targets = blast ? foes.filter(f => blast.cells.includes(f)).length : 0
+    let pressure = targets * 12 + boxes * 5
+    // When a rival keeps blocking a corridor, threaten their next step.
+    if (stalled && blast && !targets && foes.some(f =>
+      neighbors[f].some(j => st.grid[j] === '.' && blast.cells.includes(j)))) pressure += 7
+    if (isolated && boxes) {
+      const opened = sim.grid.map((cell, i) => cell === '~' ? grid[i] : cell)
+      pressure += 2 * Math.max(0, inland[pos] - field(opened, destinations, true)[pos])
+    }
+    const held = escape(sim.ticks, pos, p.shield, foes, drop)
+    const water = sim.ticks.at(-1).water
+    for (const action of legal) {
+      if (action.endsWith('!') !== drop) continue
+      const j = next(pos, action[0]), item = st.items[j], shield = p.shield || item === 'shield'
+      const path = j === pos ? held : escape(sim.ticks, j, shield, foes, drop)
+      const contested = pos !== j && foes.some(f => distance(f, j) <= 1)
+      // Break repeated head-on collisions without giving up the only safe exit.
+      const retry = contested && trail.at(-1) === pos && p.move === action[0]
+      const exposed = edge(j) < water && edge(pos) >= water ||
+        contested && (held.steps < sim.ticks.length || retry && !retreat) ||
+        drop && (!pressure || !shield && (retreat || path.cost > 2 || contested))
+      const advance = inland[pos] - inland[j]
+      let score = 3 * (pursuit[pos] - pursuit[j]) + advance * (isolated || upcoming && edge(pos) <= upcoming ? 5 : 1)
+      score += (item ? 9 : 0) + 1.6 * Math.max(0, 5 - loot[j])
+      if (drop) score += pressure - 1 + (stalled ? 6 : 0)
+      score -= (contested ? 8 : 0) + (upcoming > edge(j) ? 9 : 0)
+      if (stalled && !retreat && (contested || j === pos)) score -= 5
+      score -= (j === pos ? 3 : 0) + (stalled ? 3 : 1) * trail.filter(i => i === j).length
+      score += path.space * .65 - (path.cost % 100) * (drop ? 1.4 : 4) - (path.cost >= 100 ? 6 : 0)
+      const salt = Math.imul(st.seed + st.turn * 997 + seat.charCodeAt(0) * 67 + j * 17 + Number(drop), 2654435761)
+      score += (Math.imul(salt ^ (salt >>> 16), 2246822519) >>> 0) / 2 ** 31
+      plans.push({ action, steps: path.steps, exposed, score })
+    }
+  }
+  plans.sort((a, b) => b.steps - a.steps || a.exposed - b.exposed || b.score - a.score)
+  return plans[0].action
 }

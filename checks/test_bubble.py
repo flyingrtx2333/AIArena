@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from games import global_leaderboard
-from games.bubble import ai
+from games.bubble import ai, tactics
 from games.bubble import engine as g
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,6 +151,142 @@ class Rules(unittest.TestCase):
         self.assertEqual(board[0]["games_breakdown"]["bubble"], 1)
         self.assertEqual(board[0]["tokens"], 232)
 
+    def test_opening_dead_end_and_last_escape_from_match_two(self):
+        st = g.create(274201, "ABCD")
+        before = deepcopy(st)
+        self.assertIn("D!", g.possible(st, "C"))
+        opts = ai.choices(st, "C")
+        self.assertIn("L!", opts)
+        self.assertIn("L", opts)
+        self.assertNotIn("D!", opts)
+        self.assertNotIn("D!", ai.prompts(st, "C", opts)[1]["content"])
+        self.assertEqual(st, before)
+        # Walk the advertised escape through the actual engine.
+        for action in ["L!", *opts["L!"].route]:
+            st, _ = g.step(st, {"C": action})
+        self.assertTrue(st["players"]["C"]["alive"])
+        self.assertGreater(st["players"]["C"]["crates"], 0)
+
+        st = g.create(274201, "ABCD")
+        st["turn"] = 8
+        st["players"]["D"]["pos"] = 119
+        st["bombs"] = [bomb(106, "D", 2)]
+        self.assertEqual(list(ai.choices(st, "D")), ["D"])
+        with (
+            patch("connections.chat", return_value=("S", {})),
+            patch("connections.token_for", return_value=""),
+            patch("connections.settings", return_value={"mode": "auto", "budget": 256}),
+        ):
+            rejected = ai.decide(st, "D", "test|cloud")
+        self.assertEqual(rejected["response"], "S")
+        self.assertTrue(rejected["failed"])
+        self.assertEqual(rejected["action"], "D")
+
+    def test_collision_escape_shield_and_flood(self):
+        st = empty()
+        st["players"]["A"]["pos"] = 28
+        st["players"]["B"]["pos"] = 30
+        st["bombs"] = [bomb(15, "B")]
+        # If B also wants 29, A would stay on the blast line.
+        self.assertIn("R", g.possible(st, "A"))
+        self.assertNotIn("R", ai.choices(st, "A"))
+        st["items"]["41"] = "shield"
+        self.assertEqual(ai.candidates(st, "A")["D"][0], 5)
+        st["items"].clear()
+        self.assertEqual(ai.candidates(st, "A")["D"][0], 0)
+        st["players"]["A"].update(pos=2, shield=True)
+        st["bombs"].clear()
+        st["turn"] = 39
+        self.assertTrue(all(m[0] == "D" for m in ai.choices(st, "A")))
+
+    def test_forecast_follows_chains_opened_cover_and_vanishing_bombs(self):
+        st = empty()
+        for p, pos in zip(st["players"].values(), (70, 71, 72, 73)):
+            p["pos"] = pos
+        st["grid"][32] = "+"
+        st["bombs"] = [
+            bomb(28, "A", 1),
+            bomb(30, "B", 4),
+            bomb(34, "C", 3, 5),
+            bomb(0, "D", 4),
+        ]
+        st["turn"] = 38
+        before = deepcopy(st)
+        ticks, grid, _ = tactics.forecast(st)
+        self.assertEqual(st, before)
+        self.assertIn(32, ticks[0].blocked)
+        self.assertNotIn(32, ticks[1].blocked)
+        self.assertIn(31, ticks[2].hits)
+        self.assertNotIn(0, ticks[3].hits)
+        for tick in ticks:
+            st, events = g.step(st, {})
+            hits = {
+                i
+                for event in events
+                if event["type"] == "burst"
+                for i in event["cells"]
+            }
+            self.assertEqual(set(tick.hits), hits)
+        self.assertEqual(st["grid"], grid)
+
+    def test_dont_abandon_dry_ground_for_a_contested_exit(self):
+        # Match 3, before turn 57. U! cuts off B's return, forcing a race with C.
+        st = g.create(274201, "ABCD")
+        st["turn"] = 56
+        st["grid"] = [
+            "~" if g.edge(i) < 2 else "#" if cell == "#" else "."
+            for i, cell in enumerate(st["grid"])
+        ]
+        st["players"]["A"]["alive"] = st["players"]["D"]["alive"] = False
+        st["players"]["B"].update(pos=47, reach=4, capacity=2, trail=[35, 34, 34, 34])
+        st["players"]["C"].update(pos=59, reach=5)
+        st["bombs"] = [bomb(59, "C", 4, 5)]
+        self.assertTrue(all(a[0] != "U" for a in ai.choices(st, "B")))
+        for enemy in ("L", "U", "U", "S"):
+            st, _ = g.step(st, {"B": ai.decide(st, "B", "local")["action"], "C": enemy})
+        self.assertTrue(st["players"]["B"]["alive"])
+        self.assertGreaterEqual(g.edge(st["players"]["B"]["pos"]), 3)
+
+    def test_check_tide_immediately_after_burst_and_open_a_route_inland(self):
+        st = g.create(1, "ABCD")
+        for _ in range(70):
+            if st["turn"] == 54:
+                ticks, _, _ = tactics.forecast(st)
+                self.assertEqual([t.water for t in ticks], [2, 2, 2, 2, 2, 3])
+            moves = {
+                s: ai.decide(st, s, "local")["action"]
+                for s, p in st["players"].items()
+                if p["alive"]
+            }
+            st, _ = g.step(st, moves)
+            if st["result"]:
+                break
+        self.assertTrue(
+            any(p["alive"] and g.edge(p["pos"]) >= 4 for p in st["players"].values())
+        )
+
+    def test_repeated_retreat_still_opens_routes(self):
+        # Deliberately choose the least aggressive suggestion at every opportunity.
+        for seed in (0, 3, 274201):
+            st = g.create(seed, "ABCD")
+            planted = set()
+            for _ in range(16):
+                moves = {}
+                for s, p in st["players"].items():
+                    self.assertTrue(p["alive"])
+                    moves[s] = min(
+                        ai.choices(st, s),
+                        key=lambda a: (
+                            "!" in a,
+                            a[0] != "S",
+                            g.edge(g.neighbor(p["pos"], a[0])),
+                        ),
+                    )
+                st, events = g.step(st, moves)
+                planted.update(e["seat"] for e in events if e["type"] == "plant")
+            self.assertEqual(planted, set(st["seats"]))
+            self.assertTrue(all(len(p["trail"]) == 8 for p in st["players"].values()))
+
     @unittest.skipUnless(
         shutil.which("node"), "Node required for cross-runtime comparison"
     )
@@ -173,7 +309,18 @@ class Rules(unittest.TestCase):
         code = """
 import {readFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
-import {create, step} from './public/games/bubble/practice.js'
+import {create, step, bot} from './public/games/bubble/practice.js'
+for (const seed of [274201,0,1,3,9]) {
+  let st = create(seed)
+  for (let i=0;i<10;i++) {
+    const before = structuredClone(st)
+    const moves = Object.fromEntries(st.seats.map(s=>[s,bot(st,s)]))
+    assert.deepEqual(st,before)
+    st = step(st,moves).state
+    assert.ok(Object.values(st.players).every(p=>p.alive))
+  }
+  assert.ok(Object.values(st.players).every(p=>p.crates>0))
+}
 for (const {seed, count, frames} of JSON.parse(readFileSync(0,'utf8'))) {
   let st = create(seed, count)
   for (const [moves, expected] of frames) {

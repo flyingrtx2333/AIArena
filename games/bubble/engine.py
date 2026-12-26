@@ -51,6 +51,7 @@ def create(seed, seats, max_turns=80):
                 "score": 0,
                 "move": "S",
                 "dropped": False,
+                "trail": [],
             }
             for s, i in zip(seats, SPAWNS)
         },
@@ -127,6 +128,8 @@ def _move(st, actions, events):
         for s in stuck:
             targets[s] = live[s]["pos"]
     for s, p in live.items():
+        # Keep actual positions, including failed moves. Older saves lack this field.
+        p["trail"] = [*p.get("trail", [])[-7:], p["pos"]]
         p["pos"] = targets[s]
         item = st["items"].pop(str(p["pos"]), None)
         if item:
@@ -138,11 +141,11 @@ def _move(st, actions, events):
             events.append({"type": "pickup", "pos": p["pos"], "seat": s, "item": item})
 
 
-def _burst(st, events):
+def detonate(grid, active, events):
     # Freeze cover until every simultaneous chain has resolved.
-    bombs = {b["pos"]: b for b in st["bombs"]}
+    bombs = {b["pos"]: b for b in active}
     queue = deque()
-    for b in st["bombs"]:
+    for b in active:
         b["fuse"] -= 1
         if not b["fuse"]:
             queue.append(b["pos"])
@@ -151,7 +154,7 @@ def _burst(st, events):
         b = bombs.pop(queue.popleft(), None)
         if not b:
             continue
-        cells = list(footprint(st["grid"], b["pos"], b["reach"]))
+        cells = list(footprint(grid, b["pos"], b["reach"]))
         events.append(
             {
                 "type": "burst",
@@ -165,7 +168,11 @@ def _burst(st, events):
             hits.setdefault(i, b["owner"])
             if i in bombs:
                 queue.append(i)
-    st["bombs"] = list(bombs.values())
+    return list(bombs.values()), hits
+
+
+def _burst(st, events):
+    st["bombs"], hits = detonate(st["grid"], st["bombs"], events)
     for i, owner in hits.items():
         st["items"].pop(str(i), None)
         if st["grid"][i] != "+":

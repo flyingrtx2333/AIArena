@@ -1,96 +1,20 @@
-"""Reachability-based local policy and simultaneous model decisions."""
+"""Simultaneous tactical choices for both local and provider-backed players."""
 
-import random
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
 from games.bubble import engine as game
-
-
-def distance(a, b):
-    return abs(a % game.W - b % game.W) + abs(a // game.W - b // game.W)
-
-
-def forecast(state, extra=None):
-    # Resolve chains on each projected tick, including newly opened paths.
-    grid = state["grid"].copy()
-    bombs = [b.copy() for b in state["bombs"]]
-    if extra:
-        bombs.append(extra)
-    timeline = []
-    for t in range(1, game.FUSE + 2):
-        water = game.depth(state["turn"] + t, state["max_turns"])
-        blocked = {b["pos"] for b in bombs}
-        fire = set()
-        for b in bombs:
-            b["fuse"] -= 1
-        while True:
-            blast = next((b for b in bombs if not b["fuse"] or b["pos"] in fire), None)
-            if not blast:
-                break
-            bombs.remove(blast)
-            fire.update(game.footprint(grid, blast["pos"], blast["reach"]))
-        timeline.append((grid.copy(), blocked, fire, water))
-        for i in fire:
-            grid[i] = "."
-        bombs = [b for b in bombs if game.edge(b["pos"]) >= water]
-    return timeline
-
-
-def survival(timeline, start):
-    reachable = {start}
-    for t, (grid, bombs, fire, tide) in enumerate(timeline):
-        if t:
-            reachable |= {
-                j
-                for i in reachable
-                for m in "URDL"
-                if (j := game.neighbor(i, m)) >= 0 and grid[j] == "." and j not in bombs
-            }
-        reachable = {i for i in reachable if i not in fire and game.edge(i) >= tide}
-        if not reachable:
-            return t
-    return len(timeline)
+from games.bubble.tactics import analyze, shortlist
 
 
 def candidates(state, seat):
-    me = state["players"][seat]
-    origin = me["pos"]
-    others = [p["pos"] for s, p in state["players"].items() if s != seat and p["alive"]]
-    before = forecast(state)
-    after = forecast(
-        state, {"pos": origin, "reach": me["reach"], "fuse": game.FUSE + 1}
-    )
-    area = set(game.footprint(state["grid"], origin, me["reach"]))
-    crates = sum(state["grid"][i] == "+" for i in area)
-    foes = sum(i in area for i in others)
-    near = min((distance(origin, j) for j in others), default=99)
-    rng = random.Random(f"{state['seed']}:{state['turn']}:{seat}")
-    options = {}
-    for move in game.possible(state, seat):
-        pos = game.neighbor(origin, move[0])
-        drop = move.endswith("!")
-        timeline = after if drop else before
-        safe = survival(timeline, pos)
-        score = 100 * safe + rng.random() * 2.5
-        if pos in others:
-            score -= 4
-        if str(pos) in state["items"]:
-            score += 10
-        if drop:
-            score += crates * 5 + foes * 9 + (5 if near <= 3 else 0) - 3
-        if move[0] == "S":
-            score -= 2
-        if any(pos in fire for _, _, fire, _ in timeline):
-            score -= 3
-        score -= min((distance(pos, j) for j in others), default=0)
-        score -= min((distance(pos, int(j)) for j in state["items"]), default=0) * 0.35
-        score += game.edge(pos) * (
-            1.6 if state["turn"] > state["max_turns"] * 0.4 else 0.18
-        )
-        options[move] = (safe, score)
-    return options
+    """Diagnostics for all movement-legal commands, including unsafe ones."""
+    return {m: (p.steps, p.score) for m, p in analyze(state, seat).items()}
+
+
+def choices(state, seat):
+    return shortlist(analyze(state, seat))
 
 
 def prompts(state, seat, options):
@@ -106,36 +30,68 @@ def prompts(state, seat, options):
         "".join(board[i : i + game.W]) for i in range(0, game.SIZE, game.W)
     )
     system = (
-        "你在泡岛突围中争取独自生存。每回合同步移动一格 U上 R右 D下 L左 S停，"
-        "末尾!表示移动前在原地放泡，4回合后十字引爆，遇箱+停止，石#挡水，触泡连爆。"
-        "同格争抢会停步。数字为引爆倒计时。r增射程 c增容量 s一次护盾，~海水必死。"
-        "击倒对手20分，破箱1分，拾取2分，限时按存活者积分。"
-        "只回复合法指令，可在指令后空一格附简短战术，如 R! 封路。"
+        "泡岛四向混战，每人独立争胜。破箱开通内圈，抢道具，预判对手退路，布泡封路后尽快转弯。"
+        "不要反复折返。潮水会从外围向内淹没整圈，护盾挡不住。最后存活获胜，限时看存活者积分。"
+        "击倒20分，捡道具2分，破箱1分。"
+        "每回合同步走一格，U上 R右 D下 L左 S停。!表示先在原地放泡再走，4回合后十字爆破。"
+        "同格争抢会停步。#挡水，+木箱挡一次，~海水，数字为泡倒计时，触泡会连爆。"
+        "r射程 c容量 s一次护盾。只从本回合备选中选一项，原样输出指令，不附解释。"
     )
     me = state["players"][seat]
-    viable = [m for m, (safe, _) in options.items() if safe == game.FUSE + 1]
-    bombs = [
-        (b["pos"] % game.W, b["pos"] // game.W, b["fuse"], b["reach"])
+
+    def xy(i):
+        return f"{i % game.W},{i // game.W}"
+
+    players = " ".join(
+        f"{s}({xy(p['pos'])}){p['score']}分 射{p['reach']}盾{int(p['shield'])}"
+        for s, p in state["players"].items()
+        if p["alive"]
+    )
+    bombs = " ".join(
+        f"{b['owner']}({xy(b['pos'])})余{b['fuse']}射{b['reach']}"
         for b in state["bombs"]
-    ]
-    tides = [game.depth(state["turn"] + t, state["max_turns"]) for t in range(1, 6)]
+    )
+    turn, limit = state["turn"], state["max_turns"]
+    depth = game.depth(turn, limit)
+    tide = (
+        f"{(limit * (depth + 4) + 7) // 8 - turn}步后淹第{depth + 1}圈"
+        if depth < 4
+        else "决胜圈"
+    )
+    history = "→".join(xy(i) for i in [*me.get("trail", [])[-4:], me["pos"]])
+    menu = []
+    for action, plan in options.items():
+        note = plan.goal
+        if plan.steps < min(game.FUSE + 1, limit - turn):
+            note += "，突围有险"
+        elif plan.route and ("!" in action or note == "撤离爆区"):
+            note += f"，后续可走{plan.route}"
+        menu.append(f"{action} {note}")
     user = (
-        f"你是{seat}，第{state['turn'] + 1}/{state['max_turns']}回合。"
-        f"射程{me['reach']} 容量{me['capacity']} 护盾{int(me['shield'])}\n{map_text}\n"
-        f"泡(x,y,倒计时,射程,坐标从0起){bombs}，未来5回合淹没圈数{tides}。"
-        f"合法指令 {list(options)}，不计对手时有逃生路径 {viable}"
+        f"你是{seat}，第{turn + 1}/{limit}回合。{tide}。坐标从左上0,0起。\n"
+        f"{map_text}\n{players}\n你的轨迹 {history}，容量{me['capacity']}。场上泡 {bombs or '无'}\n"
+        f"可选战术（后续走法未考虑对手新动作）{'；'.join(menu)}。\n"
+        f"只回一个本步指令：{' / '.join(options)}"
     )
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def parse(text, options):
+    parts = text.strip().strip("`\"'").replace("！", "!").split(maxsplit=1)
+    action = parts[0].upper() if parts else ""
+    if action not in options:
+        raise ValueError("指令不在本回合候选中")
+    return action, parts[1][:120] if len(parts) > 1 else options[action].goal
+
+
 def decide(state, seat, model, publish=None):
     start = time.monotonic()
-    options = candidates(state, seat)
-    best = max(options, key=lambda key: options[key][1])
+    options = choices(state, seat)
+    best = next(iter(options))
     row = {
         "model": model,
         "action": best,
-        "thought": "布泡后撤" if "!" in best else "寻找安全通道",
+        "thought": options[best].goal,
         "response": best,
         "failed": "",
     }
@@ -160,13 +116,8 @@ def decide(state, seat, model, publish=None):
                 messages=prompts(state, seat, options),
             )
             row["response"] = text
-            action, *plan = text.strip().split(maxsplit=1)
-            if action.upper() not in options:
-                raise ValueError("非法指令")
-            row.update(
-                action=action.upper(),
-                thought=usage.get("_thought") or " ".join(plan)[:120],
-            )
+            action, note = parse(text, options)
+            row.update(action=action, thought=usage.get("_thought") or note)
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
             usage = getattr(exc, "usage", None) or usage
             row["failed"] = f"{type(exc).__name__} · 本地接管"
