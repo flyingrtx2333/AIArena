@@ -120,7 +120,7 @@ class TestTetrisEngine(unittest.TestCase):
         clean = tetris_ai._clean_taunt
         self.assertEqual(clean("hy4-flash(B)，别太自信了！"), "hy4-flash，别太自信了！")
         self.assertEqual(clean("DeepSeek（A），接招"), "DeepSeek，接招")
-        self.assertEqual(clean("B号选手，别跑"), "你，别跑")
+        self.assertEqual(clean("B号选手，别跑"), "B号选手，别跑")
         self.assertEqual(clean("Qwen-35B-A3B，别掉线"), "Qwen-35B-A3B，别掉线")
 
     def test_one_speaker_then_one_reply_and_a_break(self):
@@ -147,7 +147,7 @@ class TestTetrisEngine(unittest.TestCase):
                 if turn == 1:
                     reply = prompts["tencent_tokenhub:hy4-flash"]
                     self.assertIn("爱张罗", reply)
-                    self.assertIn('hy4，输了请客？', reply)
+                    self.assertIn('混元四，输了请客？', reply)
                     self.assertNotIn("(B)", reply)
                     self.assertNotIn("低放", reply)
                 if turn >= 2:
@@ -310,11 +310,11 @@ class TestTetrisEngine(unittest.TestCase):
         state = tetris_engine.new_state(42, seats=["A", "B"])
         models = {"A": "p|nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b", "B": "p|hy4-flash"}
         prefix = tetris_ai._build_system_prompt(state, "A", models)
-        self.assertNotIn("nemotron", prefix)
+        self.assertNotIn("nemotron", prefix.lower())
         self.assertNotIn("消行", prefix)
         speaking = tetris_ai._build_system_prompt(state, "A", models, speaking=True)
         self.assertTrue(speaking.startswith(prefix))
-        self.assertIn("nemotron", speaking)
+        self.assertIn("你是Nemotron，对手混元四", speaking)
         self.assertNotIn("120b", speaking)
         state["turn"] = 50
         state["players"]["B"]["taunt"] = "催我？你先补洞吧"
@@ -334,7 +334,9 @@ class TestTetrisEngine(unittest.TestCase):
                 self.assertEqual(msg.splitlines()[2 + idx], row)
         models["B"] = "p|nemotron-4.0-other"
         self.assertEqual(prefix, tetris_ai._build_system_prompt(state, "A", models))
-        self.assertIn("120b", tetris_ai._build_system_prompt(state, "A", models, speaking=True))
+        repeated = tetris_ai._build_system_prompt(state, "A", models, speaking=True)
+        self.assertIn("你是Nemotron，对手小Nemotron", repeated)
+        self.assertNotIn("120b", repeated)
 
     def test_quiet_turn_keeps_tactical_context_and_hides_unplayable_future(self):
         state = tetris_engine.new_state(123, seats=["A", "B", "C"], max_turns=60)

@@ -1,0 +1,33 @@
+{
+  "locals": ["澜", "绯", "绫", "青黛", "星弥", "露娜", "千夜", "知微"],
+  "portraits": ["deepseek", "claude", "qwen", "hunyuan", "gemini", "openai", "kimi", "zhipu"],
+  "prefixes": ["", "小", "老", "阿", "大", "小小", "大大", "老大"],
+  "variants": {
+    "蓝色大肥鱼": ["蓝色大肥鱼", "蓝色小肥鱼", "蓝色胖头鱼", "蓝色河豚", "蓝色锦鲤", "蓝色鲨鱼", "蓝色鲸鱼", "蓝色飞鱼"]
+  },
+  "legacy": { "混元": "混元四" },
+  "brand": "(?<![a-zA-Z0-9])(?:[a-zA-Z][a-zA-Z0-9_.-]*\\|(?:[a-zA-Z0-9_.-]+[:/])*)?(?:deep[-_ ]?seek|ds[-_]?v?[0-9]+|glm|zhipu|hunyuan|hy|kimi|moonshot|qwen|qwq|qvq|gpt|chatgpt|o[1-9](?=$|[-.])|gemini|grok|claude|doubao|seed(?=-[0-9])|nemotron|minimax|abab(?=[0-9])|llama|gemma|mistral|mixtral|codestral|devstral|stepfun|step(?=-?[0-9])|baichuan|yi(?=-)|cohere|深度求索|智谱|通义千问|千问|豆包|混元四?)(?:[0-9]+)?(?:flash|lite|luna)?(?:[-_.][a-zA-Z0-9]+)*(?: +[0-9]+(?:\\.[0-9]+)*(?![a-zA-Z0-9]))?(?: +(?:flash(?: +lite)?|luna|terra|pro|plus|lite)(?![a-zA-Z0-9]))?(?![a-zA-Z0-9])",
+  "seat": "(?<![a-zA-Z0-9_])(?:玩家\\s*)?(?:([A-H]{1,8})(?![a-zA-Z0-9_])(?:\\s*(?:号(?:位|玩家|选手)?(?!称)|席位?))?|([a-h1-8一二三四五六七八])\\s*号(?:位|玩家|选手)?)",
+  "families": {
+    "蓝色大肥鱼": "deep[-_ ]?seek|^ds[-_]?v?[0-9]|深度求索",
+    "Kimi": "kimi|moonshot|月之暗面",
+    "混元四": "^(?:hy|hunyuan|混元)[-_. ]?(?:4(?![0-9])|四)",
+    "混元": "hunyuan|^hy(?:[0-9._ -]|$)|混元",
+    "智谱": "glm|zhipu|智谱",
+    "GPT": "gpt|^o[1-9](?:$|[-.])|^openai$|^codex",
+    "Gemini": "gemini|双子座",
+    "Grok": "grok|^xai$",
+    "千问": "qwen|qwq|qvq|千问",
+    "Claude": "claude|anthropic",
+    "豆包": "doubao|^seed-|豆包",
+    "MiniMax": "minimax|^abab",
+    "Nemotron": "nemotron|^nvidia$",
+    "Llama": "llama|^meta$",
+    "Gemma": "gemma",
+    "Mistral": "mistral|mixtral|codestral|devstral",
+    "阶跃": "^step[-0-9]|stepfun|阶跃",
+    "百川": "baichuan|百川",
+    "零一": "^yi(?:-|$)|零一",
+    "Cohere": "cohere|command-"
+  }
+}

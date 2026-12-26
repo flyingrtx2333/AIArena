@@ -1,3 +1,4 @@
+import { speakerText } from './shared/model-names.js'
 import { replayId, replayLink, viewing } from './shared/replay.js'
 import { campaignAt, headline } from './director.js'
 import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
@@ -417,18 +418,30 @@ const syncActiveUi = () => {
 }
 // Seat codes stay in the protocol. Only presentation text gets expanded.
 const starAliases = { '天狼星A': '天狼主星', '人马座 A*': '人马座中心黑洞', '南河三B': '南河三伴星', '天狼星B': '天狼伴星', '波江座40B': '波江座40乙' }
+const resolveStars = text => String(text).replace(/天狼星A|人马座 A\*|南河三B|天狼星B|波江座40B/g, name => starAliases[name])
 const resolveNames = (text, n = nations()) => {
   if (!text) return ''
-  return String(text)
-    .replace(/天狼星A|人马座 A\*|南河三B|天狼星B|波江座40B/g, (name) => starAliases[name])
+  return resolveStars(text)
     .replace(/(?<![a-zA-Z0-9_])([A-H]{1,8})(\d+)?(?![a-zA-Z_])/g, (raw, seats, id) => {
       const keys = [...seats]
       if (!keys.every((key) => n[key])) return raw
       return keys.map((key) => empireName(key, n)).join('、') + (id ? '·' + id : '')
     })
 }
+// Messages address players. Fleet IDs, star names and map labels retain their own vocabulary.
+const dialogueByMatch = new WeakMap()
+function dialogue(text) {
+  const models = match()?.config?.models
+  if (!text || !models) return resolveNames(text)
+  if (!dialogueByMatch.has(models)) {
+    const players = Object.fromEntries(Object.entries(models).map(([seat, key]) => [seat, key === 'local' ? seatModelName(seat) : key]))
+    dialogueByMatch.set(models, speakerText(players, { numbered: false }))
+  }
+  return resolveNames(dialogueByMatch.get(models)(resolveStars(text)))
+}
 function displayEvent(e) {
   const t = e.text
+  if (e.kind === 'mail' || e.kind === 'broadcast') return dialogue(t)
   if (e.kind === 'invalid' && t.includes(' · ')) {
     const [command,...issues]=t.split(' · ')
     const [cmd]=parseCommands(command)
@@ -1259,7 +1272,7 @@ function empire(c) {
       metrics,
       home ? modelPlanets(home)[1]?.[3] : null,
     ) +
-    (n.motto ? '<blockquote class="oath" style="--side:'+color(c)+'">「'+esc(resolveNames(n.motto))+'」</blockquote>' : '') +
+    (n.motto ? '<blockquote class="oath" style="--side:'+color(c)+'">「'+esc(dialogue(n.motto))+'」</blockquote>' : '') +
     (n.defaults?.length ? info('系统补选 ' + n.defaults.join('、')) : '') +
     '<div class="seat-model-row"><div class="seat-model-info" title="' +
     esc(match().config.versions?.[c] || status.models[seatKey] || seatKey) +
@@ -1299,7 +1312,7 @@ function empire(c) {
     (live() && status.opening ? info('外交已保存，尚未完成军令结算。') : '') +
     '<h3>战略目标' + action('thought', '决策记录 ›', c) + '</h3>' +
     '<p>' +
-    esc(resolveNames(n.plan) || '等待首次决策') +
+    esc(dialogue(n.plan) || '等待首次决策') +
     '</p>'
   if (t) {
     if (t.preflight)
@@ -1699,7 +1712,7 @@ function parseCommands(response, s = state()) {
         }
       if ((m = line.match(/^商\s+([A-H])\s+(\S+)\s+(\S+)$/)))
         return {tag:'三日商约', text:empireName(m[1])+' · '+m[2]+' ⇄ '+m[3], cls:'cmd-diplo'}
-      if ((m = line.match(/^誓言\s+(.+)$/))) return {tag:'开国誓言',text:resolveNames(m[1]),cls:'cmd-gold'}
+      if ((m = line.match(/^誓言\s+(.+)$/))) return {tag:'开国誓言',text:dialogue(m[1]),cls:'cmd-gold'}
       if ((m = line.match(/^守\s+(\d+)\s+(\S+)$/)))
         return { tag:'驻舰战术', text:starName(m[1])+' · '+m[2], cls:'cmd-move' }
       if ((m = line.match(/^调\s+(\S+)\s+(\d+)$/)))
@@ -1724,9 +1737,9 @@ function parseCommands(response, s = state()) {
       if ((m = line.match(/^建\s+(\d+)\s+(.+)$/)))
         return { tag: '设施', text: `${starName(m[1])} ${m[2]}`, cls: 'cmd-build' }
       if ((m = line.match(/^研\s+(.+)$/))) return { tag: '研发', text: m[1], cls: 'cmd-tech' }
-      if ((m = line.match(/^信\s+全\s+(.+)$/))) return { tag: '公告', text: m[1], cls: 'cmd-comm' }
+      if ((m = line.match(/^信\s+全\s+(.+)$/))) return { tag: '公告', text: dialogue(m[1]), cls: 'cmd-comm' }
       if ((m = line.match(/^信\s+([A-H]+)\s+(.+)$/)))
-        return { tag: '密信', text: `→ ${resolveNames(m[1])}　${m[2]}`, cls: 'cmd-comm' }
+        return { tag: '密信', text: `→ ${dialogue(m[1])}　${dialogue(m[2])}`, cls: 'cmd-comm' }
       if ((m = line.match(/^(?:报|换)\s+(.+)$/)))
         return { tag: '提案', text: resolveNames(m[1]), cls: 'cmd-diplo' }
       if ((m = line.match(/^收\s+(.+)$/))) return { tag: '接受', text: '#' + m[1], cls: 'cmd-ok' }
@@ -1784,7 +1797,7 @@ function showThoughts() {
       (t?.command?.diagnostics?.dispatch && t.orders?.length ? parseCommands(t.orders.join('\n')).map(({tag,text}) => tag === '待命' ? text : tag+' '+text).join(' · ') : '') ||
       n.plan ||
       (t?.orders?.length ? t.orders.length + ' 条军令' : '等待决策')
-    const text = esc(resolveNames(summary))
+    const text = esc(dialogue(summary))
     rows.push(
       `<button type="button" class="rt-btn ${cls}" style="--c:${color(c)}" data-act="thought" data-key="${c}" title="${text}">
         <strong>${crest(c)}${esc(empireName(c))}</strong>
@@ -1987,10 +2000,10 @@ function decisionPanel(c) {
     `<div class="decision-panel" style="--c:${color(c)}">
     <div class="decision-head">${crest(c)}<strong>${esc(seatModelName(c))}</strong><time>${esc(stardate(at))}</time></div>` +
     usage +
-    (n.motto && at===1?record('开国誓言',note('「'+n.motto+'」')):'') +
+    (n.motto && at===1?record('开国誓言',note('「'+dialogue(n.motto)+'」')):'') +
     branchControls(c, failed) +
-    record(t.executed || t.scheduled || (!t.replan && t.command?.diagnostics?.dispatch) ? '既定目标' : '战略目标', note(n.plan) || info('尚未提交目标'), statusText) +
-    record('决策依据', n.rationale?.day === at ? note(n.rationale.text) : '') +
+    record(t.executed || t.scheduled || (!t.replan && t.command?.diagnostics?.dispatch) ? '既定目标' : '战略目标', note(dialogue(n.plan)) || info('尚未提交目标'), statusText) +
+    record('决策依据', n.rationale?.day === at ? note(dialogue(n.rationale.text)) : '') +
     record('调动目标', targets.map((text) => '<p>' + esc(text) + '</p>').join(''), '出发时归属') +
     record('重新决策', note(t.wake)) +
     record(
@@ -1998,7 +2011,7 @@ function decisionPanel(c) {
       (incoming.length === 1 ? list(incoming) : brief('收到的消息', incoming)) +
         brief('发出的消息与提案', sent),
     ) +
-    record('行动依据', note(t.explanation)) +
+    record('行动依据', note(dialogue(t.explanation))) +
     record(decision, ballot ? '<strong>' + esc(resolveNames(ballot)) + '</strong>' + highlight : '') +
     record(
       '执行军令',
@@ -2041,7 +2054,7 @@ function thoughtText(r) {
       String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'),
     )
   }
-  return `<div class="subhead">${esc(parts.join(' · '))}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(resolveNames(r.thought))}</pre>`
+  return `<div class="subhead">${esc(parts.join(' · '))}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(dialogue(r.thought))}</pre>`
 }
 let preferences,
   providerVendor = '',

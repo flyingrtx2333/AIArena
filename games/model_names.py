@@ -1,0 +1,82 @@
+"""Shared model names for dialogue, commentary and spectator text. Keep IDs in game protocols."""
+import json
+import re
+from pathlib import Path
+
+CAST = json.loads((Path(__file__).resolve().parents[1] / "public/shared/model-names.json").read_text(encoding="utf-8"))
+FAMILIES = [(name, re.compile(pattern, re.I)) for name, pattern in CAST["families"].items()]
+
+
+def model_id(key):
+    key = re.sub(r":(?:latest|\d+(?:\.\d+)?[bm]\b.*)$", "", key, flags=re.I)
+    return re.split(r"[|/:]", key)[-1].strip()
+
+
+def family(key):
+    name = model_id(key)
+    for nickname, pattern in FAMILIES:
+        if pattern.search(name):
+            return nickname
+    word = re.match(r"[a-zA-Z\u4e00-\u9fff]{2,12}", name)
+    return word[0].lower() if word else "玩家"
+
+
+def portrait_models(seats, models):
+    """Fill offline seats with the same characters as the animated spectator cards."""
+    return {
+        seat: key if (key := (models or {}).get(seat)) and key != "local" else CAST["portraits"][index]
+        for index, seat in enumerate(seats)
+    }
+
+
+def roster(models):
+    names = {}
+    for seat, key in sorted(models.items()):
+        if not key or key == "local":
+            base = CAST["locals"][ord(seat) - ord("A")]
+        else:
+            base = family(key)
+        options = CAST["variants"].get(base) or [p + base for p in CAST["prefixes"]]
+        names[seat] = next(name for name in options if name not in names.values())
+    return names
+
+
+_SEAT = re.compile(CAST["seat"])
+_BRAND = re.compile(CAST["brand"], re.I)
+
+
+def speaker_text(models, *, numbered=True):
+    names = roster(models)
+    ids = {}
+    for seat in names:
+        key = models[seat]
+        if key and key != "local":
+            # An ambiguous bare ID should never silently pick the last seat.
+            ids.setdefault(model_id(key).lower(), names[seat])
+    for old, current in CAST["legacy"].items():
+        if current in names.values() and old not in names.values():
+            ids[old] = current
+
+    def brand(m):
+        key = model_id(m[0]) if "|" in m[0] else m[0]
+        return ids.get(key.lower()) or family(key)
+
+    def expand(m):
+        seats = m[1] or m[2].upper()
+        numbers = "12345678一二三四五六七八"
+        if len(seats) == 1 and seats in numbers:
+            if not numbered:
+                return m[0]
+            seats = "ABCDEFGH"[numbers.index(seats) % 8]
+        if any(s not in names for s in seats):
+            return m[0]
+        return "、".join(names[s] for s in seats)
+
+    def render(text):
+        if not text:
+            return text
+        text = _BRAND.sub(brand, text)
+        text = _SEAT.sub(expand, text)
+        return re.sub(r"(?<=[\u4e00-\u9fff]) +(?=[a-zA-Z\u4e00-\u9fff])|(?<=[a-zA-Z]) +(?=[\u4e00-\u9fff])", "", text)
+
+    return render

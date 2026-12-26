@@ -1,29 +1,9 @@
+import { portraitDialogue } from '/shared/model-names.js'
 import { BRAND_COLORS, brandSvg, matchModelBrand } from '/logos.js'
 import { escHtml, shortModelName } from '/shared/providers-modal.js'
 import { portraitFor } from '/shared/portraits.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { tankCue } from '/shared/seat-cues.js'
-
-const names = {
-  qwen: 'Qwen',
-  deepseek: 'DeepSeek',
-  openai: 'GPT',
-  claude: 'Claude',
-  gemini: 'Gemini',
-  grok: 'Grok',
-  doubao: '豆包',
-  kimi: 'Kimi',
-  zhipu: 'GLM',
-  hunyuan: '混元',
-  nvidia: 'NVIDIA',
-  minimax: 'MiniMax',
-  meta: 'Llama',
-  mistral: 'Mistral',
-  stepfun: '阶跃',
-  baichuan: '百川',
-  yi: 'Yi',
-  cohere: 'Cohere',
-}
 
 export function seatThinkingMeta(seat, match, status, last, stream) {
   const key = match?.config?.models?.[seat] || 'local'
@@ -185,6 +165,7 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live)
     bodyText = cleanThought(last.thought, st.tanks?.[seat]?.plan || formatActionSummary(last.response))
   }
 
+  if (!cls.includes(' err') && bodyText) bodyText = portraitDialogue(match)(bodyText)
   if (!headHtml && !bodyText) {
     streamEl.className = 'pilot-stream'
     if (streamEl.innerHTML) streamEl.innerHTML = ''
@@ -232,7 +213,7 @@ export function portraitInfoFor(seat, match, status) {
   const key = models[seat] || 'local'
   const label = key === 'local' ? '本地引擎' : shortModelName(status?.models?.[key] || key)
   const brand = matchModelBrand(key) || matchModelBrand(label)
-  const title = key === 'local' ? '本地引擎' : names[brand] || label
+  const title = portraitDialogue(match)(seat)
   const seatIdx = Math.max(0, Object.keys(models).indexOf(seat))
   const name = portraitFor(key, status?.models?.[key], seatIdx) || brand || 'deepseek'
   const src = name ? new URL('../tetris/' + name + '.webp', import.meta.url).href : ''
@@ -243,6 +224,7 @@ export function portraitInfoFor(seat, match, status) {
 // Keep each portrait in place across status polls and update just the changed seats.
 export function renderCommanders(list, st, match, status, labelFor, latestCall, live, motion) {
   const models = match?.config.models || {}
+  const speak = portraitDialogue(match)
   const moving = !!motion
   list.classList.toggle('squad', st.seats.length > 2)
   while (list.childElementCount > st.seats.length) list.lastElementChild.remove()
@@ -250,7 +232,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
     const t = st.tanks[seat]
     const label = shortModelName(labelFor(seat))
     const brand = matchModelBrand(models[seat]) || matchModelBrand(label)
-    const title = models[seat] === 'local' ? '本地引擎' : names[brand] || label
+    const title = speak(seat)
     const stream = live && status.streams?.[seat]
     const isThinking = Boolean(stream && !stream.done)
     const last = latestCall(seat)
@@ -265,7 +247,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
           : isThinking
             ? '思考中'
             : ''
-    const info = [label, t.last_action, t.plan, last && last.seconds + 's'].filter(Boolean).join(' · ')
+    const info = [label, t.last_action, speak(t.plan), last && last.seconds + 's'].filter(Boolean).join(' · ')
     const key = JSON.stringify([seat, label, title, t.radio, flag, actor, t.kills, status.spectator])
     let card = list.children[i]
     if (card?._signature === key) {

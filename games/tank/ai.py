@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
+from games.model_names import portrait_models, roster, speaker_text
 from games.tank.engine import (
     ACTIONS,
     BRICK,
@@ -182,17 +183,6 @@ def choose_heuristic(state, seat):
     return {"action": "hold", "plan": "原地警戒", "radio": ""}, "原地警戒观察局势。"
 
 
-def _short_model(key):
-    if not key or key == "local":
-        return "本地启发式"
-    name = key.split("|", 1)[-1]
-    if ":" in name:
-        name = name.split(":", 1)[-1]
-    if "/" in name:
-        name = name.rsplit("/", 1)[-1]
-    return name
-
-
 def _extract_usage_tokens(usage):
     usage = usage or {}
     in_tok = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
@@ -207,32 +197,32 @@ def _extract_usage_tokens(usage):
 
 
 def _build_system_prompt(state, seat, models=None):
-    self_name = _short_model((models or {}).get(seat, "local"))
-    opp_names = [
-        f"{_short_model((models or {}).get(s, 'local'))}({s}号)"
-        for s in state["seats"]
-        if s != seat
-    ]
+    names = roster(portrait_models(state["seats"], models))
+    self_name = names[seat]
+    opp_names = [f"{names[s]}({s}号)" for s in state["seats"] if s != seat]
     return (
         f"你是坦克大战竞技场 {seat} 号指挥官（模型：{self_name}），对手：{', '.join(opp_names) or '无'}。\n"
         f"合法动作: {', '.join(ACTIONS)}\n"
         "图例: #钢墙 B砖墙 ~水 %草 +补给 *炮弹 A/B/C/D坦克。\n"
-        '快速街机对战：极简思考（50字内），直接输出单行JSON：{"action":"动作","plan":"10字内意图","radio":"10字内电台，用模型名称呼对手"}。'
+        '快速街机对战：极简思考（50字内），直接输出单行JSON：{"action":"动作","plan":"10字内意图","radio":"10字内电台，用称呼，别念代号"}。'
     )
 
 
 def _build_user_prompt(state, seat, models=None):
+    actors = portrait_models(state["seats"], models)
+    names = roster(actors)
+    speak = speaker_text(actors, numbered=False)
     t = state["tanks"][seat]
     enemies = []
     for s in state["seats"]:
         if s == seat:
             continue
         ot = state["tanks"][s]
-        opp_name = _short_model((models or {}).get(s, "local"))
+        opp_name = names[s]
         if ot["alive"]:
             line = f"{opp_name}({s}):({ot['x']},{ot['y']}) HP{ot['hp']} 盾{ot['shield']} 杀{ot['kills']}"
             if ot.get("radio"):
-                line += f' 电:「{ot["radio"]}」'
+                line += f' 电:「{speak(ot["radio"])}」'
             enemies.append(line)
         else:
             enemies.append(f"{opp_name}({s}):毁")
@@ -259,8 +249,11 @@ def _is_structured_reply(text):
 
 def _decide_seat(state, seat, model_key, publish=None, models=None, shell_tracks=None):
     start = time.monotonic()
+    actors = portrait_models(state["seats"], models or {seat: model_key})
+    speak = speaker_text(actors, numbered=False)
     if not model_key or model_key == "local" or "|" not in model_key:
         act, thought = choose_heuristic(state, seat)
+        act["radio"] = speak(act["radio"])
         return {
             "seat": seat,
             "model": model_key or "local",
@@ -279,6 +272,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, shell_tracks
     arcade = state.get("mode") == "ricochet"
     if arcade:
         sys_prompt, user_prompt = ricochet.prompts(state, seat, shell_tracks=shell_tracks)
+        user_prompt += "\n调侃称呼 " + " ".join(f"{s}={name}" for s, name in roster(actors).items())
     else:
         sys_prompt = _build_system_prompt(state, seat, models=models)
         user_prompt = _build_user_prompt(state, seat, models=models)
@@ -322,6 +316,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, shell_tracks
                 "plan": str(parsed.get("plan") or action_name)[:60],
                 "radio": str(parsed.get("radio") or "")[:40],
             }
+        if act.get("radio"):
+            act["radio"] = speak(act["radio"])
         raw_thought = (usage.get("_thought") or "").strip()
         if not raw_thought and latest_stream[0] and not _is_structured_reply(latest_stream[0]):
             raw_thought = latest_stream[0].strip()
@@ -342,6 +338,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, shell_tracks
         }
     except Exception as exc:  # noqa: BLE001
         fb, fb_thought = choose_heuristic(state, seat)
+        fb["radio"] = speak(fb["radio"])
         in_tok, out_tok, reason_tok, cached_tok = _extract_usage_tokens(getattr(exc, "usage", None))
         return {
             "seat": seat,

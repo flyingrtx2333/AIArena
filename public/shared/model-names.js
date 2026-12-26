@@ -1,0 +1,85 @@
+import cast from './model-names.json' with { type: 'json' }
+
+export const localCast = cast.portraits
+
+export function portraitModels(seats, models) {
+  return Object.fromEntries(seats.map((s, i) => [s, models?.[s] && models[s] !== 'local' ? models[s] : localCast[i]]))
+}
+
+const families = Object.entries(cast.families).map(([alias, source]) => [alias, new RegExp(source, 'i')])
+function modelId(key) {
+  return key.replace(/:(?:latest|\d+(?:\.\d+)?[bm]\b.*)$/i, '').split(/[|/:]/).pop().trim()
+}
+
+export function family(key) {
+  const id = modelId(key)
+  return families.find(([, re]) => re.test(id))?.[0] || id.match(/^[a-zA-Z\u4e00-\u9fff]{2,12}/)?.[0].toLowerCase() || '玩家'
+}
+
+export function roster(models) {
+  const taken = new Set()
+  return Object.fromEntries(Object.entries(models).sort().map(([seat, key]) => {
+    const base = key && key !== 'local' ? family(key) : cast.locals[seat.charCodeAt(0)-65]
+    const choices = cast.variants[base] || cast.prefixes.map(p => p + base)
+    const name = choices.find(n => !taken.has(n))
+    taken.add(name)
+    return [seat, name]
+  }))
+}
+
+const brand = new RegExp(cast.brand, 'gi')
+const seatToken = new RegExp(cast.seat, 'g')
+const numbers = '12345678一二三四五六七八'
+
+// Apply only to human-facing text. Some games also use letters for directions,
+// map tiles or menu choices, so they can reserve ambiguous tokens in context.
+export function speakerText(models, { numbered = true, preserve, human } = {}) {
+  const names = roster(models)
+  if (human && names[human]) names[human] = '你'
+  const ids = new Map()
+  for (const seat of Object.keys(names)) {
+    const key = models[seat]
+    if (!key || key === 'local') continue
+    const id = modelId(key).toLowerCase()
+    if (!ids.has(id)) ids.set(id, names[seat])
+  }
+  const values = Object.values(names)
+  for (const [old, current] of Object.entries(cast.legacy)) {
+    if (values.includes(current) && !values.includes(old)) ids.set(old, current)
+  }
+
+  function expand(raw, letters, index, offset, text) {
+    let seats = letters || index.toUpperCase()
+    if (seats.length === 1 && numbers.includes(seats)) {
+      if (!numbered) return raw
+      seats = 'ABCDEFGH'[numbers.indexOf(seats) % 8]
+    }
+    if (raw === seats && preserve?.(seats, text.slice(0, offset), text.slice(offset + raw.length))) return raw
+    if (![...seats].every(s => names[s])) return raw
+    return [...seats].map(s => names[s]).join('、')
+  }
+
+  return text => text && text
+    .replace(brand, raw => {
+      const key = raw.includes('|') ? modelId(raw) : raw
+      return ids.get(key.toLowerCase()) || family(key)
+    })
+    .replace(seatToken, expand)
+    .replace(/(?<=[\u4e00-\u9fff]) +(?=[a-zA-Z\u4e00-\u9fff])|(?<=[a-zA-Z]) +(?=[\u4e00-\u9fff])/g, '')
+}
+
+// Legacy tank maps use B for brick and CD for cooldown. Neither is a player.
+export function portraitDialogue(match, calls, turn) {
+  const models = { ...match?.config?.models }
+  // A paused game can change models. Read the actual lineup for historical quotes.
+  if (calls && turn < match?.latest) {
+    for (const row of calls) {
+      if (row.turn === turn && row.model) models[row.seat] = row.model
+    }
+  }
+  const seats = match?.config?.seats || Object.keys(models)
+  return speakerText(portraitModels(seats, models), {
+    numbered: false,
+    preserve: (token, before, after) => token === 'CD' || (token === 'B' && /^砖墙/.test(after)),
+  })
+}

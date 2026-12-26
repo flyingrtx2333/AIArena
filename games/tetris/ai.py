@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
+from games.model_names import portrait_models, roster, speaker_text
 from games.tetris import banter, tactics
 from games.tetris.engine import SHAPES, board_metrics, garbage_effect, legal_placements
 
@@ -108,17 +109,6 @@ def choose_heuristic(board, piece_type, pending_garbage=0):
     return {"rot": best["rot"], "x": best["x"], "plan": plan, "taunt": ""}, thought
 
 
-def _short_model(key):
-    if not key or key == "local":
-        return "本地启发式"
-    name = key.split("|", 1)[-1]
-    if ":" in name:
-        name = name.split(":", 1)[-1]
-    if "/" in name:
-        name = name.rsplit("/", 1)[-1]
-    return name
-
-
 def _extract_usage_tokens(usage):
     usage = usage or {}
     in_tok = usage.get("prompt_tokens") if isinstance(usage.get("prompt_tokens"), int) else None
@@ -134,12 +124,7 @@ def _extract_usage_tokens(usage):
 
 def _names(state, models):
     """Use short, unambiguous names in speech without changing the model IDs."""
-    names = {s: _short_model((models or {}).get(s)) for s in state["seats"]}
-    short = {s: re.split(r"[-_.:/@]", n, maxsplit=1)[0] or n for s, n in names.items()}
-    for s in names:
-        if short[s].isascii() and len(short[s]) >= 3 and list(short.values()).count(short[s]) == 1:
-            names[s] = short[s]
-    return names
+    return roster(portrait_models(state["seats"], models))
 
 
 def _build_system_prompt(state, seat, models=None, *, constrained=False, speaking=False):
@@ -160,7 +145,6 @@ def _build_system_prompt(state, seat, models=None, *, constrained=False, speakin
 def _clean_taunt(text):
     # Old matches may have copied the former model(B) prompt into a quote.
     text = re.sub(r"\s*[(（【\[]\s*[A-D](?:号|席)?\s*[)）】\]]", "", str(text or ""))
-    text = re.sub(r"(?<![a-zA-Z0-9])[A-D](?:号选手|号位|号|席)", "你", text)
     return " ".join(text.split()).strip("，,、：: ")[:40]
 
 
@@ -334,7 +318,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
     platform, model = model_key.split("|", 1)
     direction = ""
     if speaker == seat:
-        quotes = [(t, s, _clean_taunt(q)) for t, s, q in recent]
+        speak = speaker_text(portrait_models(state["seats"], models), numbered=False)
+        quotes = [(t, s, speak(_clean_taunt(q))) for t, s, q in recent]
         direction = banter.direction(
             models[seat], cue, state, seat, _names(state, models), quotes, examples=connections.is_lan(platform)
         )
@@ -410,6 +395,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
                 taunt, banter.transcript(state, previous), cue, turn=turn_idx, gap=banter.score_gap(state, seat)
             ) if direction else "",
         }
+        if act["taunt"]:
+            act["taunt"] = speak(act["taunt"])
         raw_thought = (usage.get("_thought") or "").strip()
         if not raw_thought and latest_stream != text and not _structured(latest_stream):
             raw_thought = latest_stream.strip()

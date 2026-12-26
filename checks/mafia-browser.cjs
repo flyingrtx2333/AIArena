@@ -119,7 +119,7 @@ async function run() {
     await p.click('[data-count="8"]')
     assert.equal(await p.getAttribute('[data-rule=city]','aria-pressed'), 'true')
     await p.click('[data-preset=random]')
-    const nicknames = ['蓝色大肥鱼','Kimi','混元','智谱','GPT','Gemini','Grok','千问']
+    const nicknames = ['蓝色大肥鱼','Kimi','混元四','智谱','GPT','Gemini','Grok','千问']
     assert.deepEqual((await p.locator('.assign b').allTextContents()).sort(),nicknames.sort())
     await p.click('[data-preset=local]')
     await p.setViewportSize({width:320,height:640})

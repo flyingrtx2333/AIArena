@@ -1,0 +1,55 @@
+"""Cross-game dialogue uses one vocabulary without changing actions or model IDs."""
+import json
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from games.model_names import family, portrait_models, roster, speaker_text
+from games.tank import ai, engine
+
+
+class ModelNames(unittest.TestCase):
+    models = {
+        "A": "openai|gpt-6-luna",
+        "B": "google|models/gemini-3.5-flash-lite",
+        "C": "fly|tencent_tokenhub:hy4-flash",
+        "D": "fly|dashscope:deepseek-v4.1-flash-1214",
+    }
+
+    def test_routed_and_spoken_forms(self):
+        speak = speaker_text(self.models, numbered=False)
+        self.assertEqual(speak("玩家A，B和HY4掩护DeepSeek！"), "GPT，Gemini和混元四掩护蓝色大肥鱼！")
+        self.assertEqual(speak("GPT-6 Luna、Gemini 3.5 Flash Lite、hy4 Flash、GLM-5.4、通义千问"),
+                         "GPT、Gemini、混元四、智谱、千问")
+        self.assertEqual(speak("混元和" + self.models["D"]), "混元四和蓝色大肥鱼")
+        self.assertEqual(speak("AI、API、A1、B2、1号方案"), "AI、API、A1、B2、1号方案")
+        self.assertEqual(speaker_text({"A": "HY", "B": "HY4"})("混元和B"), "混元和混元四")
+        self.assertEqual(family("hunyuan-4-flash"), "混元四")
+        self.assertEqual(family("hy40"), "混元")
+
+    def test_duplicate_seats_and_local_actors(self):
+        models = {"C": "p|deepseek-v3", "B": "p|deepseek-v4", "A": "p|deepseek-v3"}
+        say = speaker_text(models)
+        self.assertEqual(say("ABC"), "蓝色大肥鱼、蓝色小肥鱼、蓝色胖头鱼")
+        self.assertEqual(say("DeepSeek-V4和DeepSeek-V3"), "蓝色小肥鱼和蓝色大肥鱼")
+        self.assertEqual(say(say("AC对B")), say("AC对B"))
+        self.assertEqual(roster(portrait_models("AB", {"B": "local"})), {"A": "蓝色大肥鱼", "B": "Claude"})
+
+    def test_tank_radio_preserves_move_and_raw_reply(self):
+        st = engine.new_state(0, list("ABCD"), 80)
+        raw = json.dumps({"action": "hold", "plan": "警戒", "radio": "C号选手，拦住D！"}, ensure_ascii=False)
+        with (patch.object(ai.connections, "token_for", return_value=""),
+              patch.object(ai.connections, "chat", return_value=(raw, {})) as chat):
+            result = ai._decide_seat(st, "A", self.models["A"], models=self.models)
+        self.assertEqual(result["model"], self.models["A"])
+        self.assertEqual(result["action"], {"action": "hold", "plan": "警戒", "radio": "混元四，拦住蓝色大肥鱼！"})
+        response = json.loads(result["response"])
+        self.assertEqual(response.get("raw", result["response"]), raw)
+        self.assertIn("混元四(C号)", chat.call_args.kwargs["messages"][0]["content"])
+
+    def test_reel_vocabulary_when_installed(self):
+        path = Path(__file__).resolve().parents[1] / "tools/tetris-reel/model-pronunciations.json"
+        if not path.exists():
+            self.skipTest("The optional video production tools are absent")
+        for key, entry in json.loads(path.read_text(encoding="utf-8")).items():
+            self.assertEqual(family(key), entry["spoken"])

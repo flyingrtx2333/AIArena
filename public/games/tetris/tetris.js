@@ -1,3 +1,4 @@
+import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, viewing } from '/shared/replay.js'
 import { gameSound, turnSounds } from './sound.js'
 import { PIECE_COLORS, PIECE_IDS, MINI_SHAPES, SHAPES, collidesBoard, computePlacement } from './pieces.js'
@@ -687,6 +688,7 @@ function renderRail() {
   const st = activeFrame?.state
   if (!st) return
   renderLineup(st)
+  const speak = portraitDialogue(currentMatch(), callRows, st.turn)
   // Keep buttons mounted as streams arrive so focus and touch targets survive polling.
   const key = JSON.stringify([st.seats, statusData.spectator])
   if (list.dataset.key !== key) {
@@ -805,6 +807,7 @@ function renderRail() {
         ? player.plan
         : cleanThought(last?.thought, player.plan, last?.response)
     }
+    if (!waiting?.failed && !last?.failed) text = speak(text)
     const receiving = !!stream?.thought && !stream.ready && !stream.retry && !stream.failed
     brief.classList.toggle('receiving', receiving)
     if (brief.textContent !== text) {
@@ -865,8 +868,10 @@ function updateFooter() {
   document.getElementById('btn-speed').textContent = `${localSpeed || statusData.speed || 1}×`
   const banner = document.getElementById('banner')
   banner.hidden = !finished || !!turnAnim?.resultAt
-  if (finished && banner.querySelector('b').textContent !== m.result)
-    banner.querySelector('b').textContent = m.result
+  if (finished) {
+    const result = portraitDialogue(m)(m.result)
+    if (banner.querySelector('b').textContent !== result) banner.querySelector('b').textContent = result
+  }
   const errBar = document.getElementById('err-bar')
   errBar.hidden = !statusData.error
   errBar.textContent = statusData.error || ''
@@ -875,12 +880,12 @@ function updateFooter() {
 // Clean legacy speech for portraits, board callouts and the rail without rewriting the archive.
 async function fetchFrame(mid, turn) {
   const frame = await apiGet(`/api/games/tetris/frame?id=${mid}&turn=${turn}`)
+  const speak = portraitDialogue(statusData.matches.find(m => m.id === mid), callRows, turn)
   for (const player of Object.values(frame.state.players)) {
     if (!player.taunt) continue
-    player.taunt = player.taunt
+    player.taunt = speak(player.taunt
       .replace(/\s*[(（【\[]\s*[A-D](?:号|席)?\s*[)）】\]]/g, '')
-      .replace(/(^|[^a-zA-Z0-9])[A-D](?:号选手|号位|号|席)/g, '$1你')
-      .replace(/^[，,、：:\s]+/, '')
+      .replace(/^[，,、：:\s]+/, ''))
   }
   return frame
 }
@@ -1066,8 +1071,9 @@ function renderNewModal() {
 }
 
 function openThoughtHistory(seat) {
+  const speak = portraitDialogue(currentMatch())
   const rows = callRows.filter((r) => r.seat === seat).reverse()
-  document.getElementById('thought-title').textContent = `${seat} 号席位 · 思考记录（${rows.length} 条）`
+  document.getElementById('thought-title').textContent = `${speak(seat)} · 思考记录（${rows.length} 条）`
   document.getElementById('thought-body').innerHTML = rows.length
     ? rows
         .map(
@@ -1077,7 +1083,7 @@ function openThoughtHistory(seat) {
             <span>回合 ${r.turn} · ${escHtml(shortModelName(modelLabelForKey(r.model)))}</span>
             <span>${r.failed ? escHtml(r.failed) : r.model === 'local' ? '' : `${r.seconds}s`}</span>
           </div>
-          <div class="thought-log-body">${escHtml(cleanThought(r.thought, '', r.response) || '（无思考内容）')}</div>
+          <div class="thought-log-body">${escHtml(speak(cleanThought(r.thought, '', r.response)) || '（无思考内容）')}</div>
           ${r.response ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
         </div>`,
         )

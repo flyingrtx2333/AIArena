@@ -390,9 +390,9 @@ class TestMafiaEngine(unittest.TestCase):
             "fly|zhipu:GLM-5.4", "openai|gpt-5", "gemini|gemini-3.5", "x|grok-4", "fly|qwen3",
         ]))
         render = speaker_text(models)
-        self.assertEqual(list(roster(models).values()), ["蓝色大肥鱼", "Kimi", "混元", "智谱", "GPT", "Gemini", "Grok", "千问"])
-        self.assertEqual(render("A号跟B，C号位投D。E、F、G 号，AB双狼？"), "蓝色大肥鱼跟Kimi，混元投智谱。GPT、Gemini、Grok，蓝色大肥鱼、Kimi双狼？")
-        self.assertEqual(render("GPT、AI、PK、Kimi和HY4聊GLM-5.4"), "GPT、AI、PK、Kimi和混元聊智谱")
+        self.assertEqual(list(roster(models).values()), ["蓝色大肥鱼", "Kimi", "混元四", "智谱", "GPT", "Gemini", "Grok", "千问"])
+        self.assertEqual(render("A号跟B，C号位投D。E、F、G 号，AB双狼？"), "蓝色大肥鱼跟Kimi，混元四投智谱。GPT、Gemini、Grok，蓝色大肥鱼、Kimi双狼？")
+        self.assertEqual(render("GPT、AI、PK、Kimi和HY4聊GLM-5.4"), "GPT、AI、PK、Kimi和混元四聊智谱")
         self.assertEqual(render("一号查杀2号"), "蓝色大肥鱼查杀Kimi")
         frame = {"state": {"log":[{"seat":"A","target":"D","text":"投给 D 号"}],
                            "last_speeches":[{"seat":"B","text":"G，被我逮到了吧？"}],

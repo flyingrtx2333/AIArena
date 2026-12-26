@@ -1,3 +1,4 @@
+import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, viewing } from '/shared/replay.js'
 import { cuesFor, playCue, silence } from './sound.js'
 import {
@@ -511,6 +512,7 @@ function renderRail() {
     renderCommanders(list, st, currentMatch(), statusData, seatModelLabel, latestCallFor, followLive, motion)
     return
   }
+  const speak = portraitDialogue(currentMatch())
   list.classList.remove('squad')
   const portraits = Array.from(list.children, card => card.querySelector('.tank-avatar'))
   list.innerHTML = st.seats
@@ -538,7 +540,7 @@ function renderRail() {
           <div class="seat-top">
             ${portrait ? '<canvas class="tank-avatar" width="144" height="195" aria-hidden="true"></canvas>' : modelLogoSvg(label)}
             <div class="seat-title">
-              <div class="seat-name">${seat} 号坦克</div>
+              <div class="seat-name">${escHtml(speak(seat))}</div>
               <div class="seat-model" title="${escHtml(label)}">${escHtml(shortModelName(label))}</div>
             </div>
             <div class="seat-stat">HP ${t.hp}/${t.max_hp}</div>
@@ -547,7 +549,7 @@ function renderRail() {
             ${badge}
             <span style="color:var(--dim);font-family:var(--mono)">击杀 ${t.kills} · ${t.score}分</span>
           </div>
-          <div class="seat-thought">${escHtml(thoughtText)}</div>
+          <div class="seat-thought">${escHtml(speak(thoughtText))}</div>
           <div class="seat-chips">${chips.join('')}</div>
           <div class="seat-actions">
             <button class="seat-mini-btn" data-act="switch" data-seat="${seat}">换模型</button>
@@ -600,8 +602,7 @@ function updateFooter() {
   const banner = document.getElementById('banner')
   if (finished) {
     banner.hidden = false
-    const winner = m.winner && document.querySelector(`.pilot[data-seat="${m.winner}"] .pilot-title b`)
-    banner.textContent = winner ? `${m.winner}  ·  ${winner.textContent} 胜出` : m.result
+    banner.textContent = portraitDialogue(m)(m.result)
   } else {
     banner.hidden = true
   }
@@ -627,6 +628,10 @@ async function ensureFrame(turn, emitFx = false) {
   if (request !== frameRequest) return
   needsDraw = true
   if (data !== activeFrame) {
+    const speak = portraitDialogue(currentMatch(), callRows, turn)
+    for (const tank of Object.values(data.state.tanks)) {
+      if (tank.radio) tank.radio = speak(tank.radio)
+    }
     // Flush any unfinished destroy cues from the previous turn so late-tick kills always explode!
     if (emitFx && cues.length) {
       const prevSt = activeFrame?.state
@@ -832,12 +837,13 @@ function renderNewModal() {
 }
 
 function renderThoughtHistory(seat) {
+  const speak = portraitDialogue(currentMatch())
   const rows = callRows.filter((r) => r.seat === seat).slice().reverse()
   const stream = followLive ? statusData.streams?.[seat] : null
   const last = rows[0] || null
   const meta = seatThinkingMeta(seat, currentMatch(), statusData, last, stream)
   const titleEl = document.getElementById('thought-title')
-  titleEl.innerHTML = `${seat} 号坦克 · ${escHtml(shortModelName(seatModelLabel(seat)))} <span class="pilot-pill ${meta.cls}" title="${escHtml(meta.title)}">${escHtml(meta.text)}</span>`
+  titleEl.innerHTML = `${escHtml(speak(seat))} · ${escHtml(shortModelName(seatModelLabel(seat)))} <span class="pilot-pill ${meta.cls}" title="${escHtml(meta.title)}">${escHtml(meta.text)}</span>`
 
   const liveHtml =
     stream && !stream.done
@@ -851,7 +857,7 @@ function renderThoughtHistory(seat) {
             <span><i class="live-dot"></i>回合 ${stream.turn} · 实时思考中</span>
             <span>${elapsed ? `${elapsed}s` : ''}</span>
           </div>
-          <div class="thought-log-body live-scroll">${escHtml(cleanThought(stream.thought, '等待模型响应…') || '等待模型响应…')}</div>
+          <div class="thought-log-body live-scroll">${escHtml(speak(cleanThought(stream.thought, '等待模型响应…')) || '等待模型响应…')}</div>
         </div>`
         })()
       : ''
@@ -869,7 +875,7 @@ function renderThoughtHistory(seat) {
             <span>回合 ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
             <span>${r.failed ? '⚠ ' + escHtml(r.failed) : `${r.seconds}s`}</span>
           </div>
-          <div class="thought-log-body">${escHtml(cleanThought(r.thought) || '（无思考内容）')}</div>
+          <div class="thought-log-body">${escHtml(speak(cleanThought(r.thought)) || '（无思考内容）')}</div>
           ${actionLine ? `<div class="thought-log-resp">${escHtml(actionLine)}</div>` : r.response ? `<div class="thought-log-resp">${escHtml(r.response)}</div>` : ''}
         </div>`
     })
@@ -945,7 +951,7 @@ function triggerCutIn(seat, subtitle = '', focusCamera = true) {
   if (!st || !st.tanks[seat]) return
   const info = portraitInfoFor(seat, currentMatch(), statusData)
   const last = latestCallFor(seat)
-  const line = subtitle || cleanThought(last?.thought, st.tanks[seat]?.plan || st.tanks[seat]?.radio || '战术推演中…')
+  const line = portraitDialogue(currentMatch())(subtitle || cleanThought(last?.thought, st.tanks[seat]?.plan || st.tanks[seat]?.radio || '战术推演中…'))
   const quote = st.tanks[seat]?.radio ? `“${st.tanks[seat].radio}”` : ''
   const el = document.getElementById('cutin-overlay')
   if (el) {
@@ -954,7 +960,7 @@ function triggerCutIn(seat, subtitle = '', focusCamera = true) {
       <div class="cutin-band">
         ${info.src ? `<div class="cutin-art"><img src="${info.src}" alt="" /></div>` : ''}
         <div class="cutin-text">
-          <div class="cutin-top">${info.brand ? brandSvg(info.brand, 'cutin-logo') : ''}<b>${escHtml(info.title)}</b><span>${seat} 号指挥官</span></div>
+          <div class="cutin-top">${info.brand ? brandSvg(info.brand, 'cutin-logo') : ''}<b>${escHtml(info.title)}</b><span>${escHtml(info.label)}</span></div>
           <div class="cutin-line">${escHtml(line)}</div>
           ${quote ? `<div class="cutin-quote">${escHtml(quote)}</div>` : ''}
         </div>

@@ -1,3 +1,4 @@
+import { speakerText } from '/shared/model-names.js'
 import { colors, sprite } from './art.js'
 import { bot, create, depth, possible, step } from './practice.js'
 import { paint } from './stage.js'
@@ -115,6 +116,15 @@ const model = s => match() ? current.config.models[s] : 'local'
 const thinking = s => match() && follow && status.streams?.[s] && !status.streams[s].done
 const actorId = (s, key) => key === 'local' ? (match() ? defaults[s] : skins[s]) :
   characterFor(key, status.models[key])
+function commentary() {
+  const models = Object.fromEntries(Object.keys(frame.state.players).map(s => [s, model(s) === 'local' ? actorId(s, 'local') : model(s)]))
+  return speakerText(models, {
+    numbered: false,
+    human: practice() ? 'A' : null,
+    // D also means down in the U/R/D/L/S movement alphabet.
+    preserve: (token, before, after) => token === 'D' && ((!before && !after) || /(?:!|！|方向|候选|移动|选|走)\s*$/.test(before) || /^下/.test(after)),
+  })
+}
 function title(s) {
   if (model(s) !== 'local') {
     const name = shortModelName(describeModel(model(s), status.models, status.profiles).model)
@@ -200,7 +210,7 @@ function update() {
   $('result').hidden = !st.result && !(local && !st.players.A.alive)
   if (!$('result').hidden) {
     $('result').querySelector('strong').textContent = local && !st.players.A.alive ? '你已出局' :
-      st.winner ? title(st.winner) + st.result.slice(1) : '平局'
+      st.winner ? commentary()(st.winner) + st.result.slice(1) : '平局'
     $('again').textContent = match() ? '观看回放' : '再来一局'
   }
   racers()
@@ -448,13 +458,16 @@ function details(s) {
   const history = calls.filter(r => r.seat === s && r.turn <= frame.turn).reverse()
   const stream = match() && follow && status.streams?.[s]
   const modelName = practice() && s === 'A' ? '手动操作' : model(s) === 'local' ? '本地引擎' : model(s)
-  const lines = history.map(r => '<p><b>第 ' + r.turn + ' 回合</b>　' + esc(r.failed || r.response) + '\n' + esc(r.thought) + '</p>')
+  const speak = commentary()
+  const action = raw => (raw || '').replace(/^([!！]?)([URDLS])(?=\s|$)(.*)$/s, (_, drop, move, note) =>
+    (drop ? '放泡 · ' : '') + labels[move] + speak(note))
+  const lines = history.map(r => '<p><b>第 ' + r.turn + ' 回合</b>　' + esc(r.failed || action(r.response)) + '\n' + esc(speak(r.thought)) + '</p>')
   if (frame.events.some(e => e.type === 'forced' && e.seat === s))
     lines.unshift('<p><b>第 ' + frame.turn + ' 回合</b>　唯一候选，自动执行</p>')
-  showInfo(s + ' · ' + title(s), '<p>' + esc(modelName) + '　' + actionLabel(s) +
+  showInfo(title(s), '<p>' + esc(modelName) + '　' + actionLabel(s) +
     '\n得分 ' + p.score + '　击倒 ' + p.kills + '　破箱 ' + p.crates +
     '\n射程 ' + p.reach + '　容量 ' + p.capacity + '　护盾 ' + +p.shield + '</p>' +
-    (stream ? '<p>' + esc(stream.thought || '决策中…') + '</p>' : '') + (status.spectator ? '' : lines.join('')))
+    (stream ? '<p>' + esc(speak(stream.thought) || '决策中…') + '</p>' : '') + (status.spectator ? '' : lines.join('')))
   infoSeat = s
 }
 $('seats').onclick = e => {

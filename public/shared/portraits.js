@@ -1,3 +1,4 @@
+import { localCast } from './model-names.js'
 import { matchModelBrand } from '/logos.js'
 import { prepareActors, renderActors, drawActor, needsFallback } from '/games/tetris/actors/renderer.js'
 
@@ -45,8 +46,6 @@ function portraitName(key) {
   if (/^(gpt|chatgpt)\b/.test(id)) return 'openai'
   return matchModelBrand(id)
 }
-
-const localCast = ['deepseek', 'claude', 'qwen', 'hunyuan', 'gemini', 'openai', 'kimi', 'zhipu']
 
 export function portraitFor(key, label, index) {
   if (!key || key === 'local') return localCast[index]
