@@ -400,6 +400,11 @@ class ArcadeManager:
                 )
                 actions = {s: d["action"] for s, d in decisions.items()}
                 nxt, events = self.simulate(cur, actions)
+                # Forced moves belong to the replay, not the provider call ledger.
+                for seat in alive_seats:
+                    if decisions.get(seat, {}).get("forced"):
+                        events.append({"type": "forced", "seat": seat})
+                        del decisions[seat]
                 now = int(time.time())
                 with self.lock, self.db:
                     self.db.execute(

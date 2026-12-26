@@ -132,7 +132,8 @@ function actionLabel(s) {
   const pickup = frame.events.find(e => e.type === 'pickup' && e.seat === s)
   if (pickup) return items[pickup.item] + ' +1'
   if (frame.events.some(e => e.type === 'guard' && e.seat === s)) return '护盾抵挡'
-  return st.turn ? (p.dropped ? '放泡 · ' : '') + labels[p.move] : '准备就绪'
+  const auto = frame.events.some(e => e.type === 'forced' && e.seat === s)
+  return st.turn ? (auto ? '自动 · ' : '') + (p.dropped ? '放泡 · ' : '') + labels[p.move] : '准备就绪'
 }
 function racers() {
   const st = frame.state
@@ -448,6 +449,8 @@ function details(s) {
   const stream = match() && follow && status.streams?.[s]
   const modelName = practice() && s === 'A' ? '手动操作' : model(s) === 'local' ? '本地引擎' : model(s)
   const lines = history.map(r => '<p><b>第 ' + r.turn + ' 回合</b>　' + esc(r.failed || r.response) + '\n' + esc(r.thought) + '</p>')
+  if (frame.events.some(e => e.type === 'forced' && e.seat === s))
+    lines.unshift('<p><b>第 ' + frame.turn + ' 回合</b>　唯一候选，自动执行</p>')
   showInfo(s + ' · ' + title(s), '<p>' + esc(modelName) + '　' + actionLabel(s) +
     '\n得分 ' + p.score + '　击倒 ' + p.kills + '　破箱 ' + p.crates +
     '\n射程 ' + p.reach + '　容量 ' + p.capacity + '　护盾 ' + +p.shield + '</p>' +

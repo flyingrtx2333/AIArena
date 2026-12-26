@@ -1,8 +1,10 @@
 """Bubble Arena rules, policy, model adapter and cross-game results."""
 
 import json
+import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -172,15 +174,84 @@ class Rules(unittest.TestCase):
         st["players"]["D"]["pos"] = 119
         st["bombs"] = [bomb(106, "D", 2)]
         self.assertEqual(list(ai.choices(st, "D")), ["D"])
+        with patch("connections.chat") as chat, patch("connections.token_for") as token:
+            forced = ai.decide(st, "D", "test|cloud")
+        token.assert_not_called()
+        chat.assert_not_called()
+        self.assertTrue(forced["forced"])
+        self.assertFalse(forced["response"] or forced["failed"])
+        self.assertEqual(forced["action"], "D")
+
+        # A real choice must still go to the provider. Reject an unsafe reply.
+        st = g.create(274201, "ABCD")
         with (
-            patch("connections.chat", return_value=("S", {})),
+            patch("connections.chat", return_value=("D!", {})),
             patch("connections.token_for", return_value=""),
             patch("connections.settings", return_value={"mode": "auto", "budget": 256}),
         ):
-            rejected = ai.decide(st, "D", "test|cloud")
-        self.assertEqual(rejected["response"], "S")
+            rejected = ai.decide(st, "C", "test|cloud")
+        self.assertEqual(rejected["response"], "D!")
         self.assertTrue(rejected["failed"])
-        self.assertEqual(rejected["action"], "D")
+        self.assertIn(rejected["action"], opts)
+
+    def test_automatic_moves_are_replayed_but_never_billed(self):
+        def reply(*args, messages):
+            action = messages[1]["content"].split("候选 ")[1].split()[0]
+            return action, {"prompt_tokens": 150, "completion_tokens": 1}
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, ORBIT_BUBBLE_DB=str(Path(tmp) / "bubble.db")),
+            patch("connections.chat", side_effect=reply) as chat,
+            patch("connections.token_for", return_value=""),
+            patch("connections.settings", return_value={"mode": "off", "budget": 256}),
+        ):
+            from games.bubble.runner import BubbleManager
+
+            manager = BubbleManager()
+            try:
+                mid = manager.create(274201, dict.fromkeys("ABCD", "test|cloud"))
+                for _ in range(3):
+                    manager.control({"action": "step"})
+                    with (
+                        patch.object(manager.lock, "wait", side_effect=StopIteration),
+                        self.assertRaises(StopIteration),
+                    ):
+                        manager._loop()
+                    self.assertFalse(manager.status["error"])
+                frame = manager.frame(mid, 3)
+                forced = [e["seat"] for e in frame["events"] if e["type"] == "forced"]
+                self.assertEqual(forced, ["A", "C", "D"])
+                self.assertEqual(frame["state"]["players"]["A"]["move"], "D")
+                rows = manager.calls(mid)
+                self.assertEqual([r["seat"] for r in rows if r["turn"] == 3], ["B"])
+                self.assertEqual(chat.call_count, 9)
+                usage = manager.listing()[0]["usage"]
+                self.assertEqual(usage["count"], 9)
+                self.assertEqual(usage["tokens"], 9 * 151)
+                self.assertEqual(usage["missing"], 0)
+            finally:
+                manager.db.close()
+
+    def test_condensed_map_preserves_hidden_bubbles_and_actual_steps(self):
+        st = g.create(5, "AB")
+        st["turn"] = 50
+        st["grid"] = ["~" if g.edge(i) < 2 else "." for i in range(g.SIZE)]
+        st["players"]["A"].update(pos=47, trail=[33, 34, 34], shield=True)
+        st["players"]["B"]["pos"] = 59
+        st["bombs"] = [bomb(47, "A", 3, 4), bomb(58, "B", 2, 3)]
+        st["items"] = {"60": "shield"}
+        options = ai.choices(st, "A")
+        prompt = ai.prompts(st, "A", options)[1]["content"]
+        lines = prompt.splitlines()
+        self.assertIn("近步RSD", lines[0])
+        self.assertIn("10步后", lines[0])
+        self.assertEqual(lines[2], "......A..")
+        self.assertEqual(lines[3], "....2Bs..")
+        self.assertIn("A(6,1)3/4 B(4,2)2/3", lines[-2])
+        self.assertNotIn("~", prompt)
+        menu = lines[-1].removeprefix("候选 ").split("；")
+        self.assertEqual([entry.split()[0] for entry in menu], list(options))
 
     def test_collision_escape_shield_and_flood(self):
         st = empty()

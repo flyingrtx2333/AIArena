@@ -2,6 +2,7 @@
 
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import pairwise
 
 import connections
 from games.bubble import engine as game
@@ -18,6 +19,8 @@ def choices(state, seat):
 
 
 def prompts(state, seat, options):
+    turn, limit = state["turn"], state["max_turns"]
+    depth = game.depth(turn, limit)
     board = state["grid"].copy()
     for i, name in state["items"].items():
         board[int(i)] = {"reach": "r", "capacity": "c", "shield": "s"}[name]
@@ -26,53 +29,51 @@ def prompts(state, seat, options):
     for s, p in state["players"].items():
         if p["alive"]:
             board[p["pos"]] = s
-    map_text = "\n".join(
-        "".join(board[i : i + game.W]) for i in range(0, game.SIZE, game.W)
-    )
+    # Flooded rings never reopen. Use coordinates relative to the remaining map.
+    lines = [
+        "".join(board[y * game.W + depth : (y + 1) * game.W - depth])
+        for y in range(depth, game.H - depth)
+    ]
     system = (
-        "泡岛四向混战，每人独立争胜。破箱开通内圈，抢道具，预判对手退路，布泡封路后尽快转弯。"
-        "不要反复折返。潮水会从外围向内淹没整圈，护盾挡不住。最后存活获胜，限时看存活者积分。"
-        "击倒20分，捡道具2分，破箱1分。"
-        "每回合同步走一格，U上 R右 D下 L左 S停。!表示先在原地放泡再走，4回合后十字爆破。"
-        "同格争抢会停步。#挡水，+木箱挡一次，~海水，数字为泡倒计时，触泡会连爆。"
-        "r射程 c容量 s一次护盾。只从本回合备选中选一项，原样输出指令，不附解释。"
+        "混战求生，超时比存活者积分。击倒20拾物2破箱1。破箱向内，堵敌后转弯，勿折返。"
+        "同步走一格，抢格停步。U上R右D下L左S停，!先原地放泡，4步后十字连爆。"
+        "#墙+箱挡爆。只照抄一个候选指令，勿增删!。"
     )
     me = state["players"][seat]
-
-    def xy(i):
-        return f"{i % game.W},{i // game.W}"
-
     players = " ".join(
-        f"{s}({xy(p['pos'])}){p['score']}分 射{p['reach']}盾{int(p['shield'])}"
+        f"{s}{p['score']}/{p['reach']}{'盾' if p['shield'] else ''}"
         for s, p in state["players"].items()
         if p["alive"]
     )
-    bombs = " ".join(
-        f"{b['owner']}({xy(b['pos'])})余{b['fuse']}射{b['reach']}"
-        for b in state["bombs"]
-    )
-    turn, limit = state["turn"], state["max_turns"]
-    depth = game.depth(turn, limit)
-    tide = (
-        f"{(limit * (depth + 4) + 7) // 8 - turn}步后淹第{depth + 1}圈"
-        if depth < 4
-        else "决胜圈"
-    )
-    history = "→".join(xy(i) for i in [*me.get("trail", [])[-4:], me["pos"]])
+    header = f"你{seat} {turn + 1}/{limit} 容量{me['capacity']} 分/射程 {players}"
+    trail = [*me.get("trail", [])[-4:], me["pos"]]
+    if len(trail) > 1:
+        moves = {v: k for k, v in game.DIRECTIONS.items()}
+        header += " 近步" + "".join(moves[b - a] for a, b in pairwise(trail))
+    if depth < 4:
+        until = (limit * (depth + 4) + 7) // 8 - turn
+        header += f" {until}步后外圈淹没，盾无效"
+    if state["items"]:
+        header += " r射程c容量s单次盾"
+    lines.insert(0, header)
+    if state["bombs"]:
+        # A player glyph may cover a bubble, so list every live fuse separately.
+        bombs = " ".join(
+            f"{b['owner']}({b['pos'] % game.W - depth},{b['pos'] // game.W - depth})"
+            f"{b['fuse']}/{b['reach']}"
+            for b in state["bombs"]
+        )
+        lines.append(f"数字为泡(左上0,0)余步/射程 {bombs}")
     menu = []
     for action, plan in options.items():
         note = plan.goal
         if plan.steps < min(game.FUSE + 1, limit - turn):
-            note += "，突围有险"
+            note += " 有险"
         elif plan.route and ("!" in action or note == "撤离爆区"):
-            note += f"，后续可走{plan.route}"
+            note += f" 后续可走{plan.route}"
         menu.append(f"{action} {note}")
-    user = (
-        f"你是{seat}，第{turn + 1}/{limit}回合。{tide}。坐标从左上0,0起。\n"
-        f"{map_text}\n{players}\n你的轨迹 {history}，容量{me['capacity']}。场上泡 {bombs or '无'}\n"
-        f"可选战术（后续走法未考虑对手新动作）{'；'.join(menu)}。\n"
-        f"只回一个本步指令：{' / '.join(options)}"
-    )
+    lines.append("候选 " + "；".join(menu))
+    user = "\n".join(lines)
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
@@ -95,7 +96,10 @@ def decide(state, seat, model, publish=None):
         "response": best,
         "failed": "",
     }
-    if model != "local":
+    if model != "local" and len(options) == 1:
+        # A provider cannot change the result. Don't fabricate a response or usage.
+        row.update(forced=True, response="", thought="唯一候选 · " + options[best].goal)
+    elif model != "local":
         platform, name = model.split("|", 1)
         usage = {}
         try:
