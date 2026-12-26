@@ -4,11 +4,11 @@ import re
 from pathlib import Path
 
 CAST = json.loads((Path(__file__).resolve().parents[1] / "public/shared/model-names.json").read_text(encoding="utf-8"))
-FAMILIES = [(name, re.compile(pattern, re.I)) for name, pattern in CAST["families"].items()]
+FAMILIES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CAST["families"].items()]
 
 
 def model_id(key):
-    key = re.sub(r":(?:latest|\d+(?:\.\d+)?[bm]\b.*)$", "", key, flags=re.I)
+    key = re.sub(r":(?:latest|\d+(?:\.\d+)?[bm]\b.*)$", "", key, flags=re.IGNORECASE)
     return re.split(r"[|/:]", key)[-1].strip()
 
 
@@ -44,18 +44,18 @@ def roster(models, *, reserved=()):
 
 
 _SEAT = re.compile(CAST["seat"])
-_BRAND = re.compile(CAST["brand"], re.I)
+_BRAND = re.compile(CAST["brand"], re.IGNORECASE)
 
 
 def seat_text(names, *, numbered=True):
     """Expand engine references once, without interpreting nicknames as model IDs."""
     def expand(m):
         seats = m[1] or m[2].upper()
-        numbers = "12345678一二三四五六七八"
-        if len(seats) == 1 and seats in numbers:
+        numbers = CAST["numbers"]
+        if seats.isdigit() or seats in numbers:
             if not numbered:
                 return m[0]
-            seats = "ABCDEFGH"[numbers.index(seats) % 8]
+            seats = chr(64 + int(seats)) if seats.isdigit() else chr(65 + numbers.index(seats))
         if any(s not in names for s in seats):
             return m[0]
         return "、".join(names[s] for s in seats)

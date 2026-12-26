@@ -6,7 +6,16 @@ import { portraitFor } from '/shared/portraits.js'
 
 const byId = id => document.getElementById(id)
 const roll = () => 1 + Math.floor(Math.random() * 999999)
-const slots = [...'ABCDEFGH']
+const slots = [...'ABCDEFGHIJKL']
+const boards = {
+  6: ['六人经典局','2 狼 · 2 民 · 预巫'],
+  8: ['八人猎人局','2 狼 · 3 民 · 预巫猎'],
+  12: ['十二人标准场','4 狼 · 4 民 · 预巫猎白'],
+}
+export function lineup(size) {
+  return size === 12 ? '4 狼人 · 4 村民 · 预言家 · 女巫 · 猎人 · 愚者'
+    : '2 狼人 · 预言家 · 女巫 · ' + (size === 8 ? '猎人 · 3 村民' : '2 村民')
+}
 export const winRules = {
   edge: { name:'屠边', hint:'神或民全灭', goal:'神职或村民任一方全出局，狼人胜。狼与好人人数相同仍继续。' },
   city: { name:'屠城', hint:'好人全灭', goal:'全部好人出局，狼人胜。' },
@@ -52,11 +61,13 @@ export function setup({ status, match, picker, manage, send }) {
     const keys = seats().map(s => draft[s])
     const local = keys.every(k => k === 'local')
     body.innerHTML = `
-      <div class="modes">${[6,8].map(n => `<button data-count="${n}" aria-pressed="${n === count}">
-        <strong>${n === 6 ? '六人经典局' : '八人猎人局'}</strong>
+      <div class="modes">${(status().seat_counts || [6,8]).map(n => `<button data-count="${n}" aria-pressed="${n === count}">
+        <strong>${boards[n][0]}</strong>
         ${n === 6 && status().council_version >= 4 ? '<small class="self-save">首夜双药自救</small>' : ''}
-        <span>2 狼 · 预言家 · 女巫 · ${n === 6 ? '2 村民' : '猎人 · 3 村民'}</span>
+        ${n === 12 ? '<small class="self-save">警长竞选</small>' : ''}
+        <span>${boards[n][1]}</span>
         </button>`).join('')}</div>
+      ${count === 12 ? '<div class="board-summary">预言家 · 女巫 · 猎人 · 愚者　<span>首日上警 · 警长 1.5 票</span></div>' : ''}
       <div class="rule-choices" role="group" aria-label="胜利条件">
         ${Object.entries(winRules).filter(([id]) => status().win_rules?.[id] || id === 'parity')
           .map(([id, r]) => `<button data-rule="${id}" aria-pressed="${id === rule}" title="${r.goal}">
@@ -64,7 +75,7 @@ export function setup({ status, match, picker, manage, send }) {
       </div>
       <div class="lineup"><b>参赛阵容</b><button data-preset="local">${icon('bolt')}全员本地</button>
         <button data-preset="random" ${options().length ? '' : 'disabled'}>${icon('shuffle')}随机模型</button></div>
-      <div class="assign">${seats().map(s => {
+      <div class="assign" data-size="${count}">${seats().map(s => {
         const k = draft[s], m = describeModel(k, status().models, status().profiles)
         const art = portraitFor(k, m.model, slots.indexOf(s))
         return `<button data-pick-seat="${s}" title="${esc(k)}" class="${valid(k) ? '' : 'invalid'}">
@@ -75,7 +86,7 @@ export function setup({ status, match, picker, manage, send }) {
       <div class="seed"><label>随机种子 <input id="nm-seed" type="number" min="1" max="2147483647" value="${seed}"></label>
       <button data-preset="seed" title="随机种子">${icon('shuffle')}</button>
       <button data-preset="manage">管理模型 →</button></div>`
-    const input = count === 6 ? 260 : 310
+    const input = count === 6 ? 260 : count === 8 ? 310 : 440
     const cost = estimate(keys.map(model => ({ model, input, output: 60, cached: 0, created: Date.now()/1000 })))
     byId('forecast').textContent = local ? '本地模拟 · 免费' : cost.unpriced ? '部分模型缺单价' : '全员发言一轮约 ' + costLabel(cost)
     byId('forecast').title = `按每席输入 ${input}、输出 60 Token 粗估，不含夜间、投票及额外思考`
@@ -116,7 +127,7 @@ export function setup({ status, match, picker, manage, send }) {
   }
   byId('btn-new').onclick = () => {
     const last = match()?.config?.models || {}
-    count = Object.keys(last).length === 8 ? 8 : 6
+    count = boards[Object.keys(last).length] ? Object.keys(last).length : 6
     rule = status().default_rule || 'parity'
     seed = roll()
     draft = {}
@@ -135,7 +146,7 @@ export function setup({ status, match, picker, manage, send }) {
     error('')
     start.textContent = '开局中…'
     try {
-      await send({ action:'new', count, seed, win_rule:rule, models: Object.fromEntries(seats().map(s => [s, draft[s]])), max_days:8 })
+      await send({ action:'new', count, seed, win_rule:rule, models: Object.fromEntries(seats().map(s => [s, draft[s]])), max_days:count === 12 ? 12 : 8 })
       modal.hidden = true
     } catch (e) {
       error(e.message)

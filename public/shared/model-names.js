@@ -29,7 +29,6 @@ export function roster(models) {
 
 const brand = new RegExp(cast.brand, 'gi')
 const seatToken = new RegExp(cast.seat, 'g')
-const numbers = '12345678一二三四五六七八'
 
 // Apply only to human-facing text. Some games also use letters for directions,
 // map tiles or menu choices, so they can reserve ambiguous tokens in context.
@@ -50,9 +49,10 @@ export function speakerText(models, { numbered = true, preserve, human } = {}) {
 
   function expand(raw, letters, index, offset, text) {
     let seats = letters || index.toUpperCase()
-    if (seats.length === 1 && numbers.includes(seats)) {
+    const number = Number(index) || cast.numbers.indexOf(index) + 1
+    if (number) {
       if (!numbered) return raw
-      seats = 'ABCDEFGH'[numbers.indexOf(seats) % 8]
+      seats = String.fromCharCode(64 + number)
     }
     if (raw === seats && preserve?.(seats, text.slice(0, offset), text.slice(offset + raw.length))) return raw
     if (![...seats].every(s => names[s])) return raw

@@ -2,6 +2,18 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { family, randomLineup, roster } from '../public/games/mafia/cast.js'
 
+test('all twelve seats have unique names and resolve double-digit seat numbers', async () => {
+  const { speakerText, localCast } = await import('../public/shared/model-names.js')
+  assert.equal(new Set(localCast.slice(0,12)).size,12)
+  for (const key of ['local','test|deepseek','test|gpt-5']) {
+    const models = Object.fromEntries([...'ABCDEFGHIJKL'].map(s => [s,key]))
+    const names = roster(models)
+    assert.equal(new Set(Object.values(names).filter(Boolean)).size,12)
+    assert.equal(speakerText(models)('I号、10号、十一号、L'),[names.I,names.J,names.K,names.L].join('、'))
+    assert.equal(speakerText(models)('AI'), 'AI')
+  }
+})
+
 const keys = [
   'fly|dashscope:deepseek-v4.1', 'fly|moonshot:kimi-k3', 'fly|tencent:HY4-flash',
   'fly|zhipu:GLM-5.4', 'openai|gpt-5', 'gemini|gemini-3.5', 'x|grok-4', 'fly|qwen3',

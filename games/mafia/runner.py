@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from games import usage_audit
-from games.mafia.ai import decide_day_speech, decide_day_vote, decide_night
+from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
 from games.mafia.names import roster, speaker_text, view_frame, view_response
 from games.mafia.engine import (
     DEFAULT_RULE,
@@ -19,7 +19,10 @@ from games.mafia.engine import (
     step_day_speech,
     step_day_vote,
     step_night,
+    step_signup,
+    step_dawn,
     summary,
+    transfer_badge,
 )
 from provider import MODELS, ROOT
 
@@ -217,8 +220,6 @@ class MafiaManager:
 
     def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE):
         seats = list(models.keys())
-        if len(seats) not in ROLE_ROSTERS:
-            raise ValueError("暗影议会目前仅支持 6 或 8 人局")
         state = new_state(seed, seats=seats, max_days=max_days, win_rule=win_rule)
         cfg = {"models": models, "max_days": int(max_days), "seats": seats, "win_rule": win_rule,
                "double_save": state["double_save"]}
@@ -244,6 +245,7 @@ class MafiaManager:
             if not row:
                 raise ValueError("找不到帧")
             frame = {"turn": turn, "state": json.loads(row[0]), "events": json.loads(row[1])}
+            frame["state"].pop("pending_dawn", None)
             return view_frame(frame, self.match_info(mid)["config"]["models"])
 
     def calls(self, mid, after=0):
@@ -285,6 +287,7 @@ class MafiaManager:
                 "live_speeches": list(self.status["live_speeches"]),
                 "acting": list(self.status["acting"]),
                 "council_version": 5,
+                "seat_counts": list(ROLE_ROSTERS),
                 "win_rules": WIN_RULES,
                 "default_rule": DEFAULT_RULE,
                 "id": self.active_id(),
@@ -357,8 +360,6 @@ class MafiaManager:
                 if self.status["busy"] or self.status["running"]:
                     raise ValueError("请先暂停并等待当前阶段结算")
                 count = int(body.get("count", 6))
-                if count not in ROLE_ROSTERS:
-                    raise ValueError("人数须为 6 或 8")
                 seed = int(body.get("seed", 4041))
                 if not 0 < seed < 2**31:
                     raise ValueError("种子范围无效")
@@ -369,7 +370,7 @@ class MafiaManager:
                     k = raw_models.get(s, "local")
                     models[s] = k
                 check_models(models)
-                max_days = int(body.get("max_days", 8))
+                max_days = int(body.get("max_days", 12 if count == 12 else 8))
                 max_days = max(4, min(15, max_days))
                 self.create(seed, models, max_days=max_days, win_rule=body.get("win_rule", DEFAULT_RULE))
                 self.status.update(running=True, single=False, error="", streams={}, live_speeches=[])
@@ -486,6 +487,12 @@ class MafiaManager:
                 if phase == "night":
                     actions, records = decide_night(cur, cfg, on_stream=on_stream)
                     nxt, events = step_night(cur, actions)
+                elif phase == "signup":
+                    choices, records = decide_signup(cur, cfg, on_stream=on_stream)
+                    nxt, events = step_signup(cur, choices)
+                elif phase == "dawn":
+                    actions, records = decide_dawn(cur, cfg, on_stream=on_stream)
+                    nxt, events = step_dawn(cur, actions)
                 elif phase == "day_speech":
                     speeches, records = decide_day_speech(
                         cur, cfg, on_stream=on_stream, on_speech=on_speech
@@ -499,6 +506,11 @@ class MafiaManager:
                         self.status.update(running=False, busy=False, streams={}, live_speeches=[])
                     continue
 
+                former = next((e["seat"] for e in events if e["type"] == "badge_lost"), None)
+                if former and not nxt["result"]:
+                    choice, rec = decide_badge(nxt, former, cfg, on_stream=on_stream)
+                    transfer_badge(nxt, events, former, choice["target"])
+                    records.append(rec)
                 with self.lock:
                     if phase == "day_vote":
                         self._clear_ballot(mid)

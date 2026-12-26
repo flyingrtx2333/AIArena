@@ -36,8 +36,15 @@ export function tankCue(state, seat, now, motion) {
   }
 }
 
-// Unit circle in screen coordinates, shared with the seating layout.
+// The twelve-seat oval needs wider gaps near its corners. Keep gaze,
+// stereo panning and the visible seat positions on the same coordinates.
+const twelve = [[20,15],[40,12.8],[60,12.8],[80,15],[91,38.5],[91,61.5],
+  [80,85],[60,87.2],[40,87.2],[20,85],[9,61.5],[9,38.5]]
 export function tablePosition(i, n) {
+  if (n === 12 && twelve[i]) {
+    const [left,top] = twelve[i]
+    return { x:(left-50)/41, y:(top-50)/37.2, side:left > 50 ? 1 : 0 }
+  }
   const angle = ((i - (n === 8 ? 0.5 : 0)) * 2 * Math.PI) / n
   return { x: Math.sin(angle), y: -Math.cos(angle), side: i > 0 && i <= n / 2 ? 1 : 0 }
 }

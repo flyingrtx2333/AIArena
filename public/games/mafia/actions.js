@@ -1,3 +1,16 @@
+// The saved frame is committed only after the last animation, while the hall
+// and audio should already change at the midpoint of the sunrise or sunset.
+export function stagePhase(state, speech, action) {
+  if (speech) return 'day_speech'
+  if (action?.kind === 'dusk' && action.hit) return 'night'
+  if (state.phase === 'night' && (action?.kind === 'hunter' || (action?.kind === 'dawn' && action.hit))) return 'day_speech'
+  return state.phase
+}
+
+export function voteTotal(from, sheriff) {
+  return from.length + (from.includes(sheriff) ? .5 : 0)
+}
+
 // One engine turn is atomic. Present only the resolved actions, in engine order.
 // In fog, even the number/duration of private steps must not identify living roles.
 export function sequence(before, after, reveal) {

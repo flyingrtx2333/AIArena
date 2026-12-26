@@ -18,7 +18,7 @@ const fx = ritual()
 const usage = createUsageModal({ game:'mafia', seatColors:colors })
 const picker = createModelPicker()
 const provider = createProvidersModal({
-  limitNote:'自动或关闭思考时，夜间和开枪 96、投票 112、发言 192、末位发言含密票 256。必须推理的模型最多 256，发言最多 512。手动开启思考时按模型设置。',
+  limitNote:'自动或关闭思考时，上警报名和移交警徽 48、夜间和开枪 96、投票 112、发言 192、末位发言含密票 256。必须推理的模型最多 256，发言最多 512。手动开启思考时按模型设置。',
   onUpdate(models,profiles) {
     Object.assign(data,{ models, profiles })
     refreshSetup()
