@@ -73,9 +73,9 @@ export function createMatchHistory({ game, colors, status, act }) {
   const search = body.querySelector('input')
   const tabs = body.querySelectorAll('[data-filter]')
 
-  function model(key) {
+  function model(key, nickname) {
     const text = label(key)
-    return `${key === 'local' ? icon('local') : modelLogoSvg(text)}<span class="mh-name" title="${escHtml(text)}">${escHtml(shortModelName(text).trim())}</span>`
+    return `${key === 'local' ? icon('local') : modelLogoSvg(text)}<span class="mh-name" title="${escHtml(text)}">${escHtml(nickname || shortModelName(text).trim())}</span>`
   }
 
   function rankTable(rows) {
@@ -125,8 +125,8 @@ export function createMatchHistory({ game, colors, status, act }) {
               : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
         return `<div class="mh-stats ${winner ? 'mh-winner' : ''}">
         <div class="mh-player">
-          <span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>
-          ${model(m.config.models[seat] || 'local')}
+          ${m.names?.[seat] ? '' : `<span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>`}
+          ${model(m.config.models[seat] || 'local', m.names?.[seat])}
           ${winner ? `<span class="mh-cup" role="img" aria-label="胜出" title="胜出">${icon('trophy')}</span>` : ''}
           ${p && !p.alive ? `<small class="mh-ko">淘汰于第 ${p.ko_turn || m.latest} 回合</small>` : ''}
         </div>
@@ -177,7 +177,7 @@ export function createMatchHistory({ game, colors, status, act }) {
       ? standings(done).filter((r) => matches(r.key))
       : groups[filter].filter(
           (m) =>
-            String(m.seed).includes(q) || `#${m.id}`.includes(q) || Object.values(m.config.models).some(matches),
+            String(m.seed).includes(q) || `#${m.id}`.includes(q) || Object.values(m.config.models).some(matches) || Object.values(m.names || {}).some(name => name.toLowerCase().includes(q)),
         )
     const header = `<div class="mh-heading mh-row">
       <span>对局</span><div class="mh-stats"><span>选手</span><span>得分</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
@@ -204,9 +204,10 @@ export function createMatchHistory({ game, colors, status, act }) {
         if (row.failed) count.failed++
         seats.set(row.seat, count)
       }
+      const names = status().matches.find(m => String(m.id) === node.dataset.match)?.names
       node.textContent = [...seats]
         .filter(([, v]) => v.failed)
-        .map(([seat, v]) => `${seat} 席 ${v.failed === v.total ? '全部 ' : ''}${v.failed} 回合由本地接管`)
+        .map(([seat, v]) => `${names?.[seat] || seat + ' 席'} ${v.failed === v.total ? '全部 ' : ''}${v.failed} 回合由本地接管`)
         .join(' · ')
     } catch {
       node.textContent = '无法读取降级记录'

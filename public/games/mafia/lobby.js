@@ -1,5 +1,6 @@
 import { describeModel, escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
 import { estimate, costLabel } from '/shared/pricing.js'
+import { randomLineup, roster } from './cast.js'
 import { icon } from './icons.js'
 import { portraitFor } from '/shared/portraits.js'
 
@@ -27,6 +28,7 @@ export function setup({ status, match, picker, manage, send }) {
   let count, seed, draft, rule, pending = false, replaced
   const options = () => Object.keys(status().models).filter(key => key.includes('|'))
   const seats = () => slots.slice(0, count)
+  const names = () => roster(Object.fromEntries(seats().map(s => [s, draft[s]])))
   const valid = key => key === 'local' || options().includes(key)
   function error(message) {
     warn.hidden = !message
@@ -37,15 +39,16 @@ export function setup({ status, match, picker, manage, send }) {
     const missing = seats().filter(s => !valid(draft[s]))
     const problem = !Number.isSafeInteger(seed) || seed < 1 || seed > 2147483647
       ? '请输入 1 到 2147483647 之间的整数种子'
-      : missing.length ? missing.join('、') + ' 席模型已停用，请重新选择'
+      : missing.length ? missing.map(s => names()[s]).join('、') + ' 的模型已停用，请重新选择'
       : status().busy || status().running ? '请暂停当前对局，等待阶段结算' : ''
-    error(problem || (replaced.length ? replaced.join('、') + ' 席原模型已停用，已换为免费模拟，可重新选择' : ''))
+    error(problem || (replaced.some(s => seats().includes(s)) ? replaced.filter(s => seats().includes(s)).map(s => names()[s]).join('、') + ' 的原模型已停用，已换为本地模拟' : ''))
     start.disabled = !!problem || pending
     return !problem
   }
 
   function render() {
     if (modal.hidden) return
+    const nick = names()
     const keys = seats().map(s => draft[s])
     const local = keys.every(k => k === 'local')
     body.innerHTML = `
@@ -65,8 +68,8 @@ export function setup({ status, match, picker, manage, send }) {
         const k = draft[s], m = describeModel(k, status().models, status().profiles)
         const art = portraitFor(k, m.model, slots.indexOf(s))
         return `<button data-pick-seat="${s}" title="${esc(k)}" class="${valid(k) ? '' : 'invalid'}">
-          <i>${s}</i>${art ? '<div class="face" style="background-image:url(/games/tetris/' + art + '.webp)"></div>' : icon('people')}
-          <span><b>${m.isLocal ? '本地策略' : modelLogoSvg(m.model) + esc(shortModelName(m.model))}</b><small>${valid(k) ? esc(describe(m)) : '模型不可用'}</small></span>
+          ${art ? '<div class="face" style="background-image:url(/games/tetris/' + art + '.webp)"></div>' : icon('people')}
+          <span><b>${m.isLocal ? '' : modelLogoSvg(m.model)}${esc(nick[s])}</b><small>${valid(k) ? esc(m.isLocal ? describe(m) : shortModelName(m.model) + ' · ' + describe(m)) : '模型不可用'}</small></span>
           ${icon('next')}</button>`
       }).join('')}</div>
       <div class="seed"><label>随机种子 <input id="nm-seed" type="number" min="1" max="2147483647" value="${seed}"></label>
@@ -97,20 +100,16 @@ export function setup({ status, match, picker, manage, send }) {
         render()
       }
       return picker.open({
-        title: '选择 ' + s + ' 席模型', current: draft[s], models: status().models, profiles: status().profiles,
-        applyAllLabel: '全部使用 ' + s + ' 席当前模型',
+        title: '为' + names()[s] + '选择模型', current: draft[s], models: status().models, profiles: status().profiles,
+        applyAllLabel: '全员使用当前模型',
         onManage: manage, pick: k => set([s], k), pickAll: k => set(seats(), k),
       })
     }
     if (preset === 'manage') return manage()
     if (preset === 'seed') seed = roll()
     if (preset === 'local' || preset === 'random') {
-      const pool = options()
-      for (let i = pool.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1))
-        ;[pool[i], pool[j]] = [pool[j], pool[i]]
-      }
-      slots.forEach((s, i) => { draft[s] = preset === 'local' ? 'local' : pool[i % pool.length] || 'local' })
+      const pool = preset === 'local' ? slots.map(() => 'local') : randomLineup(options(), slots.length)
+      slots.forEach((s, i) => { draft[s] = pool[i] })
       replaced = []
     }
     render()

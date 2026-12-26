@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from games.mafia.ai import decide_day_speech, decide_day_vote, decide_night
+from games.mafia.names import roster, speaker_text, view_frame, view_response
 from games.mafia.engine import (
     DEFAULT_RULE,
     ROLE_ROSTERS,
@@ -38,7 +39,8 @@ def check_models(models):
     # The game has its own offline strategy, independent of the MLX installation.
     missing = [s for s, k in models.items() if k != "local" and (k not in MODELS or "|" not in k)]
     if missing:
-        raise ValueError("、".join(missing) + " 席模型不可用，请重新选择")
+        names = roster(models)
+        raise ValueError("、".join(names[s] for s in missing) + " 的模型不可用，请重新选择")
 
 
 class MafiaManager:
@@ -240,7 +242,8 @@ class MafiaManager:
             ).fetchone()
             if not row:
                 raise ValueError("找不到帧")
-            return {"turn": turn, "state": json.loads(row[0]), "events": json.loads(row[1])}
+            frame = {"turn": turn, "state": json.loads(row[0]), "events": json.loads(row[1])}
+            return view_frame(frame, self.match_info(mid)["config"]["models"])
 
     def calls(self, mid, after=0):
         with self.lock:
@@ -248,6 +251,9 @@ class MafiaManager:
                 "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
                 (mid, after),
             ).fetchall()
+            if not rows:
+                return []
+            render = speaker_text(self.match_info(mid)["config"]["models"])
             return [
                 {
                     "seq": r[0],
@@ -255,7 +261,7 @@ class MafiaManager:
                     "seat": r[2],
                     "model": r[3],
                     "thought": r[4],
-                    "response": r[5],
+                    "response": view_response(r[5], render),
                     "failed": r[6],
                     "seconds": r[7],
                     "created": r[8],
@@ -277,7 +283,7 @@ class MafiaManager:
                 "streams": dict(self.status["streams"]),
                 "live_speeches": list(self.status["live_speeches"]),
                 "acting": list(self.status["acting"]),
-                "council_version": 4,
+                "council_version": 5,
                 "win_rules": WIN_RULES,
                 "default_rule": DEFAULT_RULE,
                 "id": self.active_id(),
@@ -443,6 +449,7 @@ class MafiaManager:
                 cur = json.loads(f_row[0])
                 sealed = self._ballot(mid) if cur["phase"] == "day_vote" else None
                 cfg = m["config"]
+                render = speaker_text(cfg["models"])
                 self.status.update(busy=True, streams={}, live_speeches=[], acting=[])
 
             def on_stream(seat, text):
@@ -467,8 +474,9 @@ class MafiaManager:
             def on_speech(entry):
                 with self.lock:
                     if self.active_id() == mid:
-                        self.status["live_speeches"].append(entry)
-                        wait_display(min(5.2, 1.4 + len(entry["text"]) * 0.068))
+                        spoken = dict(entry, text=render(entry["text"]))
+                        self.status["live_speeches"].append(spoken)
+                        wait_display(min(5.2, 1.4 + len(spoken["text"]) * 0.068))
                         return self.status["running"]
 
             try:

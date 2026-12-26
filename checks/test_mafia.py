@@ -10,6 +10,7 @@ from unittest.mock import patch
 from games import CATALOG, global_leaderboard
 from games.mafia import ai as mafia_ai
 from games.mafia import engine as mafia_engine
+from games.mafia.names import roster, speaker_text, view_frame, view_response
 
 
 class TestMafiaEngine(unittest.TestCase):
@@ -383,6 +384,46 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertEqual(st["phase"], "done")
         self.assertIn(st["winner_team"], ("good", "wolf", "draw"))
 
+    def test_spoken_names_leave_decision_ids_intact(self):
+        models = dict(zip("ABCDEFGH", [
+            "fly|dashscope:deepseek-v4.1", "fly|moonshot:kimi-k3", "fly|tencent:HY4-flash",
+            "fly|zhipu:GLM-5.4", "openai|gpt-5", "gemini|gemini-3.5", "x|grok-4", "fly|qwen3",
+        ]))
+        render = speaker_text(models)
+        self.assertEqual(list(roster(models).values()), ["蓝色大肥鱼", "Kimi", "混元", "智谱", "GPT", "Gemini", "Grok", "千问"])
+        self.assertEqual(render("A号跟B，C号位投D。E、F、G 号，AB双狼？"), "蓝色大肥鱼跟Kimi，混元投智谱。GPT、Gemini、Grok，蓝色大肥鱼、Kimi双狼？")
+        self.assertEqual(render("GPT、AI、PK、Kimi和HY4聊GLM-5.4"), "GPT、AI、PK、Kimi和混元聊智谱")
+        self.assertEqual(render("一号查杀2号"), "蓝色大肥鱼查杀Kimi")
+        frame = {"state": {"log":[{"seat":"A","target":"D","text":"投给 D 号"}],
+                           "last_speeches":[{"seat":"B","text":"G，被我逮到了吧？"}],
+                           "wolf_history":[{"seat":"C","target":"B","note":"刀B"}]},
+                 "events":[{"type":"speech","seat":"B","text":"G，被我逮到了吧？"}]}
+        view_frame(frame,models)
+        self.assertEqual(frame["state"]["log"][0], {"seat":"A","target":"D","text":"投给智谱"})
+        self.assertEqual(frame["state"]["last_speeches"][0]["text"], frame["events"][0]["text"])
+        self.assertEqual(frame["state"]["wolf_history"][0]["note"], "刀Kimi")
+        response = json.loads(view_response('{"speech":"点E","suspect":"E"}',render))
+        self.assertEqual(response, {"speech":"点GPT", "suspect":"E"})
+        self.assertEqual(len(set(roster(dict.fromkeys("ABCDEFGH",models["A"])).values())),8)
+
+    def test_table_talk_uses_public_cues_and_avoids_echoes(self):
+        st = mafia_engine.new_state(4041)
+        st["phase"] = "day_speech"
+        self.assertIn("首麦", mafia_ai._speech_cue(st, "A"))
+        st["log"].append(dict(type="speech", day=1, turn=1, seat="B", text="我踩A",target="A"))
+        self.assertIn("B", mafia_ai._speech_cue(st, "A"))
+        st["log"].append(dict(type="speech", day=1, turn=1, seat="C", text="秘密",target="A",secret=True))
+        self.assertNotIn("C", mafia_ai._speech_cue(st, "A"))
+        value = mafia_ai._validate(st, "A", "day_speech", {"speech":"B怀疑A", "suspect":"D号"})
+        self.assertEqual(value["suspect"], "D")
+        self.assertIn("D", value["speech"])
+        self.assertNotIn("B怀疑A", value["speech"])
+        self.assertIsNone(mafia_ai._validate(st, "A", "day_speech", {"speech":"我过，B：跟票，C：我也是。"}))
+        self.assertIsNone(mafia_ai._validate(st, "A", "day_speech", {"speech":"中文台词，点人用字母"}))
+        self.assertEqual(mafia_ai._spoken_line(st,"A","综合以上分析，D是我验的金水。",""), "D是我验的金水。")
+        st["pk"] = ["A","F"]
+        self.assertIn("自辩", mafia_ai._speech_cue(st, "A"))
+
     def test_system_prompt_is_static_and_uses_only_seat_names(self):
         st = mafia_engine.new_state(4041, mafia_engine.default_seats(6))
         models = {
@@ -474,7 +515,7 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
                 self.assertNotEqual(mgr.active_id(), mid)
                 with patch.dict("games.mafia.runner.MODELS", {}, clear=True):
                     bad = {"action": "new", "models": {"C": "removed|unavailable"}}
-                    with self.assertRaisesRegex(ValueError, "C 席模型不可用"):
+                    with self.assertRaisesRegex(ValueError, "unavailable 的模型不可用"):
                         mgr.control(bad)
                     mgr.control({"action": "new", "count": 8, "win_rule":"city"})
                     self.assertEqual(mgr.match_info(mgr.active_id())["config"]["win_rule"], "city")

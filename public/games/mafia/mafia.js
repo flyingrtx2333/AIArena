@@ -3,6 +3,7 @@ import { createModelPicker, createProvidersModal } from '/shared/providers-modal
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 import { estimate, costLabel } from '/shared/pricing.js'
+import { roster } from './cast.js'
 import { icon } from './icons.js'
 import { council, colors } from './council.js'
 import { setup, winReason, winRules } from './lobby.js'
@@ -38,7 +39,7 @@ function view() {
   return { data, match:match(), turn, state, line, live, speech, duration, calls, running:data.running, reveal:god || !!state.result }
 }
 const draw = council(view, seat => picker.open({
-  title: '更换 ' + seat + ' 席模型', current: match().config.models[seat],
+  title: '更换' + match().names[seat] + '的模型', current: match().config.models[seat],
   models:data.models, profiles:data.profiles, onManage:manage,
   pick: model => safely(() => send({ action:'seat_model', seat, model })),
 }))
@@ -146,11 +147,14 @@ async function refresh() {
     const res = await request('status')
     if (version !== token) return
     const next = viewing(res)
+    for (const item of next.matches) item.names = roster(item.config.models)
     const m = next.matches.find(x => x.id === next.id)
     if (!m) throw new Error('没有可用的对局')
     const switched = next.id !== data.id || !state
     const target = replayId != null ? 0 : switched || follow ? m.latest : turn
-    const prev = switched ? [] : calls
+    const changedCast = !switched && JSON.stringify(m.config.models) !== JSON.stringify(match().config.models)
+    if (changedCast) frames.clear()
+    const prev = switched || changedCast ? [] : calls
     const need = switched || m.usage?.count !== prev.length
     const [snapshot, records] = await Promise.all([
       frame(m.id, target),
@@ -165,7 +169,7 @@ async function refresh() {
     }
     const updated = JSON.stringify(data.models) !== JSON.stringify(next.models)
     data = next
-    if (switched || follow) { turn = target; state = snapshot }
+    if (switched || changedCast || follow) { turn = target; state = snapshot }
     calls = records ? prev.concat(records.rows) : prev
     if (updated) refreshSetup()
     if (switched && replayId != null) scheduleReplay()

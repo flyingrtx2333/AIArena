@@ -162,7 +162,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
                   <td>
                     <div class="um-model-cell">
                       <i class="mh-seat-dot" style="background:${escHtml(dotCol)}"></i>
-                      <strong>${escHtml(s.seat)}</strong>
+                      <strong>${escHtml(m?.names?.[s.seat] || s.seat)}</strong>
                       ${icon}
                       <span title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
                     </div>
@@ -203,7 +203,7 @@ export function createUsageModal({ seatColors = {} } = {}) {
               return `
                 <div class="um-call-row">
                   <span class="um-call-turn">#${r.turn}</span>
-                  <span class="um-call-seat"><i class="mh-seat-dot" style="background:${escHtml(dotCol)}"></i>${escHtml(r.seat)}</span>
+                  <span class="um-call-seat"><i class="mh-seat-dot" style="background:${escHtml(dotCol)}"></i>${escHtml(m?.names?.[r.seat] || r.seat)}</span>
                   <span class="um-call-model" title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
                   <span class="um-call-tok">${tokText}</span>
                   <span class="um-call-sec">${fmtSec(r.seconds)}</span>

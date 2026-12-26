@@ -34,12 +34,15 @@ async function run() {
     await p.route(api+'status',async route => {
       const response = await route.fetch()
       const json = await response.json()
+      // Only the draft sees these aliases. Play the test game on local seats.
+      json.models = Object.fromEntries(["flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1017","flyingrtx|dashscope:kimi-k3","flyingrtx|tencent_tokenhub:hy4-flash","flyingrtx|zhipu:glm-4.7-flash","openai|gpt-5","gemini|gemini-2.5-flash","xai|grok-4","flyingrtx|dashscope:qwen3.5-plus","fly|dashscope:deepseek-chat","fly|dashscope:glm-5"]
+        .map(key => [key, key.split('|')[1]]))
       json.matches.find(m => m.id === 1).config.models.C = 'disabled|old-model'
       await route.fulfill({json})
     })
     await p.goto(url)
     await p.click('#btn-new')
-    assert.match(await p.innerText('#setup-error'),/C 席/)
+    assert.match(await p.innerText('#setup-error'),/绫 的原模型已停用/)
     assert.equal(await p.getAttribute('[data-rule=edge]','aria-pressed'), 'true')
     assert.match(await p.innerText('[data-count="6"]'),/首夜双药自救/)
     await p.click('[data-rule=parity]')
@@ -47,6 +50,10 @@ async function run() {
     await p.click('[data-rule=city]')
     await p.click('[data-count="8"]')
     assert.equal(await p.getAttribute('[data-rule=city]','aria-pressed'), 'true')
+    await p.click('[data-preset=random]')
+    const nicknames = ['蓝色大肥鱼','Kimi','混元','智谱','GPT','Gemini','Grok','千问']
+    assert.deepEqual((await p.locator('.assign b').allTextContents()).sort(),nicknames.sort())
+    await p.click('[data-preset=local]')
     await p.setViewportSize({width:320,height:640})
     assert.equal(await p.locator('#new-body').evaluate(el => el.scrollWidth <= el.clientWidth),true)
     await p.setViewportSize({width:1440,height:900})
@@ -56,7 +63,7 @@ async function run() {
     await p.click('[data-pick-seat=C]')
     await p.click('[data-mp=applyAll]')
     await p.route(api+'control',route => route.fulfill({
-      status:400, json:{error:'C 席模型不可用，请重新选择'},
+      status:400, json:{error:'智谱 的模型不可用，请重新选择'},
     }), {times:1})
     await p.click('#btn-start-match')
     await p.waitForFunction(() => document.querySelector('#setup-error').textContent.includes('请重新选择'))
@@ -65,6 +72,8 @@ async function run() {
     await p.click('#btn-start-match')
     await p.waitForSelector('.seat-node[data-seat=H]')
     await p.waitForSelector('.speaking')
+    assert.doesNotMatch(await p.innerText('#live-callout'), /[A-H]号|\b[A-H]\b/)
+    assert.equal(await p.locator('.seat-node .letter').count(), 0)
     await p.click('#btn-play')
     await p.waitForFunction(() => document.querySelector('#state-label').textContent === '已暂停')
     const paused = await status()
@@ -102,6 +111,8 @@ async function run() {
     await p.click('#btn-step')
     await p.click('[data-pane=votes]')
     await p.waitForSelector('.ballot')
+    assert.doesNotMatch(await p.innerText('.ballot'), /\b[A-H]\b/)
+    assert.match(await p.innerText('.ballot'), /澜|绯|绫|青黛|星弥|露娜|千夜|知微/)
     const mid = (await status()).id
     await p.goto(url+'?match='+mid+'&replay')
     await p.waitForSelector('.speaking')

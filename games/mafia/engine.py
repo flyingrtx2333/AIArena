@@ -359,7 +359,7 @@ def step_day_speech(state, speeches):
         speakers.remove(seat)
         text = str(item.get("speech") or "").strip()[:260]
         if not text:
-            text = "我暂时先观察局势，等大家发言后再做判断。"
+            text = "我先过，听后面的。"
         suspect = str(item.get("suspect") or "").strip().upper()
         if suspect not in nxt["players"] or suspect == seat or not nxt["players"][suspect]["alive"]:
             suspect = ""
