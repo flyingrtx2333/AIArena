@@ -1,4 +1,5 @@
 import { estimate, charge, costLabel, costNote, usdCny, reviewed } from './shared/pricing.js'
+import { territoryTarget } from './director.js'
 
 function diagnostic(r, info) {
   const d = r.diagnostics
@@ -184,6 +185,86 @@ export function leaderboard({
         : '<details class="score-help"><summary>综合分怎么算</summary>星系 × 100 ＋ 舰艇 × 15 ＋ 产能 × 6 ＋ 科技 × 25 ＋ 资源储备</details>'
       : '')
   )
+}
+
+function victoryReason(s, winners) {
+  const winner = winners[0]
+  switch (s.result.reason) {
+    case '联合称霸':
+    case '独立称霸': {
+      const target = territoryTarget(s, winners)
+      const alliance = winners.length > 1
+        ? s.joint ? `结盟满 ${s.joint.wait} 天后，` : '按本局旧规则，联盟'
+        : ''
+      return `${alliance}连续 3 天控制至少 ${target} 个星系。`
+    }
+    case '科技胜利':
+      return '连续 3 天掌握六项科技并连通至少三颗星' + (s.deadline ? '，含两处运转晶脉。' : '。')
+    case '经济胜利':
+      return `连续 3 天连通至少 ${Math.ceil(s.stars.length / 3)} 星，净收入达 100、库存达 500${s.ruleset >= 6 ? '，且有三座成熟商港' : ''}。`
+    case '外交胜利':
+      return s.diplomacy ? `连续 3 天未参战，有效伙伴达到 ${s.diplomacy.required} 国且独占第一。`
+        : '按本局旧规则，连续 3 天获得过半议会推举。'
+    case '影响力胜利':
+      return `第 ${s.turn} 日截止，影响力 ${s.influence[winner]} 分，全场最高。`
+    case '影响力平局':
+      return `第 ${s.turn} 日截止，最高影响力并列。`
+    case '唯一幸存帝国':
+      return '其余帝国均已失去全部领土。'
+    case '加时僵局':
+      return '加时阶段连续 10 天未分出胜负。'
+    default:
+      return ''
+  }
+}
+
+// Use the final frame's rules and the recorded owners, never a spectator's last scouting report.
+export function settlement({ frames, stats, color, crest, empireName, modelName, stardate, esc }) {
+  const s = frames.at(-1).state
+  if (!s.result) return ''
+  const winners = [...s.result.winners]
+  const name = (c) => esc(empireName(c))
+  const title = winners.map(name).join(' × ') || '平局'
+  const territory = ['联合称霸', '独立称霸'].includes(s.result.reason)
+  const totalHeld = s.stars.filter((x) => winners.includes(x.owner)).length
+  const target = territoryTarget(s, winners)
+  const daily = territory ? frames.slice(-3).map(({ state: day }) => {
+    const parts = winners.map((c) => stats(day, c))
+    const total = parts.reduce((a, b) => a + b, 0)
+    const segments = parts.map((n, i) =>
+      `<i style="width:${100 * n / day.stars.length}%;background:${color(winners[i])}"></i>`).join('')
+    const formula = parts.length > 1 && parts.length <= 3 ? parts.join(' + ') + ' = ' : ''
+    return `<button class="score-day" data-act="event" data-key="${day.turn}:"
+      title="回看 ${stardate(day.turn)}"><time>${stardate(day.turn).slice(5)}</time>
+      <span class="score-gauge" style="--goal:${100 * target / day.stars.length}%">${segments}</span>
+      <span>${formula}<b>${total}</b></span></button>`
+  }).join('') : ''
+  const battles = frames.flatMap(({ state: day }) => day.events.filter(e => e.kind === 'battle')
+    .map(e => ({ ...e, day: day.turn, loss: Object.values(e.lost || {}).reduce((a, b) => a + b, 0) })))
+  const countries = Object.keys(s.nations)
+    .sort((a, b) => Number(winners.includes(b)) - Number(winners.includes(a)))
+    .map((c) => {
+      const final = stats(s, c)
+      const change = final - stats(frames[0].state, c)
+      const lost = battles.reduce((total, e) => total + (e.lost?.[c] || 0), 0)
+      return `<button data-act="nation" data-key="${c}" class="score-empire" style="--c:${color(c)}">
+        ${crest(c)}<span><strong>${name(c)}${winners.includes(c) ? '<em>胜</em>' : ''}</strong>
+        <small>${esc(modelName(c))}</small></span><b>${final}</b>
+        <span>${change > 0 ? '+' : ''}${change}</span><span>${lost}</span></button>`
+    }).join('')
+  const highlights = battles.sort((a, b) => b.loss - a.loss || b.day - a.day).slice(0, 3).map((e) =>
+    `<button class="score-battle" data-act="event" data-key="${e.day}:${e.at}:battle">
+      <time>${stardate(e.day).slice(5)}</time><span>${esc(s.stars[e.at].name)}</span>
+      <small>损失 ${e.loss} 艘</small><b>▶</b></button>`).join('')
+  return `<div class="settlement">
+    <div class="score-outcome">${territory ? `<b>${totalHeld} <span>/ ${s.stars.length} 星系</span></b>` : ''}<small>${esc(s.result.reason)}</small>
+      <strong>${title}</strong><p>${esc(victoryReason(s, winners))}</p></div>
+    ${daily ? `<h3>达标记录<small>门槛 ${target} 星系</small></h3>${daily}` : ''}
+    <h3 class="score-columns">各国贡献<small>星系</small><small>净增</small><small>损舰</small></h3>
+    ${countries}
+    ${highlights ? `<h3>关键战役<small>按损舰数</small></h3>${highlights}` : ''}
+    <div class="score-links"><button data-open="rank">完整排行</button><button data-open="log">银河战报</button></div>
+  </div>`
 }
 
 // Only events already visible at the selected replay date enter this summary.

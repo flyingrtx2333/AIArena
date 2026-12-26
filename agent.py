@@ -7,7 +7,7 @@ from collections import Counter
 import campaign
 import frontier
 import strategy
-from world import TREATIES, active, alliance, fleet, order_limit, owned, stardate
+from world import TREATIES, active, alliance, alliance_brief, fleet, order_limit, owned, stardate
 
 QUERY_TOOLS = {"inspect_star", "find_route", "preview_orders"}
 MAX_QUERY_ROUNDS = 2
@@ -42,7 +42,7 @@ def system_prompt(phase, modern=True, border=False):
         "请用中文简洁思考（控制在 300 字以内），确定关键决策后立即调用工具提交，不要反复推演、穷举或长篇复述情报。"
     )
     rules = (
-        "核心规则：单独或正式联盟控制目标星系数连续3天，或成为唯一幸存者即胜。只有领土胜利能与正式盟友共享，其余路线胜者独赢。制定可执行的制胜计划。"
+        "单国连续3天控制target_stars星或成为唯一幸存者即胜。联合称霸以victory_rule为准，只有领土胜利可共享，其余路线独赢。制定可执行的制胜计划。"
         "另可连续3天满足任一条件获胜：六项分支科技且连通3星；连通至少1/3星系、日净收入合计≥100且库存≥500；"
         + (
             campaign.DIPLOMACY
@@ -102,7 +102,7 @@ def _empire_state(s, c, mail=None, offers=None, reason="", phase="action"):
         "unverified": [
             r["report"] for r in n.get("rumors", []) if r["turn"] >= s["turn"] - 1
         ],
-        "victory_rule": "单独或正式联盟" if len(s["nations"]) > 2 else "仅单独",
+        "victory_rule": alliance_brief(s, c) or ("单独或正式联盟" if len(s["nations"]) > 2 else "仅单独"),
         "other_empires": others,
         "allies": alliance(s, c) or [],
         "public_alliances": list(s["allies"]),

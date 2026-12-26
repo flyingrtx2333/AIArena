@@ -255,9 +255,26 @@ def finish(s):
     live = [c for c in s["nations"] if active(s, c)]
     counters = {}
     joint = s["allies"] if len(s["nations"]) > 2 else []
+    rule = s.get("joint")
+    if rule:
+        # The signing day is day one. A different set of signatories starts over.
+        rule["since"] = {k: rule["since"].get(k, s["turn"]) for k in joint}
+        rule["ready"] = []
     for k in joint + live:
-        if sum(len(owned(s, c)) for c in k) >= s.get("target", 17):
-            counters[k] = s["streak"].get(k, 0) + 1
+        shared = rule and len(k) > 1
+        target = rule["target"] if shared else s.get("target", 17)
+        if sum(len(owned(s, c)) for c in k) < target:
+            continue
+        if shared:
+            age = s["turn"] - rule["since"][k] + 1
+            if age == rule["wait"]:
+                rule["ready"].append(k)
+                emit(s, "race", f"{k} 盟龄已满，明日可开始联合称霸倒计时", k[0])
+            if age <= rule["wait"]:
+                continue
+        counters[k] = s["streak"].get(k, 0) + 1
+        if shared and counters[k] < 3:
+            emit(s, "race", f"{k} 联合称霸倒计时 · {counters[k]}/3", k[0])
     s["streak"] = counters
     winners = next((k for k, v in counters.items() if v >= 3), "")
     why = "联合称霸" if len(winners) > 1 else "独立称霸"

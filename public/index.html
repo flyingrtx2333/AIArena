@@ -68,6 +68,18 @@
         <button data-open="log" data-icon="book" title="银河战报">战报</button>
         <button data-open="archive" data-icon="archive" title="对局档案">对局</button>
       </nav>
+      <div id="views" role="group" aria-label="星图视角">
+        <select id="broadcast-mode" aria-label="观战模式">
+          <option value="wide">战略全景</option>
+          <option value="auto" selected>自动导播</option>
+          <option value="epic">史诗回放</option>
+        </select>
+        <button data-open="fog" id="vision"></button>
+        <button id="diplo-btn" data-act="diplomacy" data-icon="relations" title="外交关系图">关系</button>
+        <button data-open="atlas" title="星系图鉴" data-icon="atlas">图鉴</button>
+        <button data-open="layers" title="星图图层" data-icon="layers"></button>
+        <button id="camera-toggle" data-icon="focus" title="镜头控制" aria-expanded="false" aria-controls="zoom immersive"></button>
+      </div>
       <div class="tools">
         <button data-open="usage" data-icon="usage" title="AI 调用与用量"></button>
         <button data-act="providers" data-icon="settings" title="模型设置"></button>
@@ -79,30 +91,24 @@
       <button id="result" hidden></button>
       <aside id="rail" aria-label="参战帝国">
         <section class="roster">
-          <div class="rail-head">
-            <h2><svg class="dial" viewBox="0 0 32 32" aria-hidden="true">
-              <circle cx="16" cy="16" r="12" stroke-dasharray="15 4"/>
-              <path d="M16 0L19 13L32 16L19 19L16 32L13 19L0 16L13 13Z" fill="currentColor"/>
-              <circle cx="16" cy="16" r="2" fill="#171b20"/>
-            </svg>帝国态势</h2>
-            <span id="rail-title"></span>
-            <button type="button" class="rail-close" data-icon="collapse" data-act="toggleRail" title="收起侧栏"></button>
-          </div>
-          <div id="territories"></div>
           <div class="columns">
-            <span>参战帝国</span><span id="trail-title">领地走势</span>
+            <button type="button" class="rail-close" data-icon="collapse" data-act="toggleRail" title="收起侧栏"><span id="rail-title"></span></button>
+            <span id="trail-title"></span>
             <button data-sort="stars" title="按控制星系数排列" aria-pressed="false">星系</button>
             <button data-sort="ships" title="按舰艇数排列" aria-pressed="false">舰艇</button>
           </div>
+          <div id="territories"></div>
           <div id="nations"></div>
         </section>
         <section id="updates">
           <div class="rail-head">
-            <button id="front-tab" aria-controls="front" aria-pressed="true">前线动态</button>
+            <button id="front-tab" aria-controls="front" aria-pressed="true">前线</button>
+            <button id="decisions-tab" aria-controls="decisions" aria-pressed="false">决策</button>
             <button id="feed-tab" aria-controls="feed" aria-pressed="false">大事记</button>
             <button data-open="log" title="查看全部战报" data-icon="more"></button>
           </div>
           <div id="front"></div>
+          <div id="decisions" hidden></div>
           <div id="feed" hidden></div>
         </section>
       </aside>
@@ -110,17 +116,6 @@
     </div>
     <div id="broadcast" hidden aria-label="战役动态"></div>
     <button type="button" id="encounter" data-act="news" hidden></button>
-    <div id="views">
-      <select id="broadcast-mode" aria-label="观战模式">
-        <option value="wide">战略全景</option>
-        <option value="auto" selected>自动导播</option>
-        <option value="epic">史诗回放</option>
-      </select>
-      <button data-open="fog" id="vision"></button>
-      <button id="diplo-btn" data-act="diplomacy" data-icon="relations" title="外交关系图">关系</button>
-      <button data-open="atlas" title="星系图鉴" data-icon="atlas">图鉴</button>
-      <button data-open="layers" title="星图图层" data-icon="layers"></button>
-    </div>
     <div id="diplo-legend" hidden></div>
     <div id="zoom">
       <button id="up" data-icon="plus" title="放大"></button>

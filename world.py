@@ -6,6 +6,7 @@ from founding import prepare, roster
 from sectors import layout
 
 IDS = roster(4)
+RULESET = 16
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -62,7 +63,7 @@ def start(seed, config=None):
     width = config.get("width", 6)
     s = {
         "seed": seed,
-        "ruleset": 15,
+        "ruleset": RULESET,
         "turn": 0,
         "serial": 0,
         "stars": layout(seed, len(ids), width),
@@ -94,6 +95,14 @@ def start(seed, config=None):
         for _ in range(5):
             new_ship(s, c, h, "标准", BASE)
     prepare(s, config)
+    if len(ids) > 2:
+        # Persist the thresholds with the match. Older saves share the solo target.
+        s["joint"] = {
+            "target": (4 * len(s["stars"]) + 4) // 5,
+            "wait": 5,
+            "since": {},
+            "ready": [],
+        }
     from frontier import seed_frontiers
 
     seed_frontiers(s, width)
@@ -192,6 +201,24 @@ def alliance(s, c):
     return next((v.replace(c, "") for v in s["allies"] if c in v), None)
 
 
+def alliance_brief(s, c):
+    """Public treaty ages and alerts only, never enemy holdings behind fog."""
+    rule = s.get("joint")
+    if not rule:
+        return ""
+    wait = rule["wait"]
+    lines = [f"正式联盟同成员满{wait}天后合占{rule['target']}星连续3天同胜。"]
+    for group, since in rule["since"].items():
+        age = s["turn"] - since + 1
+        days = s["streak"].get(group, 0)
+        if days or group in rule["ready"]:
+            intent = "守住领地" if c in group else "可联合他国夺其领地阻胜"
+            lines.append(f"{group}已达标{days}/3，剩{3-days}次行动，{intent}。")
+        elif age <= wait:
+            lines.append(f"{group}盟龄{age}/{wait}天。")
+    return "".join(lines)
+
+
 def order_limit(s, c):
     return min(16, 8 + len(owned(s, c)) // 3)
 
@@ -220,6 +247,8 @@ def withdraw(s, c, d, breach=False):
         block = next(g for g in s["allies"] if c in g and d in g)
         s["allies"].remove(block)
         s["streak"].pop(block, None)
+        if rule := s.get("joint"):
+            rule["since"].pop(block, None)
         peers = block.replace(c, "")
         if len(peers) > 1:
             s["allies"].append(peers)

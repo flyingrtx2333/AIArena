@@ -4,6 +4,10 @@ const loss = (e) => sum(e?.lost)
 const mass = (e) => sum(e?.forces)
 const hot = (e) => mass(e) + 2 * loss(e)
 
+export function territoryTarget(s, group) {
+  return group.length > 1 && s.joint ? s.joint.target : s.target || 17
+}
+
 export function campaignAt(frames, day, visible, fog) {
   const s = frames[day].state
   const previous = frames[Math.max(0, day - 1)].state
@@ -136,6 +140,15 @@ export function campaignAt(frames, day, visible, fog) {
 
 export function headline(shot, s, name) {
   const { main: m, goal, count, leader, critical } = shot
+  const ready = s.joint?.ready?.[0]
+  if (!s.result && !count && ready) {
+    return {
+      tag: '联盟预警',
+      title: [...ready].map((c) => name(c)).join(' × '),
+      detail: `盟龄已满 ${s.joint.wait} 天，明日起守住至少 ${s.joint.target} 星系连续 3 天即可称霸`,
+      of: ready[0],
+    }
+  }
   if (!m && !s.result && !count) return null
   const race = !!count && (!s.result || s.result.reason === goal)
   const of = race
@@ -152,7 +165,8 @@ export function headline(shot, s, name) {
     tag = s.result ? '终局' : count === 1 ? '胜利倒计时' : '最后一次行动'
     title = s.result
       ? winner + ' · ' + s.result.reason
-      : (shot.rulers || [leader]).map((c) => name(c)).join(' × ') + ' · ' + goal + ' ' + count + '/3'
+      : (shot.rulers || [leader]).map((c) => name(c)).join(' × ') + ' · ' +
+        (shot.rulers?.length > 1 ? '联合称霸' : goal) + ' ' + count + '/3'
     detail = raceSites
       ? raceSites + (goal === '科技胜利' ? '  ·  晶脉运转' : '  ·  商港连通')
       : m?.claim?.old
@@ -160,6 +174,10 @@ export function headline(shot, s, name) {
         : m?.fight
           ? x + '交火 · 损失 ' + loss(m.fight) + ' 艘'
           : ''
+    if (s.result) detail = '查看终局结算'
+    else if (shot.rulers) {
+      detail = `守住至少 ${territoryTarget(s, shot.rulers)} 个星系，还需 ${3 - count} 天`
+    }
   } else if (m.claim && (m.claim.old || m.star.vein)) {
     tag = m.capital && m.claim.old ? '首都易主' : m.star.vein ? '晶脉争夺' : '领土易主'
     title = name(m.claim.c) + (m.claim.old ? '攻占' : '控制') + x

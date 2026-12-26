@@ -16,6 +16,7 @@ from world import (
     TREATIES,
     active,
     alliance,
+    alliance_brief,
     fleet,
     order_limit,
     owned,
@@ -119,9 +120,12 @@ def interception(s, c, rival, days, *, economy=False):
 def countdown(s, c):
     """The current decision counts as one of the remaining simultaneous resolutions."""
     lines = []
+    joint = s.get("joint")
+    if joint and (joint["ready"] or any(len(k) > 1 for k in s["streak"])):
+        lines.append(alliance_brief(s, c).rstrip("。"))
     if warning := operations.race_warning(s, c):
         lines.append(warning)
-    races = [(key, "领土", v) for key, v in s["streak"].items()]
+    races = [(key, "领土", v) for key, v in s["streak"].items() if not joint or len(key) == 1]
     races.extend(
         (d, kind, v)
         for d, n in s["nations"].items()
@@ -416,6 +420,7 @@ def packet(s, c, reason="", routed=()):
     rows = [
         f"你是{c}国{n.get('nick', '')} 第{s['turn'] + 1}/{s['deadline']}日 {n['doctrine']} 军令≤{order_limit(s, c)}。",
         warning,
+        alliance_brief(s, c) if not warning else "",
         national_brief(s, c) if frontier.commerce(s) else "",
         "开国取2~5字独特中文国名选色" if not s["turn"] else f"原目标{n['plan'][:52]}",
         foreign(s, c),
@@ -610,6 +615,11 @@ def use_dispatch(s, c, target, pace):
     if not target or not s["turn"] or s.get("ruleset", 1) < 10:
         return False
     if s.get("ruleset", 1) >= 12:
+        # An outside empire needs diplomacy and free orders to organise a response.
+        if rule := s.get("joint"):
+            threats = [*rule["ready"], *s["streak"]]
+            if any(len(k) > 1 and c not in k for k in threats):
+                return False
         if pace < 650:
             return True
         guarded = s.get("ruleset", 1) >= 13
@@ -820,6 +830,7 @@ def request(s, c, reason="", *, target=None):
     required = list(props)
     if (
         not s["streak"]
+        and not s.get("joint", {}).get("ready")
         and not any(v.get("progress") for v in s["nations"].values())
         and s["turn"] < s["deadline"] - 3
     ):

@@ -223,6 +223,8 @@ def wake(s, c):
             or (kind in ("mail", "broadcast") and event["c"] != c)
         ):
             return event["text"][:90]
+    if s.get("joint", {}).get("ready"):
+        return "联盟即将启动称霸倒计时"
     if s["streak"] or any(v.get("progress") for v in s["nations"].values()):
         return "胜利倒计时"
     if campaign.recent_races(s, c):

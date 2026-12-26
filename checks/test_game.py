@@ -155,8 +155,60 @@ class EngineTests(unittest.TestCase):
         self.assertIn("AB", s["wars"])
         self.assertNotIn("AB", resolve(s, {"A": ["和 B"], "B": ["和 A"]})["wars"])
 
-    def test_victory(self):
+    def test_alliance_clock_and_territory_are_separate(self):
+        import cabinet
+        from world import alliance_brief
+
+        s = start(42, {"models": dict.fromkeys("ABC", "local"), "width": 7})
+        self.assertEqual((len(s["stars"]), s["target"], s["joint"]["target"]), (22, 15, 18))
+        s["allies"] = ["BC"]
+        for i, star in enumerate(s["stars"]):
+            star["owner"] = "BC"[i % 2] if i < 18 else "A"
+
+        def day():
+            s["turn"] += 1
+            finish(s)
+            return s["streak"].get("BC", 0)
+
+        self.assertEqual([day() for _ in range(5)], [0] * 5)
+        self.assertEqual(s["joint"]["ready"], ["BC"])
+        self.assertIn("联合他国", alliance_brief(s, "A"))
+        self.assertFalse(cabinet.use_dispatch(s, "A", 150000, 400))
+        self.assertEqual([day(), day()], [1, 2])
+        self.assertIn("剩1次行动", cabinet.countdown(s, "A"))
+        self.assertIn("守住", cabinet.countdown(s, "C"))
+        earliest = deepcopy(s)
+        earliest["turn"] += 1
+        finish(earliest)
+        self.assertEqual(earliest["result"], {"winners": "BC", "reason": "联合称霸"})
+        s["stars"][17]["owner"] = "A"
+        self.assertEqual(day(), 0)
+        self.assertIsNone(s["result"])
+        s["stars"][17]["owner"] = "C"
+        self.assertEqual(day(), 1)
+        diplomacy(s, {"B": ["解 C"]}, {})
+        diplomacy(s, {"B": ["盟 C"], "C": ["盟 B"]}, {})
+        self.assertEqual(day(), 0)
+        self.assertEqual(s["joint"]["since"], {"BC": s["turn"]})
+
+    def test_alliance_membership_resets_clock(self):
         s = start(42)
+        s["allies"] = ["AB"]
+        s["turn"] = 2
+        finish(s)
+        s["turn"] = 7
+        s["allies"] = ["ABC"]
+        finish(s)
+        self.assertEqual(s["joint"]["since"], {"ABC": 7})
+        s["turn"] = 8
+        diplomacy(s, {"C": ["解 A"]}, {})
+        finish(s)
+        self.assertEqual(s["joint"]["since"], {"AB": 8})
+
+    def test_legacy_victory(self):
+        s = start(42)
+        s["ruleset"] = 15
+        del s["joint"]
         s["allies"] = ["AB"]
         for x in s["stars"][:17]:
             x["owner"] = "AB"[x["id"] % 2]

@@ -12,7 +12,7 @@ import strategy
 from engine import resolve, visible
 from founding import adopt, opening
 from grammar import spec
-from world import TREATIES, active, alliance, emit, fleet, order_limit, owned, stardate
+from world import TREATIES, active, alliance, alliance_brief, emit, fleet, order_limit, owned, stardate
 
 PHASES = {
     "战役决策": "command",
@@ -29,7 +29,8 @@ def brief(s, c):
     alive = "".join(d for d in s["nations"] if d != c and active(s, d))
     return (
         f"你是{c}国{n.get('nick', '')}，其他国家{alive}。星历{stardate(s['turn'] + 1)}，"
-        f"{'单独或正式联盟' if len(s['nations']) > 2 else '仅单独'}占{s.get('target', 17)}星连续3天即胜。"
+        f"{'单独或正式联盟' if len(s['nations']) > 2 and not s.get('joint') else '单独'}占{s.get('target', 17)}星连续3天即胜。"
+        f"{alliance_brief(s, c)}"
         f"盟友{alliance(s, c) or '无'}，战争{','.join(s['wars']) or '无'}。领土{owned(s, c)}。"
         f"矿能晶库存{n['bank']}。你有{len(fleet(s, c))}艘战舰。上次目标 {n['plan'] or '暂无'}。\n"
         + strategy.history(n)

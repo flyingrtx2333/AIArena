@@ -346,24 +346,20 @@ export function createGalaxy(onSelect, onDrag) {
     ),
   )
   // Recalculate the screen space occupied by floating controls only when their layout changes.
-  const railPanel = document.getElementById('rail')
-  const inspector = document.getElementById('drawer')
-  const controls = ['views', 'zoom', 'diplo-legend', 'result', 'rail-tab', 'broadcast', 'encounter'].map((id) =>
-    document.getElementById(id),
+  const controls = document.querySelectorAll(
+    'header, #nav, #views, #zoom, #immersive, #diplo-legend, #command, #result, #drawer, #broadcast, #encounter, footer',
   )
   let mobileEncounter = false,
-    railWidth = 0,
-    drawerWidth = 0,
     occluded = []
   function measureUI() {
     mobileEncounter = !!document.getElementById('encounter').offsetWidth
-    railWidth = W > 800 && railPanel.offsetWidth ? railPanel.getBoundingClientRect().right + 12 : 0
-    drawerWidth = W > 800 && inspector.offsetWidth ? W - inspector.getBoundingClientRect().left + 12 : 0
-    occluded = controls.filter((el) => el.offsetWidth).map((el) => el.getBoundingClientRect())
+    occluded = Array.from(controls, (el) => el.getBoundingClientRect()).filter((r) => r.width && r.height)
   }
   const observer = new ResizeObserver(measureUI)
-  for (const el of [...controls, railPanel, inspector]) observer.observe(el)
+  for (const el of controls) observer.observe(el)
+  // Short panels leave space for names and fleet markers below their last row.
   const blocked = (x, y, w, h) =>
+    x - w < 4 || x + w > W - 4 || y - h < 6 || y + h > H - 6 ||
     occluded.some(
       (r) => x + w > r.left - 6 && x - w < r.right + 6 && y + h > r.top - 6 && y - h < r.bottom + 6,
     )
@@ -594,7 +590,7 @@ export function createGalaxy(onSelect, onDrag) {
         tag.title = nick + ' · ' + clean
         tag.setAttribute('aria-label', tag.title)
         labels.append(tag)
-        realms.push({ group, tag })
+        realms.push({ group, tag, home: group.find((i) => nodes[i].home) })
       }
     }
     realms.sort((a, b) => b.group.length - a.group.length)
@@ -915,11 +911,9 @@ export function createGalaxy(onSelect, onDrag) {
           (v) =>
             !blocked(x, v, w, h) &&
             !positions.some(([a, b, rr], j) => j !== e.at && Math.abs(a - x) < w + rr && Math.abs(b - v) < h + rr + 5) &&
-            v > 97 &&
-            v < H - 125 &&
             !used.some(([u, vv, l]) => Math.abs(u - x) < l + w && Math.abs(vv - v) < 55),
         )
-        el.hidden = !enabled || !py || x < railWidth + w || x > W - w - drawerWidth
+        el.hidden = !enabled || !py
         if (el.hidden) continue
         const lost = Object.values(e.lost).reduce((a, b) => a + b, 0)
         const info =
@@ -951,38 +945,36 @@ export function createGalaxy(onSelect, onDrag) {
         time,
         (site, p) => project(nodes[site].o.position.clone().addScaledVector(V(...p), 0.052)),
       )
-      const top = W <= 640 ? 110 : 74
-      const left = railWidth,
-        right = W - drawerWidth
-      for (const { group, tag } of realms) {
+      for (const { group, tag, home } of realms) {
         if (!overview) {
           tag.hidden = true
           continue
         }
         const visible = group
           .map((i) => positions[i])
-          .filter(([x, y]) => x > left && x < right && y > top && y < H)
+          .filter(([x, y]) => !blocked(x, y, 0, 0))
         if (!visible.length) {
           tag.hidden = true
           continue
         }
         const cx = visible.reduce((a, p) => a + p[0], 0) / visible.length
         const cy = visible.reduce((a, p) => a + p[1], 0) / visible.length
-        const w = W <= 800 ? 42 : 68,
-          h = W <= 800 ? 18 : 27
+        const capital = positions[home]
+        const w = W <= 800 ? 42 : 78,
+          h = W <= 800 ? 14 : 22
         let best,
           score = Infinity
-        for (const [x, y, r] of visible) {
+        for (const anchor of visible) {
+          const [x, y, r] = anchor
           for (const dy of [-1, 1, -2, 2]) {
-            const px = clamp(x, left + w + 4, right - w - 4),
+            const px = clamp(x, w + 4, W - w - 4),
               py = y + dy * (r + h + 5)
-            if (py < top + h || py > H - h - 100 || blocked(px, py, w, h)) continue
+            if (blocked(px, py, w, h)) continue
+            if (used.some(([a, b, l, hh = 12]) => Math.abs(px - a) < w + l && Math.abs(py - b) < h + hh + 3))
+              continue
             let cost =
               Math.hypot(px - cx, py - cy) * (W <= 800 ? 3 : 1) + Math.abs(dy) * 30 + (dy > 0 ? 5 : 0)
-            if (used.some(([a, b, l]) => Math.abs(px - a) < w + l && Math.abs(py - b) < h * 2 + 3))
-              cost += 5000
-            if ((py < top + 78 && (px < 320 + w || px > W - 130 - w)) || (py > H - 150 && px < 260 + w))
-              cost += 280
+            if (anchor === capital) cost -= 48
             for (const [a, b, l] of positions)
               if (Math.abs(px - a) < w + l && Math.abs(py - b) < h + l) cost += W <= 800 ? 32 : 140
             if (cost < score) {
@@ -991,7 +983,7 @@ export function createGalaxy(onSelect, onDrag) {
             }
           }
         }
-        tag.hidden = !best || score >= 5000
+        tag.hidden = !best
         if (!tag.hidden) {
           used.push([...best, h])
           tag.style.transform =
@@ -1006,8 +998,6 @@ export function createGalaxy(onSelect, onDrag) {
         const contested = battles.some((e) => e.at === i)
         const shift = radius + (i === 0 || contested ? 16 : 6) + height / 2
         const fits = (py) =>
-          py > top + height / 2 &&
-          py < H - 106 &&
           !blocked(x, py, w, height / 2) &&
           !used.some(([xx, yy, ww, hh = 12]) => Math.abs(x - xx) < w + ww && Math.abs(py - yy) < hh + height / 2 + 6) &&
           !positions.some(
@@ -1025,7 +1015,7 @@ export function createGalaxy(onSelect, onDrag) {
         const anchors = [y - shift, y + shift]
         if (i === 0 && W > 800) anchors.push(y - shift - 34, y + shift + 34)
         const named = badges.some(({e,el}) => e.at === i && !el.hidden && !el.classList.contains('satellite'))
-        const py = !named && params.names && show && x > left + w && x < right - w ? anchors.find(fits) : undefined
+        const py = !named && params.names && show ? anchors.find(fits) : undefined
         n.tag.hidden = py === undefined
         if (!n.tag.hidden) {
           used.push([x, py, w])

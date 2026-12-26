@@ -1,6 +1,6 @@
 import { replayId, replayLink, viewing } from './shared/replay.js'
 import { campaignAt, headline } from './director.js'
-import { metrics, leaderboard, recap, seasons } from './reports.js'
+import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
 import { fillHistoryCosts } from './shared/history-costs.js'
 import { modelPlanets } from './system.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
@@ -135,6 +135,8 @@ let status,
   frames = [],
   at = 0,
   fog = '',
+  selectedFog = '',
+  settled = false,
   panel = '',
   arg = '',
   filter = '',
@@ -308,7 +310,8 @@ async function sync(target) {
       at = 0
       stream = true
       replay = false
-      fog = ''
+      selectedFog = fog = ''
+      settled = false
       speed = data.speed
       galaxy.setRate(speed)
       galaxy.home()
@@ -389,11 +392,12 @@ const formatPairs = (list, n = nations()) =>
   (list || [])
     .map((p) => [...p].map((c) => empireName(c, n)).join(' — '))
     .join(' · ') || '无'
+const compactMap = matchMedia('(max-width: 990px)')
 const setRailCollapsed = (collapsed, persist = false) => {
   document.body.classList.toggle('rail-collapsed', collapsed)
   const rt = $('rail-toggle')
   if (rt) rt.setAttribute('aria-pressed', String(!collapsed))
-  if (persist && window.innerWidth > 800) {
+  if (persist && !compactMap.matches) {
     try {
       localStorage.setItem('starorbit.railCollapsed', collapsed ? '1' : '0')
     } catch {}
@@ -401,7 +405,7 @@ const setRailCollapsed = (collapsed, persist = false) => {
 }
 const syncActiveUi = () => {
   $('map-tab').classList.toggle('active', !['rank', 'mail', 'log', 'archive'].includes(panel))
-  document.querySelectorAll('header [data-open], #views [data-open]').forEach((btn) => {
+  document.querySelectorAll('header [data-open]').forEach((btn) => {
     btn.classList.toggle('active', !!panel && btn.dataset.open === panel)
   })
   document.querySelectorAll('#nations .empire-card[data-seat]').forEach((card) => {
@@ -519,15 +523,17 @@ const rank = (e) =>
     'broadcast',
     'build',
   ].indexOf(e.kind)
-function selectUpdates(feed) {
-  $('front-tab').setAttribute('aria-pressed', String(!feed))
-  $('feed-tab').setAttribute('aria-pressed', String(feed))
-  requestAnimationFrame(fitUpdates)
-  $('front').hidden = feed
-  $('feed').hidden = !feed
+const updateTabs = document.querySelectorAll('#updates [aria-controls]')
+let activeUpdates = $('front')
+for (const tab of updateTabs) {
+  tab.onclick = () => {
+    activeUpdates.hidden = true
+    activeUpdates = $(tab.getAttribute('aria-controls'))
+    activeUpdates.hidden = false
+    for (const item of updateTabs) item.setAttribute('aria-pressed', String(item === tab))
+    fitUpdates()
+  }
 }
-$('feed-tab').onclick = () => selectUpdates(true)
-$('front-tab').onclick = () => selectUpdates(false)
 
 const totalForce = (e) =>
   e.kind === 'battle' ? Object.values(e.forces).reduce((a, b) => a + b, 0) : e.num
@@ -536,7 +542,7 @@ const totalForce = (e) =>
 function fitUpdates() {
   const section = $('updates')
   if (!section.offsetWidth) return
-  const list = $('front').hidden ? $('feed') : $('front')
+  const list = activeUpdates
   const command = $('command')
   const available = parseFloat(getComputedStyle(command).maxHeight) -
     (list.getBoundingClientRect().top - command.getBoundingClientRect().top + command.scrollTop) - 10
@@ -628,6 +634,7 @@ for (const button of document.querySelectorAll('#rail [data-sort]')) {
   button.onclick = () => {
     rosterSort = rosterSort === button.dataset.sort ? '' : button.dataset.sort
     orderRoster()
+    showThoughts()
   }
 }
 
@@ -644,7 +651,8 @@ function renderRoster(s) {
   const unclaimed = s.stars.length - rows.reduce((sum, r) => sum + r.count, 0)
   $('rail-title').textContent = ids.length + ' 国 · ' + s.stars.length + ' 星系'
   const trailLabel = fog ? '可见领地' : '领地走势'
-  $('trail-title').textContent = trailLabel
+  $('trail-title').textContent = fog ? '可见' : '走势'
+  $('trail-title').title = trailLabel
   $('territories').innerHTML =
     rows
       .map(({ c, count }) =>
@@ -672,7 +680,7 @@ function renderRoster(s) {
         ${preview}
         <b aria-label="${count} 星系" title="星系数与当日净变化">${count}${change(series.length>1 ? count-series.at(-2) : 0)}</b>
         <span class="force" aria-label="${ships === null ? '舰艇数未知' : ships + ' 艘舰艇'}">${ships ?? '—'}${ships === null ? '' : change(delta)}</span>
-      </button><div class="rail-thought" data-seat-thought="${c}"></div>
+      </button>
     </div>`
     })
     .join('')
@@ -705,21 +713,23 @@ function renderObjective(s) {
   const el = $('result')
   const winners = (keys) => [...keys].map((c) => empireName(c)).join(' × ')
   const remaining = v => v === 2 ? ' · 剩最后一次行动' : ' · 还需保持 ' + (3 - v) + ' 天'
+  const ready = s.joint?.ready || []
   const text = s.result
-    ? (winners(s.result.winners || '') || '平局') + ' · ' + s.result.reason + (s.result.reason==='外交胜利' && !s.ruleset ? '（旧规则）' : '')
+    ? (winners(s.result.winners || '') || '平局') + ' · ' + s.result.reason + '  ›'
     : Object.entries(s.streak)
-        .map(([k, v]) => winners(k) + '　统治' + remaining(v))
+        .map(([k, v]) => winners(k) + (k.length > 1 ? ' 联合称霸' : ' 独立称霸') + remaining(v))
+        .concat(ready.map(k => winners(k) + ' · 明日可启动联合称霸倒计时'))
         .concat(ids.flatMap((c) => Object.entries(s.nations[c].progress || {})
           .map(([name, count]) => winners(c) + '　' + name + remaining(count))))
         .join(' · ')
   const reversal = turningPoints(at).find(e => e.kind === 'reversal')
   const headline = text || (reversal ? displayEvent(reversal) : '')
   el.hidden = !headline
-  const races = Object.keys(s.streak).length + Object.values(s.nations).reduce((sum,n) => sum + Object.keys(n.progress || {}).length,0)
+  const races = ready.length + Object.keys(s.streak).length + Object.values(s.nations).reduce((sum,n) => sum + Object.keys(n.progress || {}).length,0)
   el.classList.toggle('echo', !!s.result || races === 1)
   el.title = headline
   el.textContent = headline
-  el.dataset.open = s.result ? 'rank' : !text && reversal ? 'log' : 'rules'
+  el.dataset.open = s.result ? 'settlement' : !text && reversal ? 'log' : 'rules'
 }
 
 // The event histogram and tooltip share the current observer's visibility.
@@ -754,6 +764,7 @@ $('scrub').onpointerleave = () => {
 }
 
 function toggleInterface() {
+  cameraToggle.ariaExpanded = 'false'
   const hidden = document.body.classList.toggle('immersive')
   const btn = $('immersive')
   btn.innerHTML = icon(hidden ? 'shrink' : 'expand')
@@ -762,6 +773,15 @@ function toggleInterface() {
   btn.setAttribute('aria-pressed', String(hidden))
 }
 $('immersive').onclick = toggleInterface
+const cameraToggle = $('camera-toggle')
+cameraToggle.onclick = () => {
+  cameraToggle.ariaExpanded = String(cameraToggle.ariaExpanded !== 'true')
+}
+document.addEventListener('pointerdown', e => {
+  if (cameraToggle.ariaExpanded === 'true' && !e.target.closest('#camera-toggle, #zoom, #immersive')) {
+    cameraToggle.ariaExpanded = 'false'
+  }
+})
 
 function broadcast(s, shot) {
   const encounter = $('encounter')
@@ -780,9 +800,10 @@ function broadcast(s, shot) {
   box.hidden=!title
   if(!title){box.replaceChildren();return}
   const {main,second}=shot
-  const result=!!(s.result||shot.count)
+  const result=!!(s.result||shot.count||s.joint?.ready.length)
   const focus=result?shot.critical.at(-1)??main?.at:main?.at
-  const target=focus!=null?'data-act="news" data-key="'+focus+'"':'data-open="rank"'
+  const target=s.result?'data-open="settlement"':result && !shot.critical.length?'data-open="rules"':
+    focus!=null?'data-act="news" data-key="'+focus+'"':'data-open="rank"'
   const side=second && !s.result && (second.fight || (!result && second.claim?.old))
   const race=shot.count && !s.result
   const meter=race ? '<span class="race-steps" aria-hidden="true">'+[1,2,3].map(i=>'<i class="'+(i<=shot.count?'won':'')+'"></i>').join('')+'</span>' : ''
@@ -790,12 +811,14 @@ function broadcast(s, shot) {
     '<span class="duelist" style="--c:'+color(c)+'">'+crest(c)+esc(empireName(c))+' <b>'+second.fight.forces[c]+'</b></span>').join('') : ''
   const rec=main?.record
   const before=rec?.dates.filter(i=>i<at).at(-1)
+  const heading = esc(title.title)
+  const headlineText = result ? heading.replace(/ · ([^·]+)$/, ' <span class="outcome-label">$1</span>') : heading
   box.style.setProperty('--signal',color(title.of))
   box.innerHTML=`
     <button class="headline" ${target}>
       <span class="signal">${title.of?crest(title.of):icon('atlas')}</span>
       <span class="bulletin"><span class="kicker">${esc(title.tag)}<i></i>第 ${at} 日</span>
-      <strong>${esc(title.title)}</strong>${meter}
+      <strong>${headlineText}</strong>${meter}
       ${title.detail?'<span class="subtitle">'+esc(title.detail)+'</span>':''}</span>
     </button>
     ${!result && before ?'<button class="prior" data-act="prior" data-key="'+before+':'+main.at+'" title="回看前一次交锋">'+icon('prev')+' 第 '+before+' 日</button>':''}
@@ -818,8 +841,14 @@ $('broadcast-mode').onchange=e=>mode(e.target.value)
 
 function render(animate = true) {
   if (!frames.length) return
-  const s = state(),
-    n = s.nations,
+  const s = state()
+  const justEnded = !!s.result && !settled
+  settled = !!s.result
+  // Only the result frame is omniscient. Scrubbing back restores the selected empire.
+  fog = settled ? '' : selectedFog
+  if (!settled && panel === 'settlement') close()
+  if (justEnded && panel === 'fog') close()
+  const n = s.nations,
     events = s.events.filter((e) => visible(s, e))
   ids = Object.keys(n)
   document.body.classList.toggle('crowded', ids.length >= 6)
@@ -851,12 +880,14 @@ function render(animate = true) {
   renderContacts(s, events)
   renderActivity()
   showThoughts()
+  $('vision').disabled = settled
+  $('vision').title = settled ? '终局已公开全部领土' : '切换观战视角'
   $('vision').innerHTML =
     icon('eye') +
     '<span>' +
     esc(fog ? label(fog) : '全知视角') +
     '</span>' +
-    icon('chevron')
+    (settled ? '' : icon('chevron'))
   const recent = history()
     .filter((e) => !['invalid', 'scan', 'offer'].includes(e.kind))
     .slice(0, 80)
@@ -873,7 +904,7 @@ function render(animate = true) {
           '" data-act="news" data-key="' +
           (e.at ?? e.kind) +
           '"><small>' +
-          stardate(e.turn) +
+          stardate(e.turn).slice(5) +
           '</small><span>' +
           esc(displayEvent(e)) +
           '</span></button>',
@@ -884,7 +915,8 @@ function render(animate = true) {
       ' 国启航</span></button>'
   renderObjective(s)
   fitUpdates()
-  if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()
+  if (justEnded && !panel && !document.body.classList.contains('immersive')) open('settlement')
+  else if (panel && !['new', 'providers', 'rules', 'layers'].includes(panel)) drawPanel()
   syncActiveUi()
   renderLegend()
   transport()
@@ -1265,10 +1297,10 @@ function empire(c) {
         action('providers', '模型总设置', '', 'row')
       : '') +
     (live() && status.opening ? info('外交已保存，尚未完成军令结算。') : '') +
-    section('战略目标') +
+    '<h3>战略目标' + action('thought', '决策记录 ›', c) + '</h3>' +
     '<p>' +
     esc(resolveNames(n.plan) || '等待首次决策') +
-    '</p>' + action('thought', '查看决策记录', c, 'decision-link')
+    '</p>'
   if (t) {
     if (t.preflight)
       html += row('军令预检', t.repaired ? '修订通过' : t.kept_valid ? '修订未通过，仅保留有效军令' : '修订未通过，保留原令') + info(resolveNames(t.preflight))
@@ -1734,27 +1766,34 @@ function renderCommandCards(response, limit = 4) {
   )
 }
 function showThoughts() {
-  document.querySelectorAll('#nations .rail-thought[data-seat-thought]').forEach((slot) => {
-    const c = slot.dataset.seatThought
+  const rows = []
+  for (const card of $('nations').children) {
+    const c = card.dataset.seat
     const n = nations()[c]
     const r = seatThoughts(c)[0]
     const t = frame().trace?.[c]
     if ((fog && fog !== c) || (!t && !r && !n.plan)) {
-      slot.innerHTML = ''
-      return
+      delete card.dataset.decision
+      continue
     }
     const cls = r?.active ? 'live' : r?.failed ? 'err' : 'done'
+    card.dataset.decision = cls
     const phase = r?.active ? '决策中' : r?.failed ? '中断' : t?.executed || t?.scheduled ? '预令' : t?.replan ? '重议' : t?.command?.diagnostics?.dispatch ? '军令' : '决策'
     const summary =
       (n.rationale?.day === at && n.rationale.text) ||
       (t?.command?.diagnostics?.dispatch && t.orders?.length ? parseCommands(t.orders.join('\n')).map(({tag,text}) => tag === '待命' ? text : tag+' '+text).join(' · ') : '') ||
       n.plan ||
       (t?.orders?.length ? t.orders.length + ' 条军令' : '等待决策')
-    slot.innerHTML =
-      `<button type="button" class="rt-btn ${cls}" data-act="thought" data-key="${c}" title="${esc(resolveNames(summary))}">` +
-      `<span class="rt-phase">${r?.active ? rtIcons.spin : ''}${phase}</span>` +
-      `<span class="rt-text">${esc(resolveNames(summary))}</span>${icon('chevron')}</button>`
-  })
+    const text = esc(resolveNames(summary))
+    rows.push(
+      `<button type="button" class="rt-btn ${cls}" style="--c:${color(c)}" data-act="thought" data-key="${c}" title="${text}">
+        <strong>${crest(c)}${esc(empireName(c))}</strong>
+        <span class="rt-phase">${r?.active ? rtIcons.spin : ''}${phase}</span>
+        ${icon('more')}<span class="rt-text">${text}</span></button>`
+    )
+  }
+  $('decisions').innerHTML = rows.join('') || '<p class="quiet">暂无可见决策</p>'
+  if (activeUpdates === $('decisions')) fitUpdates()
 }
 // Counterfactuals never replace the recorded frames, even while a request is pending.
 function branchControls(c, failed) {
@@ -2683,14 +2722,10 @@ function mapOptions(count, width) {
 }
 function mapGoal(count, width) {
   const total = count * width + 1
-  return (
-    (count === 2 ? '单独' : '单独或结盟') +
-    '控制 ' +
-    Math.ceil((total * 2) / 3) +
-    ' / ' +
-    total +
-    ' 星系，连续 3 天胜出'
-  )
+  const solo = `连续 3 天控制 ${Math.ceil(total * 2 / 3)} / ${total} 星系`
+  if (count === 2) return '单国' + solo
+  if (!(status.ruleset >= 16)) return '单国或正式联盟' + solo
+  return '单国' + solo + `。\n联盟满 5 天后连续 3 天控制 ${Math.ceil(total * 4 / 5)} / ${total} 星系。`
 }
 function budgetOptions(value) {
   return [100000,150000,200000].map((n,i)=>'<option value="'+n+'" '+(value===n?'selected':'')+'>'+['经济','均衡','高配'][i]+' · '+n/10000+' 万 Token</option>').join('')
@@ -2700,10 +2735,9 @@ function newGame() {
     width = draft?.width ?? 6,
     defaultModel = Object.keys(status.models)[0] || ''
   return (
-    action('demo', '快速观战 · 四国对战（本地电脑）', '', 'primary') +
-    section('模型对战') +
-    action('providers', '模型设置 · API Key   ›') +
-    '<label class="row">帝国数量<select id="count">' +
+    '<div class="setup-fields">' +
+    '<button class="quick-match" data-act="demo">' + icon('play') + '快速观战<span>本机四国对战</span></button>' +
+    '<div class="setup-map"><label class="row">帝国数量<select id="count">' +
     seats
       .slice(1)
       .map((_, i) => '<option ' + (count === i + 2 ? 'selected' : '') + '>' + (i + 2) + '</option>')
@@ -2711,11 +2745,11 @@ function newGame() {
     '</select></label>' +
     '<label class="row">地图大小<select id="width">' +
     mapOptions(count, width) +
-    '</select></label>' +
+    '</select></label></div>' +
     '<p class="hint" id="goal">' +
     mapGoal(count, width) +
     '</p>' +
-    section('参赛帝国') +
+    '<h3>参赛帝国' + action('providers', '模型设置 ›') + '</h3>' +
     seats
       .map((c, i) => {
         const val = draft?.models?.[c] && status.models[draft.models[c]] ? draft.models[c] : defaultModel
@@ -2769,8 +2803,9 @@ function newGame() {
       : Object.keys(status.models).length === 1 && status.models.local
         ? info('本机可用 Qwen3 1.7B。可添加云模型。')
         : '') +
-    '<button id="startGame" data-act="start" class="primary">开始对局</button>' +
-    info('当前对局自动存档，当日结算完成后切换。')
+    '</div><div class="setup-actions">' +
+    (status.matches.some(m => m.id === status.id && !m.result) ? info('当前对局自动存档，当日结算完成后切换。') : '') +
+    '<button id="startGame" data-act="start" class="primary">开始对局</button></div>'
   )
 }
 function renderLegend() {
@@ -2826,6 +2861,10 @@ function drawPanel() {
     html = newGame()
   }
   $('drawer').dataset.panel = panel
+  if (panel === 'settlement' && state().result) {
+    title = '终局结算 · ' + stardate(at)
+    html = settlement({ frames: frames.slice(0, at + 1), stats, color, crest, empireName, modelName: seatModelName, stardate, esc })
+  }
   if (panel === 'rank') {
     title = '帝国排行榜 · ' + stardate(at)
     html = leaderboard({
@@ -2841,6 +2880,7 @@ function drawPanel() {
       history: fog ? [] : frames.slice(Math.max(0, at - 29), at + 1),
       stardate,
     })
+    if (state().result) html = '<button class="decision-link" data-open="settlement">查看终局结算</button>' + html
   }
   if (panel === 'usage') {
     title = 'AI 调用与用量'
@@ -2934,12 +2974,13 @@ function drawPanel() {
     html =
       section('胜利条件') +
       '<p>' +
-      (ids.length === 2 ? '一国' : '一国或正式联盟') +
+      (ids.length === 2 || state().joint ? '单国' : '本局旧规则下，单国或正式联盟') +
       '连续 3 天控制至少 ' +
       (state().target || 17) +
       ' / ' +
       state().stars.length +
       ' 个星系即可称霸。失去全部领地即覆灭，最后存活者直接胜出。</p>' +
+      (state().joint ? `<p>正式联盟成员不变满 ${state().joint.wait} 天后，连续 3 天合计控制至少 ${state().joint.target} / ${state().stars.length} 个星系（80% 向上取整）即可联合称霸。换成员重算盟龄，领土不足只重置连续天数。</p>` : '') +
       (state().deadline ? '<p>第 36 日仍未决出胜负，影响力最高的帝国胜出，并列则平局。每颗连通星系计 4 分，运转晶脉另加 4 分，每项分支科技计 2 分，每位有效伙伴计 3 分。</p>' :
         '<p>2200.02.01 起进入加时，连续 10 天无交火、领土和联盟变动、统治进展则平局。</p>') +
       (state().council ? '<p>以下条件任一保持 3 天也可获胜。科技需要六项分支并连通三颗星' + (state().deadline ? '，其中须有两处运转晶脉。每日限研究一项分支科技。晶脉每日额外产三晶，遭间谍破坏会停产三天' : '') + '。经济需要连通至少三分之一的星系、每日净收入合计达 100、库存合计达 500。</p>' + (state().ruleset>=2 ? '<p>外交胜利要求至少三国存续，本国未参战，有效伙伴覆盖开局其他帝国的三分之二且独占第一，连续保持三天。条约有效期内，近十天需有两天互换不同物品，双方每次至少交付八矿、八能、三晶之一，或星系、舰艇、蓝图。解约清零。议会仅决定政策。</p><p>舰队保障规模为六艘加每座连通星系三艘，航母科技再加四艘。超编加收维护费，连续两日缺能会退役部分超编舰。</p>' : '<p>旧版规则 · 至少三国存续时，连续三天获过半数推举者独胜。</p>') : '') +
@@ -2962,6 +3003,7 @@ function drawPanel() {
     star: 'atlas',
     nation: 'shield',
     rank: 'rank',
+    settlement: 'rank',
     log: 'book',
     mail: 'mail',
     archive: 'archive',
@@ -3323,7 +3365,7 @@ document.addEventListener('click', async (e) => {
     open('star', +key)
   }
   if (act === 'fog') {
-    fog = key
+    selectedFog = key
     close()
     render(false)
   }
@@ -3442,6 +3484,11 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (document.body.classList.contains('immersive')) return toggleInterface()
+    if (cameraToggle.ariaExpanded === 'true' && cameraToggle.offsetWidth) {
+      cameraToggle.ariaExpanded = 'false'
+      cameraToggle.focus()
+      return
+    }
     if (panel) close()
     else $('home').click()
     return
@@ -3471,15 +3518,15 @@ setInterval(() => {
 }, 100)
 const query = new URLSearchParams(location.search)
 follow(true)
-if (window.innerWidth <= 800) {
-  setRailCollapsed(true, false)
-} else {
-  let saved = false
+function fitMapRail() {
+  let collapsed = compactMap.matches
   try {
-    saved = localStorage.getItem('starorbit.railCollapsed') === '1'
+    collapsed ||= localStorage.getItem('starorbit.railCollapsed') === '1'
   } catch {}
-  setRailCollapsed(saved, false)
+  setRailCollapsed(collapsed)
 }
+fitMapRail()
+compactMap.addEventListener('change', fitMapRail)
 await sync(Number(query.get('match')) || undefined)
 if (frame() && query.has('usage')) open('usage')
 if (frame() && query.has('new') && !status.spectator) open('new')

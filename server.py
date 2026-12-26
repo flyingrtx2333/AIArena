@@ -26,7 +26,7 @@ from games.tank import runner as tank_runner
 from games.tetris import runner as tetris_runner
 from games.junqi import practice as junqi_practice, runner as junqi_runner
 from provider import MODELS, ROOT, Inference
-from world import IDS
+from world import IDS, RULESET
 
 PORT = int(os.environ.get("ORBIT_PORT", "8770"))
 HOST = f"127.0.0.1:{PORT}"
@@ -506,6 +506,7 @@ class HTTP(BaseHTTPRequestHandler):
             with lock:
                 data = dict(
                     status,
+                    ruleset=RULESET,
                     id=archive.active_id(),
                     matches=archive.listing(),
                     models=MODELS.copy(),

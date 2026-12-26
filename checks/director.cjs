@@ -12,6 +12,22 @@ const fight = {
   forces: { A: 1, B: 20 },
   lost: { A: 1, B: 0 },
 }
+test('joint alerts use the archived threshold without divulging opponents’ holdings', async () => {
+  const { campaignAt, headline, territoryTarget } = await director
+  const frames = [snapshot(0), snapshot(1)]
+  const s = frames[1].state
+  s.target = 15
+  s.joint = { wait: 5, target: 18, ready: ['AB'] }
+  const report = () => headline(campaignAt(frames, 1, show, 'A'), s, c => c === 'A' ? '星澜' : '苍穹盟')
+  assert.equal(territoryTarget(s, 'A'), 15)
+  assert.match(report().detail, /满 5 天.*18 星系/)
+  s.joint.ready = []
+  s.streak.AB = 2
+  assert.match(report().title, /星澜 × 苍穹盟.*联合称霸 2\/3/)
+  assert.match(report().detail, /18 个星系，还需 1 天/)
+  delete s.joint
+  assert.match(report().detail, /15 个星系/)
+})
 const capture = { kind: 'claim', at: 2, c: 'A', old: 'B' }
 const snapshot = (turn, events = []) => ({
   state: {

@@ -7,7 +7,7 @@ import campaign
 import frontier
 import strategy
 from engine import visible
-from world import BASE, active, alliance, fleet, order_limit, owned, pact, pair
+from world import BASE, active, alliance, alliance_brief, fleet, order_limit, owned, pact, pair
 
 
 def decisive(s):
@@ -812,6 +812,8 @@ def briefing(s, c, choices, tomorrow, weak, risks, shield, mines, ports, quota, 
     strategic = s.get("ruleset", 1) >= 15
     role = f"{c}国争胜" if strategic else f"只为{c}国获胜"
     rows = [f"{role} {s['turn'] + 1}/{s['deadline']}日 同时行动"]
+    if s.get("joint") and s["allies"]:
+        rows.append(alliance_brief(s, c))
     if strategic:
         for e in s["events"]:
             if e["kind"] == "pact" and c in (e["c"], e.get("other")) and visible(s, c, e):
