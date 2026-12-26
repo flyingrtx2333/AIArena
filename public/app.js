@@ -1,5 +1,6 @@
 import { campaignAt, headline } from './director.js'
 import { metrics, leaderboard, recap, seasons } from './reports.js'
+import { fillHistoryCosts } from './shared/history-costs.js'
 import { modelPlanets } from './system.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
 import { BRAND_SVGS, matchModelBrand, brandSvg } from './logos.js'
@@ -2886,6 +2887,7 @@ function drawPanel() {
             ' 次调用　' +
             fmt(m.usage?.tokens) +
             ' Tokens' +
+            ' · 预估 <b data-match-cost="' + m.id + '">…</b>' +
             (m.usage?.missing ? ' · 部分未知' : '') +
             '</small><div class="tabs">' +
             action('watch', '观战', m.id) +
@@ -2967,6 +2969,7 @@ function drawPanel() {
   if (glyph) headingEl.insertAdjacentHTML('afterbegin', icon(glyph))
   headingEl.title = title
   $('body').innerHTML = html
+  if (panel === 'archive') fillHistoryCosts($('body'), 'starorbit', status.matches)
   if($('adjust-budget'))$('adjust-budget').onchange=async e=>{
     await control('budget',{targetTokens:+e.target.value})
     if(panel==='usage')drawPanel()

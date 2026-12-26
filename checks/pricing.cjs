@@ -1,0 +1,113 @@
+const assert = require('node:assert/strict')
+const { test } = require('node:test')
+const { charge, estimate, rateFor, costLabel, usdCny } = require('../public/shared/pricing.js')
+const { historyCosts } = require('../public/shared/history-costs.js')
+
+const terra = 'openai|gpt-6.1-terra'
+const hy = 'flyingrtx|tencent_tokenhub:hy4-flash'
+const at = t => Date.parse(t + '+08:00') / 1000
+const near = (n, expected) => assert.ok(Math.abs(n - expected) < 1e-10, n + ' vs ' + expected)
+
+test('match 9: apply cache discount before combining currencies', () => {
+  const cost = estimate([
+    { model: terra, input_tokens: 14840, output_tokens: 953, cached_tokens: 0 },
+    { model: hy, input_tokens: 15081, output_tokens: 863, cached_tokens: 3904 },
+  ])
+  near(cost.USD, 0.019605)
+  near(cost.CNY, 0.00739258)
+  near(cost.USD * usdCny + cost.CNY, 0.138753922)
+  assert.equal(costLabel(cost), '¥0.1388')
+})
+
+test('match 12: reasoning is already included, and billed fallback usage counts', () => {
+  const cost = estimate([
+    { model: 'flyingrtx|tencent_tokenhub:glm-5.4', input: 12732, output: 8022, cached: 64, reasoning_tokens: 6956, failed: 'fallback' },
+    { model: 'openai|gpt-6-luna', input: 12091, output: 1379, cached: 0 },
+  ])
+  near(cost.CNY, 0.326088)
+  near(cost.USD, 0.0018986)
+  assert.equal(costLabel(cost), '¥0.3388')
+})
+
+test('match a provider and exact ID, never charge a different gateway by suffix', () => {
+  assert.deepEqual(rateFor('gemini|models/gemini-3.5-flash-lite').rates, [0.3, 0.03, 2.5])
+  assert.equal(rateFor('flyingrtx|unknown:hy4-flash'), null)
+  assert.equal(rateFor('bailian|glm-5.4'), null)
+  assert.equal(rateFor('openrouter|openai/gpt-6.1-terra'), null)
+  assert.equal(rateFor('openai|gpt-6.1-terra-mock'), null)
+  assert.equal(rateFor('tencent-intl|glm-5.4'), null)
+  assert.equal(costLabel(estimate([{model:'local'}, {model:'lan-3070ti|x'}])), '¥0.00')
+  assert.equal(costLabel(estimate([{model:hy}, {model:'local'}])), '缺用量')
+  assert.equal(costLabel(estimate([{model:'other|x'}])), '缺单价')
+  assert.equal(charge({model:terra,input:1,output:0,cached:2}).cost.missing, 1)
+  const mixed = estimate([{model:terra,input:200,output:12},{model:hy}])
+  assert.equal(mixed.noCacheInfo, 1)
+  assert.equal(mixed.missing, 1)
+  assert.ok(costLabel(mixed).endsWith('*'))
+})
+
+test('charge by request time, upstream, promo expiry and single-request length', () => {
+  const ali = 'flyingrtx|dashscope:deepseek-v4.1-flash-1214'
+  const tx = 'flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1017'
+  for (const [time, price] of [['08:59',1],['09:00',2],['12:00',1],['14:00',2],['18:00',1]]) {
+    for (const route of [ali,tx]) assert.equal(rateFor(route, at('2026-12-25T' + time)).rates[0], price)
+  }
+  assert.equal(rateFor(ali, at('2026-12-26T10:00')).tier, '空闲')
+  assert.equal(rateFor(ali, at('2027-01-01T10:00')).tier, '空闲')
+  assert.equal(rateFor(tx, at('2027-01-01T10:00')).tier, '高峰')
+  assert.equal(rateFor('tencent|hy4', at('2026-12-31T23:59')).rates[0], 3)
+  assert.equal(rateFor('tencent|hy4', at('2027-01-01T00:00')).rates[0], 6)
+  assert.equal(rateFor('gemini|gemini-3.8-flash', at('2027-01-02T00:00')).rates[0], 1.5)
+  assert.deepEqual(rateFor(terra, null, 272000).rates, [1,0.05,5])
+  assert.deepEqual(rateFor(terra, null, 272001).rates, [2,0.1,7.5])
+})
+
+test('volcengine doubao/deepseek, bailian qwen4 and tencent kimi-k3.1-pro rates', () => {
+  const pro20 = 'flyingrtx|volcengine_ark:doubao-seed-2-0-pro-260215'
+  assert.deepEqual(rateFor(pro20, at('2026-12-26T12:00'), 1000).rates, [3.2, 0.64, 16])
+  assert.deepEqual(rateFor(pro20, at('2026-12-26T12:00'), 32001).rates, [4.8, 0.96, 24])
+  assert.deepEqual(rateFor(pro20, at('2026-12-26T12:00'), 128001).rates, [9.6, 1.92, 48])
+  assert.deepEqual(rateFor('flyingrtx|volcengine_ark:doubao-seed-2-1-pro-260628').rates, [6, 1.2, 30])
+  assert.deepEqual(rateFor('flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-261215').rates, [3, 0.15, 15])
+  assert.deepEqual(rateFor('flyingrtx|dashscope:qwen4-35b-a3b').rates, [0.4, 0.008, 2.4])
+  assert.deepEqual(rateFor('flyingrtx|tencent_tokenhub:kimi-k3.1-pro').rates, [13, 1.3, 68])
+  const arkDs1017 = 'flyingrtx|volcengine_ark:deepseek-v4-1-flash-261017'
+  const arkDs1214 = 'flyingrtx|volcengine_ark:deepseek-v4-1-flash-261214'
+  assert.deepEqual(rateFor(arkDs1017, at('2026-12-25T10:00')).rates, [2, 0.04, 8])
+  assert.deepEqual(rateFor(arkDs1214, at('2026-12-26T10:00')).rates, [1, 0.02, 4])
+  assert.equal(rateFor(arkDs1214, at('2027-01-01T10:00')).tier, '空闲')
+})
+
+test('history: per-call models, cache isolation and re-fetch after a new call', async t => {
+  const rows = [{model:hy,input:200,output:20},{model:terra,input:200,output:20}]
+  const request = t.mock.method(global, 'fetch', async () => ({ok:true,json:async()=>({by_match:{1:rows}})}))
+  const matches = [{id:1,usage:{count:2}}]
+  const first = await historyCosts('tetris', matches)
+  assert.deepEqual(first.get(1), estimate(rows))
+  await historyCosts('tetris', matches)
+  assert.equal(request.mock.callCount(), 1)
+  await historyCosts('tank', matches)
+  rows.push({model:terra,input:50,output:10})
+  matches[0].usage.count++
+  assert.deepEqual((await historyCosts('tank', matches)).get(1), estimate(rows))
+  assert.equal(request.mock.callCount(), 3)
+})
+
+test('legacy history reads stay separate, failed reads can retry, active data is reused', async t => {
+  const call = {model:terra, input:100, output:20}
+  const matches = [21,22,23].map(id => ({id, usage:{count:1}}))
+  const ids = []
+  t.mock.method(global, 'fetch', async path => {
+    const id = Number(new URL(path, 'http://localhost').searchParams.get('id'))
+    ids.push(id)
+    if (id === 23 && ids.length === 2) throw Error('offline')
+    return {ok:true, json:async () => ({rows:[{...call, input:id}]})}
+  })
+  const first = await historyCosts('mafia', matches, matches[0], [call])
+  assert.deepEqual(first.get(21), estimate([call]))
+  assert.deepEqual(first.get(22), estimate([{...call, input:22}]))
+  assert.equal(costLabel(first.get(23)), '读取失败')
+  const retry = await historyCosts('mafia', matches)
+  assert.deepEqual(retry.get(23), estimate([{...call, input:23}]))
+  assert.deepEqual(ids, [22,23,23])
+})

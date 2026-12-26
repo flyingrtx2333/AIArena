@@ -1,8 +1,11 @@
+import { estimate, charge, costLabel, costNote, usdCny, reviewed } from './shared/pricing.js'
+
 function diagnostic(r, info) {
   const d = r.diagnostics
-  if (!d?.budget) return ''
-  return info([d.style, d.quick ? '快决' : d.mode, d.mode === 'on' && d.effort,
-    '上限 ' + d.budget, d.finish, d.category].filter(Boolean).join(' · '))
+  const parts = d?.budget ? [d.style, d.quick ? '快决' : d.mode, d.mode === 'on' && d.effort,
+    '上限 ' + d.budget, d.finish, d.category] : []
+  parts.unshift('本次预估 ' + costLabel(charge(r).cost, 6))
+  return info(parts.filter(Boolean).join(' · '))
 }
 
 export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosenTurn, phase, callCount }, {
@@ -37,9 +40,12 @@ export function metrics({ callRows, fog, scope, frames, ids, mid, status, chosen
   const failed = all.filter(r => r.failed).length
   const cached = sum(all, 'cached')
   const inputSum = sum(all, 'input')
+  const cost = estimate(all)
   return `<section class="meter">
  <div class="headline"><span>对局 #${mid}　/　${scope ? esc(label(scope)) : '全局'} · Tokens</span><b>${fmt(total(all))}</b></div>
  <div class="numbers"><div>输入<strong>${fmt(inputSum)}</strong></div><div>输出<strong>${fmt(sum(all, 'output'))}</strong></div><div>调用次数<strong>${fmt(all.length)}</strong></div></div>
+ ${row('预估费用 · 人民币', callCount < 0 ? '加载中…' : costLabel(cost))}
+ ${all.length ? info([`公开单价 ${reviewed}`, cost.USD && `美元折算 ${usdCny}`, costNote(cost), cost.noCacheInfo && '未报缓存按普通输入计'].filter(Boolean).join(' · ')) : ''}
  ${cached > 0 ? row('前缀缓存命中', `${fmt(cached)}（${inputSum ? Math.round((100 * cached) / inputSum) : 0}%）`) : ''}
  ${failed ? row('失败请求', failed + ' / ' + all.length) : ''}
  ${fixes.length ? row('军令纠错通过', fixes.filter(t => t.repaired).length + ' / ' + fixes.length + ' 国次') : ''}

@@ -1,5 +1,6 @@
 import { replayLink } from './replay.js'
 import { escHtml, modelLogoSvg, shortModelName } from './providers-modal.js'
+import { fillHistoryCosts } from './history-costs.js'
 
 const paths = {
   trophy: 'M7 3h10v6a5 5 0 0 1-10 0zM7 5H3v2a5 5 0 0 0 5 5M17 5h4v2a5 5 0 0 1-5 5M12 14v5m-4 2h8',
@@ -142,6 +143,7 @@ export function createMatchHistory({ game, colors, status, act }) {
         <div class="mh-turn">${progress}<small> / ${max}</small>${!m.winner ? `<em>${escHtml(result)}</em>` : ''}</div>
         <div class="mh-tokens">
           <span>${m.usage?.tokens ? m.usage.tokens.toLocaleString() : '—'}</span>
+          <b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用">…</b>
           ${warning ? `<small>${warning}</small>` : ''}
         </div>
         <div class="mh-actions">
@@ -181,12 +183,13 @@ export function createMatchHistory({ game, colors, status, act }) {
         )
     const header = `<div class="mh-heading mh-row">
       <span>对局</span><div class="mh-stats"><span>选手</span><span>得分</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
-      <span>${isMafia ? '天数' : '回合'}</span><span>Token</span><span>操作</span></div>`
+      <span>${isMafia ? '天数' : '回合'}</span><span>Token / 预估</span><span>操作</span></div>`
     list.innerHTML = !rows.length
       ? `<div class="mh-empty">${q ? '没有匹配的记录' : rank ? '暂无完赛记录' : '暂无对局'}</div>`
       : rank
         ? rankTable(rows)
         : header + rows.map(matchRow).join('')
+    if (!rank) fillHistoryCosts(list, game, rows)
   }
 
   // Fetch individual failures only on expansion. Keep match list loading independent of replay size.

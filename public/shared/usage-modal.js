@@ -1,4 +1,8 @@
+import { rateFor, usdCny, fxSource, reviewed, money, costLabel, costNote } from './pricing.js'
+import { currentUsage, historyUsage, shares, tokens, yuan } from './usage-data.js'
+import { historyCosts } from './history-costs.js'
 import { escHtml, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
+import { BRAND_META, matchModelBrand } from '/logos.js'
 
 function fmtNum(n) {
   return Number(n || 0).toLocaleString('en-US')
@@ -11,346 +15,405 @@ function fmtSec(n) {
 
 function modelLabel(models, key) {
   if (!key || key === 'local') return '本地启发式'
-  return models?.[key] || key
+  return models?.[key] || key.split('|').pop()
 }
 
-/**
- * Reusable AI Token Usage modal shared by Tetris Arena and Tank Arena.
- */
-export function createUsageModal({ seatColors = {} } = {}) {
-  let root = document.getElementById('shared-usage-modal')
-  if (!root) {
-    root = document.createElement('div')
-    root.id = 'shared-usage-modal'
-    root.className = 'ar-modal'
+function priceList(models, calls) {
+  const rows = new Map()
+  const used = new Set()
+  function add(key, time, input) {
+    const rate = rateFor(key, time, input)
+    const id = key + '|' + (rate?.tier || '') + '|' + (rate?.rates || '')
+    if (rows.has(id)) return
+    const name = escHtml(shortModelName(modelLabel(models, key)))
+    const label = `<td title="${escHtml(key)}">${name}</td>`
+    if (!rate) {
+      rows.set(id, `<tr>${label}<td colspan="4">暂无单价</td></tr>`)
+      return
+    }
+    const source = rate.url ? `<a href="${rate.url}" target="_blank" rel="noreferrer">${rate.name} ↗</a>` : rate.name
+    const unit = rate.currency === 'CNY' ? '¥' : '$'
+    rows.set(id, `<tr>${label}<td>${source}${rate.tier ? ' · ' + rate.tier : ''}</td>
+      ${rate.rates.map(n => `<td class="num">${unit}${n}</td>`).join('')}</tr>`)
+  }
+  for (const r of calls) {
+    used.add(r.model)
+    add(r.model, r.created, r.input_tokens)
+  }
+  for (const key of Object.keys(models)) {
+    if (!used.has(key) && key !== 'local' && !key.startsWith('lan')) add(key, Date.now() / 1000, 0)
+  }
+  return `<div class="um-prices">
+    <div class="um-section-title">每百万文本 Token · ${reviewed} 核对 · <a href="${fxSource}" target="_blank" rel="noreferrer">1 美元 ≈ ${usdCny} 元 ↗</a></div>
+    <div class="um-table-wrap"><table class="um-table">
+      <thead><tr><th>模型</th><th>价格来源</th><th class="num">普通输入</th><th class="num">缓存命中</th><th class="num">输出</th></tr></thead>
+      <tbody>${[...rows.values()].join('') || '<tr><td colspan="5">暂无模型</td></tr>'}</tbody>
+    </table></div>
+    <details><summary>计费说明</summary><div>按本局记录时间选价，其他启用模型显示当前价。FlyingRTX 按上游计，NVIDIA 按开发试用，本地仅计 API 费用。</div>
+    <div>缓存未返回时按普通输入计，思考已含在输出中。未计额外缓存写入费、账户折扣和赠送额度，实际扣费以账单为准。</div></details>
+  </div>`
+}
+
+const palette = ['#71e1bf','#99acff','#f9bb73','#fc8f91','#72cdf4','#d7a0f8','#f1a8d0','#ceda92']
+const glyphs = {
+  chart:'M4 20v-5m5 5V9m6 11V4m5 16V11',
+  tag:'M3 4h9l9 9-8 8-10-10zM8 8h.1',
+  back:'M20 12H4m7-7-7 7 7 7',
+  close:'M6 6l12 12M18 6 6 18',
+  info:'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M12 16v-5m0-4v.2',
+  down:'M6 9l6 6 6-6',
+  next:'M9 6l6 6-6 6',
+}
+const icon = name => `<svg aria-hidden="true" class="um-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphs[name]}"/></svg>`
+const percent = n => (n * 100).toFixed(1).replace(/\.0$/,'') + '%'
+const tokenLabel = r => r.missing && !tokens(r) ? '—' : fmtNum(tokens(r))
+const hitRate = r => r.input && r.cacheReported ? percent(r.cached / r.input) : '—'
+const avg = r => r.count ? fmtSec(r.seconds/r.count) : '—'
+
+function headline(stats) {
+  const values = [
+    ['预估费用',costLabel(stats.cost)],['总 Token',tokenLabel(stats)],
+    ['调用次数',fmtNum(stats.count)],['缓存命中率',hitRate(stats)],['平均耗时',avg(stats)],
+  ]
+  return `<dl class="um-metrics">${values.map(([key,value]) =>
+    `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>`
+}
+
+function breakdown(s) {
+  const cost = s.cost
+  const parts = [
+    ['累计耗时',fmtSec(s.seconds)], ['缓存命中',s.cacheReported ? fmtNum(s.cached) + ' (' + hitRate(s) + ')' : '—'],
+    ['思考 Token',fmtNum(s.reasoning)], ['可计价',cost ? fmtNum(cost.priced) + ' 次' : '…'],
+    ['缓存未报',cost ? fmtNum(cost.noCacheInfo) + ' 次' : '…'],
+  ]
+  if (cost?.USD) parts.push(['原币费用',money(cost.USD,'$',6) + ' + ' + money(cost.CNY,'¥',6)])
+  return `<dl class="um-meta">${parts.map(([key,value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>`
+}
+
+function histogram({columns,total},unit,filter) {
+  const byCount = tokens(total) === 0
+  const value = byCount ? r => r.count : tokens
+  const split = byCount ? r => r.failed : r => r.output
+  const labels = byCount ? ['成功','异常'] : ['输入','输出']
+  const size = columns[0]?.ids.length
+  const title = size > 1 ? '每 ' + size + (unit === '对局' ? ' 局' : ' ' + unit) : unit
+  const peak = Math.max(1,...columns.map(value))
+  const step = Math.max(1,10 ** Math.floor(Math.log10(peak/3)))
+  const tick = Math.ceil(peak/3/step)*step
+  const stride = Math.ceil(columns.length/8)
+  const scale = [3,2,1,0].map(n => `<i style="bottom:${n/3*100}%"><span>${fmtNum(tick*n)}</span></i>`).join('')
+  const bars = columns.map((b,i) => {
+    const pos = (i+.5)/columns.length
+    const left = pos < .5 ? 'left' : 'right'
+    const label = unit + ' ' + b.label
+    const first = value(b) - split(b), second = split(b)
+    return `<button class="um-column ${left}" data-bin="${i}" aria-pressed="${filter?.ids?.join() === b.ids.join()}"
+      aria-label="${escHtml(label)}，${labels[0]} ${first}，${labels[1]} ${second}，${b.count} 次调用">
+      <span class="um-stack" style="height:${value(b)/tick/3*100}%">
+        <i style="height:${second/Math.max(1,value(b))*100}%"></i>
+      </span>
+      ${i%stride === 0 ? `<span class="um-axis">${escHtml(b.ids[0])}</span>` : ''}
+      <span class="um-tip"><strong>${escHtml(label)} · ${b.count} 次</strong>
+        <span>${labels[0]} <b>${fmtNum(first)}</b></span><span>${labels[1]} <b>${fmtNum(second)}</b></span>
+        <span>费用 <b>${costLabel(b.cost)}</b></span></span>
+    </button>`
+  }).join('')
+  return `<div class="um-trend ${byCount ? 'um-by-count' : ''}">
+    <div class="um-heading"><strong>${title}${byCount ? '调用' : '用量'}</strong>
+      <span class="um-key"><i></i>${labels[0]} <b>${fmtNum(value(total)-split(total))}</b></span>
+      <span class="um-key"><i></i>${labels[1]} <b>${fmtNum(split(total))}</b></span>
+    </div>
+    <div class="um-plot">${scale}${bars}</div>
+  </div>`
+}
+
+function distribution(order, mode) {
+  const options = { cost:'费用占比', tokens:'Token 占比', count:'调用占比' }
+  const select = `<label class="um-select">${options[mode]} ${icon('down')}
+    <select aria-label="占比指标" data-um="metric">${Object.entries(options).map(([key,title]) =>
+      `<option value="${key}" ${key===mode ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`
+  let offset = 0
+  const segments = order.map((r,i) => {
+    const length = r.fraction*100
+    const gap = length === 100 ? 0 : Math.min(.55,length*.16)
+    const segment = `<circle cx="60" cy="60" r="52" pathLength="100" stroke="${escHtml(r.color)}"
+      stroke-dasharray="${length-gap} 100" stroke-dashoffset="${-offset}" data-slice="${i}"/>`
+    offset += length
+    return length ? segment : ''
+  }).join('')
+  const keys = order.map((r,i) => `<li data-part="${i}" tabindex="0" title="${escHtml(r.full || r.name)} · ${percent(r.fraction)}">
+    <i style="background:${escHtml(r.color)}"></i><span>${escHtml(r.legend || r.name)}</span>
+    <b>${mode === 'cost' ? costLabel(r.cost) : mode === 'tokens' ? tokenLabel(r) : fmtNum(r.value)}</b></li>`).join('')
+  return `<div class="um-share"><div class="um-heading">${select}</div>
+    ${order.length ? `<div class="um-split">
+      <div class="um-wheel">
+        <svg viewBox="0 0 120 120" fill="none" stroke-width="14" aria-hidden="true">${segments}</svg>
+        <div><b>${percent(order[0].fraction)}</b><span>${escHtml(order[0].name)}</span></div>
+      </div>
+      <ul>${keys}</ul>
+    </div>` : '<div class="um-empty">暂无占比数据</div>'}</div>`
+}
+
+function bindWheel(root,order) {
+  const wheel = root.querySelector('.um-wheel')
+  if (!wheel) return
+  const select = index => {
+    const row = order[index ?? 0]
+    wheel.querySelector('b').textContent = percent(row.fraction)
+    wheel.querySelector('span').textContent = row.name
+    for (const n of root.querySelectorAll('[data-slice],[data-part]')) {
+      n.classList.toggle('um-dim',index != null && (n.dataset.slice ?? n.dataset.part) !== index)
+    }
+  }
+  for (const n of root.querySelectorAll('[data-slice],[data-part]')) {
+    n.onclick = n.onpointerenter = n.onfocus = () => select(n.dataset.slice ?? n.dataset.part)
+    n.onpointerleave = n.onblur = () => select(null)
+  }
+}
+
+function table(rows,{ history, calls, active, failure, unit, expanded }) {
+  const max = rows.reduce((n,r) => Math.max(n,tokens(r)),1)
+  return `<table class="um-table">
+    <thead><tr>
+      <th>${history ? '对局' : calls ? unit + ' / 模型' : '模型'}</th>
+      <th>预估费用</th><th class="um-usage">总 Token</th>
+      <th class="um-extra">输入</th><th class="um-extra">输出</th>
+      <th class="um-cache">缓存命中</th><th>${calls ? '状态' : '调用'}</th>
+      <th class="um-time">${history ? '总耗时' : calls ? '耗时' : '均耗时'}</th>
+    </tr></thead>
+    <tbody>${rows.map((r,i) => {
+      const details = expanded != null && expanded === (calls ? r.seq : r.turn)
+      const id = history ? `<strong>#${r.turn}</strong>${r.turn === active ? '<small>当前</small>' : ''}<span>${r.latest} ${unit}</span>`
+        : `${calls ? `<small>#${r.turn}</small>` : ''}
+          ${r.model === 'local' ? '' : modelLogoSvg(r.full)}
+          <strong>${escHtml(r.name)}</strong><span class="${!calls && r.name === r.seat ? 'um-model-id' : ''}">${escHtml(shortModelName(r.full))}</span>`
+      const status = calls ? (r.failed ? `<em>${failure}</em>` : '成功')
+        : fmtNum(r.count) + (r.failed ? ` <em title="${failure} ${r.failed} 次">(${r.failed} 异常)</em>` : '')
+      const note = r.cost && costNote(r.cost)
+      const title = [r.cost?.USD ? money(r.cost.USD,'$',6) : '',note].filter(Boolean).join(' · ')
+      return `<tr class="um-item" data-row="${i}">
+        <td><button class="um-identity" title="${escHtml(r.model || r.name)}" data-um="row-${i}"
+          ${calls || history ? `aria-expanded="${details}"` : `aria-label="查看${escHtml(r.name)}的调用明细"`}>
+          ${id}${icon(details ? 'down' : 'next')}
+        </button></td>
+        <td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}</td>
+        <td class="um-usage"><div><span class="um-meter"><i style="width:${tokens(r)/max*100}%;background:${escHtml(r.color)}"></i></span>${tokenLabel(r)}</div></td>
+        <td class="um-extra">${!r.input && r.missing ? '—' : fmtNum(r.input)}</td>
+        <td class="um-extra">${!r.output && r.missing ? '—' : fmtNum(r.output)}</td>
+        <td class="um-cache">${r.cacheReported ? fmtNum(r.cached) : '—'}${r.cached ? ` <small>${hitRate(r)}</small>` : ''}</td>
+        <td>${status}</td><td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}</td></tr>
+        ${details ? `<tr><td class="um-expanded" colspan="8">
+          ${history ? '#' + r.turn + ' · ' + r.latest + ' ' + unit : escHtml(r.model)}
+          · 输入 ${r.missing && !r.input ? '—' : fmtNum(r.input)} · 输出 ${r.missing && !r.output ? '—' : fmtNum(r.output)} · 思考 ${fmtNum(r.reasoning)}
+          · 缓存 ${r.cacheReported ? fmtNum(r.cached) : '未报告'} · ${fmtSec(r.seconds)}
+          ${r.missing ? ' · 用量不全' : ''} ${escHtml(note)}
+          ${r.error ? `<em>${escHtml(r.error)}</em>` : ''}</td></tr>` : ''}`
+    }).join('')}</tbody></table>`
+}
+
+export function createUsageModal({game,seatColors = {}} = {}) {
+  const root = document.createElement('div')
+  root.id = 'shared-usage-modal'
+  root.className = 'ar-modal'
+  root.hidden = true
+  root.setAttribute('role','dialog')
+  root.setAttribute('aria-modal','true')
+  root.setAttribute('aria-label','AI 用量与费用')
+  document.body.appendChild(root)
+
+  const unit = game === 'mafia' ? '阶段' : '回合'
+  const failure = game === 'tank' ? '失败' : '失败 / 降级'
+  let ctx = { match:null, matches:[], calls:[], models:{} }
+  let scope = 'current', tab = 'models', metric, filter, expanded
+  let prices = false, details = false, limit = 40
+  let lastView, costs, revision = 0, opener
+  const query = selector => root.querySelector(selector)
+  function selectTab(key,selection = null) {
+    tab = key
+    filter = selection
+    expanded = null
+    limit = 40
+  }
+  function close() {
     root.hidden = true
-    root.setAttribute('role', 'dialog')
-    root.setAttribute('aria-modal', 'true')
-    root.setAttribute('aria-label', 'AI 调用与 Token 消耗')
-    document.body.appendChild(root)
+    revision++
+    opener?.focus({preventScroll:true})
   }
 
-  let scope = 'current'
-  let ctx = { match: null, matches: [], calls: [], models: {} }
-
-  function aggregateCurrent() {
-    const calls = ctx.calls || []
-    let input = 0
-    let output = 0
-    let reasoning = 0
-    let cached = 0
-    let failed = 0
-    let missing = 0
-    let seconds = 0
-    const bySeat = new Map()
-
-    for (const r of calls) {
-      const seat = r.seat || '?'
-      const key = r.model || 'local'
-      const inT = Number.isInteger(r.input_tokens) ? r.input_tokens : null
-      const outT = Number.isInteger(r.output_tokens) ? r.output_tokens : null
-      const reaT = Number.isInteger(r.reasoning_tokens) ? r.reasoning_tokens : 0
-      const caT = Number.isInteger(r.cached_tokens) ? r.cached_tokens : 0
-      const sec = Number(r.seconds || 0)
-
-      if (inT !== null) input += inT
-      if (outT !== null) output += outT
-      reasoning += reaT
-      cached += caT
-      seconds += sec
-      if (r.failed) failed += 1
-      if (key !== 'local' && (inT === null || outT === null)) missing += 1
-
-      if (!bySeat.has(seat)) {
-        bySeat.set(seat, {
-          seat,
-          model: key,
-          count: 0,
-          failed: 0,
-          input: 0,
-          output: 0,
-          reasoning: 0,
-          cached: 0,
-          missing: 0,
-          seconds: 0,
-        })
+  function draw(resetScroll = false) {
+    const { match, matches, models, calls } = ctx
+    const all = scope === 'all'
+    const body = query('.ar-modal-body')
+    const scroll = !resetScroll && body?.scrollTop
+    const priceX = query('.um-table-wrap')?.scrollLeft
+    const active = root.contains(document.activeElement) ? document.activeElement : null
+    const focus = active?.dataset.um
+    const data = all ? historyUsage(matches,costs) : currentUsage(calls)
+    const { total } = data
+    function identify(r,i) {
+      r.name = all ? '#' + r.turn : match?.names?.[r.seat] || r.seat
+      r.full = all ? r.name : modelLabel(models,r.model)
+      if (r.name === r.seat) {
+        const brand = BRAND_META[matchModelBrand(r.full)]?.label
+        r.legend = r.name + ' · ' + (brand || (r.model === 'local' ? '本地' : shortModelName(r.full)))
       }
-      const s = bySeat.get(seat)
-      s.model = key
-      s.count += 1
-      if (r.failed) s.failed += 1
-      if (inT !== null) s.input += inT
-      if (outT !== null) s.output += outT
-      s.reasoning += reaT
-      s.cached += caT
-      if (key !== 'local' && (inT === null || outT === null)) s.missing += 1
-      s.seconds += sec
+      r.color = seatColors[r.seat] || palette[i % palette.length]
     }
-
-    return {
-      count: calls.length,
-      failed,
-      input,
-      output,
-      reasoning,
-      cached,
-      tokens: input + output,
-      missing,
-      seconds,
-      seats: [...bySeat.values()].sort((a, b) => (b.input + b.output) - (a.input + a.output) || a.seat.localeCompare(b.seat)),
+    data.models.forEach(identify)
+    const mode = metric || (yuan(total.cost) ? 'cost' : tokens(total) ? 'tokens' : 'count')
+    const order = shares(data.models,mode)
+    if (all) {
+      const colors = new Map()
+      order.forEach((part,i) => {
+        if (part.turn == null) return
+        part.color = palette[i]
+        colors.set(part.turn,part.color)
+      })
+      for (const r of data.models) r.color = colors.get(r.turn) || '#8190a8'
     }
-  }
+    const showCalls = !all && tab !== 'models'
+    let rows = showCalls ? data.calls : data.models
+    if (tab === 'errors') rows = rows.filter(r => r.failed)
+    if (filter?.ids) rows = rows.filter(r => filter.ids.includes(r.turn))
+    if (filter?.model) rows = rows.filter(r => r.seat === filter.seat && r.model === filter.model)
+    const visible = rows.slice(0,limit)
+    if (showCalls) visible.forEach(identify)
 
-  function aggregateAll() {
-    const matches = ctx.matches || []
-    let count = 0
-    let failed = 0
-    let input = 0
-    let output = 0
-    let reasoning = 0
-    let cached = 0
-    let missing = 0
-    let seconds = 0
-
-    for (const m of matches) {
-      const u = m.usage || {}
-      count += Number(u.count || 0)
-      failed += Number(u.failed || 0)
-      input += Number(u.input || 0)
-      output += Number(u.output || 0)
-      reasoning += Number(u.reasoning || 0)
-      cached += Number(u.cached || 0)
-      missing += Number(u.missing || 0)
-      seconds += Number(u.seconds || 0)
-    }
-
-    return {
-      count,
-      failed,
-      input,
-      output,
-      reasoning,
-      cached,
-      tokens: input + output,
-      missing,
-      seconds,
-      matches,
-    }
-  }
-
-  function render() {
-    const m = ctx.match
-    const matches = ctx.matches || []
-    const models = ctx.models || {}
-    const stats = scope === 'all' ? aggregateAll() : aggregateCurrent()
-    const avgSec = stats.count > 0 ? stats.seconds / stats.count : 0
-
-    let detailHtml = ''
-    if (scope === 'current') {
-      const maxTok = Math.max(1, ...stats.seats.map((s) => s.input + s.output))
-      const seatRows = stats.seats.length
-        ? stats.seats
-            .map((s) => {
-              const lbl = modelLabel(models, s.model)
-              const tot = s.input + s.output
-              const pct = Math.max(2, Math.round((tot / maxTok) * 100))
-              const dotCol = seatColors[s.seat] || '#38bdf8'
-              const icon = s.model === 'local' ? '<span>⚡</span>' : modelLogoSvg(lbl)
-              const seatAvg = s.count > 0 ? s.seconds / s.count : 0
-              return `
-                <tr>
-                  <td>
-                    <div class="um-model-cell">
-                      <i class="mh-seat-dot" style="background:${escHtml(dotCol)}"></i>
-                      <strong>${escHtml(m?.names?.[s.seat] || s.seat)}</strong>
-                      ${icon}
-                      <span title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
-                    </div>
-                  </td>
-                  <td class="num">${s.count}${s.failed ? ` <span class="um-err">(${s.failed}败)</span>` : ''}</td>
-                  <td class="num">${s.input ? fmtNum(s.input) : s.missing ? '—' : '0'}</td>
-                  <td class="num">${s.cached ? `${fmtNum(s.cached)} (${s.input ? Math.round((s.cached / s.input) * 100) : 0}%)` : '0'}</td>
-                  <td class="num">${s.output ? fmtNum(s.output) : s.missing ? '—' : '0'}</td>
-                  <td class="num">
-                    <div class="um-tot-wrap">
-                      <span>${tot ? fmtNum(tot) : s.missing ? '未返回' : '0'}</span>
-                      <span class="um-bar"><i style="width:${tot ? pct : 0}%;background:${escHtml(dotCol)}"></i></span>
-                    </div>
-                  </td>
-                  <td class="num">${fmtSec(seatAvg)}</td>
-                </tr>`
-            })
-            .join('')
-        : '<tr><td colspan="7" class="um-empty">本局暂无 AI 调用记录</td></tr>'
-
-      const recent = (ctx.calls || []).slice(-40).reverse()
-      const callItems = recent.length
-        ? recent
-            .map((r) => {
-              const lbl = modelLabel(models, r.model)
-              const dotCol = seatColors[r.seat] || '#38bdf8'
-              const hasTok = Number.isInteger(r.input_tokens) || Number.isInteger(r.output_tokens)
-              const cacheSuffix =
-                Number.isInteger(r.cached_tokens) && r.cached_tokens > 0
-                  ? `(缓${fmtNum(r.cached_tokens)})`
-                  : ''
-              const tokText =
-                r.model === 'local'
-                  ? '本地'
-                  : hasTok
-                    ? `${fmtNum(r.input_tokens)}${cacheSuffix} → ${fmtNum(r.output_tokens)}`
-                    : '未返回'
-              return `
-                <div class="um-call-row">
-                  <span class="um-call-turn">#${r.turn}</span>
-                  <span class="um-call-seat"><i class="mh-seat-dot" style="background:${escHtml(dotCol)}"></i>${escHtml(m?.names?.[r.seat] || r.seat)}</span>
-                  <span class="um-call-model" title="${escHtml(lbl)}">${escHtml(shortModelName(lbl))}</span>
-                  <span class="um-call-tok">${tokText}</span>
-                  <span class="um-call-sec">${fmtSec(r.seconds)}</span>
-                  <span class="um-call-st ${r.failed ? 'err' : 'ok'}" title="${escHtml(r.failed || 'OK')}">${r.failed ? '降级' : 'OK'}</span>
-                </div>`
-            })
-            .join('')
-        : '<div class="um-empty">暂无明细</div>'
-
-      detailHtml = `
-        <div class="um-section-title">席位消耗分布</div>
-        <div class="um-table-wrap">
-          <table class="um-table">
-            <thead>
-              <tr>
-                <th>席位 / 模型</th>
-                <th class="num">调用</th>
-                <th class="num">输入</th>
-                <th class="num">缓存命中</th>
-                <th class="num">输出</th>
-                <th class="num">合计 Token</th>
-                <th class="num">平均耗时</th>
-              </tr>
-            </thead>
-            <tbody>${seatRows}</tbody>
-          </table>
-        </div>
-        <div class="um-section-title" style="margin-top:14px">最近调用明细（最新 ${recent.length} 条）</div>
-        <div class="um-calls">${callItems}</div>
-      `
-    } else {
-      const matchRows = stats.matches.length
-        ? stats.matches
-            .map((item) => {
-              const u = item.usage || {}
-              const tok = Number(u.tokens || 0)
-              return `
-                <tr>
-                  <td><strong>#${item.id}</strong> ${item.id === m?.id ? '<span class="um-cur-tag">当前</span>' : ''}</td>
-                  <td class="num">${item.latest || 0}</td>
-                  <td class="num">${u.count || 0}${u.failed ? ` <span class="um-err">(${u.failed}败)</span>` : ''}</td>
-                  <td class="num">${tok ? fmtNum(u.input) : u.missing ? '—' : '0'}</td>
-                  <td class="num">${u.cached ? `${fmtNum(u.cached)} (${u.input ? Math.round((u.cached / u.input) * 100) : 0}%)` : '0'}</td>
-                  <td class="num">${tok ? fmtNum(u.output) : u.missing ? '—' : '0'}</td>
-                  <td class="num"><strong>${tok ? fmtNum(tok) : u.missing ? '未返回' : '0'}</strong></td>
-                  <td class="num">${fmtSec(u.seconds || 0)}</td>
-                </tr>`
-            })
-            .join('')
-        : '<tr><td colspan="8" class="um-empty">暂无对局记录</td></tr>'
-
-      detailHtml = `
-        <div class="um-section-title">各对局消耗汇总</div>
-        <div class="um-table-wrap">
-          <table class="um-table">
-            <thead>
-              <tr>
-                <th>对局</th>
-                <th class="num">回合</th>
-                <th class="num">调用</th>
-                <th class="num">输入</th>
-                <th class="num">缓存命中</th>
-                <th class="num">输出</th>
-                <th class="num">合计 Token</th>
-                <th class="num">总耗时</th>
-              </tr>
-            </thead>
-            <tbody>${matchRows}</tbody>
-          </table>
-        </div>
-      `
-    }
-
-    const missingNote = stats.missing
-      ? `<span class="um-warn-note">含 ${stats.missing} 次未返回用量</span>`
-      : ''
-
+    const tabs = [[ 'models', all ? '对局统计' : '模型统计' ]]
+    if (!all) tabs.push(['calls','调用明细',total.count])
+    if (total.failed || tab === 'errors') tabs.push(['errors',all ? '异常对局' : '异常',all ? data.models.filter(r => r.failed).length : total.failed])
+    const warnings = [total.cost && costNote(total.cost),total.missing && fmtNum(total.missing) + ' 次用量不全'].filter(Boolean)
+    const scopeButton = (key,text) => `<button data-um="scope-${key}" data-um-scope="${key}" aria-pressed="${!prices && scope === key}">${text}</button>`
     root.innerHTML = `
-      <div class="ar-modal-card wide">
+      <div class="ar-modal-card">
         <div class="ar-modal-head">
-          <h3>AI 调用与 Token 消耗</h3>
-          <button class="ar-modal-close" data-um="close" aria-label="关闭">×</button>
+          <h3>${icon('chart')} AI 用量与费用</h3>
+          <div class="um-tabs" role="group" aria-label="统计范围">
+            ${scopeButton('current','当前对局 #' + (match?.id ?? '—'))}
+            ${scopeButton('all','全部历史 <span>' + matches.length + '</span>')}
+          </div>
+          <button class="um-rates" data-um="rates" aria-expanded="${prices}">
+            ${prices ? icon('back') + '返回概览' : icon('tag') + '模型单价'}
+          </button>
+          <button class="ar-modal-close" data-um="close" aria-label="关闭">${icon('close')}</button>
         </div>
         <div class="ar-modal-body">
-          <div class="mh-top">
-            <div class="mh-stats">${scope === 'current' ? `当前查看：对局 <strong>#${m?.id || '—'}</strong>` : `累计统计：共 <strong>${matches.length}</strong> 场对局`}</div>
-            <div class="mh-filters" role="tablist">
-              <button class="mh-filter-btn ${scope === 'current' ? 'active' : ''}" data-um-scope="current">当前对局 (#${m?.id || '—'})</button>
-              <button class="mh-filter-btn ${scope === 'all' ? 'active' : ''}" data-um-scope="all">全部历史 (${matches.length} 场)</button>
+          ${prices ? priceList(models || {},calls) : `
+            ${headline(total)}
+            ${total.count ? `<div class="um-charts">${histogram(data,all ? '对局' : unit,filter)}${distribution(order,mode)}</div>` : ''}
+            <div class="um-tools">
+              <div class="um-tabs" role="group" aria-label="用量明细">
+                ${tabs.map(([key,text,count]) => `<button data-um="tab-${key}" aria-pressed="${tab===key}">${text}${count != null ? ' <span>'+fmtNum(count)+'</span>' : ''}</button>`).join('')}
+              </div>
+              <button data-um="details" aria-expanded="${details}" aria-label="统计详情" title="统计详情">
+                ${warnings.length ? `<em>${escHtml(warnings[0])}</em>` : '<span>统计详情</span>'}${icon('info')}
+              </button>
             </div>
-          </div>
-
-          <div class="um-kpis">
-            <div class="um-kpi">
-              <div class="um-kpi-label">总 Token 消耗</div>
-              <div class="um-kpi-val">${fmtNum(stats.tokens)}</div>
-              <div class="um-kpi-sub">输入 ${fmtNum(stats.input)} · 输出 ${fmtNum(stats.output)}</div>
-              <div class="um-kpi-sub">${stats.input > 0 && stats.cached > 0 ? `缓存命中 ${fmtNum(stats.cached)} (${Math.round((stats.cached / stats.input) * 100)}%)` : '缓存命中 0'}</div>
-              ${missingNote}
-            </div>
-            <div class="um-kpi">
-              <div class="um-kpi-label">总调用次数</div>
-              <div class="um-kpi-val">${fmtNum(stats.count)}</div>
-              <div class="um-kpi-sub">${stats.failed ? `失败 / 降级 ${stats.failed} 次` : '全部成功响应'}</div>
-            </div>
-            <div class="um-kpi">
-              <div class="um-kpi-label">平均耗时</div>
-              <div class="um-kpi-val">${fmtSec(avgSec)}</div>
-              <div class="um-kpi-sub">累计耗时 ${fmtSec(stats.seconds)}</div>
-            </div>
-            <div class="um-kpi">
-              <div class="um-kpi-label">深度思考 Token</div>
-              <div class="um-kpi-val">${fmtNum(stats.reasoning)}</div>
-              <div class="um-kpi-sub">${stats.reasoning > 0 ? '已计入推理开销' : '未返回 / 未开启'}</div>
-            </div>
-          </div>
-
-          ${detailHtml}
+            ${details ? breakdown(total) + (warnings.length ? `<div class="um-warning">${escHtml(warnings.join(' · '))}</div>` : '') : ''}
+            ${filter ? `<button data-um="clear">${escHtml(filter.label)} · ${rows.length} ${all ? '局' : '次调用'} ${icon('close')}</button>` : ''}
+            ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure,unit,expanded })
+              : `<div class="um-empty">${tab === 'errors' ? '暂无异常' : '暂无调用记录'}</div>`}
+            ${rows.length > limit ? `<button data-um="more">加载更多 · ${limit} / ${fmtNum(rows.length)} ${icon('down')}</button>` : ''}
+          `}
         </div>
-      </div>
-    `
-
-    root.querySelector('[data-um="close"]').onclick = () => (root.hidden = true)
-    root.querySelectorAll('[data-um-scope]').forEach((btn) => {
-      btn.onclick = () => {
-        scope = btn.dataset.umScope
-        render()
+      </div>`
+    query('.ar-modal-body').scrollTop = scroll || 0
+    if (priceX) query('.um-table-wrap')?.scrollTo(priceX,0)
+    if (focus) query(`[data-um="${focus}"]`)?.focus({preventScroll:true})
+    else if (active?.dataset.bin) query(`[data-bin="${active.dataset.bin}"]`)?.focus({preventScroll:true})
+    else if (!active) query('[data-um="close"]').focus({preventScroll:true})
+    query('[data-um="close"]').onclick = close
+    query('[data-um="rates"]').onclick = () => { prices = !prices; draw(true) }
+    root.querySelectorAll('[data-um-scope]').forEach(btn => btn.onclick = () => {
+      scope = btn.dataset.umScope
+      prices = details = false
+      metric = null
+      selectTab('models')
+      render(true)
+    })
+    if (prices) return
+    bindWheel(root,order)
+    const choice = query('[data-um="metric"]')
+    if (choice) choice.onchange = () => { metric = choice.value; draw() }
+    query('[data-um="details"]').onclick = () => {
+      details = !details
+      draw()
+      query('.um-meta')?.scrollIntoView({block:'nearest'})
+    }
+    root.querySelectorAll('[data-um^="tab-"]').forEach(btn => btn.onclick = () => {
+      selectTab(btn.dataset.um.slice(4))
+      draw()
+    })
+    function drill(selection) {
+      selectTab(all ? 'models' : 'calls',selection)
+      draw()
+      query('[data-um="clear"]').focus({preventScroll:true})
+      query('.um-tools').scrollIntoView({block:'nearest'})
+    }
+    root.querySelectorAll('[data-bin]').forEach(btn => btn.onclick = () => {
+      const index = Number(btn.dataset.bin), b = data.columns[index]
+      drill({ ids:b.ids, label:(all ? '对局 #' : unit+' ') + b.label })
+    })
+    root.querySelectorAll('[data-row]').forEach(node => node.onclick = () => {
+      const row = visible[node.dataset.row]
+      if (!showCalls && !all) {
+        drill({ model:row.model,seat:row.seat,label:row.name+' · '+shortModelName(row.full) })
+      } else {
+        const id = showCalls ? row.seq : row.turn
+        expanded = expanded === id ? null : id
+        draw()
       }
     })
+    if (filter) query('[data-um="clear"]').onclick = () => { selectTab(tab); draw() }
+    if (rows.length > limit) query('[data-um="more"]').onclick = () => { limit += 40; draw() }
   }
 
-  root.addEventListener('click', (e) => {
-    if (e.target === root) root.hidden = true
+  function render(force = false) {
+    const signature = [scope,ctx.match?.id,ctx.calls.length,ctx.calls.at(-1)?.seq,
+      ...ctx.matches.map(m => m.id + '/' + m.usage?.count)].join(':')
+    if (!force && signature === lastView) return
+    lastView = signature
+    const version = ++revision
+    costs = null
+    draw(force)
+    if (scope === 'all') {
+      historyCosts(game,ctx.matches,ctx.match,ctx.calls).then(result => {
+        if (version !== revision || root.hidden) return
+        costs = result
+        draw()
+      })
+    }
+  }
+  root.addEventListener('click',e => { if (e.target === root) close() })
+  root.addEventListener('keydown',e => {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      close()
+    } else if (e.key === 'Tab') {
+      const items = root.querySelectorAll('button,select,a[href],summary,[tabindex="0"]')
+      const first = items[0], last = items[items.length-1]
+      if (e.shiftKey && e.target === first || !e.shiftKey && e.target === last) {
+        e.preventDefault()
+        const target = e.shiftKey ? last : first
+        target.focus()
+      }
+    }
   })
-
+  function update(next) {
+    if (next && ctx.match?.id !== next.match?.id) selectTab('models')
+    ctx = next || ctx
+    if (!root.hidden) render()
+  }
   return {
-    open(nextCtx) {
-      ctx = nextCtx || ctx
-      render()
+    open(next) {
+      opener = document.activeElement
+      ctx = next || ctx
+      prices = details = false
+      metric = null
+      selectTab('models')
       root.hidden = false
+      render(true)
     },
-    update(nextCtx) {
-      ctx = nextCtx || ctx
-      if (!root.hidden) render()
-    },
-    close() {
-      root.hidden = true
-    },
+    update, close,
   }
 }

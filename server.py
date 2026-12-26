@@ -52,7 +52,7 @@ def usage_rows(db, params, *, orbit=False):
     for mid, model, inp, out, cached, stamp in db.execute(
         f"SELECT match_id,model,{fields} FROM calls WHERE match_id IN ({placeholders})", ids
     ):
-        groups[mid].append(dict(model=model, input=inp, output=out, cached=cached, stamp=stamp))
+        groups[mid].append({"model": model, "input": inp, "output": out, "cached": cached, "stamp": stamp})
     return {"by_match": groups}
 
 
