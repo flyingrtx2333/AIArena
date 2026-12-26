@@ -92,6 +92,9 @@ if (menu && button) {
 // records. Translate only known labels and bounded UI patterns in the view.
 // Never touch the engine's JSON, form values, calls, dialogue or canvas state.
 const labels = [
+  [/^筛选全部 (\d+) 个模型…$/, 'Search all $1 models…'],
+  [/^已启用 (\d+)$/, '$1 enabled'],
+  [/^已获取 (\d+) 个模型$/, '$1 models loaded'],
   [/^筛选模型（共 (\d+) 个 \/ 已启用 (\d+) 个）…$/, 'Filter models ($2 of $1 enabled)…'],
   [/^已添加并启用 (\d+) 个模型，点击保存生效$/, '$1 models added. Save to apply changes.'],
   [/^获取到 (\d+) 个模型（已缓存，勾选启用后保存）$/, 'Cached $1 models. Enable models and save.'],

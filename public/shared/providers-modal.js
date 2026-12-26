@@ -77,8 +77,10 @@ async function postJson(url, body) {
 /**
  * Reusable Provider Settings modal shared by Hub, Tetris, and Tank.
  */
-export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote } = {}) {
-  let root = document.getElementById('shared-providers-modal')
+export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote, embedded = false } = {}) {
+  const pageSize = 20
+  let root = embedded ? document.createElement('section') : document.getElementById('shared-providers-modal')
+  if (embedded) root.className = 'pm-embedded'
   if (!root) {
     root = document.createElement('div')
     root.id = 'shared-providers-modal'
@@ -93,8 +95,6 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
   let profiles = {}
   let activeVendor = 'flyingrtx'
   let drafts = {}
-  let msg = ''
-  let busy = false
 
   function isLanVendor(id) {
     return id === 'lan' || String(id || '').startsWith('lan-')
@@ -148,6 +148,10 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
         options: structuredClone(p.options || {}),
         newModel: '',
         filter: '',
+        page: 1,
+        enabledOnly: false,
+        pending: '',
+        message: '',
       }
     }
     return drafts[v]
@@ -165,15 +169,39 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
     }
   }
 
-  function renderTableBody() {
+  function updateCounts(d) {
+    root.querySelector('#sp-filter').placeholder = `筛选全部 ${d.catalog.length} 个模型…`
+    const button = root.querySelector('[data-pm=enabled]')
+    button.textContent = `已启用 ${d.enabled.size}`
+    button.setAttribute('aria-pressed', String(d.enabledOnly))
+    const count = root.querySelector('.pm-vendor-btn.active .pm-vendor-count')
+    count.textContent = d.enabled.size || ''
+  }
+
+  function renderTableBody(resetScroll = true) {
     const tbody = root.querySelector('#sp-tbody')
     if (!tbody) return
     const d = draftFor(activeVendor)
     const isLan = isLanVendor(activeVendor)
     const q = (d.filter || '').trim().toLowerCase()
-    const rows = d.catalog
-      .filter((m) => !q || m.toLowerCase().includes(q))
-      .sort((a, b) => Number(d.enabled.has(b)) - Number(d.enabled.has(a)))
+    // Saved models are first in the catalog. Keep the order stable while editing
+    // so toggling one row never moves another model across a page boundary.
+    const matches = d.catalog.filter((m) => (!d.enabledOnly || d.enabled.has(m)) && (!q || m.toLowerCase().includes(q)))
+    const pages = Math.max(1, Math.ceil(matches.length / pageSize))
+    d.page = Math.max(1, Math.min(pages, d.page))
+    const start = (d.page - 1) * pageSize
+    const rows = matches.slice(start, start + pageSize)
+    updateCounts(d)
+    root.querySelector('.pm-results').textContent = matches.length ? `${start + 1}–${start + rows.length} / ${matches.length}` : '0 / 0'
+    const picker = root.querySelector('.pm-page')
+    if (picker.options.length !== pages) {
+      picker.replaceChildren(...Array.from({ length: pages }, (_, i) => new Option(`${i + 1} / ${pages}`, i + 1)))
+    }
+    picker.value = d.page
+    picker.disabled = pages === 1
+    root.querySelector('[data-pm=prev]').disabled = d.page === 1
+    root.querySelector('[data-pm=next]').disabled = d.page === pages
+    if (resetScroll) tbody.closest('.pm-table-scroll').scrollTop = 0
     const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384].filter((x) => !isLan || x <= 4096)
 
     tbody.innerHTML = rows.length
@@ -216,32 +244,35 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
                   }
                 </td>
                 <td>
-                  <button class="seat-mini-btn" data-pm="test" data-model="${escHtml(m)}" ${busy ? 'disabled' : ''}>测试</button>
+                  <button class="seat-mini-btn" data-pm="test" data-model="${escHtml(m)}" ${d.pending ? 'disabled' : ''}>测试</button>
                   <button class="seat-mini-btn" data-pm="del" data-model="${escHtml(m)}">删除</button>
                 </td>
               </tr>`
           })
           .join('')
       : `<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:28px 0">${d.catalog.length ? '无匹配模型' : '暂无模型，点击「拉取模型列表」或手动添加模型 ID'}</td></tr>`
+  }
 
-    tbody.querySelectorAll('[data-pm-budget]').forEach((el) => {
-      el.onchange = () => {
-        const m = el.dataset.pmBudget
-        d.options[m] = { ...(d.options[m] || {}), budget: Number(el.value) }
-      }
-    })
-    tbody.querySelectorAll('[data-pm-mode]').forEach((el) => {
-      el.onchange = () => {
-        const m = el.dataset.pmMode
-        d.options[m] = { ...(d.options[m] || {}), mode: el.value }
-      }
-    })
-    tbody.querySelectorAll('[data-pm-effort]').forEach((el) => {
-      el.onchange = () => {
-        const m = el.dataset.pmEffort
-        d.options[m] = { ...(d.options[m] || {}), effort: el.value }
-      }
-    })
+  root.addEventListener('change', ({ target }) => {
+    const d = draftFor(activeVendor)
+    if (target.matches('.pm-page')) {
+      d.page = Number(target.value)
+      return renderTableBody()
+    }
+    const { pmBudget, pmMode, pmEffort } = target.dataset
+    const model = pmBudget || pmMode || pmEffort
+    if (!model) return
+    const key = pmBudget ? 'budget' : pmMode ? 'mode' : 'effort'
+    d.options[model] = { ...d.options[model], [key]: pmBudget ? Number(target.value) : target.value }
+  })
+
+  function updateStatus(d) {
+    const status = root.querySelector('.pm-message')
+    status.textContent = d.message
+    status.classList.toggle('error', d.message.startsWith('错误'))
+    root.querySelectorAll('[data-pm=test],[data-pm=catalog],[data-pm=save]').forEach(b => b.disabled = !!d.pending)
+    root.querySelector('[data-pm=remove]').disabled = !!d.pending || isLanVendor(activeVendor) || !profiles[activeVendor]?.hint
+    root.querySelector('.pm-main').inert = ['save', 'remove'].includes(d.pending)
   }
 
   function render() {
@@ -251,14 +282,14 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
     const d = draftFor(activeVendor)
     const isLan = isLanVendor(activeVendor)
     const hasSaved = isLan || Boolean(curProf.hint)
-    const savedCount = (v) => (profiles[v.id]?.models || []).length
+    const count = (v) => drafts[v.id]?.enabled.size ?? profiles[v.id]?.models?.length
 
     root.innerHTML = `
       <div class="ar-modal-card wide">
-        <div class="ar-modal-head">
+        ${embedded ? '' : `<div class="ar-modal-head">
           <h3>模型中心</h3>
           <button class="ar-modal-close" data-pm="close" aria-label="关闭">×</button>
-        </div>
+        </div>`}
         <div class="pm-shell">
           <div class="pm-vendors">
             ${list
@@ -267,7 +298,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
               <button class="pm-vendor-btn ${v.id === activeVendor ? 'active' : ''}" data-pm="vendor" data-key="${escHtml(v.id)}">
                 ${providerIconSvg(v.id)}
                 <span>${escHtml(v.name)}</span>
-                ${savedCount(v) ? `<span class="pm-vendor-count">${savedCount(v)}</span>` : ''}
+                <span class="pm-vendor-count">${count(v) || ''}</span>
               </button>`
               )
               .join('')}
@@ -282,12 +313,12 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
               ${
                 isLan
                   ? ''
-                  : `<input class="ar-input" id="sp-key" type="password" style="flex:1" placeholder="${curProf.hint ? `已保存 ${curProf.hint}，留空沿用` : '输入 API Key'}" value="${escHtml(d.key)}" />`
+                  : `<input class="ar-input" id="sp-key" type="password" style="flex:1" aria-label="API Key" autocomplete="off" placeholder="${curProf.hint ? `已保存 ${escHtml(curProf.hint)}，留空沿用` : '输入 API Key'}" />`
               }
-              <button class="ar-btn" data-pm="catalog" ${busy ? 'disabled' : ''}>${d.catalog.length ? '重新拉取' : '拉取模型列表'}</button>
+              <button class="ar-btn" data-pm="catalog">${d.catalog.length ? '重新拉取' : '拉取模型列表'}</button>
             </div>
             <div class="pm-row">
-              <input class="ar-input" id="sp-filter" type="search" style="flex:1" placeholder="筛选模型（共 ${d.catalog.length} 个 / 已启用 ${d.enabled.size} 个）…" value="${escHtml(d.filter)}" />
+              <input class="ar-input" id="sp-filter" type="search" style="flex:1" aria-label="筛选模型" value="${escHtml(d.filter)}" />
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
@@ -307,13 +338,20 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
                 <tbody id="sp-tbody"></tbody>
               </table>
             </div>
-            ${msg ? `<div style="font-size:12px;color:${msg.startsWith('错误') ? '#fca5a5' : '#6ee7b7'}">${escHtml(msg)}</div>` : ''}
+            <div class="pm-pager">
+              <button data-pm="enabled" title="只看已启用模型"></button>
+              <span class="pm-results" aria-live="polite"></span>
+              <button data-pm="prev" aria-label="上一页">‹</button>
+              <select class="pm-page" aria-label="模型页码"></select>
+              <button data-pm="next" aria-label="下一页">›</button>
+            </div>
           </div>
         </div>
         <div class="ar-modal-foot">
-          <button class="ar-btn danger" data-pm="remove" ${isLan || !curProf.hint || busy ? 'disabled' : ''}>移除此提供商</button>
-          <button class="ar-btn" data-pm="close">关闭</button>
-          <button class="ar-btn primary" data-pm="save" ${busy ? 'disabled' : ''}>保存配置</button>
+          <div class="pm-message" role="status"></div>
+          <button class="ar-btn danger" data-pm="remove">移除此提供商</button>
+          ${embedded ? '' : '<button class="ar-btn" data-pm="close">关闭</button>'}
+          <button class="ar-btn primary" data-pm="save">保存配置</button>
         </div>
       </div>
     `
@@ -321,10 +359,14 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
     const keyInput = root.querySelector('#sp-key')
     const filterInput = root.querySelector('#sp-filter')
     const newInput = root.querySelector('#sp-new')
-    if (keyInput) keyInput.oninput = (e) => (d.key = e.target.value)
+    if (keyInput) {
+      keyInput.value = d.key
+      keyInput.oninput = (e) => (d.key = e.target.value)
+    }
     if (filterInput) {
       filterInput.oninput = (e) => {
         d.filter = e.target.value
+        d.page = 1
         renderTableBody()
       }
     }
@@ -338,148 +380,138 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
       }
     }
     renderTableBody()
+    updateStatus(d)
+    revealVendor()
   }
+
+  // Only scroll the provider strip, never the page behind the dialog.
+  function revealVendor() {
+    const strip = root.querySelector('.pm-vendors')
+    if (!strip) return
+    const active = strip.querySelector('.active')
+    const box = strip.getBoundingClientRect()
+    const row = active.getBoundingClientRect()
+    strip.scrollLeft += Math.min(0, row.left - box.left) + Math.max(0, row.right - box.right)
+    strip.scrollTop += Math.min(0, row.top - box.top) + Math.max(0, row.bottom - box.bottom)
+  }
+  const resize = new ResizeObserver(revealVendor)
 
   function addModels() {
     const d = draftFor(activeVendor)
-    const parts = (d.newModel || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
+    const parts = [...new Set((d.newModel || '').split(/[\s,]+/).filter(Boolean))]
     if (!parts.length) return
-    for (const p of parts) {
-      if (!d.catalog.includes(p)) d.catalog.unshift(p)
-      d.enabled.add(p)
-    }
+    d.catalog = [...new Set([...parts, ...d.catalog])]
+    for (const p of parts) d.enabled.add(p)
     saveCachedCatalog(activeVendor, d.catalog)
     d.newModel = ''
-    msg = `已添加并启用 ${parts.length} 个模型，点击保存生效`
+    d.page = 1
+    d.filter = ''
+    d.message = `已添加并启用 ${parts.length} 个模型，点击保存生效`
     render()
   }
 
-  root.addEventListener('click', async (e) => {
-    if (e.target === root) {
-      close()
-      return
+  async function request(action, model) {
+    // A provider can still be loading after the user switches to another tab.
+    const vendor = activeVendor
+    const d = draftFor(vendor)
+    if (d.pending) return
+    if (action === 'remove' && !confirm(`确定移除 ${vendor} 的配置吗？`)) return
+    const payload = { platform: vendor, action }
+    if (action !== 'remove') payload.key = d.key
+    if (action === 'test') {
+      payload.model = model
+      payload.options = { [model]: modelOptions(d, model) }
+    } else if (action === 'save') {
+      payload.models = d.catalog.filter(m => d.enabled.has(m))
+      payload.options = Object.fromEntries(payload.models.map(m => [m, modelOptions(d, m)]))
     }
+    d.pending = action
+    d.message = { catalog: '正在拉取模型列表…', test: `正在测试 ${model}…`, save: '正在保存…', remove: '正在移除…' }[action]
+    updateStatus(d)
+    let refresh = false
+    try {
+      const res = await postJson('/api/providers', payload)
+      if (action === 'test') {
+        d.message = `模型 ${model} 连通正常`
+      } else if (action === 'catalog') {
+        const items = res.items || []
+        d.catalog = [...new Set([...d.catalog, ...items])]
+        saveCachedCatalog(vendor, d.catalog)
+        d.message = `已获取 ${items.length} 个模型`
+        refresh = true
+      } else {
+        profiles = res.profiles || profiles
+        delete drafts[vendor]
+        draftFor(vendor).message = action === 'save' ? '已保存，所有游戏即时同步' : '已移除该提供商'
+        refresh = true
+        onUpdate?.(res.models || {}, profiles)
+      }
+    } catch (err) {
+      d.message = `错误：${err.message}`
+    } finally {
+      d.pending = ''
+      if (activeVendor === vendor && !root.hidden) {
+        if (refresh) render()
+        else updateStatus(d)
+      }
+    }
+  }
+
+  root.addEventListener('click', (e) => {
+    if (e.target === root && !embedded) return close()
     const btn = e.target.closest('[data-pm]')
     if (!btn) return
     const act = btn.dataset.pm
     const d = draftFor(activeVendor)
+    const m = btn.dataset.model
     if (act === 'close') {
       close()
     } else if (act === 'vendor') {
+      if (activeVendor === btn.dataset.key) return
       activeVendor = btn.dataset.key
-      msg = ''
       render()
+    } else if (act === 'prev' || act === 'next') {
+      d.page += act === 'next' ? 1 : -1
+      renderTableBody()
+    } else if (act === 'enabled') {
+      d.enabledOnly = !d.enabledOnly
+      d.page = 1
+      renderTableBody()
     } else if (act === 'add') {
       addModels()
     } else if (act === 'toggle') {
-      const m = btn.dataset.model
-      if (d.enabled.has(m)) d.enabled.delete(m)
-      else d.enabled.add(m)
-      render()
+      const enabled = !d.enabled.has(m)
+      if (enabled) d.enabled.add(m)
+      else d.enabled.delete(m)
+      if (d.enabledOnly) return renderTableBody(false)
+      btn.textContent = enabled ? '✓ 已启用' : '未启用'
+      btn.className = 'pm-toggle ' + (enabled ? 'on' : 'off')
+      btn.closest('tr').className = enabled ? 'pm-row-on' : 'pm-row-off'
+      updateCounts(d)
     } else if (act === 'del') {
-      const m = btn.dataset.model
-      d.catalog = d.catalog.filter((x) => x !== m)
+      d.catalog = d.catalog.filter(x => x !== m)
       d.enabled.delete(m)
       delete d.options[m]
       saveCachedCatalog(activeVendor, d.catalog)
-      render()
-    } else if (act === 'catalog') {
-      busy = true
-      msg = '正在拉取模型列表…'
-      render()
-      try {
-        const res = await postJson('/api/providers', {
-          platform: activeVendor,
-          action: 'catalog',
-          key: d.key,
-        })
-        const items = res.items || []
-        const merged = [...new Set([...d.catalog, ...items])]
-        d.catalog = merged
-        saveCachedCatalog(activeVendor, merged)
-        msg = `获取到 ${items.length} 个模型（已缓存，勾选启用后保存）`
-      } catch (err) {
-        msg = `错误：${err.message}`
-      } finally {
-        busy = false
-        render()
-      }
-    } else if (act === 'test') {
-      const m = btn.dataset.model
-      busy = true
-      msg = `正在测试 ${m}…`
-      render()
-      try {
-        await postJson('/api/providers', {
-          platform: activeVendor,
-          action: 'test',
-          key: d.key,
-          model: m,
-          options: { [m]: modelOptions(d, m) },
-        })
-        msg = `模型 ${m} 连通正常`
-      } catch (err) {
-        msg = `错误：${err.message}`
-      } finally {
-        busy = false
-        render()
-      }
-    } else if (act === 'save') {
-      const enabledModels = d.catalog.filter((m) => d.enabled.has(m))
-      const cleanOpts = Object.fromEntries(enabledModels.map((m) => [m, modelOptions(d, m)]))
-      busy = true
-      msg = '正在保存…'
-      render()
-      try {
-        const res = await postJson('/api/providers', {
-          platform: activeVendor,
-          action: 'save',
-          key: d.key,
-          models: enabledModels,
-          options: cleanOpts,
-        })
-        profiles = res.profiles || profiles
-        drafts[activeVendor] = null
-        msg = '已保存，所有游戏即时同步'
-        if (onUpdate) onUpdate(res.models || {}, profiles)
-      } catch (err) {
-        msg = `错误：${err.message}`
-      } finally {
-        busy = false
-        render()
-      }
-    } else if (act === 'remove') {
-      if (!confirm(`确定移除 ${activeVendor} 的配置吗？`)) return
-      busy = true
-      render()
-      try {
-        const res = await postJson('/api/providers', {
-          platform: activeVendor,
-          action: 'remove',
-        })
-        profiles = res.profiles || {}
-        drafts[activeVendor] = null
-        msg = '已移除该提供商'
-        if (onUpdate) onUpdate(res.models || {}, profiles)
-      } catch (err) {
-        msg = `错误：${err.message}`
-      } finally {
-        busy = false
-        render()
-      }
+      renderTableBody(false)
+    } else {
+      request(act, m)
     }
   })
 
-  function open(nextProfiles, vendor) {
+  function open(nextProfiles, vendor, parent) {
     if (nextProfiles) profiles = nextProfiles
     if (vendor) activeVendor = vendor
-    msg = ''
+    if (embedded) parent.replaceChildren(root)
     root.hidden = false
+    resize.observe(root)
     render()
   }
 
   function close() {
+    resize.disconnect()
     root.hidden = true
+    root.replaceChildren()
   }
 
   return { open, close, setProfiles: (p) => (profiles = p || {}) }
