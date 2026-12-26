@@ -150,15 +150,25 @@ class Expansion(unittest.TestCase):
             for i, x in enumerate(s["stars"]):
                 x["owner"] = "AB"[i % 2] if i < s["target"] else None
             for _ in range(3):
+                s["turn"] += 1
                 finish(s)
+            self.assertFalse(s["result"])
             if n == 2:
-                self.assertFalse(s["result"])
                 for x in s["stars"][: s["target"]]:
                     x["owner"] = "A"
                 for _ in range(3):
+                    s["turn"] += 1
                     finish(s)
                 self.assertEqual(s["result"]["winners"], "A")
             else:
+                target = math.ceil(len(s["stars"]) * 4 / 5)
+                self.assertEqual(s["joint"]["target"], target)
+                for i in range(s["target"], target):
+                    s["stars"][i]["owner"] = "AB"[i % 2]
+                for day in range(4, 9):
+                    self.assertFalse(s["result"])
+                    s["turn"] = day
+                    finish(s)
                 self.assertEqual(s["result"]["winners"], "AB")
 
     def test_flyingrtx(self):
