@@ -130,10 +130,28 @@ function binding(meta, index) {
   }
 }
 
-async function loadActor(name, version) {
+async function actorTexture(name) {
   const image = new Image()
+  // Published atlases are CDN-hosted and must remain readable by WebGL.
+  // Native modules, offline previews and older image decoders use the original.
+  const url = import.meta.arenaAtlases?.[name]
+  if (url) {
+    image.crossOrigin = 'anonymous'
+    image.src = url
+    try {
+      await image.decode()
+      if (image.naturalWidth === 1536 && image.naturalHeight === 1024) return image
+    } catch {
+      // CDN or decoder unavailable. Retry once from our same-origin cache.
+    }
+  }
   image.src = assets(name + '.webp')
-  const [[entries, vertex, fragment]] = await Promise.all([manifest, image.decode()])
+  await image.decode()
+  return image
+}
+
+async function loadActor(name, version) {
+  const [[entries, vertex, fragment], image] = await Promise.all([manifest, actorTexture(name)])
   if (version !== revision || lost) return
   const index = entries.findIndex(a => a.key === name)
   const meta = entries[index]

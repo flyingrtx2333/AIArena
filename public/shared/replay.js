@@ -1,4 +1,5 @@
 import { localPath } from './locale.js'
+import { matchModelBrand } from '../logos.js'
 
 // A shared replay URL pins only this tab. Never select a match in the simulation.
 const params = new URLSearchParams(location.search)
@@ -14,6 +15,25 @@ export function replayTurn(latest) {
   return replayId !== null && Number.isSafeInteger(turn) ? Math.max(0, Math.min(latest, turn)) : 0
 }
 
+// Scene setup can take another round trip for the map, turn and commentary.
+// Reuse the same CORS image requests as the renderer while those are in flight.
+let warmedMatch
+function warmCast(data) {
+  const atlases = import.meta.arenaAtlases
+  if (!atlases || warmedMatch === data.id) return
+  warmedMatch = data.id
+  if (navigator.connection?.saveData || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const match = data.matches?.find((m) => m.id === data.id)
+  if (!match || match.roomSeats) return
+  const brands = new Set(Object.values(match.config?.models || {}).map(matchModelBrand))
+  for (const brand of brands) {
+    if (!atlases[brand]) continue
+    const image = new Image()
+    image.crossOrigin = 'anonymous'
+    image.src = atlases[brand]
+  }
+}
+
 export function viewing(data) {
   if (replayId !== null) {
     if (!data.matches.some(m => m.id === replayId && m.latest > 0)) {
@@ -26,6 +46,7 @@ export function viewing(data) {
       streams: {}, opening: null, live_speeches: [], speed: 1,
     })
   }
+  warmCast(data)
   for (const id of ['btn-providers', 'btn-new']) {
     const button = document.getElementById(id)
     if (button) button.hidden = data.spectator

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>角色试镜 · AIArena</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--sky:#82e6f1;--line:#ffffff1d;--dim:#9daec7}
+body{margin:0;background:#0b101c;color:#f7f8ff;font:15px system-ui,-apple-system,"PingFang SC",sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) 348px;max-width:1360px;margin:auto}
+section{min-width:0;position:relative;overflow:hidden;display:grid;grid-template: minmax(0,1fr) / minmax(0,1fr);place-items:center;background:radial-gradient(ellipse at 50% 49%,#3a5773,#1a2d48 51%,#101827 81%);height:100dvh;min-height:540px;isolation:isolate}
+section:before{content:'';width:72%;aspect-ratio:1;position:absolute;z-index:-1;border-radius:100%;border:1px solid #c5dfff22;box-shadow:0 0 0 12px #ffffff04,0 0 0 60px #ffffff03}
+canvas{display:block;max-width:100%;height:100%;width:100%;object-fit:contain;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+header{position:absolute;left:24px;top:20px;font:bold 14px system-ui;letter-spacing:.16em;color:var(--sky);pointer-events:none}
+header span{color:#e3ebf9;letter-spacing:.06em;border-left:1px solid #ffffff55;margin-left:11px;padding-left:13px}
+aside{padding:24px;border-left:1px solid var(--line);display:flex;flex-direction:column;justify-content:center;gap:24px}
+.row{display:flex;gap:9px;align-items:center;justify-content:space-between}
+button,select{font:inherit;font-weight:550;border-radius:9px;background:#1a2234;border:1px solid transparent;padding:9px 12px;color:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#8facca}
+button[aria-pressed=true]{color:var(--sky);border-color:#73dde491;background:#163440}
+select{width:100%;font-size:20px}
+.buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.buttons button{padding:9px 2px;font-size:14px}
+h2{font-size:13px;font-weight:500;color:var(--dim);margin:0 0 9px}
+input{accent-color:var(--sky);width:100%;margin:0;cursor:pointer}
+label,output{font-size:13px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+output{width:48px;text-align:right}
+.bar{position:absolute;bottom:0;width:100%;padding:36px 24px 20px;background:linear-gradient(transparent,#090f1ef7)}
+.bar button{white-space:nowrap;background:#101d32ee;border-color:#cadbff4a}
+.bar button:first-child{background:var(--sky);color:#0b1a33;font-weight:700}
+.bar output{min-width:42px;color:white}
+#error{color:#ffccac;position:absolute;margin:24px}
+@media(max-width:780px){
+main{display:block}
+section{height:56svh;min-height:335px;position:sticky;top:0;z-index:1}
+aside{gap:14px;padding:14px 16px 28px}
+header{font-size:11px;left:12px;top:12px}
+header span{display:none}
+select{font-size:17px}
+.bar{padding:26px 12px 10px}
+button,select{padding:7px 10px}
+.buttons{grid-template-columns:repeat(4,1fr)}
+.buttons button{padding:7px 1px}
+}
+</style>
+<main>
+<section>
+<header>AIARENA<span>角色试镜</span></header>
+<canvas id="stage" aria-label="三维角色，可左右拖动旋转"></canvas>
+<div id="error" role="alert"></div>
+<div class="row bar">
+<button id="play">暂停</button>
+<input id="progress" type="range" min="0" max="12" step=".01" value="0" aria-label="表演进度">
+<output id="time">0.0 s</output>
+<button id="auto">连演</button>
+</div>
+</section>
+<aside>
+<div class="row"><button id="prev" aria-label="上一位">‹</button><select id="actor" aria-label="选择角色"></select><button id="next" aria-label="下一位">›</button></div>
+<div><h2>动作</h2><div id="hands" class="buttons"></div></div>
+<div><h2>表情</h2><div id="faces" class="buttons"></div></div>
+<div class="row"><label for="yaw">转身</label><input id="yaw" type="range" min="-180" max="180" value="0"><output id="degrees"></output></div>
+<div class="row"><label for="look">转头</label><input id="look" type="range" min="-40" max="40" value="0"><output id="angle"></output></div>
+<div class="row"><label for="zoom">特写</label><input id="zoom" type="range" min="1" max="2" step=".01" value="1"><output id="scale"></output></div>
+<div class="row"><button id="switch">换手</button><button id="back">看背面</button><button id="reset">复位</button></div>
+</aside>
+</main>
+<script type="module" src="./viewer.js"></script>
+</html>

@@ -6,6 +6,40 @@ const { createMotion } = require('../public/games/tetris/actors/dynamics.js')
 const { gaze } = require('../public/games/tetris/actors/gaze.js')
 const cast = require('../public/games/tetris/actors/cast.json')
 
+test('studio arms keep rigid link lengths on both sides, including folded and unreachable targets', () => {
+  const { solve, upperLength, foreLength } = require('../public/games/tetris/actors/studio/arms.js')
+  const { v } = require('../public/games/tetris/actors/studio/mesh.js')
+  for (const side of [-1, 1]) {
+    const shoulder = v(side * 1.093, -1.875, 0.044)
+    for (const target of [shoulder, v(9, 2, 0), shoulder.clone().add(v(0.53 * side, -1, -0.34)),
+      v(side * 0.634, -3.791, 0.887), v(side * 1.592, -1.263, 1.211), v(side * 1.17, -1.462, 1.66)]) {
+      const { elbow, wrist } = solve(shoulder, target, side)
+      assert.ok(Math.abs(elbow.distanceTo(shoulder) - upperLength) < 1e-6)
+      assert.ok(Math.abs(elbow.distanceTo(wrist) - foreLength) < 1e-6)
+      const distance = shoulder.distanceTo(target)
+      if (distance > Math.abs(upperLength - foreLength) && distance < upperLength + foreLength)
+        assert.ok(wrist.distanceTo(target) < 1e-6)
+    }
+  }
+})
+
+test('all studio profiles support the same face and hand controls without pixel landmarks', () => {
+  const { design } = require('../public/games/tetris/actors/studio/designs.js')
+  const { sample } = require('../public/games/tetris/actors/studio/show.js')
+  for (const { key } of cast) {
+    const profile = design(key)
+    assert.ok([profile.hair, profile.iris, profile.coat].every(Number.isFinite))
+    assert.equal(profile.bind, undefined)
+    for (const face of ['smile', 'wink', 'laugh', 'shock', 'angry', 'sad']) {
+      const a = sample(key, 1, { auto: false, hand: 'v', face })
+      assert.equal(a.view.hand, 'v')
+      assert.ok(Object.values(a.view.face).flat().every(Number.isFinite))
+    }
+    const yaw = t => sample(key, t).view.yaw
+    assert.ok(Math.abs(yaw(12) - yaw(0) - Math.PI * 2) < 1e-6)
+  }
+})
+
 const pose = (cue, time) => perform(cue, time, 0, 1, 0, 1)
 
 test('a ricochet triggers recoil on impact, not when the turn loads', () => {

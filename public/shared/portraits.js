@@ -55,15 +55,53 @@ export function portraitFor(key, label, index) {
 
 export const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
+// Opt in per page. Keep the normal renderer and reduced-motion sheets intact.
+const useStage = new URLSearchParams(globalThis.location?.search).get('portraits') === '3d'
+let stage, surface, requested = false, wake
+function stopStage(error) {
+  console.warn('三维角色不可用，恢复原版立绘', error)
+  stage?.dispose()
+  stage = surface = null
+  wake?.()
+}
+
 export function preparePortraits(cast, now, width, invalidate) {
   const reducedMotion = reduced.matches
+  if (useStage) {
+    wake = invalidate
+    if (!requested && !reducedMotion && cast.some(Boolean)) {
+      requested = true
+      import('../games/tetris/actors/studio/stage.js').then(({ createStage }) => {
+        surface = document.createElement('canvas')
+        stage = createStage(surface)
+        surface.addEventListener('webglcontextlost', stopStage, { once: true })
+        wake?.()
+      }).catch(stopStage)
+    }
+  }
+  for (const actor of cast) {
+    if (!actor) continue
+    const dt = Math.max(0, now - (actor.lastSample ?? now))
+    actor.lastSample = now
+    actor.attention += (Number(actor.thinking) - actor.attention) * (1 - Math.exp(-dt / 100))
+  }
+  if (stage) {
+    try {
+      const w = Math.max(16, Math.min(640, Math.ceil(width / 16) * 16))
+      stage.render(reducedMotion ? [] : cast, now, w, Math.round(w * 732 / 540))
+      if (!reducedMotion) {
+        prepareActors([], invalidate)
+        for (const actor of cast) if (actor) actor.fallback = false
+        return
+      }
+    } catch (error) {
+      stopStage(error)
+    }
+  }
   prepareActors(reducedMotion ? [] : cast.map(a => a?.name), invalidate)
   for (const actor of cast) {
     if (!actor) continue
     const { name } = actor
-    const dt = Math.max(0, now - (actor.lastSample ?? now))
-    actor.lastSample = now
-    actor.attention += (Number(actor.thinking) - actor.attention) * (1 - Math.exp(-dt / 100))
     actor.fallback = reducedMotion || needsFallback(name)
     if (actor.fallback && !portraits[name].image) {
       const image = new Image()
@@ -124,6 +162,10 @@ export function drawPortrait(ctx, actor, cx, top, width, h, glow = true) {
     light.addColorStop(1, portraits[actor.name].color + '00')
     ctx.fillStyle = light
     ctx.fillRect(cx - width, cy - width, width * 2, width * 2)
+  }
+  if (stage && !actor.fallback && actor.studioRect) {
+    ctx.drawImage(surface, ...actor.studioRect, cx - width / 2, top, width, h)
+    return true
   }
   return actor.fallback
     ? fallback(ctx, actor, width, h, top, cx)
