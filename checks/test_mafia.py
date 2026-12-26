@@ -1,9 +1,11 @@
 """Unit tests for Shadow Council (Werewolf / Mafia) engine, AI, and SQLite runner."""
 
+import json
 import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from games import CATALOG, global_leaderboard
 from games.mafia import ai as mafia_ai
@@ -11,6 +13,228 @@ from games.mafia import engine as mafia_engine
 
 
 class TestMafiaEngine(unittest.TestCase):
+    def test_match_1_second_night_changes_only_under_edge(self):
+        # Match #1, seed 4041: A witch, B/C wolves, D seer, E/F villagers.
+        for rule in ("edge", "parity", "city", "legacy"):
+            with self.subTest(rule=rule):
+                st = mafia_engine.new_state(4041)
+                self.assertEqual(st["win_rule"], "edge")
+                if rule == "legacy":
+                    st.pop("win_rule")
+                    self.assertEqual(mafia_engine.win_rule(st), "parity")
+                else:
+                    st["win_rule"] = rule
+                st, _ = mafia_engine.step_night(st, {"B":{"target":"A"}, "C":{"target":"A"}})
+                st, _ = mafia_engine.step_day_speech(st, [])
+                votes = {s: {"target": t} for s, t in zip("BCDEF", "EDBBB")}
+                st, _ = mafia_engine.step_day_vote(st, votes)
+                st, events = mafia_engine.step_night(st, {"C":{"target":"D"}})
+                self.assertEqual(mafia_engine.alive_seats(st), list("CEF"))
+                if rule == "edge":
+                    self.assertEqual((st["phase"], st["winner"], st["win_reason"]), ("done","B,C","屠神"))
+                    self.assertEqual(events[-1]["reason"], "屠神")
+                    with self.assertRaises(ValueError):
+                        mafia_engine.step_day_speech(st, [])
+                else:
+                    self.assertEqual(st["phase"], "day_speech")
+                    st, _ = mafia_engine.step_day_speech(st, [])
+                    st, _ = mafia_engine.step_day_vote(st, {s: {"target": t} for s,t in zip("CEF","ECC")})
+                    self.assertEqual(st["winner_team"], "good")
+
+    def test_edge_city_and_parity_are_exclusive(self):
+        for rule, keep, expected in (
+            ("edge", "ABCE", ""), ("parity", "ABCE", "人数达标"),
+            ("edge", "ABD", "屠民"), ("city", "ABD", ""), ("city", "B", "屠城"),
+            ("edge", "BC", "神民全灭"), ("edge", "E", "全狼出局"),
+        ):
+            with self.subTest(rule=rule, keep=keep):
+                st = mafia_engine.new_state(4041, win_rule=rule)
+                for s, p in st["players"].items():
+                    p["alive"] = s in keep
+                self.assertEqual(mafia_engine.check_winner(st), bool(expected))
+                self.assertEqual(st["win_reason"], expected)
+
+    def test_witch_last_poison_precedes_edge_and_no_ninth_night(self):
+        st = mafia_engine.new_state(4041)
+        st["players"]["D"]["alive"] = st["players"]["B"]["alive"] = False
+        nxt, _ = mafia_engine.step_night(st, {"C":{"target":"A"}, "A":{"action":"poison","target":"C"}})
+        self.assertEqual((nxt["winner_team"],nxt["win_reason"]), ("good","全狼出局"))
+        st.update(day=8, phase="day_vote")
+        nxt, _ = mafia_engine.step_day_vote(st, {})
+        self.assertEqual((nxt["winner_team"],nxt["day"]), ("draw",8))
+        nxt, _ = mafia_engine.step_day_vote(st, {"C":{"target":"A"}})
+        self.assertEqual(nxt["win_reason"], "屠神")
+
+    def test_hunter_can_save_last_edge_but_poison_blocks_shot(self):
+        st = mafia_engine.new_state(77, mafia_engine.default_seats(8))
+        hunter = mafia_engine.alive_seats(st, role="hunter")[0]
+        wolf = mafia_engine.alive_seats(st, role="wolf")[0]
+        witch = mafia_engine.alive_seats(st, role="witch")[0]
+        for s, p in st["players"].items():
+            p["alive"] = s in (hunter, wolf) or p["role"] == "villager"
+        actions = {wolf: {"target": hunter}, hunter: {"hunter_target": wolf}}
+        nxt, _ = mafia_engine.step_night(st, actions)
+        self.assertEqual(nxt["winner_team"], "good")
+        st["players"][witch]["alive"] = True
+        actions[witch] = {"action":"poison","target":hunter}
+        nxt, _ = mafia_engine.step_night(st, actions)
+        self.assertTrue(nxt["players"][wolf]["alive"])
+        self.assertEqual(nxt["players"][hunter]["death_cause"], "毒杀")
+        victim = mafia_engine.alive_seats(st, role="villager")[0]
+        view = mafia_ai._hunter_view(st, hunter, poisoned=victim)
+        self.assertIsNone(mafia_ai._validate(view, hunter, "hunter_shot", {"target":victim}))
+        self.assertEqual(mafia_ai._validate(view, hunter, "hunter_shot", {"target":"pass"})["target"], "")
+        self.assertTrue(st["players"][victim]["alive"])
+
+    def test_no_requests_for_forced_actions(self):
+        st = mafia_engine.new_state(4041, win_rule="city")
+        for s, p in st["players"].items():
+            p["alive"] = s in "AB"
+        st["witch_potions"]["poison"] = False
+        with patch.object(mafia_ai, "_call_model", side_effect=AssertionError("unnecessary inference")):
+            actions, calls = mafia_ai.decide_night(st, {})
+            self.assertFalse(calls)
+            self.assertEqual(actions["B"]["target"], "A")
+            self.assertEqual(actions["A"]["action"], "pass")
+            st["players"]["A"]["alive"], st["players"]["D"]["alive"] = False, True
+            actions, calls = mafia_ai.decide_night(st, {})
+            self.assertEqual(actions["D"]["target"], "B")
+            self.assertFalse(calls)
+            st["seer_checks"].append({"day":1, "target":"B", "team":"wolf"})
+            actions, calls = mafia_ai.decide_night(st, {})
+            self.assertNotIn("D", actions)
+            self.assertFalse(calls)
+
+    def test_prompt_respects_private_information_and_compacts_votes(self):
+        st = mafia_engine.new_state(4041)
+        st, _ = mafia_engine.step_night(st, {"B":{"target":"F","note":"绝密狼刀"},
+                                            "C":{"target":"F"}, "A":{"action":"save"}, "D":{"target":"B"}})
+        st, _ = mafia_engine.step_day_speech(st, [{"seat":"E", "speech":"关键证据", "suspect":"C"}])
+        prompt = lambda s: mafia_ai._build_user_prompt(st, s, st["phase"], {})
+        self.assertIn("关键证据", prompt("F"))
+        self.assertIn("已验", prompt("D"))
+        self.assertIn("你救过F", prompt("A"))
+        self.assertNotIn("绝密狼刀", prompt("C"))
+        self.assertIn("绝密狼刀", mafia_ai._build_user_prompt(st,"C","night",{}))
+        for secret in ("已验", "你救过", "绝密狼刀", "剩药", "farewell", "B狼人", "A女巫"):
+            self.assertNotIn(secret, prompt("E"))
+        target = "E"
+        st, _ = mafia_engine.step_day_vote(st, {s: {"target":target, "reason":"无须重复的陈词"} for s in "ABC"})
+        self.assertIn("A>E B>E C>E", prompt("F"))
+        self.assertNotIn("无须重复的陈词", prompt("F"))
+        self.assertNotIn("今晚", mafia_ai._build_user_prompt(st,"A","night",{},{"wolf_target":"F"}))
+
+    def test_double_save_only_spends_both_on_six_player_opening(self):
+        st = mafia_engine.new_state(4041)
+        witch = mafia_engine.alive_seats(st, role="witch")[0]
+        actions = {s: {"target": witch} for s in mafia_engine.alive_seats(st, role="wolf")}
+        actions[witch] = {"action": "save"}
+        parsed = mafia_ai._validate(st, witch, "night", actions[witch], {"wolf_target": witch})
+        self.assertEqual(parsed["action"], "save")
+        self.assertEqual(parsed["target"], witch)
+        result, events = mafia_engine.step_night(st, actions)
+        self.assertTrue(result["players"][witch]["alive"])
+        self.assertEqual(result["witch_potions"], {"heal":False,"poison":False})
+        self.assertEqual(result["last_night"]["saved"], witch)
+        self.assertTrue(any(e.get("self_save") for e in events))
+        self.assertFalse(any("双药" in row["text"] for row in result["log"] if not row["secret"]))
+        for case in ("old", "late", "no_poison", "eight"):
+            with self.subTest(case=case):
+                st = mafia_engine.new_state(4041, mafia_engine.default_seats(8 if case == "eight" else 6))
+                if case == "old":
+                    st.pop("double_save")
+                if case == "late":
+                    st["day"] = 2
+                if case == "no_poison":
+                    st["witch_potions"]["poison"] = False
+                witch = mafia_engine.alive_seats(st, role="witch")[0]
+                actions = {s: {"target":witch} for s in mafia_engine.alive_seats(st,role="wolf")}
+                actions[witch] = {"action":"save"}
+                parsed = mafia_ai._validate(st, witch, "night", actions[witch], {"wolf_target":witch})
+                self.assertEqual(parsed["action"], "pass")
+                result, _ = mafia_engine.step_night(st, actions)
+                self.assertFalse(result["players"][witch]["alive"])
+                self.assertTrue(result["witch_potions"]["heal"])
+
+    def test_matching_public_accusation_can_change_wolf_vote(self):
+        st = mafia_engine.new_state(7, mafia_engine.default_seats(8))
+        first, other = mafia_engine.alive_seats(st, role="wolf")
+        seer = mafia_engine.alive_seats(st, role="seer")[0]
+        st["phase"] = "day_speech"
+        st, _ = mafia_engine.step_day_speech(st,[{"seat":seer,"suspect":first,"speech":"我是预言家，昨晚查杀。"}])
+        self.assertEqual(mafia_ai.choose_heuristic(st, other, "day_vote")["target"],first)
+        st["log"][-1]["secret"] = True
+        self.assertNotEqual(mafia_ai.choose_heuristic(st, other, "day_vote")["target"],first)
+
+    def test_compaction_retains_claims_accusations_and_defenses(self):
+        st = mafia_engine.new_state(4041)
+        st["phase"] = "day_speech"
+        st, _ = mafia_engine.step_day_speech(st,[
+            {"seat":"A","suspect":"B","speech":"我想继续听一听其他玩家的观点。"},
+            {"seat":"B","suspect":"F","speech":"你今天的投票一定要有充分的理由。"},
+            {"seat":"C","suspect":"E","speech":"我是预言家，昨晚验了他，查杀。"},
+            {"seat":"D","suspect":"A","speech":"我还是坚持上一轮自己的看法。"},
+        ])
+        st["log"][-1]["defense"] = True
+        prompt = mafia_ai._build_user_prompt(st,"F","day_vote",{})
+        self.assertIn("A疑B",prompt)
+        self.assertNotIn("听一听",prompt)
+        self.assertIn("听一听",st["log"][1]["text"])
+        for text in ("充分的理由","查杀","自己的看法"):
+            self.assertIn(text,prompt)
+
+    def test_pause_speech_does_not_repeat_completed_calls(self):
+        st = mafia_engine.new_state(5)
+        st["phase"] = "day_speech"
+        first, _ = mafia_ai.decide_day_speech(st, {}, on_speech=lambda _: False)
+        st, _ = mafia_engine.step_day_speech(st, first)
+        self.assertEqual(st["phase"], "day_speech")
+        rest, _ = mafia_ai.decide_day_speech(st, {})
+        st, _ = mafia_engine.step_day_speech(st, rest)
+        self.assertEqual(st["phase"], "day_vote")
+        self.assertEqual([s["seat"] for s in first + rest], st["seats"])
+
+    def test_tie_has_one_defense_and_restricted_revote(self):
+        st = mafia_engine.new_state(5)
+        st["phase"] = "day_vote"
+        tie = {s: {"target": target} for s, target in zip("CDEF", "ABAB")}
+        st, _ = mafia_engine.step_day_vote(st, tie)
+        self.assertEqual(st["pk"], ["A", "B"])
+        talks, _ = mafia_ai.decide_day_speech(st, {})
+        self.assertEqual([sp["seat"] for sp in talks], ["A", "B"])
+        st, _ = mafia_engine.step_day_speech(st, talks)
+        votes, _, _ = mafia_ai.decide_day_vote(st, {})
+        self.assertEqual(set(votes), set("CDEF"))
+        self.assertTrue(all(v["target"] in st["pk"] for v in votes.values()))
+        self.assertIsNone(mafia_ai._validate(st, "D", "day_vote", {"target": "E"}))
+        st, _ = mafia_engine.step_day_vote(st, dict(tie, A={"target":"B"}))
+        self.assertFalse(st["pk"])
+        self.assertEqual(st["phase"], "night")
+        self.assertEqual(len(mafia_engine.alive_seats(st)), 6)
+
+    def test_chat_uses_actual_provider_adapter_and_usage(self):
+        st = mafia_engine.new_state(4041)
+        snapshots = []
+
+        def transport(platform, token, body, publish):
+            self.assertEqual([m["role"] for m in body["messages"]], ["system", "user"])
+            self.assertEqual(body["max_completion_tokens"], 192)
+            publish("一")
+            publish("一二")
+            return {"choices": [{"message": {"content": '{"speech":"发言","suspect":"B"}'}}],
+                    "usage": {"prompt_tokens": 1024, "completion_tokens": 35,
+                              "completion_tokens_details": {"reasoning_tokens": 15},
+                              "prompt_tokens_details": {"cached_tokens": 768}}}
+
+        with patch("connections.call", side_effect=transport), patch("connections.token_for", return_value=""):
+            result, rec = mafia_ai._call_model(st, "A", "openai|test", "day_speech", {},
+                                                on_stream=lambda seat, text: snapshots.append(text))
+        self.assertEqual(result["speech"], "发言")
+        self.assertEqual(rec["failed"], "")
+        self.assertEqual(rec["thought"], "一二")
+        self.assertEqual(snapshots, ["", "一", "一二", None])
+        self.assertEqual(rec["usage"], {"input": 1024, "output": 35, "cached": 768, "reasoning": 15})
+
     def test_role_distribution_and_determinism(self):
         s1 = mafia_engine.new_state(4041, mafia_engine.default_seats(6))
         s2 = mafia_engine.new_state(4041, mafia_engine.default_seats(6))
@@ -23,6 +247,56 @@ class TestMafiaEngine(unittest.TestCase):
         roles8 = [s8["players"][s]["role"] for s in s8["seats"]]
         self.assertEqual(sorted(roles8), sorted(mafia_engine.ROLE_ROSTERS[8]))
         self.assertIn("hunter", roles8)
+
+    def test_phase_limits_reach_adapter_without_changing_explicit_thinking(self):
+        st = mafia_engine.new_state(4041)
+        seen = []
+
+        def transport(platform, token, body):
+            seen.append(body.get("max_tokens",body.get("max_completion_tokens")))
+            return {"choices":[{"message":{"content":'{"speech":"测试","target":"B","action":"pass"}'}}]}
+
+        with patch("connections.call", side_effect=transport), patch("connections.token_for",return_value=""):
+            for provider in ("openai|test","flyingrtx|zhipu:glm-4.7-flash"):
+                for phase in ("night","day_vote","day_speech","day_speech","hunter_shot"):
+                    mafia_ai._call_model(st, "A", provider, phase, {}, extra={"final_ballot":len(seen)%5==3})
+            with patch("connections.settings",return_value={"budget":2048,"mode":"on","effort":"low"}):
+                mafia_ai._call_model(st,"A","openai|test","night",{})
+        self.assertEqual(seen,[96,112,192,256,96,256,256,512,512,256,2048])
+
+    def test_final_speaker_vote_is_independent_and_private(self):
+        st = mafia_engine.new_state(4041)
+        st["phase"] = "day_speech"
+        cfg = {"models":{"F":"openai|test"}}
+        streams, talks = [], []
+        raw = json.dumps({"speech":"我怀疑B","suspect":"B号","vote":{"target":"D","reason":"SEALED"}})
+        nested = {"speech":{"vote":{"target":"D","reason":"SEALED"}}}
+        self.assertIsNone(mafia_ai._validate(st, "F", "day_speech", nested, {"final_ballot":True}))
+
+        def transport(platform, token, body, publish):
+            publish(raw)
+            return {"choices":[{"message":{"content":raw,"reasoning_content":"SEALED"}}]}
+
+        with patch("connections.call", side_effect=transport), patch("connections.token_for",return_value=""):
+            speeches, calls = mafia_ai.decide_day_speech(st,cfg,
+                on_speech=talks.append, on_stream=lambda s,t: streams.append(t))
+        st, events = mafia_engine.step_day_speech(st,speeches)
+        rec = calls[-1]
+        self.assertNotIn("SEALED",json.dumps([st,events,talks,streams,rec["response"],rec["thought"]]))
+        sealed = {"seat":"F","model":"openai|test","turn":st["turn"],"vote":rec["sealed_vote"]}
+        with patch("connections.call",side_effect=AssertionError("duplicate vote")):
+            votes, _, records = mafia_ai.decide_day_vote(st,cfg,sealed=sealed)
+        self.assertEqual(votes["F"]["target"],"D")
+        self.assertEqual(len(records),5)
+        self.assertEqual(st["last_speeches"][-1]["suspect"],"B")
+        for stale in (dict(sealed,turn=0),dict(sealed,model="old"),dict(sealed,vote={"target":"F"})):
+            with patch("connections.chat",return_value=('{"target":"E"}',{})) as send, patch("connections.token_for",return_value=""):
+                votes, _, _ = mafia_ai.decide_day_vote(st,cfg,sealed=stale)
+                self.assertEqual(votes["F"]["target"],"E")
+                send.assert_called_once()
+        self.assertNotIn("vote",mafia_ai._validate(st,"F","day_speech",{"speech":"发言","vote":{"target":"F"}},{"final_ballot":True}))
+        st["pk"] = ["B","D"]
+        self.assertNotIn("vote",mafia_ai._validate(st,"D","day_speech",{"speech":"辩护","vote":{"target":"B"}},{"final_ballot":True}))
 
     def test_full_cycle_witch_save_seer_and_vote_win(self):
         st = mafia_engine.new_state(4041, mafia_engine.default_seats(6))
@@ -109,7 +383,7 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertEqual(st["phase"], "done")
         self.assertIn(st["winner_team"], ("good", "wolf", "draw"))
 
-    def test_system_prompt_is_static_and_names_models(self):
+    def test_system_prompt_is_static_and_uses_only_seat_names(self):
         st = mafia_engine.new_state(4041, mafia_engine.default_seats(6))
         models = {
             "A": "openai|gpt-5",
@@ -124,11 +398,34 @@ class TestMafiaEngine(unittest.TestCase):
         st["turn"] = 7
         p2 = mafia_ai._build_system_prompt(st, "A", models)
         self.assertEqual(p1, p2)
-        self.assertIn("gpt-5", p1)
-        self.assertIn("deepseek-chat", p1)
+        self.assertNotIn("gpt-5", p1)
+        self.assertNotIn("deepseek-chat", p1)
+        self.assertEqual(p1, mafia_ai._build_system_prompt(st,"A",{}))
+        self.assertIn("A号女巫",p1)
 
 
 class TestMafiaRunnerAndHub(unittest.TestCase):
+    def test_pending_vote_survives_reopen_but_not_model_swap_or_delete(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"ORBIT_MAFIA_DB":str(Path(tmp)/"mafia.db")}):
+            from games.mafia.runner import MafiaManager
+            mgr = MafiaManager()
+            models = dict.fromkeys(mafia_engine.default_seats(), "local")
+            models["F"] = "openai|test"
+            mid = mgr.create(1,models)
+            rec = {"seat":"F","model":models["F"],"sealed_vote":{"target":"D","reason":"SEALED"}}
+            mgr._record_calls(mid,2,[rec])
+            mgr.db.commit()
+            mgr.db.close()
+            mgr = MafiaManager()
+            self.assertEqual(mgr._ballot(mid)["vote"]["target"],"D")
+            self.assertNotIn("SEALED",json.dumps([mgr.calls(mid),mgr.status_payload(),mgr.frame(mid,0)]))
+            mgr.control({"action":"seat_model","seat":"F","model":"local"})
+            self.assertIsNone(mgr._ballot(mid))
+            mgr._record_calls(mid,3,[rec])
+            mgr.control({"action":"delete","target":mid})
+            self.assertIsNone(mgr._ballot(mid))
+            mgr.db.close()
+
     def test_catalog_and_leaderboard_support_mafia(self):
         mafia = next(item for item in CATALOG if item["id"] == "mafia")
         self.assertEqual(mafia["status"], "live")
@@ -162,6 +459,10 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
                 mid = mgr.create(999, {s: "local" for s in seats}, max_days=6)
                 f0 = mgr.frame(mid, 0)
                 self.assertEqual(f0["state"]["phase"], "night")
+                self.assertEqual(f0["state"]["win_rule"], "edge")
+                with self.assertRaisesRegex(ValueError, "胜利条件"):
+                    mgr.control({"action":"new", "win_rule":"typo"})
+                self.assertEqual(mid, mgr.active_id())
                 self.assertEqual(len(f0["state"]["seats"]), 6)
 
                 payload = mgr.status_payload(include_models=True)
@@ -171,6 +472,22 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
                 # Verify delete falls back cleanly
                 mgr.control({"action": "delete", "target": mid})
                 self.assertNotEqual(mgr.active_id(), mid)
+                with patch.dict("games.mafia.runner.MODELS", {}, clear=True):
+                    bad = {"action": "new", "models": {"C": "removed|unavailable"}}
+                    with self.assertRaisesRegex(ValueError, "C 席模型不可用"):
+                        mgr.control(bad)
+                    mgr.control({"action": "new", "count": 8, "win_rule":"city"})
+                    self.assertEqual(mgr.match_info(mgr.active_id())["config"]["win_rule"], "city")
+                    self.assertEqual(mgr.frame(mgr.active_id(),0)["state"]["win_rule"], "city")
+                    self.assertTrue(mgr.status["running"])
+                    mgr.control({"action": "pause"})
+                    old_id = mgr.active_id()
+                    other_id = mgr.create(33, dict.fromkeys(seats, "local"))
+                    mgr.control({"action": "select", "target": old_id})
+                    mgr.control({"action": "delete", "target": 1})
+                    self.assertEqual(mgr.active_id(), old_id)
+                    with self.assertRaisesRegex(ValueError, "另一窗口"):
+                        mgr.control({"action": "play", "id": other_id})
                 mgr.db.close()
             finally:
                 if old is None:

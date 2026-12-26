@@ -18,6 +18,13 @@ ROLE_ROSTERS = {
     8: ["wolf", "wolf", "seer", "witch", "hunter", "villager", "villager", "villager"],
 }
 
+WIN_RULES = {
+    "edge": "屠边",
+    "city": "屠城",
+    "parity": "人数判胜",
+}
+DEFAULT_RULE = "edge"
+
 PHASE_LABELS = {
     "night": "黑夜行动",
     "day_speech": "白天发言",
@@ -26,14 +33,21 @@ PHASE_LABELS = {
 }
 
 
+def win_rule(state):
+    # Saved frames predate selectable rules. Never reinterpret a replay or resume.
+    return state.get("win_rule", "parity")
+
+
 def default_seats(count=6):
     if count not in ROLE_ROSTERS:
         raise ValueError("暗影议会目前仅支持 6 或 8 人局")
     return list(SEAT_IDS[:count])
 
 
-def new_state(seed, seats=None, max_days=8):
+def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE):
     seats = list(seats or default_seats(6))
+    if not isinstance(win_rule, str) or win_rule not in WIN_RULES:
+        raise ValueError("不支持的胜利条件")
     if len(seats) not in ROLE_ROSTERS:
         raise ValueError("暗影议会目前仅支持 6 或 8 人局")
     rng = random.Random(int(seed))
@@ -57,6 +71,10 @@ def new_state(seed, seats=None, max_days=8):
         "turn": 0,
         "day": 1,
         "max_days": int(max_days),
+        "win_rule": win_rule,
+        # Per-match flag: older saves never allowed self-rescue.
+        "double_save": len(seats) == 6,
+        "win_reason": "",
         "phase": "night",
         "seats": seats,
         "players": players,
@@ -71,12 +89,13 @@ def new_state(seed, seats=None, max_days=8):
                 "type": "system",
                 "seat": "",
                 "target": "",
-                "text": f"暗影议会开启（{len(seats)} 人局），第 1 夜降临，请闭眼。",
+                "text": f"暗影议会开启（{len(seats)} 人 · {WIN_RULES[win_rule]}），第 1 夜降临，请闭眼。",
                 "secret": False,
             }
         ],
         "last_night": {"killed": [], "saved": None, "poisoned": None},
         "last_votes": {},
+        "pk": [],
         "last_speeches": [],
         "winner": "",
         "winner_team": "",
@@ -123,27 +142,43 @@ def _kill_player(state, seat, cause):
 def check_winner(state):
     wolves = alive_seats(state, team="wolf")
     goods = alive_seats(state, team="good")
-    if len(wolves) == 0:
-        all_good = [s for s in state["seats"] if state["players"][s]["team"] == "good"]
-        state["winner_team"] = "good"
-        state["winner"] = ",".join(all_good)
-        state["result"] = "好人阵营胜"
-        state["phase"] = "done"
-        return True
-    if len(wolves) >= len(goods):
-        all_wolves = [s for s in state["seats"] if state["players"][s]["team"] == "wolf"]
-        state["winner_team"] = "wolf"
-        state["winner"] = ",".join(all_wolves)
-        state["result"] = "狼人阵营胜"
-        state["phase"] = "done"
-        return True
-    if state["day"] > state["max_days"]:
-        state["winner_team"] = "draw"
-        state["winner"] = ""
-        state["result"] = "达到最大天数 · 平局"
-        state["phase"] = "done"
-        return True
-    return False
+    villagers = alive_seats(state, role="villager")
+    rule = win_rule(state)
+    # Resolve the entire chain first. A wolf win always requires a surviving wolf.
+    if not wolves:
+        team, reason = "good", "全狼出局"
+    elif rule == "edge" and not goods:
+        team, reason = "wolf", "神民全灭"
+    elif rule == "edge" and len(goods) == len(villagers):
+        team, reason = "wolf", "屠神"
+    elif rule == "edge" and not villagers:
+        team, reason = "wolf", "屠民"
+    elif rule == "city" and not goods:
+        team, reason = "wolf", "屠城"
+    elif rule == "parity" and len(wolves) >= len(goods):
+        team, reason = "wolf", "人数达标"
+    elif state["day"] > state["max_days"] or (
+        state["day"] == state["max_days"] and state["phase"] == "day_vote"
+    ):
+        team, reason = "draw", "达到天数上限"
+    else:
+        return False
+    state["winner_team"] = team
+    state["winner"] = ",".join(s for s in state["seats"] if state["players"][s]["team"] == team)
+    state["result"] = {"good": "好人阵营胜", "wolf": "狼人阵营胜", "draw": "平局"}[team]
+    state["win_reason"] = reason
+    state["finish_phase"] = state["phase"]
+    state["phase"] = "done"
+    return True
+
+
+def _finish(state, events):
+    if not check_winner(state):
+        return False
+    _append_log(state, "system", f"对局结束：{state['result']} · {state['win_reason']}。")
+    events.append({"type": "winner", "team": state["winner_team"],
+                   "result": state["result"], "reason": state["win_reason"]})
+    return True
 
 
 def choose_wolf_target(state, actions):
@@ -156,6 +191,8 @@ def choose_wolf_target(state, actions):
         act = (actions or {}).get(w) or {}
         t = act.get("target")
         if t in good_alive:
+            if act.get("final"):
+                return t
             tally[t] = tally.get(t, 0) + 1
     if not tally:
         return good_alive[0]
@@ -164,6 +201,21 @@ def choose_wolf_target(state, actions):
         if tally.get(s) == best:
             return s
     return good_alive[0]
+
+
+def seer_targets(state, seat):
+    seen = {c["target"] for c in state["seer_checks"]} if "win_rule" in state else set()
+    return [s for s in alive_seats(state) if s != seat and s not in seen]
+
+
+def can_heal(state, witch, victim):
+    pot = state["witch_potions"]
+    if not pot["heal"] or not victim or victim not in alive_seats(state):
+        return False
+    if victim != witch:
+        return True
+    return bool(state.get("double_save") and len(state["seats"]) == 6
+                and state["day"] == 1 and pot["poison"])
 
 
 def step_night(state, actions):
@@ -176,7 +228,7 @@ def step_night(state, actions):
 
     wolves = alive_seats(nxt, team="wolf")
     good_alive = alive_seats(nxt, team="good")
-    for w in wolves:
+    for w in sorted(wolves, key=lambda s: bool((actions.get(s) or {}).get("final"))):
         act = actions.get(w) or {}
         target = act.get("target")
         if target not in good_alive:
@@ -186,7 +238,7 @@ def step_night(state, actions):
             nxt["wolf_history"].append(
                 {"day": nxt["day"], "seat": w, "target": target, "note": note}
             )
-            msg = f"提议刀 {target} 号" + (f"：{note}" if note else "")
+            msg = ("决定刀" if act.get("final") or len(wolves) == 1 else "提议刀") + f" {target} 号" + (f"：{note}" if note else "")
             _append_log(nxt, "wolf_chat", msg, seat=w, target=target, secret=True)
             events.append({"type": "wolf_chat", "seat": w, "target": target, "note": note})
 
@@ -196,7 +248,7 @@ def step_night(state, actions):
     seers = alive_seats(nxt, role="seer")
     for seer in seers:
         act = actions.get(seer) or {}
-        candidates = [s for s in alive_seats(nxt) if s != seer]
+        candidates = seer_targets(nxt, seer)
         checked = {c["target"] for c in nxt["seer_checks"]}
         target = act.get("target")
         if target not in candidates:
@@ -220,12 +272,19 @@ def step_night(state, actions):
         wact = str(act.get("action") or "pass").lower()
         target = act.get("target")
         note = str(act.get("note") or "").strip()[:60]
-        if wact == "save" and nxt["witch_potions"]["heal"] and wolf_target:
+        if wact == "save" and can_heal(nxt, witch, wolf_target):
             nxt["witch_potions"]["heal"] = False
             saved = wolf_target
-            msg = f"使用解药救活 {wolf_target} 号" + (f"（{note}）" if note else "")
+            if saved == witch:
+                nxt["witch_potions"]["poison"] = False
+                msg = "首夜自救，耗尽解药和毒药"
+            else:
+                msg = f"使用解药救活 {wolf_target} 号"
+            msg += f"（{note}）" if note else ""
+            nxt["witch_saved"] = saved
             _append_log(nxt, "witch", msg, seat=witch, target=wolf_target, secret=True)
-            events.append({"type": "witch_save", "seat": witch, "target": wolf_target})
+            events.append({"type": "witch_save", "seat": witch, "target": wolf_target,
+                           "self_save": saved == witch})
         elif (
             wact == "poison"
             and nxt["witch_potions"]["poison"]
@@ -256,6 +315,7 @@ def step_night(state, actions):
             events.append({"type": "death", "seat": poisoned, "cause": "毒杀"})
     elif poisoned and poisoned == wolf_target and poisoned in killed:
         nxt["players"][poisoned]["death_cause"] = "毒杀"
+        events[-1]["cause"] = "毒杀"
 
     nxt["last_night"] = {"killed": killed, "saved": saved, "poisoned": poisoned}
     nxt["last_votes"] = {}
@@ -279,10 +339,7 @@ def step_night(state, actions):
                 _append_log(nxt, "hunter", msg, seat=dead_s, target=h_target, secret=False)
                 events.append({"type": "hunter", "seat": dead_s, "target": h_target})
 
-    if check_winner(nxt):
-        _append_log(nxt, "system", f"对局结束：{nxt['result']}。")
-        events.append({"type": "winner", "team": nxt["winner_team"], "result": nxt["result"]})
-    else:
+    if not _finish(nxt, events):
         nxt["phase"] = "day_speech"
     return nxt, events
 
@@ -294,10 +351,12 @@ def step_day_speech(state, speeches):
         raise ValueError("当前不是白天发言阶段")
     nxt["turn"] += 1
     cleaned = []
+    speakers = set(nxt.get("pk") or alive_seats(nxt))
     for item in speeches or []:
         seat = item.get("seat")
-        if seat not in nxt["players"] or not nxt["players"][seat]["alive"]:
+        if seat not in speakers or not nxt["players"][seat]["alive"]:
             continue
+        speakers.remove(seat)
         text = str(item.get("speech") or "").strip()[:260]
         if not text:
             text = "我暂时先观察局势，等大家发言后再做判断。"
@@ -307,20 +366,27 @@ def step_day_speech(state, speeches):
         row = {"seat": seat, "text": text, "suspect": suspect}
         cleaned.append(row)
         _append_log(nxt, "speech", text, seat=seat, target=suspect, secret=False)
+        if nxt.get("pk"):
+            nxt["log"][-1]["defense"] = True
         events.append({"type": "speech", "seat": seat, "text": text, "suspect": suspect})
     nxt["last_speeches"] = cleaned
-    nxt["phase"] = "day_vote"
+    nxt["last_votes"] = {}
+    nxt["remaining_speakers"] = speeches[-1].get("remaining", []) if speeches else []
+    nxt["phase"] = "day_speech" if nxt["remaining_speakers"] else "day_vote"
     return nxt, events
 
 
 def tally_votes(state, votes):
     alive = alive_seats(state)
+    pk = state.get("pk") or []
     counts = {}
     cleaned = {}
     for s in alive:
+        if s in pk:
+            continue
         item = (votes or {}).get(s) or {}
         target = str(item.get("target") or "abstain").strip()
-        if target != "abstain" and (target not in alive or target == s):
+        if target != "abstain" and (target not in (pk or alive) or target == s):
             target = "abstain"
         cleaned[s] = target
         if target != "abstain":
@@ -341,9 +407,12 @@ def step_day_vote(state, votes, hunter_shot=None):
     exiled, counts, cleaned = tally_votes(nxt, votes)
     nxt["last_votes"] = cleaned
 
-    for s in alive_seats(nxt):
-        target = cleaned.get(s, "abstain")
+    closing = (votes or {}).get(exiled) or {}
+    farewell = str(closing.get("farewell") or closing.get("reason") or "").strip()[:60]
+    for s, target in cleaned.items():
         reason = str(((votes or {}).get(s) or {}).get("reason") or "").strip()[:80]
+        if s == exiled and not closing.get("farewell"):
+            reason = ""
         if target == "abstain":
             msg = "选择弃票" + (f"（{reason}）" if reason else "")
         else:
@@ -351,6 +420,15 @@ def step_day_vote(state, votes, hunter_shot=None):
         _append_log(nxt, "vote", msg, seat=s, target="" if target == "abstain" else target, secret=False)
         events.append({"type": "vote", "seat": s, "target": target})
 
+    # One tie-break only. Candidates defend themselves, the remaining seats vote.
+    if not exiled and counts and not nxt.get("pk"):
+        leaders = [s for s, count in counts.items() if count == max(counts.values())]
+        if len(leaders) < len(cleaned):
+            nxt.update(pk=leaders, phase="day_speech", last_speeches=[])
+            _append_log(nxt, "system", f"平票加赛 · {'、'.join(leaders)} 号依次辩护，其余玩家复投。")
+            events.append({"type": "pk", "seats": leaders})
+            return nxt, events
+    nxt["pk"] = []
     if exiled:
         _kill_player(nxt, exiled, "放逐")
         _append_log(
@@ -361,6 +439,9 @@ def step_day_vote(state, votes, hunter_shot=None):
             secret=False,
         )
         events.append({"type": "death", "seat": exiled, "cause": "放逐"})
+        if farewell:
+            _append_log(nxt, "farewell", farewell, seat=exiled)
+            events.append({"type": "farewell", "seat": exiled, "text": farewell})
         if nxt["players"][exiled]["role"] == "hunter" and hunter_shot:
             h_target = hunter_shot.get("target") if isinstance(hunter_shot, dict) else hunter_shot
             h_note = str((hunter_shot or {}).get("note") or "").strip()[:60] if isinstance(hunter_shot, dict) else ""
@@ -372,10 +453,7 @@ def step_day_vote(state, votes, hunter_shot=None):
     else:
         _append_log(nxt, "system", "投票结果：平票或无人有效投票，今日无人出局。")
 
-    if check_winner(nxt):
-        _append_log(nxt, "system", f"对局结束：{nxt['result']}。")
-        events.append({"type": "winner", "team": nxt["winner_team"], "result": nxt["result"]})
-    else:
+    if not _finish(nxt, events):
         nxt["day"] += 1
         nxt["phase"] = "night"
         _append_log(nxt, "system", f"第 {nxt['day']} 夜降临，请闭眼。")

@@ -77,7 +77,7 @@ async function postJson(url, body) {
 /**
  * Reusable Provider Settings modal shared by Hub, Tetris, and Tank.
  */
-export function createProvidersModal({ onUpdate, gameLimit, autoLimit } = {}) {
+export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote } = {}) {
   let root = document.getElementById('shared-providers-modal')
   if (!root) {
     root = document.createElement('div')
@@ -286,7 +286,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit } = {}) {
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
-            <div class="pm-limit-note">单次输出上限含推理 Token。${gameLimit ? `自动或关闭思考时，默认上限 ${gameLimit} Token。` : ''}${autoLimit ? `自动模式下，推理占满额度后下一回合上限为 ${autoLimit} Token。` : ''}</div>
+            <div class="pm-limit-note">单次输出上限含推理 Token。${limitNote ? escHtml(limitNote) : ''}${gameLimit ? `自动或关闭思考时，默认上限 ${gameLimit} Token。` : ''}${autoLimit ? `自动模式下，推理占满额度后下一回合上限为 ${autoLimit} Token。` : ''}</div>
             <div class="pm-table-scroll">
               <table class="pm-models-table">
                 <thead>

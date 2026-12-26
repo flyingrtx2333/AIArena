@@ -9,7 +9,9 @@ from pathlib import Path
 
 from games.mafia.ai import decide_day_speech, decide_day_vote, decide_night
 from games.mafia.engine import (
+    DEFAULT_RULE,
     ROLE_ROSTERS,
+    WIN_RULES,
     default_seats,
     new_state,
     step_day_speech,
@@ -29,10 +31,14 @@ def _db_path():
 
 
 def _default_models(count=6):
-    seats = default_seats(count)
-    cloud = [k for k in MODELS if "|" in k]
-    chosen = [cloud[i % len(cloud)] for i in range(count)] if cloud else ["local"] * count
-    return {seats[i]: chosen[i] for i in range(count)}
+    return dict.fromkeys(default_seats(count), "local")
+
+
+def check_models(models):
+    # The game has its own offline strategy, independent of the MLX installation.
+    missing = [s for s, k in models.items() if k != "local" and (k not in MODELS or "|" not in k)]
+    if missing:
+        raise ValueError("、".join(missing) + " 席模型不可用，请重新选择")
 
 
 class MafiaManager:
@@ -88,6 +94,7 @@ class MafiaManager:
             "speed": 1,
             "streams": {},
             "live_speeches": [],
+            "acting": [],
         }
         self._started = False
         if not self.active_id():
@@ -168,6 +175,7 @@ class MafiaManager:
                     "day": st["day"] if st else 1,
                     "phase": st["phase"] if st else "night",
                     "winner_team": st.get("winner_team", "") if st else "",
+                    "win_reason": st.get("win_reason", "") if st else "",
                     "usage": usage_map.get(
                         mid,
                         {
@@ -204,12 +212,13 @@ class MafiaManager:
             "created": row[6],
         }
 
-    def create(self, seed, models, max_days=8):
+    def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE):
         seats = list(models.keys())
         if len(seats) not in ROLE_ROSTERS:
             raise ValueError("暗影议会目前仅支持 6 或 8 人局")
-        cfg = {"models": models, "max_days": int(max_days), "seats": seats}
-        state = new_state(seed, seats=seats, max_days=max_days)
+        state = new_state(seed, seats=seats, max_days=max_days, win_rule=win_rule)
+        cfg = {"models": models, "max_days": int(max_days), "seats": seats, "win_rule": win_rule,
+               "double_save": state["double_save"]}
         now = int(time.time())
         cur = self.db.execute(
             "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,0,'','',?)",
@@ -267,6 +276,10 @@ class MafiaManager:
                 "speed": self.status["speed"],
                 "streams": dict(self.status["streams"]),
                 "live_speeches": list(self.status["live_speeches"]),
+                "acting": list(self.status["acting"]),
+                "council_version": 4,
+                "win_rules": WIN_RULES,
+                "default_rule": DEFAULT_RULE,
                 "id": self.active_id(),
                 "matches": self.listing(),
             }
@@ -277,6 +290,8 @@ class MafiaManager:
     def control(self, body):
         action = body.get("action")
         with self.lock:
+            if "id" in body and body["id"] != self.active_id():
+                raise ValueError("另一窗口已切换对局，请刷新")
             if action == "pause":
                 self.status["running"] = False
             elif action == "speed":
@@ -285,8 +300,8 @@ class MafiaManager:
                     raise ValueError("无效速度")
                 self.status["speed"] = spd
             elif action == "select":
-                if self.status["busy"]:
-                    raise ValueError("请等待当前阶段结算")
+                if self.status["busy"] or self.status["running"]:
+                    raise ValueError("请先暂停并等待当前阶段结算")
                 target = int(body["target"])
                 self.match_info(target)
                 self._set_active(target)
@@ -298,12 +313,14 @@ class MafiaManager:
                 self.match_info(target)
                 self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
                 self.db.execute("DELETE FROM calls WHERE match_id=?", (target,))
+                self._clear_ballot(target)
                 self.db.execute("DELETE FROM matches WHERE id=?", (target,))
                 remaining = self.db.execute("SELECT id FROM matches ORDER BY id DESC LIMIT 1").fetchone()
-                if remaining:
+                if remaining and self.active_id() == target:
                     self._set_active(remaining[0])
-                else:
+                elif not remaining:
                     self.create(4041, _default_models(6), max_days=8)
+                self.status.update(error="", streams={}, live_speeches=[])
                 self.db.commit()
             elif action == "seat_model":
                 if self.status["busy"] or self.status["running"]:
@@ -317,8 +334,10 @@ class MafiaManager:
                 models = dict(m["config"]["models"])
                 if seat not in models:
                     raise ValueError("未知席位")
-                if key not in MODELS:
-                    raise ValueError("所选模型不可用")
+                check_models({seat: key})
+                pending = self._ballot(mid)
+                if pending and pending["seat"] == seat and key != models[seat]:
+                    self._clear_ballot(mid)
                 models[seat] = key
                 cfg = dict(m["config"], models=models)
                 self.db.execute(
@@ -328,8 +347,8 @@ class MafiaManager:
                 self.db.commit()
                 self.status["error"] = ""
             elif action == "new":
-                if self.status["busy"]:
-                    raise ValueError("请等待当前阶段结算")
+                if self.status["busy"] or self.status["running"]:
+                    raise ValueError("请先暂停并等待当前阶段结算")
                 count = int(body.get("count", 6))
                 if count not in ROLE_ROSTERS:
                     raise ValueError("人数须为 6 或 8")
@@ -341,32 +360,43 @@ class MafiaManager:
                 models = {}
                 for s in seats:
                     k = raw_models.get(s, "local")
-                    if k not in MODELS:
-                        raise ValueError("所选模型不可用")
                     models[s] = k
+                check_models(models)
                 max_days = int(body.get("max_days", 8))
                 max_days = max(4, min(15, max_days))
-                self.create(seed, models, max_days=max_days)
+                self.create(seed, models, max_days=max_days, win_rule=body.get("win_rule", DEFAULT_RULE))
                 self.status.update(running=True, single=False, error="", streams={}, live_speeches=[])
             elif action in ("play", "resume", "step"):
-                if self.status["busy"]:
-                    raise ValueError("请等待当前阶段结算")
-                if action == "resume":
-                    target = int(body["target"])
-                    self.match_info(target)
-                    self._set_active(target)
-                mid = self.active_id()
+                if self.status["busy"] or self.status["running"]:
+                    raise ValueError("请先暂停并等待当前阶段结算")
+                mid = int(body["target"]) if action == "resume" else self.active_id()
                 m = self.match_info(mid)
                 if m["result"]:
                     raise ValueError("对局已结束")
+                check_models(m["config"]["models"])
+                if action == "resume":
+                    self._set_active(mid)
                 self.status.update(running=True, single=(action == "step"), error="", streams={}, live_speeches=[])
             else:
                 raise ValueError("未知操作")
             self.lock.notify_all()
 
+    # Keep the final speaker's ballot out of public frames, calls and streams.
+    # Persist it in the same transaction as the speech so pause/restart is safe.
+    def _ballot(self, mid):
+        row = self.db.execute("SELECT value FROM meta WHERE key=?", (f"vote:{mid}",)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def _clear_ballot(self, mid):
+        self.db.execute("DELETE FROM meta WHERE key=?", (f"vote:{mid}",))
+
     def _record_calls(self, mid, turn_no, records):
         now = int(time.time())
         for rec in records:
+            if rec.get("sealed_vote"):
+                sealed = {"turn": turn_no, "seat": rec["seat"], "model": rec["model"], "vote": rec["sealed_vote"]}
+                self.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                                (f"vote:{mid}", json.dumps(sealed, ensure_ascii=False)))
             usage = rec.get("usage") or {}
             in_tok = usage.get("input") if isinstance(usage, dict) and isinstance(usage.get("input"), int) else None
             out_tok = usage.get("output") if isinstance(usage, dict) and isinstance(usage.get("output"), int) else None
@@ -411,21 +441,38 @@ class MafiaManager:
                     "SELECT state FROM frames WHERE match_id=? AND turn=?", (mid, m["latest"])
                 ).fetchone()
                 cur = json.loads(f_row[0])
+                sealed = self._ballot(mid) if cur["phase"] == "day_vote" else None
                 cfg = m["config"]
-                self.status.update(busy=True, streams={}, live_speeches=[])
+                self.status.update(busy=True, streams={}, live_speeches=[], acting=[])
 
             def on_stream(seat, text):
                 with self.lock:
                     if self.active_id() == mid:
-                        self.status["streams"][seat] = text
+                        if text is None:
+                            if seat in self.status["acting"]:
+                                self.status["acting"].remove(seat)
+                        else:
+                            if seat not in self.status["acting"]:
+                                self.status["acting"].append(seat)
+                            self.status["streams"][seat] = text
+
+            def wait_display(seconds):
+                # Wake immediately on pause, and preserve elapsed presentation time on speed changes.
+                while seconds > 0 and self.status["running"] and not self.status["single"] and self.active_id() == mid:
+                    speed = self.status["speed"]
+                    then = time.monotonic()
+                    self.lock.wait(timeout=seconds / speed)
+                    seconds -= (time.monotonic() - then) * speed
 
             def on_speech(entry):
                 with self.lock:
                     if self.active_id() == mid:
                         self.status["live_speeches"].append(entry)
+                        wait_display(min(5.2, 1.4 + len(entry["text"]) * 0.068))
+                        return self.status["running"]
 
-            t0 = time.monotonic()
             try:
+                check_models(cfg["models"])
                 phase = cur.get("phase")
                 if phase == "night":
                     actions, records = decide_night(cur, cfg, on_stream=on_stream)
@@ -436,15 +483,16 @@ class MafiaManager:
                     )
                     nxt, events = step_day_speech(cur, speeches)
                 elif phase == "day_vote":
-                    votes, hunter_shot, records = decide_day_vote(cur, cfg, on_stream=on_stream)
+                    votes, hunter_shot, records = decide_day_vote(cur, cfg, on_stream=on_stream, sealed=sealed)
                     nxt, events = step_day_vote(cur, votes, hunter_shot=hunter_shot)
                 else:
                     with self.lock:
                         self.status.update(running=False, busy=False, streams={}, live_speeches=[])
                     continue
 
-                elapsed = time.monotonic() - t0
                 with self.lock:
+                    if phase == "day_vote":
+                        self._clear_ballot(mid)
                     self._record_calls(mid, nxt["turn"], records)
                     self.db.execute(
                         "INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,?,?,?)",
@@ -462,13 +510,16 @@ class MafiaManager:
                     self.db.commit()
                     if mid == self.active_id() and (nxt.get("result") or self.status.get("single")):
                         self.status["running"] = False
-                    self.status.update(busy=False, streams={}, live_speeches=[])
-                    if self.status["running"]:
-                        base_wait = 1.6 if all(v == "local" for v in cfg["models"].values()) else 1.2
-                        self.lock.wait(timeout=max(0.15, base_wait / self.status["speed"] - elapsed))
+                    self.status.update(busy=False, streams={}, live_speeches=[], acting=[])
+                    remote = [r for r in records if r["model"] != "local"]
+                    if remote and all(r["failed"] for r in remote) and not nxt.get("result"):
+                        self.status.update(running=False, error="本阶段模型全部失败，已由本地接管并暂停，请检查模型设置")
+                    wait_display(3.6 if phase == "day_vote" else 2.1)
             except Exception as exc:  # noqa: BLE001
                 with self.lock:
+                    self.db.rollback()
                     self.status.update(
+                        acting=[],
                         running=False,
                         busy=False,
                         streams={},

@@ -1,0 +1,136 @@
+// Standalone browser check with an empty provider store and disposable databases.
+const assert = require('node:assert/strict')
+const { spawn } = require('node:child_process')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { chromium } = require('playwright')
+
+async function run() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'council-'))
+  const env = { ...process.env, PYTHONDONTWRITEBYTECODE:'1', ORBIT_PORT:'8794', ORBIT_SHARE:'0',
+    ORBIT_OWNER_FILE:path.join(tmp,'owner.key'), ORBIT_PROFILES:path.join(tmp,'profiles.json'),
+    ORBIT_MODEL_PATH:path.join(tmp,'empty'), ORBIT_DB:path.join(tmp,'orbit.db') }
+  for (const game of ['TETRIS','TANK','MAFIA','STRIKE','BUBBLE']) delete env['ORBIT_'+game+'_DB']
+  delete env.ORBIT_PUBLIC_HOST
+  delete env.ORBIT_EDGE_PORT
+  const origin = 'http://127.0.0.1:' + env.ORBIT_PORT
+  const url = origin + '/games/mafia/'
+  const proc = spawn(process.env.PYTHON || 'python3',['-u','server.py'],{env,stdio:['ignore','pipe','inherit']})
+  let browser
+  try {
+    await new Promise((resolve,reject) => {
+      proc.stdout.on('data',d => { if (d.toString().includes(origin)) resolve() })
+      proc.on('exit',() => reject(Error('isolated server stopped')))
+      proc.on('error',reject)
+    })
+    browser = await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader']})
+    const p = await browser.newPage({viewport:{width:1440,height:900}})
+    p.setDefaultTimeout(7000)
+    const errors = []
+    p.on('pageerror',e => errors.push(e.message))
+    const api = origin + '/api/games/mafia/'
+    const status = async () => (await p.request.get(api+'status')).json()
+    await p.route(api+'status',async route => {
+      const response = await route.fetch()
+      const json = await response.json()
+      json.matches.find(m => m.id === 1).config.models.C = 'disabled|old-model'
+      await route.fulfill({json})
+    })
+    await p.goto(url)
+    await p.click('#btn-new')
+    assert.match(await p.innerText('#setup-error'),/C 席/)
+    assert.equal(await p.getAttribute('[data-rule=edge]','aria-pressed'), 'true')
+    assert.match(await p.innerText('[data-count="6"]'),/首夜双药自救/)
+    await p.click('[data-rule=parity]')
+    assert.equal(await p.getAttribute('[data-rule=parity]','aria-pressed'), 'true')
+    await p.click('[data-rule=city]')
+    await p.click('[data-count="8"]')
+    assert.equal(await p.getAttribute('[data-rule=city]','aria-pressed'), 'true')
+    await p.setViewportSize({width:320,height:640})
+    assert.equal(await p.locator('#new-body').evaluate(el => el.scrollWidth <= el.clientWidth),true)
+    await p.setViewportSize({width:1440,height:900})
+    await p.fill('#nm-seed','0')
+    assert(await p.isDisabled('#btn-start-match'))
+    await p.fill('#nm-seed','4466')
+    await p.click('[data-pick-seat=C]')
+    await p.click('[data-mp=applyAll]')
+    await p.route(api+'control',route => route.fulfill({
+      status:400, json:{error:'C 席模型不可用，请重新选择'},
+    }), {times:1})
+    await p.click('#btn-start-match')
+    await p.waitForFunction(() => document.querySelector('#setup-error').textContent.includes('请重新选择'))
+    assert(await p.isVisible('#new-modal'))
+    assert(await p.isEnabled('#btn-start-match'))
+    await p.click('#btn-start-match')
+    await p.waitForSelector('.seat-node[data-seat=H]')
+    await p.waitForSelector('.speaking')
+    await p.click('#btn-play')
+    await p.waitForFunction(() => document.querySelector('#state-label').textContent === '已暂停')
+    const paused = await status()
+    assert(!paused.running && !paused.busy)
+    assert.equal(paused.matches[0].config.win_rule,'city')
+    assert.equal(paused.matches[0].config.double_save,false)
+    assert.match(await p.innerText('#core-stats'),/屠城/)
+    await p.click('#rules')
+    assert.match(await p.innerText('#thought-body'),/全部好人出局/)
+    assert.match(await p.innerText('#thought-body'),/不能自救/)
+    await p.keyboard.press('Escape')
+    await p.click('#btn-new')
+    assert.equal(await p.getAttribute('[data-rule=edge]','aria-pressed'), 'true')
+    await p.keyboard.press('Escape')
+    await p.click('#btn-godview')
+    assert.equal(await p.locator('.role-badge.fog').count(),8)
+    await p.click('#btn-matches')
+    assert.doesNotMatch(await p.innerText('#matches-body'),/狼人|女巫|预言家|猎人|村民/)
+    await p.keyboard.press('Escape')
+    await p.click('#btn-first')
+    await p.click('.seat-node[data-seat=A]')
+    assert.equal(await p.locator('.record').count(),0)
+    await p.click('[data-guess=A]')
+    await p.keyboard.press('Escape')
+    await p.click('#btn-live')
+    await p.click('#btn-speed')
+    await p.click('#btn-play')
+    await p.waitForSelector('.speaking')
+    await p.click('#btn-prev')
+    await p.waitForFunction(() => document.querySelector('#state-label').textContent === '回看暂停')
+    assert.equal((await status()).running,false)
+    await p.click('#btn-live')
+    await p.click('#btn-step')
+    await p.waitForFunction(() => document.querySelector('#core-phase').textContent === '放逐投票')
+    await p.click('#btn-step')
+    await p.click('[data-pane=votes]')
+    await p.waitForSelector('.ballot')
+    const mid = (await status()).id
+    await p.goto(url+'?match='+mid+'&replay')
+    await p.waitForSelector('.speaking')
+    assert.match(await p.innerText('#core-stats'),/屠城/)
+    await p.click('#btn-play')
+    assert(await p.isHidden('#btn-new'))
+    for (const [width,height] of [[320,640],[390,844],[844,390],[1024,768],[1440,900]]) {
+      await p.setViewportSize({width,height})
+      const issue = await p.evaluate(() => {
+        const seats = [...document.querySelectorAll('.seat-node')].map(s => s.getBoundingClientRect())
+        const stage = document.querySelector('#council-stage').getBoundingClientRect()
+        return document.querySelector('.top').scrollWidth > innerWidth ||
+          seats.some((a,i) => a.bottom > stage.bottom || a.top < stage.top ||
+            seats.slice(i+1).some(b => Math.min(a.right,b.right) > Math.max(a.left,b.left)+2 &&
+              Math.min(a.bottom,b.bottom) > Math.max(a.top,b.top)+2))
+      })
+      assert.equal(issue,false,'layout '+width)
+    }
+    await p.click('#btn-live')
+    assert.equal((await status()).running,false)
+    assert.deepEqual(errors,[])
+    console.log('MAFIA BROWSER PASS')
+  } finally {
+    await browser?.close()
+    if (proc.exitCode === null) {
+      proc.kill()
+      await new Promise(resolve => proc.once('exit',resolve))
+    }
+    fs.rmSync(tmp,{force:true,recursive:true})
+  }
+}
+run().catch(e => { console.error(e); process.exitCode=1 })

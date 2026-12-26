@@ -99,10 +99,11 @@ export function createMatchHistory({ game, colors, status, act }) {
     const active = m.id === id
     const playing = active && (running || deciding)
     const seats = m.config.seats || Object.keys(m.config.models)
-    const max = m.config.max_turns || (blocks ? 120 : 80)
+    const max = isMafia ? m.config.max_days || 8 : m.config.max_turns || (blocks ? 120 : 80)
+    const progress = isMafia ? Math.min(m.day, max) : m.latest
     const result = m.result || (playing ? '进行中' : m.latest ? '已暂停' : '未开始')
-    const canReplay = m.latest > 0 && (game === 'bubble' || active || !spectator)
-    const locked = game === 'bubble' && (running || deciding)
+    const canReplay = m.latest > 0 && (isMafia || game === 'bubble' || active || !spectator)
+    const locked = (isMafia || game === 'bubble') && (running || deciding)
     const resume = !spectator && !m.result && !playing && !locked
     const primary = resume ? 'resume' : canReplay ? 'replay' : ''
     const button = (action, text) =>
@@ -120,7 +121,7 @@ export function createMatchHistory({ game, colors, status, act }) {
           : blocks
             ? [p.lines, p.garbage_sent]
             : isMafia
-              ? [p.role_name || (p.team === 'wolf' ? '狼人' : '好人'), p.alive ? '存活' : '出局']
+              ? [p.role_name || '未知', p.alive ? '存活' : '出局']
               : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
         return `<div class="mh-stats ${winner ? 'mh-winner' : ''}">
         <div class="mh-player">
@@ -138,7 +139,7 @@ export function createMatchHistory({ game, colors, status, act }) {
       <div class="mh-row">
         <div class="mh-key"><div><strong>#${m.id}</strong>${active ? '<span>当前</span>' : ''}</div><time>${timeLabel(m.created)}</time></div>
         <div class="mh-players">${players}</div>
-        <div class="mh-turn">${m.latest}<small> / ${max}</small>${!m.winner ? `<em>${escHtml(result)}</em>` : ''}</div>
+        <div class="mh-turn">${progress}<small> / ${max}</small>${!m.winner ? `<em>${escHtml(result)}</em>` : ''}</div>
         <div class="mh-tokens">
           <span>${m.usage?.tokens ? m.usage.tokens.toLocaleString() : '—'}</span>
           ${warning ? `<small>${warning}</small>` : ''}
@@ -180,7 +181,7 @@ export function createMatchHistory({ game, colors, status, act }) {
         )
     const header = `<div class="mh-heading mh-row">
       <span>对局</span><div class="mh-stats"><span>选手</span><span>得分</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
-      <span>回合</span><span>Token</span><span>操作</span></div>`
+      <span>${isMafia ? '天数' : '回合'}</span><span>Token</span><span>操作</span></div>`
     list.innerHTML = !rows.length
       ? `<div class="mh-empty">${q ? '没有匹配的记录' : rank ? '暂无完赛记录' : '暂无对局'}</div>`
       : rank
@@ -240,7 +241,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     const key = ['del', 'select', 'replay', 'resume'].find((k) => btn.dataset[k])
     if (!key) return
     const target = Number(btn.dataset[key])
-    if (game === 'bubble' && key === 'replay') {
+    if ((isMafia || game === 'bubble') && key === 'replay') {
       location.href = replayLink(game, target)
       return
     }

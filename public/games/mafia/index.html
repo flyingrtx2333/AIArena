@@ -1,120 +1,102 @@
 <!doctype html>
 <html lang="zh-CN">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-    <link rel="icon" href="/mark.svg" />
-    <title>暗影议会 · SHADOW COUNCIL</title>
-    <link rel="stylesheet" href="/shared/arena.css" />
-    <link rel="stylesheet" href="/games/mafia/mafia.css" />
-  </head>
-  <body>
-    <div class="arena-shell" id="shell">
-      <header class="arena-bar">
-        <a class="game-brand" href="/" title="返回大厅" aria-label="暗影议会，返回大厅">
-          <img src="/mark.svg" width="26" height="26" alt="" />
-          <span>暗影议会</span>
-        </a>
-        <div class="phase-pill" id="phase-pill" data-phase="night">第 1 天 · 黑夜行动</div>
-        <div class="bar-right">
-          <button class="ar-btn active" id="btn-godview" title="切换上帝视角 / 迷雾视角">上帝视角</button>
-          <button class="ar-btn" id="btn-matches" title="历史对局">历史对局</button>
-          <button class="ar-btn" id="btn-usage" title="AI 调用与 Token 消耗">AI 用量</button>
-          <button class="ar-btn" id="btn-providers" title="模型中心">模型中心</button>
-          <button class="ar-btn" id="btn-rail" title="收起/展开侧栏">收起席位</button>
-          <button class="ar-btn primary" id="btn-new">新建对局</button>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <link rel="icon" href="/mark.svg">
+  <title>暗影议会 · 狼人杀 | AI Arena</title>
+  <link rel="stylesheet" href="/shared/arena.css">
+  <link rel="stylesheet" href="/games/mafia/mafia.css">
+</head>
+<body>
+  <div id="shell">
+    <header class="top">
+      <a class="home" href="/" aria-label="返回大厅" data-icon="back"><span>大厅</span></a>
+      <h1 data-icon="wolf">暗影议会</h1>
+      <span id="match-id"></span>
+      <nav>
+        <button id="btn-godview" title="切换视角"></button>
+        <button id="rules" title="游戏规则" data-icon="book"><span>规则</span></button>
+        <button id="btn-matches" title="历史对局" data-icon="history"><span>历史对局</span></button>
+        <button id="btn-usage" title="AI 用量" data-icon="chart"><span>AI 用量</span></button>
+        <button id="btn-providers" title="模型中心" hidden data-icon="models"><span>模型中心</span></button>
+        <button class="gold" id="btn-new" hidden data-icon="plus">新建对局</button>
+        <a id="guest" hidden href="/" title="观战模式 · 站主请在大厅登录后新建对局">观战中</a>
+        <a class="gold" id="exit-replay" hidden href="/games/mafia/">退出回放</a>
+      </nav>
+    </header>
+    <main>
+      <section id="council-stage" data-phase="night" aria-label="议会圆桌">
+        <div class="sky"></div><div id="dust" aria-hidden="true"></div>
+        <div class="stage-head"><span id="phase-pill">连接中</span><span id="core-stats"></span></div>
+        <div id="council-table">
+          <div class="rim" aria-hidden="true"></div>
+          <svg id="links" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="table-core" role="status">
+            <div id="crest"></div><small id="core-day"></small>
+            <strong id="core-phase">暗影议会</strong><div id="core-potions"></div>
+          </div>
+          <div id="table-seats"></div>
         </div>
-      </header>
-
-      <aside class="arena-rail" aria-label="AI 议会席位">
-        <div class="rail-head">
-          <span>席位与实时思考</span>
-          <button class="rail-close" id="btn-rail-close" title="收起">«</button>
+        <div id="err-bar" hidden role="alert"></div>
+      </section>
+      <aside class="journal">
+        <div class="tabs">
+          <button data-pane="log" class="chosen" data-icon="chat">实录</button>
+          <button data-pane="seats" data-icon="people">席位</button>
+          <button data-pane="votes" data-icon="vote">票型</button>
+          <button id="secret-toggle" title="切换夜间密语显示"></button>
         </div>
-        <div class="rail-list" id="rail-list"></div>
+        <div id="live-callout" hidden>
+          <canvas width="240" height="325" aria-hidden="true"></canvas>
+          <div><b></b><p></p></div>
+        </div>
+        <div id="feed-list"></div>
+        <button id="jump" hidden>回到最新 ↓</button>
       </aside>
-      <button class="rail-expand-tab" id="btn-rail-tab" title="展开侧栏">›</button>
-
-      <main class="arena-stage council-stage" id="council-stage" data-phase="night">
-        <div class="arena-error" id="err-bar" hidden></div>
-
-        <section class="council-table-wrap" aria-label="暗影议会圆桌">
-          <div class="council-table" id="council-table">
-            <div class="table-glow"></div>
-            <div class="table-core">
-              <div class="core-day" id="core-day">DAY 01</div>
-              <div class="core-phase" id="core-phase" role="status">黑夜行动</div>
-              <div class="core-stats" id="core-stats">存活 6 · 狼 2 · 好 4</div>
-              <div class="core-potions" id="core-potions"></div>
-            </div>
-            <div class="table-seats" id="table-seats"></div>
-          </div>
-        </section>
-
-        <section class="council-feed" aria-label="议会实录">
-          <div class="feed-head">
-            <span>议会实录</span>
-            <small id="feed-hint">上帝视角 · 显示夜间密语与身份</small>
-          </div>
-          <div class="live-callout" id="live-callout" hidden>
-            <canvas width="240" height="325" aria-hidden="true"></canvas>
-            <div><b></b><p></p></div>
-          </div>
-          <div class="feed-list" id="feed-list"></div>
-        </section>
-      </main>
-
-      <footer class="arena-foot">
-        <div class="foot-turn">
-          <b id="turn-label">帧 0 / 0</b>
-          <span id="state-label">就绪</span>
-        </div>
-        <div class="foot-controls">
-          <button class="foot-btn" id="btn-first" title="回到开局" aria-label="回到开局">⏮</button>
-          <button class="foot-btn" id="btn-prev" title="上一阶段" aria-label="上一阶段">◀</button>
-          <button class="foot-btn play" id="btn-play" title="播放/暂停" aria-label="播放">▶</button>
-          <button class="foot-btn" id="btn-step" title="单步推进" aria-label="单步推进">⏭</button>
-          <button class="foot-btn" id="btn-live" title="最新阶段" aria-label="最新阶段">»</button>
-        </div>
-        <input class="foot-scrub" id="scrub" aria-label="阶段进度" type="range" min="0" max="0" value="0" />
-        <button class="foot-speed" id="btn-speed">1×</button>
-      </footer>
-    </div>
-
-    <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建狼人杀对局">
-      <div class="ar-modal-card narrow">
-        <div class="ar-modal-head">
-          <h3>新建暗影议会对局</h3>
-          <button class="ar-modal-close" data-close="new-modal">×</button>
-        </div>
-        <div class="ar-modal-body" id="new-body"></div>
-        <div class="ar-modal-foot">
-          <button class="ar-btn" data-close="new-modal">取消</button>
-          <button class="ar-btn primary" id="btn-start-match">开局</button>
-        </div>
+    </main>
+    <footer>
+      <input id="scrub" aria-label="阶段进度" type="range" min="0" max="0" value="0">
+      <div class="readout"><b id="state-label">连接中</b><span id="turn-label"></span></div>
+      <div class="transport">
+        <button id="btn-first" data-icon="first" title="回到开局"></button>
+        <button id="btn-prev" data-icon="back" title="上一阶段"></button>
+        <button id="btn-play" class="gold" title="播放" disabled></button>
+        <button id="btn-step" data-icon="next" title="下一阶段"></button>
+        <button id="btn-live" data-icon="last" title="最新阶段"></button>
+      </div>
+      <div class="options">
+        <button id="fee" title="AI 用量"></button>
+        <button id="btn-speed" title="切换速度">1×</button>
+        <button id="expand" title="全屏" data-icon="expand"></button>
+      </div>
+    </footer>
+  </div>
+  <div id="toast" role="alert" hidden></div>
+  <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建狼人杀对局">
+    <div class="ar-modal-card setup">
+      <div class="ar-modal-head"><h3 data-icon="wolf">新建对局</h3><button class="ar-modal-close" data-close="new-modal" aria-label="关闭">×</button></div>
+      <div class="ar-modal-body" id="new-body"></div>
+      <div id="setup-error" hidden role="alert"></div>
+      <div class="ar-modal-foot">
+        <span id="forecast"></span>
+        <button class="ar-btn" data-close="new-modal">取消</button>
+        <button class="gold" id="btn-start-match" data-icon="play">开局</button>
       </div>
     </div>
-
-    <div class="ar-modal" id="thought-modal" hidden role="dialog" aria-modal="true" aria-label="思考过程详情">
-      <div class="ar-modal-card">
-        <div class="ar-modal-head">
-          <h3 id="thought-title">思考记录</h3>
-          <button class="ar-modal-close" data-close="thought-modal">×</button>
-        </div>
-        <div class="ar-modal-body" id="thought-body"></div>
-      </div>
+  </div>
+  <div class="ar-modal" id="thought-modal" hidden role="dialog" aria-modal="true" aria-labelledby="thought-title">
+    <div class="ar-modal-card narrow">
+      <div class="ar-modal-head"><h3 id="thought-title"></h3><button class="ar-modal-close" data-close="thought-modal" aria-label="关闭">×</button></div>
+      <div class="ar-modal-body" id="thought-body"></div>
     </div>
-
-    <div class="ar-modal" id="matches-modal" hidden role="dialog" aria-modal="true" aria-label="历史对局">
-      <div class="ar-modal-card wide">
-        <div class="ar-modal-head">
-          <h3>历史对局</h3>
-          <button class="ar-modal-close" data-close="matches-modal">×</button>
-        </div>
-        <div class="ar-modal-body" id="matches-body"></div>
-      </div>
+  </div>
+  <div class="ar-modal" id="matches-modal" hidden role="dialog" aria-modal="true" aria-label="历史对局">
+    <div class="ar-modal-card wide">
+      <div class="ar-modal-head"><h3>历史对局</h3><button class="ar-modal-close" data-close="matches-modal">×</button></div>
+      <div class="ar-modal-body" id="matches-body"></div>
     </div>
-
-    <script type="module" src="/games/mafia/mafia.js"></script>
-  </body>
+  </div>
+  <script type="module" src="/games/mafia/mafia.js"></script>
+</body>
 </html>
