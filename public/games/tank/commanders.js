@@ -218,6 +218,7 @@ export function animateCommanders(list, st, match, status, live, motion) {
   const models = match?.config.models || {}
   const seats = st.seats.map((seat, i) => ({
     seat,
+    id: match?.id,
     name: portraitFor(models[seat], status.models[models[seat]], i),
     side: i % 2,
     thinking: Boolean(live && st.tanks[seat].alive && status.streams?.[seat] && !status.streams[seat].done),

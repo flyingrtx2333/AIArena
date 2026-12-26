@@ -101,7 +101,7 @@ vec3 eyes(vec3 rgb,bool far){
  vec3 rest=tex(p-vec2(0.,delta*brow)).rgb;
  if(y<high-39.)return rest;
  float wink=far?nuance.y:nuance.x;
- float lid=sat(max(wink,eye.x)+eye.z*.057*fade(.5,1.,eye.x));
+ float lid=sat(max(wink,eye.x)+eye.z*.044*fade(.5,1.,eye.x));
  float joy=max(mood.y,.94*wink);
  float resting=mix(low-3.4*f,mix(high,low,.48)+f*13.8,.38);
  float meet=mix(resting,high+6.9*f,joy);
@@ -120,16 +120,21 @@ vec3 eyes(vec3 rgb,bool far){
  bot=mix(bot,lidSkin,joy*smoothstep(.34,.9,lid)*smoothstep(2.,10.,dy)*fade(low+2.,low+23.,y)*rim);
  vec3 lids=mix(top,bot,smoothstep(-.68,.85,sy));
  // Move the original painted iris under the eyelid. The horizontal shear accounts for the far eye.
- vec2 offset=vec2((far?.437:.499)*eye.y,.353*eye.z)*radius;
+ vec2 offset=vec2((far?.508:.594)*eye.y,.408*eye.z)*radius;
  #ifdef GPT
  offset.x+=far?5.8:-.8;
  #elif defined(CAST)
- offset*=vec2(.74,.7);
+ offset*=vec2(.91,.86);
  offset.x+=far?min(radius.x*.29,(left+span*.5-center.x)*.81):-.9;
  #else
  offset.x+=far?10.32:-.18;
  #endif
- vec2 uv=(p-center-offset)/radius/(1.-eye.w*.141+.018*nuance.w);
+ // Keep the optical axis inside the corners. The spherical projection
+ // foreshortens the iris in the direction of gaze beneath fixed lashes.
+ offset.x=clamp(center.x+offset.x,left+.29*span,left+.729*span)-center.x;
+ vec2 uv=(p-center-offset)/radius/(1.-eye.w*.123+.018*nuance.w-extra.z);
+ vec2 gaze=eye.yz;
+ uv+=gaze*dot(gaze,uv)*.065;
  vec2 unit=vec2(uv.x+(far?.254:.007)*uv.y,uv.y);
  #ifdef CAST
  unit=vec2(uv.x+(far?.159:.002)*uv.y,uv.y);
@@ -139,13 +144,15 @@ vec3 eyes(vec3 rgb,bool far){
  float dark=fade(-.53,-.247,uv.y)*.9;
  iris=mix(iris,shade,dark);
  iris=mix(iris,ink,.78*smoothstep(.9,1.03,rr));
- iris+=vec3(.43,.44,.46)*bell((p-center-.36*offset-vec2(6.,-6.6))/1.91);
+ vec2 glint=p-center-.65*offset;
+ iris+=vec3(.52,.54,.57)*bell((glint-radius*vec2(.27,-.28))/2.24);
+ iris+=vec3(.26,.25,.21)*bell((glint-radius*vec2(-.35,.49))/1.55);
  float edge=fade(.03,.25,f);
  vec3 white=sclera-vec3(.057,.115,.107)*edge;
  vec3 ball=mix(white,iris,fade(.964,1.04,rr));
  ball*=1.-.183*fade(0.,9.,sy);
  float mask=smoothstep(-1.22,.46,sy)*fade(-.88,1.24,dy)*smoothstep(-.012,.033,u)*fade(.974,1.012,u);
- vec3 result=mix(lids,ball,mask);
+ vec3 result=mix(lids,ball,mask*fade(.91,.995,lid));
  #ifdef CAST
  // Keep stray sclera and iris pixels from showing through below the outer lash on a full blink.
  float closed=smoothstep(.75,.96,lid)*smoothstep(.15,3.25,sy)*fade(low+5.,low+18.,y)*smoothstep(-.05,.08,u)*fade(.91,1.08,u);

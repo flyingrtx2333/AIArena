@@ -36,6 +36,22 @@ export function tankCue(state, seat, now, motion) {
   }
 }
 
+// Unit circle in screen coordinates, shared with the seating layout.
+export function tablePosition(i, n) {
+  const angle = ((i - (n === 8 ? 0.5 : 0)) * 2 * Math.PI) / n
+  return { x: Math.sin(angle), y: -Math.cos(angle), side: i > 0 && i <= n / 2 ? 1 : 0 }
+}
+
+function councilSight(seats, seat, toward) {
+  if (!seats?.includes(toward) || toward === seat) return
+  const at = tablePosition(seats.indexOf(seat), seats.length)
+  const target = tablePosition(seats.indexOf(toward), seats.length)
+  const dx = (target.x - at.x) * (at.side ? -1 : 1)
+  const dy = target.y - at.y
+  const distance = Math.hypot(dx, dy)
+  return [0.17 + 0.72 * dx / distance, 0.62 * dy / distance]
+}
+
 // Only public dialogue, revealed votes, deaths and the final result drive the
 // council. Private model streams and hidden night actions are never speech.
 export function councilCue(state, seat, now, speech, budget) {
@@ -58,6 +74,7 @@ export function councilCue(state, seat, now, speech, budget) {
     impact: accused ? Math.min(0.4, line.duration / 3) : 0,
     effect,
     power: eliminated ? 1 : votes ? Math.min(1, 0.48 + votes * 0.15) : 0.55,
+    sight: councilSight(state.seats, seat, talking ? speech.suspect : speech?.seat),
     danger: accused || votes > 0,
     outcome: won ? 'win' : lost || !player.alive ? 'loss' : '',
     line: talking ? line : quiet,

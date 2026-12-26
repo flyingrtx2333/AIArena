@@ -17,6 +17,55 @@ async function waitForServer(url, timeoutMs = 8000) {
   throw new Error(`Server did not start at ${url}`)
 }
 
+async function checkDuel(page) {
+  // Exercise the same modules the stage uses, without advancing another game.
+  const duel = await page.evaluate(async () => {
+    const { duelCast, prepareDuel, drawDuelist } = await import('/games/tetris/duel.js')
+    const { perform, dialogue, say } = await import('/games/tetris/actors/performance.js')
+    const { layoutBoards } = await import('/games/tetris/stage.js')
+    const player = { board: [[0]], alive: true }
+    const state = { seats: ['A', 'B'], turn: 1, players: {
+      A: { ...player, taunt: '接招！' }, B: { ...player, taunt: '你认真的？' },
+    } }
+    const frame = { state, events: [
+      { type: 'clear', seat: 'A', lines: 3, garbage: 2, target: 'B' },
+      { type: 'garbage_in', seat: 'B', count: 2 },
+    ] }
+    const models = { A: 'openai|gpt-6.1-terra', B: 'proxy|tencent_tokenhub:hy4-flash' }
+    const options = { id: 9, animation: { start: 0, dur: 1000, seats: {} }, replay: true }
+    const pair = duelCast(frame, models, {}, [], options)
+    const same = duelCast(frame, models, {}, pair, { id: 9 })
+    const seek = duelCast(frame, models, {}, [], { id: 9 })
+    const act = t => perform(pair[1].cue, t, 0, 1, 1, 1)
+    const ctx = document.createElement('canvas').getContext('2d')
+    const boards = layoutBoards(300, 402, 2, true)
+    const visible = () => pair.every((a, i) => drawDuelist(ctx, a, boards[i].portrait))
+    prepareDuel(pair, 500, 160, null, () => {})
+    const before = pair[0].text
+    for (let i = 0; i < 100 && !visible(); i++) {
+      await new Promise(resolve => setTimeout(resolve, 30))
+      prepareDuel(pair, 900, 160, null, () => {})
+    }
+    prepareDuel(pair, 900, 160, null, () => {})
+    const rendered = visible()
+    const fallback = pair.some(a => a.fallback)
+    duelCast({ state: { seats: ['A','B','C','D'] } }, {}, {}, [], {})
+    return {
+      names: pair.map(a => a.name), effects: pair.map(a => a.cue.effect), tones: pair.map(a => a.cue.line.tone),
+      before, spoken: pair[0].text, once: same[0] === pair[0], seek: seek[0].cue.start,
+      impact: act(780).eye[3] === 0 && act(960).eye[3] > .95,
+      mouth: act(887).lip[0] > 0 && act(3200).lip[0] === 0 && say(dialogue('哈，哈'), .24)[0] === 0,
+      stacked: boards[0].portrait.compact,
+      rendered, supported: !document.createElement('canvas').getContext('webgl2') || !fallback,
+    }
+  })
+  assert.deepEqual(duel, {
+    names: ['openai', 'hunyuan'], effects: ['attack', 'hit'], tones: ['challenge', 'question'],
+    before: '', spoken: '接招！', once: true, seek: null, impact: true, mouth: true,
+    stacked: true, rendered: true, supported: true,
+  })
+}
+
 ;(async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-hub-'))
   const proc = cp.spawn(process.env.PYTHON || 'python3', ['server.py'], {
@@ -34,6 +83,39 @@ async function waitForServer(url, timeoutMs = 8000) {
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.setDefaultTimeout(6000)
+
+    if (process.argv.includes('--duel')) {
+      await page.goto('http://127.0.0.1:8776/games/tetris/')
+      await page.waitForSelector('.lane')
+      await checkDuel(page)
+      await page.click('#btn-new')
+      await page.selectOption('#nm-count', '2')
+      await page.fill('#nm-seed', '971588')
+      await page.click('#btn-start-match')
+      await page.waitForFunction(() => document.querySelectorAll('.lane').length === 2)
+      await page.waitForFunction(() => /^回合 [1-9]/.test(document.querySelector('#turn-label').textContent))
+      for (const [width, height] of [[1440, 900], [375, 667]]) {
+        await page.setViewportSize({ width, height })
+        await page.waitForFunction(async () => {
+          const { layoutBoards } = await import('/games/tetris/stage.js')
+          const canvas = document.querySelector('#tetris-canvas')
+          const field = canvas.getBoundingClientRect()
+          const boards = layoutBoards(canvas.clientWidth, canvas.clientHeight, 2, true)
+          const center = rect => rect.left + rect.width / 2 - field.left
+          const lanes = document.querySelectorAll('.lane.has-portrait')
+          return lanes.length === 2 && boards.every(({ bx, by, bw, portrait }, i) => {
+            const score = lanes[i].querySelector('strong').getBoundingClientRect()
+            const label = lanes[i].querySelector('.lane-identity').getBoundingClientRect()
+            return Math.abs(center(score) - bx - bw / 2) < 1 && score.bottom <= field.top + by &&
+              Math.abs(center(label) - portrait.cx) < 1 && label.top >= field.top + portrait.top + portrait.h - 1 &&
+              label.bottom <= field.bottom && (!portrait.compact || label.bottom <= score.top)
+          })
+        })
+      }
+      assert.deepEqual(errors, [])
+      console.log('DUEL E2E PASS')
+      return
+    }
 
     // 1. Hub landing page
     await page.goto('http://127.0.0.1:8776/')
@@ -178,6 +260,8 @@ async function waitForServer(url, timeoutMs = 8000) {
     await page.waitForSelector('#matches-modal', { state: 'hidden' })
     await page.waitForFunction(() => document.querySelector('#turn-label').textContent.startsWith('回合 0 /'))
     await page.setViewportSize({ width: 1440, height: 900 })
+
+    await checkDuel(page)
 
     // 4. Tank Arena: create match, step 3 turns
     await page.goto('http://127.0.0.1:8776/games/tank')

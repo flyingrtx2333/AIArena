@@ -36,7 +36,6 @@
       <button class="rail-expand-tab" id="btn-rail-tab" title="展开侧栏">›</button>
 
       <main class="arena-stage council-stage" id="council-stage" data-phase="night">
-        <div class="arena-banner" id="banner" hidden></div>
         <div class="arena-error" id="err-bar" hidden></div>
 
         <section class="council-table-wrap" aria-label="暗影议会圆桌">
@@ -44,19 +43,22 @@
             <div class="table-glow"></div>
             <div class="table-core">
               <div class="core-day" id="core-day">DAY 01</div>
-              <div class="core-phase" id="core-phase">黑夜行动</div>
+              <div class="core-phase" id="core-phase" role="status">黑夜行动</div>
               <div class="core-stats" id="core-stats">存活 6 · 狼 2 · 好 4</div>
               <div class="core-potions" id="core-potions"></div>
             </div>
             <div class="table-seats" id="table-seats"></div>
           </div>
-          <div class="live-callout" id="live-callout" hidden></div>
         </section>
 
         <section class="council-feed" aria-label="议会实录">
           <div class="feed-head">
             <span>议会实录</span>
             <small id="feed-hint">上帝视角 · 显示夜间密语与身份</small>
+          </div>
+          <div class="live-callout" id="live-callout" hidden>
+            <canvas width="240" height="325" aria-hidden="true"></canvas>
+            <div><b></b><p></p></div>
           </div>
           <div class="feed-list" id="feed-list"></div>
         </section>

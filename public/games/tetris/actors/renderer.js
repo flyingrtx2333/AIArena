@@ -1,3 +1,4 @@
+import { createMotion } from './dynamics.js'
 import { perform } from './performance.js'
 
 // One offscreen context, one mesh and one viewport per seat. Seats using the
@@ -5,6 +6,7 @@ import { perform } from './performance.js'
 const surface = document.createElement('canvas')
 const assets = name => new URL(name, import.meta.url).href
 const textures = new Map()
+const motions = []
 let pipeline,
   manifest,
   unavailable = false,
@@ -155,6 +157,7 @@ export function prepareActors(names, invalidate) {
   const key = names.join('/')
   if (key === active || lost || unavailable) return
   active = key
+  motions.length = 0
   const version = ++revision
   last = -Infinity
   if (!pipeline && names.some(Boolean)) {
@@ -217,7 +220,12 @@ export function renderActors(cast, now, width) {
     surface.height = rows * h
     last = -Infinity
   }
-  if (now >= last && now - last < 1000 / 30 - 1 && cast.every(a => !a || a.viewport || !textures.get(a.name)?.texture)) return
+  if (
+    now >= last &&
+    now - last < 1000 / 30 - 1 &&
+    cast.every(a => !a || a.viewport || !textures.get(a.name)?.texture)
+  )
+    return
   last = now
   gl.clear(gl.COLOR_BUFFER_BIT)
   cast.forEach((actor, i) => {
@@ -225,21 +233,47 @@ export function renderActors(cast, now, width) {
     const entry = textures.get(actor.name)
     if (!entry?.texture) return
     const { meta, index, uniforms, texture, draw } = entry
-    const pose = perform(actor.current, now, actor.attention, index, i, meta.energy)
+    // Keep inertia across turns, including when two seats share a texture.
+    // Scrubbing, tab suspension and switching matches start from rest.
+    const { turn, start } = actor.current
+    const previous = motions[i]
+    const elapsed = now - previous?.at
+    if (
+      !previous ||
+      elapsed < 0 ||
+      elapsed > 240 ||
+      previous.match !== actor.id ||
+      turn < previous.turn ||
+      turn > previous.turn + 1 ||
+      (start == null && turn !== previous.turn)
+    ) {
+      motions[i] = { motion: createMotion(actor.name), match: actor.id }
+    }
+    const slot = motions[i]
+    slot.motion.advance((now - (slot.at ?? now)) / 1000)
+    slot.at = now
+    slot.turn = turn
+    const pose = perform(actor.current, now, actor.attention, index, i, meta.energy, slot.motion)
     if (uniforms.accessory) {
-      uniforms.accessory[2] = 0.116 * pose.eye[3] - 0.084 * pose.mood[1] + 0.076 * pose.nuance[0] - 0.07 * pose.mood[2]
+      uniforms.accessory[2] =
+        0.116 * pose.eye[3] - 0.084 * pose.mood[1] + 0.076 * pose.nuance[0] - 0.07 * pose.mood[2]
     }
     const x = (i % columns) * w
     const y = Math.floor(i / columns) * h
     actor.viewport = [x, y, w, h]
     gl.viewport(x, surface.height - y - h, w, h)
     gl.bindTexture(gl.TEXTURE_2D, texture)
-    draw({ ...uniforms, ...pose, camera: [270, 318 + (meta.lift || 0), meta.zoom || 1, actor.side ? -1 : 1] }, meta.noBack)
+    draw(
+      { ...uniforms, ...pose, camera: [270, 318 + (meta.lift || 0), meta.zoom || 1, actor.side ? -1 : 1] },
+      meta.noBack,
+    )
   })
 }
 
 export function drawActor(ctx, actor, x, y, width, height) {
   if (!actor.viewport || !textures.get(actor.name)?.texture || lost) return false
-  ctx.drawImage(surface, ...actor.viewport, x, y, width, height)
+  // Canvas interpolation may otherwise sample a neighbouring seat at the seam.
+  const [sx, sy, w, h] = actor.viewport
+  ctx.drawImage(surface, sx + 1, sy + 1, w - 2, h - 2, x, y, width, height)
   return true
 }

@@ -4,6 +4,7 @@ layout(location=0) in vec2 coord;
 uniform mat3 chest,neckFrame,skull;
 uniform vec3 waist,root,pivot;
 uniform vec4 swing,pins,shoulders,camera,lip;
+uniform vec4 locks,folds,fabric,gesture;
 uniform int part;
 out vec2 p;
 out float light,opacity;
@@ -40,10 +41,18 @@ vec3 curtain(){
  vec3 upper=pivot+skull*(hair+vec3(0.,30.,0.));
  vec3 lower=root+chest*(hair-vec3(0.,52.,0.));
  vec3 pt=mix(upper,lower,k);
- float h=mix(swing.z,swing.w,smoothstep(980.,1280.,p.x));
- pt.x+=k*(147.*h+6.7*sin(1.96*pins.z-6.*a+p.x*.011));
- pt.y+=k*6.*sin(pins.z*2.1+3.3*a+.012*p.x);
- light=.887+.047*k;
+ // Keep the crown fixed. The bottom fans into soft sections that catch up
+ // independently, with a little lift as a curl swings away from vertical.
+ float u=coord.x;
+ float mid=mix(locks.x,locks.y,smoothstep(.28,.71,u));
+ float tip=mix(locks.z,locks.w,smoothstep(.24,.69,u));
+ float bend=mix(mid,tip,smoothstep(.33,1.,a));
+ float strand=sin(29.*u+2.2*a);
+ float ripple=3.5*sin(pins.z*2.1-6.8*a+u*9.)+1.65*strand*sin(pins.z*2.8-7.2*a);
+ pt.x+=k*(bend*(1.+strand*.105)+ripple);
+ pt.y+=k*(3.*sin(pins.z*1.84+3.6*a+u*6.)-.003*bend*bend);
+ pt.z+=k*strand*(3.+.16*bend);
+ light=.887+.047*k+.013*k*strand*clamp(bend*.08,-1.,1.);
  return pt;
 }
 vec3 costume(){
@@ -58,36 +67,57 @@ vec3 costume(){
  float s=smoothstep(-42.,51.,x);
  float clavicle=mix(shoulders.x,shoulders.y,s)*smoothstep(25.,91.,abs(x));
  float arm=fade(123.,310.,y);
- float hand=bell((v-vec2(80.,341.))/vec2(88.,70.));
+ float hand=bell((v-vec2(50.,341.))/vec2(115.,77.));
  float lift=clavicle*arm;
- v.y-=lift+hand*(shoulders.z*16.+shoulders.w*3.9);
- v.x-=lift*.21*sign(x)+hand*shoulders.z*5.2;
+ v.y-=lift+hand*(shoulders.z*15.+shoulders.w*3.9+gesture.y);
+ v.x-=lift*.21*sign(x)+hand*(shoulders.z*5.2-gesture.x);
  #ifdef CAST
  // Small wrist impulse lifts the fan around its grip, with a soft fall-off into the sleeve.
  float fan=prop.z*bell((v-vec2(-38.,255.))/vec2(118.,114.));
- v.x+=fan*(320.-y)*(pins.y*.37+.034*sin(3.1*pins.z));
- v.y-=fan*(3.2*sin(3.3*pins.z)+shoulders.z*13.);
+ v.x+=fan*(320.-y)*(pins.y*.32+.032*sin(3.1*pins.z)-.132*gesture.z);
+ v.y-=fan*(3.2*sin(3.3*pins.z)+shoulders.z*13.+gesture.z*9.);
  if(accessory.y==11.){
    float scarf=fade(-188.,-86.,x)*fade(121.,214.,y);
-   v.y+=scarf*(8.*sin(4.36*pins.z+x*.012)+swing.w*43.);
+   v.y+=scarf*(7.*sin(4.36*pins.z+x*.012)+folds.z+locks.z*.48);
+   v.x+=scarf*.45*fabric.y;
+ }else if(accessory.y==6.||accessory.y==12.){
+   // Knitted scarf ends are attached to the collar, not the sleeve.
+   float scarf=bell((v-vec2(36.,205.))/vec2(50.,106.))*smoothstep(92.,206.,y);
+   v.x+=scarf*(.96*fabric.y+2.*sin(pins.z*2.47));
+   v.y+=scarf*folds.w*.69;
+ }else if(accessory.y==7.){
+   float cape=fade(-195.,-76.,x)*smoothstep(94.,318.,y);
+   v.x+=cape*(fabric.y*.86-7.*gesture.w);
+   v.y+=cape*folds.z;
  }
  #endif
  float z=29.*bell((v-vec2(36.,157.))/vec2(120.,112.))+34.*hand;
  #ifdef GPT
  float wing=smoothstep(139.,202.,abs(x))*fade(205.,333.,y);
- v.x+=wing*sign(x)*(6.*sin(3.54*pins.z)+8.*shoulders.z);
- v.y+=wing*(7.*sin(3.54*pins.z+.8)-.67*clavicle);
- z-=66.*wing;
+ float beat=sin(2.86*pins.z+.004*y)+1.65*gesture.w;
+ v.x+=wing*sign(x)*(4.3*beat+folds.x*.47);
+ v.y+=wing*(8.*sin(2.86*pins.z+.8)-.67*clavicle-13.*gesture.w+folds.w);
+ z-=wing*(67.+13.*beat);
  #endif
- float sleeve=smoothstep(111.,204.,abs(x))*smoothstep(185.,420.,y);
- v.x+=sleeve*(40.*swing.w+sin(2.46*pins.z+.013*y)*2.6);
+ // Pin the collar, bodice and grip. Move the outer drape from shoulder to
+ // elbow to hem. Folds compress on the side the hand is travelling toward.
+ float loose=smoothstep(68.,185.,abs(x))*smoothstep(92.,232.,y)*(1.-hand*.86);
+ float hem=smoothstep(216.,413.,y);
+ float elbow=mix(folds.x,folds.y,s);
+ float cuff=mix(folds.z,folds.w,s);
+ float fall=mix(elbow,cuff,hem);
+ float wave=sin(.045*y+.063*abs(x)-.08*fall+.23*fabric.w);
+ float pleat=(fall*.29+fabric.x*.21)*wave;
+ v.x+=loose*(mix(fabric.x,fabric.y,hem)+sign(x)*(pleat-.39*fall)-.52*gesture.x);
+ v.y+=loose*(fall+.47*pleat-.31*gesture.y);
+ z+=loose*(pleat*1.64+.39*fall);
  vec3 pt=waist+chest*vec3(v.x,v.y-360.,z);
  // The entire neck is its own link. The lower insertion follows the clavicles.
  float throat=fade(31.,48.,abs(x))*fade(33.,63.,y);
  vec3 link=root+neckFrame*vec3(x,y-52.,0.);
  pt=mix(pt,link,throat);
  float jawline=9.5+skull[2].y*55.+.28*x;
- light=1.-throat*(.07*fade(3.,42.,y)+.09*fade(-3.,17.,y-jawline));
+ light=1.+loose*clamp(.008*pleat,-.036,.036)-throat*(.07*fade(3.,42.,y)+.09*fade(-3.,17.,y-jawline));
  #ifndef GPT
  light-=.104*throat*fade(17.,44.,y);
  #endif
@@ -128,7 +158,8 @@ vec3 head(){
  if(who==5.||who==12.){
    float reach=who==12.?-150.:-130.;
    float hinge=fade(reach-85.,reach,q.y)*smoothstep(12.,66.,abs(q.x+19.));
-   float twitch=accessory.z+sin(4.7*pins.z+side*.95)*.035;
+   float twitch=accessory.z+.14*gesture.z+sin(4.7*pins.z+side*.95)*.031;
+   twitch+=.13*pow(max(0.,cos(pins.z*1.58+side*.54)),24.);
    q.x+=hinge*(reach-q.y)*(side*twitch+pins.y*.48);
    q.y+=hinge*side*(q.x+19.-side*61.)*twitch;
  }
@@ -139,6 +170,15 @@ vec3 head(){
  if(who==8.){
    float tails=smoothstep(73.,115.,abs(q.x+33.))*smoothstep(-132.,34.,q.y);
    q.x+=tails*(q.y+132.)*.71*(q.x<0.?swing.z:swing.w);
+ }
+ if(who==9.||who==10.){
+   float pony=fade(-126.,-84.,q.x)*smoothstep(-192.,-58.,q.y);
+   q.x+=pony*locks.x*.76;
+   q.y+=pony*(.61*locks.y+gesture.w*5.);
+ }else if(who==13.||who==17.||who==4.){
+   float ribbon=fade(-117.,-77.,q.x)*smoothstep(-83.,32.,q.y);
+   q.x+=ribbon*(.82*locks.x+.11*locks.z);
+   q.y+=ribbon*locks.y*.38;
  }
  light=1.+pin*.027*sin(pins.z*7.+y*.058);
  #else
@@ -151,14 +191,29 @@ vec3 head(){
  q.x+=(chain*swing.x*max(0.,y-325.)+other*swing.y*max(0.,y-304.)+shortPin*pins.x*max(0.,y-295.)+earring*pins.y*max(0.,y-480.))*.46;
  light=1.+(chain+other+shortPin+earring)*.061*sin(pins.z*7.+y*.058);
  #endif
+ // The middle follows a shorter spring than the ends. Maintain length
+ // through a turn and keep the central chin outside the free-hair weights.
+ float lengthScale=1.;
  #ifdef CAST
- float freeEnd=max(0.,q.y)*prop.w;
- #else
- float freeEnd=max(0.,y-495.)*headScale;
+ lengthScale=prop.w;
+ if(lengthScale<.5){
+   l=fade(-74.,-27.,q.x)*smoothstep(-57.,51.,q.y);
+   r=smoothstep(62.,105.,q.x)*smoothstep(-56.,50.,q.y);
+ }
  #endif
- q.x+=freeEnd*(l*swing.z+r*swing.w)*.72;
- q.y-=(l*swing.z*swing.z+r*swing.w*swing.w)*freeEnd*.28;
+ float a=smoothstep(-6.,203.,q.y);
+ vec2 ends=mix(locks.xy*1.33,swing.zw*161.,a);
+ if(lengthScale<.5)ends=locks.xy*1.46;
+ float chin=fade(29.,63.,abs(q.x-35.))*fade(28.,59.,q.y);
+ float offset=dot(ends,vec2(l,r))*lengthScale*(1.-chin);
+ q.x+=offset;
+ q.y-=.0029*offset*offset;
  z+=14.*(l+r);
+ // Forelock moves from the hairline. Keep the lid and brow region rigid.
+ float temples=smoothstep(66.,106.,abs(q.x-23.));
+ float fringe=bell((q-vec2(21.,-113.))/vec2(98.,57.))*fade(-87.,-64.,q.y);
+ float sideLocks=temples*bell((q-vec2(12.,-35.))/vec2(162.,69.));
+ q.x+=fabric.z*(.61*fringe+.51*sideLocks);
  // A small jaw hinge is local to the chin. The neck never samples this layer.
  float jaw=smoothstep(6.,36.,q.y)*fade(27.,68.,abs(q.x-38.));
  q.y+=jaw*lip.x*3.2;
@@ -170,6 +225,10 @@ void main(){
  if(part==0)pt=curtain();else if(part==1)pt=costume();else pt=head();
  float f=1.-pt.z/2110.;
  vec2 pos=camera.xy+pt.xy*vec2(camera.w,1.)*camera.z/f;
+ // Reserve a transparent gutter for the widest wings, curls and cuffs.
+ // Only ease the silhouette as it approaches the edge of its seat.
+ float dx=pos.x-camera.x;
+ if(abs(dx)>192.)pos.x=camera.x+sign(dx)*(192.+72.*tanh((abs(dx)-192.)/72.));
  opacity=smoothstep(0.,76.,732.-pos.y);
  gl_Position=vec4((pos/vec2(270.,-366.)+vec2(-1.,1.))*f,0.,f);
 }

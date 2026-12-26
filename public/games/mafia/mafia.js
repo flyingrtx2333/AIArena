@@ -7,6 +7,9 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
+import { createAnimatedSeats } from '/shared/animated-seats.js'
+import { portraitFor } from '/shared/portraits.js'
+import { councilCue, tablePosition } from '/shared/seat-cues.js'
 
 const SEAT_COLORS = {
   A: '#38bdf8',
@@ -122,15 +125,32 @@ function roleVisible(player, state) {
   return godView || !player.alive || state.phase === 'done'
 }
 
+const table = document.getElementById('table-seats')
+const animateTable = createAnimatedSeats(table)
+let tableLayout = ''
+let replayLine = null
+
+function currentSpeech(state) {
+  if (state.phase === 'day_speech' && followLive && statusData.busy) return statusData.live_speeches?.at(-1)
+  if (state.phase === 'day_vote') return state.last_speeches?.at(replayLine ?? -1)
+}
+
+function speechBudget(speech) {
+  const seconds = Math.min(4.8, 1.35 + (speech?.text?.length || 0) * 0.065)
+  return seconds / (replayLine == null ? 1 : localSpeed)
+}
+
 function renderTable(state) {
   if (!state) return
-  const phase = state.phase || 'night'
+  const speech = currentSpeech(state)
+  const phase = replayLine != null && speech ? 'day_speech' : state.phase || 'night'
   const phaseText = PHASE_LABELS[phase] || phase
   stageEl.dataset.phase = phase
   phasePill.dataset.phase = phase
   phasePill.textContent = `第 ${state.day} 天 · ${phaseText}`
   document.getElementById('core-day').textContent = `DAY ${String(state.day).padStart(2, '0')}`
-  document.getElementById('core-phase').textContent = phaseText
+  const headline = speech && phase === 'day_speech' ? speech.seat + ' 号发言' : phaseText
+  document.getElementById('core-phase').textContent = state.result || headline
 
   const seats = state.seats || []
   const aliveList = seats.filter((s) => state.players[s]?.alive)
@@ -150,61 +170,91 @@ function renderTable(state) {
     potWrap.innerHTML = ''
   }
 
+  const live = followLive && statusData.busy
   const votes = state.last_votes || {}
-  const liveSpeeches = statusData.busy ? statusData.live_speeches || [] : []
-  const speakingSeat = liveSpeeches.length ? liveSpeeches[liveSpeeches.length - 1].seat : ''
-  const streamingSeats = new Set(Object.keys(statusData.streams || {}))
-
-  const wrap = document.getElementById('table-seats')
-  const n = seats.length
-  const radius = n >= 8 ? 44 : 42
-  wrap.innerHTML = seats
-    .map((seat, i) => {
-      const p = state.players[seat]
-      const angle = (Math.PI * 2 * i) / n - Math.PI / 2
-      const x = 50 + Math.cos(angle) * radius
-      const y = 50 + Math.sin(angle) * radius
-      const showRole = roleVisible(p, state)
-      const roleClass = showRole ? p.role : 'hidden-role'
-      const roleLabel = showRole ? p.role_name : '身份未知'
-      const voteTarget = votes[seat]
-      const active = seat === speakingSeat || (followLive && streamingSeats.has(seat) && statusData.busy)
-      const modelKey = seatModelKey(seat)
-      const logo = modelKey === 'local' ? '' : modelLogoSvg(seatModelLabel(seat))
-      return `
-        <button type="button" class="seat-node ${p.alive ? '' : 'dead'} ${active ? 'speaking' : ''}"
-          style="--x:${x.toFixed(2)}%;--y:${y.toFixed(2)}%;--seat:${SEAT_COLORS[seat] || '#94a3b8'}"
-          data-act="history" data-seat="${seat}" title="查看 ${seat} 号思考记录">
-          ${!p.alive ? `<span class="death-stamp">${escHtml(p.death_cause || '出局')}</span>` : ''}
-          <div class="seat-node-top">
-            <span class="seat-dot">${seat}</span>
-            ${logo}
-          </div>
-          <span class="seat-model">${escHtml(seatDisplayName(seat))}</span>
-          <span class="role-badge ${roleClass}">${escHtml(roleLabel)}</span>
-          ${voteTarget ? `<span class="vote-chip">投 ${voteTarget === 'abstain' ? '弃票' : `${escHtml(voteTarget)}号`}</span>` : ''}
-        </button>`
-    })
-    .join('')
-
   const callout = document.getElementById('live-callout')
-  if (followLive && liveSpeeches.length && statusData.busy) {
-    const last = liveSpeeches[liveSpeeches.length - 1]
-    callout.innerHTML = `<b>${escHtml(last.seat)} · ${escHtml(seatDisplayName(last.seat))}</b>${escHtml(last.text)}`
-    callout.hidden = false
-  } else if (state.last_speeches?.length && phase === 'day_vote') {
-    const last = state.last_speeches[state.last_speeches.length - 1]
-    callout.innerHTML = `<b>最后发言 · ${escHtml(last.seat)} 号</b>${escHtml(last.text)}`
-    callout.hidden = false
-  } else {
-    callout.hidden = true
+  const detail = callout.querySelector('canvas')
+  callout.hidden = !speech
+  if (speech) {
+    const speaker = speech.seat
+    const target = speech.suspect ? '  ·  怀疑 ' + speech.suspect + ' 号' : ''
+    callout.querySelector('b').textContent = speaker + ' 号 · ' + seatDisplayName(speaker) + target
+    const message = callout.querySelector('p')
+    if (message.textContent !== speech.text) {
+      message.textContent = speech.text
+      message.scrollTop = 0
+    }
+    callout.style.setProperty('--seat', SEAT_COLORS[speaker])
+    detail.hidden = !portraitFor(seatModelKey(speaker), seatModelLabel(speaker), seats.indexOf(speaker))
   }
+
+  const n = seats.length
+  const layout = JSON.stringify(seats.map(s => [s, seatModelKey(s), seatDisplayName(s)]))
+  if (tableLayout !== layout) {
+    tableLayout = layout
+    table.dataset.size = n
+    table.innerHTML = seats.map((seat, i) => {
+      const pos = tablePosition(i, n)
+      const x = 50 + pos.x * (n === 8 ? 39 : 40)
+      const y = 50 + pos.y * (n === 8 ? 38 : 34)
+      const name = portraitFor(seatModelKey(seat), seatModelLabel(seat), i)
+      const label = escHtml(seatDisplayName(seat))
+      const logo = seatModelKey(seat) === 'local' ? '' : modelLogoSvg(seatModelLabel(seat))
+      return `
+        <button type="button" class="seat-node" data-act="history" data-seat="${seat}"
+          style="--x:${x.toFixed(2)}%;--y:${y.toFixed(2)}%;--seat:${SEAT_COLORS[seat]}"
+          title="${seat} 号 · ${label} · 查看思考记录">
+          <span class="seat-art">${name ? '<canvas width="240" height="325" aria-hidden="true"></canvas>' : logo}</span>
+          <span class="seat-dot">${seat}</span>
+          <span class="seat-model">${name ? logo : ''}<span>${label}</span></span>
+          <span class="role-badge"></span>
+          <span class="death-stamp"></span>
+          <span class="vote-chip"></span>
+        </button>`
+    }).join('')
+  }
+
+  const actors = seats.map((seat, i) => {
+    const p = state.players[seat]
+    const node = table.children[i]
+    const speaking = seat === speech?.seat
+    const thinking = Boolean(godView && live && p.alive && statusData.streams?.[seat] && !speaking)
+    node.classList.toggle('speaking', speaking)
+    node.classList.toggle('thinking', thinking)
+    node.classList.toggle('accused', seat === speech?.suspect)
+    node.classList.toggle('dead', !p.alive)
+    node.classList.toggle('winner', phase === 'done' && state.winner_team === p.team)
+    const role = node.querySelector('.role-badge')
+    const shown = roleVisible(p, state)
+    role.className = 'role-badge ' + (shown ? p.role : 'hidden-role')
+    role.textContent = shown ? p.role_name : '身份未知'
+    node.querySelector('.death-stamp').textContent = p.alive ? '' : p.death_cause || '出局'
+    const target = votes[seat]
+    node.querySelector('.vote-chip').textContent = target ? target === 'abstain' ? '弃票' : '投 ' + target : ''
+    return {
+      seat,
+      name: portraitFor(seatModelKey(seat), seatModelLabel(seat), i),
+      id: statusData.id,
+      side: tablePosition(i, n).side,
+      thinking,
+      panel: node.querySelector('canvas'),
+      closeup: speaking ? detail : null,
+    }
+  })
+  // The last live line also arrives in the saved frame; don't play it twice.
+  const event = JSON.stringify([statusData.id, state.day, speech || state.turn])
+  animateTable(actors, event, (seat, now) => councilCue(state, seat, now, speech, speechBudget(speech)))
 }
 
 function renderFeed(state) {
   if (!state) return
   const liveSpeeches = followLive && statusData.busy ? statusData.live_speeches || [] : []
-  const logs = (state.log || []).filter((row) => godView || state.phase === 'done' || !row.secret)
+  let line = 0
+  const logs = (state.log || []).filter(row => {
+    if (row.secret && !godView && state.phase !== 'done') return false
+    if (row.type === 'speech' && row.turn === state.turn && replayLine != null) return line++ <= replayLine
+    return true
+  })
   const sig = `${statusData.id}:${state.turn}:${godView}:${logs.length}:${liveSpeeches.length}`
   if (sig === feedSig) return
   feedSig = sig
@@ -265,7 +315,7 @@ function renderRail() {
   const streams = statusData.streams || {}
   const lastThought = {}
   for (const r of callRows) {
-    if (r.seat) lastThought[r.seat] = r.thought || r.response || ''
+    if (r.seat && r.turn <= viewTurn) lastThought[r.seat] = r.thought || r.response || ''
   }
   const rail = document.getElementById('rail-list')
   rail.innerHTML = (state.seats || [])
@@ -274,7 +324,7 @@ function renderRail() {
       const showRole = roleVisible(p, state)
       const modelKey = seatModelKey(seat)
       const logo = modelKey === 'local' ? '' : modelLogoSvg(seatModelLabel(seat))
-      const liveText = followLive && statusData.busy && streams[seat] ? streams[seat] : ''
+      const liveText = godView && followLive && statusData.busy && streams[seat] ? streams[seat] : ''
       const thought = liveText || (godView || state.phase === 'done' ? lastThought[seat] || '等待行动…' : p.alive ? '身份与思考已隐藏' : '已出局')
       return `
         <div class="mf-seat-card ${p.alive ? '' : 'dead'}" style="--seat:${SEAT_COLORS[seat] || '#94a3b8'}">
@@ -303,26 +353,11 @@ function renderFoot() {
   scrub.max = String(maxTurn)
   scrub.value = String(Math.min(viewTurn, maxTurn))
   document.getElementById('turn-label').textContent = `阶段 ${viewTurn} / ${maxTurn}`
-  document.getElementById('state-label').textContent = statusData.busy
-    ? 'AI 推演中…'
-    : statusData.running
-      ? '自动进行中'
-      : m?.result
-        ? m.result
-        : replayTimer
-          ? '回放中'
-          : '就绪'
+  document.getElementById('state-label').textContent = replayTimer ? '回放中'
+    : activeFrame?.state?.result || (!followLive ? '已暂停' : statusData.busy ? 'AI 推演中…' : statusData.running ? '自动进行中' : '就绪')
   const playBtn = document.getElementById('btn-play')
-  playBtn.textContent = statusData.running || replayTimer ? '❚❚' : '▶'
-  document.getElementById('btn-speed').textContent = `${statusData.speed || localSpeed}×`
-
-  const banner = document.getElementById('banner')
-  if (activeFrame?.state?.result) {
-    banner.textContent = `对局结束 · ${activeFrame.state.result}`
-    banner.hidden = false
-  } else {
-    banner.hidden = true
-  }
+  playBtn.textContent = (followLive && statusData.running) || replayTimer ? '❚❚' : '▶'
+  document.getElementById('btn-speed').textContent = `${followLive && !m?.result ? statusData.speed || localSpeed : localSpeed}×`
 
   const errBar = document.getElementById('err-bar')
   if (statusData.error) {
@@ -379,10 +414,15 @@ async function poll() {
     }
     const m = currentMatch()
     if (m) {
-      if (followLive) viewTurn = m.latest
-      activeFrame = await ensureFrame(m.id, Math.min(viewTurn, m.latest))
+      if (followLive) {
+        const frame = await ensureFrame(m.id, m.latest)
+        if (!followLive || statusData.id !== m.id) return
+        activeFrame = frame
+        viewTurn = m.latest
+      }
       await syncCalls(m.id)
       renderAll()
+      usageModal.update({ match: m, matches: statusData.matches, calls: callRows, models: statusData.models })
     }
   } catch (e) {
     // ignore transient poll error
@@ -391,31 +431,54 @@ async function poll() {
   }
 }
 
-function stopReplay() {
-  if (replayTimer) {
-    clearInterval(replayTimer)
-    replayTimer = null
-  }
+function stopReplay(keepLine = false) {
+  clearTimeout(replayTimer)
+  replayTimer = null
+  if (!keepLine) replayLine = null
 }
 
-function startReplay() {
-  stopReplay()
-  const m = currentMatch()
-  if (!m || !m.latest) return
-  if (viewTurn >= m.latest) viewTurn = 0
-  followLive = false
-  replayTimer = setInterval(async () => {
-    const cur = currentMatch()
-    if (!cur || viewTurn >= cur.latest) {
-      stopReplay()
+// A stored speech phase contains every seat's line in order. Show one at a
+// time, without slowing the server or advancing a live match.
+function scheduleReplay() {
+  clearTimeout(replayTimer)
+  const state = activeFrame.state
+  const speech = currentSpeech(state)
+  const delay = speech ? speechBudget(speech) * 1000 + 180 / localSpeed : 1400 / localSpeed
+  const timer = setTimeout(async () => {
+    if (timer !== replayTimer) return
+    const m = currentMatch()
+    if (speech && replayLine != null && replayLine + 1 < state.last_speeches.length) {
+      replayLine++
+    } else if (m && viewTurn < m.latest) {
+      const frame = await ensureFrame(m.id, viewTurn + 1)
+      if (timer !== replayTimer || m.id !== statusData.id) return
+      viewTurn++
+      activeFrame = frame
+      replayLine = frame.state.phase === 'day_vote' ? 0 : null
+    } else {
+      stopReplay(true)
       renderFoot()
       return
     }
-    viewTurn += 1
-    activeFrame = await ensureFrame(cur.id, viewTurn)
+    scheduleReplay()
     renderAll()
-  }, Math.max(450, 1400 / localSpeed))
-  renderFoot()
+  }, Math.max(350, delay))
+  replayTimer = timer
+}
+
+async function startReplay() {
+  const m = currentMatch()
+  if (!m?.latest) return
+  followLive = false
+  if (viewTurn >= m.latest) {
+    viewTurn = 0
+    replayLine = null
+    activeFrame = await ensureFrame(m.id, 0)
+  } else if (activeFrame.state.phase === 'day_vote' && replayLine == null) {
+    replayLine = 0
+  }
+  scheduleReplay()
+  renderAll()
 }
 
 function openThoughtHistory(seat) {
@@ -507,21 +570,18 @@ const matchHistory = createMatchHistory({
   game: 'mafia',
   colors: SEAT_COLORS,
   status: () => statusData,
-  act: async (body) => {
-    await apiPost(body)
-    if (body.action === 'replay') {
-      const cur = currentMatch()
-      if (body.target && cur?.id !== body.target) {
-        await apiPost({ action: 'select', target: body.target })
-      }
+  async act(action, target) {
+    stopReplay()
+    if (action !== 'replay') await apiPost({ action, target })
+    else if (target !== statusData.id) await apiPost({ action: 'select', target })
+    await pollNow()
+    if (action === 'replay' && target === statusData.id) {
       viewTurn = 0
       followLive = false
+      activeFrame = await ensureFrame(target, viewTurn)
+      renderAll()
       startReplay()
     }
-    const next = await apiGet('/api/games/mafia/status')
-    statusData = next
-    lastMatchId = 0
-    await pollNow()
   },
 })
 
@@ -557,7 +617,7 @@ document.getElementById('btn-rail').onclick = () => setRail(!shell.classList.con
 document.getElementById('btn-rail-close').onclick = () => setRail(true)
 document.getElementById('btn-rail-tab').onclick = () => setRail(false)
 document.getElementById('btn-providers').onclick = () => providerModal.open(statusData.profiles)
-document.getElementById('btn-matches').onclick = () => matchHistory.open()
+document.getElementById('btn-matches').onclick = matchHistory
 document.getElementById('btn-usage').onclick = () =>
   usageModal.open({
     match: currentMatch(),
@@ -625,6 +685,14 @@ document.getElementById('btn-live').onclick = async () => {
 }
 document.getElementById('btn-step').onclick = async () => {
   stopReplay()
+  const m = currentMatch()
+  if (m?.result || (!followLive && viewTurn < m?.latest)) {
+    followLive = false
+    viewTurn = Math.min(viewTurn + 1, m.latest)
+    activeFrame = await ensureFrame(m.id, viewTurn)
+    renderAll()
+    return
+  }
   followLive = true
   await apiPost({ action: 'step' })
   await pollNow()
@@ -632,9 +700,9 @@ document.getElementById('btn-step').onclick = async () => {
 document.getElementById('btn-play').onclick = async () => {
   const m = currentMatch()
   if (!m) return
-  if (m.result) {
+  if (m.result || replayTimer || (!followLive && viewTurn < m.latest)) {
     if (replayTimer) {
-      stopReplay()
+      stopReplay(true)
       renderFoot()
     } else {
       startReplay()
@@ -655,15 +723,16 @@ document.getElementById('scrub').oninput = async (e) => {
 }
 document.getElementById('btn-speed').onclick = async () => {
   const speeds = [0.5, 1, 2, 4]
-  const cur = statusData.speed || localSpeed
+  const isReplay = !followLive || currentMatch()?.result
+  const cur = isReplay ? localSpeed : statusData.speed || localSpeed
   const next = speeds[(speeds.indexOf(cur) + 1) % speeds.length]
   localSpeed = next
   try {
-    await apiPost({ action: 'speed', speed: next })
+    if (!isReplay) await apiPost({ action: 'speed', speed: next })
   } catch (e) {
     // spectator mode keeps local speed
   }
-  if (replayTimer) startReplay()
+  if (replayTimer) scheduleReplay()
   renderFoot()
 }
 

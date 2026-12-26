@@ -50,6 +50,7 @@
 !/checks/hub.cjs
 !/checks/smoke.py
 !/checks/limits.cjs
+!/checks/seat-cues.cjs
 !/README.md
 !/LICENSE
 !/preview.png

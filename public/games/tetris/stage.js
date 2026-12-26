@@ -1,27 +1,55 @@
+// Keep the canvas portrait and its HTML caption on the same centerline.
+function portraitBox(cx, space, height, compact) {
+  const inline = compact || height < 520
+  const caption = compact ? 44 : inline ? 72 : 148
+  const speech = compact ? (height - caption >= 145 ? 54 : 38) : 102
+  const width = Math.min(space - 6, ((height - speech - caption) * 540) / 732, height * 0.52, 350)
+  const h = (width * 732) / 540
+  const top = compact ? height - caption - h : Math.max(speech, Math.min((height - h) / 2 - 20, height - caption - h))
+  return { cx, space, width, top, h, compact, inline }
+}
+
 // The HTML nameplates and the canvas use the same ten-by-twenty playing area.
 export function layoutBoards(w, h, count, portraits) {
   const rows = count > 2 && h > w * 0.94 ? 2 : 1
   const cols = Math.ceil(count / rows)
   const slotH = h / rows
   const tight = slotH < 365 || w / cols < 180
-  const header = slotH < 240 ? 29 : tight ? 36 : 48
-  const footer = slotH < 240 ? 22 : tight ? 30 : 44
+  const sides = portraits && count === 2 && w >= 650 && h >= 360
+  const stacked = portraits && count === 2 && !sides && slotH >= 395
+  let header = slotH < 240 ? 29 : tight ? 36 : 48
+  let footer = slotH < 240 ? 22 : tight ? 30 : 44
+  if (stacked) {
+    header = slotH < 550 ? 32 : 36
+    footer = slotH < 550 ? 30 : 36
+  } else if (count === 2 && !sides) {
+    header = slotH < 240 ? 46 : 60
+  }
   const gap = Math.min(w * 0.04, Math.max(16, w * 0.029))
-  const wing = portraits && w >= 650 && h >= 360 ? Math.min(w * 0.21, 380) : gap
+  const wing = sides ? Math.min(w * 0.21, 380) : gap
   const slotW = (w - 2 * wing + gap) / cols
-  const bw = Math.max(10, Math.floor(Math.min(slotW - gap, (slotH - header - footer - (tight ? 6 : 18)) / 2, 400)))
+  // Leave a compact portrait row on short phones, without changing multiplayer layouts.
+  const reserve = stacked ? Math.min(152, Math.floor(slotH * 0.26)) + 52 : tight ? 6 : 18
+  const bw = Math.max(10, Math.floor(Math.min(slotW - gap, (slotH - header - footer - reserve) / 2, 400)))
   const bh = bw * 2
   const stride = Math.min(slotW, bw + Math.max(gap * 1.6, 88))
   const labelWidth = Math.min(stride - 16, Math.max(bw, tight ? 154 : 174))
   const spare = slotH - header - footer - bh
-  const castHeight = portraits && w < 650 && spare > 126 ? Math.min(220, spare - 20) : 0
+  const castHeight = stacked ? Math.min(256, spare - 8) : 0
   const y = Math.floor((slotH - bh + header - footer + castHeight) / 2)
   return Array.from({ length: count }, (_, i) => {
     const row = Math.floor(i / cols)
     const rowSize = Math.min(cols, count - row * cols)
     const bx = Math.round((w - bw) / 2 + ((i % cols) - (rowSize - 1) / 2) * stride)
     const by = Math.round(y + row * slotH)
-    return { bx, by, bw, bh, cell: bw / 10, labelWidth, header, footer, castHeight }
+    const sideWidth = i ? w - bx - bw : bx
+    let portrait = null
+    if (sides) portrait = portraitBox(i ? w - sideWidth / 2 : sideWidth / 2, sideWidth - 8, h, false)
+    if (stacked) {
+      portrait = portraitBox(bx + bw / 2, stride - 6, castHeight, true)
+      portrait.top += by - header - castHeight
+    }
+    return { bx, by, bw, bh, cell: bw / 10, labelWidth, header, footer, portrait }
   })
 }
 
