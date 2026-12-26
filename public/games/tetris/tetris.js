@@ -721,6 +721,10 @@ function renderRail() {
   st.seats.forEach((seat, i) => {
     const card = list.children[i]
     const player = st.players[seat]
+    const waiting = followLive && !statusData.busy && player.alive && !statusData.spectator
+      ? callRows.findLast(r => r.turn === viewTurn + 1 && r.seat === seat &&
+          r.model === currentMatch()?.config.models[seat])
+      : null
     const pending = followLive && statusData.busy && player.alive
     const stream = pending ? statusData.streams?.[seat] : null
     const last = callForTurn(seat, viewTurn)
@@ -742,10 +746,17 @@ function renderRail() {
       }
     }
     const time = card.querySelector('time')
-    if (pending) {
-      time.className = stream?.failed ? 'failed' : 'thinking'
-      if (stream?.ready) {
-        time.textContent = (stream.failed ? '已降级' : '已决策') + ' · ' + stream.seconds + 's'
+    if (waiting) {
+      time.className = waiting.failed ? 'failed' : ''
+      time.textContent = waiting.failed ? '待重试' : '决策已保留'
+    } else if (pending) {
+      time.className = stream?.failed || stream?.retry ? 'failed' : 'thinking'
+      if (stream?.retry) {
+        time.textContent = `重试 ${stream.retry}/${stream.retries}`
+      } else if (stream?.failed) {
+        time.textContent = '决策失败'
+      } else if (stream?.ready) {
+        time.textContent = '已决策 · ' + stream.seconds + 's'
       } else {
         time.textContent = (stream?.thought ? '接收中' : '等待中') + ' · ' + statusData.elapsed + 's'
       }
@@ -754,7 +765,7 @@ function renderRail() {
       time.textContent = !player.alive
         ? '已淘汰'
         : last?.failed
-          ? '已降级'
+          ? '历史代打'
           : !last
             ? '待命'
             : last.model === 'local'
@@ -774,25 +785,27 @@ function renderRail() {
     }
     const brief = card.querySelector('.brief')
     let text
-    if (pending) {
+    if (waiting) {
+      text = waiting.failed || waiting.thought || '等待其他选手'
+    } else if (pending) {
       const live = stream?.thought?.trim()
       if (live && !live.startsWith('{')) {
         text = live
       } else if (last?.failed) {
-        text = '上回合已降级 · ' + last.failed
+        text = '上回合调用失败 · ' + last.failed
       } else if (player.plan && statusData.elapsed < 30) {
         text = '上回合 · ' + player.plan
       } else {
         text = statusData.elapsed >= 30 ? '响应较慢，仍在等待本回合结果' : '等待本回合决策'
       }
     } else if (last?.failed) {
-      text = '本地代打 · ' + last.failed
+      text = last.failed
     } else {
       text = last?.model === 'local' && player.plan
         ? player.plan
         : cleanThought(last?.thought, player.plan, last?.response)
     }
-    const receiving = !!stream?.thought && !stream.ready
+    const receiving = !!stream?.thought && !stream.ready && !stream.retry && !stream.failed
     brief.classList.toggle('receiving', receiving)
     if (brief.textContent !== text) {
       brief.textContent = text
@@ -811,6 +824,9 @@ function updateFooter() {
   const finished = m?.result && viewTurn === latest
   const historical = !followLive && viewTurn < latest
   const playing = !!replayTimer || (!historical && statusData.running && !statusData.spectator)
+  const retrying = Object.values(statusData.streams || {}).some(s => s.retry)
+  const retry = !historical && !statusData.spectator && !statusData.busy && !finished &&
+    callRows.some(r => r.turn === latest + 1 && r.failed)
   document.getElementById('turn-label').textContent = `回合 ${viewTurn} / ${maxT}`
   const state = document.getElementById('state-label')
   state.textContent = replayTimer
@@ -820,7 +836,8 @@ function updateFooter() {
       : finished
         ? '已结束'
         : statusData.busy
-          ? '等待决策'
+          ? retrying ? '重试中' : '等待决策'
+          : retry ? '待重试'
           : statusData.running
             ? '进行中'
             : latest
@@ -838,7 +855,7 @@ function updateFooter() {
   scrub.setAttribute('aria-valuetext', '回合 ' + viewTurn)
   const play = document.getElementById('btn-play')
   play.classList.toggle('playing', playing)
-  const label = playing ? '暂停' : m?.result || historical || statusData.spectator ? '回放' : '播放'
+  const label = playing ? '暂停' : retry ? '重试本回合' : m?.result || historical || statusData.spectator ? '回放' : '播放'
   play.title = label + ' (空格)'
   play.setAttribute('aria-label', label)
   play.disabled = !m || (statusData.spectator && !latest)

@@ -12,7 +12,11 @@ from games.tetris.ai import FAST_LIMIT, decide_turn
 from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
 from provider import MODELS, ROOT
 
-FAILURE_LIMIT = 3
+RETRY_DELAYS = (1, 2)
+
+
+class TurnPaused(Exception):
+    pass
 
 
 def _db_path():
@@ -79,6 +83,11 @@ class TetrisManager:
         for col in ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens"):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
+        # A successful seat can wait across pauses and service restarts.
+        if "action_json" not in cols:
+            self.db.execute("ALTER TABLE calls ADD COLUMN action_json TEXT")
+        if "retry_limit" not in cols:
+            self.db.execute("ALTER TABLE calls ADD COLUMN retry_limit INTEGER")
         self.db.commit()
         self.status = {
             "running": False,
@@ -363,29 +372,20 @@ class TetrisManager:
         ).fetchone()
         before = json.loads(row[0])["players"] if row else {}
         previous = {}
-        # Recover the streak from committed turns so a pause or restart cannot
-        # silently reset it. Never carry it across a seat/model change.
-        streaks = {}
-        lookback = FAILURE_LIMIT - 1
-        for t, seat, model, seconds, failed, output, reasoning in self.db.execute(
-            """SELECT turn,seat,model,seconds,failed,output_tokens,reasoning_tokens
-               FROM calls WHERE match_id=? AND turn>? AND turn<=? ORDER BY turn,seq""",
-            (mid, turn - lookback, turn),
+        # A turn can have multiple attempts. Only the final one counts for dialogue.
+        for seat, model, seconds, failed, output, reasoning in self.db.execute(
+            """SELECT seat,model,seconds,failed,output_tokens,reasoning_tokens
+               FROM calls WHERE match_id=? AND turn=? ORDER BY seq""",
+            (mid, turn),
         ):
-            if model != "local" and model == models.get(seat) and failed:
-                streaks[seat] = streaks.get(seat, 0) + 1
-            else:
-                streaks[seat] = 0
-            if t != turn:
-                continue
             info = previous[seat] = {"score": before.get(seat, {}).get("score")}
             if seat in before:
                 info["height"] = board_metrics(before[seat]["board"])[1]
             if models.get(seat) != model:
                 info["changed"] = True
             elif model != "local":
-                if streaks[seat]:
-                    info["failures"] = streaks[seat]
+                if failed:  # Legacy matches could advance after a failed call.
+                    info["failures"] = 1
                 elif seconds > 0:
                     info["seconds"] = seconds
                 # A full reasoning reply or an empty, exhausted completion can
@@ -393,6 +393,62 @@ class TetrisManager:
                 if reasoning and (output or 0) >= FAST_LIMIT and (not failed or failed.startswith("EmptyReply:")):
                     info["needs_reasoning_room"] = True
         return previous
+
+    def _collect_turn(self, mid, cur, config, previous, publish):
+        turn = cur["turn"] + 1
+        actions = {}
+        # Keep retry hints out of the completed turn's public recap.
+        context = {s: dict(info) for s, info in previous.items()}
+        with self.lock:
+            rows = self.db.execute(
+                """SELECT seat,model,action_json,thought,seconds,retry_limit FROM calls
+                   WHERE match_id=? AND turn=? ORDER BY seq""", (mid, turn)
+            ).fetchall()
+        for seat, model, action, thought, seconds, limit in rows:
+            if model != config["models"].get(seat):
+                continue
+            if action:
+                actions[seat] = json.loads(action)
+                publish(seat, thought, ready=True, seconds=seconds)
+            elif limit:
+                context.setdefault(seat, {})["retry_limit"] = limit
+
+        def record(seat, d):
+            # Store every attempt, including billed empty replies, before any
+            # frame is committed. Never send another player's choice to a model.
+            action = None if d["failed"] else d["action"]
+            with self.lock, self.db:
+                self.db.execute(
+                    """INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,
+                       created,input_tokens,output_tokens,reasoning_tokens,cached_tokens,action_json,retry_limit)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (mid, turn, seat, d["model"], d["thought"], d["response"], d["failed"],
+                     d["seconds"], int(time.time()), d.get("input_tokens"), d.get("output_tokens"),
+                     d.get("reasoning_tokens"), d.get("cached_tokens"),
+                     json.dumps(action, ensure_ascii=False) if action else None, d.get("retry_limit")),
+                )
+            if action:
+                actions[seat] = action
+                publish(seat, d["thought"], ready=True, seconds=d["seconds"])
+            else:
+                publish(seat, d["failed"], failed=True)
+
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            decisions = decide_turn(cur, config, publish=publish, on_ready=record,
+                                    previous=context, skip=actions)
+            failed = {s: d for s, d in decisions.items() if d["failed"]}
+            if not failed:
+                return actions
+            if attempt == len(RETRY_DELAYS):
+                break
+            for seat, d in failed.items():
+                context.setdefault(seat, {})["retry_limit"] = d["retry_limit"]
+                publish(seat, d["failed"], retry=attempt + 1, retries=len(RETRY_DELAYS))
+            with self.lock:
+                if self.lock.wait_for(lambda: not self.status["running"], timeout=RETRY_DELAYS[attempt]):
+                    break
+        seats = "、".join(failed)
+        raise TurnPaused(f"第 {turn} 回合 · {seats} 席决策失败，未落子。点击播放重试本回合。")
 
     def _loop(self):
         while True:
@@ -425,27 +481,17 @@ class TetrisManager:
                             **details,
                         }
 
-            def ready(seat, decision):
-                publish(seat, decision["thought"], ready=True,
-                        failed=bool(decision["failed"]), seconds=decision["seconds"])
-
             start = self.turn_start
             try:
                 with self.lock:
                     previous = self.previous_turn(mid, cur["turn"], m["config"]["models"])
-                decisions = decide_turn(cur, m["config"], publish=publish, on_ready=ready, previous=previous)
-                blocked = [
-                    s for s, d in decisions.items()
-                    if d["failed"] and previous.get(s, {}).get("failures", 0) >= FAILURE_LIMIT - 1
-                ]
-                actions = {s: d["action"] for s, d in decisions.items()}
+                actions = self._collect_turn(mid, cur, m["config"], previous, publish)
                 nxt, events = step_turn(cur, actions)
                 earlier = banter.transcript(cur, previous)
                 if earlier:
                     nxt["earlier_speech"] = earlier
                 else:
                     nxt.pop("earlier_speech", None)
-                now = int(time.time())
                 with self.lock:
                     self.db.execute(
                         "INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,?,?,?)",
@@ -456,25 +502,6 @@ class TetrisManager:
                             json.dumps(events, ensure_ascii=False),
                         ),
                     )
-                    for s, d in decisions.items():
-                        self.db.execute(
-                            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (
-                                mid,
-                                nxt["turn"],
-                                s,
-                                d["model"],
-                                d["thought"],
-                                d["response"],
-                                d["failed"],
-                                d["seconds"],
-                                now,
-                                d.get("input_tokens"),
-                                d.get("output_tokens"),
-                                d.get("reasoning_tokens"),
-                                d.get("cached_tokens"),
-                            ),
-                        )
                     self.db.execute(
                         "UPDATE matches SET latest=?, winner=?, result=? WHERE id=?",
                         (nxt["turn"], nxt.get("winner") or "", nxt.get("result") or "", mid),
@@ -482,23 +509,19 @@ class TetrisManager:
                     self.db.commit()
                     self.status["streams"] = {}
                     self.status["busy"] = False
-                    if blocked and not nxt.get("result"):
-                        self.status.update(
-                            running=False,
-                            error=f"{'、'.join(blocked)} 席连续 {FAILURE_LIMIT} 回合决策失败，已暂停。请更换模型或继续重试。",
-                        )
-                    elif nxt.get("result") or self.status.get("single"):
+                    if nxt.get("result") or self.status.get("single"):
                         self.status["running"] = False
                     else:
                         delay = max(0.08, 1.2 / self.status["speed"] - (time.monotonic() - start))
                         self.lock.wait(timeout=delay)
             except Exception as exc:  # noqa: BLE001
                 with self.lock:
+                    self.db.rollback()
                     self.status.update(
                         running=False,
                         busy=False,
                         streams={},
-                        error=f"方块推理暂停 · {type(exc).__name__}: {str(exc)[:100]}",
+                        error=str(exc) if isinstance(exc, TurnPaused) else f"方块推理暂停 · {type(exc).__name__}: {str(exc)[:100]}",
                     )
 
 

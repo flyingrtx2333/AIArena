@@ -292,7 +292,7 @@ class TestTetrisEngine(unittest.TestCase):
             player.update(combo=combo, garbage_pending=pending)
             msg = tetris_ai._build_user_prompt(state, "A", "I", "OST", moves)
             self.assertIn(f"0:列1转1起伏0高0{suffix}补井4", msg.splitlines())
-            nxt, _ = tetris_engine.step_turn(state, {"A": moves[0]})
+            nxt, _ = tetris_engine.step_turn(state, {"A": moves[0], "B": {"rot": 0, "x": 0}})
             self.assertEqual(nxt["players"]["A"]["garbage_sent"], sent)
             self.assertEqual(nxt["players"]["A"]["garbage_pending"], left)
 
@@ -512,7 +512,7 @@ class TestTetrisEngine(unittest.TestCase):
                 player["garbage_pending"] = 1
             if turn == 22:
                 self.assertEqual(moves[0]["lines_cleared"], 2)
-            state, _ = tetris_engine.step_turn(state, {"A": moves[0]})
+            state, _ = tetris_engine.step_turn(state, {"A": moves[0], "B": {"rot": 0, "x": 0}})
         self.assertEqual(state["players"]["A"]["lines"], 2)
         self.assertEqual(state["players"]["A"]["garbage_sent"], 1)
 
@@ -605,7 +605,7 @@ class TestTetrisEngine(unittest.TestCase):
         moves = tactics.candidates(state["players"]["A"], "S", "Z")
         self.assertEqual(len(moves), 1)
         self.assertTrue(moves[0]["blocked"])
-        state, _ = tetris_engine.step_turn(state, {"A": dict(moves[0], taunt="能分期吗？")})
+        state, _ = tetris_engine.step_turn(state, {"A": dict(moves[0], taunt="能分期吗？"), "B": {"rot": 0, "x": 0}})
         state["earlier_speech"] = recent
         api = tetris_ai.connections
         with patch.object(api, "token_for", return_value=""), patch.object(
@@ -685,7 +685,9 @@ class TestTetrisEngine(unittest.TestCase):
                 self.assertEqual(result["cached_tokens"], 128)
                 self.assertEqual(result["input_tokens"], 300)
                 self.assertEqual(result["output_tokens"], 15)
-                if not invalid:
+                if invalid:
+                    self.assertIsNone(result["action"])
+                else:
                     self.assertEqual(result["thought"], "降高")
                     self.assertEqual(result["action"]["taunt"], "接招")
             self.assertEqual(published, [])
@@ -730,48 +732,98 @@ class TestTetrisEngine(unittest.TestCase):
                 self.assertEqual(send.call_args.args[4], limit)
             self.assertEqual(send.call_count, 4)
 
-    def test_three_failures_pause_after_saving_and_resume_once(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORBIT_TETRIS_DB": str(Path(tmp) / "test.db")}):
-            from games.tetris.runner import TetrisManager
+    def _run_until_idle(self, manager):
+        def wait(timeout):
+            if not manager.status["running"]:
+                raise StopIteration
+        with patch.object(manager.lock, "wait", side_effect=wait), self.assertRaises(StopIteration):
+            manager._loop()
 
-            manager = TetrisManager()
+    def test_no_implicit_local_move(self):
+        st = tetris_engine.new_state(42, seats=["A", "B"])
+        for move in (None, {"rot": 0}, {"rot": 0, "x": 99}):
+            with self.assertRaisesRegex(ValueError, "合法落点"):
+                tetris_engine.step_turn(st, {"A": move})
+        for key in (None, "", "unknown"):
+            with self.assertRaisesRegex(ValueError, "有效模型"):
+                tetris_ai._decide_seat(st, "A", key)
+
+    def test_retry_same_board_preserves_other_seat_and_charges_each_attempt(self):
+        from games.tetris import runner
+        api = tetris_ai.connections
+        seen = []
+        def chat(platform, token, model, prompt, limit, *args, messages):
+            if model == "b":
+                return "0|平铺", {"prompt_tokens": 90, "completion_tokens": 8}
+            seen.append((model, limit, messages))
+            if len(seen) == 1:
+                usage = {"prompt_tokens": 78, "completion_tokens": 128,
+                         "completion_tokens_details": {"reasoning_tokens": 128}}
+                raise api.EmptyReply({"finish_reason": "length"}, usage, limit)
+            if len(seen) == 2:
+                return "9|无效", {"prompt_tokens": 78, "completion_tokens": 5}
+            return "1|补井", {"prompt_tokens": 78, "completion_tokens": 6}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"ORBIT_TETRIS_DB": str(Path(tmp) / "test.db")}),
+            patch.object(runner, "RETRY_DELAYS", (0, 0)),
+            patch.object(api, "token_for", return_value=""),
+            patch.object(api, "chat", side_effect=chat) as send,
+            patch.object(tetris_ai, "choose_heuristic", side_effect=AssertionError("no substitution")),
+        ):
+            manager = runner.TetrisManager()
             self.addCleanup(manager.db.close)
-            models = {"A": "p|a", "B": "local"}
-            mid = manager.create(123, models, max_turns=20)
-            api = tetris_ai.connections
-            outage = api.PlatformError("stream_error", "unavailable")
-            usage = {"prompt_tokens": 259, "completion_tokens": 128,
-                     "completion_tokens_details": {"reasoning_tokens": 124}}
-            empty = api.EmptyReply({"finish_reason": "length"}, usage, 128)
+            mid = manager.create(123, {"A": "p|a", "B": "p|b"}, max_turns=20)
+            manager.control({"action": "step"})
+            self._run_until_idle(manager)
+            self.assertEqual(manager.status["error"], "")
+            self.assertEqual(send.call_count, 4)
+            self.assertEqual([(m, n) for m, n, _ in seen], [("a", 128), ("a", 256), ("a", 256)])
+            self.assertTrue(all(msg == seen[0][2] for _, _, msg in seen))
+            self.assertEqual(manager.match_info(mid)["latest"], 1)
+            self.assertEqual(manager.frame(mid, 1)["state"]["players"]["A"]["plan"], "补井")
+            self.assertEqual([r["turn"] for r in manager.calls(mid)], [1]*4)
+            usage = manager.listing()[0]["usage"]
+            self.assertEqual((usage["failed"], usage["tokens"], usage["reasoning"]), (2, 471, 128))
 
-            # Drive the real runner synchronously, skipping playback delays.
-            def wait(timeout):
-                if not manager.status["running"]:
-                    raise StopIteration
-
-            with (
-                patch.object(manager.lock, "wait", side_effect=wait),
-                patch.object(api, "token_for", return_value=""),
-                patch.object(api, "chat", side_effect=[outage, empty, outage, ("0|稳铺|接招", {})]) as send,
-            ):
-                manager.control({"action": "play"})
-                with self.assertRaises(StopIteration):
-                    manager._loop()
-                self.assertEqual(manager.match_info(mid)["latest"], 3)
-                self.assertEqual([c.args[4] for c in send.call_args_list], [128, 128, 256])
-                self.assertIn("A 席连续 3", manager.status["error"])
-                self.assertFalse(manager.status["busy"])
-                self.assertEqual(manager.listing()[0]["usage"]["tokens"], 387)
-                switched = manager.previous_turn(mid, 3, dict(models, A="p|other"))
-                self.assertTrue(switched["A"]["changed"])
-                self.assertNotIn("failures", switched["A"])
-                manager.control({"action": "step"})
-                with self.assertRaises(StopIteration):
-                    manager._loop()
-                self.assertEqual(send.call_count, 4)
-                self.assertEqual(send.call_args.args[4], 128)
-                self.assertFalse(manager.status["error"])
-                self.assertNotIn("failures", manager.previous_turn(mid, 4, models)["A"])
+    def test_three_failures_pause_before_settlement_and_resume_after_restart(self):
+        from games.tetris import runner
+        api = tetris_ai.connections
+        attempts = []
+        def chat(platform, token, model, *args, **kwargs):
+            attempts.append(model)
+            if model == "a" and attempts.count(model) <= 3:
+                raise api.PlatformError("stream_error", "unavailable")
+            return "0|稳铺", {}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"ORBIT_TETRIS_DB": str(Path(tmp) / "test.db")}),
+            patch.object(runner, "RETRY_DELAYS", (0, 0)),
+            patch.object(api, "token_for", return_value=""),
+            patch.object(api, "chat", side_effect=chat),
+        ):
+            manager = runner.TetrisManager()
+            mid = manager.create(123, {"A": "p|a", "B": "p|b"}, max_turns=20)
+            initial = manager.frame(mid, 0)
+            manager.control({"action": "play"})
+            self._run_until_idle(manager)
+            self.assertEqual(manager.match_info(mid)["latest"], 0)
+            self.assertEqual(manager.frame(mid, 0), initial)
+            with self.assertRaises(ValueError):
+                manager.frame(mid, 1)
+            self.assertIn("A 席决策失败", manager.status["error"])
+            self.assertFalse(manager.status["busy"] or manager.status["running"])
+            self.assertEqual(manager.listing()[0]["usage"]["failed"], 3)
+            manager.db.close()
+            manager = runner.TetrisManager()
+            self.addCleanup(manager.db.close)
+            manager.control({"action": "step"})
+            self._run_until_idle(manager)
+            self.assertEqual(attempts.count("a"), 4)
+            self.assertEqual(attempts.count("b"), 1)
+            self.assertEqual(manager.match_info(mid)["latest"], 1)
+            self.assertEqual(manager.listing()[0]["usage"]["count"], 5)
+            self.assertFalse(manager.status["error"])
 
     def test_tetris_runner_sqlite(self):
         with tempfile.TemporaryDirectory() as tmp:
