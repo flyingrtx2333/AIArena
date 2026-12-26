@@ -1,0 +1,161 @@
+export const names = { A: '南', B: '西', C: '北', D: '东' }
+export const colors = { A: '#639aff', B: '#ff8c7e', C: '#50d7bd', D: '#b595ff' }
+const traceColors = { A: '#2255ce', B: '#c43337', C: '#037666', D: '#6932ca' }
+export const rank = (p) => (p.slice(1) === '旗' ? '军旗' : p.slice(1) === '?' ? '暗子' : p.slice(1))
+const $ = (id) => document.getElementById(id)
+const crest =
+  '<svg viewBox="-22 -22 44 44" aria-hidden="true"><path d="M0-20 5-7 19-5 8 4 11 18 0 11-11 18-8 4-19-5-5-7Z" fill="currentColor"/></svg>'
+
+export function createBoard(map, onCell) {
+  const pos = (i) => map.points[i].map((n) => 100 * n)
+  const curved = (a, b) => map.curves.some(([i, j]) => (i === a && j === b) || (i === b && j === a))
+  const outer = (p, q) => (Math.abs(p) > Math.abs(q) ? p : q)
+  const path = (a, b) => {
+    const [x, y] = pos(a),
+      [u, v] = pos(b)
+    return curved(a, b) ? `M${x} ${y} Q${outer(x, u)} ${outer(y, v)} ${u} ${v}` : `M${x} ${y}L${u} ${v}`
+  }
+  const rail = [...map.rails, ...map.curves].map((e) => path(...e)).join('')
+  const roads = map.roads.map((e) => path(...e)).join('')
+  // The outer curve of the inlay leaves a channel for each corner railway.
+  const outline =
+    'M-225-871 H225 Q269-871 269-827 V-371 Q269-269 371-269 H827 Q871-269 871-225 V225 Q871 269 827 269 H371 Q269 269 269 371 V827 Q269 871 225 871 H-225 Q-269 871-269 827 V371 Q-269 269-371 269 H-827 Q-871 269-871 225 V-225 Q-871-269-827-269 H-371 Q-269-269-269-371 V-827 Q-269-871-225-871Z'
+  function station(i) {
+    const [x, y] = pos(i)
+    let glyph = '<circle r="13" stroke="#6080b0" stroke-width="3" fill="#e9f3ff"/><circle r="6" fill="#7a91c0"/>'
+    if (i >= 120)
+      glyph = `<circle r="26" fill="#f7fbff" stroke="#506992" stroke-width="4"/><circle r="20" fill="url(#inlay)" stroke="#bdcef7" stroke-width="2"/><path fill="#ffffff" d="M0-16 4-5 16-5 6 2 10 14 0 7-10 14-6 2-16-5-4-5Z"/>`
+    if (i === 124)
+      glyph = `<circle r="42" fill="#d6e3fc" stroke="#677da7" stroke-width="4"/><circle r="34" fill="url(#inlay)" stroke="#96aada" stroke-width="3"/><path fill="#fff8ce" d="M0 -31 6 -9 18 -18 9 -6 31 0 9 6 18 18 6 9 0 31 -6 9 -18 18 -9 6 -31 0 -9 -6 -18 -18 -6 -9Z"/><path d="M0-10 10 0 0 10-10 0Z" fill="#2563eb"/>`
+    if (map.camps.includes(i))
+      glyph =
+        '<circle r="36" stroke="#7294bf" fill="#f8fbff" stroke-width="3"/><circle r="30" stroke="#c3d1f0" fill="#e3ecfc" stroke-width="2"/><text>营</text>'
+    if (map.bases.includes(i))
+      glyph = '<path d="M-40 30V-15L0-36 40-15V30Z" stroke="#7190ba" fill="#e7f4ff" stroke-width="4"/><text>本</text>'
+    return `<g transform="translate(${x} ${y})">${glyph}</g>`
+  }
+  $('network').innerHTML = `<defs>
+    <linearGradient id="surface" x2=".3" y2="1">
+     <stop stop-color="#f9fcff"/><stop offset=".45" stop-color="#f1f6ff"/><stop offset="1" stop-color="#ccdeff"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".8" y2="1">
+     <stop stop-color="#abc4f8"/><stop offset=".42" stop-color="#7490d5"/><stop offset="1" stop-color="#4764ad"/>
+    </linearGradient>
+    <linearGradient id="inlay" x2=".4" y2="1"><stop stop-color="#829de1"/><stop offset="1" stop-color="#4664a6"/></linearGradient>
+    <path id="shape" d="${outline}"/>
+  </defs>
+  <g fill="none" stroke-linejoin="round">
+    <use href="#shape" transform="translate(0 17)" fill="#4a5e97" stroke="#425d9d" stroke-width="43"/>
+    <use href="#shape" transform="translate(0 10)" stroke="#7895db" stroke-width="45"/>
+    <use href="#shape" stroke="url(#rim)" stroke-width="45"/>
+    <use href="#shape" stroke="#fff" stroke-width="34"/>
+    <use href="#shape" stroke="#c1d4f6" stroke-width="19"/>
+    <use href="#shape" fill="url(#surface)" stroke="#97b2e1" stroke-width="4"/>
+  </g>
+  <path d="${roads}" stroke="#7f9cc4" stroke-width="4.2" opacity=".86"/>
+  <g fill="none">
+    <path d="${rail}" stroke="#8099c0" stroke-width="25" stroke-dasharray="5 12" />
+    <path d="${rail}" stroke="#495f91" stroke-width="17"/>
+    <path d="${rail}" stroke="#f3faff" stroke-width="9" stroke-dasharray="11 6"/>
+  </g>
+  ${map.points.map((_, i) => station(i)).join('')}`
+  let previews
+  function preview(i) {
+    if (previews) trail(previews[i] ? { seat: 'A', path: previews[i] } : null)
+  }
+  const cells = map.points.map(([x, y], i) => {
+    const el = document.createElement('button')
+    el.className = 'cell'
+    el.style.left = ((x + 8.5) / 17) * 100 + '%'
+    el.style.top = ((y + 8.5) / 17) * 100 + '%'
+    el.dataset.index = i
+    el.onclick = () => onCell(i)
+    el.onpointerenter = (e) => {
+      if (e.pointerType === 'mouse') preview(i)
+    }
+    el.onpointerleave = el.onblur = () => preview(-1)
+    el.onfocus = () => preview(i)
+    $('cells').append(el)
+    return el
+  })
+  function trail(event) {
+    $('trail').innerHTML = event
+      ? `<path d="${event.path
+          .slice(1)
+          .map((v, i) => path(event.path[i], v))
+          .join(
+            '',
+          )}" stroke="${traceColors[event.seat]}" fill="none" stroke-width="14" stroke-linecap="round" /><circle cx="${pos(event.path[0])[0]}" cy="${pos(event.path[0])[1]}" r="19" fill="${traceColors[event.seat]}"/>`
+      : ''
+  }
+  function draw(st, selected, legal, seat, event, setup) {
+    previews = legal[selected]
+    trail(selected === null ? event : null)
+    cells.forEach((el, i) => {
+      let p = st.board[i]
+      if (p && seat && p[0] !== seat && !(p.slice(1) === '旗' && st.players[p[0]].revealed)) p = p[0] + '?'
+      const hidden = p.endsWith('?')
+      const role = map.camps.includes(i) ? '行营' : map.bases.includes(i) ? '大本营' : ''
+      const mark = !!legal[selected]?.[i],
+        mine = seat === 'A' && p[0] === 'A'
+      const can = mark || (mine && (setup || !!legal[i]))
+      const label = (p ? names[p[0]] + '军' + rank(p) : role || '空位') + (mark ? (p ? ' · 可进攻' : ' · 可到达') : '')
+      el.setAttribute('aria-label', label)
+      el.setAttribute('aria-pressed', selected === i)
+      el.title = label
+      el.tabIndex = can ? 0 : -1
+      el.className = [
+        'cell',
+        p ? 'occupied' : '',
+        hidden ? 'concealed' : p.endsWith('旗') ? 'flag' : '',
+        selected === i ? 'selected' : '',
+        can ? 'possible' : '',
+        mark ? 'move' : '',
+        selected === null && event?.path.at(-1) === i ? 'arrived' : '',
+        map.bases.includes(i) ? 'hq' : '',
+      ].join(' ')
+      if (el.dataset.piece !== p) {
+        el.dataset.piece = p
+        el.dataset.side = p[0] || ''
+        el.innerHTML = p ? `<span class="piece">${hidden ? crest : rank(p)}</span>` : ''
+      }
+    })
+  }
+  async function animate(e, duration) {
+    previews = null
+    if (!duration || !e) return
+    const chip = cells[e.path[0]].querySelector('.piece')
+    if (!chip) return
+    const light = document.createElement('span')
+    light.className = 'flight ' + chip.parentElement.className
+    light.dataset.side = e.seat
+    light.replaceChildren(chip.cloneNode(true))
+    $('cells').append(light)
+    chip.style.visibility = 'hidden'
+    trail(e)
+    const steps = []
+    const percent = (n) => ((n + 8.5) / 17) * 100 + '%'
+    for (const [j, i] of e.path.entries()) {
+      const prev = e.path[j - 1]
+      if (j && curved(i, prev)) {
+        const mid = (v, w) => percent((v + w + 2 * outer(v, w)) / 4)
+        const [x, y] = map.points[i],
+          [u, v] = map.points[prev]
+        steps.push({ left: mid(x, u), top: mid(y, v) })
+      }
+      steps.push({ left: cells[i].style.left, top: cells[i].style.top })
+    }
+    try {
+      await light.animate(steps, { duration, easing: 'ease-in-out', fill: 'forwards' }).finished
+      if (e.enemy) {
+        const target = cells[e.path.at(-1)]
+        const flash = target.animate([{ filter: 'brightness(2.4)' }, { filter: 'none' }], duration * 0.38)
+        await flash.finished
+      }
+    } finally {
+      chip.style.visibility = ''
+      light.remove()
+    }
+  }
+  return { draw, animate, trail }
+}

@@ -69,15 +69,16 @@ function selectGame(index, animate = true) {
   const g = summary.catalog[activeIdx]
   const live = summary.live[g.id] || {}
   const locked = g.status !== 'live' || !g.route
-  const archived = summary.spectator && !live.running && summary.recent?.find(m => m.game === g.id)
+  const archived = g.id !== 'junqi' && summary.spectator && !live.running && summary.recent?.find(m => m.game === g.id)
   const demo = g.id === 'bubble' && summary.spectator && !live.running && !live.latest && !archived
+  const play = g.id === 'junqi' && !live.running && !archived
   dock.querySelectorAll('.dock-card').forEach((el, i) => {
     el.classList.toggle('active', i === activeIdx)
     el.setAttribute('aria-pressed', String(i === activeIdx))
   })
   alignSelection(animate)
   byId('hero-title').textContent = g.title
-  byId('tele-state').textContent = locked ? '即将推出' : demo ? '本地演示' : live.running ? '对战进行中'
+  byId('tele-state').textContent = locked ? '即将推出' : demo ? '本地演示' : play ? '可试玩' : live.running ? '对战进行中'
     : archived ? `最新完赛 #${archived.id}` : summary.spectator ? '暂无比赛' : '已就绪'
   byId('tele-players').textContent = g.players
   byId('tele-matches').textContent = locked || demo ? '' : `${live.matches || 0} 场`
@@ -85,7 +86,7 @@ function selectGame(index, animate = true) {
   byId('btn-hero-lb').textContent = '查看战绩'
   launch.disabled = locked
   launch.querySelector('span').textContent = locked ? '敬请期待'
-    : demo ? '进入游戏' : archived ? '观看回放' : live.running || summary.spectator ? '进入观战' : '进入游戏'
+    : demo || play ? '进入游戏' : archived ? '观看回放' : live.running || summary.spectator ? '进入观战' : '进入游戏'
   launch.dataset.route = archived ? replayLink(g.id, archived.id) : g.route
   if (animate && !reduced.matches) {
     const details = byId('details')
@@ -113,6 +114,7 @@ const LB_TABS = [
   { id: 'tank', label: '钢铁防线' },
   { id: 'mafia', label: '暗影议会' },
   { id: 'bubble', label: '泡岛突围' },
+  { id: 'junqi', label: '四国军棋' },
 ]
 let activeLbTab = 'all'
 
@@ -225,6 +227,7 @@ function renderLeaderboard(tab = activeLbTab) {
                     <span class="lb-pill">坦克 ${b.tank || 0}</span>
                     <span class="lb-pill">狼人杀 ${b.mafia || 0}</span>
                     <span class="lb-pill">泡岛 ${b.bubble || 0}</span>
+                    <span class="lb-pill">军棋 ${b.junqi || 0}</span>
                   </td>`
                       : ''
                   }

@@ -2,11 +2,12 @@
 import { starMap } from './hub-stars.js'
 import { blockDuel, council } from './hub-duels.js'
 import { showcase as bubble } from './games/bubble/stage.js'
+import { junqi } from './games/junqi/showcase.js'
 
 export function createShowcase(canvas) {
   const ctx = canvas.getContext('2d', { alpha: false })
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council, bubble }
+  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council, bubble, junqi }
   const mask = new Image()
   mask.src = '/hub-mask.webp'
   let board,

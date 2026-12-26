@@ -24,6 +24,7 @@ from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
 from games.tank import runner as tank_runner
 from games.tetris import runner as tetris_runner
+from games.junqi import practice as junqi_practice, runner as junqi_runner
 from provider import MODELS, ROOT, Inference
 from world import IDS
 
@@ -35,6 +36,7 @@ ARENAS = {
     "tank": tank_runner,
     "mafia": mafia_runner,
     "bubble": bubble_runner,
+    "junqi": junqi_runner,
 }
 CONTROLS = {f"/api/games/{name}/control": module.manager for name, module in ARENAS.items()}
 lock = threading.Condition()
@@ -455,6 +457,7 @@ class HTTP(BaseHTTPRequestHandler):
             board = games.global_leaderboard(
                 so_matches, archives["tetris"], archives["tank"], MODELS,
                 mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
+                junqi_matches=archives["junqi"],
                 tokens_by_game=tokens,
             )
             films = gallery.published_films()
@@ -474,6 +477,8 @@ class HTTP(BaseHTTPRequestHandler):
                     "leaderboard": board,
                 }
             )
+        if name == "api/games/junqi/map":
+            return self.send(junqi_practice.engine.MAP)
         parts = name.split("/")
         if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in ARENAS:
             mgr = ARENAS[parts[2]].manager
@@ -582,6 +587,9 @@ class HTTP(BaseHTTPRequestHandler):
         if session:
             if access.audience(self) != "login":
                 return self.send({}, 403)
+        elif self.path == "/api/games/junqi/practice":
+            if access.role(self) == "deny":
+                return self.send({}, 403)
         elif self.path not in (
             "/api/control",
             "/api/providers",
@@ -602,6 +610,8 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send(result, code, cookie=cookie)
             if self.path == "/api/logout":
                 return self.send({"ok": True}, cookie=access.logout(self))
+            if self.path == "/api/games/junqi/practice":
+                return self.send(junqi_practice.play(body))
             if self.path in CONTROLS:
                 CONTROLS[self.path].control(body)
                 return self.send({"ok": True})

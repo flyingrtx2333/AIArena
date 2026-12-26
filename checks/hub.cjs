@@ -125,7 +125,7 @@ async function checkDuel(page) {
     // 1. Hub landing page
     await page.goto('http://127.0.0.1:8776/')
     await page.waitForSelector('.dock-card[data-game="starorbit"]')
-    assert.equal(await page.locator('.dock-card').count(), 6)
+    assert.equal(await page.locator('.dock-card').count(), 7)
     assert.equal(await page.textContent('#hero-title'), '星海博弈')
 
     // Switch via dock click
@@ -150,7 +150,7 @@ async function checkDuel(page) {
       return Array.from(pixels.filter((_, i) => i % 4 === 1))
     })
     let previous
-    for (const name of ['mafia', 'bubble', 'chess', 'starorbit', 'tetris', 'tank']) {
+    for (const name of ['mafia', 'bubble', 'junqi', 'chess', 'starorbit', 'tetris', 'tank']) {
       await page.keyboard.press('ArrowRight')
       assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), name)
       assert.equal(await page.isDisabled('#btn-launch'), name === 'chess')

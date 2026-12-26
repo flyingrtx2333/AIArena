@@ -58,6 +58,8 @@
 !/games/tetris/*.py
 !/games/bubble/
 !/games/bubble/*.py
+!/games/junqi/
+!/games/junqi/*.py
 !/games/tank/
 !/games/tank/*.py
 !/games/mafia/
@@ -68,6 +70,7 @@
 !/checks/hub.cjs
 !/checks/owner.cjs
 !/checks/bubble.cjs
+!/checks/junqi.cjs
 !/checks/smoke.py
 !/checks/limits.cjs
 !/checks/pricing.cjs

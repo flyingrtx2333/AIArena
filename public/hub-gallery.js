@@ -5,6 +5,7 @@ import { replayLink } from './shared/replay.js'
 const byId = id => document.getElementById(id)
 const titles = new Map()
 const games = {
+  junqi: '<path d="M4 22V3" stroke="#f3d991" stroke-width="2"/><path d="M5 3h16l-4 6 4 6H5z" fill="#ca4840"/><path fill="#ffdf8a" d="m11 5 1 3h3l-2.5 2 1 3L11 11l-2.5 2 1-3L7 8h3z"/>',
   bubble: '<circle cx="10" cy="14" r="8" fill="#44ddd8"/><circle cx="18" cy="5" r="4" fill="#68cfff"/><circle cx="7" cy="11" r="2" fill="white"/>',
   tetris: '<path fill="#9789ff" d="M9 5h6v6H9z"/><path fill="#50d9fc" d="M2 12h6v6H2z"/><path fill="#53e1af" d="M9 12h6v6H9z"/><path fill="#fa9862" d="M16 12h6v6h-6z"/>',
   tank: '<g fill="#f5b455"><rect x="2" y="5" width="4" height="15" rx="1.5"/><rect x="18" y="5" width="4" height="15" rx="1.5"/><path d="M7.5 9h9v9h-9zM11 2h2v6h-2z"/></g>',
@@ -32,7 +33,7 @@ function row({ game, id, created, players, turns }) {
   return `<a class="match" href="${replayLink(game, id)}" title="${escHtml(players.join(' / '))} · ${date.toLocaleString('zh-CN')}">
     <span class="game"><svg viewBox="0 0 24 24" aria-hidden="true">${games[game]}</svg>${escHtml(titles.get(game))}<small>#${id}</small></span>
     <span class="pair">${lineup}</span>
-    <span class="turns">${turns} ${game === 'mafia' ? '阶段' : '回合'}</span>
+    <span class="turns">${turns} ${game === 'mafia' ? '阶段' : game === 'junqi' ? '步' : '回合'}</span>
     <time datetime="${date.toISOString()}">${stamp}</time>
     <span class="watch"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l12-7Z"/></svg>回放</span>
   </a>`

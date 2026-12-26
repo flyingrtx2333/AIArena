@@ -70,6 +70,19 @@ CATALOG = [
         "players": "2 / 4 AI · 单机试玩",
     },
     {
+        "id": "junqi",
+        "title": "四国军棋",
+        "en_title": "FOUR FLAGS",
+        "genre": "四暗对弈 · 对家结盟",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/junqi",
+        "accent": "#e9bf75",
+        "cover": "",
+        "desc": "四军暗布，对家结盟。工兵转轨排雷，司令阵亡亮旗，合力攻下两座敌营。",
+        "players": "4 AI · 亲自上场",
+    },
+    {
         "id": "chess",
         "title": "弈境争锋",
         "en_title": "CHESS ARENA",
@@ -144,6 +157,7 @@ def global_leaderboard(
     mafia_matches=None,
     tokens_by_game=None,
     bubble_matches=None,
+    junqi_matches=None,
 ):
     """Aggregate per-model win/match/token statistics across all live games."""
     labels = labels or {}
@@ -154,6 +168,8 @@ def global_leaderboard(
 
     if bubble_matches is not None:
         game_ids.append("bubble")
+    if junqi_matches is not None:
+        game_ids.append("junqi")
 
     def ensure(model_key):
         if model_key not in stats:
@@ -184,6 +200,8 @@ def global_leaderboard(
 
     if bubble_matches is not None:
         sources.append(("bubble", bubble_matches, _extract_simple_winners))
+    if junqi_matches is not None:
+        sources.append(("junqi", junqi_matches, _extract_simple_winners))
 
     for game_id, matches, winner_fn in sources:
         for m in matches:

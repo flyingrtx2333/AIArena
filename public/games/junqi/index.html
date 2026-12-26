@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#152961" />
+    <title>四国军棋 · FOUR FLAGS</title>
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/shared/arena.css" />
+    <link rel="stylesheet" href="/games/junqi/game.css" />
+  </head>
+  <body>
+    <header>
+      <a href="/" aria-label="返回大厅" title="返回大厅"
+        ><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" /></svg
+      ></a>
+      <h1>四国军棋</h1>
+      <span class="seal">四暗</span>
+      <div id="modes" role="group" aria-label="游戏模式">
+        <button id="human" aria-pressed="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M7 5h10q3 0 4 6l1 6q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-6q1-6 4-6Z M6 11h4m-2-2v4m7-1h.1m2-2h.1" /></svg
+          >亲自上场
+        </button>
+        <button id="watch" aria-pressed="false">
+          <svg viewBox="0 0 24 24">
+            <path d="M1.5 12Q12-4 22.5 12Q12 28 1.5 12Z" />
+            <circle cx="12" cy="12" r="3.5" /></svg
+          >AI 观战
+        </button>
+      </div>
+      <nav>
+        <button id="cast-btn" hidden aria-label="更换我的形象" title="更换我的形象">
+          <svg viewBox="0 0 24 24"><path d="M3 4l6 3q3-1 6 0l6-3-1 8a8 8 0 0 1-16 0zM8 12v1m8-1v1M10 16q2 2 4 0" /></svg
+          >换形象
+        </button>
+        <button id="zoom" aria-label="放大棋盘" title="放大棋盘" aria-pressed="false">
+          <svg viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="7" />
+            <path d="m16 16 5 5M7 10h6m-3-3v6" />
+          </svg>
+        </button>
+        <button id="rules" aria-label="规则" title="规则">
+          <svg viewBox="0 0 24 24"><path d="M4 18V4h7l1 1 1-1h7v14h-6l-2 2-2-2zM12 5v14" /></svg>规则
+        </button>
+        <button id="btn-matches" aria-label="历史对局" title="历史对局">
+          <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l4 2" /></svg>历史
+        </button>
+        <button id="btn-new" hidden>新建 AI 对局</button>
+      </nav>
+    </header>
+    <main>
+      <div id="viewport">
+        <section id="board" aria-label="四国军棋棋盘">
+          <div id="roster" aria-label="四军战况"></div>
+          <div id="field">
+            <svg id="network" viewBox="-850 -850 1700 1700" aria-hidden="true"></svg>
+            <svg id="trail" viewBox="-850 -850 1700 1700" aria-hidden="true"></svg>
+            <div id="cells"></div>
+          </div>
+        </section>
+      </div>
+      <aside aria-label="对局操作">
+        <section id="situation">
+          <div id="spotlight">
+            <div id="lead-art" aria-hidden="true"></div>
+            <div id="lead-name"></div>
+            <h2 id="headline" aria-live="polite">准备棋盘</h2>
+            <div id="progress"><span id="phase"></span><span id="counter"></span></div>
+          </div>
+          <div id="hint"></div>
+        </section>
+        <div id="formation" hidden role="group" aria-label="定位布阵棋子">
+          <button data-rank="旗" title="选中军旗">
+            <svg viewBox="0 0 24 24">
+              <path d="M5 22V3m0 1c6-5 8 4 15 0v11c-7 4-9-5-15 0" />
+              <path
+                fill="currentColor"
+                stroke="none"
+                d="m12 6 .8 2.1 2.2.1-1.7 1.5.6 2.1-1.9-1.2-1.9 1.2.6-2.1L9 8.2l2.2-.1Z"
+              />
+            </svg>
+            军旗<span>仅限大本营</span>
+          </button>
+          <button data-rank="地雷" title="依次选中地雷">
+            <svg viewBox="0 0 24 24">
+              <path d="M2 16h20v3H2zM4 16a8 7 0 0 1 16 0M9 9V6h6v3M12 3V1m-7 6L3 5m16 2 2-2M6 19v2m12-2v2M8 13h1" />
+            </svg>
+            地雷<span>仅限后两排</span>
+          </button>
+          <button data-rank="炸弹" title="依次选中炸弹">
+            <svg viewBox="0 0 24 24">
+              <path d="m13 6 1.8-1.8 4 4L17 10a7.6 7.6 0 1 1-4-4ZM17 6l2-2m2-2 1-1m-5 1V1m5 5h1M6 14q0-3 3-4" />
+            </svg>
+            炸弹<span>不可放在首排</span>
+          </button>
+        </div>
+        <div id="setup" hidden>
+          <div class="buttons">
+            <button id="shuffle">
+              <svg viewBox="0 0 24 24">
+                <path d="M3 6h3q2 0 4 4l3 5q2 3 4 3h4m-3-3 3 3-3 3M3 18h3q2 0 4-4m4-5q1-3 4-3h3m-3-3 3 3-3 3" /></svg
+              >换阵
+            </button>
+            <button id="save">
+              <svg viewBox="0 0 24 24"><path d="M4 4h12l4 4v12H4zM8 4v6h7V4M8 20v-6h8v6" /></svg>保存
+            </button>
+            <button id="restore">
+              <svg viewBox="0 0 24 24"><path d="M3 17V5h6l3 3h7v3M3 19l3-8h16l-3 8z" /></svg>载入
+            </button>
+          </div>
+          <button class="primary-action" id="start">
+            <svg viewBox="0 0 24 24"><path d="M5 21V4c6-4 9 4 15 0v10c-6 4-9-4-15 0" /></svg>确认出征
+          </button>
+        </div>
+
+        <div id="play" class="buttons" hidden>
+          <button id="restart">
+            <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7" /></svg>重新布阵
+          </button>
+          <button id="last">
+            <svg viewBox="0 0 24 24"><path d="M3 6v12M20 5 8 12l12 7Z" /></svg><span>查看上步</span>
+          </button>
+          <button id="fast" title="行军动画速度"></button>
+        </div>
+        <div id="playback" hidden>
+          <div class="view-tools">
+            <label>
+              <svg viewBox="0 0 24 24">
+                <path d="M1.5 12Q12-4 22.5 12Q12 28 1.5 12Z" />
+                <circle cx="12" cy="12" r="3.5" />
+              </svg>
+              <select id="perspective" aria-label="观战视角">
+                <option value="">全局明棋</option>
+                <option value="A">南军视角</option>
+                <option value="B">西军视角</option>
+                <option value="C">北军视角</option>
+                <option value="D">东军视角</option>
+              </select>
+            </label>
+            <button id="usage">
+              <svg viewBox="0 0 24 24"><path d="M3 4v17h18M8 16v-5m5 5V4m5 12V8" /></svg>用量
+            </button>
+          </div>
+          <input type="range" id="scrub" min="0" max="0" value="0" aria-label="回放进度" />
+          <div class="transport">
+            <button id="speed" title="播放速度">1×</button>
+            <button id="prev" aria-label="上步" title="上步">
+              <svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 8 12l11 7Z" /></svg>
+            </button>
+            <button id="toggle">播放</button>
+            <button id="next" aria-label="下步" title="下步">
+              <svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l11 7-11 7Z" /></svg>
+            </button>
+            <button id="latest" title="跳至最新一步">最新</button>
+          </div>
+        </div>
+        <section id="dispatch" hidden>
+          <div class="line">
+            <h3 id="log-heading"></h3>
+            <span id="peace"></span>
+          </div>
+          <div id="log"></div>
+        </section>
+      </aside>
+    </main>
+    <div id="notice" role="alert" hidden></div>
+    <dialog id="cast-dialog" aria-labelledby="cast-title">
+      <div class="line">
+        <h2 id="cast-title">更换形象</h2>
+        <button id="cast-close" aria-label="关闭">×</button>
+      </div>
+      <div id="cast-list"></div>
+    </dialog>
+    <dialog id="guide">
+      <div class="line">
+        <h2>四暗军棋</h2>
+        <button id="close" aria-label="关闭">×</button>
+      </div>
+      <h3>结盟与胜负</h3>
+      <p>
+        南北、东西各为一队，按南、西、北、东顺序行动。只看得到己方军衔。夺旗或使对手无棋可走即淘汰该军，敌方两军出局即胜。连续
+        70 步未交战或达到步数上限和棋。
+      </p>
+      <h3>布阵</h3>
+      <p>
+        军旗在两个大本营中任选一个，地雷放在后两排，炸弹不能放在第一排。行营开局留空。地雷、军旗及进入大本营的棋子不能移动。
+      </p>
+      <h3>行军</h3>
+      <p>
+        细线是公路，每次一步。双轨是铁路，可沿直线或四角弯轨连续行进，工兵可在铁路交叉处转弯。不可越子，不能吃盟军。行营内的棋子受保护。
+      </p>
+      <h3>交战</h3>
+      <p class="ranks">司令 ＞ 军长 ＞ 师长 ＞ 旅长 ＞ 团长 ＞ 营长 ＞ 连长 ＞ 排长 ＞ 工兵</p>
+      <p>同级相遇同归于尽。工兵能排雷，其他军官遇雷阵亡。炸弹与目标同灭，可炸旗。司令阵亡后，该军军旗向全场公开。</p>
+    </dialog>
+    <div class="ar-modal" id="new-modal" role="dialog" aria-modal="true" aria-label="新建 AI 对局" hidden>
+      <div class="ar-modal-card narrow">
+        <div class="ar-modal-head">
+          <h3>新建 AI 对局</h3>
+          <button class="ar-modal-close" aria-label="关闭">×</button>
+        </div>
+        <div class="ar-modal-body">
+          <div class="line">
+            <label>种子 <input id="seed" class="ar-input" type="number" min="0" max="999999999" required /></label>
+            <select class="ar-select" id="limit" aria-label="步数上限">
+              <option value="100">100 步</option>
+              <option value="160">160 步</option>
+              <option value="200" selected>200 步</option>
+            </select>
+          </div>
+          <div id="picks"></div>
+          <div id="cost"></div>
+          <p id="new-error" role="alert"></p>
+        </div>
+        <div class="ar-modal-foot">
+          <button id="btn-providers" class="ar-btn">模型中心</button
+          ><button class="ar-btn primary" id="launch">开始对战</button>
+        </div>
+      </div>
+    </div>
+    <div class="ar-modal" id="matches-modal" role="dialog" aria-modal="true" aria-label="历史对局" hidden>
+      <div class="ar-modal-card wide">
+        <div class="ar-modal-head">
+          <h3>历史对局</h3>
+          <button class="ar-modal-close" aria-label="关闭">×</button>
+        </div>
+        <div class="ar-modal-body" id="matches-body"></div>
+      </div>
+    </div>
+    <script type="module" src="/games/junqi/game.js"></script>
+  </body>
+</html>

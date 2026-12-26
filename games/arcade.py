@@ -360,6 +360,9 @@ class ArcadeManager:
                     "done": True,
                 }
 
+    def acting_seats(self, state):
+        return [s for s in state["seats"] if state[self.player_key][s]["alive"]]
+
     def _loop(self):
         while True:
             with self.lock:
@@ -377,9 +380,7 @@ class ArcadeManager:
                         (mid, m["latest"]),
                     ).fetchone()[0]
                 )
-                alive_seats = [
-                    s for s in cur["seats"] if cur[self.player_key][s]["alive"]
-                ]
+                alive_seats = self.acting_seats(cur)
                 started_at = time.time()
                 self.status["busy"] = True
                 self.status["streams"] = {
