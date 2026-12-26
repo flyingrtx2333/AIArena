@@ -72,6 +72,7 @@
 !/checks/limits.cjs
 !/checks/pricing.cjs
 !/checks/seat-cues.cjs
+!/checks/mafia-browser.cjs
 !/checks/director.cjs
 !/README.md
 !/LICENSE

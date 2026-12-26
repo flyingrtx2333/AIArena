@@ -116,11 +116,6 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 .ballot span { flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:4px; }
 .ballot i { font-size:12px; font-weight:600; line-height:1.5; font-style:normal; background:#ffffff0a; padding:2px 5px; border-radius:4px; overflow-wrap:anywhere; }
 .ballot strong { max-width:37%; overflow-wrap:anywhere; }
-.um-call-row { grid-template-columns:40px 80px minmax(0,1fr) minmax(130px,auto) 92px 56px 42px; }
-.um-call-seat { font-family:inherit; overflow-wrap:anywhere; }
-@media(max-width:640px) {
-  .um-call-row { grid-template-columns:32px 76px minmax(0,1fr) auto; }
-}
 footer { position:relative; border-top:1px solid var(--line); padding:0 25px; justify-content:space-between; }
 #scrub { appearance:none; height:14px; margin:0; position:absolute; inset:-7px 0 auto; cursor:pointer; width:100%; background:linear-gradient(to right,var(--gold) var(--progress),#343644 var(--progress)) center / 100% 3px no-repeat; }
 #scrub::-webkit-slider-thumb { appearance:none; width:11px; height:11px; border-radius:50%; background:var(--gold); }
