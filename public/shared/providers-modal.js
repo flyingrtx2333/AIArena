@@ -480,7 +480,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit } = {}) {
   return { open, close, setProfiles: (p) => (profiles = p || {}) }
 }
 
-function providerIconSvg(id) {
+export function providerIconSvg(id) {
   const icons = {
     local:
       '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.4"/><path d="M6.5 1.8V4M9.5 1.8V4M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2" stroke-linecap="round"/></svg>',

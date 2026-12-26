@@ -4,6 +4,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -294,6 +295,9 @@ def call(p, token, body=None, publish=None):
             404: "未找到模型或接口，可手动填写模型 ID",
             400: "请检查模型及参数",
             402: "余额不足",
+            502: "上游网关异常",
+            503: "服务过载或暂时不可用",
+            504: "上游响应超时",
         }.get(exc.code, "请求被拒绝")
         detail = ""
         try:
@@ -486,33 +490,37 @@ def chat(
     try:
         data = send(body)
     except PlatformError as exc:
-        strip_effort = mode == "auto" and "reasoning_effort" in body
-        retry_none = body.get("reasoning_effort") == "none"
-        if exc.status == 400 and (tools or strip_effort or retry_none):
-            # Fallback once for models/endpoints rejecting tool schemas, auto reasoning_effort, or reasoning_effort="none".
-            drop = set()
-            if tools:
-                drop.update(("tools", "tool_choice", "parallel_tool_calls"))
-            if strip_effort:
-                drop.add("reasoning_effort")
-            fallback = {k: v for k, v in body.items() if k not in drop}
-            if retry_none:
-                if is_gemini:
-                    fallback["reasoning_effort"] = "low"
-                    fallback[limit_key] = max(
-                        fallback.get(limit_key, limit), min(opts["budget"], 1024)
-                    )
-                else:
-                    fallback.pop("reasoning_effort", None)
-            if tools:
-                msgs = [dict(m) for m in fallback["messages"]]
-                note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
-                if msgs and msgs[0].get("role") == "system":
-                    msgs[0]["content"] = msgs[0].get("content", "") + note
-                fallback["messages"] = msgs
-            data = send(fallback)
+        if exc.status == 503:
+            time.sleep(1.5)
+            data = send(body)
         else:
-            raise
+            strip_effort = mode == "auto" and "reasoning_effort" in body
+            retry_none = body.get("reasoning_effort") == "none"
+            if exc.status == 400 and (tools or strip_effort or retry_none):
+                # Fallback once for models/endpoints rejecting tool schemas, auto reasoning_effort, or reasoning_effort="none".
+                drop = set()
+                if tools:
+                    drop.update(("tools", "tool_choice", "parallel_tool_calls"))
+                if strip_effort:
+                    drop.add("reasoning_effort")
+                fallback = {k: v for k, v in body.items() if k not in drop}
+                if retry_none:
+                    if is_gemini:
+                        fallback["reasoning_effort"] = "low"
+                        fallback[limit_key] = max(
+                            fallback.get(limit_key, limit), min(opts["budget"], 1024)
+                        )
+                    else:
+                        fallback.pop("reasoning_effort", None)
+                if tools:
+                    msgs = [dict(m) for m in fallback["messages"]]
+                    note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
+                    if msgs and msgs[0].get("role") == "system":
+                        msgs[0]["content"] = msgs[0].get("content", "") + note
+                    fallback["messages"] = msgs
+                data = send(fallback)
+            else:
+                raise
     try:
         if data.get("error"):
             raise PlatformError("provider", "平台返回错误响应")

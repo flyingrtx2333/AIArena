@@ -6,6 +6,7 @@ import {
   describeModel,
   escHtml,
   modelLogoSvg,
+  providerIconSvg,
   shortModelName,
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
@@ -145,6 +146,10 @@ function seatModelLabel(seat) {
   const key = currentMatch()?.config?.models?.[seat] || 'local'
   if (key === 'local') return '本地启发式'
   return statusData.models?.[key] || key
+}
+
+function seatLogoHtml(label) {
+  return label === '本地启发式' ? providerIconSvg('local') : modelLogoSvg(label)
 }
 
 function setRail(collapsed, remember = true) {
@@ -685,7 +690,7 @@ function renderLineup(st) {
         (seat, i) => `
       <section class="lane" style="--seat-color:${SEAT_COLORS[seat]}" aria-label="${seat} 号选手">
         <div class="seat-line">
-          <span class="seat-id">${seat}</span>
+          <span class="seat-logo">${seatLogoHtml(names[i])}</span>
           <span class="lane-name" title="${escHtml(names[i])}">${names[i] === '本地启发式' ? '本地<span>启发式</span>' : escHtml(shortModelName(names[i]))}</span>
           <strong title="得分"></strong>
         </div>
@@ -732,7 +737,7 @@ function renderRail() {
         (seat) => `
       <article class="seat-card" style="--seat-color:${SEAT_COLORS[seat]}" data-seat="${seat}">
         <div class="seat-line">
-          <span class="seat-id">${seat}</span><span class="pilot"></span>
+          <span class="seat-logo"></span><span class="pilot"></span>
           <time></time>
           <div class="insight-actions">
           <button title="思考记录" data-act="history" data-seat="${seat}" aria-label="${seat} 席思考记录">
@@ -764,8 +769,8 @@ function renderRail() {
     const pilot = card.querySelector('.pilot')
     if (pilot.title !== label) {
       pilot.title = label
-      const icon = label === '本地启发式' ? '' : modelLogoSvg(label)
-      pilot.innerHTML = icon + escHtml(shortModelName(label))
+      card.querySelector('.seat-logo').innerHTML = seatLogoHtml(label)
+      pilot.textContent = shortModelName(label)
     }
     const time = card.querySelector('time')
     if (pending) {
