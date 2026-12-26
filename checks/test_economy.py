@@ -84,15 +84,17 @@ with patch("connections.call",side_effect=reply) as api:
         raise AssertionError("expected ValueError for invalid model")
     except ValueError:
         pass
-    # Reject while running
-    s.status["running"]=True
-    try:
-        with s.lock:
+    # Keep the simulated running flag private to this check. Otherwise the
+    # background loop can consume it and finish a single step before control().
+    with s.lock:
+        s.status["running"]=True
+        try:
             s.control({"action":"seat_model","id":mid,"seat":"A","model":key})
-        raise AssertionError("expected ValueError while running")
-    except ValueError:
-        pass
-    s.status["running"]=False
+            raise AssertionError("expected ValueError while running")
+        except ValueError:
+            pass
+        finally:
+            s.status["running"]=False
 """
         subprocess.run(
             [sys.executable, "-c", script],
