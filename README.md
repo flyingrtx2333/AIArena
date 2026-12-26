@@ -76,7 +76,15 @@ cd AIArena
 python3 server.py
 ```
 
-打开 [赛博斗蛐蛐竞技场大厅](http://127.0.0.1:8770/)：
+### 站主首次登录
+
+首次启动会生成一个随机初始密码，只有服务器上的当前用户可读取。macOS 上执行 `pbcopy < ~/.config/star-orbit/owner.initial`，到 [本地大厅](http://127.0.0.1:8770/) 或自己的 HTTPS 站点点击「站主登录」，账号名填 `arena`，密码框中粘贴初始密码。
+
+首次验证后可修改账号名，并须设置 15 至 128 个字符的新密码。保存前只有设置账号的权限，10 分钟内有效。保存时删除初始密码文件，站主账号和加盐的 scrypt 密码哈希保存在 `~/.config/star-orbit/owner.json`，权限为 `0600`。原有的 `owner.key` 已停用。自定义 `ORBIT_OWNER_FILE` 指向项目外的私有文件名前缀，程序会分别追加 `.initial` 和 `.json`。
+
+此后使用账号名和密码登录。大厅右上角的「账号设置」可以修改账号名和密码，单独修改账号名时将新密码留空。两项操作都需验证当前密码，并使其他会话失效。正式登录最长有效 365 天，服务重启后仍可继续使用有效会话。网站不开放注册或在线密码重置。
+
+### 开始对局
 
 1. 点击右上角「模型中心」，选择提供商并填入自己的 API Key。
 2. 点击「拉取模型列表」或手动添加模型 ID（支持空格/逗号批量添加），按需调整思考模式与强度并保存。
@@ -89,7 +97,15 @@ python3 server.py
 - 默认仅监听 `127.0.0.1`，端口由 `ORBIT_PORT` 指定（默认 `8770`）。
 - 密钥保存在 `~/.config/star-orbit/providers.json`（可通过 `ORBIT_PROFILES` 修改路径）。
 - 对局数据库分别保存在 `runs/matches.sqlite3`（星海，可用 `ORBIT_DB` 修改）、`runs/tetris.db`（方块，可用 `ORBIT_TETRIS_DB` 修改）与 `runs/tank.db`（坦克，可用 `ORBIT_TANK_DB` 修改）。
-- macOS 共享模式：运行 `ORBIT_SHARE=1 python3 server.py`，可通过 Tailscale 访问 `http://macmini:8770/` 控制对局，局域网 `http://macmini.local:8770/` 只读观战。仅限可信网络使用，请勿直接暴露至公网。
+- macOS 共享模式下执行 `ORBIT_SHARE=1 python3 server.py`。本机及同账号 Tailscale 设备可登录，其他局域网设备通过 `http://macmini.local:8770/` 只读观战。共享模式仅用于可信网络。
+
+## 公开观赛与集锦
+
+- 在同机 HTTPS 反向代理后运行 `ORBIT_PUBLIC_HOST=arena.example.com python3 server.py`，将示例域名换成实际域名。此模式仅监听回环地址，反向代理须保留原始 Host 和 Origin，将 HTTP 跳转到 HTTPS，禁止缓存 API，并配置请求限速和超时。不要把 Python 服务端口直接暴露到公网。
+- 使用 FRP 同时保留本地入口时，在同一个进程中设置 `ORBIT_PUBLIC_HOST`、`ORBIT_EDGE_PORT` 和 `ORBIT_EDGE_FILE`。本地入口继续使用 `ORBIT_PORT`，frpc 只转到 `127.0.0.1:$ORBIT_EDGE_PORT`。两端共用存档和游戏进程，登录会话各自独立。
+- `ORBIT_EDGE_FILE` 指向项目外的独立密钥文件，权限为 `0600`，首次启动自动生成。云端 HTTPS 代理须覆盖客户端的 `X-Arena-Edge` 请求头，填入该文件的值，保留原始 Origin 并将 Host 固定为公开域名。使用加密隧道，勿将站主密码或 FRP 认证令牌用作转发密钥。
+- 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
+- 「精彩集锦」的视频与封面由腾讯云 COS 存储，经 `arena-cdn.flyingrtx.com` 播放。离线预览前两期可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定本地视频，线上服务请留空。
 
 ## 星海博弈 · 本地推理与进阶说明
 

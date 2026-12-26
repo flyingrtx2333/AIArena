@@ -9,6 +9,7 @@ const { chromium } = require('playwright'),
   const server = cp.spawn(process.env.PYTHON || 'python3', ['server.py'], {
     env: {
       ...process.env,
+      ORBIT_OWNER_FILE: path.join(tmp, 'owner.key'),
       ORBIT_PORT: '8775',
       ORBIT_DB: path.join(tmp, 'db'),
       ORBIT_PROFILES: path.join(tmp, 'empty'),
@@ -22,6 +23,9 @@ const { chromium } = require('playwright'),
   })
   try {
     const p = await browser.newPage({ viewport: { width: 1536, height: 900 } })
+    const origin = 'http://127.0.0.1:8775'
+    await p.goto(origin)
+    await require('./owner.cjs')(p, path.join(tmp, 'owner.key'))
     const errors = []
     p.on('pageerror', (e) => {
       errors.push(e.message)
@@ -36,7 +40,7 @@ const { chromium } = require('playwright'),
     p.setDefaultTimeout(15000)
     const url = 'http://127.0.0.1:8775'
     const read = async (path) => (await p.request.get(url + '/api/' + path)).json()
-    await p.goto(url + '/?new')
+    await p.goto(url + '/games/starorbit?new')
     for (const [id, n, w, stars] of [
       [2, 8, 16, 129],
       [3, 2, 4, 9],

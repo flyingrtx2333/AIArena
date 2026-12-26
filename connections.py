@@ -430,13 +430,14 @@ def chat(
     is_gemini = p == "gemini" or name.startswith("gemini-")
     gemini_always_think = name.startswith(("gemini-4", "gemini-2.5-pro", "gemini-3-pro"))
     always_think_low = (is_gemini and gemini_always_think) or (
-        p == "flyingrtx" and name.startswith(("glm-5", "glm-4.7"))
+        p == "flyingrtx" and name.startswith(("glm-5", "glm-4.7", "kimi-k3"))
     )
     auto_reason = deep or name.startswith(
         (
             "deepseek-r",
             "glm-5",
             "glm-4.7",
+            "kimi-k3",
             "hy4",
             "nemotron",
             "qwen3",

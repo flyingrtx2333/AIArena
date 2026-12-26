@@ -1,7 +1,9 @@
 """Play a fresh real six-country turn through HTTP and test persistence separately."""
 
+import http.cookiejar
 import json
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -16,9 +18,12 @@ port = 8772
 url = "http://127.0.0.1:" + str(port)
 
 
+client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+
 def req(path="status", params=None):
     return json.load(
-        urllib.request.urlopen(
+        client.open(
             urllib.request.Request(
                 url + "/api/" + path,
                 None if params is None else json.dumps(params).encode(),
@@ -46,15 +51,21 @@ def wait(n):
 
 with tempfile.TemporaryDirectory(dir=root / "runs") as d:
 
+    password = secrets.token_urlsafe(24)
+
     def launch():
         proc = subprocess.Popen(
             [sys.executable, "server.py"],
             cwd=root,
-            env={**os.environ, "ORBIT_PORT": str(port), "ORBIT_DB": d + "/test.sqlite"},
+            env={**os.environ, "ORBIT_PORT": str(port), "ORBIT_DB": d + "/test.sqlite", "ORBIT_OWNER_FILE": d + "/owner.key"},
         )
         for _ in range(50):
             try:
                 req()
+                initial = Path(d, "owner.key.initial")
+                auth = {"username": "arena", "password": initial.read_text().strip() if initial.exists() else password}
+                if req("login", auth)["setup"]:
+                    req("account", {**auth, "new_password": password})
                 return proc
             except OSError:
                 time.sleep(0.15)

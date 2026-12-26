@@ -186,7 +186,12 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
                 <td>
                   <button class="pm-toggle ${on ? 'on' : 'off'}" data-pm="toggle" data-model="${escHtml(m)}">${on ? '✓ 已启用' : '未启用'}</button>
                 </td>
-                <td style="font-family:var(--mono);font-size:11.5px;word-break:break-all">${escHtml(m)}</td>
+                <td>
+                  <div class="pm-model-cell">
+                    <span class="pm-model-logo">${modelLogoSvg(m)}</span>
+                    <span class="pm-model-id">${escHtml(m)}</span>
+                  </div>
+                </td>
                 <td>
                   <select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 单次输出上限（Token）" data-pm-budget="${escHtml(m)}">
                     ${budgets.map((b) => `<option value="${b}" ${budget === b ? 'selected' : ''}>${b}</option>`).join('')}

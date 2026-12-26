@@ -1,3 +1,4 @@
+import { replayId, replayLink, viewing } from './shared/replay.js'
 import { campaignAt, headline } from './director.js'
 import { metrics, leaderboard, recap, seasons } from './reports.js'
 import { fillHistoryCosts } from './shared/history-costs.js'
@@ -266,7 +267,7 @@ function renderFault() {
   const html =
     `<div class="fault-body"><b>推理中断</b><span title="${esc(raw)}">${esc(text)}</span></div>` +
     `<div class="fault-actions">${actBtns.join('')}</div>` +
-    (status.spectator ? '<div class="fault-sub">局域网只读观战 · 请从 Tailscale 控制台恢复</div>' : '')
+    (status.spectator ? '<div class="fault-sub">等待站主恢复对局</div>' : '')
   if (html !== lastFaultHtml) {
     el.innerHTML = html
     lastFaultHtml = html
@@ -288,7 +289,7 @@ async function sync(target) {
   if (syncing) return
   syncing = true
   try {
-    const data = await request('status')
+    const data = viewing(await request('status'))
     document.body.classList.toggle('spectator', data.spectator)
     const desired = target || (status?.id !== data.id ? data.id : mid)
     const m = data.matches.find((x) => x.id === desired)
@@ -350,7 +351,7 @@ async function sync(target) {
 }
 async function control(actionName, more = {}) {
   if (status.spectator) {
-    error('局域网只开放观战，请通过 Tailscale 使用 macmini:8770 控制对局')
+    error('请返回大厅登录后操作')
     return false
   }
   try {
@@ -472,7 +473,7 @@ function stardate(day) {
 function transport() {
   if (!frames.length) return
   const onAir = live() && stream,
-    playing = (replay && !galaxy.held) || (onAir && status.running)
+    playing = (replay && !galaxy.held) || (onAir && status.running && !status.spectator)
   $('turn').textContent = stardate(at)
   $('state').textContent =
     !stream || !live()
@@ -495,8 +496,8 @@ function transport() {
   $('play').title = playing ? '暂停' : at === latest() && match().result ? '重播' : '播放'
   $('play').setAttribute('aria-label', $('play').title)
   $('speed').textContent = speed + '×'
-  $('play').disabled = onAir && status.busy && !status.running
-  $('next').disabled = at === latest() && (!live() || !!match().result || status.busy || status.running)
+  $('play').disabled = status.spectator ? !latest() : onAir && status.busy && !status.running
+  $('next').disabled = at === latest() && (status.spectator || !live() || !!match().result || status.busy || status.running)
   $('back').disabled = $('begin').disabled = at === 0
   $('scrub').max = latest()
   $('scrub').value = at
@@ -2075,7 +2076,7 @@ function markPmDirty() {
 function openProvidersModal(vendor, opts = {}) {
   if (!status?.profiles) return
   if (status.spectator) {
-    error('请从同一 Tailscale 账号打开 http://macmini:8770/ 设置模型或开局。')
+    error('请返回大厅登录后管理模型。')
     return
   }
   const modal = $('providers-modal')
@@ -3002,7 +3003,7 @@ async function toggle() {
     transport()
     return
   }
-  if (at < latest() || match().result || !live()) {
+  if (status.spectator || at < latest() || match().result || !live()) {
     if (at === latest()) go(0)
     galaxy.playback(true)
     replay = true
@@ -3015,7 +3016,7 @@ async function toggle() {
 function step(d) {
   replay = false
   if (d > 0 && at === latest() && live() && !match().result) {
-    if (!status.running && !status.busy) control('step')
+    if (!status.spectator && !status.running && !status.busy) control('step')
     return
   }
   go(at + d, d > 0)
@@ -3391,12 +3392,20 @@ document.addEventListener('click', async (e) => {
     loading = false
     transport()
   }
-  if (act === 'watch' || act === 'replay') {
+  if (act === 'replay') {
+    location.href = replayLink('starorbit', +key)
+    return
+  }
+  if (act === 'watch') {
+    if (replayId !== null) {
+      location.href = '/games/starorbit?match=' + Number(key)
+      return
+    }
     while (syncing) await new Promise((r) => setTimeout(r, 60))
     await sync(+key)
     close()
-    replay = act === 'replay'
-    go(replay ? 0 : latest())
+    replay = false
+    go(latest())
   }
   if (act === 'resume') {
     if (await control('resume', { target: +key })) {
@@ -3474,7 +3483,7 @@ if (window.innerWidth <= 800) {
 await sync(Number(query.get('match')) || undefined)
 if (frame() && query.has('usage')) open('usage')
 if (frame() && query.has('new') && !status.spectator) open('new')
-if (query.has('providers') && status?.profiles)
+if (query.has('providers') && status?.profiles && !status.spectator)
   openProvidersModal(
     Object.hasOwn(status.profiles, query.get('providers')) ? query.get('providers') : 'tencent',
   )
@@ -3513,7 +3522,7 @@ if (frame() && query.has('star')) {
   else open('atlas')
 }
 setInterval(() => {
-  if (!syncing && !loading && (status?.busy || performance.now() - lastSync > 1200)) {
+  if (replayId === null && !syncing && !loading && (status?.busy || performance.now() - lastSync > 1200)) {
     lastSync = performance.now()
     sync()
   }

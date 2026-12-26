@@ -2189,6 +2189,7 @@ input[type='checkbox'] {
   opacity: 0.85;
 }
 
+.spectator [data-act='providers'],
 .spectator #fresh,
 .spectator [data-act='resume'],
 .spectator [data-act='new'] {

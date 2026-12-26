@@ -1,4 +1,4 @@
-"""Private spectator server. The simulation runs independently of browser tabs."""
+"""Spectator server. The simulation runs independently of browser tabs."""
 
 import json
 import mimetypes
@@ -14,6 +14,7 @@ import connections
 import counterplay
 import games
 import network
+import owner
 import skirmish
 import strategy
 from brain import PHASES, open_round, turn
@@ -368,15 +369,21 @@ def viewer_calls(rows, role):
 
 
 class HTTP(BaseHTTPRequestHandler):
+    timeout = 45
+
     def log_message(self, *args):
         pass
 
-    def send(self, item, code=200, mime="application/json; charset=utf-8"):
+    def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None):
         data = item if isinstance(item, bytes) else archive.store(item).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", "no-store" if mime.startswith("application/json") else "no-cache")
+        if code == 429:
+            self.send_header("Retry-After", "60")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
@@ -388,14 +395,14 @@ class HTTP(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def role(self):
-        host = self.headers.get("Host", "").lower()
-        if host not in (HOST, f"macmini:{PORT}", f"macmini.local:{PORT}"):
-            return "deny"
-        return network.access(self.server.server_address[0], self.client_address[0])
+    def do_HEAD(self):
+        if urlsplit(self.path).path.startswith(("/media/", "/highlights/")):
+            return self.do_GET()
+        return self.send({}, 404)
 
     def do_GET(self):
-        role = self.role()
+        access = self.server.access
+        role = access.role(self)
         if role == "deny":
             return self.send({}, 403)
         url = urlsplit(self.path)
@@ -439,6 +446,8 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send(
                 {
                     "catalog": games.CATALOG,
+                    "can_login": access.audience(self) == "login",
+                    "account": access.profile(self),
                     "models": MODELS.copy() if role == "owner" else {},
                     "profiles": connections.public() if role == "owner" else {},
                     "spectator": role != "owner",
@@ -476,8 +485,6 @@ class HTTP(BaseHTTPRequestHandler):
                     id=archive.active_id(),
                     matches=archive.listing(),
                     models=MODELS.copy(),
-                    profiles=connections.public() if role == "owner" else {},
-                    spectator=role != "owner",
                 )
                 current = next(m for m in data["matches"] if m["id"] == data["id"])
                 if not current["latest"] and current["usage"]["count"]:
@@ -503,7 +510,7 @@ class HTTP(BaseHTTPRequestHandler):
                             }
                             for c, n in preview["nations"].items()
                         }
-            return self.send(data)
+            return self.send(viewer_status(data, role))
         if name == "api/counterplay":
             try:
                 params = parse_qs(url.query)
@@ -534,9 +541,8 @@ class HTTP(BaseHTTPRequestHandler):
                     if params.get("usage") == ["1"]:
                         data = usage_rows(archive.db, params, orbit=True)
                     else:
-                        data = {"rows": archive.calls(
-                            int(params["id"][0]), int(params.get("after", ["0"])[0])
-                        )}
+                        rows = archive.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
+                        data = viewer_calls(rows, role)
                 return self.send(data)
             except (KeyError, ValueError):
                 return self.send({}, 400)
@@ -550,24 +556,33 @@ class HTTP(BaseHTTPRequestHandler):
         )
 
     def do_POST(self):
-        if (
-            self.path
-            not in [
-                "/api/control",
-                "/api/providers",
-                *CONTROLS,
-            ]
-            or self.role() != "owner"
-            or self.headers.get("Origin")
-            != "http://" + self.headers.get("Host", "").lower()
-            or self.headers.get_content_type() != "application/json"
-        ):
+        access = self.server.access
+        session = self.path in ("/api/login", "/api/logout", "/api/account")
+        if not access.same_origin(self) or self.headers.get_content_type() != "application/json":
             return self.send({}, 403)
+        if session:
+            if access.audience(self) != "login":
+                return self.send({}, 403)
+        elif self.path not in (
+            "/api/control",
+            "/api/providers",
+            *CONTROLS,
+        ) or access.role(self) != "owner":
+            return self.send({"error": "请返回大厅登录站主账号"}, 403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size < 8192:
                 raise ValueError("无效参数")
             body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict):
+                raise TypeError("无效参数")
+            if self.path in ("/api/login", "/api/account"):
+                code, result, cookie = access.authenticate(
+                    self, body, change=self.path == "/api/account"
+                )
+                return self.send(result, code, cookie=cookie)
+            if self.path == "/api/logout":
+                return self.send({"ok": True}, cookie=access.logout(self))
             if self.path in CONTROLS:
                 CONTROLS[self.path].control(body)
                 return self.send({"ok": True})
@@ -620,13 +635,32 @@ class HTTP(BaseHTTPRequestHandler):
             )
 
 
+class ArenaServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+    def __init__(self, addr, access):
+        self.access = access
+        super().__init__(addr, HTTP)
+
+    def background(self):
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), HTTP)
-    if PORT == 8770 and os.getenv("ORBIT_SHARE") == "1":
+    account = owner.Account()
+    host = os.getenv("ORBIT_PUBLIC_HOST", "")
+    edge_port = os.getenv("ORBIT_EDGE_PORT")
+    access = owner.Access(account, PORT, "" if edge_port else host)
+    server = ArenaServer(("127.0.0.1", PORT), access)
+    # Scope sessions to their listener, revoke both on credential changes.
+    if edge_port:
+        edge_key = owner.private_key(os.environ["ORBIT_EDGE_FILE"])
+        edge = owner.Access(account, int(edge_port), host, edge_key=edge_key)
+        gateway = ArenaServer(("127.0.0.1", int(edge_port)), edge)
+    if not access.host and PORT == 8770 and os.getenv("ORBIT_SHARE") == "1":
         for ip in network.addresses():
             try:
-                extra = ThreadingHTTPServer((ip, PORT), HTTP)
-                threading.Thread(target=extra.serve_forever, daemon=True).start()
+                ArenaServer((ip, PORT), access).background()
                 print("Listening on", ip, flush=True)
             except OSError as exc:
                 print("Interface unavailable", ip, exc, flush=True)
@@ -645,6 +679,8 @@ if __name__ == "__main__":
     threading.Thread(target=loop, daemon=True).start()
     for module in ARENAS.values():
         module.manager.start()
+    if edge_port:
+        gateway.background()
     print("http://" + HOST, flush=True)
     try:
         server.serve_forever()

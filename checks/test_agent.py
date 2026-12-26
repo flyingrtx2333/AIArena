@@ -388,8 +388,8 @@ class AgentTools(unittest.TestCase):
             "choices": [{"finish_reason": "stop", "message": {"content": "OK"}}],
             "usage": {"prompt_tokens": 10, "completion_tokens": 4},
         }
-        # 1. tencent_tokenhub:glm-5.4 and zhipu:glm-4.7-flash in mode="off" send reasoning_effort="low" and bump max_tokens to 1024.
-        for model in ("tencent_tokenhub:glm-5.4", "zhipu:glm-4.7-flash"):
+        # 1. tencent_tokenhub:glm-5.4, zhipu:glm-4.7-flash, and tencent_tokenhub:kimi-k3.1-pro in mode="off" send reasoning_effort="low" and bump max_tokens to 1024.
+        for model in ("tencent_tokenhub:glm-5.4", "zhipu:glm-4.7-flash", "tencent_tokenhub:kimi-k3.1-pro"):
             with patch.object(connections, "call", return_value=reply) as mock_call:
                 connections.chat(
                     "flyingrtx",

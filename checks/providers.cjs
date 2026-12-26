@@ -11,6 +11,7 @@ const { chromium } = require('playwright'),
   const proc = cp.spawn(process.env.PYTHON || 'python3', ['server.py'], {
     env: {
       ...process.env,
+      ORBIT_OWNER_FILE: path.join(tmp, 'owner.key'),
       ORBIT_DB: path.join(tmp, 'test.db'),
       ORBIT_PROFILES: file,
       ORBIT_PORT: '8774',
@@ -19,6 +20,9 @@ const { chromium } = require('playwright'),
   const b = await chromium.launch({ channel: 'chrome', headless: true })
   try {
     const page = await b.newPage({ viewport: { width: 390, height: 844 } })
+    const origin = 'http://127.0.0.1:8774'
+    await page.goto(origin)
+    await require('./owner.cjs')(page, path.join(tmp, 'owner.key'))
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     page.setDefaultTimeout(5000)
@@ -213,7 +217,7 @@ const { chromium } = require('playwright'),
     await page.waitForSelector('#model-modal', { state: 'hidden' })
     assert.equal(
       await page.textContent('#nations .empire-card[data-seat="B"] .identityName small'),
-      'Bflight-2',
+      'flight-2',
       'left rail must immediately show switched model name',
     )
     await page.click('#close')
