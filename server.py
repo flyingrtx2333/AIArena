@@ -542,6 +542,8 @@ class HTTP(BaseHTTPRequestHandler):
             member = None if account else self.server.players.profile(access, self)
             if member:
                 account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
+            elif account and not account["setup"]:
+                account.update(self.server.players.owner_profile() or {})
             can_host = role == "owner" or bool(member)
             # Personal games are visible here, never in the public leaderboard.
             actor = "owner" if role == "owner" else member["id"] if member else None
@@ -741,10 +743,14 @@ class HTTP(BaseHTTPRequestHandler):
                     return self.send({"error": str(exc), "retry": exc.retry}, 429)
                 return self.send(result, code, cookie=cookie)
             if self.path == "/api/rooms":
+                role = access.role(self)
+                player = (
+                    self.server.players.owner_profile()
+                    if role == "owner"
+                    else self.server.players.profile(access, self)
+                )
                 try:
-                    result, cookie = private_rooms.request(
-                        self, access.role(self), body, self.server.players.profile(access, self)
-                    )
+                    result, cookie = private_rooms.request(self, role, body, player)
                 except PermissionError:
                     return self.send({"error": "无法进入房间，请检查邀请或重新登录"}, 403)
                 return self.send(result, cookie=cookie)

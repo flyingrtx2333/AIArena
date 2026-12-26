@@ -27,6 +27,9 @@ AVATARS = (
 )
 LIFETIME = 30 * 86400
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS owner_profile (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1), name TEXT NOT NULL, avatar TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS players (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, avatar TEXT NOT NULL,
     salt BLOB NOT NULL, digest BLOB NOT NULL, created INTEGER NOT NULL
@@ -108,6 +111,14 @@ class Members:
         self.db.execute("DELETE FROM events WHERE ts<?", (now - 7 * 86400,))
         self.db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
         self.db.execute("DELETE FROM codes WHERE expires<=?", (now,))
+
+    def owner_profile(self):
+        """Only the owner's chosen in-game identity, never the login name."""
+        with self.lock:
+            row = self.db.execute(
+                "SELECT name,avatar FROM owner_profile WHERE singleton=1"
+            ).fetchone()
+        return dict(row) if row else None
 
     def profile(self, access, req):
         if access.audience(req) != "login":
@@ -332,6 +343,16 @@ class Members:
         if access.edge_key:
             ip = req.headers.get("X-Real-IP", ip)
         admin = access.profile(req)
+        if action == "owner-profile":
+            if not admin or admin["setup"]:
+                return 403, {}, None
+            name = nickname(body.get("name"))
+            face = avatar(body.get("avatar"))
+            with self.lock, self.db:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO owner_profile VALUES(1,?,?)", (name, face)
+                )
+            return 200, {"name": name, "avatar": face}, None
         if action == "users":
             if not admin or admin["setup"]:
                 return 403, {}, None

@@ -1,4 +1,4 @@
-"""Isolated player sessions, mail controls and user management."""
+"""Isolated player sessions, mail controls and room capabilities."""
 
 import json
 import tempfile
@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import members
 import owner
+from games import rooms
 
 EMAIL = "summer@example.test"
 PASS = "Royal sand and clouds 123"
@@ -209,6 +210,44 @@ class MembersTest(unittest.TestCase):
                 ["starttls", "login", "send_message"],
             )
             self.assertTrue(conn.starttls.call_args.kwargs["context"].check_hostname)
+
+    def test_owner_profile_is_separate_from_credentials(self):
+        data = {"name": "南风", "avatar": "gemini"}
+        self.assertIsNone(self.api.owner_profile())
+        self.assertEqual(self.action("owner-profile", **data)[0], 403)
+        self.register()
+        self.assertEqual(self.action("owner-profile", **data)[0], 403)
+        admin = self.client()
+
+        def sign_in():
+            token, _ = self.access.account.issue(self.access.cookie)
+            admin.headers["Cookie"] = self.access.cookie + "=" + token
+
+        sign_in()
+        self.assertEqual(self.action("owner-profile", admin, **data)[0], 403)
+        self.access.account.update("manager", NEW)
+        sign_in()
+        self.assertEqual(self.apply("owner-profile", admin, **data), data)
+        self.assertEqual(self.access.role(admin), "owner")
+        self.assertEqual(self.me()["name"], "听雪")
+        for invalid in ({"avatar": "unknown"}, {"name": " "}, {"name": "<img>"}):
+            with self.assertRaises(ValueError):
+                self.action("owner-profile", admin, **(data | invalid))
+        self.assertTrue(self.access.account.verify("manager", NEW))
+        self.access.account.update("newname", PASS)
+        restored = members.Members(self.base)
+        self.addCleanup(restored.db.close)
+        self.assertEqual(restored.owner_profile(), data)
+        self.assertEqual(self.action("owner-profile", admin, **data)[0], 403)
+        tables = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(tables.db.close)
+        for _ in range(2):
+            room, _ = tables.request(
+                admin, "owner", {"action": "create", "game": "junqi", "size": 4}, data
+            )
+            self.assertTrue(room["canManageModels"])
+            self.assertEqual(room["seats"]["A"]["name"], "南风")
+            self.assertEqual(room["seats"]["A"]["avatar"], "gemini")
 
     def test_owner_user_management(self):
         player = self.register()

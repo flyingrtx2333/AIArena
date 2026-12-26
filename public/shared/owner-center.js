@@ -117,7 +117,7 @@ function overview(summary, users, rooms) {
         <section class="oc-widget"><h3>账号与安全</h3>
           <button data-page="users" data-state="signedIn">有效会话<small>${users.sessions} 个</small>›</button>
           <button data-page="users" data-state="suspended">已停用用户<small>${users.suspended} 人</small>›</button>
-          <button data-page="owner">修改站主账号和密码<span>›</span></button>
+          <button data-page="owner">站长账号设置<span>›</span></button>
         </section>
       </div>
     </div>`
@@ -149,8 +149,8 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     const [title] = pages[page]
     const refresh = ['home','rooms','users'].includes(page)
     content.innerHTML = `<aside class="oc-side">
-      <div class="oc-identity"><img src="/mark.svg" alt="" width="32" height="32">
-        <div><b translate="no">${esc(summary.account.username)}</b><small>站长</small></div></div>
+      <div class="oc-identity">${face(summary.account.avatar)}
+        <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
       <nav aria-label="个人中心">${Object.entries(pages).map(([id,[name,path]]) =>
         `<button data-page="${id}" ${id===page?'aria-current="page"':''}>${icon(path)}${name}</button>`).join('')}</nav>
       <button id="logout">${icon('M10 4H4v16h6M9 12h12m-5-5 5 5-5 5')}退出登录</button>

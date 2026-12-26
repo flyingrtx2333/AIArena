@@ -5,6 +5,8 @@ const $ = (id) => document.getElementById(id)
 const avatars = ['baichuan', 'yi', 'cohere', 'mistral', 'meta', 'stepfun', 'qwen', 'deepseek', 'gemini', 'openai']
 const face = (id) =>
   `<i class="account-face" style="background-image:url(/games/tetris/${avatars.includes(id) ? id : avatars[0]}.webp)"></i>`
+const facePicker = (selected = avatars[0]) =>
+  `<div class="avatar-grid" role="group" aria-label="头像">${avatars.map((id, i) => `<button aria-label="头像 ${i + 1}" type="button" data-face="${id}" aria-pressed="${id === selected}">${face(id)}</button>`).join('')}</div>`
 const titles = {
   login: '登录',
   register: '注册',
@@ -28,10 +30,10 @@ const emailField = (value = '', label = '邮箱') =>
     'type="email" autocomplete="email" autocapitalize="none" spellcheck="false" required maxlength="254" placeholder="name@example.com"',
     value,
   )
-const nickField = (value) =>
+const nickField = (value, label = '昵称') =>
   input(
     'nickname',
-    '昵称',
+    label,
     'autocomplete="nickname" required maxlength="12" placeholder="在游戏中显示的名字"',
     value,
   )
@@ -108,18 +110,25 @@ export function account(summary) {
   const admin = profile && !profile.member
   const ownerView = admin && !profile.setup && summary.spectator === false
   let center
-  const name = profile?.name || profile?.username
   const label = profile ? '个人中心' : '登录 / 注册'
   button.hidden = !summary.can_login
   if (button.hidden) return
   button.title = label
   button.setAttribute('aria-label', label)
-  if (name) button.querySelector('span').setAttribute('translate', 'no')
-  button.querySelector('span').textContent = name || label
-  if (profile?.member) {
-    button.querySelector('svg').remove()
-    button.insertAdjacentHTML('afterbegin', face(profile.avatar))
+  function updateIdentity() {
+    const name = profile?.name || profile?.username
+    if (name) button.querySelector('span').setAttribute('translate', 'no')
+    button.querySelector('span').textContent = name || label
+    if (profile?.member || ownerView) {
+      button.querySelector('svg,.account-face').outerHTML = face(profile.avatar)
+    }
+    const side = content.querySelector('.oc-identity')
+    if (side) {
+      side.querySelector('b').textContent = name
+      side.querySelector('.account-face').outerHTML = face(profile.avatar)
+    }
   }
+  updateIdentity()
   let page,
     currentMail = profile?.email || '',
     countdown,
@@ -160,13 +169,28 @@ export function account(summary) {
       ${primary({ register: '注册并登录', reset: '重置密码', email: '确认更换' }[page])}</form>`
     if (page === 'password') return `<form>${current()}${pair()}${primary('保存新密码')}</form>`
     if (page === 'profile')
-      return `<form><div class="avatar-grid">${avatars.map((id, i) => `<button aria-label="头像 ${i + 1}" type="button" data-face="${id}" aria-pressed="${id === profile.avatar}">${face(id)}</button>`).join('')}</div>${nickField(name)}${primary('保存资料')}</form>`
-    if (page === 'owner' || page === 'setup')
-      return `<form>${input('login-name', '站主账号名', 'required autocomplete="username" maxlength="32"', name || 'arena')}
-      ${initial ? '' : current()}${pair(page === 'owner')}${primary(page === 'setup' ? '保存并进入大厅' : '保存修改')}</form>`
+      return `<form>${facePicker(profile.avatar)}${nickField(profile.name)}${primary('保存资料')}</form>`
+    if (page === 'owner')
+      return `<div class="oc-settings">
+        <form id="owner-profile" aria-labelledby="owner-public-title">
+          <h3 id="owner-public-title">个人资料</h3>
+          <div class="oc-preview">${face(profile.avatar)}<div>${nickField(profile.name || '房主', '游戏昵称')}</div></div>
+          <h4>头像</h4>${facePicker(profile.avatar)}
+          <div class="oc-save">${primary('保存资料')}<span role="status"></span></div>
+        </form>
+        <form id="owner-credentials" aria-labelledby="owner-login-title">
+          <h3 id="owner-login-title">登录与安全</h3>
+          ${input('login-name', '登录用户名', 'required autocomplete="username" maxlength="32" autocapitalize="none" spellcheck="false"', profile.username)}
+          ${current()}${pair(true)}
+          <div class="oc-save">${primary('保存修改')}</div>
+        </form>
+      </div>`
+    if (page === 'setup')
+      return `<form>${input('login-name', '站主账号名', 'required autocomplete="username" maxlength="32"', profile?.username || 'arena')}
+      ${initial ? '' : current()}${pair()}${primary('保存并进入大厅')}</form>`
     if (page === 'home')
       return `<div class="account-id">${face(profile.avatar)}
-      <div><strong translate="no">${esc(name)}</strong><small>${esc(profile.email)}</small></div>
+      <div><strong translate="no">${esc(profile.name)}</strong><small>${esc(profile.email)}</small></div>
       ${go('profile', '编辑')}</div>
       <div class="account-info">加入于 ${new Date(profile.created * 1000).toLocaleDateString('zh-CN')}<span>${profile.devices} 个登录会话</span></div>
       <section id="my-rooms"><h3>我的房间</h3><div>正在读取…</div></section>
@@ -274,6 +298,17 @@ export function account(summary) {
   }
   const val = (id) => $(id)?.value || ''
   async function submit(form) {
+    if (page === 'owner' && form.id === 'owner-profile') {
+      const saved = await api('member/owner-profile', {
+        name: val('nickname').trim(),
+        avatar: form.querySelector('[data-face][aria-pressed=true]').dataset.face,
+      })
+      Object.assign(profile, saved)
+      updateIdentity()
+      form.elements.nickname.value = saved.name
+      form.querySelector('[role=status]').textContent = '已保存'
+      return
+    }
     const password = val('login-password'),
       new_password = val('new-password'),
       code = val('mail-code'),
@@ -332,6 +367,7 @@ export function account(summary) {
     reload(page !== 'register')
   }
   content.addEventListener('input', (e) => {
+    if (e.target.form?.id === 'owner-profile') e.target.form.querySelector('[role=status]').textContent = ''
     if (e.target.form?.id === 'smtp-settings') {
       const field = $('test-email')
       field.value = ''
@@ -359,8 +395,13 @@ export function account(summary) {
       b.setAttribute('aria-label', show ? '隐藏密码' : '显示密码')
       input.focus()
     }
-    if (b.dataset.face)
+    if (b.dataset.face) {
       content.querySelectorAll('[data-face]').forEach((n) => n.setAttribute('aria-pressed', String(n === b)))
+      if (b.form.id === 'owner-profile') {
+        b.form.querySelector('.oc-preview .account-face').outerHTML = face(b.dataset.face)
+        b.form.querySelector('[role=status]').textContent = ''
+      }
+    }
     if (b.id === 'send-code') run(sendCode)
     if (b.id === 'logout' || b.id === 'logout-all')
       run(async () => {

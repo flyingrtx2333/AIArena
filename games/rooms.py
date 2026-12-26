@@ -374,9 +374,9 @@ class Rooms:
             raise ValueError("请选择有效的游戏和人数")
         existing = self._all()
         mine = [r for r in existing if r.get("creator", "owner") == actor]
-        if member and any(r["game"] == key for r in mine):
+        if actor != "owner" and any(r["game"] == key for r in mine):
             raise ValueError("已有该游戏的房间，请返回原房间")
-        if len(mine) >= MAX_ROOMS or (member and len(existing) >= MAX_ROOMS * 4):
+        if len(mine) >= MAX_ROOMS or (actor != "owner" and len(existing) >= MAX_ROOMS * 4):
             raise ValueError("房间数量已达上限，请稍后重试或解散闲置房间")
         host = {"id": "owner", "name": member["name"] if member else _name(body)}
         if member:
