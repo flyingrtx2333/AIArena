@@ -106,13 +106,33 @@ export function summarize(rows) {
   return s
 }
 
+function groupModels(calls) {
+  const map = new Map()
+  for (const r of calls) {
+    const id = r.model || '—'
+    let entry = map.get(id)
+    if (!entry) {
+      entry = { model: r.model, provider: r.provider, name: r.name, total: 0, count: 0 }
+      map.set(id, entry)
+    }
+    entry.total += known(r.total) ? r.total : 0
+    entry.count++
+  }
+  return [...map.values()].sort((a, b) => b.total - a.total || b.count - a.count)
+}
+
 export function groupCalls(rows, by) {
   const groups = new Map()
   for (const r of rows) {
     if (!groups.has(r[by])) groups.set(r[by], [])
     groups.get(r[by]).push(r)
   }
-  return Array.from(groups, ([key, calls]) => ({ key, sample: calls[0], ...summarize(calls) })).sort((a, b) =>
+  return Array.from(groups, ([key, calls]) => ({
+    key,
+    sample: calls[0],
+    models: groupModels(calls),
+    ...summarize(calls),
+  })).sort((a, b) =>
     by === 'day' ? b.key.localeCompare(a.key) : b.total - a.total || b.count - a.count,
   )
 }

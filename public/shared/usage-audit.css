@@ -37,7 +37,7 @@
   flex: none;
 }
 #usage-audit header {
-  padding: 11px 55px 11px var(--au-pad);
+  padding: 8px 52px 8px var(--au-pad);
   gap: 7px;
   border-bottom: 1px solid var(--au-line);
 }
@@ -68,8 +68,8 @@
   background: #ffffff06;
 }
 #usage-audit .au-filters {
-  padding: 11px var(--au-pad) 0;
-  gap: 7px;
+  padding: 8px var(--au-pad) 0;
+  gap: 6px;
   flex-wrap: wrap;
   font-size: 12px;
 }
@@ -77,19 +77,21 @@
   min-width: 0;
   border: 1px solid #ffffff24;
   border-radius: 7px;
-  height: 30px;
+  height: 28px;
   background-color: #19191f;
-  padding-inline: 8px;
+  padding-inline: 7px;
 }
-#usage-audit select { width: auto; min-width: 104px; max-width: 164px; }
-#usage-audit .au-dates { width: 100%; gap: 12px; }
+#usage-audit select { width: auto; min-width: 84px; max-width: 138px; flex: 0 1 auto; }
+#usage-audit .au-dates { width: 100%; flex-basis: 100%; gap: 8px; }
 #usage-audit label {
   margin: 0 0 0 auto;
-  flex: 1 1 184px;
-  max-width: 235px;
-  gap: 8px;
+  flex: 1 1 140px;
+  min-width: 120px;
+  max-width: 240px;
+  gap: 6px;
   color: var(--au-muted);
 }
+#usage-audit .au-filters > button[type=reset] { flex: none; min-height: 28px; padding: 0 8px; }
 #usage-audit input[type=search] {
   background: none;
   padding: 0;
@@ -102,19 +104,20 @@
 }
 #usage-audit label:focus-within { border-color: var(--au-accent); }
 #usage-audit .au-metrics {
-  margin: 13px var(--au-pad);
+  margin: 9px var(--au-pad) 10px;
   display: grid;
   grid-template-columns: 1.18fr 1fr 1fr 1fr;
 }
 #usage-audit .au-metrics:empty { display: none; }
 #usage-audit .au-metrics > div { min-width: 0; }
-#usage-audit .au-metrics > div + div { border-left: 1px solid var(--au-line); padding-left: clamp(10px, 1.5vw, 20px); }
-#usage-audit .au-metrics > div > :is(span,small) { color: var(--au-muted); font-size: 11.5px; overflow-wrap: anywhere; }
+#usage-audit .au-metrics > div + div { border-left: 1px solid var(--au-line); padding-left: clamp(10px, 1.3vw, 18px); }
+#usage-audit .au-metrics > div > :is(span,small) { color: var(--au-muted); font-size: 11px; line-height: 1.3; overflow-wrap: anywhere; }
 #usage-audit .au-metrics b {
   display: block;
-  margin: 2px 0;
+  margin: 1px 0;
   letter-spacing: -.035em;
-  font-size: clamp(20px, 1.8vw, 24px);
+  font-size: clamp(18px, 1.65vw, 22px);
+  line-height: 1.15;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -340,9 +343,51 @@
 #usage-audit tr:hover { background: #ffffff05; }
 #usage-audit :is(th,td) { padding: 6px 8px; border-bottom: 1px solid var(--au-line); }
 #usage-audit th { position: sticky; top: calc(var(--au-tabs) + 1px); z-index: 1; padding-block: 8px; background: #19191e; font-weight: 500; color: #b4b5bf; font-size: 11.5px; }
+#usage-audit th .au-sort {
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  gap: 4px;
+  border-radius: 4px;
+  color: inherit;
+  font-weight: inherit;
+  background: none;
+  justify-content: flex-end;
+}
+#usage-audit th:first-child .au-sort { justify-content: flex-start; }
+#usage-audit th .au-sort:enabled:hover { color: #fff; background: transparent; }
+#usage-audit th .au-sort.is-active { color: var(--au-accent); }
+#usage-audit .au-sort-mark {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 8px;
+  height: 12px;
+  flex: none;
+  opacity: 0;
+  transition: opacity .15s;
+}
+#usage-audit .au-sort-mark::before,
+#usage-audit .au-sort-mark::after {
+  content: '';
+  width: 0;
+  height: 0;
+  border-inline: 3.5px solid transparent;
+}
+#usage-audit .au-sort-mark::before { border-bottom: 4px solid currentColor; opacity: .45; }
+#usage-audit .au-sort-mark::after { border-top: 4px solid currentColor; opacity: .45; }
+#usage-audit th .au-sort:is(:hover, :focus-visible) .au-sort-mark { opacity: .65; }
+#usage-audit th .au-sort.is-active .au-sort-mark { opacity: 1; }
+#usage-audit th .au-sort[data-dir=desc] .au-sort-mark::before,
+#usage-audit th .au-sort[data-dir=asc] .au-sort-mark::after { opacity: .22; }
+#usage-audit th .au-sort[data-dir=desc] .au-sort-mark::after,
+#usage-audit th .au-sort[data-dir=asc] .au-sort-mark::before { opacity: 1; }
 #usage-audit :is(th,td):first-child {
   min-width: 206px;
-  max-width: 290px;
+  max-width: 390px;
   padding-left: var(--au-pad);
   text-align: left;
   white-space: normal;
@@ -352,6 +397,66 @@
 #usage-audit td small { font-size: 11px; color: var(--au-muted); display: block; margin-top: 1px; }
 #usage-audit .au-group { color: white; justify-content: start; text-align: left; max-width: 100%; gap: 8px; }
 #usage-audit .au-group span { min-width: 0; }
+#usage-audit .au-group-match {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding-block: 2px;
+}
+#usage-audit .au-match-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 550;
+  color: #fff;
+}
+#usage-audit .au-match-title i {
+  font-style: normal;
+  color: var(--au-muted);
+}
+#usage-audit .au-mchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+}
+#usage-audit .au-mchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: #ffffff09;
+  border: 1px solid #ffffff12;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #dfe2ec;
+}
+#usage-audit .au-mchip b {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 148px;
+}
+#usage-audit .au-mchip em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--au-muted);
+  white-space: nowrap;
+}
+#usage-audit .au-mchip.au-mchip-more {
+  color: var(--au-muted);
+  background: transparent;
+}
+#usage-audit .au-brand-xs,
+#usage-audit .au-mchip .au-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
 #usage-audit .au-brand { height: 17px; width: 17px; flex: none; }
 #usage-audit .au-error { color: #ff927e !important; }
 #usage-audit .au-warn { display: block; color: #f8c777; font-size: 11px; cursor: help; }
@@ -374,10 +479,6 @@
   #usage-audit .au-rank { padding-left: 0; border-left: 0; }
   #usage-audit .au-rank button { gap: 7px; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) 65px; }
   #usage-audit .au-measures button { padding: 0 6px; }
-  #usage-audit .au-filters { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
-  #usage-audit .au-filters :is(select,label) { min-width: 0; width: 100%; max-width: none; }
-  #usage-audit .au-filters label { grid-column: 1/4; }
-  #usage-audit .au-dates { grid-column: 1/-1; }
 }
 @container owner (min-width: 721px) and (max-width: 940px) {
   #usage-audit .au-list:has(table) { width: 100%; }
@@ -385,7 +486,9 @@
   #usage-audit :is(th,td) { padding-inline: 4px; }
   #usage-audit :is(th,td):first-child { min-width: 0; width: 23%; }
   #usage-audit :is(th,td):last-child { width: 12%; }
+  #usage-audit th .au-sort { gap: 2px; }
   #usage-audit .au-group { gap: 5px; }
+  #usage-audit .au-mchip b { max-width: 108px; }
 }
 @container owner (max-width: 720px) {
   #usage-audit {
@@ -406,9 +509,11 @@
   #usage-audit .au-rank button { min-height: 28px; }
   #usage-audit .au-plot { margin-right: 2px; }
   #usage-audit .au-list:has(table) { width: 100%; }
-  #usage-audit .au-filters { padding-top: 8px; gap: 5px; grid-template-columns: repeat(2,minmax(0,1fr)) 42px; }
+  #usage-audit .au-filters { display: grid; padding-top: 7px; gap: 5px; grid-template-columns: repeat(2,minmax(0,1fr)) 44px; }
+  #usage-audit .au-filters :is(select, label) { min-width: 0; width: 100%; max-width: none; margin: 0; }
   #usage-audit .au-filters select:nth-child(2n) { grid-column: 2/4; }
   #usage-audit .au-filters label { grid-column: 1/3; }
+  #usage-audit .au-dates { grid-column: 1/-1; }
   #usage-audit :is(select, label, input[type=date]) { padding-inline: 7px; }
   #usage-audit .au-metrics { margin: 11px var(--au-pad) 8px; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
   #usage-audit .au-metrics > div + div { padding-left: 0; border: none; }
@@ -465,6 +570,8 @@
     color: var(--au-muted);
   }
   #usage-audit .au-group { gap: 8px; min-height: 28px; }
+  #usage-audit .au-group-match { width: 100%; gap: 5px; }
+  #usage-audit .au-mchip b { max-width: 180px; }
   #usage-audit .au-group small { display: inline-block; margin-left: 8px; }
   #usage-audit .au-call small { font-size: 11px; line-height: 1.25; }
   #usage-audit td:last-child { color: var(--au-accent); }

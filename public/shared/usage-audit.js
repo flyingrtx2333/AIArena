@@ -317,12 +317,68 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     ready = false
   let tab = 'model',
     page = 0,
-    scope = null
+    scope = null,
+    sort = defaultSort('model')
   let metric = 'total',
     points = [],
     gameGroups = [],
     ranking = [],
     rankBy = 'model'
+
+  function defaultSort(currentTab) {
+    return currentTab === 'calls' || currentTab === 'day'
+      ? { by: 'key', dir: 'desc' }
+      : { by: 'total', dir: 'desc' }
+  }
+
+  function initialDir(col, currentTab) {
+    return col === 'key' && currentTab !== 'calls' && currentTab !== 'day' ? 'asc' : 'desc'
+  }
+
+  function sortRows(rows, currentTab, currentSort) {
+    const { by, dir } = currentSort
+    const sign = dir === 'asc' ? 1 : -1
+    const isCalls = currentTab === 'calls'
+    const num = (v) => (Number.isFinite(v) ? v : null)
+    const val = (r) => {
+      if (by === 'key') {
+        if (isCalls) return r.created || 0
+        if (currentTab === 'day') return r.key || null
+        return label(r.sample, currentTab)
+      }
+      if (by === 'count') return isCalls ? Number(!!r.failed) : num(r.count)
+      if (by === 'time') return isCalls ? num(r.seconds) : r.timed ? r.seconds / r.timed : null
+      if (by === 'cost') return r.cost?.priced ? r.cost.CNY + r.cost.USD * usdCny : null
+      return num(r[by])
+    }
+    const tie = (a, b) => {
+      if (isCalls) return (b.created || 0) - (a.created || 0) || (b.seq || 0) - (a.seq || 0)
+      if (by === 'count' && b.failed !== a.failed) return (b.failed || 0) - (a.failed || 0)
+      if (by === 'cached') {
+        const aBase = a.cacheInput ?? a.input
+        const bBase = b.cacheInput ?? b.input
+        const aRate = aBase && a.cached != null ? a.cached / aBase : -1
+        const bRate = bBase && b.cached != null ? b.cached / bBase : -1
+        if (aRate !== bRate) return bRate - aRate
+      }
+      return (b.total ?? -1) - (a.total ?? -1) || (b.count || 0) - (a.count || 0)
+    }
+    return [...rows].sort((a, b) => {
+      const av = val(a)
+      const bv = val(b)
+      if (av == null && bv == null) return tie(a, b)
+      if (av == null) return 1
+      if (bv == null) return -1
+      let diff = 0
+      if (typeof av === 'string' && typeof bv === 'string') {
+        diff = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' })
+      } else {
+        diff = av - bv
+        if (!diff && by === 'key' && isCalls) diff = (a.seq || 0) - (b.seq || 0)
+      }
+      return diff ? diff * sign : tie(a, b)
+    })
+  }
 
   function clearCharts() {
     points = ranking = gameGroups = []
@@ -428,8 +484,29 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     return gameName(r) + ' #' + r.match + (r.deleted ? ' · ' + states.deleted : '')
   }
 
+  function matchModels(models) {
+    if (!models?.length) return ''
+    const show = models.length > 6 ? models.slice(0, 5) : models
+    const rest = models.length > 6 ? models.slice(5) : []
+    const chips = show.map((m) => {
+      const mark = m.model === 'local' ? icon('local') : brandSvg(matchModelBrand(m.name), 'au-brand-xs')
+      const prov = m.provider && m.provider !== m.name ? `<em>${esc(m.provider)}</em>` : ''
+      const tip = m.provider && m.provider !== m.name ? `${m.provider} / ${m.name}` : m.name
+      return `<span class="au-mchip" title="${esc(tip)}">${mark}<b>${esc(shortModelName(m.name))}</b>${prov}</span>`
+    })
+    if (rest.length) {
+      const tip = rest.map((m) => (m.provider && m.provider !== m.name ? `${m.provider} / ${m.name}` : m.name)).join('\n')
+      chips.push(`<span class="au-mchip au-mchip-more" title="${esc(tip)}">+${rest.length}</span>`)
+    }
+    return `<span class="au-mchips">${chips.join('')}</span>`
+  }
+
   function groupName(row, i) {
     const r = row.sample
+    if (tab === 'matchKey') {
+      const title = `<span class="au-match-title">${esc(label(r, tab))} <i>›</i></span>`
+      return `<button class="au-group au-group-match" data-group="${i}">${title}${matchModels(row.models)}</button>`
+    }
     const mark = tab === 'model' ? brandSvg(matchModelBrand(r.name), 'au-brand') : ''
     const name = tab === 'model' ? esc(r.name) + '<small>' + esc(r.provider) + '</small>' : esc(label(r, tab))
     return `<button class="au-group" data-group="${i}">${mark}<span>${name}</span>›</button>`
@@ -478,18 +555,23 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
 
   function table(rows, start) {
     const details = tab === 'calls'
-    const labels = [
-      details ? tr('模型 / 来源 / 时间', 'Model / Source / Time') : tabs[tab],
-      details ? tr('状态', 'Status') : tr('调用 / 失败', 'Calls / Failed'),
-      'Token',
-      tr('输入', 'Input'),
-      tr('缓存命中', 'Cached'),
-      tr('输出', 'Output'),
-      tr('推理', 'Reasoning'),
-      details ? tr('耗时', 'Time') : tr('平均耗时', 'Avg. time'),
-      tr('费用', 'Cost'),
+    const cols = [
+      ['key', details ? tr('模型 / 来源 / 时间', 'Model / Source / Time') : tabs[tab]],
+      ['count', details ? tr('状态', 'Status') : tr('调用 / 失败', 'Calls / Failed')],
+      ['total', 'Token'],
+      ['input', tr('输入', 'Input')],
+      ['cached', tr('缓存命中', 'Cached')],
+      ['output', tr('输出', 'Output')],
+      ['reasoning', tr('推理', 'Reasoning')],
+      ['time', details ? tr('耗时', 'Time') : tr('平均耗时', 'Avg. time')],
+      ['cost', tr('费用', 'Cost')],
     ]
-    return `<table><thead><tr>${labels.map((n) => '<th>' + n + '</th>').join('')}</tr></thead><tbody>${rows
+    const head = cols.map(([key, title]) => {
+      const active = sort.by === key
+      const ariaSort = active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'
+      return `<th aria-sort="${ariaSort}"><button type="button" class="au-sort${active ? ' is-active' : ''}" data-sort="${key}" data-dir="${active ? sort.dir : ''}"><span>${title}</span><i class="au-sort-mark" aria-hidden="true"></i></button></th>`
+    }).join('')
+    return `<table><thead><tr>${head}</tr></thead><tbody>${rows
       .map((r, i) => {
         const state = details
           ? span(r.failed ? states.failed : states.ok, r.failed ? 'au-error' : 'au-ok')
@@ -509,7 +591,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
           duration(details ? r.seconds : r.timed ? r.seconds / r.timed : null),
           amount(r.cost) + priceNotice(r) + (basis ? '<small class="au-basis">' + basis + '</small>' : ''),
         ]
-        return '<tr>' + cells.map((value, j) => `<td data-label="${labels[j]}">${value}</td>`).join('') + '</tr>'
+        return '<tr>' + cells.map((value, j) => `<td data-label="${cols[j][1]}">${value}</td>`).join('') + '</tr>'
       })
       .join('')}</tbody></table>`
   }
@@ -529,7 +611,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
         }
       }
       filtered = scope?.calls ?? filterCalls(calls, filters)
-      displayed = tab === 'calls' ? filtered : groupCalls(filtered, tab)
+      displayed = sortRows(tab === 'calls' ? filtered : groupCalls(filtered, tab), tab, sort)
       if (scope || !filtered.length) {
         clearCharts()
       } else {
@@ -610,9 +692,19 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
   root.onclick = (e) => {
     const item = e.target.closest('button, [data-game]')
     if (!item) return
-    const { act, group, tab: nextTab, measure, rank, point, game } = item.dataset
+    const { act, group, tab: nextTab, measure, rank, point, game, sort: sortBy } = item.dataset
     if (act === 'refresh') return load()
     if (!ready) return
+    if (sortBy) {
+      sort = sort.by === sortBy
+        ? { by: sortBy, dir: sort.dir === 'desc' ? 'asc' : 'desc' }
+        : { by: sortBy, dir: initialDir(sortBy, tab) }
+      displayed = sortRows(displayed, tab, sort)
+      page = 0
+      render(false)
+      $(`[data-sort="${sortBy}"]`)?.focus({ preventScroll: true })
+      return
+    }
     if (act === 'charts') {
       charts.hidden = !charts.hidden
       chartToggle.setAttribute('aria-expanded', String(!charts.hidden))
@@ -630,22 +722,27 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     }
     if (nextTab) {
       tab = nextTab
+      sort = defaultSort(tab)
       scope = null
       return render(true, scroll.scrollTop)
     } else if (act === 'unbilled') {
       scope = { by: tab, title: states.unbilled, calls: filtered.filter((r) => r.unbilled) }
       tab = 'calls'
+      sort = defaultSort(tab)
     } else if (point != null) {
       const entry = points[point]
       scope = { by: tab, title: entry.title, calls: entry.calls }
       tab = 'calls'
+      sort = defaultSort(tab)
     } else if (group != null || rank != null || game != null) {
       const entry = game != null ? gameGroups[game] : rank != null ? ranking[rank] : displayed[group]
       const by = game != null ? 'game' : rank != null ? rankBy : tab
       scope = { by: tab, title: label(entry.sample, by), calls: filtered.filter((r) => r[by] === entry.key) }
       tab = 'calls'
+      sort = defaultSort(tab)
     } else if (act === 'back') {
       tab = scope.by
+      sort = defaultSort(tab)
       scope = null
     } else return
     render()
