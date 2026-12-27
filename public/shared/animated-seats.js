@@ -1,5 +1,30 @@
 import { drawPortrait, preparePortraits, reduced } from './portraits.js'
 
+const originalWidths = new WeakMap()
+
+// Measure layout pixels, independent of the camera's animated CSS transform.
+// Leave room for its 1.085x push-in without reallocating on every frame.
+function pixels(canvas, camera = false) {
+  const width = canvas && !canvas.hidden ? canvas.clientWidth : 0
+  if (!width) return 0
+  if (!originalWidths.has(canvas)) originalWidths.set(canvas, canvas.width)
+  const scale = (window.devicePixelRatio || 1) * (camera ? 1.09 : 1.12)
+  const minimum = camera ? 160 : originalWidths.get(canvas)
+  return Math.min(camera ? 1024 : 640, Math.max(minimum, Math.ceil(width * scale / 16) * 16))
+}
+
+function paintPortrait(canvas, actor, width) {
+  if (!width) return false
+  if (canvas.width !== width) {
+    canvas.width = width
+    canvas.height = Math.round(width * 732 / 540)
+  }
+  const { height } = canvas
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, width, height)
+  return drawPortrait(ctx, actor, width / 2, 0, width, height, false)
+}
+
 // A single clock per game, even when the speaker also appears in close-up.
 // A status refresh may replace DOM nodes. Only a new event starts a new cue.
 export function createAnimatedSeats(container) {
@@ -8,7 +33,10 @@ export function createAnimatedSeats(container) {
   let request = 0
   let last = -Infinity
 
-  function wake() {
+  function wake(upgraded) {
+    if (typeof upgraded === 'string') {
+      for (const a of cast) if (a.name === upgraded) a.featureReady = false
+    }
     if (!request && visible && !document.hidden && cast.length) request = requestAnimationFrame(paint)
   }
 
@@ -17,32 +45,27 @@ export function createAnimatedSeats(container) {
     if (!visible || document.hidden || !cast.length) return
     if (now - last < 1000 / 30 - 1) return wake()
     last = now
-    const width = Math.max(...cast.map(a => a.feature ? Math.min(a.feature.width,cast.length > 8 ? 336 : 416) : a.panel.width))
-    preparePortraits(cast, now, width, wake)
-    for (const actor of cast) {
-      const { panel, closeup } = actor
-      const ctx = panel.getContext('2d')
-      ctx.clearRect(0, 0, panel.width, panel.height)
-      drawPortrait(ctx, actor, panel.width / 2, 0, panel.width, panel.height, false)
-      if (closeup) {
-        const detail = closeup.getContext('2d')
-        detail.clearRect(0, 0, closeup.width, closeup.height)
-        detail.drawImage(panel, 0, 0)
-      }
-      // Draw the broadcast view directly from the actor atlas. Upscaling
-      // the small seat canvas blurs the face, especially on retina screens.
-      if (actor.feature && !actor.feature.hidden && (!actor.frozen || !actor.featureReady)) {
-        const { width:w, height:h } = actor.feature
-        const ctx = actor.feature.getContext('2d')
-        ctx.clearRect(0,0,w,h)
-        // An initial paused seek can precede texture loading. Freeze the first
-        // real portrait, never an empty canvas left by the loading pass.
-        actor.featureReady = drawPortrait(ctx,actor,w/2,0,w,h,false)
-      }
+    // Batch layout reads before changing any canvas backing stores. A seat,
+    // the speaker rail and the two broadcast cameras share a single pose.
+    for (const a of cast) {
+      a.panelWidth = pixels(a.panel)
+      a.closeupWidth = pixels(a.closeup)
+      a.featureWidth = pixels(a.feature, true)
+      // A paused shot already lives on its canvas. Render only the small seat
+      // until the camera changes, resizes or receives its full-size texture.
+      if (a.frozen && a.featureReady && a.feature?.width === a.featureWidth) a.featureWidth = 0
+      a.renderWidth = Math.max(a.panelWidth, a.closeupWidth, a.featureWidth, 160)
+    }
+    preparePortraits(cast, now, Math.max(...cast.map(a => a.renderWidth)), wake)
+    for (const a of cast) {
+      paintPortrait(a.panel, a, a.panelWidth)
+      paintPortrait(a.closeup, a, a.closeupWidth)
+      if (a.featureWidth) a.featureReady = paintPortrait(a.feature, a, a.featureWidth)
     }
     if (cast.some(a => !a.fallback)) wake()
   }
 
+  window.addEventListener('resize', wake)
   reduced.addEventListener('change', wake)
   document.addEventListener('visibilitychange', wake)
   new IntersectionObserver(([entry]) => {

@@ -449,6 +449,29 @@ async function run() {
     await p.waitForFunction(()=>[...document.querySelectorAll('#focus-shot canvas')].every(c=>
       c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(value=>value>0)))
     const pinned = await p.inputValue('#scrub')
+    // Resize a paused two-person shot on a Retina screen. Check the source
+    // rectangles as well as the DOM canvases; stretching a seat must not pass.
+    await p.evaluate(() => {
+      const draw = CanvasRenderingContext2D.prototype.drawImage
+      CanvasRenderingContext2D.prototype.drawImage = function (source, ...args) {
+        if (this.canvas.closest('#focus-shot') && args.length === 8) {
+          this.canvas.dataset.sourceWidth = args[2]
+        }
+        return draw.call(this, source, ...args)
+      }
+    })
+    const screen = await p.context().newCDPSession(p)
+    await screen.send('Emulation.setDeviceMetricsOverride', {width:1434,height:710,deviceScaleFactor:2,mobile:false})
+    await p.waitForFunction(() => {
+      const pair = [...document.querySelectorAll('#focus-shot canvas')]
+      return pair.length === 2 && pair.every(c => c.width >= c.clientWidth * devicePixelRatio &&
+        Number(c.dataset.sourceWidth) >= c.width &&
+        c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(value=>value>0))
+    })
+    assert.ok(await p.locator('.seat-node canvas').evaluateAll(seats=>seats.every(c=>c.width<448)))
+    assert.equal(await p.inputValue('#scrub'), pinned)
+    await screen.send('Emulation.clearDeviceMetricsOverride')
+    await screen.detach()
     await p.goto(url+'?match='+mid+'&replay&turn='+(last-1))
     await p.waitForSelector('#focus-shot[data-pair][data-seat=B]')
     assert.match(await p.innerText('#focus-topic'),/主动插话/)

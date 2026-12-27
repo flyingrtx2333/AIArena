@@ -136,16 +136,21 @@ export function actorURL(name) {
 }
 
 async function actorTexture(name) {
-  const image = new Image()
   // Shader UVs are normalized against the original atlas. Keep full-size
   // sheets for big stages and video capture, and recover on a missing variant.
   if (compact.matches) {
+    const image = new Image()
     image.src = actorURL(name)
     try {
       await image.decode()
       if (image.naturalWidth === 960 && image.naturalHeight === 640) return image
     } catch {}
   }
+  return fullTexture(name)
+}
+
+async function fullTexture(name) {
+  const image = new Image()
   image.src = assets(name + '.webp')
   await image.decode()
   if (image.naturalWidth !== 1536 || image.naturalHeight !== 1024) throw new Error('Invalid atlas ' + name)
@@ -169,7 +174,25 @@ async function loadActor(name, version) {
   gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
   gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
   gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-  textures.set(name, { meta, index, texture, uniforms: binding(meta, index), draw: programs.get(variant) })
+  textures.set(name, { meta, index, texture, uniforms: binding(meta, index), draw: programs.get(variant),
+    canPromote: image.naturalWidth === 960 })
+}
+
+// Warm small portraits first. Promote just the actors used at large pixel sizes,
+// retaining a working compact texture if the optional full-size request fails.
+async function promote(name, entry) {
+  entry.canPromote = false
+  try {
+    const image = await fullTexture(name)
+    if (lost || textures.get(name) !== entry) return
+    const { gl } = pipeline
+    gl.bindTexture(gl.TEXTURE_2D, entry.texture)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+    last = -Infinity
+    refresh?.(name)
+  } catch (error) {
+    console.warn('高清立绘加载失败，保留当前立绘', name, error)
+  }
 }
 
 export function prepareActors(names, invalidate) {
@@ -228,22 +251,42 @@ export function needsFallback(name) {
   return unavailable || lost || textures.get(name)?.failed
 }
 
+// Give close-ups their own viewport without making every other seat render
+// at broadcast resolution. Pack by size but keep the original motion slots.
+function layout(cast, width) {
+  const standard = Math.min(1024, Math.ceil(width / 16) * 16)
+  const tiles = cast.map((a, i) => ({ i, w: a?.renderWidth || standard })).sort((a, b) => b.w - a.w)
+  const area = tiles.reduce((sum, t) => sum + t.w * t.w, 0)
+  const row = Math.max(Math.ceil(Math.sqrt(area)), tiles[0].w + (tiles[1]?.w || 0))
+  const rects = []
+  let x = 0, y = 0, right = 0, bottom = 0
+  for (const { i, w } of tiles) {
+    const h = Math.round(w * 732 / 540)
+    if (x + w > row) {
+      x = 0
+      y = bottom
+    }
+    rects[i] = [x, y, w, h]
+    x += w
+    right = Math.max(right, x)
+    bottom = Math.max(bottom, y + h)
+  }
+  return { rects, right, bottom }
+}
+
 export function renderActors(cast, now, width) {
   if (!pipeline || lost || unavailable || !cast.length) return
   const { gl } = pipeline
-  const w = Math.min(640, Math.ceil(width / 16) * 16)
-  const h = Math.round((w * 732) / 540)
-  const columns = Math.ceil(Math.sqrt(cast.length))
-  const rows = Math.ceil(cast.length / columns)
-  if (surface.width !== columns * w || surface.height !== rows * h) {
-    surface.width = columns * w
-    surface.height = rows * h
+  const { rects, right, bottom } = layout(cast, width)
+  if (surface.width !== right || surface.height !== bottom) {
+    surface.width = right
+    surface.height = bottom
     last = -Infinity
   }
   if (
     now >= last &&
     now - last < 1000 / 30 - 1 &&
-    cast.every(a => !a || a.viewport || !textures.get(a.name)?.texture)
+    cast.every((a, i) => !a || a.viewport?.[2] === rects[i][2] || !textures.get(a.name)?.texture)
   )
     return
   last = now
@@ -281,9 +324,9 @@ export function renderActors(cast, now, width) {
       uniforms.accessory[2] =
         0.116 * pose.eye[3] - 0.084 * pose.mood[1] + 0.076 * pose.nuance[0] - 0.07 * pose.mood[2]
     }
-    const x = (i % columns) * w
-    const y = Math.floor(i / columns) * h
-    actor.viewport = [x, y, w, h]
+    const [x, y, w, h] = rects[i]
+    if (entry.canPromote && (w > 448 || !compact.matches)) promote(actor.name, entry)
+    actor.viewport = rects[i]
     gl.viewport(x, surface.height - y - h, w, h)
     gl.bindTexture(gl.TEXTURE_2D, texture)
     draw(
@@ -297,6 +340,7 @@ export function drawActor(ctx, actor, x, y, width, height) {
   if (!actor.viewport || !textures.get(actor.name)?.texture || lost) return false
   // Canvas interpolation may otherwise sample a neighbouring seat at the seam.
   const [sx, sy, w, h] = actor.viewport
-  ctx.drawImage(surface, sx + 1, sy + 1, w - 2, h - 2, x, y, width, height)
+  if (width === w && height === h) ctx.drawImage(surface, sx, sy, w, h, x, y, width, height)
+  else ctx.drawImage(surface, sx + 1, sy + 1, w - 2, h - 2, x, y, width, height)
   return true
 }
