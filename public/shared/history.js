@@ -38,11 +38,7 @@ function mark(el, key, svg) {
   } else el.prepend(icons.get(key).cloneNode(true))
 }
 
-function decorate(results) {
-  for (const el of results.querySelectorAll('[data-icon]')) {
-    const icon = games[el.dataset.icon]
-    if (icon) mark(el, 'game-' + el.dataset.icon, () => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icon + '</svg>')
-  }
+function modelIcons(results) {
   for (const el of results.querySelectorAll('[data-model]')) {
     const brand = matchModelBrand(el.dataset.model)
     // Each gradient has a unique SVG id.
@@ -50,10 +46,49 @@ function decorate(results) {
     else if (brand) mark(el, brand, () => brandSvg(brand, 'mark'))
     else el.classList.add('unbranded')
   }
+}
+
+function decorate(results) {
+  for (const el of results.querySelectorAll('[data-icon]')) {
+    const icon = games[el.dataset.icon]
+    if (icon) mark(el, 'game-' + el.dataset.icon, () => '<svg viewBox="0 0 24 24" aria-hidden="true">' + icon + '</svg>')
+  }
+  for (const lineup of results.querySelectorAll('.lineup')) modelIcons(lineup)
+  const picker = results.querySelector('[data-key=model]')
+  if (picker) setupModelSearch(picker)
   formatTimes(results)
   const tabs = results.querySelector('.filters')
   const current = tabs.querySelector('[aria-current]')
   tabs.scrollLeft = current.offsetLeft - (tabs.clientWidth - current.offsetWidth) / 2
+}
+
+function setupModelSearch(picker) {
+  const input = picker.querySelector('input[type=search]')
+  const options = [...picker.querySelectorAll('button[data-model]')]
+  const norm = s => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  input.oninput = () => {
+    const q = norm(input.value)
+    for (const item of options) item.hidden = !norm(item.dataset.terms + item.textContent).includes(q)
+    picker.querySelector('.no-model').hidden = options.some(item => !item.hidden)
+  }
+  input.onkeydown = e => {
+    if (e.isComposing || !input.value.trim() || e.key !== 'Enter') return
+    e.preventDefault()
+    options.find(item => !item.hidden)?.click()
+  }
+  picker.ontoggle = () => {
+    if (!picker.open) {
+      input.value = ''
+      input.oninput()
+      return
+    }
+    if (!picker.dataset.ready) {
+      modelIcons(picker)
+      picker.dataset.ready = 'true'
+    }
+    input.focus({ preventScroll: true })
+    picker.querySelector('form').scrollTop = 0
+  }
 }
 
 function formatTimes(results) {
@@ -72,12 +107,13 @@ decorate(document.getElementById('results'))
 
 // Search also works as a plain GET form. Keep the same input while typing, in
 // particular while a Chinese input method is composing a model name.
-let pending, timer, liveTimer
+let pending, timer, liveTimer, requested
 function followLive() {
   clearTimeout(liveTimer)
-  if (!document.hidden && document.querySelector('.record [data-status="live"]')) {
+  if (!document.hidden && document.querySelector('.record [data-status="live"], #results > [name=status][value=live]')) {
     liveTimer = setTimeout(() => {
-      if (!pending && document.activeElement !== search) refresh(new URL(location.href), 'live')
+      if (!pending && document.activeElement !== search && !document.querySelector('.refine details[open]'))
+        refresh(new URL(location.href), 'live')
       else followLive()
     }, 20000)
   }
@@ -87,36 +123,29 @@ document.addEventListener('visibilitychange', followLive)
 function cancel() {
   clearTimeout(timer)
   pending?.abort()
+  pending = null
   const results = document.getElementById('results')
   results.removeAttribute('aria-busy')
   results.classList.remove('search-pending')
   submit.removeAttribute('aria-busy')
 }
 function urlForSearch() {
-  const url = new URL(form.action)
-  for (const [name, value] of new FormData(form)) {
-    if (value.trim()) url.searchParams.set(name, value.trim())
-  }
+  // Keep rapid successive selections even if an earlier fragment is still in flight.
+  const url = new URL(requested || form.action)
+  if (!requested) url.search = new URLSearchParams(new FormData(form))
+  url.searchParams.delete('page')
+  if (search.value.trim()) url.searchParams.set('q', search.value.trim())
+  else url.searchParams.delete('q')
   return url
 }
-function setFilter(game) {
-  let field = form.elements.namedItem('game')
-  if (!game) return field?.remove()
-  if (!field) {
-    field = document.createElement('input')
-    field.type = 'hidden'
-    field.name = 'game'
-    form.prepend(field)
-  }
-  field.value = game
-}
-async function refresh(url = urlForSearch(), mode = 'replace') {
+async function refresh(url = urlForSearch(), mode = 'replace', focusKey) {
   cancel()
   const request = new AbortController()
   pending = request
   const list = document.getElementById('results')
   const quiet = mode === 'live'
   if (!quiet) {
+    requested = url.href
     list.setAttribute('aria-busy', 'true')
     submit.setAttribute('aria-busy', 'true')
   }
@@ -137,7 +166,8 @@ async function refresh(url = urlForSearch(), mode = 'replace') {
     page.innerHTML = html
     const results = page.content.querySelector('#results')
     if (!results) throw Error('Missing results')
-    if (quiet) {
+    if (quiet && (list.querySelector('details[open]') || document.activeElement === search)) return
+    if (quiet && url.searchParams.get('status') !== 'live') {
       // Refresh just the live rows, keeping keyboard focus and tab scroll intact.
       for (const state of list.querySelectorAll('[data-status="live"]')) {
         const row = state.closest('.record')
@@ -151,15 +181,19 @@ async function refresh(url = urlForSearch(), mode = 'replace') {
       }
       return
     }
+    const match = document.activeElement.closest('#results .record')?.querySelector('[data-match]')?.dataset.match
     list.replaceWith(results)
     decorate(results)
-    setFilter(results.querySelector('[data-filter][aria-current]').dataset.filter)
     if (mode === 'push') {
+      // Keep the current game only if it belongs to the selected category.
+      if (!results.querySelector('[data-filter][aria-current]').dataset.filter) url.searchParams.delete('game')
       history.pushState(null, '', url)
       window.scrollTo(0, 0)
-      const current = results.querySelector('[data-filter][aria-current]')
+      const current = (focusKey && results.querySelector('[data-key="' + focusKey + '"] summary')) ||
+        results.querySelector('[data-filter][aria-current]')
       current.focus({ preventScroll: true })
     } else if (mode === 'replace') history.replaceState(null, '', url)
+    else if (quiet && match) results.querySelector('[data-match="' + CSS.escape(match) + '"]')?.closest('a')?.focus({ preventScroll: true })
   } catch (error) {
     if (!request.signal.aborted && !quiet) {
       list.removeAttribute('aria-busy')
@@ -172,6 +206,7 @@ async function refresh(url = urlForSearch(), mode = 'replace') {
     clearTimeout(placeholder)
     if (pending === request) {
       pending = null
+      requested = null
       submit.removeAttribute('aria-busy')
       followLive()
     }
@@ -185,8 +220,52 @@ form.addEventListener('submit', event => {
   event.preventDefault()
   refresh()
 })
+document.addEventListener('submit', event => {
+  const menu = event.target.closest('.refine details')
+  if (!menu) return
+  event.preventDefault()
+  const url = urlForSearch()
+  const params = url.searchParams
+  const key = menu.dataset.key
+  if (key === 'period') {
+    for (const field of ['period', 'from', 'to', 'tz']) params.delete(field)
+  }
+  if (event.target.matches('.dates')) {
+    const dates = new FormData(event.target)
+    for (const field of ['from', 'to']) if (dates.get(field)) params.set(field, dates.get(field))
+    if (params.has('from') || params.has('to'))
+      params.set('tz', Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  } else {
+    const value = event.submitter.value
+    if (value) params.set(key, value)
+    else params.delete(key)
+  }
+  menu.open = false
+  menu.querySelector('summary').focus({ preventScroll: true })
+  refresh(url, 'push', key)
+})
+document.addEventListener('keydown', event => {
+  const menu = event.target.closest('.refine details[open]')
+  if (!menu || event.isComposing) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    menu.open = false
+    menu.querySelector('summary').focus()
+  }
+  if (!['ArrowDown', 'ArrowUp'].includes(event.key) || event.target.type === 'date') return
+  const items = [...menu.querySelectorAll('button:not([hidden])')]
+  const index = items.indexOf(event.target)
+  event.preventDefault()
+  items[event.key === 'ArrowDown' ? (index + 1) % items.length : (index <= 0 ? items.length : index) - 1].focus()
+})
+function dismissMenus(event) {
+  const open = document.querySelector('.refine details[open]')
+  if (open && !open.contains(event.target)) open.open = false
+}
+document.addEventListener('pointerdown', dismissMenus)
+document.addEventListener('focusin', dismissMenus)
 document.addEventListener('click', e => {
-  const link = e.target.closest('#results :is([data-filter], .pager a, .empty a)')
+  const link = e.target.closest('#results :is([data-filter], .pager a, .empty a, .reset)')
   if (!link) return
   const url = link.hasAttribute('data-filter') ? urlForSearch() : new URL(link.href)
   if (link.hasAttribute('data-filter')) {
@@ -197,12 +276,14 @@ document.addEventListener('click', e => {
   if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
   e.preventDefault()
   search.value = url.searchParams.get('q') || ''
-  if (url.href === location.href) return cancel()
+  if (url.href === location.href) {
+    requested = null
+    return cancel()
+  }
   refresh(url, 'push')
 })
 window.addEventListener('popstate', () => {
   const url = new URL(location.href)
   search.value = url.searchParams.get('q') || ''
-  setFilter(url.searchParams.get('game'))
   refresh(url, 'pop')
 })

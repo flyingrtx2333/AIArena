@@ -58,6 +58,22 @@ async function checkPublicPages(browser, origin) {
     search.release()
     assert.equal(await page.locator('.search-pending, #results[aria-busy], .hub-search [aria-busy]').count(), 0)
     assert.equal(await page.inputValue('#search'), 'latest')
+    // Filters and the existing search share one URL, including after fragment swaps.
+    for (const [key, value] of [['status', 'paused'], ['category', 'action']]) {
+      await page.click(`[data-key=${key}] summary`)
+      await page.click(`button[name=${key}][value=${value}]`)
+      await page.waitForURL(url => url.searchParams.get(key) === value)
+    }
+    assert.equal(await page.locator('[data-filter="mafia"]').count(), 0)
+    await page.click('[data-filter="tank"]')
+    await page.waitForURL(url => url.searchParams.get('game') === 'tank')
+    assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams),
+      { q: 'latest', status: 'paused', category: 'action', game: 'tank' })
+    await page.click('.refine .reset')
+    await page.waitForURL('**/history')
+    assert.equal(await page.inputValue('#search'), '')
+    assert.equal(await page.locator('.refine .selected').count(), 0)
+    await page.mouse.move(0, 0) // Keep the pointer off the next page's animated covers.
     await page.route('**/shared/room-mafia.webp', async r => { await cover.wait; await r.continue() })
     await page.route('**/shared/room-junqi.webp', r => r.fulfill({ status: 404 }))
     await page.goto(origin + '/rooms#lobby', { waitUntil: 'domcontentloaded' })

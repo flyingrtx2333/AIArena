@@ -26,7 +26,7 @@ body .hub-top .hub-search button { min-height: 30px; }
   body .hub-top .hub-nav { gap: clamp(14px, 1.6vw, 26px); }
   body .hub-top .hub-nav svg { width: 16px; height: 16px; }
 }
-main { width: min(1300px, 100% - 2 * var(--pad)); margin: 0 auto; padding-bottom: 24px; }
+main { width: min(1300px, 100% - 2 * var(--pad)); margin: 0 auto; padding-bottom: 24px; display: flow-root; }
 main a:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
 .tools, .filters, .filters a, .game, .lineup, .competitor, .state, .watch, .pager {
   display: flex;
@@ -35,7 +35,108 @@ main a:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
 .tools { justify-content: space-between; margin: 20px 0 9px; gap: 14px; }
 h1 { font: 650 23px/1.3 var(--font); margin: 0; white-space: nowrap; }
 :lang(en) h1 { letter-spacing: -.03em; }
+.refine {
+  --control: 32px;
+  --edge: #ffffff24;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 20px 0 9px;
+  font-size: 13px;
+  color: #ceced6;
+}
+.refine details { position: relative; min-width: 0; }
+.refine summary, .refine .reset, .refine button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.refine summary, .refine .reset {
+  height: var(--control);
+  padding: 0 10px;
+  list-style: none;
+  background: #ffffff08;
+  border: 1px solid var(--edge);
+}
+.refine .reset { width: var(--control); justify-content: center; padding: 0; }
+.refine summary::-webkit-details-marker { display: none; }
+.refine summary span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.refine summary::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: translateY(-1px) rotate(45deg);
+  opacity: .8;
+  margin: 0 2px 0 auto;
+  flex: none;
+}
+.refine [open] summary::after { transform: translateY(1px) rotate(225deg); }
+.refine :is(summary, .reset) svg {
+  width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.refine .selected summary { color: var(--tint); background: #75d8f710; border-color: #75d8f747; }
+.refine :is(summary, button, .reset):hover, .refine [open] summary { color: white; background: #202027; }
+.refine :focus-visible { outline: 2px solid var(--tint); outline-offset: -2px; }
+.refine .choices {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 150px;
+  padding: 5px;
+  background: #15151b;
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  box-shadow: 0 10px 35px #0009;
+  max-height: 65dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.refine button { width: 100%; min-height: 34px; padding: 7px 10px; text-align: left; }
+.refine button[aria-current] { color: var(--tint); background: #75d8f711; }
+.refine button[aria-current]::after {
+  content: ''; flex: none; margin: 0 4px 3px auto;
+  width: 5px; height: 10px; transform: rotate(45deg);
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+}
+.refine [data-state]::before {
+  content: ''; width: 6px; height: 6px; margin-right: 2px; border-radius: 50%; background: #5fba9a;
+}
+.refine [data-state=live]::before { background: var(--tint); }
+.refine [data-state=paused]::before { background: #e7ae61; }
+.refine [data-key=model] summary { max-width: 245px; }
+.refine [data-key=model] .choices { width: min(320px, 100vw - 2 * var(--pad)); overflow: hidden; }
+.refine [data-key=model] form { max-height: min(340px, 65dvh - 60px); overflow: auto; overscroll-behavior: contain; }
+.refine .mark { width: 16px; height: 16px; flex: none; }
+.refine bdi { overflow-wrap: anywhere; }
+.refine .no-model { display: block; padding: 12px; text-align: center; color: var(--faint); }
+.refine input {
+  border: 1px solid var(--edge); border-radius: 6px; background: var(--bg);
+  font-size: 13px; color: var(--text); padding: 6px 8px;
+}
+.refine input[type=search] { width: calc(100% - 8px); margin: 4px 4px 6px; }
+.refine [data-key=period] .choices { width: 234px; }
+.refine .dates {
+  margin-top: 5px; padding: 10px 5px 5px; border-top: 1px solid var(--edge); display: grid; gap: 7px;
+}
+.refine .dates label { display: flex; align-items: center; justify-content: space-between; color: #bdbdc7; }
+.refine .dates input { width: 144px; }
+.refine .dates button { justify-content: center; background: var(--tint); color: #081a22; font-weight: 600; }
+@media (min-width: 1021px) {
+  .tools { float: left; min-height: 32px; }
+}
 .filters {
+  clear: both;
   position: relative;
   gap: clamp(12px, 1.65vw, 26px);
   overflow-x: auto;
@@ -166,10 +267,15 @@ h1 { font: 650 23px/1.3 var(--font); margin: 0; white-space: nowrap; }
   .search-pending :is(.record, .empty) { animation: ar-pulse .85s ease-in-out infinite alternate; }
 }
 @media (min-width: 621px) {
+  .refine details:not([data-key=model]) { flex-shrink: 0; }
   /* A tab may still receive the previous HTML while a deployment rolls out. */
   #results:not(:has(.columns > :nth-child(5))) :is(.columns, .record) {
     grid-template-columns: 145px minmax(0, 1fr) 66px 132px 62px;
   }
+}
+@media (min-width: 621px) and (max-width: 760px), (min-width: 1021px) and (max-width: 1100px) {
+  .refine summary { gap: 5px; padding-inline: 8px; }
+  .refine summary svg { display: none; }
 }
 @media (max-width: 1140px) {
   .record, .columns { grid-template-columns: 130px minmax(0, 1fr) 62px 106px 114px 66px 62px; column-gap: 8px; }
@@ -179,6 +285,9 @@ h1 { font: 650 23px/1.3 var(--font); margin: 0; white-space: nowrap; }
 }
 @media (max-width: 1020px) {
   .tools { margin: 12px 0 4px; min-height: 36px; }
+  .refine { margin: 10px 0 3px; justify-content: flex-start; }
+  .refine [data-key=status] .choices, .refine [data-key=period] .choices { right: auto; left: 0; }
+  .refine [data-key=model] .choices { left: 50%; right: auto; transform: translateX(-50%); }
   h1 { font-size: 20px; }
   body .hub-search input { height: 32px; }
   body .hub-top:has(.history-link[aria-current]) .hub-search {
@@ -203,6 +312,29 @@ h1 { font: 650 23px/1.3 var(--font); margin: 0; white-space: nowrap; }
   .record:has(.state) .watch { grid-area: watch; margin-bottom: 2px; }
 }
 @media (max-width: 620px) {
+  .refine { --control: 36px; position: relative; gap: 6px; font-size: 12px; }
+  .refine details { position: static; flex: 1; }
+  .refine summary { padding: 0 7px; gap: 4px; }
+  .refine summary svg { display: none; }
+  .refine [data-key=model] .choices { left: auto; right: 0; transform: none; }
+  .refine [data-key=period] .choices { left: min(20%, 100% - 234px); }
+  /* Give dates and model versions the wider cells once filters are active. */
+  .refine:has(.selected) {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr var(--control);
+    grid-template-areas: 'state period period period' 'model model category reset';
+  }
+  .refine:has(.selected) details { position: relative; }
+  .refine [data-key=status] { grid-area: state; }
+  .refine [data-key=period] { grid-area: period; }
+  .refine [data-key=model] { grid-area: model; }
+  .refine [data-key=category] { grid-area: category; }
+  .refine .reset { grid-area: reset; }
+  .refine:has(.selected) [data-key=model] .choices { left: 0; right: auto; }
+  .refine:has(.selected) [data-key=model] summary { max-width: none; }
+  .refine:has(.selected) [data-key=period] .choices { left: auto; right: 0; }
+  .refine button { min-height: 40px; font-size: 14px; }
+  .refine input[type=search] { font-size: 16px; }
   .columns > :not(:first-child) { display: none; }
   .columns { height: 32px; }
   .record {
@@ -232,6 +364,7 @@ h1 { font: 650 23px/1.3 var(--font); margin: 0; white-space: nowrap; }
   .record { column-gap: 8px; }
 }
 @media (max-width: 440px) {
+  .refine summary { padding: 0 5px; gap: 2px; }
   .record {
     grid-template-areas: 'game state watch' 'models models models' 'start start turn' 'end end turn';
     grid-template-columns: auto 1fr auto;

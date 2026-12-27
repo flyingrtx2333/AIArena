@@ -3,6 +3,7 @@
 import json
 
 from games import gallery
+from games.model_names import model_id
 
 
 def track_finishes(game, db):
@@ -49,7 +50,7 @@ def headers(game, db):
     """)
     return [
         dict(game=game, id=mid, created=created, turns=turns,
-             players=[v.split("|")[-1].split("/")[-1].split(":")[-1] for v in json.loads(models).values()],
+             players=[model_id(v) for v in json.loads(models).values()],
              selected=selected, finished=finished, ended=(ended or estimate) if finished else None,
              estimated=estimate is not None)
         for mid, created, turns, models, selected, finished, ended, estimate in rows

@@ -1,14 +1,21 @@
 """Public replay search. Inputs are the same redacted match headers as the lobby."""
 
+import json
 import re
+import time
 import unicodedata
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from html import escape
+from pathlib import Path
 from urllib.parse import urlencode
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 PAGE_SIZE = 15
+CATEGORIES = json.loads((Path(__file__).resolve().parents[1] / "public/shared/game-categories.json").read_text())
+STATES = {"live": ("进行中", "Live"), "paused": ("已暂停", "Paused"), "finished": ("已完赛", "Finished")}
+PERIODS = {"24h": 1, "7d": 7, "30d": 30}
 ALIASES = {
     "gpt": "openai chatgpt",
     "gemini": "google 谷歌 双子座",
@@ -37,7 +44,37 @@ def model_terms(name):
     return key + " " + " ".join(v for k, v in ALIASES.items() if key.startswith(k))
 
 
-def search(rows, query, games):
+def _dates(params):
+    """Keep the sender's calendar days when sharing a date range across time zones."""
+    dates = {}
+    for key in ("from", "to"):
+        value = params.get(key, [""])[0]
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            try:
+                dates[key] = date.fromisoformat(value)
+            except ValueError:
+                pass
+    if not dates:
+        return {}, None, None
+    if dates.get("from", date.min) > dates.get("to", date.max):
+        dates["from"], dates["to"] = dates["to"], dates["from"]
+    tz = params.get("tz", ["UTC"])[0]
+    try:
+        zone = ZoneInfo(tz) if re.fullmatch(r"[A-Za-z0-9_+/-]{1,64}", tz) else UTC
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = UTC
+    values = {k: d.isoformat() for k, d in dates.items()}
+    values["tz"] = str(zone)
+
+    def midnight(day):
+        return datetime.combine(day, datetime.min.time(), zone).timestamp()
+
+    start = midnight(dates["from"]) if "from" in dates else None
+    end = midnight(dates["to"] + timedelta(days=1)) if dates.get("to", date.max) < date.max else None
+    return values, start, end
+
+
+def search(rows, query, games, *, status="", model="", start=None, end=None):
     parts = re.split(r"[\s,，、+/]+", unicodedata.normalize("NFKC", query).casefold())
     numbers = {p[1:] for p in parts if re.fullmatch(r"#\d+", p)}
     words = {
@@ -50,6 +87,12 @@ def search(rows, query, games):
         return []
     results = []
     for row in rows:
+        if status and row.get("status", "finished") != status:
+            continue
+        if model and model not in row["players"]:
+            continue
+        if (start is not None and row["created"] < start) or (end is not None and row["created"] >= end):
+            continue
         number = str(abs(row["id"]))
         if numbers and number not in numbers:
             continue
@@ -66,9 +109,11 @@ def search(rows, query, games):
 
 
 @lru_cache(maxsize=512)
-def _player(name, count, english):
+def _model_label(name, english):
     label = name
-    if name == "local":
+    if name == "真人":
+        label = "Human" if english else name
+    elif name == "local":
         label = "Local AI" if english else "本地引擎"
     else:
         for key, brand in (
@@ -87,8 +132,13 @@ def _player(name, count, english):
             lambda m: " " + m[1].title(),
             label,
         )
+    return escape(label)
+
+
+@lru_cache(maxsize=512)
+def _player(name, count, english):
     copies = f"<small>×{count}</small>" if count > 1 else ""
-    return f'<span class="competitor" data-model="{escape(name)}"><bdi>{escape(label)}</bdi>{copies}</span>'
+    return f'<span class="competitor" data-model="{escape(name)}"><bdi>{_model_label(name, english)}</bdi>{copies}</span>'
 
 
 def _clock(stamp, kind, english, *, estimated=False):
@@ -111,8 +161,7 @@ def _row(row, title, prefix, english):
     else:
         lineup = "".join(_player(p, n, english) for p, n in Counter(players).items())
     status = row.get("status", "finished")
-    state = {"finished": ("已完赛", "Finished"), "paused": ("已暂停", "Paused"),
-             "live": ("进行中", "Live")}[status][english]
+    state = STATES[status][english]
     started = _clock(row.get("started", row["created"]), "start", english)
     ended = _clock(row.get("ended"), "end", english, estimated=row.get("estimated", False))
     turns = row["turns"]
@@ -134,33 +183,117 @@ def _row(row, title, prefix, english):
     </a>"""
 
 
+def _hidden(values, owner=""):
+    return "".join(f'<input type="hidden" name="{key}" value="{escape(value)}"{owner}>'
+                   for key, value in values.items() if value)
+
+
+def _toolbar(path, values, models, english):
+    def tr(zh, en):
+        return en if english else zh
+
+    def menu(key, label, glyph, choices, extra="", custom=""):
+        active = values.get(key, "")
+        current = custom or choices.get(active) or escape(active) or label
+        icon = f'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="{glyph}"/></svg>'
+        selected = ' class="selected"' if active or custom else ""
+        options = []
+        for value, title in [("", label), *choices.items()]:
+            checked = ' aria-current="true"' if value == active and not custom else ""
+            attrs = ""
+            if key == "model" and value:
+                attrs = f' data-model="{escape(value)}" data-terms="{escape(model_terms(value))}"'
+            if key == "status" and value:
+                attrs = f' data-state="{value}"'
+            options.append(f'<button name="{key}" value="{escape(value)}"{checked}{attrs}><bdi>{title}</bdi></button>')
+        omit = {"period", "from", "to", "tz"} if key == "period" else {key}
+        carry = _hidden({k: v for k, v in values.items() if k not in omit})
+        find = ""
+        if key == "model":
+            hint = tr("搜索参赛模型", "Search models")
+            find = f'<input type="search" placeholder="{hint}" aria-label="{hint}" autocomplete="off" maxlength="120">'
+            extra = f'<span class="no-model" hidden>{tr("没有匹配的模型", "No matching models")}</span>'
+        return f"""<details name="history-filters" data-key="{key}"{selected}>
+          <summary title="{current}">{icon}<span>{current}</span></summary>
+          <div class="choices">{find}
+            <form method="get" action="{path}">{carry}{"".join(options)}</form>{extra}
+          </div></details>"""
+
+    first, last = values.get("from", ""), values.get("to", "")
+    range_label = ""
+    if first or last:
+        range_label = first if first == last else f'{first or "…"} – {last or "…"}'
+    carry = _hidden({k: v for k, v in values.items() if k not in ("period", "from", "to", "tz")})
+    calendar = f"""<form class="dates" method="get" action="{path}">{carry}
+      <input type="hidden" name="tz" value="{values.get('tz', '')}">
+      <label>{tr("起始日期", "From")}<input type="date" name="from" value="{first}"></label>
+      <label>{tr("截止日期", "To")}<input type="date" name="to" value="{last}"></label>
+      <button>{tr("应用日期", "Apply dates")}</button>
+    </form>"""
+    menus = [
+        menu("status", tr("全部状态", "Status"), "M2 12h5l3-8 4 16 3-8h5",
+             {key: names[english] for key, names in STATES.items()}),
+        menu("period", tr("全部时间", "Time"), "M4 5h16v16H4zM8 3v4m8-4v4M4 10h16",
+             {"24h": tr("近 24 小时", "Past 24 hours"), "7d": tr("近 7 天", "Past 7 days"),
+              "30d": tr("近 30 天", "Past 30 days")}, calendar, range_label),
+        menu("model", tr("全部模型", "Model"), "m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",
+             {name: _model_label(name, english) for name in models}),
+        menu("category", tr("全部类型", "Genre"), "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+             {"strategy": tr("策略", "Strategy"), "action": tr("动作", "Action"),
+              "casual": tr("休闲", "Casual"), "deduction": tr("推理", "Deduction")}),
+    ]
+    reset = ""
+    if any(values.values()):
+        reset = (f'<a class="reset" href="{path}" title="{tr("清除筛选", "Clear filters")}" '
+                 f'aria-label="{tr("清除筛选", "Clear filters")}">'
+                 '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 2 7M4 5v6h6"/></svg></a>')
+    return f'<div class="refine" role="group" aria-label="{tr("筛选对局", "Filter matches")}">{"".join(menus)}{reset}</div>'
+
+
 def render(params, catalog, translations, prefix, fetch, *, fragment=False):
     english = prefix == "/en"
 
     def tr(zh, en):
         return en if english else zh
 
-    query = params.get("q", [""])[0][:120].strip()
-    game = params.get("game", [""])[0]
-    if game not in catalog:
+    def param(key):
+        return params.get(key, [""])[0].strip()
+
+    query = param("q")[:120]
+    category = param("category") if param("category") in CATEGORIES else ""
+    game = param("game")
+    available = {k: v for k, v in catalog.items() if not category or k in CATEGORIES[category]}
+    if game not in available:
         game = ""
+    status = param("status") if param("status") in STATES else ""
+    period = param("period") if param("period") in PERIODS else ""
+    model = param("model")[:256]
+    if period:
+        dates, after, before = {}, time.time() - PERIODS[period] * 86400, None
+    else:
+        dates, after, before = _dates(params)
+    selected = dict(game=game, status=status, period=period, model=model, category=category, **dates)
+    filters = dict(q=query, **selected)
     path = prefix + "/history"
 
-    def url(selected, page=1):
-        values = {"q": query, "game": selected, "page": page if page > 1 else ""}
+    def url(tab, page=1):
+        values = dict(filters, game=tab, page=page if page > 1 else "")
         args = urlencode({k: v for k, v in values.items() if v})
         return escape(path + ("?" + args if args else ""))
 
-    names = {g: tr(name, translations.get(name, name)) for g, name in catalog.items()}
+    names = {g: tr(name, translations.get(name, name)) for g, name in available.items()}
     terms = {
         g: " ".join(map(normalize, (g, name, translations.get(name, ""))))
         for g, name in catalog.items()
     }
-    terms["tank"] += " 钢铁防线"
-    terms["mafia"] += " 暗影议会 shadowcouncil"
-    terms["junqi"] += " 四国军棋"
-    rows = (row for g in ([game] if game else catalog) for row in fetch(g, limit=None))
-    results = search(rows, query, terms)
+    for key, aliases in (("tank", "钢铁防线"), ("mafia", "暗影议会 shadowcouncil"), ("junqi", "四国军棋")):
+        if key in terms:
+            terms[key] += " " + aliases
+    # Use only headers visible to this viewer, once per game, before paging or narrowing by model.
+    rows = [row for g in ([game] if game else available) for row in fetch(g, limit=None)]
+    models = {p for row in rows for p in row["players"] if p and p != "真人"}
+    toolbar = _toolbar(path, filters, sorted(models, key=str.casefold), english)
+    results = search(rows, query, terms, status=status, model=model, start=after, end=before)
     total = len(results)
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     requested = params.get("page", ["1"])[0]
@@ -187,7 +320,7 @@ def render(params, catalog, translations, prefix, fetch, *, fragment=False):
         for row in results[start : start + PAGE_SIZE]
     )
     if not total:
-        filtered = query or game
+        filtered = any(filters.values())
         message = (
             tr("没有找到匹配的对局", "No matches found")
             if filtered
@@ -216,8 +349,10 @@ def render(params, catalog, translations, prefix, fetch, *, fragment=False):
     title = "" if fragment else f"""<div class="tools">
       <h1>{tr("历史对局", "Match history")}</h1>
     </div>"""
+    hidden = _hidden(selected, ' form="history-query"')
     return f"""{title}
     <div id="results">
+      {hidden}{toolbar}
       <nav class="filters" aria-label="{tr("筛选游戏", "Filter by game")}">{"".join(tabs)}</nav>
       <div class="columns">
         <span role="status">{count}</span><span>{tr("参赛模型", "Models")}</span><span>{tr("对局长度", "Length")}</span>

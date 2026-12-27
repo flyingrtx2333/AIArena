@@ -446,7 +446,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         "replays",
     }
     indexable = route not in ("/games/strike", "/rooms") and not reserved.intersection(params)
-    if route == "/history" and {"q", "game", "page"}.intersection(params):
+    if route == "/history" and params:
         indexable = False
     if {"replay", "match"}.intersection(params) and not match:
         indexable = False
@@ -505,9 +505,8 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         return _watch(template, film, films, lang, discussion).encode("utf-8")
     if route == "/history":
         term = escape(params.get("q", [""])[0][:120].strip())
-        game = params.get("game", [""])[0]
-        selected = f'<input type="hidden" name="game" value="{game}">' if game in PUBLIC_GAMES else ""
-        template = template.replace('value=""', f'value="{term}"', 1).replace("<!--search-filter-->", selected)
+        template = template.replace('value=""', f'value="{term}"', 1)
+        template = template.replace('class="hub-search"', 'class="hub-search" id="history-query"', 1)
         content = history_content(lang, query, fetch)
         return template.replace("<!--history-->", content).encode("utf-8")
     if route == "/":

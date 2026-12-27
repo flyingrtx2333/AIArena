@@ -2,6 +2,9 @@
 
 import sqlite3
 import unittest
+from datetime import datetime
+from unittest.mock import patch
+from urllib.parse import urlencode
 
 from games import history_store, pages
 
@@ -84,3 +87,79 @@ class History(unittest.TestCase):
         self.assertIn("Ended", en)
         self.assertIn("Finished", en)
         self.assertNotIn("开局", en)
+
+    def test_public_and_room_model_filters_use_public_ids(self):
+        self.db.execute("""UPDATE matches SET config='{"models":{
+            "A":"provider|org/kimi-k2:free","B":"server|workbuddy_4080:qwen3:35b"}}' WHERE id=1""")
+        room = dict(id=-1, created=150, latest=2, result="won",
+                    config={"models": {"A": "真人", "B": "secret|vendor/kimi-k2:free"}})
+        rows = history_store.headers("mafia", self.db) + history_store.private_matches("mafia", [room])
+        self.assertEqual(rows[0]["players"], ["kimi-k2", "qwen3"])
+        fetch = lambda game, **kwargs: rows
+        html = pages.history_content("zh-CN", "game=mafia&model=kimi-k2", fetch)
+        self.assertIn("2 场", html)
+        self.assertEqual(html.count('name="model" value="kimi-k2" aria-current="true"'), 1)
+        self.assertNotIn('name="model" value="真人"', html)
+        for private in ("secret", "workbuddy", "provider|", "not-started"):
+            self.assertNotIn(private, html)
+        unknown = pages.history_content("zh-CN", "game=mafia&model=%22%3E%3Cimg%3E", fetch)
+        self.assertNotIn("<img>", unknown)
+        self.assertNotIn('data-model="&quot;', unknown)
+        self.assertIn("没有找到匹配的对局", unknown)
+
+    @patch("games.history.time.time", return_value=2_000_000)
+    def test_combined_filters_run_before_pagination(self, clock):
+        def row(mid, age=60, model="gpt-6", **fields):
+            return dict(id=mid, created=clock.return_value-age, game="tank", turns=1,
+                        players=[model, "gemini-4"], **fields)
+
+        rows = [row(i) for i in range(1, 17)] + [
+            row(17, status="live"), row(18, status="paused"), row(19, model="gpt-6-luna"),
+            row(20, age=86401), row(21, age=86400),
+        ]
+        calls = []
+
+        def fetch(game, *, limit):
+            calls.append((game, limit))
+            return rows if game == "tank" else []
+
+        query = "q=google&game=tank&status=finished&period=24h&model=gpt-6&category=action"
+        html = pages.history_content("en", query, fetch)
+        self.assertEqual(calls, [("tank", None)])
+        self.assertIn("17 matches", html)
+        self.assertIn('/en/history?' + query.replace("&", "&amp;") + "&amp;page=2", html)
+        self.assertNotIn('data-filter="mafia"', html)
+        second = pages.history_content("en", query + "&page=2", fetch, fragment=True)
+        self.assertEqual(second.count('class="record"'), 2)
+        self.assertIn("match=21&amp;replay", second)
+        self.assertIn('class="reset" href="/en/history"', second)
+        calls.clear()
+        paused = pages.history_content("zh-CN", "game=mafia&status=paused&category=action", fetch)
+        self.assertCountEqual(calls, [("tank", None), ("bubble", None)])
+        self.assertEqual(paused.count('class="record"'), 1)
+        self.assertIn("match=18&amp;replay", paused)
+        live = pages.history_content("zh-CN", "game=tank&status=live", fetch)
+        self.assertEqual(live.count('class="record"'), 1)
+        self.assertIn('href="/games/tank"', live)
+
+    def test_custom_dates_include_end_day_in_viewers_zone(self):
+        # The spring transition in New York makes this a 23-hour calendar day.
+        start = datetime.fromisoformat("2026-03-08T05:00:00+00:00").timestamp()
+        end = start + 23 * 3600
+        def fetch(game, **kwargs):
+            return [dict(game=game, id=i, created=t, turns=1, players=["local"])
+                    for i, t in enumerate([start-1, start, end-1, end], 1)]
+
+        def render(first, last, zone="America/New_York"):
+            query = urlencode({"game": "tank", "from": first, "to": last, "tz": zone})
+            return pages.history_content("zh-CN", query, fetch)
+
+        html = render("2026-03-08", "2026-03-08")
+        self.assertEqual(html.count('class="record"'), 2)
+        self.assertIn("match=2&amp;replay", html)
+        self.assertIn("match=3&amp;replay", html)
+        self.assertIn("tz=America%2FNew_York", html)
+        self.assertIn("3 场", render("2026-03-08", ""))
+        self.assertIn("3 场", render("2026-03-08", "2026-03-07"))
+        self.assertIn("4 场", render("2026-02-31", "nonsense"))
+        self.assertIn("tz=UTC", render("2026-03-08", "", "Not/AZone"))

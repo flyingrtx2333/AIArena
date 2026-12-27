@@ -6,6 +6,7 @@ import { mountGallery } from './hub-gallery.js'
 import { publicSnapshot } from './hub-snapshot.js'
 import { loadSummary, mountNavigation, openLeaderboard, revealCovers } from './shared/navigation.js'
 import { replayLink } from './shared/replay.js'
+import categories from './shared/game-categories.json' with { type: 'json' }
 
 const modelLogoSvg = (label) => brandSvg(matchModelBrand(label), 'model-logo')
 const byId = (id) => document.getElementById(id)
@@ -24,12 +25,6 @@ revealCovers(directory)
 
 // Filter the original links in place. Permissions, live badges and focus stay
 // on the same elements when the full summary arrives after the public preview.
-const categories = {
-  strategy: ['starorbit', 'junqi', 'tiandao', 'sanguo', 'chess'],
-  action: ['tank', 'strike', 'bubble'],
-  casual: ['tetris', 'bubble', 'tycoon'],
-  deduction: ['mafia', 'sanguo'],
-}
 const search = byId('game-search')
 const categoryButtons = [...directory.querySelectorAll('#game-categories button')]
 const empty = byId('game-empty')

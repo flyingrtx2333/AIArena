@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from games import sqlite_token_totals
+from games.model_names import model_id
 
 ROOT = Path(__file__).resolve().parents[1]
 HIGHLIGHTS = ROOT / "runs/highlights"
@@ -157,10 +158,7 @@ def recent_matches(archives, limit=12):
                     "id": m["id"],
                     "created": m["created"],
                     "turns": m["latest"],
-                    "players": [
-                        model.split("|")[-1].split("/")[-1].split(":")[-1]
-                        for model in models.values()
-                    ],
+                    "players": [model_id(model) for model in models.values()],
                 }
             )
     return sorted(rows, key=lambda row: row["created"], reverse=True)
