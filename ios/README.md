@@ -44,6 +44,15 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
+## TestFlight 1.0 (6)
+
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 的 `flyingrtx` 内部组分发原生通用弹窗更新。交付编号 `c4f1d79f-2cc9-468c-8c6c-93ec8fafa144`。Apple 回读 `BUILD-STATUS: VALID`、`INTERNAL_ONLY` 和 `IN_BETA_TESTING`，中英文内测说明与组关联均已核对。
+
+- 交付目录为 `build/TestFlight-1.0-6/`。Apple 收到 26,321,082 字节，大小和 MD5 与本地签名 IPA 一致。归档前后 151 个发布文件均与提交 `fffc558` 一致。详见 `source-commit.json`、`receipt.json`、`testflight.json` 和 `native-audit.json`。
+- iOS 26.5 的 iPhone SE 第三代模拟器通过狼人杀历史、军棋横竖屏和大厅跨游戏切换 3 项界面测试。结果见 `compact-tests.json`，截图见 `screenshots/SE/`。未在真机验收，未提交 App Store 审核。
+- iPhone 17 模拟器首次组合测试中，切换到钢铁防线后立即点击历史按钮未打开弹窗。仅将测试改为等待大厅显示所选游戏并确认按钮可点击，独立复测已通过。该改动不随安装包分发。原始结果和复测结果见 `phone-tests.json` 和 `phone-lobby-retest.json`。
+- iPhone 17 再次组合测试时，6 项界面测试全部通过，模拟器加载单元测试包失败，因此 `phone-final.json` 的整体状态为失败。单独重新构建并运行后，25 项单元测试全部通过，见 `phone-unit.json`。
+
 ## TestFlight 1.0 (5)
 
 2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发四国军棋回放与试玩更新。交付编号 `4c3cd255-59a9-4d30-8270-10514c1cc625`，Apple 回读 `BUILD-STATUS: VALID`、`INTERNAL_ONLY` 和 `IN_BETA_TESTING`。测试组和中英文说明已核对。

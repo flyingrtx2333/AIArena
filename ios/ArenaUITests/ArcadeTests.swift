@@ -454,7 +454,15 @@ final class ArcadeTests: XCTestCase {
     app.buttons["dialog-close"].tap()
     app.buttons["all-games"].tap()
     app.buttons["choose-tank"].tap()
-    app.buttons["game-history"].tap()
+    let selected = app.buttons.matching(
+      NSPredicate(format: "identifier == 'featured' AND label CONTAINS '钢铁防线'")
+    ).firstMatch
+    XCTAssertTrue(selected.waitForExistence(timeout: 6))
+    capture("TankLobby")
+    let history = app.buttons["game-history"]
+    XCTAssertTrue(history.isHittable)
+    history.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
     let top = app.buttons["history-play-19"]
     XCTAssertTrue(top.waitForExistence(timeout: 22))
     top.tap()
