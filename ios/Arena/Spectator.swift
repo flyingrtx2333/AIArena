@@ -395,7 +395,16 @@ struct CouncilNode {
         last = demo.count - 1
       } else if let match {
         last = match.turns
-        if game == .mafia { try await council() }
+        if game == .mafia {
+          if route.start == 0 && match.turns > 0 {
+            // The opening frame does not depend on the final journal's node index.
+            async let opening = fetch(0)
+            try await council()
+            _ = try await opening
+          } else {
+            try await council()
+          }
+        }
         if game == .junqi && !live { demo = FlagSample.frames(match) }
       } else {
         throw ArenaError.missing

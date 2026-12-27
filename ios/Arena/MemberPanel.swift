@@ -4,9 +4,23 @@ import SwiftUI
 struct PlayerFace: View {
   let avatar: String
   var size: CGFloat = 56
+  static func photoURL(_ avatar: String) -> URL? {
+    guard avatar.utf8.count == 39,
+      avatar.range(of: #"^custom-[0-9a-f]{32}$"#, options: .regularExpression) != nil
+    else { return nil }
+    return Hub.origin.appendingPathComponent("api/avatars/" + avatar + ".png")
+  }
   var body: some View {
     Group {
-      if avatar == "yi" {
+      if let url = Self.photoURL(avatar) {
+        AsyncImage(url: url) { phase in
+          if let image = phase.image {
+            image.resizable().scaledToFill()
+          } else {
+            Image(systemName: "person.fill").foregroundStyle(Color.dim)
+          }
+        }.frame(width: size, height: size).clipped().offset(y: -size * 0.32)
+      } else if avatar == "yi" {
         Artwork(name: "mark-yi", ext: "png").padding(12).offset(y: -size * 0.32)
       } else {
         Portrait(model: avatar, pose: 0)

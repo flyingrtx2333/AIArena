@@ -334,22 +334,6 @@ struct ParticipantFace: View {
   }
 }
 
-struct RoomFace: View {
-  let player: Field
-  var size: CGFloat = 28
-  var body: some View {
-    if !player["human"].flag {
-      ParticipantFace(model: player["model"].text, size: size)
-    } else if player["avatar"].text.isEmpty {
-      Image(systemName: player["reserved"].flag ? "person.badge.plus" : "person.fill")
-        .foregroundStyle(Color.dim).frame(width: size, height: size)
-        .background(Color.ice.opacity(0.1), in: Circle()).accessibilityHidden(true)
-    } else {
-      PlayerFace(avatar: player["avatar"].text, size: size).accessibilityHidden(true)
-    }
-  }
-}
-
 private struct ReplayLineup: View {
   let players: [String]
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -361,7 +345,11 @@ private struct ReplayLineup: View {
           ForEach(start..<min(start + count, players.count), id: \.self) { i in
             let model = players[i]
             HStack(spacing: 6) {
-              ParticipantFace(model: model, size: 33)
+              if model == "local", RoomFaces.local.indices.contains(i) {
+                PlayerFace(avatar: RoomFaces.local[i], size: 33).accessibilityHidden(true)
+              } else {
+                ParticipantFace(model: model, size: 33)
+              }
               Text(Hub.label(model)).font(.caption.weight(.medium))
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.83)
                 .fixedSize(horizontal: false, vertical: true)
@@ -480,7 +468,7 @@ struct Lobby: View {
         library.screen = 1
         searching = true
       } label: {
-        Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+        Image(systemName: "magnifyingglass").frame(width: 44, height: 44).contentShape(Rectangle())
       }
       .accessibilityLabel(tr("搜索", "Search"))
       Button {

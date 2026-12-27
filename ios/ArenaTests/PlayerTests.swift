@@ -3,6 +3,30 @@ import XCTest
 @testable import AIArena
 
 final class PlayerTests: XCTestCase {
+  @MainActor func testRoomPortraitsReservePlayersAndModels() {
+    let seats = Field([
+      "A": ["human": true, "avatar": "claude"],
+      "B": ["model": "local"],
+      "C": ["model": "mimo-v2.6-pro"],
+      "D": ["model": "local"],
+      "E": ["human": true, "reserved": true],
+      "F": ["model": "local"],
+    ] as [String: Any])
+    let portraits = RoomFaces(seats).portraits
+    XCTAssertEqual(portraits["A"], "claude")
+    XCTAssertNotEqual(portraits["B"], "claude")
+    XCTAssertEqual(portraits["C"], "mimo")
+    XCTAssertEqual(portraits["D"], "hunyuan")
+    XCTAssertNil(portraits["E"])
+    XCTAssertEqual(portraits["F"], "openai")
+    XCTAssertEqual(Set(portraits.values).count, 5)
+    let photo = "custom-" + String(repeating: "a", count: 32)
+    XCTAssertEqual(PlayerFace.photoURL(photo)?.absoluteString, "https://arena.flyingrtx.com/api/avatars/" + photo + ".png")
+    for invalid in ["custom-ab", photo + "/extra", "https://example.com/image", "mimo"] {
+      XCTAssertNil(PlayerFace.photoURL(invalid))
+    }
+  }
+
   private let replay = Replay(game: "mafia", id: 6, created: 1234, turns: 9, players: ["A", "B"])
   func testOfflineEditsPreserveIndependentClocksAndInflightSeeks() throws {
     var queue = CloudQueue()

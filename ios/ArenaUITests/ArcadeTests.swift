@@ -182,8 +182,11 @@ final class ArcadeTests: XCTestCase {
 
   @MainActor private func openCouncil(_ id: Int) -> XCUIApplication {
     let app = openApp("mafia")
-    app.buttons["搜索"].tap()
+    let search = app.buttons["搜索"]
+    XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    search.tap()
     let field = app.textFields["search"]
+    XCTAssertTrue(field.waitForExistence(timeout: 6))
     field.tap()
     field.typeText("mafia #\(id)\n")
     let match = app.buttons["replay-mafia-\(id)"]

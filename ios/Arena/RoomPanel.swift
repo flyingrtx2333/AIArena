@@ -198,10 +198,11 @@ struct RoomPanel: View {
       }
       if !waiting { play.id(id + seat) }
       if waiting || !["mafia", "sanguo"].contains(room["game"].text) {
+        let faces = RoomFaces(room["seats"])
         ForEach(room["seats"].keys, id: \.self) { key in
           let player = room["seats"][key]
           HStack {
-            RoomFace(player: player)
+            faces.face(key)
             Text(gameText(player["position"].text)).font(.caption).foregroundStyle(Color.dim)
             Text(player["name"].text).font(.subheadline.bold()).lineLimit(2)
             if key == seat { Text(tr("我", "Me")).foregroundStyle(Color.ice) }
@@ -270,6 +271,7 @@ struct RoomPanel: View {
     }
   }
   @ViewBuilder private var play: some View {
+    let faces = RoomFaces(room["seats"])
     let prompt = room["prompt"]
     let state = room["state"]
     let key = room["game"].text
@@ -301,7 +303,7 @@ struct RoomPanel: View {
       ForEach(state["players"].keys, id: \.self) { side in
         let p = state["players"][side]
         HStack {
-          RoomFace(player: room["seats"][side], size: 24)
+          faces.face(side, size: 24)
           Text(room["seats"][side]["name"].text).bold()
           Text(gameText(state["board"][p["pos"].int]["name"].text))
           Spacer()
@@ -363,7 +365,7 @@ struct RoomPanel: View {
         VStack(alignment: .leading, spacing: 3) {
           if !name.isEmpty {
             HStack(spacing: 6) {
-              RoomFace(player: room["seats"][event["seat"].text], size: 24)
+              faces.face(event["seat"].text, size: 24)
               Text(name).font(.caption.bold()).foregroundStyle(Color.ice)
             }
           }
