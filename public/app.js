@@ -2920,11 +2920,7 @@ function newGame() {
     '<label class="row">星图种子<input id="seed" type="number" min="1" max="2147483647" value="' +
     esc(draft?.seed ?? 1 + Math.floor(Math.random() * 1000000)) +
     '"></label>' +
-    (!Object.keys(status.models).length
-      ? info('请先在模型设置中添加可用模型。')
-      : Object.keys(status.models).length === 1 && status.models.local
-        ? info('本机可用 Qwen3 1.7B。可添加云模型。')
-        : '') +
+    (!Object.keys(status.models).length ? info('请先在模型设置中添加可用模型。') : '') +
     '</div><div class="setup-actions">' +
     (status.matches.some(m => m.id === status.id && !m.result) ? info('当前对局自动存档，当日结算完成后切换。') : '') +
     '<button id="startGame" data-act="start" class="primary">开始对局</button></div>'
@@ -3118,7 +3114,7 @@ function drawPanel() {
       section('操作') +
       '<p>拖动平移，滚轮或双指缩放，右键拖动旋转。点击星系深入观察。点击国徽查看战略、科技与军令。</p><p>空格播放或暂停，方向键逐日查看，F 隐藏或显示界面，Esc 关闭面板或回到全景。右下角的跟随按钮可自动追踪战事。</p>' +
       section('对局时间') +
-      '<p>星历从 2200.01.01 开始，每月 30 天，每年 12 个月。时间轴短柱表示当日交火场次，青色标出关键回合。从战报的「转折」可跳转到整局关键事件。拖动可回看已结算的战局，后台继续运行。暂停后不再派发新云端请求，已发请求仍会计费。倍速影响动画与回放，实时推进受模型推理速度限制。</p>' +
+      '<p>星历从 2200.01.01 开始，每月 30 天，每年 12 个月。时间轴短柱表示当日交火场次，青色标出关键回合。从战报的「转折」可跳转到整局关键事件。拖动时间轴可回看，后台继续运行。暂停时，已开始的推理会继续完成。倍速只影响动画与回放。</p>' +
       section('战局规则') +
       (state().ruleset >= 7 ? '<p>云端合并军令时，同一天完全相同的造舰或调动只执行一次。原始指令仍可在决策记录里查看。</p>' : '') +
       (state().ruleset >= 8 ? '<p>舰队从航道方向进场。突击包抄近射，集火优先高攻击目标，侦察绕行拉开射程，防御守距减伤，撤退在半血时返回相邻安全星系。每个交战日最多 64 步，未脱离战斗的舰艇次日从原位置继续。</p>' : '') +

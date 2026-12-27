@@ -44,7 +44,6 @@ export function createRoomTable({
   manage,
   relation = (s, me) => (s === me ? '我' : ''),
   startLabel = '开始游戏',
-  costLabel = '对局',
   invitationText = (next) => english ? 'play ' + t(next.title) : '参加 ' + next.title,
 }) {
   const url = localPath('/games/' + game)
@@ -97,7 +96,6 @@ export function createRoomTable({
       return
     }
     const players = Object.values(people)
-    const cloud = players.filter((p) => !p.human && p.model !== 'local').length
     const disabled = data.owner && Object.values(data.models).some((k) => !Object.hasOwn(data.options, k))
     const waiting = players.some((p) => p.human && !p.ready)
     const pending = players.some((p) => p.reserved)
@@ -113,7 +111,6 @@ export function createRoomTable({
       }
       <div class="chairs">${sides.map(seatRow).join('')}</div>
       <input hidden readonly aria-label="邀请链接" id="room-link">
-      ${cloud ? `<p>${cloud} 位云端 AI · ${costLabel}会产生 API 费用</p>` : ''}
       <button id="room-go" class="primary-action" data-room="${data.owner ? 'start' : 'ready'}" ${data.owner && (waiting || disabled) ? 'disabled' : ''}>${data.owner ? title : people[data.me].ready ? '取消准备' : '准备'}</button>`
   }
   async function apply(next) {

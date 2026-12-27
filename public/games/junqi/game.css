@@ -1103,10 +1103,6 @@ aside button:enabled:active {
   border-radius: 8px;
   font: 700 13px/23px var(--font);
 }
-#cost {
-  font-size: 14px;
-  line-height: 1.6;
-}
 #log .walk,
 #log .attack {
   background: #0d8562;
@@ -1267,9 +1263,9 @@ dialog .line {
   margin-left: auto;
   font-size: 20px;
 }
-#new-modal .line,
-#cost {
+#new-modal .line {
   color: var(--muted);
+  flex-wrap: wrap;
 }
 #seed {
   max-width: 130px;
@@ -2404,12 +2400,6 @@ body[data-mode='watch'] #log {
 }
 #picks button {
   gap: 14px;
-}
-#new-modal .line {
-  flex-wrap: wrap;
-}
-#new-modal #cost {
-  color: #bdcde6;
 }
 #new-error:not(:empty) {
   padding-top: 8px;

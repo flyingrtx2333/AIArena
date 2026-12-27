@@ -321,14 +321,7 @@ function render() {
   }
   const reason = st.result?.split(' · ')[1]
   $('hint').textContent = !human
-    ? status.error ||
-      (following &&
-      !status.running &&
-      !current.result &&
-      !status.spectator &&
-      Object.values(current.config.models).some((m) => m !== 'local')
-        ? '使用云模型开局或继续会产生 API 费用'
-        : '')
+    ? status.error || ''
     : st.result
       ? reason || '对方两军已出局'
       : hint ||
@@ -997,9 +990,6 @@ function picks() {
     })
     .join('')
   stage.preview($('picks'))
-  $('cost').textContent = Object.values(choices).some((m) => m !== 'local')
-    ? '每个云模型席位布阵时调用一次，之后按步调用，可能产生 API 费用。'
-    : '全部使用本地电脑'
 }
 $('btn-new').onclick = () =>
   guard(async () => {

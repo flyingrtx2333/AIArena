@@ -30,7 +30,6 @@ export function createTable(options) {
     game: 'junqi',
     relation,
     startLabel: '开始布阵',
-    costLabel: '布阵和行军',
     invitationText: (next, people) => {
       const host = sides.find((s) => people[s].host)
       return (relative(host, next.seat) === 'C' ? '并肩作战' : '对战') + ' · 南北对东西'
