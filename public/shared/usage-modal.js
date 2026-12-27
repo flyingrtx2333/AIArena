@@ -13,9 +13,43 @@ function fmtSec(n) {
   return v >= 10 ? `${v.toFixed(1)}s` : `${v.toFixed(2)}s`
 }
 
+const PROVIDER_LABELS = {
+  flyingrtx: 'FlyingRTX',
+  tencent: '腾讯云 TokenHub · 境内',
+  'tencent-intl': '腾讯云 TokenHub · 新加坡',
+  tokenhub: 'TokenHub.com',
+  bailian: '阿里百炼 · 北京',
+  'bailian-intl': '阿里百炼 · 新加坡',
+  openai: 'OpenAI',
+  deepseek: 'DeepSeek',
+  gemini: 'Google AI Studio',
+  openrouter: 'OpenRouter',
+  anthropic: 'Anthropic',
+  siliconflow: '硅基流动',
+  zhipu: '智谱 GLM',
+  volcengine: '火山方舟',
+  nvidia: 'NVIDIA',
+}
+
 function modelLabel(models, key) {
   if (!key || key === 'local') return '本地启发式'
   return models?.[key] || key.split('|').pop()
+}
+
+function providerLabel(models, key) {
+  if (!key || key === 'local') return ''
+  const raw = String(key)
+  const bar = raw.indexOf('|')
+  if (bar <= 0) return ''
+  const provider = raw.slice(0, bar)
+  const rawModel = raw.slice(bar + 1)
+  const full = String(models?.[key] || '')
+  const base = full.includes(' / ') ? full.split(' / ')[0] : PROVIDER_LABELS[provider] || provider
+  if (provider === 'flyingrtx' && rawModel.includes(':')) {
+    const source = rawModel.slice(0, rawModel.indexOf(':'))
+    return source ? `${base} · ${source}` : base
+  }
+  return base
 }
 
 function priceList(models, calls) {
@@ -26,7 +60,8 @@ function priceList(models, calls) {
     const id = key + '|' + JSON.stringify(rate)
     if (rows.has(id)) return
     const name = escHtml(shortModelName(modelLabel(models, key)))
-    const label = `<td title="${escHtml(key)}">${name}</td>`
+    const provider = providerLabel(models, key)
+    const label = `<td title="${escHtml(key)}">${name}${provider ? `<small class="um-provider">${escHtml(provider)}</small>` : ''}</td>`
     if (!rate) {
       rows.set(id, `<tr>${label}<td colspan="5">${key.startsWith('openrouter|') ? '按回执计费' : '暂无单价'}</td></tr>`)
       return
@@ -192,10 +227,14 @@ function table(rows,{ history, calls, active, failure, unit, expanded }) {
     </tr></thead>
     <tbody>${rows.map((r,i) => {
       const details = expanded != null && expanded === (calls ? r.seq : r.turn)
-      const id = history ? `<strong>#${r.turn}</strong>${r.turn === active ? '<small>当前</small>' : ''}<span>${r.latest} ${unit}</span>`
-        : `${calls ? `<small>#${r.turn}</small>` : ''}
+      const id = history
+        ? `<strong>#${r.turn}</strong>${r.turn === active ? '<small>当前</small>' : ''}<span>${r.latest} ${unit}</span>`
+        : `${calls ? `<small class="um-turn">#${r.turn}</small>` : ''}
           ${r.model === 'local' ? '' : modelLogoSvg(r.full)}
-          <strong>${escHtml(r.name)}</strong><span class="${!calls && r.name === r.seat ? 'um-model-id' : ''}">${escHtml(shortModelName(r.full))}</span>`
+          <span class="um-identity-text">
+            <span class="um-identity-main"><strong>${escHtml(r.name)}</strong><span class="um-model-name${!calls && r.name === r.seat ? ' um-model-id' : ''}">${escHtml(shortModelName(r.full))}</span></span>
+            ${r.provider ? `<small class="um-provider">${escHtml(r.provider)}</small>` : ''}
+          </span>`
       const status = calls ? (r.failed ? `<em>${r.retry ? '重试失败' : failure}</em>` : r.retry ? '重试成功' : '成功')
         : fmtNum(r.count) + (r.failed ? ` <em title="${failure} ${r.failed} 次">(${r.failed} 异常)</em>` : '')
       const note = r.cost && [costNote(r.cost), billingNote(r.cost)].filter(Boolean).join(' · ')
@@ -262,6 +301,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     function identify(r,i) {
       r.name = all ? '#' + r.turn : match?.names?.[r.seat] || r.seat
       r.full = all ? r.name : modelLabel(models,r.model)
+      r.provider = all ? '' : providerLabel(models,r.model)
       if (r.name === r.seat) {
         const brand = BRAND_META[matchModelBrand(r.full)]?.label
         r.legend = r.name + ' · ' + (brand || (r.model === 'local' ? '本地' : shortModelName(r.full)))
@@ -376,7 +416,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     root.querySelectorAll('[data-row]').forEach(node => node.onclick = () => {
       const row = visible[node.dataset.row]
       if (!showCalls && !all) {
-        drill({ model:row.model,seat:row.seat,label:row.name+' · '+shortModelName(row.full) })
+        drill({ model:row.model,seat:row.seat,label:row.name+' · '+shortModelName(row.full)+(row.provider ? ' ('+row.provider+')' : '') })
       } else {
         const id = showCalls ? row.seq : row.turn
         expanded = expanded === id ? null : id

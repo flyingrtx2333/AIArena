@@ -2347,12 +2347,46 @@ select.ar-input {
   gap: 8px;
   align-items: center;
   max-width: clamp(180px,25vw,295px);
-  height: var(--um-row);
+  min-height: var(--um-row);
+  padding-block: 5px;
   color: inherit;
   text-align: left;
   width: 100%;
 }
 .um-identity span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.um-identity-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  flex: 1;
+  gap: 1px;
+}
+.um-identity-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.25;
+}
+.um-identity-main strong { color: var(--um-ink); font-size: 13px; flex: none; }
+.um-identity .um-model-name {
+  font-size: 12px;
+  color: var(--um-quiet);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.um-provider {
+  display: block;
+  font-size: 11px;
+  line-height: 1.25;
+  color: color-mix(in srgb, var(--um-quiet) 80%, transparent);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.um-turn { flex: none; }
 .um-identity .model-logo { height: 17px; width: 17px; flex: none; }
 .um-identity .um-icon { width: 13px; color: var(--um-quiet); margin-left: auto; opacity: 0; }
 .um-identity:is(:focus-visible,[aria-expanded=true]) .um-icon,.um-item:hover .um-icon { opacity: 1; }
@@ -2368,6 +2402,7 @@ select.ar-input {
 .um-prices .um-table-wrap { overflow-x: auto; }
 .um-prices .um-table :is(td,th):nth-child(2) { text-align: left; }
 .um-prices .um-table td:first-child { white-space: normal; overflow-wrap: anywhere; max-width: 260px; min-width: 135px; }
+.um-prices .um-table td:first-child .um-provider { margin-top: 2px; white-space: normal; }
 .um-prices summary,.um-section-title { padding: 14px 0; color: var(--um-quiet); }
 .um-prices summary { cursor: pointer; }
 .um-prices details { font-size: 12px; color: var(--um-quiet); line-height: 1.8; }
@@ -2424,9 +2459,11 @@ select.ar-input {
   .um-tools > button:has(em) .um-icon { color: #eabd81; }
   .um-tools > button { min-width: 30px; justify-content: end; }
   .um-tabs { gap: 15px; }
-  .um-cache,.um-meter,.um-identity span:not(.um-model-id) { display: none; }
+  .um-cache,.um-meter,.um-identity > span:not(.um-identity-text),.um-identity .um-model-name:not(.um-model-id) { display: none; }
   .um-identity .um-model-id { font-size: 11px; }
+  .um-identity-main strong { flex: 0 1 auto; font-size: 12px; }
   .um-identity:has(.um-model-id) strong { flex: none; }
+  .um-provider { font-size: 10px; }
   .um-table :is(th,td) { font-size: 12px; padding-inline: 4px; }
   .um-usage > div { justify-content: end; }
   #shared-usage-modal .um-identity { gap: 4px; max-width: 130px; }

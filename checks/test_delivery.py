@@ -44,6 +44,14 @@ class Summary(unittest.TestCase):
                 other.close()
 
 
+class BrowserDialogs(unittest.TestCase):
+    def test_pages_use_site_dialogs(self):
+        native = re.compile(r"\b(?:alert|confirm|prompt)\s*(?:\?\.)?\s*\(")
+        for source in assets.ROOT.rglob("*"):
+            if source.suffix in {".js", ".html"} and not source.name.endswith(".min.js"):
+                self.assertIsNone(native.search(source.read_text(encoding="utf-8")), str(source))
+
+
 class Hints(unittest.TestCase):
     def render(self, query="", **options):
         def fetch(game, **filters):
