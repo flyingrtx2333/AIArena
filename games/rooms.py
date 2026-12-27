@@ -144,6 +144,7 @@ def _unready(room):
 
 
 def _lobby(room):
+    room.pop("junqi_reaction", None)
     room.pop("matchTag", None)
     room.pop("model_changes", None)
     room.pop("again", None)
@@ -185,11 +186,22 @@ def _enable_council(room, state):
     council.forum.enable(state, _desk(room), room["members"])
 
 
-def _settle(room):
+def _settle(room, *, performance=None):
     """Resolve complete simultaneous decisions atomically. Never fill in a missing human."""
     game = GAMES[room["game"]]
     while room["phase"] == "playing" and not _tasks(room):
-        state = game.resolve(room["state"], room["answers"])
+        if (game is junqi and room["state"]["phase"] == "play" and (
+                performance is not None or
+                (room.get("models") and any("|" in m for m in _desk(room).values())))):
+            if performance is None:
+                # Keep this move sealed until the worker returns. Replays then
+                # contain one immutable frame, including the last move of a game.
+                room["junqi_reaction"] = True
+                return
+            room.pop("junqi_reaction", None)
+            state = game.resolve(room["state"], room["answers"], performance=performance)
+        else:
+            state = game.resolve(room["state"], room["answers"])
         # Upgrade existing tables only at a decision boundary, so partially
         # submitted legacy actions are always settled with their original rules.
         if game is council:
@@ -510,7 +522,7 @@ class Rooms:
         if (
             rid not in self.workers
             and not room["paused"]
-            and (room.get("listen_until") or any(t[0] not in room["members"] for t in _tasks(room).values()))
+            and (room.get("junqi_reaction") or room.get("listen_until") or any(t[0] not in room["members"] for t in _tasks(room).values()))
         ):
             self.workers.add(rid)
             threading.Thread(target=self._run, args=(rid,), daemon=True).start()
@@ -757,6 +769,31 @@ class Rooms:
             _settle(latest)
             self._save(latest)
 
+    def _junqi_reaction(self, room):
+        rid = room["id"]
+        models = _desk(room)
+
+        def current():
+            with self.lock:
+                latest = self._load(rid)
+                return bool(latest and latest["ticket"] == room["ticket"]
+                            and not latest["paused"] and _desk(latest) == models)
+
+        allowed = _models(room)
+        active = {s: m for s, m in models.items() if m in allowed}
+        performance, calls = junqi.reactions(room["state"], room["answers"], active, current)
+        if self.meter:
+            for s, entry in calls:
+                self.meter("junqi", models[s], entry)
+        with self.lock:
+            latest = self._load(rid)
+            if (latest and latest["ticket"] == room["ticket"]
+                    and latest.get("junqi_reaction")):
+                if _desk(latest) != models:
+                    performance = (models, {"lines": [], "updates": {}})
+                _settle(latest, performance=performance)
+                self._save(latest)
+
     def _run(self, rid):
         """One writer per table. Polls and player submissions never wait for model I/O."""
         room = None
@@ -773,6 +810,7 @@ class Rooms:
                         ),
                         None,
                     )
+                    reacting = room and room.get("junqi_reaction") and not room["paused"]
                     if not job and room and room.get("listen_until") and not room["paused"]:
                         if time.time() >= room["listen_until"]:
                             room.pop("listen_until")
@@ -782,7 +820,7 @@ class Rooms:
                             _settle(room)
                             self._save(room)
                             continue
-                    elif not job:
+                    elif not job and not reacting:
                         self.workers.discard(rid)
                         return
                     if job:
@@ -790,6 +828,9 @@ class Rooms:
                         models = _desk(room)
                         game = GAMES[room["game"]]
                         model = models[task[0]]
+                if reacting:
+                    self._junqi_reaction(room)
+                    continue
                 if not job:
                     time.sleep(.1)
                     continue
@@ -833,6 +874,8 @@ class Rooms:
                     latest["answers"][slot] = answer
                     _settle(latest)
                     if assisted:
+                        if latest.get("junqi_reaction"):
+                            _settle(latest, performance=(models, {"lines": [], "updates": {}}))
                         latest["state"]["log"][0]["assisted"] = True
                     self._save(latest)
         except Exception as exc:  # noqa: BLE001 - pause on any adapter failure

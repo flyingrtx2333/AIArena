@@ -95,6 +95,14 @@ def compact(payload, by_piece=False):
                 for tag in extra[0]
             )
         routes = payload.get("核对", [])
+        if "工兵核算（编号）" in payload:
+            # The grouped table above carries the exact number of interceptors.
+            labels = labels.replace("至多同灭、工兵碰非雷至多同灭", "必损非雷")
+            labels = labels.replace(
+                "可被反击、工兵落点受攻，可能没轮到拆雷就丢了", "工兵受攻"
+            )
+        labels = labels.replace("若遭大子反吃，本军可能无法换回", "有反击且接应不足")
+        labels = labels.replace("可被反击、可能炸弹反击", "疑炸反击")
         if by_piece:
             groups.setdefault(routes[number - 1].split(">")[0], []).append(
                 f"{number}={dst}" + labels
@@ -424,8 +432,8 @@ def briefing(
     else:
         system += (
             "只回JSON，勿加其他字段。move整数编号（不是格号），tactic是独立的棋评栏，24字内不报军衔格号或战果。"
-            'plan私有目标和变招，限40字。mind是私有字符串数组，如["心情 不服","记 关键事件"]，不要套对象，'
-            "键性格/心情/信心/压力/对家信任/承诺/南/西/北/东覆盖自我和各席判断，记为追加。被嘲、获救、翻车可记人情或情绪转折。只写变化，无则[]。"
+            'plan私有目标和变招，限40字。mind是私有字符串数组如["记 关键证据"]，只写变化，无则[]。'
+            "可按南/西/北/东更新对各席判断，记为追加。"
             "可用mind标暗子，如'标 35 军长/司令'或'标 35 清除'，用走前格号，最多三候选，随子移动。以战果修正猜测。"
             + (
                 "route写选中编号所属的棋子名、起点、大于号、终点，如军长1>7。"
@@ -523,10 +531,95 @@ def briefing(
             if pos.direct_raiders
             else "若不能抢先夺旗，注意铁路预警：一旦工兵突入就没有补救手段。"
         )
-    if pos.intruders or pos.ally_intruders:
+    if analysis.no_interception(pos):
+        system += "本军真旗相邻已被贴住，已核实本手没有子能打到来敌，也不能直接试旗。贴身无法垫子封堵。若对方不知道旗位，考虑隐蔽意图、让对家接应或反击；勿再枚举救旗。"
+    elif pos.intruders or pos.ally_intruders:
         system += "旗旁已有敌子，下次对方就能夺旗，评估确定拦截与冒险的区别。"
     if view.get("advisor"):
         system += "棋盘、可达性和候选已由裁判穷举。只深入计算本手最关键的分歧，比较后就决策，不循环枚举或重述题面。"
+    if grouped and view.get("advisor") and not cue:
+        safe, doomed, exposed, traps = [], [], {}, {}
+        for number, (a, b, _) in enumerate(menu.values(), 1):
+            if board[a][1:] != "工兵" or b in g.HQ:
+                continue
+            if board[b]:
+                if "地雷" not in pos.enemy.get(b, ()):
+                    doomed.append(number)
+            elif analysis.scout_trap(pos, a, b):
+                traps[number] = a + 1
+            elif hits := pos.counters[a, b]:
+                exposed[number] = len(hits)
+            else:
+                safe.append(number)
+        if doomed or exposed or traps:
+            payload["工兵核算（编号）"] = {
+                **({"敌封唯一退路就被困，编号:出口": traps} if traps else {}),
+                "必损，撞非雷不能占格": doomed,
+                "空走没拆雷，对手先动可截杀，编号:反击源数": exposed,
+                "无直接反击的空走": safe,
+            }
+            system += "工兵不能打赢任何移动子。不能救旗、兑关键子或立即争旗时，不把工兵送上去试探。先排除必损和多人能截杀的格。"
+        system += "雷只可能在各军末两排未动格，前四排绝非雷。空走不能侦察或排雷。不要依赖被吃的棋继续开路。"
+        trail = {
+            str(board[x][1:]) + str(x + 1): [i + 1 for i in (*t, x)]
+            for x, t in pos.trails.items()
+            if len(t) >= 2 and x in pos.legal and len({*t, x}) <= len(t)
+        }
+        if trail:
+            payload["已折返的同一子"] = trail
+            system += "同一子已兜圈。没有具体拦截目标不要继续兜圈，考虑给主力腾出铁路或转到能产生新威胁的格。计划写明下一手能打哪里。"
+    if grouped and view.get("advisor") and not correction and not cue:
+        # Lead with concrete decisions. The complete map and ID table remain searchable.
+        report = payload["战局研判"]
+        options = comparisons(report, pos, menu)
+        if options:
+            lead = {"目标": payload.get("上轮私有计划") or "争夺先手"}
+            if any(not entry["alive"] for entry in view["players"].values()):
+                order = [(g.SEATS.index(seat) + i) % 4 for i in range(4)]
+                living = [
+                    g.SEATS[i] for i in order if view["players"][g.SEATS[i]]["alive"]
+                ]
+                advantage = sum(s in pos.friends for s in living)
+                lead["残局行动顺序，从我开始"] = [g.NAMES[s] for s in living]
+                if len(living) == 3:
+                    system += (
+                        "你们二打一，留意两次连续出手的窗口。分别施压迫其顾此失彼。拖到和棋会浪费人数优势，别和队友挤在自家阵地。"
+                        if advantage == 2
+                        else "你现在一打二，队友已出局，敌人连动两次。争取各个击破或守和，不要再为已出局的队友让路。"
+                    )
+                if (
+                    view["quiet"] >= 8
+                    and not (
+                        pos.intruders or pos.ally_intruders or pos.raiders or pos.retake
+                    )
+                    and (lines := analysis.approach(pos, ids))
+                ):
+                    lead["接近对手[首手编号,子,静态逐手格,目标,第一步反击源]"] = lines
+                    system += "这是其他人不动时的接触路线，后续风险每手重查。比较能落实的进攻与被动调兵，计划写明下一手落点。"
+            if "上手执行追踪" in report:
+                lead["变化"] = report.pop("上手执行追踪")
+            # Goals are fallible. A named piece may have moved since the note.
+            moved = {
+                board[x][1:] + str(a + 1): x + 1
+                for x, trace in pos.trails.items()
+                for a in trace
+                if a != x
+                and not board[a]
+                and (board[x][1:] + str(a + 1))
+                in (lead["目标"] + str(payload.get("私人笔记", "")))
+            }
+            if moved:
+                lead["旧格已空，同一子的现格"] = moved
+            if view["quiet"] >= 10 and not (pos.intruders or pos.ally_intruders):
+                lead["连续未交战"] = view["quiet"]
+                system += "已多轮未交战。进营或调兵需有下手能兑现的具体进攻、让路或拦截；没有就比较有接应的突破。不要重复上轮计划。"
+            if "工兵核算（编号）" in payload:
+                lead["工兵核算（编号）"] = payload["工兵核算（编号）"]
+            if payload.get("上轮私有计划"):
+                payload.pop("上轮私有计划")
+            payload = {**lead, "重点对照（备选，非指令）": options, **payload}
+        for key in ("地形", "行动列", "全部合法行动"):
+            payload[key] = payload.pop(key)
     if view.get("by_piece"):
         # Keep every legal option. Present the branch comparison before the
         # full reachability map so this route needn't enumerate the map again.

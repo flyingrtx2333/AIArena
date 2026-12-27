@@ -58,6 +58,16 @@ def settings_for(model, *, correction=False):
     return dict(opts, mode=mode, effort=effort, budget=budget)
 
 
+def transport_options(model, opts):
+    if (
+        opts["mode"] == "off"
+        and model.startswith("flyingrtx|workbuddy_")
+        and ":deepseek-v4" in model
+    ):
+        return dict(opts, preserve_effort_on_busy=True)
+    return opts
+
+
 def effort_for(model, opts=None):
     if model == "local":
         return "local"
@@ -66,39 +76,64 @@ def effort_for(model, opts=None):
     return connections.reasoning_level(provider, name, opts)
 
 
-def turn_settings(model, pos, correction):
-    opts = settings_for(model, correction=correction)
-    # WorkBuddy Flash can spend three minutes enumerating quiet rail moves.
-    # Still reason on routine turns. Keep the full budget, and restore medium
-    # for flag races, defensive emergencies and pivotal mine decisions.
-    if not (
-        model.startswith("flyingrtx|workbuddy_")
-        and ":deepseek-v4" in model
-        and opts["mode"] == "auto"
-        and opts["effort"] == "medium"
-        and not correction
-    ):
-        return opts
+def critical(pos):
+    """A real race needs thought even if the first candidate looks quiet."""
     if (
+        analysis.no_interception(pos)
+        and not pos.ally_intruders
+        and not pos.ally_gates
+        and not any(b in pos.enemy or b in pos.gates for _, b in pos.scores)
+    ):
+        # The flag cannot move and there is no capture of any kind. Explicit
+        # requests to deepen and manual provider settings still take precedence.
+        return False
+    return bool(
         pos.intruders
         or pos.ally_intruders
-        or pos.raiders
         or pos.retake
+        or pos.direct_raiders
         or pos.ally_gates
         or pos.blocked_pairs
         or any(len(line) == 5 and line[-1] for line in analysis.gates(pos))
-    ):
-        return opts
-    if any(
-        b in pos.targets
-        or b in pos.gates
-        or (
-            "地雷" in pos.enemy.get(b, ())
-            and pos.board[a][1:] in ("工兵", "司令", "军长", "师长")
+        or any(
+            b in pos.targets
+            or analysis.flag_window(pos, a, b)
+            or (
+                pos.enemy.get(b) == ("地雷",)
+                and pos.board[a][1:] in ("工兵", "司令", "军长", "师长")
+            )
+            for a, b in pos.scores
         )
-        for a, b in pos.scores
+    )
+
+
+def committed_risk(pos, a, b):
+    # Most long railway menus contain some terrible moves. Charge for
+    # deliberation on an actual commitment, not every hypothetical blunder.
+    rank = pos.board[a][1:]
+    return bool(
+        b in pos.gates
+        or "地雷" in pos.enemy.get(b, ())
+        or (rank in ("司令", "军长") and (b in pos.enemy or pos.counters[a, b]))
+    )
+
+
+def turn_settings(model, pos, correction):
+    opts = settings_for(model, correction=correction)
+    if correction or opts.get("effort") != "medium":
+        return opts
+    platform, name = model.split("|", 1)
+    if not name.startswith(("gpt-6", "gemini-3", "bytedance-seed/seed-2")) and not (
+        model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in name
     ):
         return opts
+    profile = connections.settings(platform, name)
+    if (profile["mode"], profile.get("effort")) != ("auto", "low") or critical(pos):
+        return opts
+    # Low effort still triggers unbounded enumeration on WorkBuddy Flash.
+    # A risk review or a player request can always reopen full deliberation.
+    if model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in model:
+        return dict(opts, mode="off", effort="low")
     return dict(opts, effort="low")
 
 
@@ -216,6 +251,22 @@ def accumulate(row, usage):
             row[key] = (row.get(key) or 0) + value
 
 
+def temporary_outage(exc):
+    return isinstance(exc, connections.PlatformError) and (
+        exc.status == 503
+        or (
+            exc.category == "stream_error"
+            and bool(
+                re.search(
+                    r"unavailable|not available|no available|暂不可用",
+                    str(exc),
+                    re.IGNORECASE,
+                )
+            )
+        )
+    )
+
+
 def failure_kind(exc):
     """Only a small controlled category may leave the provider boundary."""
     if isinstance(exc, connections.EmptyReply):
@@ -247,8 +298,17 @@ def consult(position, menu, command, messages, row):
         review = tools.risk_check(position, menu, list(menu)[move - 1])
         row["draft"] = move
         src, dst, _ = list(menu.values())[move - 1]
+        if position.view.get("fast") and committed_risk(position, src, dst):
+            row["deepen"] = True
+            if not review and not replies:
+                review = {
+                    "暂选": [move],
+                    "原选后果": tools.preview(position, src, dst),
+                    "复核": "涉及主力、雷或本部。比较实际收益与最坏反击后定案。",
+                }
         if (
-            position.view.get("coded")
+            position.view.get("preplay")
+            and position.view.get("coded")
             and dst in position.enemy
             and dst not in position.targets
             and orders.clean(command.get("speech"), 64)
@@ -269,7 +329,8 @@ def consult(position, menu, command, messages, row):
                 "可用战果": table.outcomes(position, src, dst),
             }
         if (
-            dst in position.targets
+            position.view.get("preplay")
+            and dst in position.targets
             and dst not in position.confirmed
             and "speech" in command
             and not all(isinstance(command.get(k), dict) for k in ("hit", "miss"))
@@ -303,7 +364,22 @@ def consult(position, menu, command, messages, row):
             or ("战果反应" if "演出核对" in review else "攻防比较")
         )
         row["tools"].append("复核")
-    return tools.finish(messages, replies, review, coded=position.view.get("coded"))
+    proposal = None
+    if (
+        position.view.get("by_piece")
+        and row.get("draft")
+        and orders.matches(command, position.view["routes"][move - 1])
+    ):
+        # The second request has no conversation state at the provider.
+        # Retain the tactical choice, never pass private drafts to other seats.
+        proposal = {
+            "move": move,
+            "route": position.view["routes"][move - 1],
+            "plan": orders.clean(command.get("plan"), 60),
+        }
+    return tools.finish(
+        messages, replies, review, coded=position.view.get("coded"), proposal=proposal
+    )
 
 
 def board_caption(src, dst, pos):
@@ -376,6 +452,12 @@ def decide_turn(
                 on_effort(seat, effort)
             budget = opts["budget"]
             context = table.context(view) if banter and not correction else None
+            view["preplay"] = bool(context)
+            view["fast"] = (
+                effort == "off"
+                and view["by_piece"]
+                and connections.settings(platform, name)["mode"] == "auto"
+            )
             probes = {
                 b
                 for _, b, _ in menu.values()
@@ -406,7 +488,7 @@ def decide_turn(
                     name,
                     "",
                     budget,
-                    opts,
+                    transport_options(model, opts),
                     preview if publish else None,
                     messages=messages,
                     **orders.format_for(
@@ -454,6 +536,30 @@ def decide_turn(
                     if command and not attempt and not correction:
                         followup = consult(position, menu, command, messages, row)
                         if followup:
+                            if (
+                                view["by_piece"]
+                                and effort == "medium"
+                                and connections.settings(platform, name)["mode"]
+                                == "auto"
+                                and row.get("draft")
+                                and "深算" not in row.get("tools", ())
+                            ):
+                                # The player has already deliberated. Let the
+                                # same player apply the newly computed evidence
+                                # without starting another full board search.
+                                opts = dict(opts, mode="off")
+                                effort = effort_for(model, opts)
+                                if on_effort:
+                                    on_effort(seat, effort)
+                            elif (
+                                row.get("deepen")
+                                or "深算" in row.get("tools", ())
+                                or (row.get("review") and not view["fast"])
+                            ):
+                                opts = settings_for(model)
+                                effort = effort_for(model, opts)
+                                if on_effort:
+                                    on_effort(seat, effort)
                             messages = followup
                             continue
                     key, comment, line, plan = orders.choice(
@@ -464,7 +570,8 @@ def decide_turn(
                     if not orders.matches(command, view["routes"][number - 1]):
                         raise ValueError("棋子与行动不符")
                     row["audit"] = {
-                        "version": 2,
+                        "version": 3,
+                        "critical": critical(position),
                         "chosen": number,
                         "route": view["routes"][number - 1],
                         "draft": row.get("draft"),
@@ -474,7 +581,9 @@ def decide_turn(
                         "attempts": attempts,
                         "target": position.enemy.get(menu[key][1], ()),
                         "alerts": analysis.alerts(position, *menu[key][:2]),
-                        "effort": effort,
+                        "effort": "medium"
+                        if any(x["effort"] == "medium" for x in attempts)
+                        else effort,
                         "budget": budget,
                     }
                 except ValueError:
@@ -506,7 +615,11 @@ def decide_turn(
             if extra := getattr(exc, "usage", None):
                 accumulate(row, extra)
             row.setdefault("failure_kind", failure_kind(exc))
-            row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
+            if temporary_outage(exc):
+                row["backoff"] = 2
+                row["failed"] = "模型通道暂不可用"
+            else:
+                row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
             src, dst = position.best()
             note = position.notes[src, dst]
     elif not row["forced"]:
@@ -542,7 +655,9 @@ def decide_turn(
             "seat": seat,
             "model": model,
             "turn": state["turn"] + 1,
-            "effort": "forced" if row["forced"] else effort,
+            "effort": "forced"
+            if row["forced"]
+            else row.get("audit", {}).get("effort", effort),
             "source": "model" if comment else "fallback" if row["failed"] else "board",
             "text": summary,
         },

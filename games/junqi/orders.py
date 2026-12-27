@@ -137,7 +137,6 @@ def format_for(
     else:
         props = {
             "formation": string,
-            "listen": _reaction_schema(),
             "mirror": {"type": "boolean"},
             "swaps": {
                 "type": "array",

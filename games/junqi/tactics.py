@@ -135,6 +135,16 @@ class Position:
         self.recent = [(a, b) for _, a, b, _ in reversed(history)] or [
             (e["path"][0], e["path"][-1]) for e in view["log"] if e["seat"] == seat
         ]
+        # Trace surviving individuals across intervening turns by other pieces.
+        # Two officers of the same rank do not inherit one another's route.
+        self.trails = {}
+        for _, side, a, b, other, result, *_ in view.get("journal", ())[-36:]:
+            if other == seat and result != "失利":
+                self.trails.pop(b, None)
+            if side == seat:
+                trace = self.trails.pop(a, ())
+                if result in ("行军", "攻克"):
+                    self.trails[b] = (*trace[-5:], a) if result == "行军" else ()
         self.counters = {}
         self.loops = set()
         self.withdrawals = set()
@@ -484,7 +494,8 @@ class Position:
             if can_displace(tuple(self.enemy[i]), rank)
         )
         repeated = not target and (
-            (dst, src) in self.recent[:2]
+            dst in self.trails.get(src, ())
+            or (dst, src) in self.recent[:2]
             or (src, dst) in self.recent
             or sum(dst == b for _, b in self.recent) >= 2
         )
@@ -527,7 +538,11 @@ class Position:
         dist = distance(dst, goal)
         advance = distance(src, goal) - dist
         score = min(5, advance) * 2.6 - 1.35 * dist
-        note = "逼近大本营"
+        note = (
+            "逼近大本营"
+            if advance > 0 and home(dst) not in self.friends
+            else "调整阵位"
+        )
         doorway = dst in self.gates
         if doorway:
             score += 60 if not counters else 33

@@ -65,7 +65,7 @@ class HumanTable(unittest.TestCase):
             self.play("move", turn=0, move=forged)
         self.assertEqual(self.state()["turn"], 0)
 
-    def test_room_model_can_react_silently_in_one_move_call(self):
+    def test_room_model_cannot_publish_a_premove_emotion(self):
         st = self.state()
         self.enterContext(
             patch("connections.settings", return_value=connections.options())
@@ -79,9 +79,7 @@ class HumanTable(unittest.TestCase):
             self.assertNotIn("miss", schema["properties"])
             self.assertNotIn("hit", schema["properties"])
         visible = room.view(room.resolve(st, {"A": answer}), "B")
-        self.assertEqual(
-            visible["log"][0]["report"], {"expression": "wink", "intensity": 0.82}
-        )
+        self.assertNotIn("report", visible["log"][0])
         self.assertEqual(visible["chat"], [])
         self.assertNotIn("私下部署", str(visible))
 
@@ -89,7 +87,7 @@ class HumanTable(unittest.TestCase):
 class Headquarters(unittest.TestCase):
     local = dict.fromkeys("ABCD", "local")
 
-    def test_probe_uses_one_call_and_only_plays_the_landed_branch(self):
+    def test_probe_model_sees_only_result_after_sealed_decision(self):
         self.enterContext(
             patch("connections.settings", return_value=connections.options())
         )
@@ -129,8 +127,17 @@ class Headquarters(unittest.TestCase):
             options = chat.call_args.kwargs
             prompts.append(options["messages"])
             schema = options["response_format"]["json_schema"]["schema"]
-            self.assertTrue({"hit", "miss"} <= set(schema["required"]))
-            nxt = room.resolve(st, {"A": json.loads(json.dumps(answer))})
+            self.assertFalse({"hit", "miss"} & set(schema["required"]))
+            line = json.loads(chat.return_value[0])["hit" if hit else "miss"]
+            chat.return_value = (json.dumps(dict(line, to="B")), {})
+            scene, _ = room.reactions(
+                st, {"A": answer}, {"A": "openai|gpt-6-luna"}, lambda: True
+            )
+            evidence = chat.call_args.kwargs["messages"][-1]["content"]
+            self.assertIn("真旗" if hit else "试错了", evidence)
+            nxt = room.resolve(
+                st, {"A": json.loads(json.dumps(answer))}, performance=scene
+            )
             event = nxt["log"][0]
             self.assertEqual(event["hq"], "flag" if hit else "miss")
             self.assertEqual(

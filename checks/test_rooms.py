@@ -771,7 +771,9 @@ class Table(unittest.TestCase):
                     self.assertNotIn(value, public)
 
     def _junqi_midgame(self, replies):
-        """Resume at step 21 with only the model transport mocked."""
+        """Resume at step 21, isolating action retries from post-move chat."""
+        self.enterContext(patch("games.junqi.social.perform",
+                                return_value=({"lines": [], "updates": {}}, [])))
         from games.junqi import engine as g
 
         model = "fixture|mock"
@@ -807,6 +809,40 @@ class Table(unittest.TestCase):
         p = view["prompt"]
         self.send(self.host, "act", ticket=p["ticket"], choice=next(iter(p["choices"])))
         return self._junqi_wait()
+
+    def test_junqi_human_contact_response_is_metered_and_replayed(self):
+        from checks.test_junqi_strategy import scenario
+
+        self.create("junqi", 4)
+        model = "openai|gpt-6-luna"
+        billed = []
+        self.api.meter = lambda game, key, row: billed.append((game, key, row["output_tokens"]))
+        with self.api.lock:
+            table = self.api._load(self.rid)
+            st = scenario({0:"A旅长", 34:"B排长"})
+            st.update(phase="play")
+            table["models"]["B"] = model
+            table.update(phase="playing", state=st)
+            self.api._save(table)
+        with (
+            patch.dict(rooms.MODELS, {model: "GPT"}),
+            patch("connections.token_for", return_value=""),
+            patch("connections.chat", return_value=(
+                '{"speech":"我刚放那儿的啊","expression":"cry","to":"A"}',
+                {"completion_tokens": 41},
+            )) as chat,
+        ):
+            view = self.send(self.host)
+            # Hold the next AI decision to test only the completed human move.
+            with patch.object(self.api, "_bot", side_effect=ValueError):
+                self.send(self.host, "act", ticket=view["prompt"]["ticket"], choice="0-34")
+                latest = self._junqi_wait()
+            chat.assert_called_once()
+            self.assertIn("你", chat.call_args.kwargs["messages"][-1]["content"])
+            self.assertEqual(billed, [("junqi", model, 41)])
+            self.assertEqual(latest["state"]["chat"][-1]["quip"], "我刚放那儿的啊")
+            self.assertEqual(latest["state"]["log"][0]["replies"][0]["seat"], "B")
+            self.assertNotIn("_books",latest["state"])
 
     def test_junqi_correct_once_and_meter_both_calls(self):
         from games.junqi import ai

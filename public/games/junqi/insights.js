@@ -87,7 +87,9 @@ export function createInsights(changeModel) {
     const p = st.players[s]
     const live = following && st.turn === match.latest && !st.result
     const event = st.log.find((e) => e.seat === s)
-    const rows = calls.filter((r) => r.seat === s && r.turn <= st.turn)
+    // Reactions count toward usage, but are never a move or a failed move.
+    const rows = calls.filter((r) => r.seat === s && r.turn <= st.turn &&
+      r.purpose !== 'reaction' && r.thought !== '棋桌反应')
     const report = p.report
     const call = rows.at(-1)
     const model = live ? match.config.models[s] : report?.model || call?.model || match.config.models[s]

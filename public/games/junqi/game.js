@@ -238,8 +238,33 @@ const table = createTable({
     else if (moving && !next.paused) phases.turn(st, speed, myTurn())
   },
 })
+function tableNote(r) {
+  const box = $('table-note')
+  box.hidden = !(r.prompt?.legal && r.prompt.limit && myTurn() && !r.paused)
+  if (!r.state) delete box.dataset.ticket
+  if (box.hidden || box.dataset.ticket === r.prompt.ticket) return
+  box.dataset.ticket = r.prompt.ticket
+  $('note-text').value = ''
+  const nick = chatNames()
+  $('note-to').replaceChildren(
+    new Option(english ? 'Everyone' : '全桌', ''),
+    ...seats.filter(s => s !== me && st.players[s].alive).map(s => new Option('@' + nick[s], s)),
+  )
+  if (english) {
+    $('note-text').placeholder = 'Public chat with move'
+    $('note-text').setAttribute('aria-label', 'Public chat with move')
+    $('note-to').setAttribute('aria-label', 'Address player')
+  }
+}
+function moveNote() {
+  if ($('table-note').hidden) return ''
+  const text = $('note-text').value.trim()
+  const to = $('note-to').value
+  return text && to ? '@' + to + ' ' + text : text
+}
 function roomControls() {
   const r = table.data
+  tableNote(r)
   const lobby = !r.state
   $('situation').hidden = lobby
   $('btn-matches').hidden = !r.replay_id
@@ -529,7 +554,7 @@ async function cell(i, piece, annotate = false) {
   const a = selected
   if (i === a) selected = null
   else if (a !== null && legal[a]?.[i]) {
-    return guard(() => (table.data ? table.act(a + '-' + i) : practice('move', { move: [a, i] })))
+    return guard(() => (table.data ? table.act(a + '-' + i, moveNote()) : practice('move', { move: [a, i] })))
   } else if (st.board[i].startsWith(me)) {
     if (setup && a !== null) {
       const error = valid(i, st.board[a]) || valid(a, st.board[i])

@@ -433,6 +433,9 @@ def hq_alarm(state, cell):
         if any(
             e["enemy"] == side and e["path"][-1] == base and e["outcome"] == "失利"
             for e in state["log"]
+        ) or any(
+            row[3] == base and row[4] == side and row[5] == "失利"
+            for row in state.get("_journal", ())
         ):
             continue
         if cell in ROAD[base]:

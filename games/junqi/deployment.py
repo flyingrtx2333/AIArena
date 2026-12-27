@@ -144,10 +144,7 @@ def prompts(seat, models, first, *, correction=False):
     )
     return orders.messages(
         system
-        + table.STYLE
-        + table.INTERJECT
-        + "只填他人先走时的反应，不超18字，不泄露暗子。expression用英文，intensity为0到1。"
-        "JSON键依次为formation,mirror,swaps,plan,mines,force,mind,listen。",
+        + "JSON键依次为formation,mirror,swaps,plan,mines,force,mind。",
         {
             "口吻参考": table.voice(models[seat]),
             "身份": f"{lineup}。你是{g.NAMES[seat]}军{speak(seat)}，队友是{speak(ally)}",
@@ -260,9 +257,6 @@ def submit(
             "intent": intent,
             "plan": plan,
             "mind": memory.notes((command or {}).get("mind")),
-            "listen": table.branches(command or {}, dialogue(lineup or {seat: model}))[
-                1
-            ],
         },
     )
     return row

@@ -616,7 +616,7 @@ class Intelligence(unittest.TestCase):
         quiet = Position(masked(self.frames[0]))
         urgent = Position(masked(self.frames[229]))
         for mode, effort, levels in (
-            ("auto", "low", ["low", "medium"]),
+            ("auto", "low", ["off", "medium"]),
             ("auto", "high", ["high", "high"]),
             ("on", "low", ["low", "low"]),
             ("off", "low", ["off", "off"]),

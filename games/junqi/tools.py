@@ -10,7 +10,7 @@ from games.junqi.tactics import possible
 
 HELP = (
     '复杂交战可先查一轮。工具名不是JSON字段，仅写入ask数组，例如"ask":["比较 2 5"]。最多3条，move暂选。无需查填[]。可查比较 2 5（按编号推演反吃接应）、'
-    "棋子 35（格号履历）、路线 3 57、威胁 27、回忆 12（起始步）、试算 1 3（两走法对照）、拆雷 55（目标格）。"
+    "棋子 35（格号履历）、路线 3 57、威胁 27、回忆 12（起始步）、试算 1 3（两走法对照）、拆雷 55（目标格）。需要更深推理可加“深算”。"
 )
 
 
@@ -169,6 +169,41 @@ def risk_check(pos, menu, chosen):
                     pos.board[a][1:] + "也能到同一格，有被反吃风险但不会亮旗",
                 ]
             )
+    cornered = False
+    if (
+        pos.board[src].endswith("工兵")
+        and not actual
+        and not probing
+        and (dst in g.HQ or alerts)
+    ):
+        escapes = [
+            (n, b)
+            for n, (a, b, _) in enumerate(menu.values(), 1)
+            if a == src
+            and not pos.board[b]
+            and b not in g.HQ
+            and not pos.counters[a, b]
+            and not analysis.scout_trap(pos, a, b)
+        ]
+        for n, b in sorted(escapes, key=lambda item: item[1] not in g.CAMPS)[:2]:
+            facts.append(
+                [
+                    n,
+                    src + 1,
+                    b + 1,
+                    "工兵进营避险" if b in g.CAMPS else "工兵可安全转场",
+                ]
+            )
+        cornered = not escapes and all(
+            b in g.HQ
+            and b not in pos.targets
+            or (b in pos.enemy and "地雷" not in pos.enemy[b] and b not in pos.targets)
+            for b in pos.legal[src]
+        )
+        if cornered:
+            alerts.append(
+                "这名工兵已被困。进空本部就锁死，碰非雷必损，不能打赢移动子。可以先不动它。"
+            )
     reinforce = False
     if not actual and not probing:
         covers = analysis.reinforce(
@@ -190,6 +225,17 @@ def risk_check(pos, menu, chosen):
                 f"若{source}进{entry}贴旗{flag}，原守子未必打得过。下轮才调兵可能来不及"
             )
             facts.append([n, a, b, f"{rank}可提前接应，多挡{'/'.join(improved)}"])
+    if (
+        dst in pos.gates
+        and "地雷" in pos.enemy.get(dst, ())
+        and pos.board[src][1:] in ("团长", "营长", "连长", "排长")
+        and not pos.confirmed.intersection(g.ROAD[dst])
+        and not pos.backup.get((src, dst))
+        and not actual
+    ):
+        alerts.append(
+            "疑旗旁的未动暗子，可能有雷且没接力。撞死不能开路，先比较绕行或调拆雷子"
+        )
     if alerts and not reinforce:
         alternatives = sorted(
             (
@@ -207,11 +253,16 @@ def risk_check(pos, menu, chosen):
     loss = ""
     if "末名工兵试非雷" in alerts:
         loss = f"{dst + 1}绝非地雷也不是旗。无论对方是谁，{src + 1}的最后工兵都会从盘上消失，本军再无工兵可拆雷或拐弯。"
+    elif "工兵碰非雷至多同灭" in alerts:
+        loss = f"{dst + 1}绝非雷旗。这一撞必损工兵，不能占格或继续开路。敌若不是工兵或炸弹，仍会留在原地。"
     elif "交战必败" in alerts:
         loss = f"{pos.board[src][1:]}必定阵亡，敌子必定留在{dst + 1}，不能清障。"
     mine = {}
     if (
-        any(x.startswith(("主力试雷", "非旗口试雷", "再撞未动守子")) for x in alerts)
+        any(
+            x.startswith(("主力试雷", "非旗口试雷", "再撞未动守子", "疑旗旁的未动暗子"))
+            for x in alerts
+        )
         and not loss
     ):
         unit = pos.board[src][1:]
@@ -233,6 +284,8 @@ def risk_check(pos, menu, chosen):
             "重新比较不撞疑雷的走法。如果只有立即强攻才来得及救旗或抢先结束比赛，"
             "自己决定是否下注，并说明等一手会错过什么。"
         )
+    elif cornered:
+        review = "比较其他棋子，让对方花一手来吃；只有能兑走关键子、抢节奏或救旗才考虑牺牲。不要在两种徒劳的自损之间换。"
     elif dst in g.HQ and dst not in pos.targets:
         review = (
             "这里已排除军旗，进入就再也出不来，不能从这里接应。"
@@ -241,6 +294,8 @@ def risk_check(pos, menu, chosen):
         )
     elif exposure:
         review = "此假设不代表敌子一定是炸弹。先比较能否立刻救旗、抢旗、强制兑掉关键子。若只是普通占位，优先改用低代价替手。最终决定权归你。"
+    elif any(a.startswith("重复调动") for a in alerts):
+        review = "这手折返。空走不侦察也不拆雷。若无明确攻防收益，改选能让主力展开、腾出线路或新增攻击目标的一手。"
     elif tempo:
         review = "对手在外面调兵，继续缩在家里可能丢掉先手。检查战局研判中的展开路线，若不能指出具体拦截对象或下一手突破口，换一个能施压的方案，并在plan里写下一手目标。"
     else:
@@ -263,14 +318,14 @@ def risk_check(pos, menu, chosen):
     }
 
 
-def finish(messages, replies=None, review=None, *, coded=False):
+def finish(messages, replies=None, review=None, *, coded=False, proposal=None):
     """The second pass is a final order only. Never resubmit the provisional move."""
     system, data = messages
     final = dict(
         system,
         content=system["content"].replace(HELP, "现在只提交最终决策，不要再提问。"),
     )
-    draft = {}
+    draft = dict(proposal or {})
     evidence = {}
     if review:
         draft["move"] = review["暂选"][0]
@@ -460,6 +515,8 @@ def preview(pos, src, dst):
         outcome = {0: "同灭", 1: "胜", -1: "负"}[g.duel(rank, other)]
         results.setdefault("夺旗" if other == "旗" else outcome, []).append(other)
     result = {"走法": [rank, src + 1, dst + 1], "分支": results or "行军"}
+    if rank == "工兵" and ranks and not {"旗", "地雷"}.intersection(ranks):
+        result["确定"] = "必损工兵，无论如何都不能占领此格，不能当拆雷算"
     if dst in pos.targets and dst not in pos.confirmed:
         result["试旗代价"] = "若扑空，即使攻克也永久不能移动"
     if dst in g.HQ or (ranks and "胜" not in results):
@@ -468,6 +525,15 @@ def preview(pos, src, dst):
     board[dst], board[src] = board[src], ""
     hits = pos.counters[src, dst]
     result["若存活可被反击"] = [i + 1 for i in hits]
+    if hits and rank == "工兵" and not ranks:
+        result["确定"] = (
+            f"此格是空的，没拆雷。{len(hits)}处敌子可能先吃掉工兵；没有能被工兵打赢的可移动棋子"
+        )
+        result["同一工兵无直接反击的空格"] = [
+            b + 1
+            for b in pos.legal[src]
+            if not pos.board[b] and b not in g.HQ and not pos.counters[src, b]
+        ][:6]
     if hits:
         if stops := analysis.gate_stops(pos, src, dst):
             result["当前可确定拦截[来源,反击后果]"] = [
@@ -517,7 +583,9 @@ def query(pos, menu, calls):
         ).split() or [""]
         values = [int(arg) for arg in args if arg.isdecimal() and len(arg) <= 3]
         response = "参数无效"
-        if values and len(values) == len(args):
+        if name == "深算" and not args:
+            response = "再算最影响决定的一处分歧，直接定案"
+        elif values and len(values) == len(args):
             if (
                 name == "比较"
                 and len(values) <= 4

@@ -1252,6 +1252,30 @@ aside button:enabled:active {
   color: white;
   flex-wrap: wrap;
 }
+#table-note:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(66px, 32%) 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+#table-note :is(select, input) {
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  color: white;
+  background: #122350;
+  padding: 7px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+}
+#table-note select {
+  color: var(--gold);
+  text-overflow: ellipsis;
+}
+#note-text::placeholder {
+  color: var(--secondary);
+}
 #room-history {
   display: flex;
   gap: 12px;

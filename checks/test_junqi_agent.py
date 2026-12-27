@@ -118,10 +118,9 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(tuple(row["action"][0]), list(pos.menu().values())[-1][:2])
         nxt, events = self.runner.simulate(state, {"A": row["action"]})
         report = events[0]["report"]
-        self.assertEqual(
-            (report["to"], report["quip"], report["expression"], report["intensity"]),
-            ("D", "我绕什么了？", "wink", 0.7),
-        )
+        # Even the final strategy response cannot pre-author a public reaction.
+        self.assertFalse({"to", "quip", "expression", "intensity"} & report.keys())
+        self.assertNotIn("我绕什么了", str(nxt))
         self.assertNotIn("假消息", str(nxt))
         self.assertNotIn(
             "私有", str([events, g.public_state(nxt), room.view(nxt, "B")])
@@ -203,7 +202,20 @@ class IndependentCommand(unittest.TestCase):
                 {},
             )
             answer, _ = room.bot(st, ("A", "move", {}), MODELS)
-            nxt = room.resolve(st, {"A": json.loads(json.dumps(answer))})
+            self.assertNotIn("reaction", answer)
+            self.chat.return_value = (
+                packet(speech="你还真敢接啊？", to="B", expression="smug")
+                if win
+                else packet(speech=""),
+                {},
+            )
+            scene, calls = room.reactions(
+                st, {"A": answer}, {"A": MODELS["A"]}, lambda: True
+            )
+            self.assertEqual(len(calls), 1)
+            nxt = room.resolve(
+                st, {"A": json.loads(json.dumps(answer))}, performance=scene
+            )
             public = room.view(nxt, "B")
             self.assertEqual("你还真敢接啊" in str(public), win)
             self.assertEqual("smug" in str(public), win)

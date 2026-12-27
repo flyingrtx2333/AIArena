@@ -94,7 +94,7 @@ class Strategy(unittest.TestCase):
             list(range(1, len(moves) + 1)),
         )
         self.assertEqual(body["max_completion_tokens"], 8192)
-        self.assertEqual(body["reasoning_effort"], "medium")
+        self.assertEqual(body["reasoning_effort"], "low")
 
     def test_schema_gateway_fallback_keeps_complete_prompt(self):
         state = g.create(0)

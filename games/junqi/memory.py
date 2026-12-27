@@ -84,7 +84,7 @@ def project(state, seat, model):
     )
     view["marks"] = marks.project(view, guesses, automatic=True)
     view["notes"] = {
-        k: v for k, v in book.items() if k not in ("owner", "listen", "audit")
+        k: v for k, v in book.items() if k not in ("owner", "listen", "audit", "social")
     }
     audit = book.get("audit")
     if audit and audit.get("owner") == model:
@@ -122,7 +122,7 @@ def project(state, seat, model):
     return view
 
 
-def settle(state, seat, order, report, models=None):
+def settle(state, seat, order, report, models=None, *, scene=None):
     """Commit public performances after adjudication. The draft is never archived."""
     event = state["log"][0]
     if isinstance(order, dict):
@@ -157,7 +157,38 @@ def settle(state, seat, order, report, models=None):
                 **state["_books"],
                 seat: {k: v for k, v in state["_books"][seat].items() if k != "listen"},
             }
-    replies = table.interjections(state, report, models)
+    if isinstance(order, dict) and "scene" in order:
+        scene = order["scene"]
+        models = order["lineup"]
+    if scene is not None:
+        lineup = models
+        # Never inherit a previous occupant's social impressions or pending lines.
+        books = {
+            s: {k: v for k, v in b.items() if k != "listen"}
+            for s, b in state.get("_books", {}).items()
+        }
+        state["_books"] = books
+        for speaker, snapshot in scene["updates"].items():
+            if _owner(state, speaker, books.get(speaker, {})) not in (
+                None,
+                lineup[speaker],
+            ):
+                store(state, speaker, lineup[speaker], None)
+            prior = state["_books"].get(speaker, {})
+            state["_books"][speaker] = dict(
+                prior, owner=lineup[speaker], social=snapshot
+            )
+        replies = []
+        for line in scene["lines"]:
+            if line["seat"] == seat:
+                report = {
+                    **report,
+                    **{k: v for k, v in line.items() if k not in ("turn", "seat")},
+                }
+            else:
+                replies.append(line)
+    else:
+        replies = table.interjections(state, report, models)
     if replies:
         event["replies"] = replies
     if report.get("quip") or replies:

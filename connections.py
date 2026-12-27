@@ -732,6 +732,10 @@ def chat(
                 )
             )
         )
+        if flyingrtx_none_rejected and preference and preference.get("preserve_effort_on_busy"):
+            # A caller with a bounded retry policy will repeat this request at
+            # the same effort. An unavailable route need not reject the setting.
+            raise
         if (p == "openrouter" and exc.status == 400
                 and body.get("reasoning") == {"effort": "none"}
                 and "reasoning is mandatory" in str(exc).lower()):

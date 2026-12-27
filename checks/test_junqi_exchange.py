@@ -182,7 +182,7 @@ class Exchange(unittest.TestCase):
         view = memory.project(st, "A", SIX["A"])
         self.assertIn("真稳吗", table.context(view)[0])
 
-    def test_only_the_actual_combat_branch_lands_in_a_single_turn_call(self):
+    def test_only_the_actual_combat_result_reaches_the_speaker(self):
         prompts = []
         for defender, spoken, face in (
             ("排长", "接住了吧？", "smug"),
@@ -222,8 +222,17 @@ class Exchange(unittest.TestCase):
             schema = self.chat.call_args.kwargs["response_format"]["json_schema"][
                 "schema"
             ]
-            self.assertTrue({"react", "listen"} <= set(schema["required"]))
-            after = room.resolve(st, {"A": json.loads(json.dumps(answer))})
+            self.assertFalse({"react", "listen"} & set(schema["required"]))
+            self.chat.return_value = (
+                json.dumps({"speech": spoken, "expression": face, "to": "B"}),
+                {},
+            )
+            scene, _ = room.reactions(
+                st, {"A": answer}, {"A": MODELS["A"]}, lambda: True
+            )
+            after = room.resolve(
+                st, {"A": json.loads(json.dumps(answer))}, performance=scene
+            )
             public = room.view(after, "D")
             self.assertEqual(after["_quips"], [spoken])
             r = public["log"][0]["report"]
@@ -575,7 +584,7 @@ class Exchange(unittest.TestCase):
         self.assertEqual(
             self.chat.call_args_list[0].args[2], self.chat.call_args_list[1].args[2]
         )
-        self.assertEqual(decisions["A"]["action"][1]["quip"], "吓一跳")
+        self.assertNotIn("quip", decisions["A"]["action"][1])
         self.chat.reset_mock()
         self.chat.side_effect = TimeoutError()
         with self.assertRaises(TurnPaused):
@@ -741,7 +750,7 @@ class Exchange(unittest.TestCase):
         )
         with patch.object(ai, "consult", return_value=None):
             answer, _ = room.bot(st, ("D", "move", {}), SIX)
-        self.assertTrue(answer["order"]["gate_attempt"])
+        self.assertNotIn("gate_attempt", answer["order"])
         after = room.resolve(st, {"D": answer})
         self.assertEqual(after["log"][0]["outcome"], "失利")
         self.assertNotIn("listen", after["_books"]["D"])

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from games import expressions
 from games.arcade import ArcadeManager, TurnPaused
-from games.junqi import ai, deployment, engine, marks, memory, table
+from games.junqi import ai, deployment, engine, marks, memory, social, table
 from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
 from games.replay_cache import revision
@@ -120,18 +120,24 @@ class JunqiManager(ArcadeManager):
         seat = state["active"]
         done = callbacks.pop("on_done", None)
         callbacks["on_effort"] = self._on_effort
-        decisions = ai.decide_turn(state, config, banter=True, **callbacks)
+        decisions = ai.decide_turn(
+            state, config, banter=config["models"][seat] == "local", **callbacks
+        )
         row = decisions[seat]
         failure = row.get("failure_kind")
         # A failed transport is not a bad move. Allow one full retry with
         # the same player, only while running, and keep the failed attempt.
+        if row.get("backoff"):
+            # A busy gateway rejected the stream before any tokens arrived.
+            # Yield outside the scheduler lock and recheck pause before retry.
+            time.sleep(row["backoff"])
         if failure in ("empty", "invalid", "service") and self._retry(
             seat, row, state["turn"] + 1
         ):
             decisions = ai.decide_turn(
                 state,
                 config,
-                banter=failure == "service",
+                banter=False,
                 correction=failure != "service",
                 **callbacks,
             )
@@ -157,10 +163,31 @@ class JunqiManager(ArcadeManager):
             row = decisions[seat]
             if row.get("failed"):
                 with self.lock, self.db:
-                    row["failed"] = "未能取得合法决策"
+                    if not row.get("backoff"):
+                        row["failed"] = "未能取得合法决策"
                     self._record_call(mid, state["turn"] + 1, seat, row)
-                raise TurnPaused(f"{engine.NAMES[seat]}军决策失败，棋局已保留，请重试")
+                detail = "模型通道暂不可用" if row.get("backoff") else "决策失败"
+                raise TurnPaused(f"{engine.NAMES[seat]}军{detail}，棋局已保留，请重试")
+            lineup = config["models"]
+            if any("|" in m for m in lineup.values()):
+                move, _, plan = actions[seat]
+                settled, _ = engine.step(state, {seat: move})
+                plan["scene"], costs = social.perform(
+                    settled,
+                    lineup,
+                    lambda: self.status["running"] and mid == self.active_id(),
+                )
+                if costs:
+                    row["social_calls"] = costs
+                    if row.get("forced"):
+                        row["only_social"] = row.pop("forced")
         return actions, decisions
+
+    def _record_call(self, mid, turn, s, d):
+        if not d.get("only_social"):
+            super()._record_call(mid, turn, s, d)
+        for speaker, call in d.get("social_calls", ()):
+            super()._record_call(mid, turn, speaker, call)
 
     def simulate(self, state, actions):
         if state.get("phase") == "deploy":
@@ -361,6 +388,8 @@ class JunqiManager(ArcadeManager):
                 models[seat] = model
                 speak = dialogue(models)
             if row := by_seq.get(seq):
+                if row["thought"] == social.CALL:
+                    row["purpose"] = "reaction"
                 row["thought"] = speak(row["thought"])
         return rows
 

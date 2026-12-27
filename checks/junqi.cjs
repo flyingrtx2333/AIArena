@@ -64,6 +64,14 @@ def fake_call(provider, token, payload, publish):
                      "我得防着敌军沿铁路直扑大本营。|我准备用军长和师长从左路突破。")
             yield b"data: " + json.dumps({"choices":[{"delta":{"content":f"{i+1}|{plans[i]}"},"finish_reason":"stop"}]}).encode()
             return
+        if "speech" in payload["messages"][0]["content"]:
+            assert "刚刚" in payload["messages"][-1]["content"]
+            assert model.startswith(("deepseek", "gpt"))
+            # Both parties to the first trade are invited. One stays silent.
+            command = (dict(expression="sweat", intensity=0.76, speech="C，给条活路呗！")
+                       if model.startswith("deepseek") else dict(expression="neutral", speech=""))
+            yield b"data: " + json.dumps({"choices":[{"delta":{"content":json.dumps(command)},"finish_reason":"stop"}]}).encode()
+            return
         for part in samples[payload["model"]]:
             yield b"data: " + json.dumps({"choices":[{"delta":{"reasoning_content":part}}]}).encode()
             time.sleep(.8)
@@ -71,11 +79,7 @@ def fake_call(provider, token, payload, publish):
         command = {"move": 1, "tactic": f"沿铁路试探，防止{enemy}反扑。", "plan":"下次换到侧翼"}
         if model.startswith("gpt"):
             command["mind"] = ["标 119 军长/司令"]
-        # Every player is free to speak. Three choose silence, one speaks.
-        assert "speech" in payload["messages"][0]["content"]
-        if model.startswith("deepseek"):
-            command.update(expression="sweat", intensity=0.76)
-            command["speech"] = f"{enemy}，给条活路呗！"
+        assert "listen" not in payload["messages"][0]["content"]
         yield b"data: " + json.dumps({"choices":[{"delta":{"content":json.dumps(command)},"finish_reason":"stop"}]}).encode()
     return connections.read_stream(chunks(),token,publish)
 connections.call = fake_call

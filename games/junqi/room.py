@@ -2,7 +2,7 @@
 
 import secrets
 
-from games.junqi import ai, deployment, marks, memory, table
+from games.junqi import ai, deployment, marks, memory, social, table
 from games.junqi import engine as g
 
 title = "四国军棋"
@@ -54,6 +54,7 @@ def prompt(state, task):
     legal = g.moves(state)
     return {
         "title": "轮到你行军",
+        "limit": 21,  # optional "@B " prefix and up to 18 public characters
         "legal": legal,
         "choices": {
             f"{src}-{dst}": "进攻" if state["board"][dst] else "行军"
@@ -71,7 +72,26 @@ def human(state, task, choice, text):
         pieces = deployment.parse(text) if text else _pieces(state, seat)
         _place(state, seat, pieces)
         return pieces
-    return [int(n) for n in choice.split("-")]
+    move = [int(n) for n in choice.split("-")]
+    if not text:
+        return move
+    target = None
+    if text.startswith("@"):
+        address, _, text = text.partition(" ")
+        target = address[1:]
+        if (
+            target not in g.SEATS
+            or target == seat
+            or not state["players"][target]["alive"]
+        ):
+            raise ValueError("请选择还在对局中的其他玩家")
+    line = social.public_quip(text, str, state["log"], guesses=("40", "39"))
+    if not line:
+        raise ValueError("请换一句简短的公开聊天，别带暗子、坐标或特殊符号")
+    reaction = {"quip": line}
+    if target:
+        reaction["to"] = target
+    return {"move": move, "reaction": reaction}
 
 
 def bot(state, task, models, *, correction=False):
@@ -90,9 +110,9 @@ def bot(state, task, models, *, correction=False):
             lineup=lineup,
         )
         return row["action"], row
-    row = ai.decide_turn(state, {"models": lineup}, banter=True, correction=correction)[
-        seat
-    ]
+    row = ai.decide_turn(
+        state, {"models": lineup}, banter=models[seat] == "local", correction=correction
+    )[seat]
     answer = {"move": row["action"], "order": memory.order(row)}
     # The room has no owner view. Only intentionally public speech and acting
     # metadata can be copied into a human player's log.
@@ -138,7 +158,21 @@ def pause_reason(state, seat, failure):
     return ""
 
 
-def resolve(state, answers):
+def reactions(state, answers, models, current):
+    """Resolve on an isolated copy. No lock is held during model I/O."""
+    seat = state["active"]
+    answer = answers[seat]
+    move = answer["move"] if isinstance(answer, dict) else answer
+    settled, _ = g.step(state, {seat: move})
+    lineup = {s: models.get(s, "玩家") for s in g.SEATS}
+    human = None
+    if seat not in models and isinstance(answer, dict) and answer.get("reaction"):
+        human = dict(answer["reaction"], seat=seat, turn=settled["turn"])
+    scene, calls = social.perform(settled, lineup, current, human=human)
+    return (lineup, scene), calls
+
+
+def resolve(state, answers, *, performance=None):
     if state["phase"] == "deploy":
         for s in g.SEATS:
             answer = answers[s]
@@ -157,6 +191,7 @@ def resolve(state, answers):
         return state
     seat = state["active"]
     answer = answers[seat]
+    lineup, scene = performance or (None, None)
     if isinstance(answer, dict):
         nxt = g.step(state, {seat: answer["move"]})[0]
         report = memory.settle(
@@ -164,12 +199,14 @@ def resolve(state, answers):
             seat,
             answer.get("order", answer.get("plan")),
             answer.get("reaction", {}),
+            lineup,
+            scene=scene,
         )
         if report:
             nxt["log"][0]["report"] = report
         return nxt
     nxt = g.step(state, answers)[0]
-    memory.settle(nxt, seat, None, {})
+    memory.settle(nxt, seat, None, {}, lineup, scene=scene)
     return nxt
 
 

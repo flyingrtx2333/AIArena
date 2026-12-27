@@ -270,7 +270,11 @@ async function junqi(host, guest, browser, errors) {
     await p.locator('.cell.possible').first().click()
     await p.waitForSelector('.cell.move')
     await p.waitForSelector('#orders', { state: 'hidden' })
-    if (p === host) await shot(host, 'junqi-table')
+    if (p === host) {
+      await p.selectOption('#note-to', 'B')
+      await p.fill('#note-text', '这你敢吃吗？')
+      await shot(host, 'junqi-table')
+    }
     if (p === guest) await shot(guest, 'junqi-mobile')
     await noSeatCodes(p)
     await p.locator('.cell.move').first().click()
@@ -279,6 +283,11 @@ async function junqi(host, guest, browser, errors) {
   }
   await host.getByText('轮到你行军', { exact: true }).waitFor()
   await host.waitForTimeout(400)
+  assert.equal(await host.inputValue('#note-text'), '')
+  await host.click('#room-chat')
+  assert.equal(await host.locator('#log').getByText('这你敢吃吗？', { exact: true }).count(), 1)
+  assert.equal((await read(guest)).state.chat[0].to, 'B')
+  await host.click('#room-moves')
   await shot(host, 'junqi-moves')
   await noSeatCodes(host)
   await host.click('#restart')
