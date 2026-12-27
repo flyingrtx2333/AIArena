@@ -1137,7 +1137,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             on_stream(seat, None)
     if failed:
         result = {} if repair_invalid else choose_heuristic(state, seat, phase, extra=extra)
-    elif direct_retry and phase == "listen":
+    elif direct_retry and autonomous:
         result["_direct_listener"] = model_key
     usage = usage or {}
     response = {k: v for k, v in result.items() if k != "vote" and not k.startswith("_") and k != "request"}

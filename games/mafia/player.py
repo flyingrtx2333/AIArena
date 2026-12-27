@@ -269,12 +269,13 @@ def validate(state, seat, phase, data, extra, validate_rule):
 
 def remember(state, seat, move, phase):
     """Persist model-authored deltas only. Never store raw model reasoning."""
+    if move.get("_direct_listener"):
+        # A timeout can guide the next automatic listen without marking any
+        # unseen events as read or writing a note on behalf of the player.
+        state["_agency"].setdefault("direct_listeners", {})[seat] = move["_direct_listener"]
     if "_mind" not in move:
         return
     brain = state["_agency"]
-    if phase == "listen" and move.get("_direct_listener"):
-        # Transport hint only. Never include provider identity in a player's notes.
-        brain.setdefault("direct_listeners", {})[seat] = move["_direct_listener"]
     mem = brain["minds"].setdefault(seat, {})
     mem["seen"] = move["_seen"]
     patch = move["_mind"]

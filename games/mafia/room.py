@@ -307,6 +307,8 @@ def collect(tasks, models, decide, acting=None):
                                failed=reason + "，本次行动跳过")
                     row.setdefault("seconds", round(time.monotonic()-started, 3))
                     move = missed(kind)
+                    if row.get("failure_kind") in ("timeout", "limit"):
+                        move["_direct_listener"] = models[seat]
                 yield slot, move, row
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

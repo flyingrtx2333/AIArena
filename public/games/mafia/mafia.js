@@ -28,7 +28,7 @@ for (const id of ['btn-play','btn-step','btn-prev']) {
 const usage = createUsageModal({ game:'mafia', seatColors:colors })
 const picker = createModelPicker()
 const provider = createProvidersModal({
-  limitNote:'自动模式按行动分配预算。仅支持高强度思考或思考耗尽输出时，可直答的模型使用直答。旁听补答成功后，本局该席后续旁听沿用直答。手动开启时保留设定。无效行动最多补答一次，失败后保留进度。',
+  limitNote:'自动模式按行动分配预算，超时或输出不足后，后续旁听优先直答。手动开启时保留设定。每次行动最多补答一次，仍未完成则跳过，未收到的票按弃票处理。',
   onUpdate(models,profiles) {
     Object.assign(data,{ models, profiles })
     if (room.active) return room.refresh()

@@ -458,7 +458,13 @@ class PlayersTest(unittest.TestCase):
         finally:
             release.set()
         self.assertTrue(finished.wait(1))
-        self.assertEqual(rows["A"][0],room.missed("listen"))
+        self.assertTrue(rows["A"][0]["_missed"])
+        st = game()
+        player.remember(st,"A",rows["A"][0],"listen")
+        self.assertNotIn("A",st["_agency"]["minds"])
+        self.assertNotIn("A",st["_agency"]["history"])
+        self.assertEqual(st["_agency"]["direct_listeners"],{"A":"openai|test"})
+        self.assertNotIn("openai|test",player.prompt(st,"A","listen",{"can_bid":True}))
 
     def test_no_ghost_targets_or_lost_hunter_actions(self):
         st = game(phase="night")
