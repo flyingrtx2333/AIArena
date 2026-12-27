@@ -38,6 +38,19 @@ def risk_check(pos, menu, chosen):
     src, dst = menu[chosen][:2]
     actual = pos.intruders | pos.ally_intruders
     probing = dst in pos.targets
+    lone = analysis.last_army(pos)
+    if lone and analysis.only_exit(pos, dst):
+        return None
+    if dst in g.HQ and lone:
+        return {
+            "暂选": [list(menu).index(chosen) + 1, src + 1, dst + 1],
+            "复核": "你最后的活动子一旦入本部必然锁死或阵亡。夺掉一家后若另一家仍能走，下轮你会因无棋可走出局。先比较在本部外歼敌或守和。",
+            "另有战果[编号,起,终,条件]": [
+                [n, a + 1, b + 1, "留在本部外"]
+                for n, (a, b, _) in enumerate(menu.values(), 1)
+                if b not in g.HQ and not pos.board[b] and not pos.counters[a, b]
+            ][:3],
+        }
     if dst in pos.confirmed:
         return None
     if (
@@ -57,6 +70,8 @@ def risk_check(pos, menu, chosen):
         if (a, b) == (src, dst):
             continue
         rank = pos.board[a][1:]
+        if lone and b in g.HQ:
+            continue
         if b in pos.confirmed:
             reason = "可立刻淘汰敌军"
         elif (
@@ -67,7 +82,7 @@ def risk_check(pos, menu, chosen):
             reason = "必能清除已贴旗的敌子"
         elif actual:
             continue
-        elif analysis.flag_window(pos, a, b) and not probing:
+        elif not lone and analysis.flag_window(pos, a, b) and not probing:
             reason = f"{rank}确定能贴明旗，接下来可夺旗。仍要检查敌方反击，但不能把疑炸当成必炸"
         elif probing:
             if (
@@ -146,10 +161,33 @@ def risk_check(pos, menu, chosen):
         and dst not in pos.gates
         and (src, dst) not in pos.guards
     )
+    if exposure and not pos.bomb_replies(src, dst):
+        # Equal marshals would reveal both flags. A useful challenge
+        # against the last opponent can be worth that symmetrical risk.
+        alive = [s for s, p in pos.view["players"].items() if p["alive"]]
+        if sum(s not in pos.friends for s in alive) == 1 and not pos.raiders:
+            after = pos.board.copy()
+            after[src], after[dst] = "", pos.board[src]
+            threats = [
+                j
+                for j in g.destinations(after, dst)
+                if j in pos.enemy and j not in g.HQ and "地雷" not in pos.enemy[j]
+            ]
+            if len(threats) > 1 or (
+                threats
+                and pos.view["quiet"] >= 12
+                and len(alive) == 3
+                and not pos.ally_intercepts
+            ):
+                exposure = False
     if exposure:
         alerts.append(
-            "司令从安全位置空走，若与敌司令或炸弹同灭，我军立即亮旗。"
-            "反击后格子为空，有接应也没有目标可反吃。先比较留在原位或低代价替手。"
+            (
+                "司令从安全位置空走，若遭炸弹反击，我军立即亮旗。"
+                if pos.bomb_replies(src, dst)
+                else "司令若与敌司令同灭，双方亮旗。"
+            )
+            + "反击后格子为空，有接应也没有目标可反吃。先比较留在原位或低代价替手。"
         )
         for n, (a, b, _) in enumerate(menu.values(), 1):
             if b != dst or pos.board[a][1:] not in (
@@ -236,18 +274,43 @@ def risk_check(pos, menu, chosen):
         alerts.append(
             "疑旗旁的未动暗子，可能有雷且没接力。撞死不能开路，先比较绕行或调拆雷子"
         )
+    deferred = []
+    if (
+        not facts
+        and not alerts
+        and not pos.board[dst]
+        and dst not in g.HQ
+        and dst not in pos.gates
+        and (src, dst) not in pos.guards
+        and src not in pos.danger
+        and pos.view["quiet"] >= 7
+    ):
+        ids = {m[:2]: i for i, m in enumerate(menu.values(), 1)}
+        lines = analysis.attack_options(pos, ids)
+        if lines and not any(
+            path[:2] == [src + 1, dst + 1] for _, _, path, *_ in lines
+        ):
+            shadow = pos.board.copy()
+            shadow[src], shadow[dst] = "", pos.board[src]
+            if not (
+                set(g.destinations(shadow, dst))
+                & pos.enemy.keys() - pos.legal[src].keys()
+            ):
+                deferred = lines
     if alerts and not reinforce:
         alternatives = sorted(
             (
                 (pos.scores[a, b], i, a, b)
                 for i, (a, b, _) in enumerate(menu.values(), 1)
-                if (a, b) != (src, dst) and not analysis.alerts(pos, a, b)
+                if (a, b) != (src, dst)
+                and not (lone and b in g.HQ)
+                and not analysis.alerts(pos, a, b)
             ),
             reverse=True,
         )
         for _, i, a, b in alternatives[:3]:
             facts.append([i, a + 1, b + 1, pos.board[a][1:] + pos.notes[a, b]])
-    if not facts and not alerts:
+    if not facts and not alerts and not deferred:
         return None
     tempo = any(a.startswith("连续占自家营") for a in alerts)
     loss = ""
@@ -284,6 +347,16 @@ def risk_check(pos, menu, chosen):
             "重新比较不撞疑雷的走法。如果只有立即强攻才来得及救旗或抢先结束比赛，"
             "自己决定是否下注，并说明等一手会错过什么。"
         )
+    elif any(x.startswith("追撞强子") for x in alerts):
+        review = (
+            "连胜是强度线索，不能断言军衔。队友的暗子大小未知，不能认定比你的弱。"
+            "比较换更有把握的子、调炸弹、绕开打另一家。若只是再试一次且没有后续战果，优先换手。"
+        )
+    elif any(x.startswith("工兵盲拆") for x in alerts):
+        review = (
+            "工兵只有撞到真雷才能活着占格。此格未证雷也没贴明旗，"
+            "若它不是雷，或刚拆掉就被拦，哪枚子能立即利用这条路？优先比较先送接应、换线或打另一处。"
+        )
     elif cornered:
         review = "比较其他棋子，让对方花一手来吃；只有能兑走关键子、抢节奏或救旗才考虑牺牲。不要在两种徒劳的自损之间换。"
     elif dst in g.HQ and dst not in pos.targets:
@@ -296,6 +369,12 @@ def risk_check(pos, menu, chosen):
         review = "此假设不代表敌子一定是炸弹。先比较能否立刻救旗、抢旗、强制兑掉关键子。若只是普通占位，优先改用低代价替手。最终决定权归你。"
     elif any(a.startswith("重复调动") for a in alerts):
         review = "这手折返。空走不侦察也不拆雷。若无明确攻防收益，改选能让主力展开、腾出线路或新增攻击目标的一手。"
+    elif deferred:
+        review = (
+            f"已{pos.view['quiet']}步未交战。原选没有新增可打的敌子。"
+            "比较能马上接战、与队友夹击或切入的方案。若坚持调兵，核实能具体防谁，或下手从哪格打谁。"
+            "别为交战送子，最终由你判断。"
+        )
     elif tempo:
         review = "对手在外面调兵，继续缩在家里可能丢掉先手。检查战局研判中的展开路线，若不能指出具体拦截对象或下一手突破口，换一个能施压的方案，并在plan里写下一手目标。"
     else:
@@ -313,6 +392,11 @@ def risk_check(pos, menu, chosen):
             if loss
             else {}
         ),
+        **(
+            {"抢先手[编号,子,静态逐手格,时机,目标,队友可达起点,首手反击源]": deferred}
+            if deferred
+            else {}
+        ),
         "复核": review,
         **mine,
     }
@@ -326,11 +410,12 @@ def finish(messages, replies=None, review=None, *, coded=False, proposal=None):
         content=system["content"].replace(HELP, "现在只提交最终决策，不要再提问。"),
     )
     draft = dict(proposal or {})
-    evidence = {}
+    evidence = {"来源": "对局程序·工具结果和复核，仍由你本人落子"}
     if review:
-        draft["move"] = review["暂选"][0]
-        if coded:
-            draft["move"] = f"M{draft['move']}"
+        if "route" not in draft or "move" in draft:
+            draft["move"] = review["暂选"][0]
+            if coded:
+                draft["move"] = f"M{draft['move']}"
         evidence.update(review)
     if replies:
         draft["ask"] = [q for q, _ in replies]

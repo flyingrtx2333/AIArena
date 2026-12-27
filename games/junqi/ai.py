@@ -87,14 +87,17 @@ def critical(pos):
         # The flag cannot move and there is no capture of any kind. Explicit
         # requests to deepen and manual provider settings still take precedence.
         return False
+    if (at := analysis.sealed_target(pos)) is not None:
+        # Going into either HQ would strand their last man. Reserve deep
+        # effort for a real interception, not every distant flag approach.
+        return any(b == at for _, b in pos.scores)
     return bool(
         pos.intruders
-        or pos.ally_intruders
+        or pos.ally_intercepts
         or pos.retake
         or pos.direct_raiders
-        or pos.ally_gates
         or pos.blocked_pairs
-        or any(len(line) == 5 and line[-1] for line in analysis.gates(pos))
+        or analysis.urgent_gate(pos)
         or any(
             b in pos.targets
             or analysis.flag_window(pos, a, b)
@@ -123,9 +126,9 @@ def turn_settings(model, pos, correction):
     if correction or opts.get("effort") != "medium":
         return opts
     platform, name = model.split("|", 1)
-    if not name.startswith(("gpt-6", "gemini-3", "bytedance-seed/seed-2")) and not (
-        model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in name
-    ):
+    if not name.removeprefix("models/").startswith(
+        ("gpt-6", "gemini-3", "bytedance-seed/seed-2")
+    ) and not (model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in name):
         return opts
     profile = connections.settings(platform, name)
     if (profile["mode"], profile.get("effort")) != ("auto", "low") or critical(pos):
@@ -298,7 +301,7 @@ def consult(position, menu, command, messages, row):
         review = tools.risk_check(position, menu, list(menu)[move - 1])
         row["draft"] = move
         src, dst, _ = list(menu.values())[move - 1]
-        if position.view.get("fast") and committed_risk(position, src, dst):
+        if committed_risk(position, src, dst) and (review or position.view.get("fast")):
             row["deepen"] = True
             if not review and not replies:
                 review = {
@@ -377,6 +380,8 @@ def consult(position, menu, command, messages, row):
             "route": position.view["routes"][move - 1],
             "plan": orders.clean(command.get("plan"), 60),
         }
+    if position.view.get("route_only") and row.get("draft"):
+        proposal = {"route": position.view["routes"][move - 1]}
     return tools.finish(
         messages, replies, review, coded=position.view.get("coded"), proposal=proposal
     )
@@ -427,6 +432,7 @@ def decide_turn(
     menu = position.menu()
     view["advisor"] = model != "local" and len(menu) > 1
     view["routes"] = [orders.binding(position.board, m) for m in menu.values()]
+    view["route_only"] = platform == "gemini" and not correction
     src, dst, note = next(iter(menu.values()))
     row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
@@ -528,6 +534,12 @@ def decide_turn(
                     ):
                         command["move"] = int(command["move"][1:])
                     if command:
+                        if (
+                            view["route_only"]
+                            and "move" not in command
+                            and command.get("route") in view["routes"]
+                        ):
+                            command["move"] = view["routes"].index(command["route"]) + 1
                         if view["coded"]:
                             orders.normalize_speech(command, view["routes"])
                         tools.discard_tool_echoes(command, view["routes"])
@@ -551,11 +563,8 @@ def decide_turn(
                                 effort = effort_for(model, opts)
                                 if on_effort:
                                     on_effort(seat, effort)
-                            elif (
-                                row.get("deepen")
-                                or "深算" in row.get("tools", ())
-                                or (row.get("review") and not view["fast"])
-                            ):
+                            elif row.get("deepen") or "深算" in row.get("tools", ()):
+                                # Routine route checks retain the current effort.
                                 opts = settings_for(model)
                                 effort = effort_for(model, opts)
                                 if on_effort:
@@ -571,6 +580,11 @@ def decide_turn(
                         raise ValueError("棋子与行动不符")
                     row["audit"] = {
                         "version": 3,
+                        **(
+                            {"follow": view["follow"][number]}
+                            if number in view.get("follow", {})
+                            else {}
+                        ),
                         "critical": critical(position),
                         "chosen": number,
                         "route": view["routes"][number - 1],

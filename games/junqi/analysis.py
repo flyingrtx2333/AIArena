@@ -1,6 +1,7 @@
 """Counterfactual advice for a single seat. Never submits a move."""
 
 from collections import Counter, deque
+from itertools import pairwise
 
 from games.junqi import engine as g
 from games.junqi import intelligence
@@ -37,6 +38,8 @@ def initiative(pos, ids):
         rank = pos.board[a][1:]
         hits = pos.counters[a, b]
         if b in pos.enemy:
+            if thin_attack(pos, rank, b):
+                continue
             if rank == "工兵" and "地雷" not in pos.enemy[b]:
                 continue
             if "地雷" in pos.enemy[b] and rank not in ("工兵", "炸弹"):
@@ -106,6 +109,7 @@ def supported_push(pos, ids):
             for j in g.destinations(shadow, b)
             if j in pos.enemy
             and "地雷" not in pos.enemy[j]
+            and not thin_attack(pos, unit, j)
             and any(g.duel(unit, r) > 0 for r in pos.enemy[j])
         ]
         if not next_hits and b not in pos.gates:
@@ -120,6 +124,7 @@ def supported_push(pos, ids):
 def approach(pos, ids):
     """A short approach to the surviving opponent. Stop at the first contact."""
     found = []
+    lone = last_army(pos)
     for src in pos.legal:
         unit = pos.board[src]
         rank = unit[1:]
@@ -147,13 +152,15 @@ def approach(pos, ids):
                     and (len(risk) > 1 or rank not in ("连长", "排长", "营长", "团长"))
                 ):
                     continue
-                if not board[dst] and dst not in pos.gates:
-                    if len(steps) <= 3:
+                if not board[dst] and (lone or dst not in pos.gates):
+                    if len(steps) <= (5 if lone else 3):
                         seen.add(dst)
                         queue.append(steps)
                     continue
                 if board[dst]:
                     ranks = pos.enemy.get(dst, ())
+                    if thin_attack(pos, rank, dst):
+                        continue
                     if "地雷" in ranks and rank not in ("工兵", "炸弹"):
                         continue
                     if not any(g.duel(rank, r) > 0 for r in ranks) or (
@@ -162,6 +169,18 @@ def approach(pos, ids):
                         continue
                 elif rank == "工兵":
                     continue
+                if rank == "工兵" and dst in pos.gates:
+                    # After the hypothetical clearance the engineer is
+                    # vulnerable even to the weakest mobile defender.
+                    trial = board.copy()
+                    trial[dst] = unit
+                    if any(
+                        j != dst
+                        and "地雷" not in rs
+                        and dst in g.destinations(trial, j)
+                        for j, rs in pos.enemy.items()
+                    ):
+                        continue
                 if dst not in pos.gates and home(dst) in pos.friends:
                     continue
                 priority = (
@@ -197,6 +216,278 @@ def approach(pos, ids):
             if len(choices) >= 2:
                 break
     return choices
+
+
+def thin_attack(pos, rank, dst):
+    """A weak attack on a piece with wins needs a concrete tactical payoff."""
+    if (
+        rank not in ("排长", "连长", "营长", "团长", "旅长", "师长")
+        or dst not in pos.enemy
+        or dst in g.HQ
+        or dst in pos.gates
+        or dst in pos.intruders
+        or dst in pos.ally_intruders
+        or dst in pos.ally_gates
+    ):
+        return False
+    ranks = pos.enemy[dst]
+    if "地雷" in ranks or all(g.duel(rank, r) >= 0 for r in ranks):
+        return False
+    # Reachability by two small units does not mean either can win.
+    # Public victories matter even if we never saw the lost ally's rank.
+    wins = pos.view.get("tracks", {}).get(dst, {}).get("wins", 0)
+    return (
+        wins >= 3
+        or wins >= 2
+        and rank in ("排长", "连长", "营长", "团长")
+        or bool(wins and combat(rank, ranks)[1] < 0.55)
+    )
+
+
+def joint_front(pos, ids):
+    """Attacks, shared targets and rail clearances on this player's board only.
+
+    Treat an unseen partner as an ordinary mobile piece only when it must
+    be mobile. Never require an ally to have a particular hidden rank.
+    """
+    ally = next(s for s in pos.friends if s != pos.seat)
+    board = pos.board
+    partners = {}
+    for i, piece in enumerate(board):
+        if not piece.startswith(ally) or i in g.HQ:
+            continue
+        ranks = possible(pos.view, i)
+        if set(ranks).intersection(("地雷", "旗")):
+            continue
+        partners[i] = g.destinations(board, i)
+    # A concrete chance to punish the piece that just took our teammate.
+    revenge = set()
+    for e in pos.view["log"][:4]:
+        if e["seat"] == pos.seat:
+            break
+        at = e["path"][-1]
+        if (
+            e["enemy"] == ally
+            and e["outcome"] == "攻克"
+            and board[at].startswith(e["seat"])
+        ) or (
+            e["seat"] == ally
+            and e["outcome"] == "失利"
+            and board[at].startswith(e["enemy"])
+        ):
+            revenge.add(at)
+
+    def viable(unit, target):
+        if target in g.HQ or target not in pos.enemy:
+            return False
+        options = pos.enemy[target]
+        if thin_attack(pos, unit, target):
+            return False
+        if "地雷" in options:
+            return unit == "工兵" and len(options) == 1
+        if unit == "工兵":
+            return False
+        if (
+            unit == "排长"
+            and target not in pos.gates
+            and combat(unit, options)[1] < 0.35
+        ):
+            return False
+        if unit == "炸弹":
+            return target in revenge or bool(
+                pos.view.get("tracks", {}).get(target, {}).get("wins")
+            )
+        return any(g.duel(unit, r) > 0 for r in options) or all(
+            g.duel(unit, r) == 0 for r in options
+        )
+
+    rows = []
+    for (a, b), n in ids.items():
+        rank = board[a][1:]
+        if b in g.HQ or (a, b) in pos.loops or (a, b) in pos.opens_rail:
+            continue
+        risk = pos.counters[a, b]
+        # A possible trade is not the same as giving up a piece. In
+        # particular, a proven mobile winner cannot be a hidden bomb.
+        can_lose = bool(
+            risk and (pos.surviving_replies(a, b) or pos.bomb_replies(a, b))
+        )
+        if b in pos.enemy:
+            if not viable(rank, b):
+                continue
+            targets = [b]
+            mode = "接力打刚赢过队友的子" if b in revenge else "现在打"
+        else:
+            if can_lose and (
+                rank not in ("排长", "连长", "营长", "团长") or len(risk) > 2
+            ):
+                continue
+            shadow = board.copy()
+            shadow[a], shadow[b] = "", board[a]
+            targets = [
+                j
+                for j in g.destinations(shadow, b)
+                if viable(rank, j) and j not in pos.legal[a]
+            ]
+            opened = [
+                (i, j)
+                for i, reach in partners.items()
+                if a in g.ROAD[i] or g.RAIL[a] and g.RAIL[i]
+                for j in g.destinations(shadow, i)
+                if j not in reach
+                and j in pos.enemy
+                and "地雷" not in pos.enemy[j]
+                and (j not in g.HQ or j in pos.targets)
+            ]
+            if opened and not risk and not alerts(pos, a, b):
+                i, j = max(opened, key=lambda x: x[1] in pos.targets)
+                rows.append(
+                    (
+                        80 if j in pos.targets else 39,
+                        [n, rank, [a + 1, b + 1], "让路后队友可打", j + 1, [i + 1], []],
+                    )
+                )
+            if not targets:
+                continue
+            mode = "下手可打"
+        if alerts(pos, a, b):
+            continue
+        cover = (
+            [i for i in pos.backup_at(a, b, risk) if board[i][1:] != "工兵"]
+            if risk
+            else []
+        )
+        for j in targets:
+            reaches = [
+                i + 1
+                for i, reach in partners.items()
+                if j in reach and (b == j or j in g.destinations(shadow, i))
+            ]
+            if can_lose and b != j and not cover and not reaches:
+                continue
+            if rank in ("军长", "司令", "师长") and can_lose and not cover:
+                continue
+            # An ally already in that opponent's territory is evidence of
+            # pressure, not evidence of a plan or of their combat strength.
+            side = board[j][0]
+            score = (32 if j == b else 18) + 12 * bool(reaches) + 18 * (j in revenge)
+            # Prefer a credible second strike over the cheapest way to
+            # touch the same enemy twice. Inventory weights are a prior.
+            _, chance = combat(rank, pos.enemy[j])
+            score += round(20 * chance)
+            if chance < 0.35 and risk and not cover:
+                score -= 16
+            score += 6 * bool(pos.pressure.get(side)) + 5 * (j in pos.gates)
+            score += 7 * all(g.duel(rank, r) >= 0 for r in pos.enemy[j])
+            score += (
+                4 * bool(cover) - 4 * len(risk) - (VALUE[rank] // 4 if can_lose else 0)
+            )
+            # Can one opponent evacuate both units before our next turn?
+            other = [x + 1 for x in targets if x != j and board[x][0] == side]
+            timing = mode
+            if other and chance >= 0.45:
+                timing = f"同时威胁{j + 1}和{other[0]}，核对反吃及逃路"
+                score += 27
+            elif b != j and pos.enemy[j] == ("工兵",):
+                timing = "追工兵易被拐弯逃走"
+                score -= 10
+            if risk and not can_lose:
+                timing += "，所列反击至多同灭"
+            rows.append(
+                (
+                    score,
+                    [
+                        n,
+                        rank,
+                        [a + 1, b + 1],
+                        timing,
+                        j + 1,
+                        reaches[:2],
+                        [i + 1 for i in risk],
+                    ],
+                )
+            )
+    chosen = []
+    for _, line in sorted(rows, reverse=True):
+        if not any(r[0] == line[0] or r[4] == line[4] for r in chosen):
+            chosen.append(line)
+            if len(chosen) == 2:
+                break
+    return chosen
+
+
+def continuation(pos, ids):
+    """Revalidate a previously shown route, including every intermediate rail."""
+    path = pos.view.get("follow_path", [])
+    if len(path) < 2:
+        return
+    a, b, *_ = steps = [i - 1 for i in path]
+    target = steps[-1]
+    if (a, b) not in ids or (a, b) in pos.opens_rail or alerts(pos, a, b):
+        return
+    board = pos.board.copy()
+    rank = board[a][1:]
+    if target in pos.enemy:
+        options = pos.enemy[target]
+        if (
+            thin_attack(pos, rank, target)
+            or ("地雷" in options and rank != "工兵")
+            or not any(g.duel(rank, r) > 0 for r in options)
+        ):
+            return
+    elif target not in pos.gates:
+        return
+    for src, dst in pairwise(steps):
+        if dst not in g.destinations(board, src) or (board[dst] and dst != target):
+            return
+        board[src], board[dst] = "", board[src]
+    risk = pos.counters[a, b]
+    if risk and not pos.board[b]:
+        return
+    return [
+        ids[a, b],
+        rank,
+        path,
+        "接续上手攻势",
+        target + 1,
+        [],
+        [x + 1 for x in risk],
+    ]
+
+
+def attack_options(pos, ids):
+    """One bounded set of alternatives for briefing, simulations and review."""
+    if (
+        pos.intruders
+        or pos.ally_intercepts
+        or pos.raiders
+        or pos.retake
+        or any(b in pos.targets for _, b in ids)
+    ):
+        return []
+    rows = joint_front(pos, ids)
+    if follow := continuation(pos, ids):
+        other = [line for line in rows if line[0] != follow[0]]
+        same = next((line for line in rows if line[0] == follow[0]), None)
+        if same and same[4] == follow[4]:
+            follow[5] = same[5]
+        rows = [follow, *other[:1]]
+    if len(rows) < 2 and pos.view["quiet"] >= 4:
+        for n, rank, path, goal, hits in approach(pos, ids):
+            a, b = path[0] - 1, path[1] - 1
+            if (
+                any(r[0] == n for r in rows)
+                or alerts(pos, a, b)
+                or rank == "工兵"
+                and hits
+                or len(path) == 2
+                and b in pos.enemy
+            ):
+                continue
+            rows.append([n, rank, path, goal, path[-1], [], hits])
+            if len(rows) == 2:
+                break
+    return rows
 
 
 def development(pos, ids):
@@ -254,7 +545,7 @@ def development(pos, ids):
 
 def flag_window(pos, src, dst):
     """A guaranteed foothold at a known flag, not a guaranteed capture."""
-    if not pos.confirmed.intersection(g.ROAD[dst]):
+    if not pos.confirmed.intersection(g.ROAD[dst]) or last_army(pos):
         return False
     rank = pos.board[src][1:]
     if gate_stops(pos, src, dst) or any(
@@ -316,11 +607,25 @@ def scout_trap(pos, src, dst):
     )
 
 
+def only_exit(pos, dst):
+    """The sole field unit can leave a dead end only by retracing its steps."""
+    return (
+        not pos.board[dst]
+        and dst not in g.HQ
+        and last_army(pos)
+        and sum(b not in g.HQ for _, b in pos.scores) == 1
+    )
+
+
 def alerts(pos, src, dst):
+    if only_exit(pos, dst):
+        return []
     board = pos.board
     own = board[src][1:]
     options = pos.enemy[dst] if board[dst] else ()
     reasons = []
+    if dst in g.HQ and last_army(pos):
+        reasons.append("最后一枚活动子入本部后再无棋可走；另一敌军能走即负")
     if scout_trap(pos, src, dst):
         reasons.append(f"工兵仅能从{src + 1}原路退出，敌占该格就被困，其余本部会锁死")
     if dst in g.HQ and dst not in pos.targets:
@@ -341,9 +646,25 @@ def alerts(pos, src, dst):
     if options:
         if all(g.duel(own, r) < 0 for r in options):
             reasons.append("交战必败")
+        elif thin_attack(pos, own, dst):
+            wins = pos.view["tracks"][dst]["wins"]
+            reasons.append(
+                f"追撞强子：{dst + 1}这枚已赢{wins}次，仍可能是更大子。核实失利后谁能换回"
+            )
         if "地雷" in options and dst not in g.HQ:
             if own in ("司令", "军长", "师长", "旅长"):
                 reasons.append("主力试雷")
+            elif (
+                own == "工兵"
+                and len(options) > 1
+                and not pos.confirmed.intersection(g.ROAD[dst])
+                and not pos.view["tracks"].get(dst, {}).get("wins")
+                and (hits := pos.surviving_replies(src, dst))
+                and not any(pos.backup_at(src, dst, [x]) for x in hits)
+            ):
+                reasons.append(
+                    "工兵盲拆：未证实是雷，即使拆成也可能被反吃，本军没有接力"
+                )
             elif side_probe(pos, own, dst):
                 reasons.append("非旗口试雷，先比较工兵通路")
             if own not in ("工兵", "炸弹") and pos.view["tracks"].get(dst, {}).get(
@@ -483,7 +804,24 @@ def gate_attacks(pos, board, gate):
             if p.startswith(pos.seat) and gate in g.destinations(shadow, j)
         ]
         unsafe = [r for r in attackers if not any(g.duel(x, r) >= 0 for _, x in cover)]
-        yield i, [j + 1 for j, _ in cover], unsafe
+        stops = [j + 1 for j, _ in cover]
+        # On a partner's exposed front, a mobile hidden defender in a
+        # camp can at least trade with a scout. Do not order a second
+        # rescue for threats every possible identity can already stop.
+        if unsafe and home(gate) in pos.friends and home(gate) != pos.seat:
+            for j, piece in enumerate(shadow):
+                if not piece.startswith(home(gate)) or gate not in g.destinations(
+                    shadow, j
+                ):
+                    continue
+                ranks = possible(pos.view, j)
+                if not ranks or "地雷" in ranks or "旗" in ranks:
+                    continue
+                remaining = [r for r in unsafe if any(g.duel(x, r) < 0 for x in ranks)]
+                if len(remaining) < len(unsafe):
+                    stops.append(j + 1)
+                    unsafe = remaining
+        yield i, stops, unsafe
 
 
 def gates(pos):
@@ -499,6 +837,21 @@ def gates(pos):
             for i, cover, unsafe in gate_attacks(pos, pos.board, gate):
                 lines.append([hq + 1, gate + 1, i + 1, cover, unsafe])
     return lines
+
+
+def urgent_gate(pos):
+    """Do not escalate every turn just because an ally has revealed a flag.
+
+    A speculative turning scout is listed in the briefing even if we have
+    no way to cover the entrance. Escalate real rushes and useful rescues.
+    """
+    warnings = [r for r in gates(pos) if len(r) == 5 and r[-1]]
+    if any(
+        flag == pos.flag + 1 or unsafe != ["工兵"] or source - 1 in pos.scouts
+        for flag, _, source, _, unsafe in warnings
+    ):
+        return True
+    return bool(warnings and reinforce(pos, pos.scores))
 
 
 def interceptions(pos, ids, defenses):
@@ -725,6 +1078,7 @@ def reply(view):
     """Lightweight reply for a simulated seat, never using the sampled hidden ranks."""
     board = view["board"]
     friends = g.team(view["active"])
+    lone = sole_unit(view)
     flags = [
         i
         for i in g.HQ
@@ -741,17 +1095,24 @@ def reply(view):
     def weight(move):
         a, b = move
         r = board[a][1:]
+        if lone and b in g.HQ:
+            return -1000
         if b in flags:
             return 1000 - VALUE[r]
-        score = -min((distance(b, f) for f in flags), default=0)
+        score = 0 if lone else -min((distance(b, f) for f in flags), default=0)
         if board[b]:
-            gain, clear = combat(r, possible(view, b))
+            ranks = possible(view, b)
+            if r not in ("炸弹", "工兵") and "地雷" in ranks:
+                if lone or ranks == ("地雷",):
+                    return -900
+                score -= VALUE[r]
+            gain, clear = combat(r, ranks, gate=any(b in g.ROAD[h] for h in flags))
             score += gain + 15 * clear
             if r == "炸弹" and view["tracks"].get(b, {}).get("wins"):
                 score += 34
             if b in dangers:
                 score += 100 + 50 * clear
-        if any(b in g.ROAD[h] for h in flags):
+        if not lone and any(b in g.ROAD[h] for h in flags):
             score += 26
             if any(b in g.ROAD[h] and board[h].endswith("旗") for h in flags) and (
                 not board[b] or any(g.duel(r, x) > 0 for x in possible(view, b))
@@ -801,6 +1162,34 @@ def compare(pos, moves):
         or pos.raiders
         or any(b in pos.gates or b in pos.targets for _, b in moves.values())
     )
+    # Restore the public movement ledger, never the actual casualties of
+    # another player. The engine copies records on write in each branch.
+    tracks = {
+        str(i): {
+            **{
+                k: t[k]
+                for k in ("moved", "origin", "wins", "engineer", "trail")
+                if k in t
+            },
+            "losses": {pos.seat: t.get("defeated", [])},
+        }
+        for i, t in v.get("tracks", {}).items()
+    }
+
+    def simulate(st, side):
+        observed = g.command_view(st, side)
+        if side == pos.seat:
+            # A proven mine is immobile. Do not forget the proof on our
+            # second turn or give it to a simulated opponent or ally.
+            observed["ranks"] = {
+                i: rs
+                for i, rs in pos.enemy.items()
+                if rs == ("地雷",)
+                and observed["board"][i] == pos.board[i]
+                and not observed["tracks"].get(i, {}).get("moved")
+            }
+        return g.step(st, {side: reply(observed)})[0]
+
     results = []
     for n, (a, b) in moves.items():
         losses = survives = lost_flags = taken = 0
@@ -818,21 +1207,23 @@ def compare(pos, moves):
                     "winner",
                 )
             }
-            sim.update(board=board, log=[])
+            sim.update(
+                board=board, log=[], _tracks=tracks, _campaign=v.get("campaign", {})
+            )
             st, events = g.step(sim, {pos.seat: (a, b)})
             losses += int(events[0]["outcome"] == "失利")
             for _ in range(3):
                 side = st["active"]
                 if not side or side == pos.seat:
                     break
-                st, _ = g.step(st, {side: reply(g.command_view(st, side))})
+                st = simulate(st, side)
             survives += int(st["board"][b] == board[a])
             if race:
                 for index in range(4):
                     side = st["active"]
                     if not side or (index and side == pos.seat):
                         break
-                    st, _ = g.step(st, {side: reply(g.command_view(st, side))})
+                    st = simulate(st, side)
             for s in g.SEATS:
                 if v["players"][s]["alive"] and not st["players"][s]["alive"]:
                     if s in pos.friends:
@@ -854,7 +1245,8 @@ def ally_rescue(pos, ids):
     status = []
     for intruder in sorted(pos.ally_intruders | pos.ally_gates):
         foe = pos.board[intruder][0]
-        ours = [n for (_, b), n in ids.items() if b == intruder]
+        reachable = {(a, b): n for (a, b), n in ids.items() if b == intruder}
+        ours = [n for move, n in reachable.items() if move in pos.ally_intercepts]
         before = order.index(partner) < order.index(foe)
         defenders = []
         if before:
@@ -872,13 +1264,178 @@ def ally_rescue(pos, ids):
         status.append(
             {
                 "来敌": intruder + 1,
-                "本手直接拦截": ours or "无合法走法，勿反复找直救，另算牵制或抢旗",
+                "本手直接拦截": ours
+                or (
+                    "能到的子必败，无法拦截，换线争先"
+                    if reachable
+                    else "无合法走法，勿反复找直救，另算牵制或抢旗"
+                ),
                 "队友能否先动": before,
                 "队友可能够到（身份及胜负未知）": defenders,
                 "旗已确认": intruder in pos.ally_intruders,
             }
         )
     return status
+
+
+def sole_unit(view, count=None):
+    """One field piece cannot enter HQ and then fight a second opponent."""
+    seat = view["active"]
+    live = [s for s, p in view["players"].items() if p["alive"]]
+    if len(live) != 3 or sum(s in g.team(seat) for s in live) != 1:
+        return False
+    if count is None:
+        count = sum(
+            i not in g.HQ and p.startswith(seat) and p[1:] != "地雷"
+            for i, p in enumerate(view["board"])
+        )
+    return count == 1
+
+
+def last_army(pos):
+    return sole_unit(pos.view, sum(pos.field.values()))
+
+
+def sealed_target(pos):
+    """Only public eliminations and proven mine squares can establish this ending."""
+    if (
+        pos.field["工兵"]
+        or pos.field["炸弹"]
+        or len(pos.targets) != 1
+        or not all(pos.enemy.get(i) == ("地雷",) for i in g.ROAD[pos.targets[0]])
+        or sum(p["alive"] for p in pos.view["players"].values()) != 3
+    ):
+        return None
+    survivors = [
+        i for i, ranks in pos.enemy.items() if i not in g.HQ and ranks != ("地雷",)
+    ]
+    if len(survivors) == 1 and "地雷" not in pos.enemy[survivors[0]]:
+        return survivors[0]
+    return None
+
+
+def pursuit(pos, ids, target):
+    """Reach a firing square or a camp near the last opponent. No speculative captures."""
+    plans = []
+    for src in pos.legal:
+        board = pos.board.copy()
+        unit, board[src] = board[src], ""
+        can_win = any(g.duel(unit[1:], r) >= 0 for r in pos.enemy[target])
+        queue = deque([(src,)])
+        seen = {src}
+        while queue:
+            path = queue.popleft()
+            at = path[-1]
+            board[at] = unit
+            dests = g.destinations(board, at)
+            board[at] = ""
+            if (can_win and target in dests) or (
+                at in g.CAMPS and target in g.ROAD[at]
+            ):
+                if len(path) > 1:
+                    plans.append(
+                        (
+                            not can_win,
+                            len(path),
+                            [
+                                ids[path[:2]],
+                                unit[1:],
+                                [i + 1 for i in path],
+                                "能接战" if can_win and target in dests else "占营卡位",
+                            ],
+                        )
+                    )
+                break
+            if len(path) >= 6:
+                continue
+            for b in dests:
+                if b in seen or b in g.HQ or board[b]:
+                    continue
+                if at == src and (
+                    (src, b) not in ids or (src, b) in pos.loops or pos.counters[src, b]
+                ):
+                    continue
+                queue.append((*path, b))
+                seen.add(b)
+    return [x[-1] for x in sorted(plans)[:2]]
+
+
+def containment(pos, ids):
+    """When the flag is sealed, identify moves restricting the last mobile unit.
+
+    Count possible escapes on a static board. Camp immunity, railway turns
+    and enemy captures are adjudicated by the normal movement generator.
+    """
+    at = sealed_target(pos)
+    if at is None:
+        return {}
+    ranks = pos.enemy[at]
+    ally = next(s for s in pos.friends if s != pos.seat)
+    board = pos.board.copy()
+    if "工兵" in ranks:
+        board[at] = board[at][0] + "工兵"
+    old = g.destinations(board, at)
+    lines = []
+    for (a, b), n in ids.items():
+        if b in g.HQ or (a, b) in pos.opens_rail or (a, b) in pos.loops:
+            continue
+        rank = board[a][1:]
+        if not any(g.duel(rank, r) >= 0 for r in ranks):
+            continue
+        if b == at:
+            lines.append((3, 0, VALUE[rank], [n, rank, a + 1, b + 1, "直接拦截"]))
+            continue
+        if board[b]:
+            continue
+        after = board.copy()
+        after[a], after[b] = "", board[a]
+        exits = g.destinations(after, at)
+        # A camp protects the occupant. Only count actual attacks after
+        # each hypothetical escape; vacating the original square matters.
+        focus = at in g.destinations(after, b)
+        allies = [
+            i
+            for i, p in enumerate(after)
+            if p.startswith(ally)
+            and "地雷" not in possible(pos.view, i)
+            and i not in g.HQ
+        ]
+        cover = 0
+        for dst in exits:
+            trial = after.copy()
+            trial[at], trial[dst] = "", after[at]
+            if (dst != b and dst in g.destinations(trial, b)) or any(
+                dst != j and dst in g.destinations(trial, j) for j in allies
+            ):
+                cover += 1
+        if focus or len(exits) < len(old) or cover:
+            lines.append(
+                (
+                    int(focus),
+                    cover - len(exits),
+                    VALUE[rank],
+                    [
+                        n,
+                        rank,
+                        a + 1,
+                        b + 1,
+                        "可追击" if focus else "限制去路",
+                        len(exits),
+                        cover,
+                    ],
+                )
+            )
+    return {
+        "仅余活动敌子": at + 1,
+        "静态追击[编号,子,逐手格,目的]": pursuit(pos, ids, at),
+        "交手必败的己方兵种": [
+            r for r in pos.field if all(g.duel(r, o) < 0 for o in ranks)
+        ],
+        "围堵[编号,子,起,到,作用,敌可能去处数,其中我或队友能再碰的数量]": [
+            r[-1] for r in sorted(lines, reverse=True)[:3]
+        ],
+        "胜法": "敌旗三面已证雷，本军无法拆。只剩这一颗能动，吃掉、同灭或令其无路可走即可。先比直接攻击、封行营和两面夹击。可碰不保证能赢，不要只追旧格。",
+    }
 
 
 def advice(pos, ids, paths=()):
@@ -890,6 +1447,10 @@ def advice(pos, ids, paths=()):
         "两军旗防[旗,入口,来敌,我方能到,仍可能挡不住]": defenses,
         "队友本部受压": ally_rescue(pos, ids),
     }
+    if any(r[0] != pos.flag + 1 for r in defenses):
+        info["队友旗防口径"] = (
+            "含队友任何可能身份都能拦截的守子，仍要留意他是否被调开。仅工兵可能突入时别当成已经杀到。"
+        )
     if defenses and all(len(line) == 5 and not line[-1] for line in defenses):
         info["现有接防"] = (
             "逐路单独突入都有反吃或同灭手段。保留接防线路即可比较进攻，不必为同一路重复堆子。"
@@ -981,7 +1542,16 @@ def advice(pos, ids, paths=()):
         )
         for _, _, _, n, _, a, b, _ in covers[:2]:
             choices[n] = a - 1, b - 1
-    if pos.view["quiet"] >= 8 and not (pos.intruders or pos.ally_intruders or covers):
+    offense = [] if covers else attack_options(pos, ids)
+    if offense:
+        info["主动进攻"] = offense
+        for n, _, path, *_ in offense:
+            choices[n] = path[0] - 1, path[1] - 1
+    if (
+        not offense
+        and pos.view["quiet"] >= 8
+        and not (pos.intruders or pos.ally_intruders or covers)
+    ):
         advance = info.get("展开[编号,子,起,到,存活可攻,被反击源,接应]", [])
         if (
             not advance
@@ -1023,7 +1593,7 @@ def advice(pos, ids, paths=()):
         or pos.retake
         or any(b in pos.targets for _, b in ids)
     ):
-        routes = development(pos, ids)
+        routes = [] if offense else development(pos, ids)
         if routes:
             info["无直接反击的转场[编号,子,起,到,新增可攻格,让路给,可达格增量]"] = (
                 routes

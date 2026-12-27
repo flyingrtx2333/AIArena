@@ -82,7 +82,24 @@ def leads(pos, ids):
     return rows
 
 
-def compact(payload, by_piece=False):
+def location(i):
+    """Board region independent of who currently occupies it."""
+    if i >= 120:
+        return (
+            "中央铁路"
+            + ("西北", "北", "东北", "西", "中心", "东", "西南", "南", "东南")[i - 120]
+        )
+    region, cell = divmod(i, 30)
+    row, col = divmod(cell, 5)
+    area = (
+        g.NAMES[g.SEATS[region]]
+        + ("前线", "二排", "三排", "四排", "雷区前沿", "底排")[row]
+    )
+    kind = "营" if i in g.CAMPS else "本部" if i in g.HQ else "铁" if g.RAIL[i] else ""
+    return area + ("左", "左中", "中", "右中", "右")[col] + kind
+
+
+def compact(payload, by_piece=False, coded=False):
     """Group by origin on the wire. Keep every ID explicit, even on long rail runs."""
     groups = {}
     for number, src, dst, *extra in payload["全部合法行动"]:
@@ -109,12 +126,15 @@ def compact(payload, by_piece=False):
             )
         else:
             binding = f"({routes[number - 1]})" if routes else ""
-            groups.setdefault(src, []).append(f"M{number}:{dst}" + binding + labels)
+            code = f"M{number}" if coded else str(number)
+            groups.setdefault(src, []).append(f"{code}:{dst}" + binding + labels)
     payload.pop("核对", None)
     payload["行动列"] = (
         "棋子起点分组，编号=终点及存活推演"
         if by_piece
         else "起点分组，M编号:终点及存活推演"
+        if coded
+        else "起点分组，整数编号:终点及存活推演"
     )
     payload["全部合法行动"] = {
         src: " ".join(entries) for src, entries in groups.items()
@@ -145,6 +165,7 @@ def comparisons(report, pos, menu):
         src, dst = moves[n - 1][:2]
         line = tools.preview(pos, src, dst)
         line.pop("走法")
+        line["地段"] = location(src) + "→" + location(dst)
         if n in samples:
             line["抽样[总,当场败,一轮后仍有同级己子,灭敌,己队出局,轮数]"] = samples[n]
         plans[f"{n} {orders.binding(pos.board, (src, dst))}"] = line
@@ -207,6 +228,7 @@ def briefing(
         for dst, attackers in pos.danger.items()
         if board[dst]
     }
+    lone = analysis.last_army(pos)
     moves = []
     saves = []
     guards = []
@@ -229,15 +251,17 @@ def briefing(
             ranks = pos.enemy[dst]
             if ranks and all(g.duel(board[src][1:], r) >= 0 for r in ranks):
                 tags.append("必能清除，若存活下步可夺旗")
-        if dst in pos.confirmed:
+        if lone and dst in g.HQ:
+            tags.append("入本部后无棋可走")
+        elif dst in pos.confirmed:
             tags.append("确定夺旗")
         elif dst in pos.targets:
             tags.append("可能夺旗")
         if dst in pos.intruders:
             tags.append("拦截旗旁敌子")
-        if dst in pos.ally_intruders:
+        if (src, dst) in pos.ally_intercepts and dst in pos.ally_intruders:
             tags.append("救援队友军旗")
-        elif dst in pos.ally_gates:
+        elif (src, dst) in pos.ally_intercepts:
             tags.append("掩护队友疑似旗位")
         if dst in pos.intruders or dst in pos.ally_intruders:
             if pos.enemy[dst] and all(
@@ -268,15 +292,19 @@ def briefing(
         ):
             # Headquarters have only road links, including after a capture.
             flags = [i + 1 for i in pos.targets if i in g.ROAD[dst]]
-            if flags:
+            if flags and not lone:
                 tags.append({"下步可攻本部": flags})
+            elif flags:
+                tags.append("夺后锁死即失去全部行动力")
             if (src, dst) in pos.unsupported:
                 tags.append("若遭大子反吃，本军可能无法换回")
             elif pos.counters[src, dst] and (
                 board[dst] or board[src][1:] in ("军长", "司令", "工兵")
             ):
                 tags.append("可被反击")
-        if (src, dst) in pos.loops and not analysis.flag_window(pos, src, dst):
+        if lone and analysis.only_exit(pos, dst):
+            tags.append("唯一能保留行动能力的出口")
+        elif (src, dst) in pos.loops and not analysis.flag_window(pos, src, dst):
             tags.append("退回避险" if (src, dst) in pos.withdrawals else "重复")
         if view.get("advisor"):
             tags.extend(analysis.alerts(pos, src, dst))
@@ -338,8 +366,14 @@ def briefing(
         ],
     }
     ids = {move[:2]: n for n, move in enumerate(menu.values(), 1)}
-    choices = leads(pos, ids)
-    payload["参谋建议[编号,棋子,意图]"] = choices
+    if lone:
+        payload["最后一枚活动子"] = (
+            "对家已出局，你仍面对两军。进本部会永久锁死，若另一敌军仍能行动，你下轮无棋可走即负。"
+        )
+        payload["夺旗后也会锁死的编号"] = payload.pop("可立即夺旗的编号")
+        payload.pop("上轮私有计划", None)
+    else:
+        payload["参谋建议[编号,棋子,意图]"] = leads(pos, ids)
     if pos.reserves:
         payload["主力[格,军衔,未动未接战的己方手数,可走格数]"] = [
             [i + 1, board[i][1:], n, len(pos.legal[i])]
@@ -376,7 +410,8 @@ def briefing(
     paths = []
     if (
         not probes
-        and not payload["可立即夺旗的编号"]
+        and not lone
+        and not payload.get("可立即夺旗的编号")
         and (view["turn"] >= 48 or view["quiet"] >= 12)
     ):
         paths = tools.advances(pos, ids)
@@ -395,7 +430,12 @@ def briefing(
         }
     if len(view.get("orders", [])) >= 2 and view["turn"] <= 24:
         payload["开局意图"] = view["orders"][0][1][:48]
-    system = RULES + f"只选1至{len(menu)}中的一个编号。"
+    system = (
+        f"你就是本局{g.NAMES[seat]}军棋手，队友{g.NAMES[ally]}军。正在实战。"
+        "局面和复核由裁判程序自动送达。直接以第一人称判断自己的下一步，无需转述任务或回答提问。\n"
+        + RULES
+        + f"只选1至{len(menu)}中的一个编号。\n"
+    )
     if view.get("advisor"):
         system += (
             "先核验上手成败，失效计划立即撤销。行动标空只调动，不发生交战，勿追打旧位置。以客观战果与确定暗子为准。"
@@ -410,7 +450,7 @@ def briefing(
         system += "上次回复未能落子。只输出一个合法的 起点>终点，两个数字之间放大于号，勿用棋种、编号或JSON。"
     elif correction and (not view.get("coded") or view.get("advisor")):
         system += (
-            "上次指令无效。只输出一个合法编号，照抄冒号左侧的M编号，勿写终点、解释或JSON。"
+            "上次指令无效。只输出一个合法编号，照抄冒号左侧的编号，勿写终点、解释或JSON。"
             if grouped
             else "上次指令无效。只输出一个合法编号。"
         )
@@ -477,7 +517,7 @@ def briefing(
                 )
             if any(dst in pos.gates for _, dst, _ in menu.values()):
                 system += "如选贴本部编号，listen按提示为反扑各写一项互换、被吃、挡住，差一步反被换掉尤其值得接话。"
-            if payload["可立即夺旗的编号"]:
+            if payload.get("可立即夺旗的编号"):
                 final = (
                     sum(
                         view["players"][s]["alive"]
@@ -506,13 +546,21 @@ def briefing(
                     "结算只播命中的一种。hit是夺旗的惊喜，miss是没夺旗的错愕、懊恼或排掉一处后的喊话，"
                     "攻克守子也可能扑空。别报方位，别编战损。没选试夺则两者speech留空。"
                 )
-    if view["quiet"] >= 12 or len(pos.loops) >= 3:
+    if lone:
+        system += (
+            "单子对两军，夺一家旗可能立即输棋。比较留在本部外逐个吃子、困死一军或守和。"
+        )
+    elif view["quiet"] >= 12 or len(pos.loops) >= 3:
         system += (
             "战线停滞。核对近八手是否空转，看看静态夺旗路径谁能推进，预判对手如何阻挠。"
         )
-    if probes:
+    if probes and not lone:
         system += "当前有一步试夺暗旗的窗口，比较淘汰一军与失一子的价值。"
-    if pos.can_redeploy():
+    if (
+        not lone
+        and pos.can_redeploy()
+        and not payload.get("战局研判", {}).get("主动进攻")
+    ):
         system += (
             "先保旗、抢旗。无急务优先让闲置主力转场，打通铁路、接应对家，别让司师互堵或反复横移。"
             "若留守应有具体拦截对象或护旗任务。转场是假设他人不动，不代表绝对安全。"
@@ -523,7 +571,8 @@ def briefing(
         pos.raiders
         and not probes
         and not pos.retake
-        and not payload["可立即夺旗的编号"]
+        and not lone
+        and not payload.get("可立即夺旗的编号")
         and not pos.ally_intruders
     ):
         system += (
@@ -559,7 +608,7 @@ def briefing(
                 "无直接反击的空走": safe,
             }
             system += "工兵不能打赢任何移动子。不能救旗、兑关键子或立即争旗时，不把工兵送上去试探。先排除必损和多人能截杀的格。"
-        system += "雷只可能在各军末两排未动格，前四排绝非雷。空走不能侦察或排雷。不要依赖被吃的棋继续开路。"
+        system += "雷只可能在各军末两排未动格，前四排绝非雷。空走不能侦察或排雷。工兵调动要有具体拆雷目标、抢旗捷径或让路用途。不要依赖被吃的棋继续开路。"
         trail = {
             str(board[x][1:]) + str(x + 1): [i + 1 for i in (*t, x)]
             for x, t in pos.trails.items()
@@ -574,6 +623,28 @@ def briefing(
         options = comparisons(report, pos, menu)
         if options:
             lead = {"目标": payload.get("上轮私有计划") or "争夺先手"}
+            if lone:
+                lead["目标"] = "留在本部外消灭或困死一军，守和胜过白送"
+                lead["最后一枚活动子"] = payload.pop("最后一枚活动子")
+            if endgame := analysis.containment(pos, ids):
+                lead.update(endgame)
+            if attacks := report.pop("主动进攻", []):
+                # Retain only the continuation of the move actually played.
+                # No private intent is shared with the other three seats.
+                view["follow"] = {
+                    n: path[1:] if len(path) > 2 else [path[1], target]
+                    for n, _, path, mode, target, *_ in attacks
+                    if len(path) > 2
+                    or (path[1] != target and not mode.startswith("让路"))
+                }
+                lead[
+                    "进攻与合击[编号,子,静态逐手格,时机,目标格,队友可达目标的起点,首手反击源]"
+                ] = attacks
+                system += (
+                    "目标是尽早淘汰一军。先算现在能打谁、谁能补刀、对手能否脱身。队友可达不保证吃赢或照做。"
+                    "有队友同攻或可替他反吃就抓窗口。其余人不动才有后续；敌若可逃，优先直接打或封住退路。"
+                    "可用中小子争先手，疑有反击不等于必败。普通调兵要比现有进攻多带来具体战果，别为机动而机动。"
+                )
             if any(not entry["alive"] for entry in view["players"].values()):
                 order = [(g.SEATS.index(seat) + i) % 4 for i in range(4)]
                 living = [
@@ -583,12 +654,13 @@ def briefing(
                 lead["残局行动顺序，从我开始"] = [g.NAMES[s] for s in living]
                 if len(living) == 3:
                     system += (
-                        "你们二打一，留意两次连续出手的窗口。分别施压迫其顾此失彼。拖到和棋会浪费人数优势，别和队友挤在自家阵地。"
+                        "二打一抢双攻，一手威胁两枚比追着能转弯的工兵跑更难躲。先抓能动的敌子。无兵无炸若疑三雷封旗，围住出口压缩其合法行动也能困死。利用两次连动，从两路夹同一颗，别重复守队友已经能守的入口。"
                         if advantage == 2
                         else "你现在一打二，队友已出局，敌人连动两次。争取各个击破或守和，不要再为已出局的队友让路。"
                     )
                 if (
-                    view["quiet"] >= 8
+                    not attacks
+                    and view["quiet"] >= 8
                     and not (
                         pos.intruders or pos.ally_intruders or pos.raiders or pos.retake
                     )
@@ -610,9 +682,17 @@ def briefing(
             }
             if moved:
                 lead["旧格已空，同一子的现格"] = moved
-            if view["quiet"] >= 10 and not (pos.intruders or pos.ally_intruders):
+            if (
+                not lone
+                and view["quiet"] >= 10
+                and not (pos.intruders or pos.ally_intruders)
+            ):
                 lead["连续未交战"] = view["quiet"]
-                system += "已多轮未交战。进营或调兵需有下手能兑现的具体进攻、让路或拦截；没有就比较有接应的突破。不要重复上轮计划。"
+                system += "已多轮未交战。上手铺垫能兑现就抓紧。除了解除具体威胁，先比较立即接战、给队友让路、缩短攻旗距离，别轮流转场重开计划。"
+                if view["quiet"] >= 14:
+                    lead["抢节奏"] = (
+                        "本手要争取逼对手应招。若仍调兵，在plan写明下手从哪格进攻哪格，不能只写等待或配合。"
+                    )
             if "工兵核算（编号）" in payload:
                 lead["工兵核算（编号）"] = payload["工兵核算（编号）"]
             if payload.get("上轮私有计划"):
@@ -638,6 +718,10 @@ def briefing(
             "用中文默算，直接引用已算好的反击源和样本结果，不抄棋盘、不逐枚盘点、不反复换算坐标。"
             "完整走法表仅供检索。复杂杀局、救旗与拆雷可以深入。下定决心后立即输出，不在推理中预写多版JSON。"
         ) + system
+    if view.get("route_only"):
+        system = system.replace(
+            "move整数编号（不是格号）", "提交route即可，编号只用于查询，不填move"
+        )
     if grouped and view.get("coded"):
         system = system.replace(
             "move整数编号（不是格号）",
@@ -651,6 +735,6 @@ def briefing(
                 "接话要顺着具体的事，别汇报行军、答应听话或安慰队友。"
             )
     data = {k: v for k, v in payload.items() if v or v == 0}
-    return orders.messages(
-        system, compact(data, view.get("by_piece")) if grouped else data
-    )
+    if grouped:
+        data = compact(data, view.get("by_piece"), view.get("coded"))
+    return orders.messages(system, {"来源": "对局程序·本席可见局面", **data})

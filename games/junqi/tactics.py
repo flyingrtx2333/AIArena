@@ -89,7 +89,9 @@ class Position:
         self.view = view
         self.board = board = view["board"]
         self.seat = seat = view["active"]
-        self.friends = g.team(seat)
+        # home() returns "" for the nine neutral railway squares; an
+        # empty string is a substring of both "AC" and "BD".
+        self.friends = tuple(g.team(seat))
         self.flag = board.index(seat + "旗")
         # An officer temporarily boxed in can still be freed. One that took
         # an HQ (including a captured flag) is permanently out of action.
@@ -177,6 +179,15 @@ class Position:
             for src in self.danger.get(flag, ())
         }
         self.legal = g.moves(view)
+        # A legal strike which necessarily leaves the intruder standing
+        # cannot rescue a teammate, even when it is the only legal strike.
+        self.ally_intercepts = {
+            (src, dst)
+            for src, paths in self.legal.items()
+            for dst in paths
+            if (dst in self.ally_gates or dst in self.ally_intruders)
+            and any(g.duel(board[src][1:], r) >= 0 for r in self.enemy[dst])
+        }
         self.gate = self.flag - 5
         self.raiders = self.uncovered_rail(board)
         self.direct_raiders = set(self.raiders).intersection(
@@ -579,7 +590,9 @@ class Position:
                     score += 28 if doorway or len(candidates) == 1 else -28
                     if counters:
                         score -= 30
-                    note = "工兵排雷"
+                    note = (
+                        "工兵排雷" if len(candidates) == 1 else "工兵试疑雷，非雷必损"
+                    )
                 elif rank in ("旅长", "师长", "军长", "司令"):
                     score -= 55
                     note = "大子冒险探雷"

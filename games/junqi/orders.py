@@ -108,6 +108,10 @@ def format_for(
             "tactic": string,
             "plan": string,
         }
+        if platform == "gemini" and routes:
+            # Two independent enums admit mismatched number/route pairs.
+            # Use the exact legal binding as a single, unique action.
+            props.pop("move")
         props["mind"] = {"type": "array", "items": string}
         if consult:
             props["ask"] = {"type": "array", "items": string}

@@ -82,7 +82,10 @@ export function junqiCue(state, seat, start, positions = corners) {
     cue.addressed = seat === (event.report?.to || event.enemy)
     if (own?.quip) {
       cue.line = dialogue(own.quip, 2.6, own)
-      if (interjection) cue.speechStart = start + 320 + 210 * event.replies.indexOf(interjection)
+      const actorReplies = event.report?.spoke_last ||
+        (event.report?.reply_to === event.turn && event.replies?.some((r) => r.seat === event.report.to && r.quip))
+      if (actorReplies && moving) cue.speechStart = start + 320
+      else if (interjection && !actorReplies) cue.speechStart = start + 320 + 210 * event.replies.indexOf(interjection)
     }
   }
   if (own?.expression && (start == null || !own.quip)) {

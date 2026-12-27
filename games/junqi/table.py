@@ -54,9 +54,21 @@ def voice(model):
 
 def voices(event):
     """Most recent first within a ply. All entries here have already landed."""
-    for reply in reversed(event.get("replies", ())):
+    # The actor's line is stored in report even if another speaker
+    # addressed them first. This also restores order in older replays.
+    report = event.get("report") or {}
+    answers = event.get("replies", ())
+    actor_last = (
+        report.get("spoke_last")
+        or report.get("reply_to") == event["turn"]
+        and any(r["seat"] == report.get("to") and r.get("quip") for r in answers)
+    )
+    if actor_last:
+        yield event
+    for reply in reversed(answers):
         yield {"turn": event["turn"], "seat": reply["seat"], "report": reply}
-    yield event
+    if not actor_last:
+        yield event
 
 
 def previous(view, seat):
@@ -747,21 +759,20 @@ def interjections(state, report, models=None):
 
 
 def journal_chat(row):
-    if len(row) >= 8 and row[6]:
-        yield dict(
-            turn=row[0],
-            seat=row[1],
-            quip=row[6],
-            to=row[7],
-            **(expressions.public(row[8]) if len(row) > 8 else {}),
-        )
-    if len(row) >= 10:
-        for reply in row[9]:
-            if reply.get("quip"):
-                yield dict(
-                    turn=row[0],
-                    seat=reply["seat"],
-                    quip=reply["quip"],
-                    to=reply.get("to"),
-                    **expressions.public(reply),
-                )
+    if len(row) < 8:
+        return
+    event = {
+        "turn": row[0],
+        "seat": row[1],
+        "report": {**(row[8] if len(row) > 8 else {}), "quip": row[6], "to": row[7]},
+        "replies": row[9] if len(row) > 9 else (),
+    }
+    for item in reversed(list(voices(event))):
+        if (r := item["report"]).get("quip"):
+            yield dict(
+                turn=row[0],
+                seat=item["seat"],
+                quip=r["quip"],
+                to=r.get("to"),
+                **expressions.public(r),
+            )

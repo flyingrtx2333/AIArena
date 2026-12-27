@@ -107,6 +107,15 @@ def project(state, seat, model):
                 [t, r] for t, r in state.get("_losses", {}).get(seat, []) if t >= last
             ],
         }
+        if not gone and (path := audit.get("follow")) and path[0] == x + 1:
+            target = path[-1] - 1
+            if not any(
+                t > last and (src == target or dst == target and outcome != "失利")
+                for t, _, src, dst, _, outcome, *_ in state.get("_journal", ())
+            ):
+                view["follow_path"] = path
+            else:
+                view["task"]["原目标已变化，重算"] = target + 1
         if not audit.get("renewed", True):
             view["plan"] = ""
         elif gone and view["plan"]:
@@ -183,6 +192,7 @@ def settle(state, seat, order, report, models=None, *, scene=None):
             if line["seat"] == seat:
                 report = {
                     **report,
+                    **({"spoke_last": True} if replies else {}),
                     **{k: v for k, v in line.items() if k not in ("turn", "seat")},
                 }
             else:
@@ -197,10 +207,22 @@ def settle(state, seat, order, report, models=None, *, scene=None):
                 *state["_journal"][-1],
                 report.get("quip", ""),
                 report.get("to"),
-                expressions.public(report),
+                {
+                    **expressions.public(report),
+                    **({"spoke_last": True} if report.get("spoke_last") else {}),
+                    **(
+                        {"reply_to": report["reply_to"]}
+                        if report.get("reply_to")
+                        else {}
+                    ),
+                },
                 *([replies] if replies else []),
             ]
-        speech = [r["quip"] for r in (report, *replies) if r.get("quip")]
+        speech = [
+            item["report"]["quip"]
+            for item in reversed(list(table.voices({**event, "report": report})))
+            if item["report"].get("quip")
+        ]
         if speech:
             state["_quips"] = [*state.get("_quips", []), *speech]
     return report
