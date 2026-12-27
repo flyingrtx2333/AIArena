@@ -2,6 +2,7 @@ import { escHtml as esc } from '/shared/providers-modal.js'
 import { localPath, t } from '/shared/locale.js'
 import { portrait } from '/shared/room-players.js'
 import { replayLink } from '/shared/replay.js'
+import { icon } from './icons.js'
 import { specialNames } from './lobby.js'
 
 const $ = id => document.getElementById(id)
@@ -18,13 +19,13 @@ const others = r => Object.keys(r.seats).filter(s => s !== r.me)
 const seatOptions = r => others(r).map(s =>
   `<option translate="no" value="${s}">${esc(r.seats[s].name)}</option>`).join('')
 
-function dialog(id, title, html) {
+function dialog(id, title, html, meta = '') {
   $(id)?.close()
   const el = document.createElement('dialog')
   el.className = 'council-dialog'
   el.id = id
   el.setAttribute('aria-labelledby', id + '-title')
-  el.innerHTML = `<header><h2 id="${id}-title">${title}</h2>
+  el.innerHTML = `<header><h2 id="${id}-title">${title}</h2>${meta}
     <button type="button" aria-label="关闭">×</button></header>${html}`
   el.querySelector('button').onclick = () => el.close()
   el.onclose = () => el.remove()
@@ -53,69 +54,124 @@ function notes(r, seat) {
   if (seat) panel.querySelector('[data-player="'+seat+'"] input')?.focus()
 }
 
-function thread(rows, names, seats = {}, me = '') {
-  if (!rows.length) return '<li class="chat-empty"><b>赛后圆桌</b><span>这局最想问谁？直接开口，相关选手会接话</span></li>'
-  return rows.map(row => {
+const unavailable = {
+  timeout:'回复超时', rate:'请求受限', limit:'回复未完成', empty:'未收到回复',
+  invalid:'回复格式异常', disabled:'模型已停用',
+}
+
+function thread(rows, { seats, state, me }, archived = false) {
+  if (!rows.length) return `<li class="chat-empty">${icon('chat')}<span>聊聊这局，或点名追问</span>
+    <small>智能接话每次最多邀请 2 位 AI</small></li>`
+  const name = s => esc(s === me ? t('你') : seats[s]?.name || t('未知'))
+  let question
+  return rows.map((row, index) => {
     const person = seats[row.seat], mine = row.seat === me
+    if (row.error) {
+      const refill = !archived && row.to === me && question != null && rows[question].seat === me
+      return `<li class="chat-failure"><span><b translate="no">${name(row.seat)}</b> ${t(unavailable[row.cause] || '未能回复')} · ${t('未扣次数')}</span>
+        ${refill ? '<button type="button" data-refill="'+question+'" data-chat-target="'+row.seat+'">填回问题</button>' : ''}</li>`
+    }
+    if (person?.human) question = index
+    const player = state.players[row.seat]
     const directed = row.to ? [row.to] : row.responders || []
-    return `<li class="chat-message ${mine ? 'mine' : ''} ${row.error ? 'failed' : ''}">
-      <span class="chat-avatar">${person ? portrait(person) : esc((names[row.seat] || '?').slice(0, 1))}</span>
-      <div class="chat-message-main"><div class="chat-meta"><strong translate="no">${person && !mine ? '<button type="button" class="chat-mention" data-chat-target="'+row.seat+'" title="追问此玩家">'+esc(names[row.seat] || '未知')+'</button>' : esc(names[row.seat] || '未知')}</strong>
-        ${person ? '<em>'+ (person.human ? '真人' : 'AI') +'</em>' : ''}
-        ${directed.length ? '<small translate="no"> → '+esc(directed.map(s => names[s]).filter(Boolean).join('、'))+'</small>' : ''}
+    const author = person && !mine && !archived
+      ? '<button type="button" class="chat-mention" data-chat-target="'+row.seat+'" title="'+t('点名追问')+'">'+name(row.seat)+'</button>'
+      : name(row.seat)
+    return `<li class="chat-message${mine ? ' mine' : ''}">
+      ${person ? portrait(person) : ''}
+      <div class="chat-content"><div class="chat-meta"><strong translate="no">${author}</strong>
+        ${player?.role_name ? '<span class="chat-role '+player.role+'">'+esc(t(player.role_name))+'</span>' : ''}
+        ${person?.human && !mine ? '<em>真人</em>' : ''}
+        ${directed.length ? '<small translate="no">→ '+directed.map(name).join('、')+'</small>' : ''}
         ${row.local ? '<em>本地记录</em>' : row.assisted ? '<em>备用模型</em>' : ''}</div>
-        <div class="chat-bubble">${esc(row.text)}</div></div></li>`
+        <div class="chat-text" translate="no">${esc(row.text)}</div></div></li>`
   }).join('')
 }
 
-export function archivedDiscussion(rows, names) {
-  dialog('council-chat', '赛后讨论记录', `<p class="chat-intro">本局已归档 · 保留真实的赛后对话</p><ol>${thread(rows, names)}</ol>`)
+export function archivedDiscussion({ state, people, me }) {
+  dialog('council-chat', icon('history') + t('赛后讨论记录'),
+    `<ol aria-label="讨论记录">${thread(state.discussion, { seats:people, state, me }, true)}</ol>`)
 }
 
 function discuss(r, room, target = '') {
-  const panel = dialog('council-chat', '赛后讨论', `<p class="chat-intro">赛后自由聊 · 和本局选手一起复盘</p>
+  const panel = dialog('council-chat', icon('chat') + t('赛后讨论'), `
     <ol aria-live="polite" aria-label="讨论记录"></ol>
-    <div class="chat-status"><small role="status"></small><small class="chat-budget"></small></div>
-    <form><div class="chat-routing"><label>回复对象 <select aria-label="提问对象"><option value="">智能接话</option>${seatOptions(r)}</select></label>
-      <span>每次最多 2 位 AI</span></div>
-      <div class="chat-ballot" hidden></div>
-      <input required maxlength="260" placeholder="开局为什么要打我？" autocomplete="off" aria-label="讨论内容">
-      <button class="gold">发送</button></form>`)
+    <form>
+      <div class="chat-status" role="status"></div>
+      <select aria-label="提问对象" title="智能接话每次最多邀请 2 位 AI"><option value="">智能接话</option>${seatOptions(r)}</select>
+      <input required maxlength="260" placeholder="聊聊这局，或点名追问" autocomplete="off" aria-label="讨论内容">
+      <button class="gold">发送</button>
+    </form>`, '<small class="chat-privacy">同桌可见，随私人回放保存</small><small class="chat-budget"></small>')
   const form = panel.querySelector('form'), text = form.querySelector('input'), to = form.querySelector('select')
   const button = form.querySelector('button'), list = panel.querySelector('ol'), label = panel.querySelector('[role=status]')
+  const budget = panel.querySelector('.chat-budget')
   const names = Object.fromEntries(Object.entries(r.seats).map(([s,p]) => [s,p.name]))
   const draft = prefix(r) + 'discussion'
   const save = () => store(draft, { to: to.value, text: text.value })
   const saved = store(draft)
   to.value = target || saved?.to || ''
   text.value = saved?.text || ''
-  let timer, seq = 0, pending = [], error = '', count = -1, remaining = 12, sending = false, requestId = '', requestKey = ''
+  let timer, seq = 0, pending = [], error = '', fetchError = '', messages, sending = false, requestId = '', requestKey = ''
+  let follow = true, width, height
+  list.onscroll = () => {
+    // Resizing or wrapping text can move the scroll offset before the observer runs.
+    if (width === list.clientWidth && height === list.clientHeight)
+      follow = list.scrollHeight - height - list.scrollTop < 12
+  }
+  const stick = () => { if (follow) list.scrollTop = list.scrollHeight }
+  const resize = new ResizeObserver(() => {
+    width = list.clientWidth
+    height = list.clientHeight
+    stick()
+  })
+  resize.observe(list)
+  // Mobile keyboards can shrink only the visual viewport, leaving a modal
+  // centered behind the keyboard even with dvh units.
+  const viewport = window.visualViewport
+  function fit() {
+    panel.style.setProperty('--chat-top', viewport.offsetTop + 'px')
+    panel.style.setProperty('--chat-height', viewport.height + 'px')
+  }
+  if (viewport) {
+    fit()
+    viewport.addEventListener('resize', fit)
+    viewport.addEventListener('scroll', fit)
+  }
+  panel.addEventListener('close', () => {
+    clearTimeout(timer)
+    resize.disconnect()
+    viewport?.removeEventListener('resize', fit)
+    viewport?.removeEventListener('scroll', fit)
+  })
   function paint() {
     const p = r.seats[to.value]
-    const ballot = panel.querySelector('.chat-ballot')
-    ballot.hidden = !p
-    if (p) {
+    button.textContent = t(!p || p.human ? '发送' : p.model === 'local' ? '查记录' : '提问')
+    button.disabled = sending || pending.length > 0 || !text.value.trim()
+    panel.classList.toggle('chat-waiting', pending.length > 0)
+    let status = error || fetchError
+    panel.classList.toggle('chat-error', !!status)
+    if (!status && pending.length) status = pending.map(s => names[s]).join('、') + ' ' + t('正在回答…')
+    if (!status && p) {
       const votes = r.state.log.filter(row => row.seat === to.value && row.type === 'vote' && !row.secret)
         .map(row => 'D' + row.day + ' → ' + (names[row.target] || t('弃票')))
-      ballot.textContent = [names[to.value], t(r.state.players[to.value].role_name), ...votes].join(' · ')
+      status = [t(r.state.players[to.value].role_name), ...votes].join(' · ')
     }
-    button.textContent = t(!p || p.human ? '发送' : p.model === 'local' ? '查记录' : '提问')
-    label.textContent = error || (pending.length ? pending.map(s => names[s]).join('、') + ' ' + t('正在回答…') :
-      p?.model === 'local' ? t('本地选手仅展示本局公开记录') : t('同桌可见，随私人回放保存'))
-    panel.querySelector('.chat-budget').textContent = '剩余 AI 回复 ' + remaining + ' 次'
-    button.disabled = sending || pending.length > 0
-    panel.classList.toggle('chat-waiting', pending.length > 0)
+    label.classList.toggle('quiet', !status)
+    const info = status || t('同桌可见，随私人回放保存')
+    if (label.textContent !== info) label.textContent = info
+    for (const retry of list.querySelectorAll('[data-refill]')) retry.disabled = !!text.value || sending
   }
   form.oninput = () => { save(); error = ''; paint() }
   list.onclick = e => {
-    const target = e.target.closest('[data-chat-target]')?.dataset.chatTarget
-    if (!target) return
-    to.value = target
+    const control = e.target.closest('[data-chat-target]')
+    if (!control) return
+    to.value = control.dataset.chatTarget
+    if (control.hasAttribute('data-refill')) text.value = messages[control.dataset.refill].text
     save()
+    error = ''
     paint()
     text.focus()
   }
-  panel.addEventListener('close', () => clearTimeout(timer))
   async function refresh(post = false) {
     clearTimeout(timer)
     const n = ++seq
@@ -133,36 +189,40 @@ function discuss(r, room, target = '') {
       const result = await room.query(post ? 'discuss' : 'discussion', { match: r.match,
         ...(post ? { to: selected, text: value, request_id: requestId } : {}) })
       if (n !== seq || !panel.open) return
-      const near = list.scrollHeight - list.clientHeight - list.scrollTop < 60
-      if (count !== result.messages.length) {
-        count = result.messages.length
-        list.innerHTML = thread(result.messages, names, r.seats, r.me)
-        if (near || post) list.scrollTop = list.scrollHeight
+      fetchError = ''
+      if (messages?.length !== result.messages.length) {
+        messages = result.messages
+        list.innerHTML = thread(messages, r)
+        stick()
       }
-      store(prefix(r) + 'read', result.messages.length)
+      store(prefix(r) + 'read', messages.length)
       markDiscussion(0)
       pending = result.pending_seats || (result.pending ? [result.pending] : [])
-      remaining = result.remaining ?? remaining
+      budget.textContent = t('AI 回复剩余 {n} 次').replace('{n}', result.remaining)
       if (post) {
+        follow = true
         requestId = requestKey = ''
-        if (text.value === value) text.value = ''
+        if (text.value === value && to.value === selected) text.value = ''
         error = ''
         save()
         text.focus()
       }
     } catch (e) {
-      if (n === seq) error = t(e.message)
+      if (n !== seq) return
+      if (post) error = t(e.message)
+      else fetchError = t(e.message)
     } finally {
       if (n === seq && panel.open) {
         sending = false
         paint()
+        if (post) stick()
         timer = setTimeout(refresh, pending.length ? 1100 : 3000)
       }
     }
   }
   paint()
   refresh()
-  text.focus()
+  if (matchMedia('(pointer:fine)').matches) text.focus()
   form.onsubmit = e => { e.preventDefault(); if (!button.disabled) refresh(true) }
 }
 

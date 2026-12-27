@@ -154,6 +154,30 @@ class Social(unittest.TestCase):
             self.assertEqual(council.view(st, "A")["speaker"], "A")
             self.send(self.host, "reset", closeVersion=v["closeVersion"])
 
+    def test_debrief_real_transport_options_and_short_limits(self):
+        state = engine.new_state(4)
+        state.update(result="平局", win_reason="测试")
+        answer = {"choices": [{"message": {"content": '{"speech":"晚上好。"}'}, "finish_reason": "stop"}]}
+        # Stub the wire only. Mocking chat itself skips provider preset validation.
+        for model, budget, limit in [
+            ("gemini|models/gemini-3.5-flash-lite", 4096, 384),
+            ("flyingrtx|workbuddy_4080:hy4.1-flash", 4096, 384),
+            ("openai|gpt-6-luna", 256, 256),
+            ("flyingrtx|kimi-k3", 4096, 1024),
+        ]:
+            opts = ai.connections.options({"budget": budget})
+            with self.subTest(model=model), patch.object(ai.connections, "settings", return_value=opts), \
+                 patch.object(ai.connections, "token_for", return_value="fixture"), \
+                 patch.object(ai.connections, "call", return_value=answer) as transport:
+                move, record = council.bot(state, ("B", "debrief", {"thread": [{"seat": "A", "text": "hi"}]}),
+                                           {"B": model})
+                self.assertFalse(record["failed"])
+                self.assertEqual(move["speech"], "晚上好。")
+                transport.assert_called_once()
+                payload = transport.call_args.args[2]
+                self.assertEqual(payload.get("max_tokens", payload.get("max_completion_tokens")), limit)
+                self.assertEqual(opts["budget"], budget)
+
     def test_debrief_short_model_call_does_not_retry(self):
         state = engine.new_state(4)
         state.update(result="平局", win_reason="测试")
@@ -170,6 +194,54 @@ class Social(unittest.TestCase):
                                        extra={"thread": [{"seat": "A", "text": "为什么投我？"}]})
             self.assertTrue(record["failed"])
             self.assertEqual(request.call_count, 1)
+
+    def test_debrief_failed_wave_refunds_only_the_missing_reply(self):
+        self.join()
+        room = self.api._load(self.id)
+        room["models"].update(C=recovery.POOL[0], D=recovery.POOL[1])
+        st = engine.new_state(4041)
+        room.update(phase="playing", state=st, matchTag=rooms._new_ticket())
+        rooms._enable_council(room, st)
+        st.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
+        room.update(phase="finished")
+        self.api._save(room)
+        view = self.send(self.host)
+        mid, match = view["replay_id"], view["match"]
+        question = dict(match=match, text="@GPT @Gemini hi", request_id="partial-wave")
+        started, release = threading.Event(), threading.Event()
+        def reply(room, task, routes):
+            if task[0] == "C":
+                return {}, {"failed": "private detail", "failure_kind": "timeout"}
+            started.set()
+            release.wait(3)
+            return {"speech": "你好呀。"}, {}
+        with patch.object(self.api, "_bot", side_effect=reply) as bot:
+            self.assertEqual(self.send(self.host, "discuss", **question)["remaining"], 10)
+            try:
+                self.assertTrue(started.wait(2))
+                partial = self.send(self.host, "discuss", **question)
+                self.assertEqual(partial["pending_seats"], ["D"])
+                self.assertEqual(partial["remaining"], 11)
+                self.assertEqual(self.send(self.guest, "discussion", match=match)["remaining"], 12)
+                self.assertEqual(partial["messages"][-1]["cause"], "timeout")
+                self.assertNotIn("private detail", str(partial))
+            finally:
+                release.set()
+            for _ in range(200):
+                result = self.send(self.host, "discussion", match=match)
+                if not result["pending"]:
+                    break
+                time.sleep(.01)
+            self.assertNotIn(mid, self.api.discussing)
+            self.assertEqual(bot.call_count, 2)
+            self.assertEqual(result["remaining"], 11)
+            self.assertNotIn("暂时无法回答", debrief.prompt(st, "C", result["messages"] + [{"seat":"A","text":"你好"}]))
+        # Legacy failures and local quotes are free, even after reopening the room.
+        with self.api.lock:
+            debrief.append(self.api.db, mid, {"seat":"A", "text":"hi", "responders":["C"]})
+            debrief.append(self.api.db, mid, {"seat":"C", "to":"A", "error":True, "text":"暂时无法回答"})
+        self.send(self.host, "discuss", match=match, text="第一天投给谁", to="F")
+        self.assertEqual(self.send(self.host, "discussion", match=match)["remaining"], 11)
 
     def test_debrief_smart_reply_is_bounded_and_idempotent(self):
         d = self.api._load(self.id)

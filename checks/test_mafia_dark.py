@@ -48,6 +48,10 @@ class DarkRules(unittest.TestCase):
             for speaker in st["last_words"][:]:
                 self.assertEqual(list(room.pending(st, {})), [speaker])
                 st = room.resolve(st, {speaker: {"speech": "记住我的发言"}})
+                listeners = room.pending(st, {})
+                self.assertEqual(set(listeners), set(e.alive_seats(st)))
+                self.assertTrue(all(task[1] == "listen" for task in listeners.values()))
+                st = room.resolve(st, dict.fromkeys(listeners, {}))
             self.assertEqual(st["phase"], "day_speech")
             self.assertEqual(len(player.public_record(st)["已发表遗言"]), 2)
             self.assertEqual(len(ai.speech_order(st)), 6)
@@ -117,7 +121,7 @@ class DarkRules(unittest.TestCase):
         view = room.view(fired, me)
         self.assertEqual(view["players"][hunter]["role"], "hunter")
         self.assertNotIn("role", view["players"][victim])
-        self.assertEqual(fired["last_words"], [hunter])
+        self.assertEqual(fired["last_words"], [hunter, victim])
 
     def test_exile_keeps_card_and_vote_reason_private(self):
         st = table()
@@ -149,6 +153,9 @@ class DarkRules(unittest.TestCase):
         st["_agency"].update(hear=True, floor=forum.floor(st))
         self.assertFalse(e.can_explode(st, me))
         st = room.resolve(st, {one: {"explode":True}})
+        self.assertEqual(st["phase"], "farewell")
+        self.assertEqual(st["last_words"], [one])
+        st = room.resolve(st, {one: {"speech": ""}})
         self.assertEqual(st["phase"], "night")
         self.assertFalse(st["pk"])
         self.assertNotIn("floor", st["_agency"])
@@ -207,7 +214,7 @@ class DarkRules(unittest.TestCase):
         with self.assertRaises(ValueError):
             send(guest, "explode", ticket="old", match=wolf["match"])
         after = send(guest, "explode", **ticket)
-        self.assertEqual(after["state"]["phase"], "night")
+        self.assertEqual(after["state"]["phase"], "farewell")
         self.assertNotIn("explodeTicket", after)
         self.assertEqual(send(bystander)["state"]["players"][guest]["role"], "wolf")
         with self.assertRaises(ValueError):
@@ -245,3 +252,310 @@ class DarkRules(unittest.TestCase):
         self.assertTrue(end["result"])
         self.assertEqual(end["players"][one]["role"], "villager")
         self.assertEqual(end["players"][two]["cause"], "毒杀")
+
+
+class StandardWindows(unittest.TestCase):
+    @staticmethod
+    def campaign():
+        st = table(12)
+        first = night(st, seats(st, "villager")[0])
+        return e.step_signup(first, {s: {"run": True} for s in "ADF"})[0]
+
+    def test_withdraw_and_runoff_are_different_windows(self):
+        st = self.campaign()
+        self.assertEqual(forum.floor(st), forum.floor(deepcopy(st)))
+        self.assertCountEqual(forum.floor(st)["base"], "ADF")
+        st["_agency"]["floor"] = forum.floor(st)
+        room.resolve(st, {"F": {"withdraw": True}})
+        self.assertNotIn("F", forum.floor(st)["base"])
+        self.assertNotIn("F", e.voters(st))
+        self.assertFalse(e.can_withdraw(st, "F"))
+        st["phase"] = "day_vote"
+        votes = {"B": {"target": "A"}, "C": {"target": "D"}}
+        st, _ = e.step_day_vote(st, votes)
+        self.assertCountEqual(st["pk"], "AD")
+        self.assertIn("F", e.voters(st))
+        self.assertFalse(e.can_withdraw(st, "A"))
+        st["phase"] = "day_vote"
+        st, _ = e.step_day_vote(st, votes)
+        self.assertEqual((st["phase"], st["sheriff"]), ("dawn", ""))
+
+    def test_retire_together_and_live_withdrawal(self):
+        for retired, winner in (("AD", "F"), ("ADF", "")):
+            st = self.campaign()
+            who = forum.next_speaker(st)[0]
+            room.resolve(st, {who: {"speech": "我上警"}})
+            before = st["turn"]
+            room.resolve(st, {s: {"withdraw": True} for s in retired})
+            self.assertEqual(st["turn"], before)
+            self.assertEqual(st["sheriff"], winner)
+            self.assertNotIn("hear", st["_agency"])
+            self.assertEqual(st["phase"], "dawn")
+
+    def test_preempt_unpublished_speech_and_other_skill(self):
+        st = self.campaign()
+        wolves = seats(st, "wolf")
+        who = forum.next_speaker(st)[0]
+        wolf = next(s for s in wolves if s != who)
+        st["_agency"]["caught"] = {wolf: {"explode": True}}
+        st["_agency"]["due"] = {wolf: False}
+        room.resolve(st, {who: {"speech": "这句不能出现"}, "F": {"withdraw": True}})
+        self.assertFalse(any("这句不能出现" in r["text"] or r["type"] == "withdraw" for r in st["log"]))
+        self.assertEqual(st["last_words"], [wolf])
+        self.assertNotIn("caught", st["_agency"])
+        self.assertFalse(e.can_explode(st, wolf))
+        room.resolve(st, {wolf: {"speech": ""}})
+        self.assertEqual(st["phase"], "dawn")
+        st, _ = e.step_dawn(st, {})
+        self.assertEqual(len(st["last_words"]), 1)
+        e.step_words(st, "")
+        self.assertEqual(st["phase"], "night")
+
+    def test_campaign_explosion_of_already_dead_wolf(self):
+        for poison in (False, True):
+            st = self.campaign()
+            wolf = seats(st, "wolf")[0]
+            st["pending_dawn"] = dict(wolf_target=None if poison else wolf, saved=None,
+                                      poisoned=wolf if poison else None)
+            e.explode(st, wolf, [])
+            e.step_words(st, "")
+            st, _ = e.step_dawn(st, {})
+            self.assertEqual(st["phase"], "day_speech")
+            self.assertEqual(st["day"], 1)
+            self.assertNotIn("last_words", st)
+            self.assertEqual(sum(r["type"] == "death" for r in st["log"]), 1)
+            self.assertEqual(st["players"][wolf]["death_cause"], "自爆")
+
+    def test_hunter_victim_after_shooter_except_later_nights(self):
+        for day in (1, 2):
+            st = table()
+            hunter = seats(st, "hunter")[0]
+            victim = seats(st, "villager")[0]
+            st["day"] = day
+            st, _ = e.step_night(st, {**{w: {"target": hunter} for w in seats(st, "wolf")},
+                                      hunter: {"hunter_target": victim}})
+            self.assertEqual(st.get("last_words", []), [hunter, victim] if day == 1 else [])
+        st = table()
+        st["phase"] = "day_vote"
+        st, _ = e.step_day_vote(st, {s: {"target": hunter} for s in st["seats"]}, {"target": victim})
+        self.assertEqual(st["last_words"], [hunter, victim])
+        e.step_words(st, "")
+        e.step_words(st, "")
+        self.assertEqual(st["phase"], "night")
+
+    def test_pack_seals_targets_before_potions(self):
+        st = table(12)
+        st["_agency"]["agreed"] = True
+        one, two, three, four = wolves = seats(st, "wolf")
+        witch = seats(st, "witch")[0]
+        self.assertTrue(set(wolves).issubset(room.pending(st, {})))
+        votes = {s: {"target": "pass" if i < 2 else one} for i, s in enumerate(wolves)}
+        self.assertNotIn(witch, room.pending(st, {one: votes[one]}))
+        chosen = room.pending(st, votes)[witch][2]["wolf_target"]
+        self.assertIn(chosen, (None, one))
+        self.assertEqual(chosen, e.choose_wolf_target(deepcopy(st), dict(reversed(list(votes.items())))))
+        votes[one]["target"] = one
+        self.assertEqual(e.choose_wolf_target(st, votes), one)
+        votes[three]["target"] = votes[four]["target"] = "pass"
+        self.assertIsNone(e.choose_wolf_target(st, votes))
+
+
+class PersonalDialogue(unittest.TestCase):
+    def setUp(self):
+        self.st = st = table()
+        st.update(phase="day_speech")
+        self.me = seats(st, "villager")[0]
+        self.author = seats(st, "wolf")[0]
+        forum.enable(st, {self.me: "gemini|models/gemini-3.5-flash-lite"})
+        st["_agency"]["humans"] = [self.author]
+        st["_agency"]["floor"] = dict(forum.floor(st), base=[self.author, self.me])
+        room.resolve(st, {self.author: {"speech": "我觉得gemini很可疑"}})
+
+    def listen(self, seat, data):
+        return player.validate(self.st, seat, "listen", data, {"can_bid": False}, ai._validate)
+
+    def test_attention_and_unread_are_local_and_revocable(self):
+        st, me = self.st, self.me
+        self.assertEqual(st["log"][-1]["mentions"], [me])
+        self.assertIn(me, room.pending(st, {}))
+        preview = player.prompt(st, me, "listen", {})
+        self.assertIn("我觉得gemini很可疑", preview)
+        self.assertNotIn("首次建立", preview)
+        self.assertNotIn("申请发言", preview)
+        self.assertIsNone(self.listen(me, {"unrelated": True}))
+        self.assertIsNotNone(self.listen(me, {}))
+        self.assertFalse(self.listen(me, {"request": True, "expression": "doubt"})["request"])
+        count = len(player.visible(st, me))
+        move = self.listen(me, {"mind": {"focus": [count], "pending": "问他", "emotion": "困惑"}})
+        late = self.listen(me, {"mind": {"pending": "迟到"}})
+        room.resolve(st, {me: move})
+        player.remember(st, me, late, "listen")
+        mem = st["_agency"]["minds"][me]
+        self.assertEqual(mem["pending"], "问他")
+        for i in range(8):
+            e._append_log(st, "speech", f"第{i}句", seat=self.author)
+        for value in ([0], [True], [count + 100], ["2"]):
+            self.assertNotIn("focus", self.listen(me, {"mind": {"focus": value}, "pass": True})["_mind"])
+        player.remember(st, me, self.listen(me, {}), "listen")
+        self.assertIn("我觉得gemini很可疑", player.prompt(st, me, "day_speech", {}))
+        player.remember(st, me, self.listen(me, {"mind": {"focus": [], "pending": None, "emotion": None}}), "listen")
+        self.assertTrue({"pending", "emotion", "focus"}.isdisjoint(mem))
+        self.assertNotIn("问他", player.prompt(st, me, "listen", {}))
+
+    def test_skill_needs_explicit_decision_and_optional_failure_is_unread(self):
+        st, me = self.st, self.me
+        wolf = seats(st, "wolf")[1]
+        self.assertIsNone(self.listen(wolf, {}))
+        self.assertIsNone(self.listen(wolf, {"expression": "agree"}))
+        self.assertIsNotNone(self.listen(wolf, {"explode": False}))
+        self.assertTrue(self.listen(wolf, {"explode": True})["explode"])
+        answers = {}
+        tasks = room.pending(st, {})
+        for s in (me, wolf):
+            room.accept(st, answers, s, tasks[s], "original", None, {"failed": "超时"})
+        self.assertNotIn(wolf, answers)
+        self.assertEqual(answers[me], {"_unread": True})
+        self.assertEqual(set(st["_agency"]["retry"]), {f"listen/{wolf}/{wolf}/"})
+        room.resolve(st, {**answers, wolf: self.listen(wolf, {"explode": False})})
+        self.assertNotIn(me, st["_agency"]["minds"])
+        self.assertEqual(forum.next_speaker(st)[0], me)
+        self.assertIn("我觉得gemini很可疑", player.prompt(st, me, "day_speech", {}))
+
+    def test_opponent_cards_and_other_notes_are_invisible(self):
+        st = self.st
+        def request():
+            v = e.agent_view(st, self.me)
+            return player.system(v, self.me, "listen") + player.prompt(v, self.me, "listen", {})
+        before = request()
+        a, b = seats(st, "wolf")[1], seats(st, "seer")[0]
+        st["players"][a], st["players"][b] = st["players"][b], st["players"][a]
+        st["_agency"]["minds"][a] = {"pending": "PRIVATE"}
+        e._append_log(st, "wolf_chat", "SECRET", seat=b, secret=True)
+        self.assertEqual(before, request())
+
+    def test_full_floor_on_decision_but_listen_only_gets_fresh_records(self):
+        st, me = self.st, self.me
+        speaker = next(s for s in st["seats"] if s not in (me, self.author))
+        e._append_log(st, "speech", "昨晚查了第一位", seat=speaker)
+        for i in range(6):
+            e._append_log(st, "speech", f"第{i}条", seat=self.author)
+        player.remember(st, me, self.listen(me, {}), "listen")
+        e._append_log(st, "speech", "刚刚开口", seat=self.author)
+        hearing = player.prompt(st, me, "listen", {})
+        self.assertNotIn("昨晚查了第一位", hearing)
+        self.assertIn("刚刚开口", hearing)
+        for phase in ("day_speech", "day_vote"):
+            request = player.prompt(st, me, phase, {})
+            self.assertEqual(request.count("昨晚查了第一位"), 1)
+            self.assertEqual(request.count("刚刚开口"), 1)
+
+    def test_published_ballots_and_available_speakers_have_names(self):
+        st, me = self.st, self.me
+        names = st["_cast"]["names"]
+        dead = next(s for s in st["seats"] if s not in (me, self.author))
+        st["players"][dead]["alive"] = False
+        e._append_log(st, "vote", "", seat=dead, target=me)
+        e._append_log(st, "vote", "", seat=self.author, target=dead, secret=True)
+        st["_agency"]["floor"]["base"] = [me]
+        st["_agency"]["minds"][me] = {"pending": "先前想问"}
+        request = player.prompt(st, me, "day_speech", {})
+        self.assertIn(names[dead] + "→Gemini", request)
+        self.assertNotIn(names[self.author] + "→" + names[dead], request)
+        self.assertIn('"已出局不能再答":["' + names[dead] + '"]', request)
+        self.assertIn("无人，说完即投票", request)
+        self.assertLess(request.index("先前想问"), request.index("当前桌面"))
+        self.assertIn("投向", player.public_record(st)["已公布票型"][0])
+
+    def test_badge_rules_and_private_check_match_this_table(self):
+        for size in (6, 8, 12):
+            st = table(size)
+            seer = seats(st, "seer")[0]
+            target = seats(st, "wolf")[0]
+            forum.enable(st, {target: "gemini|models/gemini-3.5-flash-lite"})
+            st["seer_checks"] = [{"day": 1, "target": target, "team": "wolf"}]
+            v = e.agent_view(st, seer)
+            self.assertEqual("无警徽" in player.system(v, seer, "day_speech"), size != 12)
+            self.assertIn('"Gemini","狼"', player.prompt(v, seer, "day_speech", {}))
+            other = e.agent_view(st, target)
+            self.assertNotIn('你的查验', player.prompt(other, target, "day_speech", {}))
+
+    def test_low_effort_exhaustion_is_scoped_to_the_affected_route(self):
+        key = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
+        for phase in ("day_speech", "day_vote", "whisper", "night"):
+            self.assertTrue(ai._prefer_direct(self.st, self.me, key, phase, "low"))
+            self.assertFalse(ai._prefer_direct(self.st, self.me, "openai|gpt-6-luna", phase, "low"))
+        opts = {"mode": "auto", "effort": "low", "budget": 4096}
+        wolf = self.author
+        self.st.update(phase="night")
+        with patch("connections.token_for", return_value=""), patch("connections.call") as call, \
+                patch("connections.settings", return_value=opts):
+            call.return_value = {"choices": [{"message": {"content": '{"pass":true}'}}]}
+            for mode, effort in (("auto", "none"), ("on", "low")):
+                opts["mode"] = mode
+                move, row = ai._call_model(self.st, wolf, key, "whisper", {wolf: key},
+                                           extra={"round": 1, "captain": wolf})
+                self.assertFalse(row["failed"])
+                self.assertEqual(move["speech"], "")
+                self.assertEqual(call.call_args.args[2]["reasoning_effort"], effort)
+
+    def test_a_passed_farewell_is_not_a_closed_day_microphone(self):
+        st = table()
+        dead, me, _ = seats(st, "villager")
+        st = night(st, dead)
+        e.step_words(st, "")
+        self.assertNotIn("自动闭麦", player.prompt(st, me, "day_speech", {}))
+        self.assertEqual(st["log"][-1]["phase"], "farewell")
+
+    def test_same_nickname_plus_seat_is_normalized_in_both_orders(self):
+        from games.mafia import identity, names
+        models = {"A": "gemini|models/gemini-3.5-flash-lite",
+                  "B": "flyingrtx|workbuddy_4080:hy4.1-flash"}
+        cast = identity.cast("AB", models)
+        original = "混元四B刚才点了A号Gemini"
+        self.assertEqual(identity.shorten(cast, original), "混元四刚才点了Gemini")
+        self.assertEqual(names.speaker_text(models)(original), "混元四刚才点了Gemini")
+        self.assertEqual(identity.shorten(cast, "GeminiB发言"), "GeminiB发言")
+        self.assertEqual(identity.display_log([dict(seat="A", text=original, type="speech")],
+                                              cast["names"], {"A"})[0]["text"], original)
+
+    def test_display_end_does_not_wait_for_observers_or_mark_them_read(self):
+        from threading import Event
+        release = Event()
+        st, me = self.st, self.me
+        wolf = seats(st, "wolf")[1]
+        tasks = {s: room.pending(st, {})[s] for s in (me, wolf)}
+        models = dict.fromkeys(tasks, "fixture|example")
+        def decide(snapshot, task, routes):
+            if task[0] == me:
+                release.wait(2)
+                return self.listen(me, {"expression": "annoyed"}), None
+            return self.listen(wolf, {"explode": False}), None
+        lit = []
+        try:
+            with patch.object(room, "display_seconds", return_value=.04):
+                results = list(room.batch(st, tasks, models, models.values(), decide, current=lambda: True,
+                                          acting=lambda *args: lit.append(args)))
+        finally:
+            release.set()
+        self.assertEqual(lit, [])
+        answers = {}
+        for slot, move, row in results:
+            room.accept(st, answers, slot, tasks[slot], models[slot], move, row)
+        self.assertEqual(answers[me], {"_unread": True})
+        room.resolve(st, answers)
+        self.assertNotIn(me, st["_agency"]["minds"])
+        self.assertNotIn("reactions", st["log"][-1])
+        self.assertNotIn("retry", st["_agency"])
+
+    def test_two_explosions_are_sealed_before_resolving_in_stable_order(self):
+        st = self.st
+        contenders = seats(st, "wolf")
+        outcomes = []
+        for sequence in (contenders, contenders[::-1]):
+            clone = deepcopy(st)
+            prior = clone["turn"]
+            room.resolve(clone, {s: {"explode": True} for s in sequence})
+            self.assertEqual(clone["turn"], prior)
+            self.assertEqual(len(clone["last_words"]), 1)
+            outcomes.append(clone["last_words"][0])
+        self.assertEqual(outcomes[0], outcomes[1])

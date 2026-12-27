@@ -17,7 +17,7 @@ import { councilSound } from './sound.js'
 import { council, colors } from './council.js'
 import { sequence, playback, openingNight, roomSequence } from './actions.js'
 import { tableVotes } from './relations.js'
-import { timeline, replaySteps, discussion } from './timeline.js'
+import { timeline, replaySteps, discussion, syncDeadline } from './timeline.js'
 import { ritual } from './ritual.js'
 import { createReport } from './report.js'
 import { modelSeats, setup, winReason, winRules } from './lobby.js'
@@ -44,7 +44,7 @@ const provider = createProvidersModal({
 })
 const manage = () => provider.open(data.profiles)
 let data = { matches:[], spectator:true, models:{} }
-let state, turn = 0, line = null, follow = true, speed = 1
+let state, turn = 0, line = null, follow = true, speed = 1, syncingUntil = 0
 let god = replayId < 0 ? new URLSearchParams(location.search).get('review') !== '0' : localStorage.getItem('arena.mafia.godview') !== '0'
 let replayTimer, pollTimer, flashTimer, version = 0, sending = false
 let scene = null, speechIndex = -1, spokeAt = 0
@@ -193,10 +193,11 @@ function render(mode) {
   $('turn-label').textContent = '节点 ' + cursor + ' / ' + end
   $('turn-label').title = describe(cursor)
   $('node-name').textContent = track.nodes[cursor].seat && (!scene || scene.clock.action.entry) ? nodeName(cursor) : ''
+  const syncing = replayId === null && follow && !m.result && performance.now() < syncingUntil
   const status = scene ? playing ? '行动中' : '已暂停' : replayTimer ? '回放中' : state.result || (!follow ? '回看暂停' : data.busy && !data.running ? '正在结算'
-    : data.running ? data.recovering ? recoveryLabel(data.recovery) : data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : turn ? '已暂停' : '待开局')
+    : data.running ? data.recovering ? recoveryLabel(data.recovery) : data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : syncing ? '直播同步中' : turn ? data.spectator ? '等待直播更新' : '已暂停' : '待开局')
   $('state-label').textContent = status
-  $('state-label').classList.toggle('active',!!playing || (!scene && follow && data.running))
+  $('state-label').classList.toggle('active',!!playing || syncing || (!scene && follow && data.running))
   const play = $('btn-play')
   play.innerHTML = icon(playing ? 'pause':'play')
   play.title = scene?.mode === 'step' ? playing ? '暂停动画' : '继续动画'
@@ -400,6 +401,7 @@ async function refresh() {
       speed = 1
     }
     const updated = JSON.stringify(data.models) !== JSON.stringify(next.models)
+    syncingUntil = replayId === null ? syncDeadline(data, next, performance.now(), syncingUntil) : 0
     data = next
     if (latest !== journal || track.liveCount !== (next.live_speeches?.length || 0)) indexJournal(latest)
     if (changedCast) clearScene()

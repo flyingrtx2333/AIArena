@@ -46,9 +46,11 @@ def cast(seats, models, humans=None):
     return {"names": names, "aliases": aliases}
 
 
-def describe(state, seat):
+def describe(state, seat, *, aliases=True):
     table = state.get("_cast") or cast(state["seats"], {})
     safe = {s: prompt_guard.safe_name(n, s) for s, n in table["names"].items()}
+    if not aliases:
+        return json.dumps({"座位昵称": safe, "你": seat}, ensure_ascii=False, separators=(",", ":"))
     aliases = {k: s for k, s in table["aliases"].items() if not prompt_guard.suspicious(k, nickname=True)}
     return json.dumps({"座位昵称": safe, "你": seat, "别称": aliases},
                       ensure_ascii=False, separators=(",", ":"))
@@ -130,8 +132,16 @@ def _double_labels(names, aliases):
     for seat, name in names:
         words = sorted([name, *labels[seat]], key=len, reverse=True)
         nickname = "(?:" + "|".join(re.escape(w) for w in words) + ")"
-        pairs.append(rf"(?P<{seat}>{seat}\s*(?:号位?)?\s*(?:[（(]{nickname}[）)]|{nickname}(?![a-z0-9_])))")
+        prefix = rf"{seat}\s*(?:号位?)?\s*(?:[（(]{nickname}[）)]|{nickname}(?![a-z0-9_]))"
+        suffix = rf"{nickname}\s*(?:[（(]{seat}(?:号位?)?[）)]|{seat}(?:号位?)?(?![a-z0-9_]))"
+        pairs.append(rf"(?P<{seat}>{prefix}|{suffix})")
     return re.compile(r"(?<![a-z0-9_])(?:" + "|".join(pairs) + ")", re.IGNORECASE)
+
+
+def shorten(table, text):
+    """Collapse a redundant ID only for the nickname it actually denotes."""
+    pattern = _double_labels(tuple(table["names"].items()), tuple(table["aliases"].items()))
+    return pattern.sub(lambda m: table["names"][m.lastgroup], text)
 
 
 def normalize(table, data):
@@ -140,13 +150,9 @@ def normalize(table, data):
         return data
     result = dict(data)
 
-    def shorten(text):
-        pattern = _double_labels(tuple(table["names"].items()), tuple(table["aliases"].items()))
-        return pattern.sub(lambda m: table["names"][m.lastgroup], text)
-
     for field in ("speech", "reason", "note", "farewell"):
         if isinstance(data.get(field), str):
-            result[field] = shorten(data[field])
+            result[field] = shorten(table, data[field])
     for field in ("target", "reply_to", "suspect", "look_at", "vote"):
         value = data.get(field)
         if isinstance(value, str) and fold(value) not in ("pass", "abstain", "弃票"):
@@ -164,7 +170,7 @@ def normalize(table, data):
                 # Keep a speaker's anchor in sync with their shortened nickname.
                 quote = beat.get("on")
                 if shortened and isinstance(quote, str) and 2 <= len(quote) <= 16 and quote in data["speech"]:
-                    beat = {**beat, "on": shorten(quote)}
+                    beat = {**beat, "on": shorten(table, quote)}
             beats.append(beat)
     if isinstance(data.get("mind"), dict):
         mind = result["mind"] = dict(data["mind"])

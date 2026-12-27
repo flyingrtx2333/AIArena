@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chooseShot, decisionsFor, visibleLines } from '../public/games/mafia/highlights.js'
 import { perspective } from '../public/games/mafia/perspective.js'
-import { timeline, replaySteps, discussion } from '../public/games/mafia/timeline.js'
+import { timeline, replaySteps, discussion, syncDeadline } from '../public/games/mafia/timeline.js'
 import { sequence, roomSequence, openingNight } from '../public/games/mafia/actions.js'
 import { routes, tableLinks, tableVotes } from '../public/games/mafia/relations.js'
 import { tablePosition } from '../public/shared/seat-cues.js'
@@ -440,4 +440,15 @@ test('participant review shows actual team deliberation and explicitly missing w
   pass.text += '（保留解药等待更明确信息）'
   assert.equal(automatic(v).quote,'保留解药等待更明确信息')
   assert.equal(automatic(v,false),undefined)
+})
+
+test('only verified progress on a shared match marks the idle spectator feed as syncing',()=>{
+  const desk = (latest,count) => ({id:9,matches:[{id:9,latest,usage:{count}}]})
+  const a = desk(4,18), b = desk(4,19)
+  const deadline = syncDeadline(a,b,100,0)
+  assert.ok(deadline>100)
+  assert.equal(syncDeadline(b,b,deadline,deadline),0)
+  assert.equal(syncDeadline({...a,running:true},b,110,deadline),0)
+  assert.equal(syncDeadline(a,{...b,id:8},110,deadline),0)
+  assert.ok(syncDeadline(a,desk(5,18),120,0)>120)
 })

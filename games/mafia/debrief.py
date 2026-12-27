@@ -44,6 +44,20 @@ MAX_REPLIES = 12
 MAX_PER_MESSAGE = 2
 
 
+def reply_count(history, seat, models, pending):
+    """Charge delivered AI replies, reserving the current wave for its author."""
+    def remote(s):
+        return models.get(s) not in (None, "local")
+
+    used = sum(1 for row in history if row.get("to") == seat and remote(row["seat"])
+               and not row.get("local") and not row.get("error"))
+    if pending:
+        author = next((row["seat"] for row in reversed(history) if row["seat"] not in models), None)
+        if author == seat:
+            used += sum(remote(s) for s in pending)
+    return used
+
+
 def respondents(state, row, models, history):
     """Cheap deterministic routing: no extra model call and no AI-to-AI loop."""
     if row.get("to"):
@@ -84,7 +98,7 @@ def respondents(state, row, models, history):
         return [last]
     if not eligible:
         return []
-    recent = [m["seat"] for m in history[-8:] if m.get("seat") in eligible]
+    recent = [m["seat"] for m in history[-8:] if m.get("seat") in eligible and not m.get("error")]
     return [max(eligible, key=lambda s: (-recent.count(s), affinity(s)))]
 
 def local_record(state, seat, text):
@@ -131,7 +145,7 @@ def prompt(state, seat, thread):
         if len(player.compact([*rows, item])) <= 3300:
             rows.append(item)
     rows.sort(key=lambda r: (r.get("turn", 0), r.get("day", 0)))
-    memory = {k: v for k, v in brain.get("minds", {}).get(seat, {}).items() if k != "seen"}
+    memory = {k: v for k, v in brain.get("minds", {}).get(seat, {}).items() if k not in ("seen", "revision", "intent", "focus", "voice")}
     notes = [r for r in brain.get("history", {}).get(seat, [])
              if r.get("phase") != "listen" and (wanted_day is None or r.get("day") == wanted_day)]
     # Remove client request identifiers and routing bookkeeping from the prompt.
@@ -143,11 +157,10 @@ def prompt(state, seat, thread):
                       "相关真实记录 " + player.compact(rows),
                       "你的游戏笔记 " + player.compact(memory)[:700],
                       "相关当时记录 " + player.compact(notes[-4:])[:650],
-                      "最近讨论 " + player.compact([chat(r) for r in thread[-5:-1]])[:900],
+                      "最近讨论 " + player.compact([chat(r) for r in thread[:-1] if not r.get("error")][-4:])[:900],
                       "现在的问题 " + player.compact(chat(question)),
-                      "以本人身份自然接话，直接回答，不要复述问题。"
-                      "区别当时所知和赛后亮牌；记录不足就说明，不编造。"
-                      "用昵称，输出 JSON，speech 为 1 至 2 句简短口语，最多 120 字。"))
+                      "按真实票型核对问题。区别当时所知和赛后亮牌，记录不足就说明。"
+                      "只输出一个 JSON 对象，speech 填对提问者当面说的话。叫昵称，不附座位号。问哪件事就聊哪件，别写赛后报告。"))
 
 
 SYSTEM = ("真人狼人杀赛后圆桌，游戏已结束。你是被问到的参赛者，延续自己的语气和立场。"

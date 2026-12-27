@@ -207,8 +207,7 @@ export function createReport({ replay, watch, returnToEnd }) {
     const jump = e.target.closest('[data-watch]')
     if (e.target.closest('.ar-modal-close,#report-back')) panel.close()
     if (current?.view.people && e.target.closest('#report-chat')) {
-      const { state, match, recorded } = current.view
-      if (recorded) return archivedDiscussion(state.discussion, match.names)
+      if (current.view.recorded) return archivedDiscussion(current.view)
       panel.close()
       return byId('room-discuss').click()
     }

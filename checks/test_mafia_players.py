@@ -8,7 +8,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from games.mafia import ai, engine, forum, player, room
+from games.mafia import ai, debrief, engine, forum, player, room
 
 
 def game(size=6, phase="day_speech", *, free_interruption=True):
@@ -38,6 +38,329 @@ def hear(st, **options):
 
 
 class PlayersTest(unittest.TestCase):
+    def test_neighbors_are_the_fixed_table_not_the_remaining_speaking_order(self):
+        st = game(8, free_interruption=False)
+        st["players"]["B"]["alive"] = False
+        for seat, adjacent in (("A", "HB"), ("D", "CE"), ("H", "GA")):
+            prompt = player.prompt(st, seat, "day_speech", {"floor": "base"})
+            facts = json.loads(prompt.splitlines()[1])
+            self.assertEqual(facts["紧挨你的两座"], {s: st["_cast"]["names"][s] for s in adjacent})
+            self.assertEqual(facts["固定座次（首尾相邻）"], "ABCDEFGH")
+
+    def test_listeners_react_to_the_ballot_before_lights_out(self):
+        st = game(8, phase="day_vote", free_interruption=False)
+        st = settle(st, {s: {"target": "abstain"} for s in st["seats"]})
+        self.assertEqual(st["phase"], "night")
+        self.assertIn("白天投票结果", player.prompt(st, *room.pending(st, {})["A"]))
+        st = hear(st, A={"expression": "wary"})
+        result, night = st["log"][-2:]
+        self.assertEqual(result["phase"], "day_vote")
+        self.assertEqual(result["reactions"]["A"]["expression"], "wary")
+        self.assertNotIn("reactions", night)
+        self.assertEqual(night["day"], 2)
+
+    def test_microphone_separates_the_players_own_purpose_from_the_public_line(self):
+        st = game(8, free_interruption=False)
+        task = ("A", "day_speech", {"floor": "base"})
+        text = "我验的你啊。"
+        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+            chat.return_value = (json.dumps({"intent": "PRIVATE", "speech": text, "reply_to": "B"}), {})
+            move, rec = room.bot(st, task, {"A": "openai|gpt-6-luna"})
+            self.assertEqual(chat.call_count, 1)
+            system, prompt = chat.call_args.kwargs["messages"]
+        self.assertIn(player.MICROPHONE, system["content"])
+        self.assertNotIn(player.MICROPHONE, player.system(st, "A", "listen"))
+        self.assertIn("顶层先写intent", prompt["content"])
+        self.assertEqual(move["_mind"]["intent"], "PRIVATE")
+        self.assertEqual(json.loads(rec["response"])["speech"], text)
+        self.assertNotIn("PRIVATE", str(rec))
+        room.resolve(st, {"A": move})
+        self.assertEqual(st["log"][-1]["text"], text)
+        self.assertNotIn("PRIVATE", player.prompt(st, "B", "listen", {"can_bid": False}))
+
+    def test_villager_knows_the_check_rule_but_not_the_check(self):
+        st = game(8, free_interruption=False)
+        seat = engine.alive_seats(st, role="villager")[0]
+        st["seer_checks"] = [{"day": 1, "target": seat, "team": "good"}]
+        self.assertIn("预言家只能在夜里验", player.system(st, seat, "day_speech"))
+        self.assertNotIn("你的查验", player.prompt(st, seat, "day_speech", {"floor":"base"}))
+
+    def test_revealed_role_by_name_overrides_an_old_guess_without_showing_live_cards(self):
+        st = game(8, free_interruption=False)
+        wolf, partner = engine.alive_seats(st, role="wolf")
+        viewer = engine.alive_seats(st, role="villager")[0]
+        forum.enable(st, {wolf: "gemini|gemini-3.5-flash-lite", partner: "openai|gpt-6-luna"})
+        st["_agency"]["minds"][viewer] = {"beliefs": {wolf: "像好人"}}
+        self.assertNotIn("全桌亲眼看过的明牌", player.prompt(st, viewer, "day_vote", {}))
+        st["players"][wolf]["alive"] = False
+        for phase, extra in (("listen", {"can_bid": False}), ("day_speech", {"floor": "base"}), ("day_vote", {})):
+            message = player.prompt(st, viewer, phase, extra)
+            self.assertGreater(message.index("全桌亲眼看过的明牌"), message.index("像好人"))
+            self.assertIn('"昵称":"Gemini","身份":"狼人"', message)
+            self.assertNotIn('"昵称":"GPT","身份"', message)
+
+    def test_closed_microphones_use_only_the_current_public_floor(self):
+        st = game(free_interruption=False)
+        forum.enable(st, {"A": "openai|gpt-6-luna", "B": "gemini|gemini-3.5-flash-lite"})
+        self.assertNotIn("floor", st["_agency"])
+        opening = player.prompt(st, "A", "day_speech", {"floor": "base"})
+        self.assertIn('剩余发言顺序 ["GPT","Gemini",', opening)
+        self.assertEqual(opening.count('["GPT","Gemini",'), 1)
+        self.assertNotIn("floor", st["_agency"])
+        engine._append_log(st, "speech", "你怎么看，Gemini？", seat="A")
+        engine._append_log(st, "speech", "刚才GPT也这么说。", seat="B")
+        field = "此话之前就已闭麦，无法回这句"
+        for phase, extra in (("listen", {"can_bid": False}), ("day_speech", {"floor": "base"})):
+            message = player.prompt(st, "C", phase, extra)
+            events = json.loads(next(line[4:] for line in message.splitlines() if line.startswith("新事件 ")))
+            self.assertNotIn(field, events[-2])
+            self.assertEqual(events[-1][field], ["GPT"])
+        self.assertNotIn(field, str(st["log"]))
+        st["phase"] = "day_vote"
+        prompt = player.prompt(st, "D", "day_vote", {})
+        self.assertIn('发言先后（说完即闭麦） ["GPT","Gemini"]', prompt)
+        self.assertIn(field, prompt)
+        engine._append_log(st, "vote", "投给B", seat="A", target="B")
+        st.update(phase="day_speech", pk=["A", "B"])
+        runoff = player.prompt(st, "A", "day_speech", {"floor": "base"})
+        self.assertNotIn(field, runoff)
+        self.assertNotIn("你开场", runoff)
+        self.assertIn('剩余发言顺序 ["GPT","Gemini"]', runoff)
+
+    def test_speaker_keeps_the_original_claim_when_a_later_player_misquotes_it(self):
+        st = game(8, free_interruption=False)
+        forum.enable(st, {"B": "gemini|gemini-3.5-flash-lite", "C": "openai|gpt-6-luna"})
+        engine._append_log(st, "speech", "我没说他是狼。", seat="C")
+        st["log"][-1].update(beats=[{"expression": "angry", "at": 0.6}],
+                             reactions={"D": {"gesture": "shake", "look_at": "C"}})
+        for s in "DEFGH":
+            engine._append_log(st, "speech", "过。", seat=s)
+        st["day"] = 2
+        engine._append_log(st, "speech", "GPT昨天说他是狼。", seat="B")
+        st["log"][-1].update(reactions={"E": {"gesture": "nod", "look_at": "B"}})
+        st["_agency"]["minds"]["A"] = {"seen": len(player.visible(st, "A"))}
+        before = copy.deepcopy(st)
+        for phase, extra in (("day_speech", {"floor": "base"}), ("day_vote", {})):
+            prompt = player.prompt(st, "A", phase, extra)
+            self.assertEqual(prompt.count("我没说他是狼。"), 1)
+            self.assertIn('"发言人":"GPT","text":"我没说他是狼。"', prompt)
+            self.assertIn('"发言人":"Gemini","text":"GPT昨天说他是狼。"', prompt)
+            self.assertIn('"神态":"angry"', prompt)
+            self.assertNotIn('"D":"shake/看C"', prompt)
+            self.assertIn('"E":"nod/看B"', prompt)
+            if phase == "day_speech":
+                spoken = next(line for line in prompt.splitlines() if "GPT昨天说他是狼。" in line)
+                self.assertNotIn("reactions", spoken)
+                self.assertLess(prompt.index('"E":"nod/看B"'), prompt.index("我没说他是狼。"))
+            self.assertFalse(any("GPT昨天" in line and "我没说" in line for line in prompt.splitlines()))
+            self.assertNotIn('"at":0.6', prompt)
+        self.assertEqual(st, before)
+        st["_agency"]["minds"]["A"]["seen"] = 0
+        self.assertIn('"D":"shake/看C"', player.prompt(st, "A", "day_speech", {"floor": "base"}))
+
+    def test_an_unsaid_thought_is_momentary_but_beliefs_and_voice_persist(self):
+        st = game(free_interruption=False)
+        extra = {"floor": "base"}
+        patch = {"intent": "还欠我一句解释", "voice": "短促", "beliefs": {"B": "信不过"}}
+        player.remember(st, "A", {"_mind": patch, "_seen": 0}, "listen")
+        self.assertIn(patch["intent"], player.prompt(st, "A", "day_speech", extra))
+        self.assertNotIn(patch["intent"], player.prompt(st, "B", "day_speech", extra))
+        st["turn"] += 1
+        for phase, fields in (("day_speech", extra), ("day_vote", {}), ("listen", {"can_bid": False})):
+            prompt = player.prompt(st, "A", phase, fields)
+            self.assertNotIn(patch["intent"], prompt)
+            self.assertIn("短促", prompt)
+            self.assertIn("信不过", prompt)
+        self.assertEqual(st["_agency"]["history"]["A"][-1]["changes"], patch)
+
+    def test_hunter_knows_their_own_death_before_announcement(self):
+        st = game(8, "night", free_interruption=False)
+        st["day"] = 3
+        hunter = engine.alive_seats(st, role="hunter")[0]
+        wolf = engine.alive_seats(st, role="wolf")[0]
+        engine._append_log(st, "whisper", "绝密夜聊", seat=wolf, secret=True)
+        for ballots, event in [(None, "第3夜被狼人杀死"), ({wolf: hunter}, "第3天被投票放逐")]:
+            view = ai._hunter_view(st, hunter, ballots=ballots)
+            message = player.prompt(view, hunter, "hunter_shot", {})
+            self.assertIn(event, message)
+            self.assertNotIn("绝密夜聊", message)
+        self.assertTrue(st["players"][hunter]["alive"])
+
+    def test_public_suspect_is_distinct_from_a_claimed_check(self):
+        st = game(free_interruption=False)
+        claim = "我昨晚验的是B，狼人。F是跟我对跳的，我先投F。"
+        engine._append_log(st, "speech", claim, seat="D", target="F")
+        st["log"][-1]["reply_to"] = "F"
+        for phase, extra in (("listen", {"can_bid": False}), ("day_speech", {"floor": "base"}), ("day_vote", {})):
+            message = player.prompt(st, "A", phase, extra)
+            fresh = json.loads(next(line.removeprefix("新事件 ") for line in message.splitlines() if line.startswith("新事件 ")))
+            row = fresh[-1]
+            self.assertEqual((row["text"], row["公开怀疑"], row["reply_to"]), (claim, "F", "F"))
+            self.assertNotIn("target", row)
+        self.assertEqual(st["log"][-1]["target"], "F")
+
+    def test_farewell_is_spoken_text_not_a_bare_animation_name(self):
+        st = game(phase="day_vote", free_interruption=False)
+        task = room.pending(st, {})["A"]
+        for text, expected in [(" fierce ", ""), ("我这脸叫 fierce，懂了吧？", "我这脸叫 fierce，懂了吧？")]:
+            move = accept(st, task, {"vote": {"target": "B", "reason": "跟错票了", "farewell": text}})
+            self.assertEqual((move["target"], move["reason"], move["farewell"]), ("B", "跟错票了", expected))
+
+    def test_voice_is_chosen_once_and_private_until_the_game_ends(self):
+        st = game(free_interruption=False)
+        task = room.pending(st, {})["A"]
+        self.assertIn("mind.voice", player.prompt(st, *task))
+        voice = "爱反问，被逼急了反而惜字"
+        st = settle(st, {"A": {"speech": "那你呢？", "mind": {"voice": voice, "emotion": "好奇"}}})
+        st = json.loads(json.dumps(st))
+        self.assertNotIn(voice, str(room.view(st, "C")))
+        self.assertNotIn(voice, player.prompt(st, *room.pending(st, {})["B"]))
+        st = hear(st)
+        st = settle(st, {"B": {"speech": "刚才那句算我多嘴。"}})
+        # A different provider temporarily acts for this seat.
+        task = room.pending(st, {})["A"]
+        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+            chat.return_value = ('{"request":false,"mind":{"voice":"改个口气","emotion":"不爽"}}', {})
+            move, rec = room.bot(st, task, {"A":"gemini|test"})
+            self.assertFalse(rec["failed"])
+            self.assertIn(voice, chat.call_args.kwargs["messages"][1]["content"])
+            self.assertNotIn(voice, str(rec))
+        player.remember(st, "A", move, "listen")
+        mem = st["_agency"]["minds"]["A"]
+        self.assertEqual((mem["voice"], mem["emotion"]), (voice, "不爽"))
+        self.assertNotIn(voice, player.prompt(st, "B", "day_vote", {}))
+        st["result"] = "平局"
+        self.assertIn(voice, str(player.archive(st)["A"]))
+        question = [{"seat":"C", "text":"你当时急了？"}]
+        self.assertIn(voice, debrief.prompt(st, "A", question))
+        self.assertNotIn(voice, debrief.prompt(st, "B", question))
+
+    def test_ordered_speech_keeps_human_reference_once_across_long_round(self):
+        st = engine.new_state(3, engine.default_seats(12))
+        st["phase"] = "day_speech"
+        forum.enable(st, {"L":"gemini|gemini-3.5-flash-lite"}, {"A":{"name":"小舟"}})
+        text = "我觉得geMINi很可疑，昨天你还保我。"
+        engine._append_log(st, "speech", "我昨天真保了你。", seat="L")
+        engine._append_log(st, "speech", text, seat="A")
+        for s in "BCDEFGHI":
+            engine._append_log(st, "speech", "第" + s + "个人说的话", seat=s)
+        engine._append_log(st, "speech", "双子，你怎么看？", seat="J")
+        engine._append_log(st, "speech", "我先过。", seat="K")
+        st["_agency"]["minds"]["L"] = {"seen":len(player.visible(st,"L"))}
+        st["_agency"]["floor"] = dict(forum.floor(st), base=["L"])
+        before = copy.deepcopy(st)
+        message = player.prompt(st,"L","day_speech",{"floor":"base"})
+        for line in (text, "我昨天真保了你。", "双子，你怎么看？", "我先过。"):
+            self.assertEqual(message.count(line), 1)
+        self.assertIn('"发言人":"小舟"', message)
+        self.assertIn('"refs":{"gemini":"L"}', message)
+        self.assertIn("你是本轮最后一位", message)
+        earlier = copy.deepcopy(st)
+        earlier["_agency"]["floor"]["base"] = ["L", "A"]
+        turn = player.prompt(earlier, "L", "day_speech", {"floor": "base"})
+        self.assertIn('["Gemini","小舟"]', turn)
+        self.assertNotIn("你是本轮最后一位", turn)
+        self.assertLess(message.index(text), message.index("双子，你怎么看？"))
+        vote = player.prompt(st, "L", "day_vote", {})
+        self.assertIn("第B个人说的话", vote)
+        self.assertIn("不能用他没回答", vote)
+        self.assertEqual(st, before)
+
+    def test_check_dates_and_results_are_only_in_seer_context(self):
+        st = game(free_interruption=False)
+        seer = engine.alive_seats(st,role="seer")[0]
+        first, second = engine.alive_seats(st,role="wolf")[0], engine.alive_seats(st,role="villager")[0]
+        st.update(day=2, seer_checks=[{"day":1,"target":first,"team":"wolf"},
+                                      {"day":2,"target":second,"team":"good"}])
+        for s in st["seats"]:
+            facts = json.loads(player.prompt(st,s,"day_speech",{"floor":"base"}).splitlines()[1])
+            if s != seer:
+                self.assertNotIn("你的查验", facts)
+                continue
+            self.assertEqual([(r["第几夜"],r["昵称"],r["阵营"]) for r in facts["你的查验"]],
+                             [(1,st["_cast"]["names"][first],"狼人"),(2,st["_cast"]["names"][second],"好人")])
+
+    def test_published_abstention_reason_survives_the_short_context_window(self):
+        st = game(phase="day_vote",free_interruption=False)
+        reason = "弃票是怕这手跟错"
+        votes = {s:{"target":"B"} for s in "CDEF"}
+        votes.update(A={"target":"abstain","reason":reason}, B={"target":"C"})
+        self.assertNotIn(reason, player.prompt(st,"D","day_vote",{}))
+        st = room.resolve(st,votes)
+        for _ in range(9):
+            engine._append_log(st,"speech","之前那票呢？",seat="D")
+        st["_agency"]["minds"]["C"] = {"seen":len(player.visible(st,"C"))}
+        for kind, extra in (("day_speech", {"floor":"base"}), ("day_vote", {})):
+            prompt = player.prompt(st, "C", kind, extra)
+            self.assertEqual(prompt.count(reason), 1)
+            self.assertIn('"投向":{"A":"弃"',prompt)
+
+    def test_gateway_bursts_spread_only_parallel_workbuddy_tasks(self):
+        models = dict.fromkeys("ABCDEFG", "flyingrtx|workbuddy_4080:hy4.1-flash")
+        models["H"] = "openai|test"
+        for phase in ("listen", "day_vote"):
+            tasks = {s:(s,phase,{}) for s in models}
+            tasks["G"] = ("G", "day_speech", {"floor":"base"})
+            prior = {"E":12.0}
+            delay = room._wave_delays(tasks, models, prior)
+            self.assertEqual(prior, {"E":12.0})
+            self.assertEqual([delay.get(s,0) for s in models], [0,0,0,2.5,12.0,2.5,0,0])
+
+    def test_workbuddy_hy_auto_response_preserves_manual_reasoning(self):
+        st = game(phase="night",free_interruption=False)
+        key = "flyingrtx|workbuddy_4080:hy4.1-flash"
+        task = room.pending(st, {})["B"]
+        for mode, effort in (("auto","none"), ("on","low")):
+            with patch("connections.token_for",return_value=""), patch("connections.call") as call, \
+                    patch("connections.settings",return_value={"mode":mode,"effort":"low","budget":4096}):
+                call.return_value = {"choices":[{"finish_reason":"stop","message":{"content":'{"speech":"我来。"}'}}]}
+                move, rec = room.bot(st,task,{"B":key})
+                self.assertFalse(rec["failed"])
+                self.assertEqual(move["speech"],"我来。")
+                self.assertEqual(call.call_args.args[2]["reasoning_effort"],effort)
+
+    def test_workbuddy_whisper_retry_is_local_to_one_seat_and_action(self):
+        st = game(phase="night", free_interruption=False)
+        key = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
+        task = room.pending(st, {})["B"]
+        self.assertEqual(task[1], "whisper")
+        for phase in ("whisper", "night"):
+            task = ("B", phase, {})
+            self.assertFalse(ai._prefer_direct(st, "B", key, phase, "low"))
+            room.accept(st, {}, "B", task, key, None, {"failed": "timeout", "failure_kind": "timeout"})
+            self.assertTrue(ai._prefer_direct(st, "B", key, phase, "low"))
+            self.assertFalse(ai._prefer_direct(st, "C", key, phase, "low"))
+            self.assertFalse(ai._prefer_direct(st, "B", key, "day_vote", "low"))
+            room.accept(st, {}, "B", task, key, {"speech": "嗯"} if phase == "whisper" else {"target": "A"}, {})
+            self.assertFalse(ai._prefer_direct(st, "B", key, phase, "low"))
+
+    def test_only_retry_the_timed_out_workbuddy_ballot_in_direct_mode(self):
+        st = game(phase="day_vote", free_interruption=False)
+        task = room.pending(st, {})["A"]
+        key = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
+        answers = {}
+        opts = {"mode": "auto", "effort": "low", "budget": 4096}
+        with patch("connections.token_for", return_value=""), patch("connections.call") as call, \
+                patch("connections.settings", return_value=opts):
+            call.return_value = {"choices": [{"finish_reason": "stop", "message": {"content": '{"target":"B"}'}}]}
+
+            def decide(effort):
+                move, rec = room.bot(st, task, {"A": key})
+                self.assertFalse(rec["failed"])
+                self.assertEqual(call.call_args.args[2]["reasoning_effort"], effort)
+                return move, rec
+
+            decide("low")
+            room.accept(st, answers, "A", task, key, None, {"failed": "timeout", "failure_kind": "timeout"})
+            self.assertNotIn("A", answers)
+            opts["mode"] = "on"
+            decide("low")
+            opts["mode"] = "auto"
+            room.accept(st, answers, "A", task, key, *decide("none"))
+            self.assertEqual(answers["A"]["target"], "B")
+            self.assertNotIn("retry", st["_agency"])
+            decide("low")
+
     def test_ordered_default_retains_every_ai_observation_without_extra_turns(self):
         self.assertFalse(engine.free_interruption(engine.new_state(1)))
         self.assertTrue(engine.free_interruption({}))  # legacy replay/resume

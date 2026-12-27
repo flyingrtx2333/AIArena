@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import connections
 from games import expressions, prompt_guard
 from games.router_pricing import metering
-from games.mafia import debrief, engine, exchange, identity, player
+from games.mafia import debrief, dialogue, engine, exchange, identity, player, recovery
 from games.mafia.memory import TableMemory, assertions
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, public_lineup, seer_targets,
@@ -1014,11 +1014,29 @@ def _compact_action(phase):
 
 def _prefer_direct(state, seat, model_key, phase, effort):
     """Choose the automatic reasoning mode without changing any game decisions."""
+    if dialogue.enabled(state, "light"):
+        if phase == "listen" and model_key.startswith("flyingrtx|workbuddy_4080:"):
+            return True
+        # This route used 965/1024 tokens before starting its public action.
+        if model_key == "flyingrtx|workbuddy_4080:minimax-m3.1-flash":
+            return True
+        # Low effort exhausted 2048 tokens on public turns and wolf chat.
+        # This preference never overrides an explicit user setting.
+        if (state.get("dialogue_version", 1) >= 5
+                and model_key == "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"):
+            return True
     if effort in ("high", "xhigh", "max"):
         return True
-    # Even low effort on this route has consumed the full 28 s action clock.
-    if model_key.startswith("flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-"):
+    # Even low effort can exhaust the clock or the entire response budget
+    # before a JSON action. This preference applies only in automatic mode.
+    if (model_key.startswith("flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-")
+            or model_key == "flyingrtx|workbuddy_4080:hy4.1-flash"):
         return True
+    # These simultaneous actions are keyed by seat. Only the specific
+    # timed-out action is retried directly, never a later turn or teammate.
+    if phase in ("day_vote", "whisper", "night") and model_key.startswith("flyingrtx|workbuddy_4080:"):
+        ticket = recovery.record(state, seat, (seat, phase, {}), model_key)
+        return ticket.get("cause") in ("timeout", "limit")
     if phase != "listen":
         return False
     # Give the short reaction window to the response itself. Unknown routes
@@ -1095,7 +1113,15 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     if on_stream:
         on_stream(seat, "")
     try:
-        if repair_invalid:
+        if phase == "debrief":
+            # The provider validates budget as a preset. The shorter per-call
+            # token limit is independent, including when a route needs reasoning.
+            opts = dict(connections.settings(provider, model_id), mode="off")
+            cap = min(opts["budget"], 1024)
+            opts["budget"] = cap
+            direct = connections.reasoning_level(provider, model_id, opts) == "off"
+            limit = min(cap, 384) if direct else cap
+        elif repair_invalid:
             opts = connections.settings(provider, model_id)
             cap = opts["budget"]
             effort = connections.reasoning_level(provider, model_id, opts)
@@ -1110,11 +1136,6 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             opts = dict(opts, budget=limit)
         else:
             opts, limit, cap = _phase_options(provider, model_id, phase, combined)
-        if phase == "debrief":
-            # Postgame chat is short, non-critical and never retries or escalates.
-            opts = dict(opts, mode="off")
-            limit = min(cap, 384 if connections.reasoning_level(provider, model_id, opts) == "off" else 1024)
-            opts = dict(opts, budget=limit)
         token = connections.token_for(provider, "")
         if phase == "debrief":
             system = debrief.SYSTEM
@@ -1126,7 +1147,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 if state["phase"] == "day_speech":
                     from games.mafia import forum
                     view["_agency"]["floor"] = {"base": list(forum.floor(state)["base"])}
-            system, prompt = player.system(view, seat), player.prompt(view, seat, phase, extra, models)
+            system, prompt = player.system(view, seat, phase), player.prompt(view, seat, phase, extra, models)
         else:
             system = _build_system_prompt(state, seat, models)
             projection = prompt_guard.clean_data(state)
@@ -1134,6 +1155,9 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         # Constrain the envelope, never the player's choice or notebook.
         json_reply = autonomous and provider in ("openai", "gemini", "openrouter", "flyingrtx")
+        if phase == "listen" and dialogue.enabled(state, "parallel") and not dialogue.skills(state, seat):
+            repair_invalid = False
+            can_retry = lambda: False
         for attempt in range(1 if phase == "debrief" else 2):
             empty = False
             transient = False
@@ -1191,7 +1215,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 reason, kind = ("回复为空", "empty") if empty else ("格式无效", "invalid")
                 retry = repair_invalid and finish in (None, "stop", "unknown")
             deadline = connections.request_deadline.get()
-            if transient and (not can_retry or can_retry()):
+            if phase != "debrief" and transient and (not can_retry or can_retry()):
                 time.sleep(.8 if kind == "rate" else .25)
             if (phase == "debrief" or attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
                     or (can_retry and not can_retry())):
@@ -1203,6 +1227,10 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 # Do not echo a malformed reply, which may contain private notes.
                 user = messages[-1]
                 instruction = _compact_action(phase) if autonomous or kind == "limit" else _correction(phase)
+                if state.get("dialogue_version", 1) >= 2 and phase in ("listen", "day_speech"):
+                    instruction = "只交一个完整JSON对象，保留合法行动，省略笔记与表情。"
+                    if phase == "listen" and (choices := dialogue.skills(state, seat)):
+                        instruction += "顶层必填布尔字段 " + "、".join(choices)
                 messages = [messages[0], dict(user, content=user["content"] + "\n" + instruction)]
             now = time.monotonic()
             attempts.append(dict(seat=seat, model=model_key, phase=phase, thought="", response="",
@@ -1219,7 +1247,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         if on_stream:
             on_stream(seat, None)
     if failed:
-        result = {} if repair_invalid else choose_heuristic(state, seat, phase, extra=extra)
+        result = {} if repair_invalid or autonomous else choose_heuristic(state, seat, phase, extra=extra)
     elif direct_retry and autonomous:
         result["_direct_listener"] = model_key
     usage = usage or {}
@@ -1231,7 +1259,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         thought = ""
     return result, {
         "seat": seat, "model": model_key, "phase": phase,
-        "thought": "" if combined or repair_invalid else thought,
+        "thought": "" if combined or repair_invalid or autonomous else thought,
         "response": json.dumps(response, ensure_ascii=False),
         "failed": failed, "seconds": round(time.monotonic() - t0, 3),
         "usage": _tokens(usage),
@@ -1376,6 +1404,14 @@ def speech_order(state):
         if state.get("remaining_speakers"):
             return list(state["remaining_speakers"])
         if special := state.get("pk") or state.get("election"):
+            if engine.modern(state):
+                rng = random.Random(f"campaign:{state['seed']}:{state['day']}:{bool(state.get('pk'))}")
+                participants = special if state.get("pk") else state.get("registered", special)
+                order = [s for s in state["seats"] if s in participants]
+                if rng.randrange(2):
+                    order.reverse()
+                offset = rng.randrange(len(order))
+                return [s for s in order[offset:] + order[:offset] if s in special]
             return list(special)
         seats = state["seats"]
         rng = random.Random(f"floor:{state['seed']}:{state['day']}")

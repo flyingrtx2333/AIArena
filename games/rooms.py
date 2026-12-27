@@ -315,6 +315,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
             )
         if not room["paused"]:
             if game is council and state["phase"] == "day_speech":
+                if council.e.can_withdraw(room["state"], seat):
+                    data["withdrawTicket"] = _hash("withdraw:" + room["ticket"])
                 if council.e.can_explode(room["state"], seat):
                     data["explodeTicket"] = _hash("explode:" + room["ticket"])
                 hand = council.forum.hand(room["state"], seat)
@@ -555,9 +557,14 @@ class Rooms:
                 else:
                     result = council.collect({target: task}, models, lambda job: self._bot(room, job, models))
                     with contextlib.closing(result):
-                        _, move, _ = next(result)
+                        _, move, record = next(result)
                     if move and move.get("speech"):
                         answer["text"] = model_names.seat_text(room["state"]["_cast"]["names"])(move["speech"])
+                    else:
+                        cause = (record or {}).get("failure_kind", "invalid")
+                        log.warning("Council discussion reply failed (%s)", cause)
+                        if cause in ("timeout", "rate", "limit", "empty", "invalid", "disabled"):
+                            answer["cause"] = cause
             except Exception as exc:
                 log.warning("Discussion reply failed (%s)", type(exc).__name__)
             finally:
@@ -579,9 +586,7 @@ class Rooms:
         mid = room["replay_id"]
         messages = debrief.read(self.db, mid)
         models = _desk(room)
-        used = sum(sum(models.get(s) not in (None, "local") for s in
-                       m.get("responders", [m.get("to")]))
-                   for m in messages if m.get("seat") == seat)
+        used = debrief.reply_count(messages, seat, models, self.discussing.get(mid, []))
         if body["action"] == "discuss":
             request_id = body.get("request_id")
             if request_id is not None and (not isinstance(request_id, str)
@@ -1084,6 +1089,7 @@ class Rooms:
                 "again",
                 "raise",
                 "explode",
+                "withdraw",
                 "discuss",
                 "discussion",
                 "read",
@@ -1106,7 +1112,7 @@ class Rooms:
                 return status, None
             if not seat and action not in ("read", "join"):
                 raise PermissionError
-            if action in ("again", "raise", "explode", "discuss", "discussion") and (
+            if action in ("again", "raise", "explode", "withdraw", "discuss", "discussion") and (
                     room["phase"] == "lobby"
                     or body.get("match") != _hash(room.get("matchTag", rid))):
                 raise ValueError("对局已变化，请刷新")
@@ -1280,6 +1286,19 @@ class Rooms:
                 if action == "leave":
                     self._save(room)
                     return {"left": True}, None
+            elif action == "withdraw" and room["game"] == "mafia" and room["phase"] == "playing":
+                if (room["paused"] or body.get("ticket") != _hash("withdraw:" + room["ticket"])
+                        or not council.e.can_withdraw(room["state"], seat)):
+                    raise ValueError("当前不能退水")
+                state = room["state"]
+                # A submitted skill and any other withdrawals share a single window.
+                if state["_agency"].get("hear"):
+                    room["answers"][seat] = {"withdraw": True}
+                else:
+                    council.e.withdraw(state, [seat], [])
+                    mafia_replays.checkpoint(room, state)
+                    room.update(answers={}, ticket=_new_ticket())
+                _settle(room)
             elif action == "explode" and room["game"] == "mafia" and room["phase"] == "playing":
                 if (room["paused"] or body.get("ticket") != _hash("explode:" + room["ticket"])
                         or not council.e.can_explode(room["state"], seat)):

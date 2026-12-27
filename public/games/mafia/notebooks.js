@@ -1,18 +1,20 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
 
 const labels = {
-  persona:'性格', emotion:'心情', beliefs:'身份判断', relations:'关系',
-  self:'我的说法', intent:'表达意图', plan:'打算', remember:'记下的事',
+  persona:'性格', voice:'说话习惯', emotion:'心情', beliefs:'身份判断', relations:'关系',
+  self:'我的说法', intent:'表达意图', plan:'打算', focus:'关注记录', pending:'想说的事', remember:'记下的事',
 }
 const phases = {
   whisper:'狼队密议', night:'夜间行动', signup:'上警', listen:'观察',
-  day_speech:'发言', day_vote:'投票', badge:'移交警徽', hunter_shot:'猎人开枪',
+  farewell:'遗言', direction:'发言方向', day_speech:'发言', day_vote:'投票', badge:'移交警徽', hunter_shot:'猎人开枪',
 }
 
 export function noteFields(changes, names) {
   return Object.entries(labels).flatMap(([key,label]) => {
     const value = changes?.[key]
-    if (!value) return []
+    if (value === undefined) return []
+    if (!value || Array.isArray(value) && !value.length) return ['<dt>' + label + '</dt><dd>已清除</dd>']
+    if (Array.isArray(value)) return ['<dt>' + label + '</dt><dd>' + esc(value.map(n => '#' + n).join(' · ')) + '</dd>']
     const text = typeof value === 'string' ? value : Object.entries(value).map(([s,note]) =>
       [s,names[s],note].join(' · ')).join('\n')
     return text ? [`<dt>${label}</dt><dd>${esc(text)}</dd>`] : []
