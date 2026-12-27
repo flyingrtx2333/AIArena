@@ -2,6 +2,7 @@ import * as T from '/three.module.min.js'
 import { Model } from './sculpt.js'
 
 function texture(file) {
+  if (file !== 'dawn' && matchMedia('(width < 1800px)').matches) file = 'compact/' + file
   const tex = new T.TextureLoader().load('/games/tiandao/' + file + '.webp', () =>
     window.dispatchEvent(new Event('valley-loaded')),
   )

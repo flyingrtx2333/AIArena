@@ -56,7 +56,7 @@ function movies(films) {
     link.className = 'episode'
     link.setAttribute('aria-label', english ? `Play ${game} · ${episode}, ${title}, ${clock(duration)}` : `播放${game}${episode}，${title}，${clock(duration)}`)
     link.innerHTML = `
-      <span class="cover"><img src="${escHtml(cover)}" width="640" height="360" alt=""/></span>
+      <span class="cover"><img loading="lazy" decoding="async" fetchpriority="low" src="${escHtml(cover)}" width="640" height="360" alt=""/></span>
       <span class="caption">
         <small>${escHtml(game)} <span>·</span> ${escHtml(episode)}</small>
         <b>${escHtml(title)}</b>

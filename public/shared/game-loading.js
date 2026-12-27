@@ -46,12 +46,44 @@ export async function waitForFrame(request) {
   }
 }
 
+// Keep the live cadence for in-progress matches. Refresh an idle table on
+// visibility changes, and stop scheduling fixed replay links after frame one.
+export function matchPoll(read, delay) {
+  let timer, pending, started = false
+  async function refresh() {
+    started = true
+    while (pending) await pending
+    clearTimeout(timer)
+    const task = read()
+    pending = task
+    try {
+      await task
+    } finally {
+      if (task === pending) {
+        pending = null
+        const ms = delay()
+        if (ms && !document.hidden) timer = setTimeout(refresh, ms)
+      }
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(timer)
+    if (started && !document.hidden && !pending && delay()) refresh()
+  })
+  return refresh
+}
+
 // A slow activity log should never hold up the next board poll. A new match
 // replaces its rows array, invalidating replies from all earlier visits.
 export function activityLog(game, update) {
   let pending
-  return async function refresh(id, rows) {
+  return async function refresh(id, rows, expected) {
     if (pending === rows) return
+    if (rows.length === expected) {
+      pending = null
+      update(0)
+      return
+    }
     pending = rows
     try {
       const after = rows.at(-1)?.seq || 0

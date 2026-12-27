@@ -25,7 +25,7 @@ export function identity(s, key, status) {
 
 export function portrait(id) {
   const i = atlas.flat().indexOf(id)
-  return `<i class="portrait" data-art="${id}" style="background-image:url(/games/tiandao/cast-${1 + Math.floor(i / 6)}.webp);background-position:${(i % 3) * 50}% ${(Math.floor(i / 3) % 2) * 100}%"></i>`
+  return `<i class="portrait" data-art="${id}" style="background-image:url(/games/tiandao/compact/cast-${1 + Math.floor(i / 6)}.webp);background-position:${(i % 3) * 50}% ${(Math.floor(i / 3) % 2) * 100}%"></i>`
 }
 
 export function wardrobe(s, open, redraw) {

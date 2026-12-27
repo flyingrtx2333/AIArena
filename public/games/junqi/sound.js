@@ -218,7 +218,7 @@ export function createSound() {
     if (level === next && theme === name) return
     theme = name
     level = next
-    if (level && !ctx) unlock()
+    // Wait for a user gesture before fetching or decoding music.
     mix()
   }
 

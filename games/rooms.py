@@ -31,6 +31,10 @@ class _RoomPause(ValueError):
     """A fixed message safe for the host. Never wrap a provider exception."""
 
 
+def game_options():
+    return {k: {"title": g.title, "sizes": g.sizes} for k, g in GAMES.items()}
+
+
 def path():
     main = os.environ.get("ORBIT_DB")
     if main == ":memory:":
@@ -554,7 +558,7 @@ class Rooms:
                             latest["pause_reason"] = str(exc)
                     self._save(latest)
 
-    def _create(self, body, actor, member):
+    def _create(self, body, actor, member, existing=None):
         key, size = body.get("game"), body.get("size")
         if (
             not isinstance(key, str)
@@ -563,7 +567,8 @@ class Rooms:
             or size not in GAMES[key].sizes
         ):
             raise ValueError("请选择有效的游戏和人数")
-        existing = self._all()
+        if existing is None:
+            existing = self._all()
         mine = [r for r in existing if r.get("creator", "owner") == actor]
         if len(mine) >= MAX_ROOMS or (actor != "owner" and len(existing) >= MAX_ROOMS * 4):
             raise ValueError("房间数量已达上限，请稍后重试或解散闲置房间")
@@ -594,6 +599,9 @@ class Rooms:
         return self.room_history("junqi", request, actor, mid, turn)
 
     def room_history(self, game, request, actor, mid=None, turn=None):
+        # A visitor without a user or seat cannot match any private replay.
+        if mid is None and not actor and request.server.access.cookie + "_room_" not in request.headers.get("Cookie", ""):
+            return []
         archive = {"junqi": replays, "mafia": mafia_replays}[game]
 
         def participant(audience):
@@ -647,9 +655,7 @@ class Rooms:
             )
         return {
             "owner": bool(actor),
-            "games": {
-                k: {"title": g.title, "sizes": g.sizes} for k, g in GAMES.items()
-            },
+            "games": game_options(),
             "rooms": records,
         }
 
@@ -715,6 +721,29 @@ class Rooms:
                 if not isinstance(seat, str) or seat not in offers or body.get("offer") != offers[seat]:
                     raise ValueError("座位已变化，请重新选择")
                 body = dict(body, id=room["id"], invite=room["invites"][seat])
+            if action == "enter":
+                # Resolve and create under the same lock, including double clicks
+                # from two tabs. An invite still goes through read / join by id.
+                game = body.get("game")
+                if not isinstance(game, str) or game not in GAMES:
+                    raise ValueError("请选择有效的游戏")
+                if not actor and request.server.access.cookie + "_room_" not in request.headers.get("Cookie", ""):
+                    return {"joined": None}, None
+                existing = self._all()
+                if actor:
+                    rid = next((r["id"] for r in existing if r["game"] == game
+                                and r.get("creator", "owner") == actor), None)
+                else:
+                    rid = next((r["id"] for r in existing if r["game"] == game
+                                and _seat(r, self._identity(request, r, None))), None)
+                    if not rid:
+                        return {"joined": None}, None
+                if not rid:
+                    defaults = {"game": game, "size": GAMES[game].sizes[0], "name": "房主"}
+                    room = self._create(defaults, actor, member, existing)
+                    self._save(room)
+                    return _view(room, "A"), None
+                action, body = "read", {"id": rid}
             if action == "create":
                 if not actor:
                     raise PermissionError

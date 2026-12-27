@@ -61,6 +61,18 @@ class Table(unittest.TestCase):
         self.rid = out["id"]
         return out
 
+    def test_enter_resumes_only_own_room_or_guest_seat(self):
+        self.assertIsNone(self.send(self.guest, "enter", game="tycoon")["joined"])
+        with self.assertRaises(ValueError):
+            self.send(self.host, "enter", game="no-game")
+        self.rid = self.send(self.host, "enter", game="tycoon")["id"]
+        self.assertEqual(self.send(self.host, "enter", game="tycoon")["id"], self.rid)
+        self.assertEqual(len(self.api._all()), 1)
+        self.assertIsNone(self.send(self.guest, "enter", game="tycoon")["joined"])
+        self.join()
+        self.assertEqual(self.send(self.guest, "enter", game="tycoon")["id"], self.rid)
+        self.assertIsNone(self.send(self.guest, "enter", game="junqi")["joined"])
+
     def join(self):
         return self.send(self.guest, "join", name="七七", invite=self.reserve("B"))
 

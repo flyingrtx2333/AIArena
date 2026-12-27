@@ -7,7 +7,7 @@ export function tycoon(c, w, h, mask, request) {
     tiles = new Image()
   bay.onload = tiles.onload = request
   bay.src = '/games/tycoon/bay.webp'
-  tiles.src = '/games/tycoon/tiles.webp'
+  tiles.src = '/games/tycoon/compact/tiles.webp'
   previews().then(request)
   const size = Math.min(w / 1.95, h)
   const scale = size * 1.92

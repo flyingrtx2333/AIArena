@@ -156,14 +156,23 @@ export function createRoomTable({
       await apply(await request('create', newRoom(index, game)))
       return true
     }
-    let index
-    if (!id) {
-      index = await request('index', { game })
-      id = index.owner ? index.rooms.find((r) => r.game === game && r.host !== false)?.id : index.joined
-      if (!id && !index.owner) return false
-    }
     if (id) await poll()
-    else await apply(await request('create', { game, size: index.games[game].sizes[0], name: '房主' }))
+    else {
+      try {
+        const table = await request('enter', { game })
+        if (!table.id) return false
+        await apply(table)
+      } catch (e) {
+        // A previous server can still be finishing a live game while new
+        // assets are served. It rejects the unrecognized action with 403.
+        if (!e.expired) throw e
+        const index = await request('index', { game })
+        id = index.owner ? index.rooms.find(r => r.game === game && r.host !== false)?.id : index.joined
+        if (id) await poll()
+        else if (index.owner) await apply(await request('create', { game, size: index.games[game].sizes[0], name: '房主' }))
+        else return false
+      }
+    }
     return true
   }
   async function poll() {
@@ -263,9 +272,19 @@ export function createRoomTable({
     withButton(e.submitter || e.target.querySelector('button'), () => guard(() =>
       rename ? send('rename', { name }) : send('join', { invite: invitation, name, seat: data.seat })))
   }
+  function pollDelay(active = 650) {
+    if (!id || data?.invited) return 0
+    if (data?.phase === 'finished') return 8000
+    // A host with an all-AI roster is the only possible source of seat changes.
+    // Reserving a seat immediately restores the multiplayer cadence.
+    if (data?.phase === 'lobby' && data.owner &&
+        !Object.values(data.seats).some(p => p.human && !p.host)) return 5000
+    return active
+  }
   return {
     enter,
     poll,
+    pollDelay,
     choose,
     send,
     configure(action, fields, ticket) {
@@ -289,7 +308,7 @@ export function createRoomTable({
 export function mountRoom({ game, picker, notice, manage, update, exit }) {
   const home = localPath('/games/' + game)
   let pending = Promise.resolve(),
-    active = false
+    active = false, timer, polling = false
   function guard(fn) {
     pending = pending.then(fn).catch((error) => notice(error.message))
     return pending
@@ -299,6 +318,7 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
     $('room-reset').hidden = !next.owner || !next.state
     $('room-resume').hidden = !next.owner || !next.paused
     $('room-exit').hidden = false
+    schedule()
     return update(next, old, table)
   }
   const table = createRoomTable({ game, guard, picker, notice, manage, update: updateRoom })
@@ -308,10 +328,25 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
   }
   $('room-resume').onclick = () => withButton($('room-resume'), () => guard(() => table.send('resume')))
   $('room-exit').onclick = () => location.assign(home)
-  async function tick() {
-    if (!document.hidden && !table.data?.invited) await guard(table.poll)
-    if (table.id) setTimeout(tick, 650)
+  function schedule() {
+    clearTimeout(timer)
+    const delay = table.pollDelay()
+    if (active && !polling && !document.hidden && delay) timer = setTimeout(tick, delay)
   }
+  async function tick() {
+    if (polling || document.hidden || !active || !table.pollDelay()) return
+    polling = true
+    try {
+      await guard(table.poll)
+    } finally {
+      polling = false
+      schedule()
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(timer)
+    if (!document.hidden && table.data) tick()
+  })
   async function open() {
     if (active) return
     active = true
@@ -320,7 +355,7 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
         active = false
         return exit()
       }
-      if (table.id) setTimeout(tick, 650)
+      schedule()
     } catch (e) {
       active = false
       $('room-error').querySelector('p').textContent = e.message

@@ -112,6 +112,9 @@ class ArenaPages(unittest.TestCase):
         html = self.page(path + "?t=30")
         self.assertIn(f'rel="canonical" href="{pages.ORIGIN}{path}"', html)
         self.assertIn('id="film"', html)
+        self.assertIn('playsinline preload="none"', html)
+        self.assertIn(f'href="/api/films/discussion?id={film["id"]}"', html)
+        self.assertNotIn('/api/films/discussion', self.page("/watch/does-not-exist"))
         self.assertIn('id="account"', html)
         self.assertIn('id="comments"', html)
         self.assertNotIn(f'<a href="{path}"', html)
@@ -136,7 +139,10 @@ class ArenaPages(unittest.TestCase):
         self.assertIn('as="json" href="/shared/model-names.json"', duel)
         self.assertEqual(duel.count('href="/api/games/tetris/status"'), 1)
         self.assertNotIn('href="/api/games/mafia/status"', self.page("/games/mafia?play"))
-        self.assertNotIn('href="/api/games/junqi/status"', self.page("/games/junqi?room=1"))
+        # The Junqi room reads its own authenticated status and map before entry.
+        room = self.page("/games/junqi?room=1")
+        self.assertIn('href="/api/games/junqi/status"', room)
+        self.assertNotIn("/actors/compact/", room)
         for route in pages.PAGES:
             html = self.page(route)
             paths = re.findall(r'<link rel="modulepreload" href="([^"]+)"', html)

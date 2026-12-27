@@ -11,7 +11,19 @@ let summary
 // cache hits, slow downloads and missing covers, without delaying the links.
 export function revealCovers(container) {
   for (const img of container.querySelectorAll('img')) {
+    let retried = false
     function settle() {
+      if (!img.naturalWidth && !retried && img.getAttribute('src')?.startsWith('/highlights/')) {
+        // A short burst of video range requests can throttle the poster too.
+        // Retry once on the original URL, only if the tile is still on screen.
+        retried = true
+        img.classList.add('cover-pending')
+        img.onload = img.onerror = settle
+        setTimeout(() => {
+          if (img.isConnected && !img.naturalWidth) img.src = img.src
+        }, 1800 + Math.random() * 900)
+        return
+      }
       img.onload = img.onerror = null
       img.classList.remove('cover-pending')
       if (!img.naturalWidth) {
@@ -184,9 +196,31 @@ function renderLeaderboard(tab = activeLbTab) {
   })
 }
 
-export function openLeaderboard(tab = 'all') {
-  renderLeaderboard(tab)
-  document.getElementById('lb-modal').hidden = false
+let leaderboardLoad
+export async function openLeaderboard(tab = 'all') {
+  leaderboard.hidden = false
+  if (summary.leaderboard) return renderLeaderboard(tab)
+  const body = byId('lb-body')
+  body.setAttribute('aria-busy', 'true')
+  body.innerHTML = '<div class="ar-rows" aria-hidden="true">' + '<i></i>'.repeat(8) + '</div>'
+  try {
+    leaderboardLoad ??= fetch('/api/hub/leaderboard', { cache: 'no-store', signal: AbortSignal.timeout(12000) })
+      .then(response => {
+        if (!response.ok) throw Error(response.status)
+        return response.json()
+      })
+    summary.leaderboard = (await leaderboardLoad).leaderboard
+    renderLeaderboard(tab)
+  } catch {
+    leaderboardLoad = null
+    const retry = document.createElement('button')
+    retry.className = 'lb-tab'
+    retry.textContent = t('加载失败，请重试')
+    retry.onclick = () => openLeaderboard(tab)
+    body.replaceChildren(retry)
+  } finally {
+    body.removeAttribute('aria-busy')
+  }
 }
 
 const leaderboard = byId('lb-modal')
@@ -232,8 +266,14 @@ export function mountNavigation(data, updateMotion = () => {}) {
   }).observe(leaderboard, { attributeFilter: ['hidden'] })
 }
 
+const guest = byId('guest-navigation')
+export const guestNavigation = guest && JSON.parse(guest.textContent)
+
 export function startNavigation() {
-  return loadSummary().then(data => {
+  const initial = guestNavigation
+    ? Promise.resolve({ ...guestNavigation, spectator: true, models: {} })
+    : loadSummary()
+  return initial.then(data => {
     mountNavigation(data)
     return data
   }).catch(() => {

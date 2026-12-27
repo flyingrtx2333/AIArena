@@ -184,7 +184,7 @@ nav { border-top:1px solid var(--rim); flex:none; padding:clamp(10px,1.8vh,21px)
 #sea #deal footer .buy { background:linear-gradient(#ffda79,#ffc14a); color:#503716 }
 #sheet { color:var(--ink); background:var(--paper); border:1px solid #ede2cf; border-radius:20px; box-shadow:0 3px 0 var(--rim),0 14px 55px #07374255 }
 #sheet .heading h2 { font-weight:800; font-size:20px }
-.art { display:inline-block; aspect-ratio:1; background:url('tiles.webp') no-repeat; background-size:400% 400%; background-position:var(--x) var(--y) }
+.art { display:inline-block; aspect-ratio:1; background:url('compact/tiles.webp') no-repeat; background-size:400% 400%; background-position:var(--x) var(--y) }
 #sheet { width: min(92vw,440px); outline: none; padding: 6px 19px 17px; max-height:90dvh; font-size:15px }
 #sheet::backdrop { background:#0b384985; backdrop-filter: blur(4px) }
 #sheet .heading { border-bottom:1px solid var(--rim) }

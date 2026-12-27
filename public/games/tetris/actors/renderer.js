@@ -130,10 +130,25 @@ function binding(meta, index) {
   }
 }
 
+const compact = matchMedia('(width < 1800px)')
+export function actorURL(name) {
+  return assets((compact.matches ? 'compact/' : '') + name + '.webp')
+}
+
 async function actorTexture(name) {
   const image = new Image()
+  // Shader UVs are normalized against the original atlas. Keep full-size
+  // sheets for big stages and video capture, and recover on a missing variant.
+  if (compact.matches) {
+    image.src = actorURL(name)
+    try {
+      await image.decode()
+      if (image.naturalWidth === 960 && image.naturalHeight === 640) return image
+    } catch {}
+  }
   image.src = assets(name + '.webp')
   await image.decode()
+  if (image.naturalWidth !== 1536 || image.naturalHeight !== 1024) throw new Error('Invalid atlas ' + name)
   return image
 }
 
@@ -142,7 +157,7 @@ async function loadActor(name, version) {
   if (version !== revision || lost) return
   const index = entries.findIndex(a => a.key === name)
   const meta = entries[index]
-  if (!meta || image.naturalWidth !== 1536 || image.naturalHeight !== 1024) throw new Error('Invalid atlas ' + name)
+  if (!meta) throw new Error('Invalid atlas ' + name)
   const { gl, programs } = pipeline
   const variant = name === 'openai' ? 'GPT' : name === 'hunyuan' ? '' : 'CAST'
   if (!programs.has(variant)) programs.set(variant, program(gl, vertex, fragment, variant))

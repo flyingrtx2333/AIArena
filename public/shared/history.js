@@ -62,9 +62,19 @@ function urlForSearch() {
   }
   return url
 }
-async function refresh() {
+function setFilter(game) {
+  let field = form.elements.namedItem('game')
+  if (!game) return field?.remove()
+  if (!field) {
+    field = document.createElement('input')
+    field.type = 'hidden'
+    field.name = 'game'
+    form.prepend(field)
+  }
+  field.value = game
+}
+async function refresh(url = urlForSearch(), mode = 'replace') {
   cancel()
-  const url = urlForSearch()
   const request = new AbortController()
   pending = request
   const list = document.getElementById('results')
@@ -76,7 +86,10 @@ async function refresh() {
     if (!request.signal.aborted) list.classList.add('search-pending')
   }, 180)
   try {
-    const response = await fetch(url, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) })
+    const response = await fetch(url, {
+      headers: { 'X-Arena-Fragment': 'results' },
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+    })
     if (!response.ok) throw Error(response.status)
     const html = await response.text()
     if (request.signal.aborted) return
@@ -84,13 +97,20 @@ async function refresh() {
     const results = document.adoptNode(page.getElementById('results'))
     list.replaceWith(results)
     decorate(results)
-    history.replaceState(null, '', url)
+    setFilter(results.querySelector('[data-filter][aria-current]').dataset.filter)
+    if (mode === 'push') {
+      history.pushState(null, '', url)
+      window.scrollTo(0, 0)
+      const current = results.querySelector('[data-filter][aria-current]')
+      current.focus({ preventScroll: true })
+    } else if (mode === 'replace') history.replaceState(null, '', url)
   } catch (error) {
     if (!request.signal.aborted) {
       list.removeAttribute('aria-busy')
       list.classList.remove('search-pending')
-      // A normal submission still works if the live search request failed.
-      form.submit()
+      // Preserve pagination and the game filter on a full-page retry.
+      if (mode === 'pop') location.reload()
+      else location.assign(url)
     }
   } finally {
     clearTimeout(placeholder)
@@ -102,17 +122,30 @@ async function refresh() {
 }
 search.addEventListener('input', e => {
   cancel()
-  if (!e.isComposing) timer = setTimeout(refresh, 230)
+  if (!e.isComposing) timer = setTimeout(refresh, search.value ? 140 : 0)
 })
 form.addEventListener('submit', event => {
   event.preventDefault()
   refresh()
 })
 document.addEventListener('click', e => {
-  const tab = e.target.closest('[data-filter]')
-  if (!tab) return
-  const url = urlForSearch()
-  if (tab.dataset.filter) url.searchParams.set('game', tab.dataset.filter)
-  else url.searchParams.delete('game')
-  tab.href = url.href
+  const link = e.target.closest('#results :is([data-filter], .pager a, .empty a)')
+  if (!link) return
+  const url = link.hasAttribute('data-filter') ? urlForSearch() : new URL(link.href)
+  if (link.hasAttribute('data-filter')) {
+    if (link.dataset.filter) url.searchParams.set('game', link.dataset.filter)
+    else url.searchParams.delete('game')
+    link.href = url.href
+  }
+  if (e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+  e.preventDefault()
+  search.value = url.searchParams.get('q') || ''
+  if (url.href === location.href) return cancel()
+  refresh(url, 'push')
+})
+window.addEventListener('popstate', () => {
+  const url = new URL(location.href)
+  search.value = url.searchParams.get('q') || ''
+  setFilter(url.searchParams.get('game'))
+  refresh(url, 'pop')
 })

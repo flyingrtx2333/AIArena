@@ -81,8 +81,12 @@ function player(film) {
   }
   video.parentElement.style.setProperty('--cover', 'url("' + video.poster + '")')
   if (video.error) return video.onerror()
+  // Direct links can show the poster without spending bandwidth on video.
+  // Keep the real frame for timestamp links and portrait previews.
+  const portraitPreview = film.vertical && !from && matchMedia('(max-width: 900px)').matches
+  if (from || portraitPreview) video.preload = 'metadata'
   // The catalog cover is always landscape. Keep it until the portrait title frame is ready.
-  if (film.vertical && !from && matchMedia('(max-width: 900px)').matches) {
+  if (portraitPreview) {
     const reveal = () => {
       if (!start.hidden && video.paused && !video.seeking && !video.currentTime) video.currentTime = 0
     }
@@ -243,5 +247,7 @@ function discussion(id) {
   }
   like.onclick = () => request(like, { action:'like', liked:like.getAttribute('aria-pressed') !== 'true' })
   more.onclick = () => request(more)
-  request()
+  const initial = $('initial-discussion')
+  if (initial) update(JSON.parse(initial.textContent))
+  else request()
 }

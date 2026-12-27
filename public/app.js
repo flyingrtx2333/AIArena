@@ -1,6 +1,7 @@
-import { reasoningNote } from './shared/thinking.js'
+import { openingGet } from '/shared/opening.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { speakerText } from './shared/model-names.js'
+import { reasoningNote } from './shared/thinking.js'
 import { routingControls, limitButton, editLimits } from './shared/router-settings.js'
 import { localPath } from './shared/locale.js'
 import { replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
@@ -285,7 +286,7 @@ function renderFault() {
   el.hidden = false
 }
 async function request(url, body) {
-  const r = await fetch(
+  const r = await (body ? fetch : openingGet)(
     '/api/' + url,
     body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
@@ -3716,9 +3717,13 @@ if (frame() && query.has('star')) {
   else open('atlas')
 }
 setInterval(() => {
-  if (replayId === null && !syncing && !loading && (status?.busy || performance.now() - lastSync > 1200)) {
+  const interval = status && !status.running && match()?.result ? 10000 : 1200
+  if (!document.hidden && replayId === null && !syncing && !loading && (status?.busy || performance.now() - lastSync > interval)) {
     lastSync = performance.now()
     sync()
   }
 }, 250)
-let lastSync = 0
+let lastSync = performance.now()
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) lastSync = -Infinity
+})

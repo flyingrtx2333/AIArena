@@ -126,6 +126,7 @@
 !/tools/
 !/tools/web/
 !/tools/web/*.cjs
+!/tools/web/compact-art.py
 !/tools/web/package*.json
 /tools/web/node_modules/
 !/tools/tycoon-pawns.cjs

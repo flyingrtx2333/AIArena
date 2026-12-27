@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from games import router_pricing, usage_audit
+from games.match_listing import MatchListing
 from games.tetris import banter
 from games.tetris.ai import FAST_LIMIT, decide_turn
 from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
@@ -42,6 +43,7 @@ def _default_models(count=4):
 class TetrisManager:
     def __init__(self):
         self.lock = threading.Condition()
+        self._match_listing = MatchListing()
         path = _db_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
@@ -273,7 +275,7 @@ class TetrisManager:
                 "speed": self.status["speed"],
                 "streams": dict(self.status["streams"]),
                 "id": self.active_id(),
-                "matches": self.listing(),
+                "matches": self._match_listing.read(self.db, self.listing),
             }
             if include_models:
                 data["models"] = MODELS.copy()

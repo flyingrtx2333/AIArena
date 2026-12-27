@@ -125,6 +125,21 @@ def _read(db, slug, actor, viewer, before):
     )
 
 
+def guest_preview(req, slug):
+    """First page for an anonymous GET only. Never delay the player behind a write."""
+    try:
+        uri = (gallery.ASSETS / "plays.sqlite").resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
+            db.row_factory = sqlite3.Row
+            actor, viewer, cookie = _viewer(req, "spectator")
+            db.execute("BEGIN")
+            return _read(db, slug, actor, viewer, 2**63 - 1), cookie
+    except sqlite3.Error:
+        # New database or a concurrent write. The usual API creates the tables
+        # and provides a retry without holding up the video document.
+        return None, None
+
+
 def discussion(req, slug, *, before=None, body=None):
     if not any(f["id"] == slug for f in gallery.published_films()):
         return req.send({"error": "视频已下架或不存在"}, 404)

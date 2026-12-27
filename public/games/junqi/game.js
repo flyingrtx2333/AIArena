@@ -138,6 +138,7 @@ const table = createTable({
   picker,
   manage: () => providers.open(status.profiles),
   update: async (next, old) => {
+    if (!refreshing) scheduleRoomPoll()
     if (!old) {
       stop()
       sound.clear()
@@ -736,6 +737,7 @@ function toolbar() {
 async function sync() {
   const raw = await api('status')
   // A pinned replay is read-only, including when the owner is watching.
+  canLogin = !!raw.can_login
   const ownerView = !raw.spectator
   status = Object.assign(viewing(raw), { ownerView })
   providers.setProfiles(status.profiles)
@@ -1050,6 +1052,11 @@ $('cancel').onclick = $('new-modal').querySelector('.ar-modal-close').onclick = 
 $('new-modal').onclick = (e) => {
   if (e.target === $('new-modal')) closeNew()
 }
+function scheduleRoomPoll() {
+  clearTimeout(pollTimer)
+  const delay = table.pollDelay(table.data.state ? 600 : 1050)
+  if (delay && !document.hidden) pollTimer = setTimeout(poll, delay)
+}
 async function poll() {
   if (!document.hidden && !busy && st) {
     if (table.data) {
@@ -1110,32 +1117,30 @@ async function poll() {
       refreshing = null
     }
   }
+  if (table.data) return scheduleRoomPoll()
   const streaming = !human && following && status?.busy && status.ownerView
   const behind =
     !document.hidden && !human && following && current?.latest > st?.turn && performance.now() >= openingUntil
-  const interval = table.data
-    ? table.data.state
-      ? 600
-      : 1050
-    : streaming
-      ? 200
-      : !human && status?.running
-        ? Math.min(360, 580 / status.speed)
-        : 1200
+  const interval = streaming
+    ? 200
+    : !human && status?.running
+      ? Math.min(360, 580 / status.speed)
+      : !human && current?.result ? 10000 : 1200
+  clearTimeout(pollTimer)
   pollTimer = setTimeout(poll, behind ? 75 : interval)
 }
+document.addEventListener('visibilitychange', () => {
+  if (table.data) {
+    clearTimeout(pollTimer)
+    if (!document.hidden && !refreshing && table.pollDelay()) poll()
+  } else if (!document.hidden && pollTimer && !refreshing && !human && replayId === null) {
+    clearTimeout(pollTimer)
+    poll()
+  }
+})
 guard(async () => {
   ;[map] = await Promise.all([api('map'), sync()])
   board = createBoard(map, cell)
-  if (status.spectator && replayId === null) {
-    fetch('/api/hub/summary', { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((data) => {
-        canLogin = !!data.can_login && !data.account
-        $('btn-login').hidden = human || !canLogin || !status.spectator
-      })
-      .catch(() => {})
-  }
   if (replayId === null && (table.id || new URLSearchParams(location.search).has('play'))) await openHuman()
   else await watch(false)
   gameReady()

@@ -1,5 +1,6 @@
 """Delivery hints for the one public/ tree shared by local and public listeners."""
 
+import gzip
 import posixpath
 import re
 from functools import lru_cache
@@ -13,6 +14,12 @@ CODE = {".js", ".css", ".vert", ".frag"}
 MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
 MANIFESTS = {ROOT / "games/tetris/actors/cast.json", ROOT / "games/mafia/reactions.json",
              ROOT / "shared/model-names.json", ROOT / "shared/openrouter-rates.json"}
+
+
+@lru_cache(maxsize=96)
+def gzip_code(data):
+    """Only public code, never personalized HTML, responses or private assets."""
+    return gzip.compress(data, compresslevel=5, mtime=0)
 
 
 def lifetime(path):
@@ -97,7 +104,9 @@ def portrait_hints(players):
         if name:
             selected[name] = None
     return "".join(
-        f'<link rel="preload" as="image" fetchpriority="low" media="(prefers-reduced-motion: no-preference)" '
-        f'href="/games/tetris/actors/{name}.webp">'
+        f'<link rel="preload" as="image" fetchpriority="low" '
+        f'media="(prefers-reduced-motion: no-preference) and ({condition})" '
+        f'href="/games/tetris/actors/{prefix}{name}.webp">'
         for name in selected
+        for prefix, condition in (("compact/", "width < 1800px"), ("", "width >= 1800px"))
     )

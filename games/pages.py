@@ -289,7 +289,7 @@ def _film_text(value, english):
     return EN.get(value, value) if english else value
 
 
-def _watch(template, film, films, lang):
+def _watch(template, film, films, lang, discussion):
     if not film:
         return re.sub(r"<main\b.*?</main>", lambda _: (
             '<main class="watch-missing"><h1>Video unavailable</h1><a href="/en/">Back to lobby</a></main>'
@@ -297,6 +297,12 @@ def _watch(template, film, films, lang):
             '<main class="watch-missing"><h1>视频已下架或不存在</h1><a href="/">返回大厅</a></main>'
         ), template, flags=re.S)
     english = lang == "en"
+    initial = (
+        f'<script type="application/json" id="initial-discussion">{_json(discussion)}</script>'
+        if discussion is not None else
+        f'<link rel="preload" as="fetch" crossorigin href="/api/films/discussion?id={escape(film["id"])}">'
+    )
+    template = template.replace("</head>", initial + "</head>")
     others = [f for f in films if f["id"] != film["id"]]
     others.sort(key=lambda f: f.get("game") != film.get("game"))
     recommendations = []
@@ -304,7 +310,7 @@ def _watch(template, film, films, lang):
         minutes, seconds = divmod(int(row["duration"]), 60)
         recommendations.append(
             f'<a href="{LANGUAGES[lang]}/watch/{row["id"]}">'
-            f'<span class="thumb"><img src="{escape(row["cover"])}" alt="" width="320" height="180">'
+            f'<span class="thumb"><img src="{escape(row["cover"])}" alt="" width="320" height="180" loading="lazy" fetchpriority="low">'
             f'<time>{minutes:02}:{seconds:02}</time></span>'
             f'<span><b>{escape(_film_text(row["title"], english))}</b>'
             f'<small>{escape(_film_text(row.get("game", "俄罗斯方块"), english))} · '
@@ -313,7 +319,7 @@ def _watch(template, film, films, lang):
     title = escape(_film_text(film["title"], english))
     src = film["src"] + ("?v=" + film["revision"] if film.get("revision") else "")
     player = (
-        f'<video id="film" controls playsinline preload="metadata" aria-label="{title}" '
+        f'<video id="film" controls playsinline preload="none" aria-label="{title}" '
         f'poster="{escape(film["cover"])}" src="{escape(src)}"></video>'
         f'<script type="application/json" id="film-data">{_json(film)}</script>'
     )
@@ -323,7 +329,14 @@ def _watch(template, film, films, lang):
             .replace("<!--recommendations-->", "".join(recommendations)))
 
 
-def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False, films=None):
+def history_content(lang, query, fetch, *, fragment=False):
+    catalog = {g: GAMES[g]["title"] for g in PUBLIC_GAMES}
+    return history.render(parse_qs(query, keep_blank_values=True), catalog, EN,
+                          LANGUAGES[lang], fetch, fragment=fragment)
+
+
+def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False,
+           films=None, guest=None, discussion=None):
     """Localize trusted static templates before adding any match-derived text."""
     english = lang == "en"
     shell_route = "/watch" if route.startswith("/watch/") else route
@@ -380,12 +393,20 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     if english:
         head += f'<link id="arena-copy" rel="preload" as="fetch" href="{EN_URL}" crossorigin>'
     template = re.sub(r"<title>.*?</title>", lambda _: head, template, count=1)
-    if route in ("/games/tetris", "/games/tank", "/games/mafia", "/games/junqi") and not (
-        {"room", "play"} & params.keys()
+    if route.startswith("/games/") and route[7:] in PUBLIC_GAMES and not (
+        route in ("/games/mafia", "/games/tycoon") and {"play", "room"}.intersection(params)
     ):
-        # Only the initial request of the current game. It remains private and no-store.
-        hints += f'<link rel="preload" as="fetch" crossorigin href="/api{route}/status">'
-        if route != "/games/junqi" and not save_data:
+        # Preload the page's own authenticated fetch. No account data in HTML.
+        # Mafia and Tycoon go straight to their table in room mode.
+        game = route[7:]
+        api = "/api" if game == "starorbit" else "/api" + route
+        endpoints = ["status"]
+        if game == "junqi":
+            endpoints.append("map")
+        if game == "starorbit" and match and "turn" not in params and not save_data:
+            endpoints.append(f'frame?id={match["id"]}&amp;turn=0')
+        hints += "".join(f'<link rel="preload" as="fetch" crossorigin href="{api}/{path}">' for path in endpoints)
+        if game in ("tetris", "tank", "mafia") and not save_data and not {"room", "play"}.intersection(params):
             players = ()
             if match:
                 # Deep links choose their own cursor in replay.js. Keep the cursor out of HTML.
@@ -403,15 +424,18 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     template = template.replace(
         "<!--locale-->", _switch(lang, _match_path(route, match))
     )
+    if "<!--navigation-data-->" in template:
+        nav = (f'<script type="application/json" id="guest-navigation">{_json(guest)}</script>'
+               if guest is not None else '<link rel="preload" as="fetch" crossorigin href="/api/hub/summary">')
+        template = template.replace("<!--navigation-data-->", nav)
     if shell_route == "/watch":
-        return _watch(template, film, films, lang).encode("utf-8")
+        return _watch(template, film, films, lang, discussion).encode("utf-8")
     if route == "/history":
-        catalog = {g: GAMES[g]["title"] for g in PUBLIC_GAMES}
         term = escape(params.get("q", [""])[0][:120].strip())
         game = params.get("game", [""])[0]
-        selected = f'<input type="hidden" name="game" value="{game}">' if game in catalog else ""
+        selected = f'<input type="hidden" name="game" value="{game}">' if game in PUBLIC_GAMES else ""
         template = template.replace('value=""', f'value="{term}"', 1).replace("<!--search-filter-->", selected)
-        content = history.render(params, catalog, EN, LANGUAGES[lang], fetch)
+        content = history_content(lang, query, fetch)
         return template.replace("<!--history-->", content).encode("utf-8")
     if route == "/":
         template = template.replace("<!--directory-->", _directory(lang))
@@ -432,7 +456,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             preview["recent"] = rows
         covers = "".join(
             f'<link rel="preload" as="image" fetchpriority="low" href="{film["cover"]}">'
-            for film in preview["films"][:3]
+            for film in preview["films"][:1] if not save_data
         )
         payload = json.dumps(preview, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         template = template.replace(

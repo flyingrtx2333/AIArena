@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from games import router_pricing, usage_audit
+from games.match_listing import MatchListing
 from games.mafia import forum, player, room
 from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
 from games.mafia.names import roster, speaker_text, view_frame, view_response
@@ -51,6 +52,7 @@ def check_models(models):
 class MafiaManager:
     def __init__(self):
         self.lock = threading.Condition()
+        self._match_listing = MatchListing()
         path = _db_path()
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
@@ -301,7 +303,7 @@ class MafiaManager:
                 "win_rules": WIN_RULES,
                 "default_rule": DEFAULT_RULE,
                 "id": self.active_id(),
-                "matches": self.listing(),
+                "matches": self._match_listing.read(self.db, self.listing),
             }
             if include_models:
                 data["models"] = MODELS.copy()

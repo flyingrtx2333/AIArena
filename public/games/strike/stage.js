@@ -10,7 +10,7 @@ const sides = ['#5dfbff', '#ff8159'],
   ink = '#0b1026'
 const TAU = 2 * Math.PI
 export const harbor = new Image()
-harbor.src = '/games/strike/harbor.png'
+harbor.src = '/games/strike/harbor.webp'
 function rect(c, x, y, w, h, col) {
   c.fillStyle = col
   c.fillRect(x, y, w, h)

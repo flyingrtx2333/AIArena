@@ -1,4 +1,4 @@
-import { revealCovers, startNavigation } from './navigation.js'
+import { guestNavigation, revealCovers, startNavigation } from './navigation.js'
 import { english, localPath, t } from './locale.js'
 import { games as icons } from './game-icons.js'
 import { escHtml as esc } from './providers-modal.js'
@@ -224,7 +224,9 @@ async function openHall() {
       history.replaceState(null, '', localPath('/rooms#lobby'))
     }
   }
-  const index = await rooms('index')
+  const index = guestNavigation?.games
+    ? { owner: false, rooms: [], games: guestNavigation.games }
+    : await rooms('index')
   const game = params.get('game') || hash.get('create')
   // A signed-in host must always be able to reach the creation controls.
   if (!index.owner && index.rooms.length === 1 && index.rooms[0].phase === 'playing' && !location.hash && !location.search)

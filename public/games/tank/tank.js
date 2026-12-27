@@ -1,4 +1,4 @@
-import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-loading.js'
+import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
@@ -84,7 +84,6 @@ let draftSeed = 8842
 let replayTimer = null
 let localSpeed = 1
 let openThoughtSeat = null
-let pollTimer = null
 
 const providerModal = createProvidersModal({
   gameLimit: 256,
@@ -784,7 +783,7 @@ const refreshLog = activityLog('tank', added => {
   }
 })
 
-async function poll() {
+async function readMatch() {
   try {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
@@ -817,7 +816,7 @@ async function poll() {
       renderRail()
       updateFooter()
     }
-    refreshLog(statusData.id, callRows)
+    refreshLog(statusData.id, callRows, currentMatch()?.usage?.count)
   } catch (e) {
     gameFailed()
     console.error('tank poll error:', e)
@@ -1334,9 +1333,9 @@ function raf(now) {
 }
 requestAnimationFrame(raf)
 
-async function schedulePoll() {
-  await poll()
-  clearTimeout(pollTimer)
-  if (replayId === null || !activeFrame) pollTimer = setTimeout(schedulePoll, statusData.busy ? 350 : 750)
-}
-schedulePoll()
+const poll = matchPoll(readMatch, () => {
+  if (replayId !== null && activeFrame) return 0
+  if (!statusData.running && !statusData.busy && currentMatch()?.result && activeFrame) return 10000
+  return statusData.busy ? 350 : 750
+})
+poll()

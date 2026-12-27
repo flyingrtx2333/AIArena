@@ -1,4 +1,5 @@
-import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
+import { openingGet, demoSeed } from '/shared/opening.js'
+import { gameReady, gameFailed, waitForFrame, matchPoll } from '/shared/game-loading.js'
 import { localPath } from '/shared/locale.js'
 import { createProvidersModal, createModelPicker, describeModel, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
@@ -51,7 +52,7 @@ const usageData = () => ({ match: current, matches: status.matches, models: stat
 new ResizeObserver(() => resizeMap(frame, team)).observe($('map'))
 
 async function api(path, body) {
-  const res = await fetch(
+  const res = await (body ? fetch : openingGet)(
     '/api/games/tiandao/' + path,
     body
       ? {
@@ -308,7 +309,7 @@ async function sync(enter = false) {
     replayId === null &&
     (requested !== null || (status.spectator && !status.running && !current.latest))
   ) {
-    return exhibition(/^\d{1,9}$/.test(requested) ? +requested : randomSeed(), startAt)
+    return exhibition(demoSeed, startAt)
   }
   if (demo && !enter) return toolbar()
   if (enter || changed || !frame) {
@@ -333,7 +334,7 @@ async function sync(enter = false) {
   }
   usage.update(usageData())
 }
-async function poll() {
+const poll = matchPoll(async () => {
   if (!loading && !document.hidden && (!frame || replayId === null)) {
     try {
       await sync()
@@ -342,8 +343,11 @@ async function poll() {
       notice(e)
     }
   }
-  if (!frame || replayId === null) setTimeout(poll, !demo && (status.running || status.busy) ? 220 : 1700)
-}
+}, () => {
+  if (frame && replayId !== null) return 0
+  if (demo) return 10000
+  return status.running || status.busy ? 220 : current?.result ? 10000 : 1700
+})
 async function control(action, args = {}) {
   if (loading || status.spectator) throw Error('当前无法操作对局')
   loading = true

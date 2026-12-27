@@ -37,9 +37,17 @@ const sheets = new Map()
 function loadSheet(name) {
   if (!sheets.has(name)) {
     const image = new Image()
-    image.src = new URL('./cast/' + name + '.webp', import.meta.url)
-    const ready = image.decode().catch(() => null)
-    sheets.set(name, { image, ready })
+    const sheet = { image, scale: matchMedia('(width < 900px)').matches ? .5 : 1 }
+    async function decode() {
+      if (sheet.scale < 1) {
+        image.src = new URL('./cast/compact/' + name + '.webp', import.meta.url)
+        try { await image.decode(); return } catch { sheet.scale = 1 }
+      }
+      image.src = new URL('./cast/' + name + '.webp', import.meta.url)
+      await image.decode()
+    }
+    sheet.ready = decode().catch(() => null)
+    sheets.set(name, sheet)
   }
   return sheets.get(name).ready
 }
@@ -80,12 +88,14 @@ export function pose(action, t = 0) {
 export function drawActor(c, id, seat, x, feet, size, { index, flip, lift = 0 }) {
   const actor = cast[id]
   const suffix = actor?.single ? '' : index >= 12 ? '-move' : index >= 6 ? '-plus' : ''
-  let image = actor && sheets.get(actor.sheet + suffix)?.image
-  if (actor && !image?.naturalWidth) {
-    image = sheets.get(actor.sheet)?.image
+  // Prefer the base pose until an action sheet is decoded.
+  if (actor && suffix && !sheets.has(actor.sheet + suffix)) loadSheet(actor.sheet + suffix)
+  let sheet = actor && sheets.get(actor.sheet + suffix)
+  if (actor && !sheet?.image.naturalWidth) {
+    sheet = sheets.get(actor.sheet)
     index = 0
   }
-  if (!image?.naturalWidth) {
+  if (!sheet?.image.naturalWidth) {
     sprite(c, seat, x, feet - size * .48, size)
     return
   }
@@ -95,7 +105,8 @@ export function drawActor(c, id, seat, x, feet, size, { index, flip, lift = 0 })
   c.save()
   c.translate(x, feet - lift * size)
   if (flip) c.scale(-1, 1)
-  c.drawImage(image, sx, sy, sw, sh, -width / 2, -height, width, height)
+  const k = sheet.scale
+  c.drawImage(sheet.image, sx * k, sy * k, sw * k, sh * k, -width / 2, -height, width, height)
   c.restore()
 }
 

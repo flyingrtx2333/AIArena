@@ -20,9 +20,44 @@ from unittest.mock import patch
 
 import owner
 from games import gallery, usage_audit
+from games.match_listing import MatchListing
 
 
 class Gallery(unittest.TestCase):
+    def test_status_listing_reuses_only_committed_game_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "games.db"
+            db, writer = sqlite3.connect(path), sqlite3.connect(path)
+            self.addCleanup(db.close)
+            self.addCleanup(writer.close)
+            db.execute("CREATE TABLE matches (turn INTEGER)")
+            snapshot = MatchListing()
+            reads = []
+
+            def load():
+                reads.append(1)
+                return [{"state": {"turn": t}} for t, in db.execute("SELECT turn FROM matches")]
+
+            def turn():
+                return snapshot.read(db, load)[0]["state"]["turn"]
+
+            with db:
+                db.execute("INSERT INTO matches VALUES (1)")
+            result = snapshot.read(db, load)
+            result[0]["state"]["turn"] = 99
+            self.assertEqual(turn(), 1)
+            self.assertEqual(len(reads), 1)
+            db.execute("UPDATE matches SET turn=2")
+            self.assertEqual(turn(), 2)
+            db.rollback()
+            self.assertEqual(turn(), 1)
+            with writer:
+                writer.execute("UPDATE matches SET turn=3")
+            self.assertEqual(turn(), 3)
+            with db:
+                db.execute("UPDATE matches SET turn=4")
+            self.assertEqual(turn(), 4)
+
     def test_local_catalog_and_same_origin_urls(self):
         with patch.object(gallery, "LOCAL", False):
             films = gallery.published_films()
@@ -270,6 +305,91 @@ class ViewerHTTP(unittest.TestCase):
             self.assertNotEqual(code, 304, path)
             self.assertNotIn("X-Arena-Asset", headers, path)
 
+    def test_public_calls_skip_private_text_and_unpublished_turns(self):
+        self.start()
+        db = sqlite3.connect(self.edge_file.parent / "mafia.db")
+        self.addCleanup(db.close)
+        mid, turn = db.execute("SELECT id,latest FROM matches LIMIT 1").fetchone()
+        with db:
+            db.executemany(
+                "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,created,input_tokens)"
+                " VALUES(?,?,'A','local','private thought','private response',?,42,13)",
+                [(mid, turn, ""), (mid, turn, "private error，自动重试"), (mid, turn + 1, "")],
+            )
+        path = f"/api/games/mafia/calls?id={mid}"
+        code, _, data = self.request(path)
+        self.assertEqual(code, 200)
+        rows = json.loads(data)["rows"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual([row["retried"] for row in rows], [False, True])
+        self.assertEqual(rows[1]["failed"], "推理失败")
+        self.assertEqual(rows[1]["input_tokens"], 13)
+        self.assertNotIn(b"private", data)
+        after = json.loads(self.request(path + "&after=" + str(rows[0]["seq"]))[2])
+        self.assertEqual(after["rows"], rows[1:])
+        owner = json.loads(self.request(path, cookie=self.provision())[2])
+        self.assertEqual(owner["rows"][0]["thought"], "private thought")
+
+    def test_code_compression_and_summary_timing(self):
+        self.start("arena.example")
+        for path in ("/hub.js", "/shared/arena.css", "/three.core.min.js"):
+            _, _, raw = self.request(path)
+            code, headers, data = self.request(path, headers={"Accept-Encoding": "gzip"})
+            self.assertEqual(code, 200)
+            self.assertEqual(headers["Vary"], "Accept-Encoding")
+            self.assertEqual(headers["Content-Encoding"], "gzip")
+            self.assertEqual(gzip.decompress(data), raw)
+            code, _, data = self.request(path, headers={
+                "Accept-Encoding": "gzip", "If-None-Match": headers["ETag"],
+            })
+            self.assertEqual((code, data), (304, b""))
+        for _ in range(2):
+            code, headers, body = self.request("/api/hub/summary")
+            self.assertEqual(code, 200)
+            self.assertIn("locks;dur=", headers["Server-Timing"])
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertFalse(json.loads(body)["account"])
+
+        code, headers, compressed = self.request("/api/hub/summary", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertEqual(gzip.decompress(compressed), body)
+        self.assertEqual(json.loads(self.request("/api/hub/leaderboard")[2])["leaderboard"],
+                         json.loads(body)["leaderboard"])
+
+    def test_anonymous_status_compression(self):
+        self.start("arena.example")
+        for path in ("/api/status", "/api/games/mafia/status", "/api/games/junqi/status"):
+            raw = self.request(path)[2]
+            for _ in range(2):
+                code, headers, data = self.request(path, headers={"Accept-Encoding": "gzip"})
+                self.assertEqual(code, 200)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertEqual(headers["Vary"], "Accept-Encoding")
+                self.assertEqual(gzip.decompress(data) if headers.get("Content-Encoding") else data, raw)
+        cookie = self.provision()
+        _, headers, data = self.request("/api/status", headers={"Accept-Encoding": "gzip"}, cookie=cookie)
+        self.assertNotIn("Content-Encoding", headers)
+        self.assertFalse(json.loads(data)["spectator"])
+        self.assertTrue(json.loads(self.request("/api/status")[2])["spectator"])
+
+    def test_guest_navigation_and_history_fragment(self):
+        self.start("arena.example")
+        for path in ("/history", "/en/history", "/rooms"):
+            _, headers, html = self.request(path)
+            self.assertIn("no-store", headers["Cache-Control"])
+            self.assertIn(b'id="guest-navigation"', html)
+            self.assertNotIn(b'href="/api/hub/summary"', html)
+        route = "/history?game=tetris&q=gpt"
+        _, headers, fragment = self.request(route, headers={"X-Arena-Fragment": "results"})
+        self.assertIn(b'id="results"', fragment)
+        self.assertNotIn(b"<head", fragment)
+        self.assertIn(fragment, self.request(route)[2])
+        self.assertIn("no-store", headers["Cache-Control"])
+        cookie = self.provision()
+        self.assertNotIn(b'id="guest-navigation"', self.request("/rooms", cookie=cookie)[2])
+        self.assertIsNotNone(json.loads(self.request("/api/hub/summary", cookie=cookie)[2])["account"])
+        self.assertIsNone(json.loads(self.request("/api/hub/summary")[2])["account"])
+
     def test_private_highlights(self):
         self.start("arena.example", catalog=True)
         policy = self.request("/")[1]["Content-Security-Policy"]
@@ -363,6 +483,12 @@ class ViewerHTTP(unittest.TestCase):
         self.assertFalse(item["owner"])
         self.assertNotIn("actor", item)
         self.assertEqual(item["name"], data["viewer"]["name"])
+        _, headers, html = self.request("/watch/" + slug, cookie=guest)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn(b"<b>", html.split(b'id="initial-discussion">')[1].split(b"</script>")[0])
+        initial = json.loads(html.split(b'id="initial-discussion">')[1].split(b"</script>")[0])
+        self.assertEqual(initial, data)
+        self.assertIn("HttpOnly", self.request("/watch/" + slug)[1]["Set-Cookie"])
         self.assertEqual(self.request(endpoint, post, cookie=guest)[0], 400)
         self.assertFalse(json.loads(self.request(url, cookie=second)[2])["comments"][0]["removable"])
         separate = json.loads(self.request(endpoint + "?id=" + other, cookie=guest)[2])
@@ -378,6 +504,7 @@ class ViewerHTTP(unittest.TestCase):
         older = json.loads(self.request(url + "&before=" + str(current[1]["id"]), cookie=guest)[2])
         self.assertEqual(older["comments"], current[2:])
         owner_cookie = self.provision()
+        self.assertNotIn(b'id="initial-discussion"', self.request("/watch/" + slug, cookie=owner_cookie)[2])
         self.assertEqual(self.request(endpoint, dict(delete, comment=current[0]["id"]), cookie=owner_cookie)[0], 200)
         admin_post = json.loads(self.request(endpoint, post, cookie=owner_cookie)[2])["comments"][0]
         self.assertTrue(admin_post["owner"])

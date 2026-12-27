@@ -92,6 +92,8 @@ module.exports = async function checkLoading(browser, origin) {
   page.on('pageerror', e => errors.push(e.message))
   const dialog = page.locator('#login')
   const box = () => dialog.boundingBox()
+  // Exercise the signed-in path even though the account APIs are mocked.
+  await page.context().addCookies([{url: origin, name: 'arena_' + new URL(origin).port, value: 'fixture'}])
   const owner = { name: '夜航员', username: 'demo', avatar: 'gemini', member: false }
   const summary = {
     can_login: true, spectator: false, account: owner, models: {}, profiles: {},

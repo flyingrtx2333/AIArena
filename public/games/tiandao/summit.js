@@ -14,12 +14,12 @@ const additive = () =>
     side: T.DoubleSide,
     blending: T.AdditiveBlending,
   })
-const storm = new T.TextureLoader().load('/games/tiandao/tempest.webp')
-storm.colorSpace = T.SRGBColorSpace
 
 // Distinct from the strategic view. Camera and actors occupy the same wet,
 // broken mountaintop, with the far horizon fixed at optical infinity.
 function terrace(scene, rng) {
+  const storm = new T.TextureLoader().load('/games/tiandao/tempest.webp')
+  storm.colorSpace = T.SRGBColorSpace
   const sky = new T.Mesh(
     new T.SphereGeometry(90, 48, 28),
     new T.ShaderMaterial({

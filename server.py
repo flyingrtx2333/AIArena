@@ -7,6 +7,7 @@ import mimetypes
 import os
 import threading
 import time
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -24,6 +25,7 @@ from brain import PHASES, open_round, turn
 from founding import roster
 from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit
 from games import pages as arena_pages
+from games.match_listing import MatchListing
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
 from games.junqi import runner as junqi_runner
@@ -382,6 +384,12 @@ def loop():
             ai.stop()
 
 
+@lru_cache(maxsize=24)
+def _gzip_snapshot(data):
+    # Key by the exact public bytes. Never reuse a stale status or retain account data.
+    return gzip.compress(data, compresslevel=3, mtime=0)
+
+
 def viewer_status(data, role):
     data["spectator"] = role != "owner"
     data["profiles"] = {} if data["spectator"] else connections.public()
@@ -392,6 +400,31 @@ def viewer_status(data, role):
         if data.get("error"):
             data["error"] = "对局已中断，等待站主处理"
     return data
+
+
+def public_calls(db, game, mid, after):
+    """Read metering only. Never load or render private dialogue for spectators."""
+    if game == "starorbit":
+        fields = "seq,match_id,turn,seat,phase,model,input,output,seconds,stamp,cached"
+        order = "DESC"
+    else:
+        fields = "seq,turn,seat,model,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens"
+        order = "ASC"
+    bound = ""
+    if game == "mafia":
+        # Same visibility boundary and retry marker as MafiaManager.calls.
+        bound = " AND turn <= (SELECT latest FROM matches WHERE id=?1)"
+        fields += ",failed LIKE '%，已重试' OR failed LIKE '%，自动重试' AS retried"
+    cursor = db.execute(
+        f"SELECT {fields}, coalesce(failed, '') != '' AS failed FROM calls "
+        f"WHERE match_id=?1 AND seq>?2{bound} ORDER BY seq {order}", (mid, after)
+    )
+    keys = [column[0] for column in cursor.description]
+    rows = [dict(zip(keys, row)) for row in cursor]
+    if game == "mafia":
+        for row in rows:
+            row["retried"] = bool(row["retried"])
+    return rows
 
 
 def viewer_calls(rows, role):
@@ -411,6 +444,65 @@ def viewer_calls(rows, role):
 
 _public_history = {}
 _lobby_stats = gallery.LobbyStats()
+_orbit_listing = MatchListing()
+
+
+_lobby_live = {}
+_leaders = None
+# Only when a game lock is held. Once available we check the database again.
+_MAX_BUSY_AGE = 15
+
+
+def lobby_summary():
+    """Public data only. Never put room history, identity or provider settings in this cache."""
+    global _leaders
+    archives, tokens, live = {}, {}, {}
+    sources = {"starorbit": archive, **{game: module.manager for game, module in ARENAS.items()}}
+    waiting = 0
+    start = time.monotonic()
+    for game, source in sources.items():
+        guard = lock if source is archive else source.lock
+        before = time.monotonic()
+        if not guard.acquire(blocking=False):
+            # A simulation may be writing a turn. Only reuse a recent, complete
+            # public snapshot, and never consult the connection without its lock.
+            last = _lobby_live.get(game)
+            if last and before - last[0] < _MAX_BUSY_AGE:
+                _, archives[game], tokens[game], live[game] = last
+                continue
+            guard.acquire()
+        waiting += time.monotonic() - before
+        try:
+            data = status if source is archive else source.status
+            archives[game], tokens[game] = _lobby_stats.read(game, source.db)
+            mid = source.active_id()
+            live[game] = {
+                "running": data["running"],
+                "busy": data["busy"],
+                "matches": len(archives[game]),
+                "latest": next((m["latest"] for m in archives[game] if m["id"] == mid), 0),
+            }
+            _lobby_live[game] = (time.monotonic(), archives[game], tokens[game], live[game])
+        finally:
+            guard.release()
+    loaded = time.monotonic()
+    # LobbyStats replaces the entire per-game snapshot after a DB change.
+    # Retain references rather than numeric ids, which Python could reuse.
+    snapshots = tuple(archives.values())
+    cached = _leaders
+    if cached and cached[1] == MODELS and all(a is b for a, b in zip(cached[0], snapshots, strict=True)):
+        board = cached[2]
+    else:
+        board = games.global_leaderboard(
+            archives["starorbit"], archives["tetris"], archives["tank"], MODELS,
+            mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
+            tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
+            tiandao_matches=archives["tiandao"],
+            tokens_by_game=tokens,
+        )
+        _leaders = (snapshots, MODELS.copy(), board)
+    timings = {"locks": waiting, "db": loaded - start - waiting, "board": time.monotonic() - loaded}
+    return archives, live, board, timings
 
 
 def active_cast(game):
@@ -431,16 +523,43 @@ def active_cast(game):
 
 def page_matches(game, **filters):
     source = archive if game == "starorbit" else ARENAS[game].manager
-    with lock if source is archive else source.lock:
+    guard = lock if source is archive else source.lock
+    if "mid" in filters:
+        # A replay URL must always check the current publication state.
+        with guard:
+            return arena_pages.public_matches(game, source.db, **filters)
+    # Home, history and sitemap have different limits. Keep the small home
+    # query bounded even when a game has thousands of completed matches.
+    key = (game, filters.get("limit", 12))
+    if not guard.acquire(blocking=False):
+        cached = _public_history.get(key)
+        if cached and time.monotonic() - cached[2] < _MAX_BUSY_AGE:
+            return cached[1]
+        guard.acquire()
+    try:
         db = source.db
-        if filters.get("limit", 12) is not None or "mid" in filters:
-            return arena_pages.public_matches(game, db, **filters)
-        # One compact snapshot per game. Detect both local and external SQLite commits.
         version = (id(db), db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
-        cached = _public_history.get(game)
-        if not cached or cached[0] != version:
-            _public_history[game] = (version, arena_pages.public_matches(game, db, limit=None))
-        return _public_history[game][1]
+        cached = _public_history.get(key)
+        if not cached or cached[0] != version or db.in_transaction:
+            rows = arena_pages.public_matches(game, db, **filters)
+        else:
+            rows = cached[1]
+        if not db.in_transaction:
+            _public_history[key] = (version, rows, time.monotonic())
+        return rows
+    finally:
+        guard.release()
+
+
+def warm_lobby():
+    # The first visitor need not wait for cold SQLite pages on external disks.
+    try:
+        lobby_summary()
+        for game in arena_pages.PUBLIC_GAMES:
+            page_matches(game, limit=5)
+            page_matches(game, limit=None)
+    except Exception as exc:
+        print(f"Lobby warmup skipped ({type(exc).__name__})", flush=True)
 
 
 class HTTP(BaseHTTPRequestHandler):
@@ -450,10 +569,12 @@ class HTTP(BaseHTTPRequestHandler):
         pass
 
     def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None, *,
-             cache=None, etag=None, compress=False):
+             cache=None, etag=None, compress=False, timing=None, snapshot=False):
         data = item if isinstance(item, bytes) else archive.store(item).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
+        if timing:
+            self.send_header("Server-Timing", ", ".join(f"{k};dur={v * 1000:.2f}" for k, v in timing.items()))
         if mime.startswith("application/json"):
             self.send_header("X-Robots-Tag", "noindex")
         if compress:
@@ -461,7 +582,14 @@ class HTTP(BaseHTTPRequestHandler):
             encodings = self.headers.get("Accept-Encoding", "").lower().split(",")
             if len(data) >= 1024 and any(enc.strip() == "gzip" for enc in encodings):
                 # Compress before the uplink to the public reverse proxy.
-                data = gzip.compress(data, compresslevel=3, mtime=0)
+                if snapshot and len(data) <= 128 * 1024:
+                    data = _gzip_snapshot(data)
+                elif cache and cache.startswith("public"):
+                    data = assets.gzip_code(data)
+                    if etag and not etag.startswith("W/"):
+                        etag = "W/" + etag
+                else:
+                    data = gzip.compress(data, compresslevel=3, mtime=0)
                 self.send_header("Content-Encoding", "gzip")
         if code != 304:
             self.send_header("Content-Length", str(len(data)))
@@ -494,6 +622,23 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 404)
         return self.do_GET()
 
+    def anonymous(self, role):
+        access = self.server.access
+        return (role != "owner" and not access.session_id(self)[1]
+                and access.cookie + "_room_" not in self.headers.get("Cookie", ""))
+
+    def guest_navigation(self, role, route):
+        # No account fields in HTML, including during setup. A session always
+        # uses the authenticated API, which validates expiry and suspension.
+        access = self.server.access
+        if role == "owner" or access.session_id(self)[1]:
+            return None
+        guest = dict(can_login=access.audience(self) == "login",
+                     mailReady=bool(self.server.players.mail.config))
+        if route == "/rooms" and access.cookie + "_room_" not in self.headers.get("Cookie", ""):
+            guest["games"] = rooms.game_options()
+        return guest
+
     def room_records(self, game, role, mid=None, turn=None):
         member = None if role == "owner" else self.server.players.profile(self.server.access, self)
         actor = "owner" if role == "owner" else member["id"] if member else None
@@ -516,7 +661,7 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send(
                 b"" if fresh else data, 304 if fresh else 200,
                 "text/css" if raw_path.endswith(".css") else "text/javascript",
-                cache="public, max-age=31536000, immutable", etag=tag,
+                cache="public, max-age=31536000, immutable", etag=tag, compress=True,
             )
         if raw_path.startswith("/api/avatars/") and raw_path.endswith(".png"):
             picture = self.server.players.owner_picture(raw_path[len("/api/avatars/"):-4])
@@ -555,10 +700,16 @@ class HTTP(BaseHTTPRequestHandler):
         page = arena_pages.page_for(raw_path)
         if page and (page[1] == "/watch" or page[1].startswith("/watch/")):
             films = gallery.lobby_films()
-            found = any(page[1] == "/watch/" + f["id"] for f in films)
+            slug = next((f["id"] for f in films if page[1] == "/watch/" + f["id"]), None)
+            guest = self.guest_navigation(role, page[1])
+            discussion = cookie = None
+            if slug and guest is not None and self.command == "GET":
+                discussion, cookie = film_social.guest_preview(self, slug)
             return self.send(
-                arena_pages.render(*page, url.query, page_matches, delivery=bundles, films=films),
-                200 if found else 404, mime="text/html; charset=utf-8", cache="no-store",
+                arena_pages.render(*page, url.query, page_matches, delivery=bundles, films=films,
+                                   guest=guest, discussion=discussion),
+                200 if slug else 404, mime="text/html; charset=utf-8", cache="no-store", cookie=cookie,
+                compress=guest is not None,
             )
         name = arena_pages.PAGES[page[1]] if page else raw_path[1:]
         if name == "api/hub/usage":
@@ -581,28 +732,28 @@ class HTTP(BaseHTTPRequestHandler):
                 fresh = self.headers.get("If-None-Match") == tag
                 return self.send(b"" if fresh else body, 304 if fresh else 200, etag=tag, compress=True)
             return self.send(data, compress=snapshot)
+        if name == "api/hub/leaderboard":
+            _, _, board, timings = lobby_summary()
+            return self.send({"leaderboard": board}, timing=timings, compress=True)
         if name == "api/hub/summary":
-            archives, tokens = {}, {}
-            live = {"strike": {"coach": role == "owner"}}
-            sources = {"starorbit": archive, **{game: module.manager for game, module in ARENAS.items()}}
-            for game, source in sources.items():
-                with lock if source is archive else source.lock:
-                    data = status if source is archive else source.status
-                    archives[game], tokens[game] = _lobby_stats.read(game, source.db)
-                    mid = source.active_id()
-                    live[game] = {
-                        "running": data["running"],
-                        "busy": data["busy"],
-                        "matches": len(archives[game]),
-                        "latest": next((m["latest"] for m in archives[game] if m["id"] == mid), 0),
-                    }
-            board = games.global_leaderboard(
-                archives["starorbit"], archives["tetris"], archives["tank"], MODELS,
-                mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
-                tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
-                tiandao_matches=archives["tiandao"],
-                tokens_by_game=tokens,
-            )
+            archives, live, board, timings = lobby_summary()
+            live["strike"] = {"coach": role == "owner"}
+            started = time.monotonic()
+            shared = dict(films=gallery.lobby_films(), can_login=access.audience(self) == "login",
+                          roomGames=list(rooms.GAMES), mailReady=bool(self.server.players.mail.config),
+                          live=live)
+            if self.anonymous(role):
+                # The board is replaced on every public archive or model change.
+                # Check live status and the published catalog even on a hit.
+                cached = self.server.guest_summary
+                if not cached or cached[0] is not board or cached[1] != shared:
+                    data = dict(shared, catalog=games.CATALOG, leaderboard=board,
+                                recent=gallery.recent_matches(archives), joinedRooms={},
+                                canCreateRooms=False, account=None, models={}, profiles={}, spectator=True)
+                    cached = (board, shared, archive.store(data).encode())
+                    self.server.guest_summary = cached
+                return self.send(cached[2], compress=True, snapshot=True,
+                                 timing=timings | {"viewer": time.monotonic() - started})
             account = access.profile(self)
             member = None if account else self.server.players.profile(access, self)
             if member:
@@ -618,19 +769,16 @@ class HTTP(BaseHTTPRequestHandler):
                 {
                     "catalog": games.CATALOG,
                     "recent": gallery.recent_matches(archives),
-                    "films": gallery.lobby_films(),
-                    "can_login": access.audience(self) == "login",
-                    "roomGames": list(rooms.GAMES),
+                    **shared,
                     "joinedRooms": {} if can_host else private_rooms.joined_rooms(self),
-                    "mailReady": bool(self.server.players.mail.config),
                     "canCreateRooms": can_host,
                     "account": account,
                     "models": MODELS.copy() if role == "owner" else {},
                     "profiles": connections.public() if role == "owner" else {},
                     "spectator": role != "owner",
-                    "live": live,
                     "leaderboard": board,
-                }
+                },
+                timing=timings | {"viewer": time.monotonic() - started},
             )
         if name == "api/games/tiandao/demo":
             try:
@@ -661,9 +809,12 @@ class HTTP(BaseHTTPRequestHandler):
                     )
                 if data["spectator"] and parts[2] in rooms.GAMES:
                     member = self.server.players.profile(access, self)
+                    if parts[2] == "junqi":
+                        data["can_login"] = not member and access.audience(self) == "login"
                     data["canCreateRooms"] = bool(member)
                     data["joinedRoom"] = None if member else private_rooms.joined(self, parts[2])
-                return self.send(data)
+                public = self.anonymous(role)
+                return self.send(data, compress=public, snapshot=public)
             if parts[3] == "frame":
                 try:
                     params = parse_qs(url.query)
@@ -681,8 +832,13 @@ class HTTP(BaseHTTPRequestHandler):
                     with mgr.lock:
                         usage = usage_rows(mgr.db, params, owner=role == "owner")
                     return self.send(usage)
-                rows = mgr.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
+                mid = int(params["id"][0])
+                after = int(params.get("after", ["0"])[0])
+                if role == "owner":
+                    rows = mgr.calls(mid, after)
                 with mgr.lock:
+                    if role != "owner":
+                        rows = public_calls(mgr.db, parts[2], mid, after)
                     router_pricing.attach(mgr.db, rows, owner=role == "owner")
                 return self.send(viewer_calls(rows, role))
             except (ValueError, KeyError):
@@ -694,7 +850,7 @@ class HTTP(BaseHTTPRequestHandler):
                     ruleset=RULESET,
                     decisionRetries=len(connections.DECISION_DELAYS),
                     id=archive.active_id(),
-                    matches=archive.listing(),
+                    matches=_orbit_listing.read(archive.db, archive.listing),
                     models=MODELS.copy(),
                 )
                 current = next(m for m in data["matches"] if m["id"] == data["id"])
@@ -721,7 +877,8 @@ class HTTP(BaseHTTPRequestHandler):
                             }
                             for c, n in preview["nations"].items()
                         }
-            return self.send(viewer_status(data, role))
+            public = self.anonymous(role)
+            return self.send(viewer_status(data, role), compress=public, snapshot=public)
         if name == "api/counterplay":
             try:
                 params = parse_qs(url.query)
@@ -752,7 +909,11 @@ class HTTP(BaseHTTPRequestHandler):
                     if params.get("usage") == ["1"]:
                         data = usage_rows(archive.db, params, orbit=True, owner=role == "owner")
                     else:
-                        rows = archive.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
+                        mid = int(params["id"][0])
+                        after = int(params.get("after", ["0"])[0])
+                        rows = archive.calls(mid, after) if role == "owner" else public_calls(
+                            archive.db, "starorbit", mid, after
+                        )
                         router_pricing.attach(archive.db, rows, owner=role == "owner")
                         data = viewer_calls(rows, role)
                 return self.send(data)
@@ -777,14 +938,25 @@ class HTTP(BaseHTTPRequestHandler):
                     records = self.room_records(game, role)
                     return rows + gallery.recent_matches({game: records}, limit=None)
 
+                if self.headers.get("X-Arena-Fragment") == "results":
+                    content = arena_pages.history_content(page[0], url.query, personal_matches, fragment=True)
+                    return self.send(content.encode(), mime="text/html; charset=utf-8", cache="private, no-store",
+                                     compress=self.anonymous(role))
                 return self.send(
-                    arena_pages.render(*page, url.query, personal_matches, delivery=bundles),
-                    mime="text/html; charset=utf-8", cache="private, no-store",
+                    arena_pages.render(*page, url.query, personal_matches, delivery=bundles,
+                                       guest=self.guest_navigation(role, page[1])),
+                    mime="text/html; charset=utf-8", cache="private, no-store", compress=self.anonymous(role),
+                )
+            if page[1] == "/rooms":
+                return self.send(
+                    arena_pages.render(*page, url.query, page_matches, delivery=bundles,
+                                       guest=self.guest_navigation(role, page[1])),
+                    mime="text/html; charset=utf-8", cache="private, no-store", compress=self.anonymous(role),
                 )
             return self.send(
                 arena_pages.render(*page, url.query, page_matches, delivery=bundles,
                                    active=active_cast, save_data=self.headers.get("Save-Data") == "on"),
-                mime="text/html; charset=utf-8",
+                mime="text/html; charset=utf-8", compress=True, snapshot=page[1] == "/",
             )
         if path.suffix == ".mp4":
             return gallery.stream_movie(self, raw_path, asset=path)
@@ -799,6 +971,7 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send(
                     b"" if fresh else file.read(), 304 if fresh else 200, mime,
                     cache=f"public, max-age={ttl}, must-revalidate", etag=tag,
+                    compress=path.suffix in assets.CODE or path in assets.MANIFESTS,
                 )
         self.send(
             path.read_bytes(),
@@ -954,6 +1127,7 @@ class ArenaServer(ThreadingHTTPServer):
     request_queue_size = 64
 
     def __init__(self, addr, access):
+        self.guest_summary = None
         self.access = access
         if not hasattr(access.account, "players"):
             access.account.players = members.Members(access.account.path.with_suffix(""))
@@ -999,6 +1173,7 @@ if __name__ == "__main__":
     threading.Thread(target=loop, daemon=True).start()
     for module in ARENAS.values():
         module.manager.start()
+    threading.Thread(target=warm_lobby, daemon=True).start()
     if edge_port:
         gateway.background()
     print("http://" + HOST, flush=True)

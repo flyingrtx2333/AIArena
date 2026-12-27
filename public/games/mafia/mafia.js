@@ -341,8 +341,13 @@ function catchUpSpeech() {
 
 function schedulePoll() {
   clearTimeout(pollTimer)
-  if (replayId === null || !state) pollTimer = setTimeout(refresh, data.busy || data.running ? 280 : 1600)
+  if (replayId === null || !state) pollTimer = setTimeout(() => {
+    if (!document.hidden) refresh()
+  }, data.busy || data.running ? 280 : match()?.result ? 10000 : 1600)
 }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !room.active && (replayId === null || !state) && !sending) refresh()
+})
 async function refresh() {
   if (room.active) return
   clearTimeout(pollTimer)

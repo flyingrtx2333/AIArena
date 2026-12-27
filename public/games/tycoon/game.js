@@ -1,4 +1,5 @@
-import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
+import { openingGet, practiceSeed } from '/shared/opening.js'
+import { gameReady, gameFailed, waitForFrame, matchPoll } from '/shared/game-loading.js'
 import { bayCast, joinBay, roomToolbar } from './room.js'
 import { logo, portrait as roomPortrait } from '/shared/room-players.js'
 import { tycoonDialogue } from './dialogue.js'
@@ -49,7 +50,6 @@ let local = true,
 let follow = true,
   playing = false,
   version = 0,
-  polling = false,
   errorTimer
 const timer = createReplayTimer()
 const usageData = () => ({ match: current, matches: status.matches, models: status.models, calls })
@@ -62,7 +62,7 @@ try {
 const time = (ms) => new Promise((resolve) => setTimeout(resolve, reduced.matches ? 0 : ms / speed))
 
 async function api(path, body) {
-  const res = await fetch(
+  const res = await (body ? fetch : openingGet)(
     '/api/games/tycoon/' + path,
     body
       ? {
@@ -296,7 +296,7 @@ function practiceURL(seed, trail) {
   return 'practice?seed=' + seed + '&moves=' + trail + (classic ? '&map=classic' : '')
 }
 async function startPractice(fresh = false) {
-  let s = seed(),
+  let s = fresh ? seed() : practiceSeed,
     trail = ''
   classic = false
   if (!fresh) {
@@ -509,21 +509,20 @@ async function sync(enter = false) {
   }
   usage.update(usageData())
 }
-async function poll() {
-  if(room.active) return
-  if (!polling && !controlling && !busy && !document.hidden && (!st || replayId === null)) {
-    polling = true
-    try {
-      await sync(!st)
-    } catch (e) {
-      gameFailed()
-      notice(e.message)
-    } finally {
-      polling = false
-    }
+const poll = matchPoll(async () => {
+  if (room.active || controlling || busy || document.hidden) return
+  try {
+    await sync(!st)
+  } catch (e) {
+    gameFailed()
+    notice(e.message)
   }
-  if (!st || replayId === null) setTimeout(poll, local ? 4500 : status.running || status.busy ? 175 : 1450)
-}
+}, () => {
+  if (room.active || (st && replayId !== null)) return 0
+  if (!st) return 1450
+  if (local) return 10000
+  return status.running || status.busy ? 175 : current?.result ? 10000 : 1450
+})
 async function control(action, args = {}) {
   if (controlling || status.spectator) return
   controlling = true

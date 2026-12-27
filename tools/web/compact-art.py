@@ -1,0 +1,29 @@
+"""Regenerate in-game WebP variants from original atlases with libwebp."""
+from pathlib import Path
+from subprocess import check_output, run
+import re
+
+
+def encode(source, target, size, quality):
+    target.parent.mkdir(exist_ok=True)
+    run(["cwebp", "-quiet", "-m", "6", "-q", str(quality), "-resize", *map(str, size),
+         str(source), "-o", str(target)], check=True)
+
+
+def encode_sprites(folder):
+    for source in sorted(folder.glob("*.webp")):
+        info = check_output(["webpinfo", str(source)], text=True)
+        size = [int(re.search(key + r": (\d+)", info)[1]) // 2 for key in ("Width", "Height")]
+        encode(source, folder / "compact" / source.name, size, 88)
+
+
+if __name__ == "__main__":
+    games = Path(__file__).resolve().parents[2] / "public/games"
+    encode_sprites(games / "bubble/cast")
+    encode(games / "strike/harbor.png", games / "strike/harbor.webp", (0, 810), 89)
+    encode(games / "tycoon/tiles.webp", games / "tycoon/compact/tiles.webp", (768, 768), 88)
+    for name in ("materials", "grove", "cast-1", "cast-2", "cast-3"):
+        size = (768, 512) if name.startswith("cast-") else (896, 896)
+        encode(games / f"tiandao/{name}.webp", games / f"tiandao/compact/{name}.webp", size, 86)
+    for source in sorted((games / "tetris/actors").glob("*.webp")):
+        encode(source, source.parent / "compact" / source.name, (960, 640), 87)

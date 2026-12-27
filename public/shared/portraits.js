@@ -1,6 +1,6 @@
 import { localCast } from './model-names.js'
 import { matchModelBrand } from '/logos.js'
-import { prepareActors, renderActors, drawActor, needsFallback } from '/games/tetris/actors/renderer.js'
+import { actorURL, prepareActors, renderActors, drawActor, needsFallback } from '/games/tetris/actors/renderer.js'
 
 // Portrait sheets in reading order: idle, thinking, cheering, attacking, hit, defeated.
 // Boundaries between columns on the 1254px sheets vary with hair and gestures.
@@ -66,7 +66,7 @@ export function warmPortraits(match, labels) {
   for (const name of new Set(names)) {
     if (!name || needsFallback(name)) continue
     const image = new Image()
-    image.src = '/games/tetris/actors/' + name + '.webp'
+    image.src = actorURL(name)
   }
 }
 

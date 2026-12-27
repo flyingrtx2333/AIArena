@@ -191,6 +191,7 @@ async function load() {
     byId('tele-state').textContent = ''
     byId('visual').setAttribute('aria-busy', 'true')
     byId('hero-title').setAttribute('aria-busy', 'true')
+    byId('highlights').hidden = false
     byId('highlights').setAttribute('aria-busy', 'true')
   }
   if (!summary.preview) launch.disabled = true
@@ -228,6 +229,7 @@ async function load() {
     byId('visual').removeAttribute('aria-busy')
     byId('hero-title').removeAttribute('aria-busy')
     byId('highlights').removeAttribute('aria-busy')
+    byId('highlights').hidden = true
     byId('hero-title').textContent = '竞技场加载失败'
     byId('model-count-pill').textContent = '未连接'
     launch.querySelector('span').textContent = '重新加载'

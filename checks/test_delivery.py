@@ -77,6 +77,17 @@ class Hints(unittest.TestCase):
             self.assertNotIn("frame?id=", page)
         self.assertNotIn("/actors/openai.webp", self.render(active=active, save_data=True))
 
+    def test_initial_requests(self):
+        for game in pages.PUBLIC_GAMES:
+            route = "/games/" + game
+            html = pages.render("zh-CN", route, "", lambda *args, **kwargs: []).decode()
+            api = "/api" if game == "starorbit" else "/api" + route
+            self.assertEqual(html.count(f'href="{api}/status"'), 1, game)
+            if game == "junqi":
+                path = "map"
+                self.assertIn(f'href="{api}/{path}"', html)
+        self.assertIn("compact/openai.webp", self.render("match=7&replay"))
+
     def test_no_node(self):
         with patch("games.delivery.build", side_effect=FileNotFoundError):
             bundle = delivery.Bundles()

@@ -1,4 +1,4 @@
-import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
+import { gameReady, gameFailed, waitForFrame, matchPoll } from '/shared/game-loading.js'
 import { speakerText } from '/shared/model-names.js'
 import { colors, sprite } from './art.js'
 import { bot, create, depth, possible, step } from './practice.js'
@@ -165,7 +165,7 @@ function racers() {
     const id = actorId(s, model(s))
     if (button.dataset.actor !== id) {
       team[s] = button.dataset.actor = id
-      loadActor(id).then(() => { lastDraw = 0 })
+      loadActor(id, false).then(() => { lastDraw = 0 })
     }
     button.classList.toggle('out', !p.alive)
     button.classList.toggle('won', st.winner === s)
@@ -281,6 +281,7 @@ async function seek(turn, animate = false) {
 }
 function play() {
   playing = true
+  for (const id of Object.values(team)) loadActor(id)
   update()
   async function tick() {
     if (!playing) return
@@ -330,11 +331,14 @@ async function sync() {
   usage.update(usageData())
   if (status.error) notice(status.error)
 }
-async function poll() {
+const poll = matchPoll(async () => {
   try { if (!pending && !document.hidden && replayId === null) await sync() }
   catch (e) { gameFailed(); notice(e.message) }
-  setTimeout(poll, match() && (status.running || status.busy) ? 175 : 1400)
-}
+}, () => {
+  if (replayId !== null) return 0
+  if (match() && (status.running || status.busy)) return 175
+  return mode === 'demo' || current?.result ? 10000 : 1400
+})
 async function control(action, args = {}) {
   if (pending || status.spectator) return
   pending = true

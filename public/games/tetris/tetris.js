@@ -1,5 +1,5 @@
 import { thinkingBadge } from '/shared/thinking.js'
-import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-loading.js'
+import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { warmPortraits } from '/shared/portraits.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
@@ -909,7 +909,7 @@ const refreshLog = activityLog('tetris', added => {
 })
 
 let busySince = 0
-async function poll() {
+async function readMatch() {
   try {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
@@ -946,7 +946,7 @@ async function poll() {
       renderRail()
       updateFooter()
     }
-    refreshLog(statusData.id, callRows)
+    refreshLog(statusData.id, callRows, currentMatch()?.usage?.count)
   } catch (e) {
     gameFailed()
     const bar = document.getElementById('err-bar')
@@ -1333,8 +1333,9 @@ function raf(now) {
 }
 requestAnimationFrame(raf)
 
-async function schedulePoll() {
-  await poll()
-  if (replayId === null || !activeFrame) setTimeout(schedulePoll, 750)
-}
-schedulePoll()
+const poll = matchPoll(readMatch, () => {
+  if (replayId !== null && activeFrame) return 0
+  if (!statusData.running && !statusData.busy && currentMatch()?.result && activeFrame) return 10000
+  return 750
+})
+poll()

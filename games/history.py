@@ -113,7 +113,7 @@ def _row(row, title, prefix, english):
     </a>"""
 
 
-def render(params, catalog, translations, prefix, fetch):
+def render(params, catalog, translations, prefix, fetch, *, fragment=False):
     english = prefix == "/en"
 
     def tr(zh, en):
@@ -192,9 +192,10 @@ def render(params, catalog, translations, prefix, fetch):
         )
         pager = f'<nav class="pager" aria-label="{tr("翻页", "Pages")}">{prev}<span>{page} / {pages}</span>{nxt}</nav>'
 
-    return f"""<div class="tools">
+    title = "" if fragment else f"""<div class="tools">
       <h1>{tr("历史对局", "Match history")}</h1>
-    </div>
+    </div>"""
+    return f"""{title}
     <div id="results">
       <nav class="filters" aria-label="{tr("筛选游戏", "Filter by game")}">{"".join(tabs)}</nav>
       <div class="columns">
