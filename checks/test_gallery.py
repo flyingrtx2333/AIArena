@@ -273,8 +273,13 @@ class ViewerHTTP(unittest.TestCase):
         directives = [rule.strip() for rule in policy.split(";")]
         self.assertIn("img-src 'self' data:", directives)
         self.assertIn("media-src 'self'", directives)
-        films = json.loads(self.request("/api/hub/summary")[2])["films"]
+        summary = json.loads(self.request("/api/hub/summary")[2])
+        self.assertNotIn("highlight", summary)
+        self.assertNotIn("highlights", summary)
+        films = summary["films"]
         self.assertTrue(films)
+        self.assertEqual(len(films), len({film["id"] for film in films}))
+        self.assertEqual(len(films), len({film["src"] for film in films}))
         self.assertEqual(self.request("/highlights/catalog.json")[0], 404)
         for name in ("src", "cover"):
             path = films[0][name]
@@ -477,22 +482,21 @@ class ViewerHTTP(unittest.TestCase):
         self.start("arena.example")
         first, second = gallery.MOVIE_ROUTE, "/media/tetris-17-21.mp4"
 
-        def summary():
-            return json.loads(self.request("/api/hub/summary")[2])
+        def sources():
+            summary = json.loads(self.request("/api/hub/summary")[2])
+            return [film["src"] for film in summary["films"]]
 
-        self.assertEqual(summary()["highlights"], [first])
+        self.assertEqual(sources(), [first])
         self.assertEqual(self.request(second)[0], 404)
         self.second_movie.write_bytes(b"abcdef")
-        self.assertEqual(summary()["highlights"], [second, first])
-        self.assertEqual(summary()["highlight"], first)
+        self.assertEqual(sources(), [second, first])
         code, headers, body = self.request(second, headers={"Range": "bytes=1-3"})
         self.assertEqual((code, headers["Content-Range"], body), (206, "bytes 1-3/6", b"bcd"))
         self.assertEqual(self.request("/media/second.mp4")[0], 404)
         self.second_movie.with_name("sample.mp4").unlink()
-        self.assertEqual(summary()["highlights"], [second])
-        self.assertIsNone(summary()["highlight"])
+        self.assertEqual(sources(), [second])
         self.second_movie.unlink()
-        self.assertEqual(summary()["highlights"], [])
+        self.assertEqual(sources(), [])
 
     def test_public_host_and_video(self):
         self.start("arena.example")

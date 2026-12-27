@@ -566,7 +566,6 @@ class HTTP(BaseHTTPRequestHandler):
                 tiandao_matches=archives["tiandao"],
                 tokens_by_game=tokens,
             )
-            films = gallery.lobby_films()
             account = access.profile(self)
             member = None if account else self.server.players.profile(access, self)
             if member:
@@ -581,15 +580,13 @@ class HTTP(BaseHTTPRequestHandler):
                 {
                     "catalog": games.CATALOG,
                     "recent": gallery.recent_matches(archives),
-                    "films": films,
-                    "highlights": [film["src"] for film in films],
-                    "highlight": next((film["src"] for film in films if film["id"] == "tetris-01-05"), None),
+                    "films": gallery.lobby_films(),
                     "can_login": access.audience(self) == "login",
                     "roomGames": list(rooms.GAMES),
                     "joinedRooms": {} if can_host else private_rooms.joined_rooms(self),
+                    "mailReady": bool(self.server.players.mail.config),
                     "canCreateRooms": can_host,
                     "account": account,
-                    "mailReady": bool(self.server.players.mail.config),
                     "models": MODELS.copy() if role == "owner" else {},
                     "profiles": connections.public() if role == "owner" else {},
                     "spectator": role != "owner",
