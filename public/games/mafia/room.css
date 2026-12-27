@@ -52,6 +52,18 @@ html[lang=en] .room-lineup { gap:8px; font-size:12px; flex-wrap:wrap }
 }
 body[data-room] .seat-node:disabled { opacity:1 }
 body[data-room] .seat-node.mine .seat-model { border-color:var(--gold); color:var(--gold) }
+#council-stage .profile-photo:not([hidden]) {
+  display:block; aspect-ratio:1; object-fit:cover; border-radius:50%; background:#131723;
+  border:2px solid var(--light,var(--ink)); box-shadow:0 0 0 3px #11131ed9,0 4px 14px #04061099;
+}
+.seat-art .profile-photo { position:absolute; width:86% }
+.mine .profile-photo { --light:var(--gold) }
+.focus-orbit:has(.profile-photo:not([hidden])) { mask-image:none }
+.focus-orbit .profile-photo { position:absolute; width:72%; inset:14% }
+.focus-counter .profile-photo { position:absolute; left:85%; top:43%; translate:-50% -50%; width:min(23cqw,40cqh); --light:#ff9d96 }
+@container ((max-width:640px) and (min-height:361px)) or (max-width:420px) {
+  [data-pair] .focus-counter .profile-photo { left:77%; top:24%; width:min(26cqw,29cqh) }
+}
 body[data-room] #feed-list { flex:1; padding:2px 14px 8px; --face:24px }
 body[data-room] .portrait { display:inline-block; width:var(--face,32px); height:var(--face,32px); flex:none; border-radius:50%; background-color:#ffffff0d; background-size:330% auto; background-position:1.5% 0; box-shadow:inset 0 0 0 1px #ffffff21 }
 #room-role { padding:9px 14px; border-bottom:1px solid var(--line); --face:32px }

@@ -56,7 +56,7 @@ function roles({ state, match, people }, guesses, rounds) {
       ${won ? icon('crown') : ''}<small>存活 ${alive} / ${seats.length}</small></div>` +
       seats.map(s => {
         const p = state.players[s], name = match.names[s], model = match.config.models[s]
-        const art = people?.[s].art || portraitFor(model,name,state.seats.indexOf(s))
+        const art = people?.[s].avatar || people?.[s].art || portraitFor(model,name,state.seats.indexOf(s))
         const out = p.death_cause === '猎人带走' ? '枪杀' : p.death_cause
         const when = '第 ' + p.death_day + (nights.has(p.death_turn) ? ' 夜' : ' 天')
         return `<div class="report-player">

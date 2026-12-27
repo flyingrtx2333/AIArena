@@ -1,3 +1,10 @@
+// The vote and the next night share a saved frame. Keep the ballots in the
+// journal and replay data, but retire the daytime overlays at nightfall.
+export function tableVotes(state) {
+  if (state.phase === 'night' || state.finish_phase === 'night') return {}
+  return state.last_votes || {}
+}
+
 // Only route visible decisions. An action can already contain the full ballot
 // while the director is still showing the sealed envelope.
 export function tableLinks({action,speech,state,reveal},secrets=true) {
@@ -11,7 +18,7 @@ export function tableLinks({action,speech,state,reveal},secrets=true) {
     return []
   }
   if (speech) return speech.reply_to || speech.suspect ? [[speech.seat,speech.reply_to || speech.suspect]] : []
-  return Object.entries(state.last_votes || {})
+  return Object.entries(tableVotes(state))
 }
 
 const { sin, cos, atan2, PI } = Math

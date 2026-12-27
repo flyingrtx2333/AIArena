@@ -84,6 +84,75 @@ async function checkCues() {
   }
 }
 
+async function checkRoom(p, origin) {
+  await p.mouse.move(1,1)
+  const post = async (path,data) => {
+    const res = await p.request.post(origin + path,{ data,headers:{Origin:origin} })
+    assert.ok(res.ok(),path)
+    return res.json()
+  }
+  const room = await post('/api/rooms',{action:'create',game:'mafia',size:6,name:'房主'})
+  await p.goto(origin+'/games/mafia?room='+room.id)
+  await p.waitForSelector('.seat-node.mine canvas')
+  const {avatar} = await post('/api/member/owner-profile',{
+    name:'一帆',avatar:'custom',pixels:Buffer.alloc(160*160*4,255).toString('base64'),
+  })
+  const photo = '/api/avatars/'+avatar+'.png'
+  const mine = p.locator('.seat-node.mine .profile-photo')
+  await mine.waitFor()
+  assert.equal(await mine.getAttribute('src'),photo)
+  await mine.evaluate(img=>img.decode())
+  assert.equal(await p.locator('.seat-node canvas').count(),5)
+  // Hold the second night open with the same public projection on every poll,
+  // including on a fresh entry that never saw the vote animation.
+  const desk = await post('/api/rooms',{action:'read',id:room.id})
+  const players = Object.fromEntries(Object.keys(desk.seats).map(s=>[s,{alive:true}]))
+  players.A = {alive:true,role:'villager',role_name:'村民',team:'good'}
+  const state = {day:1,turn:2,phase:'day_vote',win_rule:'edge',players,log:[]}
+  await p.route(origin+'/api/rooms',route=>{
+    const stamp = String(state.turn)
+    const unchanged = route.request().postDataJSON().seen === stamp
+    return route.fulfill({json:unchanged ? {unchanged} : {...desk,stamp,phase:'playing',state}})
+  })
+  await p.reload()
+  await p.waitForSelector('#council-stage[data-phase=day_vote]')
+  const last_votes = {A:'C',B:'C',C:'B',D:'C',E:'C',F:'abstain'}
+  const log = Object.entries(last_votes).map(([seat,to])=>({
+    day:1,turn:3,phase:'day_vote',type:'vote',seat,target:to==='abstain'?'':to,
+    text:to==='abstain'?'选择弃票':'投给 '+desk.seats[to].name,
+  }))
+  log.push({turn:3,day:1,phase:'day_vote',type:'death',target:'C',text:'投票结果：放逐'},
+    {turn:3,day:2,phase:'night',type:'system',text:'第 2 夜降临，请闭眼。'})
+  players.C = {alive:false,role:'seer',role_name:'预言家',death_cause:'放逐',death_turn:3}
+  Object.assign(state,{day:2,turn:3,phase:'night',last_votes,log})
+  await p.waitForSelector('[data-action=vote][data-hit=true] #links .seat-route')
+  assert.equal(await p.locator('#links .seat-route').count(),5)
+  await p.waitForSelector('[data-action=dusk][data-hit=true]')
+  assert.equal(await p.locator('#links .seat-route').count(),0)
+  for (const width of [390,1440]) {
+    if (width === 1440) await p.reload()
+    await p.setViewportSize({width,height:width===390?844:900})
+    await p.waitForSelector('#council-table:not([data-action]) #core-day:text("NIGHT 02")')
+    await mine.evaluate(img=>img.decode())
+    assert.equal(await mine.getAttribute('src'),photo)
+    assert.ok((await p.getAttribute('#room-role .portrait','style')).includes(photo))
+    assert.equal(await p.locator('.entry.vote').count(),6)
+    assert.equal(await p.locator('#links .seat-route,.seat-node.voted,.seat-node:not(.dead) .stamp:not(:empty)').count(),0)
+    assert.equal(await p.innerText('.seat-node.dead .stamp'),'放逐')
+  }
+  await p.click('.seat-node.mine')
+  await p.waitForSelector('.seat-journal:visible')
+  assert.equal(await p.locator('.lens-scene .seat-route').count(),0)
+  await p.click('.seat-journal [data-note] button')
+  await p.waitForSelector('.lens-scene .seat-route')
+  await p.click('.lens-shot')
+  assert.equal(await p.getAttribute('#focus-shot .focus-orbit img:visible','src'),photo)
+  assert.ok(await p.isHidden('.focus-portrait canvas'))
+  await p.click('#focus-next')
+  assert.ok(await p.isHidden('#focus-shot .focus-orbit img'))
+  assert.ok(await p.isVisible('.focus-portrait canvas'))
+}
+
 async function run() {
   await checkCues()
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'council-'))
@@ -358,6 +427,7 @@ async function run() {
     await books.last().click()
     assert.match(await p.innerText('#report-minds'),/情绪 H/)
     assert.ok(await p.locator('#report-minds').evaluate(el=>el.scrollWidth <= el.clientWidth+1))
+    await checkRoom(p, origin)
     assert.deepEqual(errors,[])
     console.log('MAFIA BROWSER PASS')
   } finally {

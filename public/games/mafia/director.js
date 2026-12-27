@@ -5,6 +5,12 @@ import { icon } from './icons.js'
 
 const el = id => document.getElementById(id)
 const storage = 'arena.mafia.director'
+function showPhoto(image, url) {
+  image.hidden = !url
+  if (!url) image.removeAttribute('src')
+  else if (image.getAttribute('src') !== url) image.src = url
+}
+
 const accents = {
   seer:'#8acbff', wolf:'#ff8c85', heal:'#7ce7c5', poison:'#d2a1ff', hold:'#d2a1ff', hunter:'#ffb271',
   exile:'#ff957d', fool:'#f7a4cd', election:'#ffe09d', speech:'#f6d597',
@@ -14,6 +20,7 @@ export function createDirector({getView,render,readSeat}) {
   const panel = el('focus-shot'), toggle = el('btn-director')
   const canvas = panel.querySelector('canvas'), logo = panel.querySelector('.focus-logo')
   const reverse = panel.querySelector('.focus-counter'), reaction = reverse.querySelector('canvas')
+  const primaryPhoto = panel.querySelector('.focus-orbit img'), reversePhoto = reverse.querySelector('img')
   const guess = el('focus-guess')
   let automatic = localStorage.getItem(storage) !== '0'
   let pinned = '', current = '', key = '', skip = '', match, turn, ended
@@ -89,6 +96,8 @@ export function createDirector({getView,render,readSeat}) {
       if (panel.hidden) return
       panel.hidden = true
       reverse.hidden = true
+      showPhoto(primaryPhoto)
+      showPhoto(reversePhoto)
       reverse.querySelector('strong').textContent = ''
       panel.removeAttribute('data-pair')
       panel.removeAttribute('data-seat')
@@ -114,11 +123,16 @@ export function createDirector({getView,render,readSeat}) {
     const model = v.match.config.models[seat]
     const art = s => v.people?.[s].art || portraitFor(v.match.config.models[s],v.match.names[s],state.seats.indexOf(s))
     const portrait = art(seat)
+    const photo = v.people?.[seat].photo
     const known = v.reveal || (v.people && player.role) || player.revealed || !player.alive || shot.kind === 'fool' || shot.kind === 'hunter'
     const night = shot.night ?? (state.phase === 'night' && action?.kind !== 'hunter')
     const tone = shot.duel ? '#ffbb93' : accents[shot.kind] || '#efd1a0'
     const other = !pinned && shot.counter && shot.counter !== seat ? shot.counter : ''
-    const pair = other && art(other)
+    const otherPhoto = other && v.people?.[other].photo
+    const pair = other && (otherPhoto || art(other))
+    showPhoto(primaryPhoto,photo)
+    showPhoto(reversePhoto,otherPhoto)
+    reaction.hidden = !!otherPhoto
     reverse.hidden = !pair
     panel.toggleAttribute('data-pair',!!pair)
     reverse.querySelector('strong').textContent = pair ? v.match.names[other] : ''
@@ -129,9 +143,9 @@ export function createDirector({getView,render,readSeat}) {
     panel.dataset.paused = String(!v.playing && !pinned)
     panel.dataset.manual = String(!!pinned)
     panel.hidden = false
-    canvas.hidden = !portrait
-    logo.hidden = !!portrait
-    if (!portrait) {
+    canvas.hidden = !!photo || !portrait
+    logo.hidden = !!photo || !!portrait
+    if (!logo.hidden) {
       logo.innerHTML = modelLogoSvg(model)
       if (!logo.children.length) logo.textContent = name.slice(0,1)
     }

@@ -448,6 +448,11 @@ async function run() {
     await host.waitForSelector('#btn-rooms')
     await widths(host, 'mafia', 'entry')
     const board = await host.locator('#council-table').elementHandle()
+    const profile = await api(host, {
+      name: '一帆', avatar: 'custom', pixels: Buffer.alloc(160 * 160 * 4, 255).toString('base64'),
+    }, '/api/member/owner-profile')
+    assert.ok(profile.ok())
+    const photo = '/api/avatars/' + (await profile.json()).avatar + '.png'
     await host.click('#btn-rooms')
     await host.waitForSelector('#room-panel [data-model=B]')
     const id = new URL(host.url()).searchParams.get('room')
@@ -466,7 +471,7 @@ async function run() {
     await host.click('[data-close=thought-modal]')
     for (const n of [8, 12, 6]) {
       await host.click('.room-sizes [data-size="' + n + '"]')
-      await host.waitForFunction((n) => document.querySelectorAll('#table-seats .seat-node canvas').length === n, n)
+      await host.waitForFunction((n) => document.querySelectorAll('#table-seats .seat-art :is(canvas,.profile-photo)').length === n, n)
       if (n === 8) {
         await host.click('#edit-lineup')
         await host.click('[data-more=wolves]')
@@ -537,6 +542,7 @@ async function run() {
     await host.waitForSelector('[data-room=start]:enabled')
     for (const p of [host, guest]) {
       await noSeatCodes(p)
+      assert.equal(await p.getAttribute('#table-seats [data-seat=A] .profile-photo', 'src'), photo)
       assert.equal(await p.locator('#room-panel select').count(), 0)
       assert.equal(await p.locator('#room-panel .model-logo').count(), 4)
     }
@@ -609,6 +615,7 @@ async function run() {
     for (const p of [host, guest]) {
       await p.waitForSelector('#report[open]')
       assert.equal(await p.locator('.report-player').count(), 6)
+      assert.ok((await p.getAttribute('.report-player:has-text("南风") .report-face', 'style')).includes(photo))
       assert.equal(await p.isVisible('#report-replay'), false)
       await p.click('#report-back')
     }

@@ -4,7 +4,7 @@ import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { portraitFor } from '/shared/portraits.js'
 import { councilCue, tablePosition } from '/shared/seat-cues.js'
 import { icon } from './icons.js'
-import { relationMarkup, tableLinks } from './relations.js'
+import { relationMarkup, tableLinks, tableVotes } from './relations.js'
 import { position, estimate, samples } from './odds.js'
 import { caption, stagePhase, voteTotal } from './actions.js'
 import { defaultLineup, lineup, winReason, winRules } from './lobby.js'
@@ -118,7 +118,8 @@ function createOddsMeter(node) {
 }
 
 function stage(v,feature) {
-  const { state:t, speech, data, match, reveal, action } = v
+  const { speech, data, match, reveal, action } = v
+  const t = { ...v.state, last_votes:tableVotes(v.state) }
   const { seats, players, pk = [], day } = t
   const alive = seats.filter(s => players[s].alive)
   const wolf = alive.filter(s => players[s].team === 'wolf').length
@@ -179,8 +180,11 @@ function stage(v,feature) {
       const key = match.config.models[s]
       const name = seatName(v,s)
       const art = portrait(s,i)
+      const photo = v.people?.[s].photo
+      const face = photo ? `<img class="profile-photo" src="${photo}" alt="">`
+        : art ? '<canvas width="240" height="325" aria-hidden="true"></canvas>' : modelLogoSvg(key)
       return `<button class="seat-node" data-seat="${s}" style="--x:${x}%;--y:${y}%;--ink:${colors[s]}" aria-label="${esc(name)} · ${esc(key === 'local' ? '本地模拟' : key)}">
-        <span class="seat-art">${art ? '<canvas width="240" height="325" aria-hidden="true"></canvas>' : modelLogoSvg(key)}</span>
+        <span class="seat-art">${face}</span>
         <span class="stamp"></span><span class="badge" title="警长 · 放逐票计 1.5 票" hidden>${icon('crown')}</span>
         <span class="seat-model">${identity(v,s)}</span>
         <span class="role-badge"></span></button>`

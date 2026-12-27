@@ -63,7 +63,7 @@ export function createSeatLens(stage,aside,focus) {
     }
     nodes().forEach((node,i)=>{
       const s = idOf(node)
-      const art = node.querySelector('canvas,.model-logo')
+      const art = node.querySelector('canvas,.profile-photo,.model-logo')
       if (first) {
         node.animate([{opacity:0,translate:'0 12px'},{opacity:1,translate:'0 0'}],
           {duration:360,delay:i*36,fill:'backwards',easing:'ease-out'})

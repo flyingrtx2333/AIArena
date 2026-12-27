@@ -145,6 +145,8 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
   }
   if (!facts.length && !notes.length) facts.push(['场上存活',Object.values(state.players).filter(p=>p.alive).length+' 人'])
   if (personal && !notes.length && role) notes.push({day:1,night:true,label:'拿到身份牌',body:strengths[role],tone:'private'})
+  // At night, older links are available only by choosing their journal entry.
+  if (state.phase === 'night' && (!link?.night || link.day !== state.day)) link = undefined
   return {seat, name:name(seat), personal, role, roleName:visible ? player.role_name : '', status,
     strength:personal && notes.length > 1 ? strengths[role] : '', facts, notes:notes.reverse(), link, allies}
 }

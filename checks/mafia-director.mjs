@@ -4,7 +4,7 @@ import { chooseShot, decisionsFor, visibleLines } from '../public/games/mafia/hi
 import { perspective } from '../public/games/mafia/perspective.js'
 import { timeline, replaySteps, discussion } from '../public/games/mafia/timeline.js'
 import { sequence, roomSequence, openingNight } from '../public/games/mafia/actions.js'
-import { routes, tableLinks } from '../public/games/mafia/relations.js'
+import { routes, tableLinks, tableVotes } from '../public/games/mafia/relations.js'
 import { tablePosition } from '../public/shared/seat-cues.js'
 import { estimate, outcome, position } from '../public/games/mafia/odds.js'
 import { findings } from '../public/games/mafia/recap.js'
@@ -349,6 +349,22 @@ test('individual ballots precede the verdict and last words, with no later votes
   assert.deepEqual(steps[2].rows,[log[2]])
   assert.equal(t.position(2,null,{action:steps[2],rows:log.slice(0,3)}),4)
   assert.equal(t.position(2,null,{action:steps[3]}),5)
+})
+
+test('nightfall retires the vote overlay without losing ballots or hiding authorized actions',()=>{
+  const last_votes = {A:'C',B:'abstain',C:'A'}
+  const state = {phase:'night',day:2,last_votes}
+  assert.deepEqual(tableVotes(state),{})
+  assert.deepEqual(tableLinks({state}),[])
+  assert.deepEqual(tableLinks({state:{...state,phase:'done',finish_phase:'night'}}),[])
+  assert.deepEqual(tableLinks({state:{...state,phase:'day_speech',pk:['A','C']}}),Object.entries(last_votes))
+  assert.deepEqual(tableLinks({state:{...state,phase:'done',finish_phase:'day_vote'}}),Object.entries(last_votes))
+  const vote = {kind:'vote',hit:true,votes:state.last_votes}
+  assert.deepEqual(tableLinks({state,action:vote}),Object.entries(last_votes))
+  const action = {kind:'seer',sources:['C'],targets:['B'],hit:true}
+  assert.deepEqual(tableLinks({state,action,reveal:true}),[['C','B']])
+  assert.deepEqual(tableLinks({state,action,reveal:false}),[])
+  assert.deepEqual(state.last_votes,{A:'C',B:'abstain',C:'A'})
 })
 
 test('seat arrows follow the current speaker and respect both private view controls',()=>{

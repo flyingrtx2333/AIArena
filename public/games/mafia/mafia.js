@@ -12,6 +12,7 @@ import { icon } from './icons.js'
 import { councilSound } from './sound.js'
 import { council, colors } from './council.js'
 import { sequence, playback, openingNight, roomSequence } from './actions.js'
+import { tableVotes } from './relations.js'
 import { timeline, replaySteps, discussion } from './timeline.js'
 import { ritual } from './ritual.js'
 import { createReport } from './report.js'
@@ -470,7 +471,7 @@ function seekNode(index) {
 function scheduleReplay() {
   clearTimeout(replayTimer)
   const delay = line != null ? view().duration * 1000 : (state.phase === 'night' && !turn ? 950 :
-    state.last_votes && Object.keys(state.last_votes).length ? 2600 : 1500) / speed
+    Object.keys(tableVotes(state)).length ? 2600 : 1500) / speed
   const timer = setTimeout(async () => {
     if (timer !== replayTimer) return
     try {

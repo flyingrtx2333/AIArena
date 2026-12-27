@@ -1,5 +1,6 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { mountRoom } from '/shared/room-table.js'
+import { customAvatarUrl } from '/shared/avatars.js'
 import { playerName, portrait, logo } from '/shared/room-players.js'
 import { defaultLineup, lineup, specialNames, winRules } from './lobby.js'
 import { icon } from './icons.js'
@@ -224,9 +225,9 @@ export function joinCouncil({ show, ...options }) {
     game: 'mafia',
     update(next, old, table) {
       const receivedAt = performance.now()
-      const people = table.people
-      const seats = Object.keys(people)
-      const map = (fn) => Object.fromEntries(seats.map((s) => [s, fn(people[s])]))
+      const seats = Object.keys(table.people)
+      const map = (fn) => Object.fromEntries(seats.map((s) => [s, fn(table.people[s])]))
+      const people = map(p => ({ ...p, photo:p.human ? customAvatarUrl(p.avatar) : '' }))
       const lobby = !next.state
       const deck = next.lineup || defaultLineup(seats.length)
       const state = lobby
