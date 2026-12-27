@@ -87,8 +87,6 @@ def publish(args):
                             str(args.cover.resolve()), "-o", str(picture)], check=True)
         video = stage(args.video)
         cover = stage(picture)
-        if args.stage:
-            return
         entry = dict(id=slug, game=args.game, episode=args.episode, title=args.title,
                      duration=duration, chapters=chapters, src=video, cover=cover)
     # Lock the directory because the catalog inode changes on each atomic publish.
@@ -96,9 +94,22 @@ def publish(args):
     tmp = None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
+        if args.stage:
+            library = ROOT / "runs/highlights/preview/library"
+            library.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", dir=library, delete=False) as f:
+                tmp = Path(f.name)
+                json.dump(entry, f, ensure_ascii=False)
+            tmp.replace(library / (slug + ".json"))
+            print(f"Staged {slug}")
+            return
         items = json.loads(CATALOG.read_text()) if CATALOG.exists() else []
         for i, old in enumerate(items):
             if old["id"] == slug:
+                if old.get("revision") or old["src"] != video:
+                    entry["revision"] = video.split(".")[0]
+                if old.get("hidden"):
+                    entry["hidden"] = True
                 if old == entry:
                     print(f"Already published {args.episode} {args.title}")
                     return

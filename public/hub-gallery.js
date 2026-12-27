@@ -51,13 +51,13 @@ function movies(films) {
   const video = modal.querySelector('video')
   const list = byId('chapters')
   const play = () => video.play().catch(() => {}) // Keep native controls if autoplay is blocked.
-  function openFilm(src, { title, episode, chapters, cover, game = '俄罗斯方块' }) {
+  function openFilm(src, { id, title, episode, chapters, cover, revision, game = '俄罗斯方块' }) {
     byId('film-episode').textContent = game + ' · ' + episode
     byId('film-title').textContent = title
     video.setAttribute('aria-label', episode + ' ' + title)
     list.innerHTML = chapters.map(([start, a, b], i) => `
       <button type="button">
-        <small>${b ? '第 ' + (i+1) + ' 轮' : '结尾'}<time>${clock(start)}</time></small>
+        <small>${b ? '第 ' + (i+1) + ' 轮' : chapters.some(c => c.length === 3) && i === chapters.length-1 ? '结尾' : '第 '+(i+1)+' 节'}<time>${clock(start)}</time></small>
         <span>${b ? model(a) + model(b) : escHtml(a)}</span>
       </button>`).join('')
     const buttons = Array.from(list.children)
@@ -77,10 +77,18 @@ function movies(films) {
     })
     video.ontimeupdate = () => select(video.currentTime)
     select(0)
+    modal.classList.remove('wide')
+    video.onloadedmetadata = () => modal.classList.toggle('wide', video.videoWidth > video.videoHeight)
+    video.onplaying = () => {
+      video.onplaying = null
+      const opening = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+      fetch('/api/films/play', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({id, opening}), keepalive:true}).catch(() => {})
+    }
     video.poster = cover
     modal.showModal()
     modal.querySelector('aside').scrollTop = 0
-    video.src = src
+    video.src = revision ? src + '?v=' + encodeURIComponent(revision) : src
     play()
   }
 
@@ -111,7 +119,7 @@ function movies(films) {
   revealCovers(byId('episodes'))
   if (!first) return
   modal.addEventListener('close', () => {
-    video.ontimeupdate = null
+    video.onloadedmetadata = video.onplaying = video.ontimeupdate = null
     video.pause()
     video.removeAttribute('poster')
     video.preload = 'none'

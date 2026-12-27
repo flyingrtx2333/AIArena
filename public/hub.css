@@ -662,3 +662,14 @@ body {
 }
 .all-records svg { color: var(--secondary); width: 15px; }
 .all-records:hover svg { color: #80ddff; }
+#cinema.wide video { width: min(148dvh, calc(96vw - 344px)); aspect-ratio: 16 / 9; flex: none }
+#cinema.wide aside { max-height: 84dvh }
+@media (max-width: 900px) and (orientation: portrait), (max-width: 680px) {
+  #cinema.wide[open] { flex-direction: column; max-height: 94dvh }
+  #cinema.wide :is(video,aside) { width: calc(100vw - 32px) }
+}
+@media (max-height: 530px) and (orientation: landscape) {
+  #cinema.wide[open] { flex-direction: row }
+  #cinema.wide video { width: min(150dvh, 65vw) }
+  #cinema.wide aside { width: 28vw; max-height: 86dvh }
+}

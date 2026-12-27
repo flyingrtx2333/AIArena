@@ -320,6 +320,28 @@ class ViewerHTTP(unittest.TestCase):
         )
         return headers["Set-Cookie"].split(";")[0]
 
+    def test_film_management_access(self):
+        self.start(catalog=True)
+        manage = "/api/films/manage"
+        self.assertEqual(self.request(manage, {})[0], 403)
+        cookie = self.provision()
+        film = json.loads(self.request("/api/hub/summary")[2])["films"][0]
+        play = {"id": film["id"], "opening": secrets.token_hex(16)}
+        for _ in range(2):
+            self.assertEqual(self.request("/api/films/play", play)[0], 200)
+        status, _, raw = self.request(manage, {}, cookie=cookie)
+        self.assertEqual(status, 200)
+        entry = json.loads(raw)["films"][0]
+        self.assertEqual(entry["plays"], 1)
+        preview = "/api/films/covers/"
+        self.assertEqual(self.request(preview + entry["cover"])[0], 403)
+        code, headers, cover = self.request(preview + entry["cover"], cookie=cookie)
+        self.assertEqual((code, cover), (200, b"1234567890"))
+        self.assertEqual(headers["Content-Type"], "image/webp")
+        self.assertEqual(headers["Cache-Control"], "private, no-store")
+        for invalid in (entry["src"], "../catalog.json", "missing.webp", "plays.sqlite"):
+            self.assertEqual(self.request(preview + invalid, cookie=cookie)[0], 404)
+
     def test_owner_usage_access(self):
         self.start()
         endpoint = "/api/hub/usage"

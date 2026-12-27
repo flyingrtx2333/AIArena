@@ -20,7 +20,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import assets, delivery, gallery, rooms, router_pricing, usage_audit
+from games import assets, delivery, film_admin, gallery, rooms, router_pricing, usage_audit
 from games import pages as arena_pages
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
@@ -512,6 +512,13 @@ class HTTP(BaseHTTPRequestHandler):
             if not picture:
                 return self.send({}, 404)
             return self.send(picture, mime="image/png", cache="private, no-cache")
+        if raw_path.startswith("/api/films/covers/"):
+            if role != "owner":
+                return self.send({}, 403)
+            picture = film_admin.preview_cover(raw_path.removeprefix("/api/films/covers/"))
+            if not picture:
+                return self.send({}, 404)
+            return self.send(picture, mime="image/webp", cache="private, no-store")
         if target := gallery.asset_path(raw_path):
             if not gallery.from_lobby(self.headers, access.host):
                 return self.send({}, 403)
@@ -722,7 +729,7 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({}, 400)
         root = PUBLIC.resolve()
         path = (root / name).resolve()
-        if not path.is_relative_to(root) or not path.is_file() or path == gallery.CATALOG:
+        if not path.is_relative_to(root) or not path.is_file() or path == gallery.CATALOG or (path.parent == gallery.CATALOG.parent and not gallery.LOCAL):
             return self.send({}, 404)
         if role != "owner" and path in (root / "games/strike/index.html", root / "games/strike/game.js"):
             self.send_response(303)
@@ -777,11 +784,12 @@ class HTTP(BaseHTTPRequestHandler):
         if session:
             if access.audience(self) != "login":
                 return self.send({}, 403)
-        elif self.path in ("/api/games/junqi/practice", "/api/rooms"):
+        elif self.path in ("/api/games/junqi/practice", "/api/rooms", "/api/films/play"):
             if access.role(self) == "deny":
                 return self.send({}, 403)
         elif self.path not in (
             "/api/control",
+            "/api/films/manage",
             "/api/providers",
             "/api/games/strike/plan",
             *CONTROLS,
@@ -803,6 +811,10 @@ class HTTP(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise TypeError("无效参数")
+            if self.path == "/api/films/manage":
+                return self.send(film_admin.manage(body))
+            if self.path == "/api/films/play":
+                return self.send(film_admin.record(body))
             if member_api:
                 try:
                     code, result, cookie = self.server.players.request(

@@ -25,6 +25,8 @@ def published_films():
     # Read an atomically replaced catalog so publishing never restarts the games.
     films = []
     for film in json.loads(CATALOG.read_text(encoding="utf-8")):
+        if film.get("hidden"):
+            continue
         slug = film["id"]
         if not re.fullmatch(r"[a-z0-9-]+", slug):
             continue

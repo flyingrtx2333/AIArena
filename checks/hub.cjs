@@ -424,7 +424,7 @@ async function checkDuel(page) {
       assert.equal(await episodes.nth(index).locator('img').getAttribute('src'), cover)
       await episodes.nth(index).click()
       await guest.waitForFunction(() => document.querySelector('video').currentTime > 0)
-      assert.equal(await guest.getAttribute('#cinema video', 'src'), src)
+      assert.equal(await guest.getAttribute('#cinema video', 'src'), film.revision ? src + '?v=' + film.revision : src)
       assert.equal(await guest.locator('#chapters button').count(), chapters.length)
       assert.equal(await guest.textContent('#film-title'), title)
       await guest.click('#chapters button:last-child')
@@ -438,7 +438,7 @@ async function checkDuel(page) {
     assert(await guest.isHidden('#btn-new'))
     await guest.click('#btn-matches')
     assert.equal(await guest.locator('[data-resume],[data-select],[data-del]').count(), 0)
-    assert.deepEqual(writes, [])
+    assert.deepEqual(writes, releases.map(() => origin + '/api/films/play'))
     assert.equal((await (await guest.request.get(origin + '/api/games/tetris/status')).json()).id, 1)
     await guest.close()
 
