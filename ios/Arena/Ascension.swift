@@ -1,0 +1,146 @@
+import SwiftUI
+
+struct AscensionView: View {
+  let s: Spectator
+  @State private var selected = ""
+  @State private var site = ""
+  @State private var zoom = false
+  private static let scene = Field.load("scenery")
+  private let locations = ["天门", "藏剑峰", "碧灵潭", "丹霞谷", "云中坊"]
+  private let effects = [
+    "天门": "化神后可引雷渡劫，争夺仙府传承。", "藏剑峰": "夺取惊鸿剑、太虚经、剑意残卷或寒铁。", "碧灵潭": "夺取青莲灯、千年灵芝、玉髓或朱果。",
+    "丹霞谷": "采集灵草与灵石，炼丹可将余丹送往云中坊。", "云中坊": "三枚灵石购丹，服用增加十一点修为。",
+  ]
+  var state: Field { s.state }
+  var players: Field { state["players"] }
+  var order: [String] { s.seats.sorted { players[$0]["score"].int > players[$1]["score"].int } }
+  var body: some View {
+    GeometryReader { geo in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+          world(geo.size.width)
+          if let text = effects[site] {
+            Text(site + "  ·  " + text).font(.caption).padding(.horizontal, 12)
+          }
+          HStack {
+            Text("第 \(max(1,state["turn"].int)) 轮").foregroundStyle(Color.sand)
+            Text(state["weather"].text)
+            Spacer()
+            if state["forecast"].exists {
+              Text("第 \(state["forecast"]["turn"].int) 轮 · " + state["forecast"]["name"].text)
+            }
+          }.font(.caption.bold()).padding(.horizontal, 12)
+          Divider()
+          HStack {
+            Label("境界榜", systemImage: "diamond.inset.filled").foregroundStyle(Color.sand).font(
+              .headline)
+            Spacer()
+            Text("修为 72 入化神").font(.caption)
+          }.padding(.horizontal, 12)
+          LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
+            ForEach(order, id: \.self) { seat in
+              let p = players[seat]
+              let i = s.seats.firstIndex(of: seat) ?? 0
+              Button {
+                selected = selected == seat ? "" : seat
+                s.playing = false
+              } label: {
+                HStack(spacing: 6) {
+                  face(i).frame(width: 58, height: 68).clipped()
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text(s.name(seat)).font(.subheadline.bold())
+                    Text(p["realm"].text + "  \(p["score"].int)/72").foregroundStyle(Color.sand)
+                    Text(p["location"].text + " · " + (p["ally"].text.isEmpty ? "未结盟" : "已结盟"))
+                      .foregroundStyle(Color.dim)
+                  }.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                  Spacer(minLength: 0)
+                }.background(
+                  selected == seat ? Color.sand.opacity(0.24) : Color.white.opacity(0.07))
+              }
+            }
+          }.padding(.horizontal, 8)
+          if !selected.isEmpty {
+            let p = players[selected]
+            Text(
+              p["name"].text
+                + "   灵石 \(p["stones"].int)    灵草 \(p["herbs"].int)    灵丹 \(p["stock"].int)    "
+                + p["gear"].strings.joined(separator: "、")
+            ).font(.caption).padding(.horizontal, 12)
+          }
+          Label("山河纪事", systemImage: "scroll").font(.headline).foregroundStyle(Color.sand).padding(
+            .horizontal, 12)
+          if state["news"].rows.isEmpty {
+            Text("四位 AI 从炼气期出发，争夺唯一仙位。").font(.subheadline).padding(.horizontal, 12)
+          }
+          ForEach(Array(state["news"].rows.reversed().enumerated()), id: \.offset) { _, event in
+            HStack {
+              Text("\(event["turn"].int)").mono().foregroundStyle(Color.sand)
+              Text(event["text"].text).font(.subheadline)
+            }.padding(.horizontal, 12)
+          }
+        }.padding(.bottom, 12)
+      }
+    }.fontDesign(.serif)
+  }
+  func face(_ index: Int) -> some View {
+    GeometryReader { g in
+      let k = max(g.size.width, g.size.height)
+      Image(uiImage: UIImage(named: "cast-1.webp") ?? UIImage()).resizable().frame(
+        width: k * 3, height: k * 2
+      )
+      .offset(x: -CGFloat(index % 3) * k, y: -CGFloat(index / 3) * k)
+    }.clipped()
+  }
+  func world(_ w: CGFloat) -> some View {
+    let h = w * 0.8
+    let background = zoom ? "peaks-above" : "peaks"
+    return ZStack {
+      Image(uiImage: UIImage(named: background + ".webp") ?? UIImage()).resizable().frame(
+        width: w, height: h)
+      LinearGradient(
+        colors: [.black.opacity(0.25), .clear, .clear, .black.opacity(0.32)], startPoint: .top,
+        endPoint: .bottom)
+      ForEach(locations, id: \.self) { loc in
+        let anchor = Self.scene[background][loc]
+        let visitors = s.seats.filter { players[$0]["location"].text == loc }
+        VStack(spacing: 0) {
+          HStack(spacing: -12) {
+            ForEach(visitors, id: \.self) { seat in
+              Button {
+                selected = seat
+                s.playing = false
+              } label: {
+                VStack(spacing: -2) {
+                  Artwork(name: "hero-" + (s.model(seat) == "gpt" ? "openai" : s.model(seat)))
+                    .frame(width: w * 0.118, height: h * 0.215)
+                  Text(s.name(seat)).font(.system(size: 10, weight: .heavy)).padding(2).background(
+                    .black.opacity(0.65))
+                }
+              }
+            }
+          }.frame(height: h * 0.27, alignment: .bottom)
+          Button {
+            site = site == loc ? "" : loc
+            s.playing = false
+          } label: {
+            Text(
+              "✦ " + loc
+                + (site == loc && state["sites"][loc].exists ? "  +\(state["sites"][loc].int)" : "")
+            )
+            .font(.caption.bold()).foregroundStyle(Color.sand).padding(4).background(
+              .black.opacity(0.76), in: RoundedRectangle(cornerRadius: 5))
+          }
+        }.position(x: w * anchor[0].double, y: h * (anchor[1].double - 0.05))
+      }
+    }.frame(width: w, height: h).clipped()
+      .overlay(alignment: .bottomTrailing) {
+        Button(zoom ? "全景" : "俯瞰") { withAnimation { zoom.toggle() } }.font(.caption.bold())
+          .padding(9).background(.black.opacity(0.6)).padding(5)
+      }
+      .overlay(alignment: .topLeading) {
+        Text(state["result"].text.isEmpty ? "天 道 争 锋   ❖  仙 途" : state["result"].text).font(
+          .headline
+        ).foregroundStyle(Color.sand).shadow(color: .black, radius: 3).padding(12)
+      }
+  }
+}

@@ -1,0 +1,575 @@
+import SwiftUI
+
+enum FlagMap {
+  static let map = Field.load("junqi-map")
+  static let points = map["points"].rows.map { CGPoint(x: $0[0].double, y: $0[1].double) }
+  static let slots = map["slots"].numbers
+  static let camps = Set(map["camps"].numbers)
+  static let bases = Set(map["bases"].numbers)
+  static let names = ["A": "南军", "B": "西军", "C": "北军", "D": "东军"]
+  static func valid(_ r: String, _ i: Int) -> Bool {
+    slots.contains(i) && (r != "旗" || bases.contains(i)) && (r != "地雷" || i >= 20)
+      && (r != "炸弹" || i >= 5)
+  }
+  static func layout(_ pieces: [String]) -> [String] {
+    var result = pieces
+    for _ in 0..<150 {
+      let i = Int.random(in: 0..<25)
+      let j = Int.random(in: 0..<25)
+      if valid(result[j], slots[i]) && valid(result[i], slots[j]) { result.swapAt(i, j) }
+    }
+    return result
+  }
+}
+
+struct FlagsView: View {
+  let s: Spectator
+  @Environment(\.verticalSizeClass) private var vertical
+  @State private var pieces: [String] = []
+  @State private var selection: Int?
+  @State private var hint = ""
+  @State private var tab = 0
+  @State private var focused = ""
+  @State private var force = false
+  @State private var enlarged = false
+  @State private var trace = Field()
+  @AppStorage("junqi-formation") private var saved = ""
+
+  private var stage: FlagDirector { s.flagsStage }
+  private var tour: Bool { [.mines, .force, .deploy].contains(stage.phase) }
+  private var showForce: Bool { stage.phase == .force || (stage.phase != .mines && force) }
+  private var isPlan: Bool { !s.practice && (tab == 1 || [.mines, .force].contains(stage.phase)) }
+  private var state: Field { isPlan ? stage.opening : stage.state }
+  private var board: [String] {
+    let players = state["players"]
+    var b = state["board"].strings.map { FlagVision.piece($0, players, stage.viewer) }
+    if s.setup && b.count == 129 {
+      for (slot, r) in zip(FlagMap.slots, pieces) { b[slot] = "A" + r }
+    }
+    return b
+  }
+  private var destinations: [Int] {
+    guard let selection else { return [] }
+    return s.legal[String(selection)].keys.compactMap(Int.init)
+  }
+  private var plans: [String: FlagPlan] {
+    guard isPlan else { return [:] }
+    let current = board
+    let topic = showForce
+    var plans: [String: FlagPlan] = [:]
+    for seat in s.seats { plans[seat] = FlagPlan(current, seat: seat, force: topic) }
+    return plans
+  }
+  private func clear() {
+    selection = nil
+    hint = ""
+    focused = ""
+    trace = Field()
+  }
+  private func pick(_ i: Int) {
+    guard !s.busy, board.indices.contains(i) else { return }
+    trace = Field()
+    if isPlan {
+      let seat = String(board[i].prefix(1))
+      focused = plans[seat] != nil && focused != seat ? seat : ""
+      s.playing = false
+    } else if !s.practice {
+      s.playing = false
+      selection = selection == i || board[i].isEmpty ? nil : i
+      hint =
+        selection == nil
+        ? "" : FlagVision.name(board[i]) + (FlagMap.camps.contains(i) ? " · 行营内，受保护" : "")
+    } else if s.setup {
+      guard let index = FlagMap.slots.firstIndex(of: i), pieces.count == 25 else { return }
+      if let selected = selection, let j = FlagMap.slots.firstIndex(of: selected) {
+        if FlagMap.valid(pieces[index], selected), FlagMap.valid(pieces[j], i) {
+          pieces.swapAt(index, j)
+          hint = ""
+          s.effect("place")
+        } else {
+          hint = "该棋子不能放在这里"
+        }
+        selection = nil
+      } else {
+        selection = i
+        s.effect("pick")
+        hint = "已选 " + pieces[index] + "，点选交换位置"
+      }
+    } else if let source = selection, destinations.contains(i) {
+      clear()
+      s.move(source, i)
+    } else {
+      selection = s.legal[String(i)].exists && i != selection ? i : nil
+      hint = selection == nil ? "" : FlagVision.rank(board[i]) + " · \(destinations.count) 个可选落点"
+      if selection != nil { s.effect("pick") }
+    }
+  }
+  private func configure() {
+    clear()
+    if s.setup { pieces = FlagMap.slots.map { String(s.state["board"][$0].text.dropFirst()) } }
+  }
+  private func watch(_ seat: String) {
+    if s.practice { return }
+    clear()
+    s.switchArmy(seat == stage.viewer ? "" : seat)
+  }
+  private func leavePlan() {
+    clear()
+    tab = 0
+    if tour {
+      stage.skipTour()
+      s.playing = true
+    }
+  }
+  var body: some View {
+    GeometryReader { g in
+      let wide = vertical == .compact
+      let d =
+        wide
+        ? min(g.size.height, g.size.width * 0.56)
+        : min(g.size.width, 500, max(240, g.size.height - 157))
+      if wide {
+        HStack(spacing: 0) {
+          field(d)
+          VStack(spacing: 0) {
+            ScrollView { details }
+            if !s.practice { Scrubber(s: s, tint: .sand) }
+          }
+        }
+      } else {
+        VStack(spacing: 0) {
+          field(d).padding(.top, 4)
+          ScrollView { details }
+        }
+      }
+    }
+    .background {
+      RadialGradient(
+        colors: [Color(rgb: 0x4669b1), Color(rgb: 0x28458b), Color(rgb: 0x15265e)],
+        center: UnitPoint(x: 0.37, y: 0.39), startRadius: 5, endRadius: 330)
+      Canvas { c, size in
+        for i in 0..<60 {
+          let p = CGPoint(
+            x: size.width * Double((43 * i + 5) % 101) / 101,
+            y: size.height * Double((i * 73 + 9) % 103) / 103)
+          c.fill(FlagArt.star(p, i % 7 == 0 ? 5 : 1.7, 4, 0.32), with: .color(.white.opacity(0.34)))
+        }
+      }.allowsHitTesting(false)
+    }
+    .onAppear { configure() }
+    .onChange(of: s.setup) { _, _ in configure() }
+    .onChange(of: s.position) { _, _ in
+      clear()
+      if tab == 1 { tab = 0 }
+    }
+    .onChange(of: s.playing) { _, on in
+      if on {
+        clear()
+        if tab == 1 { tab = 0 }
+      }
+    }
+  }
+
+  private func field(_ d: CGFloat) -> some View {
+    let size = enlarged ? d * 1.75 : d
+    let current = board
+    let destinations = destinations
+    let plans = plans
+    let active = focused.isEmpty ? Array(plans.values) : plans[focused].map { [$0] } ?? []
+    let marks = Set(active.flatMap(\.marks))
+    let k = FlagArt.scale(size) * 100
+    return ScrollView([.horizontal, .vertical], showsIndicators: false) {
+      ZStack {
+        FlagSurface().allowsHitTesting(false)
+        FlagPieces(
+          stage: stage, board: current, selection: selection, targets: destinations, marks: marks,
+          isPlan: isPlan, force: showForce,
+          traced: FlagRoute(trace["path"].numbers), traceSeat: trace["seat"].text
+        )
+        .allowsHitTesting(false)
+        ForEach(s.seats, id: \.self) { seat in
+          FlagCommander(
+            s: s, seat: seat, size: size,
+            plan: isPlan ? (plans[seat]?.title.components(separatedBy: " · ").last ?? "暗棋") : nil
+          ) { watch(seat) }
+          .allowsHitTesting(!s.practice)
+        }
+        ForEach(current.indices, id: \.self) { i in
+          let p = FlagMap.points[i]
+          let target = destinations.contains(i)
+          let source = !s.busy && s.legal[String(i)].exists
+          Button {
+            pick(i)
+          } label: {
+            Color.clear.frame(width: k, height: k).contentShape(Rectangle())
+          }
+          .position(x: size / 2 + p.x * k, y: size * 0.493 + p.y * k)
+          .accessibilityLabel(cellLabel(i, current[i], target))
+          .accessibilityIdentifier(
+            target ? "destination-\(i)" : source ? "source-\(i)" : "station-\(i)")
+        }
+        if isPlan {
+          VStack(spacing: size * 0.007) {
+            layer(false, size)
+            layer(true, size)
+          }
+          .padding(size * 0.0115)
+          .frame(width: size * 0.21, height: size * 0.188)
+          .background(
+            LinearGradient(
+              colors: [Color(rgb: 0x233c72), Color(rgb: 0x101d43)], startPoint: .topLeading,
+              endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: size * 0.0225)
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: size * 0.0225).stroke(Color(rgb: 0xe4ecff), lineWidth: 1)
+          )
+          .shadow(color: .black.opacity(0.30), radius: 4, y: 2)
+          .offset(y: -size * 0.007)
+        } else {
+          FlagEffects(stage: stage)
+        }
+      }.frame(width: size, height: size)
+    }
+    .scrollDisabled(!enlarged).frame(width: d, height: d).defaultScrollAnchor(.center)
+  }
+
+  private func layer(_ officers: Bool, _ size: CGFloat) -> some View {
+    let selected = officers == showForce
+    let colors =
+      officers
+      ? [Color(rgb: 0xaff9fb), Color(rgb: 0x58d5f4)] : [Color(rgb: 0xffe7a9), Color(rgb: 0xf4bc50)]
+    return Button {
+      force = officers
+      tab = 1
+      stage.pauseAtOpening()
+      s.playing = false
+      focused = ""
+    } label: {
+      HStack(spacing: size * 0.01) {
+        Image(systemName: officers ? "chevron.down.2" : "light.beacon.max")
+        Text(officers ? "主力" : "雷区")
+      }.font(.system(size: size * 0.029, weight: .heavy))
+        .foregroundStyle(
+          selected ? Color(rgb: officers ? 0x0d335d : 0x4c2a05) : Color(rgb: 0xc0d0f2)
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .background {
+          if selected {
+            RoundedRectangle(cornerRadius: size * 0.0124).fill(
+              LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom))
+          }
+        }
+    }
+    .accessibilityLabel(officers ? "看主力" : "看雷区")
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func cellLabel(_ i: Int, _ unit: String, _ target: Bool) -> String {
+    let whereAt = FlagMap.camps.contains(i) ? "行营" : FlagMap.bases.contains(i) ? "大本营" : ""
+    let text = unit.isEmpty ? whereAt.isEmpty ? "空位" : whereAt : FlagVision.name(unit) + whereAt
+    return text + (target ? unit.isEmpty ? " · 可到达" : " · 可进攻" : "")
+  }
+  private var details: some View {
+    VStack(spacing: 5) {
+      HStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(title).font(.system(size: 18, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.72)
+            .accessibilityIdentifier("flags-action")
+          Text(subtitle).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(
+            0.75
+          )
+          .foregroundStyle(Color(rgb: 0xd4eaff)).accessibilityIdentifier("flags-detail")
+        }
+        Spacer(minLength: 0)
+        if !s.practice {
+          if tour || isPlan {
+            Button(tour ? "跳过  ›" : "返回  ›") { leavePlan() }
+              .font(.subheadline.bold()).frame(minWidth: 48, minHeight: 42).foregroundStyle(
+                Color.sand
+              )
+              .accessibilityIdentifier("flags-skip")
+          } else {
+            StageButton("arrow.counterclockwise", "重播这一步") {
+              clear()
+              s.replayMove()
+            }
+            .accessibilityIdentifier("flags-replay").disabled(stage.move == nil || s.busy)
+          }
+          Menu {
+            Button("全局明棋") { watch("") }
+            ForEach(s.seats, id: \.self) { seat in
+              Button((FlagMap.names[seat] ?? "") + "视角") { if stage.viewer != seat { watch(seat) } }
+            }
+          } label: {
+            Image(systemName: stage.viewer.isEmpty ? "eye" : "eye.slash.fill").frame(
+              width: 34, height: 42)
+          }.accessibilityLabel(
+            stage.viewer.isEmpty ? "全局明棋" : (FlagMap.names[stage.viewer] ?? "") + "视角"
+          )
+          .accessibilityIdentifier("flags-view")
+        }
+        StageButton(enlarged ? "minus.magnifyingglass" : "plus.magnifyingglass", "缩放棋盘") {
+          enlarged.toggle()
+        }
+        .accessibilityIdentifier("flags-zoom")
+      }.padding(.horizontal, 13)
+      if s.practice { commands } else { reports }
+    }.padding(.vertical, 6).background(Color(rgb: 0x101f52).opacity(0.53))
+  }
+  private var title: String {
+    if isPlan {
+      return showForce ? "主力分布" : "雷区与军旗"
+    }
+    if s.setup { return "南军布阵" }
+    if stage.phase == .deploy { return "四军布阵" }
+    if !state["result"].text.isEmpty { return state["result"].text }
+    if trace.exists { return "第 \(trace["turn"].int) 步 · " + trace["outcome"].text }
+    if let move = stage.move {
+      return move.caption
+    }
+    if s.practice && state["active"].text == "A" { return "轮到你行军" }
+    return (FlagMap.names[state["active"].text] ?? "四军") + "先行"
+  }
+  private var subtitle: String {
+    if !hint.isEmpty { return hint }
+    if s.setup { return "点选两枚棋子交换位置" }
+    if isPlan { return title == "主力分布" ? "开局阵型   ·   司令、军长、师长" : "开局阵型   ·   每军 3 枚地雷" }
+    if let a = trace["path"].numbers.first, let b = trace["path"].numbers.last {
+      return (FlagMap.names[trace["seat"].text] ?? "") + " · " + FlagVision.location(a) + " → "
+        + FlagVision.location(b)
+    }
+    let next = (FlagMap.names[state["active"].text] ?? "") + "行棋"
+    if let move = stage.move {
+      if !stage.landed {
+        return "行军中   ·   " + FlagVision.location(move.route.start) + " → "
+          + FlagVision.location(move.route.end)
+      }
+      if !state["result"].text.isEmpty { return move.caption + " · " + move.verdict }
+      let status = s.practice && state["active"].text == "A" ? "轮到你行军" : next
+      return [move.verdict, move.highlight, status].filter { !$0.isEmpty }.joined(
+        separator: "   ·   ")
+    }
+    if s.practice { return "点选棋子，查看行军路线" }
+    return "开局阵型   ·   \(stage.viewer.isEmpty ? "全局明棋" : (FlagMap.names[stage.viewer] ?? "")+"视角")"
+  }
+  @ViewBuilder var commands: some View {
+    if s.setup {
+      HStack(spacing: 15) {
+        Button {
+          pieces = FlagMap.layout(pieces)
+          selection = nil
+          hint = ""
+        } label: {
+          tool("shuffle", "换阵")
+        }.disabled(pieces.count != 25)
+        Button {
+          saved = pieces.joined(separator: ",")
+          hint = "已保存阵型"
+        } label: {
+          tool("square.and.arrow.down", "保存")
+        }
+        Button {
+          pieces = saved.components(separatedBy: ",")
+          selection = nil
+          hint = "已载入阵型"
+        } label: {
+          tool("folder", "载入")
+        }.disabled(saved.components(separatedBy: ",").count != 25)
+        Spacer()
+        Button {
+          selection = nil
+          s.deploy(pieces)
+        } label: {
+          Label("确认出征", systemImage: "flag.fill").bold().foregroundStyle(.black).padding(
+            .horizontal, 16
+          ).frame(height: 46)
+            .background(Color.sand.gradient, in: RoundedRectangle(cornerRadius: 10))
+        }.accessibilityIdentifier("flags-start").disabled(pieces.count != 25)
+      }.padding(.horizontal, 15).disabled(s.busy)
+      ForEach(["军旗          仅限大本营", "地雷          仅限后两排", "炸弹          禁止放在第一排"], id: \.self) {
+        rule in
+        Text(rule).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading).padding(
+          .horizontal, 20)
+        Divider()
+      }
+    } else {
+      HStack {
+        Button {
+          clear()
+          s.restart()
+        } label: {
+          Label("重新布阵", systemImage: "arrow.counterclockwise")
+        }.accessibilityIdentifier("flags-again")
+        Spacer()
+        if s.busy {
+          ProgressView()
+        } else {
+          Button("复看本轮") {
+            clear()
+            s.reviewRound()
+          }.disabled(stage.round.isEmpty).accessibilityIdentifier("flags-round")
+        }
+        Button {
+          s.speed = s.speed == 1 ? 2 : 1
+        } label: {
+          Text("\(Int(s.speed))×").mono(16).foregroundStyle(Color.sand)
+        }
+      }.padding(.horizontal, 16).frame(height: 38)
+      HStack {
+        Text(
+          stage.reviewing ? "本轮回看" : "第 \(stage.state["turn"].int) / \(state["max_turns"].int) 步")
+        Spacer()
+        Label("可行军", systemImage: "smallcircle.filled.circle.fill").foregroundStyle(Color.lagoon)
+        Spacer()
+        Label("可进攻", systemImage: "scope").foregroundStyle(.orange)
+      }.font(.caption).padding(.horizontal, 16)
+      records
+    }
+  }
+  func tool(_ icon: String, _ name: String) -> some View {
+    VStack {
+      Image(systemName: icon)
+      Text(name).font(.caption)
+    }.frame(width: 41, height: 44)
+  }
+
+  private var reports: some View {
+    let picked = isPlan ? 1 : tab
+    return VStack(spacing: 0) {
+      HStack(spacing: 16) {
+        ForEach(0..<3, id: \.self) { i in
+          Button {
+            clear()
+            if i == 1 {
+              force = stage.phase == .force
+              s.playing = false
+              stage.pauseAtOpening()
+            } else if tour {
+              stage.skipTour()
+              s.playing = true
+            }
+            tab = i
+          } label: {
+            Text(["AI 思考", "布阵解读", "行军记录"][i]).font(.system(size: 14, weight: .bold)).frame(
+              height: 34
+            )
+            .foregroundStyle(picked == i ? Color.sand : .white)
+            .overlay(alignment: .bottom) {
+              if picked == i { Rectangle().fill(Color.sand).frame(height: 2.5) }
+            }
+          }.disabled(i == 1 && !stage.opening["turn"].exists)
+        }
+        Spacer(minLength: 0)
+        Text(stage.viewer.isEmpty ? "全局明棋" : (FlagMap.names[stage.viewer] ?? "") + "视角")
+          .font(.caption2).foregroundStyle(Color(rgb: 0xc9dcff))
+      }.padding(.horizontal, 14)
+      Divider()
+      if picked == 2 {
+        records
+      } else {
+        let insights = plans
+        let speaker = state["log"][0]["seat"].text
+        let featured =
+          !isPlan && s.seats.contains(speaker) && (stage.viewer.isEmpty || stage.viewer == speaker)
+          && !state["players"][speaker]["report"]["text"].text.isEmpty
+        let seats = featured ? s.seats.filter { $0 != speaker } : s.seats
+        if featured {
+          report(speaker, nil)
+          Divider()
+        }
+        Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+          ForEach(0..<((seats.count + 1) / 2), id: \.self) { row in
+            GridRow(alignment: .top) {
+              ForEach(Array(seats.dropFirst(row * 2).prefix(2)), id: \.self) { seat in
+                report(seat, insights[seat])
+              }
+            }
+            Divider()
+          }
+        }
+      }
+    }
+  }
+
+  private func report(_ seat: String, _ plan: FlagPlan?) -> some View {
+    let p = state["players"][seat]
+    let model = s.model(seat)
+    let canRead = stage.viewer.isEmpty || stage.viewer == seat
+    let text = p["report"]["text"].text
+    let tint = Color(rgb: ArmyPaint(seat).tint)
+    return VStack(alignment: .leading, spacing: 5) {
+      HStack(spacing: 5) {
+        Portrait(model: model).frame(width: 29, height: 40).offset(y: 6).frame(
+          width: 26, height: 26
+        )
+        .background(tint.opacity(0.23)).clipShape(Circle()).overlay(Circle().stroke(tint))
+        Text(Hub.shortName(model)).font(.system(size: 12, weight: .bold)).lineLimit(2)
+          .minimumScaleFactor(0.82)
+        Spacer(minLength: 0)
+        Text(FlagMap.names[seat] ?? "").font(.system(size: 11, weight: .bold)).foregroundStyle(tint)
+      }
+      if isPlan {
+        if let plan {
+          Text(plan.title).bold().foregroundStyle(showForce ? Color(rgb: 0x7eedff) : Color.sand)
+          Text(plan.detail)
+        } else {
+          Text("暗棋视角").foregroundStyle(.secondary)
+        }
+      } else if canRead && !text.isEmpty {
+        Text(text).lineSpacing(2)
+      } else {
+        Text("余子 \(p["count"].int)   ·   战果 \(p["score"].int)").foregroundStyle(
+          Color(rgb: 0xc8dbff))
+      }
+    }
+    .font(.system(size: 12)).padding(.horizontal, 12).padding(.vertical, 8)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(
+      (focused == seat || (!isPlan && stage.landed && stage.move?.seat == seat))
+        ? tint.opacity(0.13) : .clear
+    )
+    .overlay(alignment: .leading) { if isPlan && (seat == "B" || seat == "D") { Divider() } }
+    .contentShape(Rectangle())
+    .onTapGesture {
+      if plan != nil {
+        s.playing = false
+        focused = focused == seat ? "" : seat
+      }
+    }
+  }
+
+  private var records: some View {
+    VStack(spacing: 0) {
+      if state["log"].rows.isEmpty {
+        Text("暂无行军记录").font(.caption).foregroundStyle(.secondary).padding()
+      }
+      ForEach(Array(state["log"].rows.enumerated()), id: \.offset) { _, e in
+        let seat = e["seat"].text
+        let to = e["path"].numbers.last ?? 124
+        let target = FlagMap.names[e["enemy"].text] ?? FlagVision.location(to)
+        let turn = e["turn"].int
+        Button {
+          clear()
+          if s.practice { trace = e } else { s.seek(turn) }
+        } label: {
+          HStack(spacing: 9) {
+            Text(String(format: "%02d", turn)).mono(13)
+            Text(FlagMap.names[seat] ?? "").foregroundStyle(Color(rgb: ArmyPaint(seat).tint)).bold()
+            Image(systemName: "arrow.right")
+            Text(target)
+            Text(e["outcome"].text).foregroundStyle(e["enemy"].text.isEmpty ? .white : Color.sand)
+            Spacer(minLength: 1)
+            if let out = e["out"].keys.first {
+              Text((FlagMap.names[out] ?? "") + "出局")
+            } else if let side = e["reveal"].strings.first {
+              Text((FlagMap.names[side] ?? "") + "亮旗")
+            }
+            Image(systemName: "chevron.right").font(.caption2)
+          }.padding(.horizontal, 15).frame(height: 39).contentShape(Rectangle())
+        }.accessibilityIdentifier("flags-log-\(turn)").disabled(s.busy)
+        Divider()
+      }
+    }.font(.system(size: 13))
+  }
+}

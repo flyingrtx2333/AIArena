@@ -1,0 +1,329 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+};
+	objectVersion = 77;
+	objects = {
+	00000000000000000000AE00 = {
+	isa = PBXFileSystemSynchronizedRootGroup;
+	path = Arena;
+	sourceTree = "<group>";
+};
+	00000000000000000000AE01 = {
+	isa = PBXFileReference;
+	explicitFileType = "wrapper.application";
+	includeInIndex = 0;
+	path = "AIArena.app";
+	sourceTree = "BUILT_PRODUCTS_DIR";
+};
+	00000000000000000000AE02 = {
+	isa = PBXSourcesBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE03 = {
+	isa = PBXFrameworksBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE04 = {
+	isa = PBXResourcesBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE05 = {
+	isa = XCBuildConfiguration;
+	name = Debug;
+	buildSettings = {
+	PRODUCT_NAME = "$(TARGET_NAME)";
+	PRODUCT_BUNDLE_IDENTIFIER = "com.flyingrtx.AIArena";
+	CODE_SIGN_STYLE = Automatic;
+	GENERATE_INFOPLIST_FILE = YES;
+	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+	CURRENT_PROJECT_VERSION = 5;
+	MARKETING_VERSION = "1.0";
+	INFOPLIST_FILE = "Info.plist";
+	ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+	CODE_SIGN_ENTITLEMENTS = "Arena.entitlements";
+};
+};
+	00000000000000000000AE06 = {
+	isa = XCBuildConfiguration;
+	name = Release;
+	buildSettings = {
+	PRODUCT_NAME = "$(TARGET_NAME)";
+	PRODUCT_BUNDLE_IDENTIFIER = "com.flyingrtx.AIArena";
+	CODE_SIGN_STYLE = Automatic;
+	GENERATE_INFOPLIST_FILE = YES;
+	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+	CURRENT_PROJECT_VERSION = 5;
+	MARKETING_VERSION = "1.0";
+	INFOPLIST_FILE = "Info.plist";
+	ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+	CODE_SIGN_ENTITLEMENTS = "Arena.entitlements";
+};
+};
+	00000000000000000000AE07 = {
+	isa = XCConfigurationList;
+	buildConfigurations = (00000000000000000000AE05,00000000000000000000AE06,);
+	defaultConfigurationIsVisible = 0;
+	defaultConfigurationName = Release;
+};
+	00000000000000000000AE08 = {
+	isa = PBXNativeTarget;
+	name = AIArena;
+	productName = AIArena;
+	buildConfigurationList = 00000000000000000000AE07;
+	buildPhases = (00000000000000000000AE02,00000000000000000000AE03,00000000000000000000AE04,);
+	buildRules = ();
+	dependencies = ();
+	fileSystemSynchronizedGroups = (00000000000000000000AE00,);
+	productReference = 00000000000000000000AE01;
+	productType = com.apple.product-type.application;
+};
+	00000000000000000000AE09 = {
+	isa = PBXFileSystemSynchronizedRootGroup;
+	path = ArenaTests;
+	sourceTree = "<group>";
+};
+	00000000000000000000AE0A = {
+	isa = PBXFileReference;
+	explicitFileType = "wrapper.cfbundle";
+	includeInIndex = 0;
+	path = "ArenaTests.xctest";
+	sourceTree = "BUILT_PRODUCTS_DIR";
+};
+	00000000000000000000AE0C = {
+	isa = PBXContainerItemProxy;
+	containerPortal = 00000000000000000000AE0B;
+	proxyType = 1;
+	remoteGlobalIDString = 00000000000000000000AE08;
+	remoteInfo = AIArena;
+};
+	00000000000000000000AE0D = {
+	isa = PBXTargetDependency;
+	target = 00000000000000000000AE08;
+	targetProxy = 00000000000000000000AE0C;
+};
+	00000000000000000000AE0E = {
+	isa = PBXSourcesBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE0F = {
+	isa = PBXFrameworksBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE10 = {
+	isa = PBXResourcesBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE11 = {
+	isa = XCBuildConfiguration;
+	name = Debug;
+	buildSettings = {
+	PRODUCT_NAME = "$(TARGET_NAME)";
+	PRODUCT_BUNDLE_IDENTIFIER = "com.flyingrtx.AIArena.tests";
+	CODE_SIGN_STYLE = Automatic;
+	GENERATE_INFOPLIST_FILE = YES;
+	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+	TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AIArena.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AIArena";
+	BUNDLE_LOADER = "$(TEST_HOST)";
+};
+};
+	00000000000000000000AE12 = {
+	isa = XCBuildConfiguration;
+	name = Release;
+	buildSettings = {
+	PRODUCT_NAME = "$(TARGET_NAME)";
+	PRODUCT_BUNDLE_IDENTIFIER = "com.flyingrtx.AIArena.tests";
+	CODE_SIGN_STYLE = Automatic;
+	GENERATE_INFOPLIST_FILE = YES;
+	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+	TEST_HOST = "$(BUILT_PRODUCTS_DIR)/AIArena.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/AIArena";
+	BUNDLE_LOADER = "$(TEST_HOST)";
+};
+};
+	00000000000000000000AE13 = {
+	isa = XCConfigurationList;
+	buildConfigurations = (00000000000000000000AE11,00000000000000000000AE12,);
+	defaultConfigurationIsVisible = 0;
+	defaultConfigurationName = Release;
+};
+	00000000000000000000AE14 = {
+	isa = PBXNativeTarget;
+	name = ArenaTests;
+	productName = ArenaTests;
+	buildConfigurationList = 00000000000000000000AE13;
+	buildPhases = (00000000000000000000AE0E,00000000000000000000AE0F,00000000000000000000AE10,);
+	buildRules = ();
+	dependencies = (00000000000000000000AE0D,);
+	fileSystemSynchronizedGroups = (00000000000000000000AE09,);
+	productReference = 00000000000000000000AE0A;
+	productType = com.apple.product-type.bundle.unit-test;
+};
+	00000000000000000000AE15 = {
+	isa = PBXFileSystemSynchronizedRootGroup;
+	path = ArenaUITests;
+	sourceTree = "<group>";
+};
+	00000000000000000000AE16 = {
+	isa = PBXFileReference;
+	explicitFileType = "wrapper.cfbundle";
+	includeInIndex = 0;
+	path = "ArenaUITests.xctest";
+	sourceTree = "BUILT_PRODUCTS_DIR";
+};
+	00000000000000000000AE17 = {
+	isa = PBXContainerItemProxy;
+	containerPortal = 00000000000000000000AE0B;
+	proxyType = 1;
+	remoteGlobalIDString = 00000000000000000000AE08;
+	remoteInfo = AIArena;
+};
+	00000000000000000000AE18 = {
+	isa = PBXTargetDependency;
+	target = 00000000000000000000AE08;
+	targetProxy = 00000000000000000000AE17;
+};
+	00000000000000000000AE19 = {
+	isa = PBXSourcesBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE1A = {
+	isa = PBXFrameworksBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE1B = {
+	isa = PBXResourcesBuildPhase;
+	buildActionMask = 2147483647;
+	files = ();
+	runOnlyForDeploymentPostprocessing = 0;
+};
+	00000000000000000000AE1C = {
+	isa = XCBuildConfiguration;
+	name = Debug;
+	buildSettings = {
+	PRODUCT_NAME = "$(TARGET_NAME)";
+	PRODUCT_BUNDLE_IDENTIFIER = "com.flyingrtx.AIArena.uitests";
+	CODE_SIGN_STYLE = Automatic;
+	GENERATE_INFOPLIST_FILE = YES;
+	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+	TEST_TARGET_NAME = AIArena;
+};
+};
+	00000000000000000000AE1D = {
+	isa = XCBuildConfiguration;
+	name = Release;
+	buildSettings = {
+	PRODUCT_NAME = "$(TARGET_NAME)";
+	PRODUCT_BUNDLE_IDENTIFIER = "com.flyingrtx.AIArena.uitests";
+	CODE_SIGN_STYLE = Automatic;
+	GENERATE_INFOPLIST_FILE = YES;
+	LD_RUNPATH_SEARCH_PATHS = ("$(inherited)","@executable_path/Frameworks",);
+	TEST_TARGET_NAME = AIArena;
+};
+};
+	00000000000000000000AE1E = {
+	isa = XCConfigurationList;
+	buildConfigurations = (00000000000000000000AE1C,00000000000000000000AE1D,);
+	defaultConfigurationIsVisible = 0;
+	defaultConfigurationName = Release;
+};
+	00000000000000000000AE1F = {
+	isa = PBXNativeTarget;
+	name = ArenaUITests;
+	productName = ArenaUITests;
+	buildConfigurationList = 00000000000000000000AE1E;
+	buildPhases = (00000000000000000000AE19,00000000000000000000AE1A,00000000000000000000AE1B,);
+	buildRules = ();
+	dependencies = (00000000000000000000AE18,);
+	fileSystemSynchronizedGroups = (00000000000000000000AE15,);
+	productReference = 00000000000000000000AE16;
+	productType = com.apple.product-type.bundle.ui-testing;
+};
+	00000000000000000000AE20 = {
+	isa = PBXGroup;
+	children = (00000000000000000000AE01,00000000000000000000AE0A,00000000000000000000AE16,);
+	name = Products;
+	sourceTree = "<group>";
+};
+	00000000000000000000AE21 = {
+	isa = PBXGroup;
+	children = (00000000000000000000AE00,00000000000000000000AE09,00000000000000000000AE15,00000000000000000000AE20,);
+	sourceTree = "<group>";
+};
+	00000000000000000000AE22 = {
+	isa = XCBuildConfiguration;
+	name = Debug;
+	buildSettings = {
+	SDKROOT = iphoneos;
+	SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+	SWIFT_VERSION = "5.0";
+	TARGETED_DEVICE_FAMILY = 1;
+	IPHONEOS_DEPLOYMENT_TARGET = "17.0";
+	DEVELOPMENT_TEAM = 8BPSC5L74V;
+	CLANG_ENABLE_MODULES = YES;
+	ENABLE_USER_SCRIPT_SANDBOXING = YES;
+	SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+	DEBUG_INFORMATION_FORMAT = dwarf;
+	ENABLE_TESTABILITY = YES;
+	SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+	ONLY_ACTIVE_ARCH = YES;
+};
+};
+	00000000000000000000AE23 = {
+	isa = XCBuildConfiguration;
+	name = Release;
+	buildSettings = {
+	SDKROOT = iphoneos;
+	SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+	SWIFT_VERSION = "5.0";
+	TARGETED_DEVICE_FAMILY = 1;
+	IPHONEOS_DEPLOYMENT_TARGET = "17.0";
+	DEVELOPMENT_TEAM = 8BPSC5L74V;
+	CLANG_ENABLE_MODULES = YES;
+	ENABLE_USER_SCRIPT_SANDBOXING = YES;
+	SWIFT_COMPILATION_MODE = wholemodule;
+	DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+	VALIDATE_PRODUCT = YES;
+};
+};
+	00000000000000000000AE24 = {
+	isa = XCConfigurationList;
+	buildConfigurations = (00000000000000000000AE22,00000000000000000000AE23,);
+	defaultConfigurationIsVisible = 0;
+	defaultConfigurationName = Release;
+};
+	00000000000000000000AE0B = {
+	isa = PBXProject;
+	attributes = {
+	BuildIndependentTargetsInParallel = YES;
+	LastUpgradeCheck = 2710;
+};
+	buildConfigurationList = 00000000000000000000AE24;
+	developmentRegion = "zh-Hans";
+	knownRegions = ("zh-Hans",en,Base,);
+	mainGroup = 00000000000000000000AE21;
+	productRefGroup = 00000000000000000000AE20;
+	projectDirPath = "";
+	projectRoot = "";
+	preferredProjectObjectVersion = 77;
+	targets = (00000000000000000000AE08,00000000000000000000AE14,00000000000000000000AE1F,);
+};
+};
+	rootObject = 00000000000000000000AE0B;
+}

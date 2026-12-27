@@ -1,0 +1,163 @@
+import XCTest
+
+@testable import AIArena
+
+@MainActor final class CouncilTests: XCTestCase {
+  private func stage(
+    _ rows: [[String: Any]], phase: String = "night", index: Int = 1, playing: Bool = true,
+    reveal: Bool = true, sheriff: String = "", events: [[String: Any]] = []
+  ) -> Spectator {
+    let seats = ["A", "B", "C", "D", "E", "F", "G", "H"]
+    let people = Dictionary(
+      uniqueKeysWithValues: seats.map { key in
+        (
+          key,
+          [
+            "alive": true, "role_name": key == "A" ? "狼人" : "村民",
+            "team": key == "A" ? "wolf" : "good",
+          ] as [String: Any]
+        )
+      })
+    let before = Field([
+      "seats": seats, "players": people, "day": 1, "turn": 0, "phase": phase, "sheriff": sheriff,
+    ])
+    let after = Field(["events": events, "state": ["day": 1, "phase": "day_speech"]])
+    let s = Spectator(
+      StageRoute(game: .mafia), Library(defaults: UserDefaults(suiteName: UUID().uuidString)!))
+    s.frame = before
+    s.reveal = reveal
+    s.position = index
+    s.journal = rows.map { Field($0.merging(["turn": 1]) { v, _ in v }) }
+    s.nodes = CouncilNode.timeline(s.journal, 1, reveal: reveal)
+    s.director.load(
+      log: s.journal, nodes: s.nodes, index: index, before: before, after: after, reveal: reveal,
+      playing: playing)
+    return s
+  }
+
+  func testNightSequenceAndRedaction() {
+    let rows: [[String: Any]] = [
+      ["type": "wolf_chat", "seat": "A", "target": "C", "text": "提议刀 C"],
+      ["type": "wolf_chat", "seat": "H", "target": "D", "text": "决定刀 D"],
+      ["type": "seer", "seat": "B", "target": "A", "text": "查验 A → 狼人"],
+      ["type": "witch", "seat": "F", "target": "", "text": "未使用药水"],
+      ["type": "death", "target": "D"],
+    ]
+    XCTAssertEqual(stage(rows).director.beat.kind, .proposal)
+    XCTAssertEqual(stage(rows, index: 2).director.beat.kind, .wolf)
+    XCTAssertEqual(stage(rows, index: 4).director.beat.kind, .hold)
+    let s = stage(rows, index: 3)
+    let d = s.director
+    XCTAssertEqual(d.beat.kind, .seer)
+    XCTAssertEqual(d.cutoff, 2)
+    XCTAssertEqual(CouncilScene(s).result, "")
+    XCTAssertEqual(CouncilScene(s).narration, "")
+    XCTAssertNil(d.advance(seconds: d.beat.cueTime - 0.01))
+    XCTAssertEqual(d.advance(seconds: 0.02), "bell")
+    XCTAssertEqual(CouncilScene(s).result, "狼人")
+    XCTAssertEqual(s.lines.count, 3)
+    XCTAssertNil(d.advance(seconds: 0.1))
+    d.replay()
+    XCTAssertEqual(CouncilScene(s).result, "")
+    XCTAssertEqual(d.cutoff, 2)
+    let hidden = stage(rows, reveal: false)
+    XCTAssertEqual(hidden.nodes.count, 2)
+    XCTAssertEqual(hidden.director.beat.kind, .dawn)
+    XCTAssertTrue(CouncilScene(hidden).people.allSatisfy { $0.role.isEmpty && $0.alive })
+    XCTAssertEqual(hidden.director.advance(seconds: 2), "knell")
+    XCTAssertEqual(hidden.lines.count, 1)
+    XCTAssertFalse(hidden.councilAlive("D"))
+    XCTAssertTrue(hidden.councilAlive("C"))
+  }
+  func testLegacyNightResolvesOnlyRecordedVictim() {
+    let rows = [
+      ["type": "wolf_chat", "seat": "A", "target": "E", "text": "提议刀 E"],
+      ["type": "wolf_chat", "seat": "B", "target": "C", "text": "提议刀 C"],
+    ]
+    let s = stage(rows, index: 2, events: [["type": "death", "cause": "狼刀", "seat": "E"]])
+    let d = s.director
+    XCTAssertEqual(d.beat.kind, .proposal)
+    XCTAssertEqual(d.beat.target, "C")
+    XCTAssertEqual(d.advance(seconds: 1.3), "pulse")
+    XCTAssertNil(d.advance(seconds: 1.3))
+    XCTAssertEqual(d.beat.kind, .wolf)
+    XCTAssertEqual(d.beat.source, "A")
+    XCTAssertEqual(d.beat.target, "E")
+    XCTAssertTrue(s.councilAlive("E"))
+    XCTAssertEqual(stage(rows, index: 2, playing: false).director.beat.kind, .proposal)
+  }
+  func testTallyComesBeforeLastWords() {
+    let s = stage(
+      [
+        ["type": "vote", "seat": "A", "target": "D", "weight": 1.5],
+        ["type": "vote", "seat": "B", "target": "D"],
+        ["type": "death", "target": "D"],
+        ["type": "farewell", "seat": "D", "text": "这是遗言"],
+      ], phase: "day_vote", index: 3, sheriff: "A")
+    let d = s.director
+    XCTAssertEqual(d.beat.kind, .tally)
+    XCTAssertTrue(s.councilAlive("D"))
+    XCTAssertEqual(CouncilScene(s).total("D"), 2.5)
+    XCTAssertEqual(d.advance(seconds: 1.5), "gavel")
+    XCTAssertFalse(s.councilAlive("D"))
+    XCTAssertEqual(d.cutoff, 3)
+    XCTAssertNil(d.advance(seconds: 2))
+    XCTAssertEqual(d.beat.kind, .farewell)
+    XCTAssertEqual(CouncilScene(s).narration, "")
+    XCTAssertEqual(d.advance(seconds: 1), "knell")
+    XCTAssertEqual(CouncilScene(s).narration, "这是遗言")
+  }
+  func testPotionAndHunterTargets() {
+    for (action, kind) in [("witch_save", CouncilBeat.Kind.heal), ("witch_poison", .poison)] {
+      let s = stage(
+        [["type": "witch", "seat": "A", "target": "H"]],
+        events: [["type": action, "seat": "A", "target": "H"]])
+      XCTAssertEqual(s.director.beat.kind, kind)
+      XCTAssertEqual(s.director.beat.target, "H")
+    }
+    let s = stage([
+      ["type": "death", "target": "A,D"], ["type": "hunter", "seat": "D", "target": "G"],
+    ])
+    let d = s.director
+    XCTAssertEqual(d.beat.kind, .dawn)
+    XCTAssertEqual(d.advance(seconds: 2), "knell")
+    XCTAssertEqual(CouncilScene(s).people.filter(\.alive).count, 6)
+    XCTAssertNil(d.advance(seconds: 2))
+    XCTAssertEqual(d.beat.kind, .hunter)
+    XCTAssertTrue(s.councilAlive("G"))
+    XCTAssertEqual(d.advance(seconds: 2), "rifle")
+    XCTAssertFalse(s.councilAlive("G"))
+  }
+  func testCameraContinuityAndWideMode() {
+    let s = stage(
+      [["type": "wolf_chat", "seat": "F", "target": "D", "text": "决定刀 D"]], playing: false)
+    let scene = CouncilScene(s)
+    XCTAssertTrue(scene.landed)
+    s.director.resume()
+    XCTAssertFalse(s.director.landed)
+    XCTAssertEqual(s.director.progress, 0)
+    XCTAssertNil(s.director.advance(seconds: 0.8))
+    let paused = s.director.progress
+    s.director.resume()
+    XCTAssertEqual(s.director.progress, paused)
+    for step in 0...100 {
+      let progress = Double(step) / 100
+      let shot = CouncilShot(scene: scene, progress: progress, auto: true, reduce: false)
+      let at = shot.screen(shot.origin!)
+      XCTAssertTrue((0...1000).contains(at.x) && (0...1000).contains(at.y))
+      if progress < scene.beat.hit || step == 100 {
+        XCTAssertEqual(shot.focus, 0, accuracy: 0.0001)
+      }
+      if step == 74 { XCTAssertGreaterThan(shot.focus, 0.95) }
+      XCTAssertEqual(
+        CouncilShot(scene: scene, progress: progress, auto: false, reduce: false).scale, 1)
+      XCTAssertEqual(
+        CouncilShot(scene: scene, progress: progress, auto: true, reduce: true).scale, 1)
+    }
+    for type in ["speech", "vote", "election_vote", "wolf_chat"] {
+      let cue = stage([["type": type, "seat": "B", "target": "C", "text": "提议刀 C"]]).director.beat
+      XCTAssertFalse(cue.focus)
+    }
+    XCTAssertNotNil(UIImage(named: "council-sigils.webp"))
+  }
+}

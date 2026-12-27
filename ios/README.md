@@ -1,0 +1,79 @@
+# 智核竞技场 · iPhone
+
+最低 iOS 17，使用 SwiftUI、Canvas、SpriteKit、AVKit、AVFoundation 和 URLSession。打开 [AIArena.xcodeproj](AIArena.xcodeproj)，选 AIArena scheme。开发时使用有权限的 Apple 团队签名。工程的 Bundle ID 为 `com.flyingrtx.AIArena`。
+
+## 本版范围
+
+- 钢铁防线的公开观赛、已结算回合回放、倍速、逐步播放、击毁跳转、前后台切换与横屏。画面根据存档中的运动采样插值，胜负直接读取服务端数据。
+- [大厅](Arena/Lobby.swift)用 SwiftUI 实现。左右滑动场景或点游戏栏切换，右上角四格图标打开全部游戏。全站和分游戏榜单、最近完赛回放、集锦取自[公开大厅](https://arena.flyingrtx.com/api/hub/summary)。站点的最近对局每个游戏最多 12 场，钢铁防线另从其状态接口获取完整列表。
+- [游戏目录](Arena/Catalog.swift)和[观赛控制](Arena/Theater.swift)只路由到本机 Swift 视图。官网 HTTPS 链接用于分享与接收系统跳转。运行时不加载 HTML、不执行脚本，也没有浏览器兜底。站主专用的巅峰格斗和未上线的国际象棋未纳入游客目录。
+- [对局接口](Arena/Spectator.swift)读取公开 JSON，按游戏、局号、开局时间和回合缓存。集锦通过 [FilmStream](Arena/FilmStream.swift) 分段读取 MP4，交给系统播放器。短期媒体地址和军棋会话只在内存里使用。收藏和续看沿用前两版的本机键。
+- [暗影议会](Arena/Council.swift)以原节点保存进度，第 6 局含开局共 58 个节点。[回放时序](Arena/CouncilDirector.swift)把一个节点内的多个事件依次播放，例如先计票、再放逐、最后才轮到遗言。行动前使用上阶段的座次和状态，生死、验人结果与实录在相应事件生效时更新。公开视角剔除秘密行动。
+- [圆桌镜头](Arena/CouncilStage.swift)与[技能动画](Arena/CouncilEffects.swift)共用坐标，先交代行动人和目标，再对关键动作推近、拉回。点摄像机可固定全景，4 倍速和系统“减弱动态效果”也会关闭推镜。点下方回转箭头重播当前节点，点人物可暂停查看历史。拖动进度条后显示动作结果，点播放从本段开头开始。播放中暂停则保留当前画面。
+- [四国军棋](Arena/Flags.swift)支持观战和试玩。棋盘、四军角标、站点、行营、大本营与棋子均用 [SwiftUI 和 Core Graphics](Arena/FlagBoard.swift) 绘制。按头像在全局明棋和单军视角间切换，布阵解读可查看开局雷区、军旗与主力分布，点一军的解读即可高亮该军。AI 思考与行军记录随落子更新。
+- [行军时序](Arena/FlagDirector.swift)使用服务端给出的完整路径，按距离插值并沿四条二次曲线拐弯。行军时保持上一步的余子数和战报，落点再显示结算帧。短途走子、长途铁路、入营、攻克、失利、同级对消、炸弹、地雷、排雷、亮旗、夺旗和胜负使用[原生特效](Arena/FlagEffects.swift)与分段音效。隐藏兵种按可见信息选择特效。系统“减弱动态效果”保留路线和战果，关闭飞行、爆炸粒子和翻棋。
+- 观赛可暂停、变速、逐步播放和重播当前一步。第 2 局的 90 个公开局面收录在 [junqi-2.json](Arena/Resources/junqi-2.json)，可离线观看。只有局号、开局时间和步数一致的完赛记录才会使用本机样本。试玩可换阵、交换棋子、保存与载入阵型、出征、走棋。合法落点和胜负来自服务器。“复看本轮”重放内存中已结算的回合，不再发送行棋请求。
+- [泡岛突围](Arena/Splash.swift)支持观看和本机试玩。对战、连锁爆破、护盾、涨潮和寻路在 [SplashEngine](Arena/SplashEngine.swift) 中运行，无需服务器开局。点击方向或放泡执行一步，中间按钮原地等待，下方播放键自动推进。
+- [星海博弈](Arena/Galaxy.swift)投影真实星系与舰船，提供旋转、缩放、星系详情和战报。[方块观赛](Arena/Blocks.swift)绘制存档中的棋盘、分数和队列。
+- [海湾大富翁](Arena/Bay.swift)从试玩接口读取路线、交易和 AI 回合。[天道争锋](Arena/Ascension.swift)提供演示、角色、秘境、榜单与日志。两者用原项目预渲染的无人物布景加原生交互层，包含海湾平移缩放、天道俯瞰切换。尚未还原官网自由三维镜头、完整战斗特效和全部辅助面板。场内部分文字仅有中文。
+- [线上接口](https://arena.flyingrtx.com/api/games/tank/status)仅进行访客读取。钢铁防线内含第 13、14、19 局，可在无网冷启动时观看。除上述四场样本外，其他比赛需要网络。观看不会触发开局、模型计费或修改网页播放位置。
+- 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 对应 [apple-app-site-association](apple-app-site-association)，仅包括钢铁防线的中英文路径。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
+- 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出天道、海湾的布景、角色和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。集锦封面来自 `public/highlights`。
+
+## 验证
+
+从仓库根目录运行。替换为本机可用模拟器，首次启动时等待模拟器就绪。
+
+```sh
+xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
+  -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -derivedDataPath "$PWD/build/ios-tests" -parallel-testing-enabled NO
+```
+
+[单元测试](ArenaTests/ArenaTests.swift) 遍历 91 个样本帧并核对终局和击毁回合，还覆盖链接解析、乱序跳转、收藏和进度。[界面测试](ArenaUITests/ReplayTests.swift) 通过指定应用打开链接，核对决胜回合、续看、四人局横屏和全屏绘制。系统从其他应用分发通用链接的行为还需独立真机验证。
+
+[目录测试](ArenaTests/CatalogTests.swift)检查资源、路径、战绩和相同局号的进度隔离。[联网测试](ArenaUITests/ArcadeTests.swift)使用当前公开赛事，覆盖搜索、所有非坦克入口的原生视图检查、回放步进、隐藏身份、军棋布阵走子、泡岛操作、海湾选路和集锦章节跳转。[原生规则测试](ArenaTests/NativeTests.swift) 用种子 274201 与官网电脑策略对照 80 回合，并检查棋盘约束和秘密事件过滤。仅跑离线测试可在上面的命令后加 `-skip-testing:ArenaUITests/ArcadeTests`。
+
+[样本导出工具](Tools/pack_replays.py) 以只读方式读取指定的钢铁防线数据库，重写三场精选数据。运行前确认局号对应已发布且可以分发的比赛。只提取画面和公开发言所需字段，不打包调用记录、原始数据库或账号文件。角色图、音效和图标来自本项目。
+
+[狼人杀测试](ArenaTests/CouncilTests.swift)覆盖旧局狼刀的结算、落点与实录同步、公开视角、双死与猎人开枪、警长加权票和镜头边界。联网回归使用第 5 局检查双药、横屏，第 6 局检查袭击、查验、破晓、发言、全景、重播、拖动定位及放逐与遗言顺序。
+
+[军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
+
+## TestFlight 1.0 (5)
+
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发四国军棋回放与试玩更新。交付编号 `4c3cd255-59a9-4d30-8270-10514c1cc625`，Apple 回读 `BUILD-STATUS: VALID`、`INTERNAL_ONLY` 和 `IN_BETA_TESTING`。测试组和中英文说明已核对。
+
+- 交付目录为 `build/TestFlight-1.0-5/`。Apple 收到 26,051,459 字节，大小和 MD5 与本地签名 IPA 一致。归档前后 134 个工程文件、源文件与资源的校验值一致。详见 `receipt.json`、`source-sha256.json`、`testflight.json` 和 `native-audit.json`。
+- iOS 26.5 的 iPhone 17 模拟器最终通过 21 项单元测试和 6 项界面测试，iPhone SE 第三代模拟器另通过 4 项军棋界面测试。第 2 局 89 步按 5 个视角和 4 档速度完成 1,780 次时序校验。详见 `phone-tests.json`、`compact-tests.json` 和 `series-check.json`。
+- 早一轮回归期间官网曾短暂返回 404。该轮未通过的试玩复看、狼人杀和集锦测试均已在最终版本复测通过。两段模拟器静音录屏为 `Four-Flags-Replay.mp4` 和 `Four-Flags-Victory.mp4`，网页与原生对照图在 `screenshots/`。未在实体设备验收，未提交 App Store 审核。
+
+## TestFlight 1.0 (4)
+
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发暗影议会回放更新。交付编号 `d9a3ab00-2fdc-4c9c-93c7-2d1f43414593`，Apple 回读 `BUILD-STATUS: VALID`、`IN_BETA_TESTING` 和 `INTERNAL_ONLY`。测试组和中英文说明已核对。
+
+- 交付目录为 `build/TestFlight-1.0-4/`。Apple 收到 25,513,948 字节，大小及校验值与本地签名包一致。归档前后 118 个文件的校验值一致。详见 `receipt.json`、`testflight.json`、`source-sha256.json` 和 `native-audit.json`。
+- iOS 26.5 的 iPhone 17 模拟器通过 15 项单元测试与 16 项界面测试，iPhone SE 第三代模拟器另通过 4 项狼人杀专项测试。详见 `phone-tests.json`、`compact-tests.json` 和 `screenshots/`。第 6 局静音录屏见 `Council-Replay.mp4`、`Council-Voting.mp4`。
+- 猎人开枪和警长加权票由单元测试覆盖。未在实体设备或真实 12 人局验收，未提交 App Store 审核。
+
+## TestFlight 1.0 (3)
+
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发原生版。交付编号 `eb77e834-c0cc-4754-9d33-e79be8534d30`，Apple 状态 `VALID`、`IN_BETA_TESTING`，范围 `INTERNAL_ONLY`。已回读测试组和中英文说明。Apple 记录的 24,879,411 字节和校验值与本地签名 IPA 一致。
+
+- 发布目录为 `build/TestFlight-1.0-3/`。其中 `source-sha256.json` 校验 113 个工程、源文件和资源，`native-audit.json` 记录二进制依赖与网页资源检查。签名包没有 HTML、CSS、JavaScript、WebAssembly 文件，主程序未链接 WebKit、SafariServices 或 JavaScriptCore。
+- iOS 26.5 模拟器上，iPhone 17 通过 10 项单元测试与 13 项界面测试，iPhone SE 第三代另通过 7 项专项检查。详见 `phone-tests.json`、`compact-tests.json`、`screenshots/` 和 `screenshots/SE/`。官网旧版内嵌页面与新版原生界面对照在本地 `output/pdf/AIArena-iOS-1.0-3.pdf`。
+- 本次未在实体设备安装，未验收真实直播、系统通用链接跨应用分发或真机能耗。当前状态为内部测试，未提交 App Store 审核。
+
+## TestFlight 1.0 (2)
+
+2026-12-26 已向 [TestFlight 内部组](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) `flyingrtx` 分发八款游戏的版本。交付编号 `59786287-8ca5-40fd-9a98-e254aec78fed`，`BUILD-STATUS: VALID`，`IN_BETA_TESTING`。已回读中英文说明及测试组关联。Apple 收到 6,906,879 字节，大小和 MD5 与本地 IPA 一致。
+
+发布目录为 `build/TestFlight-1.0-2/`。其中 `screenshots/` 为界面测试截图，`receipt.json`、`testflight.json` 和 `source-sha256.json` 记录交付、分发和源码信息。iPhone 17 模拟器通过 7 项单元测试、13 项界面测试。iPhone SE 第三代模拟器通过 4 项专项复测，覆盖大厅、搜索、军棋回放、确认出征和泡岛放泡。本构建尚未通过 TestFlight 在实体手机上验收。
+
+## TestFlight 1.0 (1)
+
+2026-12-26 发布到 [App Store Connect](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios)。分发范围为内部测试，组名 `flyingrtx`，中英文测试说明已回读。Apple 处理状态为 `VALID`，内部状态为 `IN_BETA_TESTING`。交付编号为 `32d4a20d-6552-4aad-928d-46314a93f9cc`。
+
+本地发布目录为 `build/TestFlight-1.0-1/`，含归档、IPA、源文件摘要、截图、`receipt.json` 和 `testflight.json`。Apple 记录的 IPA 为 5,392,887 字节，与本地包大小和 MD5 一致。此构建使用内部测试专用导出设置。
+
+iPhone 17、iPhone SE（第 3 代）模拟器最终各通过 4 项单元测试和 2 项界面测试。小屏有一次全屏按钮测试超时，单项和整套复测均通过。iPhone 16 Pro Max 已安装并启动开发包，已确认进程运行。通过 TestFlight 安装、跨应用链接跳转与进行中比赛仍待真机验收。结果见发布目录的 `phone-tests.json`、`compact-tests.json` 和 `device-launch.json`。

@@ -1,0 +1,595 @@
+import SwiftUI
+
+extension Color {
+  static let ink = Color.black
+  static let panel = Color(white: 0.068)
+  static let ice = Color(red: 0.38, green: 0.90, blue: 1)
+  static let dim = Color(red: 0.70, green: 0.70, blue: 0.75)
+  static func seat(_ s: String) -> Color { Color(uiColor: Team.color(s)) }
+}
+
+extension View {
+  func plate(_ radius: CGFloat = 20) -> some View {
+    background(Color.panel, in: RoundedRectangle(cornerRadius: radius))
+      .overlay(RoundedRectangle(cornerRadius: radius).stroke(.white.opacity(0.07)))
+  }
+  func mono(_ size: CGFloat = 12) -> some View {
+    font(.system(size: size, weight: .bold, design: .monospaced))
+  }
+}
+
+enum Cast {
+  static let types = [
+    "gpt": "openai", "deepseek": "deepseek", "glm": "zhipu", "gemini": "gemini",
+    "doubao": "doubao", "hunyuan": "hunyuan", "nvidia": "nvidia",
+    "openai": "openai", "hy4": "hunyuan", "nemotron": "nvidia", "kimi": "kimi", "grok": "grok",
+    "claude": "claude", "qwen": "qwen", "minimax": "minimax", "mistral": "mistral",
+    "stepfun": "stepfun", "meta": "meta", "cohere": "cohere", "baichuan": "baichuan",
+    "zhipu": "zhipu",
+  ]
+  static let cache = NSCache<NSString, UIImage>()
+  static func portrait(_ model: String, _ pose: Int) -> UIImage? {
+    guard let brand = types.first(where: { model.lowercased().contains($0.key) })?.value else {
+      return nil
+    }
+    let key = "\(brand)-\(pose)" as NSString
+    if let image = cache.object(forKey: key) { return image }
+    guard let path = Bundle.main.path(forResource: brand, ofType: "webp"),
+      let sheet = UIImage(contentsOfFile: path)?.cgImage
+    else { return nil }
+    let w = sheet.width / 3
+    let h = sheet.height / 2
+    let rect = CGRect(x: (pose % 3) * w + 8, y: (pose / 3) * h + 4, width: w - 16, height: h - 8)
+    guard let tile = sheet.cropping(to: rect) else { return nil }
+    let image = UIImage(cgImage: tile)
+    cache.setObject(image, forKey: key)
+    return image
+  }
+}
+
+struct Portrait: View {
+  let model: String
+  var pose = 0
+  var flip = false
+  var body: some View {
+    if let image = Cast.portrait(model, pose) {
+      Image(uiImage: image).resizable().scaledToFit().scaleEffect(x: flip ? -1 : 1, y: 1)
+    } else {
+      Image(systemName: "cpu.fill").resizable().scaledToFit().padding(9).foregroundStyle(.white)
+    }
+  }
+}
+
+struct Face: View {
+  let match: Match
+  let seat: String
+  var size: CGFloat = 44
+  var pose = 0
+  var body: some View {
+    Portrait(model: match.model(seat), pose: pose)
+      .frame(width: size * 1.08, height: size * 1.62)
+      .offset(y: size * 0.32)
+      .frame(width: size, height: size)
+      .background(Color.seat(seat).opacity(0.23))
+      .clipShape(Circle())
+      .overlay(Circle().stroke(Color.seat(seat).opacity(0.7), lineWidth: 1.5))
+  }
+}
+
+struct Bookmark: View {
+  let library: Library
+  let match: Match
+  var body: some View {
+    let marked = library.bookmarks.contains(match.key)
+    Button {
+      library.toggle(match)
+    } label: {
+      Image(systemName: marked ? "bookmark.fill" : "bookmark")
+        .font(.system(size: 17, weight: .semibold)).foregroundStyle(marked ? Color.ice : .dim)
+        .frame(width: 44, height: 44)
+    }
+    .accessibilityLabel(marked ? tr("取消收藏", "Remove bookmark") : tr("收藏", "Bookmark"))
+    .accessibilityIdentifier("save-\(match.id)")
+  }
+}
+
+struct Artwork: View {
+  let name: String
+  var ext = "webp"
+  var body: some View {
+    if let image = UIImage(named: name + "." + ext) {
+      Image(uiImage: image).resizable().scaledToFit().accessibilityHidden(true)
+    }
+  }
+}
+
+struct GameIcon: View {
+  let game: Game
+  var body: some View {
+    Artwork(name: "icon-" + game.id, ext: "png").frame(width: 23, height: 23)
+  }
+}
+
+struct GameDock: View {
+  let games: [Game]
+  let selected: Game?
+  var includeAll = true
+  var change: (Game?) -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  var body: some View {
+    ScrollViewReader { reader in
+      ScrollView(.horizontal) {
+        HStack(spacing: 0) {
+          if includeAll { item(nil) }
+          ForEach(games) { game in item(game) }
+        }.padding(4)
+      }
+      .scrollIndicators(.hidden)
+      .background(Color.panel, in: Capsule())
+      .clipShape(Capsule())
+      .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 0.8))
+      .onChange(of: selected, initial: true) { old, game in
+        withAnimation(reduce || old == game ? nil : .easeOut(duration: 0.23)) {
+          reader.scrollTo(game?.id ?? "all", anchor: .center)
+        }
+      }
+    }
+  }
+  private func item(_ game: Game?) -> some View {
+    let active = selected == game
+    let id = game?.id ?? "all"
+    let name = game == .mafia ? tr("狼人杀", "Werewolf") : game?.title ?? tr("全部", "All")
+    return Button {
+      change(game)
+    } label: {
+      Text(name).font(.system(size: 14, weight: active ? .bold : .medium))
+        .foregroundStyle(active ? Color.black : .white)
+        .fixedSize().padding(.horizontal, 15).frame(height: 37)
+        .background(active ? Color(white: 0.97) : .clear, in: Capsule())
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).id(id)
+      .accessibilityIdentifier("game-" + id)
+      .accessibilityAddTraits(active ? .isSelected : [])
+  }
+}
+
+struct GameStage: View {
+  let library: Library
+  let showRanks: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  private var game: Game { library.selection }
+  private var row: Replay? { library.feature(game) }
+  private var live: Bool { library.isLive(game) }
+  private var position: Int {
+    guard let r = row, let n = library.progress[r.key], !live,
+      game == .mafia || n < r.turns
+    else { return 0 }
+    return n
+  }
+  private var action: String {
+    if live { return tr("观看直播", "Watch live") }
+    if position > 0 { return tr("继续观看", "Resume") }
+    if row != nil { return tr("观看回放", "Watch replay") }
+    if game == .tiandao { return tr("观看演示", "Watch demo") }
+    return tr("进入游戏", "Enter game")
+  }
+  private var state: String {
+    if live { return tr("直播中", "LIVE") }
+    if let row {
+      if position > 0 {
+        return game == .mafia
+          ? tr("节点 \(position)", "Node \(position)") : "\(position) / \(row.turns)"
+      }
+      return tr("完赛 #\(row.id)", "Match #\(row.id)")
+    }
+    return game == .tiandao ? tr("演示", "Demo") : tr("可试玩", "Practice")
+  }
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      GameDock(games: library.hub.games, selected: game, includeAll: false) { item in
+        if let item { library.select(item) }
+      }
+      ZStack {
+        Artwork(name: "stage-" + game.id).id(game).transition(.opacity)
+      }.frame(maxWidth: .infinity).aspectRatio(540 / 268, contentMode: .fit)
+        .padding(.horizontal, -20).contentShape(Rectangle())
+        .gesture(
+          DragGesture(minimumDistance: 26).onEnded { drag in
+            let list = library.hub.games
+            guard abs(drag.translation.width) > abs(drag.translation.height) * 1.4,
+              let index = list.firstIndex(of: game)
+            else { return }
+            library.select(
+              list[(index + (drag.translation.width < 0 ? 1 : -1) + list.count) % list.count])
+          }
+        )
+        .animation(reduce ? nil : .easeInOut(duration: 0.27), value: game)
+      HStack {
+        Text(game.title).font(.system(size: 25, weight: .bold)).lineLimit(1).minimumScaleFactor(
+          0.72)
+        Spacer()
+        if let count = library.hub.live?[game.id]?.matches, count > 0, !library.hubOffline {
+          Text(tr("\(count) 场", "\(count) matches")).font(.subheadline).foregroundStyle(Color.dim)
+        }
+      }.padding(.top, 4)
+      HStack(spacing: 8) {
+        if live { Circle().fill(.green).frame(width: 7, height: 7) }
+        Text(state)
+        Text("·")
+        Text(game.info)
+      }.font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1).minimumScaleFactor(0.76)
+        .padding(.top, 6).padding(.bottom, 10)
+      HStack(spacing: 12) {
+        Button(action: showRanks) {
+          Text(tr("查看战绩", "Stats")).frame(minHeight: 44)
+        }.accessibilityIdentifier("game-ranks")
+        if game.practice && (row != nil || live) {
+          Button {
+            library.launch(game, practice: true)
+          } label: {
+            Text(tr("亲自上场", "Play")).foregroundStyle(Color.ice).frame(minHeight: 44)
+          }.accessibilityIdentifier("practice-" + game.id)
+        }
+        Spacer(minLength: 0)
+        Button {
+          library.launch(game, replay: row, practice: game.practice && !live && row == nil)
+        } label: {
+          HStack(spacing: 8) {
+            Text(action)
+            Image(systemName: "arrow.up.right").font(.system(size: 15, weight: .medium))
+          }.fontWeight(.bold).fixedSize().foregroundStyle(.black).padding(.horizontal, 17).frame(
+            height: 46
+          )
+          .background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: 11))
+        }.accessibilityLabel("\(action) · \(game.title) · \(state)")
+          .accessibilityIdentifier("featured")
+          .layoutPriority(1)
+      }.font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).buttonStyle(
+        .plain)
+    }
+  }
+}
+
+struct MovieRow: View {
+  let item: Highlight
+  let open: () -> Void
+  var body: some View {
+    Button(action: open) {
+      HStack(spacing: 13) {
+        Artwork(name: item.cover).aspectRatio(16 / 9, contentMode: .fit)
+          .clipShape(RoundedRectangle(cornerRadius: 10))
+          .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: 7) {
+          Text("\(item.game)  ·  \(item.episode)").font(.caption).foregroundStyle(Color.dim)
+          Text(item.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .multilineTextAlignment(.leading)
+          HStack(spacing: 7) {
+            Image(systemName: "play.fill").font(.system(size: 9)).frame(width: 22, height: 22)
+              .background(Color(white: 0.14), in: Circle())
+            Text(String(format: "%02d:%02d", item.duration / 60, item.duration % 60))
+              .monospacedDigit().font(.caption).foregroundStyle(Color.dim)
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+      }.frame(maxWidth: .infinity).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityIdentifier("film-" + item.id)
+  }
+}
+
+struct ReplayList: View {
+  let library: Library
+  let rows: [Replay]
+  var body: some View {
+    LazyVStack(spacing: 0) {
+      ForEach(rows, id: \.key) { row in
+        if let game = row.kind {
+          HStack(spacing: 0) {
+            Button {
+              library.launch(game, replay: row)
+            } label: {
+              HStack(spacing: 12) {
+                GameIcon(game: game)
+                VStack(alignment: .leading, spacing: 5) {
+                  HStack(spacing: 7) {
+                    Text(game.title).font(.system(size: 15, weight: .semibold))
+                    Text("#\(row.id)").mono().foregroundStyle(Color.dim)
+                    if game == .tank && ArenaAPI.samples.contains(where: { $0.key == row.key }) {
+                      Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(
+                        Color.ice)
+                    }
+                  }
+                  Text(
+                    row.players.count == 2
+                      ? row.players.map(Hub.label).joined(separator: "  vs  ")
+                      : tr("\(row.players.count) 人局", "\(row.players.count) players")
+                        + "  ·  \(row.turns) \(game.unit)"
+                  )
+                  .lineLimit(1).font(.caption).foregroundStyle(Color.dim)
+                }
+                Spacer(minLength: 2)
+                if game == .tank && library.liveID == row.id {
+                  Text(tr("直播", "Live")).font(.caption).foregroundStyle(.green)
+                } else {
+                  Text(
+                    Date(timeIntervalSince1970: TimeInterval(row.created)),
+                    format: .dateTime.month(.twoDigits).day(.twoDigits)
+                  )
+                  .font(.caption.monospacedDigit()).foregroundStyle(Color.dim)
+                }
+                Image(systemName: "play.fill").font(.caption)
+              }.padding(.vertical, 14).contentShape(Rectangle())
+            }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
+            Button {
+              library.toggle(row)
+            } label: {
+              let on = library.bookmarks.contains(row.key)
+              Image(systemName: on ? "bookmark.fill" : "bookmark")
+                .foregroundStyle(on ? Color.ice : .dim).frame(width: 44, height: 48)
+            }.accessibilityLabel(
+              library.bookmarks.contains(row.key) ? tr("取消收藏", "Unsave") : tr("收藏", "Bookmark"))
+          }.buttonStyle(.plain)
+          if row.key != rows.last?.key { Divider() }
+        }
+      }
+    }
+  }
+}
+
+struct Lobby: View {
+  @Bindable var library: Library
+  @State private var query = ""
+  @State private var filter: Game?
+  @State private var ranking: Game?
+  @State private var savedOnly = true
+  @State private var confirm = false
+  @State private var picker = false
+  @FocusState private var searching: Bool
+
+  private func page<Content: View>(@ViewBuilder body: () -> Content) -> some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) { body() }
+        .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 24)
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+    }.scrollDismissesKeyboard(.interactively)
+      .refreshable { await library.refresh() }.background(Color.ink.ignoresSafeArea())
+  }
+
+  private func title(_ text: String) -> some View {
+    Text(text).font(.system(size: 26, weight: .bold)).padding(.top, 10)
+  }
+  private var header: some View {
+    HStack(spacing: 0) {
+      Artwork(name: "wordmark", ext: "png").frame(width: 124, height: 30)
+        .accessibilityElement().accessibilityLabel("AI Arena")
+      Spacer(minLength: 0)
+      if library.hubOffline || library.offline {
+        Button {
+          Task { await library.refresh() }
+        } label: {
+          Image(systemName: "wifi.exclamationmark").foregroundStyle(.yellow).frame(
+            width: 40, height: 44)
+        }.accessibilityLabel(tr("重试连接", "Retry"))
+      }
+      Button {
+        query = ""
+        filter = nil
+        library.screen = 1
+        searching = true
+      } label: {
+        Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+      }
+      .accessibilityLabel(tr("搜索", "Search"))
+      Button {
+        ranking = nil
+        library.screen = 2
+      } label: {
+        Image(systemName: "trophy").frame(width: 44, height: 44)
+      }
+      .accessibilityLabel(tr("总排行榜", "Overall standings"))
+      Button {
+        picker = true
+      } label: {
+        Image(systemName: "square.grid.2x2").frame(width: 42, height: 44)
+      }.accessibilityLabel(tr("全部游戏", "All games")).accessibilityIdentifier("all-games")
+    }.font(.system(size: 18, weight: .medium)).buttonStyle(.plain).padding(.trailing, -9).padding(
+      .bottom, -10)
+  }
+
+  private var home: some View {
+    page {
+      header
+      GameStage(library: library) {
+        ranking = library.selection
+        library.screen = 2
+      }
+      Divider()
+      let films = library.hub.films.filter(\.supported)
+      if !films.isEmpty {
+        Text(tr("精彩集锦", "Highlights")).font(.system(size: 19, weight: .semibold))
+        ForEach(films) { item in
+          MovieRow(item: item) { library.stage = StageRoute(movie: item) }
+        }
+        Divider().padding(.top, 4)
+      }
+      Button {
+        filter = nil
+        query = ""
+        library.screen = 1
+      } label: {
+        HStack {
+          Text(tr("最近对局", "Recent matches")).font(.system(size: 19, weight: .semibold))
+          Image(systemName: "chevron.right").font(.subheadline.bold()).foregroundStyle(Color.dim)
+        }
+      }.buttonStyle(.plain)
+      ReplayList(library: library, rows: Array(library.allReplays.prefix(8))).padding(.top, -12)
+    }
+  }
+
+  private var replays: some View {
+    page {
+      title(tr("历史对局", "Replays"))
+      HStack {
+        Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
+        TextField(tr("搜索游戏、模型或局号", "Game, model or match"), text: $query)
+          .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
+          .accessibilityIdentifier("search")
+        if !query.isEmpty {
+          Button {
+            query = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+          }
+          .accessibilityLabel(tr("清空", "Clear"))
+        }
+      }.padding(14).plate(13)
+      GameDock(games: library.hub.games, selected: filter) { filter = $0 }
+      let rows = library.allReplays.filter {
+        (filter == nil || $0.kind == filter) && $0.contains(query)
+      }
+      if rows.isEmpty {
+        if let game = filter, query.isEmpty {
+          ContentUnavailableView {
+            Label(tr("暂无完赛回放", "No replays yet"), systemImage: "play.rectangle")
+          } actions: {
+            Button(tr("进入游戏", "Open game")) { library.launch(game, practice: game.practice) }
+          }
+        } else {
+          ContentUnavailableView.search(text: query)
+        }
+      } else {
+        ReplayList(library: library, rows: rows)
+      }
+    }
+  }
+
+  private var standings: some View {
+    page {
+      title(tr("战绩榜", "Standings"))
+      GameDock(games: library.hub.games, selected: ranking) { ranking = $0 }
+      let rows = library.hub.rankings(ranking)
+      if rows.isEmpty {
+        if library.hub.leaderboard == nil && !library.hubOffline {
+          ProgressView().frame(maxWidth: .infinity).padding()
+        } else {
+          ContentUnavailableView(
+            library.hubOffline ? tr("网络不可用", "Offline") : tr("暂无战绩", "No results yet"),
+            systemImage: "trophy")
+        }
+      } else {
+        HStack {
+          Text(ranking?.title ?? tr("总榜", "Overall"))
+          Spacer()
+          Text(tr("胜场 / 参赛", "Won / Played"))
+          Text(tr("胜率", "Win %")).frame(width: 58, alignment: .trailing)
+        }.font(.caption.bold()).foregroundStyle(Color.dim)
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+          let record = row.record(ranking)
+          Button {
+            query = Hub.shortName(row.id)
+            filter = ranking
+            library.screen = 1
+          } label: {
+            HStack(spacing: 9) {
+              Text(String(format: "%02d", index + 1)).mono(14).foregroundStyle(
+                index < 3 ? Color.ice : Color.dim)
+              Text(Hub.label(row.id)).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(
+                0.65)
+              Spacer(minLength: 0)
+              Text("\(record.wins) / \(record.played)").mono(13).foregroundStyle(Color.dim)
+              Text(
+                Double(record.wins) / Double(record.played),
+                format: .percent.precision(.fractionLength(0))
+              )
+              .mono(14).frame(width: 58, alignment: .trailing)
+            }.frame(minHeight: 43).contentShape(Rectangle())
+          }.buttonStyle(.plain)
+          Divider().padding(.vertical, -7)
+        }
+      }
+    }
+  }
+
+  private var personal: some View {
+    page {
+      title(tr("我的", "My library"))
+      Toggle(tr("钢铁防线音效", "Tank Arena sound"), isOn: $library.sound).padding().plate(14)
+      Picker("", selection: $savedOnly) {
+        Text(tr("收藏", "Saved")).tag(true)
+        Text(tr("观看记录", "History")).tag(false)
+      }.pickerStyle(.segmented)
+      let rows = library.saved(savedOnly)
+      if rows.isEmpty {
+        ContentUnavailableView(
+          savedOnly ? tr("暂无收藏", "No bookmarks") : tr("暂无观看记录", "No history"),
+          systemImage: savedOnly ? "bookmark" : "clock")
+      } else {
+        ReplayList(library: library, rows: rows)
+      }
+      if !savedOnly && !rows.isEmpty {
+        Button(tr("清空观看记录", "Clear history"), role: .destructive) { confirm = true }
+          .confirmationDialog(
+            tr("清空观看记录及进度？", "Delete history and progress?"), isPresented: $confirm,
+            titleVisibility: .visible
+          ) {
+            Button(tr("清空", "Clear"), role: .destructive) { library.clearHistory() }
+          }
+      }
+    }
+  }
+
+  var body: some View {
+    TabView(selection: $library.screen) {
+      home.tabItem { Label(tr("竞技场", "Arena"), systemImage: "gamecontroller.fill") }.tag(0)
+      replays.tabItem { Label(tr("回放", "Replays"), systemImage: "play.rectangle.fill") }.tag(1)
+      standings.tabItem { Label(tr("排行", "Ranks"), systemImage: "trophy.fill") }.tag(2)
+      personal.tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
+    }
+    .sheet(isPresented: $picker) {
+      NavigationStack {
+        ScrollView {
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 14) {
+            ForEach(library.hub.games) { game in
+              Button {
+                library.select(game)
+                picker = false
+              } label: {
+                VStack(spacing: 6) {
+                  Artwork(name: "stage-" + game.id).aspectRatio(540 / 268, contentMode: .fit)
+                  HStack(spacing: 5) {
+                    Text(game == .mafia ? tr("暗影议会 · 狼人杀", "Shadow Council") : game.title)
+                      .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
+                    if library.selection == game {
+                      Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ice).font(
+                        .caption)
+                    }
+                  }.frame(minHeight: 22)
+                }
+                .padding(.top, 8).padding(.bottom, 12).frame(maxWidth: .infinity)
+                .background(.black, in: RoundedRectangle(cornerRadius: 15))
+                .overlay(
+                  RoundedRectangle(cornerRadius: 15).stroke(
+                    library.selection == game ? Color.ice : Color.white.opacity(0.17)))
+              }.buttonStyle(.plain).accessibilityIdentifier("choose-" + game.id)
+            }
+          }.padding(16)
+        }.background(Color.ink).navigationTitle(tr("全部游戏", "All games"))
+          .navigationBarTitleDisplayMode(.inline)
+          .toolbar { Button(tr("完成", "Done")) { picker = false } }
+      }.presentationDetents([.large])
+    }
+    .fullScreenCover(item: $library.route) { route in
+      PlayerScreen(route: route, library: library).id(route.id)
+    }
+    .fullScreenCover(item: $library.stage) { route in
+      Theater(route: route, library: library).id(route.id)
+    }
+    .alert(
+      library.message ?? "",
+      isPresented: Binding(
+        get: { library.message != nil }, set: { if !$0 { library.message = nil } })
+    ) {
+      Button(tr("好", "OK")) { library.message = nil }
+    }
+  }
+}

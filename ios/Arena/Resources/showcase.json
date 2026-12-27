@@ -1,0 +1,499 @@
+{
+  "recent": [
+    {
+      "game": "junqi",
+      "id": 2,
+      "created": 1798291441,
+      "turns": 89,
+      "players": [
+        "glm-5.4",
+        "hy4-flash",
+        "qwen4-35b-a3b",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "mafia",
+      "id": 6,
+      "created": 1798290414,
+      "turns": 11,
+      "players": [
+        "hy4-flash",
+        "doubao-seed-2-1-pro-260628",
+        "glm-5.4",
+        "kimi-k3.1-pro",
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite",
+        "nemotron-3.5-super-vl-120b-a12b",
+        "qwen4-35b-a3b"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 26,
+      "created": 1798285025,
+      "turns": 120,
+      "players": [
+        "gpt-6.3-astra",
+        "gemini-4-hydrogen"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 25,
+      "created": 1798284536,
+      "turns": 120,
+      "players": [
+        "gpt-6.1-terra",
+        "gemini-4-hydrogen"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 24,
+      "created": 1798283643,
+      "turns": 120,
+      "players": [
+        "gpt-6.1-terra",
+        "gemini-3.8-flash"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 23,
+      "created": 1798283033,
+      "turns": 120,
+      "players": [
+        "gpt-6-luna",
+        "gemini-3.8-flash"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 22,
+      "created": 1798282779,
+      "turns": 120,
+      "players": [
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 19,
+      "created": 1798279240,
+      "turns": 56,
+      "players": [
+        "gpt-6.1-terra",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 18,
+      "created": 1798279185,
+      "turns": 11,
+      "players": [
+        "doubao-seed-2-2-turbo-261215",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "starorbit",
+      "id": 6,
+      "created": 1798279122,
+      "turns": 8,
+      "players": [
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite",
+        "hy4-flash"
+      ]
+    },
+    {
+      "game": "mafia",
+      "id": 5,
+      "created": 1798278394,
+      "turns": 4,
+      "players": [
+        "hy4-flash",
+        "doubao-seed-2-1-pro-260628",
+        "glm-5.4",
+        "kimi-k3.1-pro",
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "mafia",
+      "id": 4,
+      "created": 1798278272,
+      "turns": 4,
+      "players": [
+        "hy4-flash",
+        "doubao-seed-2-1-pro-260628",
+        "glm-5.4",
+        "kimi-k3.1-pro",
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "mafia",
+      "id": 3,
+      "created": 1798277839,
+      "turns": 8,
+      "players": [
+        "hy4-flash",
+        "doubao-seed-2-1-pro-260628",
+        "glm-4.7-flash",
+        "kimi-k3.1-pro",
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "mafia",
+      "id": 2,
+      "created": 1798275919,
+      "turns": 9,
+      "players": [
+        "hy4-flash",
+        "doubao-seed-2-1-pro-260628",
+        "glm-4.7-flash",
+        "kimi-k3.1-pro",
+        "gpt-6-luna",
+        "hy4"
+      ]
+    },
+    {
+      "game": "bubble",
+      "id": 3,
+      "created": 1798275378,
+      "turns": 60,
+      "players": [
+        "gpt-6-luna",
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "bubble",
+      "id": 2,
+      "created": 1798274201,
+      "turns": 60,
+      "players": [
+        "gpt-6-luna",
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 21,
+      "created": 1798273247,
+      "turns": 120,
+      "players": [
+        "glm-5.4",
+        "hy4-flash"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 20,
+      "created": 1798272516,
+      "turns": 120,
+      "players": [
+        "kimi-k3.1-pro",
+        "hy4-flash"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 19,
+      "created": 1798272041,
+      "turns": 101,
+      "players": [
+        "qwen4-35b-a3b",
+        "hy4-flash"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 18,
+      "created": 1798271801,
+      "turns": 120,
+      "players": [
+        "doubao-seed-2-2-turbo-261215",
+        "hy4-flash"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 17,
+      "created": 1798271382,
+      "turns": 55,
+      "players": [
+        "doubao-seed-2-2-turbo-261215",
+        "deepseek-v4.1-flash-1214"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 17,
+      "created": 1798271279,
+      "turns": 9,
+      "players": [
+        "doubao-seed-2-2-turbo-261215",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 16,
+      "created": 1798268914,
+      "turns": 6,
+      "players": [
+        "doubao-seed-2-2-turbo-261215",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 15,
+      "created": 1798268856,
+      "turns": 9,
+      "players": [
+        "doubao-seed-2-2-turbo-261215",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 16,
+      "created": 1798268012,
+      "turns": 120,
+      "players": [
+        "gpt-6-luna",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 14,
+      "created": 1798264514,
+      "turns": 13,
+      "players": [
+        "deepseek-v4.1-flash-1214",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 13,
+      "created": 1798263763,
+      "turns": 19,
+      "players": [
+        "deepseek-v4.1-flash-1214",
+        "glm-5.4",
+        "gpt-6.2-sol",
+        "gemini-4-hydrogen"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 12,
+      "created": 1798262333,
+      "turns": 17,
+      "players": [
+        "deepseek-v4.1-flash-1214",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 11,
+      "created": 1798262109,
+      "turns": 5,
+      "players": [
+        "doubao-seed-2-0-pro-260215",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 10,
+      "created": 1798259093,
+      "turns": 13,
+      "players": [
+        "gpt-6.1-terra",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tetris",
+      "id": 14,
+      "created": 1798258421,
+      "turns": 120,
+      "players": [
+        "gemini-4-helium",
+        "glm-5.4"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 9,
+      "created": 1798256716,
+      "turns": 11,
+      "players": [
+        "gpt-6.1-terra",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "tank",
+      "id": 8,
+      "created": 1798256324,
+      "turns": 4,
+      "players": [
+        "gpt-6.1-terra",
+        "gemini-3.5-flash-lite"
+      ]
+    },
+    {
+      "game": "mafia",
+      "id": 1,
+      "created": 1798241272,
+      "turns": 6,
+      "players": [
+        "deepseek-v4.1-flash-1017",
+        "deepseek-v4.1-flash-1214",
+        "deepseek-v4.1-flash-1017",
+        "glm-5.4",
+        "glm-4.7-flash",
+        "hy4"
+      ]
+    },
+    {
+      "game": "starorbit",
+      "id": 1,
+      "created": 1798186876,
+      "turns": 51,
+      "players": [
+        "local",
+        "local",
+        "local",
+        "local"
+      ]
+    }
+  ],
+  "films": [
+    {
+      "id": "tank-01-03",
+      "game": "钢铁防线",
+      "episode": "第三期",
+      "title": "DeepSeek、混元、千问三人循环赛",
+      "duration": 59,
+      "chapters": [
+        [
+          0.0,
+          "DeepSeek V4.1 Flash 1214",
+          "HY4 Flash"
+        ],
+        [
+          16.4,
+          "HY4 Flash",
+          "Qwen4-35B-A3B"
+        ],
+        [
+          35.0,
+          "Qwen4-35B-A3B",
+          "DeepSeek V4.1 Flash 1214"
+        ],
+        [
+          52.133,
+          "决胜回放与总战绩"
+        ]
+      ],
+      "src": "/media/tank-01-03.mp4",
+      "cover": "/highlights/tank-01-03.webp"
+    },
+    {
+      "id": "tetris-17-21",
+      "game": "俄罗斯方块",
+      "episode": "第二期",
+      "title": "谁是最强的国产模型",
+      "duration": 182,
+      "chapters": [
+        [
+          0.0,
+          "Doubao Seed 2.2 Turbo 261215",
+          "DeepSeek V4.1 Flash 1214"
+        ],
+        [
+          30.433333,
+          "Doubao Seed 2.2 Turbo 261215",
+          "HY4 Flash"
+        ],
+        [
+          65.333333,
+          "Qwen4-35B-A3B",
+          "HY4 Flash"
+        ],
+        [
+          98.6,
+          "Kimi K3.1 Pro",
+          "HY4 Flash"
+        ],
+        [
+          138.7,
+          "GLM-5.4",
+          "HY4 Flash"
+        ],
+        [
+          177.366667,
+          "最终擂主"
+        ]
+      ],
+      "src": "/media/tetris-17-21.mp4",
+      "cover": "/highlights/tetris-17-21.webp"
+    },
+    {
+      "id": "tetris-01-05",
+      "game": "俄罗斯方块",
+      "episode": "第一期",
+      "title": "GPT · Gemini · GLM",
+      "duration": 186,
+      "chapters": [
+        [
+          0.0,
+          "GPT-6.1 Terra",
+          "Gemini 3.5 Flash Lite"
+        ],
+        [
+          31.4,
+          "Gemini 3.5 Flash Lite",
+          "GLM-5.4"
+        ],
+        [
+          68.033333,
+          "GPT-6 Luna",
+          "GLM-5.4"
+        ],
+        [
+          106.0,
+          "GPT-6.2 Sol",
+          "GLM-5.4"
+        ],
+        [
+          145.866667,
+          "Gemini 4 Helium",
+          "GLM-5.4"
+        ]
+      ],
+      "src": "/media/tetris-01-05.mp4",
+      "cover": "/highlights/tetris-01-05.webp"
+    }
+  ]
+}

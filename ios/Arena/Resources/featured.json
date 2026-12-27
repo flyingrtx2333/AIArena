@@ -1,0 +1,57 @@
+[
+  {
+    "id": 19,
+    "latest": 56,
+    "winner": "A",
+    "result": "A 胜出",
+    "created": 1798279240,
+    "config": {
+      "models": {
+        "A": "openai|gpt-6.1-terra",
+        "B": "flyingrtx|tencent_tokenhub:glm-5.4"
+      },
+      "seats": [
+        "A",
+        "B"
+      ]
+    }
+  },
+  {
+    "id": 14,
+    "latest": 13,
+    "winner": "A",
+    "result": "A 胜出",
+    "created": 1798264514,
+    "config": {
+      "models": {
+        "A": "flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1214",
+        "B": "flyingrtx|tencent_tokenhub:glm-5.4"
+      },
+      "seats": [
+        "A",
+        "B"
+      ]
+    }
+  },
+  {
+    "id": 13,
+    "latest": 19,
+    "winner": "B",
+    "result": "B 胜出",
+    "created": 1798263763,
+    "config": {
+      "models": {
+        "A": "flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1214",
+        "B": "flyingrtx|tencent_tokenhub:glm-5.4",
+        "C": "openai|gpt-6.2-sol",
+        "D": "gemini|models/gemini-4-hydrogen"
+      },
+      "seats": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ]
+    }
+  }
+]

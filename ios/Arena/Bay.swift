@@ -1,0 +1,180 @@
+import SwiftUI
+
+struct BayView: View {
+  let s: Spectator
+  @State private var rolled = false
+  @State private var focus: Int?
+  @State private var zoom = false
+  @State private var pan = CGSize.zero
+  @GestureState private var drag = CGSize.zero
+  private static let points = Field.load("scenery")["harbor"].rows.map {
+    CGPoint(x: $0[0].double, y: $0[1].double)
+  }
+  var board: [Field] { s.state["board"].rows }
+  var players: Field { s.state["players"] }
+  var die: Int { s.choices["A"]["die"].int }
+  var body: some View {
+    GeometryReader { g in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 10) {
+          island(g.size.width)
+          HStack {
+            Text("第 \(s.state["round"].int) / \(s.state["rounds"].int) 轮").bold()
+            Divider().frame(height: 24)
+            Text(s.state["board"][players["A"]["pos"].int]["name"].text).fontWeight(.semibold)
+            Spacer()
+            if !s.state["result"].text.isEmpty {
+              Text(s.state["result"].text).bold()
+            } else if s.busy {
+              ProgressView().tint(.oceanInk)
+            } else if s.practice {
+              Button {
+                rolled.toggle()
+              } label: {
+                Label(
+                  rolled ? "\(die) 点" : "掷骰子", systemImage: "die.face.\(min(6,max(1,die))).fill"
+                )
+                .bold().padding(.horizontal, 15).frame(height: 42).background(
+                  Color.sand.gradient, in: RoundedRectangle(cornerRadius: 12))
+              }.accessibilityIdentifier("bay-roll")
+            }
+          }.font(.subheadline).padding(.horizontal, 12)
+          if let i = focus, board.indices.contains(i) {
+            let lot = board[i]
+            HStack {
+              Text(lot["name"].text).bold()
+              Text(
+                lot["price"].int > 0
+                  ? "地价 \(lot["price"].int)  ·  租金 \(lot["rent"].int)   " + lot["owner"].text
+                  : lot["detail"].text)
+              Spacer()
+              StageButton("xmark", "关闭") { focus = nil }
+            }.padding(.horizontal, 12).font(.caption)
+          }
+          if rolled && s.practice {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+              ForEach(s.choices.keys, id: \.self) { key in
+                let c = s.choices[key]
+                Button {
+                  focus = nil
+                  rolled = false
+                  s.choose(key)
+                } label: {
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text(
+                      (c["cross"].flag ? "过桥" : "直行") + (c["boost"].int > 0 ? " +1" : "") + " · "
+                        + s.state["board"][c["pos"].int]["name"].text)
+                    Text(c["action"].text + "  \(c["cost"].int>0 ? "-"+String(c["cost"].int):"")")
+                      .bold()
+                  }.font(.caption).padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                      c["cost"].int > 0 ? Color.sand.opacity(0.59) : Color.oceanInk.opacity(0.07),
+                      in: RoundedRectangle(cornerRadius: 9))
+                }.accessibilityIdentifier("bay-choice-" + key)
+              }
+            }.padding(.horizontal, 12)
+          }
+          Divider()
+          Label("资产榜", systemImage: "trophy").bold().padding(.horizontal, 12)
+          LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+            ForEach(s.seats, id: \.self) { seat in
+              let p = players[seat]
+              HStack(spacing: 6) {
+                Chibi(model: s.model(seat)).frame(width: 38, height: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                  HStack {
+                    Text(s.name(seat)).lineLimit(1)
+                    Spacer()
+                    Text("\(p["score"].int)").bold()
+                  }
+                  Text("现金 \(p["cash"].int)   地产 \(p["plots"].int)").foregroundStyle(
+                    Color.oceanInk.opacity(0.75))
+                }.font(.caption.bold()).minimumScaleFactor(0.7)
+              }.padding(7).background(
+                seat == s.state["active"].text ? Color.sand.opacity(0.5) : .white,
+                in: RoundedRectangle(cornerRadius: 12)
+              )
+              .overlay(RoundedRectangle(cornerRadius: 12).stroke(.brown.opacity(0.23)))
+            }
+          }.padding(.horizontal, 10)
+          Label("航线", systemImage: "map").bold().padding(.horizontal, 12)
+          ForEach(Array(s.state["log"].rows.enumerated()), id: \.offset) { _, e in
+            Text(
+              "\(s.name(e["seat"].text))   \(e["steps"].int) 步   \(s.state["board"][e["pos"].int]["name"].text)   \(e["action"].text)  \(e["delta"].int)"
+            )
+            .font(.caption).padding(.horizontal, 12)
+          }
+        }.padding(.bottom, 12)
+      }
+    }.foregroundStyle(Color.oceanInk)
+  }
+  func island(_ w: CGFloat) -> some View {
+    let h = w * 0.88
+    let k = w / 9.65
+    let v = h / 9.5
+    func position(_ i: Int) -> CGPoint {
+      let p = Self.points.indices.contains(i) ? Self.points[i] : .zero
+      return CGPoint(x: w * p.x, y: h * p.y)
+    }
+    return ZStack {
+      Image(uiImage: UIImage(named: "harbor.webp") ?? UIImage()).resizable().scaledToFill().frame(
+        width: w, height: h
+      ).clipped()
+      ForEach(board.indices, id: \.self) { i in
+        let lot = board[i]
+        let owner = lot["owner"].text
+        let tone: Color = owner.isEmpty ? .clear : Color.seat(owner).opacity(0.55)
+        let dim = k * (i < 9 ? 0.85 : i < 28 ? 0.93 : 0.81)
+        Button {
+          focus = i
+        } label: {
+          Text(lot["name"].text).font(.system(size: dim * (i < 28 ? 0.268 : 0.241), weight: .heavy))
+            .lineLimit(1).minimumScaleFactor(0.47)
+            .frame(width: dim, height: v * (i < 28 ? 0.63 : 0.45))
+            .background(tone, in: RoundedRectangle(cornerRadius: 4))
+            .overlay(
+              RoundedRectangle(cornerRadius: 4).stroke(
+                focus == i ? Color.orange : .clear, lineWidth: 2)
+            )
+            .overlay(alignment: .top) {
+              if !owner.isEmpty {
+                Image(systemName: "house.fill").font(.caption2).foregroundStyle(Color.seat(owner))
+                  .offset(y: -11)
+              }
+            }
+            .contentShape(Rectangle())
+        }.position(position(i))
+      }
+      ForEach(Array(s.seats.enumerated()), id: \.element) { i, seat in
+        let p = players[seat]
+        let pt = position(p["pos"].int)
+        let overlap = s.seats.filter { players[$0]["pos"].int == p["pos"].int }.count > 1
+        Chibi(model: s.model(seat), pose: p["alive"].flag ? 0 : 5)
+          .frame(width: k * 0.72, height: v * 1.12).shadow(color: .white, radius: 3)
+          .position(x: pt.x + (overlap ? CGFloat(i) * k * 0.52 : 0), y: pt.y - v * 0.77)
+          .animation(.easeInOut(duration: 0.38), value: p["pos"].int).allowsHitTesting(false)
+      }
+    }.frame(width: w, height: h).scaleEffect(zoom ? 1.85 : 1)
+      .offset(
+        x: zoom ? min(w * 0.42, max(-w * 0.42, pan.width + drag.width)) : 0,
+        y: zoom ? min(h * 0.42, max(-h * 0.42, pan.height + drag.height)) : 0
+      )
+      .clipped().gesture(
+        DragGesture().updating($drag) { v, d, _ in d = v.translation }.onEnded { v in
+          pan.width = min(w * 0.42, max(-w * 0.42, pan.width + v.translation.width))
+          pan.height = min(h * 0.42, max(-h * 0.42, pan.height + v.translation.height))
+        }, including: zoom ? .all : .subviews
+      )
+      .overlay(alignment: .topTrailing) {
+        Button {
+          withAnimation {
+            zoom.toggle()
+            pan = .zero
+          }
+        } label: {
+          Label(zoom ? "全景" : "放大", systemImage: zoom ? "minus" : "plus").font(.caption.bold())
+            .padding(9).background(.white, in: Capsule())
+        }.padding(10)
+      }
+  }
+}

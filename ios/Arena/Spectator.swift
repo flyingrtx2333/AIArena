@@ -1,0 +1,619 @@
+import AVFoundation
+import Foundation
+import Observation
+
+// The seven public frame APIs have different state and event shapes.
+struct Field {
+  private let value: Any?
+  init(_ value: Any? = nil) { self.value = value }
+  var exists: Bool { value != nil && !(value is NSNull) }
+  var strings: [String] { value as? [String] ?? [] }
+  var numbers: [Int] { value as? [Int] ?? [] }
+  var keys: [String] { (value as? [String: Any])?.keys.sorted() ?? [] }
+  var rows: [Self] { (value as? [Any])?.map { Field($0) } ?? [] }
+  var text: String { value as? String ?? "" }
+  var int: Int { (value as? NSNumber)?.intValue ?? 0 }
+  var double: Double { (value as? NSNumber)?.doubleValue ?? 0 }
+  var flag: Bool { value as? Bool ?? false }
+  subscript(key: String) -> Self { Field((value as? [String: Any])?[key]) }
+  subscript(i: Int) -> Self {
+    guard let a = value as? [Any], a.indices.contains(i) else { return Field() }
+    return Field(a[i])
+  }
+  static func load(_ name: String) -> Self {
+    guard let url = Bundle.main.url(forResource: name, withExtension: "json"),
+      let data = try? Data(contentsOf: url)
+    else { return Field() }
+    return Field(try? JSONSerialization.jsonObject(with: data))
+  }
+}
+
+actor MatchService {
+  static let shared = MatchService()
+  private let session: URLSession = {
+    let config = URLSessionConfiguration.ephemeral
+    config.httpShouldSetCookies = false
+    config.urlCache = nil
+    config.timeoutIntervalForRequest = 12
+    config.timeoutIntervalForResource = 24
+    return URLSession(configuration: config)
+  }()
+  private var cache: [String: Field] = [:]
+  private var order: [String] = []
+
+  func read(_ game: Game, _ path: String, post: [String: Any]? = nil, cacheKey: String? = nil)
+    async throws -> Field
+  {
+    if let key = cacheKey, let hit = cache[key] { return hit }
+    let path = "/api/" + (game == .starorbit ? "" : "games/\(game.id)/") + path
+    guard let url = URL(string: path, relativeTo: Hub.origin)?.absoluteURL else {
+      throw ArenaError.invalid
+    }
+    var request = URLRequest(url: url)
+    request.setValue("application/json", forHTTPHeaderField: "Accept")
+    if let post {
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.setValue(Hub.origin.absoluteString, forHTTPHeaderField: "Origin")
+      request.httpBody = try JSONSerialization.data(withJSONObject: post)
+    }
+    let (data, response) = try await send(request)
+    guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.host == Hub.origin.host,
+      data.count < 16_000_000
+    else { throw ArenaError.missing }
+    let value = Field(try JSONSerialization.jsonObject(with: data))
+    if let key = cacheKey, value["state"].exists {
+      if cache[key] == nil { order.append(key) }
+      cache[key] = value
+      if order.count > 96 { cache[order.removeFirst()] = nil }
+    }
+    return value
+  }
+  private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+    var retries = request.httpMethod == "GET" ? 2 : 0
+    while true {
+      do {
+        try Task.checkCancellation()
+        return try await session.data(for: request)
+      } catch let failure as URLError
+        where retries > 0
+        && [
+          .networkConnectionLost, .cannotConnectToHost, .secureConnectionFailed,
+        ].contains(failure.code)
+      {
+        // A new handshake may succeed. Keep system certificate validation
+        // and never replay a move, session creation or other POST.
+        try await Task.sleep(for: .milliseconds(retries == 2 ? 300 : 900))
+        retries -= 1
+      }
+    }
+  }
+}
+
+struct CouncilNode {
+  let turn: Int
+  let line: Int?
+  let label: String
+  static let names = [
+    "wolf_chat": "狼队密议", "seer": "查验", "witch": "用药决策", "hunter": "开枪", "speech": "发言",
+    "election_vote": "警长投票", "vote": "放逐投票", "farewell": "遗言", "badge": "警徽",
+  ]
+  static func visible(_ row: Field, _ reveal: Bool) -> Bool {
+    reveal || !(row["secret"].flag || ["wolf_chat", "witch", "seer"].contains(row["type"].text))
+  }
+  static func timeline(_ log: [Field], _ turns: Int, reveal: Bool) -> [Self] {
+    var groups = Array(repeating: [Self](), count: max(0, turns) + 1)
+    var heal = true
+    var poison = true
+    var speeches = Set<Int>()
+    for (i, row) in log.enumerated() where visible(row, reveal) {
+      let t = row["turn"].int
+      let type = row["type"].text
+      let target = row["target"].text
+      guard t > 0, groups.indices.contains(t), var name = names[type] else { continue }
+      if type == "witch" {
+        if target.isEmpty && !heal && !poison { continue }
+        if target == row["seat"].text {
+          heal = false
+          poison = false
+        } else if !target.isEmpty {
+          if row["text"].text.contains("毒杀") { poison = false } else { heal = false }
+        }
+      }
+      if type == "speech" { speeches.insert(t) }
+      if row["campaign"].flag { name = "竞选发言" }
+      if row["defense"].flag { name = "平票辩护" }
+      groups[t].append(Self(turn: t, line: i, label: name))
+    }
+    return groups.indices.flatMap { t in
+      groups[t] + [
+        Self(turn: t, line: nil, label: t == 0 ? "开局" : speeches.contains(t) ? "发言结束" : "阶段结算")
+      ]
+    }
+  }
+}
+
+@MainActor @Observable final class Spectator {
+  let route: StageRoute
+  let library: Library
+  let game: Game
+  var match: Replay?
+  var frame = Field()
+  var state: Field { frame["state"].exists ? frame["state"] : frame }
+  var seats: [String] { game == .starorbit ? state["nations"].keys : state["seats"].strings }
+  var position = 0
+  var last = 0
+  var playing = false {
+    didSet { if !playing && (game == .mafia || game == .junqi) { silence() } }
+  }
+  let flagsStage = FlagDirector()
+  var suspended = false
+  @ObservationIgnored private var flagSounds: [AVAudioPlayer] = []
+  private func silence() {
+    sound?.stop()
+    for player in flagSounds { player.stop() }
+    flagSounds.removeAll()
+  }
+  func switchArmy(_ viewer: String) {
+    silence()
+    flagsStage.watch(as: viewer)
+  }
+  var speed = 1.0
+  var live = false
+  var busy = false
+  var error = false
+  var ready: Bool { state["turn"].exists }
+  var practice: Bool { route.practice }
+  var nodes: [CouncilNode] = []
+  var journal: [Field] = []
+  var reveal = true
+  let director = CouncilDirector()
+  var seed = Int.random(in: 1...999999)
+  var setup = false
+  var legal = Field()
+  var choices = Field()
+  var moves = ""
+  @ObservationIgnored private var sound: AVAudioPlayer?
+  func effect(_ name: String) {
+    guard library.sound,
+      let url = Bundle.main.url(forResource: name, withExtension: "wav")
+        ?? Bundle.main.url(forResource: name, withExtension: "mp3")
+    else {
+      return
+    }
+    if game == .junqi {
+      guard let clip = try? AVAudioPlayer(contentsOf: url) else { return }
+      flagSounds.removeAll { !$0.isPlaying }
+      clip.volume = ["slide", "rail", "shelter"].contains(name) ? 0.24 : 0.45
+      if let r = flagsStage.move?.route {
+        clip.pan = Float(FlagMap.points[["slide", "rail"].contains(name) ? r.start : r.end].x / 14)
+      }
+      clip.play()
+      flagSounds.append(clip)
+      return
+    }
+    sound = try? AVAudioPlayer(contentsOf: url)
+    sound?.volume = 0.45
+    sound?.play()
+  }
+  func mute() {
+    library.sound.toggle()
+    if !library.sound { silence() }
+  }
+  private func advanceFlags(_ delta: Double) {
+    for cue in flagsStage.advance(min(0.09, delta * speed)) { effect(cue) }
+  }
+  func runFlagClock() async {
+    var prev = ProcessInfo.processInfo.systemUptime
+    var polling = 0.0
+    while !Task.isCancelled && playing {
+      do { try await Task.sleep(for: .milliseconds(flagsStage.complete ? 65 : 16)) } catch {
+        return
+      }
+      let now = ProcessInfo.processInfo.systemUptime
+      let delta = now - prev
+      prev = now
+      guard playing, !busy, !suspended else { continue }
+      if !flagsStage.complete {
+        advanceFlags(delta)
+      } else if flagsStage.single || (position == last && !live) {
+        flagsStage.single = false
+        playing = false
+      } else if position < last {
+        tick()
+      } else {
+        polling += delta
+        if polling >= 4 {
+          polling = 0
+          tick()
+        }
+      }
+    }
+  }
+
+  func replayMove() {
+    guard game == .junqi, !practice, !busy, flagsStage.move != nil else { return }
+    silence()
+    flagsStage.single = true
+    flagsStage.load(flagsStage.before, state, animate: true)
+    playing = true
+  }
+  func stepForward() {
+    if game != .junqi {
+      seek(position + 1)
+      return
+    }
+    guard position < last else { return }
+    seek(position + 1, play: true)
+    flagsStage.single = true
+  }
+  private var token = ""
+  private var demo: [Field] = []
+  private var job: Task<Void, Never>?
+  @ObservationIgnored private var upcoming: (turn: Int, task: Task<Void, Never>)?
+  var node: CouncilNode {
+    nodes.indices.contains(position)
+      ? nodes[position] : CouncilNode(turn: position, line: nil, label: "")
+  }
+  var lines: [Field] {
+    journal.prefix(director.cutoff).filter { CouncilNode.visible($0, reveal) }
+  }
+  var councilPlayers: Field { director.before["players"] }
+  func councilAlive(_ seat: String) -> Bool {
+    guard councilPlayers[seat]["alive"].flag else { return false }
+    return !lines.contains { line in
+      line["turn"].int == node.turn && ["death", "hunter"].contains(line["type"].text)
+        && line["target"].text.split(separator: ",").contains(Substring(seat))
+    }
+  }
+  func replayAction() {
+    guard game == .mafia, !busy else { return }
+    sound?.stop()
+    director.replay()
+    playing = true
+  }
+  func runCouncilClock() async {
+    director.resume()
+    var previous = ProcessInfo.processInfo.systemUptime
+    var polling = 0.0
+    while playing && !Task.isCancelled {
+      do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
+      let now = ProcessInfo.processInfo.systemUptime
+      // Include render time on slow frames. A long interruption still must
+      // leave enough frames to see the next impact instead of skipping it.
+      let delta = min(0.45, now - previous)
+      previous = now
+      guard playing, !busy else { continue }
+      if !director.complete {
+        if let clip = director.advance(seconds: delta * speed) { effect(clip) }
+      } else if position < last {
+        tick()
+      } else if live {
+        polling += delta
+        if polling >= 4 {
+          polling = 0
+          tick()
+        }
+      } else {
+        playing = false
+      }
+    }
+  }
+  var accentName: [String] {
+    game == .tiandao
+      ? ["deepseek", "claude", "gpt", "gemini"] : ["deepseek", "grok", "gpt", "gemini"]
+  }
+  func model(_ seat: String) -> String {
+    let list = match?.players ?? accentName
+    if let i = seats.firstIndex(of: seat), list.indices.contains(i) { return list[i] }
+    return seat
+  }
+  func name(_ seat: String) -> String {
+    let raw = model(seat)
+    let labels = [
+      "hy4": "混元四", "qwen": "千问", "gpt": "GPT", "deepseek": "DeepSeek", "gemini": "Gemini",
+      "grok": "Grok", "glm": "智谱", "doubao": "豆包", "kimi": "Kimi", "nemotron": "Nemotron",
+      "claude": "Claude",
+    ]
+    return labels.first { raw.lowercased().hasPrefix($0.key) }?.value ?? Hub.label(raw)
+  }
+  init(_ route: StageRoute, _ library: Library) {
+    self.route = route
+    self.library = library
+    game = route.game ?? .tank
+    match = route.replay
+    if game == .junqi && route.practice { flagsStage.watch(as: "A") }
+  }
+  private func run(_ action: @escaping @MainActor () async throws -> Void) {
+    job?.cancel()
+    busy = true
+    error = false
+    job = Task {
+      do { try await action() } catch {
+        if !Task.isCancelled {
+          self.error = true
+          self.playing = false
+        }
+      }
+      if !Task.isCancelled {
+        self.busy = false
+        self.job = nil
+      }
+    }
+  }
+  func stop() {
+    job?.cancel()
+    upcoming?.task.cancel()
+    upcoming = nil
+    silence()
+    playing = false
+    busy = false
+  }
+  func begin() {
+    run { [self] in
+      if practice {
+        if game == .junqi { try await flags(token.isEmpty ? "new" : "resume") }
+        if game == .tycoon { try await trade(moves) }
+        return
+      }
+      if match == nil && !route.demo {
+        live = true
+        try await refreshLive()
+      } else if match == nil && game == .tiandao {
+        demo = try await MatchService.shared.read(game, "demo?seed=\(seed)").rows
+        guard !demo.isEmpty else { throw ArenaError.invalid }
+        last = demo.count - 1
+      } else if let match {
+        last = match.turns
+        if game == .mafia { try await council() }
+        if game == .junqi && !live { demo = FlagSample.frames(match) }
+      } else {
+        throw ArenaError.missing
+      }
+      let start = ready ? position : live ? last : route.start >= last ? 0 : route.start
+      playing = start == 0 || live
+      try await display(start)
+    }
+  }
+  private func refreshLive() async throws {
+    let status = try await MatchService.shared.read(game, "status")
+    let id = match?.id ?? status["id"].int
+    guard let m = status["matches"].rows.first(where: { $0["id"].int == id }) else {
+      throw ArenaError.missing
+    }
+    let config = m["config"]
+    let seats = config["seats"].strings.isEmpty ? config["models"].keys : config["seats"].strings
+    let replay = Replay(
+      game: game.id, id: id, created: m["created"].int, turns: m["latest"].int,
+      players: seats.map { Hub.shortName(config["models"][$0].text) })
+    let changed = match?.turns != replay.turns
+    match = replay
+    live = m["result"].text.isEmpty
+    if changed {
+      last = replay.turns
+      if game == .mafia { try await council() }
+    }
+  }
+  private func fetch(_ turn: Int) async throws -> Field {
+    if demo.indices.contains(turn) { return demo[turn] }
+    guard let match else { throw ArenaError.missing }
+    if let upcoming, upcoming.turn == turn {
+      await upcoming.task.value
+      try Task.checkCancellation()
+    }
+    let f = try await MatchService.shared.read(
+      game, "frame?id=\(match.id)&turn=\(turn)", cacheKey: "\(match.key)-\(turn)")
+    guard f["state"]["turn"].exists, f["state"]["turn"].int == turn else {
+      throw ArenaError.invalid
+    }
+    return f
+  }
+  // Only warm one public frame. It stays in the normal replay cache and
+  // does not move the visible journal or the saved position.
+  private func prepareNextTurn(after turn: Int) {
+    guard demo.isEmpty, let match, turn + 1 <= match.turns, upcoming?.turn != turn + 1 else {
+      return
+    }
+    upcoming?.task.cancel()
+    let next = turn + 1
+    upcoming = (
+      next,
+      Task {
+        _ = try? await MatchService.shared.read(
+          game, "frame?id=\(match.id)&turn=\(next)", cacheKey: "\(match.key)-\(next)")
+      }
+    )
+  }
+  private func council() async throws {
+    guard let match, (0...5000).contains(match.turns) else { throw ArenaError.invalid }
+    let end = try await fetch(match.turns)
+    journal = end["state"]["log"].rows
+    nodes = CouncilNode.timeline(journal, match.turns, reveal: reveal)
+    last = nodes.count - 1
+  }
+  func flipPerspective() {
+    let old = node
+    playing = false
+    director.clear()
+    reveal.toggle()
+    nodes = CouncilNode.timeline(journal, match?.turns ?? 0, reveal: reveal)
+    last = nodes.count - 1
+    let newIndex =
+      nodes.lastIndex { n in
+        n.turn < old.turn || (n.turn == old.turn && (n.line ?? Int.max) <= (old.line ?? Int.max))
+      } ?? 0
+    seek(newIndex)
+  }
+  private func display(_ index: Int) async throws {
+    let i = min(last, max(0, index))
+    let t = nodes.indices.contains(i) ? nodes[i].turn - (nodes[i].line == nil ? 0 : 1) : i
+    let newFrame = try await fetch(t)
+    if game == .mafia {
+      let turn = nodes[i].turn
+      let before = t == max(turn - 1, 0) ? newFrame : try await fetch(turn - 1)
+      let after = t == turn ? newFrame : try await fetch(turn)
+      try Task.checkCancellation()
+      director.load(
+        log: journal, nodes: nodes, index: i, before: before["state"], after: after, reveal: reveal,
+        playing: playing)
+      prepareNextTurn(after: turn)
+    }
+    if game == .junqi {
+      guard newFrame["state"]["board"].strings.count == 129 else { throw ArenaError.invalid }
+      let previous: Field
+      if i == 0 {
+        previous = Field()
+      } else if ready && position == i - 1 {
+        previous = state
+      } else {
+        previous = try await fetch(i - 1)["state"]
+      }
+      try Task.checkCancellation()
+      if i > 0 && !flagsStage.opening["turn"].exists && !live {
+        if i == 1 {
+          flagsStage.setOpening(previous)
+        } else if let opening = try? await fetch(0) {
+          flagsStage.setOpening(opening["state"])
+        }
+        try Task.checkCancellation()
+      }
+      flagsStage.load(
+        previous, newFrame["state"], animate: playing && (!live || ready), tour: !ready && !live)
+      prepareNextTurn(after: i)
+    }
+    try Task.checkCancellation()
+    frame = newFrame
+    position = i
+    if let match {
+      let stored =
+        game == .mafia && !reveal
+        ? CouncilNode.timeline(journal, match.turns, reveal: true).firstIndex(where: {
+          $0.line == node.line && $0.turn == node.turn
+        }) ?? i : i
+      library.save(match, turn: stored)
+    }
+    if i == last && !live && game != .mafia && game != .junqi { playing = false }
+  }
+  func seek(_ index: Int, play: Bool = false) {
+    if game == .mafia { sound?.stop() }
+    if game == .junqi {
+      flagsStage.single = false
+      if !play || index != position + 1 { silence() }
+    }
+    playing = play
+    run { [self] in try await display(index) }
+  }
+  func tick() {
+    guard playing && !busy else { return }
+    if live && position == last {
+      run { [self] in
+        let old = position
+        try await refreshLive()
+        let sequential = game == .mafia || game == .junqi
+        if sequential && old == last {
+          if !live { playing = false }
+          return
+        }
+        try await display(sequential ? old + 1 : last)
+      }
+    } else {
+      seek(position + 1, play: true)
+    }
+  }
+  func restart() {
+    stop()
+    token = ""
+    moves = ""
+    seed = Int.random(in: 1...999999)
+    frame = Field()
+    position = 0
+    begin()
+  }
+  func deploy(_ pieces: [String]) { run { [self] in try await flags("start", ["pieces": pieces]) } }
+  func move(_ src: Int, _ dst: Int) {
+    run { [self] in try await flags("move", ["move": [src, dst]]) }
+  }
+  private func flags(_ action: String, _ extra: [String: Any] = [:]) async throws {
+    var body: [String: Any] = ["action": action, "turn": state["turn"].int, "token": token]
+    body.merge(extra) { _, new in new }
+    let result = try await MatchService.shared.read(game, "practice", post: body)
+    try Task.checkCancellation()
+    guard let end = result["frames"].rows.last, end["board"].rows.count == 129 else {
+      throw ArenaError.invalid
+    }
+    token = result["token"].text
+    setup = result["setup"].flag
+    legal = Field()
+    let frames = result["frames"].rows
+    if action == "move" || action == "continue" {
+      if action == "move" { flagsStage.round = [state] }
+      flagsStage.round.append(contentsOf: frames)
+      try await playFlags(frames)
+    } else {
+      flagsStage.round = []
+      flagsStage.load(Field(), end, animate: action == "start")
+      frame = end
+      position = end["turn"].int
+      if action == "new" { effect("deploy") }
+      if action == "start" { try await finishFlagAnimation() }
+    }
+    legal = result["legal"]
+    if !setup && end["active"].text != "A" && end["result"].text.isEmpty {
+      try await flags("continue")
+    }
+  }
+  private func finishFlagAnimation() async throws {
+    var prev = ProcessInfo.processInfo.systemUptime
+    while !flagsStage.complete {
+      try await Task.sleep(for: .milliseconds(16))
+      let now = ProcessInfo.processInfo.systemUptime
+      if !suspended { advanceFlags(now - prev) }
+      prev = now
+    }
+  }
+  private func playFlags(_ frames: [Field]) async throws {
+    for next in frames {
+      try Task.checkCancellation()
+      guard next["board"].strings.count == 129 else { throw ArenaError.invalid }
+      flagsStage.load(state, next, animate: true)
+      frame = next
+      position = next["turn"].int
+      try await finishFlagAnimation()
+    }
+  }
+  func reviewRound() {
+    guard practice, game == .junqi, !busy, let start = flagsStage.round.first else { return }
+    run { [self] in
+      let final = state
+      flagsStage.reviewing = true
+      defer {
+        flagsStage.reviewing = false
+        if !Task.isCancelled {
+          frame = final
+          position = final["turn"].int
+        }
+      }
+      frame = start
+      try await playFlags(Array(flagsStage.round.dropFirst()))
+    }
+  }
+  func choose(_ choice: String) { run { [self] in try await trade(moves + choice) } }
+  private func trade(_ history: String) async throws {
+    let result = try await MatchService.shared.read(game, "practice?seed=\(seed)&moves=\(history)")
+    try Task.checkCancellation()
+    guard result["frames"].rows.last?["state"]["board"].exists == true else {
+      throw ArenaError.invalid
+    }
+    choices = result["choices"]
+    moves = history
+    try await animate(result["frames"].rows)
+  }
+  private func animate(_ frames: [Field]) async throws {
+    for (i, f) in frames.enumerated() {
+      try Task.checkCancellation()
+      frame = f
+      position = state["turn"].int
+      if i + 1 < frames.count { try await Task.sleep(for: .seconds(0.48 / speed)) }
+    }
+  }
+}

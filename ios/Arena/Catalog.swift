@@ -1,0 +1,207 @@
+import Foundation
+
+// Each entry has an iPhone presentation. Never navigate to a server-supplied URL.
+enum Game: String, Codable, CaseIterable, Identifiable {
+  case mafia, junqi, tank, starorbit, bubble, tycoon, tiandao, tetris
+  var id: String { rawValue }
+  var title: String {
+    switch self {
+    case .mafia: tr("暗影议会", "Shadow Council")
+    case .junqi: tr("四国军棋", "Four Flags")
+    case .tank: tr("钢铁防线", "Tank Arena")
+    case .starorbit: tr("星海博弈", "Star Orbit")
+    case .bubble: tr("泡岛突围", "Splash Blitz")
+    case .tycoon: tr("海湾大富翁", "Tycoon Bay")
+    case .tiandao: tr("天道争锋", "Ascension")
+    case .tetris: tr("俄罗斯方块", "Tetris Arena")
+    }
+  }
+  var info: String {
+    switch self {
+    case .mafia: tr("狼人杀 · 6 / 8 / 12 人", "Werewolf · 6 / 8 / 12 players")
+    case .junqi: tr("四暗对弈 · 4 人", "Alliances · 4 players")
+    case .tank: tr("战术炮火 · 2 / 4 人", "Tactical battle · 2 / 4 players")
+    case .starorbit: tr("银河战略 · 2–8 国", "4X · 2–8 empires")
+    case .bubble: tr("水泡爆破 · 2 / 4 人", "Bubble battle · 2 / 4 players")
+    case .tycoon: tr("海岛经营 · 2–4 人", "Island trading · 2–4 players")
+    case .tiandao: tr("修仙斗法 · 4 人", "Cultivation · 4 players")
+    case .tetris: tr("同步竞速 · 2–4 人", "Race · 2–4 players")
+    }
+  }
+  var unit: String {
+    self == .mafia ? tr("阶段", "phases") : self == .junqi ? tr("步", "moves") : tr("回合", "rounds")
+  }
+  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon }
+  var path: String { tr("", "/en") + "/games/" + id }
+  func url(number: Int? = nil, turn: Int = 0, practice: Bool = false, demo: Bool = false) -> URL {
+    var c = URLComponents(url: Hub.origin, resolvingAgainstBaseURL: false)!
+    c.path = path
+    if let number {
+      var parts = [
+        URLQueryItem(name: "match", value: String(number)),
+        URLQueryItem(name: "replay", value: nil),
+      ]
+      // Council's timeline is indexed by individual lines, not server phases.
+      if turn > 0 {
+        if self == .mafia {
+          parts.append(.init(name: "paused", value: "1"))
+        } else {
+          parts.append(.init(name: "turn", value: String(turn)))
+        }
+      }
+      c.queryItems = parts
+    } else if practice && self == .junqi {
+      c.query = "play"
+    } else if demo && self == .tiandao {
+      c.query = "demo=1"
+    }
+    return c.url!
+  }
+
+  static func from(_ url: URL) -> Game? {
+    guard url.scheme == "https", url.host == Hub.origin.host, url.port == nil,
+      url.user == nil, url.password == nil
+    else { return nil }
+    let parts = url.pathComponents.filter { $0 != "/" }
+    let route = parts.first == "en" ? Array(parts.dropFirst()) : parts
+    guard route.count == 2, route[0] == "games" else { return nil }
+    return Game(rawValue: route[1])
+  }
+}
+
+struct Replay: Codable, Identifiable, Hashable {
+  let game: String
+  let id, created, turns: Int
+  let players: [String]
+  var kind: Game? { Game(rawValue: game) }
+  // Build 1 used unprefixed keys for Tank Arena.
+  var key: String { (kind == .tank ? "" : game + "-") + "\(id)-\(created)" }
+  init(game: String, id: Int, created: Int, turns: Int, players: [String]) {
+    self.game = game
+    self.id = id
+    self.created = created
+    self.turns = turns
+    self.players = players
+  }
+  init(_ match: Match) {
+    game = Game.tank.id
+    id = match.id
+    created = match.created
+    turns = match.latest
+    players = match.seats.map { Hub.shortName(match.model($0)) }
+  }
+  func contains(_ query: String) -> Bool {
+    let names = players + players.map(Hub.label) + [game, kind?.title ?? "", kind?.info ?? ""]
+    let text = names.joined(separator: " ").lowercased()
+    return query.lowercased().split(whereSeparator: \.isWhitespace).allSatisfy {
+      $0 == "vs" || $0 == "#\(id)" || $0 == String(id) || text.contains($0)
+    }
+  }
+}
+
+struct Highlight: Decodable, Identifiable {
+  let id, game, episode, title: String
+  struct Chapter: Decodable {
+    let start: Double
+    let title: String
+    let opponent: String?
+    init(from decoder: Decoder) throws {
+      var c = try decoder.unkeyedContainer()
+      start = try c.decode(Double.self)
+      title = try c.decode(String.self)
+      opponent = c.isAtEnd ? nil : try c.decodeIfPresent(String.self)
+    }
+  }
+  let chapters: [Chapter]?
+  let duration: Int
+  var cover: String { "film-" + id }
+  var supported: Bool {
+    duration > 0 && id.range(of: #"^[a-z0-9-]{1,80}$"#, options: .regularExpression) != nil
+      && Bundle.main.url(forResource: cover, withExtension: "webp") != nil
+  }
+}
+
+struct Standing: Decodable, Identifiable {
+  let model_key: String
+  let wins, matches: Int
+  let games_breakdown, matches_breakdown: [String: Int]
+  var id: String { model_key }
+  func record(_ game: Game?) -> (wins: Int, played: Int) {
+    guard let game else { return (wins, matches) }
+    return (games_breakdown[game.id] ?? 0, matches_breakdown[game.id] ?? 0)
+  }
+}
+
+struct Hub: Decodable {
+  struct Live: Decodable {
+    let running, busy: Bool?
+    let matches: Int?
+    var active: Bool { running == true || busy == true }
+  }
+  struct Entry: Decodable { let id, status: String }
+  let catalog: [Entry]?
+  let recent: [Replay]
+  let live: [String: Live]?
+  let leaderboard: [Standing]?
+  let films: [Highlight]
+  static let origin = URL(string: "https://arena.flyingrtx.com")!
+  static let initial =
+    (try? ArenaAPI.resource("showcase", as: Hub.self))
+    ?? Hub(catalog: nil, recent: [], live: nil, leaderboard: nil, films: [])
+
+  var games: [Game] {
+    Game.allCases.filter { game in
+      game == .tank || (catalog?.contains { $0.id == game.id && $0.status == "live" } ?? true)
+    }
+  }
+  static func shortName(_ model: String) -> String {
+    model.components(separatedBy: CharacterSet(charactersIn: "|/:")).last ?? model
+  }
+  static func label(_ model: String) -> String {
+    let name = shortName(model)
+    let brand = name.split(separator: "-").first.map(String.init) ?? name
+    let brands = [
+      "gpt": "GPT", "glm": "GLM", "hy4": "HY4", "kimi": "Kimi", "qwen4": "Qwen4",
+      "gemini": "Gemini", "deepseek": "DeepSeek", "doubao": tr("豆包", "Doubao"),
+      "local": tr("本地引擎", "Local"),
+    ]
+    return (brands[brand] ?? brand.capitalized) + name.dropFirst(brand.count)
+  }
+  func rankings(_ game: Game?) -> [Standing] {
+    (leaderboard ?? []).filter { $0.record(game).played > 0 }.sorted {
+      let a = $0.record(game)
+      let b = $1.record(game)
+      if a.wins != b.wins { return a.wins > b.wins }
+      if a.played != b.played { return a.played < b.played }
+      return $0.id < $1.id
+    }
+  }
+}
+
+struct StageRoute: Identifiable {
+  let id = UUID()
+  let game: Game?
+  let replay: Replay?
+  let movie: Highlight?
+  let practice: Bool
+  let start: Int
+  let demo: Bool
+  init(
+    game: Game, replay: Replay? = nil, practice: Bool = false, demo: Bool = false, start: Int = 0
+  ) {
+    self.game = game
+    self.replay = replay
+    self.practice = practice
+    self.start = start
+    movie = nil
+    self.demo = demo
+  }
+  init(movie: Highlight) {
+    self.movie = movie
+    game = nil
+    replay = nil
+    practice = false
+    start = 0
+    demo = false
+  }
+}

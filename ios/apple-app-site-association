@@ -1,0 +1,19 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "8BPSC5L74V.com.flyingrtx.AIArena"
+        ],
+        "components": [
+          {
+            "/": "/games/tank"
+          },
+          {
+            "/": "/en/games/tank"
+          }
+        ]
+      }
+    ]
+  }
+}
