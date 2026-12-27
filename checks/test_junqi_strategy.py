@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import connections
-from games.junqi import ai, deployment, orders, room
+from games.junqi import ai, deployment, orders, room, tools
 from games.junqi import engine as g
 from games.junqi.banter import conversation
 from games.junqi.dialogue import dialogue
@@ -282,6 +282,136 @@ class Strategy(unittest.TestCase):
         defended["active"] = "D"
         breached, _ = g.step(defended, {"D": [90, 21]})
         self.assertEqual(ai.best_move(breached), (16, 21))
+
+    def test_ordinary_raider_after_engineer_loss_and_defensive_reply(self):
+        state = scenario(
+            {
+                0: "",
+                8: "A旅长",
+                17: "A团长",
+                19: "A排长",
+                20: "B排长",
+                25: "A地雷",
+                27: "A地雷",
+            }
+        )
+        state["_tracks"] = {
+            "20": {
+                "moved": True,
+                "engineer": False,
+                "wins": 1,
+                "losses": {"A": ["工兵"]},
+            }
+        }
+        pos = Position(g.command_view(state, "A"))
+        self.assertNotIn("工兵", pos.enemy[20])
+        self.assertEqual(pos.direct_raiders, {20})
+        self.assertIn((8, 4), pos.scores)
+        self.assertNotIn((8, 4), pos.guards)
+        self.assertEqual(pos.best(), (17, 16))
+        self.assertIn("连长", pos.guard_risks[19, 24])
+        self.assertNotIn("连长", pos.guard_risks[17, 16])
+        self.assertIn("旅长", pos.guard_risks[17, 16])
+        self.assertEqual(briefing(state)["铁路预警"]["无需猜工兵即可突入"], [21])
+        menu = pos.menu()
+        for move in [(8, 4), (19, 24)]:
+            key = next(k for k, m in menu.items() if m[:2] == move)
+            self.assertIsNotNone(tools.risk_check(pos, menu, key))
+        defended, _ = g.step(state, {"A": [17, 16]})
+        breached, _ = g.step(defended, {"B": [20, 21]})
+        breached["active"] = "A"
+        self.assertEqual(ai.best_move(breached), (16, 21))
+        # Different hidden ranks with identical evidence give identical advice.
+        state["board"][20] = "B军长"
+        self.assertEqual(
+            Position(g.command_view(state, "A")).guard_risks, pos.guard_risks
+        )
+        state["board"][21] = "A地雷"
+        self.assertNotIn(20, Position(g.command_view(state, "A")).raiders)
+
+    def test_mobile_sentry_can_expose_a_straight_rail(self):
+        state = scenario({0: "", 24: "A排长", 20: "B排长"})
+        pos = Position(g.command_view(state, "A"))
+        self.assertFalse(pos.raiders)
+        self.assertIn((24, 4), pos.opens_rail)
+        self.assertNotIn((24, 23), pos.opens_rail)
+        self.assertIn("风险", tools.preview(pos, 24, 4))
+        # A guard standing behind the invader can follow it onto the gate.
+        state = scenario({0: "", 22: "B排长", 23: "A旅长"})
+        pos = Position(g.command_view(state, "A"))
+        self.assertNotIn(22, pos.raiders)
+        self.assertEqual(pos.gate_replies(pos.board, 22), ["旅长"])
+
+    def test_officer_activity_and_mutual_obstruction(self):
+        state = scenario({0: "", 123: "A司令", 124: "A师长", 16: "A军长", 21: "A地雷"})
+        state["_journal"] = [[n, "ABCD"[n % 4], 3, 2, "", "行军"] for n in range(32)]
+        pos = Position(g.command_view(state, "A"))
+        self.assertEqual(pos.reserves, {16: 8, 123: 8, 124: 8})
+        self.assertNotIn("inactive", g.public_state(state))
+        self.assertTrue(pos.can_redeploy())
+        self.assertEqual(pos.blocked_pairs, [(123, 124)])
+        self.assertEqual(briefing(state)["主力互堵[格,格]"], [[124, 125]])
+        self.assertEqual({a for a, _ in pos.redeploy}, {123, 124})
+        for (a, b), (reach, _, freed) in pos.redeploy.items():
+            self.assertFalse(pos.counters[a, b])
+            board = pos.board.copy()
+            board[b], board[a] = board[a], ""
+            self.assertEqual(len(g.destinations(board, b)), reach)
+            for i in freed:
+                self.assertTrue(g.destinations(board, i).keys() - pos.legal[i].keys())
+        state["_journal"].extend(
+            [[33, "B", 121, 124, "A", "失利"], [34, "A", 120, 123, "", "行军"]]
+        )
+        view = g.command_view(state, "A")
+        self.assertEqual(view["inactive"], {16: 9, 123: 0, 124: 1})
+        self.assertFalse(Position(view).redeploy)
+
+    def test_officer_needs_support_that_can_actually_trade(self):
+        scores = {}
+        for support in ("排长", "炸弹", "司令"):
+            state = scenario({0: "A军长", 34: "B排长", 39: "B司令", 33: "A" + support})
+            pos = Position(g.command_view(state, "A"))
+            scores[support] = pos.scores[0, 34]
+            self.assertEqual((0, 34) in pos.unsupported, support == "排长")
+            if support == "排长":
+                self.assertIn(39, pos.unsupported[0, 34])
+                self.assertIn("可能无法换回", str(tools.preview(pos, 0, 34)))
+        self.assertGreater(scores["炸弹"], scores["排长"])
+        self.assertGreater(scores["司令"], scores["排长"])
+
+    def test_only_suggest_a_cheaper_probe_on_the_same_headquarters(self):
+        for other, review in ((55, True), (59, False)):
+            state = scenario({51: "A师长", other: "A排长"})
+            pos = Position(g.command_view(state, "A"))
+            menu = pos.menu()
+            key = next(k for k, m in menu.items() if m[:2] == (51, 56))
+            self.assertEqual(bool(tools.risk_check(pos, menu, key)), review)
+            self.assertIn("永久", tools.preview(pos, 51, 56)["试旗代价"])
+            self.assertEqual(pos.best(), (55, 56) if review else (59, 58))
+
+    def test_auto_effort_for_blocked_rail_keeps_manual_and_urgent_settings(self):
+        model = "flyingrtx|volcengine_ark:deepseek-v4-1-flash-261017"
+        state = scenario({0: "", 123: "A司令", 124: "A师长", 16: "A军长", 21: "A地雷"})
+        state["_journal"] = [[n, "A", 3, 2, "", "行军"] for n in range(8)]
+        for mode, urgent, expected in (
+            ("auto", False, "none"),
+            ("on", False, "low"),
+            ("auto", True, "low"),
+        ):
+            opts = connections.options({"mode": mode})
+            if urgent:
+                state["board"][25] = "B排长"
+            with (
+                patch.object(connections, "settings", return_value=opts),
+                patch.object(
+                    connections,
+                    "call",
+                    return_value={"choices": [{"message": {"content": "1"}}]},
+                ) as send,
+            ):
+                ai.decide_turn(state, {"models": dict(MODELS, A=model)})
+            self.assertEqual(send.call_args.args[2]["reasoning_effort"], expected)
+            self.assertEqual(opts["mode"], mode)
 
     def test_unsafe_commentary_does_not_change_the_order(self):
         state = g.create(0)

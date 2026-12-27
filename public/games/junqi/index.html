@@ -179,6 +179,10 @@
         <section id="dispatch" hidden>
           <div class="line">
             <h3 id="log-heading"></h3>
+            <div id="room-history" hidden>
+              <button id="room-moves" aria-pressed="true" aria-controls="log">行军记录</button>
+              <button id="room-chat" aria-pressed="false" aria-controls="log">棋桌聊天<b></b></button>
+            </div>
             <span id="peace"></span>
           </div>
           <div id="log"></div>
@@ -233,6 +237,19 @@
       </div>
       <div id="cast-list"></div>
     </dialog>
+    <dialog id="mark-editor" aria-labelledby="mark-title" aria-describedby="mark-evidence">
+      <div class="mark-head">
+        <b id="mark-side"></b><strong id="mark-title">暗子标注</strong>
+        <span id="mark-count"></span>
+        <button id="mark-close" aria-label="关闭">×</button>
+      </div>
+      <p id="mark-evidence"></p>
+      <div id="mark-options" role="group" aria-label="疑似军衔"></div>
+      <div class="mark-actions">
+        <button id="mark-clear">清除标注</button>
+        <button id="mark-save">确定标注</button>
+      </div>
+    </dialog>
     <dialog id="guide">
       <div class="line">
         <h2>四暗军棋</h2>
@@ -254,6 +271,8 @@
       <h3>交战</h3>
       <p class="ranks">司令 ＞ 军长 ＞ 师长 ＞ 旅长 ＞ 团长 ＞ 营长 ＞ 连长 ＞ 排长 ＞ 工兵</p>
       <p>同级相遇同归于尽。工兵能排雷，其他军官遇雷阵亡。炸弹与目标同灭，可炸旗。司令阵亡后，该军军旗向全场公开。</p>
+      <h3>暗子标注</h3>
+      <p>点暗子可标注最多三种猜测。已选中己方棋子时，点进攻目标会交战，右键或长按可标注。对局中仅自己可见，赛后切换回放视角可查看各军当时的标注。</p>
     </dialog>
     <div class="ar-modal" id="new-modal" role="dialog" aria-modal="true" aria-label="新建 AI 对局" hidden>
       <div class="ar-modal-card narrow">

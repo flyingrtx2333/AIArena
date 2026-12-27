@@ -42,6 +42,7 @@ export function createTable(options) {
       s,
       id: p.art,
       label: p.name,
+      avatar: p.avatar,
       role: relation(s, me),
       corner: relative(s, me),
       human: p.human,

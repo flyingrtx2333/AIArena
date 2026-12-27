@@ -7,7 +7,7 @@ from random import Random
 from unicodedata import normalize
 
 import connections
-from games.junqi import ai, memory, orders
+from games.junqi import ai, memory, orders, table
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
 from games.junqi.formations import LEGACY as FORMATIONS
@@ -31,6 +31,7 @@ FAILURES = {
 def _layout(command):
     if command.keys() - {
         "formation",
+        "listen",
         "mirror",
         "swaps",
         "mines",
@@ -141,8 +142,12 @@ def prompts(seat, models, first, *, correction=False):
         "plan 是给本席的私有计划，写明开局路线、接应和变招条件，最多180字。"
     )
     return orders.messages(
-        system,
+        system
+        + table.STYLE
+        + table.INTERJECT
+        + "只填他人先走时的反应，不超18字，不泄露暗子。expression用英文，intensity为0到1。",
         {
+            "口吻参考": table.voice(models[seat]),
             "身份": f"{lineup}。你是{g.NAMES[seat]}军{speak(seat)}，队友是{speak(ally)}",
             "出手顺序": [g.NAMES[s] for s in order],
             "左翼相邻": g.NAMES[g.SEATS[(idx + 1) % 4]],
@@ -175,7 +180,9 @@ def _intent(response):
     }
 
 
-def submit(seat, model, messages, local=None, publish=None, *, correction=False):
+def submit(
+    seat, model, messages, local=None, publish=None, *, correction=False, lineup=None
+):
     started = time.monotonic()
     row = {"model": model, "response": "", "failed": ""}
     usage = {}
@@ -242,6 +249,9 @@ def submit(seat, model, messages, local=None, publish=None, *, correction=False)
             "intent": intent,
             "plan": plan,
             "mind": memory.notes((command or {}).get("mind")),
+            "listen": table.branches(command or {}, dialogue(lineup or {seat: model}))[
+                1
+            ],
         },
     )
     return row
@@ -260,6 +270,7 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
                 local,
                 publish,
                 correction=correction,
+                lineup=models,
             )
 
         row = request()
@@ -280,6 +291,25 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
             if s not in ready:
                 jobs[s] = pool.submit(prepare, s, local)
         return {s: job.result() for s, job in jobs.items()}
+
+
+def progress(ready, failed, activity):
+    """Shared public projection for live matches and mixed tables. Never expose streams."""
+    data = {"ready": ready, "failed": failed}
+    if activity:
+        pending = {
+            s: row for s, row in activity.items() if s not in ready and s not in failed
+        }
+        data["started"] = {
+            s: row["started"] for s, row in pending.items() if "started" in row
+        }
+        data["retrying"] = [s for s, row in pending.items() if row.get("retrying")]
+        data["seconds"] = {
+            s: row["seconds"]
+            for s, row in activity.items()
+            if row.get("seconds") is not None
+        }
+    return data
 
 
 def saved(state, models):
@@ -308,7 +338,14 @@ def settle(state, actions):
         row = pending[s]
         g.validate(row["pieces"])
         nxt["plans"][s] = row.get("intent", {})
-        memory.store(nxt, s, row["model"], row.get("plan"), row.get("mind", ()))
+        memory.store(
+            nxt,
+            s,
+            row["model"],
+            row.get("plan"),
+            row.get("mind", ()),
+            row.get("listen"),
+        )
         for i, rank in zip(g.SLOTS, row["pieces"]):
             nxt["board"][30 * j + i] = s + rank
         report = {

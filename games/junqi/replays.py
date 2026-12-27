@@ -4,7 +4,9 @@ import json
 import zlib
 from copy import deepcopy
 
-from games.junqi.engine import public_state
+from games import expressions
+from games.junqi import marks, table
+from games.junqi.engine import public_state, replay_hq
 
 
 def initialize(db):
@@ -24,12 +26,17 @@ def prune(db):
         WHERE json_extract(data,'$.capture') IS NOT NULL)""")
 
 
-def _write(db, key, state):
-    payload = json.dumps(
-        public_state(state), ensure_ascii=False, separators=(",", ":")
-    ).encode()
+def _write(db, key, state, annotations=None):
+    snapshot = public_state(state)
+    if annotations is not None:
+        snapshot["marksBySeat"] = annotations
+    payload = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode()
+    # Human notes can change between two moves. Replace only the current
+    # unfinished snapshot, never an imported or already sealed replay.
     db.execute(
-        "INSERT OR IGNORE INTO junqi_frames VALUES (?,?,?)",
+        """INSERT INTO junqi_frames VALUES (?,?,?)
+           ON CONFLICT(capture,turn) DO UPDATE SET frame=excluded.frame
+           WHERE NOT EXISTS (SELECT 1 FROM junqi_replays WHERE capture=excluded.capture)""",
         (key, state["turn"], zlib.compress(payload, 3)),
     )
 
@@ -81,7 +88,7 @@ def save(db, room, timestamp, seats):
     key = room.setdefault("capture", room["ticket"])
     if first and st["turn"]:
         _backfill(db, key, st)
-    _write(db, key, st)
+    _write(db, key, st, marks.replay(st, room["members"]))
     if room["phase"] != "finished":
         return
     start = db.execute(
@@ -128,13 +135,52 @@ def listing(db, participant):
     return items
 
 
+def _chat(db, capture, turn):
+    # Each snapshot already holds up to 16 consecutive events. Read disjoint
+    # windows to recover earlier speech even in archives predating room chat.
+    rows = db.execute(
+        """SELECT frame FROM junqi_frames WHERE capture=? AND turn<=?
+           AND (?-turn)%16=0 ORDER BY turn""",
+        (capture, turn, turn),
+    )
+    return [
+        {
+            "turn": e["turn"],
+            "seat": line["seat"],
+            "quip": report["quip"],
+            "to": report.get("to"),
+            **expressions.public(report),
+        }
+        for (packed,) in rows
+        for e in reversed(json.loads(zlib.decompress(packed))["log"])
+        for line in reversed(list(table.voices(e)))
+        if (report := line.get("report", {})).get("quip") and e["turn"] <= turn
+    ]
+
+
 def frame(db, participant, mid, turn):
     row = db.execute(
-        """SELECT audience,frame FROM junqi_replays JOIN junqi_frames USING(capture)
+        """SELECT audience,frame,capture FROM junqi_replays JOIN junqi_frames USING(capture)
            WHERE id=? AND turn=?""",
         (-mid, turn),
     ).fetchone()
-    if not row or not participant(json.loads(row[0])):
+    if not row or not participant(audience := json.loads(row[0])):
         raise KeyError("回放不可用")
     state = json.loads(zlib.decompress(row[1]))
-    return {"state": state, "events": state["log"][:1]}
+    replay_hq(state)
+    annotations = state.pop("marksBySeat", None)
+    if annotations is None:
+        rows = db.execute(
+            "SELECT frame FROM junqi_frames WHERE capture=? AND turn<=? ORDER BY turn",
+            (row[2], turn),
+        )
+        annotations = marks.from_history(
+            (json.loads(zlib.decompress(packed)) for (packed,) in rows),
+            audience["members"],
+        )
+    return {
+        "state": state,
+        "events": state["log"][:1],
+        "marks": annotations,
+        "chat": _chat(db, row[2], turn),
+    }

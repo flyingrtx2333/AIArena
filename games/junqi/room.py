@@ -2,7 +2,7 @@
 
 import secrets
 
-from games.junqi import ai, deployment, memory
+from games.junqi import ai, deployment, marks, memory, table
 from games.junqi import engine as g
 
 title = "四国军棋"
@@ -77,8 +77,8 @@ def human(state, task, choice, text):
 def bot(state, task, models, *, correction=False):
     seat, kind, _ = task
     # The ordinary spectator game fills missing seats with model characters.
-    # Give the AI directional aliases for humans, never their account names.
-    lineup = {s: models.get(s, positions[s] + "玩家") for s in g.SEATS}
+    # The shared roster disambiguates multiple humans without account data.
+    lineup = {s: models.get(s, "玩家") for s in g.SEATS}
     if kind == "deploy":
         if models[seat] == "local":
             return _pieces(state, seat), None
@@ -87,11 +87,12 @@ def bot(state, task, models, *, correction=False):
             models[seat],
             deployment.prompts(seat, lineup, "A", correction=correction),
             correction=correction,
+            lineup=lineup,
         )
         return row["action"], row
-    row = ai.decide_turn(
-        state, {"models": lineup}, banter=models[seat] != "local", correction=correction
-    )[seat]
+    row = ai.decide_turn(state, {"models": lineup}, banter=True, correction=correction)[
+        seat
+    ]
     answer = {"move": row["action"], "order": memory.order(row)}
     # The room has no owner view. Only intentionally public speech and acting
     # metadata can be copied into a human player's log.
@@ -148,6 +149,7 @@ def resolve(state, answers):
                     answer.get("model", "local"),
                     answer.get("plan"),
                     answer.get("mind", ()),
+                    answer.get("listen"),
                 )
                 answer = answer["pieces"]
             _place(state, s, answer)
@@ -166,11 +168,18 @@ def resolve(state, answers):
         if report:
             nxt["log"][0]["report"] = report
         return nxt
-    return g.step(state, answers)[0]
+    nxt = g.step(state, answers)[0]
+    memory.settle(nxt, seat, None, {})
+    return nxt
 
 
 def view(state, seat):
-    visible = g.view(state, seat)
+    visible = marks.player_view(state, seat)
     # Only public battle events. No plans, provider output or private ranks.
     visible["log"] = [dict(event, text=event["outcome"]) for event in visible["log"]]
+    # Keep the public conversation available after the 16-move log rolls over.
+    # Never expose the underlying journal, orders or a provider's raw response.
+    visible["chat"] = [
+        entry for row in state.get("_journal", ()) for entry in table.journal_chat(row)
+    ]
     return visible

@@ -1,14 +1,22 @@
 import { BRAND_META, brandSvg } from '../../logos.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
+import { avatarStyle } from '/shared/avatars.js'
+import { english, t } from '/shared/locale.js'
 import { portraitFor } from '/shared/portraits.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
-import { defaults, idleCue, junqiCue } from './performance.js'
+import { defaults, hqReaction, idleCue, junqiCue } from './performance.js'
 import { names } from './board.js'
 
 const $ = (id) => document.getElementById(id)
 const preference = 'junqi.cast'
 const skins = { ...defaults }
 const positions = { A: [1, 1], B: [-1, 0], C: [-1, -1], D: [1, 0] }
+const hqLabels = english
+  ? { near: 'Raid', gate: 'Danger', miss: 'Decoy', flag: 'Lost' }
+  : { near: '遇袭', gate: '告急', miss: '扑空', flag: '失守' }
+const deploymentLabels = english
+  ? { ready: 'Ready', failed: 'Failed', retry: 'Retry', busy: 'Setup', paused: 'Paused', waiting: 'Waiting' }
+  : { ready: '已就绪', failed: '待重试', retry: '重试中', busy: '布阵中', paused: '已暂停', waiting: '待布阵' }
 const characters = Object.keys(BRAND_META).filter((id) => portraitFor(id) === id)
 export const actorName = (id) => (id === 'openai' ? 'GPT' : BRAND_META[id].label)
 try {
@@ -36,19 +44,27 @@ export const portraitCanvas = (id, width = 320) =>
     ? `<canvas width="${width}" height="${Math.round((width * 732) / 540)}" aria-hidden="true" data-actor="${id}"></canvas>`
     : '<span class="unknown" aria-hidden="true">AI</span>'
 
+function seatPortrait(id, avatar) {
+  if (/^custom-[0-9a-f]{32}$/.test(avatar))
+    return `<span class="profile-photo" aria-hidden="true" style="${avatarStyle(avatar)}"></span>`
+  return portraitCanvas(id)
+}
+
 function spotlight(st, people, setup) {
   const winners = st.winner?.split(',') || []
   const last = st.log[0]?.seat
   const seat = winners.includes(last)
     ? last
     : winners[0] || st.active || last || people.find((p) => p.corner === 'A')?.s || 'A'
-  const { id, label, human: real } = people.find((p) => p.s === seat)
+  const { id, label, human: real, avatar } = people.find((p) => p.s === seat)
   const art = $('lead-art')
   $('spotlight').dataset.side = seat
-  if (art.dataset.id !== id || $('lead-name').title !== label) {
-    art.dataset.id = id
-    art.innerHTML = portraitCanvas(id)
+  const identityKey = avatar || id
+  if (art.dataset.id !== identityKey || $('lead-name').title !== label) {
+    art.dataset.id = identityKey
+    art.innerHTML = seatPortrait(id, avatar)
     $('lead-name').title = label
+    $('lead-name').translate = !real
     $('lead-name').innerHTML =
       (real ? '' : brandSvg(id, 'brand', 'currentColor')) + '<strong>' + esc(label) + '</strong>'
   }
@@ -105,10 +121,28 @@ export function createCast(root, onPick) {
   }
   panel.onclose = () => updateBoard?.()
 
-  function thinking(seat) {
-    for (const bubble of root.querySelectorAll('.ponder')) {
-      bubble.hidden = bubble.parentElement.dataset.side !== seat
+  function indicate(seat, mine = false, thinking = false) {
+    $('spotlight').classList.toggle('my-turn', mine)
+    for (const el of root.children) {
+      if (el.dataset.side !== seat) {
+        el.removeAttribute('aria-current')
+        continue
+      }
+      el.setAttribute('aria-current', 'true')
+      const label = el.querySelector('.turn-mark')
+      const text = t(mine ? '你的回合' : thinking ? '思考中' : '行动中')
+      if (label.textContent !== text) label.textContent = text
     }
+  }
+
+  let clock
+  function tick() {
+    const timers = root.querySelectorAll('time[data-start]')
+    for (const timer of timers) {
+      const seconds = Math.max(0, Math.floor(Date.now() / 1000 - Number(timer.dataset.start)))
+      timer.textContent = seconds + 's'
+    }
+    if (timers.length) clock = setTimeout(tick, 500)
   }
 
   function render(st, people, setup, human, perspective, gameId, deployment) {
@@ -121,7 +155,7 @@ export function createCast(root, onPick) {
         : null
 
       root.innerHTML = people
-        .map(({ s, id, label, role, local, corner, editable, human: real, detail }) => {
+        .map(({ s, id, label, role, local, corner, editable, human: real, detail, avatar }) => {
           const canChange = corner ? editable : setup
           const tag = canChange || !human ? 'button' : 'div'
           const hint =
@@ -131,28 +165,64 @@ export function createCast(root, onPick) {
             (role ? ' · ' + role : '') +
             (detail ? ' · ' + detail : local && human ? ' · 本地电脑' : '')
           return `<div class="player" data-side="${s}" data-corner="${corner || s}" title="${esc(hint)}">
-          <${tag} class="portrait">${portraitCanvas(id)}${canChange ? '<span class="change" aria-hidden="true">⇄</span>' : ''}</${tag}>
-          <div class="nameplate${label.length > 21 ? ' long' : ''}">${real ? '' : brandSvg(id, 'brand', 'currentColor')}<strong>${esc(label)}</strong></div>
-          <div class="tally"><em>${names[s]}军</em>${role ? `<b>${role}</b>` : ''}<span></span><span></span></div>
-          <small hidden></small><span class="quip" role="status" hidden></span>
-          ${corner && !real ? '<span class="ponder" role="status" hidden>思考中<i></i><i></i><i></i></span>' : ''}</div>`
+          <${tag} class="portrait">${seatPortrait(id, avatar)}${canChange ? '<span class="change" aria-hidden="true">⇄</span>' : ''}<span class="turn-mark"></span>
+            <i class="hq-emote" aria-hidden="true"></i>
+          </${tag}>
+          <div class="nameplate${label.length > 21 ? ' long' : ''}">${real ? '' : brandSvg(id, 'brand', 'currentColor')}<strong${real ? ' translate="no"' : ''}>${esc(label)}</strong></div>
+          <div class="tally"><em>${names[s]}军</em>${role ? `<b>${role}</b>` : ''}<span></span><span></span>
+            <div class="deploy-state" hidden><i aria-hidden="true"></i><strong role="status"></strong><time></time></div>
+          </div>
+          <small hidden></small><span class="quip" role="status" hidden></span></div>`
         })
         .join('')
       if (focus) root.querySelector(`[data-side="${focus}"] button`)?.focus({ preventScroll: true })
     }
     const facing = Object.fromEntries(people.map(({ s, corner }) => [s, positions[corner || s]]))
-    // Hold through the following move so fast playback still leaves time to read.
-    const spoken = !setup && st.log.slice(0, 2).find((e) => e.report?.quip)
-    // A bystander replies to the last speaker, who may have addressed a third seat.
-    const question = spoken?.report?.reply_to && st.log.find(
-      (e) => e.turn === spoken.report.reply_to && e.seat === spoken.report.to && e.report?.quip,
+    // In human games a single response can contain three consecutive bot moves.
+    const recent = !setup && st.log.slice(0, human ? 4 : 2).find(
+      (e) => e.hq || e.report?.quip || e.replies?.some((r) => r.quip) || e.enemy,
     )
-    const seats = people.map(({ s, id, editable }, i) => {
+    const speech = new Map()
+    if (recent) {
+      const r = recent.report
+      const parent = r?.reply_to && st.log.find((e) => e.turn === r.reply_to)
+      if (parent) {
+        const question = parent.seat === r.to ? parent.report : parent.replies?.find((q) => q.seat === r.to)
+        if (question?.quip) speech.set(r.to, question.quip)
+      }
+      if (r?.quip) speech.set(recent.seat, r.quip)
+      for (const answer of recent.replies || []) {
+        if (answer.quip) speech.set(answer.seat, answer.quip)
+      }
+    }
+    const seats = people.map(({ s, id, editable, human: real, corner }, i) => {
       const el = root.children[i],
         p = st.players[s]
       const ready = deployment?.ready.includes(s)
       const failed = deployment?.failed.includes(s)
-      const active = deployment ? !ready && !failed : st.active === s && !st.result
+      const stream = deployment?.streams?.[s]
+      const start = deployment?.started?.[s] ?? stream?.started
+      const indicator = el.querySelector('.deploy-state')
+      indicator.hidden = !deployment || (real && corner !== 'A')
+      let active = !setup && st.active === s && !st.result
+      if (deployment) {
+        let phase = start || real || !human ? 'busy' : 'waiting'
+        if (ready) phase = 'ready'
+        else if (failed) phase = 'failed'
+        else if (deployment.paused) phase = 'paused'
+        else if (deployment.retrying?.includes(s)) phase = 'retry'
+        active = !indicator.hidden && (phase === 'busy' || phase === 'retry')
+        indicator.dataset.phase = phase
+        const label = indicator.querySelector('strong')
+        if (label.textContent !== deploymentLabels[phase]) label.textContent = deploymentLabels[phase]
+        const seconds = deployment.seconds?.[s] ?? stream?.seconds
+        const timer = indicator.querySelector('time')
+        if (active && start) timer.dataset.start = start
+        else {
+          delete timer.dataset.start
+          timer.textContent = seconds == null ? '' : Math.round(seconds) + 's'
+        }
+      } else delete indicator.querySelector('time').dataset.start
       el.classList.toggle('active', active)
       el.classList.toggle('out', !p.alive)
       const button = el.querySelector('button')
@@ -169,22 +239,17 @@ export function createCast(root, onPick) {
         button.setAttribute('aria-pressed', chosen)
       }
       const counters = el.querySelectorAll('.tally span')
-      counters[0].textContent =
-        st.phase === 'lobby'
-          ? ''
-          : deployment
-            ? ready
-              ? '已就绪'
-              : failed
-                ? '待重试'
-                : '布阵中'
-            : '余子 ' + (p.count ?? '未知')
+      counters[0].textContent = st.phase === 'lobby' || deployment ? '' : '余子 ' + (p.count ?? '未知')
       counters[1].textContent = st.phase === 'lobby' || deployment ? '' : '战果 ' + p.score
       const badge = el.querySelector('small')
-      badge.textContent = !p.alive ? '出局' : p.revealed ? '亮旗' : p.flags ? '夺旗 ×' + p.flags : ''
+      const alarm = !setup && hqReaction(st, s)
+      const signal = alarm && (alarm.kind === 'miss' ? !alarm.defending : alarm.defending) ? alarm.kind : ''
+      badge.dataset.hq = signal
+      el.querySelector('.hq-emote').dataset.kind = signal
+      badge.textContent = hqLabels[signal] || (!p.alive ? '出局' : p.revealed ? '亮旗' : p.flags ? '夺旗 ×' + p.flags : '')
       badge.hidden = !badge.textContent
       const bubble = el.querySelector('.quip')
-      const line = spoken?.seat === s ? spoken.report.quip : question?.seat === s ? question.report.quip : ''
+      const line = speech.get(s) || ''
       if (bubble.textContent !== line) bubble.textContent = line
       bubble.hidden = !line
       return {
@@ -201,12 +266,14 @@ export function createCast(root, onPick) {
           : $('rail-list').children[i].querySelector('canvas'),
       }
     })
-    const landed = match === gameId && st.turn === turn + 1
+    clearTimeout(clock)
+    if (deployment) tick()
+    const landed = match === gameId && (st.turn === turn + 1 || (human && st.turn > turn))
     match = gameId
     turn = st.turn
     updateBoard = () =>
       animate(seats, gameId + ':' + st.turn, (s, now) => junqiCue(st, s, landed ? now : null, facing))
     if (!panel.open && $('new-modal').hidden) updateBoard()
   }
-  return { open, render, preview, thinking, resume: () => updateBoard?.() }
+  return { open, render, preview, indicate, resume: () => updateBoard?.() }
 }

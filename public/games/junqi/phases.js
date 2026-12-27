@@ -1,4 +1,5 @@
 import { colors, names } from './board.js'
+import { t } from '/shared/locale.js'
 
 // Only explicit transitions trigger these effects. Stream updates redraw the
 // board frequently, and must not restart a banner or replay a sound.
@@ -65,9 +66,9 @@ export function createPhases(board, sound, reduced) {
     sound.cue('place', 0.36, 1.06 + count * 0.115, { A: 0, B: -0.46, C: 0, D: 0.46 }[seat])
   }
 
-  function start(st, speed) {
+  function start(st, speed, mine = false) {
     const duration = 1180 / Math.max(1, speed)
-    banner('start', '开战', names[st.active] + '军先行', duration)
+    banner('start', '开战', mine ? t('你的回合') : names[st.active] + '军先行', duration)
     sound.duck(duration / 2100)
     sound.cue('march', 0.65, Math.min(1.35, Math.max(1, speed)))
     if (!reduced.matches) {
@@ -88,7 +89,7 @@ export function createPhases(board, sound, reduced) {
     return duration
   }
 
-  function turn(st, speed) {
+  function turn(st, speed, mine = false) {
     const last = st.log[0]
     if (st.result) {
       const [result, reason] = st.result.split(' · ')
@@ -97,15 +98,16 @@ export function createPhases(board, sound, reduced) {
     }
     const out = Object.entries(last.out).map(([s, why]) => names[s] + '军' + why)
     const highlights = out.length ? out : last.reveal.map((s) => names[s] + '军亮旗')
-    const caption = names[st.active] + '军行棋'
+    const caption = mine ? t('轮到你了') : names[st.active] + '军行棋'
     const duration = (highlights.length ? 810 : 480) / Math.max(1, speed)
     const color = colors[st.active]
+    if (mine) sound.cue('pick', 0.62, 1.25)
     banner(
       'turn',
       highlights[0] || caption,
       highlights.length ? caption : '第 ' + (st.turn + 1) + ' 手',
-      duration,
-      color,
+      mine ? 1050 : duration,
+      mine ? '#ffe099' : color,
     )
   }
 

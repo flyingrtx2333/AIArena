@@ -31,6 +31,16 @@ function streamText(text) {
     .trim()
 }
 
+function deploymentError(call) {
+  if (call?.failed === 'EmptyReply · 布阵未完成') {
+    return call.output_tokens && call.output_tokens === call.reasoning_tokens
+      ? '推理过长，未返回阵型'
+      : '模型未返回阵型'
+  }
+  if (call?.failed === 'ValueError · 布阵未完成') return '阵型或换位不合法'
+  return call?.failed || '布阵未通过'
+}
+
 export function createInsights(changeModel) {
   let key = '',
     after = 0,
@@ -96,19 +106,13 @@ export function createInsights(changeModel) {
         : report?.effort || (live ? status.efforts?.[s] : null)
     const failed = deployment
       ? retry
-      : !thinking && !!(latest?.failed || (report?.model === model && report?.source === 'fallback'))
+      : !thinking && !!((latest?.turn && latest.failed) || (report?.model === model && report?.source === 'fallback'))
     let text = latest?.thought || report?.text || (event ? route(event) : '')
     if (failed && report?.text) text = report.text
     if (deployment) {
-      text =
-        first ||
-        (retry
-          ? '布阵未通过，等待重试'
-          : ready
-            ? latest?.thought || '阵型已锁定'
-            : thinking
-              ? '正在推演阵型…'
-              : '等待布阵')
+      if (retry) text = deploymentError(stream?.failed ? stream : latest)
+      else if (ready) text = first || latest?.thought || '阵型已锁定'
+      else text = first || (thinking ? '正在推演阵型…' : '等待布阵')
     } else if (pending) text = first || '正在评估走法…'
     else if (live && (report || call) && (report || call).model !== model) text = '模型已更换，等待行动'
     else if (!text) text = !match.latest ? (s === st.active ? '首手' : '待命') : '尚未行动'

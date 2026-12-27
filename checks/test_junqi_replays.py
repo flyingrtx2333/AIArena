@@ -90,6 +90,59 @@ class JunqiReplays(unittest.TestCase):
         self.assertEqual(self.history(), [])
         self.assertIsNone(self.api.db.execute("SELECT 1 FROM junqi_frames").fetchone())
 
+    def test_replay_chat_spans_windows_without_future_lines(self):
+        for st in self.play(37):
+            if st["turn"] in (1, 16, 17, 32, 36):
+                st["log"][0]["report"] = {
+                    "quip": f"第{st['turn']}步", "to": "A", "expression": "doubt"
+                }
+                self.api._save(self.room)
+        [rec] = self.history()
+        for turn in (0, 1, 16, 17, 20, 32, 37):
+            lines = self.history("owner", rec["id"], turn)["chat"]
+            self.assertTrue(all(r["expression"] == "doubt" for r in lines))
+            self.assertEqual(
+                [r["turn"] for r in lines], [i for i in (1, 16, 17, 32, 36) if i <= turn]
+            )
+        with self.assertRaises(KeyError):
+            self.history("stranger", rec["id"], 37)
+
+    def test_live_marks_are_private_and_sealed_per_turn(self):
+        from checks.test_junqi_strategy import scenario
+
+        next(self.play(2))
+        self.room["state"] = dict(
+            scenario({0: "A师长", 5: "A司令", 34: "B军长"}), phase="play", max_turns=2
+        )
+        self.api._save(self.room)
+        self.req.headers["Cookie"] = f"arena_room_{self.rid}=" + "g" * 43
+
+        def request(role, action="read", **kw):
+            return self.api.request(self.req, role, {"id": self.rid, "action": action, **kw})[0]
+
+        a, b = request("owner"), request("guest")
+        game = a["markGame"]
+        with self.assertRaises(ValueError):
+            request("owner", "mark", markGame="stale", piece="B34", ranks=["旅长"])
+        request("owner", "mark", markGame=game, piece="B34", ranks=["旅长"])
+        self.assertEqual(request("guest", seen=b["stamp"]), {"unchanged": True})
+        request("owner", "act", ticket=a["prompt"]["ticket"], choice="0-34")
+        ticket = request("guest")["prompt"]["ticket"]
+        request("guest", "mark", markGame=game, piece="A5", ranks=["地雷"])
+        request("owner", "mark", markGame=game, piece="B34", ranks=["军长", "司令"])
+        self.assertEqual(request("owner")["state"]["marks"], {34: {"ranks": ["军长", "司令"]}})
+        self.assertFalse(self.history())
+        request("guest", "act", ticket=ticket, choice="34-0")
+        mid = self.history()[0]["id"]
+        frames = [self.history("owner", mid, turn) for turn in range(3)]
+        self.assertEqual(frames[0]["marks"], {"A": {"34": {"ranks": ["旅长"]}}})
+        self.assertEqual(frames[1]["marks"]["B"], {"5": {"ranks": ["地雷"]}})
+        self.assertEqual(frames[1]["marks"]["A"], {"34": {"ranks": ["军长", "司令"]}})
+        self.assertEqual(frames[2]["marks"]["A"], {"0": {"ranks": ["军长", "司令"]}})
+        self.assertNotIn("_marks", json.dumps(frames))
+        with self.assertRaises(ValueError):
+            request("owner", "mark", markGame=game, piece="B34", ranks=[])
+
     def test_private_photos_do_not_become_replay_assets(self):
         self.room["members"]["A"]["avatar"] = "custom-" + "a" * 32
         game = self.play(2)
@@ -101,6 +154,26 @@ class JunqiReplays(unittest.TestCase):
         self.assertEqual(rec["roomSeats"]["C"]["avatar"], "gemini")
         header = self.api.db.execute("SELECT header FROM junqi_replays").fetchone()[0]
         self.assertNotIn("custom-", header)
+
+    def test_legacy_replay_only_infers_from_observed_prefix(self):
+        from checks.test_junqi_strategy import scenario
+        from games.junqi import replays
+
+        initial = scenario({0: "A师长", 5: "A司令", 34: "B军长"})
+        after, _ = engine.step(initial, {"A": [0, 34]})
+        moved, _ = engine.step(after, {"B": [34, 0]})
+        db = self.api.db
+        with db:
+            for frame in (initial, after, moved):
+                replays._write(db, "old", frame)
+            db.execute("INSERT INTO junqi_replays VALUES (1,'old',?,?)",
+                       (json.dumps({"members": {"C": {"id": "owner"}}}), "{}"))
+        self.assertEqual(self.history("owner", -1, 0)["marks"], {})
+        mark = {"ranks": ["军长", "司令"], "inferred": True}
+        self.assertEqual(self.history("owner", -1, 1)["marks"], {"A": {34: mark}})
+        self.assertEqual(self.history("owner", -1, 2)["marks"], {"A": {0: mark}})
+        db.execute("DELETE FROM junqi_frames WHERE turn=0")
+        self.assertEqual(self.history("owner", -1, 2)["marks"], {})
 
     def test_import_only_retained_moves_once(self):
         state = engine.create(21, max_turns=24, human=True)

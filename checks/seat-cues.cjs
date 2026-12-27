@@ -201,7 +201,70 @@ test('only a public Junqi quip and its target can trigger a spoken exchange', ()
   assert.equal(junqiCue(state, 'B', 0).addressed, true)
   assert.equal(junqiCue(state, 'C', 0).addressed, false)
   assert.equal(junqiCue(state, 'A', null).line.text, '')
+  assert.deepEqual(junqiCue(state, 'A', null).expression, { name: 'wink', strength: .6 })
+  assert.equal(junqiCue(state, 'B', null).expression, undefined)
   assert.deepEqual(junqiCue({ ...state, _plans: { A: '笑死' } }, 'A', 0), a)
+})
+
+test('a Junqi player can make a face without speaking or revealing a plan', () => {
+  const report = { expression: 'doubt', intensity: .82 }
+  const state = { turn: 2, players: { B: { alive: true } },
+    log: [{ seat: 'B', outcome: '行军', report }] }
+  for (const start of [null, 0]) {
+    const cue = junqiCue(state, 'B', start)
+    assert.equal(cue.line.text, '')
+    assert.deepEqual(cue.expression, { name: 'doubt', strength: .82 })
+  }
+})
+
+test('Junqi live interjections are staggered and replay seeks restore only the landed faces', () => {
+  const state = { turn: 20, players: { A: { alive: true }, B: { alive: true }, C: { alive: true } },
+    log: [{ seat: 'A', enemy: 'B', outcome: '失利', report: { text: '尝试进攻', expression: 'grit' },
+      replies: [{ seat: 'B', quip: '吓死我了', expression: 'sweat', intensity: .9, to: 'A' },
+        { seat: 'C', expression: 'blank', intensity: .85, to: 'A' }] }] }
+  const attacker = junqiCue(state, 'A', 1000)
+  const defender = junqiCue(state, 'B', 1000)
+  const ally = junqiCue(state, 'C', 1000)
+  assert.equal(attacker.line.text, '')
+  assert.equal(attacker.expression.name, 'grit')
+  assert.equal(defender.line.text, '吓死我了')
+  assert.equal(defender.line.expression, 'sweat')
+  assert.ok(defender.speechStart > attacker.start)
+  assert.equal(ally.expression.name, 'blank')
+  assert.equal(ally.line.text, '')
+  assert.equal(junqiCue(state, 'B', null).line.text, '')
+  assert.deepEqual(junqiCue(state, 'B', null).expression, { name: 'sweat', strength: .9 })
+})
+
+test('a public HQ raid startles the defender immediately and persists until intercepted', () => {
+  const state = { turn: 121, players: { A: { alive: true }, D: { alive: true } }, board: [],
+    log: [{ seat: 'A', path: [100, 110], outcome: '行军', hq: 'near' }] }
+  assert.equal(junqiCue(state, 'D', 0).expression.name, 'startle')
+  state.board[111] = 'A?'
+  state.log.unshift({seat:'A', path:[110,111], outcome:'行军', hq:'gate'})
+  const defender = junqiCue(state, 'D', 0)
+  assert.equal(defender.expression.name, 'sweat')
+  assert.equal(defender.line.text, '')
+  assert.ok(pose(defender, 400).cheekFx[2] > .9)
+  state.log.unshift({seat:'B', path:[35,36], outcome:'行军'})
+  assert.equal(junqiCue(state, 'D', null).expression.name, 'sweat')
+  state.board[111] = 'B?'
+  assert.equal(junqiCue(state, 'D', null).expression, undefined)
+})
+
+test('taking a decoy has a different face from a flag win, with model direction preserved', () => {
+  const event = {seat:'C', path:[113,118], enemy:'D', outcome:'攻克', hq:'miss'}
+  const state = {turn:91, players:{ C:{alive:true}, D:{alive:true} }, log:[event]}
+  assert.equal(junqiCue(state, 'C', null).expression.name, 'blank')
+  assert.equal(junqiCue(state, 'D', 0).expression.name, 'sigh')
+  event.report = {quip:'这儿居然不是军旗！', expression:'startle', intensity:.83}
+  assert.equal(junqiCue(state, 'C', 0).line.expression, 'startle')
+  assert.equal(junqiCue(state, 'C', null).expression.strength, .83)
+  delete event.report
+  Object.assign(event, {outcome:'夺旗', hq:'flag'})
+  state.players.D = {alive:false, ko_turn:91}
+  assert.equal(junqiCue(state, 'D', 0).expression.name, 'cry')
+  assert.equal(junqiCue(state, 'C', 0).expression.name, 'star')
 })
 
 test('a glance leads the smirk and the speaker keeps the same syllables and pauses', () => {

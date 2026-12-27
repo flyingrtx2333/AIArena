@@ -1,3 +1,6 @@
+import { markLabel, markText } from './marks.js'
+import { english, t } from '/shared/locale.js'
+
 export const names = { A: '南', B: '西', C: '北', D: '东' }
 export const colors = { A: '#639aff', B: '#ff8c7e', C: '#50d7bd', D: '#b595ff' }
 const traceColors = { A: '#2255ce', B: '#c43337', C: '#037666', D: '#6932ca' }
@@ -71,7 +74,29 @@ export function createBoard(map, onCell) {
     el.dataset.index = i
     // The camp belongs to the square, never to a travelling piece.
     if (map.camps.includes(i)) el.dataset.camp = ''
-    el.onclick = () => onCell(i)
+    el.onclick = () => onCell(i, el.dataset.token)
+    let hold, held = false
+    el.oncontextmenu = e => {
+      if (!el.dataset.token) return
+      e.preventDefault()
+      clearTimeout(hold)
+      held = true
+      onCell(i, el.dataset.token, true)
+    }
+    el.onpointerdown = e => {
+      held = false
+      const token = el.dataset.token
+      if (!token || e.pointerType === 'mouse') return
+      hold = setTimeout(() => {
+        held = true
+        onCell(i, token, true)
+      }, 460)
+    }
+    el.onpointerup = el.onpointercancel = el.onlostpointercapture = () => clearTimeout(hold)
+    // The compatibility click after lifting a finger would hit the new backdrop.
+    el.addEventListener('touchend', e => {
+      if (held && e.cancelable) e.preventDefault()
+    }, { passive: false })
     el.onpointerenter = (e) => {
       if (e.pointerType === 'mouse') preview(i)
     }
@@ -98,33 +123,51 @@ export function createBoard(map, onCell) {
       let p = st.board[i]
       if (p && seat && p[0] !== seat && !(p.slice(1) === '旗' && st.players[p[0]].revealed)) p = p[0] + '?'
       const hidden = p.endsWith('?')
+      const guess = hidden && (st.marks?.[i] || st.marksBySeat?.[seat]?.[i])
+      const editable = hidden && st.markHints && !st.result
+      if (editable) el.dataset.token = p[0] + (st.markHints[i]?.origin ?? i)
+      else delete el.dataset.token
       const camp = el.hasAttribute('data-camp')
       const role = camp ? '行营' : map.bases.includes(i) ? '大本营' : ''
       const mark = !!legal[selected]?.[i],
         mine = !!seat && p[0] === seat
       const can = mark || (mine && (setup || !!legal[i]))
-      const label =
-        (p ? names[p[0]] + '军' + rank(p) : role || '空位') +
-        (camp && p ? ' · 行营内，受保护' : '') +
-        (mark ? (p ? ' · 可进攻' : ' · 可到达') : '')
+      const label = [
+        p ? t(names[p[0]] + '军') + (english ? ' ' : '') + t(rank(p)) : t(role || '空位'),
+        guess ? markLabel(guess) : '',
+        camp && p ? t('行营内，受保护') : '',
+        mark ? t(p ? '可进攻' : '可到达') : editable ? t('暗子标注') : '',
+      ].filter(Boolean).join(' · ')
       el.setAttribute('aria-label', label)
       el.setAttribute('aria-pressed', selected === i)
       el.title = label
-      el.tabIndex = can ? 0 : -1
+      el.tabIndex = can || editable || guess ? 0 : -1
       el.className = [
         'cell',
         p ? 'occupied' : '',
         hidden ? 'concealed' : p.endsWith('旗') ? 'flag' : '',
+        guess ? 'suspected' : '',
         selected === i ? 'selected' : '',
         can ? 'possible' : '',
         mark ? 'move' : '',
         selected === null && event?.path.at(-1) === i ? 'arrived' : '',
         map.bases.includes(i) ? 'hq' : '',
       ].join(' ')
-      if (el.dataset.piece !== p) {
+      const text = guess ? markText(guess) : ''
+      if (el.dataset.piece !== p || (el.dataset.guess || '') !== text) {
         el.dataset.piece = p
         el.dataset.side = p[0] || ''
-        el.innerHTML = p ? `<span class="piece">${hidden ? crest : rank(p)}</span>` : ''
+        if (guess) {
+          el.dataset.guess = text
+          const chip = document.createElement('span')
+          chip.className = 'piece' + (text.length >= 3 ? ' compact' : '')
+          chip.textContent = text
+          chip.translate = false
+          el.replaceChildren(chip)
+        } else {
+          delete el.dataset.guess
+          el.innerHTML = p ? `<span class="piece">${hidden ? crest : rank(p)}</span>` : ''
+        }
       }
     })
   }

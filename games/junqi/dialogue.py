@@ -17,7 +17,27 @@ _OPTION = re.compile(
 )
 _ITEM = re.compile(r"(?<![a-zA-Z0-9])([A-J])(?=项|方案|走法)")
 _RANGE = re.compile(r"(?<![a-zA-Z0-9])A\s*[-~至到]\s*J(?![a-zA-Z0-9])")
-_NUMBERED = re.compile(r"第?(10|[1-9一二三四五六七八九十])号(?=走法|方案|候选|选项|路线)")
+_NUMBERED = re.compile(
+    r"第?(10|[1-9一二三四五六七八九十])号(?=走法|方案|候选|选项|路线)"
+)
+_CALL = re.compile(
+    r"(?:^|(?<=[，。！？、…～~,.!? ]))([南西北东])"
+    r"(?:[军家边方线路翼](?=[，,！!？?你别还又挺也太吃敢来慢快])|(?=[，,！!？?靠贴冲摸追你别]))"
+)
+_DIRECTIONS = {name: seat for seat, name in g.NAMES.items()}
+# Tactics are welcome in the strategy panel, never read them out as small talk.
+_DISPATCH = re.compile(
+    r"[南西北东][军家边方线路翼境]|中[路线]|[左右]翼|防线|阵脚|步步为营|"
+    r"稳扎稳打|稳步推进|迂回穿插|固若金汤|恭候|几时|来犯|虚实|枢纽|要道"
+)
+
+
+def spoken(text, speak):
+    """Only for newly authored speech. Never rewrite archived quotes or board text."""
+    text = _CALL.sub(lambda m: speak(_DIRECTIONS[m[1]]), text)
+    if _DISPATCH.search(text):
+        return ""
+    return speak(text)
 
 
 def _number(match):

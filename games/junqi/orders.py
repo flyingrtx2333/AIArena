@@ -37,7 +37,34 @@ def clean(value, limit):
     return value.strip()[:limit]
 
 
-def format_for(platform, *, count=0, speech=False, correction=False, consult=True):
+def _reaction_schema():
+    fields = {
+        "on": {"type": "string"},
+        "speech": {"type": "string"},
+        "expression": {"type": "string", "enum": list(expressions.NAMES)},
+        "intensity": {"type": "number"},
+    }
+    return {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": fields,
+            "required": list(fields),
+            "additionalProperties": False,
+        },
+    }
+
+
+def format_for(
+    platform,
+    *,
+    count=0,
+    speech=False,
+    correction=False,
+    consult=True,
+    probe=False,
+    recipients=(),
+):
     """Non-schema gateways still receive the same JSON contract in the prompt."""
     if (
         platform not in ("openai", "gemini") and not connections.is_lan(platform)
@@ -56,14 +83,30 @@ def format_for(platform, *, count=0, speech=False, correction=False, consult=Tru
         if speech:
             props.update(
                 speech=string,
-                to=string,
+                to={"type": "string", "enum": [*recipients, "全桌", ""]}
+                if recipients
+                else string,
                 when=string,
+                react=_reaction_schema(),
+                listen=_reaction_schema(),
                 expression={"type": "string", "enum": list(expressions.NAMES)},
                 intensity={"type": "number"},
             )
+            if probe:
+                for outcome in ("hit", "miss"):
+                    fields = {
+                        k: props[k] for k in ("speech", "expression", "intensity")
+                    }
+                    props[outcome] = {
+                        "type": "object",
+                        "properties": fields,
+                        "required": list(fields),
+                        "additionalProperties": False,
+                    }
     else:
         props = {
             "formation": string,
+            "listen": _reaction_schema(),
             "mirror": {"type": "boolean"},
             "swaps": {
                 "type": "array",
@@ -105,6 +148,10 @@ def choice(text, menu, *, command=None, face=None):
             "speech",
             "to",
             "when",
+            "react",
+            "listen",
+            "hit",
+            "miss",
             "mind",
             "expression",
             "intensity",
@@ -125,6 +172,14 @@ def choice(text, menu, *, command=None, face=None):
 
     # Numeric correction requests and legacy providers. Never extract a number
     # from an ambiguous sentence, a list of choices or a partial JSON object.
+    if route := re.fullmatch(
+        r"([1-9][0-9]{0,2})\s*>\s*([1-9][0-9]{0,2})", text.strip()
+    ):
+        src, dst = int(route[1]) - 1, int(route[2]) - 1
+        for key, (a, b, _) in menu.items():
+            if (src, dst) == (a, b):
+                return key, "", "", ""
+        raise ValueError("无效路线")
     raw, _, rest = text.strip().replace("｜", "|").partition("|")
     key = raw.strip().strip("`\"'").upper()
     match = re.fullmatch(r"(?:(?:选项|编号|我选)\s*[:：]?\s*)?(\d{1,4})[。.]?", key)

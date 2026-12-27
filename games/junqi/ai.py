@@ -215,6 +215,9 @@ def decide_turn(
     model = config["models"][seat]
     speak = dialogue(config["models"])
     view = memory.project(state, seat, model)
+    view["names"] = {s: speak(s) for s in g.SEATS}
+    view["voice"] = table.voice(model)
+    view["coded"] = model.startswith("openrouter|bytedance-seed/seed-2.0-mini")
     position = Position(view)
     menu = position.menu()
     src, dst, note = next(iter(menu.values()))
@@ -234,9 +237,52 @@ def decide_turn(
         record_usage(row, {})
         try:
             opts = connections.settings(platform, name)
+            # This route can spend the entire default budget enumerating
+            # quiet rail shuffles. Use the computed lines directly in auto
+            # mode, retaining deliberation for flag races and explicit settings.
+            if (
+                opts["mode"] == "auto"
+                and opts.get("effort") == "low"
+                and (
+                    (
+                        platform == "flyingrtx"
+                        and name.startswith("dashscope:deepseek-v4.1-flash-")
+                    )
+                    or (
+                        platform == "openrouter"
+                        and name.startswith("bytedance-seed/seed-2.0-mini")
+                        and (
+                            correction
+                            or not (
+                                position.intruders
+                                or position.ally_intruders
+                                or any(
+                                    dst in position.targets
+                                    for _, dst, _ in menu.values()
+                                )
+                                or position.raiders
+                            )
+                        )
+                    )
+                    or (
+                        platform == "flyingrtx"
+                        and name.startswith("volcengine_ark:deepseek-v4-1-flash-")
+                        and (
+                            correction
+                            or (position.blocked_pairs and position.can_redeploy())
+                        )
+                    )
+                )
+            ):
+                opts = dict(opts, mode="off")
             effort = effort_for(model, opts)
             budget = opts["budget"]
             context = table.context(view) if banter and not correction else None
+            probes = {
+                b
+                for _, b, _ in menu.values()
+                if b in position.targets and b not in position.confirmed
+            }
             messages = prompts(
                 view,
                 menu,
@@ -267,6 +313,8 @@ def decide_turn(
                         platform,
                         count=len(menu),
                         speech=bool(context),
+                        recipients=[view["names"][s] for s in g.SEATS if s != seat],
+                        probe=bool(probes),
                         correction=correction,
                         consult=not attempt,
                     ),
@@ -279,6 +327,13 @@ def decide_turn(
                     raise ValueError("回复截断")
                 try:
                     command = orders.read(text)
+                    if (
+                        command
+                        and view["coded"]
+                        and isinstance(command.get("move"), str)
+                        and re.fullmatch(r"M[1-9][0-9]{0,3}", command["move"])
+                    ):
+                        command["move"] = int(command["move"][1:])
                     if command and command.get("ask") and (attempt or correction):
                         raise ValueError("超过查询轮数")
                     if command and not attempt and not correction:
@@ -303,6 +358,17 @@ def decide_turn(
                     reaction, row["when"] = table.reaction(
                         command, line, context, speak, view
                     )
+                    combat, listen = table.branches(command, speak, view)
+                    if combat and view["board"][dst]:
+                        row["combat"] = combat
+                    if listen:
+                        row["listen"] = listen
+                        if dst in position.gates:
+                            row["gate_attempt"] = True
+                    if dst in probes:
+                        row["probe"] = table.probe_reactions(
+                            view, home(dst), speak, command
+                        )
                 break
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
             if extra := getattr(exc, "usage", None):
@@ -317,8 +383,12 @@ def decide_turn(
         row["response"] = str(
             next(i for i, move in enumerate(menu.values(), 1) if move[:2] == (src, dst))
         )
-    if model == "local" and moment:
+    if model == "local" and banter and not correction and dst in position.targets:
+        row["probe"] = table.probe_reactions(view, home(dst), speak)
+    elif model == "local" and moment:
         quip = sample_line(moment, view)
+        if face := moment.face():
+            reaction.update(expression=face, intensity=0.86)
     summary = speak(comment) or (
         describe_move(src, dst, note, position, speak)
         if model == "local"

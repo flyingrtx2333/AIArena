@@ -55,7 +55,8 @@ export function createRoomTable({
   $('room-error').oncancel = () => location.replace(url)
   let id = params.get('room'),
     data,
-    people
+    people,
+    hostNickname
   function seatRow(s) {
     const p = people[s]
     const label = wing(s)
@@ -120,6 +121,15 @@ export function createRoomTable({
     if (next.unchanged) return
     if (next.left) return location.replace(url)
     if (next.game !== game) throw Error('请使用对应游戏的邀请链接')
+    // A live room on an older server may already have the account photo but
+    // still send the original placeholder. Never substitute a login identifier.
+    const host = next.seats?.[next.me]
+    if (next.owner && host?.host && host.avatar && host.name === '房主' && !host.alias) {
+      hostNickname ??= fetch('/api/hub/summary', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
+        .then(res => res.json()).then(({ account }) => account?.name).catch(() => '')
+      const nick = await hostNickname
+      if (nick && !Object.values(next.seats).some(p => p.name.toLowerCase() === nick.toLowerCase())) host.name = nick
+    }
     const old = data
     if (!old) {
       const back = document.querySelector('a:is([href="/"], [href="/en/"])[aria-label]')

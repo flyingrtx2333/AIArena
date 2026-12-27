@@ -10,11 +10,12 @@ import sqlite3
 import string
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
 from games import model_names
-from games.junqi import replays
+from games.junqi import deployment, marks, replays
 from games.junqi import room as junqi
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
@@ -121,6 +122,7 @@ def _unready(room):
 
 
 def _lobby(room):
+    room.pop("deployments", None)
     room.pop("pause_reason", None)
     room.pop("listen_until", None)
     room.pop("capture", None)
@@ -168,6 +170,7 @@ def _settle(room):
             _enable_council(room, state)
             mafia_replays.checkpoint(room, state)
         room.update(state=state, answers={}, ticket=_new_ticket())
+        room.pop("deployments", None)
         room.pop("listen_until", None)
         if state["result"]:
             room["phase"] = "finished"
@@ -221,6 +224,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
         seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
         if m and m["id"] == "owner":
             seats[s]["host"] = True
+            if m.get("alias") and s == seat:
+                seats[s]["alias"] = True
     data = {
         "id": room["id"],
         "code": room.get("code"),
@@ -261,6 +266,17 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
         else:
             state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
         state["result"] = display(state["result"])
+        if game is junqi and room["phase"] == "playing" and room.get("capture"):
+            data["markGame"] = _hash(room["capture"])
+        if game is junqi and state["phase"] == "deploy":
+            # Only publish AI progress and the viewer's own lock. Other humans'
+            # sealed actions must not even change this viewer's poll stamp.
+            progress = room.get("deployments", {})
+            data["deployment"] = deployment.progress(
+                [s for s in room["answers"] if s in models or s == seat],
+                [s for s, p in progress.items() if p.get("failed")],
+                progress,
+            )
         if not room["paused"]:
             if game is council and room["answers"].get(seat, {}).get("request"):
                 data["requested"] = True
@@ -431,6 +447,66 @@ class Rooms:
                     log.warning("Council usage write failed")
         return answer, row
 
+    def _deploy_batch(self, room, jobs, models):
+        """Run independent armies together. Only the current ticket may save or retry."""
+        bots = {s: task for s, task in jobs.items() if s in models}
+
+        def current():
+            latest = self._load(room["id"])
+            if latest and latest["ticket"] == room["ticket"] and not latest["paused"]:
+                return latest
+
+        def deploy(slot):
+            task = bots[slot]
+            answer, row = self._bot(room, task, models)
+            if row and row.get("failure_kind") in junqi.retryable:
+                with self.lock:
+                    latest = current()
+                    if not latest:
+                        return None
+                    latest["deployments"][slot]["retrying"] = True
+                    self._save(latest)
+                answer, row = self._bot(room, task, models, correction=True)
+            if row and row.get("failed"):
+                raise _RoomPause(junqi.pause_reason(room["state"], slot, row.get("failure_kind")))
+            return answer
+
+        with self.lock:
+            latest = current()
+            if not latest:
+                return
+            progress = latest.setdefault("deployments", {})
+            for slot in bots:
+                progress[slot] = {"started": time.time()}
+            self._save(latest)
+
+        errors = []
+        with ThreadPoolExecutor(max_workers=len(bots)) as pool:
+            pending = {pool.submit(deploy, slot): slot for slot in bots}
+            for future in as_completed(pending):
+                slot = pending[future]
+                with self.lock:
+                    latest = current()
+                    if not latest:
+                        return
+                    status = latest["deployments"][slot]
+                    status["seconds"] = round(max(0, time.time() - status["started"]), 2)
+                    try:
+                        latest["answers"][slot] = future.result()
+                    except Exception as exc:  # noqa: BLE001 - isolate failures and retain valid armies
+                        status["failed"] = True
+                        errors.append(str(exc) if isinstance(exc, _RoomPause)
+                                      else junqi.positions[slot] + "布阵失败，请重试布阵")
+                    _settle(latest)
+                    self._save(latest)
+        # Don't enable resume until every in-flight response has been accounted for.
+        if errors:
+            with self.lock:
+                latest = current()
+                if latest:
+                    latest.update(paused=True, pause_reason="；".join(errors))
+                    self._save(latest)
+
     def _council_batch(self, room, jobs, models):
         """A single sealed round. Only the writer holding the room ticket commits."""
         bots = {k:t for k,t in jobs.items() if t[0] in models}
@@ -509,6 +585,9 @@ class Rooms:
                     continue
                 if game is council:
                     self._council_batch(room, jobs, models)
+                    continue
+                if game is junqi and task[1] == "deploy":
+                    self._deploy_batch(room, jobs, models)
                     continue
                 then = time.monotonic()
                 answer, row = self._bot(room, task, models)
@@ -765,10 +844,22 @@ class Rooms:
                 "ready",
                 "leave",
                 "act",
+                "mark",
             ):
                 raise PermissionError
             seat = _seat(room, identity)
             cookie = None
+            # Older tables were created before the host had a game profile.
+            # Upgrade the placeholder once, without changing a chosen room name,
+            # a seat, a pending action ticket or any archived game.
+            if identity == "owner" and seat and member and room["phase"] != "finished":
+                host = room["members"][seat]
+                if (host["name"] == "房主" and not host.get("alias") and member["name"] != "房主"
+                        and not any(m["name"].casefold() == member["name"].casefold()
+                                    for m in room["members"].values())):
+                    host.update(name=member["name"], avatar=member["avatar"])
+                    if action in ("read", "join"):
+                        self._save(room)
             if action in ("read", "join") and not seat:
                 invite = body.get("invite")
                 if room["phase"] != "lobby" or not isinstance(invite, str):
@@ -891,6 +982,12 @@ class Rooms:
                 if action == "leave":
                     self._save(room)
                     return {"left": True}, None
+            elif action == "mark" and room["game"] == "junqi":
+                # An annotation never consumes a move or invalidates an AI call in flight.
+                if (room["phase"] != "playing" or room["state"]["phase"] != "play"
+                        or not room.get("capture") or body.get("markGame") != _hash(room["capture"])):
+                    raise ValueError("棋局已变化，请重新标注")
+                marks.edit(room["state"], seat, body)
             elif action == "act" and not room["paused"]:
                 self._act(room, seat, body)
             else:
@@ -915,7 +1012,7 @@ class Rooms:
                 if s != seat
             ):
                 raise ValueError("昵称已经有人用了")
-            members[seat]["name"] = name
+            members[seat].update(name=name, alias=True)
         elif action == "size":
             size = body.get("size")
             if type(size) is not int or size not in GAMES[room["game"]].sizes:
@@ -992,6 +1089,13 @@ class Rooms:
             )
             if game is council:
                 _enable_council(room, room["state"])
+            if game is junqi:
+                # Local formations are already on the initial board. No worker or
+                # extra poll is needed for them.
+                models = _desk(room)
+                for slot, task in _tasks(room).items():
+                    if models.get(slot) == "local":
+                        room["answers"][slot], _ = junqi.bot(room["state"], task, models)
             _settle(room)
         else:
             raise ValueError("无效的房间操作")

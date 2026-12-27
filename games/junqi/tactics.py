@@ -147,11 +147,15 @@ class Position:
         self.legal = g.moves(view)
         self.gate = self.flag - 5
         self.raiders = self.uncovered_rail(board)
+        self.direct_raiders = set(self.raiders).intersection(
+            self.scouts if board[self.gate] else self.danger.get(self.gate, ())
+        )
         self.watch = g.CAMPS.intersection(g.ROAD[self.gate])
         self.sentries = {i for i in self.watch if board[i].startswith(seat)}
         self.gates = {j for i in self.targets for j in g.ROAD[i]}
         self.routes = {}
         self.backup = {}
+        self.unsupported = {}
         self.retake = set()
         for e in view["log"][:4]:
             if e["seat"] == seat:
@@ -161,6 +165,7 @@ class Position:
                 if dst in self.gates and board[dst].startswith(e["seat"]):
                     self.retake.add(dst)
         self.guards = set()
+        self.guard_risks = {}
         self.opens_rail = set()
         self.notes = {}
         self.scores = {}
@@ -169,32 +174,165 @@ class Position:
                 score, note = self.evaluate(src, dst)
                 self.scores[src, dst] = score
                 self.notes[src, dst] = note
+        self.reserves = {
+            i: n
+            for i, n in view.get("inactive", {}).items()
+            if n >= 5 and i in self.legal
+        }
+        self.redeploy = {}
+        for src, idle in self.reserves.items():
+            self.develop(src, idle)
+        # Two officers each have a safe move that frees the other. Distinguish
+        # an actual mutual obstruction from two useful sentries on one rail.
+        clears = {src: freed for (src, _), (_, _, freed) in self.redeploy.items()}
+        self.blocked_pairs = [
+            (a, b)
+            for a, freed in clears.items()
+            for b in freed
+            if a < b and a in clears.get(b, ())
+        ]
+
+    def can_redeploy(self):
+        return bool(self.redeploy) and not (
+            self.raiders
+            or self.intruders
+            or self.ally_intruders
+            or self.retake
+            or any(dst in self.targets for _, dst in self.scores)
+        )
 
     def uncovered_rail(self, board):
-        """Find possible engineer raids that no friendly piece of ours could recapture.
-
-        Traverse the undirected railway backwards once from the flag entrance.
-        The engineer can land there only if it is empty or occupied by our mine.
+        """Reverse each route on the projected board. Ordinary pieces can also
+        rush an open entrance. Only an engineer can turn or survive our mine.
         """
         gate = self.gate
         if board[gate] not in ("", self.seat + "地雷"):
             return ()
         shadow = board.copy()
-        shadow[gate] = self.seat + "工兵"
         # Occupied camps cannot be entered, but a raider can leave one.
+        direct = set()
+        if not board[gate]:
+            shadow[gate] = self.seat + "连长"
+            direct.update(g.destinations(shadow, gate))
+            direct.update(g.ROAD[gate])
+        shadow[gate] = self.seat + "工兵"
         approaches = set(g.destinations(shadow, gate)).union(g.ROAD[gate])
         raiders = tuple(
             i
             for i in sorted(approaches)
-            if i not in g.HQ and "工兵" in self.enemy.get(i, ())
+            if i not in g.HQ
+            and i in self.enemy
+            and (i in direct or "工兵" in self.enemy[i])
+            and self.enemy[i] != ("地雷",)
         )
-        if not raiders:
-            return ()
-        shadow[gate] = board[raiders[0]][0] + "工兵"
-        for i, piece in enumerate(shadow):
-            if piece.startswith(self.seat) and gate in g.destinations(shadow, i):
-                return ()
-        return raiders
+        return tuple(i for i in raiders if not self.gate_replies(board, i))
+
+    def gate_replies(self, board, src):
+        # Leaving the approach square can itself open the counterattack.
+        after = board.copy()
+        after[self.gate], after[src] = board[src], ""
+        return [
+            piece[1:]
+            for i, piece in enumerate(after)
+            if piece.startswith(self.seat) and self.gate in g.destinations(after, i)
+        ]
+
+    def guard_failures(self, shadow):
+        """Which visible possibilities survive the rush AND our best reply?
+
+        A blocker can cut a straight line but not an engineer detour.
+        """
+        gate = self.gate
+        risks = set()
+        for src in self.direct_raiders:
+            board = shadow.copy()
+            replies = self.gate_replies(shadow, src)
+            for engineer in (False, True):
+                ranks = [
+                    r
+                    for r in self.enemy[src]
+                    if (r == "工兵") == engineer and r != "地雷"
+                ]
+                if not ranks:
+                    continue
+                board[src] = shadow[src][0] + ranks[0]
+                if gate not in g.destinations(board, src):
+                    continue
+                risks.update(
+                    r
+                    for r in ranks
+                    if (not shadow[gate] or g.duel(r, shadow[gate][1:]) > 0)
+                    and all(g.duel(reply, r) < 0 for reply in replies)
+                )
+        return risks
+
+    def develop(self, src, idle):
+        """Look for useful work, not a quota of officer moves. Keep sentries in place."""
+        if (
+            src in self.gates
+            or src in g.ROAD[self.flag]
+            or (src in self.sentries and len(self.sentries) == 1)
+        ):
+            return
+        board = self.board.copy()
+        rank = board[src][1:]
+        board[src] = ""
+        # Count real friendly rail paths crossing this square, not just the
+        # number of nearby pieces. A new destination may obstruct them again.
+        through = {}
+        if g.RAIL[src]:
+            for i, unit in enumerate(board):
+                if not unit or unit[0] not in self.friends or not g.RAIL[i]:
+                    continue
+                if unit[0] != self.seat and "地雷" in possible(self.view, i):
+                    continue
+                old = (
+                    self.legal[i] if i in self.legal else g.destinations(self.board, i)
+                )
+                for end, path in g.destinations(board, i).items():
+                    if src in path[1:-1] and end not in old:
+                        through.setdefault(i, []).append(path)
+        options = []
+        for dst in self.legal[src]:
+            move = src, dst
+            if (
+                board[dst]
+                or dst in g.HQ
+                or self.counters[move]
+                or move in self.loops
+                or move in self.opens_rail
+            ):
+                continue
+            board[dst] = self.board[src]
+            onward = g.destinations(board, dst)
+            board[dst] = ""
+            fronts = [
+                i
+                for i in onward
+                if i in self.enemy
+                and i not in self.legal[src]
+                and "地雷" not in self.enemy[i]
+                and i not in g.HQ
+            ]
+            freed = [
+                i for i, paths in through.items() if any(dst not in p for p in paths)
+            ]
+            gain = len(onward) - len(self.legal[src])
+            if not fronts and not freed and gain < 3:
+                continue
+            # A quiet mobility gain can break a tie. Only pay a substantial
+            # tempo for a new attack or for clearing a teammate's line.
+            bonus = min(5, max(0, gain)) + min(10, idle - 5)
+            if fronts:
+                bonus += 6 if rank == "司令" else 4
+            if freed:
+                bonus += 6
+            options.append((bonus, dst, len(onward), fronts, freed))
+        if options:
+            bonus, dst, reach, fronts, freed = max(options, key=lambda o: (o[0], o[2]))
+            move = src, dst
+            self.redeploy[move] = (reach, fronts, freed)
+            self.scores[move] += bonus
 
     def replies(self, src, dst, vacated=None):
         """Reverse the attack after vacating src, including newly open rail lines."""
@@ -268,12 +406,35 @@ class Position:
         """Can a second piece hit back if an enemy retakes this entrance?"""
         shadow = self.board.copy()
         shadow[src] = ""
+        if len(counters) == 1:
+            shadow[counters[0]] = ""
         shadow[dst] = self.board[counters[0]][0] + "?"
         return tuple(
             i
             for i, piece in enumerate(shadow)
             if piece.startswith(self.seat) and dst in g.destinations(shadow, i)
         )
+
+    def unsupported_replies(self, src, dst, counters):
+        """Can a stronger survivor take this officer without an equal trade?
+
+        A bomb or equal rank removes both pieces. For a surviving counter,
+        vacate its origin before testing the line and strength of our support.
+        """
+        rank = self.board[src][1:]
+        exposed = []
+        for i in counters:
+            stronger = [
+                r for r in self.enemy[i] if r in g.RANKS and g.duel(r, rank) > 0
+            ]
+            if not stronger:
+                continue
+            backup = self.backup_at(src, dst, [i])
+            if any(
+                all(g.duel(self.board[j][1:], r) < 0 for j in backup) for r in stronger
+            ):
+                exposed.append(i)
+        return exposed
 
     def evaluate(self, src, dst):
         rank = self.board[src][1:]
@@ -370,6 +531,14 @@ class Position:
             if counters and rank != "炸弹":
                 # Discount an exchange when the surviving attacker can be taken.
                 score -= VALUE[rank] * success * (0.9 if len(counters) > 1 else 0.55)
+                if (
+                    rank in ("师长", "军长")
+                    and any(g.duel(rank, r) > 0 for r in candidates)
+                    and (exposed := self.unsupported_replies(src, dst, counters))
+                ):
+                    self.unsupported[src, dst] = exposed
+                    if not doorway and home(dst) not in self.friends:
+                        score -= VALUE[rank] * success
             if rank == "工兵" and "地雷" not in candidates and success < 0.5:
                 score -= 24
         else:
@@ -379,14 +548,19 @@ class Position:
                 exposed = self.uncovered_rail(shadow)
                 if self.raiders and not exposed:
                     self.guards.add((src, dst))
-                    score += (
-                        55
-                        if any(self.enemy[i] == ("工兵",) for i in self.raiders)
-                        else 30
-                    )
+                    if self.direct_raiders:
+                        risks = self.guard_failures(shadow)
+                        self.guard_risks[src, dst] = risks
+                        score += 130 - 5 * len(risks)
+                    else:
+                        score += 30
                 elif not self.raiders and exposed:
                     self.opens_rail.add((src, dst))
-                    score -= 18
+                    score -= (
+                        50
+                        if set(exposed).intersection(self.danger.get(self.gate, ()))
+                        else 18
+                    )
             if dst in g.CAMPS:
                 score += 6
                 note = "进入行营"

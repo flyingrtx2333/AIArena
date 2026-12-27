@@ -389,6 +389,27 @@ class Table(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.send(self.host, "swap", seat="A", ticket=swapped["ticket"])
 
+    def test_junqi_host_profile_replaces_only_the_placeholder(self):
+        self.create("junqi", 4)
+        before = self.start()
+        profile = {"name": "小满", "avatar": "custom-" + "a" * 32}
+
+        def read(stamp):
+            return self.api.request(
+                self.host, "owner", {"id": self.rid, "action": "read", "seen": stamp}, profile
+            )[0]
+
+        after = read(before["stamp"])
+        self.assertEqual(after["seats"]["A"], dict(before["seats"]["A"], **profile))
+        self.assertEqual(before["prompt"], after["prompt"])
+        self.assertEqual(before["state"], after["state"])
+        self.assertEqual(read(after["stamp"]), {"unchanged": True})
+        self.assertEqual(self.send(self.host, "index")["rooms"][0]["hostName"], "小满")
+        lobby = self.send(self.host, "reset")
+        for alias in ("南风", "房主"):
+            lobby = self.send(self.host, "rename", name=alias, ticket=lobby["ticket"])
+            self.assertEqual(read("")["seats"]["A"]["name"], alias)
+
     def test_junqi_private_formation_and_turns(self):
         self.create("junqi", 4)
         guest = self.send(self.guest, "join", name="七七", invite=self.reserve("C"))
@@ -444,7 +465,100 @@ class Table(unittest.TestCase):
         turn(self.host, 4)
         state = self.send(self.host)["state"]
         self.assertEqual([e["seat"] for e in state["log"]], list("DCBA"))
-        self.assertTrue(all("report" not in e for e in state["log"]))
+        self.assertTrue(state["chat"])
+        self.assertEqual(state["chat"], self.send(self.guest)["state"]["chat"])
+        for event in state["log"]:
+            if event["seat"] in "AC":
+                self.assertNotIn("report", event)
+            else:
+                self.assertLessEqual(
+                    set(event.get("report", {})),
+                    {"quip", "to", "reply_to", "expression", "intensity"},
+                )
+
+    def test_junqi_simultaneous_deployment_progress_and_partial_resume(self):
+        together = threading.Barrier(3, timeout=3)
+        release = threading.Event()
+        calls = []
+        metered = []
+        self.api.meter = lambda game, model, row: metered.append(row["seat"])
+
+        def bot(state, task, models, *, correction=False):
+            side = task[0]
+            calls.append((side, correction))
+            if not correction and len(calls) <= 3:
+                together.wait()
+            row = {"seat": side, "response": "不可公开的布阵"}
+            if side == "C" and calls.count(("C", False)) == 1:
+                if correction:
+                    release.wait(4)
+                return None, dict(row, failed="不可公开的错误", failure_kind="budget")
+            return rooms.junqi._pieces(state, side), row
+
+        def until(condition):
+            for _ in range(300):
+                view = self.send(self.host)
+                if condition(view):
+                    return view
+                time.sleep(.01)
+            self.fail("missing deployment update")
+
+        with patch.dict(rooms.MODELS, {"fixture|one": "Mock"}), patch.object(rooms.junqi, "bot", bot):
+            view = self.create("junqi", 4)
+            for seat in "BCD":
+                view = self.send(self.host, "model", seat=seat, model="fixture|one", ticket=view["ticket"])
+            first = self.start()
+            try:
+                view = until(lambda v: set(v["deployment"]["ready"]) == {"B", "D"}
+                             and v["deployment"]["retrying"] == ["C"])
+                self.assertEqual(view["prompt"]["ticket"], first["prompt"]["ticket"])
+                self.assertEqual(list(view["deployment"]["started"]), ["C"])
+                self.assertEqual(set(view["deployment"]["seconds"]), {"B", "D"})
+                self.assertEqual(self.send(self.host, seen=view["stamp"]), {"unchanged": True})
+                self.assertNotIn("不可公开", str(view))
+                self.assertEqual(sum(p.endswith("?") for p in view["state"]["board"]), 75)
+                self.send(self.host, "act", ticket=first["prompt"]["ticket"], choice="deploy", text="1")
+            finally:
+                release.set()
+            paused = until(lambda v: v["paused"])
+            self.assertEqual(paused["deployment"]["failed"], ["C"])
+            self.assertEqual(set(paused["deployment"]["ready"]), set("ABD"))
+            self.assertNotIn("不可公开", str(paused))
+            self.send(self.host, "resume")
+            self.assertNotIn("deployment", until(lambda v: v["state"]["phase"] == "play"))
+            self.assertCountEqual(metered, "BCCCD")
+            self.assertEqual(calls.count(("C", True)), 1)
+
+    def test_junqi_reset_discards_deployment_and_skips_retry(self):
+        started, release = threading.Event(), threading.Event()
+
+        def bot(state, task, models, **options):
+            started.set()
+            release.wait(3)
+            return None, {"failed": "invalid", "failure_kind": "invalid"}
+
+        with patch.dict(rooms.MODELS, {"fixture|one": "Mock"}), patch.object(
+            rooms.junqi, "bot", side_effect=bot
+        ) as call:
+            view = self.create("junqi", 4)
+            for side in "BCD":
+                view = self.send(self.host, "model", seat=side, model="fixture|one", ticket=view["ticket"])
+            self.start()
+            try:
+                self.assertTrue(started.wait(2))
+                self.send(self.host, "reset")
+            finally:
+                release.set()
+            for _ in range(300):
+                with self.api.lock:
+                    if not self.api.workers:
+                        break
+                time.sleep(.01)
+            self.assertFalse(self.api.workers)
+            self.assertFalse(any(c.kwargs.get("correction") for c in call.call_args_list))
+            view = self.send(self.host)
+            self.assertEqual(view["phase"], "lobby")
+            self.assertNotIn("deployment", view)
 
     def test_junqi_model_deploy_retry_and_move_privacy(self):
         usage = {

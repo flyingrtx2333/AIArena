@@ -17,7 +17,8 @@ def risk_check(pos, menu, chosen):
     """One optional second look at a flag race. No scoring, replacement or veto."""
     src, dst = menu[chosen][:2]
     actual = pos.intruders | pos.ally_intruders
-    if dst in pos.confirmed or (dst in pos.targets and not actual):
+    probing = dst in pos.targets
+    if dst in pos.confirmed:
         return None
     if (
         dst in actual
@@ -40,6 +41,14 @@ def risk_check(pos, menu, chosen):
             reason = "必能清除已贴旗的敌子"
         elif actual:
             continue
+        elif probing:
+            if (
+                b != dst
+                or pos.board[src][1:] not in ("司令", "军长", "师长")
+                or rank not in ("排长", "连长", "营长", "团长", "旅长")
+            ):
+                continue
+            reason = f"{rank}也可试同一处，猜错不会锁死主力"
         elif b in pos.targets:
             reason = "中则淘汰一军，错则坐实另一旗位"
         elif (
@@ -50,13 +59,34 @@ def risk_check(pos, menu, chosen):
         ):
             reason = "接力必能清除旗口移动子，存活即可攻本部"
         elif (
+            (src, dst) in pos.guard_risks
+            and (a, b) in pos.guard_risks
+            and pos.guard_risks[a, b] < pos.guard_risks[src, dst]
+            and not pos.counters[a, b]
+        ):
+            reason = f"{rank}有掩护，能挡下更多军衔的直冲"
+        elif (
             pos.raiders
             and (a, b) in pos.guards
             and (src, dst) not in pos.guards
-            and not pos.board[dst]
+            and (not pos.board[dst] or (pos.direct_raiders and dst not in pos.raiders))
             and dst not in pos.gates
         ):
-            reason = "阻断无解的工兵抢旗路线，来敌身份未必是工兵"
+            reason = (
+                f"{rank}封路或接应旗前反击"
+                if pos.direct_raiders
+                else "防可能的工兵抢旗"
+            )
+        elif (
+            (a, b) in pos.redeploy
+            and (src, dst) in pos.loops | pos.opens_rail
+            and not pos.raiders
+            and dst not in pos.gates
+        ):
+            reach, _, freed = pos.redeploy[a, b]
+            reason = f"{rank}已闲置{pos.reserves[a]}手，转场后可达{reach}格"
+            if freed:
+                reason += "，给友军让路"
         else:
             continue
         facts.append([number, a + 1, b + 1, reason])
@@ -97,12 +127,19 @@ def finish(messages, replies=None, review=None):
 
 
 def _record(view, row):
+    names = view.get("names", g.NAMES)
     t, side, a, b, other, result, *speech = row
     entry = [t, g.NAMES[side], a + 1, b + 1, g.NAMES.get(other, "") + result]
     if lost := view.get("losses", {}).get(t):
         entry.append("我损" + lost)
-    if speech:
-        entry.append("对" + g.NAMES.get(speech[1], "全桌") + "：" + speech[0])
+    if speech and speech[0]:
+        entry.append(
+            names[side] + "对" + names.get(speech[1], "全桌") + "：" + speech[0]
+        )
+    if len(row) > 9:
+        entry.extend(
+            names[r["seat"]] + "：" + r["quip"] for r in row[9] if r.get("quip")
+        )
     return entry
 
 
@@ -129,6 +166,11 @@ def inspect(view, i):
     return {
         "军": g.NAMES[piece[0]],
         "候选": possible(view, i),
+        **(
+            {"本席疑标": mark["ranks"]}
+            if (mark := view.get("marks", {}).get(i))
+            else {}
+        ),
         "起点": track.get("origin", i) + 1
         if track or view.get("tracked_from_start") or not view["turn"]
         else None,
@@ -243,6 +285,8 @@ def preview(pos, src, dst):
         outcome = {0: "同灭", 1: "胜", -1: "负"}[g.duel(rank, other)]
         results.setdefault("夺旗" if other == "旗" else outcome, []).append(other)
     result = {"走法": [rank, src + 1, dst + 1], "分支": results or "行军"}
+    if dst in pos.targets and dst not in pos.confirmed:
+        result["试旗代价"] = "若扑空，即使攻克也永久不能移动"
     if dst in g.HQ or (ranks and "胜" not in results):
         return result
     board = pos.board.copy()
@@ -251,13 +295,17 @@ def preview(pos, src, dst):
     result["若存活可被反击"] = [i + 1 for i in hits]
     if hits:
         result["反吃后可接力"] = [i + 1 for i in pos.backup_at(src, dst, hits)]
+    if exposed := pos.unsupported.get((src, dst)):
+        result["若为大子本军可能无法换回"] = [i + 1 for i in exposed]
     result["下手可进攻"] = [
         i + 1 for i in g.destinations(board, dst) if i in pos.enemy and i != dst
     ]
     if (src, dst) in pos.guards:
-        result["守旗"] = "封闭铁路或能反吃突入的工兵"
+        result["守旗"] = "封路或有机会反吃旗前来敌"
     if (src, dst) in pos.opens_rail:
-        result["风险"] = "放开旗前铁路"
+        result["风险"] = "放开旗前铁路，失去反吃接应"
+    if pos.direct_raiders and (src, dst) not in pos.guards and not pos.board[dst]:
+        result["风险"] = "没封住旗前直达路线，来敌不必是工兵"
     return result
 
 

@@ -220,6 +220,7 @@ def public_state(state):
         if k
         not in (
             "_books",
+            "_marks",
             "_journal",
             "_losses",
             "_tracks",
@@ -278,6 +279,26 @@ def command_view(state, seat):
                 "trail": track.get("trail", []),
             }
     observed["tracks"] = tracks
+    # Count our own decisions since the current occupant arrived or held an
+    # attack. Never infer downtime from a truncated (16-ply) public log.
+    waiting = {
+        i
+        for i, p in enumerate(state["board"])
+        if p.startswith(seat) and p[1:] in ("司令", "军长", "师长") and i not in HQ
+    }
+    inactive = {}
+    turns = 0
+    for row in reversed(state.get("_journal", ())):
+        if not waiting:
+            break
+        _, side, _, dst, defender, _ = row[:6]
+        if dst in waiting and seat in (side, defender):
+            inactive[dst] = turns
+            waiting.remove(dst)
+        if side == seat:
+            turns += 1
+    inactive.update(dict.fromkeys(waiting, turns))
+    observed["inactive"] = inactive
     return observed
 
 
@@ -392,6 +413,62 @@ def _advance(st, seat, event):
         )
 
 
+def hq_alarm(state, cell):
+    """A public approach to either live headquarters, never a test of a hidden flag."""
+    board = state["board"]
+    if cell >= 120 or cell % 30 < 15 or cell in HQ or not board[cell]:
+        return ""
+    side = SEATS[cell // 30]
+    if board[cell][0] in team(side) or not state["players"][side]["alive"]:
+        return ""
+    near = False
+    for offset in BASE:
+        base = cell // 30 * 30 + offset
+        if not board[base].startswith(side):
+            continue
+        if state["players"][side]["revealed"] and board[base] != side + "旗":
+            continue
+        if any(
+            e["enemy"] == side and e["path"][-1] == base and e["outcome"] == "失利"
+            for e in state["log"]
+        ):
+            continue
+        if cell in ROAD[base]:
+            return "gate"
+        if any(
+            entry not in HQ and not board[entry] and entry in ROAD[base]
+            for entry in ROAD[cell] + RAIL[cell]
+        ):
+            near = True
+    return "near" if near else ""
+
+
+def hq_event(state, event):
+    """Classify the landed move. Taking a garrison is not taking the flag."""
+    dst = event["path"][-1]
+    if dst not in HQ:
+        if event["outcome"] in ("行军", "攻克") and state["board"][dst].startswith(
+            event["seat"]
+        ):
+            return hq_alarm(state, dst)
+        return ""
+    side = SEATS[dst // 30]
+    if event["outcome"] == "夺旗":
+        return "flag"
+    if event["enemy"] == side and (
+        not state["players"][side]["revealed"] or side in event["reveal"]
+    ):
+        return "miss"
+    return ""
+
+
+def replay_hq(state):
+    """Show public danger on old saves too. No speech or model records are changed."""
+    for e in state["log"][:4]:
+        if "hq" not in e and (signal := hq_event(state, e)):
+            e["hq"] = signal
+
+
 def step(state, actions):
     seat = state["active"]
     move = actions.get(seat)
@@ -461,4 +538,6 @@ def step(state, actions):
         [st["turn"], seat, src, dst, d[:1], event["outcome"]],
     ]
     st["log"] = [event, *state["log"][:15]]
+    if signal := hq_event(st, event):
+        event["hq"] = signal
     return st, [event]

@@ -69,6 +69,8 @@ def fake_call(provider, token, payload, publish):
             time.sleep(.8)
         enemy = dict(zip(samples, "BADC"))[payload["model"]]
         command = {"move": 1, "tactic": f"沿铁路试探，防止{enemy}反扑。", "plan":"下次换到侧翼"}
+        if model.startswith("gpt"):
+            command["mind"] = ["标 119 军长/司令"]
         # Every player is free to speak. Three choose silence, one speaks.
         assert "speech" in payload["messages"][0]["content"]
         if model.startswith("deepseek"):
@@ -127,12 +129,14 @@ runpy.run_path('server.py',run_name='__main__')
     const images = new Promise((resolve) => {
       release = resolve
     })
-    await desktop.route('**/tetris/actors/*.webp', async (r) => {
+    const actorImages = '**/tetris/actors/**/*.webp'
+    await desktop.route(actorImages, async (r) => {
       await images
       await r.continue()
     })
     await desktop.click('#btn-launch')
     await desktop.waitForSelector('#playback:visible')
+    await desktop.waitForSelector('#rail-list article:visible')
     assert.equal(practice, 0)
     assert.equal(await desktop.locator('#start:visible').count(), 0)
     assert.equal(await desktop.locator('#rail-list article:visible').count(), 4)
@@ -148,7 +152,7 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(await desktop.evaluate(painted), 0)
     release()
     await desktop.waitForFunction(painted)
-    await desktop.unroute('**/tetris/actors/*.webp')
+    await desktop.unroute(actorImages)
     const frames = () =>
       desktop.evaluate(() =>
         [...document.querySelectorAll('#roster canvas, #rail-list canvas')].map((canvas) => canvas.toDataURL()),
@@ -261,12 +265,22 @@ runpy.run_path('server.py',run_name='__main__')
     await shot(desktop, 'selected')
     await camp.click()
     await desktop.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('4 /'))
+    await desktop.waitForSelector('.player .quip:visible')
+    const line = (await desktop.locator('.player .quip:visible').allInnerTexts()).find(
+      (text) => text && text.trim(),
+    )
+    assert.ok(line && (await desktop.innerText('#log')).includes(line))
+    await desktop.click('#room-chat')
+    assert.ok((await desktop.innerText('#log')).includes(line))
+    await desktop.waitForSelector('#log .table-line em')
+    await desktop.click('#room-moves')
     assert.match(await camp.getAttribute('aria-label'), /行营内，受保护/)
     assert.equal(await camp.evaluate((el) => getComputedStyle(el, '::before').content), '"营"')
     await desktop.click('#log [data-turn="2"]')
     await desktop.waitForSelector('#log .traced')
     await desktop.reload()
     await desktop.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('4 /'))
+    assert.ok((await desktop.innerText('#log')).includes(line))
     await shot(desktop, 'play')
     await phone.goto(url + '/games/junqi')
     await phone.waitForFunction(() =>
@@ -299,6 +313,14 @@ runpy.run_path('server.py',run_name='__main__')
     await phone.tap('[data-index="0"]')
     await phone.tap('#start')
     await phone.waitForSelector('#play:visible')
+    await phone.tap('.cell[data-index="34"]')
+    await phone.tap('[data-guess="军长"]')
+    await shot(phone, 'mobile-mark')
+    await phone.tap('#mark-save')
+    await phone.waitForSelector('.cell.suspected[data-index="34"]')
+    await phone.reload()
+    await phone.waitForSelector('.cell.suspected[data-index="34"]')
+    assert.equal(await phone.locator('.cell.suspected').innerText(), '军长')
     await phone.tap('.cell.possible')
     await phone.tap('.move')
     await phone.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('4 /'))
@@ -556,10 +578,13 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(await desktop.locator('.concealed').count(), 100)
     await shot(desktop, 'deployment')
     await desktop.waitForFunction(() => document.querySelectorAll('#rail-list .receiving').length === 4)
+    await desktop.waitForSelector('#roster .deploy-state[data-phase=busy] time[data-start]')
     await desktop.waitForFunction(() => document.querySelectorAll('#rail-list .deployed').length >= 1)
     const arranging = await get('status')
     assert.equal(arranging.matches[0].latest, 0)
     assert.deepEqual(arranging.streams, {})
+    assert.ok(Object.keys(arranging.deployment.seconds).length >= 1)
+    assert.doesNotMatch(JSON.stringify(arranging.deployment), /thought|response|pieces|plan/)
     const masked = (await get('frame?id=' + arranging.id + '&turn=0')).state
     assert.equal(masked.active, '')
     assert.equal(masked.pending, undefined)
@@ -599,7 +624,7 @@ runpy.run_path('server.py',run_name='__main__')
       '思考 · 高',
       '思考 · 中',
       '思考 · 低',
-      '思考 · 极高',
+      '思考 · 最高',
     ])
     assert.deepEqual((await get('status')).streams, {})
     await desktop.waitForFunction(
@@ -618,6 +643,8 @@ runpy.run_path('server.py',run_name='__main__')
     const result = await get('status')
     const id = result.id
     const frame = await get('frame?id=' + id + '&turn=4')
+    assert.deepEqual(frame.marks.A[118].ranks, ['军长', '司令'])
+    assert.equal(frame.state._marks, undefined)
     assert.equal(frame.state.plans, undefined)
     assert.equal(frame.state.players.A.report.effort, 'high')
     assert.equal(frame.state.players.A.report.source, 'model')
@@ -652,6 +679,14 @@ runpy.run_path('server.py',run_name='__main__')
         })
       }))
       await shot(page, page === desktop ? 'quip' : 'quip-mobile')
+      await page.selectOption('#perspective', 'A')
+      const guess = page.locator('.cell[data-index="118"]')
+      assert.equal(await guess.innerText(), '军司')
+      assert.equal(await guess.getAttribute('data-piece'), 'D?')
+      await page.selectOption('#perspective', 'C')
+      assert.equal(await guess.getAttribute('data-guess'), null)
+      await page.selectOption('#perspective', '')
+      assert.equal(await page.locator('.cell.suspected').count(), 0)
       await page.click('#chat')
       const spoken = page.locator('#table-chat button[data-turn="4"]')
       assert.equal(await spoken.locator('span').innerText(), '混元四，给条活路呗！')
@@ -699,6 +734,19 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(stalled.matches[0].config.max_turns, 400)
     assert.deepEqual(stalled.deployment.ready, ['A', 'B', 'C'])
     assert.deepEqual(stalled.deployment.failed, ['D'])
+    await desktop.waitForSelector('#roster [data-side=D] .deploy-state[data-phase=failed]')
+    await desktop.locator('#rail-list [data-side=D] .read').filter({ hasText: '阵型或换位不合法' }).waitFor()
+    for (const width of [1212, 390, 320, 1440]) {
+      await desktop.setViewportSize({ width, height: width > 1300 ? 900 : 760 })
+      assert.equal(await desktop.textContent('#rail-list [data-side=D] strong'), models[3])
+      assert.ok(await desktop.evaluate(() => {
+        const header = document.querySelector('header')
+        const labels = document.querySelectorAll('#rail-list .seat-name strong, #roster .nameplate strong')
+        return header.scrollWidth <= header.clientWidth + 1 && [...labels].every(
+          (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+        )
+      }), 'clipped deployment controls at ' + width)
+    }
     assert.equal(stalled.matches[0].latest, 0)
     assert.equal(stalled.running, false)
     const waiting = (await get('frame?id=' + stalled.id + '&turn=0')).state

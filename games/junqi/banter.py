@@ -12,6 +12,33 @@ from games.junqi.tactics import possible
 # Local players speak from this pool. Cloud players write their own line in the
 # move response. Never substitute a local line for a failed or silent call.
 LINES = {
+    "near": (
+        "哎，你啥时候溜进来的？",
+        "等等，谁把你放进来的！",
+        "我就挪了一步，你都到家了？",
+        "喂喂，后院着火了！",
+    ),
+    "gate": (
+        "别点！有事好商量！",
+        "完了完了，真让你摸到门口了！",
+        "慢着！你再想想？",
+        "哎哟，这下手心全是汗。",
+        "都到这儿了，给条活路呗？",
+    ),
+    "miss": (
+        "啊？这儿居然不是军旗！",
+        "排你一个位置，另一个藏不住了吧？",
+        "白激动了，我都准备庆祝了！",
+        "好嘛，二选一偏偏挑错了！",
+        "排掉一个，你还怎么藏？",
+    ),
+    "escaped": (
+        "呼……刚才大气都没敢喘。",
+        "差一点！我都想好遗言了。",
+        "猜歪了吧？吓我一跳。",
+        "你这一点，我心都停了半拍。",
+    ),
+    "rescue": ("对家，快看你家！", "挺住啊，我还在路上！", "别慌别慌，我也慌了。"),
     "guess": (
         "你那是啥呀，我这都打不过？",
         "等会儿，你那多大啊？",
@@ -141,6 +168,52 @@ class Moment:
     guesses: tuple = ()
     reply_to: int = 0
     rejoinder: str = ""
+
+    def face(self):
+        """Local players only. Remote models choose their own expression."""
+        return {
+            "won": "smug",
+            "block": "wink",
+            "trade": "startle",
+            "lost": "pout",
+            "guess": "doubt",
+            "mine": "doubt",
+            "sos": "sweat",
+            "streak": "fury",
+            "flag": "star",
+            "camp": "smug",
+            "quiet": "sigh",
+            "stall": "sigh",
+            "ping": "doubt",
+            "rush": "startle",
+            "start": "wink",
+            "bait": "smug",
+            "relief": "sweat",
+            "double": "grit",
+            "payback": "laugh",
+            "solo": "grit",
+            "alone": "blank",
+            "late": "cry",
+            "peanut": "cackle",
+            "finish": "laugh",
+            "thanks": "star",
+            "back_up": "fierce",
+            "heckle": "doubt",
+            "dodge": "wink",
+            "heart": "bashful",
+            "help": "sweat",
+            "retort": "pout",
+            "trade_back": "sigh",
+            "chase": "smug",
+            "retreat": "wink",
+            "tease": "laugh",
+            "exposed": "sweat",
+            "near": "startle",
+            "gate": "sweat",
+            "miss": "blank",
+            "escaped": "sigh",
+            "rescue": "sweat",
+        }.get(self.kind)
 
     def lines(self):
         if self.guesses:
@@ -344,9 +417,63 @@ def _pressure(view, partner, recent):
     return None
 
 
+def crisis(view):
+    """Respond to the current incursion before continuing an old exchange."""
+    seat = view["active"]
+    latest = None
+    for e in view["log"][:4]:
+        if e["seat"] == seat:
+            break
+        kind = e.get("hq")
+        if not kind:
+            continue
+        cell = e["path"][-1]
+        side = g.SEATS[cell // 30]
+        attacker = e["seat"]
+        rival = view.get("names", {}).get(attacker, g.NAMES[attacker] + "军")
+        if kind == "flag" and side in g.team(seat):
+            return Moment("alone", attacker, f"{rival}刚夺了对家的旗，你得独撑了")
+        if kind == "miss" and seat == side:
+            return Moment(
+                "escaped",
+                attacker,
+                f"{rival}刚试了你一处本部，没夺到旗。先松口气又后怕，另一处已能推知",
+                reply_to=e["turn"] if e.get("report", {}).get("quip") else 0,
+            )
+        if kind not in ("near", "gate") or not view["board"][cell].startswith(attacker):
+            continue
+        danger = g.hq_alarm(view, cell)
+        if side == seat and danger:
+            detail = "已经摸到后排，再进一手就能贴住本部，当面回应来人"
+            partner = next(s for s in g.team(seat) if s != seat)
+            if danger == "gate":
+                detail = "已经贴住你本部，下手就能攻进去！"
+                if not view["players"][partner]["alive"] or (
+                    (g.SEATS.index(attacker) - g.SEATS.index(seat)) % 4 == 1
+                ):
+                    detail += "这手之后对家来不及救，别喊支援。直接对闯入者惊呼、拖延或诈唬，演出慌张"
+                else:
+                    detail += "对家还有机会先走，可以惊慌求救"
+            if not view["players"][partner]["alive"]:
+                detail += "。你已孤军，没人能救，别向对手求援"
+            if view.get("losses", {}).get(e["turn"]) == "地雷":
+                detail += "。你刚丢了雷，自己知道就好，别报暗子"
+            moment = Moment(danger, attacker, rival + detail)
+            if danger == "gate":
+                return moment
+            latest = latest or moment
+        elif side in g.team(seat) and danger == "gate":
+            latest = latest or Moment(
+                "rescue", side, f"{rival}已贴住对家本部，急着提醒对家"
+            )
+    return latest
+
+
 def conversation(view, speak, position=None):
     seat = view["active"]
     log = view["log"]
+    if urgent := crisis(view):
+        return urgent
     if view["turn"] < 3:
         return None
     partner = next(s for s in g.team(seat) if s != seat)
@@ -368,7 +495,11 @@ def conversation(view, speak, position=None):
             return Moment("late", "", "搭档刚喊你就出局了，自责没赶上")
         return Moment("alone", "", "队友刚出局，突然只剩你，慌了")
     for e in recent:
-        if e["seat"] == seat and e["outcome"] == "夺旗":
+        if (
+            e["seat"] == seat
+            and e["outcome"] == "夺旗"
+            and not e.get("report", {}).get("quip")
+        ):
             return Moment("flag", "", f"刚夺了{speak(e['enemy'])}的旗，惊喜或松口气")
     # Deal with a fresh reversal before continuing a stale argument.
     spoke = any(e.get("report", {}).get("quip") and e["seat"] == seat for e in recent)
@@ -483,6 +614,23 @@ def closing_line(state, seat):
     else:
         choices = ("服了没？原桌再来一盘？", "赢了赢了，别换桌啊各位。")
     return Random(state["turn"]).choice(choices)
+
+
+def repeated_hook(line, own):
+    """Catch recycled setups even if the punchline was changed. Allow another seat to quote it."""
+
+    def opener(text):
+        head = re.sub(r"[，。！？、…～~,.!? ]", "", text)
+        return re.sub(r"([一-鿿])一\1", r"\1\1", head)
+
+    head = opener(line)
+    if len(head) < 4:
+        return False
+    for prior in own:
+        start = opener(prior)
+        if head[:4] == start[:4]:
+            return True
+    return False
 
 
 def public_quip(line, speak, log, *, guesses=(), earlier=()):

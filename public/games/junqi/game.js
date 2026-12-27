@@ -1,13 +1,16 @@
+import { confirmAction, confirmReset } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { createTable, orient, waitingBoard } from './room.js'
 import { roomPlayers } from '/shared/room-players.js'
-import { localPath } from '/shared/locale.js'
+import { roster } from '/shared/model-names.js'
+import { english, localPath } from '/shared/locale.js'
 import { actorName, createCast, identity, portraitCanvas } from './cast.js'
 import { createInsights, effortText } from './insights.js'
 import { createTactics } from './tactics.js'
 import { createPhases } from './phases.js'
 import { createSound } from './sound.js'
 import { createBoard, names, colors, rank } from './board.js'
+import { createMarkEditor, markLabel } from './marks.js'
 import {
   createModelPicker,
   createProvidersModal,
@@ -98,8 +101,26 @@ const position = (i) =>
   i >= 120
     ? '中央'
     : names[seats[Math.floor(i / 30)]] + (map.camps.includes(i) ? '营' : map.bases.includes(i) ? '本部' : '阵')
+const expressions = english
+  ? { fierce: 'Focused', doubt: 'Skeptical', smug: 'Smug', wink: 'Wink', sweat: 'Nervous', pout: 'Pout',
+      startle: 'Surprised', laugh: 'Laugh', sigh: 'Sigh', fury: 'Furious', squeeze: 'Tense', grit: 'Grit',
+      cackle: 'Cackle', star: 'Impressed', blank: 'Stunned', cry: 'Tears', bashful: 'Shy', dizzy: 'Dizzy', love: 'Love' }
+  : { fierce: '认真', doubt: '质疑', smug: '得意', wink: '眨眼', sweat: '冒汗', pout: '撇嘴',
+      startle: '吃惊', laugh: '大笑', sigh: '叹气', fury: '炸毛', squeeze: '憋气', grit: '咬牙',
+      cackle: '笑出泪', star: '佩服', blank: '石化', cry: '泪目', bashful: '害羞', dizzy: '晕', love: '心动' }
+function tableLine(report) {
+  if (!report) return ''
+  const { quip, expression, intensity } = report
+  const face = intensity !== 0 && Object.hasOwn(expressions, expression) && expressions[expression]
+  if (!quip && !face) return ''
+  return `<span class="table-line">${face ? '<em>' + face + '</em>' : ''}${esc(quip || '')}</span>`
+}
+const hqHistory = english
+  ? { near: 'Back line breached', gate: 'HQ under threat', miss: 'Wrong HQ' }
+  : { near: '突入后排', gate: '直逼本部', miss: '试旗扑空' }
 function eventLine(e) {
   const info = [
+    ...(hqHistory[e.hq] ? [hqHistory[e.hq]] : []),
     ...(e.assisted ? ['本地代走'] : []),
     ...e.reveal.map((s) => names[s] + '军亮旗'),
     ...Object.entries(e.out).map(([s, r]) => names[s] + '军' + r),
@@ -111,7 +132,45 @@ function eventLine(e) {
     <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h17m-5-5 5 5-5 5"/></svg>
     ${target}<span class="${e.enemy ? 'clash' : ''}">${e.outcome}</span>
     ${info.length ? '<small>' + info.join(' · ') + '</small>' : ''}
+    ${human || replayPlayers ? tableLine(e.report) : ''}
     </button>`
+}
+let roomChat = false
+$('room-chat').onclick = () => {
+  roomChat = true
+  render()
+}
+$('room-moves').onclick = () => {
+  roomChat = false
+  render()
+}
+function chatNames() {
+  const people = table.data ? table.people : replayPlayers
+  if (human && !people)
+    return Object.fromEntries(seats.map(s => [s, s === 'A' ? (english ? 'You' : '你') : player(s).label]))
+  const models = Object.fromEntries(seats.map(s => {
+    const p = people?.[s]
+    const key = p ? p.model : st.players[s].report?.model || current.config.models[s]
+    return [s, p?.human ? '玩家' : key && key !== 'local' ? key : identity(s, 'local')]
+  }))
+  const nick = roster(models)
+  if (people) for (const s of seats) {
+    if (people[s].human || people[s].model === 'local') nick[s] = people[s].name
+  }
+  return nick
+}
+function roomConversation(lines) {
+  const nick = chatNames()
+  if (!lines.length) return '<p>还没人开口</p>'
+  return lines.slice().reverse().map(row => {
+    const event = st.log.find(e => e.turn === row.turn)
+    const tag = human && !event ? 'div' : 'button'
+    const name = esc(player(row.seat).label)
+    const to = names[row.to] ? ' → ' + esc(nick[row.to]) : ''
+    return `<${tag} class="chat-entry" data-turn="${row.turn}" data-side="${row.seat}">
+      <time>#${row.turn}</time><strong>${name}</strong><span>${to}</span>
+      ${tableLine(row)}</${tag}>`
+  }).join('')
 }
 const rail = createInsights(switchModel)
 const tactics = createTactics()
@@ -153,29 +212,31 @@ const table = createTable({
     }
     const frame = next.state || waitingBoard(map)
     const moving = old?.state && frame.turn === st.turn + 1 && frame.log[0]
-    if (moving) {
-      stage.thinking(null)
-      await animateMove(frame, 310 / speed)
-    }
+    if (moving) await animateMove(frame, 310 / speed)
     token = table.id
+    // A bot can finish while two pieces are being swapped. Keep our draft
+    // and selection until this seat submits, including across a room pause.
+    const editing =
+      old?.state?.phase === 'deploy' &&
+      frame.phase === 'deploy' &&
+      !next.deployment?.ready.includes(me) &&
+      (next.prompt?.formations || next.paused)
+    if (editing) frame.board = st.board
+    else if (!old?.prompt?.legal || old.prompt.ticket !== next.prompt?.ticket) selected = null
     st = frame
-    selected = null
     lastRound = []
     setup = !!next.prompt?.formations
     legal = next.prompt?.legal || {}
     render()
     if (!next.state) phases.clear()
     else if (setup && !old?.state) phases.deploy(speed)
-    else if (st.phase === 'play' && old?.state?.phase === 'deploy' && !st.turn) phases.start(st, speed)
-    else if (moving) phases.turn(st, speed)
+    else if (st.phase === 'play' && old?.state?.phase === 'deploy' && !st.turn) phases.start(st, speed, myTurn())
+    else if (moving && !next.paused) phases.turn(st, speed, myTurn())
   },
 })
 function roomControls() {
   const r = table.data
   const lobby = !r.state
-  // Only a public AI turn signals a wait. Deployment choices stay sealed.
-  const waiting = r.phase === 'playing' && !r.paused && st.phase === 'play' && !st.result
-  stage.thinking(waiting && r.seats[st.active]?.human === false ? st.active : null)
   $('situation').hidden = lobby
   $('btn-matches').hidden = !r.replay_id
   $('last').querySelector('span').textContent = r.replay_id ? '回放本局' : '查看上步'
@@ -192,14 +253,36 @@ function roomControls() {
   if (st.phase === 'deploy' && !setup) {
     $('headline').textContent = '布阵已锁定'
     $('hint').textContent = '等待其他玩家确认布阵'
+    const waitingFor = r.deployment && seats.filter(
+      (s) => !r.seats[s].human && !r.deployment.ready.includes(s) && !r.deployment.failed.includes(s),
+    )
+    if (waitingFor?.length) {
+      const retry = waitingFor.every((s) => r.deployment.retrying?.includes(s))
+      $('hint').textContent = english
+        ? (retry ? 'Retrying' : 'Deploying') + ' · ' + waitingFor.map((s) => r.seats[s].name).join(', ')
+        : waitingFor.map((s) => phaseName(s) + ' ' + r.seats[s].name).join('、') + (retry ? ' 正在重试布阵' : ' 正在布阵')
+    }
   }
   if (r.paused) {
     $('headline').textContent = '对局暂停'
     $('hint').textContent = r.owner ? r.pause_reason || '棋局已保留，点击「恢复对局」继续' : '等待房主恢复对局'
   }
 }
-function returnToLineup() {
-  if (st.result || confirm('中止本局并返回选人？')) return table.send('reset')
+const markGame = () => table.data ? table.data.markGame : token
+const editor = createMarkEditor(data => guard(async () => {
+  if (data.markGame !== markGame()) return notice('棋局已变化，请重新标注')
+  if (table.data) await table.send('mark', data)
+  else {
+    const result = await api('practice', { action: 'mark', token, ...data })
+    st = result.frames[0]
+    legal = result.legal
+    if (lastRound.length) lastRound[lastRound.length - 1] = st
+    render()
+  }
+  sound.cue('pick', 0.45, 1.2)
+}))
+async function returnToLineup() {
+  if (st.result || await confirmReset()) return table.send('reset')
 }
 $('room-reset').onclick = () => guard(() => (table.data.paused ? table.send('resume') : returnToLineup()))
 
@@ -226,12 +309,14 @@ function renderChat() {
     opened || changed || st.turn < +list.dataset.step || list.scrollHeight - list.scrollTop - list.clientHeight < 30
   list.dataset.match = current.id
   list.dataset.step = st.turn
-  list.innerHTML = chatRows.map(({ seat, model, quip, turn, to, reply_to }) => {
+  const nick = chatNames()
+  list.innerHTML = chatRows.map(({ seat, model, quip, turn, to, addressee, reply_to, expression, intensity }) => {
+    const face = intensity !== 0 && Object.hasOwn(expressions, expression) && expressions[expression]
     const label = !model || model === 'local' ? actorName(identity(seat, 'local')) : modelName(model)
     return `<button data-side="${esc(seat)}" data-turn="${turn}" aria-current="${turn === st.turn}"
       class="${reply_to ? 'reply' : ''}" title="查看第 ${turn} 步">
       <b>${names[seat]}</b><strong>${esc(label)}</strong>
-      <small>${names[to] ? '→ ' + phaseName(to) : ''}</small><time>#${turn}</time>
+      <small>${names[to] ? '→ ' + esc(addressee || nick[to]) : ''}${face ? '<em>' + face + '</em>' : ''}</small><time>#${turn}</time>
       <span>${esc(quip)}</span></button>`
   }).join('') || '<p>还没人开口</p>'
   if (follow) list.scrollTop = list.scrollHeight
@@ -258,6 +343,12 @@ function phaseText() {
           ? '已暂停'
           : '待开局'
   return label + ' #' + current.id
+}
+
+let reviewingRound = false
+function myTurn() {
+  return human && !reviewingRound && !setup && !st.result && st.active === me &&
+    (!table.data || !!table.data.prompt?.legal)
 }
 
 function render() {
@@ -307,7 +398,7 @@ function render() {
         : '选择参战模型'
       : setup
         ? phaseName(me) + '布阵'
-        : human && self
+        : myTurn()
           ? '轮到你行军'
           : phaseName(st.active) + '行动'
   if (topic) {
@@ -330,9 +421,9 @@ function render() {
         (setup
           ? '点选两枚棋子交换位置'
           : self
-            ? '点选棋子，查看行军路线'
+            ? st.markHints ? '点己子行军 · 点暗子标注' : '点选棋子，查看行军路线'
             : st.players[me].alive
-              ? '等待其他三军行棋'
+              ? st.markHints ? '等待行棋 · 可点暗子标注' : '等待其他三军行棋'
               : phaseName(me) + '已出局，观战至终局')
   stage.render(
     topic ? { ...opening, active: '' } : st,
@@ -341,15 +432,27 @@ function render() {
     human,
     $('perspective').value,
     human ? token : current.id,
-    arranging ? deployment : null,
+    arranging ? { ...deployment, streams: status.streams, paused: !status.busy && !status.running }
+      : table.data?.deployment ? { ...table.data.deployment, paused: table.data.paused } : null,
   )
+  const acting = !topic && !replayOpening && !setup && !st.result && !table.data?.paused &&
+    st.phase !== 'deploy' && st.active
+  stage.indicate(acting, myTurn(), table.data?.seats[acting]?.human === false)
   document.body.dataset.mode = setup ? 'setup' : human ? 'play' : 'watch'
 
   $('log-heading').textContent = last ? '行军记录' : '棋盘图例'
+  const privateHistory = !!(last && (human || replayPlayers))
+  if (!privateHistory) roomChat = false
+  const lines = human ? st.chat || [] : chatRows
+  $('log-heading').hidden = privateHistory
+  $('room-history').hidden = !privateHistory
+  $('room-chat').querySelector('b').textContent = lines.length || ''
+  $('room-moves').setAttribute('aria-pressed', !roomChat)
+  $('room-chat').setAttribute('aria-pressed', roomChat)
   $('peace').textContent = current?.start && replayPlayers
     ? '仅保留第 ' + (current.start + 1) + '–' + current.latest + ' 步'
     : !last ? '' : !human && reason ? reason : '未交战 ' + st.quiet + ' / 70'
-  const log = setup ? '' : last ? st.log.map(eventLine).join('') : legend
+  const log = setup ? '' : roomChat ? roomConversation(lines) : last ? st.log.map(eventLine).join('') : legend
   if (logMarkup !== log) {
     logMarkup = log
     $('log').innerHTML = log
@@ -368,6 +471,7 @@ function render() {
     setup,
   )
   tactics.draw(opening, topic, $('perspective').value)
+  editor.sync(st, human ? markGame() : null)
   if (setup) {
     for (const button of $('formation').children)
       button.setAttribute('aria-pressed', selected !== null && st.board[selected] === me + button.dataset.rank)
@@ -400,10 +504,19 @@ $('formation').onclick = async (e) => {
   $('notice').hidden = true
   render()
 }
-async function cell(i) {
+async function cell(i, piece, annotate = false) {
   if (table.data && refreshing) await refreshing
   if (layer()) return tactics.select(i)
-  if (!human || busy || st.result || (!setup && st.active !== me) || (table.data && !table.data.prompt)) return
+  if (!human) {
+    const mark = st.marksBySeat?.[$('perspective').value]?.[i]
+    if (mark) notice(markLabel(mark))
+    return
+  }
+  if (busy || reviewingRound || $('mark-editor').open) return
+  if (piece && st.markHints && (annotate || selected === null || !legal[selected]?.[i])) {
+    return editor.open(st, markGame(), piece, phaseName(piece[0]))
+  }
+  if (st.result || (!setup && st.active !== me) || (table.data && !table.data.prompt)) return
   $('notice').hidden = true
   const a = selected
   if (i === a) selected = null
@@ -433,6 +546,7 @@ async function cell(i) {
 }
 let lastRound = []
 function animateMove(next, duration) {
+  stage.indicate(null)
   const event = next.log[0]
   const ms = reduced.matches ? 0 : duration
   const before = st.board
@@ -471,8 +585,8 @@ async function practice(action, data = {}) {
     st = frame
     render()
     if (action === 'new') phases.deploy(speed, true)
-    if (action === 'start') phases.start(st, speed)
-    if (moving) phases.turn(st, speed)
+    if (action === 'start') phases.start(st, speed, myTurn())
+    if (moving) phases.turn(st, speed, myTurn())
     if (moving && !reduced.matches && st.active !== 'A') await new Promise((r) => setTimeout(r, 235 / speed))
   }
 }
@@ -556,9 +670,11 @@ $('start').onclick = () =>
       : practice('start', { pieces: pieces() }),
   )
 $('restart').onclick = () =>
-  guard(() => {
+  guard(async () => {
     if (table.data) return returnToLineup()
-    if (st.result || confirm('放弃当前对局并重新布阵？')) return practice('new')
+    if (st.result || await confirmAction({
+      title: '重新布阵？', message: '当前练习进度将被清除。', action: '重新布阵',
+    })) return practice('new')
   })
 let preset = 0
 $('shuffle').onclick = () =>
@@ -612,7 +728,7 @@ function trace(event) {
     event.outcome
 }
 $('log').onclick = (e) => {
-  const button = e.target.closest('[data-turn]')
+  const button = e.target.closest('button[data-turn]')
   if (!button) return
   const turn = +button.dataset.turn
   if (human) guard(() => trace(st.log.find((e) => e.turn === turn)))
@@ -625,6 +741,7 @@ $('last').onclick = () =>
     const saved = st
     selected = null
     try {
+      reviewingRound = true
       st = lastRound[0]
       render()
       for (const next of lastRound.slice(1)) {
@@ -636,6 +753,7 @@ $('last').onclick = () =>
         phases.turn(st, 1)
       }
     } finally {
+      reviewingRound = false
       st = saved
       render()
     }
@@ -772,6 +890,7 @@ async function show(turn, animate = false) {
   selected = null
   legal = {}
   st = frame.state
+  st.marksBySeat = frame.marks
   chatRows = frame.chat ?? st.log.filter((e) => e.report?.quip).reverse().map((e) => e.report)
   previousId = current.id
   wasRunning = status.running || status.busy
@@ -1140,6 +1259,8 @@ document.addEventListener('visibilitychange', () => {
 })
 guard(async () => {
   ;[map] = await Promise.all([api('map'), sync()])
+  const perspective = new URLSearchParams(location.search).get('perspective')
+  if (replayId !== null && seats.includes(perspective)) $('perspective').value = perspective
   board = createBoard(map, cell)
   if (replayId === null && (table.id || new URLSearchParams(location.search).has('play'))) await openHuman()
   else await watch(false)

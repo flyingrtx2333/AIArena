@@ -5,12 +5,13 @@ import threading
 import time
 from collections import OrderedDict
 
-from games.junqi import ai, engine
+from games.junqi import engine, marks, room
 
 _sessions = OrderedDict()
 _lock = threading.Lock()
 _LIMIT = 128
 _TTL = 2 * 60 * 60
+_BOTS = dict.fromkeys("BCD", "local")
 
 
 def play(body):
@@ -34,7 +35,10 @@ def play(body):
             engine.validate(pieces)
             for i, kind in zip(engine.SLOTS, pieces):
                 st["board"][i] = "A" + kind
+            st["phase"] = "play"
             setup = False
+        elif action == "mark" and not setup:
+            marks.edit(st, "A", body)
         elif action in ("move", "continue") and not setup:
             if (
                 st["result"]
@@ -44,9 +48,12 @@ def play(body):
                 raise ValueError("棋局已更新，请刷新页面")
             for _ in range(4):
                 seat = st["active"]
-                move = body.get("move") if seat == "A" else ai.best_move(st)
-                st, _ = engine.step(st, {seat: move})
-                frames.append(engine.view(st, "A"))
+                if seat == "A":
+                    st, _ = engine.step(st, {seat: body.get("move")})
+                else:
+                    answer, _ = room.bot(st, (seat, "move", {}), _BOTS)
+                    st = room.resolve(st, {seat: answer})
+                frames.append(room.view(st, "A"))
                 if st["result"] or st["active"] == "A":
                     break
         elif action not in ("resume", "new"):
@@ -58,6 +65,6 @@ def play(body):
         return {
             "token": token,
             "setup": setup,
-            "frames": frames or [engine.view(st, "A")],
+            "frames": frames or [engine.view(st, "A") if setup else room.view(st, "A")],
             "legal": engine.moves(st) if not setup and st["active"] == "A" else {},
         }

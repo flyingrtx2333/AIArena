@@ -1,11 +1,13 @@
 """Archived AI games. Human games never enter the scheduler."""
 
+import json
 import os
 import time
 from pathlib import Path
 
+from games import expressions
 from games.arcade import ArcadeManager, TurnPaused
-from games.junqi import ai, deployment, engine, memory
+from games.junqi import ai, deployment, engine, marks, memory, table
 from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
 from provider import ROOT
@@ -93,6 +95,9 @@ class JunqiManager(ArcadeManager):
             if not self.status["running"]:
                 return False
             self._record_call(self.active_id(), turn, seat, row)
+            streams = self.status["streams"]
+            if not turn and seat in streams:
+                streams[seat] = dict(streams[seat], retrying=True)
             return True
 
     def decide_turn(self, state, config, **callbacks):
@@ -114,14 +119,25 @@ class JunqiManager(ArcadeManager):
         done = callbacks.pop("on_done", None)
         decisions = ai.decide_turn(state, config, banter=True, **callbacks)
         row = decisions[seat]
-        if row.get("failure_kind") in ("empty", "invalid") and self._retry(
+        failure = row.get("failure_kind")
+        # A failed transport is not a bad move. Allow one full retry with
+        # the same player, only while running, and keep the failed attempt.
+        if failure in ("empty", "invalid", "service") and self._retry(
             seat, row, state["turn"] + 1
         ):
-            decisions = ai.decide_turn(state, config, correction=True, **callbacks)
+            decisions = ai.decide_turn(
+                state,
+                config,
+                banter=failure == "service",
+                correction=failure != "service",
+                **callbacks,
+            )
             row = decisions[seat]
         if done:
             done(seat, dict(row, thought=row["broadcast"]["text"]))
-        row["action"] = (row["action"], row.pop("broadcast"), memory.order(row))
+        order = memory.order(row)
+        order["lineup"] = config["models"]
+        row["action"] = (row["action"], row.pop("broadcast"), order)
         return decisions
 
     def _collect_turn(self, mid, state, config):
@@ -165,7 +181,18 @@ class JunqiManager(ArcadeManager):
             report = dict(report, quip=closing_line(nxt, seat))
             report.pop("to", None)
             report.pop("reply_to", None)
-        report = memory.settle(nxt, seat, plan, report)
+        lineup = plan.get("lineup") if isinstance(plan, dict) else None
+        report = memory.settle(nxt, seat, plan, report, lineup)
+        for reply in events[0].get("replies", ()):
+            if lineup:
+                reply["model"] = lineup[reply["seat"]]
+        # Freeze the recipient's public nickname before a paused game can
+        # replace them. Historical rows without a nickname use the UI roster.
+        if lineup:
+            speak = dialogue(lineup)
+            for line in (report, *events[0].get("replies", ())):
+                if line.get("quip") and line.get("to") in engine.NAMES:
+                    line["addressee"] = speak(line["to"])
         nxt["players"][seat]["report"] = report
         nxt["log"][0]["report"] = report
         return nxt, events
@@ -194,7 +221,9 @@ class JunqiManager(ArcadeManager):
                         data["streams"][seat] = dict(stream, turn=0)
                         if stream["done"]:
                             (failed if stream.get("failed") else ready).append(seat)
-                    data["deployment"] = {"ready": ready, "failed": failed}
+                    data["deployment"] = deployment.progress(
+                        ready, failed, data["streams"]
+                    )
             data["efforts"] = {s: ai.effort_for(m) for s, m in models.items()}
         if data["streams"]:
             speak = dialogue(models)
@@ -207,16 +236,18 @@ class JunqiManager(ArcadeManager):
     def _chat(self, mid, turn):
         # The board keeps only 16 moves. Read landed speech from this replay
         # prefix alone, never from provider calls or the players' private plans.
-        return self.db.execute(
-            """SELECT turn, json_extract(events, '$[0].seat'),
-                      json_extract(events, '$[0].report.model'),
-                      json_extract(events, '$[0].report.quip'),
-                      json_extract(events, '$[0].report.to'),
-                      json_extract(events, '$[0].report.reply_to')
-               FROM frames WHERE match_id=? AND turn BETWEEN 1 AND ?
-               AND json_type(events, '$[0].report.quip')='text' ORDER BY turn""",
+        rows = self.db.execute(
+            """SELECT turn,events FROM frames WHERE match_id=? AND turn BETWEEN 1 AND ?
+               AND (json_type(events, '$[0].report.quip')='text'
+                 OR json_type(events, '$[0].replies')='array') ORDER BY turn""",
             (mid, turn),
-        ).fetchall()
+        )
+        return [
+            (t, line["seat"], r)
+            for t, data in rows
+            for line in reversed(list(table.voices(json.loads(data)[0])))
+            if (r := line.get("report", {})).get("quip")
+        ]
 
     def frame(self, mid, turn):
         # Apply the same names to old replays without rewriting stored frames.
@@ -228,7 +259,19 @@ class JunqiManager(ArcadeManager):
             if self._opening(st, match):
                 st.pop("pending", None)
                 st.pop("seed", None)
+            if turn and "_tracks" not in st and "_marks" not in st:
+                # Imported public matches retained only boards and public moves.
+                rows = self.db.execute(
+                    "SELECT state FROM frames WHERE match_id=? AND turn<=? ORDER BY turn",
+                    (mid, turn),
+                )
+                frame["marks"] = marks.from_history(
+                    json.loads(data) for (data,) in rows
+                )
+            else:
+                frame["marks"] = marks.replay(st)
             frame["state"] = st = engine.public_state(st)
+            engine.replay_hq(st)
             chat = self._chat(mid, turn)
         for seat, player in st["players"].items():
             if report := player.get("report"):
@@ -238,18 +281,22 @@ class JunqiManager(ArcadeManager):
             {
                 "turn": t,
                 "seat": s,
-                "model": model,
-                "quip": speak(line),
-                "to": target,
-                "reply_to": parent,
+                "model": r.get("model", models.get(s)),
+                "quip": speak(r["quip"]),
+                "to": r.get("to"),
+                **({"addressee": r["addressee"]} if r.get("addressee") else {}),
+                "reply_to": r.get("reply_to"),
+                **expressions.public(r),
             }
-            for t, s, model, line, target, parent in chat
-            if line
+            for t, s, r in chat
         ]
         for plan in st.get("plans", {}).values():
             for topic, text in plan.items():
                 plan[topic] = speak(text)
         for row in [*st["players"].values(), *st["log"], *frame["events"]]:
+            for reply in row.get("replies", ()):
+                if reply.get("quip"):
+                    reply["quip"] = speak(reply["quip"])
             if report := row.get("report"):
                 report["text"] = speak(report["text"])
                 if report.get("quip"):
