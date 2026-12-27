@@ -1,3 +1,4 @@
+import { confirmAction } from '/shared/dialog.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { councilSeconds } from '../tetris/actors/pacing.js'
 import { reduced } from '/shared/portraits.js'
@@ -277,9 +278,11 @@ function matchPanel(r, room) {
   if (r.withdrawTicket) {
     const withdraw = document.createElement('button')
     withdraw.type = 'button'
-    withdraw.textContent = '退水'
-    withdraw.onclick = () => {
-      if (confirm('退出警长竞选？退水后不能参加首轮警长投票。')) {
+    withdraw.textContent = t('退水')
+    withdraw.onclick = async () => {
+      if (await confirmAction({
+        title: '退出警长竞选？', message: '退水后不能参加首轮警长投票。', action: '退水',
+      })) {
         room.change('withdraw', { match: r.match, ticket: r.withdrawTicket })
       }
     }
@@ -288,9 +291,11 @@ function matchPanel(r, room) {
   if (r.explodeTicket) {
     const explode = document.createElement('button')
     explode.type = 'button'
-    explode.textContent = '自爆'
-    explode.onclick = () => {
-      if (confirm('公开狼人身份并立即出局，结束本轮发言？')) {
+    explode.textContent = t('自爆')
+    explode.onclick = async () => {
+      if (await confirmAction({
+        title: '确认自爆？', message: '公开狼人身份并立即出局，结束本轮发言。', action: '自爆',
+      })) {
         room.change('explode', { match: r.match, ticket: r.explodeTicket })
       }
     }
