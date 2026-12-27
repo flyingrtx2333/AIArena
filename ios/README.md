@@ -53,6 +53,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
+## TestFlight 1.0 (7)
+
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发账号互通、云端回放与真人房间入口。构建来源为 `b9e73e9`，交付编号 `6fd28fed-43c6-4d44-8500-1b5a2787796d`。
+
+- `build/TestFlight-1.0-7/` 保存交付记录。154 个发布输入与提交一致。分发签名及描述文件均含 Apple 登录权限。Apple 收到的 IPA 为 26,718,329 字节，大小和 MD5 与本地一致。状态为 `VALID`、`INTERNAL_ONLY`、`IN_BETA_TESTING`，已回读测试组和中英文说明。
+- 模拟器通过 28 项单元测试和 2 项界面测试。使用独立标识及本地数据库的测试包额外验证了邮箱登录、冷启动恢复、建房、预留座位和退出。浏览器验证了登录码、收藏、清空记录和网页房间互通。官网已验证访客权限、原生授权参数和狼人杀节点定位。
+- Apple 身份验签测试使用本地测试密钥。真机系统授权、新用户注册与老账号绑定待实测。网页直接 Apple 授权和自动撤销仍待配置 Services ID 和专用密钥。
+
 ## TestFlight 1.0 (6)
 
 2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 的 `flyingrtx` 内部组分发原生通用弹窗更新。交付编号 `c4f1d79f-2cc9-468c-8c6c-93ec8fafa144`。Apple 回读 `BUILD-STATUS: VALID`、`INTERNAL_ONLY` 和 `IN_BETA_TESTING`，中英文内测说明与组关联均已核对。

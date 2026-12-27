@@ -159,3 +159,65 @@ class IdentityTest(unittest.TestCase):
         code = self.apply("pass-create")
         self.api.logout(self.access, self.req)
         self.assertEqual(self.action("pass-login", self.client(), **code)[0], 401)
+
+    def test_browser_return_requires_starting_tab_and_matching_web_identity(self):
+        service = "test.local.web"
+        with (
+            patch("player_identity.config", return_value={"service": service}),
+            patch("player_identity.apple_service") as exchange,
+        ):
+            flow = self.apply("apple-start", web=True)
+            self.assertEqual(flow["client"], service)
+            token = self.credential(flow, aud=service)["token"]
+            params = {"state": flow["state"], "code": "local-code", "id_token": token}
+            self.assertFalse(
+                identity.browser_return(self.api, dict(params, state="wrong"))
+            )
+            self.assertTrue(identity.browser_return(self.api, params))
+            self.assertFalse(identity.browser_return(self.api, params))
+            self.assertIsNone(self.me())
+            with self.assertRaises(ValueError):
+                self.apply("apple", ticket=flow["state"])
+            exchange.return_value = {"id_token": token}
+            self.apply("apple", ticket=flow["ticket"])
+            self.assertEqual(exchange.call_args.kwargs["redirect_uri"], identity.RETURN)
+            first = self.me()["id"]
+        phone = self.client()
+        self.apply("apple", phone, **self.credential(self.apply("apple-start", phone)))
+        self.assertEqual(self.me(phone)["id"], first)
+
+    def test_revoke_requires_bound_identity_and_new_code(self):
+        self.apply("apple", **self.credential(self.apply("apple-start")))
+        with (
+            patch("player_identity.config", return_value={"team": "local"}),
+            patch("player_identity.apple_service") as exchange,
+        ):
+            flow = self.apply("apple-start", purpose="delete")
+            with self.assertRaises(ValueError):
+                self.apply(
+                    "apple", **self.credential(flow, sub="someone-else"), code="bad"
+                )
+            exchange.assert_not_called()
+            flow = self.apply("apple-start", purpose="delete")
+            credential = self.credential(flow)
+            exchange.side_effect = [
+                {"id_token": credential["token"], "refresh_token": "local-refresh"},
+                {},
+            ]
+            self.apply("apple", **credential, code="local-code")
+            self.assertEqual(
+                [c.args[2] for c in exchange.call_args_list], ["token", "revoke"]
+            )
+            self.assertIsNone(self.me())
+
+    def test_pass_expiration_and_owner_boundary(self):
+        self.register()
+        first = self.apply("pass-create")
+        second = self.apply("pass-create")
+        self.assertEqual(self.action("pass-login", self.client(), **first)[0], 401)
+        with self.api.db:
+            self.api.db.execute("UPDATE player_passes SET expires=0")
+        self.assertEqual(self.action("pass-login", self.client(), **second)[0], 401)
+        with patch.object(self.access, "profile", return_value={"setup": False}):
+            for action in identity.ACTIONS:
+                self.assertEqual(self.action(action)[0], 403)
