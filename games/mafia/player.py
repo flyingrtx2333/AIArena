@@ -14,7 +14,7 @@ FIELDS = ("persona", "emotion", "plan", "self", "intent")
 MAPS = ("beliefs", "relations")
 GESTURES = ("nod", "shake", "lean", "back", "lower")
 LISTEN = ("all", "direct", "turn")
-LIMITS = {"listen": 512, "day_speech": 1024, "whisper": 512}
+LIMITS = {"listen": 1024, "day_speech": 1024, "whisper": 512}
 GOALS = {
     "edge": "狼杀光村民或神职胜，同数继续",
     "city": "狼杀光好人胜",
@@ -144,7 +144,8 @@ def prompt(state, seat, phase, extra):
         window = ("现在旁听。你可自由接话、质疑或回应，无需等到常规发言。"
                   "request=true申请发言权（获准后再说，不占常规发言），false不申请或撤回。"
                   if extra["can_bid"] else "观察新事件。当前不能申请发言，request填false。")
-        lines.append(window + "本次无台词。可以只观察、更新记忆、做表情。" + _acting_hint())
+        lines.append(window + "本次无台词。可以只观察、更新记忆、做表情。"
+                     "只记这次的新变化，不复述已有档案，整份回复尽量控制在200字内。" + _acting_hint())
     elif phase == "day_speech":
         floor = extra["floor"]
         lines.append({"base":"轮到你自由发言", "interrupt":"你申请的插话轮到了", "resume":"可继续之前的发言"}[floor]

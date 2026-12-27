@@ -375,8 +375,14 @@ class PlayersTest(unittest.TestCase):
                     for key, value in action.items():
                         self.assertEqual(move[key], value)
 
-    def test_qwen_automatic_direct_response_only_for_listening(self):
-        model = {"C": "flyingrtx|dashscope:qwen4-35b-a3b"}
+    def test_automatic_direct_response_only_for_listening_on_low_effort_routes(self):
+        for key in ("flyingrtx|dashscope:qwen4-35b-a3b", "openai|gpt-6-luna",
+                    "gemini|models/gemini-3.5-flash-lite", "openrouter|deepseek/deepseek-v4.1-flash-1214"):
+            with self.subTest(key=key):
+                self.assert_listener_mode(key)
+
+    def assert_listener_mode(self, key):
+        model = {"C": key}
         for mode, expected in (("auto", ["none", "low"]), ("on", ["low", "low"])):
             with self.subTest(mode=mode), patch("connections.token_for", return_value=""), \
                     patch("connections.settings", return_value=dict(mode=mode, budget=4096, effort="low")), \
@@ -387,7 +393,12 @@ class PlayersTest(unittest.TestCase):
                 ]
                 room.bot(game(), ("C", "listen", {"can_bid":True}), model)
                 room.bot(game(phase="day_vote"), ("C", "day_vote", {}), model)
-                self.assertEqual([a.args[2]["reasoning_effort"] for a in send.call_args_list], expected)
+                bodies = [a.args[2] for a in send.call_args_list]
+                self.assertEqual([body.get("reasoning_effort") or body["reasoning"]["effort"]
+                                  for body in bodies], expected)
+                listener = bodies[0]
+                self.assertEqual(listener.get("max_tokens", listener.get("max_completion_tokens")),
+                                 1024 if mode == "auto" else 4096)
 
     def test_listener_json_envelope_still_checks_the_decision(self):
         for key in ("openai|gpt-6-luna", "gemini|models/gemini-3.5-flash-lite",

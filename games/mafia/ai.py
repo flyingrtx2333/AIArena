@@ -999,7 +999,7 @@ def _compact_action(phase):
 
 
 def _prefer_direct(state, seat, model_key, phase, effort):
-    """Route timing only. Never change the view, reasoning preference or action."""
+    """Choose the automatic reasoning mode without changing any game decisions."""
     if effort in ("high", "xhigh", "max"):
         return True
     # Even low effort on this route has consumed the full 28 s action clock.
@@ -1007,8 +1007,9 @@ def _prefer_direct(state, seat, model_key, phase, effort):
         return True
     if phase != "listen":
         return False
-    # Only the shorter 12 s listener window is at risk here.
-    if model_key == "flyingrtx|dashscope:qwen4-35b-a3b":
+    # Give the short reaction window to the response itself. Unknown routes
+    # keep provider defaults until a previous request has shown a timing issue.
+    if effort in ("minimal", "low", "medium"):
         return True
     return state.get("_agency", {}).get("direct_listeners", {}).get(seat) == model_key
 
