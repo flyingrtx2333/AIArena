@@ -24,7 +24,7 @@ import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
 from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit, voice
-from games import pages as arena_pages
+from games import history_store, pages as arena_pages
 from games import live as spectator_live
 from games.lobby import GuestSummaries, PublicArchive
 from games.replay_cache import ReplayCache
@@ -521,6 +521,8 @@ def viewer_calls(rows, role):
 
 
 _sources = {"starorbit": archive, **{game: module.manager for game, module in ARENAS.items()}}
+for _game, _source in _sources.items():
+    history_store.track_finishes(_game, _source.db)
 _public_archives = {
     game: PublicArchive(game, source.db, lock if source is archive else source.lock)
     for game, source in _sources.items()
@@ -621,7 +623,7 @@ def warm_lobby():
         lobby_summary()
         for game in arena_pages.PUBLIC_GAMES:
             page_matches(game, limit=5)
-            page_matches(game, limit=None)
+            _public_archives[game].history(status if game == "starorbit" else _sources[game].status)
     except Exception as exc:
         print(f"Lobby warmup skipped ({type(exc).__name__})", flush=True)
 
@@ -1055,22 +1057,23 @@ class HTTP(BaseHTTPRequestHandler):
                 return
         if page:
             if page[1] == "/history":
-                def personal_matches(game, **filters):
-                    rows = page_matches(game, **filters)
-                    if game not in ("junqi", "mafia"):
+                anonymous = self.anonymous(role)
+
+                def history_matches(game, *, limit=None):
+                    flags = status if game == "starorbit" else _sources[game].status
+                    rows = _public_archives[game].history(flags)
+                    if anonymous or game not in ("junqi", "mafia"):
                         return rows
-                    records = self.room_records(game, role)
-                    return rows + gallery.recent_matches({game: records}, limit=None)
+                    return rows + history_store.private_matches(game, self.room_records(game, role))
 
                 if self.headers.get("X-Arena-Fragment") == "results":
-                    content = arena_pages.history_content(page[0], url.query, personal_matches, fragment=True)
+                    content = arena_pages.history_content(page[0], url.query, history_matches, fragment=True)
                     return self.send(content.encode(), mime="text/html; charset=utf-8", cache="private, no-store",
-                                     compress=self.anonymous(role))
-                anonymous = self.anonymous(role)
+                                     compress=True)
                 return self.send(
-                    arena_pages.render(*page, url.query, page_matches if anonymous else personal_matches, delivery=bundles,
+                    arena_pages.render(*page, url.query, history_matches, delivery=bundles,
                                        guest=self.guest_navigation(role, page[1])),
-                    mime="text/html; charset=utf-8", cache="private, no-store", compress=anonymous,
+                    mime="text/html; charset=utf-8", cache="private, no-store", compress=True,
                     edge_ttl=5 if anonymous else 0,
                 )
             if page[1] == "/rooms":

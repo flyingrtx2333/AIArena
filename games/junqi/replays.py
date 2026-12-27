@@ -102,6 +102,7 @@ def save(db, room, timestamp, seats):
     }
     header = {
         "created": int(timestamp),
+        "started_at": room.get("started_at"),
         "latest": st["turn"],
         "start": start,
         "winner": st["winner"],

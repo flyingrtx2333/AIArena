@@ -65,6 +65,7 @@ def search(rows, query, games):
     )
 
 
+@lru_cache(maxsize=512)
 def _player(name, count, english):
     label = name
     if name == "local":
@@ -90,6 +91,18 @@ def _player(name, count, english):
     return f'<span class="competitor" data-model="{escape(name)}"><bdi>{escape(label)}</bdi>{copies}</span>'
 
 
+def _clock(stamp, kind, english, *, estimated=False):
+    label = {"start": ("开局", "Start"), "end": ("结束", "End")}[kind][english]
+    text = "—"
+    if stamp is not None:
+        date = datetime.fromtimestamp(stamp, UTC)
+        text = f'<time datetime="{date.isoformat()}">{date:%m-%d %H:%M} UTC</time>'
+        if estimated:
+            hint = "Estimated from the final turn’s last call" if english else "根据最后一回合的末次调用估算"
+            text = f'<span class="estimate" title="{hint}" aria-label="{hint}">≈</span>' + text
+    return f'<span class="clock {kind}" data-label="{label}">{text}</span>'
+
+
 def _row(row, title, prefix, english):
     game, mid, players = row["game"], row["id"], row["players"]
     badge = f"#{mid}" if mid > 0 else ("Private" if english else "真人局")
@@ -97,18 +110,26 @@ def _row(row, title, prefix, english):
         lineup = "<em>VS</em>".join(_player(p, 1, english) for p in players)
     else:
         lineup = "".join(_player(p, n, english) for p, n in Counter(players).items())
-    played = datetime.fromtimestamp(row["created"], UTC)
+    status = row.get("status", "finished")
+    state = {"finished": ("已完赛", "Finished"), "paused": ("已暂停", "Paused"),
+             "live": ("进行中", "Live")}[status][english]
+    started = _clock(row.get("started", row["created"]), "start", english)
+    ended = _clock(row.get("ended"), "end", english, estimated=row.get("estimated", False))
     turns = row["turns"]
     unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move"), "sanguo": ("步", "move")}.get(
         game, ("回合", "turn")
     )
     suffix = unit[1] + ("s" if turns != 1 else "") if english else unit[0]
-    watch = "Replay" if english else "回放"
-    return f"""<a class="record" href="{prefix}/games/{game}?match={mid}&amp;replay">
+    watch = ("观战", "Watch")[english] if status == "live" else ("回放", "Replay")[english]
+    link = f"{prefix}/games/{game}"
+    if status != "live":
+        link += f"?match={mid}&amp;replay"
+    return f"""<a class="record" href="{link}">
       <span class="game"><i data-icon="{game}"></i>{escape(title)} <small>{badge}</small></span>
       <span class="lineup" translate="no">{lineup}</span>
       <span class="turns">{turns} {suffix}</span>
-      <time datetime="{played.isoformat()}">{played:%Y-%m-%d %H:%M} UTC</time>
+      {started}{ended}
+      <span class="state" data-status="{status}" data-match="{game}-{mid}">{state}</span>
       <span class="watch"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2v12l10-6z"/></svg>{watch}</span>
     </a>"""
 
@@ -170,7 +191,7 @@ def render(params, catalog, translations, prefix, fetch, *, fragment=False):
         message = (
             tr("没有找到匹配的对局", "No matches found")
             if filtered
-            else tr("还没有已完赛的对局", "No finished matches yet")
+            else tr("还没有对局", "No matches yet")
         )
         reset = (
             f'<a href="{path}">{tr("清除筛选", "Clear filters")}</a>'
@@ -200,7 +221,8 @@ def render(params, catalog, translations, prefix, fetch, *, fragment=False):
       <nav class="filters" aria-label="{tr("筛选游戏", "Filter by game")}">{"".join(tabs)}</nav>
       <div class="columns">
         <span role="status">{count}</span><span>{tr("参赛模型", "Models")}</span><span>{tr("对局长度", "Length")}</span>
-        <span>{tr("开局时间", "Started")} ↓</span>
+        <span>{tr("开局时间", "Started")} ↓</span><span>{tr("结束时间", "Ended")}</span>
+        <span>{tr("当前状态", "Status")}</span>
       </div>
       {listing}{pager}
     </div>"""

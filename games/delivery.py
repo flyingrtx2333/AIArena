@@ -18,6 +18,7 @@ ROOT = assets.ROOT
 PACK = ROOT.parent / "tools/web/pack.cjs"
 SCRIPT = re.compile(r'<script type="module" src="(/[\w./-]+\.js)"')
 STYLE = re.compile(r'<link rel="stylesheet" href="(/[\w./-]+\.css)"\s*/?>')
+HISTORY_DIALOGS = ("/shared/arena.css", "/shared/account.css")
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,14 @@ class Build:
 
 def prepare_page(template, data, sheets):
     entries = data["entries"]
-    pending = [entries[src] for src in SCRIPT.findall(template)]
+    scripts = SCRIPT.findall(template)
+    pending = [entries[src] for src in scripts]
+    # Fetch the navigation graph in parallel, after the list's own preloads.
+    # It need not delay the history module's execution.
+    if "/shared/history.js" in scripts and "/shared/navigation.js" in entries:
+        pending.insert(0, entries["/shared/navigation.js"])
+        # Discover the locale entry before the lower-priority navigation graph.
+        template = template.replace("<!--hints-->", "").replace("</head>", "<!--hints--></head>")
     links = []
     seen = set()
     # Only follow static imports. Keep account dialogs and 3D previews lazy.
@@ -50,16 +58,32 @@ def prepare_page(template, data, sheets):
     if seen.intersection(data["renderers"]):
         links.append(assets.actor_hints())
     template = SCRIPT.sub(lambda m: m[0].replace(m[1], entries[m[1]]), template)
-    css = sheets[tuple(STYLE.findall(template))]
-    first = iter([f'<link rel="stylesheet" href="{css}">'])
+    groups = style_groups(template)
+    css = sheets[groups[0]]
+    if len(groups) == 2:
+        # The history table is server-rendered. Paint it with the document,
+        # without blocking on the shared modal and model editor styles.
+        critical = data["files"][sheets[groups[1]]]
+        style = (f'<link rel="stylesheet" href="{css}" media="print" id="history-dialogs">'
+                 f'<style>{critical}</style>')
+    else:
+        style = f'<link rel="stylesheet" href="{css}">'
+    first = iter([style])
     template = STYLE.sub(lambda _: next(first, ""), template)
     return template, "".join(links)
+
+
+def style_groups(template):
+    styles = tuple(STYLE.findall(template))
+    if "/shared/history.css" in styles:
+        return (HISTORY_DIALOGS, tuple(path for path in styles if path not in HISTORY_DIALOGS))
+    return (styles,)
 
 
 def build():
     templates = {route: pages.shell(route) for route in pages.PAGES if route != "/games/strike"}
     scripts = sorted({src for html in templates.values() for src in SCRIPT.findall(html)})
-    styles = sorted({tuple(STYLE.findall(html)) for html in templates.values()})
+    styles = sorted({group for html in templates.values() for group in style_groups(html)})
     node = shutil.which("node") or "/opt/homebrew/bin/node"
     run = subprocess.run(
         [node, str(PACK)], cwd=ROOT, timeout=10, check=True, capture_output=True,

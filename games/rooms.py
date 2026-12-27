@@ -1488,6 +1488,7 @@ class Rooms:
                         if game is council else {})
             room.update(
                 phase="playing",
+                started_at=int(time.time()),
                 matchTag=_new_ticket(),
                 invite="",
                 state=game.begin(list(room["models"]), **settings),

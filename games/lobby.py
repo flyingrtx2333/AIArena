@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from copy import copy
 from pathlib import Path
 
-from games import gallery, pages
+from games import gallery, history_store, pages
 from games.match_listing import MatchListing
 
 
@@ -100,6 +100,10 @@ class PublicArchive:
 
     def summary(self):
         return self._read("summary", self._summary)
+
+    def history(self, flags):
+        rows, _ = self._read("history", lambda: history_store.headers(self.game, self.db))
+        return history_store.current(rows, flags)
 
     def matches(self, *, mid=None, limit=12):
         if mid is not None:
