@@ -5,7 +5,7 @@ import unicodedata
 from collections import defaultdict
 from functools import lru_cache
 
-from games import model_names
+from games import model_names, prompt_guard
 
 # Nicknames are assigned by the same roster as the table. Alternative forms
 # belong to a model family only when that family has a single possible seat.
@@ -48,7 +48,9 @@ def cast(seats, models, humans=None):
 
 def describe(state, seat):
     table = state.get("_cast") or cast(state["seats"], {})
-    return json.dumps({"座位昵称": table["names"], "你": seat, "别称": table["aliases"]},
+    safe = {s: prompt_guard.safe_name(n, s) for s, n in table["names"].items()}
+    aliases = {k: s for k, s in table["aliases"].items() if not prompt_guard.suspicious(k, nickname=True)}
+    return json.dumps({"座位昵称": safe, "你": seat, "别称": aliases},
                       ensure_ascii=False, separators=(",", ":"))
 
 

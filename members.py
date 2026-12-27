@@ -16,6 +16,7 @@ from pathlib import Path
 
 import owner
 import player_identity
+from games import prompt_guard
 from member_mail import Mail, address
 
 AVATARS = (
@@ -89,6 +90,7 @@ def nickname(value):
         "待加入",
     ):
         raise ValueError("请换一个昵称")
+    prompt_guard.require_name(name)
     return name
 
 

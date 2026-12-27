@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
-from games import model_names, room_social
+from games import model_names, room_social, prompt_guard
 from games.replay_cache import revision
 from games.junqi import deployment, marks, replays
 from games.junqi import room as junqi
@@ -51,6 +51,7 @@ def _name(body):
     name = body.get("name")
     if not isinstance(name, str) or not re.fullmatch(r"[\w.· -]{1,12}", name.strip()):
         raise ValueError("昵称限 1 至 12 个字，可用中文、字母或数字")
+    prompt_guard.require_name(name.strip())
     return name.strip()
 
 
@@ -854,6 +855,7 @@ class Rooms:
         if len(mine) >= MAX_ROOMS or (actor != "owner" and len(existing) >= MAX_ROOMS * 4):
             raise ValueError("房间数量已达上限，请稍后重试或解散闲置房间")
         host = {"id": "owner", "name": member["name"] if member else _name(body)}
+        prompt_guard.require_name(host["name"])
         if member:
             host["avatar"] = member["avatar"]
         room = {
@@ -1116,6 +1118,7 @@ class Rooms:
             if identity == "owner" and seat and member and room["phase"] != "finished":
                 host = room["members"][seat]
                 if (host["name"] == "房主" and not host.get("alias") and member["name"] != "房主"
+                        and not prompt_guard.suspicious(member["name"], nickname=True)
                         and not any(m["name"].casefold() == member["name"].casefold()
                                     for m in room["members"].values())):
                     host.update(name=member["name"], avatar=member["avatar"])
@@ -1167,6 +1170,7 @@ class Rooms:
                 name = (
                     member["name"] if member and not body.get("name") else _name(body)
                 )
+                prompt_guard.require_name(name)
                 if any(
                     m["name"].casefold() == name.casefold()
                     for m in room["members"].values()
@@ -1446,6 +1450,7 @@ class Rooms:
                     or (prompt.get("required") and not text.strip())
                 ):
                     raise ValueError("发言为空、过长或含特殊字符")
+                prompt_guard.require_text(text)
                 room["answers"][slot] = game.human(
                     room["state"], task, choice, text.strip()
                 )
