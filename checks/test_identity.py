@@ -1,0 +1,161 @@
+"""Apple test identities use a disposable local key and isolated player database."""
+
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+import player_identity as identity
+from checks import test_members
+
+
+class IdentityTest(unittest.TestCase):
+    client = test_members.MembersTest.client
+    action = test_members.MembersTest.action
+    apply = test_members.MembersTest.apply
+    code = test_members.MembersTest.code
+    register = test_members.MembersTest.register
+    me = test_members.MembersTest.me
+
+    def setUp(self):
+        test_members.MembersTest.setUp(self)
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        patch("player_identity.config", return_value={}).start()
+        keys = patch("player_identity.keys").start()
+        keys.return_value.get_signing_key_from_jwt.return_value = SimpleNamespace(
+            key=self.key.public_key()
+        )
+
+    def credential(self, flow, **fields):
+        now = int(time.time())
+        claims = dict(
+            sub="test-subject",
+            iss=identity.ISSUER,
+            aud=identity.APP,
+            exp=now + 60,
+            iat=now,
+            email=test_members.EMAIL,
+            email_verified="true",
+            nonce=flow["nonce"],
+        )
+        claims.update(fields)
+        return dict(
+            ticket=flow["ticket"], token=jwt.encode(claims, self.key, algorithm="RS256")
+        )
+
+    def test_login_pass_and_deletion(self):
+        auth = self.credential(self.apply("apple-start"))
+        self.apply("apple", **auth)
+        first = self.me()
+        self.assertEqual(first["email"], test_members.EMAIL)
+        self.assertTrue(self.apply("me")["apple"])
+        with self.assertRaises(ValueError):
+            self.apply("apple", self.client(), **auth)
+        code = self.apply("pass-create")
+        site = self.client()
+        self.apply("pass-login", site, **code)
+        self.assertEqual(self.me(site)["id"], first["id"])
+        self.assertEqual(self.action("pass-login", self.client(), **code)[0], 401)
+        self.apply("profile", site, name="晓星", avatar="kimi")
+        self.assertEqual(self.apply("me")["profile"]["name"], "晓星")
+        other = self.client()
+        self.apply(
+            "apple",
+            other,
+            **self.credential(self.apply("apple-start", other), email=None),
+        )
+        self.assertEqual(self.me(other)["id"], first["id"])
+        with self.assertRaises(ValueError):
+            self.apply(
+                "apple",
+                **self.credential(
+                    self.apply("apple-start", purpose="delete"), sub="other"
+                ),
+            )
+        self.apply(
+            "apple", **self.credential(self.apply("apple-start", purpose="delete"))
+        )
+        self.assertIsNone(self.me(site))
+        for table in ("players", "apple_accounts", "sessions", "player_library"):
+            self.assertEqual(
+                self.api.db.execute("SELECT count(*) FROM " + table).fetchone()[0], 0
+            )
+
+    def test_existing_email_requires_proof(self):
+        registered = self.register()
+        phone = self.client()
+        self.assertEqual(
+            self.action(
+                "apple", phone, **self.credential(self.apply("apple-start", phone))
+            )[0],
+            409,
+        )
+        self.assertEqual(
+            self.action("apple-start", purpose="link", password="wrong")[0], 401
+        )
+        self.apply(
+            "apple",
+            **self.credential(
+                self.apply("apple-start", purpose="link", password=test_members.PASS)
+            ),
+        )
+        self.apply("apple", phone, **self.credential(self.apply("apple-start", phone)))
+        self.assertEqual(self.me(phone)["id"], registered["id"])
+        self.api.db.execute(
+            "INSERT INTO suspended_players VALUES(?)", (registered["id"],)
+        )
+        with self.assertRaises(ValueError):
+            self.apply(
+                "apple", phone, **self.credential(self.apply("apple-start", phone))
+            )
+
+    def test_invalid_authorization(self):
+        for fields in (
+            dict(nonce="bad"),
+            dict(aud="wrong"),
+            dict(iss="wrong"),
+            dict(exp=1),
+            dict(email_verified=False),
+        ):
+            with self.assertRaises(ValueError):
+                self.apply(
+                    "apple", **self.credential(self.apply("apple-start"), **fields)
+                )
+        self.assertIsNone(self.me())
+        with self.assertRaises(ValueError):
+            self.apply("apple-start", web=True)
+
+    def test_sync_and_logout(self):
+        self.register()
+        ref = self.apply("me")["ref"]
+        replay = dict(
+            game="mafia", id=2, created=123456, players=["一", "二"], turns=50
+        )
+        site = self.client()
+        self.apply("login", site, email=test_members.EMAIL, password=test_members.PASS)
+
+        def change(at, **fields):
+            return dict(replay=replay, at=at, **fields)
+
+        self.apply(
+            "sync", ref=ref, changes=[change(101, saved=True), change(102, position=32)]
+        )
+        rows = self.apply(
+            "sync", site, ref=ref, changes=[change(100, saved=False, position=1)]
+        )["rows"]
+        self.assertEqual(rows, [dict(replay=replay, saved=True, position=32)])
+        self.assertIsNone(
+            self.apply("sync", site, ref=ref, clear=103)["rows"][0]["position"]
+        )
+        rows = self.apply(
+            "sync", ref=ref, changes=[change(102, position=4), change(104, saved=False)]
+        )["rows"]
+        self.assertFalse(rows)
+        self.assertEqual(self.action("sync", ref="other")[0], 409)
+        self.assertEqual(self.action("sync", self.client(), ref=ref)[0], 401)
+        code = self.apply("pass-create")
+        self.api.logout(self.access, self.req)
+        self.assertEqual(self.action("pass-login", self.client(), **code)[0], 401)

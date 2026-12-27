@@ -1019,6 +1019,28 @@ class HTTP(BaseHTTPRequestHandler):
 
     def do_POST(self):
         access = self.server.access
+        if self.path == "/api/member/apple-return":
+            # Apple's form POST has no same-site cookie and must never issue one.
+            if (access.audience(self) != "login" or
+                    self.headers.get("Origin") != members.player_identity.ISSUER or
+                    self.headers.get_content_type() != "application/x-www-form-urlencoded"):
+                return self.send({}, 403)
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 16384:
+                    raise ValueError
+                params = parse_qs(self.rfile.read(size).decode(), max_num_fields=12)
+                if not members.player_identity.browser_return(
+                        self.server.players, {k: v[0] for k, v in params.items()}):
+                    raise ValueError
+            except ValueError:
+                return self.send({}, 400)
+            self.send_response(303)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Location", "/#apple-complete")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         member_api = self.path.startswith("/api/member/")
         session = member_api or self.path in ("/api/login", "/api/logout", "/api/account")
         if not access.same_origin(self) or self.headers.get_content_type() != "application/json":
@@ -1039,7 +1061,7 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({"error": "请返回大厅登录站主账号"}, 403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            limit = 8192
+            limit = 65536 if self.path == "/api/member/sync" else 8192
             if self.path == "/api/member/owner-profile":
                 limit = members.AVATAR_ENCODED + 1024
                 if access.role(self) != "owner":

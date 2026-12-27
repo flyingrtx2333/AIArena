@@ -343,6 +343,7 @@ struct Lobby: View {
   @State private var query = ""
   @State private var filter: Game?
   @State private var ranking: Game?
+  @State private var panel: PlayerPanel?
   @State private var savedOnly = true
   @State private var history: Game?
   @State private var confirm = false
@@ -409,6 +410,7 @@ struct Lobby: View {
       } showHistory: {
         history = library.selection
       }
+      RoomEntry { panel = .rooms }
       Divider()
       let films = library.hub.films.filter(\.supported)
       if !films.isEmpty {
@@ -519,6 +521,8 @@ struct Lobby: View {
   private var personal: some View {
     page {
       title(tr("我的", "My library"))
+      MemberCard(account: library.account) { panel = .member }
+      RoomEntry { panel = .rooms }
       Toggle(tr("钢铁防线音效", "Tank Arena sound"), isOn: $library.sound).padding().plate(14)
       Picker("", selection: $savedOnly) {
         Text(tr("收藏", "Saved")).tag(true)
@@ -544,6 +548,18 @@ struct Lobby: View {
       replays.tabItem { Label(tr("回放", "Replays"), systemImage: "play.rectangle.fill") }.tag(1)
       standings.tabItem { Label(tr("排行", "Ranks"), systemImage: "trophy.fill") }.tag(2)
       personal.tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
+    }
+    .sheet(item: $panel) { item in
+      NavigationStack {
+        Group {
+          if item == .member { MemberPanel(library:library) }
+          else { RoomPanel(library:library) }
+        }.toolbar {
+          ToolbarItem(placement:.confirmationAction) {
+            Button(tr("完成","Done")) { panel = nil }
+          }
+        }
+      }.presentationBackground(Color.ink).tint(.ice)
     }
     .arenaDialog(presented: picker || confirm || history != nil || library.message != nil) {
       if let message = library.message {

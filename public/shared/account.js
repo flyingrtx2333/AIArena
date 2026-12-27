@@ -1,3 +1,4 @@
+import { finishApple, mountCloud } from './member-cloud.js'
 import { escHtml as esc } from './providers-modal.js'
 import { avatars, avatarStyle } from './avatars.js'
 import { roomCode, roomPath } from './room-links.js'
@@ -283,6 +284,9 @@ export function account(summary) {
         ? ''
         : go(profile ? 'home' : 'login', '‹ 返回' + (profile ? '个人中心' : '登录'))
     content.innerHTML = back + forms()
+    mountCloud({ page, content, api, reload, run }).catch(e => {
+      if (token === version) message(e.message)
+    })
     dialog.scrollTop = 0
     if ($('send-code')) {
       if (!summary.mailReady) content.querySelector('[type=submit]').disabled = true
@@ -522,6 +526,7 @@ export function account(summary) {
     initial = ''
     message()
   })
+  if (!profile) finishApple(api, button, reload, message)
   if (ownerView) window.addEventListener('pagehide', () => dialog.close())
   try {
     if (sessionStorage.getItem('arena.center') && profile) {

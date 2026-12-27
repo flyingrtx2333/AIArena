@@ -18,9 +18,18 @@
 - [泡岛突围](Arena/Splash.swift)支持观看和本机试玩。对战、连锁爆破、护盾、涨潮和寻路在 [SplashEngine](Arena/SplashEngine.swift) 中运行，无需服务器开局。点击方向或放泡执行一步，中间按钮原地等待，下方播放键自动推进。
 - [星海博弈](Arena/Galaxy.swift)投影真实星系与舰船，提供旋转、缩放、星系详情和战报。[方块观赛](Arena/Blocks.swift)绘制存档中的棋盘、分数和队列。
 - [海湾大富翁](Arena/Bay.swift)从试玩接口读取路线、交易和 AI 回合。[天道争锋](Arena/Ascension.swift)提供演示、角色、秘境、榜单与日志。两者用原项目预渲染的无人物布景加原生交互层，包含海湾平移缩放、天道俯瞰切换。尚未还原官网自由三维镜头、完整战斗特效和全部辅助面板。场内部分文字仅有中文。
-- [线上接口](https://arena.flyingrtx.com/api/games/tank/status)仅进行访客读取。钢铁防线内含第 13、14、19 局，可在无网冷启动时观看。除上述四场样本外，其他比赛需要网络。观看不会触发开局、模型计费或修改网页播放位置。
+- [线上接口](https://arena.flyingrtx.com/api/games/tank/status)仅进行访客读取。钢铁防线内含第 13、14、19 局，可在无网冷启动时观看。除上述四场样本外，其他比赛需要网络。公开观赛不会触发开局或模型计费，登录后会同步回放进度。
 - 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 对应 [apple-app-site-association](apple-app-site-association)，仅包括钢铁防线的中英文路径。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
 - 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出天道、海湾的布景、角色和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。集锦封面来自 `public/highlights`。
+
+## 玩家账号与真人房间
+
+- 在「我的」用 Apple 账户登录或注册。已有网页账号先用邮箱登录，再验证密码并绑定 Apple。登录凭证保存于本机钥匙串，公开观赛请求不携带玩家凭证。
+- 在 App 个人中心获取一次性网页登录码，在 [网页大厅](https://arena.flyingrtx.com) 的登录框输入。有效期 2 分钟，重新生成或退出登录后旧码失效。不要转发或截图分享登录码。
+- 登录后同步昵称、头像、收藏、观看记录和回放进度。游客记录保留在本机，退出登录后恢复。云端保留最多 500 条对局记录，收藏优先。清空观看记录会作用于所有设备。
+- 从首页或「我的」打开真人房间，可建房、开放座位、用六位房间号选座和返回已加入的房间。局内只显示当前席位可见的行动选项和最近记录，完整棋盘及专用操作仍以网页房间为准。
+- 服务端在运行服务的 Python 环境执行 `python -m pip install -r requirements-identity.txt`。会员数据库启动时自动加表。Apple 授权须由服务端使用 Apple 公钥验证签名、发行方、客户端、有效期和一次性随机数。
+- 可选的网页直接授权需将 Services ID 关联到 `com.flyingrtx.AIArena`，配置返回地址 `https://arena.flyingrtx.com/api/member/apple-return`。将 team、kid、key（专用私钥路径）及 service（Services ID）写入部署机独立的 `~/.config/star-orbit/apple.json`，配置文件及密钥权限均为 0600。未配置时隐藏网页 Apple 按钮，App 注销会删除站内账号和云端记录，需在 [Apple 账户](https://account.apple.com/) 手动停止授权。已配密钥时，服务端在注销前用本次授权码换取令牌并向 Apple 撤销。
 
 ## 验证
 

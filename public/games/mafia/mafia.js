@@ -47,10 +47,11 @@ let god = !(replayId < 0) && localStorage.getItem('arena.mafia.godview') !== '0'
 let replayTimer, pollTimer, flashTimer, version = 0, sending = false
 let scene = null, speechIndex = -1, spokeAt = 0
 const frames = new Map()
-let journal, track
+let journal, track, fullTrack
 function indexJournal(latest) {
   journal = latest
   track = timeline(latest.log,latest.turn,god,data.live_speeches || [])
+  fullTrack = god ? track : timeline(latest.log,latest.turn,true,data.live_speeches || [])
 }
 function position() {
   if (follow && !scene && speechIndex>=0 && turn===journal.turn && speechIndex<track.liveCount) {
@@ -205,6 +206,10 @@ function render(mode) {
   scrub.max = end
   if (!scrubbing) {
     scrub.value = cursor
+    if (replayId > 0) {
+      const node = track.nodes[cursor]
+      scrub.dataset.cloudNode = god ? cursor : fullTrack.nodes.findIndex(n => n.turn === node.turn && n.key === node.key)
+    }
     scrub.setAttribute('aria-valuetext',describe(cursor))
     scrub.style.setProperty('--progress',(100*cursor/(end||1))+'%')
   }
@@ -400,7 +405,16 @@ async function refresh() {
     catchUpSpeech()
     calls = prev
     if (updated && !m.roomSeats) refreshSetup()
-    if (switched && replayId != null && !replayPaused && target < m.latest) scheduleReplay()
+    if (switched && replayId > 0) {
+      const index = Number(new URLSearchParams(location.search).get('node'))
+      const saved = index > 0 && fullTrack.nodes[index]
+      if (saved) {
+        // In public view a hidden night action resolves to its public turn boundary.
+        const visible = track.nodes.findIndex(n => n.turn === saved.turn && n.key === saved.key)
+        await seekNode(visible >= 0 ? visible : track.ends[saved.turn])
+      }
+    }
+    if (switched && replayId != null && !replayPaused && turn < m.latest && !scene) scheduleReplay()
     render()
     gameReady()
     if (need && !m.roomSeats) {

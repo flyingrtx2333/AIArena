@@ -95,11 +95,11 @@ struct CouncilNode {
   let line: Int?
   let label: String
   static let names = [
-    "wolf_chat": "狼队密议", "seer": "查验", "witch": "用药决策", "hunter": "开枪", "speech": "发言",
+    "whisper": "狼队密议", "wolf_chat": "狼队决策", "seer": "查验", "witch": "用药决策", "hunter": "开枪", "speech": "发言",
     "election_vote": "警长投票", "vote": "放逐投票", "farewell": "遗言", "badge": "警徽",
   ]
   static func visible(_ row: Field, _ reveal: Bool) -> Bool {
-    reveal || !(row["secret"].flag || ["wolf_chat", "witch", "seer"].contains(row["type"].text))
+    reveal || !(row["secret"].flag || ["whisper", "wolf_chat", "witch", "seer"].contains(row["type"].text))
   }
   static func timeline(_ log: [Field], _ turns: Int, reveal: Bool) -> [Self] {
     var groups = Array(repeating: [Self](), count: max(0, turns) + 1)

@@ -126,6 +126,8 @@ struct CouncilBeat {
       }
       if i == node.line {
         switch type {
+        case "whisper":
+          add(.proposal, "狼队密议", night: true)
         case "wolf_chat":
           let proposal =
             text.hasPrefix("提议")

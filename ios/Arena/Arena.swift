@@ -212,6 +212,10 @@ actor ArenaAPI {
 
 @MainActor @Observable final class Library {
   private let defaults: UserDefaults
+  let account = PlayerAccount()
+  private var queue = CloudQueue()
+  private var flush: Task<Void, Never>?
+  private var lastChange = 0
   var matches: [Match] = ArenaAPI.samples
   var liveID: Int?
   var offline = false
@@ -246,6 +250,12 @@ actor ArenaAPI {
   }
   func toggle(_ r: Replay) {
     if !bookmarks.insert(r.key).inserted { bookmarks.remove(r.key) }
+    if account.signedIn {
+      savedReplays[r.key] = r
+      queue.add(r, saved: bookmarks.contains(r.key), at: timestamp())
+      scheduleSync()
+      return
+    }
     defaults.set(Array(bookmarks), forKey: "stars")
     remember(r)
   }
@@ -257,6 +267,12 @@ actor ArenaAPI {
     history.removeAll { $0 == r.key }
     history.insert(r.key, at: 0)
     progress[r.key] = turn
+    if account.signedIn {
+      savedReplays[r.key] = r
+      queue.add(r, position: max(0,turn), at: timestamp())
+      scheduleSync()
+      return
+    }
     defaults.set(history, forKey: "played")
     defaults.set(progress, forKey: "turns")
     remember(r)
@@ -271,10 +287,102 @@ actor ArenaAPI {
   func clearHistory() {
     history = []
     progress = [:]
+    if account.signedIn {
+      queue.reset(at: timestamp())
+      savedReplays = savedReplays.filter { bookmarks.contains($0.key) }
+      scheduleSync()
+      return
+    }
     defaults.removeObject(forKey: "played")
     defaults.removeObject(forKey: "turns")
     savedReplays = savedReplays.filter { bookmarks.contains($0.key) }
     defaults.set(try? JSONEncoder().encode(savedReplays), forKey: "savedReplays")
+  }
+  private func timestamp() -> Int {
+    lastChange = max(lastChange + 1, Int(Date().timeIntervalSince1970 * 1000))
+    return lastChange
+  }
+  private var queueKey: String { "pending." + account.ref }
+  func switchLibrary(to ref: String) {
+    flush?.cancel()
+    flush = nil
+    if ref.isEmpty {
+      let local = Library(defaults: defaults)
+      bookmarks = local.bookmarks
+      history = local.history
+      progress = local.progress
+      savedReplays = local.savedReplays
+      queue = CloudQueue()
+      return
+    }
+    queue = (try? JSONDecoder().decode(CloudQueue.self, from: defaults.data(forKey: "pending." + ref) ?? Data())) ?? CloudQueue()
+    bookmarks = []
+    history = []
+    progress = [:]
+    savedReplays = [:]
+    for change in queue.changes {
+      let key = change.replay.key
+      savedReplays[key] = change.replay
+      if change.saved == true { bookmarks.insert(key) }
+      if let n = change.position {
+        history.insert(key, at: 0)
+        progress[key] = n
+      }
+    }
+  }
+  private func persistQueue() {
+    if queue.empty { defaults.removeObject(forKey: queueKey) }
+    else { defaults.set(try? JSONEncoder().encode(queue), forKey: queueKey) }
+  }
+  private func scheduleSync() {
+    persistQueue()
+    guard flush == nil else { return }
+    flush = Task { [weak self] in
+      do { try await Task.sleep(for: .seconds(2)) } catch { return }
+      self?.flush = nil
+      await self?.sync()
+    }
+  }
+  func sync() async {
+    let user = account.ref
+    guard !user.isEmpty, !account.syncing else { return }
+    account.syncing = true
+    defer { account.syncing = false }
+    do {
+      repeat {
+        let batch = Array(queue.changes.prefix(4))
+        let clear = queue.clear
+        let changes = try JSONSerialization.jsonObject(with: JSONEncoder().encode(batch))
+        let result = try await account.post("member/sync", ["ref":user, "changes":changes, "clear":clear])
+        guard account.ref == user, result["ref"].text == user else { return }
+        queue.acknowledge(batch, cleared: clear)
+        persistQueue()
+        if queue.empty { applyCloud(result["rows"].rows) }
+      } while !queue.empty && !Task.isCancelled
+      account.status = ""
+    } catch {
+      if !Task.isCancelled && user == account.ref { account.status = error.localizedDescription }
+    }
+  }
+  func applyCloud(_ rows: [Field]) {
+    var stars = Set<String>(), turns: [String:Int] = [:], recent: [String] = []
+    var replays: [String:Replay] = [:]
+    for row in rows {
+      let m = row["replay"]
+      let r = Replay(game:m["game"].text, id:m["id"].int, created:m["created"].int,
+                     turns:m["turns"].int, players:m["players"].strings)
+      guard r.kind != nil, r.id > 0 else { continue }
+      replays[r.key] = r
+      if row["saved"].flag { stars.insert(r.key) }
+      if row["position"].exists {
+        recent.append(r.key)
+        turns[r.key] = row["position"].int
+      }
+    }
+    savedReplays = replays
+    history = recent
+    bookmarks = stars
+    progress = turns
   }
   func apply(_ snapshot: Snapshot) {
     matches = snapshot.matches.filter { $0.latest > 0 || $0.id == snapshot.live }.sorted {
@@ -411,6 +519,15 @@ actor ArenaAPI {
           guard phase == .active else { return }
           while !Task.isCancelled {
             if library.route == nil && library.stage == nil { await library.refresh() }
+            try? await Task.sleep(for: .seconds(30))
+          }
+        }
+        .task(id: phase) {
+          if phase == .background { await library.sync() }
+          guard phase == .active else { return }
+          while !Task.isCancelled {
+            do { try await library.account.refresh(library) }
+            catch { if !Task.isCancelled { library.account.status = error.localizedDescription } }
             try? await Task.sleep(for: .seconds(30))
           }
         }

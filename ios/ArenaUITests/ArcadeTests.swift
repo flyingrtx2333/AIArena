@@ -20,6 +20,24 @@ final class ArcadeTests: XCTestCase {
     add(item)
   }
 
+  @MainActor func testMemberAndRoomEntry() {
+    let app = openApp("mafia")
+    app.buttons["rooms"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 8))
+    capture("Rooms")
+    app.buttons["rooms-login"].tap()
+    XCTAssertTrue(app.textFields["邮箱"].waitForExistence(timeout: 8))
+    capture("Login")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 5))
+    app.buttons["完成"].firstMatch.tap()
+    app.tabBars.buttons["我的"].tap()
+    XCTAssertTrue(app.buttons["member-card"].waitForExistence(timeout: 5))
+    capture("Profile")
+    app.buttons["member-card"].tap()
+    XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 8))
+  }
+
   @MainActor func testCatalogAndSearch() {
     let app = openApp("mafia")
     capture("CouncilHome")

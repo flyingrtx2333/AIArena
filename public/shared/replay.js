@@ -1,3 +1,4 @@
+import { watchCloud } from './member-cloud.js'
 import { localPath } from './locale.js'
 
 // A shared replay URL pins only this tab. Never select a match in the simulation.
@@ -105,6 +106,7 @@ export function viewing(data) {
       location.replace(localPath('/?missing-replay'))
       throw Error('回放不可用')
     }
+    watchCloud(data.matches.find(m => m.id === replayId)).catch(() => {})
     Object.assign(data, {
       id: replayId, spectator: true, running: false, busy: false, error: '',
       streams: {}, opening: null, live_speeches: [], speed: 1,

@@ -15,6 +15,7 @@ import zlib
 from pathlib import Path
 
 import owner
+import player_identity
 from member_mail import Mail, address
 
 AVATARS = (
@@ -137,7 +138,7 @@ class Members:
         self.sending = threading.BoundedSemaphore(2)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
-        self.db.executescript(SCHEMA)
+        self.db.executescript(SCHEMA + player_identity.SCHEMA)
         with self.db:
             self._prune(time.time())
 
@@ -150,6 +151,8 @@ class Members:
         self.db.execute("DELETE FROM events WHERE ts<?", (now - 7 * 86400,))
         self.db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
         self.db.execute("DELETE FROM codes WHERE expires<=?", (now,))
+        self.db.execute("DELETE FROM apple_flows WHERE expires<=?", (now,))
+        self.db.execute("DELETE FROM player_passes WHERE expires<=?", (now,))
 
     def owner_profile(self):
         """Only the owner's chosen in-game identity, never the login name."""
@@ -219,6 +222,9 @@ class Members:
     def logout(self, access, req):
         scope, token = access.session_id(req)
         with self.lock, self.db:
+            me = self.profile(access, req)
+            if me:
+                self.db.execute("DELETE FROM player_passes WHERE player=?", (me["id"],))
             self.db.execute(
                 "DELETE FROM sessions WHERE token=? AND scope=?",
                 (self.tag("session", token), scope),
@@ -444,6 +450,8 @@ class Members:
         if admin:
             return 403, {"error": "请先退出站主登录"}, None
         me = self.profile(access, req)
+        if action in player_identity.ACTIONS:
+            return player_identity.request(self, access, req, action, body, ip, me)
         if action == "code":
             purpose = body.get("purpose")
             if purpose not in ("register", "reset", "email"):
@@ -489,6 +497,7 @@ class Members:
         player = me["id"] if me else ""
         if action == "logout-all":
             with self.lock, db:
+                db.execute("DELETE FROM player_passes WHERE player=?", (player,))
                 db.execute("DELETE FROM sessions WHERE player=?", (player,))
             return 200, {"ok": True}, access.header()
         if action == "profile":
