@@ -36,7 +36,7 @@ def clean(value, limit):
     return value.strip()[:limit]
 
 
-def format_for(platform, *, count=0, speech=False, correction=False):
+def format_for(platform, *, count=0, speech=False, correction=False, consult=True):
     """Non-schema gateways still receive the same JSON contract in the prompt."""
     if (
         platform not in ("openai", "gemini") and not connections.is_lan(platform)
@@ -49,8 +49,17 @@ def format_for(platform, *, count=0, speech=False, correction=False):
             "tactic": string,
             "plan": string,
         }
+        props["mind"] = {"type": "array", "items": string}
+        if consult:
+            props["ask"] = {"type": "array", "items": string}
         if speech:
-            props["speech"] = string
+            props.update(
+                speech=string,
+                to=string,
+                when=string,
+                expression=string,
+                intensity={"type": "number"},
+            )
     else:
         props = {
             "formation": string,
@@ -61,6 +70,7 @@ def format_for(platform, *, count=0, speech=False, correction=False):
             },
             "mines": string,
             "force": string,
+            "mind": {"type": "array", "items": string},
             "plan": string,
         }
         if connections.is_lan(platform) or platform == "gemini":
@@ -83,10 +93,22 @@ def format_for(platform, *, count=0, speech=False, correction=False):
     }
 
 
-def choice(text, menu):
-    command = read(text)
+def choice(text, menu, *, command=None):
+    if command is None:
+        command = read(text)
     if command is not None:
-        if command.keys() - {"move", "tactic", "plan", "speech"}:
+        if command.keys() - {
+            "move",
+            "tactic",
+            "plan",
+            "speech",
+            "to",
+            "when",
+            "mind",
+            "expression",
+            "intensity",
+            "ask",
+        }:
             raise ValueError("未知决策字段")
         number = command.get("move")
         if type(number) is not int or not 1 <= number <= len(menu):

@@ -2,7 +2,7 @@
 
 import secrets
 
-from games.junqi import ai, deployment
+from games.junqi import ai, deployment, memory
 from games.junqi import engine as g
 
 title = "四国军棋"
@@ -89,10 +89,21 @@ def bot(state, task, models, *, correction=False):
             correction=correction,
         )
         return row["action"], row
-    row = ai.decide_turn(state, {"models": lineup}, correction=correction)[seat]
-    return {"move": row["action"], "plan": row.get("plan", "")}, None if row[
-        "forced"
-    ] else row
+    row = ai.decide_turn(
+        state, {"models": lineup}, banter=models[seat] != "local", correction=correction
+    )[seat]
+    answer = {"move": row["action"], "order": memory.order(row)}
+    # The room has no owner view. Only intentionally public speech and acting
+    # metadata can be copied into a human player's log.
+    if not row["failed"]:
+        safe = {
+            k: v
+            for k, v in row["broadcast"].items()
+            if k in ("quip", "to", "reply_to", "expression", "intensity")
+        }
+        if safe:
+            answer["reaction"] = safe
+    return answer, None if row["forced"] else row
 
 
 def pause_reason(state, seat, failure):
@@ -131,7 +142,13 @@ def resolve(state, answers):
         for s in g.SEATS:
             answer = answers[s]
             if isinstance(answer, dict):
-                g.remember(state, s, answer.get("plan"))
+                memory.store(
+                    state,
+                    s,
+                    answer.get("model", "local"),
+                    answer.get("plan"),
+                    answer.get("mind", ()),
+                )
                 answer = answer["pieces"]
             _place(state, s, answer)
         state.update(phase="play", active="A")
@@ -140,7 +157,14 @@ def resolve(state, answers):
     answer = answers[seat]
     if isinstance(answer, dict):
         nxt = g.step(state, {seat: answer["move"]})[0]
-        g.remember(nxt, seat, answer.get("plan"))
+        report = memory.settle(
+            nxt,
+            seat,
+            answer.get("order", answer.get("plan")),
+            answer.get("reaction", {}),
+        )
+        if report:
+            nxt["log"][0]["report"] = report
         return nxt
     return g.step(state, answers)[0]
 

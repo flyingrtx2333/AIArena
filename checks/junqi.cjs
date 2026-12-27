@@ -69,7 +69,10 @@ def fake_call(provider, token, payload, publish):
             time.sleep(.8)
         enemy = dict(zip(samples, "BADC"))[payload["model"]]
         command = {"move": 1, "tactic": f"沿铁路试探，防止{enemy}反扑。", "plan":"下次换到侧翼"}
-        if "speech" in payload["messages"][0]["content"]:
+        # Every player is free to speak. Three choose silence, one speaks.
+        assert "speech" in payload["messages"][0]["content"]
+        if model.startswith("deepseek"):
+            command.update(expression="sweat", intensity=0.76)
             command["speech"] = f"{enemy}，给条活路呗！"
         yield b"data: " + json.dumps({"choices":[{"delta":{"content":json.dumps(command)},"finish_reason":"stop"}]}).encode()
     return connections.read_stream(chunks(),token,publish)
@@ -605,6 +608,8 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(frame.state.players.A.report.source, 'model')
     assert.equal(frame.state.players.A.report.text, '沿铁路试探，防止Gemini反扑。')
     assert.equal(frame.state.players.D.report.text, '沿铁路试探，防止混元四反扑。')
+    assert.equal(frame.state.players.D.report.expression, 'sweat')
+    assert.equal(frame.state.players.D.report.intensity, 0.76)
     assert.equal(frame.state.players.D.report.quip, '混元四，给条活路呗！')
     assert.equal(await desktop.locator('.player[data-side="D"] .quip:visible').innerText(), '混元四，给条活路呗！')
     assert.doesNotMatch(JSON.stringify(frame), /我先抢铁路口|下次换到侧翼|_tracks|_plans|_orders|_campaign/)
@@ -636,6 +641,9 @@ runpy.run_path('server.py',run_name='__main__')
       const spoken = page.locator('#table-chat button[data-turn="4"]')
       assert.equal(await spoken.locator('span').innerText(), '混元四，给条活路呗！')
       assert.equal(await page.locator('#table-chat button').count(), 1)
+      // Pausing lets an in-flight fifth move land. Seek the actual utterance first.
+      await spoken.click()
+      await page.waitForSelector('#table-chat button[data-turn="4"][aria-current="true"]')
       await page.click('#prev')
       await page.waitForSelector('#table-chat button', { state: 'detached' })
       await page.click('#next')

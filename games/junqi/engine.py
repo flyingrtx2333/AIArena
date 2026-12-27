@@ -219,6 +219,9 @@ def public_state(state):
         for k, v in state.items()
         if k
         not in (
+            "_books",
+            "_journal",
+            "_losses",
             "_tracks",
             "_plans",
             "_campaign",
@@ -435,6 +438,11 @@ def step(state, actions):
             (d if result >= 0 else "", a),
         ):
             if lost:
+                own = st.get("_losses", {})
+                st["_losses"] = {
+                    **own,
+                    lost[0]: [*own.get(lost[0], []), [st["turn"], lost[1:]]],
+                }
                 players[lost[0]]["count"] -= 1
                 players[opponent[0]]["score"] += 1
                 if lost[1:] == "司令":
@@ -446,5 +454,11 @@ def step(state, actions):
             _out(st, d[0], event, "军旗被夺")
     _advance(st, seat, event)
     _track_survivor(state, st, event)
+    # Keep one compact public record per ply. No paths through a hidden board,
+    # real identities, commentary, model output or personal notes are archived here.
+    st["_journal"] = [
+        *state.get("_journal", []),
+        [st["turn"], seat, src, dst, d[:1], event["outcome"]],
+    ]
     st["log"] = [event, *state["log"][:15]]
     return st, [event]

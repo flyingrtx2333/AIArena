@@ -142,7 +142,7 @@ export function createCast(root, onPick) {
     }
     const facing = Object.fromEntries(people.map(({ s, corner }) => [s, positions[corner || s]]))
     // Hold through the following move so fast playback still leaves time to read.
-    const spoken = !human && !setup && st.log.slice(0, 2).find((e) => e.report?.quip)
+    const spoken = !setup && st.log.slice(0, 2).find((e) => e.report?.quip)
     // A bystander replies to the last speaker, who may have addressed a third seat.
     const question = spoken?.report?.reply_to && st.log.find(
       (e) => e.turn === spoken.report.reply_to && e.seat === spoken.report.to && e.report?.quip,

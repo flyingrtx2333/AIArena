@@ -40,8 +40,11 @@ export function junqiCue(state, seat, start, positions = corners) {
     const [tx, ty] = positions[target]
     cue.sight = [tx === x ? 0.1 : 0.83, (ty - y) * 0.32]
   }
-  if (start != null && event.report?.text) {
-    const line = dialogue(event.report.quip || event.report.text, 2.6)
+  if (start != null && (event.report?.text || event.report?.quip || event.report?.expression)) {
+    const line = dialogue(event.report.quip || event.report.text, 2.6, event.report)
+    if (moving && !line.text && line.expression) {
+      cue.expression = { name: line.expression, strength: line.intensity }
+    }
     if (moving) cue.line = line
     else if (player.alive) cue.reply = line
   }

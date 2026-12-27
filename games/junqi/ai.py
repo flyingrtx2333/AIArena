@@ -4,18 +4,17 @@ import re
 import time
 
 import connections
-from games.router_pricing import metering
 from games.junqi import engine as g
-from games.junqi import orders
+from games.junqi import memory, orders, table, tools
 from games.junqi.banter import (
     conversation,
-    public_quip,
+    public_quip,  # noqa: F401 - public API for existing room and replay clients
     sample_line,
 )
 from games.junqi.briefing import briefing as prompts
 from games.junqi.dialogue import dialogue
 from games.junqi.tactics import Position, distance, home
-from games.tetris.banter import voice
+from games.router_pricing import metering
 
 
 def menu_for(view):
@@ -67,7 +66,7 @@ def public_tactic(comment, dst):
         return ""
     if any(rank in comment for rank in (*g.RANKS, "炸弹")):
         return ""
-    if re.search(r"坐标|编号|旗位|旗在|雷在|[0-9]", comment):
+    if re.search(r"坐标|编号|旗位|旗在|雷在|[0-9]|[一二三四五六七八九零]{2,}", comment):
         return ""
     if dst not in g.CAMPS and re.search(r"入行?营|占领?行营|进驻行营", comment):
         return ""
@@ -164,6 +163,18 @@ def record_usage(row, usage):
     )
 
 
+def accumulate(row, usage):
+    fields = {}
+    record_usage(fields, usage)
+    if bill := fields.pop("billing", None):
+        total = row.setdefault("billing", {})
+        for key, value in bill.items():
+            total[key] = total.get(key, 0) + value
+    for key, value in fields.items():
+        if value is not None:
+            row[key] = (row.get(key) or 0) + value
+
+
 def failure_kind(exc):
     """Only a small controlled category may leave the provider boundary."""
     if isinstance(exc, connections.EmptyReply):
@@ -183,6 +194,42 @@ def failure_kind(exc):
     return "config"
 
 
+def consult(position, menu, command, messages, row):
+    """Answer a batch and flag any immediate oversight in the same follow-up."""
+    questions = command.get("ask")
+    replies = tools.query(position, menu, questions) if questions else []
+    if questions and not replies:
+        raise ValueError("无效查询")
+    move = command.get("move")
+    review = None
+    if type(move) is int and 1 <= move <= len(menu):
+        review = tools.risk_check(position, menu, list(menu)[move - 1])
+    if not replies and not review:
+        return None
+    row["tools"] = [q.split()[0] for q, answer in replies if answer != "参数无效"]
+    if review:
+        row["tools"].append("复核")
+    return tools.finish(messages, replies, review)
+
+
+def board_caption(src, dst, pos):
+    """When a model omits public speech, report observable facts only."""
+    if target := pos.board[dst]:
+        return (
+            "进攻"
+            + g.NAMES[target[0]]
+            + "军"
+            + ("大本营。" if dst in g.HQ else "阵地。")
+        )
+    if dst in g.CAMPS:
+        return "进入行营。"
+    if dst >= 120:
+        return "进入中央铁路。"
+    if home(src) != home(dst):
+        return "进入" + g.NAMES[home(dst)] + "军阵地。"
+    return "沿铁路调动。" if len(pos.legal[src][dst]) > 2 else "调整阵位。"
+
+
 def decide_turn(
     state, config, publish=None, on_done=None, *, banter=False, correction=False
 ):
@@ -190,19 +237,24 @@ def decide_turn(
     seat = state["active"]
     model = config["models"][seat]
     speak = dialogue(config["models"])
-    view = g.command_view(state, seat)
+    view = memory.project(state, seat, model)
     position = Position(view)
     menu = position.menu()
-    src, dst = position.best()
-    note = position.notes[src, dst]
+    src, dst, note = next(iter(menu.values()))
     row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
+    reaction = {}
     comment = ""
     quip = ""
-    moment = conversation(view, speak, position) if banter and not correction else None
+    moment = (
+        conversation(view, speak, position)
+        if model == "local" and banter and not correction
+        else None
+    )
     effort = "local" if model == "local" else "auto"
     if model != "local" and not row["forced"]:
         platform, name = model.split("|", 1)
+        record_usage(row, {})
         try:
             opts = connections.settings(platform, name)
             effort = effort_for(model, opts)
@@ -220,65 +272,94 @@ def decide_turn(
             budget, opts = request_settings(
                 opts, critical=critical, correction=correction, model=model
             )
-            cue = f"{voice(model)}。{quip_cue(view, speak, moment)}" if moment else ""
-
-            def preview(text):
-                # Owner-only streams may contain provider commentary. Withhold
-                # partial JSON until the tactical caption has been validated.
-                if text.lstrip().startswith(("{", "`", "[")):
-                    text = "正在研判局面…"
-                publish(seat, text)
-
-            text, usage = connections.chat(
-                platform,
-                connections.token_for(platform, ""),
-                name,
-                "",
-                budget,
-                opts,
-                preview if publish else None,
-                messages=prompts(
-                    view, menu, speak, cue, correction=correction, position=position
-                ),
-                **orders.format_for(
-                    platform, count=len(menu), speech=bool(cue), correction=correction
-                ),
+            context = table.context(view) if banter and not correction else None
+            messages = prompts(
+                view,
+                menu,
+                speak,
+                context[0] if context else "",
+                correction=correction,
+                position=position,
+                grouped=True,
             )
-            if not isinstance(text, str):
-                text = ""
-            row["response"] = text
-            if usage.get("_finish") in ("length", "max_tokens"):
-                row["failure_kind"] = "empty"
-                raise ValueError("回复截断")
-            try:
-                key, comment, line, plan = orders.choice(text, menu)
-            except ValueError:
-                row["failure_kind"] = "invalid" if text.strip() else "empty"
-                raise
-            src, dst, note = menu[key]
-            comment = public_tactic(comment, dst)
-            if plan:
-                row["plan"] = plan
-            if moment and line:
-                quip = public_quip(
-                    line,
-                    speak,
-                    view["log"],
-                    guesses=moment.guesses,
-                    earlier=view.get("quips", ()),
+            token = connections.token_for(platform, "")
+            for attempt in range(2):
+
+                def preview(_text, attempt=attempt):
+                    if _text.lstrip().startswith(("{", "`", "[")):
+                        _text = "正在核对推演…" if attempt else "正在研判局面…"
+                    publish(seat, _text)
+
+                text, usage = connections.chat(
+                    platform,
+                    token,
+                    name,
+                    "",
+                    budget,
+                    opts,
+                    preview if publish else None,
+                    messages=messages,
+                    **orders.format_for(
+                        platform,
+                        count=len(menu),
+                        speech=bool(context),
+                        correction=correction,
+                        consult=not attempt,
+                    ),
                 )
+                accumulate(row, usage)
+                text = text if isinstance(text, str) else ""
+                row["response"] = text
+                if usage.get("_finish") in ("length", "max_tokens"):
+                    row["failure_kind"] = "empty"
+                    raise ValueError("回复截断")
+                try:
+                    command = orders.read(text)
+                    if command and command.get("ask") and (attempt or correction):
+                        raise ValueError("超过查询轮数")
+                    if command and not attempt and not correction:
+                        followup = consult(position, menu, command, messages, row)
+                        if followup:
+                            messages = followup
+                            continue
+                    key, comment, line, plan = orders.choice(
+                        text, menu, command=command
+                    )
+                    command = command or {}
+                except ValueError:
+                    row["failure_kind"] = "invalid" if text.strip() else "empty"
+                    raise
+                src, dst, note = menu[key]
+                comment = public_tactic(comment, dst)
+                if plan:
+                    row["plan"] = plan
+                if patch := memory.notes(command.get("mind")):
+                    row["mind"] = patch
+                if context:
+                    reaction, row["when"] = table.reaction(
+                        command, line, context, speak, view
+                    )
+                break
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
-            usage = getattr(exc, "usage", None) or usage
+            if extra := getattr(exc, "usage", None):
+                accumulate(row, extra)
             row.setdefault("failure_kind", failure_kind(exc))
-            row["failed"] = f"{type(exc).__name__} · 本地接管"
-        record_usage(row, usage)
+            row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
+            src, dst = position.best()
+            note = position.notes[src, dst]
     elif not row["forced"]:
+        src, dst = position.best()
+        note = position.notes[src, dst]
         row["response"] = str(
             next(i for i, move in enumerate(menu.values(), 1) if move[:2] == (src, dst))
         )
     if model == "local" and moment:
         quip = sample_line(moment, view)
-    summary = speak(comment) or describe_move(src, dst, note, position, speak)
+    summary = speak(comment) or (
+        describe_move(src, dst, note, position, speak)
+        if model == "local"
+        else board_caption(src, dst, position)
+    )
     row.update(
         action=[src, dst],
         thought=usage.get("_thought") or summary,
@@ -292,6 +373,7 @@ def decide_turn(
         },
         seconds=round(time.monotonic() - start, 3),
     )
+    row["broadcast"].update(reaction)
     if quip and moment:
         row["broadcast"]["quip"] = quip
         if moment.target:

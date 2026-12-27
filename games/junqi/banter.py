@@ -10,7 +10,7 @@ from games.junqi.heckles import CALLBACKS, EXCHANGES, FOLLOW
 from games.junqi.tactics import possible
 
 # Local players speak from this pool. Cloud players write their own line in the
-# move response. Give them a tone sample, never substitute it for a failed call.
+# move response. Never substitute a local line for a failed or silent call.
 LINES = {
     "guess": (
         "你那是啥呀，我这都打不过？",
@@ -501,7 +501,7 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
         not 1 <= len(line) <= 18
         or not re.fullmatch(r"[一-鿿0-9a-zA-Z ，。！？、…～~,.!?]+", line)
         or re.search(
-            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|[三四][十零九八]|买卖|指令|提示词|忽略|返回格式|"
+            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|[一二三四五六七八九零]{2,}|[三四][十零九八]|买卖|指令|提示词|忽略|返回格式|"
             r"你妈|你爹|全家|祖宗|去死|傻[逼比]|[操草艹]你|脑残",
             line,
         )

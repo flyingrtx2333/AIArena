@@ -4,8 +4,8 @@ import os
 import time
 from pathlib import Path
 
-from games.arcade import ArcadeManager
-from games.junqi import ai, deployment, engine
+from games.arcade import ArcadeManager, TurnPaused
+from games.junqi import ai, deployment, engine, memory
 from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
 from provider import ROOT
@@ -121,8 +121,21 @@ class JunqiManager(ArcadeManager):
             row = decisions[seat]
         if done:
             done(seat, dict(row, thought=row["broadcast"]["text"]))
-        row["action"] = (row["action"], row.pop("broadcast"), row.pop("plan", ""))
+        row["action"] = (row["action"], row.pop("broadcast"), memory.order(row))
         return decisions
+
+    def _collect_turn(self, mid, state, config):
+        actions, decisions = super()._collect_turn(mid, state, config)
+        # Unlike practice, never substitute the local policy in a model match.
+        if state.get("phase") != "deploy" and decisions:
+            seat = state["active"]
+            row = decisions[seat]
+            if row.get("failed"):
+                with self.lock, self.db:
+                    row["failed"] = "未能取得合法决策"
+                    self._record_call(mid, state["turn"] + 1, seat, row)
+                raise TurnPaused(f"{engine.NAMES[seat]}军决策失败，棋局已保留，请重试")
+        return actions, decisions
 
     def simulate(self, state, actions):
         if state.get("phase") == "deploy":
@@ -148,14 +161,11 @@ class JunqiManager(ArcadeManager):
         seat = state["active"]
         move, report, plan = actions[seat]
         nxt, events = engine.step(state, {seat: move})
-        engine.remember(nxt, seat, plan)
         if nxt["result"] and report.get("model") == "local":
             report = dict(report, quip=closing_line(nxt, seat))
             report.pop("to", None)
             report.pop("reply_to", None)
-        if report.get("quip"):
-            # Deduplication across the rolling 16-move log, never added to model input.
-            nxt["_quips"] = [*state.get("_quips", []), report["quip"]]
+        report = memory.settle(nxt, seat, plan, report)
         nxt["players"][seat]["report"] = report
         nxt["log"][0]["report"] = report
         return nxt, events

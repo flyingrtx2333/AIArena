@@ -7,7 +7,7 @@ from random import Random
 from unicodedata import normalize
 
 import connections
-from games.junqi import ai, orders
+from games.junqi import ai, memory, orders
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
 from games.junqi.formations import LEGACY as FORMATIONS
@@ -29,7 +29,15 @@ FAILURES = {
 
 
 def _layout(command):
-    if command.keys() - {"formation", "mirror", "swaps", "mines", "force", "plan"}:
+    if command.keys() - {
+        "formation",
+        "mirror",
+        "swaps",
+        "mines",
+        "force",
+        "plan",
+        "mind",
+    }:
         raise ValueError("未知布阵字段")
     name = command.get("formation")
     flip = command.get("mirror", False)
@@ -128,8 +136,9 @@ def prompts(seat, models, first, *, correction=False):
         f"只输出一个 JSON 对象。formation {formation}，mirror 为是否左右镜像的布尔值，"
         "镜像由裁判自动完成，切勿手工重复镜像。swaps 默认填 []，仅有明确战术目的才填镜像后的局部交换格号对，"
         "每对都必须避开行营7、9、13、17、19。不要随意调动旗或地雷。"
-        "mines 和 force 分别是公开布雷意图、主力配合，"
-        "各不超32字，不报格号和旗位。plan 是给本席的私有计划，写明开局路线、接应和变招条件，最多180字。"
+        "mines 和 force 分别是公开布雷意图、主力配合，各不超32字，不报格号和旗位。"
+        'mind 是私有数组，严格按["性格 自定棋风和说话习惯","承诺 自定开局配合"]填写，保留性格、承诺两键和空格，替换其余文字。'
+        "plan 是给本席的私有计划，写明开局路线、接应和变招条件，最多180字。"
     )
     return orders.messages(
         system,
@@ -234,6 +243,7 @@ def submit(seat, model, messages, local=None, publish=None, *, correction=False)
             "effort": effort,
             "intent": intent,
             "plan": plan,
+            "mind": memory.notes((command or {}).get("mind")),
         },
     )
     return row
@@ -300,7 +310,7 @@ def settle(state, actions):
         row = pending[s]
         g.validate(row["pieces"])
         nxt["plans"][s] = row.get("intent", {})
-        g.remember(nxt, s, row.get("plan"))
+        memory.store(nxt, s, row["model"], row.get("plan"), row.get("mind", ()))
         for i, rank in zip(g.SLOTS, row["pieces"]):
             nxt["board"][30 * j + i] = s + rank
         report = {

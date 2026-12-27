@@ -1,0 +1,317 @@
+"""Bounded, side-effect-free queries over the exact same fog of war as the prompt."""
+
+import json
+from collections import deque
+from heapq import heappop, heappush
+
+from games.junqi import engine as g
+from games.junqi.tactics import possible
+
+HELP = (
+    "通常ask填[]。仅难分胜负时可先查一轮，ask最多3条字符串，move暂选。格式：比较 2 5（按编号推演反吃接应）、"
+    "棋子 35（格号履历）、路线 3 57、威胁 27、回忆 12（起始步）。"
+)
+
+
+def risk_check(pos, menu, chosen):
+    """One optional second look at a flag race. No scoring, replacement or veto."""
+    src, dst = menu[chosen][:2]
+    actual = pos.intruders | pos.ally_intruders
+    if dst in pos.confirmed or (dst in pos.targets and not actual):
+        return None
+    if (
+        dst in actual
+        and pos.enemy[dst]
+        and all(g.duel(pos.board[src][1:], r) >= 0 for r in pos.enemy[dst])
+    ):
+        return None
+    facts = []
+    for number, (a, b, _) in enumerate(menu.values(), 1):
+        if (a, b) == (src, dst):
+            continue
+        rank = pos.board[a][1:]
+        if b in pos.confirmed:
+            reason = "可立刻淘汰敌军"
+        elif (
+            b in actual
+            and pos.enemy[b]
+            and all(g.duel(rank, r) >= 0 for r in pos.enemy[b])
+        ):
+            reason = "必能清除已贴旗的敌子"
+        elif actual:
+            continue
+        elif b in pos.targets:
+            reason = "中则淘汰一军，错则坐实另一旗位"
+        elif (
+            dst not in pos.retake
+            and b in pos.retake
+            and pos.enemy[b]
+            and all(g.duel(rank, r) >= 0 for r in pos.enemy[b])
+        ):
+            reason = "接力必能清除旗口移动子，存活即可攻本部"
+        elif (
+            pos.raiders
+            and (a, b) in pos.guards
+            and (src, dst) not in pos.guards
+            and not pos.board[dst]
+            and dst not in pos.gates
+        ):
+            reason = "阻断无解的工兵抢旗路线，来敌身份未必是工兵"
+        else:
+            continue
+        facts.append([number, a + 1, b + 1, reason])
+    if not facts:
+        return None
+    return {
+        "暂选": [list(menu).index(chosen) + 1, src + 1, dst + 1],
+        "原选后果": preview(pos, src, dst),
+        "另有战果[编号,起,终,条件]": facts,
+        "复核": "比较双方最快夺旗时机、确定性和代价。可坚持原选或改选，最终决定权归你。",
+    }
+
+
+def finish(messages, replies=None, review=None):
+    """The second pass is a final order only. Never resubmit the provisional move."""
+    system, data = messages
+    final = dict(
+        system,
+        content=system["content"].replace(HELP, "现在只提交最终决策，不要再提问。"),
+    )
+    draft = {}
+    evidence = {}
+    if review:
+        draft["move"] = review["暂选"][0]
+        evidence.update(review)
+    if replies:
+        draft["ask"] = [q for q, _ in replies]
+        evidence["查询结果"] = replies
+    return [
+        final,
+        data,
+        {"role": "assistant", "content": json.dumps(draft, ensure_ascii=False)},
+        {
+            "role": "user",
+            "content": json.dumps(evidence, ensure_ascii=False, separators=(",", ":")),
+        },
+    ]
+
+
+def _record(view, row):
+    t, side, a, b, other, result, *speech = row
+    entry = [t, g.NAMES[side], a + 1, b + 1, g.NAMES.get(other, "") + result]
+    if lost := view.get("losses", {}).get(t):
+        entry.append("我损" + lost)
+    if speech:
+        entry.append("对" + g.NAMES.get(speech[1], "全桌") + "：" + speech[0])
+    return entry
+
+
+def inspect(view, i):
+    piece = view["board"][i]
+    if not piece:
+        return "空格"
+    track = view.get("tracks", {}).get(i, {})
+    current = i
+    history = []
+    for row in reversed(view.get("journal", ())):
+        _, seat, a, b, other, result = row[:6]
+        if b != current:
+            continue
+        if other == piece[0] and result == "失利":
+            history.append(_record(view, row))
+        elif seat == piece[0] and result in ("行军", "攻克", "夺旗"):
+            history.append(_record(view, row))
+            current = a
+        else:
+            break
+        if len(history) == 10:
+            break
+    return {
+        "军": g.NAMES[piece[0]],
+        "候选": possible(view, i),
+        "起点": track.get("origin", i) + 1
+        if track or view.get("tracked_from_start") or not view["turn"]
+        else None,
+        "近期履历": history[::-1] or [j + 1 for j in track.get("trail", [])],
+        "胜": track.get("wins", 0),
+        "击败我": track.get("defeated", []),
+    }
+
+
+def threats(pos, dst):
+    """Separate direct attacks from hypothetical turning engineers."""
+    board = pos.board.copy()
+    if dst in g.CAMPS:
+        return "占营免攻"
+    board[dst] = pos.seat + "连长"
+    direct, scouts = [], []
+    for src, ranks in pos.enemy.items():
+        if src == dst or ranks == ("地雷",):
+            continue
+        if dst in g.destinations(board, src):
+            direct.append(src + 1)
+        elif "工兵" in ranks:
+            old = board[src]
+            board[src] = old[0] + "工兵"
+            if dst in g.destinations(board, src):
+                (direct if ranks == ("工兵",) else scouts).append(src + 1)
+            board[src] = old
+    return {"可达": direct, "若为工兵": scouts}
+
+
+def route(pos, src, goal):
+    """Shortest legal path in plies with stationary blockers and no assumed captures."""
+    board = pos.board.copy()
+    unit = board[src]
+    if not unit.startswith(pos.seat) or goal == src:
+        return "需指定己子与另一格"
+    board[src] = ""
+    pending = deque([(src, [src + 1])])
+    seen = {src}
+    while pending:
+        i, path = pending.popleft()
+        board[i] = unit
+        steps = g.destinations(board, i)
+        board[i] = ""
+        if goal in steps:
+            return {"静态逐手落点": [*path, goal + 1], "末步需交战": bool(board[goal])}
+        for j in steps:
+            if not board[j] and j not in seen:
+                seen.add(j)
+                pending.append((j, [*path, j + 1]))
+    return "无不经交战的通路"
+
+
+def advances(pos, ids, horizon=5):
+    """One short approach per possible HQ, conditional on winning marked fights.
+
+    Other pieces stand still. Start from each mobile piece separately so a scout
+    cannot pass its ability to another piece. Prefer fewer contested squares at
+    equal depth. Never assume a bomb survives an exchange.
+    """
+    targets = set(pos.targets)
+    found = {}
+    for src in pos.legal:
+        unit = pos.board[src]
+        board = pos.board.copy()
+        board[src] = ""
+        pending = [(0, 0, (src,), ())]
+        seen = set()
+        while pending:
+            depth, fights, path, risks = heappop(pending)
+            i = path[-1]
+            if i in seen or depth >= horizon:
+                continue
+            seen.add(i)
+            old, board[i] = board[i], unit
+            next_steps = g.destinations(board, i)
+            board[i] = old
+            for dst in next_steps:
+                if dst in seen:
+                    continue
+                if dst in targets:
+                    first = (src, path[1] if depth else dst)
+                    line = (
+                        depth + 1,
+                        fights,
+                        len(pos.counters[first]),
+                        (*path, dst),
+                        risks,
+                    )
+                    if dst not in found or line < found[dst]:
+                        found[dst] = line
+                elif dst not in g.HQ and depth + 1 < horizon:
+                    obstacles = risks
+                    if board[dst]:
+                        if not any(g.duel(unit[1:], r) > 0 for r in pos.enemy[dst]):
+                            continue
+                        obstacles = (*risks, dst)
+                    heappush(
+                        pending, (depth + 1, len(obstacles), (*path, dst), obstacles)
+                    )
+    return [
+        [ids[path[:2]], [i + 1 for i in path], [i + 1 for i in risks], hits]
+        for _, (_, _, hits, path, risks) in sorted(found.items())
+    ]
+
+
+def preview(pos, src, dst):
+    rank = pos.board[src][1:]
+    ranks = pos.enemy.get(dst, ())
+    results = {}
+    for other in ranks:
+        outcome = {0: "同灭", 1: "胜", -1: "负"}[g.duel(rank, other)]
+        results.setdefault("夺旗" if other == "旗" else outcome, []).append(other)
+    result = {"走法": [rank, src + 1, dst + 1], "分支": results or "行军"}
+    if dst in g.HQ or (ranks and "胜" not in results):
+        return result
+    board = pos.board.copy()
+    board[dst], board[src] = board[src], ""
+    hits = pos.counters[src, dst]
+    result["若存活可被反击"] = [i + 1 for i in hits]
+    if hits:
+        result["反吃后可接力"] = [i + 1 for i in pos.backup_at(src, dst, hits)]
+    result["下手可进攻"] = [
+        i + 1 for i in g.destinations(board, dst) if i in pos.enemy and i != dst
+    ]
+    if (src, dst) in pos.guards:
+        result["守旗"] = "封闭铁路或能反吃突入的工兵"
+    if (src, dst) in pos.opens_rail:
+        result["风险"] = "放开旗前铁路"
+    return result
+
+
+def query(pos, menu, calls):
+    """Portable JSON tool protocol. Never accept paths, state, or a seat from the caller."""
+    if not isinstance(calls, list):
+        return []
+    moves = list(menu.values())
+    replies = []
+    for question in calls[:3]:
+        if not isinstance(question, str) or not 1 <= len(question) <= 40:
+            continue
+        name, *args = question.replace("：", " ").replace(",", " ").replace(
+            "，", " "
+        ).split() or [""]
+        values = [int(arg) for arg in args if arg.isdecimal() and len(arg) <= 3]
+        response = "参数无效"
+        if values and len(values) == len(args):
+            if (
+                name == "比较"
+                and len(values) <= 4
+                and all(1 <= i <= len(moves) for i in values)
+            ):
+                response = {i: preview(pos, *moves[i - 1][:2]) for i in values}
+            elif (
+                name == "回忆"
+                and len(values) == 1
+                and 1 <= values[0] <= pos.view["turn"]
+            ):
+                n = values[0]
+                response = {
+                    "记录": [
+                        _record(pos.view, r)
+                        for r in pos.view.get("journal", [])
+                        if n <= r[0] < n + 8
+                    ],
+                    "个人笔记": [
+                        r
+                        for r in pos.view.get("notes", {}).get("events", [])
+                        if n <= r[0] < n + 8
+                    ],
+                }
+            elif all(1 <= i <= len(pos.board) for i in values):
+                i = values[0] - 1
+                if name == "棋子" and len(values) == 1:
+                    response = inspect(pos.view, i)
+                if name == "威胁" and len(values) == 1:
+                    response = threats(pos, i)
+                if name == "路线" and len(values) == 2:
+                    response = route(pos, i, values[1] - 1)
+        replies.append(
+            [
+                " ".join([name, *args]) if response != "参数无效" else "未知查询",
+                response,
+            ]
+        )
+    return replies
