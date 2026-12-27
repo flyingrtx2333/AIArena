@@ -62,13 +62,13 @@ export function discussion(state, speeches) {
 // handle the outcome. Show ballots one at a time before announcing the tally.
 export function replaySteps(steps, after) {
   const rows = after.log.filter(row=>row.turn===after.turn)
-  const extra = rows.filter(r=>r.type==='badge')
+  const extra = rows.filter(r=>r.type==='badge' || (r.type==='farewell' && r.phase==='farewell'))
   const result = []
   function single(row,step) {
     result.push({...step, rows:[row], entry:entryKey(row), person:row})
   }
   function card(row) {
-    single(row,{kind:'vote',ms:1540,sources:[row.seat],targets:[],
+    single(row,{kind:'vote',ms:row.type === 'farewell' ? Math.min(8500, 2200 + row.text.length * 80) : 1540,sources:[row.seat],targets:[],
       votes:row.target ? {[row.seat]:row.target} : {}, individual:true})
   }
   for (const step of steps) {

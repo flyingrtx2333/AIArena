@@ -124,7 +124,7 @@ export function createDirector({getView,render,readSeat}) {
     const art = s => v.people?.[s].art || portraitFor(v.match.config.models[s],v.match.names[s],state.seats.indexOf(s))
     const portrait = art(seat)
     const photo = v.people?.[seat].photo
-    const known = v.reveal || (v.people && player.role) || player.revealed || !player.alive || shot.kind === 'fool' || shot.kind === 'hunter'
+    const known = v.reveal || (v.people && player.role) || player.revealed || (!state.dark && !player.alive) || shot.kind === 'fool' || shot.kind === 'hunter'
     const night = shot.night ?? (state.phase === 'night' && action?.kind !== 'hunter')
     const tone = shot.duel ? '#ffbb93' : accents[shot.kind] || '#efd1a0'
     const other = !pinned && shot.counter && shot.counter !== seat ? shot.counter : ''

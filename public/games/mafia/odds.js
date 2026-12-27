@@ -21,7 +21,7 @@ export function position(state,rows) {
   }
   return {
     roles:seats.map(s=>state.players[s].role), rule:state.win_rule || 'parity',
-    day:state.day, limit:state.max_days, night, election, suspects, votes,
+    day:state.day, limit:state.max_days || state.day + state.seats.length * 2, night, election, suspects, votes,
     candidates:(state.election || []).map(index), pk:(state.pk || []).map(index),
     badge:index(state.sheriff), revealed:seats.findIndex(s=>state.players[s].revealed),
     heal:!!state.witch_potions?.heal, poison:!!state.witch_potions?.poison, self:!!state.double_save,

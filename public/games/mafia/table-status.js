@@ -14,6 +14,7 @@ const nightTitles = english ? {
 export function nightStatus(view) {
   if (!view.me || !view.playing || view.recorded || view.action || view.state.phase !== 'night') return null
   if (view.prompt) return { title: english ? 'Your turn' : '轮到你行动', detail: view.promptTitle }
+  if (view.state.dark) return { title: english ? 'Waiting for night actions' : '等待夜间行动' }
   return { title: nightTitles[view.nightStage] || (english ? 'Night in progress' : '等待夜间行动') }
 }
 

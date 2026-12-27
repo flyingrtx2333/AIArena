@@ -277,7 +277,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
     if game is council:
         data["lineup"] = room.get("lineup") or council.lineup(len(seats))
         data["free_interruption"] = (council.e.free_interruption(state) if (state := room.get("state"))
-                                     else room.get("free_interruption", False))
+                                     else False)
     if data["owner"] and room["paused"] and room.get("pause_reason"):
         data["pause_reason"] = room["pause_reason"]
     if room.get("replay_id"):
@@ -315,6 +315,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
             )
         if not room["paused"]:
             if game is council and state["phase"] == "day_speech":
+                if council.e.can_explode(room["state"], seat):
+                    data["explodeTicket"] = _hash("explode:" + room["ticket"])
                 hand = council.forum.hand(room["state"], seat)
                 if hand == "open":
                     data["floor"] = _floor_id(room["state"])
@@ -1084,6 +1086,7 @@ class Rooms:
                 "social",
                 "again",
                 "raise",
+                "explode",
                 "discuss",
                 "discussion",
                 "read",
@@ -1106,7 +1109,7 @@ class Rooms:
                 return status, None
             if not seat and action not in ("read", "join"):
                 raise PermissionError
-            if action in ("again", "raise", "discuss", "discussion") and (
+            if action in ("again", "raise", "explode", "discuss", "discussion") and (
                     room["phase"] == "lobby"
                     or body.get("match") != _hash(room.get("matchTag", rid))):
                 raise ValueError("对局已变化，请刷新")
@@ -1280,6 +1283,18 @@ class Rooms:
                 if action == "leave":
                     self._save(room)
                     return {"left": True}, None
+            elif action == "explode" and room["game"] == "mafia" and room["phase"] == "playing":
+                if (room["paused"] or body.get("ticket") != _hash("explode:" + room["ticket"])
+                        or not council.e.can_explode(room["state"], seat)):
+                    raise ValueError("当前不能自爆")
+                state = council.resolve(room["state"], {seat: {"explode": True}})
+                mafia_replays.checkpoint(room, state)
+                # Invalidate both sealed replies and requests still in flight.
+                room.update(state=state, answers={}, ticket=_new_ticket())
+                room.pop("listen_until", None)
+                if state["result"]:
+                    room["phase"] = "finished"
+                _settle(room)
             elif action == "raise" and room["game"] == "mafia" and room["phase"] == "playing":
                 if body.get("floor") != _floor_id(room["state"]):
                     raise ValueError("发言环节已变化")
@@ -1332,13 +1347,6 @@ class Rooms:
             if size != len(room["models"]):
                 room.pop("lineup", None)
                 room["models"] = {s: room["models"].get(s, "local") for s in seats}
-                _unready(room)
-        elif action == "free_interruption" and room["game"] == "mafia" and seat == host:
-            enabled = body.get("enabled")
-            if type(enabled) is not bool:
-                raise ValueError("自由插话开关无效")
-            if enabled != room.get("free_interruption", False):
-                room["free_interruption"] = enabled
                 _unready(room)
         elif action == "lineup" and room["game"] == "mafia" and seat == host:
             if not isinstance(body.get("lineup"), dict):
@@ -1417,7 +1425,7 @@ class Rooms:
             if not set(_desk(room).values()) <= _models(room).keys():
                 raise ValueError("有模型已停用，请重新选择")
             game = GAMES[room["game"]]
-            settings = ({"lineup": room.get("lineup"), "free_interruption": room.get("free_interruption", False)}
+            settings = ({"lineup": room.get("lineup")}
                         if game is council else {})
             room.update(
                 phase="playing",

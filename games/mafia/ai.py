@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import connections
 from games import expressions, prompt_guard
 from games.router_pricing import metering
-from games.mafia import debrief, exchange, identity, player
+from games.mafia import debrief, engine, exchange, identity, player
 from games.mafia.memory import TableMemory, assertions
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, public_lineup, seer_targets,
@@ -443,7 +443,7 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
 def _suspect_scores(state, seat):
     """Combine public claims and votes with only the acting player's private evidence."""
     scores = {s: 0 for s in alive_seats(state) if s != seat}
-    flipped = {s: p["role"] for s, p in state["players"].items() if not p["alive"] and "win_rule" in state}
+    flipped = {s: p["role"] for s, p in state["players"].items() if not p["alive"] and "win_rule" in state and engine.public_role(state, s)}
     role = state["players"][seat]["role"]
     claims = set()
     for row in state["log"]:
@@ -578,8 +578,13 @@ def choose_heuristic(state, seat, phase, extra=None):
     others = [s for s in alive if s != seat]
     extra = extra or {}
 
+    if phase == "direction":
+        return {"direction": rng.choice(("cw", "ccw"))}
+    if phase == "farewell":
+        return {"speech": ""}
     plan = exchange.wolf_plan(state, seat)
-    has_seer = any(q["role"] == "seer" for q in state["players"].values())
+    has_seer = ("seer" in state["lineup"]["specials"] if state.get("lineup")
+                else any(q["role"] == "seer" for q in state["players"].values()))
     jumper = plan[0] if plan.endswith("跳") else None
     if has_seer and not plan and p["role"] == "wolf" and p["alive"]:
         jumper = alive_seats(state, team="wolf")[0]
@@ -858,7 +863,9 @@ def _validate(state, seat, phase, parsed, extra=None):
         return {"target": ""} if t == "PASS" else {"target":t} if t in eligible_seats(state) else None
     if phase == "night":
         if p["role"] == "wolf":
-            if t in alive_seats(state, team="good"):
+            if t == "PASS" and state.get("dark"):
+                return {"target": "pass"}
+            if t in engine.wolf_targets(state):
                 result = {"target": t, "note": str(parsed.get("note") or "").strip()[:60]}
                 plan = exchange.valid_plan(state, parsed.get("plan"))
                 if plan and (extra.get("proposal") or extra.get("proposals")):
@@ -904,6 +911,8 @@ def _validate(state, seat, phase, parsed, extra=None):
             t = "abstain"
         elif t not in vote_targets(state,seat):
             return None
+        if state.get("dark"):
+            return {"target": t}
         return {"target": t, "reason": str(parsed.get("reason") or "").strip()[:80],
                 "farewell": str(parsed.get("farewell") or "").strip()[:60]}
     if phase == "hunter_shot":
@@ -991,6 +1000,8 @@ def _correction(phase):
 def _compact_action(phase):
     fields = {
         "debrief": "只填 speech，用一句话答复。",
+        "farewell": "只填speech遗言或pass为true。",
+        "direction": "只填direction为cw或ccw。",
         "listen": "只填布尔值 request。",
         "day_speech": "只填 speech 一句不超过45字的公开发言，或 pass 为 true。",
         "whisper": "只填 speech 一句狼队密语，或 pass 为 true。",
@@ -1021,8 +1032,21 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 can_retry=None, *, repair_invalid=False):
     t0 = time.monotonic()
     usage = None
+    if state.get("dark") and phase != "debrief":
+        # The hunter task contains a full settlement snapshot. It is never
+        # an input to a strategy. Only a witch with a heal sees the victim.
+        victim = (extra or {}).get("wolf_target")
+        extra = {k: v for k, v in (extra or {}).items()
+                 if k in ("can_bid", "catchup", "floor", "round", "captain")}
+        if (phase == "night" and state["players"][seat]["role"] == "witch"
+                and state["witch_potions"]["heal"]):
+            extra["wolf_target"] = victim
     if not model_key or model_key == "local" or "|" not in model_key:
+        if state.get("dark"):
+            state = engine.agent_view(state, seat, phase=phase)
         res = choose_heuristic(state, seat, phase, extra=extra)
+        if state.get("dark") and phase == "day_vote":
+            res = {"target": res["target"]}
         return res, {
             "seat": seat,
             "model": model_key or "local",
@@ -1036,6 +1060,11 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
 
     if "_cast" not in state:
         state = dict(state, _cast=identity.cast(state["seats"], models))
+    if state.get("dark") and phase != "debrief" and "_agency" not in state:
+        # Direct adapter calls use the same privacy boundary as a room.
+        state = dict(state, _agency={"minds": {}, "history": {}})
+        if phase == "day_speech":
+            extra.setdefault("floor", "base")
     autonomous = "_agency" in state or phase == "debrief"
     if autonomous:
         repair_invalid = True
@@ -1094,7 +1123,13 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             system = debrief.SYSTEM
             prompt = debrief.prompt(state, seat, extra["thread"])
         elif autonomous:
-            system, prompt = player.system(state, seat), player.prompt(state, seat, phase, extra, models)
+            view = state
+            if state.get("dark"):
+                view = engine.agent_view(state, seat, phase=phase)
+                if state["phase"] == "day_speech":
+                    from games.mafia import forum
+                    view["_agency"]["floor"] = {"base": list(forum.floor(state)["base"])}
+            system, prompt = player.system(view, seat), player.prompt(view, seat, phase, extra, models)
         else:
             system = _build_system_prompt(state, seat, models)
             projection = prompt_guard.clean_data(state)
@@ -1340,6 +1375,18 @@ def speech_order(state):
     alive = alive_seats(state)
     if not alive:
         return []
+    if state.get("dark"):
+        if state.get("remaining_speakers"):
+            return list(state["remaining_speakers"])
+        if special := state.get("pk") or state.get("election"):
+            return list(special)
+        seats = state["seats"]
+        rng = random.Random(f"floor:{state['seed']}:{state['day']}")
+        anchor = state.get("sheriff") or state.get("start_at") or rng.choice(alive)
+        direction = state.get("direction") if state.get("sheriff") else rng.choice(("cw", "ccw"))
+        step = -1 if direction == "ccw" else 1
+        order = [seats[(seats.index(anchor) + i * step) % len(seats)] for i in range(1, len(seats) + 1)]
+        return [s for s in order if s in alive]
     offset = (state["day"] - 1) % len(alive)
     sheriff = state.get("sheriff")
     if sheriff in alive:

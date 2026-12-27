@@ -44,15 +44,14 @@ function editLineup(table, size, initial) {
     find('[data-less=wolves]').disabled = wolves <= 1
     find('[data-more=wolves]').disabled = wolves + 1 >= size / 2 || villagers() <= 1
     find('[data-less=villagers]').disabled = villagers() <= 1 || selected.size === choices.length
-    find('[data-more=villagers]').disabled = !selected.size
+    find('[data-more=villagers]').disabled = selected.size <= 1
     for (const b of dialog.querySelectorAll('[data-special]')) {
       const on = selected.has(b.dataset.special)
       b.setAttribute('aria-pressed', String(on))
-      b.disabled = !on && villagers() <= 1
+      b.disabled = on ? selected.size <= 1 : villagers() <= 1
     }
-    find('.lineup-rule').textContent = selected.size
-      ? '屠边 · 狼人淘汰全部村民或全部神职即胜'
-      : '人数判胜 · 无神职，存活狼人达到好人人数即胜'
+    find('#lineup-apply').disabled = !selected.size
+    find('.lineup-rule').textContent = '标准暗牌 · 屠边 · 至少保留 1 名神职'
   }
   dialog.onclick = e => {
     const button = e.target.closest('button')
@@ -96,18 +95,9 @@ function showLineup(table, size, deck) {
     edit.innerHTML = icon('models') + '调整阵容'
     edit.onclick = () => editLineup(table, size, deck)
     bar.append(edit)
-    const setting = document.createElement('button')
-    setting.id = 'room-interruption'
-    setting.setAttribute('role', 'switch')
-    setting.setAttribute('aria-label', '自由插话')
-    setting.setAttribute('aria-checked', String(table.data.free_interruption === true))
-    setting.textContent = '自由插话：' + (table.data.free_interruption === true ? '开启' : '关闭')
-    setting.title = '关闭时按顺序发言，AI 仍会观察并更新判断'
-    setting.onclick = () => table.configure('free_interruption', { enabled: table.data.free_interruption !== true }, table.data.ticket)
-    bar.append(setting)
   } else {
     const summary = document.createElement('small')
-    summary.textContent = (deck.specials.map(r => specialNames[r]).join(' · ') || '人数判胜') + ' · 自由插话：' + (table.data.free_interruption === true ? '开启' : '关闭')
+    summary.textContent = (deck.specials.map(r => specialNames[r]).join(' · ') || '人数判胜') + ' · 标准暗牌'
     bar.append(summary)
   }
   $('room-panel').querySelector(invited ? '#take-seat label' : '.chairs').before(bar)
@@ -146,7 +136,7 @@ function feed(r) {
   return r.state.log
     .map((row) => {
       const personal = named(row, r.me)
-      const action = row.interrupt ? '插话' : row.resume ? '续言' : row.type === 'whisper' ? '狼队密议' : row.secret ? (row.type === 'wolf_chat' ? '狼队' : '私密') : ''
+      const action = row.type === 'farewell' ? '遗言' : row.interrupt ? '插话' : row.resume ? '续言' : row.type === 'whisper' ? '狼队密议' : row.secret ? (row.type === 'wolf_chat' ? '狼队' : '私密') : ''
       const reply = row.reply_to && r.seats[row.reply_to]
         ? '回应' + (row.reply_to === r.me ? '你' : ' ' + r.seats[row.reply_to].name)
         : personal ? '提到你' : ''
@@ -201,6 +191,8 @@ function waiting({ state: st, seats, thinking, recovering, requested }) {
   if (requested) return '已申请接话'
   if (recovering) return '模型正在重试，已保留行动'
   if (thinking) return seats[thinking].name + ' 正在思考'
+  if (st.phase === 'farewell' && st.speaker) return seats[st.speaker].name + ' 正在留遗言'
+  if (st.phase === 'direction') return '等待警长选择发言方向'
   if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
   if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')
   if (st.phase === 'night') return '天黑请闭眼，等待夜间行动'
@@ -282,6 +274,17 @@ function matchPanel(r, room) {
   const list = $('feed-list')
   const pinned = list.scrollTop + list.clientHeight >= list.scrollHeight - 45
   $('room-role').innerHTML = heading(r)
+  if (r.explodeTicket) {
+    const explode = document.createElement('button')
+    explode.type = 'button'
+    explode.textContent = '自爆'
+    explode.onclick = () => {
+      if (confirm('公开狼人身份并立即出局，结束本轮发言？')) {
+        room.change('explode', { match: r.match, ticket: r.explodeTicket })
+      }
+    }
+    $('room-role').querySelector('.my-role').append(explode)
+  }
   list.innerHTML = feed(r)
   if (pinned) list.scrollTop = list.scrollHeight
   if (r.paused) {
@@ -385,9 +388,10 @@ export function joinCouncil({ show, ...options }) {
             day: 1,
             turn: 0,
             phase: 'night',
-            win_rule: deck.specials.length ? 'edge' : 'parity',
-            max_days: 8,
-            free_interruption: next.free_interruption === true,
+            win_rule: 'edge',
+            dark: true,
+            max_days: 0,
+            free_interruption: false,
             double_save: seats.length === 6 && deck.specials.includes('witch'),
             players: map(() => ({ alive: true })),
             seats,

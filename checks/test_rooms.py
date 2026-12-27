@@ -228,7 +228,7 @@ class Table(unittest.TestCase):
         self.assertEqual(self.send(self.host)["phase"], "playing")
         self.assertTrue(self.send(self.host, "close", closeVersion=version())["left"])
 
-    def test_mafia_interruption_setting_is_off_by_default_and_host_only(self):
+    def test_mafia_standard_has_no_interruption_switch(self):
         lobby = self.create("mafia", 6)
         self.assertFalse(lobby["free_interruption"])
         self.join()
@@ -240,16 +240,15 @@ class Table(unittest.TestCase):
             self.send(self.guest, "free_interruption", ticket=fresh["ticket"], enabled=True)
         with self.assertRaises(ValueError):
             self.send(self.host, "free_interruption", ticket=fresh["ticket"], enabled="true")
-        on = self.send(self.host, "free_interruption", ticket=fresh["ticket"], enabled=True)
-        self.assertTrue(on["free_interruption"])
-        self.assertTrue(self.send(self.guest)["free_interruption"])
-        self.assertFalse(on["seats"]["B"]["ready"])
-        self.send(self.guest, "ready", ticket=on["ticket"], ready=True)
-        active = self.start()
-        self.assertTrue(active["state"]["free_interruption"])
         with self.assertRaises(ValueError):
-            self.send(self.host, "free_interruption", ticket=active.get("ticket"), enabled=False)
-        self.assertTrue(self.api._load(self.rid)["state"]["free_interruption"])
+            self.send(self.host, "free_interruption", ticket=fresh["ticket"], enabled=True)
+        self.send(self.guest, "ready", ticket=fresh["ticket"], ready=True)
+        active = self.start()
+        self.assertTrue(active["state"]["dark"])
+        self.assertFalse(active["state"]["free_interruption"])
+        with self.assertRaises(ValueError):
+            self.send(self.host, "free_interruption", ticket=active.get("ticket"), enabled=True)
+        self.assertFalse(self.api._load(self.rid)["state"]["free_interruption"])
 
     def test_mafia_lineup_privacy_and_ready(self):
         room = self.create("mafia", 8)
@@ -306,20 +305,10 @@ class Table(unittest.TestCase):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 self.send(self.host, "lineup", ticket=lobby["ticket"], lineup=base | fields)
         plain = {"wolves": 2, "villagers": 4, "specials": []}
-        self.send(self.host, "lineup", ticket=lobby["ticket"], lineup=plain)
-        self.assertEqual(self.start()["state"]["win_rule"], "parity")
-        state = self.api._load(self.rid)["state"]
-        self.assertFalse(engine.check_winner(state))
-        self.assertFalse(state["double_save"])
-        self.assertEqual(len(council.pending(state, {})), 1)
-        wolf = engine.alive_seats(state, role="wolf")[0]
-        prompt = council.ai._build_system_prompt(state, wolf, {})
-        self.assertIn("2狼4民", prompt)
-        self.assertNotIn("悍跳", prompt)
-        for seat in engine.alive_seats(state, role="villager")[:2]:
-            state["players"][seat]["alive"] = False
-        self.assertTrue(engine.check_winner(state))
-        self.assertEqual(state["winner_team"], "wolf")
+        with self.assertRaisesRegex(ValueError, "至少需要 1 名神职"):
+            self.send(self.host, "lineup", ticket=lobby["ticket"], lineup=plain)
+        self.assertEqual(self.start()["state"]["win_rule"], "edge")
+        self.assertFalse(engine.check_winner(self.api._load(self.rid)["state"]))
 
     def test_invitation_and_revocation(self):
         owner = self.create()
