@@ -53,6 +53,7 @@
   },
   {
     "id": "tank-01-03",
+    "vertical": true,
     "game": "钢铁防线",
     "episode": "第三期",
     "title": "DeepSeek、混元、千问三人循环赛",
@@ -83,6 +84,7 @@
   },
   {
     "id": "tetris-17-21",
+    "vertical": true,
     "game": "俄罗斯方块",
     "episode": "第二期",
     "title": "谁是最强的国产模型",
@@ -123,6 +125,7 @@
   },
   {
     "id": "tetris-01-05",
+    "vertical": true,
     "game": "俄罗斯方块",
     "episode": "第一期",
     "title": "GPT · Gemini · GLM",

@@ -43,66 +43,19 @@ function movies(films) {
   const signature = JSON.stringify(films)
   if (signature === activeFilms) return
   byId('episodes').replaceChildren()
-  const first = !activeFilms
   activeFilms = signature
   byId('highlights').hidden = !films.length
   byId('highlights').removeAttribute('aria-busy')
-  const modal = byId('cinema')
-  const video = modal.querySelector('video')
-  const list = byId('chapters')
-  const play = () => video.play().catch(() => {}) // Keep native controls if autoplay is blocked.
-  function openFilm(src, { id, title, episode, chapters, cover, revision, game = '俄罗斯方块' }) {
-    byId('film-episode').textContent = game + ' · ' + episode
-    byId('film-title').textContent = title
-    video.setAttribute('aria-label', episode + ' ' + title)
-    list.innerHTML = chapters.map(([start, a, b], i) => `
-      <button type="button">
-        <small>${b ? '第 ' + (i+1) + ' 轮' : chapters.some(c => c.length === 3) && i === chapters.length-1 ? '结尾' : '第 '+(i+1)+' 节'}<time>${clock(start)}</time></small>
-        <span>${b ? model(a) + model(b) : escHtml(a)}</span>
-      </button>`).join('')
-    const buttons = Array.from(list.children)
-    let current = -1
-    function select(seconds) {
-      const index = chapters.findLastIndex(([start]) => start <= seconds)
-      if (index === current) return
-      buttons[current]?.removeAttribute('aria-current')
-      buttons[index]?.setAttribute('aria-current', 'true')
-      current = index
-    }
-    buttons.forEach((button, i) => {
-      button.onclick = () => {
-        video.currentTime = chapters[i][0]
-        play()
-      }
-    })
-    video.ontimeupdate = () => select(video.currentTime)
-    select(0)
-    modal.classList.remove('wide')
-    video.onloadedmetadata = () => modal.classList.toggle('wide', video.videoWidth > video.videoHeight)
-    video.onplaying = () => {
-      video.onplaying = null
-      const opening = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
-      fetch('/api/films/play', {method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({id, opening}), keepalive:true}).catch(() => {})
-    }
-    video.poster = cover
-    modal.showModal()
-    modal.querySelector('aside').scrollTop = 0
-    video.src = revision ? src + '?v=' + encodeURIComponent(revision) : src
-    play()
-  }
-
   for (const film of films) {
-    const { src, cover, duration } = film
+    const { cover, duration } = film
     const game = t(film.game || '俄罗斯方块')
     const title = t(film.title)
     const episode = t(film.episode)
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'episode'
-    button.setAttribute('aria-haspopup', 'dialog')
-    button.setAttribute('aria-label', english ? `Play ${game} · ${episode}, ${title}, ${clock(duration)}` : `播放${game}${episode}，${title}，${clock(duration)}`)
-    button.innerHTML = `
+    const link = document.createElement('a')
+    link.href = localPath('/watch/' + film.id)
+    link.className = 'episode'
+    link.setAttribute('aria-label', english ? `Play ${game} · ${episode}, ${title}, ${clock(duration)}` : `播放${game}${episode}，${title}，${clock(duration)}`)
+    link.innerHTML = `
       <span class="cover"><img src="${escHtml(cover)}" width="640" height="360" alt=""/></span>
       <span class="caption">
         <small>${escHtml(game)} <span>·</span> ${escHtml(episode)}</small>
@@ -112,20 +65,9 @@ function movies(films) {
           <time datetime="PT${duration}S">${clock(duration)}</time>
         </span>
       </span>`
-    button.onclick = () => openFilm(src, { ...film, title, episode, game })
-    byId('episodes').append(button)
-    byId('highlights').hidden = false
+    byId('episodes').append(link)
   }
   revealCovers(byId('episodes'))
-  if (!first) return
-  modal.addEventListener('close', () => {
-    video.onloadedmetadata = video.onplaying = video.ontimeupdate = null
-    video.pause()
-    video.removeAttribute('poster')
-    video.preload = 'none'
-    video.removeAttribute('src')
-    video.load()
-  })
 }
 
 let count = 5

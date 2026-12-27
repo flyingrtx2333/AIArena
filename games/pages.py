@@ -19,6 +19,7 @@ PUBLIC_GAMES = tuple(key for key in GAMES if key != "strike")
 PAGES = {
     "/": "hub.html",
     "/history": "shared/history.html",
+    "/watch": "shared/watch.html",
     "/rooms": "shared/rooms.html",
     "/games/starorbit": "index.html",
 }
@@ -38,7 +39,7 @@ def page_for(path):
     lang = "en" if path.startswith("/en/") else "zh-CN"
     path = path.removeprefix(LANGUAGES[lang]).removesuffix("/") or "/"
     route = ALIASES.get(path, path)
-    if route in PAGES:
+    if route in PAGES or route.startswith("/watch/"):
         return lang, route
     return None
 
@@ -83,6 +84,7 @@ def public_matches(game, db, *, mid=None, limit=12):
 
 def sitemap(matches):
     routes = ["/", "/history", *(game_path(game) for game in PUBLIC_GAMES)]
+    routes.extend("/watch/" + f["id"] for f in gallery.published_films())
     routes.extend(
         game_path(row["game"], row["id"])
         for row in matches
@@ -158,10 +160,20 @@ def _copy(route, english, match):
     return f"{title} · {genre} | AI Arena", desc
 
 
-def _head(lang, route, match, indexable):
+def _head(lang, route, match, indexable, film=None):
     english = lang == "en"
     path = _match_path(route, match)
-    title, desc = _copy(route, english, match)
+    if route == "/watch" or route.startswith("/watch/"):
+        if not film:
+            return '<title>' + ("Video unavailable" if english else "视频已下架或不存在") + (
+                ' | AI Arena</title><meta name="robots" content="noindex,follow">'
+            )
+        title = _film_text(film["title"], english) + " | AI Arena"
+        desc = " · ".join(_film_text(value, english) for value in (
+            film.get("game", "俄罗斯方块"), film["episode"], film["title"]
+        ))
+    else:
+        title, desc = _copy(route, english, match)
     url = ORIGIN + LANGUAGES[lang] + path
     parts = [
         f"<title>{escape(title)}</title>",
@@ -176,7 +188,7 @@ def _head(lang, route, match, indexable):
         )
     image = ORIGIN + "/deep.png"
     for prop, value in {
-        "og:type": "website",
+        "og:type": "video.other" if film else "website",
         "og:site_name": "AI Arena",
         "og:url": url,
         "og:locale": "en_US" if english else "zh_CN",
@@ -195,7 +207,13 @@ def _head(lang, route, match, indexable):
         "inLanguage": lang,
         "isPartOf": {"@type": "WebSite", "name": "AI Arena", "url": ORIGIN + "/"},
     }
-    if route == "/history":
+    if film:
+        data["mainEntity"] = {
+            "@type": "VideoObject", "name": _film_text(film["title"], english),
+            "description": desc, "duration": f'PT{int(film["duration"])}S',
+            "thumbnailUrl": ORIGIN + film["cover"],
+        }
+    elif route == "/history":
         data["@type"] = "CollectionPage"
     elif route != "/":
         name = GAMES[route.split("/")[-1]]["title"]
@@ -267,14 +285,58 @@ def shell(route):
     )
 
 
-def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False):
+def _film_text(value, english):
+    return EN.get(value, value) if english else value
+
+
+def _watch(template, film, films, lang):
+    if not film:
+        return re.sub(r"<main\b.*?</main>", lambda _: (
+            '<main class="watch-missing"><h1>Video unavailable</h1><a href="/en/">Back to lobby</a></main>'
+            if lang == "en" else
+            '<main class="watch-missing"><h1>视频已下架或不存在</h1><a href="/">返回大厅</a></main>'
+        ), template, flags=re.S)
+    english = lang == "en"
+    others = [f for f in films if f["id"] != film["id"]]
+    others.sort(key=lambda f: f.get("game") != film.get("game"))
+    recommendations = []
+    for row in others[:5]:
+        minutes, seconds = divmod(int(row["duration"]), 60)
+        recommendations.append(
+            f'<a href="{LANGUAGES[lang]}/watch/{row["id"]}">'
+            f'<span class="thumb"><img src="{escape(row["cover"])}" alt="" width="320" height="180">'
+            f'<time>{minutes:02}:{seconds:02}</time></span>'
+            f'<span><b>{escape(_film_text(row["title"], english))}</b>'
+            f'<small>{escape(_film_text(row.get("game", "俄罗斯方块"), english))} · '
+            f'{escape(_film_text(row["episode"], english))}</small></span></a>'
+        )
+    title = escape(_film_text(film["title"], english))
+    src = film["src"] + ("?v=" + film["revision"] if film.get("revision") else "")
+    player = (
+        f'<video id="film" controls playsinline preload="metadata" aria-label="{title}" '
+        f'poster="{escape(film["cover"])}" src="{escape(src)}"></video>'
+        f'<script type="application/json" id="film-data">{_json(film)}</script>'
+    )
+    if film.get("vertical"):
+        template = template.replace('class="screen"', 'class="screen vertical"')
+    return (template.replace("<!--player-->", player).replace("<!--title-->", title)
+            .replace("<!--recommendations-->", "".join(recommendations)))
+
+
+def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False, films=None):
     """Localize trusted static templates before adding any match-derived text."""
     english = lang == "en"
-    packed = delivery.prepare(route) if delivery else None
+    shell_route = "/watch" if route.startswith("/watch/") else route
+    film = None
+    if shell_route == "/watch":
+        if films is None:
+            films = gallery.lobby_films()
+        film = next((f for f in films if route == "/watch/" + f["id"]), None)
+    packed = delivery.prepare(shell_route) if delivery else None
     if packed:
         template, hints = packed
     else:
-        template = shell(route)
+        template = shell(shell_route)
         hints = assets.preload_modules(template)
     params = parse_qs(query, keep_blank_values=True)
     match = None
@@ -314,7 +376,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             _translate,
             template,
         )
-    head = _head(lang, route, match, indexable)
+    head = _head(lang, route, match, indexable, film)
     if english:
         head += f'<link id="arena-copy" rel="preload" as="fetch" href="{EN_URL}" crossorigin>'
     template = re.sub(r"<title>.*?</title>", lambda _: head, template, count=1)
@@ -341,6 +403,8 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     template = template.replace(
         "<!--locale-->", _switch(lang, _match_path(route, match))
     )
+    if shell_route == "/watch":
+        return _watch(template, film, films, lang).encode("utf-8")
     if route == "/history":
         catalog = {g: GAMES[g]["title"] for g in PUBLIC_GAMES}
         term = escape(params.get("q", [""])[0][:120].strip())

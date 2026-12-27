@@ -20,7 +20,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import assets, delivery, film_admin, gallery, rooms, router_pricing, usage_audit
+from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit
 from games import pages as arena_pages
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
@@ -512,6 +512,9 @@ class HTTP(BaseHTTPRequestHandler):
             if not picture:
                 return self.send({}, 404)
             return self.send(picture, mime="image/png", cache="private, no-cache")
+        if raw_path == "/api/films/discussion":
+            params = parse_qs(url.query, keep_blank_values=True)
+            return film_social.discussion(self, params.get("id", [""])[0], before=params.get("before", [None])[0])
         if raw_path.startswith("/api/films/covers/"):
             if role != "owner":
                 return self.send({}, 403)
@@ -539,6 +542,13 @@ class HTTP(BaseHTTPRequestHandler):
             self.end_headers()
             return
         page = arena_pages.page_for(raw_path)
+        if page and (page[1] == "/watch" or page[1].startswith("/watch/")):
+            films = gallery.lobby_films()
+            found = any(page[1] == "/watch/" + f["id"] for f in films)
+            return self.send(
+                arena_pages.render(*page, url.query, page_matches, delivery=bundles, films=films),
+                200 if found else 404, mime="text/html; charset=utf-8", cache="no-store",
+            )
         name = arena_pages.PAGES[page[1]] if page else raw_path[1:]
         if name == "api/hub/usage":
             if role != "owner":
@@ -784,7 +794,7 @@ class HTTP(BaseHTTPRequestHandler):
         if session:
             if access.audience(self) != "login":
                 return self.send({}, 403)
-        elif self.path in ("/api/games/junqi/practice", "/api/rooms", "/api/films/play"):
+        elif self.path in ("/api/games/junqi/practice", "/api/rooms", "/api/films/play", "/api/films/discussion"):
             if access.role(self) == "deny":
                 return self.send({}, 403)
         elif self.path not in (
@@ -813,6 +823,8 @@ class HTTP(BaseHTTPRequestHandler):
                 raise TypeError("无效参数")
             if self.path == "/api/films/manage":
                 return self.send(film_admin.manage(body))
+            if self.path == "/api/films/discussion":
+                return film_social.discussion(self, body.get("id"), body=body)
             if self.path == "/api/films/play":
                 return self.send(film_admin.record(body))
             if member_api:

@@ -8,7 +8,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-from games import pages
+from games import gallery, pages
 
 
 class EnglishCopy(HTMLParser):
@@ -68,7 +68,7 @@ class ArenaPages(unittest.TestCase):
         self.assertEqual([row["id"] for row in rows], [6])
         xml = pages.sitemap(rows + [dict(rows[0], game="strike")])
         urls = [node.text for node in ElementTree.fromstring(xml).iterfind(".//{*}loc")]
-        self.assertEqual(len(set(urls)), 2 * (len(pages.PUBLIC_GAMES) + 3))
+        self.assertEqual(len(set(urls)), 2 * (len(pages.PUBLIC_GAMES) + 3 + len(gallery.published_films())))
         self.assertNotIn(b"strike", xml)
         self.assertIn(b"match=6&amp;replay", xml)
         self.assertIn((pages.ORIGIN + "/sitemap.xml").encode(), pages.ROBOTS)
@@ -104,6 +104,23 @@ class ArenaPages(unittest.TestCase):
                     )
                 else:
                     self.assertNotIn(pages.EN_URL, html)
+
+    def test_shareable_film(self):
+        films = gallery.lobby_films()
+        film = films[0]
+        path = "/watch/" + film["id"]
+        html = self.page(path + "?t=30")
+        self.assertIn(f'rel="canonical" href="{pages.ORIGIN}{path}"', html)
+        self.assertIn('id="film"', html)
+        self.assertIn('id="account"', html)
+        self.assertIn('id="comments"', html)
+        self.assertNotIn(f'<a href="{path}"', html)
+        if len(films) > 1:
+            self.assertIn(f'<a href="/watch/{films[1]["id"]}"', html)
+        self.assertNotIn('id="film"', self.page("/watch/does-not-exist"))
+        malicious = dict(film, title='</script><img src=x onerror=oops()>')
+        html = pages.render("zh-CN", path, "", self.fetch, films=[malicious]).decode()
+        self.assertNotIn(malicious["title"], html)
 
     def test_preload_only_static_dependencies(self):
         lobby = self.page("/")

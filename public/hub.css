@@ -554,35 +554,6 @@ body {
 }
 .episode:hover .movie-play svg, .episode:focus-visible .movie-play svg { background: white; fill: #111118 }
 .episode:hover .movie-play { color: white }
-#cinema[open] { display: flex; width: fit-content }
-#cinema video {
-  background: #000;
-  width: min(49dvh, 52vw);
-  aspect-ratio: 9 / 16;
-  display: block;
-  align-self: center;
-}
-#cinema aside { width: 344px; min-width: 0; padding: 16px 20px; overflow-y: auto }
-#cinema .section-heading { position: sticky; top: -16px; background: #101014; padding-block: 6px }
-#film-episode { font-size: .78rem; color: var(--secondary) }
-#film-title { font-size: 1.08rem; margin-top: 4px; letter-spacing: 0 }
-#chapters button > span { min-width: 0; text-align: left }
-#chapters .entrant span { white-space: normal; overflow-wrap: anywhere; line-height: 1.45 }
-#chapters .entrant + .entrant { margin-top: 4px }
-#chapters button {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  width: 100%;
-  font-size: .88rem;
-  line-height: 1.85;
-  padding: 12px 8px;
-  border-bottom: 1px solid var(--hub-line);
-}
-#chapters small { flex: none; width: 42px; color: var(--secondary); font-size: .8rem }
-#chapters time { display: block; font: .72rem var(--mono); margin-top: 1px }
-#chapters button:hover, #chapters button[aria-current=true] { background: #ffffff0d }
-#chapters button[aria-current=true] small { color: #79d6ff }
 @media (max-width: 1280px) {
   .match { grid-template-columns: 136px minmax(0, 1fr) 48px 54px }
   .turns { display: none }
@@ -623,11 +594,6 @@ body {
   .match time { font-size: .78rem }
   .section-heading { margin-bottom: 5px }
   .watch { color: #eee; padding-right: 1px }
-  #cinema[open] { flex-direction: column; max-height: calc(100dvh - 22px) }
-  #cinema video { width: min(clamp(28dvh, calc(56.25dvh - 234px), 32dvh), calc(100vw - 28px)) }
-  #cinema aside { width: min(400px, calc(100vw - 28px)); padding: 4px 16px 12px }
-  #cinema .section-heading { margin: 0; top: -4px }
-  #chapters button { padding-block: 4px; line-height: 1.55 }
 }
 @media (max-width: 375px) {
   .caption b { font-size: .875rem }
@@ -637,9 +603,6 @@ body {
 }
 @media (max-height: 530px) and (orientation: landscape) {
   .hub-stage { height: 100svh; grid-template-rows: var(--nav-height) auto minmax(0,1fr) 76px }
-  #cinema[open] { flex-direction: row }
-  #cinema video { width: 47dvh }
-  #cinema aside { width: min(320px, 54vw) }
 }
 
 .all-records {
@@ -662,14 +625,3 @@ body {
 }
 .all-records svg { color: var(--secondary); width: 15px; }
 .all-records:hover svg { color: #80ddff; }
-#cinema.wide video { width: min(148dvh, calc(96vw - 344px)); aspect-ratio: 16 / 9; flex: none }
-#cinema.wide aside { max-height: 84dvh }
-@media (max-width: 900px) and (orientation: portrait), (max-width: 680px) {
-  #cinema.wide[open] { flex-direction: column; max-height: 94dvh }
-  #cinema.wide :is(video,aside) { width: calc(100vw - 32px) }
-}
-@media (max-height: 530px) and (orientation: landscape) {
-  #cinema.wide[open] { flex-direction: row }
-  #cinema.wide video { width: min(150dvh, 65vw) }
-  #cinema.wide aside { width: 28vw; max-height: 86dvh }
-}

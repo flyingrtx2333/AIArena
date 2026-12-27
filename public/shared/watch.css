@@ -1,0 +1,220 @@
+:root {
+  color-scheme: dark;
+  --bg: #050507;
+  --text: #f5f5f7;
+  --faint: #a6a6b1;
+  --edge: #ffffff1e;
+  --tint: #79dcfa;
+  --surface: #1b1b20;
+}
+html, body { height: auto; min-height: 100%; overflow: visible }
+#watch, #sharing, .watch-missing { font: 14px/1.5 var(--font); font-variant-numeric: tabular-nums }
+#watch {
+  width: min(1512px, 100% - 2 * var(--nav-margin));
+  margin: clamp(18px, 2vw, 30px) auto 60px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(310px, 28vw, 410px);
+  gap: clamp(22px, 2vw, 36px);
+}
+#watch :is(h1, h2, p), #sharing h2 { margin: 0 }
+#watch button, #sharing button:not(.dismiss) {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+#watch :is(a, button, summary, textarea):focus-visible, #sharing :focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: 3px;
+}
+#watch button:disabled { opacity: .5; cursor: default }
+#watch svg:not(.model-logo) { width: 19px; height: 19px; flex: none }
+#watch :is(button, summary, i) svg:not(.model-logo) {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.screen {
+  border-radius: 14px;
+  background: #101014;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16/9;
+  max-height: 72svh;
+  width: 100%;
+}
+.screen.vertical::before {
+  content: '';
+  position: absolute;
+  inset: -50px;
+  z-index: -1;
+  background: var(--cover) center / cover;
+  filter: blur(42px) brightness(.38) saturate(.85);
+}
+#film { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block }
+#watch #start-film {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 75%, #0007);
+  display: flex;
+  align-items: flex-end;
+  padding: clamp(11px, 1.6vw, 24px);
+}
+#watch #start-film:focus-visible { outline-offset: -3px }
+#start-film span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #090910c9;
+  border: 1px solid #ffffff40;
+  border-radius: 30px;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 8px 16px 8px 12px;
+  backdrop-filter: blur(10px);
+}
+#start-film time { color: #dadbe2; font-size: 12px }
+#watch #start-film:hover span { background: #090910ef }
+#watch #start-film svg { fill: white; stroke: none }
+#film-error { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 10px; background: #090910e8 }
+#film-error a, .watch-missing a { color: var(--tint) }
+#watch h1 { margin: 15px 0 8px; font-size: clamp(19px, 1.56vw, 24px); line-height: 1.35; overflow-wrap: anywhere }
+#watch h2, #sharing h2, #chapter-menu summary { font-size: 17px; line-height: 1.4; font-weight: 650 }
+.film-toolbar, .film-meta, #film-game, .film-actions, .film-actions button,
+.compose-controls, .discussion article header, #chapter-menu summary, .copy-line, #sharing label {
+  display: flex;
+  align-items: center;
+}
+.film-toolbar { justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.film-meta { gap: 9px; color: var(--faint); flex-wrap: wrap; font-size: 13px; overflow-wrap: anywhere }
+#film-game { gap: 6px; color: #e4e4eb; font-weight: 550 }
+.film-meta > :not(:first-child):not(:empty)::before { content: '·'; padding-right: 9px; color: #696973 }
+.film-actions { gap: 9px }
+#watch .film-actions button, #watch #more-comments, #sharing #copy-link, #watch #composer button {
+  min-height: 35px;
+  border-radius: 30px;
+  background: var(--surface);
+  padding: 0 16px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 550;
+}
+#watch .film-actions button:hover, #watch #more-comments:hover { background: #2c2c33 }
+#watch #like[aria-pressed=true] { color: var(--tint); background: #122b36 }
+#watch #like[aria-pressed=true] svg { fill: currentColor }
+#like b:empty { display: none }
+.discussion { margin-top: 18px; border-top: 1px solid var(--edge); padding-top: 19px }
+#total, #position { color: var(--faint); font-size: 13px; font-weight: 500; margin-left: 4px }
+#composer, .discussion article { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 13px; margin-top: 18px }
+.discussion .portrait {
+  display: grid;
+  place-items: center;
+  color: #c1c6d2;
+  background: #242530;
+  border-radius: 50%;
+  height: 36px;
+  box-shadow: inset 0 0 0 1px #ffffff14;
+}
+#composer textarea {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #ffffff40;
+  display: block;
+  width: 100%;
+  min-height: 35px;
+  max-height: 160px;
+  padding: 6px 0 7px;
+  border-radius: 0;
+  resize: none;
+}
+#watch #composer textarea:focus { border-color: var(--tint); outline: none }
+#composer textarea::placeholder { color: var(--faint) }
+.compose-controls { margin-top: 9px; gap: 12px; font-size: 12px; color: var(--faint) }
+#viewer { margin-right: auto }
+#watch #composer button { min-height: 31px; padding-inline: 17px }
+#watch #composer button:not(:disabled), #sharing #copy-link { color: #061421; background: var(--tint); --spinner-color: #061421 }
+#watch #composer button:enabled:hover, #sharing #copy-link:hover { background: #a5e7ff }
+#watch #composer button:disabled { opacity: 1; color: #9f9fa9 }
+#feedback { color: #ff998e; margin-top: 12px }
+#comments { margin-top: 16px }
+#comments > p { color: var(--faint); padding: 18px 0; text-align: center; font-size: 13px }
+#comments .ar-skeleton { width: 62%; margin-left: 49px }
+#comments header { gap: 9px; flex-wrap: wrap; font-size: 13px }
+#comments time { color: var(--faint); font-size: 12px }
+#comments small { color: var(--tint); font-size: 12px }
+#comments header button { margin-left: auto; color: var(--faint); font-size: 12px }
+#comments header button:hover { color: #ff998e }
+#comments article p { margin-top: 3px; color: #dedee4; white-space: pre-wrap; overflow-wrap: anywhere }
+#watch #more-comments { display: block; margin: 24px auto 0 }
+#recommendations { margin-top: 15px; display: grid; gap: 14px }
+#recommendations a { display: grid; grid-template-columns: 44% minmax(0, 1fr); gap: 13px; align-items: start }
+.thumb { position: relative; display: block; aspect-ratio: 16/9; overflow: hidden; border-radius: 9px; background: var(--surface) }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block }
+.thumb .cover-missing { object-fit: contain; padding: 12% }
+.thumb time { position: absolute; right: 5px; bottom: 5px; background: #000d; padding: 1px 5px; border-radius: 4px; font-size: 11px; font-weight: 600 }
+#recommendations b { font-size: 14px; line-height: 1.5; font-weight: 600; overflow-wrap: anywhere; text-wrap: balance; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+#recommendations small { display: block; font-size: 12px; margin-top: 6px; color: var(--faint); overflow-wrap: anywhere }
+#recommendations a:hover b { color: var(--tint) }
+#chapter-menu { margin-top: 23px; padding-top: 18px; border-top: 1px solid var(--edge) }
+#related[hidden] + #chapter-menu { margin: 0; padding: 0; border: 0 }
+#chapter-menu summary { gap: 7px; cursor: pointer; list-style: none }
+#chapter-menu summary::-webkit-details-marker { display: none }
+#chapter-menu summary svg:last-child { margin-left: auto; color: var(--faint) }
+#chapter-menu[open] summary svg:last-child { transform: rotate(180deg) }
+#chapters { display: grid; margin-top: 11px; gap: 2px }
+#watch #chapters button { display: grid; grid-template-columns: 49px minmax(0, 1fr); align-items: center; border-radius: 7px; min-height: 37px; padding: 7px 10px; text-align: left; font-size: 13px; overflow-wrap: anywhere }
+#chapters time { color: var(--faint); font-size: 12px }
+#chapters span span { display: flex; align-items: center; gap: 7px; line-height: 1.7 }
+#chapters .model-logo { width: 16px; height: 16px; flex: none }
+#watch #chapters button:hover { background: #ffffff0d }
+#watch #chapters button[aria-current] { background: #11232c; color: var(--tint); font-weight: 550 }
+#chapters [aria-current] time { color: inherit }
+#sharing { width: min(448px, 100% - 28px); padding: 14px 20px 21px; border-radius: 14px }
+#sharing .section-heading { margin-bottom: 11px }
+.copy-line { gap: 10px }
+#sharing input[readonly] { flex: 1; min-width: 0; font: inherit; padding: 9px; background: #050507; border: 1px solid #ffffff30; border-radius: 8px }
+#sharing label { margin-top: 14px; gap: 6px; cursor: pointer; font-size: 13px }
+#sharing input[type=checkbox] { accent-color: var(--tint); margin: 0; width: 16px; height: 16px }
+#sharing [role=status]:not(:empty) { color: var(--tint); margin-top: 12px }
+.watch-missing { display: grid; place-items: center; padding-top: 25vh }
+.watch-missing h1 { font-size: 20px }
+@media (prefers-reduced-motion: no-preference) {
+  .thumb img, #watch .film-actions button { transition: transform .2s, background .2s }
+  #recommendations a:hover img { transform: scale(1.04) }
+}
+@media (max-width: 900px) {
+  #watch { display: flex; flex-direction: column; gap: 0; width: min(760px, 100% - 36px) }
+  .primary, .rail { display: contents }
+  #chapter-menu { order: 1; margin-top: 15px; padding-top: 0 }
+  #chapter-menu summary { min-height: 48px; font-size: 15px }
+  #chapters { margin-top: 0; padding-bottom: 12px }
+  #watch #chapters button { min-height: 42px }
+  .discussion { order: 2; margin-top: 0; padding-top: 14px }
+  #related { order: 3; padding-top: 18px; border-top: 1px solid var(--edge); margin-top: 18px }
+  #recommendations a { grid-template-columns: min(44%, 200px) minmax(0, 1fr) }
+  .screen.vertical { aspect-ratio: 4/5; max-height: 58svh }
+}
+@media (max-width: 600px) {
+  #watch { width: 100%; margin-top: 0 }
+  .screen { border-radius: 0 }
+  .discussion, #related, #chapter-menu, #watch h1, .film-toolbar { margin-inline: 16px }
+  #watch h1 { margin-top: 12px; margin-bottom: 5px }
+  .film-toolbar { gap: 10px }
+  .film-meta { width: 100% }
+  #watch .film-actions button { min-height: 36px; padding-inline: 15px }
+  #watch h2 { font-size: 16px }
+  #composer textarea { font-size: 16px }
+  #watch #composer button { min-height: 36px }
+  #recommendations b { font-size: 13px }
+  #recommendations small { margin-top: 3px }
+  .discussion article, #composer { gap: 10px }
+}

@@ -13,7 +13,7 @@ from pathlib import Path
 from games import gallery
 
 
-def _metrics():
+def metrics():
     gallery.ASSETS.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(gallery.ASSETS / "plays.sqlite")
     db.execute("CREATE TABLE IF NOT EXISTS plays (film TEXT, opening TEXT, at INTEGER, PRIMARY KEY(film,opening))")
@@ -26,9 +26,9 @@ def record(body):
         raise ValueError("无效播放记录")
     if not any(f["id"] == slug for f in gallery.published_films()):
         raise ValueError("集锦未上架")
-    with closing(_metrics()) as db, db:
+    with closing(metrics()) as db, db:
         db.execute("INSERT OR IGNORE INTO plays VALUES (?,?,?)", (slug, opening, int(time.time())))
-    return {"ok": True}
+        return {"ok": True, "plays": db.execute("SELECT count(*) FROM plays WHERE film=?", (slug,)).fetchone()[0]}
 
 
 def _write(path, data):
@@ -116,7 +116,7 @@ def manage(body):
             _write(catalog, items)
         ids = {f["id"] for f in items}
         available = [json.loads(p.read_text()) for p in sorted(library.glob("*.json")) if p.stem not in ids]
-        with closing(_metrics()) as db:
+        with closing(metrics()) as db:
             counts = {slug: (total, recent) for slug, total, recent in db.execute(
                 "SELECT film,count(*),sum(at>=?) FROM plays GROUP BY film", (int(time.time()) - 86400,)
             )}

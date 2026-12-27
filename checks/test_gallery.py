@@ -320,6 +320,66 @@ class ViewerHTTP(unittest.TestCase):
         )
         return headers["Set-Cookie"].split(";")[0]
 
+    def test_watch_and_guest_discussion(self):
+        self.start("arena.example", catalog=True)
+        films = json.loads(self.request("/api/hub/summary")[2])["films"]
+        slug, other = films[0]["id"], films[1]["id"]
+        self.assertEqual(self.request("/watch/" + slug + "?t=12")[0], 200)
+        self.assertEqual(self.request("/en/watch/" + slug)[0], 200)
+        self.assertEqual(self.request("/watch/not-published")[0], 404)
+        endpoint = "/api/films/discussion"
+        url = endpoint + "?id=" + slug
+        self.assertEqual(self.request(endpoint + "?id=not-published")[0], 404)
+        self.assertEqual(self.request(url + "&before=-1")[0], 400)
+        code, headers, raw = self.request(url)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertIn("HttpOnly", headers["Set-Cookie"])
+        self.assertIn("Secure", headers["Set-Cookie"])
+        guest = headers["Set-Cookie"].split(";")[0]
+        second = self.request(url)[1]["Set-Cookie"].split(";")[0]
+        self.assertNotEqual(guest, second)
+        self.assertTrue(json.loads(raw)["viewer"]["name"].startswith("游客 "))
+        like = {"id": slug, "action": "like", "liked": True}
+        self.assertEqual(self.request(endpoint, like)[0], 403)
+        self.assertEqual(self.request(endpoint, like, cookie=guest, headers={"Origin":"https://other.test"})[0], 403)
+        self.assertEqual(self.request(endpoint, dict(like, liked="false"), cookie=guest)[0], 400)
+        for _ in range(2):
+            data = json.loads(self.request(endpoint, like, cookie=guest)[2])
+            self.assertTrue(data["liked"])
+            self.assertEqual(data["likes"], 1)
+        self.assertFalse(json.loads(self.request(url, cookie=second)[2])["liked"])
+        self.assertEqual(json.loads(self.request(endpoint, like, cookie=second)[2])["likes"], 2)
+        self.assertEqual(json.loads(self.request(endpoint, dict(like, liked=False), cookie=second)[2])["likes"], 1)
+        post = dict(id=slug, action="comment", message="<b>测试</b>", name="站长", owner=True)
+        for value in ("  ", "a"*301, None, "\ud800"):
+            self.assertEqual(self.request(endpoint, dict(post, message=value), cookie=guest)[0], 400)
+        data = json.loads(self.request(endpoint, post, cookie=guest)[2])
+        item = data["comments"][0]
+        self.assertTrue(item["removable"])
+        self.assertFalse(item["owner"])
+        self.assertNotIn("actor", item)
+        self.assertEqual(item["name"], data["viewer"]["name"])
+        self.assertEqual(self.request(endpoint, post, cookie=guest)[0], 400)
+        self.assertFalse(json.loads(self.request(url, cookie=second)[2])["comments"][0]["removable"])
+        separate = json.loads(self.request(endpoint + "?id=" + other, cookie=guest)[2])
+        self.assertEqual((separate["total"], separate["likes"]), (0, 0))
+        delete = dict(id=slug, action="delete", comment=item["id"])
+        self.assertEqual(self.request(endpoint, delete, cookie=second)[0], 403)
+        self.assertEqual(self.request(endpoint, dict(delete, id=other), cookie=guest)[0], 403)
+        self.assertEqual(json.loads(self.request(endpoint, delete, cookie=guest)[2])["total"], 0)
+        for i in range(4):
+            self.assertEqual(self.request(endpoint, dict(post, message=str(i)), cookie=guest)[0], 200)
+        self.assertEqual(self.request(endpoint, post, cookie=guest)[0], 429)
+        current = json.loads(self.request(url, cookie=guest)[2])["comments"]
+        older = json.loads(self.request(url + "&before=" + str(current[1]["id"]), cookie=guest)[2])
+        self.assertEqual(older["comments"], current[2:])
+        owner_cookie = self.provision()
+        self.assertEqual(self.request(endpoint, dict(delete, comment=current[0]["id"]), cookie=owner_cookie)[0], 200)
+        admin_post = json.loads(self.request(endpoint, post, cookie=owner_cookie)[2])["comments"][0]
+        self.assertTrue(admin_post["owner"])
+        self.assertNotIn(self.credentials["username"], str(admin_post))
+
     def test_film_management_access(self):
         self.start(catalog=True)
         manage = "/api/films/manage"

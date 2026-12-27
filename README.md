@@ -209,6 +209,8 @@ python3 server.py
 
 ## 公开观赛与集锦
 
+- 每期集锦有固定链接，例如[暗影议会第一场](https://arena.flyingrtx.com/watch/mafia-01)。在播放页点「分享」可复制整期链接，也可勾选「从当前时间开始」分享片段起点。上架时沿用原来的集锦 ID，改标题或替换视频后链接仍有效。下架后播放页返回 404。
+- 游客可直接评论、点赞或取消点赞。游客身份保存在当前浏览器的 Cookie 中，清除后会获得新身份。登录后使用账号的公开昵称和头像。作者和站长可以在评论旁删除留言。评论、点赞与播放记录保存在集锦素材目录的 `plays.sqlite`，备份时请一并保留。
 - 在同机 HTTPS 反向代理后运行 `ORBIT_PUBLIC_HOST=arena.example.com python3 server.py`，将示例域名换成实际域名。此模式仅监听回环地址，反向代理须保留原始 Host 和 Origin，将 HTTP 跳转到 HTTPS，禁止缓存 API，并配置请求限速和超时。不要把 Python 服务端口直接暴露到公网。
 - 使用 FRP 同时保留本地入口时，在同一个进程中设置 `ORBIT_PUBLIC_HOST`、`ORBIT_EDGE_PORT` 和 `ORBIT_EDGE_FILE`。本地入口继续使用 `ORBIT_PORT`，frpc 只转到 `127.0.0.1:$ORBIT_EDGE_PORT`。两端共用存档和游戏进程，登录会话各自独立。
 - `ORBIT_EDGE_FILE` 指向项目外的独立密钥文件，权限为 `0600`，首次启动自动生成。云端 HTTPS 代理须覆盖客户端的 `X-Arena-Edge` 请求头，填入该文件的值，保留原始 Origin 并将 Host 固定为公开域名。使用加密隧道，勿将站主密码或 FRP 认证令牌用作转发密钥。

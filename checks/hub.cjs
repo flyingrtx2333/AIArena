@@ -17,6 +17,28 @@ async function waitForServer(url, timeoutMs = 8000) {
   throw new Error(`Server did not start at ${url}`)
 }
 
+// New matches start running. Pause and let the actual turn settle before
+// stepping, even if rendering the previous replay kept the browser busy.
+async function stepTurns(page, game) {
+  const api = new URL('/api/games/' + game, page.url())
+  const paused = await page.request.post(api.href + '/control', {
+    headers: { Origin: api.origin }, data: { action: 'pause' },
+  })
+  assert(paused.ok())
+  for (let i = 0; i <= 3; i++) {
+    const state = await page.waitForFunction(async url => {
+      const status = await (await fetch(url)).json()
+      return !status.busy && !status.running && status.matches.find(m => m.id === status.id)
+    }, api.href + '/status', { polling: 150, timeout: 15000 })
+    const match = await state.jsonValue()
+    if (i === 3 || match.result) break
+    const done = page.waitForResponse(r => r.url() === api.href + '/control')
+    await page.click('#btn-step')
+    assert((await done).ok())
+  }
+  await page.waitForFunction(() => /回合 [1-9]/.test(document.querySelector('#turn-label').textContent))
+}
+
 async function checkLobbyPreview(browser, origin) {
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -121,11 +143,23 @@ async function checkDuel(page) {
 
 ;(async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-hub-'))
+  // Link only the released media. All test views, likes and comments stay in the sandbox.
+  const media = path.join(tmp, 'preview')
+  fs.mkdirSync(media)
+  const source = process.env.ORBIT_HIGHLIGHTS_DIR || 'runs/highlights/preview'
+  for (const film of JSON.parse(fs.readFileSync('public/highlights/catalog.json', 'utf8'))) {
+    if (film.hidden) continue
+    for (const file of [film.cover, film.src]) {
+      assert.match(file, /^[a-f0-9]{20}\.(webp|mp4)$/)
+      fs.symlinkSync(path.resolve(source, file), path.join(media, file))
+    }
+  }
   const proc = cp.spawn(process.env.PYTHON || 'python3', ['server.py'], {
     env: {
       ...process.env,
       ORBIT_OWNER_FILE: path.join(tmp, 'owner.key'),
       ORBIT_DB: path.join(tmp, 'orbit.db'),
+      ORBIT_HIGHLIGHTS_DIR: media,
       ORBIT_PROFILES: path.join(tmp, 'private', 'profiles.json'),
       ORBIT_PORT: '8776',
     },
@@ -349,11 +383,7 @@ async function checkDuel(page) {
     await page.waitForSelector('#new-modal:not([hidden])')
     await page.click('#btn-start-match')
     await page.waitForSelector('#new-modal', { state: 'hidden' })
-    await page.waitForTimeout(900)
-    for (let i = 0; i < 3; i++) {
-      await page.click('#btn-step')
-      await page.waitForTimeout(450)
-    }
+    await stepTurns(page, 'tetris')
     const teTurn = await page.textContent('#turn-label')
     assert.match(teTurn, /回合 [1-9]/)
     assert.equal(await page.locator('#rail-list .seat-card').count(), 4)
@@ -417,20 +447,38 @@ async function checkDuel(page) {
     assert.equal(await guest.locator('.oc-side,.pm-embedded').count(), 0)
     await guest.waitForSelector('#gallery')
     const releases = (await (await guest.request.get(origin + '/api/hub/summary')).json()).films
-    const episodes = guest.locator('#episodes button')
+    const episodes = guest.locator('#episodes a')
     assert.equal(await episodes.count(), releases.length)
     for (const [index, film] of releases.entries()) {
       const { src, cover, chapters, title } = film
+      assert.equal(await episodes.nth(index).getAttribute('href'), '/watch/' + film.id)
       assert.equal(await episodes.nth(index).locator('img').getAttribute('src'), cover)
       await episodes.nth(index).click()
+      await guest.waitForURL(origin + '/watch/' + film.id)
       await guest.waitForFunction(() => document.querySelector('video').currentTime > 0)
-      assert.equal(await guest.getAttribute('#cinema video', 'src'), film.revision ? src + '?v=' + film.revision : src)
+      assert.equal(await guest.getAttribute('#film', 'src'), film.revision ? src + '?v=' + film.revision : src)
+      assert.equal(await guest.locator('#recommendations a').count(), Math.min(5, releases.length - 1))
+      assert.equal(await guest.locator('#recommendations a[href="/watch/' + film.id + '"]').count(), 0)
       assert.equal(await guest.locator('#chapters button').count(), chapters.length)
       assert.equal(await guest.textContent('#film-title'), title)
+      await guest.click('#chapter-menu summary')
       await guest.click('#chapters button:last-child')
       await guest.waitForFunction(t => document.querySelector('video').currentTime > t, chapters.at(-1)[0])
+      await guest.click('#share')
+      await guest.check('#sharing input[type=checkbox]')
+      assert.match(await guest.inputValue('#sharing [readonly]'), new RegExp('/watch/' + film.id + '\\?t=\\d+$'))
       await guest.keyboard.press('Escape')
-      await guest.waitForFunction(() => !document.querySelector('video').hasAttribute('src'))
+      if (!index) {
+        await guest.click('#like')
+        await guest.waitForSelector('#like[aria-pressed=true]')
+        await guest.fill('#composer textarea', '好险！<em>测试</em>')
+        await guest.click('#composer button')
+        await guest.waitForSelector('#comments article')
+        assert.equal(await guest.textContent('#comments article p'), '好险！<em>测试</em>')
+        assert.equal(await guest.locator('#comments em').count(), 0)
+      }
+      await guest.goto(origin)
+      await guest.waitForSelector('#episodes a')
     }
     await guest.goto(page.url())
     await guest.waitForFunction(() => document.querySelector('#scrub').valueAsNumber > 0)
@@ -438,7 +486,9 @@ async function checkDuel(page) {
     assert(await guest.isHidden('#btn-new'))
     await guest.click('#btn-matches')
     assert.equal(await guest.locator('[data-resume],[data-select],[data-del]').count(), 0)
-    assert.deepEqual(writes, releases.map(() => origin + '/api/films/play'))
+    const expected = releases.map(() => origin + '/api/films/play')
+    if (releases.length) expected.splice(1, 0, ...Array(2).fill(origin + '/api/films/discussion'))
+    assert.deepEqual(writes, expected)
     assert.equal((await (await guest.request.get(origin + '/api/games/tetris/status')).json()).id, 1)
     await guest.close()
 
@@ -449,11 +499,7 @@ async function checkDuel(page) {
     await page.waitForSelector('#new-modal:not([hidden])')
     await page.click('#btn-start-match')
     await page.waitForSelector('#new-modal', { state: 'hidden' })
-    await page.waitForTimeout(900)
-    for (let i = 0; i < 3; i++) {
-      await page.click('#btn-step')
-      await page.waitForTimeout(450)
-    }
+    await stepTurns(page, 'tank')
     const tkTurn = await page.textContent('#turn-label')
     assert.match(tkTurn, /回合 [1-9]/)
     assert.equal(await page.locator('#rail-list .seat-card').count(), 4)

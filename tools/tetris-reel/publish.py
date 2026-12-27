@@ -61,7 +61,8 @@ def probe(video, cover):
         chapters.append([start, *duel.groups()] if duel else [start, text])
     if not chapters or chapters[0][0] != 0:
         raise ValueError("MP4 chapter markers must start at zero")
-    return round(duration), chapters
+    stream = next(s for s in data["streams"] if s["codec_type"] == "video")
+    return round(duration), chapters, stream["height"] > stream["width"]
 
 
 def stage(path):
@@ -78,7 +79,7 @@ def publish(args):
         raise ValueError("Use a lowercase episode ID with hyphens")
     if not all(field.strip() for field in (args.game, args.episode, args.title)):
         raise ValueError("Missing game, episode or title")
-    duration, chapters = probe(args.video, args.cover)
+    duration, chapters, vertical = probe(args.video, args.cover)
     with tempfile.TemporaryDirectory() as work:
         picture = args.cover
         if picture.suffix != ".webp":
@@ -89,6 +90,8 @@ def publish(args):
         cover = stage(picture)
         entry = dict(id=slug, game=args.game, episode=args.episode, title=args.title,
                      duration=duration, chapters=chapters, src=video, cover=cover)
+        if vertical:
+            entry["vertical"] = True
     # Lock the directory because the catalog inode changes on each atomic publish.
     fd = os.open(CATALOG.parent, os.O_RDONLY)
     tmp = None

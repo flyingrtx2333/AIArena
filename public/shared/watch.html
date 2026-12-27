@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <meta name="theme-color" content="#050507">
+    <link rel="icon" href="/mark.svg">
+    <title>精彩集锦</title>
+    <link rel="stylesheet" href="/shared/arena.css">
+    <link rel="stylesheet" href="/shared/watch.css">
+    <!--navigation-styles-->
+    <script type="module" src="/shared/watch.js"></script>
+  </head>
+  <body>
+    <!--navigation-->
+    <main id="watch">
+      <div class="primary">
+        <section aria-labelledby="film-title" class="viewing">
+          <div class="screen">
+            <!--player-->
+            <button id="start-film" aria-label="播放" hidden>
+              <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>播放 <time></time></span>
+            </button>
+            <div id="film-error" role="alert" hidden>视频加载失败<a href="">重新加载</a></div>
+          </div>
+          <h1 id="film-title"><!--title--></h1>
+          <div class="film-toolbar">
+            <div class="film-meta">
+              <span id="film-game"></span><span id="episode"></span><span id="views"></span>
+            </div>
+            <div class="film-actions">
+              <button id="like" aria-pressed="false" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 10H3v11h4.5m0-11 4-7.5c.5-.8 2.7-.2 2.7 2.2L13.7 9H19c1.7 0 2.6 1.3 2.2 3l-1.8 7.2A2.5 2.5 0 0 1 17 21H7.5Z"/></svg>
+                <span>点赞</span><b></b>
+              </button>
+              <button id="share" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 4 22 11l-8.5 7v-4C8 14 5 16 2 20c.5-7 4-11 11.5-12Z"/></svg>
+                分享
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="discussion" aria-labelledby="comment-heading" aria-busy="true">
+          <h2 id="comment-heading">评论 <span id="total"></span></h2>
+          <form id="composer">
+            <i class="portrait" aria-hidden="true"></i>
+            <div>
+              <textarea rows="1" maxlength="300" aria-label="发表评论" placeholder="说说你的看法…" required disabled></textarea>
+              <div class="compose-controls">
+                <span id="viewer" translate="no"></span><span id="length" hidden></span>
+                <button type="submit" disabled>发布</button>
+              </div>
+            </div>
+          </form>
+          <div id="feedback" role="status" hidden></div>
+          <div id="comments"><i class="ar-skeleton"></i></div>
+          <button id="more-comments" hidden>加载更多评论</button>
+        </section>
+      </div>
+      <aside class="rail">
+        <section id="related" aria-labelledby="recommend-title">
+          <h2 id="recommend-title">推荐视频</h2>
+          <div id="recommendations"><!--recommendations--></div>
+        </section>
+        <details id="chapter-menu" open>
+          <summary>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M3 12h9M3 19h9M16 10l6 4.5-6 4.5Z"/></svg>
+            视频章节 <span id="position"></span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </summary>
+          <div id="chapters"></div>
+        </details>
+      </aside>
+    </main>
+    <dialog id="sharing" aria-labelledby="sharing-title">
+      <div class="section-heading">
+        <h2 id="sharing-title">分享视频</h2>
+        <button class="dismiss" aria-label="关闭">×</button>
+      </div>
+      <div class="copy-line">
+        <input readonly aria-label="视频链接">
+        <button id="copy-link">复制链接</button>
+      </div>
+      <label><input type="checkbox"> 从当前时间开始 <time></time></label>
+      <div role="status"></div>
+    </dialog>
+    <!--navigation-dialogs-->
+  </body>
+</html>
