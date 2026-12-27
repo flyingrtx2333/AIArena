@@ -53,6 +53,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
+## TestFlight 1.0 (8)
+
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发在线集锦与回放双入口更新，构建来源 `319f69e`，交付编号 `9d424af2-5807-408a-ab89-de68b9cff376`。
+
+- Apple 回读 `VALID`、`INTERNAL_ONLY`、`IN_BETA_TESTING`，组关联与中英文内测说明均已核对。实际 IPA 26,779,804 字节；分发签名保留 Apple 登录权限和关联域名。
+- iPhone 17 模拟器通过 4 项目录单元测试、3 项界面测试，包括最新狼人杀第二期从线上加载封面与原生播放器、回放两入口、历史搜索及旧片播放。验收截图见 `build/TestFlight-1.0-8/screenshots/`；未在实体手机安装，未提交 App Store 审核。
+- 发布输入 153 项校验值与归档前一致；交付资料见 `build/TestFlight-1.0-8/` 的 `source-commit.json`、`source-sha256.json`、`catalog-verified.xcresult`、`upload.log`、`testflight.json`。
+
 ## TestFlight 1.0 (7)
 
 2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发账号互通、云端回放与真人房间入口。构建来源为 `b9e73e9`，交付编号 `6fd28fed-43c6-4d44-8500-1b5a2787796d`。
