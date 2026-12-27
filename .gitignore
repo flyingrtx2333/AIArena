@@ -108,9 +108,11 @@
 !/checks/rooms.cjs
 !/checks/director.cjs
 !/README.md
+!/AGENTS.md
 !/LICENSE
 !/preview.png
 !/docs/
+!/docs/game-video-workflow.md
 !/docs/tiandao-art.md
 !/docs/sanguo-art.md
 !/docs/ios-plan.md

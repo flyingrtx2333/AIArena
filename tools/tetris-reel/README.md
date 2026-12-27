@@ -1,4 +1,6 @@
-# 俄罗斯方块短片
+# 俄罗斯方块双人短片渲染器
+
+制作与投稿前必读[《游戏视频制作与发布手册》](../../docs/game-video-workflow.md)。
 
 第 10 局是竖屏系列的参考剪辑。每局换剪辑单和录音，沿用同一份画面模板、音效和混音。项目根目录运行，依赖 Python 3.10+、NumPy、Node、Playwright、Chrome、FFmpeg、ffprobe 和本机字体 Avenir Next、Avenir Next Condensed、苹方。渲染只读本地存档，不调用云端模型。
 
@@ -18,20 +20,20 @@
 
 ## V4 双人开场
 
-1. 第一帧直接用作封面。两位选手缩小同框，完整型号和 Logo 在上，ROUND 在角色下方，底部是「俄罗斯方块」。看台欢呼和主持人报轮次直接起音。
+1. 模板首帧为双人同框。完整型号和 Logo 在上，ROUND 在角色下方，底部是「俄罗斯方块」。看台欢呼和主持人报轮次直接起音。
 2. 按席位报出两位选手的完整型号。报到的角色稍微靠前，另一位留在画面内。GPT 和 Gemini 挥手，其他角色保留点头和眨眼。渲染时逐帧检查双方是否各在自己的半屏。
 3. 「比赛开始」后直接切到第一手。第 10 局开场由 14 秒缩至 6.4 秒，全片 31.4 秒。开场超过 7 秒会停止渲染，先收紧报幕停顿再导出。
 
 `10.json` 的 `entrance.lines` 依次填写场次、左选手、右选手、开赛四段。`call` 分别对应场次字符串、两席完整型号和 `"start"`。换对手或场次时只需重录变化的段落，使用新文件名，更新对应的 `call`、`track`、`cut`。可选的 `skip` 是按时间排序的停顿区间列表，例如 `[[0.47, 0.74], [1.98, 2.21]]`。起止时间均使用源录音秒数，须在 `cut` 内，剪掉停顿后人声保持原速。录音标签自动校验，发音仍需试听。
 
-录音示例见 `announcer.json`，参考音频为 `host-v1.wav`。场馆原声来自 Sound，报幕使用 VoxCPM2，灯光转场和低频音效在本地合成。若要制作无报幕版本，删除原始剪辑单的 `entrance` 即可。
+第 10 局的报幕参数见 `announcer.json`。若要制作无报幕版本，删除原始剪辑单的 `entrance` 即可。
 
 `entrance.py` 根据录音长度计算出场时刻。新一局从未展开的 `10.json` 开始，保留原来预留的 3 秒片头，对局和对白会自动顺延。复刻成片时直接用展开后的 `plan.json`。
 
 ## 做下一局
 
 1. 复制 `10.json`，填写双人完赛存档的 `match`、`seed`、完整型号、`actors` 和场次。角色键见 `public/games/tetris/actors/cast.json`。
-2. 从存档挑选有上下文的短对话。角色只能说该手原话或连续节选。先听录音，再排时间。解说用短句指明是哪一边发生了什么。
+2. 将每条对白和解说单独保存为 48 kHz PCM16 WAV。默认音轨目录为 `evidence/reels/voices`，可用 `--assets` 指定本期目录。换录音时使用新文件名。
 3. `segments` 每行依次是首手、末手、片内起始秒、每手动画秒数。按顺序覆盖全局，动画的 56% 处落地。说话时机在本手落地之后、下手落地之前。可延后下一段起点为对白留空。
 4. `voices` 的 `at` 为片内起点，`track` 是 WAV 文件名去掉扩展名，`cut` 是录音起止秒。角色填 `turn`、`seat`，节选加 `excerpt`。解说填 `caption`。同步改 `poster`、`proofs`、`outro` 和整数秒 `duration`。
 5. 每次换一个输出目录。先听干声，再看关键帧与混音，最后导出成片。只改混音参数可以加 `--remix`。换台词或声音需重新渲染口型。
@@ -42,24 +44,6 @@ out=evidence/reels/10-v4
 .venv/bin/python tools/tetris-reel/make.py "$edit" --out "$out" --audition
 .venv/bin/python tools/tetris-reel/make.py "$edit" --out "$out" --proof
 .venv/bin/python tools/tetris-reel/make.py "$edit" --out "$out"
-```
-
-## 配音与试听
-
-所有节目共用 [模型口播词表](model-pronunciations.json)。报幕、解说和角色喊话按模型 ID 匹配品牌，忽略大小写和路由前缀，先替换称呼再录音。DeepSeek 叫「蓝色大肥鱼」，GLM 念「智谱」，HY4 连读「混元四」。画面、存档和章节保留完整型号。重用旧录音前也要核对发音。
-
-对白按一问一答连起来试听，保留自然的换气和接话节奏。先听角色有没有接住上句的情绪，再听混音里的人声是否清楚。不要把赛场报幕的语气套在游戏聊天上。
-
-默认音轨目录为 `evidence/reels/voices`，可用 `--assets` 指定。角色和解说都是独立的 48 kHz PCM16 WAV。第 10 局的新声音为试配，原版保留。定下来的录音作为后续的音色参考，新录音用新文件名。不要把私人声线资料、存档或录音放进 public。
-
-录制在已安装 VoxCPM2 的机器上单独运行。将参考 WAV 放到录音输出目录，给每条新台词写一项任务。示例使用本片合成的 GPT 干声。首次设计原创声音时省略 `reference`。新台词仍需试听，种子不能保证音色、情绪和咬字完全一致。
-
-```json
-[{"id":"next-terra-01","reference":"terra-v1","seed":1017,"style":"轻松带笑的语气","text":"挺利落，鱼干先记账上。"}]
-```
-
-```sh
-python record.py jobs.json --model /path/to/VoxCPM2 --out /path/to/voices
 ```
 
 ## 保存母版
@@ -95,19 +79,3 @@ done
 ```sh
 python3 tools/tetris-reel/series.py --out replay/AIArena-01-05.mp4
 ```
-
-## 发布到精彩集锦
-
-定稿后统一使用 `publish.py`。在运行官网的 Mac mini 项目根目录执行。成片用 H.264、AAC 的 MP4，需保留从 0 秒开始的章节。封面用游戏原版人物的 16:9 横图。PNG 和 JPG 可直接传入，发布时自动转成 640 × 360 WebP。依赖 ffprobe 和 cwebp。以下命令更新本地发布文件和清单，公网同步生效。
-
-```sh
-.venv/bin/python tools/tetris-reel/publish.py \
-  --id tetris-17-21 --episode 第二期 --title '谁是最强的国产模型' \
-  --video runs/highlights/visual/tetris-17-21.mp4 \
-  --cover public/highlights/tetris-17-21.webp
-```
-
-- 新视频用新 ID。默认游戏名为「俄罗斯方块」，其他游戏用 `--game` 指定。脚本从 MP4 提取时长和章节，`ROUND 01  模型名 VS 模型名` 和 `01　模型名 VS 模型名` 都会拆成两个选手，单独的章节标题会保留原文。
-- 视频与封面按摘要写入 `runs/highlights/preview/`，校验成功后原子更新 `public/highlights/catalog.json`。加 `--stage` 可先导入素材，保留线上清单。随后在「站长个人中心 → 精彩集锦 → 新增集锦」选择待发布素材，编辑标题、游戏、期数后上架。
-- 下架可直接重新上架。删除会从列表移除，素材与播放记录保留，可在「新增集锦」恢复。大厅播放器每次打开后首次开始播放计一次，暂停续播和跳章节不重复计数。近 24 小时按滚动窗口统计。
-- 刷新首页即可看到新集锦。公网与本地共用同一套文件，站内 `/media/` 和 `/highlights/` 路径支持分段读取。发布后在首页检查视频开头、章节跳转和结尾。
