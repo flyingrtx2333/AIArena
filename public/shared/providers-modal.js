@@ -29,49 +29,46 @@ function hasCloudPricing(provider) {
 }
 
 // Keep the public price sheet off the lobby's initial request path.
-async function showModelPrices(root, quotes) {
+export async function showModelPrices(root, quotes, fallback = '') {
   const labels = root.querySelectorAll('[data-model-price]')
   if (!labels.length && !quotes) return
   try {
     const { rateFor, setRouterPrices, reviewed } = await import('./pricing.js')
     if (quotes) setRouterPrices(quotes)
     const now = Date.now() / 1000
+    const en = document.documentElement.lang === 'en'
     for (const el of labels) {
       const key = el.dataset.modelPrice
       const isRouter = key.startsWith('openrouter|')
       const rate = isRouter ? rateFor(key) : rateFor(key, now, 0)
       if (!rate) {
-        if (isRouter) {
-          el.textContent = '按回执计费'
-          el.hidden = false
-        } else {
-          el.textContent = ''
-          el.hidden = true
-        }
+        el.textContent = isRouter ? '按回执计费' : fallback
+        el.hidden = !el.textContent
+        el.removeAttribute('title')
         continue
       }
       const unit = rate.currency === 'CNY' ? '¥' : '$'
       const [input, read, output] = rate.rates
-      const extra = rate.request ? ' + ' + unit + rate.request + '/次' : ''
-      const tier = rate.tier ? ' · ' + rate.tier : ''
-      el.textContent = input || output || rate.request
-        ? `输入 ${unit}${input} · 输出 ${unit}${output} / 百万${extra}${tier}`
-        : '免费'
+      const extra = rate.request ? ' + ' + unit + rate.request + (en ? '/request' : '/次') : ''
+      const tier = en ? ({高峰:'peak', 空闲:'off-peak', 分时:'time-based', 限时五折:'50% off', 长上下文:'long context'})[rate.tier] : rate.tier
+      const price = en ? `In ${unit}${input} · Out ${unit}${output} / 1M` : `输入 ${unit}${input} · 输出 ${unit}${output} / 百万`
+      el.textContent = input || output || rate.request ? price + extra + (tier ? ' · ' + tier : '') : '免费'
       const stamp = rate.asOf ? new Date(rate.asOf * 1000).toISOString().slice(0, 10) : reviewed
       el.title = [
         isRouter ? '' : rate.name,
-        '每百万 Token',
-        '缓存读取 ' + unit + read,
-        rate.write != null && '缓存写入 ' + unit + rate.write,
-        rate.hour != null && '1 小时写入 ' + unit + rate.hour,
+        en ? 'Per million tokens' : '每百万 Token',
+        (en ? 'Cache read ' : '缓存读取 ') + unit + read,
+        rate.write != null && (en ? 'Cache write ' : '缓存写入 ') + unit + rate.write,
+        rate.hour != null && (en ? '1h write ' : '1 小时写入 ') + unit + rate.hour,
         stamp,
       ].filter(Boolean).join(' · ')
       el.hidden = false
     }
   } catch {
     for (const el of labels) {
-      if (el.dataset.modelPrice?.startsWith('openrouter|')) {
+      if (fallback || el.dataset.modelPrice?.startsWith('openrouter|')) {
         el.textContent = '价格暂不可用'
+        el.hidden = false
       }
     }
   }
@@ -702,7 +699,24 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     })
   }
 
-  return { open, close, setEnabled, settled: writes.settled, setProfiles(p) {
+  function setPriority(before, ordered) {
+    return writes.enqueue(async () => {
+      const res = await postJson('/api/providers', {action:'set-priority', before, ordered}, AbortSignal.timeout(15000))
+      const saved = Object.keys(res.models || {}).filter(key => ordered.includes(key))
+      if (!res.profiles || ordered.some((key, i) => key !== saved[i])) throw Error('未能确认配置已保存')
+      profiles = res.profiles
+      onUpdate?.(res.models, profiles)
+    })
+  }
+
+  async function testModel(platform, model) {
+    // Omit drafts and credentials. The server applies saved options and routing.
+    await writes.settled()
+    const res = await postJson('/api/providers', {action:'test', platform, model}, AbortSignal.timeout(90000))
+    if (!res.ok) throw Error('模型测试失败')
+  }
+
+  return { open, close, setEnabled, setPriority, testModel, settled: writes.settled, setProfiles(p) {
     profiles = p || {}
     if (p?.openrouter?.prices && Object.keys(p.openrouter.prices).length)
       showModelPrices(root, p.openrouter.prices)

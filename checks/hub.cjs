@@ -396,6 +396,17 @@ async function checkDuel(page) {
     // A catalog row without a saved option must use the same budget for display, test and save.
     const payloads = []
     const stored = await (await page.request.get(origin + '/api/status')).json()
+    // The game's enabled order can differ from the owner provider tabs.
+    const work = 'workbuddy_4080:deepseek-v4.1-flash'
+    const ark = 'volcengine_ark:deepseek-v4-1-flash-261214'
+    Object.assign(stored.profiles.flyingrtx, {
+      models: [work, ark, 'openai_official:gpt-6-luna'], options: { [work]: {}, [ark]: {} },
+    })
+    const updated = () => ({
+      profiles: stored.profiles,
+      models: Object.fromEntries(['openai', 'flyingrtx', 'openrouter'].flatMap(provider =>
+        stored.profiles[provider].models.map(id => [provider + '|' + id, id]))),
+    })
     const saved = () => page.waitForFunction(() => document.querySelector('.pm-message')?.textContent === '已保存')
     let routerTest, failSave = false, voice = { enabled: false, games: ['tetris', 'tank'] }
     await page.route('**/api/providers', async (route) => {
@@ -403,6 +414,21 @@ async function checkDuel(page) {
       if (body.platform === 'qwen-tts') {
         if (body.action === 'save') voice = { enabled: body.enabled, games: body.games }
         return route.fulfill({ json: { ...voice, model: 'demo', node: 'mock' } })
+      }
+      if (body.action === 'set-priority') {
+        payloads.push(body)
+        if (failSave) {
+          failSave = false
+          return route.fulfill({ status:400, json:{error:'写入失败'} })
+        }
+        const {profiles, models} = updated()
+        const next = body.ordered.values()
+        const ordered = Object.keys(models).map(k => body.before.includes(k) ? next.next().value : k)
+        return route.fulfill({ json: {profiles, models:Object.fromEntries(ordered.map(k => [k, models[k]]))} })
+      }
+      if (body.action === 'test' && body.model === work) {
+        payloads.push(body)
+        return route.fulfill({ status:400, json:{error:'HTTP 429'} })
       }
       if (body.action === 'set-enabled') {
         payloads.push(body)
@@ -413,7 +439,7 @@ async function checkDuel(page) {
         const profile = stored.profiles[body.platform]
         profile.models = profile.models.filter(id => id !== body.model)
         if (body.enabled) profile.models.push(body.model)
-        return route.fulfill({ json: { models: stored.models, profiles: stored.profiles } })
+        return route.fulfill({ json: updated() })
       }
       if (body.action === 'save') {
         if (failSave) {
@@ -423,7 +449,7 @@ async function checkDuel(page) {
         payloads.push(body)
         const { models, options, routing } = body
         Object.assign(stored.profiles[body.platform], { models, options, routing, hint: '••••test' })
-        return route.fulfill({ json: { models: stored.models, profiles: stored.profiles } })
+        return route.fulfill({ json: updated() })
       }
       if (body.platform === 'openrouter') {
         if (body.action === 'prices')
@@ -442,7 +468,7 @@ async function checkDuel(page) {
     assert.equal(await page.locator('[data-router-strategy], [data-router-limit]').count(), 0)
     assert.equal(await page.locator('[data-pm=save]').count(), 0)
     const mimo = 'workbuddy_4080:mimo-v2.6-pro'
-    await page.fill('#sp-new', mimo + ' test-custom')
+    await page.fill('#sp-new', mimo + ' test-custom gpt-6-luna')
     await page.click('[data-pm=add]')
     await saved()
     assert(await page.isVisible('.pm-model-logo .mark-mimo path'))
@@ -462,7 +488,51 @@ async function checkDuel(page) {
     assert.equal(payloads.at(-1).options[mimo].budget, 4096)
     await page.click('.oc-head [data-page=cast]')
     await page.waitForSelector('.mc-grid [data-actor=mimo]')
-    assert.equal(await page.locator('.mc-grid img').count(), 20)
+    assert.equal(await page.locator('.mc-grid button > img').count(), 20)
+    assert.equal(await page.locator('.mc-grid [data-actor=openai] .mc-provider').innerText(), 'OpenAI')
+    assert.equal(await page.locator('.mc-grid [data-actor=openai] .mc-model').textContent(), 'gpt-6-luna')
+    const deep = page.locator('.mc-grid [data-actor=deepseek]')
+    await deep.click()
+    assert.match(await deep.innerText(), /WorkBuddy 4080.*FlyingRTX/s)
+    assert.equal(await deep.locator('.mc-model').textContent(), 'deepseek-v4.1-flash')
+    assert.equal(await deep.locator('img[src="/logos/workbuddy.svg"]').count(), 1)
+    await page.fill('.mc-tools input', '261214')
+    assert.equal(await page.textContent('.mc-models code'), ark)
+    assert.equal(await deep.locator('.mc-model').textContent(), 'deepseek-v4.1-flash')
+    await page.fill('.mc-tools input', '')
+    const workSwitch = page.locator(`[data-route="flyingrtx|${work}"]`)
+    await workSwitch.click()
+    await page.waitForSelector(`[data-route="flyingrtx|${work}"][aria-checked=false]:enabled`)
+    assert.match(await deep.innerText(), /火山方舟.*FlyingRTX/s)
+    assert.equal(await deep.locator('.mc-model').textContent(), 'deepseek-v4-1-flash-261214')
+    assert.equal(await page.locator('.mc-grip').count(), 0)
+    await page.click(`[data-test-model="flyingrtx|${work}"]`)
+    await page.waitForSelector('.mc-rate .mc-failed')
+    assert.match(await page.textContent('.mc-rate .mc-failed'), /429/)
+    assert.deepEqual(payloads.at(-1), {action:'test', platform:'flyingrtx', model:work})
+    assert.equal(await workSwitch.getAttribute('aria-checked'), 'false')
+    // The list follows the enabled order returned by the server.
+    await workSwitch.click()
+    await page.waitForSelector(`[data-route="flyingrtx|${work}"][aria-checked=true]:enabled`)
+    assert.equal(await page.locator('.mc-models code').first().textContent(), ark)
+    assert.equal(await deep.locator('.mc-model').textContent(), 'deepseek-v4-1-flash-261214')
+    assert.match(await page.textContent(`[data-model-price="flyingrtx|${ark}"]`), /输入 ¥[12] · 输出 ¥[48] \/ 百万/)
+    await page.click(`[data-test-model="flyingrtx|${ark}"]`)
+    await page.waitForSelector('.mc-rate output:not(.mc-failed):not(:empty)')
+    assert.deepEqual(payloads.at(-1), {action:'test', platform:'flyingrtx', model:ark})
+    const grip = id => page.locator(`[data-grip="flyingrtx|${id}"]`)
+    failSave = true
+    await grip(work).press('ArrowUp')
+    await page.waitForSelector('.mc-route [role=alert]:not(:empty)')
+    assert.equal(await page.locator('.mc-models code').first().textContent(), ark)
+    await grip(work).dragTo(grip(ark))
+    await page.waitForFunction(id => document.querySelector('.mc-route code')?.textContent === id, work)
+    assert.deepEqual(payloads.at(-1), {action:'set-priority',
+      before:['flyingrtx|' + ark, 'flyingrtx|' + work], ordered:['flyingrtx|' + work, 'flyingrtx|' + ark]})
+    assert.match(await deep.innerText(), /WorkBuddy 4080/)
+    await grip(work).press('ArrowDown')
+    await page.waitForFunction(id => document.querySelector('.mc-route code')?.textContent === id, ark)
+    assert.equal(await page.locator('.mc-grid [data-actor=solar] .mc-inactive').textContent(), '未配置')
     await page.fill('.mc-tools input', '小米')
     assert.equal(await page.locator('.mc-grid button').count(), 1)
     assert.equal(await page.textContent('.mc-models code'), mimo)
@@ -473,10 +543,12 @@ async function checkDuel(page) {
     await toggle.click()
     await page.waitForSelector('.mc-models [role=alert]:not(:empty)')
     assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+    assert.equal(await page.textContent('.mc-grid .mc-model'), mimo)
     await toggle.click()
     await page.waitForSelector('.mc-models [aria-checked=false]:enabled')
     assert.deepEqual(payloads.at(-1), {action:'set-enabled', platform:'openai', model:mimo, enabled:false})
     assert.match(await page.textContent('.mc-subhead'), /0 \/ 1/)
+    assert.equal(await page.textContent('.mc-grid .mc-inactive'), '未启用')
     await page.fill('.mc-tools input', 'test-custom')
     assert.equal(await page.locator('.mc-sample').count(), 0)
     assert.equal(await page.textContent('.mc-models code'), 'test-custom')

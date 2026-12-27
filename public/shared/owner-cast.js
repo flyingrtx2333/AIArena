@@ -4,7 +4,7 @@ import { dialogue } from '/games/tetris/actors/performance.js'
 import { avatars } from './avatars.js'
 import { family } from './model-names.js'
 import { portraitFor, reduced } from './portraits.js'
-import { describeModel, escHtml as esc, providerIconSvg } from './providers-modal.js'
+import { describeModel, escHtml as esc, providerIconSvg, showModelPrices } from './providers-modal.js'
 import { envelope, voicePreset } from './voice.js'
 import { mountSample } from './owner-voice.js'
 import { english } from './locale.js'
@@ -25,7 +25,9 @@ const upstream = new Map([
   ['zhipu', ['zhipu', '智谱']],
 ])
 
-function catalog(profiles, order) {
+function catalog({ profiles, models }, order) {
+  // Resolve the primary in game order before applying either display filter.
+  const rank = new Map(Object.keys(models).map((key, i) => [key, i]))
   const rows = new Map(avatars.map(key => [key, {
     key, name:label(key), ...voicePreset(key), models:[],
   }]))
@@ -36,15 +38,19 @@ function catalog(profiles, order) {
       const full = provider + '|' + id
       const row = rows.get(portraitFor(full)) || missing
       if (!order.has(full)) order.set(full, order.size)
-      const { source } = describeModel(full)
+      const { source, model } = describeModel(full)
       const [logo, name] = upstream.get(source) || [source, source]
-      row.models.push({ id, provider, full, label:profile.label || provider, enabled:enabled.has(id),
-        alias:family(full), logo, name, order:order.get(full) })
+      const route = { id, model, provider, full, label:profile.label || provider, enabled:enabled.has(id),
+        alias:family(full), logo, name, order:rank.get(full) ?? rank.size + order.get(full) }
+      row.models.push(route)
+      if (row.key && route.enabled && rank.has(full) && (!row.primary || rank.get(full) < rank.get(row.primary.full))) {
+        row.primary = route
+      }
     }
   }
   const all = [...rows.values()].sort((a,b) => b.models.length - a.models.length)
   if (missing.models.length) all.push(missing)
-  // A save returns enabled IDs first. Keep switches in place while editing.
+  // Keep disabled entries below the ranked routes, in stable order.
   for (const row of all) row.models.sort((a,b) => a.order - b.order)
   return all
 }
@@ -118,10 +124,35 @@ function heading({key, name, voice, style}) {
     <div role="status"></div>` : `<strong>${name}</strong>`
 }
 
-function routes(models, pending) {
+function tile({ key, name, models, primary }) {
+  const route = !key && models.length === 1 && models[0].enabled ? models[0] : primary
+  const status = !key && models.length > 1 ? count(models.length, '个模型配置', 'configuration')
+    : models.length ? '未启用' : '未配置'
+  const info = route ? `<span class="mc-provider">
+      ${providerIconSvg(route.logo || route.provider)}
+      ${route.name ? `<span>${esc(route.name)}</span>` : ''}
+      <span translate="no"${route.name ? ' class="mc-via"' : ''}>${esc(route.label)}</span>
+    </span>
+    <span class="mc-model" translate="no">${esc(route.model)}</span>`
+    : `<span class="mc-inactive">${status}</span>`
+  return `<button data-actor="${key}" style="--tint:${BRAND_COLORS[key] || '#ffbe86'}"
+      ${route ? `title="${esc(route.label + ' · ' + route.id)}"` : ''}>
+    ${key ? `<img src="/games/tetris/faces/${key}.webp" alt="">` : '<b aria-hidden="true">?</b>'}
+    <span class="mc-info"><strong translate="no">${esc(name)}</strong>${info}</span></button>`
+}
+
+function routes({ key, models, primary }) {
+  const enabled = models.filter(m => m.enabled).length
+  const sortable = key && enabled > 1
+  const hint = english ? 'Drag or use ↑ ↓ to reorder' : '拖动或按 ↑ ↓ 调整优先级'
   return `<div class="mc-models">
-    <div class="mc-subhead"><b>模型与提供商</b><span>${models.filter(m=>m.enabled).length} / ${models.length} ${english ? 'enabled' : '已启用'}</span></div>
+    <div class="mc-subhead"><b>模型与提供商</b><span>${enabled} / ${models.length} ${english ? 'enabled' : '已启用'}</span></div>
     ${models.length ? models.map(m => `<div class="mc-route">
+      ${sortable && m.enabled ? `<button class="mc-grip" data-grip="${esc(m.full)}" title="${hint}"
+        aria-label="${hint} · ${esc(m.label + ' · ' + m.id)}" aria-keyshortcuts="ArrowUp ArrowDown">
+        <svg width="14" height="20" viewBox="0 0 14 20" aria-hidden="true"><path stroke="currentColor" stroke-width="3"
+          stroke-linecap="round" d="M4 4h.01M10 4h.01M4 10h.01M10 10h.01M4 16h.01M10 16h.01"/></svg>
+      </button>` : ''}
       <button data-page="models" data-state="${esc(m.full)}">
         <code translate="no">${esc(m.id)}</code>
         <span class="mc-vendors">
@@ -130,15 +161,83 @@ function routes(models, pending) {
         </span>
       </button>
       <button role="switch" aria-checked="${m.enabled}" aria-label="${esc(m.label + ' · ' + m.id)}"
-        data-route="${esc(m.full)}" ${pending.has(m.full) ? 'aria-busy="true" disabled' : ''}>
-        <small class="${m.enabled?'oc-green':''}">${m.enabled?'已启用':'未启用'}</small><i aria-hidden="true"></i>
+        data-route="${esc(m.full)}">
+        <small class="${m.enabled?'oc-green':''}">${m === primary ? (english ? 'Primary' : '首选') : m.enabled ? '已启用' : '未启用'}</small><i aria-hidden="true"></i>
       </button>
+      <div class="mc-rate">
+        <small data-model-price="${esc(m.full)}">单价加载中…</small>
+        <output></output>
+        <button data-test-model="${esc(m.full)}" aria-label="${english ? 'Test' : '测试'} ${esc(m.label + ' · ' + m.id)}"
+          title="${english ? 'Send a test request. Charges may apply.' : '发送一次测试请求，可能产生费用'}">测试</button>
+      </div>
       <div role="alert"></div></div>`).join('')
       : '<button data-page="models">前往模型中心配置 ↗</button>'}
     </div>`
 }
 
-export function mountCast(panel, summary, dialog, setEnabled) {
+// Capture only the grip so scrolling, model links and switches remain independent.
+function priorityControls(detail, move) {
+  let drag, frame
+  const grips = () => [...detail.querySelectorAll('[data-grip]')]
+  function cancel() {
+    if (!drag) return
+    cancelAnimationFrame(frame)
+    drag.items[drag.from].classList.remove('mc-dragging')
+    drag.items[drag.to].removeAttribute('data-drop')
+    drag = null
+  }
+  function target() {
+    const {items, from, y, scroller} = drag
+    items[drag.to].removeAttribute('data-drop')
+    const i = items.findIndex(row => row.getBoundingClientRect().bottom > y)
+    drag.to = i < 0 ? items.length - 1 : i
+    if (drag.to !== from) items[drag.to].dataset.drop = drag.to < from ? 'before' : 'after'
+    const box = scroller.getBoundingClientRect()
+    const delta = y < box.top + 32 ? -8 : y > box.bottom - 32 ? 8 : 0
+    const top = scroller.scrollTop
+    scroller.scrollTop += delta
+    if (scroller.scrollTop !== top) frame = requestAnimationFrame(target)
+  }
+  detail.onpointerdown = e => {
+    const handle = e.target.closest('[data-grip]:enabled')
+    if (!handle || !e.isPrimary || e.button !== 0 || drag) return
+    const handles = grips(), from = handles.indexOf(handle)
+    const scroller = getComputedStyle(detail).overflowY === 'visible' ? detail.parentElement : detail
+    drag = {id:e.pointerId, start:e.clientY, items:handles.map(h => h.closest('.mc-route')), from, to:from, scroller}
+    handle.setPointerCapture(e.pointerId)
+  }
+  detail.onpointermove = e => {
+    if (drag?.id !== e.pointerId || (drag.y == null && Math.abs(e.clientY - drag.start) < 4)) return
+    drag.items[drag.from].classList.add('mc-dragging')
+    drag.y = e.clientY
+    cancelAnimationFrame(frame)
+    target()
+  }
+  detail.onpointerup = e => {
+    if (drag?.id !== e.pointerId) return
+    const {from, to, scroller} = drag
+    const box = scroller.getBoundingClientRect()
+    cancel()
+    if (from !== to && e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom)
+      move(from, to)
+  }
+  detail.onlostpointercapture = detail.onpointercancel = cancel
+  detail.onkeydown = e => {
+    if (e.key === 'Escape' && drag) {
+      e.preventDefault()
+      cancel()
+      return
+    }
+    if (!e.target.matches('[data-grip]') || !['ArrowUp','ArrowDown'].includes(e.key)) return
+    e.preventDefault()
+    const handles = grips(), from = handles.indexOf(e.target)
+    const to = from + (e.key === 'ArrowUp' ? -1 : 1)
+    if (handles[to]) move(from, to)
+  }
+  return cancel
+}
+
+export function mountCast(panel, summary, dialog, providers) {
   panel.innerHTML = `<div class="mc-library">
     <div class="mc-tools">
       <input type="search" aria-label="搜索形象或模型" placeholder="搜索形象或模型" autocomplete="off">
@@ -149,31 +248,31 @@ export function mountCast(panel, summary, dialog, setEnabled) {
   </div><section class="mc-detail" aria-label="形象预览"></section>`
   const get = selector => panel.querySelector(selector)
   const input = get('input'), provider = get('select'), grid = get('.mc-grid'), detail = get('.mc-detail')
-  const pending = new Set(), order = new Map()
-  let rows, visible, selected, stop
+  const tests = new Map(), order = new Map()
+  let rows, visible, selected, stop, saving = null
   function select(row) {
+    cancelDrag()
     for (const tile of grid.children) tile.setAttribute('aria-pressed', String(tile.dataset.actor === row?.key))
     if (row && row.key === selected) {
       const top = detail.scrollTop
-      detail.querySelector('.mc-models').outerHTML = routes(row.models, pending)
+      detail.querySelector('.mc-models').outerHTML = routes(row)
       detail.scrollTop = top
     } else {
       stop?.()
       selected = row?.key
-      detail.innerHTML = row ? heading(row) + routes(row.models, pending) : ''
+      detail.innerHTML = row ? heading(row) + routes(row) : ''
       stop = row?.key ? mountPreview(detail, row.key) : null
       detail.scrollTop = 0
     }
+    if (saving) lockControls()
+    for (const button of detail.querySelectorAll('[data-test-model]')) showTest(button)
+    showModelPrices(detail, summary.profiles.openrouter?.prices, '暂无单价')
   }
   function reveal() {
     const tile = grid.querySelector('[aria-pressed=true]')
     if (!tile) return
-    const horizontal = grid.scrollWidth > grid.clientWidth
-    const axis = horizontal ? 'scrollLeft' : 'scrollTop'
     const box = grid.getBoundingClientRect(), item = tile.getBoundingClientRect()
-    const start = horizontal ? item.left - box.left : item.top - box.top
-    const end = horizontal ? item.right - box.right : item.bottom - box.bottom
-    grid[axis] += Math.min(0, start) + Math.max(0, end)
+    grid.scrollTop += Math.min(0, item.top - box.top) + Math.max(0, item.bottom - box.bottom)
   }
   function filter() {
     const q = input.value.trim().toLowerCase()
@@ -192,14 +291,12 @@ export function mountCast(panel, summary, dialog, setEnabled) {
       ? count(num, '个形象', 'character') + ' · ' + count(total, '个模型配置', 'configuration')
         + (missing ? `<button data-missing>${missing} ${english?'unmatched':'个未匹配'}</button>` : '')
       : '没有匹配的模型'
-    grid.innerHTML = visible.map(({key,name}) => `<button data-actor="${key}" style="--tint:${BRAND_COLORS[key] || '#d4b180'}">
-      ${key ? `<img src="/games/tetris/faces/${key}.webp" alt="">` : '<b>?</b>'}
-      <span translate="no">${esc(name)}</span></button>`).join('')
+    grid.innerHTML = visible.map(tile).join('')
     select(visible.find(row => row.key === selected) || visible[0])
     reveal()
   }
   function update() {
-    rows = catalog(summary.profiles, order)
+    rows = catalog(summary, order)
     const current = provider.value
     const vendors = new Map(rows.flatMap(row => row.models.map(m => [m.provider, m.label])))
     provider.innerHTML = '<option value="">全部提供商</option>' + [...vendors].map(([id, name]) =>
@@ -217,32 +314,79 @@ export function mountCast(panel, summary, dialog, setEnabled) {
     const tile = e.target.closest('[data-actor]')
     if (tile && tile.dataset.actor !== selected) select(visible.find(row => row.key === tile.dataset.actor))
   }
-  detail.onclick = async e => {
-    const button = e.target.closest('[data-route]')
-    if (!button) return
-    const { route } = button.dataset
-    if (pending.has(route)) return
-    pending.add(route)
-    button.disabled = true
-    button.setAttribute('aria-busy', 'true')
-    button.nextElementSibling.textContent = ''
-    const [platform, model] = route.split('|')
-    let error
+  function showTest(button) {
+    const state = tests.get(button.dataset.testModel)
+    if (!state) return
+    const receipt = button.previousElementSibling
+    button.disabled = !!state.pending
+    button.textContent = state.pending ? (english ? 'Testing…' : '测试中…') : '测试'
+    receipt.classList.toggle('mc-failed', !!state.error)
+    receipt.textContent = state.error || state.result || ''
+  }
+  async function test(button) {
+    const route = button.dataset.testModel
+    if (tests.get(route)?.pending) return
+    const start = performance.now()
+    tests.set(route, {pending:true})
+    showTest(button)
     try {
-      await setEnabled(platform, model, button.getAttribute('aria-checked') !== 'true')
+      await providers.testModel(...route.split('|'))
+      const elapsed = ((performance.now() - start) / 1000).toFixed(2)
+      tests.set(route, {result:`✓ ${elapsed} s`})
     } catch (err) {
-      error = err.message || '保存失败，请重试'
+      tests.set(route, {error:err.message || '模型测试失败'})
+    }
+    const current = detail.querySelector(`[data-test-model="${CSS.escape(route)}"]`)
+    if (current) showTest(current)
+  }
+  function lockControls() {
+    for (const button of detail.querySelectorAll('[data-route],[data-grip]')) {
+      button.disabled = !!saving
+      if (button.dataset.route === saving || button.dataset.grip === saving) button.setAttribute('aria-busy','true')
+      else button.removeAttribute('aria-busy')
+    }
+  }
+  async function save(button, write) {
+    if (saving) return
+    const field = button.hasAttribute('data-grip') ? 'grip' : 'route'
+    saving = button.dataset[field]
+    const selector = `[data-${field}="${CSS.escape(saving)}"]`
+    const alert = button.closest('.mc-route').querySelector('[role=alert]')
+    alert.textContent = ''
+    lockControls()
+    try {
+      await write()
+    } catch (err) {
+      const current = detail.querySelector(selector)
+      if (current) current.closest('.mc-route').querySelector('[role=alert]').textContent = err.message || '保存失败，请重试'
     } finally {
-      pending.delete(route)
-      // The models-updated event may have replaced the row while saving.
-      const current = detail.querySelector(`[data-route="${CSS.escape(route)}"]`)
-      if (current) {
-        current.disabled = false
-        current.removeAttribute('aria-busy')
-        if (error) current.nextElementSibling.textContent = error
-        if (document.activeElement === document.body) current.focus({preventScroll:true})
+      saving = null
+      lockControls()
+      // The models-updated event replaces the rows but keeps the live preview.
+      const current = detail.querySelector(selector)
+      if (current && detail.isConnected && document.activeElement === document.body) {
+        current.focus({preventScroll:true})
+        if (field === 'grip') current.scrollIntoView({block:'nearest'})
       }
     }
+  }
+  const cancelDrag = priorityControls(detail, (from, to) => {
+    const handles = [...detail.querySelectorAll('[data-grip]')]
+    const before = rows.find(row => row.key === selected).models.filter(m => m.enabled).map(m => m.full)
+    // A filter may hide some enabled routes. Leave their slots untouched.
+    const shown = handles.map(h => h.dataset.grip)
+    shown.splice(to, 0, ...shown.splice(from, 1))
+    let i = 0
+    const ordered = before.map(key => shown.includes(key) ? shown[i++] : key)
+    save(handles[from], () => providers.setPriority(before, ordered))
+  })
+  detail.onclick = e => {
+    const button = e.target.closest('[data-route],[data-test-model]')
+    if (!button) return
+    if (button.hasAttribute('data-test-model')) return test(button)
+    const [platform, model] = button.dataset.route.split('|')
+    const enabled = button.getAttribute('aria-checked') !== 'true'
+    save(button, () => providers.setEnabled(platform, model, enabled))
   }
   input.oninput = provider.onchange = filter
   const resize = new ResizeObserver(reveal)
@@ -250,6 +394,7 @@ export function mountCast(panel, summary, dialog, setEnabled) {
   dialog.addEventListener('models-updated', update)
   update()
   return () => {
+    cancelDrag()
     resize.disconnect()
     dialog.removeEventListener('models-updated', update)
     stop?.()

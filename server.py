@@ -1220,10 +1220,10 @@ class HTTP(BaseHTTPRequestHandler):
                 CONTROLS[self.path].control(body)
                 return self.send({"ok": True})
             if self.path == "/api/providers":
-                p = body["platform"]
+                action = body["action"]
+                p = body["platform"] if action != "set-priority" else None
                 if p == "qwen-tts":
                     return voice.manage(self, body)
-                action = body["action"]
                 key = body.get("key", "")
                 if p == "openrouter" and action == "prices":
                     return self.send({"prices": router_pricing.catalog_updates()})
@@ -1252,13 +1252,15 @@ class HTTP(BaseHTTPRequestHandler):
                         **({"router_preview": preview} if preview else {}),
                     )
                     return self.send({"ok": True})
-                if action not in ("save", "remove", "set-enabled"):
+                if action not in ("save", "remove", "set-enabled", "set-priority"):
                     raise ValueError("无效操作")
                 with lock:
                     if status["busy"] or status["running"]:
                         raise ValueError("请先暂停并等待当日结算")
                     old = connections.labels()
-                    if action == "set-enabled":
+                    if action == "set-priority":
+                        connections.set_priority(body["before"], body["ordered"])
+                    elif action == "set-enabled":
                         connections.set_enabled(p, body["model"], body["enabled"])
                     else:
                         connections.save(

@@ -271,6 +271,8 @@ python3 server.py
 2. 点击「拉取模型列表」并启用模型，或手动添加模型 ID（支持空格/逗号批量添加）。启用状态、思考模式、强度与输出上限等改动会即时保存。保存失败时可点击「重试」。
 3. 选择任意游戏进入，点击「新建对局」为各席位分配参赛模型，即可开战并实时观战。
 
+站长可在「模型形象」中查看各渠道的输入和输出单价，点「测试」会按已保存的配置发送一次请求，可能产生费用。拖动已启用模型左侧的手柄或聚焦手柄后按 ↑ ↓ 可跨提供商调整优先级。排序自动保存到 `ORBIT_PROFILES` 路径后加 `.priority.json` 的文件，供新选人使用，已选席位保持原配置。
+
 内置支持 FlyingRTX、腾讯云 TokenHub、阿里百炼、OpenAI、Anthropic、DeepSeek、智谱 GLM、Google Gemini、硅基流动、OpenRouter 等平台。也可通过环境变量 `ORBIT_URL`、`ORBIT_API_KEY`、`ORBIT_MODEL` 接入自定义兼容接口（原生 Anthropic Messages 使用 `ANTHROPIC_MODEL` 与 `ANTHROPIC_API_KEY`）。
 
 ## 局域网共享与数据存储

@@ -223,7 +223,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       panel.innerHTML = loading.rows(6)
       const [{ mountCast }] = await Promise.all([import('./owner-cast.js'), loading.stylesheet('owner-cast')])
       if (!panel.isConnected) return
-      dispose = mountCast(panel, summary, dialog, providers.setEnabled)
+      dispose = mountCast(panel, summary, dialog, providers)
     } else if (page === 'models') {
       await providers.settled()
       if (!panel.isConnected) return

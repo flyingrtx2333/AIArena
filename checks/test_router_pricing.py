@@ -12,6 +12,43 @@ from games import router_pricing as rates, usage_audit
 
 
 class RouterPricing(unittest.TestCase):
+    def test_route_priority_is_persistent_and_scoped_to_enabled_slots(self):
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(connections, "FILE", Path(folder) / "profiles.json"),
+              patch.dict(connections.profiles, clear=True)):
+            connections.save("flyingrtx", "mock-only-token", ["ark:a", "ark:b", "work:a"])
+            connections.save("openrouter", "mock-only-token", ["org/b", "org/a"],
+                             preferences={"org/a": {"max_price": {"prompt": 0.05}}}, routing="latency")
+            config = connections.FILE.read_bytes()
+            a, b, work, other, router = connections.labels()
+            connections.set_priority([a, work, router], [router, a, work])
+            connections.set_priority([b, other], [other, b])
+            self.assertEqual(list(connections.labels()), [router, other, a, b, work])
+            self.assertEqual(connections.FILE.read_bytes(), config)
+            self.assertNotIn("mock-only-token", Path(folder, "profiles.json.priority.json").read_text())
+            connections.set_enabled("openrouter", "org/a", False)
+            self.assertEqual(list(connections.labels()), [a, other, work, b])
+            connections.set_enabled("openrouter", "org/a", True)
+            connections.save("flyingrtx", "", ["ark:a", "ark:b", "work:a"])
+            self.assertEqual(list(connections.labels()), [router, other, a, b, work])
+            self.assertEqual(json.loads(connections.FILE.read_bytes()), json.loads(config))
+
+    def test_route_priority_rejects_invalid_and_stale_changes(self):
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(connections, "FILE", Path(folder) / "profiles.json"),
+              patch.dict(connections.profiles, clear=True)):
+            connections.save("openai", "mock-only-token", ["x", "y"], preferences={"disabled": {}})
+            x, y = connections.labels()
+            connections.set_priority([x, y], [y, x])
+            for before, ordered in [
+                ([x, y], [x, y]), ([y, x], [x, x]), ([y, y], [y, y]), ([y, x], [x]),
+                ([y, x], [x, "openai|disabled"]), ([y, "openai|disabled"], ["openai|disabled", y]),
+                ([], []), (None, [x, y]), ([y, x], [x, {}]),
+            ]:
+                with self.assertRaises(ValueError):
+                    connections.set_priority(before, ordered)
+            self.assertEqual(list(connections.labels()), [y, x])
+
     def test_set_enabled_changes_only_the_saved_route(self):
         model = "deepseek/deepseek-v4.1-flash:free"
         opts = {"mode": "on", "effort": "high", "budget": 2048, "max_price": {"prompt": 0.05}}

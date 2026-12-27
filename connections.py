@@ -88,19 +88,60 @@ def public():
             if item
             else "",
         }
-    result["openrouter"]["prices"] = {
-        m: router_pricing.quote(m) for m in result["openrouter"]["models"]
+    router = result["openrouter"]
+    router["prices"] = {
+        m: router_pricing.quote(m) for m in dict.fromkeys([*router["models"], *router["options"]])
     }
     result["openrouter"]["routing"] = profiles.get("openrouter", {}).get("routing", "price")
     return result
 
 
+def _priorities():
+    path = FILE.with_name(FILE.name + ".priority.json")
+    if not path.exists():
+        return []
+    groups = json.loads(path.read_text())
+    if not isinstance(groups, list) or not all(
+        isinstance(group, list) and all(isinstance(k, str) for k in group) for group in groups
+    ):
+        raise ValueError("模型优先级配置无效")
+    keys = [key for group in groups for key in group]
+    if len(keys) != len(set(keys)):
+        raise ValueError("模型优先级配置重复")
+    return groups
+
+
 def labels():
-    return {
+    routes = {
         p + "|" + m: PRESETS[p][0] + " / " + m
         for p, item in profiles.items()
         for m in item["models"]
     }
+    # Each character owns only its slots. Disabled IDs are skipped, and other
+    # characters keep their positions even across providers and LAN endpoints.
+    order = list(routes)
+    for group in _priorities():
+        members = set(group)
+        enabled = iter(key for key in group if key in routes)
+        order = [next(enabled) if key in members else key for key in order]
+    return {key: routes[key] for key in order}
+
+
+def set_priority(before, ordered):
+    """Reorder existing enabled routes under the provider write lock."""
+    if (not isinstance(before, list) or not isinstance(ordered, list)
+            or len(before) < 2 or len(before) != len(ordered)
+            or not all(isinstance(key, str) for key in [*before, *ordered])):
+        raise ValueError("模型优先级无效")
+    members = set(before)
+    if len(members) != len(before) or members != set(ordered):
+        raise ValueError("模型优先级无效")
+    if before != [key for key in labels() if key in members]:
+        raise ValueError("模型配置已变更，请刷新后重试")
+    groups = [[k for k in group if k not in members] for group in _priorities()]
+    groups = [group for group in groups if len(group) > 1]
+    groups.append(ordered)
+    _write_json(FILE.with_name(FILE.name + ".priority.json"), groups)
 
 
 def token_for(p, value):
@@ -319,15 +360,19 @@ def save(p, key, models, remove=False, preferences=None, *, routing=None):
         }
         if any(opt["budget"] > 4096 for opt in lan_payload["options"].values()):
             raise ValueError("局域网模型输出上限为 4096")
-    FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=FILE.parent, delete=False) as f:
-        json.dump(lan_payload if is_lan(p) else data, f)
-    os.replace(f.name, target)
+    _write_json(target, lan_payload if is_lan(p) else data)
     if lan_payload is not None:
         lans[p] = lan_payload
     data.update(lans)
     profiles.clear()
     profiles.update(data)
+
+
+def _write_json(target, data):
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=target.parent, delete=False) as f:
+        json.dump(data, f)
+    os.replace(f.name, target)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
