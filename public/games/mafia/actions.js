@@ -34,7 +34,8 @@ export function sequence(before, after, reveal, opening = false) {
       }
       const wolves = events.filter(e => e.type === 'wolf_chat')
       // A suggestion is not a kill. Legacy matches can resolve a split vote differently.
-      const victim = after.review ? night.wolf_target : night.saved || dead[0] || wolves.at(-1)?.target
+      const victim = after.review ? night.wolf_target
+        : after.dark ? wolves.at(-1)?.target : night.saved || dead[0] || wolves.at(-1)?.target
       if (victim) add('wolf', after.review ? 3300 : 2160, ['wolf_chat'], {
         sources:wolves.map(e => e.seat), targets:[victim],
       })
@@ -67,7 +68,7 @@ export function sequence(before, after, reveal, opening = false) {
     if (e.type === 'hunter' && e.target) add('hunter', 1960, ['hunter'], { sources:[e.seat], targets:[e.target] })
   }
   // A tie-break stays in daylight. Wait for the hunter before advancing the sky.
-  if (before.phase === 'day_vote' && after.phase === 'night') {
+  if (['day_vote','farewell','day_speech'].includes(before.phase) && after.phase === 'night') {
     add('dusk', 2240, [], { day:after.day })
   }
   return steps
@@ -101,6 +102,11 @@ export function roomSequence(before, after) {
       frame.day = night?.day || vote.day
       steps.push(...sequence({phase:'day_vote',election,sheriff},frame,false))
     } else {
+      const dusk = log.find(r => r.type === 'system' && r.phase === 'night' && r.text.includes('降临'))
+      if (dusk) {
+        steps.push(openingNight(dusk.day))
+        continue
+      }
       const dawn = log.find(r => r.phase === 'night' || r.phase === 'dawn' || r.phase === 'signup' && r.type === 'system')
       if (dawn) {
         frame.phase = dawn.phase === 'signup' ? 'signup' : 'day_speech'

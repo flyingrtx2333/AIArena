@@ -19,9 +19,10 @@ def checkpoint(room, state):
     # Simultaneous ballots, pending dawn and tie-breaks cannot always be
     # distinguished from the text log. Keep their resolved boundaries only.
     keys = ("phase", "day", "pk", "election", "sheriff", "witch_potions", "lost", "duel")
-    room.setdefault("council_turns", {})[str(state["turn"])] = {
-        k: state[k] for k in keys if k in state
-    }
+    boundary = {k: state[k] for k in keys if k in state}
+    if state.get("last_words"):
+        boundary["last_words"] = state["last_words"][:]
+    room.setdefault("council_turns", {})[str(state["turn"])] = boundary
 
 
 def save(db, room, timestamp, seats):
@@ -45,6 +46,7 @@ def save(db, room, timestamp, seats):
                       for s, p in seats.items()},
         "names": {s: p["name"] for s, p in seats.items()},
         "config": {
+            "dark": bool(st.get("dark")),
             "models": {s: p.get("model", "真人") for s, p in seats.items()},
             "seats": st["seats"], "max_days": st["max_days"], "win_rule": engine.win_rule(st),
             "double_save": st.get("double_save", False),
@@ -105,11 +107,11 @@ def frame(db, participant, mid, turn, *, review=False):
     log = [r for r in data["log"] if r["turn"] <= turn]
     now = [r for r in log if r["turn"] == turn]
     players = data["players"]
-    revealed = {r["seat"] for r in log if r["type"] == "fool"}
+    revealed = {r["seat"] for r in log if r["type"] in ("fool", "hunter")}
     for s, p in players.items():
         if (p["death_turn"] or 0) > turn:
             p.update(alive=True, death_turn=None, death_day=None, death_cause="")
-        p["revealed"] = s in revealed
+        p["revealed"] = s in revealed or p.get("death_cause") == "自爆"
     boundary = data["turns"].get(str(turn))
     if not boundary:
         boundary = (dict(phase=data["phase"], day=info["day"], sheriff=data["sheriff"],
@@ -139,7 +141,7 @@ def frame(db, participant, mid, turn, *, review=False):
         ]
         for s, p in players.items():
             view["players"][s].update(role=p["role"], role_name=p["role_name"],
-                                      team=p["team"], revealed=p["revealed"])
+                                      team=p["team"], revealed=p["revealed"], death_cause=p["death_cause"], cause=p["death_cause"])
         view["witch_potions"] = state["witch_potions"]
         view["notebooks"] = {
             s: [entry for entry in entries if entry["turn"] <= turn]

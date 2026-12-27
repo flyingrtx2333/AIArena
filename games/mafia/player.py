@@ -56,19 +56,24 @@ def decode(text):
 
 def system(state, seat):
     me = state["players"][seat]
-    deck = e.public_lineup(p["role"] for p in state["players"].values())
+    deck = state.get("lineup") or e.public_lineup(p["role"] for p in state["players"].values())
     role = me["role"]
     info = RULES[role]
     if role == "wolf":
-        info += "同伴为" + ("".join(s for s, p in state["players"].items()
-                                   if s != seat and p["role"] == role) or "无") + "。"
+        info = ("可自刀、刀队友或空刀。" if state.get("dark") else RULES[role]) + "同伴为" + ("".join(s for s, p in state["players"].items()
+                                             if s != seat and p["role"] == role) or "无") + "。"
     if role == "witch":
         info += "仅首夜可用双药自救。" if state.get("double_save") else "不能自救。"
-    powers = "、".join(e.ROLE_META[r]["name"] for r in deck["specials"])
-    election = "首夜后先竞选再公布死讯，警长放逐票1.5票。" if len(state["seats"]) == 12 else "无警徽。"
+    powers = "".join(e.ROLE_META[r]["name"] + RULES[r] for r in deck["specials"])
+    election = "首夜后先竞选再公布死讯，警长放逐票1.5票，选择发言方向并归票。" if len(state["seats"]) == 12 else "无警徽。"
+    disclosure = ("标准暗牌。出局不翻牌，夜间死因保密。狼可自刀、空刀。只以公开技能确认身份，"
+                  "报验和遗言只是当事人的说法。夜里出局可能是刀也可能是毒。首夜出局及被放逐者可留遗言。"
+                  "首验时只有座次，尚无发言和票型，随手验人也合理。轮到本人前没法开口，不算回避。"
+                  if state.get("dark") else "出局翻牌，刀口不公开。")
     return (
-        f"狼人杀。{deck['wolves']}狼，{deck['villagers']}村民，神职{powers or '无'}。"
-        f"{GOALS[e.win_rule(state)]}，狼全灭则好人优先胜。出局翻牌。{election}"
+        f"狼人杀。{deck['wolves']}狼，{deck['villagers']}村民。{powers}"
+        f"{GOALS[e.win_rule(state)]}，狼全灭则好人优先胜。{disclosure}{election}"
+        "闭眼后看不到别人。表情只能来自白天公开互动、投票结果公布时或天亮睁眼后。"
         f"你是{seat}号{me['role_name']}。{info}你独立行动，争取本阵营胜利。\n"
         "你自己决定性格、信任、情绪、记住什么、如何行动和表达。可改变主意。内心与外表可以不同。"
         "座位昵称表覆盖全桌，包括出局者。昵称、别称不分大小写，refs标明原话中的对应座位，mentions仅表示提及。"
@@ -126,10 +131,9 @@ def _acting_hint(recent):
 
 def visible(state, seat):
     """Do not expose global event offsets, hidden tasks, ballots, or queued bids."""
-    wolf = state["players"][seat]["role"] == "wolf"
     rows = []
     for r in state["log"]:
-        if r.get("secret") and not (r["seat"] == seat or (wolf and r["type"] in ("wolf_chat", "whisper"))):
+        if not e.can_read(state, seat, r):
             continue
         row = {k: r[k] for k in ("day", "type", "seat", "text", "target", "reply_to", "round",
                                   "refs", "mentions", "campaign", "defense", "interrupt", "resume", "expression", "intensity",
@@ -230,7 +234,7 @@ def prompt(state, seat, phase, extra, models=None):
     seen = min(len(rows), mem.get("seen", 0))
     facts = {"第几天": state["day"], "存活": "".join(alive),
              "翻牌": {s: p["role_name"] for s, p in state["players"].items()
-                     if not p["alive"] or p.get("revealed")},
+                     if e.public_role(state, s)},
              "警长": state.get("sheriff"), "上警": state.get("election"), "平票": state.get("pk"),
              **public_record(state)}
     if state.get("pending_dawn") and phase != "hunter_shot":
@@ -262,6 +266,8 @@ def prompt(state, seat, phase, extra, models=None):
                 break
     if not mem.get("persona"):
         lines.append("首次建立个人档案，mind中填写persona和emotion。")
+    if phase in ("listen", "day_speech") and e.can_explode(state, seat):
+        lines.append("狼人可主动自爆。仅在决定公开身份、立即出局并结束白天时才填explode为true，否则省略。")
     if phase == "listen":
         if extra.get("catchup"):
             lines.append("补听刚才错过的事件，结合当前局面重新决定是否接话。")
@@ -284,7 +290,12 @@ def prompt(state, seat, phase, extra, models=None):
                      f"本轮为第{extra['round']}轮，共至多3轮，末位{extra['captain']}。")
     elif phase == "day_vote":
         lines.append(("选警长" if state.get("election") else "放逐") + "。密票target从"
-                     + "".join(e.vote_targets(state, seat)) + "中选一个或abstain。reason填一句简短公开投票理由，farewell可选出局遗言。")
+                     + "".join(e.vote_targets(state, seat)) + "中选一个或abstain。"
+                     + ("" if state.get("dark") else "reason填一句简短公开投票理由，farewell可选出局遗言。"))
+    elif phase == "direction":
+        lines.append("你是警长，选择从你身边顺时针cw或逆时针ccw发言，自己最后发言。")
+    elif phase == "farewell":
+        lines.append("你已出局。看清刚公布的结果，想留给大家什么话？speech填遗言，也可以pass为true。")
     elif phase == "signup":
         lines.append("是否上警，run填布尔值。")
     elif phase == "badge":
@@ -301,7 +312,9 @@ def prompt(state, seat, phase, extra, models=None):
                      "顶层note必填一句简短游戏决策依据（最多60字），包括为什么救、毒或本轮留药；"
                      "用当时已知信息，不写完整推理过程。赛后允许回看。")
     elif phase == "night":
-        targets = e.alive_seats(state, team="good") if role == "wolf" else e.seer_targets(state, seat)
+        targets = e.wolf_targets(state) if role == "wolf" else e.seer_targets(state, seat)
+        if role == "wolf" and state.get("dark"):
+            lines.append("允许自刀或刀队友。空刀填target为pass。")
         lines.append(("决定狼刀" if role == "wolf" else "查验") + "，target从" + "".join(targets) + "中选一。"
                      "顶层note必填一句简短游戏决策依据（最多60字），明确为何选该目标；"
                      "只写当时已知的游戏信息，不写完整推理过程。赛后允许回看。")
@@ -315,6 +328,8 @@ def prompt(state, seat, phase, extra, models=None):
         "day_speech": "speech（字符串）或pass（布尔值）",
         "whisper": "speech（字符串）或pass（布尔值）",
         "day_vote": "target（字符串）",
+        "direction": "direction（cw或ccw）",
+        "farewell": "speech（字符串）或pass（布尔值）",
         "signup": "run（布尔值，不加引号）",
         "badge": "target（字符串）",
         "hunter_shot": "target（字符串）",
@@ -397,7 +412,13 @@ def validate(state, seat, phase, data, extra, validate_rule):
             data = {**data, "target": vote}
     others = [s for s in e.alive_seats(state) if s != seat]
     patch = _patch(data.get("mind"), state["seats"])
-    if phase == "listen":
+    if phase in ("listen", "day_speech") and data.get("explode") is True and e.can_explode(state, seat):
+        move = {"explode": True}
+    elif phase == "direction":
+        if data.get("direction") not in ("cw", "ccw"):
+            return
+        move = {"direction": data["direction"]}
+    elif phase == "listen":
         event = state["log"][-1] if state["log"] else {}
         line = event.get("text", "") if event.get("type") == "speech" and not event.get("secret") else ""
         face = acting(data, others, line=line)
@@ -405,7 +426,7 @@ def validate(state, seat, phase, data, extra, validate_rule):
                 ("request" not in data and (patch or face))):
             return
         move = {"request": data.get("request") is True and extra["can_bid"] and e.free_interruption(state), **face}
-    elif phase in ("day_speech", "whisper"):
+    elif phase in ("day_speech", "whisper", "farewell"):
         speech = _string(data.get("speech"), 261)
         if data.get("pass") is True:
             speech = ""

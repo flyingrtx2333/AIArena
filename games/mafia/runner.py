@@ -19,7 +19,7 @@ from games.mafia.engine import (
     WIN_RULES,
     default_seats,
     free_interruption as interruption_enabled,
-    new_state,
+    standard,
     step_day_speech,
     step_day_vote,
     step_night,
@@ -226,10 +226,12 @@ class MafiaManager:
 
     def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE, *, free_interruption=False):
         seats = list(models.keys())
-        state = new_state(seed, seats=seats, max_days=max_days, win_rule=win_rule, free_interruption=free_interruption)
+        if win_rule != DEFAULT_RULE or free_interruption is not False:
+            raise ValueError("胜利条件固定为标准暗牌屠边，按顺序发言")
+        state = standard(seed, seats)
         forum.enable(state, models)
-        cfg = {"models": models, "max_days": int(max_days), "seats": seats, "win_rule": win_rule,
-               "double_save": state["double_save"], "free_interruption": free_interruption}
+        cfg = {"models": models, "dark": True, "max_days": 0, "seats": seats, "win_rule": state["win_rule"],
+               "double_save": state["double_save"], "free_interruption": False}
         now = int(time.time())
         cur = self.db.execute(
             "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,0,'','',?)",
@@ -325,7 +327,7 @@ class MafiaManager:
                 "recovering": bool(self.status["running"] and self.status.get("recovery")),
                 "recovery": self.status.get("recovery") if self.status["running"] else None,
                 "seat_counts": list(ROLE_ROSTERS),
-                "win_rules": WIN_RULES,
+                "win_rules": {DEFAULT_RULE: WIN_RULES[DEFAULT_RULE]},
                 "default_rule": DEFAULT_RULE,
                 "id": self.active_id(),
                 "matches": self._match_listing.read(self.db, self.listing),
@@ -421,9 +423,7 @@ class MafiaManager:
                     k = raw_models.get(s, "local")
                     models[s] = k
                 check_models(models)
-                max_days = int(body.get("max_days", 12 if count == 12 else 8))
-                max_days = max(4, min(15, max_days))
-                self.create(seed, models, max_days=max_days, win_rule=body.get("win_rule", DEFAULT_RULE),
+                self.create(seed, models, win_rule=body.get("win_rule", DEFAULT_RULE),
                             free_interruption=body.get("free_interruption", False))
                 self.status.update(running=True, single=False, error="", streams={}, live_speeches=[])
             elif action in ("play", "resume", "step"):

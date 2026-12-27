@@ -17,11 +17,16 @@ paced = {"day_speech", "listen"}
 
 
 def lineup(size, config=None):
-    return e.public_lineup(e.role_cards(size, config))
+    deck = e.public_lineup(e.role_cards(size, config))
+    if not deck["specials"]:
+        raise ValueError("标准暗牌屠边局至少需要 1 名神职")
+    return deck
 
 
 def begin(seats, *, lineup=None, free_interruption=False):
-    return e.new_state(secrets.randbits(128), seats, lineup=lineup, free_interruption=free_interruption)
+    if free_interruption is not False:
+        raise ValueError("标准暗牌局按顺序发言")
+    return e.standard(secrets.randbits(128), seats, lineup=lineup)
 
 
 def _night(state, answers):
@@ -74,6 +79,9 @@ def pending(state, answers):
     phase = state["phase"]
     if state.get("lost"):
         return {} if "badge" in answers else {"badge": (state["lost"], "badge", {})}
+    if phase in ("farewell", "direction"):
+        actor = state["last_words"][0] if phase == "farewell" else state["sheriff"]
+        return {} if actor in answers else {actor: (actor, phase, {})}
     if state.get("_agency"):
         active = forum.pending(state, answers)
         if active is not None:
@@ -121,6 +129,8 @@ def night_stage(state, tasks, seat):
     brain = state.get("_agency", {})
     if state.get("lost") or brain.get("hear"):
         return "dusk"
+    if state.get("dark"):
+        return "dusk"
     # Keep the entire private discussion (including the gap between waves)
     # and the final target in one phase. A seer can act in parallel.
     if brain and not brain.get("agreed") and len(ai.wolf_order(state)) > 1:
@@ -144,6 +154,11 @@ def prompt(state, task):
     def options(seats):
         return {s: s + " 号" for s in seats}
 
+    if kind == "farewell":
+        return {"title": "出局遗言", "choices": {"done": "结束遗言"},
+                "text": "说完遗言或留空跳过", "limit": 260}
+    if kind == "direction":
+        return {"title": "警长决定发言顺序", "choices": {"cw": "顺时针", "ccw": "逆时针"}}
     if kind == "listen":
         return {"title": "要接话吗？", "choices": {"skip": "旁听", "bid": "申请发言"}}
     if kind == "whisper":
@@ -155,7 +170,9 @@ def prompt(state, task):
         choices = {"done": "说完了"}
         if e.free_interruption(state):
             choices["more"] = "还想继续"
-        return {"title": label[extra["floor"]], "choices": choices,
+        title = ("平票辩护" if state.get("pk") else "竞选发言" if state.get("election")
+                 else label[extra["floor"]])
+        return {"title": title, "choices": choices,
                 "text": "公开发言，留空放弃", "limit": 260}
     if kind == "day_speech":
         duel = state.get("duel")
@@ -178,8 +195,7 @@ def prompt(state, task):
         return {
             "title": "选举警长" if state.get("election") else "放逐投票",
             "choices": options(e.vote_targets(state, seat)) | {"abstain": "弃票"},
-            "text": "公开理由（选填）",
-            "limit": 60,
+            **({} if state.get("dark") else {"text": "公开理由（选填）", "limit": 60}),
         }
     if kind == "signup":
         return {"title": "是否竞选警长？", "choices": {"yes": "上警", "no": "不上警"}}
@@ -205,8 +221,11 @@ def prompt(state, task):
             "title": "查验一人的阵营",
             "choices": options(e.seer_targets(state, seat)),
         }
-    if role == "wolf" and state.get("_agency"):
-        return {"title": "决定今晚的目标", "choices": options(e.alive_seats(state, team="good")),
+    if role == "wolf" and (state.get("dark") or state.get("_agency")):
+        choices = options(e.wolf_targets(state))
+        if state.get("dark"):
+            choices["pass"] = "空刀"
+        return {"title": "决定今晚的目标", "choices": choices,
                 "text": "狼队密语（选填）", "limit": 60}
     if role == "wolf":
         proposals = list(extra.get("proposals", {}).values())
@@ -244,6 +263,12 @@ def prompt(state, task):
 
 def human(state, task, choice, text):
     seat, kind, extra = task
+    if kind == "direction":
+        return {"direction": choice}
+    if kind == "farewell":
+        return {"speech": text}
+    if kind == "night" and choice == "pass" and state["players"][seat]["role"] == "wolf":
+        return {"target": "pass", "note": text}
     if kind == "listen":
         return {"request": choice == "bid" and extra["can_bid"] and e.free_interruption(state)}
     if kind in ("whisper", "day_speech") and state.get("_agency"):
@@ -253,7 +278,7 @@ def human(state, task, choice, text):
     if kind == "signup":
         return {"run": choice == "yes"}
     if kind == "day_vote":
-        return {"target": choice, "reason": text}
+        return {"target": choice} if state.get("dark") else {"target": choice, "reason": text}
     if kind == "night" and state["players"][seat]["role"] == "wolf" and (extra.get("proposal") or extra.get("proposals")):
         for prefix, code in (("我悍跳", "跳"), ("我冲锋", "冲"), ("我潜伏", "藏"), ("卖我", "卖")):
             if text.startswith(prefix):
@@ -422,6 +447,16 @@ def bot(state, task, models, *, can_retry=None):
 
 def resolve(state, answers, *, events_out=None):
     active = state.get("_agency")
+    explosions = [s for s in state["seats"] if answers.get(s, {}).get("explode") and e.can_explode(state, s)]
+    if explosions:
+        events = []
+        e.explode(state, explosions[0], events)
+        for event in events:
+            if event["type"] == "badge_lost" and not state["result"]:
+                state["lost"] = event["seat"]
+        if events_out is not None:
+            events_out.extend(events)
+        return state
     if active:
         if forum.handle(state, answers):
             return state
@@ -443,8 +478,18 @@ def resolve(state, answers, *, events_out=None):
         )
         if events_out is not None:
             events_out.extend(badge_events[1:])
+        if state.get("dark") and state["phase"] == "day_speech" and state["sheriff"]:
+            state["phase"] = "direction"
         return state
     phase = state["phase"]
+    if phase == "farewell":
+        e.step_words(state, answers[state["last_words"][0]]["speech"])
+        return state
+    if phase == "direction":
+        direction = answers[state["sheriff"]]["direction"]
+        state.update(direction=direction, phase="day_speech", turn=state["turn"] + 1)
+        e._append_log(state, "system", "警长选择" + ("顺时针" if direction == "cw" else "逆时针") + "发言。")
+        return state
     if phase in ("night", "dawn"):
         actions = _night(state, answers)[0] if phase == "night" else {}
         if "shot" in answers:
@@ -500,29 +545,24 @@ def view(state, seat, *, replay=False):
         visible = (
             over
             or s == seat
-            or p.get("revealed")
-            or not p["alive"]
+            or e.public_role(state, s)
             or me["role"] == p["role"] == "wolf"
         )
         players[s] = {"alive": p["alive"]}
         if visible:
             players[s].update(role=p["role"], role_name=p["role_name"], team=p["team"])
+        if p.get("revealed"):
+            players[s]["revealed"] = True
         if not p["alive"]:
+            cause = p["death_cause"]
+            if state.get("dark") and not over and cause in ("狼刀", "毒杀"):
+                cause = "夜间出局"
             players[s].update(
-                cause=p["death_cause"],
-                death_cause=p["death_cause"],
+                cause=cause,
+                death_cause=cause,
                 death_turn=p["death_turn"],
                 death_day=p["death_day"],
             )
-
-    def visible_entry(row):
-        if not row["secret"] or row["seat"] == seat:
-            return True
-        return (
-            me["role"] == "wolf"
-            and row["type"] in ("wolf_chat", "whisper")
-            and (me["alive"] or row["turn"] <= me["death_turn"])
-        )
 
     stage = state["phase"]
     brain = state.get("_agency")
@@ -530,6 +570,8 @@ def view(state, seat, *, replay=False):
     if stage == "day_speech" and not replay:
         current = ("" if brain and brain.get("hear") else
                    forum.next_speaker(state)[0] if brain else ai.speech_order(state)[0])
+    if stage == "farewell" and state.get("last_words"):
+        current = state["last_words"][0]
     label = e.PHASE_LABELS[stage]
     if state.get("lost"):
         label = "移交警徽"
@@ -540,6 +582,7 @@ def view(state, seat, *, replay=False):
     elif state.get("election"):
         label = "竞选发言" if stage == "day_speech" else "警长投票"
     return {
+        "dark": bool(state.get("dark")),
         "win_rule": e.win_rule(state),
         "free_interruption": e.free_interruption(state),
         "max_days": state["max_days"],
@@ -561,6 +604,6 @@ def view(state, seat, *, replay=False):
         "speaker": current if not state.get("lost") else "",
         "autonomous": bool(brain),
         "notebooks": player.archive(state),
-        "log": [r for r in state["log"] if visible_entry(r)],
+        "log": [r for r in state["log"] if e.can_read(state, seat, r)],
         "potions": state["witch_potions"] if me["role"] == "witch" else None,
     }

@@ -34,9 +34,9 @@ const strengths = {
 export function perspective({state, names, rows, privateFor, me}, seat) {
   const player = state.players[seat]
   // A player room sends a seat-scoped projection. Only the local seat has a
-  // private notebook. A dead player and a revealed fool are public facts.
+  // private notebook. Death alone does not reveal a card in a dark game.
   const personal = privateFor === 'all' || privateFor === seat
-  const visible = personal || !player.alive || player.revealed || (me && player.role_name)
+  const visible = personal || (!state.dark && !player.alive) || player.revealed || (me && player.role_name)
   const role = visible ? player.role : ''
   const wolf = personal && role === 'wolf'
   const name = s => names[s] || s
@@ -44,7 +44,8 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
   const face = performanceOf(rows.findLast(row=>!row.secret),seat,names)
   if (face) facts.push(['现场表情',face])
   let link
-  const status = !player.alive ? player.death_cause || player.cause || '已出局'
+  const cause = player.death_cause || player.cause
+  const status = !player.alive ? (state.dark && privateFor !== 'all' && ['狼刀','毒杀'].includes(cause) ? '夜间出局' : cause || '已出局')
     : state.sheriff === seat ? '警长' : player.revealed ? '已翻牌' : '存活'
   if (wolf) {
     for (const [s,p] of Object.entries(state.players)) {
@@ -136,7 +137,7 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
     }
   }
   if (state.sheriff && state.sheriff !== seat) facts.push(['警长',name(state.sheriff)])
-  const revealed = Object.entries(state.players).filter(([s,p])=>s!==seat && (!p.alive || p.revealed) && p.role_name)
+  const revealed = Object.entries(state.players).filter(([s,p])=>s!==seat && ((!state.dark && !p.alive) || p.revealed) && p.role_name)
   if (revealed.length) facts.push(['公开身份',revealed.map(([s,p])=>name(s)+' · '+p.role_name).join('、')])
   if (state.election?.length) facts.push(['上警',state.election.map(name).join('、')])
   else if (state.pk?.length) facts.push(['平票',state.pk.map(name).join('、')])

@@ -6,7 +6,7 @@ def enable(state, models, members=None):
     if members is None or "_cast" not in state:
         humans = {s: p["name"] for s, p in (members or {}).items()}
         state["_cast"] = identity.cast(state["seats"], models, humans)
-    if any("|" in key for key in models.values()):
+    if state.get("dark") or any("|" in key for key in models.values()):
         brain = state.setdefault("_agency", {"minds": {}, "history": {}})
         if members is not None:
             brain["humans"] = list(members)
@@ -295,7 +295,7 @@ def after_rules(state, previous):
     brain = state["_agency"]
     brain.pop("agreed", None)
     brain.pop("round", None)
-    if state["result"]:
+    if state["result"] or state["phase"] in ("farewell", "direction"):
         return
     # Batch public settlement events. No listening across the hidden first
     # night of an election. A ballot itself remains fully simultaneous.

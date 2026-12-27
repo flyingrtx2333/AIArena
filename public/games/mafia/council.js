@@ -22,7 +22,7 @@ const animate = createAnimatedSeats(table)
 export const colors = { A:'#9ccfff', B:'#ff9689', C:'#cdb0ff', D:'#79e0b9', E:'#f4c16c', F:'#a6acf9', G:'#fdb6d6', H:'#83dfeb',
   I:'#ffba79', J:'#bbde82', K:'#d798ff', L:'#e6d493' }
 const keys = Object.keys(colors)
-const labels = { night:'黑夜行动', signup:'上警报名', dawn:'公布昨夜结果', day_speech:'白天发言', day_vote:'放逐投票', done:'终局' }
+const labels = { farewell:'出局遗言', direction:'警长决定发言顺序', night:'黑夜行动', signup:'上警报名', dawn:'公布昨夜结果', day_speech:'白天发言', day_vote:'放逐投票', done:'终局' }
 const change = (node, html) => { if (node.innerHTML !== html) node.innerHTML = html }
 const marker = seat => `<i class="seat-dot" style="--ink:${colors[seat]}" aria-hidden="true"></i>`
 let layout, pane = 'log', secrets = true, lastLog, lastMatch, guesses = new Set()
@@ -35,10 +35,13 @@ function identity(v, seat) {
   const logo = key === 'local' ? '' : modelLogoSvg(shortModelName(key.split('|').pop()))
   return logo + esc(seatName(v,seat))
 }
+function cause(v,p) {
+  return v.state.dark && !v.reveal && ['狼刀','毒杀'].includes(p.death_cause) ? '夜间出局' : p.death_cause
+}
 function role(v, seat) {
   const p = v.state.players[seat]
   if (v.people) return p.role_name || '未知'
-  return v.reveal || !p.alive || p.revealed ? p.role_name : '未知'
+  return v.reveal || (!v.state.dark && !p.alive) || p.revealed ? p.role_name : '未知'
 }
 const wolfCount = state => state.seats.filter(s => state.players[s].team === 'wolf').length
 function pos(index, n) {
@@ -138,7 +141,7 @@ function stage(v,feature) {
     : speech?.autonomous && speech.reply_to ? '现场回应' : speech?.reply_to || pendingReply ? '当面对质' : phase === 'night' ? labels.night : t.election
     ? (phase === 'day_vote' ? (pk.length ? '警长复投' : '警长投票') : (pk.length ? '警长加赛' : '竞选发言'))
     : pk.length ? (phase === 'day_vote' ? '加赛复投' : '平票辩护') : labels[phase]
-  const symbol = t.election ? 'crown' : ({ night:'moon',signup:'crown',dawn:'sun',day_speech:'sun',day_vote:'dagger',done:'crown' })[phase]
+  const symbol = t.election ? 'crown' : ({ farewell:'sun',direction:'crown',night:'moon',signup:'crown',dawn:'sun',day_speech:'sun',day_vote:'dagger',done:'crown' })[phase]
   el('council-stage').dataset.phase = phase
   const board = el('council-table'), title = el('action-caption')
   title.hidden = !action
@@ -224,7 +227,7 @@ function stage(v,feature) {
       casting(s) && 'casting',struck(s) && 'struck'].filter(Boolean).join(' ')
     node.querySelector('.badge').hidden = t.sheriff !== s
     tag.textContent = p.revealed && p.alive ? '愚者 · 无票' : role(v,s)
-    tag.className = 'role-badge ' + (reveal || !p.alive || p.revealed ? p.role : 'fog')
+    tag.className = 'role-badge ' + (reveal || (!t.dark && !p.alive) || p.revealed ? p.role : 'fog')
     if (v.people) {
       const person = v.people[s]
       node.classList.toggle('mine',s===v.me)
@@ -238,7 +241,7 @@ function stage(v,feature) {
     const repair = data.recovery?.seat === s && (v.people ? v.owner : v.live && !data.spectator && data.recovery.ticket)
     node.toggleAttribute('data-replace', !!repair)
     node.setAttribute('aria-label',seatName(v,s)+' · '+label+(repair ? ' · 换模型' : thinking ? ' · 思考中' : ''))
-    node.querySelector('.stamp').textContent = repair ? '换模型' : !p.alive ? p.death_cause : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : thinking ? '思考中' : accused ? '被怀疑'
+    node.querySelector('.stamp').textContent = repair ? '换模型' : !p.alive ? cause(v,p) : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : thinking ? '思考中' : accused ? '被怀疑'
       : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : ''
     const name = portrait(s,i)
     if (talking && name && !v.people?.[s].photo) canvas.hidden = false
@@ -328,7 +331,7 @@ function feed(v,rows) {
     return pot + t.seats.map(s => {
       const p = t.players[s]
       const action = records(v,s)[0]
-      const note = !p.alive ? p.death_cause : v.reveal && v.live && v.data.acting?.includes(s) ? '正在决策…'
+      const note = !p.alive ? cause(v,p) : v.reveal && v.live && v.data.acting?.includes(s) ? '正在决策…'
         : action ? (action.failed ? '请求失败 · ' : '') + decision(v,action,p) : v.reveal ? '存活' : guesses.has(s) ? '猜测为狼人' : '未标记'
       return `<button class="entry persona" data-seat="${s}"${v.recorded ? ' data-records aria-label="查看决策记录"' : ''}>${marker(s)}<span><strong>${identity(v,s)} · ${role(v,s)}</strong><span>${esc(note)}</span></span>${icon('next')}</button>`
     }).join('')
@@ -530,6 +533,7 @@ export function council(getView, swap, report, refresh) {
     const rule = winRules[t.win_rule] || winRules.parity
     const deck = t.lineup || defaultLineup(t.seats.length)
     const night = [
+      t.dark && '狼人可自刀、刀队友或空刀。天亮只公布出局名单，不公布死因。',
       deck.wolves === 1 ? '狼人独自选择目标。' : t.autonomous ? '狼队最多密议三轮，每晚轮换一人决定目标。' : '狼人提出刀人目标，轮流拍板。',
       deck.specials.includes('seer') && (t.win_rule ? '预言家查验一名没验过的玩家。' : '预言家查验一人。'),
       deck.specials.includes('witch') && ('女巫有解药和毒药各一瓶，通常每夜用一瓶，不能自毒。' + (t.double_save ? '仅首夜被刀时可同时消耗两瓶药自救。' : '不能自救。')),
@@ -541,10 +545,10 @@ export function council(getView, swap, report, refresh) {
       <h4>${t.seats.length} 人局 · ${rule.name}</h4><p>${lineup(t.seats.length, deck)}。${rule.goal}本轮结算后，若狼人全部出局，优先判好人胜。</p>
       <h4>夜间行动</h4><p>${night}</p>
       ${t.seats.length === 12 ? `<h4>警长竞选</h4><p>首夜之后先竞选，再公布死讯。上警者发言，警下投票。仅一人上警则直接当选。平票加赛一次，仍平票、无有效票、全员或无人上警时无警长。</p>
-      <p>警长在常规发言中最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>` : ''}
+      <p>警长${t.dark ? '选择发言方向并' : '在常规发言中'}最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>` : ''}
       ${deck.specials.includes('fool') ? `<h4>愚者翻牌</h4><p>愚者被放逐时自动翻牌，仍计入存活神职，可发言，不能投票或再被放逐。${t.seats.length === 12 ? '若持有警徽则警徽作废。' : ''}狼刀${deck.specials.includes('witch') ? '和毒药' : ''}仍然有效。</p>` : ''}
-      <h4>白天议会</h4><p>${t.free_interruption === false ? '出局翻牌。每人按顺序发言一次，可放弃；AI 每次旁听仍更新判断和记忆，但不能插话或续言。全员发言后同时投票。' : t.autonomous ? '出局翻牌。每人保留常规发言，可放弃，也可在别人说完一句后申请插话。每轮插话和续言的总次数不超过该轮可发言人数。讨论结束后同时投票。' : '出局翻牌。依次发言后，已发过言又遭查杀、对跳或点名质疑的人可当面回应。每天最多追加一次回应，随后投票放逐。'}</p>
-      <p>最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。第 ${t.max_days} 天投票结束仍未分胜负则平局。</p>
+      <h4>白天议会</h4><p>${t.dark ? '标准暗牌。出局不翻牌，公开技能除外。首夜出局和白天被放逐者可留遗言。每人按顺序发言一次，可以过。狼人可在发言阶段自爆，立即结束讨论。全员发言后同时投票，仅公开票型。' : t.free_interruption === false ? '出局翻牌。每人按顺序发言一次，可放弃；AI 每次旁听仍更新判断和记忆，但不能插话或续言。全员发言后同时投票。' : t.autonomous ? '出局翻牌。每人保留常规发言，可放弃，也可在别人说完一句后申请插话。每轮插话和续言的总次数不超过该轮可发言人数。讨论结束后同时投票。' : '出局翻牌。依次发言后，已发过言又遭查杀、对跳或点名质疑的人可当面回应。每天最多追加一次回应，随后投票放逐。'}</p>
+      <p>最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。${t.max_days ? '第 ' + t.max_days + ' 天投票结束仍未分胜负则平局。' : ''}</p>
       ${getView().people ? '' : `<h4>观战与竞猜</h4><p>点角色查看决策，暂停并回到最新阶段后可换模型。切换迷雾视角，最多标记 ${wolfCount(t)} 名角色猜狼，终局揭晓。</p>`}</section>`
     el('thought-modal').hidden = false
     el('thought-body').scrollTop = 0

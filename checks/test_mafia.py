@@ -679,9 +679,12 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
                     bad = {"action": "new", "models": {"C": "removed|unavailable"}}
                     with self.assertRaisesRegex(ValueError, "unavailable 的模型不可用"):
                         mgr.control(bad)
-                    mgr.control({"action": "new", "count": 8, "win_rule":"city"})
-                    self.assertEqual(mgr.match_info(mgr.active_id())["config"]["win_rule"], "city")
-                    self.assertEqual(mgr.frame(mgr.active_id(),0)["state"]["win_rule"], "city")
+                    for alt in ({"win_rule":"city"}, {"win_rule":"parity"}, {"free_interruption":True}):
+                        with self.assertRaisesRegex(ValueError, "标准暗牌"):
+                            mgr.control({"action": "new", "count": 8, **alt})
+                    mgr.control({"action": "new", "count": 8})
+                    self.assertTrue(mgr.match_info(mgr.active_id())["config"]["dark"])
+                    self.assertEqual(mgr.frame(mgr.active_id(),0)["state"]["win_rule"], "edge")
                     self.assertTrue(mgr.status["running"])
                     mgr.control({"action": "pause"})
                     old_id = mgr.active_id()
