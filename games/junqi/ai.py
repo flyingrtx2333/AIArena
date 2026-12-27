@@ -4,8 +4,8 @@ import re
 import time
 
 import connections
+from games.junqi import analysis, memory, orders, table, tools
 from games.junqi import engine as g
-from games.junqi import memory, orders, table, tools
 from games.junqi.banter import (
     conversation,
     public_quip,  # noqa: F401 - public API for existing room and replay clients
@@ -22,7 +22,7 @@ def menu_for(view):
 
 
 def best_move(state):
-    return Position(g.command_view(state, state["active"])).best()
+    return Position(memory.project(state, state["active"], "local")).best()
 
 
 def quip_cue(view, speak, moment=None):
@@ -33,17 +33,29 @@ def quip_cue(view, speak, moment=None):
 def settings_for(model, *, correction=False):
     platform, name = model.split("|", 1)
     opts = connections.settings(platform, name)
-    # WorkBuddy HY can use the whole completion on reasoning even when
-    # asked for a single digit. Keep the user's explicit preferences intact.
-    route, _, family = name.partition(":")
-    if (
-        platform == "flyingrtx"
-        and opts["mode"] == "auto"
-        and opts.get("effort", "low") == "low"
-        and (correction or (route.startswith("workbuddy_") and family == "hy4.1-flash"))
+    if opts["mode"] != "auto" or connections.is_lan(platform):
+        return opts
+    family = name.split(":")[-1].removeprefix("models/")
+    if not family.startswith(
+        ("gpt-6", "gemini-3", "deepseek-v4", "hy4.1", "bytedance-seed/seed-2")
     ):
-        return dict(opts, mode="off")
-    return opts
+        return opts
+    # Preserve manual choices. Only one bounded, lighter format-repair attempt.
+    effort = opts.get("effort", "low")
+    if effort == "low" and not correction:
+        effort = "medium"
+    mode = "on" if family.startswith("bytedance-seed/seed-2") else "auto"
+    if (
+        correction
+        and model.startswith("flyingrtx|workbuddy_")
+        and (family == "hy4.1-flash" or family.startswith("deepseek-v4"))
+        and effort == "low"
+    ):
+        mode = "off"
+    budget = opts["budget"]
+    if budget == 4096:
+        budget = 16384 if family.startswith(("deepseek-v4", "hy4.1")) else 8192
+    return dict(opts, mode=mode, effort=effort, budget=budget)
 
 
 def effort_for(model, opts=None):
@@ -52,6 +64,42 @@ def effort_for(model, opts=None):
     provider, name = model.split("|", 1)
     opts = opts or settings_for(model)
     return connections.reasoning_level(provider, name, opts)
+
+
+def turn_settings(model, pos, correction):
+    opts = settings_for(model, correction=correction)
+    # WorkBuddy Flash can spend three minutes enumerating quiet rail moves.
+    # Still reason on routine turns. Keep the full budget, and restore medium
+    # for flag races, defensive emergencies and pivotal mine decisions.
+    if not (
+        model.startswith("flyingrtx|workbuddy_")
+        and ":deepseek-v4" in model
+        and opts["mode"] == "auto"
+        and opts["effort"] == "medium"
+        and not correction
+    ):
+        return opts
+    if (
+        pos.intruders
+        or pos.ally_intruders
+        or pos.raiders
+        or pos.retake
+        or pos.ally_gates
+        or pos.blocked_pairs
+        or any(len(line) == 5 and line[-1] for line in analysis.gates(pos))
+    ):
+        return opts
+    if any(
+        b in pos.targets
+        or b in pos.gates
+        or (
+            "地雷" in pos.enemy.get(b, ())
+            and pos.board[a][1:] in ("工兵", "司令", "军长", "师长")
+        )
+        for a, b in pos.scores
+    ):
+        return opts
+    return dict(opts, effort="low")
 
 
 def public_tactic(comment, dst):
@@ -197,10 +245,30 @@ def consult(position, menu, command, messages, row):
     review = None
     if type(move) is int and 1 <= move <= len(menu):
         review = tools.risk_check(position, menu, list(menu)[move - 1])
+        row["draft"] = move
+        dst = list(menu.values())[move - 1][1]
+        if (
+            dst in position.targets
+            and dst not in position.confirmed
+            and "speech" in command
+            and not all(isinstance(command.get(k), dict) for k in ("hit", "miss"))
+        ):
+            review = {
+                **(review or {"暂选": [move]}),
+                "核对": "试暗旗后不能撤出。保留选择时分别用hit和miss写夺旗、扑空的表情与反应。",
+            }
+        if not orders.matches(command, position.view["routes"][move - 1]):
+            review = {
+                **(review or {"暂选": [move]}),
+                "核对": "编号与棋子或起终点不一致，重新选择并核实route。",
+                "该编号实际走法": position.view["routes"][move - 1],
+            }
     if not replies and not review:
         return None
     row["tools"] = [q.split()[0] for q, answer in replies if answer != "参数无效"]
+    row["evidence"] = [[q, answer] for q, answer in replies if answer != "参数无效"]
     if review:
+        row["review"] = review.get("核对") or review.get("风险", "攻防比较")
         row["tools"].append("复核")
     return tools.finish(messages, replies, review)
 
@@ -224,7 +292,14 @@ def board_caption(src, dst, pos):
 
 
 def decide_turn(
-    state, config, publish=None, on_done=None, *, banter=False, correction=False
+    state,
+    config,
+    publish=None,
+    on_done=None,
+    *,
+    banter=False,
+    correction=False,
+    on_effort=None,
 ):
     start = time.monotonic()
     seat = state["active"]
@@ -238,6 +313,8 @@ def decide_turn(
     view["coded"] = model.startswith("openrouter|bytedance-seed/seed-2.0-mini")
     position = Position(view)
     menu = position.menu()
+    view["advisor"] = model != "local" and len(menu) > 1
+    view["routes"] = [orders.binding(position.board, m) for m in menu.values()]
     src, dst, note = next(iter(menu.values()))
     row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
@@ -254,46 +331,13 @@ def decide_turn(
         platform, name = model.split("|", 1)
         record_usage(row, {})
         try:
-            opts = settings_for(model, correction=correction)
-            # This route can spend the entire default budget enumerating
-            # quiet rail shuffles. Use the computed lines directly in auto
-            # mode, retaining deliberation for flag races and explicit settings.
-            if (
-                opts["mode"] == "auto"
-                and opts.get("effort") == "low"
-                and (
-                    (
-                        platform == "flyingrtx"
-                        and name.startswith("dashscope:deepseek-v4.1-flash-")
-                    )
-                    or (
-                        platform == "openrouter"
-                        and name.startswith("bytedance-seed/seed-2.0-mini")
-                        and (
-                            correction
-                            or not (
-                                position.intruders
-                                or position.ally_intruders
-                                or any(
-                                    dst in position.targets
-                                    for _, dst, _ in menu.values()
-                                )
-                                or position.raiders
-                            )
-                        )
-                    )
-                    or (
-                        platform == "flyingrtx"
-                        and name.startswith("volcengine_ark:deepseek-v4-1-flash-")
-                        and (
-                            correction
-                            or (position.blocked_pairs and position.can_redeploy())
-                        )
-                    )
-                )
-            ):
-                opts = dict(opts, mode="off")
+            opts = turn_settings(model, position, correction)
             effort = effort_for(model, opts)
+            view["by_piece"] = (
+                model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in model
+            )
+            if on_effort:
+                on_effort(seat, effort)
             budget = opts["budget"]
             context = table.context(view) if banter and not correction else None
             probes = {
@@ -311,6 +355,7 @@ def decide_turn(
                 grouped=True,
             )
             token = connections.token_for(platform, "")
+            attempts = []
             for attempt in range(2):
 
                 def preview(_text, attempt=attempt):
@@ -318,6 +363,7 @@ def decide_turn(
                         _text = "正在核对推演…" if attempt else "正在研判局面…"
                     publish(seat, _text)
 
+                sent = time.monotonic()
                 text, usage = connections.chat(
                     platform,
                     token,
@@ -330,6 +376,7 @@ def decide_turn(
                     **orders.format_for(
                         platform,
                         count=len(menu),
+                        routes=view["routes"],
                         speech=bool(context),
                         recipients=[view["names"][s] for s in g.SEATS if s != seat],
                         probe=bool(probes),
@@ -338,6 +385,17 @@ def decide_turn(
                     ),
                 )
                 accumulate(row, usage)
+                attempts.append(
+                    {
+                        "effort": effort,
+                        "input": usage.get("prompt_tokens"),
+                        "output": usage.get("completion_tokens"),
+                        "reasoning": (usage.get("completion_tokens_details") or {}).get(
+                            "reasoning_tokens"
+                        ),
+                        "seconds": round(time.monotonic() - sent, 2),
+                    }
+                )
                 text = text if isinstance(text, str) else ""
                 row["response"] = text
                 if usage.get("_finish") in ("length", "max_tokens"):
@@ -351,6 +409,8 @@ def decide_turn(
                         and re.fullmatch(r"M[1-9][0-9]{0,3}", command["move"])
                     ):
                         command["move"] = int(command["move"][1:])
+                    if command:
+                        tools.discard_tool_echoes(command, view["routes"])
                     if command and command.get("ask") and (attempt or correction):
                         raise ValueError("超过查询轮数")
                     if command and not attempt and not correction:
@@ -362,6 +422,23 @@ def decide_turn(
                         text, menu, command=command
                     )
                     command = command or {}
+                    number = list(menu).index(key) + 1
+                    if not orders.matches(command, view["routes"][number - 1]):
+                        raise ValueError("棋子与行动不符")
+                    row["audit"] = {
+                        "version": 2,
+                        "chosen": number,
+                        "route": view["routes"][number - 1],
+                        "draft": row.get("draft"),
+                        "review": row.get("review"),
+                        "queries": row.get("tools", []),
+                        "answers": row.get("evidence", []),
+                        "attempts": attempts,
+                        "target": position.enemy.get(menu[key][1], ()),
+                        "alerts": analysis.alerts(position, *menu[key][:2]),
+                        "effort": effort,
+                        "budget": budget,
+                    }
                 except ValueError:
                     row["failure_kind"] = "invalid" if text.strip() else "empty"
                     raise
@@ -400,6 +477,15 @@ def decide_turn(
         row["response"] = str(
             next(i for i, move in enumerate(menu.values(), 1) if move[:2] == (src, dst))
         )
+    if row["forced"] and model != "local":
+        row["audit"] = {
+            "version": 2,
+            "chosen": 1,
+            "route": view["routes"][0],
+            "effort": "forced",
+            "attempts": [],
+            "alerts": [],
+        }
     if model == "local" and banter and not correction and dst in position.targets:
         row["probe"] = table.probe_reactions(view, home(dst), speak)
     elif model == "local" and moment:

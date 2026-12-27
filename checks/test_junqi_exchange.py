@@ -587,7 +587,7 @@ class Exchange(unittest.TestCase):
         cfg = {"models": dict(MODELS, A="flyingrtx|dashscope:deepseek-v4.1-flash-1214")}
         self.chat.return_value = ('{"move":1}', {})
         for mode, effort, expected in [
-            ("auto", "low", "off"),
+            ("auto", "low", "auto"),
             ("auto", "high", "auto"),
             ("on", "low", "on"),
         ]:

@@ -4,13 +4,33 @@ import json
 from collections import deque
 from heapq import heappop, heappush
 
+from games.junqi import analysis
 from games.junqi import engine as g
 from games.junqi.tactics import possible
 
 HELP = (
-    "通常ask填[]。仅难分胜负时可先查一轮，ask最多3条字符串，move暂选。格式：比较 2 5（按编号推演反吃接应）、"
-    "棋子 35（格号履历）、路线 3 57、威胁 27、回忆 12（起始步）。"
+    '复杂交战可先查一轮。工具名不是JSON字段，仅写入ask数组，例如"ask":["比较 2 5"]。最多3条，move暂选。无需查填[]。可查比较 2 5（按编号推演反吃接应）、'
+    "棋子 35（格号履历）、路线 3 57、威胁 27、回忆 12（起始步）、试算 1 3（两走法对照）、拆雷 55（目标格）。"
 )
+
+
+def discard_tool_echoes(command, routes):
+    """Some text gateways copy the tool legend as extra response keys.
+
+    Only ignore inert labels after checking both parts of the order. Never
+    translate free-form commentary into a command or an extra tool invocation.
+    """
+    n = command.get("move")
+    if (
+        type(n) is not int
+        or not 1 <= n <= len(routes)
+        or command.get("route") != routes[n - 1]
+        or command.get("ask") != []
+    ):
+        return
+    for name in ("比较", "棋子", "路线", "威胁", "回忆", "试算", "拆雷"):
+        if isinstance(command.get(name), str):
+            del command[name]
 
 
 def risk_check(pos, menu, chosen):
@@ -19,6 +39,12 @@ def risk_check(pos, menu, chosen):
     actual = pos.intruders | pos.ally_intruders
     probing = dst in pos.targets
     if dst in pos.confirmed:
+        return None
+    if (
+        not actual
+        and analysis.flag_window(pos, src, dst)
+        and not any(b in pos.confirmed for _, b, _ in menu.values())
+    ):
         return None
     if (
         dst in actual
@@ -41,6 +67,8 @@ def risk_check(pos, menu, chosen):
             reason = "必能清除已贴旗的敌子"
         elif actual:
             continue
+        elif analysis.flag_window(pos, a, b) and not probing:
+            reason = f"{rank}确定能贴明旗，接下来可夺旗。仍要检查敌方反击，但不能把疑炸当成必炸"
         elif probing:
             if (
                 b != dst
@@ -90,13 +118,63 @@ def risk_check(pos, menu, chosen):
         else:
             continue
         facts.append([number, a + 1, b + 1, reason])
-    if not facts:
+    alerts = analysis.alerts(pos, src, dst)
+    reinforce = False
+    if not actual and not probing:
+        covers = analysis.reinforce(
+            pos, {m[:2]: i for i, m in enumerate(menu.values(), 1)}
+        )
+        for source, flag, entry, n, rank, a, b, improved in covers:
+            if (
+                dst == entry - 1
+                or (src, dst) == (a - 1, b - 1)
+                or (src, dst) in pos.guards
+            ):
+                continue
+            if dst == source - 1 and all(
+                g.duel(pos.board[src][1:], r) >= 0 for r in pos.enemy[dst]
+            ):
+                continue
+            reinforce = True
+            alerts.append(
+                f"若{source}进{entry}贴旗{flag}，原守子未必打得过。下轮才调兵可能来不及"
+            )
+            facts.append([n, a, b, f"{rank}可提前接应，多挡{'/'.join(improved)}"])
+    if alerts and not reinforce:
+        alternatives = sorted(
+            (
+                (pos.scores[a, b], i, a, b)
+                for i, (a, b, _) in enumerate(menu.values(), 1)
+                if (a, b) != (src, dst) and not analysis.alerts(pos, a, b)
+            ),
+            reverse=True,
+        )
+        for _, i, a, b in alternatives[:3]:
+            facts.append([i, a + 1, b + 1, pos.board[a][1:] + pos.notes[a, b]])
+    if not facts and not alerts:
         return None
+    tempo = any(a.startswith("连续占自家营") for a in alerts)
+    loss = ""
+    if "末名工兵试非雷" in alerts:
+        loss = f"{dst + 1}绝非地雷也不是旗。无论对方是谁，{src + 1}的最后工兵都会从盘上消失，本军再无工兵可拆雷或拐弯。"
+    elif "交战必败" in alerts:
+        loss = f"{pos.board[src][1:]}必定阵亡，敌子必定留在{dst + 1}，不能清障。"
     return {
         "暂选": [list(menu).index(chosen) + 1, src + 1, dst + 1],
         "原选后果": preview(pos, src, dst),
+        **({"风险": alerts} if alerts else {}),
         "另有战果[编号,起,终,条件]": facts,
-        "复核": "比较双方最快夺旗时机、确定性和代价。可坚持原选或改选，最终决定权归你。",
+        **(
+            {
+                "确定代价": loss,
+                "决策要求": "先找不损失这枚子的替手。若不能救旗、强拆关键堵点或争到具体先手，改选其他合法行动。若坚持牺牲，plan写清换来的战果，后续不能再使用阵亡的子。",
+            }
+            if loss
+            else {}
+        ),
+        "复核": "对手在外面调兵，继续缩在家里可能丢掉先手。检查战局研判中的展开路线，若不能指出具体拦截对象或下一手突破口，换一个能施压的方案，并在plan里写下一手目标。"
+        if tempo
+        else "比较双方最快夺旗时机、确定性和代价。无战术补偿的必败交战请改选，保留末工兵。核实棋子和终点，最终决定权归你。",
     }
 
 
@@ -118,7 +196,10 @@ def finish(messages, replies=None, review=None):
     return [
         final,
         data,
-        {"role": "assistant", "content": json.dumps(draft, ensure_ascii=False)},
+        {
+            "role": "assistant",
+            "content": json.dumps(draft, ensure_ascii=False),
+        },
         {
             "role": "user",
             "content": json.dumps(evidence, ensure_ascii=False, separators=(",", ":")),
@@ -294,7 +375,11 @@ def preview(pos, src, dst):
     hits = pos.counters[src, dst]
     result["若存活可被反击"] = [i + 1 for i in hits]
     if hits:
-        result["反吃后可接力"] = [i + 1 for i in pos.backup_at(src, dst, hits)]
+        result["敌反吃后仍存活才可接力"] = [
+            i + 1 for i in pos.backup_at(src, dst, hits)
+        ]
+        if bombs := pos.bomb_replies(src, dst):
+            result["可能炸掉进攻子且无从反吃"] = [i + 1 for i in bombs]
     if exposed := pos.unsupported.get((src, dst)):
         result["若为大子本军可能无法换回"] = [i + 1 for i in exposed]
     result["下手可进攻"] = [
@@ -330,6 +415,22 @@ def query(pos, menu, calls):
                 and all(1 <= i <= len(moves) for i in values)
             ):
                 response = {i: preview(pos, *moves[i - 1][:2]) for i in values}
+            elif (
+                name == "试算"
+                and len(values) <= 4
+                and all(1 <= i <= len(moves) for i in values)
+            ):
+                response = (
+                    analysis.compare(pos, {i: moves[i - 1][:2] for i in values})
+                    or "没有可靠样本"
+                )
+            elif name == "拆雷" and len(values) == 1 and 1 <= values[0] <= 120:
+                response = (
+                    analysis.clearance(
+                        pos, {m[:2]: i for i, m in enumerate(moves, 1)}, values[0] - 1
+                    )
+                    or "未找到短通路"
+                )
             elif (
                 name == "回忆"
                 and len(values) == 1

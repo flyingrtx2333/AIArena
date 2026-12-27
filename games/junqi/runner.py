@@ -7,11 +7,11 @@ from collections import OrderedDict
 from pathlib import Path
 
 from games import expressions
-from games.replay_cache import revision
 from games.arcade import ArcadeManager, TurnPaused
 from games.junqi import ai, deployment, engine, marks, memory, table
 from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
+from games.replay_cache import revision
 from provider import ROOT
 
 
@@ -119,6 +119,7 @@ class JunqiManager(ArcadeManager):
         # Provider streams, responses and diagnostics stay in the owner ledger.
         seat = state["active"]
         done = callbacks.pop("on_done", None)
+        callbacks["on_effort"] = self._on_effort
         decisions = ai.decide_turn(state, config, banter=True, **callbacks)
         row = decisions[seat]
         failure = row.get("failure_kind")
@@ -141,6 +142,12 @@ class JunqiManager(ArcadeManager):
         order["lineup"] = config["models"]
         row["action"] = (row["action"], row.pop("broadcast"), order)
         return decisions
+
+    def _on_effort(self, seat, effort):
+        with self.lock:
+            streams = self.status["streams"]
+            if seat in streams:
+                streams[seat] = dict(streams[seat], effort=effort)
 
     def _collect_turn(self, mid, state, config):
         actions, decisions = super()._collect_turn(mid, state, config)
@@ -233,6 +240,9 @@ class JunqiManager(ArcadeManager):
                 else ai.effort_for(m)
                 for s, m in models.items()
             }
+            for seat, stream in data["streams"].items():
+                if stream.get("effort"):
+                    data["efforts"][seat] = stream["effort"]
         if data["streams"]:
             speak = dialogue(models)
             for seat, stream in data["streams"].items():
@@ -279,8 +289,9 @@ class JunqiManager(ArcadeManager):
             "SELECT state FROM frames WHERE match_id=? AND turn>? AND turn<=? ORDER BY turn",
             (mid, start, turn),
         )
-        return marks.from_history((json.loads(data) for (data,) in rows),
-                                  previous=previous, remember=remember)
+        return marks.from_history(
+            (json.loads(data) for (data,) in rows), previous=previous, remember=remember
+        )
 
     def frame(self, mid, turn):
         # Apply the same names to old replays without rewriting stored frames.

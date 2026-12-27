@@ -55,10 +55,27 @@ def _reaction_schema():
     }
 
 
+def binding(board, move):
+    a, b = move[:2]
+    return f"{board[a][1:]}{a + 1}>{b + 1}"
+
+
+def matches(command, expected):
+    # Old text-only providers can still use a single unambiguous menu ID.
+    if "route" not in command:
+        return True
+    value = command["route"]
+    return (
+        isinstance(value, str)
+        and value.strip().replace("→", ">").replace(" ", "") == expected
+    )
+
+
 def format_for(
     platform,
     *,
     count=0,
+    routes=None,
     speech=False,
     correction=False,
     consult=True,
@@ -74,6 +91,7 @@ def format_for(
     if count:
         props = {
             "move": {"type": "integer", "enum": list(range(1, count + 1))},
+            **({"route": {"type": "string", "enum": routes}} if routes else {}),
             "tactic": string,
             "plan": string,
         }
@@ -143,6 +161,7 @@ def choice(text, menu, *, command=None, face=None):
     if command is not None:
         if command.keys() - {
             "move",
+            "route",
             "tactic",
             "plan",
             "speech",

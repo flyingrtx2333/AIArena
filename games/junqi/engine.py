@@ -355,6 +355,8 @@ def _track_survivor(before, after, event):
     if rival:
         stats["last_contact"] = [event["turn"], dst, rival, event["outcome"]]
     campaign[side] = stats
+    for owner in event.get("reveal", ()):
+        campaign[owner] = {**campaign.get(owner, {}), "reveal": event["turn"]}
     after["_campaign"] = campaign
 
 

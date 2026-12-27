@@ -3,6 +3,7 @@
 import re
 
 from games.junqi import engine as g
+from games.junqi import intelligence
 from games.junqi.tactics import possible
 
 
@@ -68,6 +69,15 @@ def _clues(view, i, track):
 def project(view, book, *, automatic=False):
     result = {}
     for i, key in _targets(view):
+        if automatic and (ranks := view.get("ranks", {}).get(i)):
+            guesses = [r for r in book.get(key, ()) if r in ranks]
+            if guesses:
+                result[i] = {"ranks": guesses}
+            elif len(ranks) == 1 or (
+                len(ranks) <= 3 and view["tracks"].get(i, {}).get("wins")
+            ):
+                result[i] = {"ranks": list(ranks), "inferred": True}
+            continue
         if key in book:
             if book[key]:
                 result[i] = {"ranks": book[key]}
@@ -104,7 +114,15 @@ def replay(state, humans=()):
         book = state.get("_marks", {}).get(seat, {})
         if not book and (seat in humans or not state.get("_tracks")):
             continue
-        row = project(g.command_view(state, seat), book, automatic=seat not in humans)
+        view = g.command_view(state, seat)
+        if seat not in humans and state.get("_books", {}).get(seat, {}).get("audit"):
+            intelligence.attach(
+                view,
+                state.get("_journal", ()),
+                state.get("_losses", {}).get(seat, ()),
+                seat,
+            )
+        row = project(view, book, automatic=seat not in humans)
         if row:
             result[seat] = row
     return result

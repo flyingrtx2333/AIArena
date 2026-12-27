@@ -92,6 +92,7 @@
 !/checks/members.cjs
 !/checks/bubble.cjs
 !/checks/junqi.cjs
+!/checks/junqi_matchup.py
 !/checks/tiandao.cjs
 !/checks/sanguo.cjs
 !/checks/tycoon.cjs

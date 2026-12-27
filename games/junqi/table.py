@@ -162,6 +162,31 @@ def context(view):
     )
     if direct and direct not in messages:
         messages.append(direct)
+    # A quiet reply from a teammate isn't another order to acknowledge.
+    # Stop replaying an exhausted exchange. Keep combat branches and emotes
+    # available, and let a new clash or question reopen the conversation.
+    if (
+        direct
+        and view["quiet"] >= 6
+        and not direct["report"]["quip"].endswith(("?", "？"))
+    ):
+        pair = {seat, direct["seat"]}
+        back_and_forth = [
+            e["seat"]
+            for e in spoken
+            if e["turn"] > view["turn"] - min(12, view["quiet"])
+            and {e["seat"], e["report"].get("to")} == pair
+        ]
+        if (
+            len(back_and_forth) >= 3
+            and back_and_forth[0] == back_and_forth[2] != back_and_forth[1]
+        ):
+            return (
+                f"已与{names[direct['seat']]}互相接话多次，话题已尽。普通调动适合沉默或做表情。若有新交锋，按这次实际输赢临场反应。",
+                [],
+                "",
+                (),
+            )
     lines = []
     for e in reversed(messages):
         r = e["report"]

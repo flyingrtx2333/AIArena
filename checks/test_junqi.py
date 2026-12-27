@@ -191,7 +191,7 @@ class Deployment(unittest.TestCase):
         }
         answer = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(opening)}}]}
         for mode, effort, expected in (
-            ("auto", "low", "none"), ("auto", "high", "high"),
+            ("auto", "low", "medium"), ("auto", "high", "high"),
             ("on", "low", "low"), ("off", "low", "none"),
         ):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
@@ -207,9 +207,9 @@ class Deployment(unittest.TestCase):
                 send.assert_called_once()
                 body = send.call_args.args[2]
                 self.assertEqual(body["reasoning_effort"], expected)
-                self.assertEqual(body["max_tokens"], 4096)
+                self.assertEqual(body["max_tokens"], 16384 if mode=="auto" else 4096)
                 self.assertEqual(opts["mode"], mode)
-                self.assertEqual(ai.effort_for(model), "off" if expected == "none" else effort)
+                self.assertEqual(ai.effort_for(model), "off" if expected == "none" else expected)
                 row = rows["C"]["action"]
                 self.assertEqual(row["plan"], opening["plan"])
                 self.assertEqual(len(row["intent"]), 2)
@@ -242,8 +242,8 @@ class Deployment(unittest.TestCase):
             )
         self.assertEqual(list(rows), ["C"])
         first, retry = [c.args[2] for c in send.call_args_list]
-        self.assertEqual(first["reasoning_effort"], "low")
-        self.assertEqual(retry["reasoning_effort"], "none")
+        self.assertEqual(first["reasoning_effort"], "medium")
+        self.assertEqual(retry["reasoning_effort"], "low")
         self.assertEqual(first["model"], retry["model"])
         self.assertIn("思考耗尽", failures[0]["failed"])
         self.assertEqual(failures[0]["failure_kind"], "budget")
@@ -437,7 +437,7 @@ class Dialogue(unittest.TestCase):
         models = dict.fromkeys(g.SEATS, "local")
         models[seat] = model
         for mode, effort, expected in (
-            ("auto", "low", "none"), ("auto", "high", "high"),
+            ("auto", "low", "medium"), ("auto", "high", "high"),
             ("on", "low", "low"), ("off", "low", "none"),
         ):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
@@ -453,11 +453,12 @@ class Dialogue(unittest.TestCase):
                     row = ai.decide_turn(st, {"models": models}, banter=True, correction=retry)[seat]
                     self.assertFalse(row["failed"])
                     self.assertFalse(row["forced"])
-                    self.assertEqual(row["broadcast"]["effort"], ai.effort_for(model))
+                    self.assertEqual(row["broadcast"]["effort"], ai.effort_for(model, ai.settings_for(model, correction=retry)))
                 self.assertGreaterEqual(send.call_count, 2)
-                for call in send.call_args_list:
-                    self.assertEqual(call.args[2]["reasoning_effort"], expected)
-                    self.assertEqual(call.args[2]["max_tokens"], 4096)
+                for index,call in enumerate(send.call_args_list):
+                    level = "none" if index and expected == "medium" else expected
+                    self.assertEqual(call.args[2]["reasoning_effort"], level)
+                    self.assertEqual(call.args[2]["max_tokens"], 16384 if mode=="auto" else 4096)
                 self.assertEqual(opts["mode"], mode)
 
     models: ClassVar = {

@@ -4,7 +4,7 @@ import re
 
 from games import expressions
 from games.junqi import engine as g
-from games.junqi import marks, table
+from games.junqi import intelligence, marks, table
 from games.junqi.orders import clean
 
 TRAITS = ("性格", "心情", "承诺", "信心", "压力", "对家信任", *g.NAMES.values())
@@ -79,8 +79,39 @@ def project(state, seat, model):
         book = {}
         guesses = {}
         view.update(plan="", orders=[])
+    intelligence.attach(
+        view, state.get("_journal", ()), state.get("_losses", {}).get(seat, ()), seat
+    )
     view["marks"] = marks.project(view, guesses, automatic=True)
-    view["notes"] = {k: v for k, v in book.items() if k not in ("owner", "listen")}
+    view["notes"] = {
+        k: v for k, v in book.items() if k not in ("owner", "listen", "audit")
+    }
+    audit = book.get("audit")
+    if audit and audit.get("owner") == model:
+        last = audit["turn"]
+        x = audit["dst"]
+        gone = audit["result"] in ("失利", "同归于尽") or any(
+            r[0] > last and r[3] == x and r[5] in ("攻克", "同归于尽", "夺旗")
+            for r in state.get("_journal", ())
+        )
+        view["task"] = {
+            "时间": last,
+            "行动": audit["route"],
+            "战果": audit["result"],
+            "执行子": "已折损，取消该子后续任务"
+            if gone or not view["board"][x].startswith(seat)
+            else "困于本部，不能再动"
+            if x in g.HQ
+            else "仍在",
+            "此后己损": [
+                [t, r] for t, r in state.get("_losses", {}).get(seat, []) if t >= last
+            ],
+        }
+        if not audit.get("renewed", True):
+            view["plan"] = ""
+        elif gone and view["plan"]:
+            view["task"]["原计划待重估"] = view.pop("plan")
+            view["plan"] = ""
     view["ready_reactions"] = [
         key
         for key, take in book.get("listen", {}).items()
@@ -108,6 +139,15 @@ def settle(state, seat, order, report, models=None):
             order.get("mind", ()),
             listen,
         )
+        if audit := order.get("audit"):
+            state["_books"][seat]["audit"] = dict(
+                audit,
+                owner=order["model"],
+                turn=state["turn"],
+                dst=event["path"][-1],
+                result=event["outcome"],
+                renewed=bool(order.get("plan")),
+            )
         marks.apply_orders(state, seat, order.get("mind", ()))
         report = table.landed(event, order, report, table.previous(state, seat))
     else:
@@ -140,6 +180,7 @@ def order(row):
         k: row[k]
         for k in (
             "model",
+            "audit",
             "plan",
             "mind",
             "when",

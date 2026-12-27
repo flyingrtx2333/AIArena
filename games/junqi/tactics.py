@@ -24,6 +24,8 @@ def possible(view, i):
     owner, rank = view["board"][i][0], view["board"][i][1:]
     if rank != "?":
         return (rank,)
+    if i in view.get("ranks", {}):
+        return view["ranks"][i]
     record = view.get("tracks", {}).get(i, {})
     if record.get("engineer"):
         return ("工兵",)
@@ -378,6 +380,8 @@ class Position:
         value = 0
         for gate in sorted(self.gates.intersection(g.destinations(shadow, dst))):
             ranks = self.enemy.get(gate, ())
+            if ranks and not any(g.duel(rank, r) > 0 for r in ranks):
+                continue
             if not ranks:
                 weight = 30
             elif "地雷" in ranks:
@@ -397,6 +401,8 @@ class Position:
                 weight = 24
             if self.replies(dst, gate, src):
                 weight *= 0.25
+            elif not ranks or all(g.duel(rank, r) > 0 for r in ranks):
+                weight += 35
             if weight > value:
                 self.routes[src, dst] = gate
                 value = weight
@@ -414,6 +420,10 @@ class Position:
             for i, piece in enumerate(shadow)
             if piece.startswith(self.seat) and dst in g.destinations(shadow, i)
         )
+
+    def bomb_replies(self, src, dst):
+        """A recapture by a bomb leaves nothing for our support to take."""
+        return tuple(i for i in self.counters[src, dst] if "炸弹" in self.enemy[i])
 
     def unsupported_replies(self, src, dst, counters):
         """Can a stronger survivor take this officer without an equal trade?
@@ -450,6 +460,12 @@ class Position:
         # Terminal objectives outweigh material. A bomb can also take a flag.
         if dst in self.confirmed:
             return 10000, "争夺军旗"
+        if (
+            target
+            and self.enemy[dst]
+            and all(g.duel(rank, x) < 0 for x in self.enemy[dst])
+        ):
+            return -1000, "交战必败"
         if dst in self.intruders:
             gain, success = combat(rank, self.enemy[dst])
             return 5000 + 1000 * success + gain, "回防军旗"
@@ -481,6 +497,12 @@ class Position:
         if doorway:
             score += 60 if not counters else 33
             note = "威胁本部"
+            # Only reward a genuine path through the gate. A trade by itself
+            # does not let the attacking piece capture the flag next turn.
+            if not counters and (
+                not target or all(g.duel(rank, r) > 0 for r in self.enemy[dst])
+            ):
+                score += 120 if any(h in self.confirmed for h in g.ROAD[dst]) else 65
             if counters:
                 backup = self.backup_at(src, dst, counters)
                 if backup:
@@ -508,12 +530,20 @@ class Position:
                     if counters:
                         score -= 30
                     note = "工兵排雷"
-                elif rank in ("师长", "军长", "司令"):
-                    score -= 22
+                elif rank in ("旅长", "师长", "军长", "司令"):
+                    score -= 55
                     note = "大子冒险探雷"
                 elif doorway and rank != "炸弹":
                     score += 18
+                elif rank == "炸弹" and doorway and (src, dst) in self.backup:
+                    score += 30
             record = self.view.get("tracks", {}).get(dst, {})
+            if (
+                record.get("wins")
+                and "地雷" in candidates
+                and rank not in ("工兵", "炸弹")
+            ):
+                score -= 50
             if record.get("wins") and rank == "炸弹" and "地雷" not in candidates:
                 score += 42
                 note = "截击强子"
@@ -541,6 +571,8 @@ class Position:
                         score -= VALUE[rank] * success
             if rank == "工兵" and "地雷" not in candidates and success < 0.5:
                 score -= 24
+                if self.board.count(self.seat + "工兵") == 1:
+                    score -= 70
         else:
             if self.raiders or src in g.ROAD[self.gate] or g.RAIL[src]:
                 shadow = self.board.copy()
@@ -564,6 +596,17 @@ class Position:
             if dst in g.CAMPS:
                 score += 6
                 note = "进入行营"
+                if (
+                    home(dst) == self.seat
+                    and src not in self.danger
+                    and (src, dst) not in self.guards
+                    and len(self.recent) >= 2
+                    and all(
+                        y in g.CAMPS and home(y) == self.seat
+                        for _, y in self.recent[:2]
+                    )
+                ):
+                    score -= 16
             if src in self.danger and not counters:
                 score += min(12, VALUE[rank] * 0.55)
             if counters:
@@ -596,6 +639,15 @@ class Position:
                 score += 12
             if src in g.CAMPS and dst in g.CAMPS and not doorway and advance <= 0:
                 score -= 6
+        if (
+            rank in ("军长", "司令")
+            and self.bomb_replies(src, dst)
+            and not doorway
+            and (not target or "炸弹" in self.enemy[dst])
+        ):
+            # A genuine trade can be worth the sacrifice. Don't yield the
+            # initiative just because a mystery reply could be a bomb.
+            score -= 14 if rank == "军长" else 24
         if (
             not counters
             and not repeated

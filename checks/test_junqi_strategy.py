@@ -93,8 +93,8 @@ class Strategy(unittest.TestCase):
             schema["schema"]["properties"]["move"]["enum"],
             list(range(1, len(moves) + 1)),
         )
-        self.assertEqual(body["max_completion_tokens"], 4096)
-        self.assertEqual(body["reasoning_effort"], "low")
+        self.assertEqual(body["max_completion_tokens"], 8192)
+        self.assertEqual(body["reasoning_effort"], "medium")
 
     def test_schema_gateway_fallback_keeps_complete_prompt(self):
         state = g.create(0)
@@ -394,9 +394,9 @@ class Strategy(unittest.TestCase):
         state = scenario({0: "", 123: "A司令", 124: "A师长", 16: "A军长", 21: "A地雷"})
         state["_journal"] = [[n, "A", 3, 2, "", "行军"] for n in range(8)]
         for mode, urgent, expected in (
-            ("auto", False, "none"),
+            ("auto", False, "medium"),
             ("on", False, "low"),
-            ("auto", True, "low"),
+            ("auto", True, "medium"),
         ):
             opts = connections.options({"mode": mode})
             if urgent:
