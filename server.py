@@ -26,6 +26,7 @@ from founding import roster
 from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit, voice
 from games import pages as arena_pages
 from games import live as spectator_live
+from games.lobby import PublicArchive
 from games.replay_cache import ReplayCache
 from games.match_listing import MatchListing
 from games.bubble import runner as bubble_runner
@@ -469,12 +470,10 @@ def spectator_feed(game, can_login):
 
 
 def anonymous_status(game, can_login):
-    # Spectators arriving together and clients falling back from SSE share
-    # the stream's public snapshot. Never reuse an idle status after a start.
+    # Keep the public projection separate from owner, member and room status.
     current = status if game == "starorbit" else ARENAS[game].manager.status
-    if current["running"] or current["busy"]:
-        return spectator_feed(game, can_login).current()[0]
-    return guest_status(game, can_login)
+    active = bool(current["running"] or current["busy"])
+    return spectator_feed(game, can_login).current(active=active)[0]
 
 
 def public_calls(db, game, mid, after):
@@ -517,49 +516,33 @@ def viewer_calls(rows, role):
     return {"rows": rows}
 
 
-_public_history = {}
-_lobby_stats = gallery.LobbyStats()
+_sources = {"starorbit": archive, **{game: module.manager for game, module in ARENAS.items()}}
+_public_archives = {
+    game: PublicArchive(game, source.db, lock if source is archive else source.lock)
+    for game, source in _sources.items()
+}
 _orbit_listing = MatchListing()
-
-
-_lobby_live = {}
 _leaders = None
-# Only when a game lock is held. Once available we check the database again.
-_MAX_BUSY_AGE = 15
 
 
 def lobby_summary(*, overview=False):
     """Public data only. Never put room history, identity or provider settings in this cache."""
     global _leaders
     archives, tokens, live = {}, {}, {}
-    sources = {"starorbit": archive, **{game: module.manager for game, module in ARENAS.items()}}
     waiting = 0
     start = time.monotonic()
-    for game, source in sources.items():
-        guard = lock if source is archive else source.lock
-        before = time.monotonic()
-        if not guard.acquire(blocking=False):
-            # A simulation may be writing a turn. Only reuse a recent, complete
-            # public snapshot, and never consult the connection without its lock.
-            last = _lobby_live.get(game)
-            if last and before - last[0] < _MAX_BUSY_AGE:
-                _, archives[game], tokens[game], live[game] = last
-                continue
-            guard.acquire()
-        waiting += time.monotonic() - before
-        try:
-            data = status if source is archive else source.status
-            archives[game], tokens[game] = _lobby_stats.read(game, source.db)
-            mid = source.active_id()
-            live[game] = {
-                "running": data["running"],
-                "busy": data["busy"],
-                "matches": len(archives[game]),
-                "latest": next((m["latest"] for m in archives[game] if m["id"] == mid), 0),
-            }
-            _lobby_live[game] = (time.monotonic(), archives[game], tokens[game], live[game])
-        finally:
-            guard.release()
+    for game, source in _sources.items():
+        (archives[game], tokens[game], latest), waited = _public_archives[game].summary()
+        waiting += waited
+        # These flags change even when SQLite has no new commits. Never reuse
+        # an idle flag from a previous request while a game is in progress.
+        data = status if source is archive else source.status
+        live[game] = {
+            "running": data["running"],
+            "busy": data["busy"],
+            "matches": len(archives[game]),
+            "latest": latest,
+        }
     if overview:
         return live
     loaded = time.monotonic()
@@ -600,33 +583,7 @@ def active_cast(game):
 
 
 def page_matches(game, **filters):
-    source = archive if game == "starorbit" else ARENAS[game].manager
-    guard = lock if source is archive else source.lock
-    if "mid" in filters:
-        # A replay URL must always check the current publication state.
-        with guard:
-            return arena_pages.public_matches(game, source.db, **filters)
-    # Home, history and sitemap have different limits. Keep the small home
-    # query bounded even when a game has thousands of completed matches.
-    key = (game, filters.get("limit", 12))
-    if not guard.acquire(blocking=False):
-        cached = _public_history.get(key)
-        if cached and time.monotonic() - cached[2] < _MAX_BUSY_AGE:
-            return cached[1]
-        guard.acquire()
-    try:
-        db = source.db
-        version = (id(db), db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
-        cached = _public_history.get(key)
-        if not cached or cached[0] != version or db.in_transaction:
-            rows = arena_pages.public_matches(game, db, **filters)
-        else:
-            rows = cached[1]
-        if not db.in_transaction:
-            _public_history[key] = (version, rows, time.monotonic())
-        return rows
-    finally:
-        guard.release()
+    return _public_archives[game].matches(**filters)
 
 
 def warm_lobby():

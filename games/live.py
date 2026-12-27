@@ -15,9 +15,12 @@ class Feed:
         self.lock = threading.Lock()
         self.until = 0
 
-    def current(self):
+    def current(self, *, active=None):
+        # Requests queued behind the same status read may share its result.
+        # An idle result expires as soon as that read finishes.
+        arrived = time.monotonic()
         with self.lock:
-            if time.monotonic() >= self.until:
+            if arrived >= self.until or (active is not None and active != self.latest[1]):
                 data = self.read()
                 body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
                 self.latest = body, bool(data["running"] or data["busy"])

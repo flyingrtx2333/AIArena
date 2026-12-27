@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS calls(
  seq INTEGER PRIMARY KEY, match_id INTEGER, turn INTEGER, seat TEXT, phase TEXT,
  model TEXT, input INTEGER, output INTEGER, seconds REAL, failed TEXT, response TEXT, stamp INTEGER);
 CREATE INDEX IF NOT EXISTS calls_match ON calls(match_id,turn);
+CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input,output);
 """)
 
 

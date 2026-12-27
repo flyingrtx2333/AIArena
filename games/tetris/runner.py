@@ -91,6 +91,7 @@ class TetrisManager:
             self.db.execute("ALTER TABLE calls ADD COLUMN action_json TEXT")
         if "retry_limit" not in cols:
             self.db.execute("ALTER TABLE calls ADD COLUMN retry_limit INTEGER")
+        self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
         self.db.commit()
         self.status = {
             "running": False,

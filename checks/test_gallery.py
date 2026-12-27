@@ -329,6 +329,19 @@ class ViewerHTTP(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_lobby_totals_can_skip_transcripts_in_each_call_schema(self):
+        self.start("arena.example")
+        for name in ("test.sqlite", "tetris.db", "mafia.db", "tank.db"):
+            with self.subTest(name=name):
+                db = sqlite3.connect(self.edge_file.parent / name)
+                self.addCleanup(db.close)
+                cols = ("input", "output") if name == "test.sqlite" else ("input_tokens", "output_tokens")
+                queries = []
+                db.set_trace_callback(queries.append)
+                gallery.sqlite_token_totals(db, *cols)
+                plan = db.execute("EXPLAIN QUERY PLAN " + queries[0]).fetchall()
+                self.assertTrue(any("COVERING INDEX calls_model_tokens" in row[3] for row in plan), plan)
+
     def test_only_public_assets_opt_into_shared_cache(self):
         self.start("arena.example")
         for path, seconds in (
