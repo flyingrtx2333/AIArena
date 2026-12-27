@@ -163,6 +163,25 @@ class ArenaPages(unittest.TestCase):
         self.assertNotIn("DO-NOT-PUBLISH", html)
         self.assertNotIn("private|", html)
 
+    def test_guest_home_reuses_public_records_and_escapes_labels(self):
+        shared = dict(films=[], live={}, can_login=True, mailReady=False, roomGames=[], account="private")
+        leader = dict(label="</script><img onerror>", model_key="private|vendor", matches=1, wins=1,
+                      win_rate=1, tokens=8, games_breakdown={"tank": 1, "junqi": 0},
+                      matches_breakdown={"tank": 1}, tokens_breakdown={"tank": 8})
+        rows = self.fetch("tank")
+        packet = pages.guest_home(shared, rows, [leader])
+        def unexpected_read(*args, **kwargs):
+            self.fail("guest home should not read the match archives twice")
+        html = pages.render("zh-CN", "/", "", unexpected_read, home=packet).decode()
+        self.assertNotIn('href="/api/hub/summary"', html)
+        self.assertNotIn("</script><img", html)
+        self.assertNotIn("private", html)
+        data = json.loads(re.search(r'id="arena-public">(.*?)</script>', html)[1])
+        self.assertEqual(data["leaderboard"][0]["games_breakdown"], {"tank": 1})
+        self.assertEqual(data["leaderboard"][0]["label"], leader["label"])
+        self.assertEqual(data["recent"], rows)
+        self.assertIn('href="/games/tank?match=6&amp;replay"', html)
+
     def test_platform_navigation(self):
         for prefix in ("", "/en"):
             for route in ("/", "/history", "/rooms"):

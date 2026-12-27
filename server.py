@@ -7,7 +7,7 @@ import mimetypes
 import os
 import threading
 import time
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -640,6 +640,26 @@ def warm_lobby():
         print(f"Lobby warmup skipped ({type(exc).__name__})", flush=True)
 
 
+class GuestLobby:
+    """One public snapshot. No room history or account data is added here."""
+
+    def __init__(self, archives, board, shared):
+        self.board = board
+        self.shared = shared
+        self.recent = gallery.recent_matches(archives)
+
+    @cached_property
+    def home(self):
+        return arena_pages.guest_home(self.shared, self.recent, self.board)
+
+    @cached_property
+    def api(self):
+        data = dict(self.shared, catalog=games.CATALOG, leaderboard=self.board,
+                    recent=self.recent, joinedRooms={}, canCreateRooms=False,
+                    account=None, models={}, profiles={}, spectator=True)
+        return archive.store(data).encode()
+
+
 class HTTP(BaseHTTPRequestHandler):
     timeout = 45
 
@@ -704,6 +724,19 @@ class HTTP(BaseHTTPRequestHandler):
         access = self.server.access
         return (role != "owner" and not access.session_id(self)[1]
                 and access.cookie + "_room_" not in self.headers.get("Cookie", ""))
+
+    def lobby_shared(self, role, live):
+        live["strike"] = {"coach": role == "owner"}
+        return dict(films=gallery.lobby_films(), can_login=self.server.access.audience(self) == "login",
+                    roomGames=list(rooms.GAMES), mailReady=bool(self.server.players.mail.config), live=live)
+
+    def guest_lobby(self, archives, board, shared):
+        # Recheck the live state and film catalog even when the board hasn't changed.
+        cached = self.server.guest_summary
+        if not cached or cached.board is not board or cached.shared != shared:
+            cached = GuestLobby(archives, board, shared)
+            self.server.guest_summary = cached
+        return cached
 
     def guest_navigation(self, role, route):
         # No account fields in HTML, including during setup. A session always
@@ -878,22 +911,11 @@ class HTTP(BaseHTTPRequestHandler):
                                       catalog=catalog, models=MODELS.copy() if role == "owner" else {},
                                       profiles=connections.public() if role == "owner" else {}), compress=True)
             archives, live, board, timings = lobby_summary()
-            live["strike"] = {"coach": role == "owner"}
             started = time.monotonic()
-            shared = dict(films=gallery.lobby_films(), can_login=access.audience(self) == "login",
-                          roomGames=list(rooms.GAMES), mailReady=bool(self.server.players.mail.config),
-                          live=live)
+            shared = self.lobby_shared(role, live)
             if anonymous:
-                # The board is replaced on every public archive or model change.
-                # Check live status and the published catalog even on a hit.
-                cached = self.server.guest_summary
-                if not cached or cached[0] is not board or cached[1] != shared:
-                    data = dict(shared, catalog=games.CATALOG, leaderboard=board,
-                                recent=gallery.recent_matches(archives), joinedRooms={},
-                                canCreateRooms=False, account=None, models={}, profiles={}, spectator=True)
-                    cached = (board, shared, archive.store(data).encode())
-                    self.server.guest_summary = cached
-                return self.send(cached[2], compress=True, snapshot=True,
+                cached = self.guest_lobby(archives, board, shared)
+                return self.send(cached.api, compress=True, snapshot=True,
                                  timing=timings | {"viewer": time.monotonic() - started})
             # Personal games are visible here, never in the public leaderboard.
             actor = "owner" if role == "owner" else member["id"] if member else None
@@ -1067,8 +1089,14 @@ class HTTP(BaseHTTPRequestHandler):
                                        guest=self.guest_navigation(role, page[1])),
                     mime="text/html; charset=utf-8", cache="private, no-store", compress=self.anonymous(role),
                 )
+            # An external link can omit a Strict session cookie that the subsequent
+            # same-origin API call will carry. Keep that two-step path for those arrivals.
+            home = None
+            if page[1] == "/" and self.anonymous(role) and self.headers.get("Sec-Fetch-Site") != "cross-site":
+                archives, live, board, _ = lobby_summary()
+                home = self.guest_lobby(archives, board, self.lobby_shared(role, live)).home
             return self.send(
-                arena_pages.render(*page, url.query, page_matches, delivery=bundles,
+                arena_pages.render(*page, url.query, page_matches, delivery=bundles, home=home,
                                    active=active_cast, save_data=self.headers.get("Save-Data") == "on",
                                    spectator=role != "owner"),
                 mime="text/html; charset=utf-8", compress=True, snapshot=page[1] == "/",

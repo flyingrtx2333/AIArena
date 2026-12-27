@@ -188,7 +188,7 @@ byId('visual').addEventListener('touchend', (e) => {
 new ResizeObserver(() => alignSelection()).observe(dock)
 
 const requestedGame = new URLSearchParams(location.hash.slice(1)).get('game')
-const initial = byId('arena-public')
+const initial = JSON.parse(byId('arena-public')?.textContent || 'null')
 const snapshotKey = 'arena.hub.public.v1'
 
 function readSnapshot() {
@@ -248,7 +248,7 @@ function activate(game) {
     }
   }
 }
-async function load() {
+async function load(guest) {
   byId('account').setAttribute('aria-busy', 'true')
   if (failed) {
     dock.hidden = false
@@ -260,7 +260,7 @@ async function load() {
   }
   if (!summary.preview) launch.disabled = true
   try {
-    const data = await loadSummary()
+    const data = guest ? { ...guest, spectator: true, models: {}, profiles: {} } : await loadSummary()
     if (!data.catalog?.length) throw Error()
     prepareCatalog(data.catalog, data.roomGames)
     const selected = featured[activeIdx]?.id || requestedGame
@@ -308,10 +308,11 @@ async function load() {
   byId('btn-hero-lb').disabled = false
 }
 
-// Never derive permissions, live game state or launch URLs from a snapshot.
-load()
-if (initial) {
-  const { catalog, films, recent } = JSON.parse(initial.textContent)
+// Only the current server response can replace the summary request. A stored
+// preview never grants permissions or determines live game state.
+load(initial?.guest ? initial : null)
+if (initial && !initial.guest) {
+  const { catalog, films, recent } = initial
   prepareCatalog(catalog)
   Object.assign(summary, readSnapshot(), { catalog, films, spectator: true, preview: true })
   // The server embeds only the first page. Keep cached filters and pagination

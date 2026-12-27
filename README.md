@@ -298,6 +298,7 @@ python3 server.py
 - 首次部署可运行 `npm ci --prefix tools/web`。配置了 `ORBIT_EDGE_PORT` 时，启动服务会从 `public/` 在内存中合并脚本和样式，按内容生成地址并缓存一年。源码改动后，页面请求会触发后台刷新，保留上一版供已打开的页面使用。未安装打包依赖时自动使用源文件。可用 `ORBIT_PACK=1` 在本地测试，或用 `ORBIT_PACK=0` 关闭。
 - 原始脚本、样式和角色配置缓存 30 秒，图片、音效缓存 1 小时，到期可用 ETag 校验。yunyou 的 Nginx 静态缓存上限为 256 MiB，连续 7 天未访问的文件会被清理。保留期限不会延长文件的有效期。静态资源独立限流，每 IP 每秒 100 次，允许突发 260 次。
 - 共享缓存只收录源站标记 `X-Arena-Asset: 1` 的公开文件。带 Cookie 的请求可以读取已缓存的公开文件，但响应不写入共享缓存。查询参数、Authorization、Range 和强制刷新会绕过缓存。HTML、API、自定义头像、集锦媒体和私人房间数据始终回源。
+- 游客直接访问首页时，HTML 已带公开对局、游戏状态、排行榜和集锦列表。带有登录或房间 Cookie，或浏览器标记为跨站跳转时，页面会另行请求 `/api/hub/summary` 校验身份并加载个人数据。排查重复请求时请区分这两种路径。
 - 账号、房间和战报的小头像位于 `public/games/tetris/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/games/tetris/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
 
 ### 访问速度排查

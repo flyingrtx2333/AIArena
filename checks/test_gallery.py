@@ -439,6 +439,31 @@ class ViewerHTTP(unittest.TestCase):
         self.assertIsNotNone(json.loads(self.request("/api/hub/summary", cookie=cookie)[2])["account"])
         self.assertIsNone(json.loads(self.request("/api/hub/summary")[2])["account"])
 
+    def test_guest_home_is_public_and_respects_sessions(self):
+        self.start("arena.example")
+
+        def home(path="/", **kwargs):
+            code, headers, raw = self.request(path, **kwargs)
+            self.assertEqual(code, 200)
+            self.assertNotIn("X-Arena-Asset", headers)
+            html = raw.decode()
+            data = json.loads(html.split('id="arena-public">')[1].split("</script>")[0])
+            self.assertTrue({"account", "models", "profiles", "joinedRooms"}.isdisjoint(data))
+            self.assertEqual('href="/api/hub/summary"' in html, not data.get("guest"))
+            return data
+
+        guest = home()
+        self.assertTrue(guest["guest"])
+        self.assertEqual(home("/en/", cookie="unrelated=1"), guest)
+        api = json.loads(self.request("/api/hub/summary")[2])
+        for key in ("recent", "live", "can_login", "roomGames", "mailReady"):
+            self.assertEqual(guest[key], api[key])
+        self.assertNotIn("guest", home(headers={"Sec-Fetch-Site": "cross-site"}))
+        for cookie in ("__Host-arena_room_test=1", "__Host-arena=expired", self.provision()):
+            with self.subTest(cookie_type=cookie.split("=")[0]):
+                self.assertNotIn("guest", home(cookie=cookie))
+        self.assertEqual(home(), guest)
+
     def test_navigation_and_overview_skip_lobby_payloads(self):
         self.start("arena.example")
         self.assertEqual(self.request("/api/hub/overview")[0], 403)

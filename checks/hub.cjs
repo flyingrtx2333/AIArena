@@ -65,6 +65,8 @@ async function checkLobbyPreview(browser, origin) {
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
   const summary = await (await page.request.get(origin + '/api/hub/summary')).json()
+  // Participants still hydrate their personal history via a separate request.
+  await page.context().addCookies([{ name: 'arena_' + new URL(origin).port + '_room_test', value: '1', url: origin }])
   const match = { game: 'tank', created: 1700000000, turns: 12, players: ['local', 'local'] }
   summary.recent = [
     { ...match, id: -42, game: 'junqi', players: ['private-player', 'local'] },
@@ -572,6 +574,8 @@ async function checkDuel(page) {
     assert(selected.ok())
     const guest = await b.newPage({ viewport: { width: 390, height: 844 } })
     guest.on('pageerror', e => errors.push(e.message))
+    const summaries = []
+    guest.on('request', req => { if (req.url().endsWith('/api/hub/summary')) summaries.push(req.url()) })
     const writes = []
     guest.on('request', req => { if (req.method() === 'POST') writes.push(req.url()) })
     await guest.goto(origin)
@@ -579,6 +583,7 @@ async function checkDuel(page) {
     assert.equal(await guest.locator('.oc-side,.pm-embedded').count(), 0)
     await guest.waitForSelector('#gallery')
     await guest.waitForSelector('#btn-hero-lb:enabled')
+    assert.deepEqual(summaries, [], 'anonymous home should render without a second summary request')
     assert.equal(await guest.locator('#all-games [data-game=strike]').getAttribute('href'), null)
     assert.equal(await guest.locator('#all-games [data-game=chess]').getAttribute('href'), null)
     assert.ok(await guest.locator('.game-grid').evaluate(grid => grid.scrollWidth <= grid.clientWidth))

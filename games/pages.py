@@ -232,6 +232,34 @@ def _json(data):
     )
 
 
+def _lobby_preview(films):
+    # The home page needs neither chapter lists nor the full game descriptions.
+    return {
+        "catalog": [
+            {k: g[k] for k in ("title", "en_title", "genre", "route", "id", "players", "status")}
+            for g in CATALOG
+        ],
+        "films": [
+            {k: f[k] for k in ("id", "title", "game", "episode", "duration", "cover", "thumbnail") if k in f}
+            for f in films
+        ],
+    }
+
+
+def guest_home(shared, recent, board):
+    """Prepare one public payload per snapshot. Keep account and provider keys out of HTML."""
+    data = _lobby_preview(shared["films"])
+    data.update({k: shared[k] for k in ("live", "can_login", "mailReady", "roomGames")})
+    scores = []
+    for row in board:
+        score = {k: row[k] for k in ("label", "matches", "wins", "win_rate", "tokens")}
+        for key in ("games_breakdown", "matches_breakdown", "tokens_breakdown"):
+            score[key] = {game: n for game, n in row[key].items() if n}
+        scores.append(score)
+    data.update(guest=True, recent=recent, leaderboard=scores)
+    return recent[:5], data["films"], _json(data)
+
+
 def _switch(lang, route):
     label = "Language" if lang == "en" else "切换语言"
     links = []
@@ -384,7 +412,7 @@ def _replay_reads(game, match, params, spectator):
 
 
 def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False, spectator=True,
-           films=None, guest=None, discussion=None):
+           films=None, guest=None, discussion=None, home=None):
     """Localize trusted static templates before adding any match-derived text."""
     english = lang == "en"
     shell_route = "/watch" if route.startswith("/watch/") else route
@@ -485,26 +513,25 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         return template.replace("<!--history-->", content).encode("utf-8")
     if route == "/":
         template = _lobby_games(template, lang)
-        rows = sorted(
-            (m for g in PUBLIC_GAMES for m in fetch(g, limit=5)),
-            key=lambda m: m["created"],
-            reverse=True,
-        )[:5]
-        # Reuse the same public records as the server-rendered links.
-        preview = {
-            "catalog": [
-                {k: g[k] for k in ("title", "genre", "route", "id", "players", "status")}
-                for g in CATALOG
-            ],
-            "films": gallery.lobby_films(),
-        }
-        if rows:
-            preview["recent"] = rows
+        if home is not None:
+            rows, films, payload = home
+            template = template.replace("<!--summary-->", "")
+        else:
+            template = template.replace("<!--summary-->", '<link rel="preload" as="fetch" crossorigin href="/api/hub/summary">')
+            rows = sorted(
+                (m for g in PUBLIC_GAMES for m in fetch(g, limit=5)),
+                key=lambda m: m["created"],
+                reverse=True,
+            )[:5]
+            films = gallery.lobby_films()
+            preview = _lobby_preview(films)
+            if rows:
+                preview["recent"] = rows
+            payload = _json(preview)
         covers = "".join(
             f'<link rel="preload" as="image" fetchpriority="low" href="{escape(film.get("thumbnail") or film["cover"])}">'
-            for film in preview["films"][:1] if not save_data
+            for film in films[:1] if not save_data
         )
-        payload = json.dumps(preview, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         template = template.replace(
             "</head>", f'{covers}<script type="application/json" id="arena-public">{payload}</script>\n</head>'
         )
