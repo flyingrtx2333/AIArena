@@ -1017,16 +1017,19 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send(data, compress=True)
             except (KeyError, ValueError):
                 return self.send({}, 400)
-        root = PUBLIC.resolve()
-        path = (root / name).resolve()
-        if not path.is_relative_to(root) or not path.is_file() or path == gallery.CATALOG or (path.parent == gallery.CATALOG.parent and not gallery.LOCAL):
-            return self.send({}, 404)
-        if role != "owner" and path in (root / "games/strike/index.html", root / "games/strike/game.js"):
-            self.send_response(303)
-            self.send_header("Location", "/en/" if page and page[0] == "en" else "/")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            return
+        # Packed routes render from a validated in-memory build. Only resolve
+        # files for the source fallback, local-only game and static requests.
+        if not (page and bundles and bundles.current and page[1] in bundles.current.templates):
+            root = PUBLIC.resolve()
+            path = (root / name).resolve()
+            if not path.is_relative_to(root) or not path.is_file() or path == gallery.CATALOG or (path.parent == gallery.CATALOG.parent and not gallery.LOCAL):
+                return self.send({}, 404)
+            if role != "owner" and path in (root / "games/strike/index.html", root / "games/strike/game.js"):
+                self.send_response(303)
+                self.send_header("Location", "/en/" if page and page[0] == "en" else "/")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
         if page:
             if page[1] == "/history":
                 def personal_matches(game, **filters):

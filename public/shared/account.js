@@ -1,5 +1,5 @@
 import { finishApple, mountCloud } from './member-cloud.js'
-import { escHtml as esc } from './providers-modal.js'
+import { escHtml as esc } from './model-text.js'
 import { avatars, avatarStyle } from './avatars.js'
 import { roomCode, roomPath } from './room-links.js'
 

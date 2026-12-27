@@ -116,6 +116,8 @@ class Gallery(unittest.TestCase):
                 thumb.write_bytes(b"small")
                 row = gallery.lobby_films()[0]
                 self.assertEqual(row["thumbnail"], path + "?v=" + "a" * 20)
+                with patch.object(Path, "is_file", side_effect=AssertionError("rescanned thumbnails")):
+                    self.assertEqual(gallery.lobby_films()[0], row)
                 self.assertEqual(gallery.asset_path(path), thumb)
                 self.assertEqual(gallery.asset_path("/highlights/test-1.webp"), root / cover)
                 self.assertEqual(gallery.published_films(), [film])

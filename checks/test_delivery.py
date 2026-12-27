@@ -161,6 +161,17 @@ class Packed(unittest.TestCase):
         self.assertIsNone(self.bundle.lookup("/_assets/../games/strike/game.js"))
         self.assertIsNone(self.bundle.lookup("/_assets/private.json"))
 
+    def test_public_navigation_leaves_the_model_editor_lazy(self):
+        for route in ("/", "/history", "/rooms", "/watch"):
+            with self.subTest(route=route):
+                markup = "".join(self.bundle.prepare(route))
+                urls = re.findall(r'(/_assets/[^"]+\.js)"', markup)
+                scripts = [self.bundle.lookup(url) for url in urls]
+                self.assertFalse(any(b"providers-modal" in body for body in scripts))
+                self.assertNotIn("/shared/providers-modal.js", assets.preload_modules(pages.shell(route)))
+                # The locale module is already shared by the page entry.
+                self.assertEqual(len(urls), len(set(urls)) + 1)  # page script and its preload
+
     def test_media_and_lazy_imports(self):
         html, hints = self.bundle.prepare("/games/mafia")
         self.assertIn(assets.ROOT / "games/mafia/reactions.json", self.bundle.current.inputs)

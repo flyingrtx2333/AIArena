@@ -55,13 +55,28 @@ def published_films():
     return films
 
 
+@lru_cache(maxsize=2)
+def _thumbnails(folder, version, covers):
+    # Only the presence of a thumbnail matters here. Its bytes and publication
+    # are checked separately for each media request.
+    return frozenset(name for name in covers if (folder / name).with_suffix(".thumb.webp").is_file())
+
+
 def lobby_films():
     films = published_films()
+    thumbnails = ()
+    if films and not LOCAL:
+        try:
+            stat = ASSETS.stat()
+        except FileNotFoundError:
+            pass
+        else:
+            thumbnails = _thumbnails(ASSETS, (stat.st_ino, stat.st_mtime_ns), tuple(f["cover"] for f in films))
     for film in films:
         slug = film["id"]
         # A poster can be replaced independently of the video at the same slug.
         version = "" if LOCAL else "?v=" + film["cover"].removesuffix(".webp")
-        if not LOCAL and (ASSETS / film["cover"]).with_suffix(".thumb.webp").is_file():
+        if film["cover"] in thumbnails:
             film["thumbnail"] = f"/highlights/{slug}.thumb.webp{version}"
         film.update(src=f"/media/{slug}.mp4", cover=f"/highlights/{slug}.webp{version}")
     return films

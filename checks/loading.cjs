@@ -14,7 +14,11 @@ async function checkPublicPages(browser, origin) {
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   try {
-    await page.route('**/hub.js', async r => { await script.wait; await r.continue() })
+    // Hold the entry in both source mode and the production build.
+    await page.route(/\/(?:hub|_assets\/app-[A-Z0-9]+)\.js$/, async r => {
+      await script.wait
+      await r.continue()
+    })
     await page.goto(origin + '/', { waitUntil: 'commit' })
     await page.waitForSelector('#scene-loading')
     assert.equal(await page.getAttribute('#all-games [data-game=starorbit]', 'href'), '/games/starorbit')

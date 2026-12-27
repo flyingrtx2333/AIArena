@@ -1,5 +1,5 @@
 import { english, localPath, t } from './shared/locale.js'
-import { escHtml, shortModelName } from '/shared/providers-modal.js'
+import { escHtml, shortModelName } from '/shared/model-text.js'
 import { matchModelBrand, brandSvg } from './logos.js'
 import { createShowcase } from './hub-scenes.js'
 import { mountGallery } from './hub-gallery.js'

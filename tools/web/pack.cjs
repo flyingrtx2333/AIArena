@@ -52,7 +52,16 @@ async function pack() {
   const entries = {}, imports = {}, files = {}, renderers = []
   for (const [file, info] of Object.entries(metafile.outputs)) {
     const entry = info.entryPoint
-    if (entry) entries[entry.startsWith('page:') ? entry.slice(5) : '/' + entry] = asset(file)
+    if (entry) {
+      const name = entry.startsWith('page:') ? entry.slice(5) : '/' + entry
+      // A module script uses side effects only. When esbuild emits a wrapper
+      // that only re-exports one shared chunk, load that chunk directly.
+      // Leave dynamic imports intact: they still need the original export names.
+      const [dep] = info.imports
+      const wrapper = scripts.includes(name) && !Object.keys(info.inputs).length &&
+        info.imports.length === 1 && dep.kind === 'import-statement' && !dep.external
+      entries[name] = asset(wrapper ? dep.path : file)
+    }
     if (info.inputs['games/tetris/actors/renderer.js']) renderers.push(asset(file))
     imports[asset(file)] = info.imports.filter(i => i.kind === 'import-statement')
       .map(i => i.external ? i.path : asset(i.path))

@@ -180,7 +180,7 @@
   .avatar-toolbar { margin: 4px 0; }
   #login .oc-settings label { margin-bottom: 3px; }
   #login #owner-credentials .password-field + label, #login #owner-credentials input + label { margin-top: 6px; }
-  .oc-settings .avatar-grid { grid-template-columns: repeat(6,minmax(0,46px)); gap: 4px; }
+  .oc-settings .avatar-grid { grid-template-columns: repeat(auto-fit,minmax(38px,1fr)); gap: 4px; }
   .avatar-crop { min-height: 142px; grid-template-columns: minmax(0, min(46%, 140px)) minmax(0, 1fr); }
   .oc-body { --oc-field: 36px; }
   .oc-save { padding-top: 9px; }

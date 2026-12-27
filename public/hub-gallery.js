@@ -1,6 +1,6 @@
 import { games } from './shared/game-icons.js'
 import { english, localPath, t } from './shared/locale.js'
-import { escHtml } from './shared/providers-modal.js'
+import { escHtml } from './shared/model-text.js'
 import { brandSvg, matchModelBrand } from './logos.js'
 import { replayLink } from './shared/replay.js'
 import { filmCover, revealCovers } from './shared/navigation.js'

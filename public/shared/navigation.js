@@ -1,6 +1,6 @@
 import { account } from './account.js'
 import { t } from './locale.js'
-import { escHtml, shortModelName } from './providers-modal.js'
+import { escHtml, shortModelName } from './model-text.js'
 import { matchModelBrand, brandSvg } from '/logos.js'
 
 const byId = id => document.getElementById(id)

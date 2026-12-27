@@ -1,7 +1,7 @@
 import { guestNavigation, revealCovers, startNavigation } from './navigation.js'
 import { english, localPath, t } from './locale.js'
 import { games as icons } from './game-icons.js'
-import { escHtml as esc } from './providers-modal.js'
+import { escHtml as esc } from './model-text.js'
 import { confirmAction, showError } from './dialog.js'
 import { newRoom, roomCode, roomPath } from './room-links.js'
 
