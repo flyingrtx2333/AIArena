@@ -101,6 +101,11 @@ import XCTest
     XCTAssertEqual(d.advance(seconds: 1.5), "gavel")
     XCTAssertFalse(s.councilAlive("D"))
     XCTAssertEqual(d.cutoff, 3)
+    let shot = CouncilScene(s)
+    let summary = CouncilDecision(shot, shot.person("D")!, index: nil, automatic: true)
+    XCTAssertEqual(summary.headline, "被放逐")
+    XCTAssertTrue(summary.fact.contains("2.5 票"))
+    XCTAssertFalse(summary.reason.contains("这是遗言"))
     XCTAssertNil(d.advance(seconds: 2))
     XCTAssertEqual(d.beat.kind, .farewell)
     XCTAssertEqual(CouncilScene(s).narration, "")
@@ -242,5 +247,90 @@ import XCTest
     mixer.stop()
     XCTAssertTrue(mixer.tracks.isEmpty)
     XCTAssertFalse(mixer.speaking || mixer.playingEffects)
+  }
+
+  func testFinalFindingsUsePublicVotesAndReferToTheOriginalNode() {
+    let names = ["A": "GPT", "B": "Kimi", "C": "智谱"]
+    let players: [String: Any] = [
+      "A": ["team": "wolf", "alive": true] as [String: Any],
+      "B": ["team": "good"], "C": ["team": "good"],
+    ]
+    let rows =
+      (1...2).flatMap { day in
+        ["A", "B"].map { voter in
+          Field(
+            ["type": "vote", "day": day, "turn": day * 2, "seat": voter, "target": "C"]
+              as [String: Any])
+        }
+      } + [
+        Field(
+          ["type": "speech", "day": 1, "turn": 1, "seat": "B", "target": "A", "secret": true]
+            as [String: Any])
+      ]
+    let open = Field(["players": players, "seats": ["A", "B", "C"]] as [String: Any])
+    XCTAssertTrue(CouncilFinding.read(open, rows, names: names).isEmpty)
+    let end = Field(
+      ["players": players, "seats": ["A", "B", "C"], "result": "狼人阵营胜"] as [String: Any])
+    let findings = CouncilFinding.read(end, rows, names: names)
+    XCTAssertEqual(findings.map(\.label), ["同票误投", "零票潜伏"])
+    XCTAssertEqual(findings.map(\.key), ["4/vote/B", "4/vote/A"])
+  }
+
+  func testOpeningOddsMatchWebCalculator() async throws {
+    let seats = ["A", "B", "C", "D", "E", "F", "G", "H"]
+    let roles = ["witch", "seer", "villager", "hunter", "wolf", "wolf", "villager", "villager"]
+    var players = [String: Any]()
+    for (seat, role) in zip(seats, roles) {
+      players[seat] = ["role": role, "alive": true] as [String: Any]
+    }
+    let state = Field([
+      "seats": seats, "players": players, "turn": 0, "day": 1, "phase": "night",
+      "win_rule": "edge", "max_days": 8, "witch_potions": ["heal": true, "poison": true],
+    ])
+    let data = try XCTUnwrap(CouncilOdds.Position(state, []))
+    let odds = await CouncilOdds.shared.estimate(data)
+    XCTAssertEqual(odds, CouncilOdds.Result(good: 63, wolf: 37, draw: 0))
+  }
+
+  func testCloseUpNeverShowsHiddenOrLaterEvidence() throws {
+    let rows = [
+      ["type": "seer", "seat": "B", "target": "C", "text": "查验 C → 好人（首夜）"],
+      ["type": "speech", "seat": "B", "target": "A", "text": "发言原话"],
+      ["type": "vote", "seat": "A", "target": "B", "text": "投给 B"],
+      ["type": "seer", "seat": "B", "target": "A", "text": "查验 A → 狼人（次夜）"],
+    ]
+    for show in [true, false] {
+      let scene = CouncilScene(stage(rows, index: show ? 2 : 1, playing: false, reveal: show))
+      let speaker = try XCTUnwrap(scene.person("B"))
+      let shot = CouncilDecision(scene, speaker, index: scene.lines.indices.last)
+      XCTAssertEqual(shot.reason, "发言原话")
+      XCTAssertEqual(shot.opponent?.id, "A")
+      XCTAssertEqual(shot.fact.contains("查验 C"), show)
+      XCTAssertFalse(shot.fact.contains("投票") || shot.fact.contains("狼人"))
+      XCTAssertEqual(speaker.role.isEmpty, !show)
+    }
+  }
+
+  func testReviewUsesWeightsAndGroupsRunoff() throws {
+    let rows: [[String: Any]] = [
+      ["turn": 1, "day": 1, "type": "vote", "seat": "A", "target": "C"],
+      ["turn": 1, "day": 1, "type": "vote", "seat": "B", "target": "D"],
+      ["turn": 1, "day": 1, "type": "system", "text": "平票加赛"],
+      ["turn": 2, "day": 1, "type": "vote", "seat": "A", "target": "C", "weight": 1.5],
+      ["turn": 2, "day": 1, "type": "vote", "seat": "B", "target": "C"],
+      ["turn": 2, "day": 1, "type": "death", "target": "C"],
+    ]
+    let s = stage([], index: 0, playing: false)
+    s.journal = rows.map { Field($0) }
+    s.nodes = CouncilNode.timeline(s.journal, 2, reveal: true)
+    s.position = s.nodes.count - 1
+    s.director.load(
+      log: s.journal, nodes: s.nodes, index: s.position, before: s.state,
+      after: Field(["state": ["result": "狼人阵营胜"]]), reveal: true, playing: false)
+    let rounds = CouncilRound.history(CouncilScene(s), s.nodes)
+    XCTAssertEqual(rounds.map(\.when), ["第 1 天", "第 1 天复投"])
+    XCTAssertTrue(rounds.first?.headline.contains("加赛") == true)
+    XCTAssertTrue(rounds.last?.headline.contains("2.5 票") == true)
+    XCTAssertEqual(rounds.last?.votes.count, 1)
   }
 }

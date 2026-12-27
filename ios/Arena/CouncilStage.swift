@@ -32,7 +32,7 @@ extension CGPoint {
 
 /// All paths, impact sprites and touch targets use the same world coordinates.
 struct CouncilShot {
-  static let center = CGPoint(x: 500, y: 518)
+  static let center = CGPoint(x: 500, y: 576)
   let scene: CouncilScene
   let p: Double
   let reduced: Bool
@@ -64,7 +64,7 @@ struct CouncilShot {
     var points = [String: CGPoint]()
     for (i, member) in scene.people.enumerated() {
       let a = (Double(i) - 0.5) * 2 * Double.pi / Double(count) - Double.pi / 2
-      points[member.id] = CGPoint(x: 500 + cos(a) * 385, y: 487 + sin(a) * 306)
+      points[member.id] = CGPoint(x: 500 + cos(a) * 385, y: 510 + sin(a) * 315)
     }
     positions = points
     let source = points[b.source] ?? Self.center
@@ -104,8 +104,14 @@ struct CouncilStage: View {
       let h = geo.size.height
       let d = min(w, h)
       let shot = CouncilShot(scene: scene, progress: director.progress, auto: auto, reduce: reduce)
+      let voting = scene.beat.kind.ballot || scene.beat.kind == .tally
+      let day = scene.isDay && !voting
       ZStack {
         Image(uiImage: UIImage(named: "hall.webp") ?? UIImage()).resizable().scaledToFill()
+          .saturation(day ? 0.22 : 1)
+          .hueRotation(.degrees(voting ? 102 : 0))
+          .brightness(day ? 0.12 : 0)
+          .colorMultiply(day ? Color(rgb: 0xffe8c5) : .white)
           .frame(width: w, height: h).scaleEffect(1.04 + shot.focus * 0.21)
           .offset(x: shot.offset.x * 0.013, y: shot.offset.y * 0.008)
         LinearGradient(
@@ -137,17 +143,44 @@ struct CouncilStage: View {
         if scene.beat.transition && !director.stillFrame {
           CouncilSky(shot: shot).allowsHitTesting(false)
         }
-        VStack {
-          HStack {
-            let daylight = scene.beat.transition ? scene.beat.kind == .dawn : scene.isDay
-            Label(scene.heading, systemImage: daylight ? "sun.max.fill" : "moon.stars.fill")
-              .foregroundStyle(shot.tint).accessibilityIdentifier("council-phase")
+        if !scene.beat.transition || director.stillFrame || director.progress > 0.55 {
+          VStack {
+            HStack(spacing: 5) {
+              let daylight = scene.beat.transition ? scene.beat.kind == .dawn : scene.isDay
+              let phase =
+                scene.beat.night
+                ? "黑夜行动"
+                : scene.beat.kind == .dawn || scene.beat.kind == .speech ? "白天发言" : scene.beat.title
+              Image(
+                systemName: voting
+                  ? "checkmark.seal" : daylight ? "sun.max.fill" : "moon.stars.fill"
+              ).foregroundStyle(shot.tint)
+              Text("第 \(scene.beat.day) \(daylight ? "天":"夜") · \(phase)").lineLimit(1)
+                .minimumScaleFactor(0.68)
+                .foregroundStyle(shot.tint).accessibilityLabel(scene.heading)
+                .accessibilityIdentifier("council-phase")
+              Spacer()
+              Label(
+                "\(scene.people.filter(\.alive).count) / \(scene.people.count)",
+                systemImage: "person.2"
+              ).fixedSize()
+              if director.stillFrame || !scene.beat.transition {
+                Color.clear.frame(
+                  width: scene.people.allSatisfy { !$0.role.isEmpty } && scene.beat.kind != .finish
+                    ? 144 : 0, height: 1)
+              }
+            }.font(.system(size: 12, weight: .bold)).padding(.horizontal, 12).padding(.top, 9)
             Spacer()
-            Label(
-              "\(scene.people.filter(\.alive).count) / \(scene.people.count)",
-              systemImage: "person.2")
-          }.font(.system(size: 12, weight: .bold)).padding(.horizontal, 12).padding(.top, 9)
-          Spacer()
+            if scene.beat.kind != .opening {
+              // The action itself is drawn in Canvas. This is its VoiceOver counterpart.
+              Color.clear.frame(height: 1).accessibilityRepresentation {
+                Text(scene.path).accessibilityIdentifier("council-action")
+                if !scene.narration.isEmpty {
+                  Text(scene.narration).accessibilityIdentifier("council-narration")
+                }
+              }
+            }
+          }
         }
       }.frame(width: w, height: h).clipped()
     }
@@ -162,12 +195,15 @@ extension CouncilShot {
       : beat.kind == .dusk ? 1 - Self.smooth(0.18, 0.7, p) : scene.isDay ? 1.0 : 0.0
     var sky = context
     sky.blendMode = .plusLighter
-    let sunlight = Color(rgb: 0xf49a43)
+    let sunlight = Color(rgb: 0xffdf93)
     sky.fill(
       Path(CGRect(x: -1200, y: 0, width: 3400, height: 1000)),
       with: .linearGradient(
-        Gradient(colors: [sunlight.opacity(0.32 * day), sunlight.opacity(0.025 * day)]),
+        Gradient(colors: [sunlight.opacity(0.15 * day), sunlight.opacity(0.025 * day)]),
         startPoint: CGPoint(x: 500, y: 0), endPoint: CGPoint(x: 500, y: 780)))
+    if scene.isDay && !beat.kind.ballot && beat.kind != .tally {
+      glow(&sky, CGPoint(x: 500, y: 160), 305, sunlight, 0.32)
+    }
     if beat.kind == .dawn || beat.kind == .dusk {
       let shine = reduced ? 0.0 : sin(.pi * p)
       glow(
@@ -204,38 +240,40 @@ extension CouncilShot {
     embers(&context)
   }
   func table(_ ctx: inout GraphicsContext) {
+    var discLayer = ctx
+    discLayer.translateBy(x: center.x, y: center.y)
+    discLayer.scaleBy(x: 1.12, y: 0.93)
+    discLayer.translateBy(x: -center.x, y: -center.y)
     let circle = disc(center, 319)
-    ctx.fill(
+    discLayer.fill(
       circle,
       with: .radialGradient(
         Gradient(colors: [Color(rgb: 0x202338), Color(rgb: 0x0e0f1f), Color(rgb: 0x080812)]),
         center: center, startRadius: 0, endRadius: 319))
     for (r, w) in [(332.0, 1.2), (319, 4), (305, 1.5), (284, 2)] {
-      ctx.stroke(disc(center, r), with: .color(Color.sand.opacity(0.65)), lineWidth: w)
+      discLayer.stroke(disc(center, r), with: .color(Color.sand.opacity(0.65)), lineWidth: w)
     }
-    ctx.stroke(
+    discLayer.stroke(
       disc(center, 220), with: .color(Color.sand.opacity(0.24)),
       style: StrokeStyle(lineWidth: 16, dash: [1.5, 15.7]))
     if beat.kind == .opening || beat.kind == .phase || beat.kind == .dawn || beat.kind == .dusk
       || beat.kind == .finish
     {
-      let text = beat.kind == .opening ? beat.callout
-        : scene.landed && !beat.outcome.isEmpty ? beat.outcome : beat.title
+      let text =
+        beat.kind == .opening || beat.kind == .dusk
+        ? "黑夜行动"
+        : beat.kind == .dawn && scene.landed
+          ? "白天发言"
+          : scene.landed && !beat.outcome.isEmpty ? beat.outcome : beat.title
       let header =
         beat.kind == .finish && scene.landed
         ? "F I N A L" : String(format: scene.isDay ? "D A Y   %02d" : "N I G H T   %02d", beat.day)
       let icon = beat.kind == .finish ? "crown.fill" : scene.isDay ? "sun.max.fill" : "moon.stars"
-      ctx.draw(Image(systemName: icon), in: CGRect(x: 475, y: 382, width: 50, height: 50))
+      ctx.draw(
+        Image(systemName: icon), in: CGRect(x: 475, y: center.y - 136, width: 50, height: 50))
       label(&ctx, header, center.moved(0, -55), 27, tint)
       label(&ctx, text, center.moved(0, 3), text.count > 6 ? 35 : 45, .sand)
-      let line =
-        scene.landed && !beat.targets.isEmpty
-        ? scene.targetNames
-        : beat.kind == .finish && scene.landed
-          ? beat.text
-          : tr(
-            "存活  \(scene.people.filter(\.alive).count) / \(scene.people.count)",
-            "Alive  \(scene.people.filter(\.alive).count) / \(scene.people.count)")
+      let line = beat.kind == .finish && scene.landed ? beat.text : scene.composition
       label(&ctx, line, center.moved(0, 68), 28, .dim)
     } else if beat.kind == .speech || beat.kind == .farewell {
       let wave = beat.kind == .farewell ? "遗言" : beat.title
@@ -254,12 +292,13 @@ extension CouncilShot {
       beat.targets.contains(m.id) && (scene.landed || beat.kind != .dawn && beat.kind != .tally)
     let active = speaker || recipient
     let alive =
-      m.alive || (recipient && hitTime < 0.42)
+      m.alive || (recipient && hitTime < 0.24)
       || (speaker && [.hunter, .farewell, .badge].contains(beat.kind))
     var c = ctx
+    if !alive { c.addFilter(.saturation(0)) }
     c.opacity *= alive ? (active || beat.source.isEmpty ? 1 : 0.72) : 0.35
     let pos = at.moved(0, speaker ? -speakerLift : 0)
-    if active && focus < 0.85 {
+    if active && alive && focus < 0.85 {
       glow(&c, pos, size * 0.9, ink, 0.38)
       let ring = Path(
         ellipseIn: CGRect(
@@ -300,12 +339,15 @@ extension CouncilShot {
     let point = pos.moved(0, size * 0.51)
     let name = (m.sheriff ? "♛ " : "") + m.name
     let fs = min(size * 0.221, 33.0)
-    let caption = m.alive || speaker ? m.role : "出局"
+    let caption = m.role
+    if !m.alive && !speaker {
+      pill(&c, m.cause, pos.moved(size * 0.43, 0), fs * 0.82, Color(rgb: 0xff928c))
+    }
     nameplate(&c, name, point, fs, active ? tint : .white, pill: true)
     if !caption.isEmpty {
       nameplate(&c, caption, point.moved(0, fs + 10), fs * 0.81, m.color, pill: false)
     }
-    if beat.kind.ballot || beat.kind == .tally {
+    if beat.kind == .tally {
       if scene.total(m.id) > 0 {
         pill(&c, scene.tally(m.id), pos.moved(0, -size * 0.55), 26, .sand)
       }
@@ -315,7 +357,23 @@ extension CouncilShot {
     _ ctx: inout GraphicsContext, _ m: CouncilScene.Member, _ pose: Int, at point: CGPoint,
     size: Double
   ) {
-    if let img = Cast.portrait(m.model, pose) {
+    let tile = [0, 4, 12, 8, 10, 13][pose]
+    let key = "council-\(m.model)-\(tile)" as NSString
+    var image = Cast.cache.object(forKey: key)
+    if image == nil, let brand = Cast.brand(m.model),
+      let sheet = UIImage(named: "duel-\(brand).webp")?.cgImage
+    {
+      let w = sheet.width / 4
+      let h = sheet.height / 4
+      if let part = sheet.cropping(
+        to: CGRect(x: (tile % 4) * w, y: (tile / 4) * h, width: w, height: h))
+      {
+        let art = UIImage(cgImage: part)
+        Cast.cache.setObject(art, forKey: key)
+        image = art
+      }
+    }
+    if let img = image ?? Cast.portrait(m.model, pose) {
       let w = size * 1.12 * img.size.width / img.size.height
       ctx.draw(
         Image(uiImage: img),

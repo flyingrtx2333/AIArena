@@ -47,6 +47,7 @@ struct Theater: View {
   }
   @State private var panel: Panel?
   @State private var resume = false
+  @State private var mixing = false
   @State private var actor = "deepseek"
   @State private var s: Spectator
   init(route: StageRoute, library: Library) {
@@ -56,7 +57,7 @@ struct Theater: View {
   }
   var body: some View {
     VStack(spacing: 0) {
-      if !wideFlags {
+      if !wideFlags && !([Game.tetris, .mafia].contains(s.game) && s.ready && route.movie == nil) {
         HStack(spacing: 4) {
           Button {
             dismiss()
@@ -206,6 +207,10 @@ struct Theater: View {
     let tint: Color = s.game == .bubble ? .lagoon : s.game == .tetris ? .white : .sand
     VStack(spacing: 0) {
       HStack(spacing: 2) {
+        if s.game == .tetris || s.game == .mafia {
+          StageButton("chevron.left", tr("返回大厅", "Close")) { dismiss() }.accessibilityIdentifier(
+            "stage-close")
+        }
         if wideFlags {
           StageButton("chevron.down", tr("返回大厅", "Close")) { dismiss() }.accessibilityIdentifier(
             "stage-close")
@@ -220,13 +225,30 @@ struct Theater: View {
           Artwork(name: "riviera").frame(maxWidth: 110, maxHeight: 38)
         } else {
           if [.tetris, .starorbit, .bubble].contains(s.game) { GameIcon(game: s.game) }
-          Text(s.game.title).font(.headline).lineLimit(1).minimumScaleFactor(0.68)
+          Text(s.game == .mafia ? tr("狼人杀", "Werewolf") : s.game.title).font(.headline).lineLimit(1)
+            .minimumScaleFactor(0.68)
         }
         Spacer()
         if !s.practice && s.game.practice {
           StageButton("gamecontroller", tr("亲自上场", "Play")) {
             library.launch(s.game, practice: true)
           }
+        }
+        if s.game == .tetris || s.game == .mafia {
+          if s.live { Text("LIVE").mono(11).foregroundStyle(.green) }
+          if route.demo { Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand) }
+          if let m = s.match {
+            StageButton(
+              library.bookmarks.contains(m.key) ? "bookmark.fill" : "bookmark", tr("收藏", "Bookmark")
+            ) { library.toggle(m) }.accessibilityIdentifier("stage-bookmark")
+          }
+          ShareLink(
+            item: s.game.url(
+              number: s.match?.id, turn: s.canonicalPosition,
+              practice: s.practice, demo: route.demo)
+          ) {
+            Image(systemName: "square.and.arrow.up").frame(width: 34, height: 40)
+          }.accessibilityIdentifier("stage-share").accessibilityLabel(tr("分享当前回合", "Share round"))
         }
         if !s.practice && s.game != .mafia {
           StageButton(
@@ -259,6 +281,12 @@ struct Theater: View {
               : library.sound ? tr("开", "On") : tr("关", "Off"))
         }
         if s.game == .mafia {
+          StageButton("slider.horizontal.3", tr("混音", "Audio mix")) { mixing = true }
+            .accessibilityIdentifier("council-mix")
+            .sheet(isPresented: $mixing) {
+              CouncilMixer(audio: s.councilAudio, sound: library.sound, toggle: s.mute)
+                .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
+            }
           StageButton(
             automaticCamera ? "video.fill" : "video.slash",
             automaticCamera ? gameText("切换全景") : gameText("开启自动运镜")
@@ -278,10 +306,12 @@ struct Theater: View {
           StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) {
             show(.history)
           }.accessibilityIdentifier("stage-history")
-          Button(tr("退出回放", "Exit")) { dismiss() }.font(.caption.bold()).fixedSize()
-            .foregroundStyle(.black)
-            .padding(8)
-            .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
+          if s.game != .tetris && s.game != .mafia {
+            Button(tr("退出回放", "Exit")) { dismiss() }.font(.caption.bold()).fixedSize()
+              .foregroundStyle(.black)
+              .padding(8)
+              .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
+          }
         }
       }.frame(height: 44).padding(.horizontal, 10)
         .foregroundStyle(s.game == .tycoon ? Color.oceanInk : .white)

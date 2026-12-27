@@ -152,7 +152,7 @@ extension CouncilShot {
   func ritual(_ ctx: inout GraphicsContext) {
     let kind = beat.kind
     let hit = beat.hit
-    if kind.ballot || kind == .tally {
+    if kind == .tally {
       for v in scene.votes {
         guard let from = positions[v.from], let to = positions[v.to], v.from != beat.source else {
           continue
@@ -164,27 +164,37 @@ extension CouncilShot {
       let travel = reduced ? 1.0 : max(0, (p - 0.05) / (hit - 0.05))
       if kind == .speech || kind == .proposal || kind.ballot || kind == .hunter || kind == .badge {
         let value = kind == .hunter ? Self.smooth(hit - 0.13, hit, p) : travel
-        let bend: Double = kind == .hunter ? 0 : kind == .speech ? 115 : 54
+        let bend: Double =
+          kind == .hunter
+          ? 0 : kind.ballot ? (from.x < to.x ? -134 : 134) : kind == .speech ? 115 : 54
         beam(&ctx, from, to, value, bend, dashed: kind == .speech || kind == .proposal)
       } else {
-        beam(&ctx, from, center, 2 * travel, from.x < 500 ? -57 : 57)
-        beam(&ctx, center, to, 2 * travel - 1, to.x > 500 ? -76 : 76)
+        beam(&ctx, from, to, travel, from.x < 500 ? 28 : -28)
       }
     } else if let from = origin, kind == .heal && beat.target == beat.source {
       beam(&ctx, from, center, reduced ? 1 : Self.smooth(0, hit, p), 42)
     }
     if let index = kind.emblem {
-      let radius =
-        (kind.ballot || kind == .tally ? 75.0 : 109.0) * (0.72 + 0.28 * Self.smooth(0, 0.19, p))
-      glow(&ctx, center, radius * 1.66, ink, 0.47)
-      seal(&ctx, center, radius, alpha: 0.94)
-      emblem(&ctx, index, center, radius * 1.50)
-      if scene.landed && !scene.result.isEmpty && kind != .proposal {
-        let text = kind == .tally && !beat.target.isEmpty ? beat.outcome : scene.result
-        pill(&ctx, text, center.moved(0, radius + 33), 30, tint)
+      let at = center.moved(0, -100)
+      let radius = 94 * (0.72 + 0.28 * Self.smooth(0, 0.19, p))
+      glow(&ctx, at, radius * 1.85, ink, 0.47)
+      var ring = ctx
+      ring.translateBy(x: at.x, y: at.y)
+      ring.scaleBy(x: 2.38, y: 0.91)
+      seal(&ring, .zero, radius, alpha: 0.7)
+      emblem(&ctx, index, at, radius * 1.64)
+      label(&ctx, beat.title, center.moved(0, 22), 40, .white)
+      if scene.landed {
+        let subject = scene.name(beat.source)
+        let target = scene.targetNames
+        let value =
+          kind.ballot && !target.isEmpty
+          ? subject + " → " + target
+          : [target, scene.result].filter { !$0.isEmpty }.joined(separator: " · ")
+        label(&ctx, value, center.moved(0, 70), value.count > 13 ? 23 : 28, tint)
       }
     }
-    if scene.landed && kind != .speech && kind != .proposal {
+    if scene.landed && kind != .speech && kind != .proposal && !(kind == .dawn && hitTime > 0.28) {
       for key in beat.targets {
         if let at = positions[key] { impact(&ctx, at) }
       }
@@ -201,8 +211,8 @@ extension CouncilShot {
     c.stroke(disc(.zero, 82), with: .color(tint.opacity(0.77)), lineWidth: 3.4)
     if t >= 1 || reduced { return }
     c.blendMode = .plusLighter
-    c.opacity *= alpha
-    glow(&c, .zero, 156, ink, 0.56)
+    c.opacity *= alpha * (beat.kind == .seer || beat.kind.ballot ? 0.64 : 1)
+    glow(&c, .zero, 156, ink, beat.kind == .seer || beat.kind.ballot ? 0.24 : 0.56)
     c.stroke(disc(.zero, r), with: .color(tint.opacity(0.9)), lineWidth: 3)
     for i in 0..<18 {
       let a = Double(i) * 2.4
@@ -235,8 +245,8 @@ extension CouncilShot {
       }
       if beat.kind == .seer {
         let y = 154 * e - 77
-        stroke(&c, CGPoint(x: -95, y: y), CGPoint(x: 95, y: y), tint, 7, 1)
-        glow(&c, CGPoint(x: 0, y: y), 66, ink, 0.9)
+        stroke(&c, CGPoint(x: -95, y: y), CGPoint(x: 95, y: y), tint, 4, 0.56)
+        glow(&c, CGPoint(x: 0, y: y), 52, ink, 0.24)
       } else {
         star(&c, .zero, 140 * (1 - e), .white, 1)
       }

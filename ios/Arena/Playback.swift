@@ -7,6 +7,8 @@ import SwiftUI
   private(set) var match: Match
   private(set) var frame: Frame?
   private(set) var hit: Event?
+  private(set) var casualties = Set<String>()
+  private(set) var single = false
   private(set) var playing = false
   private(set) var following = false
   private(set) var loading = false
@@ -36,11 +38,17 @@ import SwiftUI
   }
 
   func begin() {
-    scene.onHit = { [weak self] event in self?.hit = event }
+    scene.models = match.config.models
+    scene.onHit = { [weak self] event in
+      self?.hit = event
+      if let seat = event.seat { self?.casualties.insert(seat) }
+    }
     load(start.turn, play: !start.paused && (start.turn < match.latest || following), moving: false)
   }
 
-  private func load(_ n: Int, play: Bool, moving: Bool) {
+  private func load(_ n: Int, play: Bool, moving: Bool, once: Bool = false, spotlight: Bool = false)
+  {
+    single = once
     generation += 1
     let current = generation
     let m = match
@@ -56,12 +64,14 @@ import SwiftUI
         guard let self, !Task.isCancelled, current == self.generation else { return }
         self.loading = false
         self.frame = value
-        self.hit = moving ? nil : value.kills.first
+        self.hit = nil
+        self.casualties = moving ? [] : Set(value.kills.compactMap { $0.seat })
         if !value.kills.isEmpty { self.killTurns.insert(n) }
         self.library.save(m, turn: n)
         self.finishedTurn = !moving
         self.scene.show(
-          value, animate: moving, rate: self.rate, sound: self.library.sound, reduce: self.reduced)
+          value, animate: moving, rate: self.rate, sound: self.library.sound, reduce: self.reduced,
+          step: once, spotlight: spotlight)
         self.prefetch(from: n + 1)
         if self.playing {
           if moving { self.awaitAnimation() } else { self.advance(after: 0.28) }
@@ -82,6 +92,11 @@ import SwiftUI
       guard let self else { return }
       self.finishedTurn = true
       if self.atEnd { self.scene.playSound("win") }
+      if self.single {
+        self.playing = false
+        self.single = false
+        return
+      }
       self.advance(after: self.frame?.kills.isEmpty == false ? 0.68 : 0)
     }
   }
@@ -152,6 +167,16 @@ import SwiftUI
     }
   }
 
+  func step() {
+    guard !loading, turn < match.latest else { return }
+    following = false
+    load(turn + 1, play: true, moving: true, once: true)
+  }
+  func replayHit(_ n: Int) {
+    guard killTurns.contains(n) else { return }
+    following = false
+    load(n, play: true, moving: true, once: true, spotlight: true)
+  }
   func seek(_ n: Int, play: Bool = false) {
     following = false
     let t = min(match.latest, max(0, n))
@@ -169,6 +194,14 @@ import SwiftUI
     generation += 1
     loadTask?.cancel()
     loading = false
+  }
+  // Pressing play during a single animated step continues from that position.
+  func playButton() {
+    if single && playing {
+      single = false
+    } else {
+      toggle()
+    }
   }
   func toggle() {
     if playing {

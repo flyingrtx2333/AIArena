@@ -117,11 +117,13 @@ struct Event: Decodable {
   let seat, owner: String?
   let tick, x, y: Double?
   let bounces: Int?
+  let shell_id: Int?
 }
 
 struct Ricochet: Decodable {
   let tick, x, y: Double
   let expired: Bool?
+  var id: Int? = nil
   static func infer(_ samples: [Pose]) -> [Ricochet] {
     var prior = [Int: (Shot, Double, Double, Double)]()
     var hits = [Ricochet]()
@@ -134,7 +136,7 @@ struct Ricochet: Decodable {
         let vx = s.x - p.x
         let vy = s.y - p.y
         if vx * dx < -0.0001 || vy * dy < -0.0001 {
-          hits.append(.init(tick: t, x: p.x, y: p.y, expired: false))
+          hits.append(.init(tick: t, x: p.x, y: p.y, expired: false, id: s.id))
         }
         prior[s.id] = (s, abs(vx) > 0.001 ? vx : dx, abs(vy) > 0.001 ? vy : dy, pose.tick)
       }

@@ -26,6 +26,59 @@ import XCTest
     XCTAssertTrue(clock.complete)
     XCTAssertTrue(clock.advance(2).isEmpty)
   }
+  func testSharedPieceQueueAndFinalBeat() {
+    let queue = ["S", "I", "J", "L", "T", "Z", "O"]
+    let state = { (turn: Int) in
+      Field(["queue": queue, "turn": turn, "max_turns": 5] as [String: Any])
+    }
+    XCTAssertEqual(BlockDrop.upcoming(state(0)), ["I", "J", "L"])
+    XCTAssertEqual(BlockDrop.upcoming(state(3)), ["T"])
+    XCTAssertTrue(BlockDrop.upcoming(state(4)).isEmpty)
+    XCTAssertTrue(BlockDrop.upcoming(state(5)).isEmpty)
+    XCTAssertEqual(
+      BlockDrop.canceled(Field(["garbage_pending": 3]), Field(["lines": 2, "combo": 2])), 2)
+    XCTAssertEqual(
+      BlockDrop.canceled(Field(["garbage_pending": 2]), Field(["lines": 4, "combo": 1])), 2)
+    let clock = RoundPlayback()
+    clock.load(
+      .tetris, previous: Field(),
+      frame: Field(["state": ["turn": 120, "result": "B"] as [String: Any]]), film: false,
+      animate: true)
+    XCTAssertEqual(clock.duration, 0.64)
+    XCTAssertEqual(clock.advance(0.63), [])
+    XCTAssertEqual(clock.advance(0.02).map(\.clip), ["blocks-finish"])
+    XCTAssertTrue(clock.advance(1).isEmpty)
+  }
+
+  func testDecisiveShellAndDirectorClock() throws {
+    let frames = try ArenaAPI.resource("battle-19", as: [Frame].self)
+    let final = try XCTUnwrap(frames.last)
+    let kill = try XCTUnwrap(final.kills.first)
+    XCTAssertEqual(kill.shell_id, 74)
+    XCTAssertEqual(kill.owner, "A")
+    let samples = try XCTUnwrap(final.state.motion)
+    XCTAssertTrue(samples.contains { $0.shots.contains { $0.id == kill.shell_id } })
+    let hull = HullPose.track(final.state)
+    XCTAssertEqual(hull.count, samples.count)
+    XCTAssertNotEqual(hull.first?["A"]?.wheel, hull.last?["A"]?.wheel)
+    let hit = try XCTUnwrap(kill.tick)
+    let stop = hit / (try XCTUnwrap(samples.last?.tick))
+    var clock = TankClock(stop: stop)
+    XCTAssertEqual(clock.zoom, 1)
+    for _ in 0..<200 where clock.age == nil { clock.advance(0.02, rate: 1) }
+    XCTAssertEqual(clock.fraction, stop)
+    XCTAssertEqual(clock.zoom, 2.1)
+    clock.advance(0.55, rate: 1)
+    XCTAssertEqual(clock.fraction, stop)
+    XCTAssertFalse(clock.done)
+    for _ in 0..<100 { clock.advance(0.02, rate: 1) }
+    XCTAssertTrue(clock.done)
+    XCTAssertEqual(clock.zoom, 1)
+    var plain = TankClock()
+    plain.advance(0.68, rate: 1)
+    XCTAssertTrue(plain.done)
+    XCTAssertEqual(plain.zoom, 1)
+  }
   func testRotationAndLineLanding() throws {
     var board = Array(repeating: Array(repeating: 0, count: 10), count: 20)
     for i in 0..<6 { board[19][i] = 2 }

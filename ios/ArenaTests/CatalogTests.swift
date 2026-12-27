@@ -181,7 +181,9 @@ final class CatalogTests: XCTestCase {
     }
   }
   @MainActor func testThreePlayerBlocksAndRoomArt() {
-    XCTAssertEqual(BlocksView.title(3), tr("三人对决", "3 players"))
+    XCTAssertEqual(BlocksView.title(2), tr("双人对决", "2 players"))
+    XCTAssertEqual(BlocksView.title(3), tr("三人混战", "3 players"))
+    XCTAssertEqual(BlocksView.title(4), tr("四人混战", "4 players"))
     XCTAssertNotNil(UIImage(named: "generals.webp"))
     XCTAssertNotNil(UIImage(named: "river.webp"))
   }

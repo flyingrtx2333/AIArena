@@ -34,7 +34,7 @@ with db:
                 for seat, tank in state["tanks"].items()
             }
             frames.append({"turn": turn, "state": display, "events": [
-                fields(ev, "type seat owner tick x y bounces") for ev in json.loads(events)
+                fields(ev, "type seat owner tick x y bounces shell_id") for ev in json.loads(events)
             ]})
         assert len(frames) == match["latest"] + 1
         matches.append(match)

@@ -15,8 +15,27 @@ enum Team {
 /// Positions are sampled by the server. Only interpolate between adjacent samples.
 final class Battlefield: SKScene {
   private var walls: [[Double]] = []
-  private var vehicles = [String: SKNode]()
-  private var shells = [Int: SKNode]()
+  var models = [String: String]()
+  private var vehicles = [String: BattleTank]()
+  private var shells = [Int: TrackedShot]()
+  private var hulls = [[String: HullPose]]()
+  private var trace = [[Int: Shot]]()
+  private var clock = TankClock()
+  private var spotlight = false
+  private var lastWall = -Double.infinity
+  private var manual: (seat: String, start: TimeInterval)?
+  private var lastTime = 0.0
+  var showTrails = false { didSet { if oldValue != showTrails { drawFrame(animated: false) } } }
+  var directed: Bool { (automaticCamera || spotlight) && !reduced }
+  private var center: CGPoint { CGPoint(x: 650, y: 450) }
+  var onFocusEnd: (() -> Void)?
+  func closeUp(_ seat: String?) {
+    manual = seat.map { ($0, lastTime) }
+    if seat == nil {
+      lens.setScale(1)
+      lens.position = center
+    }
+  }
   private var players: [String: AVAudioPlayer] = [:]
   private var bursts = SKNode()
   private var active: Frame?
@@ -24,9 +43,15 @@ final class Battlefield: SKScene {
   private var rebounds = [Ricochet]()
   var automaticCamera = true {
     didSet {
-      if !automaticCamera {
+      if !directed {
+        clock.stop = nil
+        clock.age = nil
         lens.setScale(1)
-        lens.position = CGPoint(x: 630, y: 430)
+        lens.position = center
+      } else if let e = active?.kills.first, let last = active?.state.motion?.last,
+        clock.fraction < (e.tick ?? 0) / max(1, last.tick)
+      {
+        clock.stop = (e.tick ?? 0) / max(1, last.tick)
       }
     }
   }
@@ -36,157 +61,71 @@ final class Battlefield: SKScene {
   private var playbackRate = 1.0
   private var sound = false
   private var reduced = false
-  private(set) var fraction = 1.0
+  var fraction: Double { clock.fraction }
   var finished: (() -> Void)?
 
   override init() {
-    super.init(size: .init(width: 1260, height: 860))
+    super.init(size: .init(width: 1300, height: 900))
     scaleMode = .aspectFit
-    backgroundColor = UIColor(red: 0.045, green: 0.088, blue: 0.143, alpha: 1)
+    backgroundColor = UIColor(red: 0.906, green: 0.926, blue: 0.98, alpha: 1)
     bursts.zPosition = 9
     addChild(bursts)
-    lens.position = CGPoint(x: 630, y: 430)
+    lens.position = center
     addChild(lens)
     camera = lens
   }
   required init?(coder: NSCoder) { fatalError() }
 
   private func point(_ x: Double, _ y: Double) -> CGPoint {
-    .init(x: 30 + 100 * x, y: 830 - 100 * y)
+    .init(x: 50 + 100 * x, y: 850 - 100 * y)
   }
 
   private func backdrop(_ lines: [[Double]]) {
     guard walls != lines else { return }
     walls = lines
     childNode(withName: "map")?.removeFromParent()
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    format.opaque = true
-    let image = UIGraphicsImageRenderer(size: size, format: format).image { renderer in
-      let c = renderer.cgContext
-      c.setFillColor(backgroundColor.cgColor)
-      c.fill(CGRect(origin: .zero, size: size))
-      c.setLineCap(.round)
-      func line(_ a: CGPoint, _ b: CGPoint, _ width: CGFloat, _ color: UIColor) {
-        c.setStrokeColor(color.cgColor)
-        c.setLineWidth(width)
-        c.move(to: a)
-        c.addLine(to: b)
-        c.strokePath()
-      }
-      let faint = UIColor.white.withAlphaComponent(0.065)
-      for i in 0...12 {
-        let x = CGFloat(i * 100 + 30)
-        line(.init(x: x, y: 30), .init(x: x, y: 830), 2, faint)
-        for j in 0...8 {
-          let y = CGFloat(j * 100 + 30)
-          if i == 0 { line(.init(x: 30, y: y), .init(x: 1230, y: y), 2, faint) }
-          line(.init(x: x - 5, y: y), .init(x: x + 5, y: y), 3, .white.withAlphaComponent(0.15))
-          line(.init(x: x, y: y - 5), .init(x: x, y: y + 5), 3, .white.withAlphaComponent(0.15))
-        }
-      }
-      for w in lines where w.count == 4 {
-        let p = CGPoint(x: 30 + w[0] * 100, y: 30 + w[1] * 100)
-        let q = CGPoint(x: 30 + w[2] * 100, y: 30 + w[3] * 100)
-        let edge = abs(w[0] - w[2]) > 5 || abs(w[1] - w[3]) > 5
-        line(
-          .init(x: p.x, y: p.y + 6), .init(x: q.x, y: q.y + 6), edge ? 17 : 22,
-          .black.withAlphaComponent(0.65))
-        line(p, q, edge ? 14 : 20, UIColor(red: 0.20, green: 0.31, blue: 0.43, alpha: 1))
-        line(
-          .init(x: p.x, y: p.y - 4), .init(x: q.x, y: q.y - 4), edge ? 4 : 6,
-          UIColor(red: 0.49, green: 0.65, blue: 0.76, alpha: 1))
-        if !edge {
-          for v in [p, q] {
-            c.setFillColor(UIColor.white.withAlphaComponent(0.52).cgColor)
-            c.fillEllipse(in: .init(x: v.x - 4, y: v.y - 4, width: 8, height: 8))
-          }
-        }
-      }
-    }
-    let map = SKSpriteNode(texture: SKTexture(image: image))
-    map.position = CGPoint(x: size.width / 2, y: size.height / 2)
+    let map = SKSpriteNode(texture: TankArt.map(lines))
+    map.size = size
+    map.position = center
     map.zPosition = -2
     map.name = "map"
     addChild(map)
   }
-
-  private func vehicle(_ seat: String) -> SKNode {
+  private func vehicle(_ seat: String) -> BattleTank {
     if let existing = vehicles[seat] { return existing }
-    let node = SKNode()
-    node.zPosition = 4
-    let color = Team.color(seat)
-    let ring = SKShapeNode(circleOfRadius: 44)
-    ring.strokeColor = color.withAlphaComponent(0.5)
-    ring.fillColor = color.withAlphaComponent(0.12)
-    ring.lineWidth = 3
-    node.addChild(ring)
-    let body = SKNode()
-    body.name = "body"
-    node.addChild(body)
-    func part(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ fill: UIColor) {
-      let tile = SKShapeNode(rectOf: .init(width: w, height: h), cornerRadius: 4)
-      tile.position = .init(x: x, y: y)
-      tile.fillColor = fill
-      tile.strokeColor = UIColor.black.withAlphaComponent(0.7)
-      tile.lineWidth = 2
-      body.addChild(tile)
-    }
-    for y in [-24, 24] {
-      part(0, y, 66, 14, color)
-      for x in stride(from: -24, through: 24, by: 12) {
-        part(x, y, 4, 10, color.withAlphaComponent(0.5))
-      }
-    }
-    part(0, 0, 54, 39, color)
-    part(34, 0, 46, 13, .white)
-    part(54, 0, 9, 19, color)
-    let turret = SKShapeNode(circleOfRadius: 21)
-    turret.fillColor = .black
-    turret.strokeColor = color
-    turret.lineWidth = 4
-    node.addChild(turret)
-    let text = SKLabelNode(fontNamed: "AvenirNext-Heavy")
-    text.text = seat
-    text.fontSize = 28
-    text.verticalAlignmentMode = .center
-    node.addChild(text)
+    let node = BattleTank(seat: seat, model: models[seat] ?? seat)
     vehicles[seat] = node
     addChild(node)
     return node
   }
-
-  private func projectile(_ shot: Shot) -> SKNode {
-    if let existing = shells[shot.id] { return existing }
-    let node = SKNode()
-    let color = Team.color(shot.seat)
-    let streak = SKSpriteNode(
-      color: color.withAlphaComponent(0.67), size: .init(width: 32, height: 6))
-    streak.anchorPoint = CGPoint(x: 1, y: 0.5)
-    streak.name = "trail"
-    node.addChild(streak)
-    let dot = SKShapeNode(circleOfRadius: 7)
-    dot.lineWidth = 4
-    dot.fillColor = .white
-    dot.strokeColor = color
-    node.addChild(dot)
-    node.zPosition = 3
-    addChild(node)
+  private func projectile(_ shot: Shot) -> TrackedShot {
+    if let node = shells[shot.id] { return node }
+    let node = TrackedShot(seat: shot.seat)
     shells[shot.id] = node
+    addChild(node)
     return node
   }
-
   func playSound(_ name: String, x: Double = 6, rate: Float = 1) {
     guard sound else { return }
-    if players[name] == nil, let url = Bundle.main.url(forResource: name, withExtension: "wav") {
-      players[name] = try? AVAudioPlayer(contentsOf: url)
+    if name == "wall" {
+      guard lastTime - lastWall >= 0.085 else { return }
+      lastWall = lastTime
     }
-    players[name]?.volume = name == "wall" ? 0.2 : name == "destroy" ? 0.72 : 0.36
-    players[name]?.pan = Float(max(-1, min(1, (x - 6) / 6)))
-    players[name]?.enableRate = true
-    players[name]?.rate = rate
-    players[name]?.currentTime = 0
-    players[name]?.play()
+    let key = name == "fire" ? name + String(rate) : name
+    if players[key] == nil, let url = Bundle.main.url(forResource: name, withExtension: "wav") {
+      players[key] = try? AVAudioPlayer(contentsOf: url)
+    }
+    players[key]?.volume =
+      name == "wall" ? 0.19 : name == "destroy" ? 0.78 : name == "win" ? 0.34 : 0.36
+    players[key]?.pan = Float(max(-1, min(1, (x / 12 - 0.5) * 1.35)))
+    players[key]?.enableRate = true
+    players[key]?.rate = rate
+    players[key]?.currentTime = 0
+    if name == "win", let player = players[key] {
+      player.play(atTime: player.deviceCurrentTime + 0.54)
+    } else {
+      players[key]?.play()
+    }
   }
   func audio(_ enabled: Bool) {
     sound = enabled
@@ -198,8 +137,8 @@ final class Battlefield: SKScene {
     let pos = point(x, y)
     let mark = SKLabelNode(fontNamed: "AvenirNext-Heavy")
     mark.text = "×"
-    mark.fontSize = 70
-    mark.fontColor = .orange
+    mark.fontSize = 47
+    mark.fontColor = .darkGray
     mark.verticalAlignmentMode = .center
     mark.position = pos
     bursts.addChild(mark)
@@ -207,11 +146,58 @@ final class Battlefield: SKScene {
     playSound("destroy", x: x)
     onHit?(e)
     guard !reduced else { return }
-    for i in 0..<16 {
-      let a = Double(i) * (.pi / 8)
-      let r = Double(70 + (i * 31) % 100)
+    for (index, tint) in [
+      UIColor.systemOrange, .systemYellow, UIColor(red: 1, green: 0.94, blue: 0.63, alpha: 1),
+    ].enumerated() {
+      let core = SKShapeNode(circleOfRadius: CGFloat(37 - index * 10))
+      core.fillColor = tint
+      core.strokeColor = tint
+      core.glowWidth = 6
+      core.position = pos
+      core.zPosition = CGFloat(1 + index)
+      bursts.addChild(core)
+      core.run(
+        .sequence([
+          .scale(to: 1.35, duration: 0.1),
+          .group([.scale(to: 0.48, duration: 0.24), .fadeOut(withDuration: 0.24)]),
+          .removeFromParent(),
+        ]))
+    }
+    for j in 0..<2 {
+      let ring = SKShapeNode(circleOfRadius: 16)
+      ring.strokeColor = j == 0 ? .orange : .yellow
+      ring.lineWidth = 4
+      ring.position = pos
+      bursts.addChild(ring)
+      ring.run(
+        .sequence([
+          .group([.scale(to: j == 0 ? 6 : 8, duration: 0.54), .fadeOut(withDuration: 0.54)]),
+          .removeFromParent(),
+        ]))
+    }
+    flash(at: pos, color: .orange)
+    for j in 0..<10 {
+      let a = Double(j) * 2.4
+      let smoke = SKShapeNode(circleOfRadius: 12)
+      smoke.position = pos
+      smoke.fillColor = .darkGray
+      smoke.lineWidth = 0
+      smoke.alpha = 0.48
+      bursts.addChild(smoke)
+      smoke.run(
+        .sequence([
+          .group([
+            .moveBy(x: 58 * cos(a), y: 58 * sin(a) + 26, duration: 0.86),
+            .scale(to: 2.4, duration: 0.86), .fadeOut(withDuration: 0.86),
+          ]), .removeFromParent(),
+        ]))
+    }
+    for i in 0..<32 {
+      let a = Double(i) * 2.4
+      let r = Double(85 + (i * 31) % 91)
       let spark = SKSpriteNode(
-        color: i % 2 == 0 ? .yellow : .orange, size: .init(width: 28, height: 9))
+        color: [UIColor.yellow, .orange, .systemOrange, .darkGray][i % 4],
+        size: .init(width: 48, height: 5))
       spark.position = pos
       spark.zRotation = a
       bursts.addChild(spark)
@@ -221,7 +207,17 @@ final class Battlefield: SKScene {
     }
   }
 
-  func show(_ frame: Frame, animate: Bool, rate: Double, sound: Bool, reduce: Bool) {
+  func show(
+    _ frame: Frame, animate: Bool, rate: Double, sound: Bool, reduce: Bool, step: Bool = false,
+    spotlight: Bool = false
+  ) {
+    let prior = active?.turn == frame.turn - 1 ? hulls.last : nil
+    hulls = HullPose.track(frame.state, previous: prior ?? [:])
+    trace = (frame.state.motion ?? []).map {
+      Dictionary($0.shots.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })
+    }
+    self.spotlight = spotlight
+    manual = nil
     active = frame
     rebounds = frame.state.impacts ?? Ricochet.infer(frame.state.motion ?? [])
     bursts.isPaused = false
@@ -229,18 +225,24 @@ final class Battlefield: SKScene {
     playbackRate = rate
     reduced = reduce
     audio(sound)
-    fraction = animate ? 0 : 1
+    clock = TankClock(fraction: animate ? 0 : 1, duration: step ? 0.94 : 0.68)
+    if animate, directed, let kill = frame.kills.first, let last = frame.state.motion?.last {
+      clock.stop = min(1, max(0, (kill.tick ?? 0) / max(1, last.tick)))
+    }
     startTime = nil
     lastTick = -1
     bursts.removeAllChildren()
     backdrop(frame.state.walls)
     if animate {
-      for (seat, tank) in frame.state.tanks where tank.fired == true {
+      for (id, seat) in frame.state.tanks.keys.sorted().enumerated() {
+        guard let tank = frame.state.tanks[seat], tank.fired != false,
+          frame.state.motion?.first?.positions[seat] != nil
+        else { continue }
         let p = frame.state.motion?.first?.positions[seat]
         let x = p?.first ?? tank.x
-        playSound("fire", x: x)
+        let angle = tank.angle * .pi / 180
+        playSound("fire", x: x + 0.51 * cos(angle), rate: 0.95 + Float(id) * 0.045)
         if !reduce {
-          let angle = tank.angle * .pi / 180
           flash(
             at: point(x + 0.51 * cos(angle), (p?.last ?? tank.y) + 0.51 * sin(angle)),
             color: .orange)
@@ -283,19 +285,28 @@ final class Battlefield: SKScene {
   }
 
   override func update(_ currentTime: TimeInterval) {
-    guard fraction < 1, finished != nil else { return }
-    let kill = active?.kills.first
-    let when = (kill?.tick ?? 0) / max(1, active?.state.motion?.last?.tick ?? 1)
-    let slow = kill != nil && automaticCamera && !reduced && abs(fraction - when) < 0.17
+    lastTime = currentTime
+    if let m = manual {
+      let elapsed = currentTime - m.start
+      if elapsed >= 2 {
+        closeUp(nil)
+        onFocusEnd?()
+      } else if !reduced, let tank = vehicles[m.seat] {
+        let u = min(ramp(elapsed, 0, 0.26), 1 - ramp(elapsed, 1.66, 2))
+        lens.setScale(1 / (1 + 0.85 * u))
+        lens.position = center.toward(tank.position, u)
+      }
+    }
+    guard !clock.done, finished != nil else { return }
     if let previous = startTime {
-      fraction = min(
-        1, fraction + min(0.1, max(0, currentTime - previous)) * playbackRate / (slow ? 3.6 : 1.05))
+      clock.advance(min(0.08, max(0, currentTime - previous)), rate: playbackRate)
     }
     startTime = currentTime
     drawFrame(animated: true)
-    if fraction >= 1 {
+    if clock.done {
       let callback = finished
       finished = nil
+      spotlight = false
       callback?()
     }
   }
@@ -305,24 +316,21 @@ final class Battlefield: SKScene {
     let state = frame.state
     let samples = state.motion ?? []
     let tick = fraction * (samples.last?.tick ?? 0)
-    let center = CGPoint(x: 630, y: 430)
-    if animated, automaticCamera, !reduced, let e = frame.kills.first,
-      let x = e.x, let y = e.y
-    {
-      let when = (e.tick ?? 0) / max(1, samples.last?.tick ?? 1)
-      let zoom =
-        0.44 * ramp(fraction, max(0, when - 0.4), max(0.08, when))
-        * (1 - ramp(fraction, min(0.94, max(when, 0.68)), 1))
-      lens.setScale(1 - zoom)
-      lens.position = center.toward(point(x, y), zoom)
-    } else {
+    if directed, clock.zoom > 1, let e = frame.kills.first, let x = e.x, let y = e.y {
+      let shake = 11 * max(0, 1 - (clock.age ?? 1) / 0.42)
+      lens.setScale(1 / clock.zoom)
+      lens.position = center.toward(point(x, y), (clock.zoom - 1) / 1.1).shifted(
+        shake * sin(lastTime * 85), shake * cos(lastTime * 97))
+    } else if manual == nil {
       lens.setScale(1)
       lens.position = center
     }
     if animated {
       for hit in rebounds where lastTick < hit.tick && tick >= hit.tick {
-        playSound("wall", x: hit.x, rate: hit.expired == true ? 0.72 : 1)
-        if !reduced { flash(at: point(hit.x, hit.y), color: .cyan) }
+        playSound(
+          "wall", x: hit.x,
+          rate: hit.expired == true ? 0.72 : 0.89 + Float((hit.id ?? 0) % 5) * 0.063)
+        if !reduced { flash(at: point(hit.x, hit.y), color: hit.expired == true ? .cyan : .orange) }
       }
     }
     let i = samples.lastIndex { $0.tick <= tick } ?? 0
@@ -338,16 +346,34 @@ final class Battlefield: SKScene {
       let node = vehicle(seat)
       node.isHidden = a == nil ? !tank.alive : p == nil
       node.position = point(mix(p?[0] ?? tank.x, q?[0]), mix(p?[1] ?? tank.y, q?[1]))
-      node.childNode(withName: "body")?.zRotation = -tank.angle * .pi / 180
+      let aim = tank.angle * .pi / 180
+      var hull =
+        hulls.indices.contains(i)
+        ? hulls[i][seat] ?? HullPose(angle: aim, wheel: 0) : HullPose(angle: aim, wheel: 0)
+      if hulls.indices.contains(i + 1), let next = hulls[i + 1][seat] {
+        hull.angle = mix(hull.angle, next.angle)
+        hull.wheel = mix(hull.wheel, next.wheel)
+      }
+      let recoil =
+        (!reduced && tank.fired != false) ? sin(.pi * min(1, fraction * clock.duration / 0.155)) : 0
+      node.orient(hull, aim: aim, recoil: recoil)
     }
     var used = Set<Int>()
     for shot in a?.shots ?? [] {
       used.insert(shot.id)
-      let target = b?.shots.first { $0.id == shot.id }
+      let target = trace.indices.contains(i + 1) ? trace[i + 1][shot.id] : nil
       let node = projectile(shot)
-      node.position = point(mix(shot.x, target?.x), mix(shot.y, target?.y))
-      if let goal = target { node.zRotation = atan2(shot.y - goal.y, goal.x - shot.x) }
-      node.childNode(withName: "trail")?.isHidden = reduced || target == nil
+      let pos = point(mix(shot.x, target?.x), mix(shot.y, target?.y))
+      let long = !reduced && (showTrails || clock.zoom > 1.2)
+      var history = [CGPoint]()
+      if !reduced {
+        for step in stride(from: i, through: max(0, i - (long ? 13 : 4)), by: -1) {
+          guard let prev = trace[step][shot.id] else { break }
+          history.append(point(prev.x, prev.y))
+        }
+      }
+      let highlight = clock.zoom > 1.2 && frame.kills.contains { $0.shell_id == shot.id }
+      node.draw(pos, history: history, long: long, gold: highlight)
     }
     for id in shells.keys.filter({ !used.contains($0) }) {
       shells.removeValue(forKey: id)?.removeFromParent()

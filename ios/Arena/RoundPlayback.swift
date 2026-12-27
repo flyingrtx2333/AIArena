@@ -41,7 +41,7 @@ struct RoundCue: Equatable {
     }
     switch game {
     case .tetris:
-      duration = types.contains("clear") ? 1.26 : 0.86
+      duration = 0.64
       if types.contains("place") {
         sounds += [.init(0.34, "blocks-drop"), .init(0.56, "blocks-lock")]
       }
@@ -135,7 +135,7 @@ struct RoundCue: Equatable {
     } else if result && !film {
       sounds.append(
         .init(
-          0.89,
+          game == .tetris ? 1 : 0.89,
           game == .tycoon
             ? "bay-end" : game == .tetris ? "blocks-finish" : game == .mystery ? "gavel" : "win"))
     }
