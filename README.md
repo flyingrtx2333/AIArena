@@ -212,8 +212,8 @@ python3 server.py
 
 ### 开始对局
 
-1. 点击右上角「模型中心」，选择提供商并填入自己的 API Key。
-2. 点击「拉取模型列表」或手动添加模型 ID（支持空格/逗号批量添加），按需调整思考模式与强度并保存。
+1. 在站长管理或游戏内打开「模型中心」，选择提供商并填入 API Key。按回车或离开输入框时自动保存密钥。
+2. 点击「拉取模型列表」并启用模型，或手动添加模型 ID（支持空格/逗号批量添加）。启用状态、思考模式、强度与输出上限等改动会即时保存。保存失败时可点击「重试」。
 3. 选择任意游戏进入，点击「新建对局」为各席位分配参赛模型，即可开战并实时观战。
 
 内置支持 FlyingRTX、腾讯云 TokenHub、阿里百炼、OpenAI、Anthropic、DeepSeek、智谱 GLM、Google Gemini、硅基流动、OpenRouter 等平台。也可通过环境变量 `ORBIT_URL`、`ORBIT_API_KEY`、`ORBIT_MODEL` 接入自定义兼容接口（原生 Anthropic Messages 使用 `ANTHROPIC_MODEL` 与 `ANTHROPIC_API_KEY`）。

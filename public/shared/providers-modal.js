@@ -2,6 +2,7 @@ import { confirmRemoveProvider } from './dialog.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
 import { reasoningNote } from './thinking.js'
 import { routingControls, limitButton, editLimits } from './router-settings.js'
+import { providerSync, cachedModels, cacheModels } from './provider-sync.js'
 
 const VENDORS = [
   { id: 'flyingrtx', name: 'FlyingRTX', hint: '统一聚合网关（推荐）' },
@@ -67,8 +68,8 @@ export function shortModelName(label) {
 }
 
 export function modelLogoSvg(label) {
-  const key = matchModelBrand(label || '') || 'openai'
-  return brandSvg(key, 'model-logo')
+  const key = matchModelBrand(label)
+  return key ? brandSvg(key, `model-logo mark-${key}`) : providerIconSvg('other')
 }
 
 export function describeModel(key, models = {}, profiles = {}) {
@@ -134,30 +135,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
   let profiles = {}
   let activeVendor = 'flyingrtx'
   let disposeVoice
-  let drafts = {}
+  const drafts = Object.create(null)
   let catalogPrices
 
   function isLanVendor(id) {
     return id === 'lan' || String(id || '').startsWith('lan-')
-  }
-
-  function loadCachedCatalog(v) {
-    try {
-      const raw = localStorage.getItem(`arena.pm.catalog.${v}`)
-      const arr = raw ? JSON.parse(raw) : []
-      return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string' && x.trim()) : []
-    } catch (e) {
-      return []
-    }
-  }
-
-  function saveCachedCatalog(v, items) {
-    try {
-      const unique = [...new Set((items || []).filter((x) => typeof x === 'string' && x.trim()))]
-      localStorage.setItem(`arena.pm.catalog.${v}`, JSON.stringify(unique))
-    } catch (e) {
-      // ignore storage quota errors
-    }
   }
 
   function vendorList() {
@@ -180,13 +162,12 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (!drafts[v]) {
       const p = profiles[v] || {}
       const savedModels = [...(p.models || [])]
-      const cached = loadCachedCatalog(v)
-      const catalog = [...new Set([...savedModels, ...cached])]
+      const catalog = [...new Set([...savedModels, ...cachedModels(v), ...Object.keys(p.options || {})])]
       drafts[v] = {
         key: '',
         catalog,
         enabled: new Set(savedModels),
-        options: structuredClone(p.options || {}),
+        options: Object.assign(Object.create(null), structuredClone(p.options || {})),
         routing: p.routing ?? 'price',
         newModel: '',
         filter: '',
@@ -197,6 +178,53 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       }
     }
     return drafts[v]
+  }
+
+  const writes = providerSync((vendor, result, key) => {
+    const d = drafts[vendor]
+    if (result) {
+      profiles = result.profiles
+      if (!writes.saving(vendor)) {
+        cacheModels(vendor, d.catalog)
+        if (d.key === key) d.key = ''
+        if (!d.pending) d.message = '已保存'
+      }
+    }
+    const count = root.querySelector(`.pm-vendor-btn[data-key="${CSS.escape(vendor)}"] .pm-vendor-count`)
+    if (count) count.textContent = writes.error(vendor) ? '!' : d.enabled.size || ''
+    if (!root.hidden && activeVendor === vendor) {
+      if (result && !writes.saving(vendor)) {
+        // Keep the filter, paging, focus and scroll position during rapid edits.
+        const input = root.querySelector('#sp-key')
+        const hint = profiles[vendor]?.hint
+        if (input && hint) {
+          if (input.value === key) input.value = ''
+          input.placeholder = `已保存 ${hint}，留空沿用`
+          const pill = root.querySelector('.pm-pill')
+          pill.classList.add('ok')
+          pill.textContent = '已配置 ' + hint
+        }
+        for (const span of root.querySelectorAll('.pm-reasoning')) {
+          const model = span.closest('tr').querySelector('[data-pm-mode]').dataset.pmMode
+          const { mode, effort } = modelOptions(d, model)
+          span.textContent = reasoningNote(profiles[vendor], model, mode, effort)
+          span.hidden = !span.textContent
+        }
+      }
+      updateStatus(d)
+    }
+    if (result) onUpdate?.(result.models, profiles)
+  })
+
+  function save() {
+    const d = draftFor(activeVendor)
+    const models = d.catalog.filter(m => d.enabled.has(m))
+    const configured = new Set([...models, ...Object.keys(d.options)])
+    writes.save({
+      platform: activeVendor, key: d.key, models,
+      options: Object.fromEntries([...configured].map(m => [m, modelOptions(d, m)])),
+      ...(activeVendor === 'openrouter' ? { routing: d.routing } : {}),
+    })
   }
 
   // The budget limits completion tokens, not the model's context window.
@@ -218,7 +246,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     button.textContent = `已启用 ${d.enabled.size}`
     button.setAttribute('aria-pressed', String(d.enabledOnly))
     const count = root.querySelector('.pm-vendor-btn.active .pm-vendor-count')
-    count.textContent = d.enabled.size || ''
+    count.textContent = writes.error(activeVendor) ? '!' : d.enabled.size || ''
   }
 
   function renderTableBody(resetScroll = true) {
@@ -262,7 +290,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                   <div class="pm-model-cell">
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
                     ${modelCaption(activeVendor, m, 'pm-model-id')}
-                    ${note ? `<small class="pm-reasoning" style="flex:none;color:var(--gold,#f3c77c)">${escHtml(note)}</small>` : ''}
+                    ${isLan ? '' : `<small class="pm-reasoning" style="flex:none;color:var(--gold,#f3c77c)" ${note ? '' : 'hidden'}>${escHtml(note)}</small>`}
                   </div>
                 </td>
                 <td>
@@ -313,8 +341,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     const d = draftFor(activeVendor)
     if (target.matches('[data-router-strategy]')) {
       d.routing = target.value
-      d.message = '点击保存配置后生效'
-      return updateStatus(d)
+      return save()
     }
     if (target.matches('.pm-page')) {
       d.page = Number(target.value)
@@ -330,17 +357,22 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       const { mode, effort } = modelOptions(d, model)
       note.hidden = !reasoningNote(profiles[activeVendor], model, mode, effort)
     }
+    save()
   })
 
   function updateStatus(d) {
     const status = root.querySelector('.pm-message')
-    status.textContent = d.message
-    status.setAttribute('role', 'status')
-    if (d.pending) status.insertAdjacentHTML('afterbegin', '<i class="ar-spinner" aria-hidden="true"></i>')
-    status.classList.toggle('error', d.message.startsWith('错误'))
-    root.querySelectorAll('[data-pm=test],[data-pm=catalog],[data-pm=save]').forEach(b => b.disabled = !!d.pending)
-    root.querySelector('[data-pm=remove]').disabled = !!d.pending || isLanVendor(activeVendor) || !profiles[activeVendor]?.hint
-    root.querySelector('.pm-main').inert = ['save', 'remove'].includes(d.pending)
+    if (!status) return
+    const saving = writes.saving(activeVendor)
+    const error = writes.error(activeVendor)
+    status.textContent = error ? '未保存 · ' + error : saving ? '正在保存…' : d.message
+    if (saving || d.pending) status.insertAdjacentHTML('afterbegin', '<i class="ar-spinner" aria-hidden="true"></i>')
+    status.classList.toggle('error', !!error || status.textContent.startsWith('错误'))
+    root.querySelector('[data-pm=retry]').hidden = !error
+    root.querySelectorAll('[data-pm=test]').forEach(b => b.disabled = saving || !!d.pending)
+    root.querySelector('[data-pm=catalog]').disabled = !!d.pending
+    root.querySelector('[data-pm=remove]').disabled = saving || !!d.pending || isLanVendor(activeVendor) || !profiles[activeVendor]?.hint
+    root.querySelector('.pm-main').inert = d.pending === 'remove'
   }
 
   function render() {
@@ -353,7 +385,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       <button class="pm-vendor-btn ${v.id === activeVendor ? 'active' : ''}" data-pm="vendor" data-key="${escHtml(v.id)}">
         ${providerIconSvg(v.id)}
         <span>${escHtml(v.name)}</span>
-        <span class="pm-vendor-count">${v.id === 'qwen-tts' ? '语音' : (drafts[v.id]?.enabled.size ?? profiles[v.id]?.models?.length) || ''}</span>
+        <span class="pm-vendor-count">${v.id === 'qwen-tts' ? '语音' : writes.error(v.id) ? '!' : (drafts[v.id]?.enabled.size ?? profiles[v.id]?.models?.length) || ''}</span>
       </button>`).join('')}</div>`
     if (activeVendor === 'qwen-tts' && voicePanel) {
       root.innerHTML = `<div class="ar-modal-card wide"><div class="pm-shell">${sidebar}
@@ -386,7 +418,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
               ${
                 isLan
                   ? ''
-                  : `<input class="ar-input" id="sp-key" type="password" style="flex:1" aria-label="API Key" autocomplete="off" placeholder="${curProf.hint ? `已保存 ${escHtml(curProf.hint)}，留空沿用` : '输入 API Key'}" />`
+                  : `<input class="ar-input" id="sp-key" type="password" style="flex:1" aria-label="API Key" autocomplete="new-password" placeholder="${curProf.hint ? `已保存 ${escHtml(curProf.hint)}，留空沿用` : '输入 API Key'}" />`
               }
               <button class="ar-btn" data-pm="catalog">${d.catalog.length ? '重新拉取' : '拉取模型列表'}</button>
             </div>
@@ -401,12 +433,12 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
               <table class="pm-models-table">
                 <thead>
                   <tr>
-                    <th style="width:${router ? 74 : 92}px">状态</th>
+                    <th style="width:${router ? 74 : 84}px">状态</th>
                     <th>模型 ID</th>
-                    <th style="width:${router ? 82 : 94}px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
-                    <th style="width:${router ? 70 : 84}px">思考</th>
-                    <th style="width:${router ? 68 : 74}px">强度</th>
-                    <th style="width:${router ? 138 : 104}px">操作</th>
+                    <th style="width:${router ? 82 : 86}px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
+                    <th style="width:${router ? 70 : 76}px">思考</th>
+                    <th style="width:68px">强度</th>
+                    <th style="width:${router ? 138 : 98}px">操作</th>
                   </tr>
                 </thead>
                 <tbody id="sp-tbody"></tbody>
@@ -423,9 +455,9 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
         </div>
         <div class="ar-modal-foot">
           <div class="pm-message" role="status"></div>
+          <button class="ar-btn" data-pm="retry" hidden>重试</button>
           <button class="ar-btn danger" data-pm="remove">移除此提供商</button>
           ${embedded ? '' : '<button class="ar-btn" data-pm="close">关闭</button>'}
-          <button class="ar-btn primary" data-pm="save">保存配置</button>
         </div>
       </div>
     `
@@ -436,6 +468,10 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (keyInput) {
       keyInput.value = d.key
       keyInput.oninput = (e) => (d.key = e.target.value)
+      keyInput.onchange = () => { if (d.key.trim()) save() }
+      keyInput.onkeydown = e => {
+        if (e.key === 'Enter') { e.preventDefault(); keyInput.blur() }
+      }
     }
     if (filterInput) {
       filterInput.oninput = (e) => {
@@ -476,12 +512,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (!parts.length) return
     d.catalog = [...new Set([...parts, ...d.catalog])]
     for (const p of parts) d.enabled.add(p)
-    saveCachedCatalog(activeVendor, d.catalog)
     d.newModel = ''
     d.page = 1
     d.filter = ''
-    d.message = `已添加并启用 ${parts.length} 个模型，点击保存生效`
     render()
+    save()
   }
 
   async function request(action, model) {
@@ -492,20 +527,18 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (action === 'remove' && !(await confirmRemoveProvider(profiles[vendor]?.label || vendor))) return
     const payload = { platform: vendor, action }
     if (action !== 'remove') payload.key = d.key
-    if (vendor === 'openrouter' && ['test', 'save'].includes(action)) payload.routing = d.routing
+    if (vendor === 'openrouter' && action === 'test') payload.routing = d.routing
     if (action === 'test') {
       payload.model = model
       payload.options = { [model]: modelOptions(d, model) }
-    } else if (action === 'save') {
-      payload.models = d.catalog.filter(m => d.enabled.has(m))
-      payload.options = Object.fromEntries(payload.models.map(m => [m, modelOptions(d, m)]))
     }
     d.pending = action
-    d.message = { catalog: '正在拉取模型列表…', test: `正在测试 ${model}…`, save: '正在保存…', remove: '正在移除…' }[action]
+    d.message = { catalog: '正在拉取模型列表…', test: `正在测试 ${model}…`, remove: '正在移除…' }[action]
     updateStatus(d)
     let refresh = false
     try {
-      const res = await postJson('/api/providers', payload)
+      const send = () => postJson('/api/providers', payload)
+      const res = await (action === 'remove' ? writes.enqueue(send) : send())
       if (action === 'test') {
         d.message = `模型 ${model} 连通正常`
       } else if (action === 'catalog') {
@@ -515,13 +548,14 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
           await showRouterPrices(root, res.prices)
         }
         d.catalog = [...new Set([...d.catalog, ...items])]
-        saveCachedCatalog(vendor, d.catalog)
+        cacheModels(vendor, d.catalog)
         d.message = `已获取 ${items.length} 个模型`
         refresh = true
       } else {
         profiles = res.profiles || profiles
         delete drafts[vendor]
-        draftFor(vendor).message = action === 'save' ? '已保存，所有游戏即时同步' : '已移除该提供商'
+        writes.clearError(vendor)
+        draftFor(vendor).message = '已移除该提供商'
         refresh = true
         onUpdate?.(res.models || {}, profiles)
       }
@@ -543,9 +577,8 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       const draft = draftFor(activeVendor)
       return editLimits(model, draft.options[model]?.max_price, limits => {
         draft.options[model] = { ...draft.options[model], max_price: limits }
-        draft.message = draft.enabled.has(model) ? '点击保存配置后生效' : '启用该模型并保存配置后生效'
         renderTableBody(false)
-        updateStatus(draft)
+        save()
       })
     }
     const btn = e.target.closest('[data-pm]')
@@ -555,6 +588,8 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     const m = btn.dataset.model
     if (act === 'close') {
       close()
+    } else if (act === 'retry') {
+      save()
     } else if (act === 'vendor') {
       if (activeVendor === btn.dataset.key) return
       activeVendor = btn.dataset.key
@@ -572,6 +607,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       const enabled = !d.enabled.has(m)
       if (enabled) d.enabled.add(m)
       else d.enabled.delete(m)
+      save()
       if (d.enabledOnly) return renderTableBody(false)
       btn.textContent = enabled ? '✓ 已启用' : '未启用'
       btn.className = 'pm-toggle ' + (enabled ? 'on' : 'off')
@@ -581,8 +617,8 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       d.catalog = d.catalog.filter(x => x !== m)
       d.enabled.delete(m)
       delete d.options[m]
-      saveCachedCatalog(activeVendor, d.catalog)
       renderTableBody(false)
+      save()
     } else {
       request(act, m)
     }
@@ -599,6 +635,8 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
   }
 
   function close() {
+    root.querySelector('#sp-key')?.blur()
+    for (const d of Object.values(drafts)) d.key = ''
     disposeVoice?.()
     disposeVoice = null
     resize.disconnect()

@@ -1771,6 +1771,10 @@ input[type='checkbox'] {
   gap: 6px;
 }
 
+.pm-name .mark-mimo {
+  transform: scale(1.4);
+}
+
 .pm-name-text {
   min-width: 0;
   overflow: hidden;
@@ -2260,24 +2264,14 @@ input[type='checkbox'] {
   }
 }
 
-/* P0: model settings unsaved indicator & drafts */
-#providers-modal .pm-unsaved {
-  font-size: 10px;
-  line-height: 1;
-  padding: 3px 6px;
-  border-radius: 3px;
-  color: #f6c177;
-  background: rgba(246, 193, 119, 0.14);
-  border: 1px solid rgba(246, 193, 119, 0.35);
-}
-#providers-modal .pm-unsaved[hidden] {
-  display: none !important;
-}
 #providers-modal .pm-vendor {
   position: relative;
 }
 #providers-modal #feedback {
   color: var(--muted);
+}
+#providers-modal #feedback.error {
+  color: #fca5a5;
 }
 
 /* P0: distinguish colliding model names from different upstream sources */

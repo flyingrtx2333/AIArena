@@ -12,6 +12,31 @@ from games import router_pricing as rates, usage_audit
 
 
 class RouterPricing(unittest.TestCase):
+    def test_save_key_and_disabled_preferences_independently(self):
+        model = "xiaomi/mimo-v2.6-pro"
+        opts = {"mode": "on", "effort": "high", "budget": 2048, "max_price": {"prompt": 0.05}}
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(connections, "FILE", Path(folder) / "profiles.json"),
+              patch.dict(connections.profiles, clear=True)):
+            connections.save("openrouter", "mock-only-token", [])
+            connections.save("openrouter", "", [model], preferences={model: opts})
+            connections.save("openrouter", "", [], preferences={model: opts})
+            saved = json.loads(connections.FILE.read_text())["openrouter"]
+            self.assertEqual(saved["token"], "mock-only-token")
+            self.assertEqual(saved["models"], [])
+            self.assertFalse(connections.labels())
+            self.assertEqual(connections.public()["openrouter"]["options"][model], opts)
+            connections.save("openrouter", "", [model])
+            self.assertEqual(connections.public()["openrouter"]["options"][model], opts)
+            with self.assertRaises(ValueError):
+                connections.save("openrouter", "", [str(i) for i in range(33)])
+            for invalid in ({"invalid id": {}}, {model: []}, {model: {"budget": 1}}):
+                with self.assertRaises(ValueError):
+                    connections.save("openrouter", "", [], preferences=invalid)
+            self.assertIn("openrouter|" + model, connections.labels())
+            connections.save("openrouter", "", [], preferences={})
+            self.assertEqual(connections.public()["openrouter"]["options"], {})
+
     def test_router_defaults_are_isolated(self):
         reply = {"choices": [{"message": {"content": "ok"}}]}
         with patch.dict(connections.profiles, clear=True), patch.object(connections, "call", return_value=reply) as send:

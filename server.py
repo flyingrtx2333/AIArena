@@ -1137,7 +1137,7 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({"error": "请返回大厅登录站主账号"}, 403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            limit = 65536 if self.path == "/api/member/sync" else 8192
+            limit = 65536 if self.path in ("/api/member/sync", "/api/providers") else 8192
             if self.path == "/api/member/owner-profile":
                 limit = members.AVATAR_ENCODED + 1024
                 if access.role(self) != "owner":

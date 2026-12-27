@@ -356,9 +356,25 @@ async function checkDuel(page) {
     await page.waitForSelector('#login[open] .pm-embedded')
     // A catalog row without a saved option must use the same budget for display, test and save.
     const payloads = []
-    let routerTest
+    const stored = await (await page.request.get(origin + '/api/status')).json()
+    const saved = () => page.waitForFunction(() => document.querySelector('.pm-message')?.textContent === '已保存')
+    let routerTest, failSave = false, voice = { enabled: false, games: ['tetris', 'tank'] }
     await page.route('**/api/providers', async (route) => {
       const body = route.request().postDataJSON()
+      if (body.platform === 'qwen-tts') {
+        if (body.action === 'save') voice = { enabled: body.enabled, games: body.games }
+        return route.fulfill({ json: { ...voice, model: 'demo', node: 'mock' } })
+      }
+      if (body.action === 'save') {
+        if (failSave) {
+          failSave = false
+          return route.fulfill({ status: 400, json: { error: '写入失败' } })
+        }
+        payloads.push(body)
+        const { models, options, routing } = body
+        Object.assign(stored.profiles[body.platform], { models, options, routing, hint: '••••test' })
+        return route.fulfill({ json: { models: stored.models, profiles: stored.profiles } })
+      }
       if (body.platform === 'openrouter') {
         if (body.action === 'prices')
           return route.fulfill({ json: { prices: {} } })
@@ -374,17 +390,26 @@ async function checkDuel(page) {
     })
     await page.click('[data-pm="vendor"][data-key="openai"]')
     assert.equal(await page.locator('[data-router-strategy], [data-router-limit]').count(), 0)
-    await page.fill('#sp-new', 'test-new test-custom')
-    await page.click('[data-pm="add"]')
-    assert.equal(await page.inputValue('[data-pm-budget="test-new"]'), '4096')
+    assert.equal(await page.locator('[data-pm=save]').count(), 0)
+    const mimo = 'workbuddy_4080:mimo-v2.6-pro'
+    await page.fill('#sp-new', mimo + ' test-custom')
+    await page.click('[data-pm=add]')
+    await saved()
+    assert(await page.isVisible('.pm-model-logo .mark-mimo path'))
+    assert.equal(await page.inputValue(`[data-pm-budget="${mimo}"]`), '4096')
+    failSave = true
     await page.selectOption('[data-pm-budget="test-custom"]', '8192')
-    await page.click('[data-pm="test"][data-model="test-new"]')
-    await page.waitForSelector('[data-pm="save"]:enabled')
-    await page.click('[data-pm="save"]')
-    await page.waitForSelector('[data-pm="save"]:enabled')
-    assert.equal(payloads[0].options['test-new'].budget, 4096)
-    assert.equal(payloads[1].options['test-new'].budget, 4096)
-    assert.equal(payloads[1].options['test-custom'].budget, 8192)
+    await page.waitForSelector('[data-pm=retry]:visible')
+    assert.match(await page.textContent('.pm-message'), /未保存.*写入失败/)
+    await page.click('[data-pm=retry]')
+    await saved()
+    const persisted = payloads.at(-1)
+    assert.equal(persisted.options[mimo].budget, 4096)
+    assert.equal(persisted.options['test-custom'].budget, 8192)
+    await page.click(`[data-pm="test"][data-model="${mimo}"]`)
+    await page.waitForFunction(() => document.querySelector('.pm-message')?.textContent.includes('连通正常'))
+    assert.equal(payloads.at(-1).action, 'test')
+    assert.equal(payloads.at(-1).options[mimo].budget, 4096)
     await page.click('[data-key=openrouter]')
     assert.equal(await page.inputValue('[data-router-strategy]'), 'price')
     await page.selectOption('[data-router-strategy]', 'latency')
@@ -415,13 +440,18 @@ async function checkDuel(page) {
     assert(await row.evaluate(el => el.isConnected))
     await page.click('.oc-side [data-page=users]')
     await page.click('.oc-side [data-page=models]')
-    await page.click('[data-pm=save]')
-    await page.waitForSelector('[data-pm=save]:enabled')
-    assert.deepEqual(payloads[2].models, ['demo/model-21', 'demo/model-425'])
-    assert.equal(payloads[2].options['demo/model-21'].budget, 2048)
-    assert.equal(payloads[2].routing, 'latency')
-    assert.deepEqual(payloads[2].options['demo/model-21'].max_price, routerTest.options['demo/model-21'].max_price)
-    assert.deepEqual(payloads[2].options['demo/model-425'].max_price, {})
+    const routerSave = payloads.filter(b => b.platform === 'openrouter' && b.action === 'save').at(-1)
+    assert.deepEqual(routerSave.models, ['demo/model-21', 'demo/model-425'])
+    assert.equal(routerSave.options['demo/model-21'].budget, 2048)
+    assert.equal(routerSave.routing, 'latency')
+    assert.deepEqual(routerSave.options['demo/model-21'].max_price, routerTest.options['demo/model-21'].max_price)
+    assert.deepEqual(routerSave.options['demo/model-425'].max_price, {})
+    await page.click('[data-pm=vendor][data-key=qwen-tts]')
+    assert.equal(await page.locator('.oc-voice [data-save]').count(), 0)
+    await page.check('.oc-voice [name=enable]')
+    await page.uncheck('.oc-voice [value=tank]')
+    await page.waitForFunction(() => document.querySelector('.oc-voice [role=status]')?.textContent === '已保存')
+    assert.deepEqual(voice, { enabled: true, games: ['tetris'] })
     await page.unroute('**/api/providers')
     await page.click('#login .dismiss')
     await page.waitForSelector('.pm-embedded', { state: 'detached' })

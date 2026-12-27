@@ -1,5 +1,6 @@
 const platform = 'qwen-tts'
 const games = {tetris:'俄罗斯方块', tank:'坦克大战', junqi:'四国军棋', mafia:'狼人杀'}
+let voiceWrites = Promise.resolve()
 
 export function mountVoiceProvider(panel, api) {
   panel.innerHTML = `
@@ -20,34 +21,35 @@ export function mountVoiceProvider(panel, api) {
       <select class="ar-select" aria-label="试听音色"><option value="vivian">Vivian</option><option value="serena">Serena</option></select>
       <button type="button" class="ar-btn" data-play>试听</button>
     </div>
-    <footer><span role="status"></span><button type="button" class="ar-btn primary" data-save disabled>保存配置</button></footer>`
+    <footer><span role="status"></span></footer>`
   const get = selector => panel.querySelector(selector)
   const info = get('[role=status]'), health = get('[data-health]')
-  const test = get('[data-test]'), play = get('[data-play]'), save = get('[data-save]')
+  const test = get('[data-test]'), play = get('[data-play]')
   const toggle = get('[name=enable]'), checks = [...panel.querySelectorAll('[name=game]')]
   const read = () => ({enabled:toggle.checked, games:checks.filter(c => c.checked).map(c => c.value)})
   const request = (action, fields) => api('providers', {platform, action, ...fields})
   const stop = new AbortController()
-  let ctx, source, pending, loaded = false
-  function update() {
-    for (const check of checks) check.disabled = !toggle.checked
-    save.disabled = !loaded || get('fieldset').disabled || (toggle.checked && !read().games.length)
-    info.textContent = toggle.checked && !read().games.length ? '请至少选择一款游戏' : ''
+  let ctx, source, pending, saved
+  function show(data) {
+    toggle.checked = data.enabled
+    for (const c of checks) {
+      c.checked = data.games.includes(c.value)
+      c.disabled = !data.enabled
+    }
   }
-  get('fieldset').onchange = update
   async function check(action) {
     test.disabled = true
     health.textContent = '检测中'
     health.classList.remove('ok')
     try {
+      await voiceWrites
+      if (stop.signal.aborted) return
       const data = await request(action)
       if (stop.signal.aborted) return
-      if (!loaded) {
-        toggle.checked = data.enabled
-        for (const c of checks) c.checked = data.games.includes(c.value)
+      if (!saved) {
+        saved = data
+        show(saved)
         get('fieldset').disabled = false
-        loaded = true
-        update()
       }
       get('[data-model]').textContent = data.model
       get('[data-node]').textContent = data.node
@@ -61,20 +63,29 @@ export function mountVoiceProvider(panel, api) {
     } finally { test.disabled = false }
   }
   test.onclick = () => check('test')
-  save.onclick = async () => {
+  get('fieldset').onchange = ({ target }) => {
     const data = read()
-    get('fieldset').disabled = save.disabled = true
-    let result
-    try {
-      await request('save', data)
-      result = data.enabled ? '已保存 · ' + data.games.length + ' 款游戏已启用' : '已关闭角色配音'
-      if (data.enabled && !test.disabled) check('test')
-    } catch (error) { result = error.message }
-    finally {
-      get('fieldset').disabled = false
-      update()
-      info.textContent = result
+    if (data.enabled && !data.games.length) {
+      if (target === toggle) data.games = Object.keys(games)
+      else {
+        target.checked = true
+        info.textContent = '请至少选择一款游戏'
+        return
+      }
     }
+    show(data)
+    info.textContent = '正在保存…'
+    const write = voiceWrites.then(async () => {
+      try {
+        saved = await request('save', data)
+        if (write === voiceWrites) info.textContent = '已保存'
+      } catch (error) {
+        if (write !== voiceWrites) return
+        show(saved)
+        info.textContent = '未保存 · ' + error.message
+      }
+    })
+    voiceWrites = write
   }
   function reset() {
     pending?.abort()

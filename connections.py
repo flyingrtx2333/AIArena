@@ -255,19 +255,23 @@ def save(p, key, models, remove=False, preferences=None, *, routing=None):
         data.pop(p, None)
     else:
         token = token_for(p, key)
-        if (
-            not isinstance(models, list)
-            or not 1 <= len(models) <= 32
-            or not all(
-                VALID.fullmatch(m) and (not token or token not in m) for m in models
-            )
-        ):
-            raise ValueError("请填入 1 至 32 个有效模型 ID")
+        # The key, enabled models and per-model preferences are edited independently.
+        # Disabling the last model must not remove the provider or reset its limits.
+        if not isinstance(models, list) or len(models) > 32:
+            raise ValueError("每个提供商最多启用 32 个模型")
+        if preferences is None:
+            preferences = {}
+        if not isinstance(preferences, dict) or not all(isinstance(v, dict) for v in preferences.values()):
+            raise ValueError("推理参数无效")
+        ids = [*models, *preferences]
+        if not all(isinstance(m, str) and VALID.fullmatch(m) and (not token or token not in m) for m in ids):
+            raise ValueError("请填写有效的模型 ID")
+        configured = dict.fromkeys(ids)
         data[p] = {
             "token": token,
             "models": list(dict.fromkeys(models)),
             "options": {
-                m: options((preferences or {}).get(m, settings(p, m))) for m in models
+                m: options(preferences[m] if m in preferences else settings(p, m)) for m in configured
             },
         }
         if p == "openrouter":
@@ -277,7 +281,7 @@ def save(p, key, models, remove=False, preferences=None, *, routing=None):
             )
             for model, opts in data[p]["options"].items():
                 saved = previous.get("options", {}).get(model, {})
-                draft = (preferences or {}).get(model, {})
+                draft = preferences.get(model, {})
                 # Old clients omit the field. An explicit empty object clears the cap.
                 limits = _router_limits(draft.get("max_price", saved.get("max_price", {})))
                 if limits:

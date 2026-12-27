@@ -21,6 +21,10 @@ const { chromium } = require('playwright'),
   try {
     const page = await b.newPage({ viewport: { width: 390, height: 844 } })
     const origin = 'http://127.0.0.1:8774'
+    for (let i = 0; i < 80; i++) {
+      if (await fetch(origin).then(r => r.ok, () => false)) break
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
     await page.goto(origin)
     await require('./owner.cjs')(page, path.join(tmp, 'owner.key'))
     const errors = []
@@ -28,15 +32,19 @@ const { chromium } = require('playwright'),
     page.setDefaultTimeout(5000)
     await page.goto('http://127.0.0.1:8774/games/starorbit?providers=tencent')
     await page.waitForSelector('#providers-modal:not([hidden])')
+    const saved = () => page.waitForFunction(() => document.getElementById('feedback')?.textContent === '已保存')
+    assert.equal(await page.locator('#providers-modal [data-act=save]').count(), 0)
     await page.fill('#secret', 'test-only-abcdef')
+    await page.press('#secret', 'Enter')
+    await saved()
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)).tencent.models, [])
     await page.click('#providers-modal [data-act="pmVendor"][data-key="openai"]')
     assert.equal(await page.inputValue('#secret'), '')
     await page.click('#providers-modal [data-act="pmVendor"][data-key="tencent"]')
     await page.fill('#secret', 'test-only-abcdef')
     await page.fill('#newModelInput', 'model-1 model-2')
     await page.click('#providers-modal [data-act="addModel"]')
-    await page.click('#providers-modal [data-act="save"]')
-    await page.getByText('已保存，可返回新对局分配模型').waitFor()
+    await saved()
     assert.equal(fs.statSync(file).mode & 511, 384)
     assert.equal(await page.inputValue('#secret'), '')
     const status = await (await page.request.get('http://127.0.0.1:8774/api/status')).text()
@@ -80,8 +88,7 @@ const { chromium } = require('playwright'),
     await page.selectOption('#providers-modal select[data-opt="mode"][data-model="flight-2"]', 'on')
     await page.selectOption('#providers-modal select[data-opt="effort"][data-model="flight-2"]', 'high')
     await page.selectOption('#providers-modal select[data-opt="budget"][data-model="flight-2"]', '4096')
-    await page.click('#providers-modal [data-act="save"]')
-    await page.getByText('已保存，可返回新对局分配模型').waitFor()
+    await saved()
     await page.click('#providers-modal [data-act="providersToNew"]')
     assert.equal(await page.inputValue('#parallel'), '8')
     await page.selectOption('#parallel', '3')
@@ -132,38 +139,31 @@ const { chromium } = require('playwright'),
     await page.waitForSelector('#providers-modal', { state: 'hidden' })
     assert.equal(await page.evaluate(() => document.getElementById('drawer').hidden), true)
 
-    // ---- P0-4: unsaved draft survives vendor switch, but secret stays isolated; discard needs confirm ----
+    // Edits persist even if the user switches providers and immediately closes.
     await page.click('header [data-act="providers"]')
     await page.waitForSelector('#providers-modal:not([hidden])')
     await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
-    await page.fill('#secret', 'unsaved-secret-should-not-leak')
-    await page.fill('#newModelInput', 'draft-only-model')
+    await page.fill('#secret', 'isolated-test-only-token')
+    await page.fill('#newModelInput', 'auto-model')
     await page.click('#providers-modal [data-act="addModel"]')
-    assert(await page.isVisible('#pmUnsaved'))
-    await page.selectOption('#providers-modal select[data-opt="budget"][data-model="draft-only-model"]', '4096')
+    const budget = '#providers-modal select[data-opt="budget"][data-model="auto-model"]'
+    await page.selectOption(budget, '2048')
+    await page.selectOption(budget, '8192')
     await page.click('#providers-modal [data-act="pmVendor"][data-key="openai"]')
     assert.equal(await page.inputValue('#secret'), '')
-    assert(!(await page.isVisible('#pmUnsaved')))
     await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
-    assert(await page.isVisible('#pmUnsaved'))
-    assert.equal(await page.inputValue('#secret'), '', 'API key input must never carry over across vendors')
-    assert.equal(
-      await page.inputValue('#providers-modal select[data-opt="budget"][data-model="draft-only-model"]'),
-      '4096',
-      'unsaved draft model opts must survive vendor switch',
-    )
-    await page.keyboard.press('Escape')
-    assert(await page.isVisible('#providers-modal'), 'first Esc with dirty draft should warn instead of closing')
+    assert.equal(await page.inputValue(budget), '8192')
+    assert.equal(await page.inputValue('#secret'), '')
     await page.keyboard.press('Escape')
     await page.waitForSelector('#providers-modal', { state: 'hidden' })
+    const profile = JSON.parse(fs.readFileSync(file)).flyingrtx
+    assert.equal(profile.token, 'isolated-test-only-token')
+    assert.equal(profile.options['auto-model'].budget, 8192)
 
-    // ---- UI audit: modal background opacity, Enter in #newModelInput, dirty providersToNew guard, rail collapse/expand ----
+    // UI audit: modal background, keyboard model entry, rail collapse/expand.
     await page.setViewportSize({ width: 1280, height: 800 })
-    // Page started at 390x844 so rail starts collapsed; click #rail-toggle to expand first
-    if (await page.evaluate(() => document.body.classList.contains('rail-collapsed'))) {
-      await page.click('#rail-toggle')
-    }
-    assert.equal(await page.getAttribute('#rail-toggle', 'aria-pressed'), 'true')
+    // Wait for the breakpoint listener to expand the rail on desktop.
+    await page.waitForSelector('#rail-toggle[aria-pressed=true]')
     await page.click('#rail-toggle')
     assert.equal(await page.getAttribute('#rail-toggle', 'aria-pressed'), 'false')
     assert(await page.evaluate(() => document.body.classList.contains('rail-collapsed')))
@@ -187,9 +187,6 @@ const { chromium } = require('playwright'),
     await page.fill('#newModelInput', 'enter-added-model')
     await page.press('#newModelInput', 'Enter')
     await page.waitForSelector('#providers-modal .pm-row[data-model="enter-added-model"]')
-    assert(await page.isVisible('#pmUnsaved'), 'Enter in #newModelInput must mark provider dirty')
-    await page.click('#providers-modal [data-act="providersToNew"]')
-    assert(await page.isVisible('#providers-modal'), 'first providersToNew with dirty draft must warn instead of discarding')
     await page.click('#providers-modal [data-act="providersToNew"]')
     await page.waitForSelector('#providers-modal', { state: 'hidden' })
     assert.equal(await page.getAttribute('#drawer', 'data-panel'), 'new')
@@ -233,8 +230,7 @@ const { chromium } = require('playwright'),
     await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
     await page.fill('#newModelInput', 'dashscope:dup-model tencent_tokenhub:dup-model')
     await page.click('#providers-modal [data-act="addModel"]')
-    await page.click('#providers-modal [data-act="save"]')
-    await page.getByText('已保存，可返回新对局分配模型').waitFor()
+    await saved()
     await page.click('#providers-modal [data-act="closeProvidersModal"]')
     await page.click('#fresh')
     await page.waitForSelector('#count')
@@ -268,6 +264,58 @@ const { chromium } = require('playwright'),
     assert(await page.evaluate(() => document.querySelector('#drawer [data-act="phase"][data-key="error"]')?.classList.contains('active')))
     await page.unroute('**/api/status')
     await page.waitForSelector('#fault', { state: 'hidden', timeout: 6000 })
+
+    // The shared game dialog saves key-only profiles and the final toggle, even
+    // when closed before the server replies. Reload from disk-backed settings.
+    await page.setViewportSize({ width: 1360, height: 820 })
+    await page.goto(origin + '/games/tetris')
+    const openModels = async () => {
+      await page.click('#btn-providers')
+      await page.click('[data-pm=vendor][data-key=openai]')
+    }
+    await openModels()
+    const mimo = 'workbuddy_4080:mimo-v2.6-pro'
+    const savedModel = () => page.waitForFunction(() => document.querySelector('.pm-message')?.textContent === '已保存')
+    await page.fill('#sp-key', 'test-only-mimo')
+    await page.press('#sp-key', 'Enter')
+    await savedModel()
+    await page.fill('#sp-new', mimo)
+    await page.press('#sp-new', 'Enter')
+    await savedModel()
+    await page.selectOption('[data-pm-budget]', '2048')
+    await page.selectOption('[data-pm-mode]', 'on')
+    await page.selectOption('[data-pm-effort]', 'high')
+    const disabled = page.waitForResponse(r => r.url().endsWith('/api/providers')
+      && r.request().postDataJSON().models?.length === 0)
+    await page.click('[data-pm=toggle]')
+    await page.click('.ar-modal-foot [data-pm=close]')
+    assert.ok((await disabled).ok())
+    const stored = JSON.parse(fs.readFileSync(file)).openai
+    assert.deepEqual(stored.models, [])
+    assert.deepEqual(stored.options[mimo], { budget: 2048, mode: 'on', effort: 'high' })
+    await page.reload()
+    await openModels()
+    assert.equal(await page.inputValue('#sp-key'), '')
+    assert.equal(await page.inputValue('[data-pm-budget]'), '2048')
+    assert.equal(await page.inputValue('[data-pm-effort]'), 'high')
+    await page.click('[data-pm=toggle].off')
+    await savedModel()
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)).openai.models, [mimo])
+    await page.click('[data-pm=del]')
+    await savedModel()
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)).openai.options, {})
+
+    await page.click('[data-pm=vendor][data-key=flyingrtx]')
+    await page.fill('#sp-new', mimo)
+    await page.press('#sp-new', 'Enter')
+    await savedModel()
+    await page.fill('#sp-filter', 'mimo')
+    assert(await page.isVisible('.pm-model-logo .mark-mimo path'))
+    assert(await page.locator('.pm-model-id').evaluate(el => {
+      const text = document.createRange()
+      text.selectNodeContents(el)
+      return text.getClientRects().length === 1
+    }), 'the MiMo model ID should fit on one line beside the reasoning label')
 
     assert.deepEqual(errors, [])
     console.log('PASS provider form, profile permissions, masking, independent models and removal')

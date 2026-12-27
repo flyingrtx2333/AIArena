@@ -1,4 +1,5 @@
 import { openingGet } from '/shared/opening.js'
+import { providerSync, cachedModels, cacheModels } from './shared/provider-sync.js'
 import { confirmAction, confirmRemoveProvider } from './shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { speakerText } from './shared/model-names.js'
@@ -2264,14 +2265,13 @@ let preferences,
   pmFilter = '',
   pmFromNew = false,
   pmReturnTo = 'close',
-  pmDrafts = Object.create(null),
-  pmDirty = Object.create(null),
-  pmDiscardArmed = false,
-  pmDiscardTimer = 0
-function modelOpts(id) {
-  if (!preferences) preferences = Object.create(null)
-  if (!preferences[id]) preferences[id] = { mode: 'auto', effort: 'low', budget: 4096 }
-  return preferences[id]
+  pmDrafts = Object.create(null)
+function modelOpts(id, edit = true) {
+  const value = preferences[id] || (isLan(providerVendor)
+    ? { mode: 'off', effort: 'low', budget: 1024 }
+    : { mode: 'auto', effort: 'low', budget: 4096 })
+  if (edit) preferences[id] = value
+  return value
 }
 function captureDraftIfNew() {
   if (panel === 'new' && $('count')) {
@@ -2304,53 +2304,70 @@ function loadProviderState(v) {
     Object.create(null),
     JSON.parse(JSON.stringify(saved ? saved.preferences : p.options || {})),
   )
-  providerCatalog = saved ? [...saved.catalog] : [...(p.models || [])]
-  providerEnabled = new Set(saved ? saved.enabled : providerCatalog)
+  providerCatalog = saved ? [...saved.catalog] : [...new Set([...(p.models || []), ...cachedModels(v), ...Object.keys(preferences)])]
+  providerEnabled = new Set(saved ? saved.enabled : p.models || [])
   pmFilter = ''
 }
-function anyPmDirty() {
-  return Object.keys(pmDirty).some((k) => pmDirty[k])
+const pmWrites = providerSync((vendor, result, key) => {
+  if (result) {
+    Object.assign(status, result)
+    if (!pmWrites.saving(vendor)) {
+      cacheModels(vendor, pmDrafts[vendor].catalog)
+      delete pmDrafts[vendor]
+    }
+  }
+  if (!providerVendor) return
+  for (const button of document.querySelectorAll('#providers-modal .pm-vendor')) {
+    if (button.dataset.key !== vendor) continue
+    button.classList.toggle('is-dirty', !!pmWrites.error(vendor))
+    button.querySelector('.pm-v-count').textContent =
+      pmDrafts[vendor]?.enabled.length ?? status.profiles[vendor].models.length
+    button.querySelector('.pm-v-dot').hidden = !status.profiles[vendor].hint
+  }
+  if (vendor !== providerVendor) return
+  if (result && !pmWrites.saving(vendor)) {
+    const input = $('secret')
+    const hint = status.profiles[vendor].hint
+    if (input && hint) {
+      if (input.value === key) input.value = ''
+      input.placeholder = '已保存 ' + hint + '，留空沿用'
+      const pill = $('providers-modal').querySelector('.pm-pill')
+      pill.classList.add('ok')
+      pill.textContent = '已配置'
+      $('providers-modal').querySelector('[data-act=remove]').hidden = false
+    }
+  }
+  pmFeedback(result ? '已保存' : '')
+})
+function pmFeedback(text) {
+  const failure = pmWrites.error(providerVendor)
+  $('feedback').textContent = failure ? '未保存 · ' + failure : pmWrites.saving(providerVendor) ? '正在保存…' : text
+  $('feedback').classList.toggle('error', !!failure)
+  $('pmRetry').hidden = !failure
 }
-function pmSyncDirtyUi() {
-  const badge = $('pmUnsaved')
-  if (badge) badge.hidden = !pmDirty[providerVendor]
-  document.querySelectorAll('#providers-modal .pm-vendor').forEach((btn) => {
-    btn.classList.toggle('is-dirty', !!pmDirty[btn.dataset.key])
+function saveProvider() {
+  if (!providerVendor) return
+  saveProviderDraft()
+  pmWrites.save({
+    platform: providerVendor,
+    key: $('secret')?.value.trim() || '',
+    models: providerCatalog.filter(id => providerEnabled.has(id)),
+    options: pmDrafts[providerVendor].preferences,
+    ...(providerVendor === 'openrouter' ? { routing: providerRouting } : {}),
   })
 }
-function markPmDirty() {
-  if (!providerVendor) return
-  pmDirty[providerVendor] = true
-  saveProviderDraft()
-  pmDiscardArmed = false
-  clearTimeout(pmDiscardTimer)
-  pmSyncDirtyUi()
-  const fb = $('feedback')
-  if (fb) fb.textContent = '当前平台有未保存更改 · 点「保存配置」后生效'
-}
-function openProvidersModal(vendor, opts = {}) {
+function openProvidersModal(vendor) {
   if (!status?.profiles) return
   if (status.spectator) {
     error('请返回大厅登录后管理模型。')
     return
   }
   const modal = $('providers-modal')
-  const wasOpen = modal && !modal.hidden
-  if (wasOpen && !opts.fresh && providerVendor) {
-    // 弹窗内切换平台：保存当前平台未提交的草稿（API Key 输入框仍清空，防串密钥）
-    saveProviderDraft()
-  }
-  if (!wasOpen || opts.fresh) {
-    if (!wasOpen) {
-      pmReturnTo = panel === 'new' ? 'new' : 'close'
-      if (pmReturnTo === 'new') captureDraftIfNew()
-      pmFromNew = pmReturnTo === 'new'
-      close() // 打开设置弹窗前收起右侧抽屉，避免关闭弹窗后残留
-    }
-    pmDrafts = Object.create(null)
-    pmDirty = Object.create(null)
-    pmDiscardArmed = false
-    clearTimeout(pmDiscardTimer)
+  if (modal.hidden) {
+    pmReturnTo = panel === 'new' ? 'new' : 'close'
+    if (pmReturnTo === 'new') captureDraftIfNew()
+    pmFromNew = pmReturnTo === 'new'
+    close()
   }
   const v =
     vendor && status.profiles[vendor]
@@ -2361,43 +2378,20 @@ function openProvidersModal(vendor, opts = {}) {
   lastProvider = v
   providerVendor = v
   loadProviderState(v)
-  renderProvidersModal('')
+  renderProvidersModal()
   modal.hidden = false
 }
-function closeProvidersModal(force = false) {
-  if (!force && anyPmDirty()) {
-    if (!pmDiscardArmed) {
-      pmDiscardArmed = true
-      const fb = $('feedback')
-      if (fb) fb.textContent = '有未保存的更改：再次点击关闭将放弃更改，或先点「保存配置」生效'
-      clearTimeout(pmDiscardTimer)
-      pmDiscardTimer = setTimeout(() => {
-        pmDiscardArmed = false
-        if ($('providers-modal') && !$('providers-modal').hidden) {
-          pmDiscardArmed = false
-          const f = $('feedback')
-          if (f) f.textContent = '绿色为已启用，红色为未启用；保存后生效'
-        }
-      }, 4500)
-      return false
-    }
-  }
-  clearTimeout(pmDiscardTimer)
-  pmDiscardArmed = false
-  pmDrafts = Object.create(null)
-  pmDirty = Object.create(null)
-  const sec = $('secret')
-  if (sec) sec.value = ''
-  const el = $('providers-modal')
-  if (el) el.hidden = true
+function closeProvidersModal() {
+  $('secret')?.blur()
+  $('providers-modal').hidden = true
+  $('providers-modal').replaceChildren()
   providerVendor = ''
-  return true
 }
 function pmUpdateCount() {
   const el = $('pmCount')
   if (el) el.textContent = `已启用 ${providerEnabled.size} / 共 ${providerCatalog.length}`
   const sideCount = document.querySelector(`.pm-vendor[data-key="${providerVendor}"] .pm-v-count`)
-  if (sideCount) sideCount.textContent = String(status.profiles[providerVendor]?.models?.length || 0)
+  if (sideCount) sideCount.textContent = String(providerEnabled.size)
 }
 const isLan = (id) => id === 'lan' || String(id || '').startsWith('lan-')
 function renderProviderRows() {
@@ -2420,7 +2414,7 @@ function renderProviderRows() {
   box.innerHTML = rows
     .map((id) => {
       const on = providerEnabled.has(id)
-      const opts = modelOpts(id)
+      const opts = modelOpts(id, false)
       const note = isLan(v) ? '' : reasoningNote(status.profiles[v], id, opts.mode, opts.effort)
       const deep = id.toLowerCase().includes('deepseek-v4')
       const sep = v === 'openrouter' ? -1 : id.indexOf(':')
@@ -2475,10 +2469,10 @@ function addProviderModel(raw) {
   }
   if (changed) {
     renderProviderRows()
-    markPmDirty()
+    saveProvider()
   }
 }
-function renderProvidersModal(preserveSecret = '') {
+function renderProvidersModal() {
   const el = $('providers-modal')
   if (!el || !providerVendor) return
   const v = providerVendor
@@ -2497,7 +2491,6 @@ function renderProvidersModal(preserveSecret = '') {
   el.innerHTML =
     '<div class="pm-card" role="document">' +
     '<div class="pm-head"><div class="pm-head-left"><h3>模型设置</h3>' +
-    `<span class="pm-unsaved" id="pmUnsaved"${pmDirty[v] ? '' : ' hidden'}>未保存</span>` +
     styleInline +
     '</div><button type="button" class="modal-close" data-act="closeProvidersModal" title="关闭">' +
     icon('close') +
@@ -2506,11 +2499,11 @@ function renderProvidersModal(preserveSecret = '') {
     '<div class="pm-sidebar">' +
     Object.entries(status.profiles)
       .map(([id, x]) => {
-        const cnt = (x.models || []).length
+        const cnt = pmDrafts[id]?.enabled.length ?? (x.models || []).length
         return (
           '<button type="button" class="pm-vendor' +
           (id === v ? ' active' : '') +
-          (pmDirty[id] ? ' is-dirty' : '') +
+          (pmWrites.error(id) ? ' is-dirty' : '') +
           '" data-act="pmVendor" data-key="' +
           esc(id) +
           '">' +
@@ -2519,7 +2512,7 @@ function renderProvidersModal(preserveSecret = '') {
           esc(x.label) +
           '</span>' +
           '<i class="pm-v-dirty" title="未保存" aria-hidden="true"></i>' +
-          (x.hint || (isLan(id) && cnt) ? '<i class="pm-v-dot" title="已配置"></i>' : '') +
+          `<i class="pm-v-dot" title="已配置"${x.hint ? '' : ' hidden'}></i>` +
           '<span class="pm-v-count">' +
           cnt +
           '</span></button>'
@@ -2541,16 +2534,14 @@ function renderProvidersModal(preserveSecret = '') {
     '</span></div><div class="pm-url">' +
     esc(p.url) +
     '</div></div>' +
-    (!isLan(v) && p.hint
-      ? '<button type="button" class="pm-danger" data-act="remove">移除密钥和模型</button>'
+    (!isLan(v)
+      ? `<button type="button" class="pm-danger" data-act="remove"${p.hint ? '' : ' hidden'}>移除密钥和模型</button>`
       : '') +
     '</div>' +
     '<div class="pm-keybar">' +
     (isLan(v)
       ? ''
-      : '<input id="secret" type="password" autocomplete="new-password" spellcheck="false" value="' +
-        esc(preserveSecret) +
-        '" placeholder="' +
+      : '<input id="secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="' +
         esc(p.hint ? '已保存 ' + p.hint + '，留空沿用' : '粘贴此平台的 API Key') +
         '">') +
     '<button type="button" data-act="catalog">拉取模型</button>' +
@@ -2569,18 +2560,18 @@ function renderProvidersModal(preserveSecret = '') {
     '</div>' +
     '</div>' +
     '<div class="pm-foot">' +
-    '<div id="feedback" role="status">' +
-    (pmDirty[v] ? '当前平台有未保存更改 · 点「保存配置」后生效' : '绿色为已启用，红色为未启用；保存后生效') +
-    '</div>' +
-    '<div class="pm-foot-btns">' +
+    '<div id="feedback" role="status"></div>' +
+    '<div class="pm-foot-btns"><button type="button" data-act="pmRetry" id="pmRetry" hidden>重试</button>' +
     (pmReturnTo === 'new'
       ? '<button type="button" data-act="providersToNew">返回新对局</button>'
       : '<button type="button" data-act="closeProvidersModal">关闭设置</button>') +
-    '<button type="button" class="primary" data-act="save">保存配置</button>' +
     '</div>' +
     '</div>' +
     '</div>'
   renderProviderRows()
+  pmFeedback('')
+  const input = $('secret')
+  if (input) input.onchange = () => { if (input.value.trim()) saveProvider() }
 }
 function styleLabels(current) {
   const modes = {
@@ -2611,11 +2602,6 @@ async function manage(act, targetModel) {
     feedback = $('feedback'),
     key = $('secret')?.value.trim() || ''
   if (!vendor || !feedback) return
-  const pending = $('newModelInput')?.value.trim()
-  if (pending && act === 'save') {
-    addProviderModel(pending)
-    $('newModelInput').value = ''
-  }
   const models = providerCatalog.filter((id) => providerEnabled.has(id))
   const testId = targetModel || models[0] || providerCatalog[0]
   if (act === 'test' && !testId) {
@@ -2636,57 +2622,26 @@ async function manage(act, targetModel) {
   controls.forEach((b) => (b.disabled = true))
   feedback.textContent = '处理中…'
   try {
-    const data = await request('providers', {
-      platform: vendor,
-      action: act,
-      key: act === 'remove' ? '' : key,
-      models,
-      model: testId,
-      options: preferences,
-      ...(vendor === 'openrouter' && (act === 'save' || act === 'test') ? { routing: providerRouting } : {}),
+    const send = () => request('providers', {
+      platform: vendor, action: act, key: act === 'remove' ? '' : key,
+      ...(act === 'test' ? { model: testId, options: { [testId]: modelOpts(testId, false) },
+        ...(vendor === 'openrouter' ? { routing: providerRouting } : {}) } : {}),
     })
-    if (!feedback.isConnected) return
-    if (act === 'catalog') {
-      let added = 0
-      for (const id of data.items || []) {
-        if (!providerCatalog.includes(id)) {
-          providerCatalog.push(id)
-          added++
-        }
-      }
-      if (added > 0) markPmDirty()
-      else renderProviderRows()
-      feedback.textContent =
-        `获取到 ${(data.items || []).length} 个模型（新增 ${added} 个）` +
-        (added > 0 ? '，尚未保存 · 点「保存配置」生效' : '，无新增模型')
-    } else if (act === 'test') {
-      feedback.textContent = `${testId} 已返回有效文本`
-    } else {
+    const data = await (act === 'remove' ? pmWrites.enqueue(send) : send())
+    if (act === 'remove') {
       Object.assign(status, data)
-      if (act === 'save') {
-        const prevCatalog = [...providerCatalog]
-        const prevEnabled = new Set(status.profiles[vendor]?.models || [])
-        for (const id of prevEnabled) {
-          if (!prevCatalog.includes(id)) prevCatalog.push(id)
-        }
-        providerCatalog = prevCatalog
-        providerEnabled = prevEnabled
-        preferences = Object.assign(
-          Object.create(null),
-          JSON.parse(JSON.stringify(status.profiles[vendor]?.options || {})),
-        )
-        delete pmDrafts[vendor]
-        delete pmDirty[vendor]
-        pmDiscardArmed = false
-        renderProvidersModal('')
-        $('feedback').textContent = '已保存，可返回新对局分配模型'
-      } else {
-        delete pmDrafts[vendor]
-        delete pmDirty[vendor]
-        openProvidersModal(vendor, { fresh: true })
-        $('feedback').textContent = '已移除'
+      delete pmDrafts[vendor]
+      pmWrites.clearError(vendor)
+      if (feedback.isConnected) {
+        openProvidersModal(vendor)
+        pmFeedback('已移除')
       }
-    }
+    } else if (feedback.isConnected && act === 'catalog') {
+      providerCatalog = [...new Set([...providerCatalog, ...data.items])]
+      cacheModels(vendor, providerCatalog)
+      renderProviderRows()
+      pmFeedback(`已获取 ${data.items.length} 个模型`)
+    } else if (feedback.isConnected) pmFeedback(`${testId} 已返回有效文本`)
   } catch (err) {
     feedback.textContent = err.message
   } finally {
@@ -2700,7 +2655,7 @@ const seats = [...'ABCDEFGH']
 const newIds = () => seats.slice(0, +$('count').value)
 function modelLogo(key, providerId) {
   const slug = matchModelBrand(key)
-  if (slug && BRAND_SVGS[slug]) return brandSvg(slug, 'm-logo')
+  if (slug && BRAND_SVGS[slug]) return brandSvg(slug, `m-logo mark-${slug}`)
   return providerLogo(providerId)
 }
 function providerLogo(id) {
@@ -3328,7 +3283,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.matches('#providers-modal [data-router-strategy]')) {
     providerRouting = e.target.value
-    return markPmDirty()
+    return saveProvider()
   }
   if (['count', 'width'].includes(e.target.id)) {
     const count = +$('count').value,
@@ -3357,7 +3312,7 @@ document.addEventListener('change', (e) => {
     const rowOpts = modelOpts(model)
     rowOpts[opt] = opt === 'budget' ? +e.target.value : e.target.value
     if (opt === 'mode') renderProviderRows()
-    markPmDirty()
+    saveProvider()
   }
   if (e.target.id === 'pair') {
     correspondents = e.target.value
@@ -3371,7 +3326,7 @@ document.addEventListener('click', async (e) => {
     return editLimits(cappedModel, modelOpts(cappedModel).max_price, limits => {
       modelOpts(cappedModel).max_price = limits
       renderProviderRows()
-      markPmDirty()
+      saveProvider()
     })
   }
   if (e.target.id === 'model-modal') {
@@ -3405,7 +3360,10 @@ document.addEventListener('click', async (e) => {
     return
   }
   if (act === 'providersToNew') {
-    if (!closeProvidersModal(false)) return
+    $('secret')?.blur()
+    await pmWrites.settled()
+    if (!el.isConnected || pmWrites.error(providerVendor)) return
+    closeProvidersModal()
     pmFromNew = true
     open('new')
     return
@@ -3417,7 +3375,7 @@ document.addEventListener('click', async (e) => {
       modelOpts(key)
     }
     renderProviderRows()
-    markPmDirty()
+    saveProvider()
     return
   }
   if (act === 'testRow') {
@@ -3484,7 +3442,8 @@ document.addEventListener('click', async (e) => {
     openProvidersModal(lastProvider)
     return
   }
-  if (['save', 'remove', 'test', 'catalog'].includes(act)) return manage(act)
+  if (act === 'pmRetry') return saveProvider()
+  if (['remove', 'test', 'catalog'].includes(act)) return manage(act)
   if (act === 'stats') {
     while (syncing) await new Promise((r) => setTimeout(r, 60))
     await sync(+key)
@@ -3550,8 +3509,9 @@ document.addEventListener('click', async (e) => {
   if (act === 'removeModel') {
     providerCatalog = providerCatalog.filter((m) => m !== key)
     providerEnabled.delete(key)
+    delete preferences[key]
     renderProviderRows()
-    markPmDirty()
+    saveProvider()
     return
   }
   if (act === 'addModel') {
@@ -3693,6 +3653,11 @@ window.addEventListener('keydown', (e) => {
   const pickerOpen = $('model-modal') && !$('model-modal').hidden
   if (pmOpen || pickerOpen) {
     // 弹窗打开期间屏蔽全局 Space 播放/暂停与方向键逐日，避免误触发云端请求
+    if (pmOpen && target.id === 'secret' && e.key === 'Enter') {
+      e.preventDefault()
+      target.blur()
+      return
+    }
     if (pmOpen && target.id === 'newModelInput' && e.key === 'Enter') {
       e.preventDefault()
       if (target.value.trim()) {

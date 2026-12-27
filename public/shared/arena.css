@@ -979,8 +979,9 @@ select.ar-input {
 
 .pm-model-cell {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 3px 8px;
   min-width: 0;
 }
 
@@ -1000,10 +1001,19 @@ select.ar-input {
   display: block;
 }
 
+/* The stacked Xiaomi MiMo wordmark has more vertical padding than the symbols. */
+.pm-model-logo .mark-mimo {
+  transform: scale(1.3);
+}
+
 .pm-model-id {
   font-family: var(--mono);
   font-size: 11.5px;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.pm-model-cell > .pm-model-id {
+  max-width: calc(100% - 26px);
 }
 
 .pm-toggle {

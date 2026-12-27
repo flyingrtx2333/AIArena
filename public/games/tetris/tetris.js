@@ -112,8 +112,8 @@ function seatModelLabel(seat) {
 
 function seatLogoHtml(label) {
   if (label === '本地启发式') return providerIconSvg('local')
-  const brand = matchModelBrand(label) || 'openai'
-  return brandSvg(brand, `model-logo mark-${brand}`)
+  const brand = matchModelBrand(label)
+  return brand ? brandSvg(brand, `model-logo mark-${brand}`) : providerIconSvg('other')
 }
 
 function seatThinkingMeta(seat, last) {
