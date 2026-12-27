@@ -3,7 +3,7 @@
 from games import expressions
 from games.junqi import engine as g
 from games.junqi.banter import Moment, crisis, public_quip, repeated_hook, sample_line
-from games.junqi.dialogue import spoken
+from games.junqi.dialogue import narrating, spoken
 from games.junqi.orders import clean
 from games.junqi.tactics import possible
 from games.model_names import family
@@ -23,7 +23,7 @@ VOICES = {
 STYLE = (
     "下棋归下棋，聊天像熟人在同桌打字。想说才说，短句、半句、反问都行。"
     "点名或提第三人只用四军里的称呼，熟人互怼也可直接用你我，别叫方位、军别。"
-    "不念走法，不谈线路阵势，不用战报、古风、客服腔。"
+    "把走法和意图留在战术栏。聊天只聊人和刚发生的事，不播报自己下一步，不用古风、客服腔。"
 )
 INTERJECT = (
     "listen是你在别人落子时的反应，数组项{on,speech,expression,intensity}。通常零到两项，临门例外。"
@@ -31,8 +31,8 @@ INTERJECT = (
     "只押具体结果，勿预设谁动手或说了什么。12步内中一次清空，[]保留，on静默撤回。"
 )
 SPEECH = (
-    STYLE + "speech限18字，可只做表情。to填对方称呼或全桌。普通调兵优先空串和neutral。"
-    "有人叫你就接他的话。撞不动、极限一换一、捡漏时跟当事人互损或认栽，别泄暗子、别复读。"
+    STYLE + "speech限18字，可只做表情。to填对方称呼或全桌。没新梗就留空。"
+    "被点名就接对方原话，吃亏质疑、捡漏偷笑、吹完翻车嘴硬都行。换盘棋也能说的套话删掉。别泄暗子。"
     "行军when空串且react=[]。进攻主句when选攻克/失利/同归于尽/夺旗，"
     "其余战果用react数组各写{on,speech,expression,intensity}，只播对应的一条。"
     + INTERJECT
@@ -99,7 +99,7 @@ def _thread(view, messages):
             hints.append("刚损失主力，别说出身份")
         if own and own[0].get("quip") and lost(contacts[0]):
             hints.append("想想自己刚才的话是否被打脸")
-    recent = [r["quip"] for r in own if r.get("quip")][:2]
+    recent = [r["quip"] for r in own if r.get("quip") and not narrating(r["quip"])][:2]
     if recent:
         hints.append("别套用自己说过的开头「" + "」「".join(recent) + "」")
     if own and own[0].get("expression") not in (None, "neutral"):
@@ -135,7 +135,7 @@ def context(view):
         e
         for move in view["log"]
         for e in voices(move)
-        if e.get("report", {}).get("quip")
+        if e.get("report", {}).get("quip") and not narrating(e["report"]["quip"])
     ]
     if urgent := crisis(view):
         # Only the line tied to this attack is relevant. Never reply to oneself.
@@ -218,7 +218,24 @@ def context(view):
             if guesses:
                 lines.append("对手可能是" + "".join(x + "？" for x in guesses))
             break
-    if view["turn"] >= 8 and (not spoken or view["turn"] - spoken[0]["turn"] >= 8):
+    side_event = False
+    if direct:
+        lines.append("刚被" + names[direct["seat"]] + "点名，接话就回他具体说的那件事")
+    elif not rival and view["turn"] >= 4:
+        # A teammate's last public collision is a better subject than a
+        # running commentary on our quiet move. No hidden ranks or guesses.
+        partner = next(s for s in g.team(seat) if s != seat)
+        for event in view["log"][:3]:
+            if event["seat"] == seat:
+                break
+            if event["enemy"] and partner in (event["seat"], event["enemy"]):
+                side_event = True
+                lines.append(
+                    f"刚才{names[event['seat']]}撞{names[event['enemy']]}，{event['outcome']}。"
+                    f"你和{names[partner]}一伙，想打趣或护短就冲当事人说"
+                )
+                break
+    if not lines and view["turn"] >= 8 and (not spoken or view["turn"] - spoken[0]["turn"] >= 8):
         lines.append("沉默一阵了，有槽点就逗人，没事不用找话")
     elif not lines:
         if view["turn"] < 4:
@@ -226,7 +243,7 @@ def context(view):
         else:
             lines.append("桌上暂静")
     # Recent speech is not itself a new event. Avoid four seats egging each other on forever.
-    if not rival and not direct and view["turn"] >= 4 and len(messages) >= 2:
+    if not rival and not direct and not side_event and view["turn"] >= 4 and len(messages) >= 2:
         lines.append("没被点名，普通调兵让桌上歇一歇")
     lines.extend(_thread(view, messages))
     return " ".join(lines), messages, rival, guesses

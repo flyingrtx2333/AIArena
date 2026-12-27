@@ -322,7 +322,10 @@ def briefing(
         payload["开局意图"] = view["orders"][0][1][:48]
     system = RULES + f"只选1至{len(menu)}中的一个编号。"
     if correction and not view.get("coded"):
-        system += "上次指令无效。只输出一个合法编号，取M后数字，不要其他文字。"
+        system += (
+            "上次指令无效。只输出一个合法编号，照抄冒号左侧的M编号，勿写终点、解释或JSON。"
+            if grouped else "上次指令无效。只输出一个合法编号。"
+        )
     elif correction:
         # Switch representations on retry. The model must still pick one complete,
         # legal move. A destination alone can be ambiguous on a long railway.
@@ -340,8 +343,8 @@ def briefing(
         )
     else:
         system += (
-            "只回JSON，勿加其他字段。move整数编号（不是格号），tactic公开说意图，24字内不报军衔格号或战果。"
-            "plan私有目标和变招，限40字。mind私有增量数组，格式['心情 不服','记 关键事件']，"
+            "只回JSON，勿加其他字段。move整数编号（不是格号），tactic是独立的棋评栏，24字内不报军衔格号或战果。"
+            'plan私有目标和变招，限40字。mind是私有字符串数组，如["心情 不服","记 关键事件"]，不要套对象，'
             "键性格/心情/信心/压力/对家信任/承诺/南/西/北/东覆盖自我和各席判断，记为追加。被嘲、获救、翻车可记人情或情绪转折。只写变化，无则[]。"
             "可用mind标暗子，如'标 35 军长/司令'或'标 35 清除'，用走前格号，最多三候选，随子移动。以战果修正猜测。"
             + tools.HELP
@@ -355,6 +358,14 @@ def briefing(
             payload["口吻参考"] = view.get("voice", "")
             payload["listen"] = table.listening(view, pos, menu)
             payload["喊话情境"] = cue
+            if grouped and not view.get("schema"):
+                # Keep the tactical rationale out of the conversation. Ask for
+                # the human reaction before priming the model with its plan.
+                system += (
+                    "JSON先写to,speech,expression,intensity，再写move,tactic,plan,mind及条件反应。"
+                    "先接桌上的话或刚才的输赢，不许把自己正打算干什么说出来。"
+                    "没想回的人就让speech为空串。表情按此刻情绪选。"
+                )
             if any(dst in pos.gates for _, dst, _ in menu.values()):
                 system += "如选贴本部编号，listen按提示为反扑各写一项互换、被吃、挡住，差一步反被换掉尤其值得接话。"
             if probes:

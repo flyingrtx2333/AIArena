@@ -182,6 +182,10 @@ def choice(text, menu, *, command=None, face=None):
         raise ValueError("无效路线")
     raw, _, rest = text.strip().replace("｜", "|").partition("|")
     key = raw.strip().strip("`\"'").upper()
+    # The compact menu labels every move M<number>:destination. Some
+    # providers copy the label even when asked for just its numeric part.
+    if re.fullmatch(r"M[1-9][0-9]{0,3}", key):
+        key = key[1:]
     match = re.fullmatch(r"(?:(?:选项|编号|我选)\s*[:：]?\s*)?(\d{1,4})[。.]?", key)
     if match and 1 <= int(match[1]) <= len(menu):
         key = list(menu)[int(match[1]) - 1]

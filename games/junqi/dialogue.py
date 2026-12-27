@@ -2,6 +2,7 @@
 
 import re
 
+from games import expressions
 from games.junqi import engine as g
 from games.model_names import speaker_text
 
@@ -22,7 +23,11 @@ _NUMBERED = re.compile(
 )
 _CALL = re.compile(
     r"(?:^|(?<=[，。！？、…～~,.!? ]))([南西北东])"
-    r"(?:[军家边方线路翼](?=[，,！!？?你别还又挺也太吃敢来慢快])|(?=[，,！!？?靠贴冲摸追你别]))"
+    r"(?:[军家边方线路翼](?=[，,！!？?你别还又挺也太吃敢来慢快]|的[子棋旗])|(?=[，,！!？?靠贴冲摸追你别]|的[子棋旗]))"
+)
+_FACE_TAG = re.compile(
+    r"(?<![a-zA-Z])(?:[（(\[]|@)?(?:" + "|".join(expressions.NAMES) + r")(?:[）)\]])?(?=[，。！？…～~,.!?\s]*$)",
+    re.IGNORECASE,
 )
 _DIRECTIONS = {name: seat for seat, name in g.NAMES.items()}
 # Tactics are welcome in the strategy panel, never read them out as small talk.
@@ -30,12 +35,27 @@ _DISPATCH = re.compile(
     r"[南西北东][军家边方线路翼境]|中[路线]|[左右]翼|防线|阵脚|步步为营|"
     r"稳扎稳打|稳步推进|迂回穿插|固若金汤|恭候|几时|来犯|虚实|枢纽|要道"
 )
+# A player describing their own routine move is not conversation. Match
+# the opening clause, leaving questions and teasing about another player alone.
+_NARRATION = re.compile(
+    r"^(?:[那我咱再先就来去]|这[回次步]|走这步|走一步|走个|换个|往前){0,5}"
+    r"(?:试?探(?:一?探|一?下)?(?:这步|这条|个|一)?(?:路|手|步|那边|这边|口风|虚实|深浅)|"
+    r"试(?:试|一下|下)(?:这条路|这步|水|深浅)|"
+    r"(?:占|抢|进|入|蹲|躲)(?:一?个|下|进|到)?(?:行?营|铁路口)|"
+    r"(?:往前|继续|向前)?推进(?:探|一|下|[啦呀咯哦，。～~]|$)|"
+    r"(?:挪|走|绕)(?:一?[挪走绕下]|[一两]?步)(?:看|试|先|[，。～~]|$))"
+)
+
+
+def narrating(line):
+    return bool(_NARRATION.match(line))
 
 
 def spoken(text, speak):
     """Only for newly authored speech. Never rewrite archived quotes or board text."""
+    text = _FACE_TAG.sub("", text).strip()
     text = _CALL.sub(lambda m: speak(_DIRECTIONS[m[1]]), text)
-    if _DISPATCH.search(text):
+    if _DISPATCH.search(text) or narrating(text):
         return ""
     return speak(text)
 

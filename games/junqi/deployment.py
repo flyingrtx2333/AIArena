@@ -103,22 +103,6 @@ def parse(response, *, correction=False):
     return pieces
 
 
-def settings_for(model, *, correction=False):
-    platform, name = model.split("|", 1)
-    opts = connections.settings(platform, name)
-    # WorkBuddy HY can use the whole completion on reasoning even when
-    # asked for a single digit. Keep the user's explicit preferences intact.
-    route, _, family = name.partition(":")
-    if (
-        platform == "flyingrtx"
-        and opts["mode"] == "auto"
-        and opts.get("effort", "low") == "low"
-        and (correction or (route.startswith("workbuddy_") and family == "hy4.1-flash"))
-    ):
-        return dict(opts, mode="off")
-    return opts
-
-
 def prompts(seat, models, first, *, correction=False):
     order = g.SEATS[g.SEATS.index(first) :] + g.SEATS[: g.SEATS.index(first)]
     if correction:
@@ -217,7 +201,7 @@ def submit(
     else:
         platform, name = model.split("|", 1)
         try:
-            opts = settings_for(model, correction=correction)
+            opts = ai.settings_for(model, correction=correction)
             effort = ai.effort_for(model, opts)
             budget = opts["budget"]
             text, usage = connections.chat(

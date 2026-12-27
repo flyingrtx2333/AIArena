@@ -263,6 +263,46 @@ class Exchange(unittest.TestCase):
         self.assertEqual(takes["挡住"], {"expression": "doubt", "intensity": 0.83})
         self.assertEqual(set(takes), {"挡住", "被贴"})
 
+    def test_match_eight_move_labels_are_unambiguous_across_providers(self):
+        st = engine.create(0)
+        cfg = {"models": dict(MODELS, A="flyingrtx|workbuddy_4080:hy4.1-flash")}
+        moves = ai.menu_for(engine.view(st, "A"))
+        src, dst, _ = list(moves.values())[3]
+        for reply in ("M4", '{"move":"M4"}'):
+            self.chat.return_value = (reply, {})
+            row = ai.decide_turn(st, cfg, correction=True)["A"]
+            self.assertFalse(row["failed"])
+            self.assertEqual(row["action"], [src, dst])
+        for bad in ("M0", "M04", f"M{len(moves)+1}", "M4:7", "M4 M5", '{"move":"M4"'):
+            with self.assertRaises(ValueError):
+                orders.choice(bad, moves)
+
+    def test_match_eight_routine_moves_do_not_seed_the_next_conversation(self):
+        speak = dialogue(SIX)
+        filler = (
+            "走这步探探路啦", "探一步试试呀", "来探探这步路哦",
+            "探下这步路呀，看看有没有硬茬", "探探路，别又翻车。", "探这步路，看看情况~",
+            "我去探探那边，稳得很啦", "这步先占营啦～", "这步推进探路啦～",
+        )
+        for text in filler:
+            self.assertEqual(normalize_speech(text, speak), "")
+        tease = "你咋又来探路了？"
+        self.assertEqual(normalize_speech(tease, speak), tease)
+        self.assertEqual(normalize_speech("探什么探，别光说不练。", speak), "探什么探，别光说不练。")
+        self.assertEqual(normalize_speech("刚才换子亏啦wink", speak), "刚才换子亏啦")
+        self.assertEqual(normalize_speech("东的子贴你那了快堵呀！", speak), "GPT的子贴你那了快堵呀！")
+        self.assertEqual(normalize_speech("东西呢？", speak), "东西呢？")
+        st = engine.create(0)
+        st.update(turn=46, active="C", log=[
+            {"turn": 46, "seat": "A", "enemy": "", "outcome": "行军", "report": {"quip": filler[-1]}},
+            {"turn": 45, "seat": "D", "enemy": "A", "outcome": "失利", "report": {}},
+        ])
+        view = memory.project(st, "C", SIX["C"])
+        view["names"] = {s: speak(s) for s in engine.SEATS}
+        cue = table.context(view)[0]
+        self.assertNotIn(filler[-1], cue)
+        self.assertIn(speak("D") + "撞" + speak("A"), cue)
+
     def test_seed_coded_menu_and_exact_retry_pair(self):
         st = engine.create(0)
         cfg = {"models": dict(MODELS, A="openrouter|bytedance-seed/seed-2.0-mini")}

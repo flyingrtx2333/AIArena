@@ -226,8 +226,8 @@ class JunqiManager(ArcadeManager):
                     )
             retrying = data.get("deployment", {}).get("retrying", ())
             data["efforts"] = {
-                s: ai.effort_for(m, deployment.settings_for(m, correction=s in retrying))
-                if "deployment" in data and m != "local"
+                s: ai.effort_for(m, ai.settings_for(m, correction=True))
+                if s in retrying and m != "local"
                 else ai.effort_for(m)
                 for s, m in models.items()
             }

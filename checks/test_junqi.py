@@ -182,7 +182,7 @@ class Rules(unittest.TestCase):
 
 
 class Deployment(unittest.TestCase):
-    def test_workbuddy_auto_only_changes_opening_preserves_plans_and_manual_effort(self):
+    def test_workbuddy_preserves_plans_and_manual_effort(self):
         model = "flyingrtx|workbuddy_4080:hy4.1-flash"
         opening = {
             "formation": "左翼接力", "mirror": True, "swaps": [],
@@ -209,7 +209,7 @@ class Deployment(unittest.TestCase):
                 self.assertEqual(body["reasoning_effort"], expected)
                 self.assertEqual(body["max_tokens"], 4096)
                 self.assertEqual(opts["mode"], mode)
-                self.assertEqual(ai.effort_for(model), "off" if mode == "off" else effort)
+                self.assertEqual(ai.effort_for(model), "off" if expected == "none" else effort)
                 row = rows["C"]["action"]
                 self.assertEqual(row["plan"], opening["plan"])
                 self.assertEqual(len(row["intent"]), 2)
@@ -430,6 +430,36 @@ class Deployment(unittest.TestCase):
 
 
 class Dialogue(unittest.TestCase):
+    def test_workbuddy_auto_moves_and_retries_share_the_opening_policy(self):
+        model = "flyingrtx|workbuddy_4080:hy4.1-flash"
+        st = g.create(2)
+        seat = st["active"]
+        models = dict.fromkeys(g.SEATS, "local")
+        models[seat] = model
+        for mode, effort, expected in (
+            ("auto", "low", "none"), ("auto", "high", "high"),
+            ("on", "low", "low"), ("off", "low", "none"),
+        ):
+            opts = {"mode": mode, "effort": effort, "budget": 4096}
+            with (
+                self.subTest(mode=mode, effort=effort),
+                patch("connections.settings", return_value=opts),
+                patch("connections.token_for", return_value=""),
+                patch("connections.call", return_value={
+                    "choices": [{"finish_reason": "stop", "message": {"content": '{"move":1}'}}]
+                }) as send,
+            ):
+                for retry in (False, True):
+                    row = ai.decide_turn(st, {"models": models}, banter=True, correction=retry)[seat]
+                    self.assertFalse(row["failed"])
+                    self.assertFalse(row["forced"])
+                    self.assertEqual(row["broadcast"]["effort"], ai.effort_for(model))
+                self.assertGreaterEqual(send.call_count, 2)
+                for call in send.call_args_list:
+                    self.assertEqual(call.args[2]["reasoning_effort"], expected)
+                    self.assertEqual(call.args[2]["max_tokens"], 4096)
+                self.assertEqual(opts["mode"], mode)
+
     models: ClassVar = {
         "A": "openai|gpt-6-luna",
         "B": "gemini|models/gemini-3.5-flash-lite",

@@ -30,11 +30,27 @@ def quip_cue(view, speak, moment=None):
     return moment.cue(view) if moment else ""
 
 
+def settings_for(model, *, correction=False):
+    platform, name = model.split("|", 1)
+    opts = connections.settings(platform, name)
+    # WorkBuddy HY can use the whole completion on reasoning even when
+    # asked for a single digit. Keep the user's explicit preferences intact.
+    route, _, family = name.partition(":")
+    if (
+        platform == "flyingrtx"
+        and opts["mode"] == "auto"
+        and opts.get("effort", "low") == "low"
+        and (correction or (route.startswith("workbuddy_") and family == "hy4.1-flash"))
+    ):
+        return dict(opts, mode="off")
+    return opts
+
+
 def effort_for(model, opts=None):
     if model == "local":
         return "local"
     provider, name = model.split("|", 1)
-    opts = opts or connections.settings(provider, name)
+    opts = opts or settings_for(model)
     return connections.reasoning_level(provider, name, opts)
 
 
@@ -217,6 +233,8 @@ def decide_turn(
     view = memory.project(state, seat, model)
     view["names"] = {s: speak(s) for s in g.SEATS}
     view["voice"] = table.voice(model)
+    platform = model.partition("|")[0]
+    view["schema"] = platform in ("openai", "gemini") or connections.is_lan(platform)
     view["coded"] = model.startswith("openrouter|bytedance-seed/seed-2.0-mini")
     position = Position(view)
     menu = position.menu()
@@ -236,7 +254,7 @@ def decide_turn(
         platform, name = model.split("|", 1)
         record_usage(row, {})
         try:
-            opts = connections.settings(platform, name)
+            opts = settings_for(model, correction=correction)
             # This route can spend the entire default budget enumerating
             # quiet rail shuffles. Use the computed lines directly in auto
             # mode, retaining deliberation for flag races and explicit settings.
@@ -329,7 +347,6 @@ def decide_turn(
                     command = orders.read(text)
                     if (
                         command
-                        and view["coded"]
                         and isinstance(command.get("move"), str)
                         and re.fullmatch(r"M[1-9][0-9]{0,3}", command["move"])
                     ):
