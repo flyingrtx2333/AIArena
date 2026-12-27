@@ -14,7 +14,7 @@ MODELS = dict(B="openrouter|zhipu/glm-5.4", C=FISH, D=HY, E=GPT, F=GEMINI)
 
 
 def table():
-    state = engine.new_state(4041)
+    state = engine.new_state(4041, free_interruption=True)
     state["phase"] = "day_speech"
     desk = dict(id="fixture", game="mafia", phase="playing", ticket="first", paused=False,
                 members={"A": {"id": "owner", "name": "小舟", "ready": True}},

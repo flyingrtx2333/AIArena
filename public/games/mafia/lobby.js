@@ -53,7 +53,7 @@ const describe = d => {
 export function setup({ status, match, picker, manage, send }) {
   const modal = byId('new-modal'), body = byId('new-body'), start = byId('btn-start-match')
   const warn = byId('setup-error')
-  let count, seed, draft, rule, pending = false, replaced
+  let count, seed, draft, rule, freeInterruption = false, pending = false, replaced
   const options = () => Object.keys(status().models).filter(key => key.includes('|'))
   const seats = () => slots.slice(0, count)
   const names = () => roster(Object.fromEntries(seats().map(s => [s, draft[s]])))
@@ -92,6 +92,8 @@ export function setup({ status, match, picker, manage, send }) {
           .map(([id, r]) => `<button data-rule="${id}" aria-pressed="${id === rule}" title="${r.goal}">
             <b>${r.name}</b><span>${r.hint}</span></button>`).join('')}
       </div>
+      <div class="speech-rules"><span><b>自由插话</b><small>${freeInterruption ? '允许申请插话与续言' : '按顺序发言 · AI 仍会旁听并更新判断'}</small></span>
+        <button data-interruption role="switch" aria-checked="${freeInterruption}" aria-label="自由插话">${freeInterruption ? '开启' : '关闭'}</button></div>
       <div class="lineup"><b>参赛阵容</b><button data-preset="local">${icon('bolt')}全员本地</button>
         <button data-preset="random" ${options().length ? '' : 'disabled'}>${icon('shuffle')}随机模型</button></div>
       <div class="assign" data-size="${count}">${seats().map(s => {
@@ -124,6 +126,12 @@ export function setup({ status, match, picker, manage, send }) {
     const btn = e.target.closest('button')
     if (!btn || pending) return
     const { count: n, preset, pickSeat: s } = btn.dataset
+    if (btn.hasAttribute('data-interruption')) {
+      freeInterruption = !freeInterruption
+      render()
+      body.querySelector('[data-interruption]')?.focus()
+      return
+    }
     if (btn.dataset.rule) {
       rule = btn.dataset.rule
       for (const b of body.querySelectorAll('[data-rule]')) b.setAttribute('aria-pressed', String(b === btn))
@@ -157,6 +165,7 @@ export function setup({ status, match, picker, manage, send }) {
     const last = match()?.config?.models || {}
     count = boards[Object.keys(last).length] ? Object.keys(last).length : 6
     rule = status().default_rule || 'parity'
+    freeInterruption = false
     seed = roll()
     draft = {}
     replaced = []
@@ -174,7 +183,7 @@ export function setup({ status, match, picker, manage, send }) {
     error('')
     start.textContent = '开局中…'
     try {
-      await send({ action:'new', count, seed, win_rule:rule, models: Object.fromEntries(seats().map(s => [s, draft[s]])), max_days:count === 12 ? 12 : 8 })
+      await send({ action:'new', count, seed, win_rule:rule, free_interruption:freeInterruption, models: Object.fromEntries(seats().map(s => [s, draft[s]])), max_days:count === 12 ? 12 : 8 })
       modal.hidden = true
     } catch (e) {
       error(e.message)

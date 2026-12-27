@@ -228,6 +228,29 @@ class Table(unittest.TestCase):
         self.assertEqual(self.send(self.host)["phase"], "playing")
         self.assertTrue(self.send(self.host, "close", closeVersion=version())["left"])
 
+    def test_mafia_interruption_setting_is_off_by_default_and_host_only(self):
+        lobby = self.create("mafia", 6)
+        self.assertFalse(lobby["free_interruption"])
+        self.join()
+        # Start without dispatching any bots to external providers.
+        self.api.workers.add(self.rid)
+        self.addCleanup(self.api.workers.discard, self.rid)
+        fresh = self.send(self.host)
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, "free_interruption", ticket=fresh["ticket"], enabled=True)
+        with self.assertRaises(ValueError):
+            self.send(self.host, "free_interruption", ticket=fresh["ticket"], enabled="true")
+        on = self.send(self.host, "free_interruption", ticket=fresh["ticket"], enabled=True)
+        self.assertTrue(on["free_interruption"])
+        self.assertTrue(self.send(self.guest)["free_interruption"])
+        self.assertFalse(on["seats"]["B"]["ready"])
+        self.send(self.guest, "ready", ticket=on["ticket"], ready=True)
+        active = self.start()
+        self.assertTrue(active["state"]["free_interruption"])
+        with self.assertRaises(ValueError):
+            self.send(self.host, "free_interruption", ticket=active.get("ticket"), enabled=False)
+        self.assertTrue(self.api._load(self.rid)["state"]["free_interruption"])
+
     def test_mafia_lineup_privacy_and_ready(self):
         room = self.create("mafia", 8)
         # Inspect the deal before any bot acts or the first night can resolve.
@@ -943,6 +966,7 @@ class Table(unittest.TestCase):
         self.create("mafia",6)
         room = self.api._load(self.rid)
         state = engine.new_state(4041)
+        state.pop("free_interruption")  # a saved game from before the new rule
         state.update(phase="day_speech",remaining_speakers=["D","A"], turn=4)
         key = "openrouter|tencent/hy4.1-flash"
         room["models"]["D"] = key

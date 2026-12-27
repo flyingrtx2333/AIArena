@@ -18,6 +18,7 @@ from games.mafia.engine import (
     ROLE_ROSTERS,
     WIN_RULES,
     default_seats,
+    free_interruption as interruption_enabled,
     new_state,
     step_day_speech,
     step_day_vote,
@@ -223,12 +224,12 @@ class MafiaManager:
             "created": row[6],
         }
 
-    def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE):
+    def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE, *, free_interruption=False):
         seats = list(models.keys())
-        state = new_state(seed, seats=seats, max_days=max_days, win_rule=win_rule)
+        state = new_state(seed, seats=seats, max_days=max_days, win_rule=win_rule, free_interruption=free_interruption)
         forum.enable(state, models)
         cfg = {"models": models, "max_days": int(max_days), "seats": seats, "win_rule": win_rule,
-               "double_save": state["double_save"]}
+               "double_save": state["double_save"], "free_interruption": free_interruption}
         now = int(time.time())
         cur = self.db.execute(
             "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,0,'','',?)",
@@ -422,7 +423,8 @@ class MafiaManager:
                 check_models(models)
                 max_days = int(body.get("max_days", 12 if count == 12 else 8))
                 max_days = max(4, min(15, max_days))
-                self.create(seed, models, max_days=max_days, win_rule=body.get("win_rule", DEFAULT_RULE))
+                self.create(seed, models, max_days=max_days, win_rule=body.get("win_rule", DEFAULT_RULE),
+                            free_interruption=body.get("free_interruption", False))
                 self.status.update(running=True, single=False, error="", streams={}, live_speeches=[])
             elif action in ("play", "resume", "step"):
                 if self.status["busy"] or self.status["running"]:
@@ -642,9 +644,9 @@ class MafiaManager:
                     nxt, events = step_dawn(cur, actions)
                 elif phase == "day_speech":
                     speeches, records = decide_day_speech(
-                        cur, cfg, on_stream=on_stream, on_speech=on_speech, allow_reply=True
+                        cur, cfg, on_stream=on_stream, on_speech=on_speech, allow_reply=interruption_enabled(cur)
                     )
-                    nxt, events = step_day_speech(cur, speeches, allow_reply=True)
+                    nxt, events = step_day_speech(cur, speeches, allow_reply=interruption_enabled(cur))
                     if nxt.get("duel"):
                         # No vote is binding until everyone has heard the response.
                         for record in records:

@@ -79,7 +79,8 @@ def system(state, seat):
         "mind是仅你可用的简短游戏笔记，赛后可复盘。可更新部分字段，省略则保留。"
         "persona性格、emotion当下感受、self自己的承诺或说法、plan打算、intent表达意图、remember新增一条事件，各为短字符串；"
         "beliefs身份判断和relations关系各为对象，键是席位字母，值是短评，按席更新。只记录结论，不要推理过程。"
-        "mind.listen决定旁听频率：all每次，direct只在被点名时，turn等自己行动。真人点名仍会即时送达，是否接话由你决定。"
+        + ("mind.listen决定旁听频率：all每次，direct只在被点名时，turn等自己行动。真人点名仍会即时送达，是否接话由你决定。"
+           if e.free_interruption(state) else "本局关闭自由插话。每次实际公开发言后仍需旁听并更新个人判断，不申请额外发言。")
     )
 
 
@@ -272,8 +273,9 @@ def prompt(state, seat, phase, extra, models=None):
         lines.append({"base":"轮到你自由发言", "interrupt":"你申请的插话轮到了", "resume":"可继续之前的发言"}[floor]
                      + "。speech填一句公开台词（最多120字），或pass为true放弃。"
                      "可选reply_to回应谁、suspect公开怀疑谁（均用其他存活席位字母）。表达意图只记在mind里。"
-                     "如还想接着说，more填true，期间别人也能插话。"
-                     "平铺直叙时可省略表演。")
+                     + ("如还想接着说，more填true，期间别人也能插话。" if e.free_interruption(state)
+                        else "本局按顺序发言，每人本轮仅一次，more填false；每位AI仍会观察和更新判断。")
+                     + "平铺直叙时可省略表演。")
     elif phase == "whisper":
         lines.append("狼队私聊，仅狼队可见。speech填你的密语，或pass为true沉默。"
                      "如需再谈一轮more填true。末位狼在讨论后决定刀口。"
@@ -396,14 +398,15 @@ def validate(state, seat, phase, data, extra, validate_rule):
         if not isinstance(data.get("request"), bool) and not (data.get("pass") is True or
                 ("request" not in data and (patch or face))):
             return
-        move = {"request": data.get("request") is True and extra["can_bid"], **face}
+        move = {"request": data.get("request") is True and extra["can_bid"] and e.free_interruption(state), **face}
     elif phase in ("day_speech", "whisper"):
         speech = _string(data.get("speech"), 261)
         if data.get("pass") is True:
             speech = ""
         elif not speech or len(speech) > 260:
             return
-        move = {"speech": speech, "more": bool(speech) and data.get("more") is True}
+        move = {"speech": speech, "more": bool(speech) and data.get("more") is True
+                and (phase == "whisper" or e.free_interruption(state))}
         if phase == "day_speech":
             move.update(acting(data, others, line=speech))
             for key in ("reply_to", "suspect"):

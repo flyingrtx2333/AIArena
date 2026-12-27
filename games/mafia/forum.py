@@ -21,12 +21,12 @@ def floor(state):
     order = list(ai.speech_order(state))
     # On migration a partial speaking order omits people who already spoke.
     audience = state.get("pk") or state.get("election") or e.alive_seats(state)
-    return {"base": order, "queue": [], "remaining": len(order), "used": {}, "audience": list(audience)}
+    return {"base": order, "queue": [], "remaining": len(order) if e.free_interruption(state) else 0, "used": {}, "audience": list(audience)}
 
 
 def hand(state, seat):
     """One guaranteed extra turn per human and floor. Never steal the current turn."""
-    if state["phase"] != "day_speech" or state.get("lost") or state.get("duel"):
+    if not e.free_interruption(state) or state["phase"] != "day_speech" or state.get("lost") or state.get("duel"):
         return ""
     audience = state.get("pk") or state.get("election") or e.alive_seats(state)
     if seat not in audience or seat not in e.alive_seats(state):
@@ -52,7 +52,7 @@ def raise_hand(state, seat):
 
 def next_speaker(state):
     f = floor(state)
-    if (f["remaining"] or f.get("priority")) and f["queue"] and not f.get("yield_base"):
+    if e.free_interruption(state) and (f["remaining"] or f.get("priority")) and f["queue"] and not f.get("yield_base"):
         return f["queue"][0]
     return (f["base"][0], "base") if f["base"] else ("", "")
 
@@ -60,6 +60,8 @@ def next_speaker(state):
 def postpone(state, seat, kind):
     """Let one other base speaker through without spending the failed turn."""
     f = state["_agency"]["floor"] = floor(state)
+    if not e.free_interruption(state):
+        return
     if kind == "base":
         if len(f["base"]) > 1:
             f["base"].append(f["base"].pop(0))
@@ -76,10 +78,10 @@ def _called(brain, event, seat):
             and identity.addressed(event, seat))
 
 
-def _can_bid(brain, event, f, seat):
+def _can_bid(state, brain, event, f, seat):
     # A late question can open one additional reply per seat on this floor.
     # It never creates a bid, bypasses an election or takes away a base turn.
-    return bool(f and seat in f["audience"] and (f["remaining"] or
+    return bool(e.free_interruption(state) and f and seat in f["audience"] and (f["remaining"] or
                 (seat not in f.get("extra", ()) and _called(brain, event, seat))))
 
 
@@ -94,11 +96,11 @@ def pending(state, answers):
                 continue
             direct = identity.addressed(event, s) or s == event.get("look_at")
             listen = brain["minds"].get(s, {}).get("listen", "all")
-            if (event["type"] == "speech" and s not in brain.get("due", {})
+            if (e.free_interruption(state) and event["type"] == "speech" and s not in brain.get("due", {})
                     and not _called(brain, event, s)
                     and (listen == "turn" or (listen == "direct" and not direct))):
                 continue
-            can_bid = _can_bid(brain, event, f, s)
+            can_bid = _can_bid(state, brain, event, f, s)
             if s in brain.get("humans", []) and (not can_bid or s in state.get("_hands", ())):
                 continue
             tasks[s] = (s, "listen", {"can_bid": can_bid})
@@ -109,7 +111,7 @@ def pending(state, answers):
             return {}
         # Catch up in parallel with the next speaker. Never run two decisions
         # against the same player's notebook at once.
-        jobs = {s: (s, "listen", {"can_bid": bid and _can_bid(brain, state["log"][-1], floor(state), s), "catchup": True})
+        jobs = {s: (s, "listen", {"can_bid": bid and _can_bid(state, brain, state["log"][-1], floor(state), s), "catchup": True})
                 for s, bid in brain.get("due", {}).items() if s not in brain.get("caught", {})}
         if seat in brain.get("caught", {}):
             return {}
@@ -127,7 +129,7 @@ def pending(state, answers):
 
 def _finish_floor(state):
     f = state["_agency"]["floor"] = floor(state)
-    hands = state.get("_hands", [])
+    hands = state.get("_hands", []) if e.free_interruption(state) else []
     if hands:
         # Promote only at a settled boundary, never while the AI is thinking.
         queue = [q for q in f["queue"] if q[0] not in hands]
@@ -166,6 +168,14 @@ def _hear(state, answers, *, finish=True):
     if state["phase"] != "day_speech":
         return
     f = brain["floor"] = floor(state)
+    if not e.free_interruption(state):
+        # Observations above are still saved, but no listener can acquire a floor.
+        f["queue"] = []
+        f["priority"] = []
+        f["remaining"] = 0
+        if finish:
+            _finish_floor(state)
+        return
     # A later observation supersedes an earlier bid. A reserved continuation
     # always gets a chance to revise or pass when the player regains the floor.
     queue = [q for q in f["queue"] if q[1] == "resume" or q[0] == f.get("grant") or q[0] not in answers
@@ -176,7 +186,7 @@ def _hear(state, answers, *, finish=True):
     pivot = order.index(event["seat"]) + 1 if event["seat"] in order else state["day"] % len(order)
     priority = [s for s in f.get("priority", []) if s in queued]
     for s in order[pivot:] + order[:pivot]:
-        if not answers.get(s, {}).get("request") or not _can_bid(brain, event, f, s):
+        if not answers.get(s, {}).get("request") or not _can_bid(state, brain, event, f, s):
             continue
         if _called(brain, event, s) and s not in priority:
             priority.append(s)
@@ -237,7 +247,7 @@ def _speak(state, answers):
     state["log"][-1].update(tags, defense=bool(state["pk"]), campaign=bool(state.get("election")))
     event = state["log"][-1]
     state["last_speeches"] = [dict(seat=s, text=text, suspect=target, mentions=event.get("mentions", []), **tags)]
-    if move.get("more") and f["remaining"]:
+    if e.free_interruption(state) and move.get("more") and f["remaining"]:
         f["queue"].append([s, "resume"])
     brain["hear"] = True
 

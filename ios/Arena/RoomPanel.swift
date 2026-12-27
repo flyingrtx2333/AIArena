@@ -203,6 +203,16 @@ struct RoomPanel: View {
         }.font(.footnote).padding(.horizontal, 12).frame(minHeight: 48).plate(12)
       }
       if waiting {
+        if room["game"].text == "mafia" {
+          Toggle(tr("自由插话", "Free interruptions"), isOn: Binding(
+            get: { room["free_interruption"].flag },
+            set: { send("free_interruption", ["enabled": $0]) }
+          ))
+          .disabled(!host)
+          .padding(.horizontal, 12)
+          Text(tr("关闭时按顺序发言，AI 仍会旁听并更新判断", "When off, turns stay ordered and AI still listens and updates its assessment."))
+            .font(.caption).foregroundStyle(Color.dim)
+        }
         if host {
           Button(tr("开始对局", "Start match")) { send("start") }.buttonStyle(.borderedProminent)
         } else {

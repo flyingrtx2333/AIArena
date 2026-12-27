@@ -73,14 +73,21 @@ def win_rule(state):
     return state.get("win_rule", "parity")
 
 
+def free_interruption(state):
+    # Old games retain the rule under which they started; new boards opt in.
+    return state.get("free_interruption", True) is True
+
+
 def default_seats(count=6):
     if count not in ROLE_ROSTERS:
         raise ValueError("狼人杀支持 6、8 或 12 人局")
     return list(SEAT_IDS[:count])
 
 
-def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE, *, lineup=None):
+def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE, *, lineup=None, free_interruption=False):
     seats = list(seats or default_seats(6))
+    if type(free_interruption) is not bool:
+        raise ValueError("自由插话开关无效")
     if not isinstance(win_rule, str) or win_rule not in WIN_RULES:
         raise ValueError("不支持的胜利条件")
     if len(seats) not in ROLE_ROSTERS or len(set(seats)) != len(seats):
@@ -109,6 +116,7 @@ def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE, *, lineup=Non
         "day": 1,
         "max_days": int(max_days),
         "win_rule": win_rule,
+        "free_interruption": free_interruption,
         # Per-match flag: older saves never allowed self-rescue.
         "double_save": len(seats) == 6 and "witch" in roles,
         "sheriff": "",

@@ -275,6 +275,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         data["closeVersion"] = _close_version(room)
     if game is council:
         data["lineup"] = room.get("lineup") or council.lineup(len(seats))
+        data["free_interruption"] = (council.e.free_interruption(state) if (state := room.get("state"))
+                                     else room.get("free_interruption", False))
     if data["owner"] and room["paused"] and room.get("pause_reason"):
         data["pause_reason"] = room["pause_reason"]
     if room.get("replay_id"):
@@ -1123,7 +1125,7 @@ class Rooms:
                     view = _view(room, seat, avatars_for=avatars_for)
                     return {
                         "invited": True,
-                        **({"lineup": view["lineup"]} if "lineup" in view else {}),
+                        **({k: view[k] for k in ("lineup", "free_interruption") if k in view}),
                         "nickname": member["name"] if member else "",
                         "game": room["game"],
                         "title": game.title,
@@ -1296,6 +1298,13 @@ class Rooms:
                 room.pop("lineup", None)
                 room["models"] = {s: room["models"].get(s, "local") for s in seats}
                 _unready(room)
+        elif action == "free_interruption" and room["game"] == "mafia" and seat == host:
+            enabled = body.get("enabled")
+            if type(enabled) is not bool:
+                raise ValueError("自由插话开关无效")
+            if enabled != room.get("free_interruption", False):
+                room["free_interruption"] = enabled
+                _unready(room)
         elif action == "lineup" and room["game"] == "mafia" and seat == host:
             if not isinstance(body.get("lineup"), dict):
                 raise ValueError("阵容配置无效")
@@ -1373,7 +1382,8 @@ class Rooms:
             if not set(_desk(room).values()) <= _models(room).keys():
                 raise ValueError("有模型已停用，请重新选择")
             game = GAMES[room["game"]]
-            settings = {"lineup": room["lineup"]} if game is council and "lineup" in room else {}
+            settings = ({"lineup": room.get("lineup"), "free_interruption": room.get("free_interruption", False)}
+                        if game is council else {})
             room.update(
                 phase="playing",
                 matchTag=_new_ticket(),

@@ -629,3 +629,9 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 
 #council-table[data-action="whisper"] #action-caption { transform:translate(-50%,-54%) }
 #council-table[data-action="whisper"] #action-caption span { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:5; font-size:clamp(11px,2.1cqmin,17px) }
+
+.speech-rules { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; padding:9px 10px; border:1px solid var(--line); border-radius:10px; background:#0b0d14 }
+.speech-rules span { display:flex; flex-direction:column; gap:3px; min-width:0; font-size:13px }
+.speech-rules small { color:var(--muted); font-weight:400; font-size:12px }
+.speech-rules button, #room-interruption { white-space:nowrap; border-radius:6px; padding:6px 10px; color:var(--muted); border:1px solid var(--line); background:#ffffff08 }
+.speech-rules button[aria-checked=true], #room-interruption[aria-checked=true] { color:var(--gold); background:#e2b6691a; border-color:#d8ad6e66 }

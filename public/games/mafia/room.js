@@ -96,9 +96,18 @@ function showLineup(table, size, deck) {
     edit.innerHTML = icon('models') + '调整阵容'
     edit.onclick = () => editLineup(table, size, deck)
     bar.append(edit)
+    const setting = document.createElement('button')
+    setting.id = 'room-interruption'
+    setting.setAttribute('role', 'switch')
+    setting.setAttribute('aria-label', '自由插话')
+    setting.setAttribute('aria-checked', String(table.data.free_interruption === true))
+    setting.textContent = '自由插话：' + (table.data.free_interruption === true ? '开启' : '关闭')
+    setting.title = '关闭时按顺序发言，AI 仍会观察并更新判断'
+    setting.onclick = () => table.configure('free_interruption', { enabled: table.data.free_interruption !== true }, table.data.ticket)
+    bar.append(setting)
   } else {
     const summary = document.createElement('small')
-    summary.textContent = deck.specials.map(r => specialNames[r]).join(' · ') || '人数判胜'
+    summary.textContent = (deck.specials.map(r => specialNames[r]).join(' · ') || '人数判胜') + ' · 自由插话：' + (table.data.free_interruption === true ? '开启' : '关闭')
     bar.append(summary)
   }
   $('room-panel').querySelector(invited ? '#take-seat label' : '.chairs').before(bar)
@@ -378,6 +387,7 @@ export function joinCouncil({ show, ...options }) {
             phase: 'night',
             win_rule: deck.specials.length ? 'edge' : 'parity',
             max_days: 8,
+            free_interruption: next.free_interruption === true,
             double_save: seats.length === 6 && deck.specials.includes('witch'),
             players: map(() => ({ alive: true })),
             seats,
@@ -390,7 +400,7 @@ export function joinCouncil({ show, ...options }) {
         state.phase !== 'night' && last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking
           ? { ...last, suspect: last.target, personal:named(last,next.me), look_at:last.look_at || (named(last,next.me) ? next.me : undefined) }
           : null
-      const match = { id: next.match || table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human') } }
+      const match = { id: next.match || table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human'), free_interruption: state.free_interruption } }
       $('room-role').hidden = $('room-actions').hidden = $('feed-list').hidden = lobby
       $('match-id').textContent = lobby ? '' : '真人 VS AI'
       $('err-bar').hidden = true

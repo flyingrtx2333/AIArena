@@ -20,8 +20,8 @@ def lineup(size, config=None):
     return e.public_lineup(e.role_cards(size, config))
 
 
-def begin(seats, *, lineup=None):
-    return e.new_state(secrets.randbits(128), seats, lineup=lineup)
+def begin(seats, *, lineup=None, free_interruption=False):
+    return e.new_state(secrets.randbits(128), seats, lineup=lineup, free_interruption=free_interruption)
 
 
 def _night(state, answers):
@@ -152,7 +152,10 @@ def prompt(state, task):
                 "text": "仅狼队可见（选填）", "limit": 260}
     if kind == "day_speech" and state.get("_agency"):
         label = {"base": "轮到你发言", "interrupt": "轮到你接话", "resume": "继续发言"}
-        return {"title": label[extra["floor"]], "choices": {"done": "说完了", "more": "还想继续"},
+        choices = {"done": "说完了"}
+        if e.free_interruption(state):
+            choices["more"] = "还想继续"
+        return {"title": label[extra["floor"]], "choices": choices,
                 "text": "公开发言，留空放弃", "limit": 260}
     if kind == "day_speech":
         duel = state.get("duel")
@@ -242,9 +245,9 @@ def prompt(state, task):
 def human(state, task, choice, text):
     seat, kind, extra = task
     if kind == "listen":
-        return {"request": choice == "bid" and extra["can_bid"]}
+        return {"request": choice == "bid" and extra["can_bid"] and e.free_interruption(state)}
     if kind in ("whisper", "day_speech") and state.get("_agency"):
-        return {"speech": text, "more": choice == "more" and bool(text)}
+        return {"speech": text, "more": choice == "more" and bool(text) and (kind == "whisper" or e.free_interruption(state))}
     if kind == "day_speech":
         return {"speech": text}
     if kind == "signup":
@@ -463,7 +466,7 @@ def resolve(state, answers, *, events_out=None):
             hands.remove(speaker)
         entering = [s for s in hands if s not in state.get("_scheduled", [])]
         nxt, events = e.step_day_speech(
-            state, [dict(answers[speaker], seat=speaker, remaining=entering + others)], allow_reply=True
+            state, [dict(answers[speaker], seat=speaker, remaining=entering + others)], allow_reply=e.free_interruption(state)
         )
         if answers[speaker].get("_assisted"):
             nxt["log"][-1]["assisted"] = True
@@ -538,6 +541,7 @@ def view(state, seat, *, replay=False):
         label = "竞选发言" if stage == "day_speech" else "警长投票"
     return {
         "win_rule": e.win_rule(state),
+        "free_interruption": e.free_interruption(state),
         "max_days": state["max_days"],
         "double_save": state.get("double_save", False),
         "pk": state.get("pk", []),

@@ -7,7 +7,7 @@ from games.mafia import ai, engine, exchange, room
 
 class ExchangeTest(unittest.TestCase):
     def setUp(self):
-        self.state = engine.new_state(4041)
+        self.state = engine.new_state(4041, free_interruption=True)
         self.state["phase"] = "day_speech"
 
     def day(self, *lines, **options):

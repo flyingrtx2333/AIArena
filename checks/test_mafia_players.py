@@ -11,8 +11,8 @@ from unittest.mock import patch
 from games.mafia import ai, engine, forum, player, room
 
 
-def game(size=6, phase="day_speech"):
-    st = engine.new_state(4041, engine.default_seats(size))
+def game(size=6, phase="day_speech", *, free_interruption=True):
+    st = engine.new_state(4041, engine.default_seats(size), free_interruption=free_interruption)
     st["phase"] = phase
     forum.enable(st, {"A": "openai|test"})
     return st
@@ -38,6 +38,35 @@ def hear(st, **options):
 
 
 class PlayersTest(unittest.TestCase):
+    def test_ordered_default_retains_every_ai_observation_without_extra_turns(self):
+        self.assertFalse(engine.free_interruption(engine.new_state(1)))
+        self.assertTrue(engine.free_interruption({}))  # legacy replay/resume
+        st = game(free_interruption=False)
+        st["_agency"]["humans"] = ["A"]
+        for seat in "BCDEF":
+            st["_agency"]["minds"][seat] = {"listen": "turn"}
+        original_order = list(forum.floor(st)["base"])
+        self.assertEqual(original_order, list("ABCDEF"))
+        for speaker in original_order:
+            self.assertEqual(forum.next_speaker(st), (speaker, "base"))
+            self.assertEqual(forum.hand(st, "A"), "")
+            with self.assertRaises(ValueError):
+                forum.raise_hand(st, "A")
+            task = room.pending(st, {})[speaker]
+            self.assertNotIn("more", room.prompt(st, task)["choices"])
+            forum.postpone(st, speaker, "base")
+            self.assertEqual(forum.next_speaker(st), (speaker, "base"))
+            st = settle(st, {speaker: {"speech": "我先说这一轮", "more": True}})
+            listeners = room.pending(st, {})
+            self.assertEqual(set(listeners), set("BCDEF") - {speaker})
+            self.assertTrue(all(t[1] == "listen" and not t[2]["can_bid"] for t in listeners.values()))
+            st = settle(st, {s: {"request": True, "mind": {"plan": f"听过{speaker}"}} for s in listeners})
+        self.assertEqual(st["phase"], "day_vote")
+        self.assertEqual([r["seat"] for r in st["log"] if r["type"] == "speech"], original_order)
+        self.assertFalse(any(r.get("interrupt") or r.get("resume") for r in st["log"]))
+        for s in "BCDEF":
+            self.assertEqual(len([n for n in st["_agency"]["history"][s] if n["phase"]=="listen"]),5)
+
     def test_public_delivery_belongs_to_the_cast_not_the_role(self):
         models = dict(zip("ABCDEF", ["openai|gpt-6-luna","gemini|models/gemini-3.5-flash-lite"] * 3))
         styles = player.reaction_styles(models)

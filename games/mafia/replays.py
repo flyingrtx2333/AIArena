@@ -48,6 +48,7 @@ def save(db, room, timestamp, seats):
             "models": {s: p.get("model", "真人") for s, p in seats.items()},
             "seats": st["seats"], "max_days": st["max_days"], "win_rule": engine.win_rule(st),
             "double_save": st.get("double_save", False),
+            "free_interruption": engine.free_interruption(st),
         },
     }
     # No model requests, agent scratch state, seeds, invites or pending answers.
