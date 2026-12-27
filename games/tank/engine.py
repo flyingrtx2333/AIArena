@@ -157,7 +157,7 @@ def in_safe_zone(x, y, inset):
 
 def map_ascii(state):
     """Compact 13x13 ASCII battlefield map for LLM prompts."""
-    chars = {EMPTY: ".", BRICK: "B", STEEL: "#", WATER: "~", BUSH: "%"}
+    chars = {EMPTY: ".", BRICK: "=", STEEL: "#", WATER: "~", BUSH: "%"}
     board = [[chars[c] for c in row] for row in state["grid"]]
     for p in state.get("powerups", []):
         if board[p["y"]][p["x"]] in (".", "%"):
