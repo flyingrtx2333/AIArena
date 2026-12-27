@@ -1,3 +1,4 @@
+import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { t } from '/shared/locale.js'
@@ -72,7 +73,6 @@ let followLive = true
 let frameCache = new Map()
 let inFlightFrames = new Map()
 let callRows = []
-let lastSeq = 0
 let activeFrame = null
 let effects = []
 let killfeed = []
@@ -280,13 +280,7 @@ function drawStage(now) {
   if (activeFrame?.state.mode === 'ricochet' && !needsDraw && !flashes.length && !animActive && !manualFocus && !killCam) return
   needsDraw = false
   ctx.clearRect(0, 0, w, h)
-  if (!activeFrame?.state) {
-    ctx.fillStyle = '#94a3b8'
-    ctx.font = '600 14px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText(t('正在载入钢铁防线…'), w / 2, h / 2)
-    return
-  }
+  if (!activeFrame?.state) return
 
   const st = activeFrame.state
   if (st.mode === 'ricochet') {
@@ -761,12 +755,29 @@ async function ensureFrame(turn, emitFx = false) {
   let data = frameCache.get(key)
   if (!data) {
     const pending = inFlightFrames.get(key)
-    data = pending ? await pending : await apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`)
+    data = await waitForFrame(pending || apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`))
     if (data && statusData.id === mid) frameCache.set(key, data)
   }
   if (!data || request !== frameRequest) return
   applyFrame(turn, data, emitFx, 0)
+  gameReady()
 }
+
+const refreshLog = activityLog('tank', added => {
+  if (added) {
+    renderRail()
+    updateFooter()
+  }
+  usageModal.update({
+    match: currentMatch(),
+    matches: statusData.matches,
+    calls: callRows,
+    models: statusData.models,
+  })
+  if (openThoughtSeat && !document.getElementById('thought-modal').hidden) {
+    renderThoughtHistory(openThoughtSeat)
+  }
+})
 
 async function poll() {
   try {
@@ -780,17 +791,11 @@ async function poll() {
       inFlightFrames.clear()
       callRows = []
       killfeed = []
-      lastSeq = 0
       followLive = true
       renderKillfeed()
     }
     if (!replayTimer && !statusData.spectator && !currentMatch()?.result && statusData.speed) {
       localSpeed = statusData.speed
-    }
-    const callsRes = await apiGet(`/api/games/tank/calls?id=${statusData.id}&after=${lastSeq}`)
-    if (callsRes.rows?.length) {
-      callRows.push(...callsRes.rows)
-      lastSeq = callsRes.rows[callsRes.rows.length - 1].seq
     }
     const latest = currentMatch()?.latest || 0
     if (replayId !== null && followLive) {
@@ -806,16 +811,9 @@ async function poll() {
       renderRail()
       updateFooter()
     }
-    usageModal.update({
-      match: currentMatch(),
-      matches: statusData.matches,
-      calls: callRows,
-      models: statusData.models,
-    })
-    if (openThoughtSeat && !document.getElementById('thought-modal').hidden) {
-      renderThoughtHistory(openThoughtSeat)
-    }
+    refreshLog(statusData.id, callRows)
   } catch (e) {
+    gameFailed()
     console.error('tank poll error:', e)
   }
 }
@@ -829,6 +827,7 @@ function openNewModal() {
     draftSeats[s] = cur[s] || (cloud.length ? cloud[i % cloud.length] : 'local')
   })
   draftSeed = Math.floor(Math.random() * 900000 + 100000)
+  document.getElementById('setup-error').hidden = true
   renderNewModal()
   document.getElementById('new-modal').hidden = false
 }
@@ -1162,7 +1161,21 @@ document.getElementById('btn-start-match').onclick = async () => {
   stopReplay()
   const models = {}
   ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
-  await apiPost({ action: 'new', models, seed: draftSeed, max_turns: 80 })
+  const submit = document.getElementById('btn-start-match')
+  const error = document.getElementById('setup-error')
+  error.hidden = true
+  submit.disabled = true
+  submit.setAttribute('aria-busy', 'true')
+  try {
+    await apiPost({ action: 'new', models, seed: draftSeed, max_turns: 80 })
+  } catch (e) {
+    error.hidden = false
+    error.textContent = e.message
+    return
+  } finally {
+    submit.disabled = false
+    submit.removeAttribute('aria-busy')
+  }
   document.getElementById('new-modal').hidden = true
   followLive = true
   await poll()

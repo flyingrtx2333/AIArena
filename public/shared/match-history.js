@@ -147,7 +147,7 @@ export function createMatchHistory({ game, colors, status, act }) {
         <div class="mh-turn">${progress}<small> / ${max}</small>${!m.winner ? `<em>${escHtml(result)}</em>` : ''}</div>
         <div class="mh-tokens">
           <span>${room ? escHtml(result) : m.usage?.tokens ? m.usage.tokens.toLocaleString() : '—'}</span>
-          ${room ? (m.start ? '<small>残局回放</small>' : '') : `<b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用">…</b>`}
+          ${room ? (m.start ? '<small>残局回放</small>' : '') : `<b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用"><i class="ar-skeleton" aria-hidden="true"></i></b>`}
           ${warning ? `<small>${warning}</small>` : ''}
         </div>
         <div class="mh-actions">
@@ -202,9 +202,9 @@ export function createMatchHistory({ game, colors, status, act }) {
   // Fetch individual failures only on expansion. Keep match list loading independent of replay size.
   async function explainFallback(node) {
     if (!node || node.textContent) return
-    node.textContent = '读取降级记录…'
+    node.innerHTML = '<i class="ar-spinner" aria-hidden="true"></i>读取降级记录…'
     try {
-      const res = await fetch(`/api/games/${game}/calls?id=${node.dataset.match}&after=0`)
+      const res = await fetch(`/api/games/${game}/calls?id=${node.dataset.match}&after=0`, { signal: AbortSignal.timeout(20000) })
       if (!res.ok) throw new Error()
       const { rows } = await res.json()
       const seats = new Map()
@@ -259,6 +259,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     if (key === 'del' && !confirm(`确定删除对局 #${target} 及其所有回放与思考记录吗？`)) return
     busy = true
     btn.disabled = true
+    btn.setAttribute('aria-busy', 'true')
     try {
       await act(key === 'del' ? 'delete' : key, target)
       if (key === 'del') render()
@@ -268,6 +269,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     } finally {
       busy = false
       btn.disabled = false
+      btn.removeAttribute('aria-busy')
     }
   }
   modal.addEventListener('keydown', (e) => {

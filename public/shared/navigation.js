@@ -8,7 +8,7 @@ const modelLogoSvg = label => brandSvg(matchModelBrand(label), 'model-logo')
 let summary
 
 export async function loadSummary() {
-  const response = await fetch('/api/hub/summary', { cache: 'no-store' })
+  const response = await fetch('/api/hub/summary', { cache: 'no-store', signal: AbortSignal.timeout(15000) })
   if (!response.ok) throw Error('竞技场加载失败')
   return response.json()
 }
@@ -171,6 +171,18 @@ const leaderboard = byId('lb-modal')
 leaderboard.onclick = (e) => {
   if (e.target === leaderboard || e.target.closest('[data-lb="close"]')) leaderboard.hidden = true
 }
+// Local dialogs (e.g. joining by link) must be dismissible while offline too.
+for (const dialog of document.querySelectorAll('dialog')) {
+  const dismiss = dialog.querySelector('.dismiss')
+  if (!dismiss) continue
+  dismiss.onclick = () => dialog.close()
+  dialog.onclick = event => {
+    if (event.target !== dialog) return
+    const b = dialog.getBoundingClientRect()
+    if (event.clientX < b.left || event.clientX > b.right || event.clientY < b.top || event.clientY > b.bottom) dialog.close()
+  }
+}
+
 export function mountNavigation(data, updateMotion = () => {}) {
   summary = data
   updateModelPill()
@@ -180,14 +192,6 @@ export function mountNavigation(data, updateMotion = () => {}) {
   ranking.onclick = () => openLeaderboard()
 
   for (const dialog of document.querySelectorAll('dialog')) {
-    const dismiss = dialog.querySelector('.dismiss')
-    if (!dismiss) continue
-    dismiss.onclick = () => dialog.close()
-    dialog.onclick = event => {
-      if (event.target !== dialog) return
-      const b = dialog.getBoundingClientRect()
-      if (event.clientX < b.left || event.clientX > b.right || event.clientY < b.top || event.clientY > b.bottom) dialog.close()
-    }
     new MutationObserver(updateMotion).observe(dialog, { attributeFilter: ['open'] })
   }
 

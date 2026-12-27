@@ -9,9 +9,11 @@
     <link rel="stylesheet" href="/thoughts.css" />
     <link rel="stylesheet" href="/system.css" />
     <link rel="stylesheet" href="/command.css" />
+    <link rel="stylesheet" href="/shared/game-loading.css">
   </head>
   <body class="spectator">
     <main id="sky" aria-label="三维星图">
+      <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
       <canvas id="space"></canvas>
       <canvas id="routes" aria-hidden="true"></canvas>
       <div id="labels"></div>

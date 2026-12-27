@@ -8,6 +8,7 @@
     <title>俄罗斯方块 · TETRIS ARENA</title>
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/games/tetris/tetris.css" />
+    <link rel="stylesheet" href="/shared/game-loading.css">
   </head>
   <body>
     <div class="theater" id="shell">
@@ -77,6 +78,7 @@
         </div>
         <div class="arena-error" role="alert" id="err-bar" hidden></div>
         <div id="field">
+          <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
           <canvas id="tetris-canvas" aria-label="方块对战舞台"></canvas>
           <div id="lineup"></div>
         </div>

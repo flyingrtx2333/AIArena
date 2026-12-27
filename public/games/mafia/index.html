@@ -11,6 +11,7 @@
   <link rel="preload" href="/games/mafia/sigils.webp" as="image">
   <link rel="stylesheet" href="/shared/room-table.css">
   <link rel="stylesheet" href="/games/mafia/room.css">
+  <link rel="stylesheet" href="/shared/game-loading.css">
 </head>
 <body>
   <div id="shell">
@@ -36,6 +37,7 @@
     </header>
     <main>
       <section id="council-stage" data-phase="night" aria-label="议会圆桌">
+        <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
         <div class="sky"></div><div id="dust" aria-hidden="true"></div>
         <div class="stage-head"><span id="phase-pill">连接中</span><span id="core-stats"></span></div>
         <div id="council-table">

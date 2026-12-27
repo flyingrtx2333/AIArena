@@ -4,6 +4,7 @@ import { startNavigation } from './navigation.js'
 
 startNavigation()
 const form = document.querySelector('.hub-search')
+const submit = form.querySelector('button')
 const search = document.getElementById('search')
 // On small screens keep the compact navigation unchanged, with the same
 // live search field next to the page title. Preserve focus and query on resize.
@@ -49,6 +50,8 @@ let pending, timer
 function cancel() {
   clearTimeout(timer)
   pending?.abort()
+  document.getElementById('results').removeAttribute('aria-busy')
+  submit.removeAttribute('aria-busy')
 }
 function urlForSearch() {
   const url = new URL(form.action)
@@ -64,8 +67,9 @@ async function refresh() {
   pending = request
   const list = document.getElementById('results')
   list.setAttribute('aria-busy', 'true')
+  submit.setAttribute('aria-busy', 'true')
   try {
-    const response = await fetch(url, { signal: request.signal })
+    const response = await fetch(url, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) })
     if (!response.ok) throw Error(response.status)
     const html = await response.text()
     if (request.signal.aborted) return
@@ -79,6 +83,11 @@ async function refresh() {
       list.removeAttribute('aria-busy')
       // A normal submission still works if the live search request failed.
       form.submit()
+    }
+  } finally {
+    if (pending === request) {
+      pending = null
+      submit.removeAttribute('aria-busy')
     }
   }
 }

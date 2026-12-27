@@ -41,15 +41,16 @@ let activeFilms
 export function movies(films, posters = {}) {
   const signature = JSON.stringify(films)
   if (signature === activeFilms) return
-  if (activeFilms) byId('episodes').replaceChildren()
+  byId('episodes').replaceChildren()
   const first = !activeFilms
   activeFilms = signature
   byId('highlights').hidden = !films.length
+  byId('highlights').removeAttribute('aria-busy')
   const modal = byId('cinema')
   const video = modal.querySelector('video')
   const list = byId('chapters')
   const play = () => video.play().catch(() => {}) // Keep native controls if autoplay is blocked.
-  function openFilm(src, { title, episode, chapters, game = '俄罗斯方块' }) {
+  function openFilm(src, { title, episode, chapters, cover, game = '俄罗斯方块' }) {
     byId('film-episode').textContent = game + ' · ' + episode
     byId('film-title').textContent = title
     video.setAttribute('aria-label', episode + ' ' + title)
@@ -98,6 +99,7 @@ export function movies(films, posters = {}) {
       play()
     }
     select(0)
+    video.poster = posters[cover] || cover
     modal.showModal()
     modal.querySelector('aside').scrollTop = 0
     video.src = src
@@ -133,14 +135,21 @@ export function movies(films, posters = {}) {
     video.ontimeupdate = null
     video.onerror = video.onloadedmetadata = null
     video.pause()
+    video.removeAttribute('poster')
     video.preload = 'none'
     video.removeAttribute('src')
     video.load()
   })
 }
 
-export function mountGallery(summary) {
+let count = 5
+let visibleRows
+export function mountGallery(summary, posters = {}) {
   byId('gallery').hidden = false
+  movies(summary.films || [], posters)
+  byId('recent').setAttribute('aria-busy', String(!summary.recent))
+  byId('game-filter').disabled = !summary.recent
+  if (!summary.recent) return
   if (new URLSearchParams(location.search).has('missing-replay')) {
     byId('missing-replay').hidden = false
     byId('missing-replay').scrollIntoView({ block: 'center' })
@@ -148,18 +157,28 @@ export function mountGallery(summary) {
   }
   const filter = byId('game-filter')
   const more = byId('more')
-  const recent = summary.recent || []
+  const recent = summary.recent
+  const selected = filter.value
+  const available = new Set(recent.map(m => m.game))
+  const options = []
   for (const g of summary.catalog) {
     titles.set(g.id, g.title)
-    if (recent.some(m => m.game === g.id)) filter.add(new Option(g.title, g.id))
+    if (available.has(g.id)) options.push(new Option(g.title, g.id))
   }
-  function render(count = 5) {
+  filter.replaceChildren(filter.options[0], ...options)
+  if (available.has(selected)) filter.value = selected
+  function render() {
     const rows = recent.filter(m => !filter.value || m.game === filter.value)
-    byId('recent').innerHTML = rows.slice(0, count).map(row).join('') || '<p>暂无已完赛对局</p>'
+    const visible = rows.slice(0, count)
+    // Preserve focused replay links when the live data confirms the preview.
+    const signature = JSON.stringify(visible, ['game', 'id', 'turns', 'created', 'players'])
+    if (signature !== visibleRows) {
+      byId('recent').innerHTML = visible.map(row).join('') || '<p>暂无已完赛对局</p>'
+      visibleRows = signature
+    }
     more.hidden = rows.length <= count
-    more.onclick = () => render(count + 8)
   }
-  filter.onchange = () => render()
+  more.onclick = () => { count += 8; render() }
+  filter.onchange = () => { count = 5; render() }
   render()
-  movies(summary.films || [])
 }

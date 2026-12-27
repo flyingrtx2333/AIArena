@@ -1,3 +1,4 @@
+import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { speakerText } from './shared/model-names.js'
 import { localPath } from './shared/locale.js'
 import { replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
@@ -285,7 +286,7 @@ async function request(url, body) {
     '/api/' + url,
     body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-      : {},
+      : { signal: AbortSignal.timeout(20000) },
   )
   const data = await r.json()
   if (!r.ok) throw Error(data.error || '读取失败')
@@ -322,19 +323,26 @@ async function sync(target) {
     }
     const changed = status?.matches.find((v) => v.id === desired)?.usage?.count !== m.usage?.count
     const updating = Object.keys(data.streams || {}).length || Object.keys(status?.streams || {}).length
+    const linked = !status && (query.has('turn') || query.has('replay'))
+    const requested = linked ? Math.max(0, Math.min(m.latest, Math.trunc(Number(query.get('turn'))) || 0)) : 0
     status = data
-    if (callCount !== m.usage?.count) await fetchCalls()
     const first = frames.length
     for (let i = first; i <= m.latest; i += 6) {
-      const batch = await Promise.all(
+      const batch = await waitForFrame(Promise.all(
         Array.from({ length: Math.min(6, m.latest - i + 1) }, (_, j) =>
           request('frame?id=' + mid + '&turn=' + (i + j)),
         ),
-      )
+      ))
       for (const {state} of batch) {
         for (const star of state.stars) star.name = starAliases[star.name] || star.name
       }
       frames.push(...batch)
+      if (!first && i <= requested && requested <= latest() && latest() < m.latest) {
+        // Draw the requested turn while later batches are still buffering.
+        at = requested
+        render(false)
+        gameReady()
+      }
     }
     if (live() && data.opening && frames.length === 1) {
       for (const [c, fields] of Object.entries(data.opening))
@@ -343,14 +351,23 @@ async function sync(target) {
     if (changed && first === frames.length && (data.opening || panel === 'nation') && !galaxy.pending) render(false)
     // Buffer incoming turns while following a fight. Server play continues independently.
     const waiting = stream && first > 0 && at < latest() && galaxy.pending
-    if (stream && !waiting && at < latest()) {
+    if (linked) {
+      at = requested
+      render(false)
+    } else if (stream && !waiting && at < latest()) {
       at = !first ? latest() : at + 1
       render(first > 0)
     } else if (!first || (first !== frames.length && panel === 'archive')) render(false)
     transport()
     if (updating && live() && stream && !replay) refreshThoughts()
     renderFault()
+    gameReady()
+    if (callCount !== m.usage?.count) {
+      const records = fetchCalls()
+      if (linked && query.has('decision')) await records
+    }
   } catch (e) {
+    gameFailed()
     error('观测台 · ' + e.message)
   } finally {
     syncing = false
@@ -1711,8 +1728,10 @@ let callRows = [],
   chosenTurn = 0
 const fmt = (v) => Number(v || 0).toLocaleString('en-US')
 const phases = { command: '战役决策', replan: '自主重议', joint: '联合决策', confirm: '确认报价', talk: '外交', action: '军令', retry: '纠错' }
+let fetchingCalls
 async function fetchCalls() {
-  const id = mid
+  if (fetchingCalls === mid) return
+  const id = fetchingCalls = mid
   try {
     const data = await request('calls?id=' + id + '&after=' + (callRows[0]?.seq || 0))
     if (mid !== id) return
@@ -1723,7 +1742,9 @@ async function fetchCalls() {
       if (panel === 'usage' || panel === 'thought') drawPanel()
     }
   } catch (e) {
-    error(e.message)
+    if (mid === id) error(e.message)
+  } finally {
+    if (fetchingCalls === id) fetchingCalls = null
   }
 }
 function seatThoughts(c) {
@@ -3515,6 +3536,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'new') open('new')
   if (act === 'start' || act === 'demo') {
+    if (loading) return
     const seed = Number($('seed').value),
       models = Object.fromEntries(newIds().map((c) => [c, $('model' + c).value]))
     if (!Number.isInteger(seed) || seed <= 0 || seed > 2147483647) {
@@ -3522,6 +3544,7 @@ document.addEventListener('click', async (e) => {
       return
     }
     loading = true
+    el.setAttribute('aria-busy', 'true')
     transport()
     if (
       await control('new', {
@@ -3540,6 +3563,7 @@ document.addEventListener('click', async (e) => {
       draft = null
     }
     loading = false
+    el.removeAttribute('aria-busy')
     transport()
   }
   if (act === 'replay') {

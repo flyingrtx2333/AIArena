@@ -1,5 +1,8 @@
 /* Seat assignment replaces the native right-hand inspector while assembling a match. */
 #room-panel { grid-column:1/-1; min-width:0; }
+#room-go { --spinner-color:#55391a; }
+#sea #room-panel { --spinner-color:#176270; }
+#sea #room-go { --spinner-color:white; }
 .room-top,.chair,.seat-choice,.seat-choice b { display:flex; align-items:center; }
 .room-top,.chair { justify-content:space-between; gap:12px; }
 .room-top { margin-bottom:10px; }

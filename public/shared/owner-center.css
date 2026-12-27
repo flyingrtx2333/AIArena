@@ -1,33 +1,3 @@
-#login.owner-center {
-  --oc-accent: #72dec5;
-  --oc-gap: clamp(14px, 2vw, 26px);
-  width: 1280px;
-  height: min(810px, 92dvh);
-  padding: 0;
-  overflow: hidden;
-  background: #111115;
-  color: #f5f5f7;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 30px 96px #0009;
-}
-#login.owner-center > .section-heading {
-  position: absolute;
-  z-index: 5;
-  top: 0;
-  right: 12px;
-  height: 51px;
-  margin: 0;
-}
-#login.owner-center > .section-heading :is(h2,img) {
-  position: absolute;
-  clip-path: inset(50%);
-  overflow: hidden;
-  width: 1px;
-  height: 1px;
-}
-#login.owner-center button.dismiss { width: 30px; height: 30px; margin: 0; font-size: 21px; border-radius: 7px; }
-#login.owner-center #account-content { display: grid; grid-template-columns: 174px minmax(0,1fr); height: 100%; }
 #login.owner-center :is(#account-error,#account-ok) {
   position: absolute;
   z-index: 5;
@@ -51,7 +21,7 @@
   background: #0c0c10;
   border-right: 1px solid var(--stroke);
 }
-.oc-identity, .oc-side button, .oc-head, .oc-widget h3, .oc-game, .oc-widget button, .oc-room,
+.oc-identity, .oc-side button, .oc-widget h3, .oc-game, .oc-widget button, .oc-room,
 .oc-pages, .oc-user > div, .oc-filters { display: flex; align-items: center; gap: 10px; }
 .oc-identity { padding: 0 6px 18px; margin-bottom: 16px; border-bottom: 1px solid var(--stroke); }
 .oc-identity .account-face { width: 32px; }
@@ -82,11 +52,6 @@
 #login .oc-side button:hover, #login .oc-side #logout:hover, #login.owner-center button.dismiss:hover,
 #login .oc-head button:hover, #login .oc-widget :is(a,button):hover, .oc-room:hover { background: #ffffff09; }
 #login .oc-side button[aria-current=page] { color: var(--oc-accent); background: #72dec517; font-weight: 600; }
-.oc-pane { container: owner / inline-size; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.oc-head { flex: none; padding: 0 55px 0 var(--oc-gap); height: 51px; border-bottom: 1px solid var(--stroke); }
-.oc-head h2 { font-size: 16px; font-weight: 600; margin: 0 auto 0 0; }
-#login .oc-head button { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 7px; color: #cbcbd4; }
-.oc-body { padding: var(--oc-gap); overflow: auto; min-height: 0; overscroll-behavior: contain; }
 .oc-body[data-view=models] { flex: 1; padding: 0; }
 .pm-embedded {
   --accent: var(--oc-accent);
@@ -136,13 +101,8 @@
   .pm-embedded .ar-modal-foot { flex-wrap: wrap; padding: 8px 12px; }
   .pm-embedded [data-pm=remove] { margin-right: auto; }
 }
-@media (min-width: 981px) {
-  #login.owner-center:has(.oc-settings) {
-    width: 980px;
-    height: min(500px, 92dvh);
-  }
-}
 .oc-settings {
+  max-width: 840px;
   display: grid;
   grid-template-columns: minmax(0,1fr) minmax(0,1fr);
   column-gap: clamp(40px, 7cqw, 80px);
@@ -195,12 +155,12 @@
   .oc-save { padding-top: 12px; }
 }
 .oc-body a, .oc-head a { color: var(--oc-accent); text-decoration: none; }
-.oc-stats { display: grid; grid-template-columns: repeat(4,1fr); margin: 0 0 24px; }
-.oc-stats > div + div { border-left: 1px solid var(--stroke); padding-left: var(--oc-gap); }
-.oc-stats strong { font-size: 26px; font-weight: 580; letter-spacing: -.035em; line-height: 1.3; display: block; margin-top: 4px; }
-.oc-split { display: grid; grid-template-columns: 1.5fr minmax(256px,1fr); gap: 16px; align-items: start; }
-.oc-widget { border: 1px solid var(--stroke); border-radius: 11px; background: #16161b; overflow: hidden; }
-.oc-widget + .oc-widget { margin-top: 14px; }
+.oc-users .ar-rows { --sk-row: 58px; }
+.oc-users[aria-busy=true] .oc-user, .oc-pages[inert] { opacity: .55; }
+.oc-body[data-view=rooms] .ar-rows { --sk-row: 52px; }
+.smtp-grid .ar-skeleton:nth-child(odd) { width: 90px; margin-block: 20px 9px; }
+.smtp-grid .ar-skeleton:first-child { margin-top: 4px; }
+.smtp-grid .ar-skeleton:nth-child(even) { height: 44px; border-radius: 10px; }
 #login .oc-widget h3 { display: flex; margin: 0; padding: 13px 16px; font-weight: 600; font-size: 14px; color: white; }
 .oc-widget h3 a { margin-left: auto; font-size: 12px; font-weight: 400; }
 #login .oc-widget :is(.oc-game,button), .oc-room {
@@ -248,7 +208,6 @@
 #login .au-filters > button { display: inline-flex; margin: 0; width: auto; height: auto; font: inherit; color: #c8c9d1; background: none; }
 #login .au-filters > button:hover { color: white; }
 @container owner (max-width: 740px) {
-  .oc-split { grid-template-columns: 1fr; }
   .oc-user { grid-template-columns: minmax(0,1fr) auto auto; gap: 6px 12px; padding: 10px 0; }
   .oc-user > div:first-child { grid-column: 1 / 3; }
   .oc-user > div:last-child { grid-column: 2 / 4; }
@@ -260,9 +219,6 @@
   .oc-mobile { display: inline; }
 }
 @media (max-width: 980px) {
-  #login.owner-center { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; }
-  #login.owner-center #account-content { grid-template-columns: 100%; grid-template-rows: auto minmax(0,1fr); }
-  #login.owner-center > .section-heading { height: 44px; }
   .oc-side { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 0 8px; padding: 0 12px; border-right: 0; border-bottom: 1px solid var(--stroke); }
   .oc-identity { height: 44px; padding: 0; margin: 0; border: none; }
   .oc-identity .account-face { width: 25px; }
@@ -272,14 +228,10 @@
   .oc-side nav { grid-column: 1/-1; grid-row: 2; overflow-x: auto; display: flex; gap: 3px; scrollbar-width: none; }
   #login .oc-side nav [data-page] { width: auto; padding: 0 10px; height: 33px; justify-content: center; }
   .oc-side svg { display: none; }
-  .oc-head { padding-right: var(--oc-gap); height: 45px; }
 }
 @media (max-width: 590px) {
   .oc-side nav { display: flex; flex-wrap: wrap; gap: 0 3px; }
   #login .oc-side nav button[data-page] { flex: 1 0 22%; }
   #login .oc-side nav [data-page] { height: 30px; padding: 0 3px; font-size: 12px; }
-  .oc-stats { grid-template-columns: 1fr 1fr; gap: 14px 0; margin-bottom: 16px; }
-  .oc-stats > div:nth-child(3) { border: 0; padding-left: 0; }
-  .oc-stats strong { font-size: 22px; }
   .oc-room { flex-wrap: wrap; gap: 6px; padding: 8px 0; }
 }

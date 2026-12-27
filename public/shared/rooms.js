@@ -32,6 +32,13 @@ async function invitationPath(id, invite) {
   return roomPath({ game: room.game, id }) + (room.invited ? '#invite=' + encodeURIComponent(invite) : '')
 }
 
+let joining
+join.addEventListener('close', () => {
+  joining = null
+  const button = form.querySelector('button')
+  button.disabled = false
+  button.removeAttribute('aria-busy')
+})
 $('join-room').onclick = () => {
   form.reset()
   form.querySelector('p').hidden = true
@@ -41,7 +48,9 @@ form.onsubmit = async event => {
   event.preventDefault()
   const button = form.querySelector('button')
   if (button.disabled) return
+  const attempt = joining = Symbol()
   button.disabled = true
+  button.setAttribute('aria-busy', 'true')
   try {
     const url = new URL(form.querySelector('input').value.trim())
     const legacy = /^\/(en\/)?rooms\/?$/.test(url.pathname)
@@ -50,17 +59,21 @@ form.onsubmit = async event => {
     if (url.origin !== location.origin || !invite || (!legacy && !/^\/(en\/)?games\/\w+\/?$/.test(url.pathname)))
       throw Error('邀请链接无效')
     const path = await invitationPath(id, invite)
-    if (join.open) location.assign(path)
+    if (joining === attempt && join.open) location.assign(path)
   } catch (error) {
+    if (joining !== attempt) return
     const message = form.querySelector('p')
     message.textContent = error.name === 'Error' ? error.message : '无法读取房间'
     message.hidden = false
   } finally {
-    button.disabled = false
+    if (joining === attempt) {
+      button.disabled = false
+      button.removeAttribute('aria-busy')
+    }
   }
 }
 
-function render(index, summary) {
+function render(index) {
   const list = index.rooms
   const weight = { playing: 0, lobby: 1, finished: 2 }
   list.sort((a, b) => weight[a.phase] - weight[b.phase])
@@ -89,9 +102,10 @@ function render(index, summary) {
       <small>${sizes}</small><span class="room-action">${t(label)} ${arrow}</span></span>`
     return index.owner
       ? `<a data-game="${game}" href="${existing ? roomPath(existing) : playPath(game)}">${body}</a>`
-      : `<button data-game="${game}" aria-haspopup="dialog" ${summary?.can_login ? '' : 'disabled'}>${body}</button>`
+      : `<button data-game="${game}" aria-haspopup="dialog" disabled>${body}</button>`
   }).join('')
-  $('hall-create').hidden = false
+  $('hall-create').querySelector('.room-loading').remove()
+  $('hall-create').removeAttribute('aria-busy')
 }
 
 $('room-games').onclick = event => {
@@ -120,16 +134,22 @@ async function openHall() {
   // immediately redirects the player into the same match.
   const live = index.rooms.filter(room => room.phase === 'playing')
   if (live.length === 1 && !location.hash && !location.search) return location.replace(roomPath(live[0]))
-  const summary = await navigation
-  render(index, summary)
-  if (!summary && !index.owner && !message) {
-    status.innerHTML = `<a href="">${t('未连接')} · ${t('重新加载')}</a>`
-    return
-  }
+  render(index)
   status.textContent = message
   status.hidden = !message
+  const summary = await navigation
+  if (summary?.can_login) {
+    for (const button of $('room-games').querySelectorAll('button')) button.disabled = false
+  }
+  if (!summary && !index.owner && !message) {
+    status.innerHTML = `<a href="">${t('未连接')} · ${t('重新加载')}</a>`
+    status.hidden = false
+  }
 }
 
 openHall().catch(() => {
+  $('hall-create').hidden = true
+  $('hall-create').removeAttribute('aria-busy')
+  status.hidden = false
   status.innerHTML = `<a href="">${t('无法读取房间')} · ${t('重新加载')}</a>`
 })

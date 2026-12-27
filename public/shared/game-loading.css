@@ -1,0 +1,98 @@
+/* Reserve the actual stage. Never cover navigation, dialogs or transport. */
+#game-loading {
+  position: absolute;
+  z-index: 12;
+  inset: 0;
+  margin: auto;
+  width: max-content;
+  height: max-content;
+  max-width: 95%;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 15px;
+  border: 1px solid #dbeaff30;
+  border-radius: 999px;
+  background: #0c1629eb;
+  box-shadow: 0 5px 18px #02091c29;
+  color: #edf4ff;
+  font: 500 13px/20px system-ui, sans-serif;
+  letter-spacing: .03em;
+  pointer-events: auto;
+}
+#game-loading:not(.failed)::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border: 2px solid #d5ebff45;
+  border-top-color: #a4e4ff;
+  border-right-color: #a4e4ff;
+  border-radius: 50%;
+}
+#game-loading a {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  line-height: 20px;
+  height: 20px;
+  color: #9ce4ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#game-loading:not(.failed) a { animation: game-retry 12s step-end forwards; }
+@keyframes game-retry {
+  from { visibility: hidden; width: 0; margin-left: -10px; overflow: hidden; }
+  to { visibility: visible; width: auto; margin-left: 0; }
+}
+#game-buffering {
+  position: fixed;
+  z-index: 100;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, #67dfff, #fff, #67dfff, transparent) no-repeat center/50% 100%;
+  pointer-events: none;
+}
+.arena-stage #game-loading { background: #ffffffed; color: #284065; border-color: #68789930; box-shadow: 0 4px 14px #21345812; }
+.arena-stage #game-loading:not(.failed)::before { border-color: #c9d7ee; border-top-color: #3867dc; border-right-color: #3867dc; }
+.arena-stage #game-loading a { color: #315dc6; }
+#new-modal #setup-error[role=alert] { padding: 0 20px 10px; color: #d14945; font-size: 13px; }
+body:has(#game-loading) :is(.table-core, #console, #phase-pill, #headline, #btn-godview, footer > *) { visibility: hidden; }
+body:has(#game-loading) :is(#players, #feed-list, #insights #rail-list):empty::before {
+  content: '';
+  display: block;
+  height: 160px;
+  max-height: 25vh;
+  margin: 8px 12px;
+  background:
+    radial-gradient(circle at 16px 50%, #ffffff19 14px, transparent 15px),
+    linear-gradient(transparent 15px, #ffffff19 15px 24px, transparent 24px) 42px 0;
+  background-size: 100% 40px, 42% 40px;
+  background-repeat: repeat-y;
+}
+#new-modal .primary[aria-busy=true] { --spinner-color: #20344b; }
+@keyframes game-arrive { from { opacity: 0; } to { opacity: 1; } }
+@keyframes game-pulse { from { opacity: .45; } to { opacity: 1; } }
+@keyframes game-rotate { to { transform: rotate(1turn); } }
+@keyframes game-track { from { background-position-x: -100%; } to { background-position-x: 200%; } }
+@media (prefers-reduced-motion: no-preference) {
+  #game-loading:not(.failed) { animation: game-arrive .14s .1s both; }
+  body:has(#game-loading) :is(#players, #feed-list, #insights #rail-list):empty::before { animation: game-pulse 1s infinite alternate; }
+  #game-loading::before { animation: game-rotate .8s linear infinite; }
+  #game-buffering { animation: game-track 1.2s linear infinite; }
+}
+
+:is(#startGame, .quick-match)[aria-busy=true] { cursor: progress; opacity: .75; }
+:is(#startGame, .quick-match)[aria-busy=true]::after {
+  content: '';
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-left: 8px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(#startGame, .quick-match)[aria-busy=true]::after { animation: game-rotate .8s linear infinite; }
+}

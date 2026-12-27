@@ -22,13 +22,16 @@
           通过链接加入
         </button>
       </div>
-      <p id="hall-status" role="status">正在读取…</p>
+      <p id="hall-status" role="status" hidden></p>
       <section id="hall-mine" hidden aria-labelledby="hall-mine-title">
         <h2 id="hall-mine-title">我的房间</h2>
         <div id="room-list"></div>
       </section>
-      <section id="hall-create" hidden aria-labelledby="hall-create-title">
+      <section id="hall-create" aria-busy="true" aria-labelledby="hall-create-title">
         <h2 id="hall-create-title">选择游戏</h2>
+        <div class="room-loading" aria-hidden="true">
+          <div class="ar-skeleton"></div><div class="ar-skeleton"></div><div class="ar-skeleton"></div>
+        </div>
         <div id="room-games"></div>
       </section>
     </main>

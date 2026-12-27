@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/games/junqi/game.css" />
     <link rel="stylesheet" href="/shared/room-table.css" />
+    <link rel="stylesheet" href="/shared/game-loading.css">
   </head>
   <body data-mode="watch">
     <header>
@@ -84,6 +85,7 @@
     <main>
       <div id="viewport">
         <section id="board" aria-label="四国军棋棋盘">
+          <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
           <div id="plan-key" role="group" aria-label="开局战术标注" hidden>
             <button data-layer="mines" aria-pressed="true">
               <svg viewBox="0 0 24 24"><path d="M3 16h18v4H3zM5 16a7 7 0 1 1 14 0M12 9V3m-7 8L2 8m17 3 3-3M10 3h4"/></svg>雷区

@@ -8,6 +8,7 @@
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/games/bubble/bubble.css">
+  <link rel="stylesheet" href="/shared/game-loading.css">
 </head>
 <body>
   <div id="island">
@@ -33,7 +34,10 @@
       </div>
     </header>
     <main>
-      <div id="stage"><canvas id="board" aria-label="泡岛突围对战棋盘"></canvas></div>
+      <div id="stage">
+        <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
+        <canvas id="board" aria-label="泡岛突围对战棋盘"></canvas>
+      </div>
       <div id="seats" aria-label="选手"></div>
       <div id="result" role="status" hidden><canvas width="320" height="320" id="final-actor" aria-hidden="true"></canvas><strong></strong><button id="again">再来一局</button></div>
       <div id="notice" role="alert" hidden></div>

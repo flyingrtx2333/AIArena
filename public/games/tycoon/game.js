@@ -1,3 +1,4 @@
+import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { bayCast, joinBay, roomToolbar } from './room.js'
 import { logo, portrait as roomPortrait } from '/shared/room-players.js'
 import { tycoonDialogue } from './dialogue.js'
@@ -226,6 +227,7 @@ function render(state, ms = 0) {
     }, ms)
   ledger()
   toolbar()
+  gameReady()
   if (ms) {
     const e = st.log[0]
     chime(st.result ? [523, 659, 784, 1047] : e.fee ? [493, 330] : e.cost ? [784, 1046] : [660])
@@ -464,7 +466,7 @@ $('deal').onclick = guarded(async (e) => {
 let controlling = false
 async function seek(turn, animate = false) {
   const v = ++version
-  const data = await api('frame?id=' + current.id + '&turn=' + turn)
+  const data = await waitForFrame(api('frame?id=' + current.id + '&turn=' + turn))
   if (v !== version || local) return
   render(data.state, animate ? 840 / speed : 0)
 }
@@ -513,6 +515,7 @@ async function poll() {
     try {
       await sync(!st)
     } catch (e) {
+      gameFailed()
       notice(e.message)
     } finally {
       polling = false
@@ -657,6 +660,7 @@ $('btn-start-match').onclick = async () => {
   const field = $('nm-seed')
   if (!field.reportValidity()) return
   $('btn-start-match').disabled = true
+  $('btn-start-match').setAttribute('aria-busy', 'true')
   const count = +$('nm-count').value
   const models = Object.fromEntries([...'ABCD'].slice(0, count).map((s) => [s, choices[s]]))
   try {
@@ -666,6 +670,7 @@ $('btn-start-match').onclick = async () => {
     $('new-error').textContent = e.message
   } finally {
     $('btn-start-match').disabled = false
+    $('btn-start-match').removeAttribute('aria-busy')
   }
 }
 for (const id of ['new-modal', 'matches-modal']) {

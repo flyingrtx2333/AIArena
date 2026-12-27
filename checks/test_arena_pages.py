@@ -105,6 +105,17 @@ class ArenaPages(unittest.TestCase):
                 else:
                     self.assertNotIn(pages.EN_URL, html)
 
+    def test_lobby_preview(self):
+        html = self.page("/")
+        self.assertEqual(html.count('href="/api/hub/summary"'), 1)
+        self.assertEqual(html.count('id="arena-public"'), 1)
+        data = json.loads(re.search(r'id="arena-public">(.*?)</script>', html)[1])
+        self.assertEqual(set(data), {"catalog", "films", "recent"})
+        self.assertEqual(data["recent"], self.fetch("tank"))
+        self.assertEqual(set(data["recent"][0]), {"game", "id", "created", "turns", "players"})
+        self.assertNotIn("DO-NOT-PUBLISH", html)
+        self.assertNotIn("private|", html)
+
     def test_platform_navigation(self):
         for prefix in ("", "/en"):
             for route in ("/", "/history", "/rooms"):

@@ -21,7 +21,7 @@ async function load(game, matches) {
     const params = new URLSearchParams({ usage: '1' })
     for (const m of batch) params.append('id', m.id)
     try {
-      const res = await fetch(endpoint + '?' + params)
+      const res = await fetch(endpoint + '?' + params, { signal: AbortSignal.timeout(20000) })
       if (!res.ok) throw new Error()
       const { by_match: groups, rows } = await res.json()
       // A server started before the batch endpoint serves only the first ID.

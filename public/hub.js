@@ -2,7 +2,8 @@ import { english, localPath, t } from './shared/locale.js'
 import { escHtml, shortModelName } from '/shared/providers-modal.js'
 import { matchModelBrand, brandSvg } from './logos.js'
 import { createShowcase } from './hub-scenes.js'
-import { mountGallery, movies } from './hub-gallery.js'
+import { mountGallery } from './hub-gallery.js'
+import { publicSnapshot } from './hub-snapshot.js'
 import { LB_TABS, loadSummary, mountNavigation, openLeaderboard } from './shared/navigation.js'
 import { replayLink } from './shared/replay.js'
 
@@ -77,7 +78,7 @@ function selectGame(index, animate = true) {
   launch.dataset.route = archived ? replayLink(g.id, archived.id) : g.route
   if (summary.preview && !locked) {
     byId('tele-state').textContent = ''
-    byId('tele-matches').textContent = ''
+    byId('tele-matches').textContent = live.matches == null ? '' : `${live.matches} 场`
     launch.querySelector('span').textContent = t('进入游戏')
     launch.dataset.route = g.route
   }
@@ -144,6 +145,23 @@ new ResizeObserver(() => alignSelection()).observe(dock)
 
 const requestedGame = new URLSearchParams(location.hash.slice(1)).get('game')
 const initial = byId('arena-public')
+const snapshotKey = 'arena.hub.public.v1'
+
+function readSnapshot() {
+  const now = Date.now()
+  try {
+    const data = JSON.parse(localStorage.getItem(snapshotKey) || 'null')
+    if (Number.isFinite(data?.at) && data.at > now - 86400000 && data.at <= now + 60000)
+      return publicSnapshot(data, data.at)
+  } catch { /* Storage may be unavailable or contain an older schema. */ }
+}
+
+function showLeader() {
+  const leader = summary.leaderboard[0]
+  byId('tele-leader-wrap').hidden = !(leader?.wins > 0)
+  byId('tele-leader').innerHTML = leader?.wins > 0
+    ? `${modelLogoSvg(leader.label)}<span>${escHtml(shortModelName(leader.label))}</span>` : ''
+}
 function localize(catalog) {
   for (const game of catalog) {
     game.title = t(game.title)
@@ -175,6 +193,10 @@ async function load() {
   } catch {
     if (summary.preview) {
       byId('tele-state').textContent = t('未连接')
+      if (!summary.recent) {
+        byId('recent').removeAttribute('aria-busy')
+        byId('recent').innerHTML = `<p><a href="">${t('未连接')} · ${t('重新加载')}</a></p>`
+      }
       setTimeout(load, 5000)
       return
     }
@@ -186,8 +208,12 @@ async function load() {
     return
   }
   failed = false
+  showLeader()
   mountNavigation(summary, updateMotion)
   mountGallery(summary)
+  try {
+    localStorage.setItem(snapshotKey, JSON.stringify(publicSnapshot(summary)))
+  } catch { /* A blocked/full store must not prevent sign-in. */ }
   if (['?login=junqi', '?login=rooms'].includes(location.search) && summary.can_login) {
     if (summary.canCreateRooms && !summary.account?.setup) {
       if (location.search === '?login=junqi') return location.replace(localPath('/games/junqi'))
@@ -197,22 +223,21 @@ async function load() {
     byId('account').click()
   }
   byId('btn-hero-lb').disabled = false
-  const leader = summary.leaderboard[0]
-  if (leader?.wins > 0) {
-    byId('tele-leader-wrap').hidden = false
-    byId('tele-leader').innerHTML =
-      `${modelLogoSvg(leader.label)}<span>${escHtml(shortModelName(leader.label))}</span>`
-  }
 }
 
-// A public release can draw the dock and the selected scene immediately.
-// Account, permissions, standings and live games always come from the API.
+// Never derive permissions, live game state or launch URLs from a snapshot.
 load()
 if (initial) {
-  const { catalog, films, posters } = JSON.parse(initial.textContent)
+  const { catalog, films, recent, posters } = JSON.parse(initial.textContent)
   localize(catalog)
-  Object.assign(summary, { catalog, spectator: true, preview: true })
+  Object.assign(summary, readSnapshot(), { catalog, films, spectator: true, preview: true })
+  // The server embeds only the first page. Keep cached filters and pagination
+  // when its public match IDs are still current.
+  if (recent && !recent.every((m, i) => {
+    const cached = summary.recent?.[i]
+    return cached?.game === m.game && cached.id === m.id && cached.created === m.created
+  })) summary.recent = recent
   activate(requestedGame)
-  byId('gallery').hidden = false
-  movies(films, posters)
+  showLeader()
+  mountGallery(summary, posters)
 }

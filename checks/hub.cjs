@@ -17,6 +17,59 @@ async function waitForServer(url, timeoutMs = 8000) {
   throw new Error(`Server did not start at ${url}`)
 }
 
+async function checkLobbyPreview(browser, origin) {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const summary = await (await page.request.get(origin + '/api/hub/summary')).json()
+  const match = { game: 'tank', created: 1700000000, turns: 12, players: ['local', 'local'] }
+  summary.recent = [
+    { ...match, id: -42, game: 'junqi', players: ['private-player', 'local'] },
+    ...Array.from({length: 7}, (_, i) => ({ ...match, id: 8 - i })),
+  ]
+  summary.leaderboard = [{ wins: 1, label: 'test-leader', model_key: 'private-key' }]
+  summary.live.starorbit.matches = 7
+  let release
+  const pending = new Promise(resolve => { release = resolve })
+  let requests = 0
+  await page.route('**/api/hub/summary', async route => {
+    if (++requests > 1) await pending
+    await route.fulfill({ json: summary })
+  })
+  try {
+    await page.goto(origin)
+    await page.waitForSelector('#btn-hero-lb:enabled')
+    const cache = await page.evaluate(() => localStorage.getItem('arena.hub.public.v1'))
+    assert.doesNotMatch(cache, /private-player|private-key|"account"|"profiles"|"running"/)
+    assert.ok(JSON.parse(cache).recent.every(m => m.id > 0))
+    assert.equal(JSON.parse(cache).recent.length, 7)
+    summary.recent.shift()
+    summary.live.starorbit.matches = 9
+    summary.leaderboard = []
+    await page.reload({waitUntil: 'domcontentloaded'})
+    await page.waitForSelector('#recent .match')
+    assert.equal(await page.textContent('#tele-matches'), '7 场')
+    assert.equal(await page.textContent('#tele-leader'), 'test-leader')
+    assert.equal(await page.locator('#recent .match').count(), 5)
+    assert.ok(await page.isDisabled('#btn-hero-lb'))
+    await page.selectOption('#game-filter', 'tank')
+    await page.click('#more')
+    await page.click('.dock-card[data-game="tank"]')
+    release()
+    await page.waitForSelector('#btn-hero-lb:enabled')
+    assert.equal(await page.inputValue('#game-filter'), 'tank')
+    assert.equal(await page.locator('#game-filter option[value=tank]').count(), 1)
+    assert.equal(await page.locator('#recent .match').count(), 7)
+    assert.ok(await page.isHidden('#tele-leader-wrap'))
+    assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), 'tank')
+    await page.click('.dock-card[data-game="starorbit"]')
+    assert.equal(await page.textContent('#tele-matches'), '9 场')
+    assert.equal(requests, 2)
+  } finally {
+    release()
+    await page.close()
+  }
+}
+
 async function checkDuel(page) {
   // Exercise the same modules the stage uses, without advancing another game.
   const duel = await page.evaluate(async () => {
@@ -123,6 +176,9 @@ async function checkDuel(page) {
     }
 
     // 1. Hub landing page
+    await checkLobbyPreview(b, origin)
+    await require('./loading.cjs')(b, origin)
+    await require('./loading.cjs').games(context, origin)
     await page.goto('http://127.0.0.1:8776/')
     await page.waitForSelector('.dock-card[data-game="starorbit"]')
     assert.equal(await page.locator('.dock-card').count(), 8)
@@ -304,6 +360,7 @@ async function checkDuel(page) {
     await page.setViewportSize({ width: 1440, height: 900 })
 
     await checkDuel(page)
+    await require('./loading.cjs').replay(b, page.url())
 
     // A fresh visitor can watch a replay even when it is not the selected match.
     const selected = await page.request.post(origin + '/api/games/tetris/control', {

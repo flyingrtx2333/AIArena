@@ -287,7 +287,7 @@ function compileShell() {
   </details>`
 }
 
-export function mountUsageAudit(catalog, parent) {
+export function mountUsageAudit(catalog, parent, loading) {
   const sources = new Map(catalog.map((g) => [g.id, g.title]))
   sources.set('strike', tr('格斗教练', 'Fight coach'))
   sources.set('test', tr('模型测试', 'Model test'))
@@ -354,16 +354,22 @@ export function mountUsageAudit(catalog, parent) {
     clear()
     const controller = new AbortController()
     request = controller
-    list.textContent = tr('正在读取调用记录…', 'Loading usage…')
+    scroll.setAttribute('aria-busy', 'true')
+    $('[data-act=refresh]').setAttribute('aria-busy', 'true')
+    $('.au-metrics').innerHTML = loading.stats
+    list.innerHTML = loading.rows(6)
+    status.textContent = tr('正在读取调用记录…', 'Loading usage…')
     try {
       const records = []
       let cursor = ''
       do {
         const res = await fetch('/api/hub/usage' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), {
           cache: 'no-store',
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
         })
+        if (controller.signal.aborted) return
         if (res.status === 403) {
+          clear()
           list.textContent = tr('登录已过期，请重新登录。', 'Session expired. Sign in again.')
           return
         }
@@ -397,6 +403,11 @@ export function mountUsageAudit(catalog, parent) {
       if (!controller.signal.aborted) {
         clear()
         list.textContent = tr('读取失败，请点击右上角刷新重试。', 'Could not load usage. Refresh to retry.')
+      }
+    } finally {
+      if (request === controller) {
+        scroll.removeAttribute('aria-busy')
+        $('[data-act=refresh]').removeAttribute('aria-busy')
       }
     }
   }

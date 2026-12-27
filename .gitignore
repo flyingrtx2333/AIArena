@@ -73,6 +73,7 @@
 !/checks/test_*.py
 !/checks/providers.cjs
 !/checks/hub.cjs
+!/checks/loading.cjs
 !/checks/owner.cjs
 !/checks/members.cjs
 !/checks/bubble.cjs

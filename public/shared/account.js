@@ -21,6 +21,35 @@ const titles = {
 }
 const go = (page, text = titles[page]) => `<button type="button" data-page="${page}">${text}</button>`
 const primary = (text) => `<button type="submit">${text}</button>`
+const rows = count => `<div class="ar-rows" aria-hidden="true">${'<i></i>'.repeat(count)}</div>`
+const stats = '<div class="oc-stat-loading"><i class="ar-skeleton"></i><i class="ar-skeleton"></i></div>'.repeat(4)
+function overviewLoading(summary) {
+  const games = summary.catalog.filter(g => Number.isInteger(summary.live[g.id]?.matches))
+  const group = n => `<div class="oc-widget oc-loading"><i class="ar-skeleton"></i>${rows(n)}</div>`
+  return `<div class="oc-stats">${stats}</div>
+    <div class="oc-split">${group(games.length)}<div>${group(4)}${group(3)}</div></div>`
+}
+
+const styles = new Map()
+function stylesheet(name) {
+  if (!styles.has(name)) {
+    styles.set(name, new Promise((resolve, reject) => {
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = '/shared/' + name + '.css'
+      link.onload = resolve
+      link.onerror = () => {
+        styles.delete(name)
+        link.remove()
+        reject(Error('加载失败，请重试'))
+      }
+      document.head.append(link)
+    }))
+  }
+  return styles.get(name)
+}
+const loadCenter = () => Promise.all([import('./owner-center.js'), stylesheet('owner-center')])
+const loading = { rows, stats, overview: overviewLoading, stylesheet }
 const input = (id, label, attrs, value = '') =>
   `<label for="${id}">${label}</label><input id="${id}" name="${id}" ${attrs} value="${esc(value)}">`
 const emailField = (value = '', label = '邮箱') =>
@@ -129,6 +158,12 @@ export function account(summary) {
     }
   }
   updateIdentity()
+  if (ownerView) {
+    dialog.classList.add('owner-center')
+    const warm = () => loadCenter().catch(() => {}) // Opening the dialog handles errors.
+    button.addEventListener('pointerenter', warm, { once: true })
+    button.addEventListener('focus', warm, { once: true })
+  }
   let page,
     currentMail = profile?.email || '',
     countdown,
@@ -193,10 +228,10 @@ export function account(summary) {
       <div><strong translate="no">${esc(profile.name)}</strong><small>${esc(profile.email)}</small></div>
       ${go('profile', '编辑')}</div>
       <div class="account-info">加入于 ${new Date(profile.created * 1000).toLocaleDateString('zh-CN')}<span>${profile.devices} 个登录会话</span></div>
-      <section id="my-rooms"><h3>我的房间</h3><div>正在读取…</div></section>
+      <section id="my-rooms"><h3>我的房间</h3><div aria-busy="true">${rows(3)}</div></section>
       <div class="account-menu">${go('password')}${go('email')}<button type="button" id="logout-all">退出所有设备</button></div>
       <button type="button" id="logout">退出登录</button>`
-    return '正在读取…'
+    return ''
   }
   async function render(mode, state) {
     page = mode
@@ -207,16 +242,28 @@ export function account(summary) {
       $('login-title').textContent = titles.home
       try {
         if (!center) {
-          const { ownerCenter } = await import('./owner-center.js')
+          content.innerHTML = `<aside class="oc-boot" aria-hidden="true">
+            <div>${face(profile.avatar)}<b translate="no">${esc(profile.name || profile.username)}</b></div>
+            <div>${'<i class="ar-skeleton"></i>'.repeat(7)}</div></aside>
+            <section class="oc-pane" aria-busy="true"><header class="oc-head"><h2>站点概览</h2></header>
+              <section class="oc-body">${overviewLoading(summary)}</section></section>`
+          const [{ ownerCenter }] = await loadCenter()
           if (token !== version) return
-          center = ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel })
+          center = ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel, loading })
         }
         await center.show(mode, state)
       } catch (e) {
         if (token !== version) return
+        if (!center) {
+          content.innerHTML = '<div class="oc-failed"><a href="">重新加载</a></div>'
+          return
+        }
         const panel = content.querySelector('.oc-body')
-        if (panel) panel.textContent = e.message
-        else message(e.message)
+        if (panel) {
+          panel.removeAttribute('aria-busy')
+          panel.textContent = e.message
+          panel.insertAdjacentHTML('beforeend', go(mode, '重新加载'))
+        } else message(e.message)
       }
       return
     }
@@ -238,10 +285,11 @@ export function account(summary) {
       $('my-rooms').hidden = true
       return
     }
+    const list = $('my-rooms').lastElementChild
     try {
       const data = await api('rooms', { action: 'index' })
       if (token !== version) return
-      $('my-rooms').lastElementChild.innerHTML = data.rooms.length
+      list.innerHTML = data.rooms.length
         ? data.rooms
             .map(
               (r) =>
@@ -250,7 +298,9 @@ export function account(summary) {
             .join('')
         : '<small>暂无房间</small>'
     } catch (e) {
-      if (token === version) message(e.message)
+      if (token === version) list.innerHTML = `<small>${esc(e.message)}</small> ${go('home', '重新加载')}`
+    } finally {
+      list.removeAttribute('aria-busy')
     }
   }
   function reload(center = false) {
@@ -260,17 +310,19 @@ export function account(summary) {
     } catch {}
     location.reload()
   }
-  async function run(task) {
+  async function run(action, task) {
     if (busy) return
     busy = true
     message()
     content.inert = true
+    action?.setAttribute('aria-busy', 'true')
     try {
       await task()
     } catch (e) {
       message(e.message || '操作失败，请稍后再试')
     } finally {
       busy = false
+      action?.removeAttribute('aria-busy')
       content.inert = false
       updateTimer()
     }
@@ -377,7 +429,7 @@ export function account(summary) {
   })
   content.onsubmit = (e) => {
     e.preventDefault()
-    if (!e.target.closest('#usage-audit')) run(() => submit(e.target))
+    if (!e.target.closest('#usage-audit')) run(e.submitter || e.target.querySelector('[type=submit]'), () => submit(e.target))
   }
   content.onclick = (e) => {
     const b = e.target.closest('button')
@@ -402,9 +454,9 @@ export function account(summary) {
         b.form.querySelector('[role=status]').textContent = ''
       }
     }
-    if (b.id === 'send-code') run(sendCode)
+    if (b.id === 'send-code') run(b, sendCode)
     if (b.id === 'logout' || b.id === 'logout-all')
-      run(async () => {
+      run(b, async () => {
         await api(b.id === 'logout' ? 'logout' : 'member/logout-all')
         reload()
       })

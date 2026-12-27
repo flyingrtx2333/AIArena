@@ -1,3 +1,4 @@
+import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { createTable, orient, waitingBoard } from './room.js'
 import { roomPlayers } from '/shared/room-players.js'
 import { localPath } from '/shared/locale.js'
@@ -82,6 +83,7 @@ async function guard(fn) {
   try {
     await fn()
   } catch (e) {
+    gameFailed()
     notice(e.message)
     stop()
   } finally {
@@ -727,10 +729,9 @@ async function sync() {
 let previousId, wasRunning
 async function show(turn, animate = false) {
   turn = Math.max(turn, current.start || 0)
-  const [frame] = await Promise.all([
-    api(`frame?id=${current.id}&turn=${turn}`),
-    !replayPlayers && rail.sync(api, status, current, turn),
-  ])
+  const frame = await waitForFrame(api(`frame?id=${current.id}&turn=${turn}`))
+  // sync clears the old ledger synchronously before requesting any new rows.
+  const reports = !replayPlayers && rail.sync(api, status, current, turn).catch((e) => notice(e.message))
   if (previousId !== current.id) {
     dismissed = false
     opening = null
@@ -752,9 +753,14 @@ async function show(turn, animate = false) {
   previousId = current.id
   wasRunning = status.running || status.busy
   render()
+  gameReady()
   if (entering) phases.deploy(rate)
   if (starting && !tour()) openingUntil = performance.now() + phases.start(st, rate) * 0.82
   if (animate && st.turn > 0 && !layer()) phases.turn(st, rate)
+  if (reports) {
+    await reports
+    if (st === frame.state && !layer()) rail.render(st, status, current, following, opening)
+  }
 }
 async function watch(refresh = true) {
   stop()
@@ -935,7 +941,7 @@ const history = createMatchHistory({
 })
 $('btn-matches').onclick = () =>
   guard(async () => {
-    await sync()
+    await waitForFrame(sync())
     history()
   })
 function switchModel(s) {
@@ -971,7 +977,7 @@ function picks() {
 }
 $('btn-new').onclick = () =>
   guard(async () => {
-    await sync()
+    await waitForFrame(sync())
     if (status.running || status.busy) return notice('请暂停并等待当前行动结束')
     stop()
     if (!human) toolbar()
@@ -1011,6 +1017,7 @@ $('launch').onclick = () =>
   guard(async () => {
     if (!$('seed').reportValidity() || status.spectator) return
     $('launch').disabled = true
+    $('launch').setAttribute('aria-busy', 'true')
     try {
       await control('new', { models: choices, seed: +$('seed').value, max_turns: +$('limit').value })
       closeNew()
@@ -1018,6 +1025,7 @@ $('launch').onclick = () =>
       $('new-error').textContent = e.message
     } finally {
       $('launch').disabled = false
+      $('launch').removeAttribute('aria-busy')
     }
   })
 function closeNew() {
@@ -1116,5 +1124,6 @@ guard(async () => {
   }
   if (replayId === null && (table.id || new URLSearchParams(location.search).has('play'))) await openHuman()
   else await watch(false)
+  gameReady()
   poll()
 })

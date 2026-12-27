@@ -1,3 +1,4 @@
+import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { joinCouncil } from './room.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { createModelPicker, createProvidersModal } from '/shared/providers-modal.js'
@@ -101,7 +102,7 @@ async function request(path, body) {
 async function frame(id, n) {
   const k = id + ':' + n
   if (!frames.has(k)) {
-    const result = await request('frame?id=' + id + '&turn=' + n)
+    const result = await waitForFrame(request('frame?id=' + id + '&turn=' + n))
     frames.set(k,{...result.state,events:result.events || []})
     if (frames.size > 120) frames.delete(frames.keys().next().value)
   }
@@ -222,10 +223,7 @@ async function refresh() {
     if (changedCast) frames.clear()
     const prev = switched || changedCast ? [] : calls
     const need = switched || m.usage?.count !== prev.length
-    const [snapshot, records] = await Promise.all([
-      frame(m.id, target),
-      need ? request('calls?id=' + m.id + '&after=' + (prev.at(-1)?.seq || 0)) : null,
-    ])
+    const snapshot = await frame(m.id, target)
     if (token !== version) return
     if (switched) {
       stop()
@@ -242,12 +240,20 @@ async function refresh() {
       state = snapshot
     }
     catchUpSpeech()
-    calls = records ? prev.concat(records.rows) : prev
+    calls = prev
     if (updated) refreshSetup()
     if (switched && replayId != null && !replayPaused && target < m.latest) scheduleReplay()
     render()
+    gameReady()
+    if (need) {
+      const records = await request('calls?id=' + m.id + '&after=' + (prev.at(-1)?.seq || 0))
+      if (token !== version || !records.rows.length) return
+      calls = prev.concat(records.rows)
+      render()
+    }
   } catch (e) {
     if (token === version) {
+      gameFailed()
       $('err-bar').hidden = false
       $('err-bar').textContent = '连接异常，正在重试 · ' + e.message
     }

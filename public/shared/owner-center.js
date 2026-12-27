@@ -1,7 +1,6 @@
 import { createProvidersModal, escHtml as esc } from './providers-modal.js'
 import { localPath } from './locale.js'
 import { games as gameIcons } from './game-icons.js'
-import { mountUsageAudit } from './usage-audit.js'
 
 const pages = {
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
@@ -17,8 +16,8 @@ const format = n => n.toLocaleString('zh-CN')
 const stat = (name, value) => `<div><small>${name}</small><strong>${format(value)}</strong></div>`
 const actions = { suspend: '停用', enable: '恢复', revoke: '退出所有会话' }
 
-function userManager(panel, api, face, initialState = 'all') {
-  panel.innerHTML = `<div class="oc-stats"></div>
+function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
+  panel.innerHTML = `<div class="oc-stats">${stats}</div>
     <div class="oc-filters">
       <input type="search" placeholder="搜索昵称或邮箱" aria-label="搜索昵称或邮箱" maxlength="254" autocomplete="off">
       <select aria-label="用户状态"><option value="all">全部用户</option><option value="enabled">正常</option>
@@ -28,17 +27,26 @@ function userManager(panel, api, face, initialState = 'all') {
   const find = sel => panel.querySelector(sel)
   const search = find('input'), state = find('select'), status = find('.oc-status')
   const list = find('.oc-users'), pagination = find('.oc-pages')
+  const refresh = panel.parentElement.querySelector('.oc-head button')
   state.value = initialState
   let timer, request = 0, results, saving = false
+  function showPending() {
+    if (list.hasAttribute('aria-busy')) return
+    status.textContent = ''
+    list.setAttribute('aria-busy', 'true')
+    if (!list.childElementCount) list.innerHTML = rows(5)
+    list.inert = pagination.inert = true
+    refresh.setAttribute('aria-busy', 'true')
+  }
   async function load(page = 1) {
     const id = ++request
-    status.textContent = '正在读取…'
-    list.replaceChildren()
-    pagination.replaceChildren()
+    showPending()
     try {
       const data = await api('member/users', { query:search.value, state:state.value, page })
       if (id !== request || !panel.isConnected) return
       results = data
+      list.replaceChildren()
+      pagination.replaceChildren()
       find('.oc-stats').innerHTML = stat('注册用户', data.total) + stat('已登录用户', data.signedIn)
         + stat('有效会话', data.sessions) + stat('已停用', data.suspended)
       status.textContent = data.found ? '' : data.total ? '没有匹配的用户' : '暂无注册玩家'
@@ -56,14 +64,23 @@ function userManager(panel, api, face, initialState = 'all') {
       pagination.innerHTML = `共 ${format(data.found)} 人 <button data-jump="-1" ${data.page===1?'disabled':''}>上一页</button>
         ${data.page} / ${last}<button data-jump="1" ${data.page===last?'disabled':''}>下一页</button>`
     } catch (e) {
-      if (id === request) status.textContent = e.message
+      if (id !== request) return
+      list.replaceChildren()
+      pagination.replaceChildren()
+      if (!results) find('.oc-stats').replaceChildren()
+      status.textContent = e.message
+    } finally {
+      if (id === request) {
+        list.removeAttribute('aria-busy')
+        list.inert = pagination.inert = false
+        refresh.removeAttribute('aria-busy')
+      }
     }
   }
   search.oninput = () => {
     request++
     clearTimeout(timer)
-    list.replaceChildren()
-    pagination.replaceChildren()
+    showPending()
     timer = setTimeout(() => load(), 200)
   }
   state.onchange = () => { clearTimeout(timer); load() }
@@ -81,11 +98,12 @@ function userManager(panel, api, face, initialState = 'all') {
     if (!confirm(`${question}\n${consequence}`)) return
     saving = true
     panel.inert = true
+    e.target.setAttribute('aria-busy', 'true')
     try {
       await api('member/users', {operation, id:user.id})
       if (panel.isConnected) await load(results.page)
     } catch (e) { status.textContent = e.message }
-    finally { saving = false; panel.inert = false }
+    finally { saving = false; panel.inert = false; e.target.removeAttribute('aria-busy') }
   }
   load()
   return () => { clearTimeout(timer); request++ }
@@ -123,14 +141,7 @@ function overview(summary, users, rooms) {
     </div>`
 }
 
-export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel }) {
-  for (const file of ['owner-center', 'usage-audit']) {
-    const link = document.createElement('link')
-    link.rel = 'stylesheet'
-    link.href = '/shared/' + file + '.css'
-    document.head.append(link)
-  }
-  dialog.classList.add('owner-center')
+export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel, loading }) {
   const providers = createProvidersModal({
     embedded: true,
     onUpdate(models, profiles) {
@@ -159,18 +170,28 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       <header class="oc-head"><h2>${title}</h2>
         ${refresh?`<button data-page="${page}" aria-label="刷新" title="刷新">${icon('M20 5v6h-6M4 19v-6h6M4 9a8 8 0 0 1 15.8 1M20 15A8 8 0 0 1 4 14')}</button>`:''}
       </header>
-      <section class="oc-body" data-view="${page}">正在读取…</section>
+      <section class="oc-body" data-view="${page}"></section>
     </section>`
     const selected = content.querySelector('[aria-current]')
     selected.scrollIntoView({block:'nearest', inline:'nearest'})
     const panel = content.querySelector('.oc-body')
+    if (['home', 'usage', 'rooms', 'smtp'].includes(page)) {
+      panel.setAttribute('aria-busy', 'true')
+      if (page === 'home') panel.innerHTML = loading.overview(summary)
+      else if (page === 'smtp') panel.innerHTML = `<div class="smtp-grid" aria-hidden="true">
+        <div>${'<i class="ar-skeleton"></i><i class="ar-skeleton"></i>'.repeat(5)}</div>
+        <div class="smtp-activity">${loading.rows(4)}</div></div>`
+      else panel.innerHTML = loading.rows(5)
+    }
     if (page === 'usage') {
-      dispose = mountUsageAudit(summary.catalog, content.querySelector('.oc-pane'))
+      const [{ mountUsageAudit }] = await Promise.all([import('./usage-audit.js'), loading.stylesheet('usage-audit')])
+      if (!panel.isConnected) return
+      dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading)
     } else if (page === 'models') {
       providers.open(summary.profiles, undefined, panel)
       dispose = providers.close
     } else if (page === 'users') {
-      dispose = userManager(panel, api, face, state)
+      dispose = userManager(panel, api, face, loading, state)
     } else if (page === 'owner') {
       panel.innerHTML = forms()
     } else if (page === 'smtp') {
@@ -187,7 +208,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     } else {
       const [users,rooms,response] = await Promise.all([
         api('member/users',{operation:'summary'}), roomIndex(),
-        fetch('/api/hub/summary', {cache:'no-store'}),
+        fetch('/api/hub/summary', { cache:'no-store', signal: AbortSignal.timeout(15000) }),
       ])
       if (!response.ok) throw Error('站点概览加载失败，请刷新重试')
       const latest = await response.json()
@@ -195,6 +216,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       if (!panel.isConnected) return
       panel.innerHTML = overview({...latest, catalog:summary.catalog}, users, rooms)
     }
+    panel.removeAttribute('aria-busy')
   }
   return { show, clear }
 }

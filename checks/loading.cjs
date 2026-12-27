@@ -1,0 +1,201 @@
+// Hold requests until we have inspected the actual in-flight UI. No credentials or writes.
+const assert = require('node:assert/strict')
+
+function hold() {
+  let release
+  const wait = new Promise(resolve => { release = resolve })
+  return { wait, release }
+}
+
+module.exports = async function checkLoading(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(6000)
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  const dialog = page.locator('#login')
+  const box = () => dialog.boundingBox()
+  const owner = { name: '夜航员', username: 'demo', avatar: 'gemini', member: false }
+  const summary = {
+    can_login: true, spectator: false, account: owner, models: {}, profiles: {},
+    roomGames: ['mafia'], live: { mafia: { matches: 2 } }, catalog: [{ id: 'mafia', title: '暗影议会', route: '/games/mafia' }],
+  }
+  const shell = hold(), users = hold(), usage = hold(), mail = hold(), navigation = hold(), rooms = hold()
+  const delayed = [shell, users, usage, mail, navigation, rooms]
+  try {
+    await page.route('**/api/hub/summary', async route => {
+      if (page.url().includes('/rooms')) await navigation.wait
+      await route.fulfill({json: summary})
+    })
+    await page.route('**/shared/owner-center.css', async route => {
+      await shell.wait
+      await route.continue()
+    })
+    await page.route('**/api/member/users', async route => {
+      await users.wait
+      await route.fulfill({json: { total: 5, signedIn: 1, sessions: 1, suspended: 0 }})
+    })
+    await page.route('**/api/member/smtp', async route => {
+      await mail.wait
+      await route.fulfill({status: 500, json: {error: '服务不可用'}})
+    })
+    await page.route('**/api/hub/usage*', async route => {
+      await usage.wait
+      await route.fulfill({json: { rows: [], fields: [] }})
+    })
+    await page.route('**/api/rooms', async route => {
+      if (summary.account.member) await rooms.wait
+      const room = { game: 'mafia', title: '暗影议会', phase: 'lobby', host: true }
+      await route.fulfill({json: {rooms: [1,2,3].map(id => ({...room, id})), games: {mafia: {title: room.title, sizes: [6,8]}}}})
+    })
+
+    await page.goto(origin + '/history')
+    await page.click('#account')
+    await page.waitForSelector('.oc-boot .ar-skeleton')
+    const first = await box()
+    assert.ok(first.width > 900)
+    await page.click('#login .dismiss')
+    await page.click('#account')
+    shell.release()
+    await page.waitForSelector('.oc-side + .oc-pane .oc-body[aria-busy] .ar-rows')
+    assert.deepEqual(await box(), first)
+    users.release()
+    await page.waitForSelector('.oc-widget .oc-game')
+    assert.deepEqual(await box(), first)
+    await page.click('.oc-side [data-page=smtp]')
+    await page.waitForSelector('.smtp-grid .ar-skeleton')
+    await page.click('.oc-side [data-page=usage]')
+    await page.waitForSelector('#usage-audit [aria-busy] .ar-rows')
+    mail.release()
+    usage.release()
+    await page.waitForSelector('#usage-audit .au-metrics b')
+    assert.equal(await page.locator('#login [aria-busy=true]').count(), 0)
+    await page.click('.oc-side [data-page=smtp]')
+    await page.getByText('服务不可用', {exact: false}).last().waitFor()
+    assert.equal(await page.locator('#login .ar-skeleton,#login [aria-busy=true]').count(), 0)
+    await page.click('.oc-side [data-page=owner]')
+    await page.waitForSelector('#owner-profile')
+    assert.deepEqual(await box(), first)
+    await page.click('#login .dismiss')
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    summary.account = { ...owner, member: true, created: 1700000000, devices: 1, email: 'test@example.test' }
+    summary.spectator = true
+    await page.goto(origin + '/rooms#lobby')
+    await page.waitForSelector('.room-loading .ar-skeleton')
+    await page.click('#join-room')
+    await page.click('#join-dialog .dismiss')
+    rooms.release()
+    await page.waitForSelector('#room-list a')
+    assert.equal(await page.isVisible('#account'), false)
+    navigation.release()
+    await page.waitForSelector('#account:visible')
+    const waiting = hold()
+    delayed.push(waiting)
+    await page.route('**/api/rooms', async route => { await waiting.wait; await route.fallback() })
+    await page.click('#account')
+    await page.waitForSelector('#my-rooms .ar-rows')
+    assert.equal(await page.locator('#my-rooms .ar-rows').evaluate(n => getComputedStyle(n).animationName), 'none')
+    const member = await box()
+    waiting.release()
+    await page.waitForSelector('#my-rooms a')
+    assert.deepEqual(await box(), member)
+    assert.equal(await page.locator('#my-rooms a').count(), 3)
+    assert.deepEqual(errors, [])
+  } finally {
+    for (const gate of delayed) gate.release()
+    await page.close()
+  }
+}
+
+// Run inside the hub suite's disposable owner session, with a fresh tab per game.
+module.exports.games = async function checkGames(context, origin) {
+  const summary = await (await context.request.get(origin + '/api/hub/summary')).json()
+  const games = summary.catalog.filter(g => g.route && g.status === 'live')
+  assert.ok(games.length)
+  for (const { id } of games) {
+    const page = await context.newPage()
+    const gate = hold(), records = hold()
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.setDefaultTimeout(10000)
+    try {
+      // Some games run entirely on the client, before any status API.
+      const initial = id === 'strike' ? /\/games\/strike\/game\.js/ : /\/api\/.*\bstatus\b/
+      await page.route(initial, async route => { await gate.wait; await route.continue() })
+      await page.route(/\/api\/.*\/calls\?/, async route => { await records.wait; await route.continue() })
+      const entered = page.waitForRequest(initial)
+      await page.goto(origin + '/games/' + id, { waitUntil: 'commit' })
+      await entered
+      const stage = page.locator('#game-loading')
+      await stage.waitFor({ state: 'visible' })
+      for (const [width, height] of [[1280, 800], [390, 844]]) {
+        await page.setViewportSize({ width, height })
+        const rect = await stage.boundingBox()
+        assert.ok(rect && rect.height <= 48 && rect.x >= 0 && rect.x + rect.width <= width &&
+          rect.y >= 0 && rect.y + rect.height <= height, id + ' ' + JSON.stringify(rect))
+      }
+      await page.setViewportSize({ width: 1280, height: 800 })
+      gate.release()
+      // A slow AI usage log must not block the first board.
+      await stage.waitFor({ state: 'detached' })
+      records.release()
+      await page.waitForLoadState('domcontentloaded')
+      assert.deepEqual(errors, [], id)
+    } finally {
+      gate.release()
+      records.release()
+      await page.close()
+    }
+  }
+  const page = await context.newPage()
+  page.setDefaultTimeout(8000)
+  try {
+    await page.route('**/api/games/junqi/map', route => route.fulfill({ status: 503, json: {} }), { times: 1 })
+    await page.goto(origin + '/games/junqi')
+    await page.click('#game-loading.failed a')
+    await page.waitForSelector('#game-loading', { state: 'detached' })
+    await page.waitForSelector('#playback')
+    await page.goto(origin + '/games/tank')
+    await page.waitForSelector('#game-loading', { state: 'detached' })
+    await page.click('#btn-new')
+    const post = hold()
+    try {
+      await page.route('**/api/games/tank/control', async route => {
+        await post.wait
+        await route.fulfill({ status: 409, json: { error: '测试错误' } })
+      })
+      await page.click('#btn-start-match')
+      await page.waitForSelector('#btn-start-match[aria-busy=true]:disabled')
+      post.release()
+      await page.waitForSelector('#btn-start-match:enabled:not([aria-busy])')
+      assert.equal(await page.textContent('#setup-error'), '测试错误')
+    } finally { post.release() }
+  } finally { await page.close() }
+  console.log(games.length + ' game loading states, recovery and busy actions passed')
+}
+
+module.exports.replay = async function checkReplay(browser, url) {
+  const page = await browser.newPage({ reducedMotion: 'reduce' })
+  const frame = hold()
+  page.setDefaultTimeout(8000)
+  try {
+    await page.route(/\/api\/games\/tetris\/frame\?.*turn=1\b/, async route => {
+      await frame.wait
+      await route.continue()
+    })
+    await page.goto(url + '&paused=1')
+    await page.waitForSelector('.seat-card')
+    const before = await page.textContent('#turn-label')
+    await page.click('#btn-step')
+    await page.waitForSelector('#game-buffering')
+    assert.equal(await page.textContent('#turn-label'), before)
+    assert.equal(await page.locator('#game-loading').count(), 0)
+    frame.release()
+    await page.waitForSelector('#game-buffering', { state: 'detached' })
+    await page.waitForFunction(() => document.querySelector('#turn-label').textContent.startsWith('回合 1 /'))
+  } finally {
+    frame.release()
+    await page.close()
+  }
+}

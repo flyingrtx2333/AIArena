@@ -326,6 +326,20 @@ def render(lang, route, query, fetch):
             key=lambda m: m["created"],
             reverse=True,
         )[:5]
+        # Reuse the same public records as the server-rendered links.
+        preview = {
+            "catalog": [
+                {k: g[k] for k in ("title", "genre", "route", "id", "players", "status")}
+                for g in CATALOG
+            ],
+            "films": gallery.lobby_films(),
+        }
+        if rows:
+            preview["recent"] = rows
+        payload = json.dumps(preview, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+        template = template.replace(
+            "</head>", f'<script type="application/json" id="arena-public">{payload}</script>\n</head>'
+        )
         if rows:
             links = []
             for row in rows:

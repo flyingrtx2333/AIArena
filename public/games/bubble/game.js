@@ -1,3 +1,4 @@
+import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { speakerText } from '/shared/model-names.js'
 import { colors, sprite } from './art.js'
 import { bot, create, depth, possible, step } from './practice.js'
@@ -226,6 +227,7 @@ function apply(data, animate = false) {
   if (animate) sound(data.events)
   if (frame.state.result || (practice() && !frame.state.players.A.alive)) stop()
   update()
+  gameReady()
 }
 function stop() {
   playing = false
@@ -269,7 +271,7 @@ async function seek(turn, animate = false) {
   const id = ++serial
   let next = cache.get(turn)
   if (!next && match()) {
-    next = await api('frame?id=' + current.id + '&turn=' + turn)
+    next = await waitForFrame(api('frame?id=' + current.id + '&turn=' + turn))
     if (id !== serial) return
     cache.set(turn, next)
   }
@@ -304,7 +306,7 @@ async function sync() {
     else update()
     return
   }
-  const fresh = changed || !match()
+  const fresh = changed || !match() || !frame
   if (fresh) {
     stop()
     mode = 'match'
@@ -329,7 +331,7 @@ async function sync() {
 }
 async function poll() {
   try { if (!pending && !document.hidden && replayId === null) await sync() }
-  catch (e) { notice(e.message) }
+  catch (e) { gameFailed(); notice(e.message) }
   setTimeout(poll, match() && (status.running || status.busy) ? 175 : 1400)
 }
 async function control(action, args = {}) {
@@ -532,6 +534,7 @@ $('btn-start-match').onclick = async () => {
   const field = $('nm-seed')
   if (!field.value || !field.reportValidity()) return
   $('btn-start-match').disabled = true
+  $('btn-start-match').setAttribute('aria-busy', 'true')
   const models = Object.fromEntries([...'ABCD'].slice(0, +$('nm-count').value).map(s => [s, choices[s]]))
   try {
     await control('new', { seed: +field.value, models })
@@ -540,4 +543,4 @@ $('btn-start-match').onclick = async () => {
   finally { $('btn-start-match').disabled = false }
 }
 if (replayId === null) poll()
-else guarded(sync)()
+else sync().catch((e) => { gameFailed(); notice(e.message) })

@@ -60,6 +60,58 @@ a {
   display: none !important;
 }
 
+/* Loading surfaces keep their final dimensions and accessible button names. */
+.ar-skeleton {
+  display: block;
+  width: var(--sk-width, 100%);
+  height: var(--sk-height, 11px);
+  border-radius: 4px;
+  background: #ffffff12;
+}
+.ar-rows > i {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: var(--sk-row, 48px);
+  border-bottom: 1px solid #ffffff0f;
+}
+.ar-rows > i::before, .ar-rows > i::after {
+  content: '';
+  height: 10px;
+  border-radius: 4px;
+  background: #ffffff16;
+  width: 32%;
+}
+.ar-rows > i:nth-child(even)::before { width: 24%; }
+.ar-rows > i::after { margin-left: auto; width: 16%; }
+button[aria-busy=true] {
+  position: relative;
+  color: transparent !important;
+  cursor: progress;
+}
+button[aria-busy=true] > * { visibility: hidden; }
+button[aria-busy=true]::after, .ar-spinner {
+  content: '';
+  display: block;
+  width: 1.1em;
+  height: 1.1em;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  pointer-events: none;
+}
+button[aria-busy=true]::after {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  color: var(--spinner-color, #b9e3f7);
+}
+@keyframes ar-pulse { from { opacity: .56 } to { opacity: 1 } }
+@media (prefers-reduced-motion: no-preference) {
+  .ar-skeleton, .ar-rows { animation: ar-pulse .85s ease-in-out infinite alternate; }
+  button[aria-busy=true]::after, .ar-spinner { animation: ar-spin .72s linear infinite; }
+}
+
 /* ---------- Game Shell Layout ---------- */
 .arena-shell {
   display: grid;
@@ -841,6 +893,7 @@ a {
   overflow: auto;
 }
 .pm-message:empty { display: none; }
+.pm-message .ar-spinner { display: inline-block; vertical-align: -.15em; margin-right: 7px; }
 .pm-message.error { color: #fca5a5; }
 @media (max-width: 700px) {
   .pm-message { flex-basis: 100%; }
@@ -1781,6 +1834,8 @@ select.ar-input {
   color: #85e7c7;
   white-space: nowrap;
 }
+.mh-cost .ar-skeleton { display: inline-block; width: 4em; height: .75em; }
+.mh-fallback .ar-spinner { display: inline-block; vertical-align: -.15em; margin-right: 7px; }
 #matches-modal.mh-short .ar-modal-card {
   height: auto;
   max-height: min(86dvh, 670px);

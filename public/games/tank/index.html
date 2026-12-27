@@ -7,6 +7,7 @@
     <title>钢铁防线 · TANK ARENA</title>
     <link rel="stylesheet" href="/shared/arena.css" />
     <link rel="stylesheet" href="/games/tank/tank.css" />
+    <link rel="stylesheet" href="/shared/game-loading.css">
   </head>
   <body>
     <div class="arena-shell mini" id="shell">
@@ -46,6 +47,7 @@
       <button class="rail-expand-tab" id="btn-rail-tab" title="展开侧栏">›</button>
 
       <main class="arena-stage">
+        <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
         <div class="arena-banner" id="banner" hidden></div>
         <div class="kill-banner" id="kill-banner" hidden></div>
         <div class="cutin-overlay" id="cutin-overlay" hidden></div>
@@ -82,6 +84,7 @@
           <button class="ar-modal-close" data-close="new-modal">×</button>
         </div>
         <div class="ar-modal-body" id="new-body"></div>
+        <div id="setup-error" role="alert" hidden></div>
         <div class="ar-modal-foot">
           <button class="ar-btn" data-close="new-modal">取消</button>
           <button class="ar-btn primary" id="btn-start-match">开战</button>

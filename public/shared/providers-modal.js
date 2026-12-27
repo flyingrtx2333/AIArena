@@ -269,6 +269,8 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
   function updateStatus(d) {
     const status = root.querySelector('.pm-message')
     status.textContent = d.message
+    status.setAttribute('role', 'status')
+    if (d.pending) status.insertAdjacentHTML('afterbegin', '<i class="ar-spinner" aria-hidden="true"></i>')
     status.classList.toggle('error', d.message.startsWith('错误'))
     root.querySelectorAll('[data-pm=test],[data-pm=catalog],[data-pm=save]').forEach(b => b.disabled = !!d.pending)
     root.querySelector('[data-pm=remove]').disabled = !!d.pending || isLanVendor(activeVendor) || !profiles[activeVendor]?.hint

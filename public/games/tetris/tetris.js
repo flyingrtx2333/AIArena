@@ -1,3 +1,4 @@
+import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { english, t } from '/shared/locale.js'
@@ -40,7 +41,6 @@ let viewTurn = 0
 let followLive = true
 let frameCache = new Map()
 let callRows = []
-let lastSeq = 0
 let activeFrame = null
 let cast = []
 let turnAnim = null
@@ -319,13 +319,7 @@ function drawStage(now) {
   const h = canvas.clientHeight
   if (!w || !h) return
   ctx.clearRect(0, 0, w, h)
-  if (!activeFrame?.state) {
-    ctx.fillStyle = '#94a3b8'
-    ctx.font = '600 14px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText(t('正在载入方块竞技场…'), w / 2, h / 2)
-    return
-  }
+  if (!activeFrame?.state) return
 
   let pAnim = 1
   if (turnAnim) {
@@ -900,7 +894,7 @@ async function ensureFrame(turn, animate = false) {
   const key = `${mid}:${turn}`
   let data = frameCache.get(key)
   if (!data) {
-    data = await fetchFrame(mid, turn)
+    data = await waitForFrame(fetchFrame(mid, turn))
     frameCache.set(key, data)
   }
   let prevFrame = null
@@ -908,7 +902,7 @@ async function ensureFrame(turn, animate = false) {
     const prevKey = `${mid}:${turn - 1}`
     prevFrame = frameCache.get(prevKey)
     if (!prevFrame) {
-      prevFrame = await fetchFrame(mid, turn - 1)
+      prevFrame = await waitForFrame(fetchFrame(mid, turn - 1))
       frameCache.set(prevKey, prevFrame)
     }
   }
@@ -935,7 +929,21 @@ async function ensureFrame(turn, animate = false) {
   })
   renderRail()
   updateFooter()
+  gameReady()
 }
+
+const refreshLog = activityLog('tetris', added => {
+  if (added) {
+    renderRail()
+    updateFooter()
+  }
+  usageModal.update({
+    match: currentMatch(),
+    matches: statusData.matches,
+    calls: callRows,
+    models: statusData.models,
+  })
+})
 
 let busySince = 0
 async function poll() {
@@ -954,16 +962,10 @@ async function poll() {
       stopReplay()
       frameCache.clear()
       callRows = []
-      lastSeq = 0
       followLive = true
     }
     if (!replayTimer && !statusData.spectator && !currentMatch()?.result && statusData.speed) {
       localSpeed = statusData.speed
-    }
-    const callsRes = await apiGet(`/api/games/tetris/calls?id=${statusData.id}&after=${lastSeq}`)
-    if (callsRes.rows?.length) {
-      callRows.push(...callsRes.rows)
-      lastSeq = callsRes.rows[callsRes.rows.length - 1].seq
     }
     const latest = currentMatch()?.latest || 0
     if (replayId !== null && followLive) {
@@ -979,13 +981,9 @@ async function poll() {
       renderRail()
       updateFooter()
     }
-    usageModal.update({
-      match: currentMatch(),
-      matches: statusData.matches,
-      calls: callRows,
-      models: statusData.models,
-    })
+    refreshLog(statusData.id, callRows)
   } catch (e) {
+    gameFailed()
     const bar = document.getElementById('err-bar')
     bar.textContent = '无法同步对局，正在重试…'
     bar.hidden = false
@@ -1177,6 +1175,7 @@ document.getElementById('btn-start-match').onclick = async () => {
   ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
   const submit = document.getElementById('btn-start-match')
   submit.disabled = true
+  submit.setAttribute('aria-busy', 'true')
   try {
     await apiPost({ action: 'new', models, seed: draftSeed, count: draftCount, max_turns: 120 })
   } catch (e) {
@@ -1186,6 +1185,7 @@ document.getElementById('btn-start-match').onclick = async () => {
     return
   } finally {
     submit.disabled = false
+    submit.removeAttribute('aria-busy')
   }
   document.getElementById('new-modal').hidden = true
   followLive = true

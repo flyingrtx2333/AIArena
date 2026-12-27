@@ -1,3 +1,4 @@
+import { gameReady } from './game-loading.js'
 import { localPath } from '/shared/locale.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { roomPlayers, logo } from '/shared/room-players.js'
@@ -5,6 +6,20 @@ import { roomPlayers, logo } from '/shared/room-players.js'
 const $ = (id) => document.getElementById(id)
 const params = new URLSearchParams(location.search)
 const invitation = new URLSearchParams(location.hash.slice(1)).get('invite')
+
+// Only explicit actions should animate. Background polls share the same queue.
+async function withButton(button, task) {
+  if (!button) return task()
+  if (button.hasAttribute('aria-busy')) return
+  button.setAttribute('aria-busy', 'true')
+  button.disabled = true
+  try {
+    await task()
+  } finally {
+    button.removeAttribute('aria-busy')
+    button.disabled = false
+  }
+}
 
 async function request(action, body = {}) {
   const res = await fetch('/api/rooms', {
@@ -132,6 +147,7 @@ export function createRoomTable({
       }
     }
     await update(next, old)
+    gameReady()
   }
   async function enter() {
     let index
@@ -153,6 +169,7 @@ export function createRoomTable({
       id = null
       picker.close()
       $('room-error').querySelector('p').textContent = e.message
+      gameReady()
       $('room-error').showModal()
     }
   }
@@ -198,7 +215,8 @@ export function createRoomTable({
     const btn = e.target.closest('button')
     if (!btn) return
     if (btn.dataset.size) {
-      if (+btn.dataset.size !== Object.keys(people).length) guard(() => send('size', { size: +btn.dataset.size }))
+      if (+btn.dataset.size !== Object.keys(people).length)
+        withButton(btn, () => guard(() => send('size', { size: +btn.dataset.size })))
       return
     }
     if (btn.dataset.model) return choose(btn.dataset.model)
@@ -221,13 +239,14 @@ export function createRoomTable({
     }
     if (action === 'close' && !confirm('解散房间并使全部邀请失效？')) return
     if (action === 'remove' && !confirm('移出' + people[seat].name + '并换回 AI？')) return
-    guard(() => send(action, { seat, ticket: data.ticket, ready: !people[data.me].ready }))
+    withButton(btn, () => guard(() => send(action, { seat, ticket: data.ticket, ready: !people[data.me].ready })))
   }
   panel.onsubmit = (e) => {
     e.preventDefault()
     const name = e.target.elements.name.value
-    if (e.target.id === 'rename-seat') return guard(() => send('rename', { name }))
-    guard(() => send('join', { invite: invitation, name, seat: data.seat }))
+    const rename = e.target.id === 'rename-seat'
+    withButton(e.submitter || e.target.querySelector('button'), () => guard(() =>
+      rename ? send('rename', { name }) : send('join', { invite: invitation, name, seat: data.seat })))
   }
   return {
     enter,
@@ -267,9 +286,9 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
   const table = createRoomTable({ game, guard, picker, notice, manage, update: updateRoom })
   $('room-reset').onclick = () => {
     if (table.data.phase === 'finished' || confirm('结束当前对局并返回选人？本局进度将被清除。'))
-      guard(() => table.send('reset'))
+      withButton($('room-reset'), () => guard(() => table.send('reset')))
   }
-  $('room-resume').onclick = () => guard(() => table.send('resume'))
+  $('room-resume').onclick = () => withButton($('room-resume'), () => guard(() => table.send('resume')))
   $('room-exit').onclick = () => location.assign(home)
   async function tick() {
     if (!document.hidden && !table.data?.invited) await guard(table.poll)
@@ -287,6 +306,7 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
     } catch (e) {
       active = false
       $('room-error').querySelector('p').textContent = e.message
+      gameReady()
       $('room-error').showModal()
     }
   }
