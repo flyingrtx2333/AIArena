@@ -9,6 +9,7 @@ struct PlayerScreen: View {
   @State private var historyOpen = false
   @State private var resume = false
   @State private var follow = false
+  @AppStorage("replay.automaticCamera") private var automaticCamera = true
   @State private var expand = false
   @State private var selection: String?
   private var match: Match { player.match }
@@ -93,9 +94,11 @@ struct PlayerScreen: View {
     .preferredColorScheme(.dark)
     .tint(.ice)
     .onAppear {
+      player.scene.automaticCamera = automaticCamera
       player.reduced = reduce
       player.begin()
     }
+    .onChange(of: automaticCamera) { _, value in player.scene.automaticCamera = value }
     .onDisappear { player.close() }
     .task(id: phase) { if phase == .active { await player.watch() } }
     .task { await player.indexHighlights() }
@@ -135,6 +138,10 @@ struct PlayerScreen: View {
         Image(systemName: "wifi.slash").foregroundStyle(.orange)
       }
       Spacer()
+      StageButton(
+        automaticCamera ? "video.fill" : "video.slash",
+        automaticCamera ? tr("切换全景", "Wide view") : tr("开启自动运镜", "Auto camera")
+      ) { automaticCamera.toggle() }.accessibilityIdentifier("tank-camera")
       Button {
         library.sound.toggle()
       } label: {
@@ -145,7 +152,7 @@ struct PlayerScreen: View {
         pauseForPanel()
         historyOpen = true
       }
-        .accessibilityIdentifier("stage-history")
+      .accessibilityIdentifier("stage-history")
       Bookmark(library: library, match: match)
       ShareLink(
         item: match.link(turn: player.turn),
@@ -165,6 +172,29 @@ struct PlayerScreen: View {
       )
       .clipShape(RoundedRectangle(cornerRadius: 15))
       .accessibilityLabel(tr("坦克战场", "Battlefield"))
+      if let seat = selection, let tank = player.frame?.state.tanks[seat],
+        !player.playing && !player.atEnd
+      {
+        ReactionStrip(
+          model: match.model(seat), title: match.label(seat),
+          line: (tank.radio ?? "").isEmpty ? (tank.plan ?? "") : tank.radio ?? "",
+          tint: Color.seat(seat), pose: tank.alive ? 1 : 5, progress: 0.5
+        )
+        .padding(7).frame(maxHeight: .infinity, alignment: tank.y > 4 ? .top : .bottom)
+      } else if let hit = player.hit, let target = hit.seat, let shooter = hit.owner,
+        automaticCamera && !reduce
+      {
+        let count = hit.bounces ?? 0
+        let who =
+          shooter == target ? tr("自伤", "Self hit") : tr("击毁 ", "KO · ") + match.label(target)
+        let label = count > 0 ? tr("\(count) 次反弹 · ", "\(count) bounces · ") + who : who
+        ReactionStrip(
+          model: match.model(shooter), title: match.label(shooter), line: label,
+          tint: Color.seat(shooter), pose: shooter == target ? 4 : 2, progress: 1
+        )
+        .padding(6).frame(maxHeight: .infinity, alignment: (hit.y ?? 0) > 4 ? .top : .bottom)
+        .accessibilityIdentifier("tank-impact")
+      }
       if player.loading && player.frame == nil {
         ProgressView()
       } else if player.atEnd {
@@ -276,6 +306,7 @@ struct PlayerScreen: View {
         let pose = dead ? 5 : player.finalSeat == seat ? 2 : t?.fired == true ? 3 : 0
         Button {
           selection = selection == seat ? nil : seat
+          if selection != nil && player.playing { player.pause() }
         } label: {
           HStack(spacing: 11) {
             Face(match: match, seat: seat, size: 48, pose: pose)

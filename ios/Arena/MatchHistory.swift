@@ -113,6 +113,7 @@ struct HistoryEntry: Identifiable {
             "Plots \(p["plots"].int)   Rent \(p["income"].int)")
         case .tiandao:
           metrics = gameText(p["realm"].text) + tr("   灵石 ", "   Stones ") + String(p["stones"].int)
+        case .mystery: metrics = p["name"].text + " · " + p["job"].text
         case .sanguo:
           metrics =
             gameText(p["name"].text) + " · " + gameText(p["role"].text) + tr(" · 体力 ", " · HP ")

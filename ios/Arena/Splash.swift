@@ -130,12 +130,30 @@ struct SplashReplay: View {
   let s: Spectator
   var body: some View {
     let blasts = s.frame["events"].rows.flatMap { $0["cells"].numbers }
-    SplashArena(state: s.state, actors: s.seats.map(s.model), blasts: Set(blasts), practice: false)
+    SplashArena(
+      state: s.state, actors: s.seats.map(s.model), blasts: Set(blasts), practice: false,
+      before: s.round.before, events: s.round.events, progress: s.progress, directed: s.directed)
   }
 }
 
 struct SplashArena: View {
   let state: Field, actors: [String], blasts: Set<Int>, practice: Bool
+  var before = Field()
+  var events = [Field]()
+  var progress = 1.0
+  var directed = false
+  func reaction(_ seat: String) -> Int {
+    let hits = events.filter { $0["seat"].text == seat }.map { $0["type"].text }
+    if progress >= 0.62 && !state["players"][seat]["alive"].flag { return 5 }
+    if progress >= 0.55 && hits.contains("guard") { return 4 }
+    if progress >= 0.57
+      && (hits.contains("pickup")
+        || events.contains(where: { $0["owner"].text == seat && $0["type"].text == "ko" }))
+    {
+      return 2
+    }
+    return hits.contains("plant") ? 3 : 0
+  }
   var seats: [String] { state["seats"].strings }
   func actor(_ i: Int) -> String { actors.indices.contains(i) ? actors[i] : "deepseek" }
   var body: some View {
@@ -146,7 +164,8 @@ struct SplashArena: View {
           ForEach(Array(seats.enumerated()), id: \.element) { i, seat in
             let p = state["players"][seat]
             VStack(spacing: 3) {
-              Chibi(model: actor(i), pose: p["alive"].flag ? 0 : 5).frame(height: h * 0.44)
+              Chibi(model: actor(i), pose: reaction(seat)).frame(height: h * 0.44)
+                .scaleEffect(directed && reaction(seat) > 1 ? 1 + 0.24 * sin(progress * .pi) : 1)
               Text((practice && i == 0 ? tr("你 · ", "You · ") : "") + Hub.label(actor(i))).font(
                 .caption2.bold()
               )
@@ -173,12 +192,24 @@ struct SplashArena: View {
             colors: [Color(rgb: 0x046387), Color(rgb: 0x0ac7ce)], startPoint: .top,
             endPoint: .bottom)
           board(unit)
-          if !state["result"].text.isEmpty {
+            .scaleEffect(
+              directed
+                && events.contains(where: { ["pickup", "guard", "ko"].contains($0["type"].text) })
+                ? 1 + 0.34 * sin(ramp(progress, 0.34, 1) * .pi) : 1, anchor: camera)
+          if !state["result"].text.isEmpty && progress > 0.83 {
             Text(state["result"].text).font(.title2.bold()).padding().plate()
           }
         }
       }
     }
+  }
+  private var camera: UnitPoint {
+    guard
+      let e = events.first(where: { $0["type"].text == "ko" })
+        ?? events.first(where: { ["guard", "pickup"].contains($0["type"].text) })
+    else { return .center }
+    let i = e["pos"].int
+    return UnitPoint(x: (Double(i % 13) + 0.5) / 13, y: (Double(i / 13) + 0.5) / 11)
   }
   func board(_ k: CGFloat) -> some View {
     let w = k * 13
@@ -187,7 +218,8 @@ struct SplashArena: View {
     func y(_ i: Int) -> CGFloat { (CGFloat(i / 13) + 0.5) * k }
     return ZStack {
       Canvas { ctx, size in
-        for (i, tile) in state["grid"].strings.enumerated() {
+        let grid = progress < 0.54 && before.exists ? before["grid"].strings : state["grid"].strings
+        for (i, tile) in grid.enumerated() {
           let rect = CGRect(x: x(i) - k / 2, y: y(i) - k / 2, width: k, height: k)
           let color = tile == "~" ? 0x20b8c9 : i % 2 == 0 ? 0xffe9ac : 0xffde95
           ctx.fill(Path(rect), with: .color(Color(rgb: color)))
@@ -209,7 +241,7 @@ struct SplashArena: View {
               Text(rock ? "★" : "╳").font(.system(size: k * 0.65, weight: .black)).foregroundColor(
                 .white.opacity(0.56)), at: CGPoint(x: x(i), y: y(i)))
           }
-          if blasts.contains(i) {
+          if (practice || (events.isEmpty && progress >= 1)) && blasts.contains(i) {
             ctx.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.9)))
           }
           if let icon = [
@@ -223,20 +255,63 @@ struct SplashArena: View {
         Text("\(b["fuse"].int)").mono().frame(width: k * 0.82, height: k * 0.82).background(
           .blue.gradient, in: Circle()
         )
-        .overlay(Circle().stroke(.white)).position(x: x(b["pos"].int), y: y(b["pos"].int))
+        .overlay(Circle().stroke(.white))
+        .scaleEffect(1 + 0.12 * sin(progress * .pi * 4))
+        .position(x: x(b["pos"].int), y: y(b["pos"].int))
       }
       ForEach(Array(seats.enumerated()), id: \.element) { i, seat in
         let p = state["players"][seat]
         let pos = p["pos"].int
-        if p["alive"].flag {
-          Chibi(model: actor(i), pose: p["dropped"].flag ? 3 : state["turn"].int % 2)
-            .frame(width: k * 1.04, height: k * 1.34).shadow(
-              color: p["shield"].flag ? .purple : .white, radius: 3
-            )
-            .position(x: x(pos), y: y(pos) - k * 0.16).animation(
-              .easeInOut(duration: 0.22), value: pos)
+        let old = before["players"][seat]
+        let src = old.exists ? old["pos"].int : pos
+        let u = ramp(progress, p["dropped"].flag ? 0.25 : 0, 0.63)
+        let pt = CGPoint(x: x(src), y: y(src)).toward(CGPoint(x: x(pos), y: y(pos)), u)
+        if p["alive"].flag || (old["alive"].flag && progress < 0.88) {
+          Chibi(
+            model: actor(i),
+            pose: practice ? (p["dropped"].flag ? 3 : state["turn"].int % 2) : reaction(seat)
+          )
+          .frame(width: k * 1.04, height: k * 1.34).shadow(
+            color: p["shield"].flag ? .purple : .white, radius: 3
+          )
+          .opacity(p["alive"].flag ? 1 : 1 - ramp(progress, 0.68, 0.88))
+          .position(x: pt.x, y: pt.y - k * 0.16 - (src == pos ? 0 : k * 0.26 * sin(u * .pi)))
+          .animation(practice ? .easeInOut(duration: 0.22) : nil, value: pos)
         }
       }
+      Canvas { ctx, size in
+        for e in events {
+          let i = e["pos"].int
+          let p = CGPoint(x: x(i), y: y(i))
+          let tint = Color.seat(e["seat"].text)
+          switch e["type"].text {
+          case "burst":
+            let u = ramp(progress, 0.46, 0.9)
+            for cell in e["cells"].numbers {
+              let to = CGPoint(x: x(cell), y: y(cell))
+              let z = ramp(u, 0, 0.45)
+              let pt = p.toward(to, z)
+              ctx.ray(p, pt, .cyan.opacity(sin(u * .pi) * 0.8), k * 0.76)
+              ctx.halo(pt, k * 0.59, .white.opacity(sin(u * .pi)))
+            }
+            ctx.burst(p, tint, radius: k * 1.75, time: u)
+          case "guard", "pickup", "break", "ko", "plant":
+            let drop = e["type"].text == "plant"
+            let hue: Color =
+              e["type"].text == "break" ? .orange : e["type"].text == "guard" ? .purple : tint
+            ctx.burst(
+              p, hue, radius: drop ? k : k * 1.5,
+              time: drop ? ramp(progress, 0, 0.36) : ramp(progress, 0.54, 1))
+          case "tide":
+            let u = ramp(progress, 0.18, 0.8)
+            let depth = Double(min(5, max(1, e["depth"].int)))
+            ctx.stroke(
+              Path(CGRect(origin: .zero, size: size).insetBy(dx: depth * k * u, dy: depth * k * u)),
+              with: .color(.white.opacity(0.7 * sin(u * .pi))), lineWidth: k * 0.54)
+          default: break
+          }
+        }
+      }.allowsHitTesting(false)
     }.frame(width: w, height: h).background(Color.sand)
       .shadow(color: .white.opacity(0.7), radius: 4)
   }

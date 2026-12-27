@@ -18,7 +18,7 @@ struct AscensionView: View {
     GeometryReader { geo in
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          world(geo.size.width)
+          world(min(geo.size.width, max(300, geo.size.height * 1.16))).frame(maxWidth: .infinity)
           if let text = effects[site] {
             Text(gameText(site) + "  ·  " + gameText(text)).font(.caption).padding(.horizontal, 12)
           }
@@ -27,7 +27,13 @@ struct AscensionView: View {
               .foregroundStyle(Color.sand)
             Text(state["weather"].text)
             Spacer()
-            if state["forecast"].exists {
+            if s.route.demo {
+              Button(tr("天门之战", "Summit duel")) { s.watchSummit() }
+                .font(.caption.bold()).padding(.horizontal, 8).frame(minHeight: 36).background(
+                  .black.opacity(0.38), in: Capsule()
+                ).foregroundStyle(Color.sand).accessibilityIdentifier("summit-duel")
+            }
+            if state["forecast"].exists && !s.route.demo {
               Text(
                 tr(
                   "第 \(state["forecast"]["turn"].int) 轮 · ",
@@ -105,6 +111,24 @@ struct AscensionView: View {
       .offset(x: -CGFloat(index % 3) * k, y: -CGFloat(index / 3) * k)
     }.clipped()
   }
+  @ViewBuilder func hero(_ seat: String) -> some View {
+    let model = s.model(seat)
+    let brand = Cast.brand(model) ?? ""
+    if ["deepseek", "claude", "gemini", "openai"].contains(brand) {
+      Artwork(name: "hero-" + brand)
+    } else {
+      Portrait(model: model)
+    }
+  }
+  func flight(_ seat: String, anchor: Field, background: String, w: CGFloat, h: CGFloat) -> CGSize {
+    let origin = Self.scene[background][s.round.before["players"][seat]["location"].text]
+    guard origin.exists, !s.reducedMotion else { return .zero }
+    let u = ramp(s.progress, 0.02, 0.33)
+    let x = (origin[0].double - anchor[0].double) * w
+    let y = (origin[1].double - anchor[1].double) * h
+    return CGSize(
+      width: x * (1 - u), height: y * (1 - u) - (x != 0 || y != 0 ? 24 : 3) * sin(.pi * u))
+  }
   func world(_ w: CGFloat) -> some View {
     let h = w * 0.8
     let background = zoom ? "peaks-above" : "peaks"
@@ -125,8 +149,9 @@ struct AscensionView: View {
                 s.playing = false
               } label: {
                 VStack(spacing: -2) {
-                  Artwork(name: "hero-" + (s.model(seat) == "gpt" ? "openai" : s.model(seat)))
+                  hero(seat)
                     .frame(width: w * 0.118, height: h * 0.215)
+                    .offset(flight(seat, anchor: anchor, background: background, w: w, h: h))
                   Text(s.name(seat)).font(.system(size: 10, weight: .heavy)).padding(2).background(
                     .black.opacity(0.65))
                 }
@@ -145,6 +170,23 @@ struct AscensionView: View {
               .black.opacity(0.76), in: RoundedRectangle(cornerRadius: 5))
           }
         }.position(x: w * anchor[0].double, y: h * (anchor[1].double - 0.05))
+      }
+      RealmEffects(s: s, anchors: Self.scene[background])
+      if s.directed && s.round.film && !s.round.complete {
+        SummitFilm(s: s).background(.black).allowsHitTesting(false)
+      } else if s.directed,
+        let e = s.round.events.first(where: {
+          ["betray", "interrupt", "ascend", "fight", "thunder", "realm", "loot"].contains(
+            $0["type"].text)
+        }), s.progress > 0.54 && s.progress < 1
+      {
+        let seat = e["seat"].text
+        ReactionStrip(
+          model: s.model(seat), title: s.name(seat) + " · " + players[seat]["realm"].text,
+          line: e["text"].text, tint: .sand, pose: 2, progress: s.progress
+        )
+        .padding(9).frame(maxHeight: .infinity, alignment: .bottom).opacity(
+          ramp(s.progress, 0.54, 0.65))
       }
     }.frame(width: w, height: h).clipped()
       .overlay(alignment: .bottomTrailing) {

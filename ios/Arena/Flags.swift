@@ -173,8 +173,41 @@ struct FlagsView: View {
     }
   }
 
+  private var closeUp: (UnitPoint, Double) {
+    guard !isPlan, !enlarged, !s.practice, s.directed, let move = stage.move, move.combat else {
+      return (.center, 0)
+    }
+    let pt = FlagMap.points[move.route.end]
+    let u =
+      ramp(stage.elapsed, move.lead, move.hit + 0.12)
+      * (1 - ramp(stage.elapsed, move.hit + 0.47, move.resultTime))
+    return (UnitPoint(x: 0.5 + pt.x * 0.937 / 17, y: 0.493 + pt.y * 0.937 / 17), u)
+  }
+  @ViewBuilder private var reaction: some View {
+    if !s.practice && !isPlan && !enlarged && s.directed && stage.landed && !stage.complete,
+      let move = stage.move
+    {
+      let chat = s.frame["chat"].rows.first {
+        $0["turn"].int == s.position && !$0["quip"].text.isEmpty && stage.viewer.isEmpty
+      }
+      let seat = chat?["seat"].text ?? move.seat
+      let line = chat?["quip"].text ?? move.verdict
+      let elapsed = stage.elapsed - move.hit
+      if elapsed > 0.27 && (chat != nil || move.combat) {
+        ReactionStrip(
+          model: s.model(seat), title: s.name(seat), line: line, tint: Color.seat(seat),
+          pose: move.event["outcome"].text == "失利" ? 4 : 2, progress: ramp(elapsed, 0.27, 1.1)
+        )
+        .padding(6).frame(
+          maxHeight: .infinity, alignment: FlagMap.points[move.route.end].y > 0 ? .top : .bottom
+        )
+        .opacity(ramp(elapsed, 0.27, 0.42))
+      }
+    }
+  }
   private func field(_ d: CGFloat) -> some View {
     let size = enlarged ? d * 1.75 : d
+    let lens = closeUp
     let current = board
     let destinations = destinations
     let plans = plans
@@ -232,6 +265,8 @@ struct FlagsView: View {
           FlagEffects(stage: stage)
         }
       }.frame(width: size, height: size)
+        .scaleEffect(1 + 0.34 * lens.1, anchor: lens.0)
+        .overlay { reaction.allowsHitTesting(false) }
     }
     .scrollDisabled(!enlarged).frame(width: d, height: d).defaultScrollAnchor(.center)
   }
@@ -480,6 +515,20 @@ struct FlagsView: View {
       if picked == 2 {
         records
       } else {
+        if stage.viewer.isEmpty && !s.practice && !isPlan {
+          let rows = s.frame["chat"].rows.filter {
+            $0["turn"].int == state["turn"].int && !$0["quip"].text.isEmpty
+          }
+          ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+            let seat = row["seat"].text
+            HStack {
+              ParticipantFace(model: s.model(seat), size: 28)
+              Text(s.name(seat)).foregroundStyle(Color.seat(seat))
+              Text(row["quip"].text)
+              Spacer()
+            }.font(.caption.bold()).padding(.horizontal, 10)
+          }
+        }
         let insights = plans
         let speaker = state["log"][0]["seat"].text
         let featured =

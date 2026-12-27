@@ -119,11 +119,36 @@ struct Event: Decodable {
   let bounces: Int?
 }
 
+struct Ricochet: Decodable {
+  let tick, x, y: Double
+  let expired: Bool?
+  static func infer(_ samples: [Pose]) -> [Ricochet] {
+    var prior = [Int: (Shot, Double, Double, Double)]()
+    var hits = [Ricochet]()
+    for pose in samples {
+      for s in pose.shots {
+        guard let (p, dx, dy, t) = prior[s.id] else {
+          prior[s.id] = (s, 0, 0, pose.tick)
+          continue
+        }
+        let vx = s.x - p.x
+        let vy = s.y - p.y
+        if vx * dx < -0.0001 || vy * dy < -0.0001 {
+          hits.append(.init(tick: t, x: p.x, y: p.y, expired: false))
+        }
+        prior[s.id] = (s, abs(vx) > 0.001 ? vx : dx, abs(vy) > 0.001 ? vy : dy, pose.tick)
+      }
+    }
+    return hits
+  }
+}
+
 struct Frame: Decodable {
   struct Board: Decodable {
     let walls: [[Double]]
     let tanks: [String: Tank]
     let motion: [Pose]?
+    let impacts: [Ricochet]?
     let winner: String?
   }
   let turn: Int
@@ -566,7 +591,13 @@ actor ArenaAPI {
       if let id = link.match {
         var row = replayIndex.first { $0.kind == link.game && $0.id == id }
         if row == nil {
-          row = try? await HistoryEntry.publicReplays(link.game).first { $0.id == id }
+          // The history panel also offers completed turns of unfinished matches.
+          // Use the same public projection (no rooms), without adding them to the finished list.
+          if let status = try? await MatchService.shared.read(link.game, "status"),
+            let entries = try? HistoryEntry.entries(link.game, status: status)
+          {
+            row = entries.first { $0.replay.id == id && $0.replay.turns > 0 }?.replay
+          }
         }
         guard token == lastLink, !Task.isCancelled else { return }
         guard let row else {

@@ -2,7 +2,7 @@ import Foundation
 
 // Each entry has an iPhone presentation. Never navigate to a server-supplied URL.
 enum Game: String, Codable, CaseIterable, Identifiable {
-  case mafia, junqi, tank, starorbit, bubble, tycoon, tiandao, tetris, sanguo
+  case mafia, junqi, tank, starorbit, bubble, tycoon, tiandao, tetris, sanguo, mystery
   var id: String { rawValue }
   var title: String {
     switch self {
@@ -13,6 +13,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .bubble: tr("泡岛突围", "Splash Blitz")
     case .tycoon: tr("海湾大富翁", "Tycoon Bay")
     case .tiandao: tr("天道争锋", "Ascension")
+    case .mystery: tr("剧本杀", "Murder Mystery")
     case .sanguo: tr("三国烽火", "Signal Fires")
     case .tetris: tr("俄罗斯方块", "Tetris Arena")
     }
@@ -26,6 +27,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .bubble: tr("水泡爆破 · 2 / 4 人", "Bubble battle · 2 / 4 players")
     case .tycoon: tr("海岛经营 · 2–4 人", "Island trading · 2–4 players")
     case .tiandao: tr("修仙斗法 · 4 人", "Cultivation · 4 players")
+    case .mystery: tr("搜证还原 · 六人推理", "Evidence · 6 players")
     case .sanguo: tr("五人身份局 · 杀闪桃", "Five roles · Strike, Dodge, Peach")
     case .tetris: tr("同步竞速 · 2–4 人", "Race · 2–4 players")
     }

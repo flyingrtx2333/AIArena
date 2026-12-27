@@ -20,6 +20,17 @@ final class Battlefield: SKScene {
   private var players: [String: AVAudioPlayer] = [:]
   private var bursts = SKNode()
   private var active: Frame?
+  private let lens = SKCameraNode()
+  private var rebounds = [Ricochet]()
+  var automaticCamera = true {
+    didSet {
+      if !automaticCamera {
+        lens.setScale(1)
+        lens.position = CGPoint(x: 630, y: 430)
+      }
+    }
+  }
+  var onHit: ((Event) -> Void)?
   private var lastTick: Double = -1
   private var startTime: TimeInterval?
   private var playbackRate = 1.0
@@ -34,6 +45,9 @@ final class Battlefield: SKScene {
     backgroundColor = UIColor(red: 0.045, green: 0.088, blue: 0.143, alpha: 1)
     bursts.zPosition = 9
     addChild(bursts)
+    lens.position = CGPoint(x: 630, y: 430)
+    addChild(lens)
+    camera = lens
   }
   required init?(coder: NSCoder) { fatalError() }
 
@@ -162,12 +176,15 @@ final class Battlefield: SKScene {
     return node
   }
 
-  func playSound(_ name: String) {
+  func playSound(_ name: String, x: Double = 6, rate: Float = 1) {
     guard sound else { return }
     if players[name] == nil, let url = Bundle.main.url(forResource: name, withExtension: "wav") {
       players[name] = try? AVAudioPlayer(contentsOf: url)
     }
-    players[name]?.volume = 0.36
+    players[name]?.volume = name == "wall" ? 0.2 : name == "destroy" ? 0.72 : 0.36
+    players[name]?.pan = Float(max(-1, min(1, (x - 6) / 6)))
+    players[name]?.enableRate = true
+    players[name]?.rate = rate
     players[name]?.currentTime = 0
     players[name]?.play()
   }
@@ -187,7 +204,8 @@ final class Battlefield: SKScene {
     mark.position = pos
     bursts.addChild(mark)
     guard animate else { return }
-    playSound("destroy")
+    playSound("destroy", x: x)
+    onHit?(e)
     guard !reduced else { return }
     for i in 0..<16 {
       let a = Double(i) * (.pi / 8)
@@ -205,6 +223,9 @@ final class Battlefield: SKScene {
 
   func show(_ frame: Frame, animate: Bool, rate: Double, sound: Bool, reduce: Bool) {
     active = frame
+    rebounds = frame.state.impacts ?? Ricochet.infer(frame.state.motion ?? [])
+    bursts.isPaused = false
+    bursts.speed = rate
     playbackRate = rate
     reduced = reduce
     audio(sound)
@@ -213,30 +234,62 @@ final class Battlefield: SKScene {
     lastTick = -1
     bursts.removeAllChildren()
     backdrop(frame.state.walls)
-    if animate && frame.state.tanks.values.contains(where: { $0.fired == true }) {
-      playSound("fire")
+    if animate {
+      for (seat, tank) in frame.state.tanks where tank.fired == true {
+        let p = frame.state.motion?.first?.positions[seat]
+        let x = p?.first ?? tank.x
+        playSound("fire", x: x)
+        if !reduce {
+          let angle = tank.angle * .pi / 180
+          flash(
+            at: point(x + 0.51 * cos(angle), (p?.last ?? tank.y) + 0.51 * sin(angle)),
+            color: .orange)
+        }
+      }
     }
     drawFrame(animated: animate)
   }
 
-  func changeRate(_ rate: Double) { playbackRate = rate }
+  private func flash(at p: CGPoint, color: UIColor) {
+    let light = SKShapeNode(circleOfRadius: 13)
+    light.position = p
+    light.glowWidth = 5
+    light.fillColor = color
+    light.strokeColor = .white
+    bursts.addChild(light)
+    light.run(
+      .sequence([
+        .group([.scale(to: 2.7, duration: 0.17), .fadeOut(withDuration: 0.17)]),
+        .removeFromParent(),
+      ]))
+  }
+  func changeRate(_ rate: Double) {
+    playbackRate = rate
+    bursts.speed = rate
+  }
 
   func resume(rate: Double, sound: Bool) {
     startTime = nil
-    playbackRate = rate
+    changeRate(rate)
+    bursts.isPaused = false
     audio(sound)
   }
 
   func stop() {
     startTime = nil
     finished = nil
+    bursts.isPaused = true
     audio(false)
   }
 
   override func update(_ currentTime: TimeInterval) {
     guard fraction < 1, finished != nil else { return }
+    let kill = active?.kills.first
+    let when = (kill?.tick ?? 0) / max(1, active?.state.motion?.last?.tick ?? 1)
+    let slow = kill != nil && automaticCamera && !reduced && abs(fraction - when) < 0.17
     if let previous = startTime {
-      fraction = min(1, fraction + min(0.1, max(0, currentTime - previous)) * playbackRate / 1.05)
+      fraction = min(
+        1, fraction + min(0.1, max(0, currentTime - previous)) * playbackRate / (slow ? 3.6 : 1.05))
     }
     startTime = currentTime
     drawFrame(animated: true)
@@ -252,6 +305,26 @@ final class Battlefield: SKScene {
     let state = frame.state
     let samples = state.motion ?? []
     let tick = fraction * (samples.last?.tick ?? 0)
+    let center = CGPoint(x: 630, y: 430)
+    if animated, automaticCamera, !reduced, let e = frame.kills.first,
+      let x = e.x, let y = e.y
+    {
+      let when = (e.tick ?? 0) / max(1, samples.last?.tick ?? 1)
+      let zoom =
+        0.44 * ramp(fraction, max(0, when - 0.4), max(0.08, when))
+        * (1 - ramp(fraction, min(0.94, max(when, 0.68)), 1))
+      lens.setScale(1 - zoom)
+      lens.position = center.toward(point(x, y), zoom)
+    } else {
+      lens.setScale(1)
+      lens.position = center
+    }
+    if animated {
+      for hit in rebounds where lastTick < hit.tick && tick >= hit.tick {
+        playSound("wall", x: hit.x, rate: hit.expired == true ? 0.72 : 1)
+        if !reduced { flash(at: point(hit.x, hit.y), color: .cyan) }
+      }
+    }
     let i = samples.lastIndex { $0.tick <= tick } ?? 0
     let a = samples.isEmpty ? nil : samples[i]
     let b = samples.isEmpty ? nil : samples[min(i + 1, samples.count - 1)]

@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 import Observation
 
@@ -156,15 +155,21 @@ struct CouncilNode {
   var position = 0
   var last = 0
   var playing = false {
-    didSet { if !playing && (game == .mafia || game == .junqi) { silence() } }
+    didSet { if !playing { silence() } }
   }
   let flagsStage = FlagDirector()
+  let round = RoundPlayback()
+  let audio = ReplayAudio()
+  var autoCamera = true
+  var reducedMotion = false
+  var directed: Bool { autoCamera && !reducedMotion }
+  var roundGame: Bool { ![.junqi, .mafia, .tank].contains(game) && !practice }
+  var progress: Double { reducedMotion ? 1 : round.progress }
   var suspended = false
-  @ObservationIgnored private var flagSounds: [AVAudioPlayer] = []
+
   private func silence() {
     councilAudio.pause()
-    for player in flagSounds { player.stop() }
-    flagSounds.removeAll()
+    audio.pause()
   }
   func switchArmy(_ viewer: String) {
     silence()
@@ -188,26 +193,20 @@ struct CouncilNode {
   var choices = Field()
   var moves = ""
   func effect(_ name: String) {
-    guard game == .junqi, library.sound,
-      let url = Bundle.main.url(forResource: name, withExtension: "wav")
-        ?? Bundle.main.url(forResource: name, withExtension: "mp3")
-    else {
-      return
-    }
-    guard let clip = try? AVAudioPlayer(contentsOf: url) else { return }
-    flagSounds.removeAll { !$0.isPlaying }
-    clip.volume = ["slide", "rail", "shelter"].contains(name) ? 0.24 : 0.45
+    guard game == .junqi, library.sound else { return }
+    var pan: Float = 0
     if let r = flagsStage.move?.route {
-      clip.pan = Float(FlagMap.points[["slide", "rail"].contains(name) ? r.start : r.end].x / 14)
+      pan = Float(FlagMap.points[["slide", "rail"].contains(name) ? r.start : r.end].x / 14)
     }
-    clip.play()
-    flagSounds.append(clip)
+    audio.play(
+      .init(0, name, pan), volume: ["slide", "rail", "shelter"].contains(name) ? 0.24 : 0.45)
   }
   func mute() {
     library.sound.toggle()
     if !library.sound {
       silence()
       councilAudio.stop()
+      audio.stop()
     }
   }
   private func advanceFlags(_ delta: Double) {
@@ -224,11 +223,54 @@ struct CouncilNode {
       let delta = now - prev
       prev = now
       guard playing, !busy, !suspended else { continue }
+      if library.sound {
+        let state = flagsStage.state
+        let siege =
+          seats.contains {
+            !state["players"][$0]["alive"].flag || state["players"][$0]["revealed"].flag
+          }
+          || state["turn"].int >= state["max_turns"].int * 3 / 4
+        let theme =
+          flagsStage.phase != .play ? "flags-council" : siege ? "flags-siege" : "flags-strategy"
+        audio.score(state["result"].text.isEmpty ? theme : "")
+      }
       if !flagsStage.complete {
         advanceFlags(delta)
       } else if flagsStage.single || (position == last && !live) {
         flagsStage.single = false
         playing = false
+      } else if position < last {
+        tick()
+      } else {
+        polling += delta
+        if polling >= 4 {
+          polling = 0
+          tick()
+        }
+      }
+    }
+  }
+
+  func runRoundClock() async {
+    var lastTime = ProcessInfo.processInfo.systemUptime
+    var polling = 0.0
+    var tail = 0.0
+    while !Task.isCancelled && playing {
+      do { try await Task.sleep(for: .milliseconds(round.complete ? 50 : 16)) } catch { return }
+      let now = ProcessInfo.processInfo.systemUptime
+      let delta = min(0.22, now - lastTime)
+      lastTime = now
+      guard playing, !busy, ready, !suspended else { continue }
+      if !round.complete {
+        tail = 0
+        let rate = round.film && directed ? min(2, speed) : speed
+        for cue in round.advance(delta * rate) where library.sound { audio.play(cue) }
+      } else if round.single || (position == last && !live) {
+        tail += delta
+        if !audio.playing || tail >= 1.2 {
+          round.single = false
+          playing = false
+        }
       } else if position < last {
         tick()
       } else {
@@ -256,7 +298,9 @@ struct CouncilNode {
       return
     }
     if game != .junqi {
-      seek(position + 1)
+      guard !busy, position < last else { return }
+      seek(position + 1, play: true)
+      round.single = true
       return
     }
     guard position < last else { return }
@@ -329,6 +373,7 @@ struct CouncilNode {
       ? ["deepseek", "claude", "gpt", "gemini"] : ["deepseek", "grok", "gpt", "gemini"]
   }
   func model(_ seat: String) -> String {
+    if match == nil && [.mystery, .sanguo].contains(game) { return seat }
     let list = match?.players ?? accentName
     if let i = seats.firstIndex(of: seat), list.indices.contains(i) { return list[i] }
     return seat
@@ -374,6 +419,7 @@ struct CouncilNode {
     upcoming?.task.cancel()
     upcoming = nil
     councilAudio.stop()
+    audio.stop()
     silence()
     playing = false
     busy = false
@@ -389,8 +435,15 @@ struct CouncilNode {
       if match == nil && !route.demo {
         live = true
         try await refreshLive()
+      } else if match == nil && [.mystery, .sanguo].contains(game) {
+        demo = Field.load(game.id + "-demo").rows
+        guard !demo.isEmpty else { throw ArenaError.invalid }
+        last = demo.count - 1
       } else if match == nil && game == .tiandao {
-        demo = try await MatchService.shared.read(game, "demo?seed=\(seed)").rows
+        do { demo = try await MatchService.shared.read(game, "demo?seed=\(seed)").rows } catch {
+          try Task.checkCancellation()
+          demo = Field.load("summit-1").rows
+        }
         guard !demo.isEmpty else { throw ArenaError.invalid }
         last = demo.count - 1
       } else if let match {
@@ -414,7 +467,7 @@ struct CouncilNode {
         ? position
         : live
           ? last : route.paused ? min(last, route.start) : route.start >= last ? 0 : route.start
-      playing = !suspended && !route.paused && (start == 0 || live || game == .mafia)
+      playing = !suspended && !route.paused && (start == 0 || live || game == .mafia || roundGame)
       try await display(start)
     }
   }
@@ -541,13 +594,31 @@ struct CouncilNode {
       prepareNextTurn(after: i)
     }
     try Task.checkCancellation()
+    if roundGame {
+      var previous = Field()
+      if i > 0 && ready && position == i - 1 {
+        previous = state
+      } else if i > 0 && playing && (!live || ready) {
+        previous = try await fetch(i - 1)["state"]
+      }
+      try Task.checkCancellation()
+      let film =
+        game == .tiandao && SummitFilm.matches(newFrame, models: match?.players ?? accentName)
+      round.load(
+        game, previous: previous, frame: newFrame, film: film, animate: playing && (!live || ready))
+      prepareNextTurn(after: i)
+    }
     frame = newFrame
     position = i
     if let match { library.save(match, turn: canonicalPosition) }
-    if i == last && !live && game != .mafia && game != .junqi { playing = false }
+
   }
   func seek(_ index: Int, play: Bool = false) {
     if game == .mafia { councilSingle = false }
+    if roundGame {
+      round.single = false
+      if !play || index != position + 1 { audio.pause() }
+    }
     if game == .junqi {
       flagsStage.single = false
       if !play || index != position + 1 { silence() }
@@ -561,7 +632,7 @@ struct CouncilNode {
       run { [self] in
         let old = position
         try await refreshLive()
-        let sequential = game == .mafia || game == .junqi
+        let sequential = game == .mafia || game == .junqi || roundGame
         if sequential && old == last {
           if !live { playing = false }
           return
@@ -572,10 +643,26 @@ struct CouncilNode {
       seek(position + 1, play: true)
     }
   }
+  func watchSummit() {
+    guard route.demo && game == .tiandao else { return }
+    stop()
+    seed = 1
+    run { [self] in
+      let frames = Field.load("summit-1").rows
+      try Task.checkCancellation()
+      guard frames.indices.contains(10) else { throw ArenaError.invalid }
+      demo = frames
+      last = frames.count - 1
+      round.single = false
+      playing = !suspended
+      try await display(10)
+    }
+  }
   func restart() {
     stop()
     token = ""
     moves = ""
+    round.single = false
     seed = Int.random(in: 1...999999)
     frame = Field()
     position = 0

@@ -31,6 +31,8 @@ struct StageButton: View {
 
 struct Theater: View {
   @AppStorage("council.automaticCamera") private var automaticCamera = true
+  @AppStorage("replay.automaticCamera") private var track = true
+  @Environment(\.accessibilityReduceMotion) private var reduce
   let route: StageRoute
   let library: Library
   @Environment(\.dismiss) private var dismiss
@@ -79,6 +81,9 @@ struct Theater: View {
           } else {
             Spacer()
           }
+          if route.demo && !s.practice {
+            Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand)
+          }
           if route.movie == nil {
             ShareLink(
               item: s.game.url(
@@ -105,7 +110,13 @@ struct Theater: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(.black).preferredColorScheme(.dark)
     .arenaDialog(presented: panel != nil || s.error) { dialog }
-    .onAppear { if route.movie == nil { s.begin() } }
+    .onAppear {
+      s.autoCamera = track
+      s.reducedMotion = reduce
+      if route.movie == nil { s.begin() }
+    }
+    .onChange(of: track) { _, value in s.autoCamera = value }
+    .onChange(of: reduce) { _, value in s.reducedMotion = value }
     .onDisappear { s.stop() }
     .onChange(of: phase) { _, v in
       s.suspended = v != .active
@@ -124,14 +135,7 @@ struct Theater: View {
         await s.runCouncilClock()
         return
       }
-      while !Task.isCancelled && s.playing {
-        let interval =
-          s.live && s.position == s.last
-          ? 4
-          : s.game == .tetris ? 0.65 : s.game == .bubble ? 0.85 : 2.4
-        do { try await Task.sleep(for: .seconds(interval / s.speed)) } catch { return }
-        s.tick()
-      }
+      if s.roundGame { await s.runRoundClock() }
     }
   }
   private func pauseForPanel() {
@@ -183,7 +187,8 @@ struct Theater: View {
       ArenaChoices(
         title: tr("选择角色", "Choose character"),
         items: [
-          "deepseek", "grok", "gpt", "gemini", "kimi", "claude", "qwen", "glm", "hy4", "doubao", "mimo",
+          "deepseek", "grok", "gpt", "gemini", "kimi", "claude", "qwen", "glm", "hy4", "doubao",
+          "mimo",
           "solar", "muse", "inkling",
         ],
         selection: actor, label: Hub.label, portrait: { $0 }, close: closePanel
@@ -212,7 +217,7 @@ struct Theater: View {
           }
         }
         if s.game == .tycoon {
-          Artwork(name: "riviera").frame(width: 122, height: 38)
+          Artwork(name: "riviera").frame(maxWidth: 110, maxHeight: 38)
         } else {
           if [.tetris, .starorbit, .bubble].contains(s.game) { GameIcon(game: s.game) }
           Text(s.game.title).font(.headline).lineLimit(1).minimumScaleFactor(0.68)
@@ -223,14 +228,34 @@ struct Theater: View {
             library.launch(s.game, practice: true)
           }
         }
-        if [.mafia, .junqi].contains(s.game) {
-          let failed = s.game == .mafia && s.councilAudio.unavailable
-          StageButton(failed ? "speaker.badge.exclamationmark" :
-            library.sound ? "speaker.wave.2.fill" : "speaker.slash", tr("音效", "Sound")) {
-            if failed { s.councilAudio.stop() } else { s.mute() }
-          }.foregroundStyle(failed ? Color.orange : library.sound ? .ice : .dim)
-            .accessibilityIdentifier("stage-sound")
-            .accessibilityValue(failed ? tr("声音不可用，轻点重试", "Audio unavailable, tap to retry")
+        if !s.practice && s.game != .mafia {
+          StageButton(
+            track ? "video.fill" : "video.slash",
+            track ? tr("切换全景", "Wide view") : tr("开启自动运镜", "Auto camera")
+          ) { track.toggle() }
+          .foregroundStyle(track ? (s.game == .tycoon ? Color.oceanInk : Color.sand) : .dim)
+          .accessibilityIdentifier("stage-camera")
+        }
+        if !s.practice || s.game == .junqi {
+          let failed = s.game == .mafia ? s.councilAudio.unavailable : s.audio.unavailable
+          StageButton(
+            failed
+              ? "speaker.badge.exclamationmark"
+              : library.sound ? "speaker.wave.2.fill" : "speaker.slash", tr("音效", "Sound")
+          ) {
+            if failed {
+              s.councilAudio.stop()
+              s.audio.stop()
+            } else {
+              s.mute()
+            }
+          }.foregroundStyle(
+            failed ? Color.orange : library.sound ? (s.game == .tycoon ? .oceanInk : .ice) : .dim
+          )
+          .accessibilityIdentifier("stage-sound")
+          .accessibilityValue(
+            failed
+              ? tr("声音不可用，轻点重试", "Audio unavailable, tap to retry")
               : library.sound ? tr("开", "On") : tr("关", "Off"))
         }
         if s.game == .mafia {
@@ -253,7 +278,8 @@ struct Theater: View {
           StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) {
             show(.history)
           }.accessibilityIdentifier("stage-history")
-          Button(tr("退出回放", "Exit")) { dismiss() }.font(.caption.bold()).foregroundStyle(.black)
+          Button(tr("退出回放", "Exit")) { dismiss() }.font(.caption.bold()).fixedSize()
+            .foregroundStyle(.black)
             .padding(8)
             .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
         }
@@ -270,6 +296,7 @@ struct Theater: View {
       case .tycoon: BayView(s: s)
       case .tetris: BlocksView(s: s)
       case .sanguo: SignalFires(s: s)
+      case .mystery: MysteryReplay(s: s)
       case .tank: EmptyView()
       }
       if !s.practice && !wideFlags { Scrubber(s: s, tint: tint, speed: speedButton) }
@@ -327,13 +354,14 @@ struct Scrubber: View {
           if s.playing {
             s.playing = false
           } else if s.position == s.last && !s.live && (s.game != .mafia || s.director.complete)
-            && (s.game != .junqi || s.flagsStage.complete)
+            && (s.game != .junqi || s.flagsStage.complete) && (!s.roundGame || s.round.complete)
           {
             s.seek(0, play: true)
           } else {
             if s.game == .junqi && s.position == 0 && s.flagsStage.complete && !s.live {
               s.flagsStage.skipTour()
             }
+            s.round.single = false
             s.playing = true
           }
         } label: {
@@ -344,7 +372,7 @@ struct Scrubber: View {
         }.accessibilityLabel(s.playing ? tr("暂停", "Pause") : tr("播放", "Play"))
           .accessibilityIdentifier("stage-play")
         StageButton("chevron.right", tr("下一步", "Next")) { s.stepForward() }.disabled(
-          s.position == s.last
+          s.position == s.last || s.busy
         )
         .accessibilityIdentifier("stage-next")
         StageButton("forward.end", tr("最新", "Latest")) { s.seek(s.last, play: s.live) }
@@ -352,7 +380,7 @@ struct Scrubber: View {
         speed
       }
     }.padding(.horizontal, 12).padding(.bottom, 4).foregroundStyle(.white)
-      .background(.black.opacity(0.25))
+      .background(s.game == .tycoon ? Color.oceanInk : .black.opacity(0.25))
   }
 }
 

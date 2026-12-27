@@ -6,6 +6,7 @@ import SwiftUI
   let library: Library
   private(set) var match: Match
   private(set) var frame: Frame?
+  private(set) var hit: Event?
   private(set) var playing = false
   private(set) var following = false
   private(set) var loading = false
@@ -35,6 +36,7 @@ import SwiftUI
   }
 
   func begin() {
+    scene.onHit = { [weak self] event in self?.hit = event }
     load(start.turn, play: !start.paused && (start.turn < match.latest || following), moving: false)
   }
 
@@ -54,6 +56,7 @@ import SwiftUI
         guard let self, !Task.isCancelled, current == self.generation else { return }
         self.loading = false
         self.frame = value
+        self.hit = moving ? nil : value.kills.first
         if !value.kills.isEmpty { self.killTurns.insert(n) }
         self.library.save(m, turn: n)
         self.finishedTurn = !moving

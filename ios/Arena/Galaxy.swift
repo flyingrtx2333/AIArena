@@ -50,6 +50,15 @@ struct GalaxyView: View {
                 x: w / 2 + (x * cos(a) - z * sin(a)) * unit,
                 y: h / 2 + ((x * sin(a) + z * cos(a)) * cos(b) - p[1].double * sin(b)) * unit)
             }
+            let action = s.round.events
+            let focus = ["battle", "claim", "anomaly", "move", "war", "ally", "treaty", "build"]
+              .compactMap { kind in action.first(where: { $0["kind"].text == kind }) }.first
+            let index = focus?["at"].exists == true ? focus?["at"].int ?? -1 : -1
+            let target =
+              points.indices.contains(index) ? points[index] : CGPoint(x: w / 2, y: h / 2)
+            let push =
+              s.directed && points.indices.contains(index) && zoom == 1 && scale == 1
+                && drag == .zero && picked == nil ? sin(ramp(s.progress, 0.02, 0.99) * .pi) : 0
             ZStack {
               Image(uiImage: UIImage(named: "spiral.webp") ?? UIImage()).resizable().frame(
                 width: unit * radius * 3.3, height: unit * radius * 3.3
@@ -59,7 +68,26 @@ struct GalaxyView: View {
               )
               .position(x: w / 2, y: h / 2)
               chart(points, unit)
-            }.frame(width: w, height: h).clipped().contentShape(Rectangle())
+              FleetAction(events: action, points: points, t: s.progress)
+            }.frame(width: w, height: h)
+              .scaleEffect(
+                1 + push * 0.56, anchor: UnitPoint(x: target.x / max(1, w), y: target.y / max(1, h))
+              )
+              .offset(x: (w / 2 - target.x) * push, y: (h / 2 - target.y) * push)
+              .frame(width: w, height: h).clipped().contentShape(Rectangle())
+              .overlay(alignment: .top) {
+                if let focus, s.progress > 0.12, s.progress < 1 {
+                  let beforeImpact = focus["kind"].text == "battle" && s.progress < 0.65
+                  let caption =
+                    beforeImpact
+                    ? focus["participants"].strings.map(s.name).joined(separator: "  ×  ")
+                    : focus["text"].text
+                  Text(caption).font(.caption.bold()).padding(9).background(
+                    .black.opacity(0.76), in: Capsule()
+                  )
+                  .padding(8).allowsHitTesting(false)
+                }
+              }
               .gesture(
                 DragGesture(minimumDistance: 4).updating($drag) { v, d, _ in d = v.translation }
                   .onEnded { v in
@@ -72,7 +100,10 @@ struct GalaxyView: View {
                 }
               )
               .onTapGesture { p in
-                let distances = points.map { hypot(p.x - $0.x, p.y - $0.y) }
+                let actual = target.toward(
+                  p.shifted((target.x - w / 2) * push, (target.y - h / 2) * push),
+                  1 / (1 + push * 0.56))
+                let distances = points.map { hypot(actual.x - $0.x, actual.y - $0.y) }
                 if let d = distances.min(), d < 34 {
                   picked = distances.firstIndex(of: d)
                   s.playing = false
@@ -120,12 +151,14 @@ struct GalaxyView: View {
   }
   func chart(_ points: [CGPoint], _ k: CGFloat) -> some View {
     let systems = stars
-    let fleet = ships
+    let fleet = s.progress < 0.48 && s.round.before.exists ? s.round.before["ships"].rows : ships
     return Canvas { ctx, _ in
       for i in points.indices {
         let p = points[i]
         let star = systems[i]
-        let owner = star["owner"].text
+        let owner =
+          s.progress < 0.73 && s.round.before.exists
+          ? s.round.before["stars"][i]["owner"].text : star["owner"].text
         if !owner.isEmpty {
           let r = k * 2.65
           let area = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
@@ -150,7 +183,9 @@ struct GalaxyView: View {
       for i in points.indices {
         let p = points[i]
         let star = systems[i]
-        let owner = star["owner"].text
+        let owner =
+          s.progress < 0.73 && s.round.before.exists
+          ? s.round.before["stars"][i]["owner"].text : star["owner"].text
         let color: Color = i == 0 ? .sand : owner.isEmpty ? .white : .seat(owner)
         let r: CGFloat = i == 0 || picked == i ? 6 : 2.5
         let disc = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))

@@ -120,7 +120,12 @@ struct Artwork: View {
 struct GameIcon: View {
   let game: Game
   var body: some View {
-    Artwork(name: "icon-" + game.id, ext: "png").frame(width: 23, height: 23)
+    if game == .mystery {
+      Image(systemName: "magnifyingglass.circle.fill").foregroundStyle(Color.sand).frame(
+        width: 23, height: 23)
+    } else {
+      Artwork(name: "icon-" + game.id, ext: "png").frame(width: 23, height: 23)
+    }
   }
 }
 
@@ -184,7 +189,7 @@ struct GameStage: View {
     if position > 0 { return tr("继续观看", "Resume") }
     if let row, library.completed(row) { return tr("重新观看", "Watch again") }
     if row != nil { return tr("观看回放", "Watch replay") }
-    if game == .tiandao { return tr("观看演示", "Watch demo") }
+    if game == .tiandao || game == .mystery { return tr("观看演示", "Watch demo") }
     return tr("进入游戏", "Enter game")
   }
   private var state: String {
@@ -196,7 +201,7 @@ struct GameStage: View {
       }
       return tr("完赛 #\(row.id)", "Match #\(row.id)")
     }
-    return game == .tiandao ? tr("演示", "Demo") : tr("可试玩", "Practice")
+    return game == .tiandao || game == .mystery ? tr("演示", "Demo") : tr("可试玩", "Practice")
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -239,6 +244,10 @@ struct GameStage: View {
         Button(action: showRanks) {
           Text(tr("查看战绩", "Stats")).frame(minHeight: 44)
         }.accessibilityIdentifier("game-ranks")
+        if game == .sanguo && row == nil && !live {
+          Button(tr("观看演示", "Demo")) { library.launch(.sanguo) }.accessibilityIdentifier(
+            "demo-sanguo")
+        }
         if game.practice && (row != nil || live) {
           Button {
             library.launch(game, practice: true)

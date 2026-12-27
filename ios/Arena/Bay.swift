@@ -5,6 +5,7 @@ struct BayView: View {
   @State private var rolled = false
   @State private var focus: Int?
   @State private var zoom = false
+  @State private var night = false
   @State private var pan = CGSize.zero
   @GestureState private var drag = CGSize.zero
   private static let points = Field.load("scenery")["harbor"].rows.map {
@@ -132,13 +133,40 @@ struct BayView: View {
       let p = Self.points.indices.contains(i) ? Self.points[i] : .zero
       return CGPoint(x: w * p.x, y: h * p.y)
     }
+    let move = BayJourney(
+      event: s.round.events.first ?? Field(), previous: s.round.before, size: board.count,
+      time: s.progress)
+    let center = move.position(position)
+    let push =
+      s.directed && !zoom && !move.path.isEmpty ? 0.45 * sin(ramp(move.t, 0.1, 1) * .pi) : 0
     return ZStack {
       Image(uiImage: UIImage(named: "harbor.webp") ?? UIImage()).resizable().scaledToFill().frame(
         width: w, height: h
       ).clipped()
+      if night {
+        Color.indigo.opacity(0.44).allowsHitTesting(false)
+        Canvas { ctx, _ in
+          for i in board.indices where i % 2 == 0 {
+            ctx.halo(position(i), k * 0.65, Color.yellow.opacity(0.6))
+          }
+        }.allowsHitTesting(false)
+      }
+      if !move.path.isEmpty && move.t < 1 {
+        Canvas { ctx, _ in
+          for i in 1..<move.path.count {
+            let a = position(move.path[i - 1])
+            let b = position(move.path[i])
+            ctx.ray(a, b, .white.opacity(0.86), 5)
+            ctx.ray(a, b, Double(i) <= move.progress ? .orange : .oceanInk, 2)
+          }
+          ctx.burst(position(move.event["pos"].int), .yellow, radius: k * 1.8, time: move.arrival)
+        }.allowsHitTesting(false)
+      }
       ForEach(board.indices, id: \.self) { i in
         let lot = board[i]
-        let owner = lot["owner"].text
+        let owner =
+          move.t < 0.68 && s.round.before.exists
+          ? s.round.before["board"][i]["owner"].text : lot["owner"].text
         let tone: Color = owner.isEmpty ? .clear : Color.seat(owner).opacity(0.55)
         let dim = k * (i < 9 ? 0.85 : i < 28 ? 0.93 : 0.81)
         Button {
@@ -165,14 +193,23 @@ struct BayView: View {
       }
       ForEach(Array(s.seats.enumerated()), id: \.element) { i, seat in
         let p = players[seat]
-        let pt = position(p["pos"].int)
+        let pt = seat == move.seat && !move.path.isEmpty ? center : position(p["pos"].int)
         let overlap = s.seats.filter { players[$0]["pos"].int == p["pos"].int }.count > 1
-        Chibi(model: s.model(seat), pose: p["alive"].flag ? 0 : 5)
-          .frame(width: k * 0.72, height: v * 1.12).shadow(color: .white, radius: 3)
-          .position(x: pt.x + (overlap ? CGFloat(i) * k * 0.52 : 0), y: pt.y - v * 0.77)
-          .animation(.easeInOut(duration: 0.38), value: p["pos"].int).allowsHitTesting(false)
+        Chibi(
+          model: s.model(seat),
+          pose: !p["alive"].flag
+            ? 5
+            : seat == move.seat && move.t > 0.68 && move.t < 1
+              ? (move.event["fee"].int > 0 ? 4 : 2) : 0
+        )
+        .frame(width: k * 0.72, height: v * 1.12).shadow(color: .white, radius: 3)
+        .position(x: pt.x + (overlap ? CGFloat(i) * k * 0.52 : 0), y: pt.y - v * 0.77)
+        .animation(s.practice ? .easeInOut(duration: 0.38) : nil, value: p["pos"].int)
+        .allowsHitTesting(false)
       }
-    }.frame(width: w, height: h).scaleEffect(zoom ? 1.85 : 1)
+    }.frame(width: w, height: h)
+      .scaleEffect(1 + push, anchor: UnitPoint(x: center.x / max(w, 1), y: center.y / max(h, 1)))
+      .scaleEffect(zoom ? 1.85 : 1)
       .offset(
         x: zoom ? min(w * 0.42, max(-w * 0.42, pan.width + drag.width)) : 0,
         y: zoom ? min(h * 0.42, max(-h * 0.42, pan.height + drag.height)) : 0
@@ -183,6 +220,15 @@ struct BayView: View {
           pan.height = min(h * 0.42, max(-h * 0.42, pan.height + v.translation.height))
         }, including: zoom ? .all : .subviews
       )
+      .overlay { BaySettlement(s: s, journey: move).allowsHitTesting(false) }
+      .overlay(alignment: .topLeading) {
+        Button {
+          night.toggle()
+        } label: {
+          Image(systemName: night ? "sun.max.fill" : "moon.stars.fill").frame(width: 34, height: 34)
+            .background(.white, in: Circle())
+        }.accessibilityLabel(tr("切换昼夜", "Toggle lighting")).padding(8)
+      }
       .overlay(alignment: .topTrailing) {
         Button {
           withAnimation {

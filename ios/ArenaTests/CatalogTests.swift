@@ -41,12 +41,12 @@ final class CatalogTests: XCTestCase {
   }
 
   @MainActor func testPublicCatalogAndArtwork() throws {
-    XCTAssertEqual(Game.allCases.count, 9)
+    XCTAssertEqual(Game.allCases.count, 10)
     XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .sanguo])
     for g in Game.allCases {
       XCTAssertEqual(Game.from(g.url()), g)
       XCTAssertNotNil(UIImage(named: "stage-" + g.id + ".webp"))
-      XCTAssertNotNil(UIImage(named: "icon-" + g.id + ".png"))
+      if g != .mystery { XCTAssertNotNil(UIImage(named: "icon-" + g.id + ".png")) }
     }
     XCTAssertEqual(Hub.initial.films.filter(\.supported).count, 3)
     for path in [

@@ -184,9 +184,13 @@ struct SignalFires: View {
         Button(tr("换将开局", "Choose a new general")) { selecting = true }
           .buttonStyle(.bordered).padding(.top, 6)
       }
+      if !s.practice { GeneralDuel(s: s) }
       SignalTable(
-        state: s.state, me: s.practice ? "A" : "", moves: s.choices,
-        label: { s.practice ? ($0 == "A" ? tr("我", "Me") : "AI") : s.name($0) },
+        state: !s.practice && s.progress < 0.48 && s.round.before.exists ? s.round.before : s.state,
+        me: s.practice ? "A" : "", moves: s.choices,
+        label: {
+          s.practice ? ($0 == "A" ? tr("我", "Me") : "AI") : s.match == nil ? $0 : s.name($0)
+        },
         choose: s.playCard
       ).disabled(s.busy).padding(.horizontal, 8)
     }.sheet(isPresented: $selecting) {
