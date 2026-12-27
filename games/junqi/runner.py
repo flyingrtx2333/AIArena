@@ -6,6 +6,7 @@ from pathlib import Path
 
 from games.arcade import ArcadeManager
 from games.junqi import ai, deployment, engine
+from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
 from provider import ROOT
 
@@ -148,9 +149,13 @@ class JunqiManager(ArcadeManager):
         move, report, plan = actions[seat]
         nxt, events = engine.step(state, {seat: move})
         engine.remember(nxt, seat, plan)
+        if nxt["result"] and report.get("model") == "local":
+            report = dict(report, quip=closing_line(nxt, seat))
+            report.pop("to", None)
+            report.pop("reply_to", None)
         if report.get("quip"):
             # Deduplication across the rolling 16-move log, never added to model input.
-            nxt["_quips"] = [*state.get("_quips", [])[-31:], report["quip"]]
+            nxt["_quips"] = [*state.get("_quips", []), report["quip"]]
         nxt["players"][seat]["report"] = report
         nxt["log"][0]["report"] = report
         return nxt, events
@@ -189,6 +194,20 @@ class JunqiManager(ArcadeManager):
                 )
         return data
 
+    def _chat(self, mid, turn):
+        # The board keeps only 16 moves. Read landed speech from this replay
+        # prefix alone, never from provider calls or the players' private plans.
+        return self.db.execute(
+            """SELECT turn, json_extract(events, '$[0].seat'),
+                      json_extract(events, '$[0].report.model'),
+                      json_extract(events, '$[0].report.quip'),
+                      json_extract(events, '$[0].report.to'),
+                      json_extract(events, '$[0].report.reply_to')
+               FROM frames WHERE match_id=? AND turn BETWEEN 1 AND ?
+               AND json_type(events, '$[0].report.quip')='text' ORDER BY turn""",
+            (mid, turn),
+        ).fetchall()
+
     def frame(self, mid, turn):
         # Apply the same names to old replays without rewriting stored frames.
         with self.lock:
@@ -200,10 +219,23 @@ class JunqiManager(ArcadeManager):
                 st.pop("pending", None)
                 st.pop("seed", None)
             frame["state"] = st = engine.public_state(st)
+            chat = self._chat(mid, turn)
         for seat, player in st["players"].items():
             if report := player.get("report"):
                 models[seat] = report["model"]
         speak = dialogue(models)
+        frame["chat"] = [
+            {
+                "turn": t,
+                "seat": s,
+                "model": model,
+                "quip": speak(line),
+                "to": target,
+                "reply_to": parent,
+            }
+            for t, s, model, line, target, parent in chat
+            if line
+        ]
         for plan in st.get("plans", {}).values():
             for topic, text in plan.items():
                 plan[topic] = speak(text)

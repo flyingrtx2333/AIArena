@@ -123,7 +123,9 @@ const layer = () => {
   const topic = review || tour()
   return !human && opening && (topic === 'force' || topic === 'mines') ? topic : ''
 }
-let showMoves = false
+const tabs = ['insights', 'moves', 'chat']
+let panel = new URLSearchParams(location.search).has('chat') ? 'chat' : 'insights'
+let chatRows = []
 let replayPlayers = null
 let canLogin = false
 const stage = createCast($('roster'), render)
@@ -212,6 +214,26 @@ function player(s) {
   const role = human ? { A: '我方', B: '敌方', C: '盟友', D: '敌方' }[s] : local ? '本地' : ''
   return { s, id, label, role, local: local && (!human || s !== 'A') }
 }
+function renderChat() {
+  const list = $('table-chat')
+  const opened = list.hidden
+  list.hidden = false
+  const changed = list.dataset.match !== String(current.id)
+  if (!opened && !changed && st.turn === +list.dataset.step) return
+  const follow =
+    opened || changed || st.turn < +list.dataset.step || list.scrollHeight - list.scrollTop - list.clientHeight < 30
+  list.dataset.match = current.id
+  list.dataset.step = st.turn
+  list.innerHTML = chatRows.map(({ seat, model, quip, turn, to, reply_to }) => {
+    const label = !model || model === 'local' ? actorName(identity(seat, 'local')) : modelName(model)
+    return `<button data-side="${esc(seat)}" data-turn="${turn}" aria-current="${turn === st.turn}"
+      class="${reply_to ? 'reply' : ''}" title="查看第 ${turn} 步">
+      <b>${names[seat]}</b><strong>${esc(label)}</strong>
+      <small>${names[to] ? '→ ' + phaseName(to) : ''}</small><time>#${turn}</time>
+      <span>${esc(quip)}</span></button>`
+  }).join('') || '<p>还没人开口</p>'
+  if (follow) list.scrollTop = list.scrollHeight
+}
 let logMarkup = ''
 const legend = `<div class="legend">
   <p><i class="walk"></i>可行军</p><p><i class="attack"></i>可进攻</p>
@@ -259,14 +281,16 @@ function render() {
   $('tactics').setAttribute('aria-pressed', !!topic)
   $('leave-plan').hidden = !topic
   $('leave-plan').textContent = topic && tour() ? (status.spectator && following ? '收起' : '跳过') : '返回'
-  $('rail-list').hidden = human || (showMoves && !topic)
-  $('insights').setAttribute('aria-pressed', !showMoves && !topic)
-  $('moves').setAttribute('aria-pressed', showMoves && !topic)
+  $('rail-list').hidden = human || (panel !== 'insights' && !topic)
+  for (const tab of tabs) $(tab).setAttribute('aria-pressed', panel === tab && !topic)
+  $('chat').hidden = !!topic
+  if (human || replayPlayers || topic || panel !== 'chat') $('table-chat').hidden = true
+  else renderChat()
   if (!human && !replayPlayers)
     rail.render(topic ? opening : st, status, current, following && !topic, replayOpening ? null : opening)
   $('playback').hidden = human
   $('setup').hidden = $('formation').hidden = !setup
-  $('dispatch').hidden = setup || (!human && (!showMoves || !!topic))
+  $('dispatch').hidden = setup || (!human && (panel !== 'moves' || !!topic))
   $('fast').textContent = speed + '×'
   $('play').hidden = !human || setup
   $('last').disabled = !last
@@ -499,7 +523,7 @@ $('tactics').onclick = () =>
     if (layer()) return
     if (playing) stop()
     if (!opening) opening = (await api('frame?id=' + current.id + '&turn=0')).state
-    showMoves = false
+    panel = 'insights'
     review = 'mines'
     phases.clear()
     render()
@@ -513,15 +537,16 @@ $('leave-plan').onclick = () =>
     closeReview()
     render()
   })
-$('insights').onclick = () => {
-  closeReview()
-  showMoves = false
-  render()
+for (const tab of tabs) {
+  $(tab).onclick = () => {
+    closeReview()
+    panel = tab
+    render()
+  }
 }
-$('moves').onclick = () => {
-  closeReview()
-  showMoves = true
-  render()
+$('table-chat').onclick = (event) => {
+  const row = event.target.closest('button[data-turn]')
+  if (row) seek(+row.dataset.turn)
 }
 $('btn-login').onclick = () => location.assign(localPath('/?login=junqi'))
 $('start').onclick = () =>
@@ -723,7 +748,7 @@ async function sync() {
   replayPlayers = current.roomSeats ? roomPlayers(current.roomSeats) : null
   if (replayPlayers) {
     status.ownerView = false
-    showMoves = true
+    panel = 'moves'
   }
 }
 let previousId, wasRunning
@@ -750,6 +775,7 @@ async function show(turn, animate = false) {
   selected = null
   legal = {}
   st = frame.state
+  chatRows = frame.chat ?? st.log.filter((e) => e.report?.quip).reverse().map((e) => e.report)
   previousId = current.id
   wasRunning = status.running || status.busy
   render()
@@ -776,7 +802,7 @@ async function control(action, body = {}) {
   await api('control', { action, ...body })
   if (action === 'new') {
     $('perspective').value = ''
-    showMoves = false
+    panel = 'insights'
   }
   if (action === 'speed') {
     await sync()
@@ -882,7 +908,7 @@ $('toggle').onclick = async () => {
 $('watch').onclick = () => {
   if (table.data || replayId !== null) return location.assign(localPath('/games/junqi'))
   if (human) {
-    showMoves = false
+    panel = 'insights'
     guard(watch)
   }
 }

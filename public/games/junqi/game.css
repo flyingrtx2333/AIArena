@@ -2095,6 +2095,65 @@ body[data-mode='watch'] #hint {
   color: var(--gold);
   border-color: currentColor;
 }
+#table-chat {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+#table-chat p {
+  text-align: center;
+  color: var(--secondary);
+  margin-top: 2em;
+  font-size: 14px;
+}
+#table-chat button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 22px minmax(0, max-content) 1fr auto;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+  font-size: 13px;
+}
+#table-chat button + button:not(.reply) {
+  border-top: 1px solid var(--rule);
+}
+#table-chat button:hover {
+  background: var(--hover);
+}
+#table-chat button[aria-current='true'] {
+  box-shadow: inset 3px 0 var(--tint);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--tint) 18%, transparent), transparent);
+}
+#table-chat b {
+  color: var(--tint);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--tint) 17%, transparent);
+  text-align: center;
+  line-height: 22px;
+}
+#table-chat strong {
+  color: var(--tint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#table-chat small,
+#table-chat time {
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--secondary);
+}
+#table-chat span {
+  grid-column: 2 / -1;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.45;
+}
 #rail-list {
   display: grid;
   grid-template-rows: repeat(4, minmax(0, 1fr));
@@ -2414,6 +2473,10 @@ body[data-mode='watch'] #log {
   body[data-mode='watch'] #dispatch {
     max-height: 260px;
   }
+  #table-chat {
+    flex: none;
+    height: clamp(130px, var(--stage) - var(--size) - 73px, 268px);
+  }
   #playback {
     position: sticky;
     bottom: 0;
@@ -2653,6 +2716,9 @@ body[data-mode='watch'] #log {
   body[data-mode='watch'] aside {
     height: var(--size);
     overflow: auto;
+  }
+  #table-chat {
+    flex: 1;
   }
   #rail-list {
     display: block;

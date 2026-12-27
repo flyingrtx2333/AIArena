@@ -6,6 +6,7 @@ from difflib import SequenceMatcher
 from random import Random
 
 from games.junqi import engine as g
+from games.junqi.heckles import CALLBACKS, EXCHANGES, FOLLOW
 from games.junqi.tactics import possible
 
 # Local players speak from this pool. Cloud players write their own line in the
@@ -99,6 +100,27 @@ LINES = {
     ),
     "quiet": ("咱几个搁这儿散步呢？", "都这么客气啊？", "谁先动手谁请客，行不？"),
     "start": ("你们谁先来试试？", "先说好，输了别怪搭档。", "都布好了？我可要当真了。"),
+    "peanut": (
+        "哈哈，你俩还挺配。",
+        "我看棋没乐，听你俩乐了。",
+        "别光动嘴，倒是碰一下啊。",
+        "我瓜子都拿出来了，继续。",
+    ),
+    "finish": (
+        "就你看热闹不嫌事大。",
+        "得了，这桌没一个正经的。",
+        "你倒是劝架啊，怎么还拱火？",
+    ),
+    "back_up": (
+        "对家别理他，有本事让他再来。",
+        "欺负我对家？问过我没？",
+        "你先别乐，我可还在呢。",
+    ),
+    "heckle": (
+        "对家，咱能先赢了再吹吗？",
+        "自己人，求你少说两句。",
+        "你这么能吹，咋没把他吹走？",
+    ),
 }
 
 # Army slang is allowed only as a question about a surviving opponent.
@@ -118,14 +140,19 @@ class Moment:
     context: str
     guesses: tuple = ()
     reply_to: int = 0
+    rejoinder: str = ""
 
     def lines(self):
         if self.guesses:
             return ("？".join(self.guesses[:2]) + "？", *LINES[self.kind])
-        return LINES[self.kind]
+        if self.rejoinder:
+            return (self.rejoinder,)
+        return tuple(row[0] for row in EXCHANGES.get(self.kind, ())) + LINES.get(
+            self.kind, ()
+        )
 
     def cue(self, view):
-        if self.reply_to:
+        if self.reply_to or self.kind in EXCHANGES:
             # The actual question is the anchor. A second example tends to
             # drown out the speaker's personality on small models.
             return self.context
@@ -176,10 +203,15 @@ def _loss(view, event, later, rival, name):
 def _reply(last, partner, speak):
     report, author = last["report"], last["seat"]
     line = report["quip"]
-    intent = "抓住他话里一个词回嘴，别另起话题"
+    intent = "抓住他原话里的破绽怼回去，越短越损，别讲道理"
     if author == partner:
-        kind, intent = "help", "接住搭档的话，别许诺做不到的事"
-    elif re.search(r"多大|那么大|什么|啥|[0-9]|猜|套话|动一|走一步|不动|稳吃", line):
+        if re.search("在[？?]|观战|一伙|网吧|挂机|掉线|睡着", line):
+            kind, intent = "heckle", "对家嫌你没帮忙，吐槽他送太快或假装自动回复"
+        else:
+            kind, intent = "help", "对家急了，安抚或嘴硬两句，别许诺做不到的事"
+    elif re.search(
+        r"多大|那么大|那是啥|什么东西|[0-9]|猜|套话|动一|走一步|不动|稳吃", line
+    ):
         kind = "dodge"
         intent = "他想套你话，逗他再试、装傻或反问他心不心疼。别报数字或证实身份"
     elif "心疼" in line:
@@ -199,7 +231,117 @@ def _reply(last, partner, speak):
         author,
         f"{speak(author)}刚对你说「{line}」，{intent}",
         reply_to=last["turn"],
+        rejoinder=FOLLOW.get((line,), ""),
     )
+
+
+def _join(view, speak, last, partner):
+    """A third or fourth seat can pile on, once each, in actual turn order."""
+    seat = view["active"]
+    events = {e["turn"]: e for e in view["log"]}
+    chain = [last]
+    while parent := chain[-1]["report"].get("reply_to"):
+        previous = events.get(parent)
+        if not previous or parent >= chain[-1]["turn"] or len(chain) >= 4:
+            return None
+        target = chain[-1]["report"].get("to")
+        if not previous.get("report", {}).get("quip") or previous["seat"] != target:
+            return None
+        chain.append(previous)
+    if len(chain) >= 4 or any(e["seat"] == seat for e in chain):
+        return None
+    chain.reverse()
+    lines = tuple(e["report"]["quip"] for e in chain)
+    rejoinder = FOLLOW.get(lines, "")
+    # Let a plain answer end the exchange. Heckle a dare, laugh or question.
+    if not rejoinder and (
+        re.search("求救|救我|撑住|救命|看我家|救一下", lines[0])
+        or not re.search(
+            "哈|嘿|[？?]|嘴硬|有种|吹|菜|不服|再来|再送|别跑|敢不敢", lines[-1]
+        )
+    ):
+        return None
+    author = last["seat"]
+    if len(lines) == 3:
+        kind, intent = "finish", "大家都插嘴了，接最后一句补个包袱，收尾"
+    elif author == partner:
+        kind, intent = "heckle", "你对家刚回嘴，用他的话拆他的台"
+    elif chain[0]["seat"] == partner:
+        kind, intent = "back_up", "你对家被怼，替他顶回去或笑他嘴硬"
+    else:
+        kind, intent = "peanut", "对面两家在斗嘴，插一句拱火"
+    quotes = "，".join(f"{speak(e['seat'])}说「{e['report']['quip']}」" for e in chain)
+    return Moment(
+        kind, author, f"{quotes}。{intent}", reply_to=last["turn"], rejoinder=rejoinder
+    )
+
+
+def _payback(view, recent, speak):
+    """Only cash in a taunt after a real reversal between those two seats."""
+    seat, log = view["active"], view["log"]
+    for e in recent:
+        if not e["enemy"] or e["outcome"] not in ("失利", "攻克"):
+            continue
+        winner, loser = e["seat"], e["enemy"]
+        if e["outcome"] == "失利":
+            winner, loser = loser, winner
+        if winner != seat or not view["players"][loser]["alive"]:
+            continue
+        for event in log[log.index(e) : 12]:
+            report = event.get("report", {})
+            line = report.get("quip", "")
+            if (
+                event["seat"] == seat
+                and report.get("to") == loser
+                and not report.get("reply_to")
+            ):
+                # Already called this opponent out since the boast.
+                break
+            if (
+                event["seat"] == loser
+                and report.get("to") == seat
+                and re.search(
+                    "菜|送|怂|随便|就这|有种|再来|再碰|有本事|不敢|别跑|刷分|学费|包邮|敢不敢|让你|牛|高手啊",
+                    line,
+                )
+            ):
+                rival = speak(loser)
+                callback = next(
+                    (row[0] for word, row in CALLBACKS.items() if word in line), ""
+                )
+                return Moment(
+                    "payback",
+                    loser,
+                    f"{rival}刚说「{line}」，结果你吃了他的子。拿原话损他，别编新战果",
+                    rejoinder=callback,
+                )
+    return None
+
+
+def _pressure(view, partner, recent):
+    seat, log = view["active"], view["log"]
+    attacks = [e for e in log[:8] if e["enemy"] == seat]
+    if not attacks or attacks[0] not in recent:
+        return None
+    rival = attacks[0]["seat"]
+    if not view["players"][rival]["alive"]:
+        return None
+    if not view["players"][partner]["alive"]:
+        if sum(p["alive"] for p in view["players"].values()) == 3:
+            return Moment(
+                "solo", rival, "一打二，嘴上偏不服，放狠话说他们要是翻车就丢人了"
+            )
+        return None
+    if len({e["seat"] for e in attacks}) == 2:
+        return Moment("double", rival, "两家都在打你，骂他们就知道摇人，激他单挑")
+    support = [e for e in log[:10] if e["seat"] == partner]
+    if len(support) >= 2 and not any(e["enemy"] for e in support):
+        return Moment(
+            "ping",
+            partner,
+            "你挨打，对家连着几手没出击。损他是不是网费到点了、掉线了或买了观战票",
+        )
+    return None
 
 
 def conversation(view, speak, position=None):
@@ -210,39 +352,53 @@ def conversation(view, speak, position=None):
     partner = next(s for s in g.team(seat) if s != seat)
     together = view["players"][partner]["alive"]
     spoken = [e for e in log if e.get("report", {}).get("quip")]
-    # Give the addressee one chance to reply, even when two other armies
-    # move in between. No third automated rejoinder or cross-table replies.
+    recent = []
+    for e in log[:4]:
+        recent.append(e)
+        if e["seat"] == seat:
+            break
     last = spoken[0] if spoken else None
+    if any(partner in e.get("out", {}) for e in recent):
+        if (
+            last
+            and last in recent
+            and last["seat"] == partner
+            and last["report"].get("to") == seat
+        ):
+            return Moment("late", "", "搭档刚喊你就出局了，自责没赶上")
+        return Moment("alone", "", "队友刚出局，突然只剩你，慌了")
+    for e in recent:
+        if e["seat"] == seat and e["outcome"] == "夺旗":
+            return Moment("flag", "", f"刚夺了{speak(e['enemy'])}的旗，惊喜或松口气")
+    # Deal with a fresh reversal before continuing a stale argument.
+    spoke = any(e.get("report", {}).get("quip") and e["seat"] == seat for e in recent)
+    if not spoke and (revenge := _payback(view, recent, speak)):
+        return revenge
     if last and last in log[:4]:
         report = last["report"]
-        if report.get("to") != seat or report.get("reply_to"):
-            return None
         if any(e["seat"] == seat for e in log[: log.index(last)]):
             return None
         if not view["players"][last["seat"]]["alive"]:
-            if last["seat"] == partner:
-                return Moment("late", "", "搭档刚求救就出局了，自责没赶上")
+            return None
+        if report.get("reply_to"):
+            return _join(view, speak, last, partner)
+        if report.get("to") != seat:
             return None
         return _reply(last, partner, speak)
     if any(e["seat"] == seat for e in spoken if e in log[:7]):
         return None
 
     # Do not react twice to the same contact after an army is eliminated.
-    recent = []
-    for e in log[:4]:
-        recent.append(e)
-        if e["seat"] == seat:
-            break
     if any(seat in e["reveal"] for e in recent):
         if together:
             return Moment("sos", partner, f"你刚亮旗，赶紧跟{speak(partner)}求救")
         return Moment("exposed", "", "刚亮旗还孤军奋战，嘴硬一下")
-    if any(partner in e.get("out", {}) for e in recent):
-        return Moment("alone", "", "队友刚出局，突然只剩你，慌了")
     if position and position.intruders and together:
         return Moment(
             "sos", partner, f"敌人已经贴着你的军旗，向{speak(partner)}紧急求救"
         )
+    if pressure := _pressure(view, partner, recent):
+        return pressure
     for j, e in enumerate(recent):
         if not e["enemy"]:
             continue
@@ -257,11 +413,11 @@ def conversation(view, speak, position=None):
         attacking = e["seat"] == seat
         rival = e["enemy"] if attacking else e["seat"]
         name = speak(rival)
-        if e["outcome"] == "夺旗":
-            return Moment("flag", "", f"刚夺了{name}的旗，惊喜或松口气")
         if e["outcome"] == "同归于尽":
             return Moment(
-                "trade", rival, f"刚跟{name}碰了个同归于尽，试探他心不心疼或自嘲"
+                "trade",
+                rival,
+                f"刚跟{name}同归于尽，试探他心不心疼，或只甩一个问号诈他",
             )
         if attacking == (e["outcome"] == "失利"):
             return _loss(view, e, recent[:j], rival, name)
@@ -271,8 +427,12 @@ def conversation(view, speak, position=None):
                 and e["path"][-1] in g.ROAD[view["board"].index(seat + "旗")]
             ):
                 return Moment("relief", "", "刚在旗旁挡住进攻，吓出一身冷汗")
-            return Moment("block", rival, f"刚挡下{name}，笑他太心急")
-        return Moment("won", rival, f"刚吃了{name}一子，故作惊讶")
+            return Moment(
+                "block", rival, f"刚挡下{name}，嘲讽他专挑硬的撞，或问他撞疼没"
+            )
+        return Moment(
+            "won", rival, f"刚吃了{name}一子，嘲讽他送子包邮、给你刷分或劝他退学费"
+        )
     if view["turn"] == 3:
         return Moment("start", "", "开局，逗桌上其他人一句")
     if last and last in log[:9]:
@@ -280,6 +440,14 @@ def conversation(view, speak, position=None):
     for e in recent:
         if e["seat"] not in g.team(seat) and e.get("path"):
             dst = e["path"][-1]
+            if (
+                dst in g.CAMPS
+                and view["board"][dst].startswith(e["seat"])
+                and view["quiet"] >= 4
+            ):
+                return Moment(
+                    "camp", e["seat"], "对手缩进行营，损他胆小，激他出来碰一碰"
+                )
             if (
                 dst // 30 == g.SEATS.index(seat)
                 and dst % 30 >= 15
@@ -289,8 +457,32 @@ def conversation(view, speak, position=None):
                     "rush", e["seat"], f"{speak(e['seat'])}闯进你后排了，质问他来干嘛"
                 )
     if view["quiet"] >= 10:
+        if rival := next(
+            (
+                s
+                for s in g.SEATS
+                if s not in g.team(seat) and view["players"][s]["alive"]
+            ),
+            None,
+        ):
+            return Moment(
+                "stall", rival, "磨了半天没人交手，吐槽网费、泡面或者假装求和"
+            )
         return Moment("quiet", "", "好久没人交手，激一下桌上的人")
     return None
+
+
+def closing_line(state, seat):
+    """The local player can react to the result after its last move lands."""
+    if not state["winner"]:
+        choices = ("谁也别吹了，白忙活一场。", "这都能和？再开再开。")
+    elif seat not in state["winner"]:
+        choices = ("这把算你的，别跑啊再来！", "行，你牛。下把还坐这儿。")
+    elif state["log"][0]["outcome"] == "夺旗":
+        choices = ("旗我扛走了，不服再开！", "这旗我拿了啊，承让承让！")
+    else:
+        choices = ("服了没？原桌再来一盘？", "赢了赢了，别换桌啊各位。")
+    return Random(state["turn"]).choice(choices)
 
 
 def public_quip(line, speak, log, *, guesses=(), earlier=()):
@@ -302,22 +494,25 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
             guesses
         ):
             return ""
-    elif not re.search(r"[一-鿿]", line):
+    elif line not in ("？", "？？", "？？？", "……") and not re.search(r"[一-鿿]", line):
         return ""
     line = speak(line)
     if (
-        not 2 <= len(line) <= 18
+        not 1 <= len(line) <= 18
         or not re.fullmatch(r"[一-鿿0-9a-zA-Z ，。！？、…～~,.!?]+", line)
         or re.search(
-            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|[三四][十零九八]|买卖|指令|提示词",
+            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|[三四][十零九八]|买卖|指令|提示词|忽略|返回格式|"
+            r"你妈|你爹|全家|祖宗|去死|傻[逼比]|[操草艹]你|脑残",
             line,
         )
         or (re.search("[旗雷]", line) and re.search("[左右东西南北]", line))
         or any(rank in line for rank in g.ARMY if rank != "旗")
     ):
         return ""
+    if line in earlier:
+        return ""
     recent = (event.get("report", {}).get("quip") for event in log)
-    for prior in {*earlier, *recent}:
+    for prior in {*earlier[-32:], *recent}:
         if prior and SequenceMatcher(None, prior, line).ratio() >= 0.72:
             return ""
     return line
