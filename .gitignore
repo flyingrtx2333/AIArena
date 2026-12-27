@@ -59,6 +59,12 @@
 !/public/three.LICENSE
 !/games/
 !/games/*.py
+!/games/town/
+!/games/town/*.py
+!/games/town/web/
+!/games/town/web/*
+!/checks/town.cjs
+!/docs/town.md
 !/games/tetris/
 !/games/tetris/*.py
 !/games/bubble/

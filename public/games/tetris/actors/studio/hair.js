@@ -15,7 +15,7 @@ function strand(m, d, points, r, side = [1, 0, 0], long = false) {
     },
   })
 }
-function ornament(m, d) {
+export function ornament(m, d) {
   const { id, gem, hair, trim } = d
   function flower(x, y, z, r, color) {
     for (let k = 0; k < 9; k++) {

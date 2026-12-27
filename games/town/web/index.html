@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+    <meta name="theme-color" content="#89d8d5" />
+    <title>晴汐镇 · AI 小镇</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/town.css" />
+    <link rel="preload" href="/games/tetris/faces/deepseek.webp" as="image" />
+  </head>
+  <body>
+    <main id="town">
+      <canvas id="scene" aria-label="晴汐镇三维街景，可拖动平移、滚轮缩放"></canvas>
+      <div id="labels"></div>
+      <header>
+        <div id="brand" class="glass">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="24" r="23" fill="#0d887e" />
+            <path
+              d="M7 28 Q18 24 26 29 T43 28 M12 35 Q19 32 25 35 T37 35"
+              fill="none"
+              stroke="#ffffef"
+              stroke-width="2.7"
+              stroke-linecap="round"
+            />
+            <path d="M14 23a10 10 0 0 1 20 1q-10 -4 -20 -1" fill="#ffcf5e" />
+            <path
+              d="M24 6v4 M12 11l3 3 M36 11l-3 3 M7 20l4 1 M41 20l-4 1"
+              stroke="#ffcf5e"
+              stroke-width="2.4"
+              stroke-linecap="round"
+            />
+          </svg>
+          <div>
+            <h1>晴汐镇</h1>
+            <span id="day"></span>
+          </div>
+        </div>
+        <div id="tempo" class="glass">
+          <span id="sky"></span><b id="clock"></b><span class="line"></span>
+          <button id="pause" aria-label="暂停" title="暂停 / 继续 (空格)"></button>
+          <button data-rate="1">1×</button><button data-rate="3">3×</button><button data-rate="12">12×</button>
+        </div>
+        <nav>
+          <button id="events" class="primary" data-icon="spark" aria-label="投放事件">
+            <span>投放事件</span>
+          </button>
+          <button id="diary" class="glass" data-icon="book" aria-label="小镇日记" title="小镇日记">
+            <span>日记</span>
+          </button>
+          <button id="settings" class="glass" data-icon="settings" aria-label="设置" title="设置"></button>
+        </nav>
+      </header>
+      <div id="active"></div>
+      <div id="news"></div>
+      <div id="roster" class="glass" role="group" aria-label="跟随居民"></div>
+      <div id="camera" class="glass">
+        <button data-icon="home" id="wide" title="回到全景" aria-label="全景"></button>
+        <button data-icon="plus" id="zoomIn" aria-label="放大"></button>
+        <button data-icon="minus" id="zoomOut" aria-label="缩小"></button>
+      </div>
+      <aside id="panel" class="glass" hidden aria-label="居民档案"></aside>
+      <dialog id="modal" class="glass"></dialog>
+      <div id="notice" role="status"></div>
+      <div id="loading">正在前往晴汐镇…</div>
+    </main>
+    <script type="module" src="/game.js"></script>
+  </body>
+</html>
