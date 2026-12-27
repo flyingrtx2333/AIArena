@@ -65,7 +65,14 @@ final class ArcadeTests: XCTestCase {
 
   @MainActor private func exercise(_ game: String, _ button: String = "featured") {
     let app = openApp(game)
+    if button.hasPrefix("film") {
+      app.tabBars.buttons["回放"].tap()
+      app.buttons["replay-highlights"].tap()
+    }
     let trigger = app.buttons[button]
+    if button.hasPrefix("film") {
+      for _ in 0..<5 where !trigger.isHittable { app.swipeUp() }
+    }
     XCTAssertTrue(trigger.waitForExistence(timeout: 8))
     trigger.tap()
     XCTAssertTrue(app.buttons["stage-close"].waitForExistence(timeout: 10))
@@ -167,7 +174,7 @@ final class ArcadeTests: XCTestCase {
     }
     XCTAssertFalse(app.webViews.firstMatch.exists)
     app.buttons["stage-close"].tap()
-    XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons[button.hasPrefix("film") ? button : "featured"].waitForExistence(timeout: 8))
   }
 
   @MainActor func testCouncil() { exercise("mafia") }
@@ -365,6 +372,32 @@ final class ArcadeTests: XCTestCase {
 
   @MainActor func testFlags() { exercise("junqi") }
   @MainActor func testDeploy() { exercise("junqi", "practice-junqi") }
+  @MainActor func testLatestHighlightsAndReplaySections() {
+    let app = openApp("mafia")
+    let latest = app.buttons["film-mafia-02"]
+    XCTAssertTrue(latest.waitForExistence(timeout: 20), "New online film must appear without bundled artwork")
+    app.buttons["all-highlights"].tap()
+    XCTAssertTrue(app.buttons["replay-history"].waitForExistence(timeout: 8))
+    XCTAssertTrue(latest.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["film-tetris-22-26"].exists)
+    XCTAssertTrue(app.buttons["film-junqi-01"].exists)
+    capture("OnlineHighlights")
+    app.buttons["replay-history"].tap()
+    XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 8))
+    XCTAssertFalse(latest.exists)
+    capture("ReplayHistory")
+    app.buttons["replay-highlights"].tap()
+    XCTAssertTrue(latest.waitForExistence(timeout: 8))
+    latest.tap()
+    XCTAssertTrue(app.buttons["stage-close"].waitForExistence(timeout: 10))
+    let chapter = app.buttons["film-chapter-1"]
+    XCTAssertTrue(chapter.waitForExistence(timeout: 12))
+    XCTAssertTrue(chapter.wait(for: \.isEnabled, toEqual: true, timeout: 28))
+    XCTAssertFalse(app.webViews.firstMatch.exists)
+    app.buttons["stage-close"].tap()
+    XCTAssertTrue(latest.waitForExistence(timeout: 10))
+  }
+
   @MainActor func testFilm() { exercise("mafia", "film-tank-01-03") }
   @MainActor func testBubble() { exercise("bubble", "practice-bubble") }
   @MainActor func testIsland() { exercise("bubble") }

@@ -375,6 +375,7 @@ struct ReplayList: View {
 struct Lobby: View {
   @Bindable var library: Library
   @State private var query = ""
+  @State private var showingHighlights = false
   @State private var filter: Game?
   @State private var ranking: Game?
   @State private var panel: PlayerPanel?
@@ -413,6 +414,7 @@ struct Lobby: View {
       Button {
         query = ""
         filter = nil
+        showingHighlights = false
         library.screen = 1
         searching = true
       } label: {
@@ -448,8 +450,19 @@ struct Lobby: View {
       Divider()
       let films = library.hub.films.filter(\.supported)
       if !films.isEmpty {
-        Text(tr("精彩集锦", "Highlights")).font(.system(size: 19, weight: .semibold))
-        ForEach(films) { item in
+        Button {
+          showingHighlights = true
+          searching = false
+          library.screen = 1
+        } label: {
+          HStack {
+            Text(tr("精彩集锦", "Highlights")).font(.system(size: 19, weight: .semibold))
+            Spacer()
+            Text(tr("全部 \(films.count) 部", "All \(films.count)")).font(.caption)
+            Image(systemName: "chevron.right").font(.caption.bold())
+          }.foregroundStyle(.white).frame(minHeight: 35).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityIdentifier("all-highlights")
+        ForEach(films.prefix(3)) { item in
           MovieRow(item: item) { library.stage = StageRoute(movie: item) }
         }
         Divider().padding(.top, 4)
@@ -457,6 +470,7 @@ struct Lobby: View {
       Button {
         filter = nil
         query = ""
+        showingHighlights = false
         library.screen = 1
       } label: {
         HStack {
@@ -470,38 +484,95 @@ struct Lobby: View {
 
   private var replays: some View {
     page {
-      title(tr("历史对局", "Replays"))
-      HStack {
-        Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
-        TextField(tr("搜索游戏、模型或局号", "Game, model or match"), text: $query)
-          .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
-          .accessibilityIdentifier("search")
-        if !query.isEmpty {
-          Button {
-            query = ""
-          } label: {
-            Image(systemName: "xmark.circle.fill")
-          }
-          .accessibilityLabel(tr("清空", "Clear"))
-        }
-      }.padding(14).plate(13)
-      GameDock(games: library.hub.games, selected: filter) { filter = $0 }
-      let rows = library.allReplays.filter {
-        (filter == nil || $0.kind == filter) && $0.contains(query)
+      title(tr("回放", "Replays"))
+      HStack(spacing: 5) {
+        replaySection(tr("历史记录", "Match history"), highlights: false, icon: "clock.arrow.circlepath")
+        replaySection(tr("精彩集锦", "Highlights"), highlights: true, icon: "film")
+      }.padding(4).plate(14)
+      if showingHighlights {
+        highlightsContent
+      } else {
+        historyContent
       }
-      if rows.isEmpty {
-        if let game = filter, query.isEmpty {
-          ContentUnavailableView {
-            Label(tr("暂无完赛回放", "No replays yet"), systemImage: "play.rectangle")
-          } actions: {
-            Button(tr("进入游戏", "Open game")) { library.launch(game, practice: game.practice) }
-          }
-        } else {
-          ContentUnavailableView.search(text: query)
+    }
+  }
+
+  private func replaySection(_ label: String, highlights: Bool, icon: String) -> some View {
+    let selected = showingHighlights == highlights
+    return Button {
+      searching = false
+      showingHighlights = highlights
+    } label: {
+      Label(label, systemImage: icon)
+        .font(.system(size: 14, weight: .semibold))
+        .frame(maxWidth: .infinity, minHeight: 40)
+        .foregroundStyle(selected ? Color.black : Color.dim)
+        .background(selected ? Color.ice : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+    }.buttonStyle(.plain)
+      .accessibilityIdentifier(highlights ? "replay-highlights" : "replay-history")
+      .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  @ViewBuilder private var highlightsContent: some View {
+    let films = library.hub.films.filter(\.supported)
+    HStack {
+      Text(tr("共 \(films.count) 部", "\(films.count) films")).font(.subheadline)
+      Spacer()
+      if library.hubOffline {
+        Text(tr("离线 · 已有集锦", "Offline · available films"))
+      } else {
+        Text(tr("最新发布", "Latest releases"))
+      }
+      Button {
+        Task { await library.refreshHub() }
+      } label: {
+        Image(systemName: "arrow.clockwise").frame(width: 36, height: 36)
+      }.buttonStyle(.plain).accessibilityLabel(tr("刷新集锦", "Refresh highlights"))
+    }.foregroundStyle(Color.dim).font(.caption)
+    if films.isEmpty {
+      ContentUnavailableView(
+        library.hubOffline ? tr("网络不可用", "Offline") : tr("暂无精彩集锦", "No highlights yet"),
+        systemImage: "film")
+    } else {
+      LazyVStack(spacing: 15) {
+        ForEach(films) { item in
+          MovieRow(item: item) { library.stage = StageRoute(movie: item) }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var historyContent: some View {
+    HStack {
+      Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
+      TextField(tr("搜索游戏、模型或局号", "Game, model or match"), text: $query)
+        .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
+        .accessibilityIdentifier("search")
+      if !query.isEmpty {
+        Button {
+          query = ""
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+        }
+        .accessibilityLabel(tr("清空", "Clear"))
+      }
+    }.padding(14).plate(13)
+    GameDock(games: library.hub.games, selected: filter) { filter = $0 }
+    let rows = library.allReplays.filter {
+      (filter == nil || $0.kind == filter) && $0.contains(query)
+    }
+    if rows.isEmpty {
+      if let game = filter, query.isEmpty {
+        ContentUnavailableView {
+          Label(tr("暂无完赛回放", "No replays yet"), systemImage: "play.rectangle")
+        } actions: {
+          Button(tr("进入游戏", "Open game")) { library.launch(game, practice: game.practice) }
         }
       } else {
-        ReplayList(library: library, rows: rows)
+        ContentUnavailableView.search(text: query)
       }
+    } else {
+      ReplayList(library: library, rows: rows)
     }
   }
 
@@ -530,6 +601,7 @@ struct Lobby: View {
           Button {
             query = Hub.shortName(row.id)
             filter = ranking
+            showingHighlights = false
             library.screen = 1
           } label: {
             HStack(spacing: 9) {
