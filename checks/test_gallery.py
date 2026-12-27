@@ -1,5 +1,6 @@
 """Exercise the real access boundary and media endpoint without making AI calls."""
 
+import base64
 import http.client
 import json
 import os
@@ -449,6 +450,16 @@ class ViewerHTTP(unittest.TestCase):
                 "spectator"
             ]
         )
+
+        profile = "/api/member/owner-profile"
+        pixels = base64.b64encode(bytes(160 * 160 * 4)).decode()
+        upload = {"name": "夜航员", "avatar": "custom", "pixels": pixels}
+        code, _, data = self.request(profile, upload, headers=headers)
+        self.assertEqual((code, data), (403, b"{}"))
+        code, _, data = self.request(profile, upload, headers=headers, cookie=cookie)
+        self.assertEqual(code, 200)
+        self.assertRegex(json.loads(data)["avatar"], r"^custom-[0-9a-f]{32}$")
+        self.assertEqual(self.request("/api/member/profile", upload, headers=headers, cookie=cookie)[0], 400)
 
         self.assertEqual(
             self.request(

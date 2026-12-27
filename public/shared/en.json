@@ -31,6 +31,8 @@
   "请选择 JPG、PNG 或 WebP 图片": "Choose a JPG, PNG or WebP image",
   "无法读取图片，请重新选择": "Could not read the image. Choose another file.",
   "头像数据无效，请重新选择图片": "Invalid avatar. Choose another image.",
+  "头像超过服务器上传限制，裁剪已保留": "The avatar exceeds the server upload limit. Your crop is still here.",
+  "未能确认资料已保存，请重试": "Could not confirm your profile was saved. Please try again.",
   "请选择头像": "Choose an avatar.",
   "加载失败，请重试": "Could not load. Try again.",
   "操作失败，请稍后再试": "Something went wrong. Try again later.",

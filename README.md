@@ -200,6 +200,7 @@ python3 server.py
 - 在同机 HTTPS 反向代理后运行 `ORBIT_PUBLIC_HOST=arena.example.com python3 server.py`，将示例域名换成实际域名。此模式仅监听回环地址，反向代理须保留原始 Host 和 Origin，将 HTTP 跳转到 HTTPS，禁止缓存 API，并配置请求限速和超时。不要把 Python 服务端口直接暴露到公网。
 - 使用 FRP 同时保留本地入口时，在同一个进程中设置 `ORBIT_PUBLIC_HOST`、`ORBIT_EDGE_PORT` 和 `ORBIT_EDGE_FILE`。本地入口继续使用 `ORBIT_PORT`，frpc 只转到 `127.0.0.1:$ORBIT_EDGE_PORT`。两端共用存档和游戏进程，登录会话各自独立。
 - `ORBIT_EDGE_FILE` 指向项目外的独立密钥文件，权限为 `0600`，首次启动自动生成。云端 HTTPS 代理须覆盖客户端的 `X-Arena-Edge` 请求头，填入该文件的值，保留原始 Origin 并将 Host 固定为公开域名。使用加密隧道，勿将站主密码或 FRP 认证令牌用作转发密钥。
+- 站长头像固定裁剪为 160 × 160 的 RGBA 像素，Base64 编码后连同资料约 133 KiB。在 Nginx 中仅为 `location = /api/member/owner-profile` 设置 `client_max_body_size 140k;`，沿用现有转发、鉴权头与限速，其他接口保留 8 KiB 上限。上线时用未登录请求向该路径 POST 约 134 KiB 的 JSON，应收到应用的 403，若收到 413 请检查反向代理的请求体上限。
 - 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理或格斗教练接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
 - 公网和本地共用 Mac mini 上的 `public/` 前端与游戏服务。公网经 HTTPS 和 FRP 转发，同域名提供页面、接口、素材和视频。[发布集锦](tools/tetris-reel/README.md#发布到精彩集锦)后刷新首页即可，媒体文件存放在 `runs/highlights/preview/`。离线预览前两期可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定视频，线上服务请留空。
 - 页面只预加载当前入口依赖的模块。静态脚本、样式和角色配置的缓存期为 30 秒，图片、音效为 1 小时，到期可用 ETag 校验。原服务器的 Nginx 按请求缓存带有 `X-Arena-Asset: 1` 标记的公开文件，容量上限 96 MiB。页面、接口、自定义头像、集锦和私人房间数据都不进入这层缓存。无需单独构建或同步前端。

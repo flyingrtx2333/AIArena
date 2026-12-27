@@ -90,7 +90,9 @@ async function api(action, body = {}) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(30000),
   })
-  const data = await response.json().catch(() => ({}))
+  if (response.status === 413 && body.pixels)
+    throw Error('头像超过服务器上传限制，裁剪已保留')
+  const data = (await response.json().catch(() => null)) ?? {}
   if (!response.ok)
     throw Object.assign(
       new Error(
@@ -384,6 +386,7 @@ export function account(summary) {
         avatar: crop ? 'custom' : selectedFace(form),
         pixels: crop?.pixels(),
       })
+      if (!saved.name || !saved.avatar) throw Error('未能确认资料已保存，请重试')
       clearCrop()
       Object.assign(profile, saved)
       updateIdentity()

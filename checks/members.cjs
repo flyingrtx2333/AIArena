@@ -97,7 +97,17 @@ async function testAvatar(admin, guest) {
   assert.notEqual(zoomed, await crop.evaluate(c => c.toDataURL()))
   await shot(admin, 'owner-crop')
   const pixels = await crop.evaluate(c => Array.from(c.getContext('2d').getImageData(80, 80, 1, 1).data))
+  const edited = await crop.evaluate(c => c.toDataURL())
+  for (const [status, message] of [[413, '头像超过服务器上传限制，裁剪已保留'], [200, '未能确认资料已保存，请重试']]) {
+    await admin.route('**/api/member/owner-profile', route =>
+      route.fulfill({ status, contentType: 'text/html', body: '<html>Proxy response</html>' }), { times: 1 })
+    await admin.click('#owner-profile [type=submit]')
+    await admin.getByText(message, { exact: true }).waitFor()
+    assert.equal(await crop.evaluate(c => c.toDataURL()), edited)
+    assert.equal(await admin.innerText('#owner-profile [role=status]'), '')
+  }
   await save()
+  assert.ok(await admin.isHidden('#account-error'))
   const account = (await (await admin.request.get(base + '/api/hub/summary')).json()).account
   assert.match(account.avatar, /^custom-[0-9a-f]{32}$/)
   const pathName = '/api/avatars/' + account.avatar + '.png'

@@ -758,9 +758,13 @@ class HTTP(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             limit = 8192
             if self.path == "/api/member/owner-profile":
-                if access.role(self) != "owner":
-                    return self.send({}, 403)
                 limit = members.AVATAR_ENCODED + 1024
+                if access.role(self) != "owner":
+                    # FRP can lose the 403 if we close while it is still sending
+                    # a buffered upload. Discard only bounded, verified edge traffic.
+                    if access.edge_key and 0 < size < limit:
+                        self.rfile.read(size)
+                    return self.send({}, 403)
             if not 0 < size < limit:
                 raise ValueError("无效参数")
             body = json.loads(self.rfile.read(size))
