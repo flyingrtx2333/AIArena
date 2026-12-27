@@ -829,6 +829,7 @@ function pickerChoices(models, profiles, current, localName, assignments) {
   if (localName) keys.unshift('local')
   for (const key of keys) {
     const { provider, providerLabel, source, model } = describeModel(key, models, profiles)
+    const route = { key, provider, providerLabel, source, model }
     const local = key === 'local'
     const name = local ? localName : model.replace(namespaces, '')
     const brand = local ? '' : matchModelBrand(name)
@@ -837,7 +838,7 @@ function pickerChoices(models, profiles, current, localName, assignments) {
     if (!choices.has(id)) {
       const caption = local ? t(name) : name.split('/').pop() || name
       counts.set(caption, (counts.get(caption) || 0) + 1)
-      choices.set(id, {key, name, caption, brand, label, provider, model, keys:[], search:[label, brand, name, t(label)]})
+      choices.set(id, {...route, name, caption, brand, label, keys:[], search:[label, brand, name, t(label)]})
     }
     const item = choices.get(id)
     item.keys.push(key)
@@ -848,7 +849,7 @@ function pickerChoices(models, profiles, current, localName, assignments) {
     }
     // Keep an existing seat on its exact route. New picks follow the server's
     // enabled order, independent of client sorting and the search term.
-    if (key === current) Object.assign(item, {key, provider, model})
+    if (key === current) Object.assign(item, route)
   }
   // Keep the namespace visible when two distinct choices share a short ID.
   for (const item of choices.values()) {
@@ -856,6 +857,16 @@ function pickerChoices(models, profiles, current, localName, assignments) {
     item.search = item.search.filter(Boolean).map(searchKey).join('\n')
   }
   return [...choices.values()]
+}
+
+function pickerProvider({ provider, providerLabel, source }) {
+  if (provider === 'local') return ''
+  const [logo, upstream] = upstreamVendors.get(source) || []
+  const route = [t(providerLabel), t(upstream || source)].filter(Boolean).join(' → ')
+  const label = escHtml(t('提供商') + ' · ' + route)
+  return `<span class="mp-provider" role="img" aria-label="${label}" title="${label}">
+    ${providerIconSvg(provider)}${logo ? providerIconSvg(logo) : ''}
+  </span>`
 }
 
 export function createModelPicker(rootId = 'shared-model-picker') {
@@ -880,6 +891,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
         data-mp="pick" data-key="${escHtml(x.key)}" aria-pressed="${active}">
       <span class="mp-m-main">
+        ${pickerProvider(x)}
         ${modelCaption(x.provider, x.caption, 'mp-m-name', x.key, priceId)}
         ${active && !seats.some(s => s.current) ? check : ''}
       </span>

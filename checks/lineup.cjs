@@ -158,7 +158,11 @@ async function check(page, game) {
     await search.fill(term)
     assert.match(await picker.locator('.mp-m-btn').first().getAttribute('data-key'), new RegExp(id))
   }
+  const routed = picker.getByRole('img', {name:'提供商 · FlyingRTX → 火山方舟'})
+  assert.equal(await routed.locator('.model-logo').count(), 2)
+  assert.equal(await routed.getAttribute('title'), '提供商 · FlyingRTX → 火山方舟')
   await search.fill('inkling')
+  assert.equal(await picker.getByRole('img', {name:'提供商 · OpenRouter'}).locator('.model-logo').count(), 1)
   await search.press('Enter')
   await picker.waitFor({state:'hidden'})
   assert.equal(await first.getAttribute('title'), 'openrouter|thinkingmachines/inkling-2-mini')
@@ -178,6 +182,11 @@ async function check(page, game) {
       const active = root.querySelector('.mp-m-btn.active').getBoundingClientRect()
       const list = root.querySelector('.mp-list')
       const box = list.getBoundingClientRect()
+      for (const mark of list.querySelectorAll('.mp-provider .model-logo')) {
+        const rect = mark.getBoundingClientRect()
+        const name = mark.closest('.mp-m-main').querySelector('.mp-m-name').getBoundingClientRect()
+        if (!rect.width || !rect.height || rect.right > name.left) return false
+      }
       return root.matches(':modal') && active.top >= box.top - 1 && active.bottom <= box.bottom + 1 &&
         list.scrollWidth <= list.clientWidth && root.scrollWidth <= root.clientWidth
     }), game + ' selected row at ' + width)

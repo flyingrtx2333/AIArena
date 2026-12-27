@@ -109,7 +109,10 @@ dialog.mp-overlay:not([open]) { display: none; }
 .mp-card button.mp-m-btn:hover { border-color: var(--line-strong); background: #ffffff12; }
 .mp-card button.mp-m-btn.active { border-color: var(--accent); background: rgba(var(--accent-rgb),.11); }
 .mp-card button.mp-m-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
-.mp-m-main { display: flex; justify-content: space-between; align-items: center; gap: 11px; }
+.mp-m-main { display: flex; align-items: center; gap: 7px; }
+.mp-provider { display: inline-flex; flex-direction: column; gap: 2px; flex: none; }
+.mp-provider .model-logo { width: 16px; height: 16px; margin: 0; object-fit: contain; }
+.mp-m-main > .mp-check { margin-left: auto; }
 .mp-face {
   flex: none;
   display: grid;
@@ -123,7 +126,7 @@ dialog.mp-overlay:not([open]) { display: none; }
 .mp-face img { width: 100%; height: 100%; object-fit: cover; }
 .mp-face :is(svg,.model-logo) { width: 26px; height: 26px; }
 .mp-m-name { font-size: 13px; line-height: 1.4; font-weight: 500; overflow-wrap: anywhere; }
-.mp-m-main .router-caption { display: grid; gap: 3px; overflow-wrap: anywhere; }
+.mp-m-main .router-caption { display: grid; min-width: 0; gap: 3px; overflow-wrap: anywhere; }
 .mp-m-main .router-caption small { color: var(--muted); font: 11px/1.4 var(--mono); }
 .mp-m-main .router-caption small[hidden] { display: none; }
 .mp-seats { display: flex; flex-wrap: wrap; gap: 4px; }
