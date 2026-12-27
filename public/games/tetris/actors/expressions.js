@@ -4,10 +4,10 @@ const poses = {
   neutral: {},
   startle: { grow: 1, dilate: .14, brow: .95, smile: -.36, jaw: .38, round: 1, flush: .36 },
   squeeze: { squeeze: 1, brow: -.8, slant: .82, smile: -1, stretch: -.39, flush: .72 },
-  fury: { slant: 1, grow: .74, dilate: -.67, brow: -.93, smile: -.93, jaw: .97, depth: 1, stretch: .55, fang: .95, flush: .84 },
+  fury: { slant: .98, grow: .28, dilate: -.24, brow: -.95, smile: -.93, jaw: .86, depth: .77, stretch: .44, flush: .69 },
   pout: { close: .36, slant: -.5, brow: .48, smile: -1, stretch: -.41, flush: .55, tears: .42 },
   sigh: { close: 1, slant: -.35, brow: .38, smile: -.82, stretch: -.46, blue: .19 },
-  cackle: { grow: 1, dilate: -.74, slant: -.32, brow: .96, smile: 1, jaw: 1, stretch: .64, depth: 1, fang: 1, tears: 1, flush: 1 },
+  cackle: { close: 1, joy: 1, brow: .37, smile: 1, jaw: .84, stretch: .42, depth: .68, tears: 1, flush: .83 },
   laugh: { close: 1, joy: 1, brow: .58, smile: 1, jaw: .9, stretch: .4, depth: .79, flush: .68 },
   cry: { slant: -.73, dilate: .15, brow: .83, tears: 1, smile: -.95, wave: 1, jaw: .16, flush: .76 },
   sweat: { grow: .31, dilate: -.26, brow: .62, sweat: 1, smile: .62, wave: .42, blue: .29 },
@@ -92,7 +92,7 @@ export function express(cue, clocks, motion, { eye, lip, mood, nuance }) {
   const lidFx = [channel('squeeze'), channel('slant'), channel('dilate'), channel('grow')]
   const irisFx = [channel('star'), channel('heart'), channel('spiral'), channel('flat')]
   const cheekFx = [channel('flush', .067), channel('tears', .075), channel('sweat', .069), channel('blue')]
-  const lipFx = [channel('stretch'), channel('depth'), channel('fang') - channel('teeth'), channel('wave') - channel('smirk')]
+  const lipFx = [channel('stretch'), channel('depth'), channel('teeth'), channel('wave') - channel('smirk')]
   // Close first so a half-open eye cannot peek through a folding crease.
   eye[0] = Math.max(eye[0] * (1 - lidFx[3]), clamp(2.15 * lidFx[0]), channel('close'))
   const shy = channel('shy')

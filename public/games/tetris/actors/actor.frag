@@ -7,7 +7,7 @@ uniform sampler2D base;
 uniform int part;
 uniform vec4 nuance,eye,mood,lip,extra,pins;
 // squeeze, lid angle, iris scale, aperture | star, heart, spiral, flat lid
-// blush, tears, sweat, shadow | width, depth, fang / teeth, tremble / smirk
+// blush, tears, sweat, shadow | width, depth, clenched teeth, tremble / smirk
 uniform vec4 lidFx,irisFx,cheekFx,lipFx;
 #ifdef CAST
 uniform vec4 accessory,bodyFit,neckFit,nearEdge,farEdge,nearCurve,farCurve,nearIris,farIris,lips;
@@ -262,7 +262,13 @@ vec3 eyes(vec3 rgb,bool far){
  if(lidFx.x>.36)result=pinch(result,skin,ink,q);
  if(cheekFx.y>.001){
    float bottom=mix(down,center.y+.66*width,smoothstep(.57,.99,-q.x));
-   result=water(result,vec2(q.x,(y-bottom)/width),cheekFx.y);
+   // A laughing eye lifts the waterline to the outer end of the closed
+   // lash. Keep the bead short, leaving the arch and the cheek visible.
+   float smile=smoothstep(.15,.7,lip.w)*joy;
+   float corner=mix(down,center.y+.1*width,smoothstep(.76,1.08,-q.x));
+   vec2 wetEye=vec2(q.x,(y-bottom)/width);
+   vec2 happyEye=vec2(1.52*(q.x+.33),(y-corner)/width-.13);
+   result=water(result,mix(wetEye,happyEye,smile),cheekFx.y);
  }
  return result;
 }
@@ -287,7 +293,7 @@ vec3 mouth(vec3 rgb){
  if(abs(q.x)>78.||abs(q.y)>69.)return rgb;
  float jaw=lip.x,rounding=lip.y,wide=lip.z,smile=lip.w;
  float span=halfWidth*(1.+.246*smile+.14*wide-.433*rounding+.117*jaw+.083*eye.w);
- float depth=lipFx.y,fang=max(0.,lipFx.z),grit=max(0.,-lipFx.z);
+ float depth=lipFx.y,grit=lipFx.z;
  float smirk=max(0.,-lipFx.w),wave=max(0.,lipFx.w);
  span=clamp(span+lipFx.x*30.,10.,70.);
  float ux=(q.x-rounding*1.7)/span;
@@ -328,9 +334,6 @@ vec3 mouth(vec3 rgb){
    inner=mix(inner,pink,smoothstep(arc-.022,arc+.021,v));
    throat=mix(throat,inner,depth);
  }
- float point=1.-abs(x-.595)*7.6;
- float canine=smoothstep(-.9,.91,point*min(15.,.48*h)-d)*fang*smoothstep(.14,.49,jaw);
- teeth=max(canine,teeth*(1.-.91*fang));
  vec3 enamel=mix(vec3(1.,.945,.932),vec3(1.,.966,.931)-vec3(.092,.125,.154)*fade(0.,3.,d),max(grit,depth));
  throat=mix(throat,enamel,teeth);
  throat=mix(throat,enamel-.42*fade(.08,1.45,abs(d-.57*h+1.9*f)),grit);

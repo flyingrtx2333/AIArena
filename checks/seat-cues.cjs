@@ -87,17 +87,33 @@ test('expressions respect impact, turn cuts, replay seeks and seats', () => {
   assert.ok(frame(idle, 1040).lidFx[0] < .001)
 })
 
+test('laughing tears close the eyes, while an angry shout keeps full irises and an open mouth', () => {
+  const cue = { turn: 1, start: 0, line: dialogue(), reply: dialogue(), impact: 0, rate: 1, power: 1 }
+  const laugh = pose({ ...cue, expression: 'cackle' }, 350)
+  assert.equal(laugh.eye[0], 1)
+  assert.equal(laugh.mood[1], 1)
+  assert.equal(laugh.cheekFx[1], 1)
+  assert.equal(laugh.lidFx[2], 0)
+  assert.ok(laugh.lip[0] > .5 && laugh.lip[3] > .8)
+  const angry = pose({ ...cue, expression: 'fury' }, 350)
+  assert.ok(angry.lidFx[1] > .8 && angry.lidFx[2] > -.3)
+  assert.ok(angry.lip[0] > .5 && angry.lip[3] < 0)
+  assert.equal(angry.lipFx[2], 0)
+  assert.equal(laugh.lipFx[2], 0)
+  assert.equal(pose({ ...cue, expression: 'grit' }, 350).lipFx[2], 1)
+})
+
 test('an expression preserves voiced jaw timing through silent gaps and release', () => {
   const line = { ...dialogue('可恶！'), duration: .7, envelope: Array(35).fill(0) }
   line.envelope[10] = 1
   const cue = { turn: 1, start: 0, line, reply: dialogue(), impact: 0, rate: 1, speechStart: 400, power: 1 }
   assert.equal(pose(cue, 390).lidFx[2], 0)
   const voiced = pose(cue, 600)
-  assert.ok(voiced.lidFx[2] < -.6 && voiced.lipFx[2] > .9)
+  assert.ok(voiced.lidFx[1] > .8 && voiced.lipFx[1] > .7)
   assert.equal(voiced.lip[0], .83)
   assert.equal(pose(cue, 650).lip[0], 0)
   assert.equal(pose(cue, 1100).lip[0], 0)
-  assert.equal(pose(cue, 1600).lipFx[2], 0)
+  assert.equal(pose(cue, 1600).lipFx[1], 0)
 })
 
 test('a ricochet triggers recoil on impact, not when the turn loads', () => {
