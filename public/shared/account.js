@@ -1,9 +1,8 @@
 import { escHtml as esc } from './providers-modal.js'
 import { localPath } from './locale.js'
-import { avatarStyle } from './avatars.js'
+import { avatars, avatarStyle } from './avatars.js'
 
 const $ = (id) => document.getElementById(id)
-const avatars = ['baichuan', 'yi', 'cohere', 'mistral', 'meta', 'stepfun', 'qwen', 'deepseek', 'gemini', 'openai']
 const face = (id) => `<i class="account-face" aria-hidden="true" style="${avatarStyle(id)}"></i>`
 const facePicker = (selected = avatars[0]) =>
   `<div class="avatar-grid" role="group" aria-label="头像">${avatars.map((id, i) => `<button aria-label="头像 ${i + 1}" type="button" data-face="${id}" aria-pressed="${id === selected}">${face(id)}</button>`).join('')}</div>`
@@ -138,7 +137,7 @@ export function account(summary) {
   const profile = summary.account
   const admin = profile && !profile.member
   const ownerView = admin && !profile.setup && summary.spectator === false
-  let center
+  let center, crop
   const label = profile ? '个人中心' : '登录 / 注册'
   button.hidden = !summary.can_login
   if (button.hidden) return
@@ -210,7 +209,15 @@ export function account(summary) {
         <form id="owner-profile" aria-labelledby="owner-public-title">
           <h3 id="owner-public-title">个人资料</h3>
           <div class="oc-preview">${face(profile.avatar)}<div>${nickField(profile.name || '房主', '游戏昵称')}</div></div>
-          <h4>头像</h4>${facePicker(profile.avatar)}
+          <div class="avatar-toolbar">
+            <h4>头像</h4>
+            <button type="button" id="upload-avatar">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+              上传图片
+            </button>
+            <input type="file" id="avatar-file" accept="image/jpeg,image/png,image/webp" aria-label="上传图片" hidden>
+          </div>
+          ${facePicker(profile.avatar)}
           <div class="oc-save">${primary('保存资料')}<span role="status"></span></div>
         </form>
         <form id="owner-credentials" aria-labelledby="owner-login-title">
@@ -234,6 +241,7 @@ export function account(summary) {
     return ''
   }
   async function render(mode, state) {
+    clearCrop()
     page = mode
     const token = ++version
     clearInterval(countdown)
@@ -312,6 +320,7 @@ export function account(summary) {
   }
   async function run(action, task) {
     if (busy) return
+    const token = version
     busy = true
     message()
     content.inert = true
@@ -319,7 +328,7 @@ export function account(summary) {
     try {
       await task()
     } catch (e) {
-      message(e.message || '操作失败，请稍后再试')
+      if (token === version) message(e.message || '操作失败，请稍后再试')
     } finally {
       busy = false
       action?.removeAttribute('aria-busy')
@@ -349,14 +358,37 @@ export function account(summary) {
     }
   }
   const val = (id) => $(id)?.value || ''
+  function clearCrop() {
+    crop?.dispose()
+    crop = null
+  }
+  function selectedFace(form) {
+    return form.querySelector('[data-face][aria-pressed=true]')?.dataset.face || profile.avatar
+  }
+  content.addEventListener('change', (e) => {
+    if (e.target.id !== 'avatar-file' || !ownerView) return
+    const input = e.target, file = input.files[0], form = input.form
+    input.value = ''
+    if (!file) return
+    run($('upload-avatar'), async () => {
+      const { prepareCrop } = await import('./avatar-crop.js')
+      const mount = await prepareCrop(file)
+      clearCrop()
+      crop = mount(form)
+    }).then(() => form.querySelector('.avatar-crop canvas')?.focus({ preventScroll: true }))
+  })
   async function submit(form) {
     if (page === 'owner' && form.id === 'owner-profile') {
       const saved = await api('member/owner-profile', {
         name: val('nickname').trim(),
-        avatar: form.querySelector('[data-face][aria-pressed=true]').dataset.face,
+        avatar: crop ? 'custom' : selectedFace(form),
+        pixels: crop?.pixels(),
       })
+      clearCrop()
       Object.assign(profile, saved)
       updateIdentity()
+      form.querySelector('.oc-preview .account-face').outerHTML = face(saved.avatar)
+      form.querySelectorAll('[data-face]').forEach((n) => n.setAttribute('aria-pressed', String(n.dataset.face === saved.avatar)))
       form.elements.nickname.value = saved.name
       form.querySelector('[role=status]').textContent = '已保存'
       return
@@ -450,9 +482,18 @@ export function account(summary) {
     if (b.dataset.face) {
       content.querySelectorAll('[data-face]').forEach((n) => n.setAttribute('aria-pressed', String(n === b)))
       if (b.form.id === 'owner-profile') {
+        message()
         b.form.querySelector('.oc-preview .account-face').outerHTML = face(b.dataset.face)
         b.form.querySelector('[role=status]').textContent = ''
       }
+    }
+    if (b.id === 'upload-avatar') $('avatar-file').click()
+    if (b.id === 'cancel-crop') {
+      const form = b.form
+      clearCrop()
+      form.querySelector('.oc-preview .account-face').outerHTML = face(selectedFace(form))
+      message()
+      $('upload-avatar').focus()
     }
     if (b.id === 'send-code') run(b, sendCode)
     if (b.id === 'logout' || b.id === 'logout-all')
@@ -470,6 +511,7 @@ export function account(summary) {
     content.querySelector('input')?.focus({ preventScroll: true })
   }
   dialog.addEventListener('close', () => {
+    clearCrop()
     version++
     center?.clear()
     clearInterval(countdown)

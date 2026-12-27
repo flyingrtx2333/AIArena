@@ -1,13 +1,17 @@
 """Email-verified players. Never grant a player a site administration session."""
 
+import base64
+import binascii
 import hashlib
 import hmac
 import os
 import re
 import secrets
 import sqlite3
+import struct
 import threading
 import time
+import zlib
 from pathlib import Path
 
 import owner
@@ -24,11 +28,25 @@ AVATARS = (
     "deepseek",
     "gemini",
     "openai",
+    "claude",
+    "doubao",
+    "minimax",
+    "grok",
+    "hunyuan",
+    "nvidia",
+    "kimi",
+    "zhipu",
 )
+AVATAR_SIDE = 160
+AVATAR_BYTES = AVATAR_SIDE * AVATAR_SIDE * 4
+AVATAR_ENCODED = 4 * ((AVATAR_BYTES + 2) // 3)
 LIFETIME = 30 * 86400
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS owner_profile (
     singleton INTEGER PRIMARY KEY CHECK (singleton=1), name TEXT NOT NULL, avatar TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS owner_picture (
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1), id TEXT NOT NULL, png BLOB NOT NULL
 );
 CREATE TABLE IF NOT EXISTS players (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, avatar TEXT NOT NULL,
@@ -79,6 +97,27 @@ def avatar(value):
     return value
 
 
+def _avatar_png(encoded):
+    """Only fixed-size RGBA pixels cross the wire. Never store or parse an uploaded file."""
+    if not isinstance(encoded, str) or len(encoded) != AVATAR_ENCODED:
+        raise ValueError("头像数据无效，请重新选择图片")
+    try:
+        rgba = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        raise ValueError("头像数据无效，请重新选择图片") from None
+    if len(rgba) != AVATAR_BYTES:
+        raise ValueError("头像数据无效，请重新选择图片")
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    stride = AVATAR_SIDE * 4
+    rows = b"".join(b"\0" + rgba[i:i + stride] for i in range(0, AVATAR_BYTES, stride))
+    header = struct.pack(">IIBBBBB", AVATAR_SIDE, AVATAR_SIDE, 8, 6, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
 class Members:
     def __init__(self, base=None):
         base = str(
@@ -119,6 +158,46 @@ class Members:
                 "SELECT name,avatar FROM owner_profile WHERE singleton=1"
             ).fetchone()
         return dict(row) if row else None
+
+    def owner_picture(self, picture_id):
+        with self.lock:
+            row = self.db.execute("SELECT png FROM owner_picture WHERE id=?", (picture_id,)).fetchone()
+        return row["png"] if row else None
+
+    def room_avatars(self, accounts):
+        """Resolve a table in one batch without loading emails, credentials or images."""
+        players = set(accounts) - {"owner"}
+        result = {}
+        with self.lock:
+            if "owner" in accounts:
+                profile = self.owner_profile()
+                if profile:
+                    result["owner"] = profile["avatar"]
+            if players:
+                marks = ",".join("?" for _ in players)
+                result.update(self.db.execute(
+                    f"SELECT id, avatar FROM players WHERE id IN ({marks})", tuple(players)
+                ))
+        return result
+
+    def _save_owner_profile(self, body):
+        name = nickname(body.get("name"))
+        face = body.get("avatar")
+        if "pixels" in body and face != "custom":
+            raise ValueError("请选择头像")
+        png = _avatar_png(body.get("pixels")) if face == "custom" else None
+        with self.lock, self.db:
+            if png:
+                face = "custom-" + secrets.token_hex(16)
+                self.db.execute("INSERT OR REPLACE INTO owner_picture VALUES(1,?,?)", (face, png))
+            elif face in AVATARS:
+                self.db.execute("DELETE FROM owner_picture")
+            elif not isinstance(face, str) or not self.db.execute(
+                "SELECT 1 FROM owner_picture WHERE id=?", (face,)
+            ).fetchone():
+                raise ValueError("请选择头像")
+            self.db.execute("INSERT OR REPLACE INTO owner_profile VALUES(1,?,?)", (name, face))
+        return {"name": name, "avatar": face}
 
     def profile(self, access, req):
         if access.audience(req) != "login":
@@ -346,13 +425,7 @@ class Members:
         if action == "owner-profile":
             if not admin or admin["setup"]:
                 return 403, {}, None
-            name = nickname(body.get("name"))
-            face = avatar(body.get("avatar"))
-            with self.lock, self.db:
-                self.db.execute(
-                    "INSERT OR REPLACE INTO owner_profile VALUES(1,?,?)", (name, face)
-                )
-            return 200, {"name": name, "avatar": face}, None
+            return 200, self._save_owner_profile(body), None
         if action == "users":
             if not admin or admin["setup"]:
                 return 403, {}, None

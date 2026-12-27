@@ -116,18 +116,27 @@ def _settle(room):
             room["phase"] = "finished"
 
 
-def _view(room, seat, seen=None):
+def _view(room, seat, seen=None, *, avatars_for=None):
     game = GAMES[room["game"]]
     models = _desk(room)
     names = {s: m["name"] for s, m in room["members"].items()}
     names.update(model_names.roster(models, reserved=names.values()))
+    # A room host is not necessarily the site owner. Keep guest capabilities
+    # out of account lookup and resolve the badges before comparing poll stamps.
+    accounts = {
+        s: room.get("creator", "owner") if m["id"] == "owner" else m["id"].removeprefix("player:")
+        for s, m in room["members"].items()
+        if m["id"] == "owner" or m["id"].startswith("player:")
+    }
+    avatars = avatars_for(accounts.values()) if avatars_for else {}
     seats = {}
     for s in room["models"]:
         m = room["members"].get(s)
         if m:
             seats[s] = {"name": m["name"], "human": True, "ready": m["ready"]}
-            if m.get("avatar"):
-                seats[s]["avatar"] = m["avatar"]
+            avatar = avatars.get(accounts.get(s), m.get("avatar"))
+            if avatar:
+                seats[s]["avatar"] = avatar
         elif s in room.get("invites", {}):
             seats[s] = {
                 "name": "待加入",
@@ -457,7 +466,7 @@ class Rooms:
             "rooms": records,
         }
 
-    def request(self, request, role, body, member=None):
+    def request(self, request, role, body, member=None, *, avatars_for=None):
         """The site role, player account and room capability are distinct."""
         action = body.get("action")
         if role == "deny":
@@ -522,7 +531,7 @@ class Rooms:
                 ):
                     raise PermissionError
                 if action == "read":
-                    view = _view(room, seat)
+                    view = _view(room, seat, avatars_for=avatars_for)
                     return {
                         "invited": True,
                         "nickname": member["name"] if member else "",
@@ -560,7 +569,8 @@ class Rooms:
                 raise PermissionError
             elif action in ("read", "join"):
                 return _view(
-                    room, seat, body.get("seen") if action == "read" else None
+                    room, seat, body.get("seen") if action == "read" else None,
+                    avatars_for=avatars_for,
                 ), None
             elif action == "close":
                 with self.db:
@@ -588,7 +598,7 @@ class Rooms:
             else:
                 raise ValueError("当前阶段不能执行该操作")
             self._save(room, discard=action == "reset" and room["game"] == "junqi")
-            return _view(room, seat), cookie
+            return _view(room, seat, avatars_for=avatars_for), cookie
 
     def _edit(self, room, seat, action, body):
         members = room["members"]

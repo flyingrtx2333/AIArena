@@ -126,10 +126,36 @@
 .oc-preview > div { flex: 1; min-width: 0; }
 #login .oc-preview label { margin-top: 0; }
 .oc-preview .account-face { width: 52px; }
-#login .oc-settings h4 { margin: 22px 0 10px; }
-.oc-settings .avatar-grid { grid-template-columns: repeat(5,minmax(0,52px)); justify-content: space-between; gap: 12px 8px; margin: 0; }
-#login .oc-settings .avatar-grid button { padding: 2px; }
+.oc-preview .account-face canvas { display: block; width: 100%; border-radius: inherit; }
+#login .oc-settings h4 { margin: 0; }
+.avatar-toolbar { display: flex; align-items: center; justify-content: space-between; margin: 14px 0 6px; }
+#login #avatar-file { display: none; }
+#login #upload-avatar, #login #cancel-crop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  font-size: 12px;
+  color: var(--oc-accent);
+}
+#login #upload-avatar:hover, #login #cancel-crop:hover { color: white; }
+#upload-avatar svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.oc-settings .avatar-grid { margin: 0; gap: 6px 4px; }
 #login .oc-settings .avatar-grid [aria-pressed=true] { border-color: var(--oc-accent); }
+.avatar-crop { display: grid; grid-template-columns: minmax(0, 46%) minmax(0, 1fr); gap: 7%; align-items: center; min-height: 158px; font-size: 12px; }
+.avatar-crop canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 50%;
+  background: #31323c;
+  box-shadow: 0 0 0 2px var(--oc-accent);
+  cursor: grab;
+  touch-action: none;
+}
+.avatar-crop canvas:active { cursor: grabbing; }
+#login .avatar-crop label { display: block; margin: 10px 0 0; }
+#login #avatar-zoom { display: block; width: 100%; padding: 0; height: 28px; margin: 0; border: 0; background: none; accent-color: var(--oc-accent); cursor: pointer; }
+#login #avatar-zoom:focus-visible { outline: 2px solid var(--oc-accent); outline-offset: 2px; }
 .oc-save { margin-top: auto; padding-top: 20px; color: var(--oc-accent); font-size: 12px; }
 #login .oc-save button {
   height: 33px;
@@ -144,15 +170,18 @@
 #login #owner-credentials .oc-save button { color: #e8e8ef; background: #ffffff0e; border: 1px solid #ffffff26; }
 #login #owner-credentials .oc-save button:hover { background: #ffffff1c; }
 @container owner (max-width: 660px) {
-  .oc-settings { grid-template-columns: 100%; max-width: 440px; row-gap: 16px; }
-  .oc-settings form + form { border-top: 1px solid var(--stroke); padding-top: 14px; }
+  .oc-body[data-view=owner] { padding-block: 10px; }
+  .oc-settings { grid-template-columns: 100%; max-width: 440px; row-gap: 12px; }
+  .oc-settings form + form { border-top: 1px solid var(--stroke); padding-top: 10px; }
   .oc-settings form + form::before { display: none; }
-  #login .oc-settings h3 { margin-bottom: 10px; }
-  #login .oc-settings h4 { margin: 12px 0 4px; }
-  #login #owner-credentials .password-field + label, #login #owner-credentials input + label { margin-top: 9px; }
-  .oc-settings .avatar-grid { grid-template-columns: repeat(5,minmax(0,48px)); gap: 5px 10px; max-width: 330px; }
+  #login .oc-settings h3 { margin-bottom: 7px; }
+  .avatar-toolbar { margin: 4px 0; }
+  #login .oc-settings label { margin-bottom: 3px; }
+  #login #owner-credentials .password-field + label, #login #owner-credentials input + label { margin-top: 6px; }
+  .oc-settings .avatar-grid { grid-template-columns: repeat(6,minmax(0,46px)); gap: 4px; }
+  .avatar-crop { min-height: 142px; grid-template-columns: minmax(0, min(46%, 140px)) minmax(0, 1fr); }
   #login .oc-settings input, #login .oc-save button { height: 36px; }
-  .oc-save { padding-top: 12px; }
+  .oc-save { padding-top: 9px; }
 }
 .oc-body a, .oc-head a { color: var(--oc-accent); text-decoration: none; }
 .oc-users .ar-rows { --sk-row: 58px; }

@@ -90,6 +90,18 @@ class JunqiReplays(unittest.TestCase):
         self.assertEqual(self.history(), [])
         self.assertIsNone(self.api.db.execute("SELECT 1 FROM junqi_frames").fetchone())
 
+    def test_private_photos_do_not_become_replay_assets(self):
+        self.room["members"]["A"]["avatar"] = "custom-" + "a" * 32
+        game = self.play(2)
+        next(game)
+        self.room["members"]["C"]["avatar"] = "gemini"
+        list(game)
+        [rec] = self.history()
+        self.assertNotIn("avatar", rec["roomSeats"]["A"])
+        self.assertEqual(rec["roomSeats"]["C"]["avatar"], "gemini")
+        header = self.api.db.execute("SELECT header FROM junqi_replays").fetchone()[0]
+        self.assertNotIn("custom-", header)
+
     def test_import_only_retained_moves_once(self):
         state = engine.create(21, max_turns=24, human=True)
         state["phase"] = "play"

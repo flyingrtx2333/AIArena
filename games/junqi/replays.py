@@ -66,6 +66,15 @@ def _backfill(db, key, final):
         _write(db, key, st)
 
 
+def _replay_seats(seats):
+    # Uploaded photos are replaceable. Replay the character instead of
+    # persisting a dead photo URL or showing a future upload in a past match.
+    for seat in seats.values():
+        if seat.get("avatar", "").startswith("custom-"):
+            seat.pop("avatar")
+    return seats
+
+
 def save(db, room, timestamp, seats):
     st = room["state"]
     first = "capture" not in room
@@ -91,7 +100,7 @@ def save(db, room, timestamp, seats):
         "winner": st["winner"],
         "result": st["result"],
         "summary": st["players"],
-        "roomSeats": seats,
+        "roomSeats": _replay_seats(seats),
         "names": {s: p["name"] for s, p in seats.items()},
         "config": {
             "max_turns": st["max_turns"],
@@ -110,11 +119,13 @@ def save(db, room, timestamp, seats):
 
 def listing(db, participant):
     rows = db.execute("SELECT id,audience,header FROM junqi_replays ORDER BY id DESC")
-    return [
-        dict(json.loads(header), id=-mid)
-        for mid, audience, header in rows
-        if participant(json.loads(audience))
-    ]
+    items = []
+    for mid, audience, header in rows:
+        if participant(json.loads(audience)):
+            item = dict(json.loads(header), id=-mid)
+            _replay_seats(item["roomSeats"])
+            items.append(item)
+    return items
 
 
 def frame(db, participant, mid, turn):

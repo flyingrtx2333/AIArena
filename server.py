@@ -470,6 +470,11 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
+        if raw_path.startswith("/api/avatars/") and raw_path.endswith(".png"):
+            picture = self.server.players.owner_picture(raw_path[len("/api/avatars/"):-4])
+            if not picture:
+                return self.send({}, 404)
+            return self.send(picture, mime="image/png", cache="private, no-cache")
         if target := gallery.asset_path(raw_path):
             if not gallery.from_lobby(self.headers, access.host):
                 return self.send({}, 403)
@@ -751,7 +756,12 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({"error": "请返回大厅登录站主账号"}, 403)
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size < 8192:
+            limit = 8192
+            if self.path == "/api/member/owner-profile":
+                if access.role(self) != "owner":
+                    return self.send({}, 403)
+                limit = members.AVATAR_ENCODED + 1024
+            if not 0 < size < limit:
                 raise ValueError("无效参数")
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
@@ -772,7 +782,9 @@ class HTTP(BaseHTTPRequestHandler):
                     else self.server.players.profile(access, self)
                 )
                 try:
-                    result, cookie = private_rooms.request(self, role, body, player)
+                    result, cookie = private_rooms.request(
+                        self, role, body, player, avatars_for=self.server.players.room_avatars
+                    )
                 except PermissionError:
                     return self.send({"error": "无法进入房间，请检查邀请或重新登录"}, 403)
                 return self.send(result, cookie=cookie)

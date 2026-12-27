@@ -1,5 +1,6 @@
 """Isolated player sessions, mail controls and room capabilities."""
 
+import base64
 import json
 import tempfile
 import unittest
@@ -248,6 +249,81 @@ class MembersTest(unittest.TestCase):
             self.assertTrue(room["canManageModels"])
             self.assertEqual(room["seats"]["A"]["name"], "南风")
             self.assertEqual(room["seats"]["A"]["avatar"], "gemini")
+
+    def test_owner_uploaded_avatar_and_member_presets(self):
+        self.register()
+        for preset in members.AVATARS:
+            self.apply("profile", name="听雪", avatar=preset)
+            self.assertEqual(self.me()["avatar"], preset)
+        photo = base64.b64encode(b"\x80" * members.AVATAR_BYTES).decode()
+        data = {"name": "夏夜", "avatar": "custom", "pixels": photo}
+        self.assertEqual(self.action("owner-profile", **data)[0], 403)
+        with self.assertRaises(ValueError):
+            self.action("profile", **data)
+        admin = self.client()
+        self.access.account.update("manager", NEW)
+        token, _ = self.access.account.issue(self.access.cookie)
+        admin.headers["Cookie"] = self.access.cookie + "=" + token
+        saved = self.apply("owner-profile", admin, **data)
+        self.assertEqual(set(saved), {"name", "avatar"})
+        picture = saved["avatar"]
+        self.assertRegex(picture, r"^custom-[0-9a-f]{32}$")
+        with self.assertRaises(ValueError):
+            self.action("profile", avatar=picture, name="听雪")
+        for invalid in (None, 1, "image/png", photo[:-4], photo + "AAAA", "!" * len(photo)):
+            with self.assertRaises(ValueError):
+                self.action("owner-profile", admin, **(data | {"pixels": invalid}))
+        self.assertEqual(self.api.owner_profile(), saved)
+        self.apply("owner-profile", admin, name="夏风", avatar=picture)
+        restored = members.Members(self.base)
+        self.addCleanup(restored.db.close)
+        self.assertEqual(restored.owner_profile(), {"name": "夏风", "avatar": picture})
+        self.assertTrue(restored.owner_picture(picture).startswith(b"\x89PNG\r\n\x1a\n"))
+        changed = self.apply("owner-profile", admin, **data)
+        self.assertIsNone(restored.owner_picture(picture))
+        with self.assertRaises(ValueError):
+            self.action("owner-profile", admin, **saved)
+        self.apply("owner-profile", admin, name="夏风", avatar="kimi")
+        self.assertIsNone(restored.owner_picture(changed["avatar"]))
+
+    def test_room_polls_follow_avatars_without_changing_seats_or_nicknames(self):
+        profile = self.register()
+        admin = self.client()
+        self.access.account.update("manager", NEW)
+        token, _ = self.access.account.issue(self.access.cookie)
+        admin.headers["Cookie"] = self.access.cookie + "=" + token
+        self.apply("owner-profile", admin, name="南风", avatar="claude")
+        tables = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(tables.db.close)
+
+        def send(req, action, **fields):
+            member = self.api.owner_profile() if req is admin else self.me(req)
+            return tables.request(
+                req, self.access.role(req), {"action": action, **fields}, member,
+                avatars_for=self.api.room_avatars,
+            )[0]
+
+        room = send(self.req, "create", game="tycoon", size=2)
+        rid = room["id"]
+        setup = send(self.req, "reserve", id=rid, seat="B", ticket=room["ticket"])
+        invite = setup["invites"]["B"]
+        self.apply("profile", name="新昵称", avatar="kimi")
+        self.assertEqual(send(admin, "read", id=rid, invite=invite)["seats"]["A"]["avatar"], "kimi")
+        joined = send(admin, "join", id=rid, invite=invite, name="远山")
+        ready = send(admin, "ready", id=rid, ticket=joined["ticket"], ready=True)
+        before = send(self.req, "read", id=rid)
+        self.assertEqual(send(admin, "read", id=rid, seen=ready["stamp"]), {"unchanged": True})
+        self.apply("profile", name="新昵称", avatar="zhipu")
+        self.apply("owner-profile", admin, name="南风", avatar="nvidia")
+        for req, last in ((self.req, before), (admin, ready)):
+            view = send(req, "read", id=rid, seen=last["stamp"])
+            self.assertEqual(view["ticket"], last["ticket"])
+            self.assertEqual(view["seats"]["A"], dict(last["seats"]["A"], avatar="zhipu"))
+            self.assertEqual(view["seats"]["A"]["name"], profile["name"])
+            self.assertEqual(view["seats"]["B"], dict(last["seats"]["B"], avatar="nvidia"))
+            self.assertEqual(view["seats"]["B"]["name"], "远山")
+            self.assertNotIn(profile["id"], json.dumps(view))
+            self.assertEqual(send(req, "read", id=rid, seen=view["stamp"]), {"unchanged": True})
 
     def test_owner_user_management(self):
         player = self.register()

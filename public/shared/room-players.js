@@ -1,4 +1,5 @@
 import { brandSvg } from '/logos.js'
+import { avatars, avatarStyle } from './avatars.js'
 import { localCast } from './model-names.js'
 import { portraitFor } from './portraits.js'
 import { escHtml as esc, providerIconSvg } from './providers-modal.js'
@@ -9,11 +10,14 @@ export function roomPlayers(seats) {
   const players = Object.values(seats)
   const brands = players.map((p) => !p.human && p.model !== 'local' && portraitFor(p.model))
   const humanCast = ['baichuan', 'yi', 'stepfun', 'cohere', 'mistral', 'meta']
-  const free = new Set([...humanCast, ...localCast].filter((art) => !brands.includes(art)))
+  const taken = new Set([...brands, ...players.map(p => p.avatar)])
+  const free = new Set([...humanCast, ...localCast].filter((art) => !taken.has(art)))
   return Object.fromEntries(
     Object.entries(seats).map(([seat, p], i) => {
-      const preferred = p.human ? p.avatar || humanCast[i] : localCast[i]
-      const art = p.avatar || brands[i] || (free.has(preferred) ? preferred : free.values().next().value)
+      // A photo is used on badges only. Animated seats still need a real character sheet.
+      const preset = avatars.includes(p.avatar) ? p.avatar : null
+      const preferred = p.human ? humanCast[i] : localCast[i]
+      const art = preset || brands[i] || (free.has(preferred) ? preferred : free.values().next().value)
       free.delete(art)
       const local = p.model === 'local'
       const detail = p.human ? '' : local ? '本地模拟' : p.model
@@ -23,7 +27,7 @@ export function roomPlayers(seats) {
 }
 
 export function portrait(p) {
-  return `<i class="portrait" aria-hidden="true" style="background-image:url('/games/tetris/${p.art}.webp')"></i>`
+  return `<i class="portrait" aria-hidden="true" style="${avatarStyle(p.avatar || p.art)}"></i>`
 }
 
 export function logo(p) {

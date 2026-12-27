@@ -62,6 +62,81 @@ const shot = async (p, name) => {
   await p.setViewportSize(before)
 }
 const submit = (p) => p.click('#account-content [type=submit]')
+async function testAvatar(admin, guest) {
+  const file = admin.locator('#avatar-file')
+  const save = async () => {
+    await admin.click('#owner-profile [type=submit]')
+    await admin.waitForSelector('#owner-profile [role=status]:not(:empty)')
+  }
+  assert.equal(await admin.locator('.avatar-grid button').count(), 18)
+  const faces = await admin.locator('.avatar-grid [data-face]').evaluateAll(buttons => buttons.map(b => b.dataset.face))
+  assert.equal(new Set(faces).size, 18)
+  for (const face of faces)
+    assert.ok((await admin.request.get(base + '/games/tetris/faces/' + face + '.webp')).ok(), face)
+  await file.setInputFiles({ name: 'wrong.png', mimeType: 'image/png', buffer: Buffer.from('<svg/>') })
+  await admin.waitForSelector('#account-error:visible')
+  const source = path.resolve('public/games/tycoon/bay.webp')
+  const chooser = admin.waitForEvent('filechooser')
+  await admin.click('#upload-avatar')
+  await (await chooser).setFiles(source)
+  await admin.click('#cancel-crop')
+  await admin.waitForSelector('[data-face=gemini][aria-pressed=true]:visible')
+  await file.setInputFiles(source)
+  const crop = admin.locator('.avatar-crop canvas')
+  await crop.waitFor()
+  const original = await crop.evaluate(c => c.toDataURL())
+  await admin.locator('#avatar-zoom').fill('2')
+  await crop.press('ArrowLeft')
+  assert.notEqual(original, await crop.evaluate(c => c.toDataURL()))
+  const zoomed = await crop.evaluate(c => c.toDataURL())
+  const box = await crop.boundingBox()
+  await admin.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await admin.mouse.down()
+  await admin.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.6)
+  await admin.mouse.up()
+  assert.notEqual(zoomed, await crop.evaluate(c => c.toDataURL()))
+  await shot(admin, 'owner-crop')
+  const pixels = await crop.evaluate(c => Array.from(c.getContext('2d').getImageData(80, 80, 1, 1).data))
+  await save()
+  const account = (await (await admin.request.get(base + '/api/hub/summary')).json()).account
+  assert.match(account.avatar, /^custom-[0-9a-f]{32}$/)
+  const pathName = '/api/avatars/' + account.avatar + '.png'
+  const image = await guest.request.get(base + pathName)
+  assert.equal(image.headers()['content-type'], 'image/png')
+  assert.match(image.headers()['cache-control'], /private/)
+  assert.equal(image.headers()['x-arena-asset'], undefined)
+  await admin.reload()
+  await admin.click('#account')
+  await admin.click('.oc-side [data-page=owner]')
+  await admin.waitForSelector('#owner-profile')
+  for (const selector of ['#account', '.oc-identity', '.oc-preview']) {
+    const url = await admin.locator(selector + ' .account-face').evaluate(n => n.style.backgroundImage)
+    assert.ok(url.includes(pathName))
+  }
+  assert.deepEqual(await admin.evaluate(async url => {
+    const img = await createImageBitmap(await (await fetch(url)).blob())
+    const c = document.createElement('canvas').getContext('2d')
+    c.drawImage(img, 0, 0)
+    return [img.width, img.height, ...c.getImageData(80, 80, 1, 1).data]
+  }, pathName), [160, 160, ...pixels])
+  await shot(admin, 'owner-uploaded')
+  const room = await (await api(admin, { action: 'create', game: 'junqi', size: 4 })).json()
+  assert.equal(room.seats.A.avatar, account.avatar)
+  const table = await admin.context().newPage()
+  await table.goto(base + '/games/junqi?room=' + room.id)
+  const badge = table.locator('#room-panel [data-side=A] .seat-choice i')
+  await badge.waitFor({ timeout: 9000 })
+  assert.ok(await badge.evaluate((n, src) => n.style.backgroundImage.includes(src), pathName))
+  assert.deepEqual(await (await api(admin, { action: 'read', id: room.id, seen: room.stamp })).json(), { unchanged: true })
+  await admin.click('[data-face=gemini]')
+  await save()
+  assert.equal((await guest.request.get(base + pathName)).status(), 404)
+  const updated = await (await api(admin, { action: 'read', id: room.id, seen: room.stamp })).json()
+  assert.equal(updated.seats.A.avatar, 'gemini')
+  await table.waitForSelector('#room-panel [data-side=A] .seat-choice i[style*="faces/gemini.webp"]', { timeout: 6500 })
+  await table.close()
+  assert.ok((await api(admin, { action: 'close', id: room.id })).ok())
+}
 const pair = async (p, pass) => {
   await p.fill('#new-password', pass)
   await p.fill('#confirm-password', pass)
@@ -85,7 +160,8 @@ async function test() {
       server.on('error', fail)
     })
     browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
-    const admin = await browser.newPage(),
+    const adminContext = await browser.newContext()
+    const admin = await adminContext.newPage(),
       p = await browser.newPage(),
       guest = await browser.newPage({ viewport: { width: 390, height: 844 } })
     const errors = []
@@ -123,6 +199,7 @@ async function test() {
     assert.equal(await admin.inputValue('#login-name'), 'arena')
     assert.equal(await admin.inputValue('#nickname'), '夜航员')
     await shot(admin, 'owner')
+    await testAvatar(admin, guest)
     const created = await (await api(admin, { action: 'create', game: 'mafia', size: 6, name: '房主' })).json()
     assert.equal(created.seats.A.name, '夜航员')
     assert.equal(created.seats.A.avatar, 'gemini')
@@ -178,6 +255,7 @@ async function test() {
     for (const url of [
       '/api/member/smtp',
       '/api/member/users',
+      '/api/member/owner-profile',
       '/api/providers',
       '/api/control',
       '/api/games/mafia/control',
@@ -186,7 +264,9 @@ async function test() {
       assert.equal((await api(p, {}, url)).status(), 403)
     await p.click('#account')
     await p.click('[data-page=profile]')
-    await p.waitForFunction(() => Array.from(document.querySelectorAll('.avatar-grid i')).length === 10)
+    await p.waitForSelector('.avatar-grid i')
+    assert.equal(await p.locator('.avatar-grid i').count(), 18)
+    assert.equal(await p.locator('#upload-avatar,#avatar-file').count(), 0)
     await p.click('[data-face=gemini]')
     await p.fill('#nickname', '夏日微风')
     await p.waitForTimeout(600)
