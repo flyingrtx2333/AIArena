@@ -1,6 +1,8 @@
 import { confirmAction, showError } from './dialog.js'
+import { avatars, avatarStyle, customAvatarUrl } from './avatars.js'
 import { english } from './locale.js'
 import { replayLink } from './replay.js'
+import { roomPlayers } from './room-players.js'
 import { escHtml, modelLogoSvg, shortModelName } from './providers-modal.js'
 import { fillHistoryCosts } from './history-costs.js'
 
@@ -10,6 +12,7 @@ const paths = {
   open: 'm6 9 6 6 6-6',
   play: 'M7 4v16l13-8z',
   local: 'M14 2 4 14h7l-1 8 10-12h-7z',
+  person: 'M20 21a8 8 0 0 0-16 0M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8',
 }
 
 function icon(type) {
@@ -51,6 +54,7 @@ function standings(matches) {
 
 export function createMatchHistory({ game, colors, status, act }) {
   const modal = document.getElementById('matches-modal')
+  const head = modal.querySelector('.ar-modal-head')
   const body = document.getElementById('matches-body')
   const close = modal.querySelector('.ar-modal-close')
   close.setAttribute('aria-label', '关闭历史对局')
@@ -61,28 +65,58 @@ export function createMatchHistory({ game, colors, status, act }) {
   const sanguo = game === 'sanguo'
   const tiandao = game === 'tiandao'
   const metrics = sanguo ? ['身份', '体力'] : tiandao ? ['境界', '灵石'] : junqi ? ['余子', '夺旗'] : tycoon ? ['地产', '租金收入'] : game === 'bubble' ? ['击倒', '破箱'] : blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
+  const scoreLabel = sanguo ? '伤害' : tiandao ? '修为' : tycoon ? '总资产' : junqi ? '战果' : '得分'
+  const unit = isMafia ? '天' : junqi || sanguo ? '步' : '回合'
   let filter = 'all'
   let busy = false
   const label = (key) => (!key || key === 'local' ? '本地启发式' : status().models?.[key] || key.split('|').pop())
 
-  body.innerHTML = `
-    <div class="mh-toolbar">
-      <div class="mh-tabs" role="group" aria-label="筛选对局">
-        ${Object.entries({ all: '全部', done: '已完赛', live: '未完赛' })
-          .map(([id, name]) => `<button data-filter="${id}">${name}<span></span></button>`)
-          .join('')}
-        <button data-filter="rank">${icon('trophy')}战绩榜</button>
-      </div>
-      <label class="mh-search">${icon('search')}<input type="search" placeholder="搜索模型、局号或种子" aria-label="搜索模型、局号或种子"></label>
-    </div>
-    <div class="mh-list"></div>`
+  head.querySelectorAll('.mh-tabs, .mh-search').forEach((node) => node.remove())
+  const bar = document.createElement('div')
+  bar.className = 'mh-tabs'
+  bar.setAttribute('role', 'group')
+  bar.setAttribute('aria-label', '筛选对局')
+  bar.innerHTML =
+    Object.entries({ all: '全部', done: '已完赛', live: '未完赛' })
+      .map(([id, name]) => `<button data-filter="${id}">${name}<span></span></button>`)
+      .join('') + `<button data-filter="rank">${icon('trophy')}战绩榜</button>`
+  const searchBox = document.createElement('label')
+  searchBox.className = 'mh-search'
+  searchBox.innerHTML = `${icon('search')}<input type="search" placeholder="搜索模型、局号或种子" aria-label="搜索模型、局号或种子">`
+  close.before(bar, searchBox)
+  body.innerHTML = '<div class="mh-list"></div>'
   const list = body.querySelector('.mh-list')
-  const search = body.querySelector('input')
-  const tabs = body.querySelectorAll('[data-filter]')
+  list.addEventListener('error', (e) => {
+    const img = e.target
+    if (!img.matches?.('img.mh-avatar') || !img.dataset.fallback) return
+    const next = img.dataset.fallback
+    delete img.dataset.fallback
+    img.src = next
+  }, true)
+  const search = searchBox.querySelector('input')
+  const tabs = bar.querySelectorAll('[data-filter]')
 
-  function model(key, nickname) {
+  function model(key, nickname, person = null, isHuman = false) {
     const text = label(key)
-    return `${key === 'local' ? icon('local') : modelLogoSvg(text)}<span class="mh-name" title="${escHtml(text)}">${escHtml(nickname || shortModelName(text).trim())}</span>`
+    const short = shortModelName(text).trim()
+    let glyph
+    if (isHuman || key === 'human' || key === '真人') {
+      if (person) {
+        const photo = customAvatarUrl(person.avatar)
+        const fallback = avatars.includes(person.avatar) ? person.avatar : person.art || avatars[0]
+        glyph = photo
+          ? `<img class="mh-avatar" src="${photo}" alt="" data-fallback="/games/tetris/faces/${fallback}.webp">`
+          : `<i class="mh-avatar" aria-hidden="true" style="${avatarStyle(fallback)}"></i>`
+      } else {
+        glyph = icon('person')
+      }
+    } else {
+      glyph = key === 'local' ? icon('local') : modelLogoSvg(text)
+    }
+    const sub = nickname && !isHuman && key && key !== 'local' && short && short.toLowerCase() !== nickname.toLowerCase()
+      ? `<span class="mh-sub">${escHtml(short)}</span>`
+      : ''
+    return `${glyph}<span class="mh-name" title="${escHtml(isHuman ? nickname || '真人' : text)}">${escHtml(nickname || short)}</span>${sub}`
   }
 
   function rankTable(rows) {
@@ -92,7 +126,7 @@ export function createMatchHistory({ game, colors, status, act }) {
         .map(({ key, wins, played, place }) => {
           const rate = Math.round((wins * 100) / played)
           return `<div class="mh-rank">
-          <div class="mh-player"><span class="mh-place">${place}</span>${model(key)}</div>
+          <div class="mh-player"><span class="mh-place${place <= 3 ? ' is-top-' + place : ''}">${place}</span>${model(key)}</div>
           <strong>${wins}</strong><span>${played}</span>
           <div class="mh-rate"><meter min="0" max="100" value="${rate}" aria-label="胜率"></meter>${rate}%</div>
         </div>`
@@ -121,10 +155,19 @@ export function createMatchHistory({ game, colors, status, act }) {
     const missing = m.usage?.missing || 0
     const warning = failed ? `降级 ${failed} 次` : missing ? '用量不全' : ''
     const winners = new Set(String(m.winner || '').split(',').filter(Boolean))
+    const people = m.roomSeats ? roomPlayers(m.roomSeats) : null
+    const outcomeTone = !m.result
+      ? 'is-live'
+      : isMafia && m.winner
+        ? m.winner_team === 'wolf' ? 'is-wolf' : m.winner_team === 'good' ? 'is-good' : ''
+        : ''
     const players = seats
       .map((seat) => {
         const p = m.summary?.[seat]
         const winner = winners.has(seat)
+        const modelKey = m.config.models[seat] || 'local'
+        const person = people?.[seat] || null
+        const isHuman = !!person?.human || modelKey === 'human' || modelKey === '真人'
         const stats = !p
           ? ['—', '—']
           : blocks
@@ -132,33 +175,52 @@ export function createMatchHistory({ game, colors, status, act }) {
             : isMafia
               ? [p.role_name || '未知', p.alive ? '存活' : '出局']
               : sanguo ? [escHtml(p.role), p.hp] : tiandao ? [escHtml(p.realm), p.stones] : junqi ? [p.count, p.flags] : tycoon ? [p.plots, p.income] : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
-        return `<div class="mh-stats ${winner ? 'mh-winner' : ''}">
+        const ko = p && !p.alive
+          ? isMafia
+            ? `<small class="mh-ko">${p.death_cause ? escHtml(p.death_cause) + ' · ' : ''}第 ${p.ko_turn || m.latest} 阶段出局</small>`
+            : `<small class="mh-ko">淘汰于第 ${p.ko_turn || m.latest} 回合</small>`
+          : ''
+        const figs = isMafia
+          ? p
+            ? `<span class="mh-role ${p.role ? 'is-' + escHtml(p.role) : ''}">${escHtml(p.role_name || '未知')}</span><span class="mh-state ${p.alive ? 'is-alive' : 'is-out'}">${p.alive ? '存活' : '出局'}</span>`
+            : `<span class="mh-state">—</span>`
+          : `<span class="mh-metric mh-primary"><small>${scoreLabel}</small><strong>${sanguo && p ? p.damage : p?.score ?? '—'}</strong></span>${stats.map((v, i) => `<span class="mh-metric"><small>${metrics[i]}</small><b>${v}</b></span>`).join('')}`
+        return `<div class="mh-stats ${winner ? 'mh-winner' : ''} ${p && !p.alive ? 'is-dead' : ''}">
         <div class="mh-player">
           ${m.names?.[seat] ? '' : `<span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>`}
-          ${model(m.config.models[seat] || 'local', m.names?.[seat])}
+          ${model(modelKey, m.names?.[seat], person, isHuman)}
           ${winner ? `<span class="mh-cup" role="img" aria-label="胜出" title="胜出">${icon('trophy')}</span>` : ''}
-          ${p && !p.alive ? `<small class="mh-ko">淘汰于第 ${p.ko_turn || m.latest} 回合</small>` : ''}
+          ${ko}
         </div>
-        <strong>${sanguo && p ? p.damage : p?.score ?? '—'}</strong>
-        ${stats.map((v, i) => `<span class="mh-metric"><small>${metrics[i]}</small>${v}</span>`).join('')}
+        <div class="mh-figs">${figs}</div>
       </div>`
       })
       .join('')
     return `<article class="mh-match ${active ? 'is-current' : ''}" aria-label="对局 ${title}">
-      <div class="mh-row">
-        <div class="mh-key"><div><strong>${title}</strong>${active && !room ? '<span>当前</span>' : ''}</div><time>${timeLabel(m.created)}</time></div>
-        <div class="mh-players">${players}</div>
-        <div class="mh-turn">${progress}${sanguo ? '' : `<small> / ${max}</small>`}${!m.winner ? `<em>${escHtml(result)}</em>` : ''}</div>
-        <div class="mh-tokens">
-          <span>${room ? escHtml(result) : m.usage?.tokens ? m.usage.tokens.toLocaleString() : '—'}</span>
-          ${room ? (m.start ? '<small>残局回放</small>' : '') : `<b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用"><i class="ar-skeleton" aria-hidden="true"></i></b>`}
-          ${warning ? `<small>${warning}</small>` : ''}
+      <div class="mh-top">
+        <div class="mh-meta">
+          <strong class="mh-id">${title}</strong>
+          ${active && !room ? '<span class="mh-badge is-current">当前</span>' : ''}
+          ${room ? '<span class="mh-badge is-room">真人</span>' : ''}
+          <time>${timeLabel(m.created)}</time>
+          <span class="mh-progress">${progress}${sanguo ? '' : `<small> / ${max}</small>`} ${unit}</span>
+          ${result ? `<span class="mh-outcome ${outcomeTone}" title="${escHtml(result)}">${escHtml(result)}</span>` : ''}
         </div>
-        <div class="mh-actions">
-          ${primary ? button(primary, resume ? (m.latest ? '继续' : '开始') : '回放') : ''}
-          <button class="mh-expand" title="详情与操作" aria-label="对局 ${title} 详情与操作" aria-controls="mh-detail-${m.id}" aria-expanded="false">${icon('open')}</button>
+        <div class="mh-side">
+          <div class="mh-usage">
+            ${room
+              ? (m.start ? '<span class="mh-warn">残局回放</span>' : '')
+              : `${m.usage?.tokens ? `<span class="mh-tok" title="总 Token">${m.usage.tokens.toLocaleString()} tok</span>` : ''}
+                 <b class="mh-cost" data-match-cost="${m.id}" aria-label="预估费用"><i class="ar-skeleton" aria-hidden="true"></i></b>
+                 ${warning ? `<span class="mh-warn">${warning}</span>` : ''}`}
+          </div>
+          <div class="mh-actions">
+            ${primary ? button(primary, resume ? (m.latest ? '继续' : '开始') : '回放') : ''}
+            <button class="mh-expand" title="详情与操作" aria-label="对局 ${title} 详情与操作" aria-controls="mh-detail-${m.id}" aria-expanded="false">${icon('open')}</button>
+          </div>
         </div>
       </div>
+      <div class="mh-players ${isMafia ? 'is-mafia' : ''}" data-count="${seats.length}">${players}</div>
       <div class="mh-detail" id="mh-detail-${m.id}" hidden>
         <span>${escHtml(result)} · ${room ? (m.start ? `仅保留第 ${m.start + 1}–${m.latest} 步` : '仅参与者可见') : '种子 ' + m.seed}${missing ? ` · ${missing} 次未返回用量` : ''}</span>
         ${failed ? `<span class="mh-fallback" data-match="${m.id}"></span>` : ''}
@@ -192,14 +254,11 @@ export function createMatchHistory({ game, colors, status, act }) {
             Object.values(m.config.models).some(matches) ||
             Object.values(m.names || {}).some(name => name.toLowerCase().includes(q)),
         )
-    const header = `<div class="mh-heading mh-row">
-      <span>对局</span><div class="mh-stats"><span>选手</span><span>${sanguo ? '伤害' : tiandao ? '修为' : tycoon ? '总资产' : junqi ? '战果' : '得分'}</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
-      <span>${isMafia ? '天数' : junqi || sanguo ? '步数' : '回合'}</span><span>${rows.some((m) => m.roomSeats) ? '结果 / 用量' : 'Token / 预估'}</span><span>操作</span></div>`
     list.innerHTML = !rows.length
       ? `<div class="mh-empty">${q ? '没有匹配的记录' : rank ? '暂无完赛记录' : '暂无对局'}</div>`
       : rank
         ? rankTable(rows)
-        : header + rows.map(matchRow).join('')
+        : rows.map(matchRow).join('')
     if (!rank) fillHistoryCosts(list, game, rows.filter((m) => !m.roomSeats))
   }
 
@@ -232,16 +291,17 @@ export function createMatchHistory({ game, colors, status, act }) {
     render()
     list.scrollTop = 0
   }
+  bar.onclick = (e) => {
+    const btn = e.target.closest('button[data-filter]')
+    if (!btn || busy) return
+    if ((filter === 'rank') !== (btn.dataset.filter === 'rank')) search.value = ''
+    filter = btn.dataset.filter
+    render()
+    list.scrollTop = 0
+  }
   body.onclick = async (e) => {
     const btn = e.target.closest('button')
     if (!btn || busy) return
-    if (btn.dataset.filter) {
-      if ((filter === 'rank') !== (btn.dataset.filter === 'rank')) search.value = ''
-      filter = btn.dataset.filter
-      render()
-      list.scrollTop = 0
-      return
-    }
     if (btn.classList.contains('mh-expand')) {
       const detail = document.getElementById(btn.getAttribute('aria-controls'))
       detail.hidden = !detail.hidden
@@ -270,7 +330,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     try {
       await act(key === 'del' ? 'delete' : key, target)
       if (key === 'del') render()
-      else close.click()
+      else hide()
     } catch (err) {
       await showError(err.message)
     } finally {
@@ -279,13 +339,20 @@ export function createMatchHistory({ game, colors, status, act }) {
       btn.removeAttribute('aria-busy')
     }
   }
+  function hide() {
+    modal.hidden = true
+    document.getElementById('btn-matches')?.focus()
+  }
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) hide()
+  })
   modal.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault()
-      close.click()
+      hide()
     }
   })
-  close.addEventListener('click', () => document.getElementById('btn-matches').focus())
+  close.addEventListener('click', hide)
   return () => {
     modal.classList.toggle('mh-short', (status().matches || []).length < 3)
     search.value = ''
