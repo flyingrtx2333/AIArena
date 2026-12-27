@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import connections
 from games import expressions
-from games.tank import ai, engine, reactions, ricochet, tactics
+from games.tank import ai, engine, reactions, ricochet, tactics, turn_tool
 
 
 def call(arguments, name="submit_turn", cid="c1"):
@@ -24,7 +24,9 @@ def reply(*calls, finish="tool_calls", text=""):
 class TankToolTests(unittest.TestCase):
     def setUp(self):
         self.state = ricochet.create(735939, list("AB"), 80)
-        self.menu = tactics.options(self.state, "A")
+        self.raw = '{"move":37,"aim":91,"fire":true}'
+        self.action = dict(move=37, aim=91, fire=True, plan="向右下移动 37° · 开火 91°", radio="")
+        self.enterContext(patch.object(tactics, "turn_options", side_effect=AssertionError))
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.enterContext(patch.dict(connections.profiles, {}, clear=True))
 
@@ -33,7 +35,6 @@ class TankToolTests(unittest.TestCase):
         with patch.object(connections, "chat", side_effect=answers) as chat:
             result = ai._decide_seat(
                 state or self.state, "A", model,
-                choices=self.menu if state is None else None,
                 on_attempt=lambda seat, row: self.rows.append(row),
             )
         self.requests = chat.call_args_list
@@ -44,15 +45,15 @@ class TankToolTests(unittest.TestCase):
         self.state["turn"] = 5
         self.state["tanks"][seat]["near_miss"] = dict(tick=35, shell_id=4, owner=owner, bounces=bounces)
 
-    def test_native_choice_and_radio_are_preserved(self):
+    def test_native_free_action_and_radio_are_preserved(self):
         self.graze()
-        raw = '{"choice":2,"radio":"接招","expression":"wink","intensity":0.4}'
+        raw = '{"move":37,"aim":91,"fire":true,"radio":"接招","expression":"wink","intensity":0.4}'
         result = self.decide(reply(call(raw)))
         self.assertEqual(len(self.requests), 1)
         self.assertEqual(result["failed"], "")
         self.assertEqual(
             result["action"],
-            dict(self.menu.parse("2"), radio="接招", expression="wink", intensity=0.4),
+            dict(self.action, radio="接招", expression="wink", intensity=0.4),
         )
         self.assertEqual(json.loads(result["response"])["raw"], raw)
 
@@ -93,9 +94,9 @@ class TankToolTests(unittest.TestCase):
 
     def test_model_can_decline_to_act_without_repeating_a_legal_move(self):
         self.graze(owner="A", bounces=1)
-        result = self.decide(reply(call('{"choice":2}')))
+        result = self.decide(reply(call('{"move":37,"aim":91,"fire":true}')))
         self.assertEqual(len(self.requests), 1)
-        self.assertEqual(result["action"], self.menu.parse("2"))
+        self.assertEqual(result["action"], self.action)
         req = self.requests[0].kwargs
         self.assertIn("自己的反弹炮弹", req["messages"][1]["content"])
         self.assertIn("dizzy", req["tools"][0]["function"]["parameters"]["properties"]["expression"]["enum"])
@@ -103,10 +104,10 @@ class TankToolTests(unittest.TestCase):
     def test_bank_shot_has_its_own_prompt_and_avoids_repeating_a_face(self):
         self.graze(bounces=1)
         self.state["tanks"]["A"]["expression"] = "squeeze"
-        result = self.decide(('{"choice":2,"radio":"角度够刁！","expression":"star"}', {}),
+        result = self.decide(('{"move":37,"aim":91,"fire":true,"radio":"角度够刁！","expression":"star"}', {}),
                              model="openai|gpt-6-luna")
         req = self.requests[0].kwargs
-        self.assertIn("反弹的角度", req["messages"][1]["content"])
+        self.assertIn("反弹的角度", req["messages"][0]["content"])
         schema = req["response_format"]["json_schema"]["schema"]
         self.assertEqual(schema["properties"]["expression"]["enum"], ["doubt", "star", "wink"])
         self.assertEqual(result["action"]["expression"], "star")
@@ -114,34 +115,35 @@ class TankToolTests(unittest.TestCase):
 
     def test_quiet_turn_is_action_only_for_tools_luna_and_grammar(self):
         self.state["turn"] = 1
-        raw = '{"choice":2,"radio":"又来了"}'
+        raw = '{"move":37,"aim":91,"fire":true,"radio":"又来了"}'
         for model, answer in (("demo|test", reply(call(raw))), ("openai|gpt-6-luna", (raw, {}))):
             result = self.decide(answer, model=model)
-            self.assertEqual(result["action"], self.menu.parse("2"))
+            self.assertEqual(result["action"], self.action)
             self.assertEqual(json.loads(result["response"])["raw"], raw)
             req = self.requests[0].kwargs
             schema = (
                 req["tools"][0]["function"]["parameters"] if "tools" in req
                 else req["response_format"]["json_schema"]["schema"]
             )
-            self.assertEqual(list(schema["properties"]), ["choice"])
+            self.assertEqual(list(schema["properties"]), ["move", "aim", "fire"])
             self.assertNotIn("radio", str(req["messages"]))
             self.assertNotIn("台词", str(req["messages"]))
         connections.profiles["lan"] = {"gbnf": True}
-        result = self.decide(("2|又来了", {}), model="lan|test")
-        self.assertEqual(result["action"], self.menu.parse("2"))
-        self.assertNotIn("|", self.requests[0].args[5]["grammar"])
+        result = self.decide((raw, {}), model="lan|test")
+        self.assertEqual(result["action"], self.action)
+        self.assertNotIn("radio", self.requests[0].args[5]["grammar"])
         self.assertNotIn("tools", self.requests[0].kwargs)
 
     def test_close_shell_invites_a_face_without_radio(self):
         self.state["turn"] = 1
         t = self.state["tanks"]["A"]
-        shell = {"owner": "B", "x": t["x"] + .5, "y": t["y"], "bounces": 0}
+        shell = {"owner": "B", "x": t["x"] + .5, "y": t["y"], "bounces": 0, "vx": -2, "vy": 0}
         self.state["shells"] = [shell]
-        result = self.decide(reply(call('{"choice":1,"expression":"sweat","intensity":0.65}')))
+        result = self.decide(reply(call('{"move":37,"aim":91,"fire":true,"expression":"sweat","intensity":0.65}')))
         fields = self.requests[0].kwargs["tools"][0]["function"]["parameters"]["properties"]
-        self.assertEqual(set(fields), {"choice", "expression", "intensity"})
-        self.assertEqual(result["action"], dict(self.menu.parse("1"), expression="sweat", intensity=.65))
+        self.assertEqual(set(fields), {"move", "aim", "fire", "expression", "intensity"})
+        self.assertIn("可用 expression", self.requests[0].kwargs["messages"][0]["content"])
+        self.assertEqual(result["action"], dict(self.action, expression="sweat", intensity=.65))
         shell["owner"] = "A"
         self.assertFalse(reactions.moment(self.state, "A"))
         shell["bounces"] = 1
@@ -186,67 +188,97 @@ class TankToolTests(unittest.TestCase):
             self.assertNotIn("expression", after["tanks"]["C"])
             self.assertEqual(state["tanks"]["C"]["radio"], "接招")
 
-    def test_overlong_line_or_echoed_schema_never_costs_a_valid_move(self):
+    def test_radio_schema_guides_to_15_and_accepts_up_to_24(self):
         self.graze()
-        raw = '{"choice":2,"radio":"A，预判反弹命中，同时保留退路。","expression":"grit"}'
+        raw = '{"move":37,"aim":91,"fire":true,"radio":"A，预判反弹命中，同时保留退路。","expression":"grit"}'
         result = self.decide(reply(call(raw)))
         self.assertEqual(len(self.requests), 1)
-        self.assertEqual(result["action"], dict(self.menu.parse("2"), expression="grit"))
+        fields = self.requests[0].kwargs["tools"][0]["function"]["parameters"]["properties"]
+        self.assertEqual(fields["radio"]["maxLength"], 15)
+        self.assertEqual(result["action"], dict(self.action, expression="grit",
+                                                radio="test，预判反弹命中，同时保留退路。"))
         self.assertEqual(json.loads(result["response"])["raw"], raw)
-        raw = '{"type":"submit_turn","choice":2,"radio":"又躲过了"}'
+        for length in (15, 16, 20, 24, 25):
+            text = "哈" * length
+            raw = json.dumps(dict(move=37, aim=91, fire=True, radio=text))
+            result = self.decide(reply(call(raw)))
+            self.assertEqual(result["action"], dict(self.action, radio=text if length <= 24 else ""))
+            self.assertEqual(json.loads(result["response"])["raw"], raw)
+
+    def test_echoed_schema_name_never_costs_a_valid_move(self):
+        self.graze()
+        raw = '{"type":"submit_turn","move":37,"aim":91,"fire":true,"radio":"又躲过了"}'
         result = self.decide((raw, {}), model="openai|gpt-6-luna")
-        self.assertEqual(result["action"], self.menu.parse("2|又躲过了"))
+        self.assertEqual(result["action"], dict(self.action, radio="又躲过了"))
         self.assertEqual(json.loads(result["response"])["raw"], raw)
         for invalid in (
-            '{"type":"other","choice":2}', '{"type":"submit_turn","choice":2,"move":1}',
-            '{"type":"submit_turn","choice":2,"choice":1}',
+            '{"type":"other","move":37,"aim":91,"fire":true}', '{"type":"submit_turn","move":37,"aim":91,"fire":true,"move":1}',
+            '{"type":"submit_turn","move":37,"aim":91,"fire":true,"move":37,"aim":91,"fire":true}',
         ):
-            self.assertIsNone(self.menu.parse(invalid))
+            self.assertIsNone(self.decide((invalid, {}), (invalid, {}))["action"])
 
-    def test_truncation_retries_same_menu_without_acting(self):
+    def test_truncation_retries_same_battlefield_without_acting(self):
         self.graze()
         for model in ("demo|test", "openai|gpt-6-luna", "lan|test"):
             connections.profiles["lan"] = {"gbnf": True}
-            result = self.decide(("", {"_finish": "length"}), ("2", {}), model=model)
+            result = self.decide(("", {"_finish": "length"}), (self.raw, {}), model=model)
             first, second = self.requests
-            self.assertEqual(first.args[4], second.args[4])
+            self.assertEqual(second.args[4], 1024 if model == "lan|test" else 2048)
             self.assertEqual(first.args[5]["mode"], second.args[5]["mode"])
+            self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
             self.assertEqual(
-                first.kwargs["messages"][1]["content"].split("\n【上一回合】")[0],
-                second.kwargs["messages"][1]["content"],
+                first.kwargs["messages"][1]["content"],
+                second.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
             )
             self.assertNotIn("radio", str(second.kwargs))
             self.assertNotIn("expression", str(second.kwargs))
-            self.assertNotIn("|", second.args[5].get("grammar", ""))
-            self.assertEqual(result["action"], self.menu.parse("2"))
+            self.assertNotIn("radio", second.args[5].get("grammar", ""))
+            self.assertEqual(result["action"], self.action)
 
-    def test_schema_tracks_the_menu_and_has_no_duplicate_face_prompt(self):
+    def test_schema_has_independent_controls_and_no_duplicate_face_prompt(self):
         self.graze()
-        self.decide(("2", {}))
+        self.decide((self.raw, {}))
         request = self.requests[0].kwargs
         self.assertEqual(request["tool_choice"], "auto")
         tool, = request["tools"]
         self.assertEqual(tool["function"]["name"], "submit_turn")
         schema = tool["function"]["parameters"]
-        self.assertEqual(schema["required"], ["choice", "radio", "expression"])
+        self.assertEqual(schema["required"], ["move", "aim", "fire", "radio", "expression"])
         self.assertFalse(schema["additionalProperties"])
         fields = schema["properties"]
-        self.assertEqual(fields["choice"]["enum"], list(range(1, len(self.menu.menu) + 1)))
+        self.assertEqual((fields["move"]["minimum"], fields["move"]["maximum"]), (-1, 359))
+        self.assertEqual((fields["aim"]["minimum"], fields["aim"]["maximum"]), (0, 359))
+        self.assertEqual(fields["fire"]["type"], "boolean")
         self.assertEqual(fields["expression"]["enum"], list(reactions.MOMENTS["dodge"][1]))
         self.assertIn("吃惊", fields["expression"]["description"])
         system, prompt = request["messages"]
-        self.assertEqual(system["content"], tactics.SYSTEM_PROMPT)
+        self.assertTrue(system["content"].startswith(tactics.SYSTEM_PROMPT))
         self.assertNotIn(expressions.MENU, system["content"])
         self.assertIn("顺时针", system["content"])
-        self.assertIn("贴脸", system["content"])
+        self.assertIn("炮口角", system["content"])
         self.assertIn("【对局程序·第6回合】", prompt["content"])
         self.assertIn("擦身", prompt["content"])
-        self.assertIn("B(+9.0,+5.0)方位29°", prompt["content"])
+        self.assertIn("B 10.50,6.50", prompt["content"])
+        self.assertIn("方位29°", prompt["content"])
+        self.assertNotIn("choice", str(tool))
+        self.assertNotIn("菜单", str(request["messages"]))
         self.assertNotIn("右下为正", prompt["content"])
 
+    def test_free_controls_preserve_every_degree_and_reject_old_choices(self):
+        tool = turn_tool.definition(arcade=True)
+        for move in range(-1, 360):
+            aim = (move + 137) % 360
+            for fire in (True, False):
+                text = json.dumps(dict(move=move, aim=aim, fire=fire))
+                act, _ = turn_tool.parse(text, [], tool, tactics.direct_action, "")
+                self.assertEqual((act["move"], act["aim"], act["fire"]),
+                                 (None if move == -1 else move, aim, fire))
+        for text in ("1", '{"choice":1}', '{"move":1}', '1|0|90|下移避弹寻机|-'):
+            self.assertIsNone(turn_tool.parse(text, [], tool, tactics.direct_action, "")[0])
+
     def test_out_of_range_replays_the_tool_call_and_links_feedback(self):
-        wrong = call('{"choice":9}')
-        result = self.decide(reply(wrong), reply(call('{"choice":1}', cid="c2")))
+        wrong = call('{"move":360,"aim":29,"fire":true}')
+        result = self.decide(reply(wrong), reply(call('{"move":37,"aim":91,"fire":true}', cid="c2")))
         first, second = self.requests
         self.assertEqual(second.kwargs["tools"], first.kwargs["tools"])
         messages = second.kwargs["messages"]
@@ -254,31 +286,40 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual(messages[2], {"role": "assistant", "content": "", "tool_calls": [wrong]})
         self.assertEqual(messages[3]["role"], "tool")
         self.assertEqual(messages[3]["tool_call_id"], "c1")
-        self.assertIn(f"1 至 {len(self.menu.menu)}", messages[3]["content"])
+        self.assertIn("0 至 359", messages[3]["content"])
         self.assertIsNone(self.rows[0]["action"])
-        self.assertEqual(result["action"], self.menu.parse("1"))
+        self.assertEqual(result["action"], self.action)
 
     def test_invalid_tools_cannot_fall_through_to_a_valid_text_move(self):
         for bad in (
-            call('{"choice":1}', name="other"),
-            call('{"choice":1'),
-            call('{"choice":1,"choice":2}'),
-            call('{"choice":"1"}'),
+            call('{"move":37,"aim":91,"fire":true}', name="other"),
+            call('{"move":37,"aim":91,"fire":true'),
+            call('{"move":37,"aim":91,"fire":true,"fire":false}'),
+            call('{"choice":1}'),
+            call('{"move":0,"aim":90,"fire":1}'),
+            call('{"move":0,"aim":"东南45°","fire":true}'),
+            call('{"move":-2,"aim":90,"fire":false}'),
+            call('{"move":false,"aim":90,"fire":true}'),
+            call('{"move":0,"aim":360,"fire":true}'),
+            call('{"move":0,"aim":1.5,"fire":true}'),
+            call('{"move":0,"fire":true}'),
+            call('{"aim":90,"fire":false}'),
+            call('{"move":0,"aim":1}'),
             call('{"choice":true}'),
-            call('{"choice":1,"move":45}'),
-            call('{"choice":1,"intensity":2}'),
-            call('{"choice":1,"expression":"unknown"}'),
-            call('{"choice":1,"radio":"1234567890123456"}'),
+            call('{"move":37,"aim":91,"fire":true,"choice":1}'),
+            call('{"move":37,"aim":91,"fire":true,"intensity":2}'),
+            call('{"move":37,"aim":91,"fire":true,"expression":"unknown"}'),
+            call('{"move":37,"aim":91,"fire":true,"radio":25}'),
         ):
             with self.subTest(bad=bad):
-                response = reply(bad, text="1")
+                response = reply(bad, text=self.raw)
                 result = self.decide(response, response)
                 self.assertEqual(len(self.requests), 2)
                 self.assertTrue(result["failed"])
                 self.assertIsNone(result["action"])
 
     def test_parallel_calls_are_ambiguous_even_after_text_fallback(self):
-        calls = [call('{"choice":1}'), call('{"choice":2}', cid="c2")]
+        calls = [call(self.raw), call('{"move":-1,"aim":0,"fire":false}', cid="c2")]
         fallback = json.dumps({"tool_calls": [c["function"] for c in calls]})
         result = self.decide(reply(*calls), (fallback, {}))
         self.assertEqual(len(self.requests), 2)
@@ -286,18 +327,18 @@ class TankToolTests(unittest.TestCase):
         self.assertTrue(all(row["failed"] for row in self.rows))
 
     def test_real_chat_400_fallback_retains_schema_and_unwraps_arguments(self):
-        text = '{"tool_calls":[{"name":"submit_turn","arguments":{"choice":1}}]}'
+        text = '{"tool_calls":[{"name":"submit_turn","arguments":{"move":37,"aim":91,"fire":true}}]}'
         response = {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
         with patch.object(connections, "call", side_effect=[
             connections.PlatformError("http", "schema", 400), response,
         ]) as send:
-            result = ai._decide_seat(self.state, "A", "openai|test", choices=self.menu)
+            result = ai._decide_seat(self.state, "A", "openai|test")
         first, fallback = (req.args[2] for req in send.call_args_list)
         self.assertIn("tools", first)
         self.assertNotIn("tools", fallback)
-        self.assertIn('"enum":[1,2,3,4,5]', fallback["messages"][0]["content"])
-        self.assertEqual(result["action"], self.menu.parse("1"))
-        self.assertEqual(json.loads(json.loads(result["response"])["raw"]), {"choice": 1})
+        self.assertIn('"maximum":359', fallback["messages"][0]["content"])
+        self.assertEqual(result["action"], self.action)
+        self.assertEqual(json.loads(json.loads(result["response"])["raw"]), json.loads(self.raw))
 
     def test_classic_actions_and_map_legend(self):
         state = engine.new_state(8842)
@@ -320,43 +361,83 @@ class TankToolTests(unittest.TestCase):
     def test_lan_grammar_keeps_text_protocol_even_on_retry(self):
         self.graze()
         connections.profiles["lan"] = {"gbnf": True}
-        result = self.decide(("找不到", {}), ("2|接招", {}), model="lan|test")
+        result = self.decide(("找不到", {}), ('{"move":37,"aim":91,"fire":true,"radio":"接招"}', {}), model="lan|test")
         for req in self.requests:
             self.assertIn("root ::=", req.args[5]["grammar"])
             self.assertNotIn("tools", req.kwargs)
             self.assertNotIn("tool_choice", req.kwargs)
             self.assertNotIn("submit_turn", str(req.kwargs["messages"]))
             self.assertNotIn(expressions.MENU, str(req.kwargs["messages"]))
-        self.assertEqual(result["action"], self.menu.parse("2|接招"))
+        self.assertEqual(result["action"], dict(self.action, radio="接招"))
 
     def test_short_or_filtered_tool_reply_never_executes(self):
         for finish in ("length", "max_tokens", "content_filter"):
             with self.subTest(finish=finish):
-                cut = reply(call('{"choice":1}'), finish=finish)
-                result = self.decide(cut, ("2", {}))
+                cut = reply(call('{"move":37,"aim":91,"fire":true}'), finish=finish)
+                result = self.decide(cut, (self.raw, {}))
                 self.assertIsNone(self.rows[0]["action"])
                 if finish == "content_filter":
                     self.assertEqual(len(self.requests), 1)
                     self.assertIsNone(result["action"])
                 else:
                     messages = self.requests[1].kwargs["messages"]
-                    self.assertEqual([m["role"] for m in messages], ["system", "user", "user"])
+                    self.assertEqual([m["role"] for m in messages], ["system", "user"])
                     self.assertIn("截断", messages[-1]["content"])
-                    self.assertEqual(result["action"], self.menu.parse("2"))
+                    self.assertEqual(result["action"], self.action)
 
     def test_network_retry_is_identical_but_empty_reply_gets_a_reminder(self):
-        self.decide(TimeoutError(), ("1", {}))
+        self.decide(TimeoutError(), (self.raw, {}))
         self.assertEqual(self.requests[0], self.requests[1])
-        self.decide(connections.EmptyReply({"finish_reason": "stop"}, {}, 1024), ("1", {}))
+        self.decide(connections.EmptyReply({"finish_reason": "stop"}, {}, 1024), (self.raw, {}))
         first, second = self.requests
-        self.assertEqual(first.kwargs["messages"], second.kwargs["messages"][:-1])
+        self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
+        self.assertEqual(first.kwargs["messages"][0], second.kwargs["messages"][0])
+        self.assertTrue(second.kwargs["messages"][1]["content"].startswith(first.kwargs["messages"][1]["content"]))
+        self.assertEqual(first.args[4], second.args[4])
+        self.assertIn("为空", self.rows[0]["failed"])
         self.assertIn("为空", second.kwargs["messages"][-1]["content"])
+
+    def test_stream_failure_retries_once_without_exposing_provider_details(self):
+        error = connections.PlatformError("stream_error", "private service detail")
+        result = self.decide(error, (self.raw, {}))
+        self.assertEqual(result["action"], self.action)
+        self.assertEqual(self.requests[0], self.requests[1])
+        self.assertIn("流式服务", self.rows[0]["failed"])
+        self.assertNotIn("private", str(self.rows))
+        self.decide(error, error)
+        self.assertEqual(len(self.requests), 2)
+        for code in (400, 401, 402, 403, 429, 503):
+            self.decide(connections.PlatformError("http", "private", code))
+            self.assertEqual(len(self.requests), 1)
+
+    def test_unknown_tool_without_replayable_assistant_keeps_roles_alternating(self):
+        self.decide(reply(call('{"move":37,"aim":91,"fire":true}', name="other")), (self.raw, {}))
+        messages = self.requests[1].kwargs["messages"]
+        self.assertEqual([m["role"] for m in messages], ["system", "user"])
+        self.assertIn("无法识别", messages[1]["content"])
+
+    def test_nvidia_empty_after_reasoning_raises_auto_retry_limit_on_same_frame(self):
+        state = ricochet.create(442194, list("AB"), 80)
+        usage = {"completion_tokens": 1024, "completion_tokens_details": {"reasoning_tokens": 1024}}
+        short = connections.EmptyReply({"finish_reason": "length"}, usage, 1024)
+        model = "openrouter|nvidia/nemotron-3.5-super-vl:free"
+        result = self.decide(short, reply(call('{"move":37,"aim":91,"fire":true}')), state=state, model=model)
+        self.assertFalse(result["failed"])
+        self.assertIn("截断", self.rows[0]["failed"])
+        self.assertIn("1024", self.rows[0]["failed"])
+        self.assertEqual(self.rows[0]["reasoning_tokens"], 1024)
+        self.assertEqual([req.args[4] for req in self.requests], [1024, 2048])
+        first, retry = self.requests
+        self.assertEqual(first.args[2], retry.args[2])
+        self.assertEqual(first.kwargs["tools"], retry.kwargs["tools"])
+        self.assertEqual([m["role"] for m in retry.kwargs["messages"]], ["system", "user"])
+        self.assertEqual(retry.args[5], dict(first.args[5], budget=2048))
 
     def test_tank_budget_does_not_override_saved_effort_or_other_games(self):
         for mode, expected in (("auto", 1024), ("off", 1024), ("on", 4096)):
             opts = dict(budget=4096, mode=mode, effort="high")
             with patch.object(connections, "settings", return_value=opts):
-                self.decide(("1", {}))
+                self.decide((self.raw, {}))
                 self.assertEqual(self.requests[0].args[4], expected)
                 self.assertEqual(self.requests[0].args[5], dict(opts, budget=expected))
                 self.assertEqual(connections.game_settings("demo", "test")["budget"],
@@ -364,7 +445,7 @@ class TankToolTests(unittest.TestCase):
 
     def test_router_cold_start_uses_supported_saved_effort_only_for_tank(self):
         model = "mistralai/mistral-5-nano"
-        response = {"choices": [{"message": {"content": "1"}, "finish_reason": "stop"}]}
+        response = {"choices": [{"message": {"content": self.raw}, "finish_reason": "stop"}]}
         with (
             patch.dict(connections._router_models, {}, clear=True),
             patch.object(connections, "call", return_value=response) as send,
@@ -372,7 +453,7 @@ class TankToolTests(unittest.TestCase):
             def tank_request(mode="auto", effort="low"):
                 saved = connections.options(dict(mode=mode, effort=effort))
                 with patch.object(connections, "settings", return_value=saved):
-                    ai._decide_seat(self.state, "A", "openrouter|" + model, choices=self.menu)
+                    ai._decide_seat(self.state, "A", "openrouter|" + model)
                 return send.call_args.args[2].get("reasoning")
 
             self.assertEqual(tank_request(), {"effort": "low"})
@@ -390,24 +471,27 @@ class TankToolTests(unittest.TestCase):
                                     ("off", 4096, (1024, 1024)), ("on", 4096, (4096, 4096))):
             opts = dict(budget=saved, mode=mode, effort="low")
             with patch.object(connections, "settings", return_value=opts):
-                self.decide(("", {"_finish": "length"}), ("2", {}), model=model)
+                self.decide(("", {"_finish": "length"}), (self.raw, {}), model=model)
             for req, expected in zip(self.requests, limits, strict=True):
                 self.assertEqual(req.args[4], expected)
                 self.assertEqual(req.args[5], dict(opts, budget=expected))
                 self.assertEqual(req.kwargs["messages"][0]["content"], tactics.QUICK_SYSTEM_PROMPT)
-                self.assertEqual(req.kwargs["messages"][1]["content"],
-                                 tactics.build_prompts(self.state, "A", choices=self.menu)[1])
+                self.assertEqual(req.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
+                                 tactics.build_prompts(self.state, "A")[1])
         self.assertLess(len(tactics.QUICK_SYSTEM_PROMPT), len(tactics.SYSTEM_PROMPT))
-        self.decide(TimeoutError(), ("2", {}), model=model)
+        self.assertIn("对局程序", tactics.QUICK_SYSTEM_PROMPT)
+        self.assertIn("你操控", tactics.QUICK_SYSTEM_PROMPT)
+        self.assertNotIn("Real-time", tactics.QUICK_SYSTEM_PROMPT)
+        self.decide(TimeoutError(), (self.raw, {}), model=model)
         self.assertEqual([req.args[4] for req in self.requests], [1024, 1024])
 
     def test_luna_keeps_reasoning_and_uses_the_same_fields_without_function_tools(self):
         self.graze()
         model = "openai|gpt-6-luna"
-        raw = '{"choice":2,"radio":"接招"}'
+        raw = '{"move":37,"aim":91,"fire":true,"radio":"接招"}'
         response = {"choices": [{"message": {"content": raw}, "finish_reason": "stop"}]}
         with patch.object(connections, "call", return_value=response) as send:
-            result = ai._decide_seat(self.state, "A", model, choices=self.menu)
+            result = ai._decide_seat(self.state, "A", model)
         send.assert_called_once()
         body = send.call_args.args[2]
         self.assertNotIn("tools", body)
@@ -415,10 +499,10 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual(body["max_completion_tokens"], 1024)
         self.assertEqual(body["response_format"]["type"], "json_schema")
         schema = body["response_format"]["json_schema"]["schema"]
-        self.assertEqual(schema["properties"]["choice"]["enum"], [1, 2, 3, 4, 5])
+        self.assertEqual(schema["required"][:3], ["move", "aim", "fire"])
         self.assertNotIn("submit_turn", str(body["messages"]))
-        self.assertEqual(result["action"], self.menu.parse("2|接招"))
+        self.assertEqual(result["action"], dict(self.action, radio="接招"))
         self.assertEqual(json.loads(result["response"])["raw"], raw)
         with patch.object(connections, "settings", return_value=connections.options({"mode": "off"})):
-            self.decide(("2", {}), model=model)
+            self.decide((self.raw, {}), model=model)
         self.assertIn("tools", self.requests[0].kwargs)

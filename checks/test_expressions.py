@@ -68,17 +68,18 @@ class ExpressionTests(unittest.TestCase):
     def test_tank_retry_respects_saved_limits_and_drops_the_truncated_pose(self):
         st = ricochet.create(735939, list("AB"), 80)
         service = commander.connections
-        for saved, expected in [(256, 256), (512, 512), (4096, 1024)]:
+        for saved in (256, 512, 1024, 2048, 4096):
             for short in [service.EmptyReply({"finish_reason": "length"}, {}, 256),
-                          ("1|哈|@wink:0.8", {"_finish": "max_tokens"})]:
+                          ('{"move":31,"aim":110,"fire":true,"expression":"wink"}', {"_finish": "max_tokens"})]:
                 opts = service.options({"budget": saved})
                 with (
                     patch.object(service, "token_for", return_value=""),
                     patch.object(service, "settings", return_value=opts),
-                    patch.object(service, "chat", side_effect=[short, ("2", {})]) as send,
+                    patch.object(service, "chat", side_effect=[short, ('{"move":3,"aim":71,"fire":false}', {})]) as send,
                 ):
                     decision = commander._decide_seat(st, "A", "demo|test")
-                self.assertEqual([call.args[4] for call in send.call_args_list], [expected, expected])
+                self.assertEqual([call.args[4] for call in send.call_args_list],
+                                 [min(1024, saved), min(2048, saved)])
                 self.assertEqual(opts["budget"], saved)
                 self.assertNotIn("expression", decision["action"])
 

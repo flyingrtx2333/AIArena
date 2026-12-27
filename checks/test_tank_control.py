@@ -22,6 +22,8 @@ class TankControlTests(unittest.TestCase):
 
         self.manager = TankManager()
         self.addCleanup(self.manager.db.close)
+        self.first = '{"move":17,"aim":119,"fire":true}'
+        self.second = '{"move":-1,"aim":7,"fire":false}'
         self.models = {"A": "demo|blue", "B": "demo|red"}
         self.mid = self.manager.create(735939, self.models)
         self.state = self.manager.frame(self.mid, 0)["state"]
@@ -64,7 +66,7 @@ class TankControlTests(unittest.TestCase):
     ):
         def answer(platform, token, model, *args, **kwargs):
             return (
-                "方案三" if model == "blue" else "无法判断方案编号。",
+                self.first if model == "blue" else "无法判断。",
                 {
                     "prompt_tokens": 100,
                     "completion_tokens": 5,
@@ -92,16 +94,16 @@ class TankControlTests(unittest.TestCase):
         self.chat.reset_mock()
         self.chat.side_effect = None
         self.chat.return_value = (
-            "方案二",
+            self.second,
             {"prompt_tokens": 50, "completion_tokens": 3},
         )
         self.step(resumed)
         self.assertEqual(resumed.status["error"], "")
         self.chat.assert_called_once()
         self.assertEqual(self.chat.call_args.args[2], "red")
-        opts = tactics.turn_options(self.state)
         expected, _ = ricochet.step(
-            self.state, {"A": opts["A"].parse("3"), "B": opts["B"].parse("2")}
+            self.state, {"A": tactics.direct_action(json.loads(self.first)),
+                         "B": tactics.direct_action(json.loads(self.second))}
         )
         self.assertEqual(resumed.frame(self.mid, 1)["state"], expected)
         usage = resumed.listing()[0]["usage"]
@@ -112,7 +114,7 @@ class TankControlTests(unittest.TestCase):
         self.local.assert_not_called()
 
     def test_pending_decisions_are_bound_to_their_match_turn_and_model(self):
-        self.chat.return_value = ("3", {})
+        self.chat.return_value = (self.first, {})
         actions, _ = self.manager._collect_turn(
             self.mid, self.state, {"models": self.models}
         )
@@ -120,13 +122,56 @@ class TankControlTests(unittest.TestCase):
         self.assertFalse(self.manager._pending(self.mid, 2, self.models))
         self.assertFalse(self.manager._pending(self.mid + 1, 1, self.models))
         self.chat.reset_mock()
-        self.chat.return_value = ("1", {})
+        self.chat.return_value = (self.second, {})
         changed = dict(self.models, A="demo|replacement")
         again, _ = self.manager._collect_turn(self.mid, self.state, {"models": changed})
         self.chat.assert_called_once()
         self.assertEqual(self.chat.call_args.args[2], "replacement")
         self.assertNotEqual(actions["A"], again["A"])
         self.assertEqual(actions["B"], again["B"])
+
+    def test_repeat_truncation_survives_pause_but_never_increases_another_players_cap(self):
+        def answer(platform, token, model, prompt, limit, preference, *args, **kwargs):
+            if model == "red":
+                return self.second, {"completion_tokens": 40}
+            return "", {"_finish": "length", "completion_tokens": limit}
+
+        self.chat.side_effect = answer
+        self.step(self.manager)
+        self.assertIn("上限 2048", self.manager.status["error"])
+        self.assertEqual([r.args[4] for r in self.chat.call_args_list if r.args[2] == "blue"],
+                         [1024, 2048])
+        resumed = type(self.manager)()
+        self.addCleanup(resumed.db.close)
+        self.chat.reset_mock()
+        self.chat.side_effect = None
+        self.chat.return_value = self.second, {"completion_tokens": 40}
+        self.step(resumed)
+        self.chat.assert_called_once()
+        self.assertEqual(self.chat.call_args.args[2:5], ("blue", "", 4096))
+        self.assertEqual(resumed.match_info(self.mid)["latest"], 1)
+        self.assertEqual(resumed._recent_output(self.mid, 2, self.models), {"A": 2048})
+        self.assertFalse(resumed._recent_output(self.mid, 5, self.models))
+        self.assertFalse(resumed._recent_output(self.mid + 1, 2, self.models))
+        changed = dict(self.models, A="demo|other")
+        self.assertFalse(resumed._recent_output(self.mid, 2, changed))
+
+    def test_adaptive_budget_respects_explicit_settings_and_a_lower_saved_limit(self):
+        self.chat.side_effect = [("", {"_finish": "length"}), (self.second, {})] * 5
+        for mode, saved, peak, expected in (
+            ("auto", 8192, 1024, [2048, 4096]),
+            ("auto", 8192, 4096, [4096, 4096]),
+            ("auto", 512, 2048, [512, 512]),
+            ("on", 8192, 2048, [8192, 8192]),
+            ("off", 4096, 2048, [1024, 1024]),
+        ):
+            opts = dict(budget=saved, mode=mode, effort="high")
+            self.chat.reset_mock()
+            with patch.object(ai.connections, "settings", return_value=opts):
+                ai._decide_seat(self.state, "A", self.models["A"], recent_output=peak)
+            self.assertEqual([r.args[4] for r in self.chat.call_args_list], expected)
+            for call in self.chat.call_args_list:
+                self.assertEqual(call.args[5], dict(opts, budget=call.args[4]))
 
     def test_auth_error_does_not_retry_or_leak_details(self):
         self.chat.side_effect = ai.connections.PlatformError(
@@ -139,7 +184,7 @@ class TankControlTests(unittest.TestCase):
         self.assertIsNone(decision["action"])
 
     def test_timeout_and_truncation_cannot_force_a_partial_move(self):
-        self.chat.side_effect = [TimeoutError(), ("1", {"_finish": "length"})]
+        self.chat.side_effect = [TimeoutError(), (self.first, {"_finish": "length"})]
         result = ai._decide_seat(self.state, "A", "demo|blue")
         self.assertEqual(self.chat.call_count, 2)
         self.assertTrue(result["failed"])
@@ -188,7 +233,7 @@ class TankControlTests(unittest.TestCase):
         mid = self.manager.create(444, {s: "demo|" + s for s in "ABCD"})
 
         def answer(platform, token, model, *args, **kwargs):
-            return ("7" if model == "C" else "1", {})
+            return ("7" if model == "C" else self.first, {})
 
         self.chat.side_effect = answer
         self.step(self.manager)
@@ -196,7 +241,7 @@ class TankControlTests(unittest.TestCase):
         self.assertEqual(self.manager.match_info(mid)["latest"], 0)
         self.assertEqual(len(self.manager.calls(mid)), 7)
         self.chat.side_effect = None
-        self.chat.return_value = ("1", {})
+        self.chat.return_value = (self.second, {})
         self.step(self.manager)
         self.assertEqual(len(self.manager.calls(mid)), 8)
         self.assertEqual(self.manager.match_info(mid)["latest"], 1)

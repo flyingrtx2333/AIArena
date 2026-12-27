@@ -72,8 +72,8 @@ def suggest(st, seat):
     return tactics.options(st, seat).choose()
 
 
-def prompts(st, seat, shell_tracks=None):
-    return tactics.build_prompts(st, seat, shell_tracks=shell_tracks)
+def prompts(st, seat):
+    return tactics.build_prompts(st, seat)
 
 
 def command(data):

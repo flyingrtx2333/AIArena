@@ -1,4 +1,4 @@
-"""Legal joint choices for the ricochet arena, based only on the last public frame."""
+"""Public ricochet observations and the separate local heuristic player."""
 
 import json
 import math
@@ -25,26 +25,19 @@ from games.tank.physics import (
     vector,
 )
 
-# The model still chooses both movement and fire. A miss is possible: enemies
-# are free to change course, and their new shots are not known at decision time.
+_ROLE = "你操控一辆坦克，对局程序每回合自动发送战场快照。目标是击毁对手并存活。限时即时决策，凭第一判断出招，不逐墙计算或搜索最优解。"
 _RULES = (
-    "你操控一辆坦克，被击中一次即淘汰。对局程序每回合发来局面和编号菜单，"
-    "每行是已推演的移动与射击组合。抢先命中并留退路，效果相近时直接任选其一，无需重算弹道。\n"
-    "坐标x向右、y向下为正。角度从右侧0°顺时针增加，下方90°。"
-    f"直=直射，反=反弹，预=预判移动，刻数是预计到达用时（每回合{STEPS}刻）。"
-    "胜、负、同归分别是推演中敌方先中弹、我方先中弹、同时中弹的次数。"
-    "贴脸a/b表示b次推演中有a次下回合近到双方难以躲避，出掩体贴脸指离开掩体后有此风险，越低越好。"
-    "退路窄或被困表示下一步安全出口少。\n"
+    "所有车辆同时行动，一击淘汰。炮弹从移动前的位置发射，碰墙反弹，反弹后也会击中自己。"
+    "坦克遇墙受阻。左上角是原点，x向右，y向下。右0°、下90°、左180°、上270°，顺时针。"
 )
-SYSTEM_PROMPT = _RULES + "调用一次 submit_turn 提交行号。"
-JSON_SYSTEM_PROMPT = _RULES + "只提交一个 JSON 对象，choice 填行号。"
-TEXT_SYSTEM_PROMPT = _RULES + "回复一个行号。"
+_CONTROLS = "移动角 move 和炮口角 aim 独立，均为0至359的整数。move=-1表示原地。fire 为布尔值，决定是否开火。"
+_TOOL = "调用一次 submit_turn。"
+SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + _TOOL
 QUICK_SYSTEM_PROMPT = (
-    "Real-time tank duel. Make a snap pick and call submit_turn immediately. "
-    "All rows are shortlisted by simulation. Trust the results. No calculations or step-by-step comparison. "
-    "优先胜多、负少、留有退路，接近时任选。右0°下90°顺时针。直射、反弹、预判，刻为飞行时间。"
-    "同归是同时中弹，贴脸是近战风险。"
+    _ROLE + "一击淘汰。先发射再移动，碰墙反弹可自伤。左上原点，右0°下90°顺时针。"
+    + _CONTROLS + _TOOL
 )
+JSON_SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + "只提交一个 JSON 对象。"
 
 
 @lru_cache(maxsize=1024)
@@ -717,60 +710,87 @@ def options(st, seat, shell_tracks=None):
     return turn_options(st, shell_tracks)[seat]
 
 
-def build_prompts(st, seat, shell_tracks=None, choices=None, *, protocol="tool", quick=False):
-    choices = choices or options(st, seat, shell_tracks)
+def direct_action(args):
+    """Translate a validated order without predicting, ranking or correcting it."""
+    move = None if args["move"] == -1 else args["move"]
+    aim, fire = args["aim"], args["fire"]
+    drive = "原地" if move is None else f"向{_heading(move)}移动 {move}°"
+    shot = f"开火 {aim}°" if fire else f"停火，炮口 {aim}°"
+    return {
+        "move": move, "aim": aim, "fire": fire,
+        "plan": f"{drive} · {shot}",
+        "radio": _radio(args.get("radio", "").strip(), fire),
+        **expressions.public(args),
+    }
+
+
+def _wall_map(walls):
+    """Group collinear segments without closing gaps or dropping outer walls."""
+    horizontal, vertical = {}, {}
+    for x, y, u, v in walls:
+        if y == v:
+            horizontal.setdefault(y, []).append((min(x, u), max(x, u)))
+        else:
+            vertical.setdefault(x, []).append((min(y, v), max(y, v)))
+
+    def spans(groups):
+        return " ".join(
+            f"{axis}[" + ",".join(f"{lo}-{hi}" for lo, hi in sorted(parts)) + "]"
+            for axis, parts in sorted(groups.items())
+        ) or "无"
+
+    return f"横墙段 y[x范围] {spans(horizontal)}\n竖墙段 x[y范围] {spans(vertical)}"
+
+
+def _screened(a, b, walls):
+    """Whether a wall touches the line between the two current tank centres."""
+    x, y = a["x"], a["y"]
+    dx, dy = b["x"] - x, b["y"] - y
+    left, right = sorted((x, b["x"]))
+    top, bottom = sorted((y, b["y"]))
+    for x1, y1, x2, y2 in walls:
+        # For an axis-aligned wall, overlapping bounds plus endpoints on
+        # opposite sides of the sight line also covers collinear contact.
+        if max(x1, x2) < left or min(x1, x2) > right:
+            continue
+        if max(y1, y2) < top or min(y1, y2) > bottom:
+            continue
+        if (dx * (y1 - y) - dy * (x1 - x)) * (dx * (y2 - y) - dy * (x2 - x)) <= 0:
+            return True
+    return False
+
+
+def build_prompts(st, seat, *, protocol="tool", quick=False):
+    """Only measured public state. Do not expose plans or predicted actions."""
     me = st["tanks"][seat]
-    enemies = []
-    for s, tank in st["tanks"].items():
-        if s != seat and tank["alive"]:
-            dx, dy = tank["x"] - me["x"], tank["y"] - me["y"]
-            enemies.append(f"{s}({dx:+.1f},{dy:+.1f})方位{_bearing(dx, dy)}°")
-    lines = [f"【对局程序·第{st['turn'] + 1}回合】敌方相对位置 {' '.join(enemies)}"]
-    # Distinguish near-identical angles with the time already found by _shots.
-    compare_time = len({shot.tick for _, shot in choices.menu.values() if shot}) > 1
-    for number, (key, (move, shot)) in enumerate(choices.menu.items(), 1):
-        label = "停" if move.angle is None else f"{_heading(move.angle)}{move.angle}"
-        desc = "停火"
-        if shot:
-            kind = "反" if shot.bounces else "直"
-            desc = f"{'预' if shot.lead else ''}{kind}{shot.target}{shot.angle}°"
-            if compare_time:
-                desc += f"·{shot.tick}刻"
-        race = choices.races.get(key)
-        tags = []
-        if race:
-            odds = "".join(
-                f"{n}{kind}"
-                for n, kind in (
-                    (race.wins, "胜"),
-                    (race.losses, "负"),
-                    (race.trades, "同归"),
-                )
-                if n
-            )
-            if odds:
-                tags.append(odds)
-        space = choices.space.get(key)
-        threat = choices.counters.get(key) or race
-        if threat and (threat.point_blank or threat.shared_exit):
-            if threat.point_blank:
-                tags.append(f"贴脸{threat.point_blank}/{threat.trials}")
-            if threat.shared_exit:
-                tags.append(f"出掩体贴脸{threat.shared_exit}/{threat.trials}")
-        if (
-            space
-            and space.exits < 2
-            and not (choices.counters and race and race.wins == race.trials)
-        ):
-            tags.append("或被困" if space.trapped else "退路窄")
-        lines.append(" ".join([str(number), label, desc, *tags]))
-    count = len(choices.menu)
-    allowed = f"1 至 {count}" if count > 1 else "1"
-    if protocol == "text":
-        lines.append(f"请回复行号 {allowed}。")
-        return TEXT_SYSTEM_PROMPT, "\n".join(lines)
-    if protocol == "json":
-        lines.append(f"请提交 JSON，choice 取 {allowed}。")
-        return JSON_SYSTEM_PROMPT, "\n".join(lines)
-    lines.append(f"请调用 submit_turn，choice 取 {allowed}。")
-    return QUICK_SYSTEM_PROMPT if quick else SYSTEM_PROMPT, "\n".join(lines)
+    limit = st.get("max_bounces")
+    bounce_rule = "反弹次数不限" if limit is None else f"最多反弹{limit}次"
+    lines = [
+        f"【对局程序·第{st['turn'] + 1}回合】上限{st['max_turns']}回合，我方{seat}，场地{st['width']}×{st['height']}，"
+        f"每回合移动{MOVE_DIST}，新弹速度{shell_speed(st):g}，{bounce_rule}",
+        f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
+        _wall_map(st["walls"]),
+        "坦克(位置 上回合位移 炮口方位)",
+    ]
+    for s, t in st["tanks"].items():
+        if not t["alive"]:
+            continue
+        row = (f"{s} {t['x']:.2f},{t['y']:.2f} {t.get('vx', 0):.2f},{t.get('vy', 0):.2f} "
+               f"{t['angle']}°")
+        if s != seat:
+            dx, dy = t["x"] - me["x"], t["y"] - me["y"]
+            row += f" 相距{math.hypot(dx, dy):.2f} 方位{_bearing(dx, dy)}°"
+            row += " 车心连线有墙" if _screened(me, t, st["walls"]) else " 车心连线无墙"
+        lines.append(row)
+    if st["shells"]:
+        def distance(b):
+            return math.hypot(b["x"] - me["x"], b["y"] - me["y"])
+
+        lines.append("在途弹(发射方 距我 位置 每回合速度向量 已反弹次数)")
+        for b in sorted(st["shells"], key=distance):
+            lines.append(f"{b['owner']} {distance(b):.2f} {b['x']:.2f},{b['y']:.2f} "
+                         f"{b['vx']:.2f},{b['vy']:.2f} {b['bounces']}")
+    else:
+        lines.append("无在途弹")
+    system = QUICK_SYSTEM_PROMPT if quick else SYSTEM_PROMPT
+    return JSON_SYSTEM_PROMPT if protocol == "json" else system, "\n".join(lines)

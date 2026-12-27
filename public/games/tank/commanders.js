@@ -66,8 +66,8 @@ export function formatActionSummary(responseRaw) {
     const parts = []
     const fire = obj.fire !== false
     if (fire && obj.aim != null) parts.push(`开火 ${obj.aim}°`)
-    else if (!fire) parts.push('停火')
-    if (obj.move === null || obj.move === undefined || obj.move === 'stay' || obj.move === 'hold') {
+    else if (!fire) parts.push(obj.aim == null ? '停火' : `停火，炮口 ${obj.aim}°`)
+    if (obj.move == null || obj.move === -1 || obj.move === 'stay' || obj.move === 'hold') {
       parts.push('原地不动')
     } else {
       parts.push(`移动 ${obj.move}°`)

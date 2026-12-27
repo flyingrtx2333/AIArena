@@ -140,9 +140,12 @@ class DuelTests(unittest.TestCase):
             self.assertFalse(hits)
             a, b = [(t["x"], t["y"]) for t in post["tanks"].values()]
             self.assertFalse(exchange._point_blank(a, b, speed, wall))
-        _, prompt = tactics.build_prompts(st, "A", choices=opts["A"])
-        self.assertRegex(prompt, r" 贴脸\d+/\d+")
-        self.assertRegex(prompt, r"出掩体贴脸\d+/\d+")
+        threats = [opts["A"].counters.get(k) or opts["A"].races.get(k) for k in opts["A"].menu]
+        self.assertTrue(any(r and r.point_blank for r in threats))
+        self.assertTrue(any(r and r.shared_exit for r in threats))
+        _, prompt = tactics.build_prompts(st, "A")
+        self.assertNotIn("贴脸", prompt)
+        self.assertNotIn("出掩体", prompt)
 
     def test_short_slide_preserves_cover_in_a_four_player_match(self):
         # In turn 12 the two slides end just 0.249 tiles apart. Only the
@@ -550,17 +553,19 @@ class DuelTests(unittest.TestCase):
         self.assertTrue(any(s.bounces and s.tick > 240 for s in opts.shots))
         self.assertTrue(all(not s for _, s in opts.pairs().values()))
 
-    def test_invalid_combinations_are_not_in_the_prompt(self):
+    def test_public_observation_has_geometry_without_engine_predictions(self):
         state = position(12)
         choices = tactics.turn_options(state)["A"]
-        system, prompt = tactics.build_prompts(state, "A", choices=choices)
-        self.assertEqual(prompt.splitlines()[1].split()[0], next(iter(choices.pairs())))
-        self.assertNotIn("停火", prompt)
-        self.assertNotIn("墙", prompt)
-        self.assertLess(len(prompt), 220)
+        state["tanks"]["B"]["plan"] = "不应公开的计划"
+        system, prompt = tactics.build_prompts(state, "A")
+        for term in ("停火", "不应公开", "预判", "菜单", "choice", "submit_turn"):
+            self.assertNotIn(term, prompt)
+        self.assertIn("墙段", prompt)
+        self.assertIn("在途弹", prompt)
+        self.assertEqual(len(prompt.split("已反弹次数)\n")[1].splitlines()), len(state["shells"]))
         self.assertEqual(system, tactics.SYSTEM_PROMPT)
         self.assertTrue(prompt.startswith("【对局程序·第12回合】"))
-        self.assertIn("submit_turn", prompt)
+        self.assertIn("submit_turn", system)
         self.assertIsNone(choices.parse("10|停火"))
         command = choices.parse(next(iter(choices.pairs())) + "|停火避弹")
         self.assertIn("直射", command["plan"])

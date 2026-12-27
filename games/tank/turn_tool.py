@@ -10,6 +10,8 @@ from games.tank.tactics import load_object
 
 
 RADIO_LIMIT = 15
+# Keep the schema concise but allow a short overrun from unconstrained gateways.
+RADIO_ACCEPT_LIMIT = 24
 _ACTING = {
     "radio": {
         "type": "string", "minLength": 1, "maxLength": RADIO_LIMIT,
@@ -26,21 +28,20 @@ def is_mistral_nano(platform, model):
     return platform == "openrouter" and model.partition(":")[0] == "mistralai/mistral-5-nano"
 
 
-def definition(count=None, *, radio=False, faces=()):
-    if count is None:
+def definition(*, arcade, radio=False, faces=()):
+    if not arcade:
         required = ["action"]
         fields = {
             "action": {"type": "string", "enum": list(ACTIONS)},
             "plan": {"type": "string", "maxLength": 20, "description": "简短战术意图"},
         }
     else:
-        required = ["choice"]
+        required = ["move", "aim", "fire"]
         fields = {
-            "choice": {
-                "type": "integer",
-                "enum": list(range(1, count + 1)),
-                "description": "菜单行号",
-            }
+            "move": {"type": "integer", "minimum": -1, "maximum": 359,
+                     "description": "移动角度，-1 原地"},
+            "aim": {"type": "integer", "minimum": 0, "maximum": 359, "description": "炮口角度"},
+            "fire": {"type": "boolean", "description": "是否开火"},
         }
     if radio:
         fields["radio"] = _ACTING["radio"]
@@ -68,10 +69,21 @@ def definition(count=None, *, radio=False, faces=()):
     }
 
 
-def submission(platform, model, preference, count, *, radio=False, faces=()):
+def grammar(radio, faces):
+    """The local text decoder submits the same controls as remote tools."""
+    root = r'root ::= "{\"move\":" ("-1" | angle) ",\"aim\":" angle ",\"fire\":" ("true" | "false")'
+    if radio:
+        root += r' (",\"radio\":\"" [一-龥] [一-龥0-9，。！？、…,.!?~]{0,14} "\"")?'
+    if faces:
+        names = " | ".join(json.dumps(name) for name in faces)
+        root += r' (",\"expression\":\"" (' + names + r') "\"")?'
+    return root + ' "}"\nangle ::= [0-9] | [1-9] [0-9] | [12] [0-9] [0-9] | "3" [0-5] [0-9]\n'
+
+
+def submission(platform, model, preference, *, arcade, radio=False, faces=()):
+    tool = definition(arcade=arcade, radio=radio, faces=faces)
     if preference.get("grammar"):
-        return "text", None, {}
-    tool = definition(count, radio=radio, faces=faces)
+        return "json", tool, {}
     if platform == "openai" and model == "gpt-6-luna" and preference["mode"] != "off":
         # Luna rejects function tools with reasoning in Chat Completions.
         # Keep the requested effort and send the identical fields as structured text.
@@ -98,7 +110,11 @@ def _valid(args, tool):
         return False
     for key, value in args.items():
         field = fields[key]
-        if field["type"] == "integer" and type(value) is not int:
+        if field["type"] == "boolean" and type(value) is not bool:
+            return False
+        if field["type"] == "integer" and (
+            type(value) is not int or not field["minimum"] <= value <= field["maximum"]
+        ):
             return False
         if field["type"] == "number" and (
             type(value) not in (int, float) or not field["minimum"] <= value <= field["maximum"]
@@ -121,7 +137,11 @@ def parse(text, calls, tool, parse_action, token):
             body = re.sub(r"^```(?:json)?\s*|\s*```$", "", body, flags=re.I)
         obj = load_object(body) if body.startswith("{") else None
         if not obj or "tool_calls" not in obj:
-            return parse_action(text), text
+            if "action" in tool["function"]["parameters"]["properties"]:
+                return parse_action(text), text  # Legacy classic text replies.
+            if obj and obj.get("type") == "submit_turn":
+                del obj["type"]
+            return (parse_action(obj) if _valid(obj, tool) else None), text
         if set(obj) != {"tool_calls"}:
             return None, text
         calls = obj["tool_calls"]
@@ -137,9 +157,10 @@ def parse(text, calls, tool, parse_action, token):
     if not isinstance(raw, str):
         return None, text
     raw = connections.redact(raw, token)
-    if fn.get("name") != "submit_turn" or not _valid(load_object(raw), tool):
+    args = load_object(raw)
+    if fn.get("name") != "submit_turn" or not _valid(args, tool):
         return None, raw
-    return parse_action(raw), raw
+    return parse_action(args), raw
 
 
 def feedback(text, calls, raw, hint):
