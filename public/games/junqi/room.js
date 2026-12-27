@@ -21,7 +21,7 @@ export function waitingBoard(map) {
     players[s] = { alive: true, count: 25, score: 0 }
     for (const i of map.slots) board[30 * j + (i % 30)] = s + '?'
   })
-  return { board, players, phase: 'lobby', turn: 0, max_turns: 200, log: [], active: '', quiet: 0, result: '' }
+  return { board, players, phase: 'lobby', turn: 0, max_turns: 400, log: [], active: '', quiet: 0, result: '' }
 }
 
 export function createTable(options) {

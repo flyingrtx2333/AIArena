@@ -24,6 +24,7 @@ class JunqiManager(ArcadeManager):
     player_key = "players"
     summary_keys = ("score", "count", "flags", "revealed", "alive", "ko_turn")
     default_seed = 4
+    default_turns = turn_limit = engine.MAX_TURNS
 
     @staticmethod
     def new_state(seed, seats, max_turns):
@@ -236,9 +237,6 @@ class JunqiManager(ArcadeManager):
     def __init__(self):
         self._briefing = None
         super().__init__(_db_path())
-
-    def initial_match(self):
-        self.create(self.default_seed, self.default_models(4), max_turns=200)
 
     def validate_models(self, models):
         if not isinstance(models, dict) or list(models) != list(engine.SEATS):

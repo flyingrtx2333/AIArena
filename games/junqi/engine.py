@@ -5,6 +5,7 @@ from random import Random
 
 from games.junqi.formations import local_layout
 
+MAX_TURNS = 400
 SEATS = "ABCD"  # clockwise starting in the south
 NAMES = dict(zip(SEATS, "南西北东"))
 TEAMS = ("AC", "BD")
@@ -175,7 +176,7 @@ def validate(pieces):
             raise ValueError("炸弹不能放在第一排")
 
 
-def create(seed, seats=SEATS, max_turns=320, *, human=False, deploying=False):
+def create(seed, seats=SEATS, max_turns=MAX_TURNS, *, human=False, deploying=False):
     if list(seats) != list(SEATS):
         raise ValueError("四国军棋须有南、西、北、东四席")
     rng = Random(seed)

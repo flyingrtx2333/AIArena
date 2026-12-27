@@ -14,6 +14,9 @@ class TurnPaused(Exception):
 
 
 class ArcadeManager:
+    default_turns = 80
+    turn_limit = 200
+
     def __init__(self, path):
         self.lock = threading.Condition()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,7 +78,7 @@ class ArcadeManager:
             self.initial_match()
 
     def initial_match(self):
-        self.create(self.default_seed, self.default_models(4), max_turns=80)
+        self.create(self.default_seed, self.default_models(4), max_turns=self.default_turns)
 
     def validate_models(self, models):
         if not isinstance(models, dict) or list(models) not in [
@@ -192,7 +195,9 @@ class ArcadeManager:
             "created": row[6],
         }
 
-    def create(self, seed, models, max_turns=80):
+    def create(self, seed, models, max_turns=None):
+        if max_turns is None:
+            max_turns = self.default_turns
         seats = list(models.keys())
         cfg = {"models": models, "max_turns": max_turns, "seats": seats}
         state = self.new_state(seed, seats=seats, max_turns=max_turns)
@@ -327,7 +332,8 @@ class ArcadeManager:
                     seed = int(body.get("seed", int(time.time()) % 1000000))
                     if not -(2**63) <= seed < 2**63:
                         raise ValueError("种子超出范围")
-                    max_turns = max(20, min(200, int(body.get("max_turns", 80))))
+                    requested = int(body.get("max_turns", self.default_turns))
+                    max_turns = max(20, min(self.turn_limit, requested))
                     mid = self.create(seed, raw_models, max_turns=max_turns)
                 elif action == "resume":
                     mid = int(body["target"])

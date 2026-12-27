@@ -130,6 +130,31 @@ class Rules(unittest.TestCase):
         self.assertEqual(st["winner"], "A,C")
         self.assertFalse(g.moves(st))
 
+    def test_four_hundred_moves_in_all_modes(self):
+        from games.junqi import room
+        from games.junqi.runner import JunqiManager
+
+        self.assertEqual(room.begin(g.SEATS)["max_turns"], 400)
+        self.assertEqual(practice.play({"action": "new"})["frames"][0]["max_turns"], 400)
+        with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
+            manager = JunqiManager()
+        self.addCleanup(manager.db.close)
+        self.assertEqual(manager.match_info(manager.active_id())["config"]["max_turns"], 400)
+        for params, expected in (({}, 400), ({"max_turns": 800}, 400), ({"max_turns": 160}, 160)):
+            manager.control({"action": "new", **params})
+            mid = manager.active_id()
+            self.assertEqual(manager.match_info(mid)["config"]["max_turns"], expected)
+            self.assertEqual(manager.frame(mid, 0)["state"]["max_turns"], expected)
+
+        st = g.create(0)
+        st["turn"] = 398
+        for turn in (399, 400):
+            src = next(iter(g.moves(st)))
+            dst = next(iter(g.moves(st)[src]))
+            st, _ = g.step(st, {st["active"]: [src, dst]})
+            self.assertEqual(st["turn"], turn)
+            self.assertEqual(st["result"], "" if turn == 399 else "和棋 · 达到步数上限")
+
     def test_no_moves_and_draw(self):
         st = scenario({0: "A团长", 56: "B旗", 60: "C排长", 90: "D营长"})
         st, events = g.step(st, {"A": [0, 6]})

@@ -327,6 +327,7 @@ runpy.run_path('server.py',run_name='__main__')
       () => document.querySelector('#rail-list [data-side="C"] strong').textContent === 'GPT',
     )
     await desktop.click('#btn-new')
+    assert.equal(await desktop.inputValue('#limit'), '400')
     await shot(desktop, 'create')
     await desktop.fill('#seed', '176')
     await desktop.selectOption('#limit', '100')
@@ -378,21 +379,21 @@ runpy.run_path('server.py',run_name='__main__')
     await phone.click('#human')
     await phone.waitForSelector('#play:visible')
     assert.equal((await get('status')).matches[0].latest, status.matches[0].latest)
-    const control = async (body) =>
-      desktop.evaluate(
-        async (data) =>
-          (
-            await fetch('/api/games/junqi/control', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(data),
-            })
-          ).status,
-        body,
-      )
-    assert.equal(await control({ action: 'new', models: { A: 'local', B: 'local' } }), 400)
-    assert.equal(await control({ action: 'speed', speed: 4 }), 200)
-    assert.equal(await control({ action: 'new', seed: 72, max_turns: 20 }), 200)
+    const control = async (body, expected = 200) =>
+      desktop.evaluate(async ({ data, expected }) => {
+        const response = await fetch('/api/games/junqi/control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data),
+        })
+        if (response.status !== expected) {
+          const { error } = await response.json()
+          throw Error(`${data.action} expected HTTP ${expected}, got ${response.status} ${error || ''}`)
+        }
+      }, { data: body, expected })
+    await control({ action: 'new', models: { A: 'local', B: 'local' } }, 400)
+    await control({ action: 'speed', speed: 4 })
+    await control({ action: 'new', seed: 72, max_turns: 20 })
     for (let i = 0; i < 80 && !(await get('status')).matches[0].result; i++) await desktop.waitForTimeout(150)
     const completed = (await get('status')).matches[0]
     assert.equal(completed.latest, 20)
@@ -651,19 +652,19 @@ runpy.run_path('server.py',run_name='__main__')
         await shot(page, 'stream-mobile')
       }
     }
+    // A pause can leave the last streamed response in flight until its frame is saved.
+    await desktop.waitForFunction(async () => !(await (await fetch('/api/games/junqi/status')).json()).busy)
     // An illegal flag swap and a failed correction must not discard other seats.
     await desktop.goto(url + '/games/junqi')
     await desktop.waitForSelector('#playback:visible')
-    assert.equal(
-      await control({
-        action: 'new',
-        seed: 176,
-        models: { A: 'local', B: 'local', C: 'local', D: 'flyingrtx|' + models[3] },
-      }),
-      200,
-    )
+    await control({
+      action: 'new',
+      seed: 176,
+      models: { A: 'local', B: 'local', C: 'local', D: 'flyingrtx|' + models[3] },
+    })
     await desktop.waitForFunction(() => document.querySelector('#toggle').textContent === '重试布阵')
     const stalled = await get('status')
+    assert.equal(stalled.matches[0].config.max_turns, 400)
     assert.deepEqual(stalled.deployment.ready, ['A', 'B', 'C'])
     assert.deepEqual(stalled.deployment.failed, ['D'])
     assert.equal(stalled.matches[0].latest, 0)

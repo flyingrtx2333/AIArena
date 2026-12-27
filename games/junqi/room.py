@@ -13,7 +13,7 @@ positions = {s: side + "军" for s, side in g.NAMES.items()}
 
 
 def begin(seats):
-    state = g.create(secrets.randbits(128), seats, max_turns=200, human=True)
+    state = g.create(secrets.randbits(128), seats, human=True)
     state.update(phase="deploy", active="")
     return state
 
