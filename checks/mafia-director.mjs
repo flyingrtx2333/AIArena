@@ -404,3 +404,18 @@ test('converging votes share a target but keep distinct arrows, including recipr
     }
   }
 })
+
+test('completed room review toggles AI secret events without changing the ordinary seat view',()=>{
+  const rows = [
+    {turn:1,seat:'A',type:'wolf_chat',secret:true},
+    {turn:1,seat:'B',type:'speech',secret:false},
+  ]
+  const v = {recorded:true,reveal:true,turn:1,line:null,state:{log:rows,review:true}}
+  assert.deepEqual(visibleLines(v,true),rows)
+  assert.deepEqual(visibleLines(v,false),[rows[1]])
+  assert.deepEqual(visibleLines({...v,state:{log:rows}},false),rows)
+  const before={turn:0,phase:'night',day:1,witch_potions:{heal:true,poison:true}}
+  const after={review:true,turn:1,log:[],events:[{type:'wolf_chat',seat:'A',target:'B'}],
+    last_night:{killed:['C'],wolf_target:null}}
+  assert.equal(sequence(before,after,true).some(step=>step.kind==='wolf'),false)
+})

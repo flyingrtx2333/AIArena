@@ -75,6 +75,57 @@ class CouncilReplays(unittest.TestCase):
         self.assertEqual(self.history("host", mid, 2)["state"]["last_speeches"][0]["seat"], self.victim)
         self.assertEqual(self.history("host", mid, 3)["state"]["last_votes"], self.states[-1]["last_votes"])
 
+    def test_review_reveals_only_finished_ai_records_to_participants(self):
+        # One AI wolf; the other wolf is a human whose private note must
+        # remain private from a participating non-wolf even after the game.
+        ai = next(s for s in self.wolves if s != "A")
+        human_wolf = next(s for s in self.wolves if s != ai)
+        self.room["members"].pop(ai)
+        viewer = next(s for s in "ABCDE" if s != ai and s != human_wolf and s not in self.wolves)
+        actor = "host" if viewer == "A" else viewer
+        final = self.states[-1]
+        final["_agency"] = {"history": {
+            ai: [{"day": 1, "turn": 1, "phase": "night", "changes": {"plan": "核对票型"}},
+                 {"day": 1, "turn": 3, "phase": "day_vote", "changes": {"plan": "最终判断"}}],
+            human_wolf: [{"day": 1, "turn": 1, "phase": "night", "changes": {"plan": "不公开"}}],
+        }}
+        self.room["council_activity"] = [
+            {"seat": ai, "day": 1, "turn": 1, "phase": "night", "model": "test-model",
+             "seconds": 1.25, "input": 100, "output": 20},
+            {"seat": ai, "day": 1, "turn": 3, "phase": "day_vote", "model": "test-model",
+             "seconds": 2.0},
+        ]
+        for st in self.states[1:]:
+            replays.checkpoint(self.room, st)
+        self.api._save(self.room)
+        mid = self.room["replay_id"]
+
+        def fetch(actor, turn, review):
+            return self.api.room_history("mafia", self.req, actor, mid, turn, review=review)
+
+        fog = fetch(actor, 1, False)["state"]
+        self.assertNotIn("review", fog)
+        self.assertEqual(fog["notebooks"], {})
+        self.assertNotIn("role", fog["players"][ai])
+        full = fetch(actor, 1, True)
+        view = full["state"]
+        self.assertTrue(view["review"])
+        self.assertEqual(view["players"][ai]["role"], "wolf")
+        self.assertEqual([n["changes"]["plan"] for n in view["notebooks"][ai]], ["核对票型"])
+        self.assertNotIn(human_wolf, view["notebooks"])
+        self.assertTrue(any(r["type"] == "wolf_chat" and r["seat"] == ai for r in view["log"]))
+        self.assertFalse(any(r["secret"] and r["seat"] == human_wolf for r in view["log"]))
+        self.assertTrue(any(e["type"] == "wolf_chat" and e["seat"] == ai for e in full["events"]))
+        self.assertEqual([r["seconds"] for r in view["review_activity"]], [1.25])
+        self.assertEqual(len(fetch(actor,3,True)["state"]["notebooks"][ai]),2)
+        self.assertEqual(len(fetch(actor,3,True)["state"]["review_activity"]),2)
+        self.assertEqual(fetch(actor,0,True)["state"]["notebooks"][ai],[])
+        for forbidden in ("stranger", "owner", None):
+            with self.assertRaises(KeyError):
+                fetch(forbidden, 1, True)
+        for field in ("_agency", "ticket", "thought", "response"):
+            self.assertNotIn(field, view)
+
     def test_closing_one_of_two_rooms_keeps_the_private_replay(self):
         for st in self.states[1:]:
             replays.checkpoint(self.room, st)

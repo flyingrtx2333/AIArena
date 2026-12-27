@@ -5,7 +5,7 @@ import { voteTotal } from './actions.js'
 export function visibleLines(v, secrets) {
   let index = 0
   const rows = v.state.log.filter(row => {
-    if (row.secret && !v.recorded && (!v.reveal || !secrets)) return false
+    if (row.secret && (!v.recorded || v.state.review) && (!v.reveal || !secrets)) return false
     if (row.type === 'speech' && row.turn === v.turn && v.line != null) return index++ <= v.line
     return true
   })

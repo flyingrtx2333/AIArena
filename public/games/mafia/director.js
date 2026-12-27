@@ -184,7 +184,7 @@ export function createDirector({getView,render,readSeat}) {
       fact.replaceChildren(label,shot.fact[1])
       fact.title = shot.fact.join(' · ')
     }
-    el('focus-records').hidden = !!v.people
+    el('focus-records').hidden = !!v.people && !v.recorded
     guess.hidden = !!v.people || v.reveal || !!player.revealed || !el('thought-modal').hidden || (!player.alive && !guesses.has(seat))
     if (guess.hidden) guess.removeAttribute('data-guess')
     else {

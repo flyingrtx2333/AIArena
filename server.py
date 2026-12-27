@@ -717,10 +717,10 @@ class HTTP(BaseHTTPRequestHandler):
             guest["games"] = rooms.game_options()
         return guest
 
-    def room_records(self, game, role, mid=None, turn=None):
+    def room_records(self, game, role, mid=None, turn=None, *, review=False):
         member = None if role == "owner" else self.server.players.profile(self.server.access, self)
         actor = "owner" if role == "owner" else member["id"] if member else None
-        return private_rooms.room_history(game, self, actor, mid, turn)
+        return private_rooms.room_history(game, self, actor, mid, turn, review=review)
 
     def replay_part(self, source, mid, turn, *, timeline=False, rail=False):
         guard = lock if source is archive else source.lock
@@ -964,7 +964,8 @@ class HTTP(BaseHTTPRequestHandler):
                             return self.send({}, 404)
                         return self.replay_part(mgr, mid, turn, timeline=True)
                     if parts[2] in ("junqi", "mafia") and mid < 0:
-                        return self.send(self.room_records(parts[2], role, mid, turn), compress=True)
+                        return self.send(self.room_records(parts[2], role, mid, turn,
+                                                           review=params.get("review") == ["1"]), compress=True)
                     rail = parts[2] in ("tank", "tetris") and params.get("rail") == ["1"]
                     return self.replay_part(mgr, mid, turn, rail=rail)
                 except (ValueError, KeyError, OverflowError):

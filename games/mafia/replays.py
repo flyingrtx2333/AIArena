@@ -54,7 +54,7 @@ def save(db, room, timestamp, seats):
     journal = {k: st[k] for k in ("players", "log", "phase", "sheriff", "witch_potions", "finish_phase")
                if k in st}
     journal.update(turns=room.get("council_turns", {}), notebooks=player.archive(st),
-                   autonomous=bool(st.get("_agency")))
+                   autonomous=bool(st.get("_agency")), activity=room.get("council_activity", []))
     db.execute(
         "INSERT OR IGNORE INTO mafia_replays(capture,audience,header,journal) VALUES (?,?,?,?)",
         (capture, json.dumps(audience), json.dumps(header, ensure_ascii=False),
@@ -90,7 +90,7 @@ def _legacy(log, turn):
     return dict(phase=phase, day=day, sheriff=sheriff, witch_potions=potions)
 
 
-def frame(db, participant, mid, turn):
+def frame(db, participant, mid, turn, *, review=False):
     row = db.execute(
         "SELECT audience,header,journal FROM mafia_replays WHERE id=?", (-mid,)
     ).fetchone()
@@ -125,6 +125,63 @@ def frame(db, participant, mid, turn):
     view = council.view(state, me, replay=True)
     display = model_names.seat_text(info["names"])
     humans = {s for s, p in info["roomSeats"].items() if p["human"]}
+    events = []
+    if review:
+        # The archive exists only after resolution and the participant check
+        # above must succeed. Retain the normal seat projection for fog mode.
+        # Reveal resolved AI decisions, never raw requests, model reasoning,
+        # or another human's unrevealed private chat.
+        visible = {(r["turn"], r["type"], r["seat"], r["text"]) for r in view["log"]}
+        view["log"] = [
+            r for r in log if not r.get("secret") or r["seat"] not in humans
+            or (r["turn"], r["type"], r["seat"], r["text"]) in visible
+        ]
+        for s, p in players.items():
+            view["players"][s].update(role=p["role"], role_name=p["role_name"],
+                                      team=p["team"], revealed=p["revealed"])
+        view["witch_potions"] = state["witch_potions"]
+        view["notebooks"] = {
+            s: [entry for entry in entries if entry["turn"] <= turn]
+            for s, entries in data.get("notebooks", {}).items() if s not in humans
+        }
+        view["review"] = True
+        view["review_activity"] = [
+            entry for entry in data.get("activity", [])
+            if entry["turn"] <= turn and entry["seat"] not in humans
+        ]
+        # Restore action events from the immutable journal. These are actual
+        # resolved decisions; never infer notes or reconstruct provider output.
+        now_visible = [r for r in view["log"] if r["turn"] == turn]
+        for r in now_visible:
+            kind, seat, target = r["type"], r["seat"], r["target"]
+            if kind in ("wolf_chat", "hunter", "fool"):
+                events.append(dict(type=kind, seat=seat, target=target))
+            elif kind == "seer" and target in players:
+                events.append(dict(type=kind, seat=seat, target=target,
+                                   team=players[target]["team"]))
+            elif kind == "witch" and target:
+                events.append(dict(type="witch_poison" if r["text"].startswith("使用毒药") else "witch_save",
+                                   seat=seat, target=target, self_save=seat == target))
+            elif kind == "death":
+                for dead in target.split(","):
+                    if dead in players:
+                        events.append(dict(type="death", seat=dead, cause=players[dead]["death_cause"]))
+        killed = [e["seat"] for e in events if e["type"] == "death"
+                  and e["cause"] in ("狼刀", "毒杀")]
+        saved = next((e["target"] for e in events if e["type"] == "witch_save"), None)
+        # A poison death or a pack suggestion is not proof of the actual
+        # wolf target. For old archives show only a recorded outcome/final choice.
+        wolf_target = saved or next((e["seat"] for e in events
+                                     if e["type"] == "death" and e["cause"] == "狼刀"), None)
+        if not wolf_target:
+            wolf_target = next((r["target"] for r in reversed(now_visible)
+                                if r["type"] == "wolf_chat" and r["text"].startswith("决定刀")), None)
+        view["last_night"] = dict(killed=killed, saved=saved, wolf_target=wolf_target)
+        view["seer_checks"] = [dict(day=r["day"], target=r["target"], team=players[r["target"]]["team"])
+                               for r in view["log"] if r["type"] == "seer" and r["target"] in players]
+        view["witch_saved"] = next((r["target"] for r in reversed(view["log"])
+                                    if r["type"] == "witch" and r["target"]
+                                    and not r["text"].startswith("使用毒药")), "")
     view["log"] = identity.display_log(view["log"], info["names"], humans)
     view.update(seats=state["seats"], result=display(view["result"]), win_reason=view["reason"],
                 lineup=engine.public_lineup(p["role"] for p in players.values()),
@@ -132,4 +189,4 @@ def frame(db, participant, mid, turn):
                                if r["turn"] == turn and r["type"] == "speech"])
     if over:
         view["discussion"] = debrief.read(db, mid)
-    return {"state": view, "events": []}
+    return {"state": view, "events": events}

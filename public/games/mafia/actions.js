@@ -34,7 +34,7 @@ export function sequence(before, after, reveal, opening = false) {
       }
       const wolves = events.filter(e => e.type === 'wolf_chat')
       // A suggestion is not a kill. Legacy matches can resolve a split vote differently.
-      const victim = night.saved || dead[0] || wolves.at(-1)?.target
+      const victim = after.review ? night.wolf_target : night.saved || dead[0] || wolves.at(-1)?.target
       if (victim) add('wolf', 2160, ['wolf_chat'], {
         sources:wolves.map(e => e.seat), targets:[victim],
       })

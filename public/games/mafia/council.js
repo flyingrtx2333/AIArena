@@ -11,7 +11,8 @@ import { position, estimate, samples } from './odds.js'
 import { caption, stagePhase, voteTotal } from './actions.js'
 import { defaultLineup, lineup, winReason, winRules } from './lobby.js'
 import { createDirector } from './director.js'
-import { visibleLines } from './highlights.js'
+import { visibleLines, decisionsFor } from './highlights.js'
+import { seatNotes, seatActivity } from './notebooks.js'
 import { createSeatLens } from './seat-lens.js'
 import { createTableStatus, nightStatus } from './table-status.js'
 
@@ -297,6 +298,7 @@ function stage(v,feature) {
 }
 function decision(v, row, p) {
   if (!row) return '等待行动'
+  if (row.log) return row.log.text
   let r
   try { r = JSON.parse(row.response) } catch { return '本阶段已行动' }
   if (r.phase === 'listen') return '旁听'
@@ -313,6 +315,7 @@ function decision(v, row, p) {
   return [action + (keys.includes(r.target) ? ' ' + seatName(v,r.target) : ''),r.reason || r.note].filter(Boolean).join(' · ')
 }
 function records(v,s) {
+  if (v.recorded) return decisionsFor(visibleLines(v,secrets),s).map(log=>({turn:log.turn,log})).reverse()
   if (!v.reveal || v.data.spectator) return []
   return v.calls.filter(r => r.seat === s && (r.turn < v.turn || (r.turn === v.turn && v.line == null))).reverse()
 }
@@ -327,7 +330,7 @@ function feed(v,rows) {
       const action = records(v,s)[0]
       const note = !p.alive ? p.death_cause : v.reveal && v.live && v.data.acting?.includes(s) ? '正在决策…'
         : action ? (action.failed ? '请求失败 · ' : '') + decision(v,action,p) : v.reveal ? '存活' : guesses.has(s) ? '猜测为狼人' : '未标记'
-      return `<button class="entry persona" data-seat="${s}">${marker(s)}<span><strong>${identity(v,s)} · ${role(v,s)}</strong><span>${esc(note)}</span></span>${icon('next')}</button>`
+      return `<button class="entry persona" data-seat="${s}"${v.recorded ? ' data-records aria-label="查看决策记录"' : ''}>${marker(s)}<span><strong>${identity(v,s)} · ${role(v,s)}</strong><span>${esc(note)}</span></span>${icon('next')}</button>`
     }).join('')
   }
   const ballots = new Map(), seen = new Set()
@@ -429,19 +432,19 @@ export function council(getView, swap, report, refresh) {
     }
     const rows = v.people && !v.recorded ? v.state.log : visibleLines(v,secrets)
     if (!v.people) odds(v,rows)
-    const feature = director.update(v,v.people ? rows.filter(r => !r.secret) : rows,
-      guesses,!v.people && secrets,lens.active || v.lobby || v.paused || v.prompt)
+    const feature = director.update(v,v.people && !v.state.review ? rows.filter(r => !r.secret) : rows,
+      guesses,(!v.people || v.state.review) && secrets,lens.active || v.lobby || v.paused || v.prompt)
     render.slow = !!feature?.slow
     const positions = stage(v,feature)
     tableStatus(v)
     lens.update(v.lobby || feature || ['dawn','dusk','announce'].includes(v.action?.kind) ? null : {
       id:v.match.id, state:v.state, names:v.match.names, rows, positions, me:v.me,
       blockFocus:v.paused || v.prompt,
-      privateFor:v.people ? v.me : v.reveal && secrets ? 'all' : '',
+      privateFor:v.state.review && secrets ? 'all' : v.people ? v.me : v.reveal && secrets ? 'all' : '',
     })
     if (v.people && !v.recorded) return report(v,guesses)
     const filter = el('secret-toggle')
-    filter.hidden = !!v.people || !v.reveal || pane !== 'log'
+    filter.hidden = (!!v.people && !v.state.review) || !v.reveal || pane !== 'log'
     filter.textContent = secrets ? '含密语' : '仅公开'
     filter.setAttribute('aria-pressed', String(secrets))
     const key = JSON.stringify([pane,v.match.id,v.turn,v.line,v.reveal,v.live,secrets,v.action?.kind,v.action?.entry,v.action?.hit,v.data.live_speeches?.length,layout,v.calls.length,v.data.acting,[...guesses]])
@@ -478,6 +481,9 @@ export function council(getView, swap, report, refresh) {
     const allow = !v.data.spectator && !v.match.result && v.turn === v.match.latest && !v.running && !v.data.busy
     const mark = !v.reveal && (guesses.has(s) || (p.alive && !p.revealed))
     const history = records(v,s)
+    const notes = v.recorded && v.reveal && !v.people?.[s]?.human
+      ? seatNotes(v.state,v.match.names,s,v.turn,v.line) : ''
+    const activity = v.state.review ? seatActivity(v.state,s,v.turn,v.line) : ''
     const acting = v.reveal && v.live && v.data.acting?.includes(s)
     const streaming = acting && v.data.streams[s]
     const progress = streaming && !streaming.trimStart().startsWith('{') ? esc(streaming) : '正在决策…'
@@ -486,12 +492,14 @@ export function council(getView, swap, report, refresh) {
       ${allow ? '<button class="ar-btn" data-switch="' + s + '">换模型</button>' : ''}
       ${mark ? '<button class="ar-btn" data-guess="' + s + '">' + (guesses.has(s) ? '取消标记' : '猜为狼人') + '</button>' : ''}</div>
       ${acting ? '<p>' + progress + '</p>' : ''}
-      ${history.map(r => `<section class="record"><small>阶段 ${r.turn} · ${Number(r.seconds).toFixed(2)}s</small>
+      ${history.map(r => `<section class="record"><small>阶段 ${r.turn}${Number.isFinite(r.seconds) ? ' · ' + r.seconds.toFixed(2) + 's' : ''}</small>
         ${r.model && r.model !== key && !r.failed ? '<small>本次使用 ' + esc(r.model) + '</small>' : ''}
         ${r.failed ? '<p class="warning">请求失败 · ' + esc(r.failed) + '</p>' : ''}
         <p>${esc(decision(v,r,p))}</p>
         ${r.thought && key !== 'local' && r.thought !== r.response ? '<details><summary>思考记录</summary><p>' + esc(r.thought) + '</p></details>' : ''}</section>`).join('') ||
-        '<p class="event">' + (!v.reveal ? '迷雾视角隐藏私密决策' : v.data.spectator ? '观战模式仅展示对局实录' : '暂无决策记录') + '</p>'}`
+        '<p class="event">' + (!v.reveal ? '迷雾视角隐藏私密决策' : v.data.spectator && !v.recorded ? '观战模式仅展示对局实录' : '暂无决策记录') + '</p>'}
+      ${notes ? '<h3>AI 判断与计划记录</h3>' + notes : ''}
+      ${activity ? '<h3>实际模型与调用记录</h3>' + activity : ''}`
     const body = el('thought-body')
     if (body.record !== content || modal.hidden) { body.record = content; body.innerHTML = content }
     if (modal.hidden) body.scrollTop = 0
@@ -505,6 +513,7 @@ export function council(getView, swap, report, refresh) {
       const v = getView()
       return v.people ? v.choose(seat) : swap(seat, v.data.recovery.ticket)
     }
+    if (seat && btn.hasAttribute('data-records') && getView()?.recorded) return readSeat(seat)
     if (seat && getView()?.people) return getView().lobby ? getView().choose(seat) : director.select(seat)
     if (seat) director.select(seat)
     if (changeSeat) { el('thought-modal').hidden = true; swap(changeSeat) }

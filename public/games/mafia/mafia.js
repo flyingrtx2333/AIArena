@@ -45,7 +45,7 @@ const provider = createProvidersModal({
 const manage = () => provider.open(data.profiles)
 let data = { matches:[], spectator:true, models:{} }
 let state, turn = 0, line = null, follow = true, speed = 1
-let god = !(replayId < 0) && localStorage.getItem('arena.mafia.godview') !== '0'
+let god = replayId < 0 ? new URLSearchParams(location.search).get('review') !== '0' : localStorage.getItem('arena.mafia.godview') !== '0'
 let replayTimer, pollTimer, flashTimer, version = 0, sending = false
 let scene = null, speechIndex = -1, spokeAt = 0
 const frames = new Map()
@@ -147,7 +147,7 @@ function flash(message) {
 async function safely(fn) {
   try { await fn() } catch (e) { flash(e.message) }
 }
-const replayFrames = replayWindow((id, turn) => request('frame?id=' + id + '&turn=' + turn))
+const replayFrames = replayWindow((id, turn) => request('frame?id=' + id + '&turn=' + turn + (id < 0 && god ? '&review=1' : '')))
 async function request(path, body) {
   const res = await fetch(api + path, { cache:path.startsWith('frame?') || path.startsWith('timeline?') ? 'default' : 'no-store', signal:AbortSignal.timeout(10000), ...(body ? {
     method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body),
@@ -174,7 +174,8 @@ function render(mode) {
   const m = match(), replay = isReplay()
   const playing = scene ? !scene.clock.paused : replay ? !!replayTimer : data.running
   $('match-id').textContent = m.roomSeats ? '真人局 ' + Math.abs(m.id) : '#' + m.id
-  $('btn-godview').hidden = $('btn-usage').hidden = $('fee').hidden = !!m.roomSeats
+  $('btn-godview').hidden = !!m.roomSeats && !m.result
+  $('btn-usage').hidden = $('fee').hidden = !!m.roomSeats
   $('btn-new').disabled = sending || data.busy || data.running
   $('btn-new').title = data.busy || data.running ? '请先暂停对局' : '新建对局'
   $('btn-providers').disabled = data.running || data.busy
@@ -240,8 +241,9 @@ function clearScene() {
   fx.clear()
 }
 function present(snapshot, mode, paused = false, opening = !turn && mode !== 'step', entry = '') {
-  const base = match().roomSeats ? roomSequence(state,snapshot) : sequence(state,snapshot,god,opening)
-  if (match().roomSeats && opening) base.unshift(openingNight(state.day))
+  const seatProjection = match().roomSeats && !snapshot.review
+  const base = seatProjection ? roomSequence(state,snapshot) : sequence(state,snapshot,god,opening)
+  if (seatProjection && opening) base.unshift(openingNight(state.day))
   const steps = mode === 'replay' ? replaySteps(base,snapshot) : base
   if (!steps.length) return false
   const startAt = entry ? steps.findIndex(step=>step.entry===entry) : -1
@@ -594,6 +596,16 @@ bindSpeedMenu($('btn-speed'), currentSpeed, next => safely(async () => {
   render()
 }), () => isReplay() ? replayRates : liveRates)
 $('btn-godview').onclick = () => {
+  if (match()?.roomSeats && match().result) {
+    // Reload the same authorized archived turn in the other projection.
+    const url = new URL(location.href)
+    url.searchParams.set('review', god ? '0' : '1')
+    url.searchParams.set('turn', String(turn))
+    url.searchParams.set('paused', '1')
+    url.searchParams.delete('node')
+    location.replace(url)
+    return
+  }
   god = !god
   if (journal) indexJournal(journal)
   localStorage.setItem('arena.mafia.godview',god ? '1':'0')

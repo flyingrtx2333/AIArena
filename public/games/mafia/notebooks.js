@@ -9,7 +9,37 @@ const phases = {
   day_speech:'发言', day_vote:'投票', badge:'移交警徽', hunter_shot:'猎人开枪',
 }
 
-// Only the final frame contains these volunteered notes. They are deltas,
+export function noteFields(changes, names) {
+  return Object.entries(labels).flatMap(([key,label]) => {
+    const value = changes?.[key]
+    if (!value) return []
+    const text = typeof value === 'string' ? value : Object.entries(value).map(([s,note]) =>
+      [s,names[s],note].join(' · ')).join('\n')
+    return text ? [`<dt>${label}</dt><dd>${esc(text)}</dd>`] : []
+  }).join('')
+}
+
+export function seatNotes(state, names, seat, turn, line = null) {
+  const rows = (state.notebooks?.[seat] || []).filter(r =>
+    r.turn < turn || r.turn === turn && line == null)
+  return rows.slice().reverse().map(({day,phase,turn,changes}) => {
+    const detail = noteFields(changes,names)
+    return detail ? `<section class="record"><small>第 ${day} 天 · ${phases[phase] || '记录'} · 阶段 ${turn}</small><dl>${detail}</dl></section>` : ''
+  }).join('')
+}
+
+export function seatActivity(state, seat, turn, line = null) {
+  return (state.review_activity || []).filter(r => r.seat === seat &&
+    (r.turn < turn || r.turn === turn && line == null)).slice().reverse().map(r => {
+    const tokens = [['input','输入'],['output','输出'],['reasoning','推理'],['cached','缓存']]
+      .filter(([key]) => Number.isInteger(r[key])).map(([key,label]) => label + ' ' + r[key])
+    const details = [r.model,Number.isFinite(r.seconds) ? r.seconds.toFixed(2) + 's' : '', ...tokens]
+      .filter(Boolean).join(' · ')
+    return `<section class="record"><small>第 ${r.day} 天 · ${phases[r.phase] || '行动'} · 阶段 ${r.turn}</small><p>${esc(details)}</p></section>`
+  }).join('')
+}
+
+// Normal live/fog views only reveal these volunteered notes at the final frame. They are deltas,
 // so reconstruct the latest profile without backfilling earlier entries.
 export function notebooks(panel, state, names) {
   panel.replaceChildren()
@@ -21,15 +51,7 @@ export function notebooks(panel, state, names) {
   const page = document.createElement('div')
   roster.innerHTML = seats.map(s => `<button data-player="${s}">${s} · ${esc(names[s])}</button>`).join('')
   panel.append(roster,page)
-  function fields(changes) {
-    return Object.entries(labels).flatMap(([key,label]) => {
-      const value = changes[key]
-      if (!value) return []
-      const text = typeof value === 'string' ? value : Object.entries(value).map(([s,note]) =>
-        [s,names[s],note].join(' · ')).join('\n')
-      return text ? [`<dt>${label}</dt><dd>${esc(text)}</dd>`] : []
-    }).join('')
-  }
+  const fields = changes => noteFields(changes,names)
   function select(s) {
     for (const item of roster.children) item.setAttribute('aria-pressed',String(item.dataset.player === s))
     const profile = {beliefs:{},relations:{}}

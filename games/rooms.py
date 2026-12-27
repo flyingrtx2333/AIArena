@@ -152,6 +152,7 @@ def _lobby(room):
     room.pop("capture", None)
     room.pop("replay_id", None)
     room.pop("council_turns", None)
+    room.pop("council_activity", None)
     room.update(
         phase="lobby",
         invite="",
@@ -691,6 +692,20 @@ class Rooms:
                     if not _same_assignment(room, latest, task[0]):
                         continue
                     council.accept(latest["state"], latest["answers"], slot, task, models[task[0]], answer, row)
+                    if answer is not None and row and not row.get("failed"):
+                        # Capture only accepted model-call metadata, not a raw
+                        # response, reasoning trace, credential, or prompt.
+                        acting, phase, _ = task
+                        st = latest["state"]
+                        counts = row.get("usage") or {}
+                        activity = dict(seat=acting, phase=phase, day=st["day"],
+                                        turn=st["turn"] + (phase not in ("listen", "badge")),
+                                        model=str(row.get("model", models[acting])).split("|")[-1],
+                                        seconds=row.get("seconds"))
+                        for key in ("input", "output", "reasoning", "cached"):
+                            if type(counts.get(key)) is int:
+                                activity[key] = counts[key]
+                        latest.setdefault("council_activity", []).append(activity)
                     self._save(latest)
         finally:
             with self.lock:
@@ -834,7 +849,7 @@ class Rooms:
     def junqi_history(self, request, actor, mid=None, turn=None):
         return self.room_history("junqi", request, actor, mid, turn)
 
-    def room_history(self, game, request, actor, mid=None, turn=None):
+    def room_history(self, game, request, actor, mid=None, turn=None, *, review=False):
         # A visitor without a user or seat cannot match any private replay.
         if mid is None and not actor and request.server.access.cookie + "_room_" not in request.headers.get("Cookie", ""):
             return []
@@ -846,6 +861,8 @@ class Rooms:
         with self.lock:
             if mid is None:
                 return archive.listing(self.db, participant)
+            if game == "mafia":
+                return archive.frame(self.db, participant, mid, turn, review=review)
             return archive.frame(self.db, participant, mid, turn)
 
     def joined(self, request, game=None, actor=None):
