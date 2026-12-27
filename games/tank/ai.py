@@ -276,7 +276,7 @@ def _result(
 
 
 def _classic_action(text):
-    parsed = _extract_json(text)
+    parsed = text if isinstance(text, dict) else _extract_json(text)
     if not isinstance(parsed, dict) or parsed.get("action") not in ACTIONS:
         return None
     return {
@@ -287,13 +287,32 @@ def _classic_action(text):
     }
 
 
+def _incomplete_reason(finish, limit):
+    if finish == "content_filter":
+        return "模型回复被过滤"
+    if finish in ("length", "max_tokens"):
+        return f"模型未返回完整指令 · 输出被截断（上限 {limit} token）"
+    return "模型回复为空"
+
+
+def _with_notice(messages, notice):
+    """A failed request with no assistant turn leaves just the original frame."""
+    return [messages[0], {"role": "user", "content": messages[1]["content"] + "\n" + notice}]
+
+
+def _auto_ceiling(used):
+    # Most turns are short. Grow only when this player has filled a tier.
+    if used >= 2048:
+        return 4096
+    return 2048 if used >= 1024 else 1024
+
+
 def _decide_seat(
-    state, seat, model_key, publish=None, models=None, choices=None, on_attempt=None
+    state, seat, model_key, publish=None, models=None, local_options=None, on_attempt=None,
+    *, recent_output=0,
 ):
     start = time.monotonic()
     arcade = state.get("mode") == "ricochet"
-    if arcade and choices is None:
-        choices = tactics.options(state, seat)
 
     actors = portrait_models(state["seats"], models or {seat: model_key})
     moment = reactions.moment(state, seat)
@@ -307,7 +326,7 @@ def _decide_seat(
 
     if model_key == "local":
         if arcade:
-            act = choices.choose()
+            act = (local_options or tactics.options(state, seat)).choose()
             thought = act["plan"]
         else:
             act, thought = choose_heuristic(state, seat)
@@ -324,59 +343,43 @@ def _decide_seat(
     nano = turn_tool.is_mistral_nano(platform, model)
     try:
         preference = connections.game_settings(platform, model, ceiling=1024)
+        if preference["mode"] == "auto" and recent_output >= 1024:
+            preference = connections.game_settings(platform, model, ceiling=_auto_ceiling(recent_output))
         token = connections.token_for(platform, "")
     except ValueError:
         return record(error="请检查模型配置和凭据")
 
     limit = preference["budget"]
-    count = len(choices.menu) if arcade else None
     event, faces = reactions.MOMENTS[moment] if moment else ("", ())
     if moment:
         previous = state["tanks"][seat].get("expression")
         faces = tuple(name for name in faces if name != previous)
-    if arcade:
-        if not count:
-            return record(error="当前没有可选指令")
-        digit = f"[1-{count}]" if count > 1 else '"1"'
-        if (
-            connections.is_lan(platform)
-            and preference["mode"] == "off"
-            and connections.profiles.get(platform, {}).get("gbnf")
-        ):
-            suffix = r' ("|" [一-龥] [一-龥0-9，。！？、…,.!?~]{0,14})?' if radio else ""
-            grammar = "root ::= " + digit + suffix + "\n"
-            preference = dict(preference, grammar=grammar)
+    if (arcade and connections.is_lan(platform) and preference["mode"] == "off"
+            and connections.profiles.get(platform, {}).get("gbnf")):
+        preference = dict(preference, grammar=turn_tool.grammar(radio, faces))
 
     protocol, tool, request = turn_tool.submission(
-        platform, model, preference, count, radio=radio, faces=faces
+        platform, model, preference, arcade=arcade, radio=radio, faces=faces
     )
     repair = "请只调用一次 submit_turn，" if protocol == "tool" else "请回复 JSON，"
     if arcade:
-        system, prompt = tactics.build_prompts(
-            state, seat, choices=choices, protocol=protocol, quick=nano
-        )
-        if protocol == "text":
-            repair = f"请回复 1 至 {count} 的一个行号。"
-        else:
-            repair += f"choice 必须是 1 至 {count} 的整数。"
-        parse_action = choices.parse
+        system, prompt = tactics.build_prompts(state, seat, protocol=protocol, quick=nano)
+        repair += "move 为 -1 或 0 至 359 的整数，aim 为 0 至 359 的整数，fire 为 true 或 false。"
+        parse_action = tactics.direct_action
     else:
         system = _build_system_prompt(state, seat, models=models, protocol=protocol)
         prompt = _build_user_prompt(state, seat, models=models)
         repair += f"action 必须取 {', '.join(ACTIONS)} 之一。"
         parse_action = _classic_action
-    action_prompt = prompt
-    text_menu = arcade and protocol == "text"
-    if moment and (radio or not text_menu):
+    action_system = system
+    if moment:
         prompt += f"\n【上一回合】{event}。"
         if radio:
-            field = "行号后加 |" if text_menu else "填 radio"
             topic = reactions.TOPICS.get(moment, "说说此刻的感受")
-            prompt += f"{field}，用一句中文短话{topic}，不报战术或名字。"
-        if not text_menu:
-            prompt += "用 expression 表达此刻的情绪。"
-            if protocol == "text":
-                prompt += " ".join(k + expressions.NAMES[k] for k in faces)
+            system += f"填 radio，用一句中文短话{topic}，不报战术或名字。"
+        system += "用 expression 表达此刻的情绪。" if radio else "可用 expression 表达此刻的情绪。"
+        if preference.get("grammar"):
+            system += " ".join(k + expressions.NAMES[k] for k in faces)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
 
     def on_chunk(text):
@@ -389,24 +392,19 @@ def _decide_seat(
     for attempt in range(2):
         start = time.monotonic()
         if truncated or empty:
-            # Drop the invitation on a length retry, not a single menu row.
+            # A length retry keeps the same battlefield and drops the performance.
             if truncated and moment:
                 radio = False
-                if text_menu:
-                    preference = dict(preference, grammar="root ::= " + digit + "\n")
+                if preference.get("grammar"):
+                    preference = dict(preference, grammar=turn_tool.grammar(False, ()))
                 _, tool, request = turn_tool.submission(
-                    platform, model, preference, count
+                    platform, model, preference, arcade=arcade
                 )
-                messages = [messages[0], {"role": "user", "content": action_prompt}]
+                messages = [{"role": "system", "content": action_system}, messages[1]]
             reason = "被截断" if truncated else "为空"
-            messages = messages + [{
-                "role": "user",
-                "content": f"【对局程序】上次回复{reason}，请直接提交，不必详细推演。" + repair,
-            }]
+            messages = _with_notice(messages, f"【对局程序】上次回复{reason}，直接提交动作即可。")
             if truncated and preference["mode"] == "auto":
-                # Reserve the longer wait for a real truncation on Nano.
-                ceiling = 2048 if nano else limit
-                limit = min(ceiling, connections.settings(platform, model)["budget"])
+                limit = min(_auto_ceiling(limit), connections.settings(platform, model)["budget"])
                 preference = dict(preference, budget=limit)
         if attempt and publish:
             publish(seat, "等待原模型重新出招…")
@@ -423,21 +421,23 @@ def _decide_seat(
                 **request,
             )
         except connections.EmptyReply as exc:
-            failed = record(error="模型未返回完整指令", usage=exc.usage)
+            failed = record(error=_incomplete_reason(exc.finish, limit), usage=exc.usage)
             truncated = exc.finish in ("length", "max_tokens")
             empty = True
             if exc.finish == "content_filter":
                 return failed
             continue
         except connections.PlatformError as exc:
-            reason = f"模型服务 HTTP {exc.status}" if exc.status else "模型服务响应异常"
+            reason = f"模型服务 HTTP {exc.status}" if exc.status else {
+                "stream_error": "模型流式服务异常",
+                "stream_incomplete": "模型流式响应提前结束",
+                "network": "模型连接中断",
+                "response": "模型服务响应格式错误",
+            }.get(exc.category, "模型服务响应异常")
             failed = record(error=reason, usage=exc.usage)
             # The shared transport already retries 503. Never loop on auth,
             # quota, or configuration failures.
-            if exc.category in ("network", "stream_incomplete") or exc.status in (
-                502,
-                504,
-            ):
+            if exc.status != 429 and connections.retryable(exc):
                 continue
             return failed
         except (TimeoutError, ConnectionError):
@@ -453,13 +453,11 @@ def _decide_seat(
         truncated = finish in ("length", "max_tokens")
         calls = usage.get("_tool_calls")
         empty = not text and not calls
-        if tool:
-            act, raw = turn_tool.parse(text, calls, tool, parse_action, token)
-        else:
-            act, raw = (None if calls else parse_action(text)), text
+        act, raw = turn_tool.parse(text, calls, tool, parse_action, token)
         if not act or truncated or finish == "content_filter":
+            incomplete = truncated or empty or finish == "content_filter"
             failed = record(
-                error="模型未返回完整指令" if truncated or empty else "指令无效",
+                error=_incomplete_reason(finish, limit) if incomplete else "指令无效",
                 response=json.dumps(
                     {"raw": raw, "rejected": True}, ensure_ascii=False
                 ),
@@ -468,10 +466,14 @@ def _decide_seat(
             if finish == "content_filter":
                 return failed
             if not attempt and not truncated and not empty:
-                messages = messages + turn_tool.feedback(text, calls, raw, repair)
+                feedback = turn_tool.feedback(text, calls, raw, repair)
+                if feedback[0]["role"] == "user":
+                    messages = _with_notice(messages, feedback[0]["content"])
+                else:
+                    messages = messages + feedback
             continue
 
-        if not radio or len(act["radio"]) > turn_tool.RADIO_LIMIT:
+        if not radio or len(act["radio"]) > turn_tool.RADIO_ACCEPT_LIMIT:
             act["radio"] = ""
         elif act["radio"]:
             act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
@@ -488,7 +490,7 @@ def _decide_seat(
 
 
 def decide_turn(
-    state, config, publish=None, on_done=None, *, pending=None, on_attempt=None
+    state, config, publish=None, on_done=None, *, pending=None, on_attempt=None, recent_output=None
 ):
     models = (config or {}).get("models") or {}
     alive = [s for s in state["seats"] if state["tanks"][s]["alive"]]
@@ -507,7 +509,8 @@ def decide_turn(
     missing = [s for s in alive if s not in results]
     if not missing:
         return results
-    menus = tactics.turn_options(state) if state.get("mode") == "ricochet" else {}
+    local = {s for s in missing if models.get(s) == "local"}
+    options = tactics.turn_options(state) if local and state.get("mode") == "ricochet" else {}
     with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
         futs = {
             pool.submit(
@@ -517,8 +520,9 @@ def decide_turn(
                 models.get(s),
                 publish,
                 models,
-                menus.get(s),
+                options.get(s) if s in local else None,
                 on_attempt,
+                recent_output=(recent_output or {}).get(s, 0),
             ): s
             for s in missing
         }

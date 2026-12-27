@@ -72,6 +72,18 @@ class TankManager(ArcadeManager):
             }
         return pending
 
+    def _recent_output(self, mid, turn, models):
+        # Count this pending turn as well, so resuming after a length failure
+        # does not restart at the same cap. Short turns let the cap decay.
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT seat,model,MAX(output_tokens) FROM calls "
+                "WHERE match_id=? AND turn BETWEEN ? AND ? AND output_tokens>=1024 "
+                "GROUP BY seat,model",
+                (mid, turn - 3, turn),
+            ).fetchall()
+        return {seat: peak for seat, model, peak in rows if model == models.get(seat)}
+
     def _collect_turn(self, mid, state, config):
         turn = state["turn"] + 1
         models = config["models"]
@@ -89,6 +101,7 @@ class TankManager(ArcadeManager):
             on_done=self._on_done,
             on_attempt=save,
             pending=self._pending(mid, turn, models),
+            recent_output=self._recent_output(mid, turn, models),
         )
         actions, errors = {}, []
         for seat, tank in state["tanks"].items():
