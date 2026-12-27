@@ -17,6 +17,7 @@ async function checkPublicPages(browser, origin) {
     await page.route('**/hub.js', async r => { await script.wait; await r.continue() })
     await page.goto(origin + '/', { waitUntil: 'commit' })
     await page.waitForSelector('#scene-loading')
+    assert.equal(await page.getAttribute('#all-games [data-game=starorbit]', 'href'), '/games/starorbit')
     await page.waitForFunction(() => getComputedStyle(document.querySelector('#scene-loading'), '::after').animationName !== 'none')
     const title = page.locator('#hero-title')
     const initial = await title.boundingBox()
@@ -27,8 +28,8 @@ async function checkPublicPages(browser, origin) {
     await page.waitForSelector('#btn-leaderboard:enabled')
     assert.ok(await page.isHidden('#scene-loading'))
     assert.equal((await title.boundingBox()).height, initial.height)
-    await page.route('**/games/tycoon/showcase.js', async r => { await scene.wait; await r.continue() })
-    await page.click('[data-game=tycoon].dock-card')
+    await page.route('**/hub-boards.js', async r => { await scene.wait; await r.continue() })
+    await page.click('[data-game=junqi].dock-card')
     await page.waitForSelector('#scene-loading')
     await page.click('[data-game=tetris].dock-card')
     await page.waitForSelector('#scene-loading', { state: 'hidden' })
@@ -97,7 +98,7 @@ module.exports = async function checkLoading(browser, origin) {
   const owner = { name: '夜航员', username: 'demo', avatar: 'gemini', member: false }
   const summary = {
     can_login: true, spectator: false, account: owner, models: {}, profiles: {},
-    roomGames: ['mafia'], live: { mafia: { matches: 2 } }, catalog: [{ id: 'mafia', title: '暗影议会', route: '/games/mafia' }],
+    roomGames: ['mafia'], live: { mafia: { matches: 2 } }, catalog: [{ id: 'mafia', title: '狼人杀', route: '/games/mafia' }],
   }
   const shell = hold(), users = hold(), usage = hold(), mail = hold(), navigation = hold(), rooms = hold()
   const films = hold(), cover = hold()
@@ -144,7 +145,7 @@ module.exports = async function checkLoading(browser, origin) {
     await page.route('**/api/films/covers/' + film.cover, route => route.fulfill(image))
     await page.route('**/api/rooms', async route => {
       if (summary.account.member) await rooms.wait
-      const room = { game: 'mafia', title: '暗影议会', phase: 'lobby', host: true }
+      const room = { game: 'mafia', title: '狼人杀', phase: 'lobby', host: true }
       await route.fulfill({json: {rooms: [1,2,3].map(id => ({...room, id})), games: {mafia: {title: room.title, sizes: [6,8]}}}})
     })
 

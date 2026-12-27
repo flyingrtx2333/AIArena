@@ -59,8 +59,8 @@ export const LB_TABS = [
   { id: 'all', label: '总榜' },
   { id: 'starorbit', label: '星海博弈' },
   { id: 'tetris', label: '俄罗斯方块' },
-  { id: 'tank', label: '钢铁防线' },
-  { id: 'mafia', label: '暗影议会' },
+  { id: 'tank', label: '坦克大战' },
+  { id: 'mafia', label: '狼人杀' },
   { id: 'bubble', label: '泡岛突围' },
   { id: 'tycoon', label: '海湾大富翁' },
   { id: 'junqi', label: '四国军棋' },
@@ -255,7 +255,7 @@ export function mountNavigation(data, updateMotion = () => {}) {
   let priorFocus
   new MutationObserver(() => {
     const open = !leaderboard.hidden
-    for (const el of document.querySelectorAll('body > header,body > main,#hub-stage,#gallery,.arena-directory')) {
+    for (const el of document.querySelectorAll('body > header,body > main,#hub-stage,#all-games,#gallery,.arena-directory')) {
       el.inert = open
     }
     if (open) {

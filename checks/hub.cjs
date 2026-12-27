@@ -25,16 +25,27 @@ async function stepTurns(page, game) {
     headers: { Origin: api.origin }, data: { action: 'pause' },
   })
   assert(paused.ok())
+  let previousTurn = -1
   for (let i = 0; i <= 3; i++) {
-    const state = await page.waitForFunction(async url => {
-      const status = await (await fetch(url)).json()
-      return !status.busy && !status.running && status.matches.find(m => m.id === status.id)
-    }, api.href + '/status', { polling: 150, timeout: 15000 })
-    const match = await state.jsonValue()
+    // Poll the owner API directly. A promise returned from a browser-side
+    // wait predicate can resolve to false while the previous turn is still busy.
+    const deadline = Date.now() + 15000
+    let match
+    while (!match && Date.now() < deadline) {
+      const response = await page.request.get(api.href + '/status')
+      assert.ok(response.ok())
+      const status = await response.json()
+      if (!status.busy && !status.running)
+        match = status.matches.find(m => m.id === status.id && m.latest > previousTurn)
+      if (!match) await page.waitForTimeout(150)
+    }
+    assert.ok(match, game + ' did not settle after turn ' + previousTurn)
+    previousTurn = match.latest
     if (i === 3 || match.result) break
     const done = page.waitForResponse(r => r.url() === api.href + '/control')
     await page.click('#btn-step')
-    assert((await done).ok())
+    const response = await done
+    if (!response.ok()) assert.fail(game + ' step ' + i + ': HTTP ' + response.status() + ' ' + (await response.text()).slice(0, 140))
   }
   await page.waitForFunction(() => /回合 [1-9]/.test(document.querySelector('#turn-label').textContent))
 }
@@ -47,9 +58,10 @@ async function checkLobbyPreview(browser, origin) {
   summary.recent = [
     { ...match, id: -42, game: 'junqi', players: ['private-player', 'local'] },
     ...Array.from({length: 7}, (_, i) => ({ ...match, id: 8 - i })),
+    { ...match, id: 1, game: 'starorbit' },
   ]
   summary.leaderboard = [{ wins: 1, label: 'test-leader', model_key: 'private-key' }]
-  summary.live.starorbit.matches = 7
+  summary.live.tetris.matches = 7
   let release
   const pending = new Promise(resolve => { release = resolve })
   let requests = 0
@@ -63,9 +75,9 @@ async function checkLobbyPreview(browser, origin) {
     const cache = await page.evaluate(() => localStorage.getItem('arena.hub.public.v1'))
     assert.doesNotMatch(cache, /private-player|private-key|"account"|"profiles"|"running"/)
     assert.ok(JSON.parse(cache).recent.every(m => m.id > 0))
-    assert.equal(JSON.parse(cache).recent.length, 7)
+    assert.equal(JSON.parse(cache).recent.length, 8)
     summary.recent.shift()
-    summary.live.starorbit.matches = 9
+    summary.live.tetris.matches = 9
     summary.leaderboard = []
     await page.reload({waitUntil: 'domcontentloaded'})
     await page.waitForSelector('#recent .match')
@@ -83,8 +95,12 @@ async function checkLobbyPreview(browser, origin) {
     assert.equal(await page.locator('#recent .match').count(), 7)
     assert.ok(await page.isHidden('#tele-leader-wrap'))
     assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), 'tank')
-    await page.click('.dock-card[data-game="starorbit"]')
+    await page.click('.dock-card[data-game="tetris"]')
     assert.equal(await page.textContent('#tele-matches'), '9 场')
+    await page.selectOption('#game-filter', 'starorbit')
+    assert.equal(await page.locator('#recent .match').count(), 1)
+    assert.match(await page.getAttribute('#recent .match', 'href'), /games\/starorbit\?match=1&replay/)
+    assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), 'tetris')
     assert.equal(requests, 2)
   } finally {
     release()
@@ -177,10 +193,10 @@ async function checkDuel(page) {
     page.on('dialog', dialog => { errors.push('Unexpected browser dialog'); dialog.dismiss() })
     page.setDefaultTimeout(6000)
 
+    // The live four-seat stage and the module probe must not replace each
+    // other's WebGL atlas on alternating animation frames.
+    await checkDuel(page)
     if (process.argv.includes('--duel')) {
-      // The live four-seat stage and the module probe must not replace each
-      // other's WebGL atlas on alternating animation frames.
-      await checkDuel(page)
       await page.goto('http://127.0.0.1:8776/games/tetris/')
       await page.waitForSelector('.lane')
       for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
@@ -233,10 +249,21 @@ async function checkDuel(page) {
     await require('./loading.cjs')(b, origin)
     await require('./loading.cjs').games(context, origin)
     await page.goto('http://127.0.0.1:8776/')
-    await page.waitForSelector('.dock-card[data-game="starorbit"]')
-    assert.equal(await page.locator('.dock-card').count(), 10)
-    assert.equal(await page.textContent('#hero-title'), '星海博弈')
-
+    await page.waitForSelector('#btn-hero-lb:enabled')
+    assert.deepEqual(await page.locator('.dock-card').allTextContents(),
+      ['俄罗斯方块', '坦克大战', '狼人杀', '四国军棋'])
+    assert.equal(await page.textContent('#hero-title'), '俄罗斯方块')
+    const catalog = (await (await page.request.get(origin + '/api/hub/summary')).json()).catalog
+    const cards = page.locator('#all-games a')
+    assert.equal(await cards.count(), catalog.length)
+    for (const { id, route, status } of catalog) {
+      const card = page.locator('#all-games [data-game="' + id + '"]')
+      assert.equal(await card.getAttribute('href'), status === 'live' ? route : null)
+      await card.locator('img').evaluate(img => img.decode())
+    }
+    // Both the backward wrap and a click must stay within the curated games.
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await page.textContent('#hero-title'), '四国军棋')
     // Switch via dock click
     await page.click('.dock-card[data-game="tetris"]')
     await page.waitForTimeout(250)
@@ -245,7 +272,7 @@ async function checkDuel(page) {
     // Switch via keyboard arrow
     await page.keyboard.press('ArrowRight')
     await page.waitForTimeout(250)
-    assert.equal(await page.textContent('#hero-title'), '钢铁防线')
+    assert.equal(await page.textContent('#hero-title'), '坦克大战')
 
     // Check the pixels, not just the selected tab. Two samples must differ
     // after the handoff, while reduced motion must settle to a single frame.
@@ -259,10 +286,10 @@ async function checkDuel(page) {
       return Array.from(pixels.filter((_, i) => i % 4 === 1))
     })
     let previous
-    for (const name of ['mafia', 'strike', 'bubble', 'tycoon', 'junqi', 'tiandao', 'chess', 'starorbit', 'tetris', 'tank']) {
+    for (const name of ['mafia', 'junqi', 'tetris', 'tank']) {
       await page.keyboard.press('ArrowRight')
       assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), name)
-      assert.equal(await page.isDisabled('#btn-launch'), name === 'chess')
+      assert.ok(await page.isEnabled('#btn-launch'))
       await page.waitForTimeout(750)
       const sample = await preview()
       assert.ok(Math.max(...sample) > 40, name + ' missing scene')
@@ -442,7 +469,6 @@ async function checkDuel(page) {
     await page.waitForFunction(() => document.querySelector('#turn-label').textContent.startsWith('回合 0 /'))
     await page.setViewportSize({ width: 1440, height: 900 })
 
-    await checkDuel(page)
     await require('./loading.cjs').replay(b, page.url())
 
     // A fresh visitor can watch a replay even when it is not the selected match.
@@ -458,6 +484,11 @@ async function checkDuel(page) {
     await guest.waitForSelector('#account')
     assert.equal(await guest.locator('.oc-side,.pm-embedded').count(), 0)
     await guest.waitForSelector('#gallery')
+    await guest.waitForSelector('#btn-hero-lb:enabled')
+    assert.equal(await guest.locator('#all-games [data-game=strike]').getAttribute('href'), null)
+    assert.equal(await guest.locator('#all-games [data-game=chess]').getAttribute('href'), null)
+    assert.ok(await guest.locator('.game-grid').evaluate(grid => grid.scrollWidth <= grid.clientWidth))
+    assert.ok(await guest.locator('#hub-dock').evaluate(dock => dock.scrollWidth <= dock.clientWidth))
     const releases = (await (await guest.request.get(origin + '/api/hub/summary')).json()).films
     const episodes = guest.locator('#episodes a')
     assert.equal(await episodes.count(), releases.length)
@@ -500,8 +531,12 @@ async function checkDuel(page) {
     assert.equal(await guest.locator('[data-resume],[data-select],[data-del]').count(), 0)
     const expected = releases.map(() => origin + '/api/films/play')
     if (releases.length) expected.splice(1, 0, ...Array(2).fill(origin + '/api/films/discussion'))
+    const guestStatus = await (await guest.request.get(origin + '/api/games/tetris/status')).json()
+    // Servers without an explicit guest opt-out require one read-only lookup
+    // of the signed-in player. A guest must never send a library sync or game command.
+    if (guestStatus.cloudReplay !== false) expected.push(origin + '/api/member/me')
     assert.deepEqual(writes, expected)
-    assert.equal((await (await guest.request.get(origin + '/api/games/tetris/status')).json()).id, 1)
+    assert.equal(guestStatus.id, 1)
     await guest.close()
 
     // 4. Tank Arena: create match, step 3 turns

@@ -32,7 +32,7 @@ CATALOG = [
     },
     {
         "id": "tank",
-        "title": "钢铁防线",
+        "title": "坦克大战",
         "en_title": "TANK ARENA",
         "genre": "13×13 战术炮火 · 4 AI 混战",
         "badge": "NEW",
@@ -45,9 +45,9 @@ CATALOG = [
     },
     {
         "id": "mafia",
-        "title": "暗影议会",
-        "en_title": "SHADOW COUNCIL",
-        "genre": "多智能体狼人杀 · 隐藏身份",
+        "title": "狼人杀",
+        "en_title": "WEREWOLF",
+        "genre": "多智能体推理 · 隐藏身份",
         "badge": "NEW",
         "status": "live",
         "route": "/games/mafia",

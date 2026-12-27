@@ -16,8 +16,9 @@
     <div class="hub-stage" id="hub-stage">
       <!--navigation-->
       <div class="dock-wrap">
-        <nav id="hub-dock" aria-label="选择竞技场" aria-keyshortcuts="ArrowLeft ArrowRight">
+        <nav id="hub-dock" aria-label="热门游戏" aria-keyshortcuts="ArrowLeft ArrowRight">
           <div id="selection" hidden></div>
+          <!--featured-->
         </nav>
       </div>
       <div id="visual" aria-busy="true">
@@ -28,7 +29,7 @@
         <div id="details" aria-live="polite" aria-atomic="true">
           <h1 id="hero-title" aria-busy="true">智核竞技场</h1>
           <div class="telemetry">
-            <span id="tele-state"></span><span id="tele-players"></span><span id="tele-matches"></span>
+            <span id="tele-state"></span><span id="tele-players"></span><span id="tele-mode"></span><span id="tele-matches"></span>
             <span id="tele-leader-wrap" hidden>榜首 <span id="tele-leader"></span></span>
           </div>
         </div>
@@ -41,6 +42,10 @@
         </div>
       </main>
     </div>
+    <section id="all-games" aria-labelledby="all-games-title">
+      <div class="section-heading"><h2 id="all-games-title">全部游戏</h2></div>
+      <div class="game-grid"><!--directory--></div>
+    </section>
     <div class="gallery" id="gallery" hidden>
       <section aria-labelledby="recent-title">
         <div class="section-heading">
@@ -60,7 +65,6 @@
         </div>
       </section>
     </div>
-    <!--directory-->
     <!--navigation-dialogs-->
     <script type="module" src="/hub.js"></script>
   </body>

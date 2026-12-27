@@ -68,7 +68,7 @@ body > .hub-top { box-shadow: 0 1px #ffffff1a }
 .cover-pending {
   background: linear-gradient(105deg, #191b22 30%, #262933 50%, #191b22 70%) 0 0 / 250% 100%;
 }
-#room-games img.cover-missing, .episode .cover img.cover-missing {
+#room-games img.cover-missing, .episode .cover img.cover-missing, .game-art img.cover-missing {
   object-fit: contain;
   padding: 6%;
   background: #101118;

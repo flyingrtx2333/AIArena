@@ -186,6 +186,21 @@ class ArenaPages(unittest.TestCase):
         self.assertIn('value="one"', filtered)
         self.assertEqual(filtered.count('role="search"'), 1)
 
+    def test_featured_and_all_games(self):
+        for prefix in ("", "/en"):
+            lobby = self.page(prefix + "/")
+            self.assertEqual(re.findall(r'class="dock-card" data-game="(\w+)"', lobby),
+                             ["tetris", "tank", "mafia", "junqi"])
+            self.assertEqual(lobby.count('id="all-games"'), 1)
+            self.assertLess(lobby.index('id="all-games"'), lobby.index('id="gallery"'))
+            self.assertNotIn('href="' + prefix + '/games/strike"', lobby)
+            self.assertCountEqual(re.findall(r'src="/game-previews/(\w+)\.webp"', lobby),
+                                  [g["id"] for g in pages.CATALOG])
+            self.assertNotIn("/hub-stars.js", lobby)
+        self.assertIn("<title>坦克大战 · 反弹射击", self.page("/games/tank"))
+        self.assertIn("<title>狼人杀 · ", self.page("/games/mafia"))
+        self.assertIn("<title>Werewolf – ", self.page("/en/games/mafia"))
+
     def test_directory_and_legacy_links(self):
         self.assertEqual(pages.page_for("/index.html"), ("zh-CN", "/games/starorbit"))
         self.assertEqual(
@@ -205,7 +220,7 @@ class ArenaPages(unittest.TestCase):
         self.assertNotIn("private|", hub)
 
     def test_history_search_and_public_fields(self):
-        for query in ("model+one", "%236", "坦克大战", "Model-One+本地", "local+Tank"):
+        for query in ("model+one", "%236", "坦克大战", "钢铁防线", "Model-One+本地", "local+Tank"):
             with self.subTest(query=query):
                 html = self.page("/history?q=" + query)
                 self.assertEqual(html.count('class="record"'), 1)

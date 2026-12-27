@@ -75,7 +75,7 @@ def win_rule(state):
 
 def default_seats(count=6):
     if count not in ROLE_ROSTERS:
-        raise ValueError("暗影议会支持 6、8 或 12 人局")
+        raise ValueError("狼人杀支持 6、8 或 12 人局")
     return list(SEAT_IDS[:count])
 
 
@@ -127,7 +127,7 @@ def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE, *, lineup=Non
                 "type": "system",
                 "seat": "",
                 "target": "",
-                "text": f"暗影议会开启（{len(seats)} 人 · {WIN_RULES[win_rule]}），第 1 夜降临，请闭眼。",
+                "text": f"狼人杀开启（{len(seats)} 人 · {WIN_RULES[win_rule]}），第 1 夜降临，请闭眼。",
                 "secret": False,
             }
         ],

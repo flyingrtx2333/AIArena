@@ -2,7 +2,7 @@ import { confirmAction } from './dialog.js'
 import { localPath } from './locale.js'
 
 const ticketKey = 'arena.apple.request'
-const titles = { mafia: '暗影议会', junqi: '四国军棋', tank: '钢铁防线', starorbit: '星海博弈',
+const titles = { mafia: '狼人杀', junqi: '四国军棋', tank: '坦克大战', starorbit: '星海博弈',
   bubble: '泡岛突围', tycoon: '海湾大富翁', tiandao: '天道争锋', tetris: '俄罗斯方块' }
 
 function element(tag, text, parent) {

@@ -513,7 +513,7 @@ export function council(getView, swap, report, refresh) {
       deck.specials.includes('hunter') && ('猎人被刀或放逐后可开枪。' + (deck.specials.includes('witch') ? '中毒不能开枪。' : '')),
     ].filter(Boolean).join('')
     selected = null
-    el('thought-title').textContent = '暗影议会 · 游戏规则'
+    el('thought-title').textContent = '狼人杀 · 游戏规则'
     el('thought-body').innerHTML = `<section class="rules">
       <h4>${t.seats.length} 人局 · ${rule.name}</h4><p>${lineup(t.seats.length, deck)}。${rule.goal}本轮结算后，若狼人全部出局，优先判好人胜。</p>
       <h4>夜间行动</h4><p>${night}</p>

@@ -1,7 +1,7 @@
 // Lobby previews are self-contained illustrations, never game state or model requests.
-import { starMap } from './hub-stars.js'
 import { blockDuel, council } from './hub-duels.js'
 const lazy = {
+  starorbit: () => import('./hub-stars.js').then(m => m.starMap),
   bubble: () => import('./games/bubble/stage.js').then(m => m.showcase),
   tycoon: () => import('./games/tycoon/showcase.js').then(m => m.tycoon),
   tiandao: () => import('./games/tiandao/showcase.js').then(m => m.tiandao),
@@ -13,7 +13,7 @@ export function createShowcase(canvas) {
   const visual = canvas.parentElement
   const ctx = canvas.getContext('2d', { alpha: false })
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-  const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council }
+  const scenes = { tetris: blockDuel, mafia: council }
   const mask = new Image()
   const pending = new Set()
   let selected,

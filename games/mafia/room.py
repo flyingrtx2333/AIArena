@@ -11,7 +11,7 @@ import connections
 from games.mafia import ai, forum, identity, player, recovery
 from games.mafia import engine as e
 
-title = "暗影议会 · 狼人杀"
+title = "狼人杀"
 sizes = (6, 8, 12)
 paced = {"day_speech", "listen"}
 

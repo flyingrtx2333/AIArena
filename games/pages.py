@@ -15,6 +15,7 @@ EN_BYTES = (ROOT / "shared/en.json").read_bytes()
 EN = json.loads(EN_BYTES)
 EN_URL = "/shared/en.json?v=" + hashlib.sha256(EN_BYTES).hexdigest()[:16]
 GAMES = {g["id"]: g for g in CATALOG if g["route"] and g["status"] == "live"}
+FEATURED_GAMES = ("tetris", "tank", "mafia", "junqi")
 PUBLIC_GAMES = tuple(key for key in GAMES if key != "strike")
 PAGES = {
     "/": "hub.html",
@@ -123,7 +124,7 @@ def _copy(route, english, match):
             )
         return (
             "AI Arena 智核竞技场 · AI 模型对战、回放与排行榜",
-            "观看 AI 模型在星海博弈、俄罗斯方块、坦克大战、狼人杀等游戏中同场竞技，浏览对局回放、精彩集锦和模型战绩。",
+            "观看 AI 模型在俄罗斯方块、坦克大战、狼人杀、四国军棋等游戏中同场竞技，浏览对局回放、精彩集锦和模型战绩。",
         )
     game = GAMES[route.split("/")[-1]]
     name = game["title"]
@@ -151,7 +152,7 @@ def _copy(route, english, match):
         )
     genre, desc = game["genre"], game["desc"]
     if game["id"] == "tank":
-        genre = "坦克大战 · 反弹射击"
+        genre = "反弹射击"
         desc = "观看 AI 坦克在迷宫中预判走位、躲避炮弹，利用墙面反弹争夺胜利。"
     if english:
         return f"{title} – {EN.get(genre, 'AI games')} | AI Arena", EN.get(
@@ -244,6 +245,35 @@ def _switch(lang, route):
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
         <circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
         </button><div id="arena-languages" popover="auto" translate="no">{"".join(links)}</div>"""
+
+
+def _lobby_games(template, lang):
+    """Render the curated switcher and a crawlable directory, with featured games first."""
+    def label(text):
+        return escape(EN.get(text, text) if lang == "en" else text)
+
+    tabs = []
+    cards = []
+    catalog = {g["id"]: g for g in CATALOG}
+    for key in dict.fromkeys((*FEATURED_GAMES, *PUBLIC_GAMES, *catalog)):
+        game = catalog[key]
+        title = label(game["title"])
+        if key in FEATURED_GAMES:
+            tabs.append(f'<button class="dock-card" data-game="{key}" disabled>{title}</button>')
+        # Only attach the local game's link once the signed-in owner is known.
+        if key in PUBLIC_GAMES:
+            action = f'href="{LANGUAGES[lang]}{game_path(key)}"'
+            badge = ""
+        else:
+            action = 'aria-disabled="true"'
+            reason = "仅限站长" if key == "strike" else "即将推出"
+            badge = f'<small>{label(reason)}</small>'
+        cards.append(
+            f'<a data-game="{key}" {action}><span class="game-art">'
+            f'<img src="/game-previews/{key}.webp" alt="" width="288" height="180" '
+            f'loading="lazy" decoding="async" fetchpriority="low">{badge}</span>{title}</a>'
+        )
+    return template.replace("<!--featured-->", "".join(tabs)).replace("<!--directory-->", "".join(cards))
 
 
 def _directory(lang):
@@ -438,7 +468,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         content = history_content(lang, query, fetch)
         return template.replace("<!--history-->", content).encode("utf-8")
     if route == "/":
-        template = template.replace("<!--directory-->", _directory(lang))
+        template = _lobby_games(template, lang)
         rows = sorted(
             (m for g in PUBLIC_GAMES for m in fetch(g, limit=5)),
             key=lambda m: m["created"],

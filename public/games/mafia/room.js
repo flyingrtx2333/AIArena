@@ -388,7 +388,7 @@ export function joinCouncil({ show, ...options }) {
       if (lobby) {
         showLineup(table, seats.length, deck)
         $('phase-pill').textContent = seats.length + ' 人局 · ' + winRules[state.win_rule].name
-        $('core-day').textContent = '暗影议会'
+        $('core-day').textContent = '狼人杀'
         $('core-phase').textContent = next.invited
           ? '邀请入座'
           : Object.values(people).every((p) => !p.human || p.ready)

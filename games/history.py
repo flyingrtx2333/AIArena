@@ -135,8 +135,8 @@ def render(params, catalog, translations, prefix, fetch, *, fragment=False):
         g: " ".join(map(normalize, (g, name, translations.get(name, ""))))
         for g, name in catalog.items()
     }
-    terms["tank"] += " 坦克大战"
-    terms["mafia"] += " 狼人杀 werewolf"
+    terms["tank"] += " 钢铁防线"
+    terms["mafia"] += " 暗影议会 shadowcouncil"
     terms["junqi"] += " 四国军棋"
     rows = (row for g in ([game] if game else catalog) for row in fetch(g, limit=None))
     results = search(rows, query, terms)

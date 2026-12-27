@@ -211,7 +211,7 @@ const labels = [
     [label(w + ' 狼'), label(v + ' 民'), ...rest.split(' · ').slice(1).map(t)].join(' · ')],
   [/^(?:预言家|女巫|猎人|愚者)(?: · (?:预言家|女巫|猎人|愚者))+$/, text => text.split(' · ').map(t).join(' · ')],
   [/^(\d+) 狼 · (\d+) 神 · (\d+) 民$/, '$1 wolves · $2 special · $3 villagers'],
-  [/^暗影议会开启（(\d+) 人 · (屠边|屠城|人数判胜)），第 1 夜降临，请闭眼。$/, 'Night falls on $1 players. Close your eyes.'],
+  [/^(?:狼人杀|暗影议会)开启（(\d+) 人 · (屠边|屠城|人数判胜)），第 1 夜降临，请闭眼。$/, 'Night falls on $1 players. Close your eyes.'],
   [/^阶段 (\d+) \/ (\d+)$/, 'Phase $1 / $2'],
   [/^([东西南北]军) · (.+)$/, (_, army, name) => t(army) + ' · ' + t(name)],
   [/^([东西南北]军)(军旗|工兵|地雷|炸弹|司令|军长|师长|旅长|团长|营长|连长|排长|暗子)( · 可进攻)?$/,

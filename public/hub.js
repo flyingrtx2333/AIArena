@@ -4,7 +4,7 @@ import { matchModelBrand, brandSvg } from './logos.js'
 import { createShowcase } from './hub-scenes.js'
 import { mountGallery } from './hub-gallery.js'
 import { publicSnapshot } from './hub-snapshot.js'
-import { LB_TABS, loadSummary, mountNavigation, openLeaderboard } from './shared/navigation.js'
+import { loadSummary, mountNavigation, openLeaderboard, revealCovers } from './shared/navigation.js'
 import { replayLink } from './shared/replay.js'
 
 const modelLogoSvg = (label) => brandSvg(matchModelBrand(label), 'model-logo')
@@ -18,24 +18,14 @@ let summary = { catalog: [], models: {}, profiles: {}, live: {}, leaderboard: []
 let activeIdx = 0
 let failed = false
 
-function renderDock() {
-  summary.catalog.forEach((g, i) => {
-    const tab = document.createElement('button')
-    tab.className = 'dock-card'
-    tab.dataset.game = g.id
-    tab.title = g.genre
-    if (g.status === 'soon') {
-      tab.classList.add('soon')
-      tab.setAttribute('aria-label', g.title + (english ? ', coming soon' : '，即将推出'))
-      tab.innerHTML =
-        '<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="8" width="14" height="10" rx="2"/><path d="M6 8V6a4 4 0 0 1 8 0v2M10 12v2"/></svg>'
-    }
-    tab.append(g.title)
-    tab.onpointerenter = tab.onfocus = () => showcase.preload(g.id)
-    tab.onclick = () => (i === activeIdx ? launchActive() : selectGame(i))
-    dock.append(tab)
-  })
-}
+const tabs = [...dock.querySelectorAll('.dock-card')]
+const directory = byId('all-games')
+revealCovers(directory)
+let featured = []
+tabs.forEach((tab, i) => {
+  tab.onpointerenter = tab.onfocus = () => showcase.preload(tab.dataset.game)
+  tab.onclick = () => (i === activeIdx ? launchActive() : selectGame(i))
+})
 
 function alignSelection(animate = false) {
   const tab = dock.querySelector('.active')
@@ -51,34 +41,32 @@ function alignSelection(animate = false) {
 }
 
 function selectGame(index, animate = true) {
-  const len = summary.catalog.length
+  const len = featured.length
   if (!len) return
   activeIdx = (index + len) % len
-  const g = summary.catalog[activeIdx]
+  const g = featured[activeIdx]
+  if (!g) return
   const live = summary.live[g.id] || {}
   const locked = g.status !== 'live' || !g.route
   const archived = summary.spectator && !live.running && summary.recent?.find(m => m.game === g.id)
-  const demo = ['bubble', 'tiandao'].includes(g.id) && summary.spectator && !live.running && !live.latest && !archived
-  const play = g.id === 'tycoon' && !live.running && !archived
-  const unavailable = summary.spectator && g.id === 'strike'
-  dock.querySelectorAll('.dock-card').forEach((el, i) => {
+  tabs.forEach((el, i) => {
     el.classList.toggle('active', i === activeIdx)
     el.setAttribute('aria-pressed', String(i === activeIdx))
   })
   alignSelection(animate)
   byId('hero-title').textContent = g.title
   byId('hero-title').removeAttribute('aria-busy')
-  byId('tele-state').textContent = locked ? '即将推出' : demo ? '本地演示' : play ? '可试玩' : live.running ? '对战进行中'
+  byId('tele-state').textContent = locked ? '即将推出' : live.running ? '对战进行中'
     : archived ? (archived.id < 0 ? '真人局回放' : `最新完赛 #${archived.id}`) : summary.spectator ? '暂无比赛' : '已就绪'
-  byId('tele-players').textContent = g.players
-  byId('tele-matches').textContent = locked || unavailable || demo ? '' : g.id === 'strike' ? '本机实时' : `${live.matches || 0} 场`
-  byId('btn-hero-lb').hidden = unavailable
-  byId('btn-hero-lb').textContent = g.id === 'strike' ? '本机回放' : '查看战绩'
-  launch.disabled = locked || unavailable
-  launch.querySelector('span').textContent = locked ? '敬请期待' : unavailable ? '暂无回放'
-    : demo || play ? '进入游戏' : archived ? '观看回放' : live.running || summary.spectator ? '进入观战' : '进入游戏'
+  const [players, mode] = g.players.split(' · ')
+  byId('tele-players').textContent = players.replaceAll(' / ', '/')
+  byId('tele-mode').textContent = mode || ''
+  byId('tele-matches').textContent = locked ? '' : `${live.matches || 0} 场`
+  launch.disabled = locked
+  launch.querySelector('span').textContent = locked ? '敬请期待' : archived ? '观看回放'
+    : live.running || summary.spectator ? '进入观战' : '进入游戏'
   launch.dataset.route = archived ? replayLink(g.id, archived.id) : g.route
-  if (summary.preview && !locked && !unavailable) {
+  if (summary.preview && !locked) {
     byId('tele-state').textContent = ''
     byId('tele-matches').textContent = live.matches == null ? '' : `${live.matches} 场`
     launch.querySelector('span').textContent = t('进入游戏')
@@ -105,11 +93,7 @@ function launchActive() {
 
 launch.onclick = launchActive
 byId('btn-hero-lb').onclick = () => {
-  const g = summary.catalog[activeIdx]
-  if (g?.id === 'strike') {
-    location.href = g.route + '?replays'
-    return
-  }
+  const g = featured[activeIdx]
   openLeaderboard(g?.status === 'live' ? g.id : 'all')
 }
 const gallery = byId('gallery')
@@ -123,7 +107,7 @@ new IntersectionObserver(([entry]) => {
 }).observe(byId('visual'))
 window.addEventListener('keydown', (e) => {
   if (e.target.closest?.('.hub-search')) return
-  if (document.querySelector('dialog[open]') || document.getElementById('arena-languages')?.getClientRects().length || gallery.contains(e.target)) return
+  if (document.querySelector('dialog[open]') || document.getElementById('arena-languages')?.getClientRects().length || gallery.contains(e.target) || directory.contains(e.target)) return
   if (!byId('lb-modal').hidden) return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -177,12 +161,37 @@ function localize(catalog) {
   }
 }
 function activate(game) {
-  if (dock.querySelectorAll('.dock-card').length !== summary.catalog.length ||
-      summary.catalog.some((g,i) => dock.children[i + 1]?.dataset.game !== g.id)) {
-    dock.replaceChildren(indicator)
-    renderDock()
+  // The dock is curated. Gallery filters and navigation still use the complete catalog.
+  featured = tabs.map(tab => summary.catalog.find(g => g.id === tab.dataset.game))
+  tabs.forEach((tab, i) => {
+    tab.disabled = !featured[i]
+    if (featured[i]) tab.title = featured[i].genre
+  })
+  const index = featured.findIndex(g => g?.id === game)
+  selectGame(Math.max(0, index), false)
+  // Old #game links can point outside the four featured games.
+  if (index < 0 && game && !location.search) {
+    const card = [...directory.querySelectorAll('[data-game]')].find(el => el.dataset.game === game)
+    card?.focus()
   }
-  selectGame(Math.max(0, summary.catalog.findIndex(g => g.id === game)), false)
+  if (summary.preview) return
+  for (const card of directory.querySelectorAll('[data-game]')) {
+    const id = card.dataset.game
+    if (summary.live[id]?.running) {
+      const badge = document.createElement('small')
+      badge.className = 'live'
+      badge.textContent = t('直播中')
+      card.querySelector('.game-art').append(badge)
+    }
+    if (id === 'strike' && summary.spectator === false) {
+      const game = summary.catalog.find(g => g.id === id)
+      if (game?.route) {
+        card.href = game.route
+        card.removeAttribute('aria-disabled')
+        card.querySelector('small')?.remove()
+      }
+    }
+  }
 }
 async function load() {
   byId('account').setAttribute('aria-busy', 'true')
@@ -198,18 +207,8 @@ async function load() {
   try {
     const data = await loadSummary()
     if (!data.catalog?.length) throw Error()
-    // Reuse the leaderboard label when the running server has an older catalog.
-    const blocks = data.catalog.find((game) => game.id === 'tetris')
-    if (blocks) blocks.title = LB_TABS.find((tab) => tab.id === blocks.id).label
-    // The real-time client is playable even on servers predating the coach endpoint.
-    if (!data.catalog.some(g => g.id === 'strike')) {
-      data.catalog.splice(data.catalog.findIndex(g => g.id === 'chess'), 0, {
-        id: 'strike', title: '巅峰格斗', genre: '街机格斗 · 单挑与三人接力',
-        status: 'live', route: '/games/strike/index.html', players: '1v1 · 3v3',
-      })
-    }
     localize(data.catalog)
-    const selected = summary.catalog[activeIdx]?.id || requestedGame
+    const selected = featured[activeIdx]?.id || requestedGame
     summary = data
     activate(selected)
   } catch {
