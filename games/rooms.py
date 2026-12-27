@@ -1,5 +1,6 @@
 """Private multiplayer control plane. Game adapters never handle credentials or room policy."""
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -14,9 +15,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
-from games import model_names
+from games import model_names, room_social
 from games.junqi import deployment, marks, replays
 from games.junqi import room as junqi
+from games.mafia import debrief, recovery
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 from games.tycoon import room as bay
@@ -50,8 +52,12 @@ def _name(body):
     return name.strip()
 
 
+def _host(room):
+    return room.get("manager", "owner")
+
+
 def _models(room):
-    if room.get("creator", "owner") != "owner":
+    if _host(room) != "owner" or room.get("creator", "owner") != "owner":
         return {"local": "本地策略"}
     return {"local": "本地策略", **{k: v for k, v in MODELS.copy().items() if "|" in k}}
 
@@ -76,6 +82,10 @@ def _desk(room):
         for s, model in room["models"].items()
         if s not in room["members"] and s not in room.get("invites", {})
     }
+
+
+def _floor_id(state):
+    return _hash(json.dumps([state["day"], state.get("pk"), state.get("election")]))
 
 
 def _seat(room, identity):
@@ -118,10 +128,12 @@ def _close_version(room):
 
 def _unready(room):
     for member in room["members"].values():
-        member["ready"] = member["id"] == "owner"
+        member["ready"] = member["id"] == _host(room)
 
 
 def _lobby(room):
+    room.pop("matchTag", None)
+    room.pop("again", None)
     room.pop("deployments", None)
     room.pop("pause_reason", None)
     room.pop("listen_until", None)
@@ -222,7 +234,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
                 "model": model_names.model_id(models[s]),
             }
         seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
-        if m and m["id"] == "owner":
+        if m and m["id"] == _host(room):
             seats[s]["host"] = True
             if m.get("alias") and s == seat:
                 seats[s]["alias"] = True
@@ -234,14 +246,20 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
         "phase": room["phase"],
         "seats": seats,
         "me": seat,
-        "owner": seat == _seat(room, "owner"),
+        "owner": seat == _seat(room, _host(room)),
         "paused": room["paused"],
     }
+    if room["phase"] != "lobby":
+        data["match"] = _hash(room.get("matchTag", room["id"]))
+    if room["phase"] == "finished":
+        data["again"] = room.get("again", [])
+    if data["owner"]:
+        data["closeVersion"] = _close_version(room)
     if game is council:
         data["lineup"] = room.get("lineup") or council.lineup(len(seats))
         if data["owner"] and room["paused"] and room["phase"] == "playing":
             data.update(ticket=room["ticket"], options=_models(room), models=models,
-                        canManageModels=room.get("creator", "owner") == "owner")
+                        canManageModels=_host(room) == "owner" and room.get("creator", "owner") == "owner")
     if data["owner"] and room["paused"] and room.get("pause_reason"):
         data["pause_reason"] = room["pause_reason"]
     if room.get("replay_id"):
@@ -252,7 +270,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
             data.update(options=_models(room), models=models)
             data["invites"] = room.get("invites", {}).copy()
             data["sizes"] = game.sizes
-            data["canManageModels"] = room.get("creator", "owner") == "owner"
+            data["canManageModels"] = _host(room) == "owner" and room.get("creator", "owner") == "owner"
             host = os.environ.get("ORBIT_PUBLIC_HOST")
             if host:
                 data["origin"] = "https://" + host
@@ -278,6 +296,12 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
                 progress,
             )
         if not room["paused"]:
+            if game is council and state["phase"] == "day_speech":
+                hand = council.forum.hand(room["state"], seat)
+                if hand == "open":
+                    data["floor"] = _floor_id(room["state"])
+                elif hand == "queued":
+                    data["requested"] = True
             if game is council and room["answers"].get(seat, {}).get("request"):
                 data["requested"] = True
             if game is council and room["state"].get("_agency", room["state"]).get("retry"):
@@ -311,11 +335,11 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
 def _record(db, room, timestamp):
     state = room.get("state")
     if room["game"] == "junqi" and state and state.get("phase") == "play":
-        seats = _view(room, _seat(room, "owner"))["seats"] if state["result"] else None
+        seats = _view(room, _seat(room, _host(room)))["seats"] if state["result"] else None
         replays.save(db, room, timestamp, seats)
     elif (room["game"] == "mafia" and room["phase"] == "finished"
           and state and state["result"] and not room.get("replay_id")):
-        seats = _view(room, _seat(room, "owner"))["seats"]
+        seats = _view(room, _seat(room, _host(room)))["seats"]
         mafia_replays.save(db, room, timestamp, seats)
 
 
@@ -342,6 +366,8 @@ class Rooms:
         self.meter = meter
         self.pace = pace
         self.workers = set()
+        self.discussing = {}
+        self.visitors = room_social.Visitors()
         self.speakers = {}
         self.code_failures = {}
         self.code_window = time.monotonic()
@@ -350,6 +376,8 @@ class Rooms:
             "CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, updated INTEGER, data TEXT)"
         )
         with self.db:
+            self.db.execute("""CREATE TABLE IF NOT EXISTS room_preferences (
+                account TEXT, game TEXT, setup TEXT, PRIMARY KEY(account, game))""")
             import_finished(self.db)
             self.db.execute("DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,))
             replays.prune(self.db)
@@ -446,6 +474,66 @@ class Rooms:
                         raise
                     log.warning("Council usage write failed")
         return answer, row
+
+    def _reply(self, room, target, thread):
+        # Never wait on model I/O under the room lock. The destination is the
+        # immutable replay id, even if the table has already dealt new roles.
+        mid = room["replay_id"]
+        models = _desk(room)
+        original = models[target]
+        answer = {"seat": target, "to": thread[-1]["seat"]}
+        try:
+            task = (target, "debrief", {"thread": thread})
+            tried = set()
+            for failures in (0, 2, 3):
+                route = recovery.route(original, {"failures": failures}, _models(room))
+                if route in tried:
+                    continue
+                tried.add(route)
+                routes = {**models, target: route}
+                result = council.collect({target: task}, routes,
+                                         lambda job: self._bot(room, job, routes))
+                with contextlib.closing(result):
+                    _, move, _ = next(result)
+                if move and move.get("speech"):
+                    answer.update(text=model_names.seat_text(room["state"]["_cast"]["names"])(move["speech"]))
+                    if route != original:
+                        answer["assisted"] = True
+                    break
+        except Exception as exc:
+            log.warning("Discussion reply failed (%s)", type(exc).__name__)
+        finally:
+            if not answer.get("text"):
+                answer.update(error=True, text="暂时无法回答，请稍后重试")
+            with self.lock:
+                self.discussing.pop(mid, None)
+                debrief.append(self.db, mid, answer)
+
+    def _discussion(self, room, seat, body):
+        mid = room["replay_id"]
+        messages = debrief.read(self.db, mid)
+        if body["action"] == "discuss":
+            state = room["state"]
+            _bind_council(room, state)
+            row = debrief.question(state, seat, body, messages)
+            target = row.get("to")
+            model = _desk(room).get(target)
+            if model and mid in self.discussing:
+                raise ValueError("请等当前玩家答完再提问")
+            if model and model != "local" and sum(1 for m in messages if
+                    m.get("seat") == seat and m.get("to") in _desk(room)) >= 12:
+                raise ValueError("本局 AI 提问次数已用完")
+            debrief.append(self.db, mid, row)
+            messages.append(row)
+            if model == "local":
+                record = dict(seat=target, to=seat, local=True,
+                              text=debrief.local_record(state, target, row["text"]))
+                debrief.append(self.db, mid, record)
+                messages.append(record)
+            elif model:
+                self.discussing[mid] = target
+                threading.Thread(target=self._reply, args=(room, target, messages), daemon=True).start()
+        return {"messages": messages, "pending": self.discussing.get(mid)}
 
     def _deploy_batch(self, room, jobs, models):
         """Run independent armies together. Only the current ticket may save or retry."""
@@ -725,9 +813,9 @@ class Rooms:
                     "title": GAMES[r["game"]].title,
                     "phase": r["phase"],
                     "paused": r["paused"],
-                    "host": identity == "owner",
-                    **({"closeVersion": _close_version(r)} if identity == "owner" else {}),
-                    "hostName": r["members"][_seat(r, "owner")]["name"],
+                    "host": identity == _host(r),
+                    **({"closeVersion": _close_version(r)} if identity == _host(r) else {}),
+                    "hostName": r["members"][_seat(r, _host(r))]["name"],
                     "count": len(r["members"]),
                     "size": len(r["models"]),
                 }
@@ -736,9 +824,12 @@ class Rooms:
             "owner": bool(actor),
             "games": game_options(),
             "rooms": records,
+            "previous": {game: len(json.loads(setup)["models"]) for game, setup in self.db.execute(
+                "SELECT game,setup FROM room_preferences WHERE account=?", (actor,)
+            )} if actor else {},
         }
 
-    def _lookup_code(self, request, actor, code):
+    def _lookup_code(self, request, actor, code, *, watch=False):
         # Only count misses. A group of players sharing a connection may all
         # look up the same valid room, then confirm their seats together.
         if time.monotonic() - self.code_window >= 60:
@@ -759,6 +850,8 @@ class Rooms:
         if room:
             if _seat(room, self._identity(request, room, actor)):
                 return room, None
+            if watch and room["phase"] != "finished":
+                return room, {}
             if room["phase"] == "lobby":
                 seats = {s: _hash(token) for s, token in room.get("invites", {}).items()
                          if s in room.get("code_seats", {}) and s not in room["members"]}
@@ -778,6 +871,22 @@ class Rooms:
         with self.lock:
             if action == "index":
                 return self._index(request, actor), None
+            if action == "watch_apply":
+                room, offers = self._lookup_code(request, actor, body.get("code"), watch=True)
+                if offers is None:
+                    raise ValueError("已入座，请直接返回房间")
+                name = _name(body)
+                if any(name.casefold() == m["name"].casefold() for m in room["members"].values()):
+                    raise ValueError("昵称已经有人用了")
+                return self.visitors.apply(room, name), None
+            if action == "watch":
+                rid = self.visitors.watch(body.get("pass"), body.get("leave") is True)
+                if not rid:
+                    return {"waiting": True}, None
+                room = self._load(rid)
+                if not room:
+                    raise PermissionError
+                return room_social.public_table(room, GAMES[room["game"]], _desk(room)), None
             if action == "lookup" or (action == "join" and "code" in body):
                 room, offers = self._lookup_code(request, actor, body.get("code"))
                 if offers is None:
@@ -787,7 +896,7 @@ class Rooms:
                     positions = getattr(game, "positions", {})
                     return {
                         "title": game.title,
-                        "host": room["members"][_seat(room, "owner")]["name"],
+                        "host": room["members"][_seat(room, _host(room))]["name"],
                         "nickname": member["name"] if member else "",
                         "choices": [
                             {"seat": s, "position": positions.get(s, f"{i} 号"), "offer": offers[s]}
@@ -809,26 +918,36 @@ class Rooms:
                 if not actor and request.server.access.cookie + "_room_" not in request.headers.get("Cookie", ""):
                     return {"joined": None}, None
                 existing = self._all()
-                if actor:
-                    rid = next((r["id"] for r in existing if r["game"] == game
-                                and r.get("creator", "owner") == actor), None)
-                else:
-                    rid = next((r["id"] for r in existing if r["game"] == game
-                                and _seat(r, self._identity(request, r, None))), None)
-                    if not rid:
-                        return {"joined": None}, None
+                matches = [r["id"] for r in existing if r["game"] == game
+                           and _seat(r, self._identity(request, r, actor))]
+                if len(matches) > 1:
+                    return {"choose": True}, None
+                rid = matches[0] if matches else None
+                if not rid and not actor:
+                    return {"joined": None}, None
                 if not rid:
                     defaults = {"game": game, "size": GAMES[game].sizes[0], "name": "房主"}
                     room = self._create(defaults, actor, member, existing)
                     self._save(room)
                     return _view(room, "A"), None
                 action, body = "read", {"id": rid}
-            if action == "create":
+            if action in ("create", "quick"):
                 if not actor:
                     raise PermissionError
                 room = self._create(body, actor, member)
+                if action == "quick":
+                    saved = self.db.execute(
+                        "SELECT setup FROM room_preferences WHERE account=? AND game=?", (actor, room["game"])
+                    ).fetchone()
+                    if not saved:
+                        raise ValueError("暂无上局设置")
+                    setup = json.loads(saved[0])
+                    host = setup.pop("host", "A")
+                    room.update(setup)
+                    room["members"][host] = room["members"].pop("A")
+                    self._edit(room, host, "start", {})
                 self._save(room)
-                return _view(room, "A"), None
+                return _view(room, _seat(room, "owner")), None
             rid = body.get("id")
             if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16}", rid):
                 raise PermissionError
@@ -838,7 +957,12 @@ class Rooms:
             access = request.server.access
             key = access.cookie + "_room_" + rid
             identity = self._identity(request, room, actor)
-            if identity != "owner" and action not in (
+            if identity != _host(room) and action not in (
+                "social",
+                "again",
+                "raise",
+                "discuss",
+                "discussion",
                 "read",
                 "join",
                 "ready",
@@ -848,6 +972,25 @@ class Rooms:
             ):
                 raise PermissionError
             seat = _seat(room, identity)
+            if action in ("reset", "close", "rematch") and body.get("closeVersion") != _close_version(room):
+                raise ValueError("房间状态已变化，请重新确认")
+            if seat and action == "social":
+                status = self.visitors.status(room, identity, identity == _host(room), body)
+                if room["game"] == "mafia" and room["phase"] == "finished" and room.get("replay_id"):
+                    status["messages"] = self.db.execute(
+                        "SELECT count(*) FROM mafia_discussion WHERE replay=?", (room["replay_id"],)
+                    ).fetchone()[0]
+                return status, None
+            if not seat and action not in ("read", "join"):
+                raise PermissionError
+            if action in ("again", "raise", "discuss", "discussion") and (
+                    room["phase"] == "lobby"
+                    or body.get("match") != _hash(room.get("matchTag", rid))):
+                raise ValueError("对局已变化，请刷新")
+            if action in ("discussion", "discuss"):
+                if room["game"] != "mafia" or room["phase"] != "finished" or not room.get("replay_id"):
+                    raise ValueError("本局尚未结束")
+                return self._discussion(room, seat, body), None
             cookie = None
             # Older tables were created before the host had a game profile.
             # Upgrade the placeholder once, without changing a chosen room name,
@@ -897,7 +1040,7 @@ class Rooms:
                         "game": room["game"],
                         "title": game.title,
                         "size": len(room["models"]),
-                        "host": room["members"][_seat(room, "owner")]["name"],
+                        "host": room["members"][_seat(room, _host(room))]["name"],
                         "seat": seat,
                         "position": view["seats"][seat]["position"],
                         "seats": view["seats"],
@@ -914,7 +1057,7 @@ class Rooms:
                 room.get("invites", {}).pop(seat, None)
                 room.get("code_seats", {}).pop(seat, None)
                 if actor:
-                    identity = "player:" + actor
+                    identity = "owner" if actor == room.get("creator", "owner") else "player:" + actor
                 else:
                     token = secrets.token_urlsafe(32)
                     cookie = f"{key}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={2 * TTL}"
@@ -929,7 +1072,7 @@ class Rooms:
                 raise PermissionError
             elif action in ("read", "join"):
                 if room["game"] == "mafia" and room["phase"] == "playing" and action == "read":
-                    if (room["paused"] and identity == "owner" and room.get("pause_reason")
+                    if (room["paused"] and identity == _host(room) and room.get("pause_reason")
                             and not room["pause_reason"].startswith("已更换模型")):
                         # Old versions stored adapter failures as a room-wide pause.
                         room["paused"] = False
@@ -949,16 +1092,30 @@ class Rooms:
                     avatars_for=avatars_for, thinking=self.speakers.get(rid),
                 ), None
             elif action == "close":
-                if "closeVersion" in body and body["closeVersion"] != _close_version(room):
-                    raise ValueError("房间状态已变化，请重新确认")
+                self.visitors.clear(rid)
                 with self.db:
                     self.db.execute("DELETE FROM rooms WHERE id=?", (rid,))
                     if room.get("capture") and room["phase"] != "finished":
                         replays.prune(self.db)
                 return {"left": True}, None
-            elif action == "reset":
+            elif action == "again" and room["phase"] == "finished" and seat != _seat(room, _host(room)):
+                votes = room.setdefault("again", [])
+                if body.get("ready") is True and seat not in votes:
+                    votes.append(seat)
+                elif body.get("ready") is False and seat in votes:
+                    votes.remove(seat)
+            elif action in ("reset", "rematch"):
+                again = room.get("again", [])
+                if action == "rematch" and (room["phase"] != "finished"
+                        or set(room["members"]) - {seat} - set(again)):
+                    raise ValueError("请等好友确认再来一局")
                 _lobby(room)
                 room["ticket"] = _new_ticket()
+                if action == "rematch":
+                    for s in again:
+                        room["members"][s]["ready"] = True
+                    self._edit(room, seat, "start", {})
+                self.visitors.clear(rid)
             elif action == "resume" and room["paused"]:
                 room["paused"] = False
                 room.pop("pause_reason", None)
@@ -982,6 +1139,11 @@ class Rooms:
                 if action == "leave":
                     self._save(room)
                     return {"left": True}, None
+            elif action == "raise" and room["game"] == "mafia" and room["phase"] == "playing":
+                if body.get("floor") != _floor_id(room["state"]):
+                    raise ValueError("发言环节已变化")
+                council.forum.raise_hand(room["state"], seat)
+                _settle(room)
             elif action == "mark" and room["game"] == "junqi":
                 # An annotation never consumes a move or invalidates an AI call in flight.
                 if (room["phase"] != "playing" or room["state"]["phase"] != "play"
@@ -992,18 +1154,24 @@ class Rooms:
                 self._act(room, seat, body)
             else:
                 raise ValueError("当前阶段不能执行该操作")
+            if action in ("start", "rematch") and identity == "owner":
+                # Store only the last lineup, never invitations, names or credentials.
+                setup = {k: room[k] for k in ("models", "lineup") if k in room}
+                models = _desk(room)
+                setup.update(host=seat, models={s: models.get(s, "local") for s in room["models"]})
+                self.db.execute("INSERT OR REPLACE INTO room_preferences VALUES (?,?,?)",
+                                (actor, room["game"], json.dumps(setup)))
             self._save(room, discard=action == "reset" and room["game"] == "junqi")
             return _view(room, seat, avatars_for=avatars_for), cookie
 
     def _edit(self, room, seat, action, body):
         members = room["members"]
         target = body.get("seat")
-        host = _seat(room, "owner")
+        host = _seat(room, _host(room))
         if action == "ready" and seat != host and type(body.get("ready")) is bool:
             members[seat]["ready"] = body["ready"]
         elif action == "leave" and seat != host:
             del members[seat]
-            _unready(room)
         elif action == "rename" and seat == host:
             name = _name(body)
             if any(
@@ -1022,8 +1190,8 @@ class Rooms:
                 raise ValueError("请先换座、移出玩家或取消对应座位的邀请")
             if size != len(room["models"]):
                 room.pop("lineup", None)
-            room["models"] = {s: room["models"].get(s, "local") for s in seats}
-            _unready(room)
+                room["models"] = {s: room["models"].get(s, "local") for s in seats}
+                _unready(room)
         elif action == "lineup" and room["game"] == "mafia" and seat == host:
             if not isinstance(body.get("lineup"), dict):
                 raise ValueError("阵容配置无效")
@@ -1039,6 +1207,26 @@ class Rooms:
             models = room["models"]
             models[seat], models[target] = models[target], models[seat]
             _unready(room)
+        elif action == "transfer" and seat == host:
+            if not isinstance(target, str) or target not in members or target == host:
+                raise ValueError("请选择已入座的好友")
+            # Management follows the new host. Account access, billing and
+            # archived replay membership always follow the original identities.
+            room["manager"] = members[target]["id"]
+            members[target]["ready"] = True
+            if any(key != "local" for key in room["models"].values()):
+                room["models"] = dict.fromkeys(room["models"], "local")
+                _unready(room)
+        elif action == "openSeats":
+            count = body.get("count")
+            current = list(room.get("code_seats", {}))
+            available = list(_desk(room))
+            if type(count) is not int or not 0 <= count <= len(available) + len(current):
+                raise ValueError("请确认可邀请人数")
+            for s in current[count:]:
+                self._edit(room, seat, "cancel_invite", {"seat": s})
+            for s in available[:max(0, count - len(current))]:
+                self._edit(room, seat, "reserve", {"seat": s, "byCode": True})
         elif action == "reserve":
             if (
                 not isinstance(target, str)
@@ -1052,7 +1240,6 @@ class Rooms:
                 room.setdefault("code_seats", {})[target] = True
             else:
                 room.get("code_seats", {}).pop(target, None)
-            _unready(room)
         elif (
             action == "cancel_invite"
             and isinstance(target, str)
@@ -1060,10 +1247,8 @@ class Rooms:
         ):
             del room["invites"][target]
             room.get("code_seats", {}).pop(target, None)
-            _unready(room)
         elif action == "remove" and target in members and target != host:
             del members[target]
-            _unready(room)
             room["invite"] = ""
         elif (
             action == "model"
@@ -1071,10 +1256,14 @@ class Rooms:
             and body.get("model") in _models(room)
         ):
             targets = _desk(room) if body.get("all") is True else [target]
-            for s in targets:
-                room["models"][s] = body["model"]
-            _unready(room)
+            if any(room["models"][s] != body["model"] for s in targets):
+                for s in targets:
+                    room["models"][s] = body["model"]
+                _unready(room)
         elif action == "start":
+            if body.get("fill") is True:
+                for s in list(room.get("code_seats", {})):
+                    self._edit(room, seat, "cancel_invite", {"seat": s})
             if room.get("invites") or not all(m["ready"] for m in members.values()):
                 raise ValueError("请等好友准备好")
             if not set(_desk(room).values()) <= _models(room).keys():
@@ -1118,6 +1307,14 @@ class Rooms:
                 room["answers"][slot] = game.human(
                     room["state"], task, choice, text.strip()
                 )
+                if game is council and task[1] == "day_speech" and text.strip():
+                    event = {"text": text}
+                    council.identity.annotate(room["state"], event)
+                    direct = next((s for s in event.get("mentions", ()) if s != seat), None)
+                    if direct:
+                        room["answers"][slot]["look_at"] = direct
+                        if text.lstrip().startswith(("@", "＠")):
+                            room["answers"][slot]["reply_to"] = direct
                 _settle(room)
                 return
         raise ValueError("这一步已经结束或还没轮到你")

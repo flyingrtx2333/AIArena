@@ -51,6 +51,15 @@
         <p role="alert" hidden></p>
         <button type="submit">加入房间</button>
       </form>
+      <button id="watch-apply" type="button">申请观战</button>
+      <form id="watch-form" hidden>
+        <input name="nickname" required maxlength="12" autocomplete="off" placeholder="观战昵称" aria-label="观战昵称">
+        <button>发送观战申请</button>
+      </form>
+    </dialog>
+    <dialog id="watch-room">
+      <div class="section-heading"><h2></h2><button class="dismiss" type="button" aria-label="退出观战">×</button></div>
+      <p role="status"></p><div></div><ol></ol>
     </dialog>
     <!--navigation-dialogs-->
   </body>

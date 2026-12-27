@@ -1,0 +1,199 @@
+"""Room transitions, audience safety and participant-only conversations."""
+import json
+import threading
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from games import rooms
+from games.mafia import debrief, engine, forum, recovery
+from games.mafia import room as council
+
+
+def client():
+    return SimpleNamespace(server=SimpleNamespace(access=SimpleNamespace(cookie="arena", host=None)), headers={})
+
+
+class Social(unittest.TestCase):
+    def setUp(self):
+        self.api = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(self.api.db.close)
+        self.host, self.guest, self.third = client(), client(), client()
+        self.member = {"id": "friend", "name": "小舟", "avatar": "yi"}
+        self.wake = patch.object(self.api, "_wake")
+        self.wake.start()
+        self.addCleanup(self.wake.stop)
+        first = self.send(self.host, "create", game="mafia", size=6, name="晚风")
+        self.id = first["id"]
+        self.first = first
+
+    def send(self, actor, action="read", **fields):
+        result, cookie = self.api.request(
+            actor, "owner" if actor is self.host else "spectator",
+            dict({"id": getattr(self, "id", None), "action": action}, **fields),
+            member=self.member if actor is self.guest else None)
+        if cookie:
+            actor.headers["Cookie"] = cookie.split(";")[0]
+        return result
+
+    def edit(self, action, **fields):
+        return self.send(self.host, action, ticket=self.send(self.host)["ticket"], **fields)
+
+    def join(self):
+        v = self.edit("reserve", seat="B")
+        self.send(self.guest, "join", invite=v["invites"]["B"])
+        return self.send(self.guest, "ready", ready=True, ticket=self.send(self.guest)["ticket"])
+
+    def test_enter_joined_then_choose_never_creates(self):
+        self.join()
+        self.assertEqual(self.send(self.guest, "enter", game="mafia")["me"], "B")
+        self.send(self.guest, "create", game="mafia", size=8)
+        self.assertEqual(self.send(self.guest, "enter", game="mafia"), {"choose": True})
+        self.assertEqual(len(self.api._all()), 2)
+
+    def test_add_remove_and_fill_do_not_change_others(self):
+        self.join()
+        reserved = self.edit("reserve", seat="F")
+        opened = self.edit("openSeats", count=2)
+        self.assertEqual(opened["invites"]["F"], reserved["invites"]["F"])
+        self.assertTrue(opened["seats"]["B"]["ready"])
+        self.send(self.third, "join", invite=opened["invites"]["C"], name="青云")
+        self.edit("remove", seat="C")
+        with self.assertRaises(ValueError):
+            self.edit("start", fill=True)
+        self.edit("cancel_invite", seat="F")
+        self.assertTrue(self.edit("size", size=6)["seats"]["B"]["ready"])
+        self.assertEqual(self.edit("start", fill=True)["phase"], "playing")
+        with self.assertRaises(PermissionError):
+            self.send(self.third, "join", invite=opened["invites"]["D"], name="青云")
+
+    def test_saved_setup_and_closed_or_reset_requires_current_match(self):
+        self.edit("size", size=8)
+        self.edit("swap", seat="C")
+        started = self.edit("start")
+        reset = self.send(self.host, "reset", closeVersion=started["closeVersion"])
+        new = self.edit("start")
+        for action in ("close", "reset", "rematch"):
+            for version in ({}, {"closeVersion": started["closeVersion"]}, {"closeVersion": reset["closeVersion"]}):
+                with self.assertRaisesRegex(ValueError, "重新确认"):
+                    self.send(self.host, action, **version)
+        self.assertEqual(self.send(self.host)["match"], new["match"])
+        self.assertEqual(self.send(self.guest, "index")["previous"], {})
+        quick = self.send(self.host, "quick", game="mafia", size=6, name="新局")
+        self.assertEqual(quick["me"], "C")
+        self.assertEqual(len(quick["seats"]), 8)
+        self.assertEqual(quick["phase"], "playing")
+        self.assertNotEqual(quick["id"], self.id)
+
+    def test_host_transfer_separates_management_from_billing(self):
+        self.join()
+        with patch.dict(rooms.MODELS, {recovery.POOL[0]: "test"}):
+            self.edit("model", seat="C", model=recovery.POOL[0])
+            v = self.edit("transfer", seat="B")
+            self.assertFalse(v["owner"])
+            with self.assertRaises(PermissionError):
+                self.send(self.host, "start", ticket=v["ticket"])
+            manager = self.send(self.guest)
+            self.assertTrue(manager["owner"])
+            self.assertEqual(manager["options"], {"local": "本地策略"})
+            self.assertFalse(manager["canManageModels"])
+            self.assertEqual(self.send(self.host, "index")["rooms"][0]["hostName"], "小舟")
+            self.send(self.host, "leave", ticket=manager["ticket"])
+            self.assertEqual(self.send(self.guest)["me"], "B")
+            self.assertEqual(self.send(self.host, "index")["rooms"], [])
+
+    def test_presence_and_approved_spectator_is_public_only(self):
+        self.join()
+        self.send(self.guest, "social", away=True)
+        self.assertEqual(self.send(self.host, "social")["presence"]["B"], "away")
+        with patch.object(time, "monotonic", return_value=time.monotonic()+25):
+            self.assertEqual(self.send(self.host, "social")["presence"]["B"], "offline")
+        token = self.send(self.third, "watch_apply", code=self.first["code"], name="阿明")
+        self.assertEqual(self.send(self.third, "watch", **token), {"waiting": True})
+        key = self.send(self.host, "social")["audience"][0]["key"]
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, "social", key=key, decision="allow")
+        self.send(self.host, "social", key=key, decision="allow")
+        v = self.edit("start")
+        d = self.api._load(self.id)
+        d["state"]["log"].append(dict(type="seer", secret=True, text="SECRET", seat="A"))
+        self.api._save(d)
+        live = self.send(self.third, "watch", **token)
+        self.assertEqual(set(live), {"title","label","players","events"})
+        self.assertNotIn("SECRET", str(live))
+        self.assertNotIn(v["match"], str(live))
+        self.assertNotIn("role", str(live))
+        with self.assertRaises(PermissionError):
+            self.send(self.third, "social")
+        self.send(self.host, "social", key=key, decision="remove")
+        with self.assertRaises(PermissionError):
+            self.send(self.third, "watch", **token)
+
+    def test_raise_during_ai_action_leaves_base_order(self):
+        for remote in (True, False):
+            d = self.api._load(self.id)
+            d.update(phase="playing", matchTag=rooms._new_ticket(), state=engine.new_state(4041))
+            d["state"].update(phase="day_speech", remaining_speakers=list("BCDEFA"))
+            d["models"]["C"] = recovery.POOL[1] if remote else "local"
+            rooms._enable_council(d, d["state"])
+            self.api._save(d)
+            v = self.send(self.host)
+            self.assertEqual(v["state"]["speaker"], "B")
+            asked = self.send(self.host, "raise", match=v["match"], floor=v["floor"])
+            self.assertTrue(asked["requested"])
+            latest = self.api._load(self.id)
+            self.assertEqual(latest["ticket"], d["ticket"])
+            st = council.resolve(latest["state"], {"B": {"speech": "请大家说说"}})
+            if remote:
+                council.resolve(st, {})
+                self.assertEqual(forum.next_speaker(st)[0], "A")
+                self.assertIn("A", forum.floor(st)["base"])
+            else:
+                self.assertEqual(st["remaining_speakers"], list("ACDEFA"))
+            self.assertEqual(council.view(st, "A")["speaker"], "A")
+            self.send(self.host, "reset", closeVersion=v["closeVersion"])
+
+    def test_private_postmatch_answer_survives_rematch(self):
+        self.join()
+        d = self.api._load(self.id)
+        d["models"]["C"] = recovery.POOL[0]
+        s = engine.new_state(4041)
+        d.update(phase="playing", state=s, matchTag=rooms._new_ticket())
+        rooms._enable_council(d,s)
+        s.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
+        s["_agency"]["minds"] = {"D":{"plan":"OTHER"}, "C":{"persona":"SELF"}}
+        d.update(phase="finished")
+        self.api._save(d)
+        v = self.send(self.host)
+        mid = v["replay_id"]
+        with self.assertRaises(PermissionError):
+            self.send(self.third, "discussion", match=v["match"])
+        wait = threading.Event()
+        def reply(room, task, routes):
+            wait.wait(3)
+            return {"speech":"我当时没有投票。"}, {}
+        with patch.dict(rooms.MODELS,{recovery.POOL[0]:"GPT"}), patch.object(self.api, "_bot", side_effect=reply):
+            resp = self.send(self.guest, "discuss", match=v["match"], text="@GPT 你投了谁？")
+            self.assertEqual(resp["pending"],"C")
+            prompt = debrief.prompt(s, "C", resp["messages"])
+            self.assertIn("SELF", prompt)
+            self.assertNotIn("OTHER", prompt)
+            self.assertEqual(json.loads(prompt.splitlines()[0])["座位昵称"]["B"],"小舟")
+            with self.assertRaises(ValueError):
+                self.send(self.host, "rematch", closeVersion=v["closeVersion"])
+            self.send(self.guest, "again", ready=True, match=v["match"])
+            new = self.send(self.host, "rematch", closeVersion=v["closeVersion"])
+            self.assertNotEqual(v["match"],new["match"])
+            self.assertEqual(new["seats"]["C"],v["seats"]["C"])
+            wait.set()
+            for _ in range(200):
+                with self.api.lock:
+                    if mid not in self.api.discussing:
+                        break
+                time.sleep(.01)
+            frame = self.api.room_history("mafia", self.host, "owner", mid, s["turn"])
+            self.assertEqual(len(frame["state"]["discussion"]), 2)
+            with self.assertRaises(ValueError):
+                self.send(self.guest, "discuss", match=v["match"], text="hello")
+            self.assertNotIn("discussion",self.send(self.guest)["state"])

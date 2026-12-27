@@ -242,6 +242,12 @@ def prompt(state, seat, phase, extra, models=None):
              "你的个人记忆 " + compact({k: v for k, v in mem.items() if k != "seen"}),
              "近期记录 " + compact(rows[max(0,seen-5):seen]), "新事件 " + compact(rows[seen:])]
     if phase in ("listen", "day_speech", "whisper"):
+        names = state.get("_cast", {}).get("names", {})
+        recent = [r for r in rows if r["type"] == ("whisper" if phase == "whisper" else "speech")][-4:]
+        if names and recent:
+            lines.append("最近对话（按真实发言人） " + compact([
+                [names[r["seat"]], r["text"]] for r in recent
+            ]))
         kind = "whisper" if phase == "whisper" else "speech"
         for row in reversed(rows[seen:] if phase == "listen" else rows):
             if row["type"] != kind or row["day"] != state["day"]:
@@ -372,6 +378,9 @@ def validate(state, seat, phase, data, extra, validate_rule):
         return
     if "_cast" in state:
         data = identity.normalize(state["_cast"], data)
+    if phase == "debrief":
+        speech = _string(data.get("speech"), 261)
+        return {"speech": speech} if speech and len(speech) <= 260 else None
     if phase == "day_vote" and "target" not in data:
         vote = data.get("vote")
         if isinstance(vote, dict) and "target" in vote:

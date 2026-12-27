@@ -163,3 +163,21 @@ html, body { min-height: 100%; height: auto; overflow: visible }
 @media (max-width: 430px), (min-width: 621px) and (max-width: 900px) {
   .room-caption:lang(en) { grid-template-columns: 1fr; grid-template-rows: 1fr auto auto; gap: 3px; padding: 7px 10px }
 }
+
+#hall-mine-title a { margin-left:10px; font-size:13px; color:var(--tint) }
+#watch-apply { color:var(--tint); width:100%; margin-top:12px; min-height:32px }
+#watch-form:not([hidden]), #room-quick, #room-quick button { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+#watch-form { margin-top:12px }
+#watch-form input { flex:1; min-width:98px; font:16px system-ui; padding:8px; border-radius:7px; background:#ffffff0f; color:inherit }
+#watch-form button, #room-quick button { padding:8px 10px; color:var(--tint); background:#77cfff0d; border:1px solid #77cfff40; border-radius:8px }
+#watch-room { width:min(94vw,540px); padding:16px 20px; border-radius:12px }
+#watch-room h2 { font-size:17px; margin:0 }
+#watch-room p, #watch-room b { color:var(--tint) }
+#watch-room ol { list-style:none; padding:0; max-height:55dvh; overflow:auto }
+#watch-room li { padding:10px 0; font-size:14px; border-top:1px solid var(--border); overflow-wrap:anywhere }
+#room-quick { margin-top:var(--hall-gap); font-size:13px }
+#room-quick svg { width:15px; fill:none; stroke:currentColor; stroke-width:1.7 }
+#hall-create-title { display:flex; align-items:center; justify-content:space-between }
+#room-last { color:var(--tint); font-size:13px; font-weight:500 }
+#room-quick[hidden] { display:none }
+#room-quick { margin:0 0 10px }

@@ -413,7 +413,7 @@ class MembersTest(unittest.TestCase):
                 send(friend, "close", id=rid)
             with self.assertRaises(PermissionError):
                 send(friend, "read", id=other["id"])
-            self.assertTrue(send(member, "close", id=other["id"])["left"])
+            self.assertTrue(send(member, "close", id=other["id"], closeVersion=other["closeVersion"])["left"])
             self.assertEqual(send(friend, "read", id=rid)["me"], "B")
             self.assertEqual(send(friend, "read", id=rid)["seats"]["B"]["avatar"], "yi")
             second = create(friend)

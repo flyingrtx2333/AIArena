@@ -24,6 +24,32 @@ def floor(state):
     return {"base": order, "queue": [], "remaining": len(order), "used": {}, "audience": list(audience)}
 
 
+def hand(state, seat):
+    """One guaranteed extra turn per human and floor. Never steal the current turn."""
+    if state["phase"] != "day_speech" or state.get("lost") or state.get("duel"):
+        return ""
+    audience = state.get("pk") or state.get("election") or e.alive_seats(state)
+    if seat not in audience or seat not in e.alive_seats(state):
+        return ""
+    brain = state.get("_agency")
+    speaker = ("" if brain and brain.get("hear") else
+               next_speaker(state)[0] if brain else ai.speech_order(state)[0])
+    if seat == speaker:
+        return ""
+    if seat in state.get("_hands", ()):
+        return "queued"
+    if seat in state.get("_raised", ()):
+        return ""
+    return "open"
+
+
+def raise_hand(state, seat):
+    if hand(state, seat) != "open":
+        raise ValueError("发言顺序已更新，请查看当前发言")
+    state.setdefault("_hands", []).append(seat)
+    state.setdefault("_raised", []).append(seat)
+
+
 def next_speaker(state):
     f = floor(state)
     if (f["remaining"] or f.get("priority")) and f["queue"] and not f.get("yield_base"):
@@ -73,7 +99,7 @@ def pending(state, answers):
                     and (listen == "turn" or (listen == "direct" and not direct))):
                 continue
             can_bid = _can_bid(brain, event, f, s)
-            if s in brain.get("humans", []) and not can_bid:
+            if s in brain.get("humans", []) and (not can_bid or s in state.get("_hands", ())):
                 continue
             tasks[s] = (s, "listen", {"can_bid": can_bid})
         return tasks
@@ -100,7 +126,18 @@ def pending(state, answers):
 
 
 def _finish_floor(state):
+    f = state["_agency"]["floor"] = floor(state)
+    hands = state.get("_hands", [])
+    if hands:
+        # Promote only at a settled boundary, never while the AI is thinking.
+        queue = [q for q in f["queue"] if q[0] not in hands]
+        at = int(bool(queue and queue[0][0] == f.get("grant")))
+        queue[at:at] = [[s, "interrupt"] for s in hands]
+        f["queue"] = queue
+        f["priority"] = list(dict.fromkeys(hands + f.get("priority", [])))
     if not next_speaker(state)[0] and not state["_agency"].get("due"):
+        state.pop("_raised", None)
+        state.pop("_hands", None)
         state["_agency"].pop("floor", None)
         state["phase"] = "day_vote"
 
@@ -158,6 +195,8 @@ def _speak(state, answers):
     f = brain["floor"] = floor(state)
     s, kind = next_speaker(state)
     move = answers[s]
+    if s in state.get("_hands", ()):
+        state["_hands"].remove(s)
     f.pop("yield_base", None)
     player.remember(state, s, move, "day_speech")
     if kind == "base":

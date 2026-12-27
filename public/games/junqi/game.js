@@ -281,10 +281,13 @@ const editor = createMarkEditor(data => guard(async () => {
   }
   sound.cue('pick', 0.45, 1.2)
 }))
-async function returnToLineup() {
-  if (st.result || await confirmReset()) return table.send('reset')
+async function returnToLineup(closeVersion = table.data.closeVersion) {
+  if (st.result || await confirmReset()) return table.send('reset', { closeVersion })
 }
-$('room-reset').onclick = () => guard(() => (table.data.paused ? table.send('resume') : returnToLineup()))
+$('room-reset').onclick = () => {
+  const { paused, closeVersion } = table.data
+  return guard(() => paused ? table.send('resume', { closeVersion }) : returnToLineup(closeVersion))
+}
 
 function player(s) {
   if (table.data) return table.player(s)

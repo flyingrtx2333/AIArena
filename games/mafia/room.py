@@ -429,9 +429,23 @@ def resolve(state, answers, *, events_out=None):
         nxt, events = e.step_signup(state, answers)
     elif phase == "day_speech":
         speaker, *others = ai.speech_order(state)
+        hands = list(state.get("_hands", []))
+        extra = speaker in hands
+        if extra:
+            hands.remove(speaker)
+        entering = [s for s in hands if s not in state.get("_scheduled", [])]
         nxt, events = e.step_day_speech(
-            state, [dict(answers[speaker], seat=speaker, remaining=others)], allow_reply=True
+            state, [dict(answers[speaker], seat=speaker, remaining=entering + others)], allow_reply=True
         )
+        if extra:
+            nxt["log"][-1]["interrupt"] = True
+        if hands:
+            nxt.update(_hands=hands, _scheduled=hands)
+        else:
+            nxt.pop("_hands", None)
+            nxt.pop("_scheduled", None)
+        if nxt["phase"] != "day_speech":
+            nxt.pop("_raised", None)
     else:
         nxt, events = e.step_day_vote(state, answers, hunter_shot=answers.get("shot"))
     if events_out is not None:

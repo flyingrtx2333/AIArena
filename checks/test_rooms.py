@@ -45,6 +45,8 @@ class Table(unittest.TestCase):
         self.fail("room workers still running during cleanup")
 
     def send(self, actor, action="read", **fields):
+        if action in ("close", "reset") and "closeVersion" not in fields and actor is self.host:
+            fields["closeVersion"] = self.send(actor, id=fields.get("id", self.rid))["closeVersion"]
         data, cookie = self.api.request(
             actor,
             "owner" if actor is self.host else "spectator",

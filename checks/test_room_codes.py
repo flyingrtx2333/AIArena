@@ -42,8 +42,9 @@ class RoomCodes(unittest.TestCase):
         self.api = rooms.Rooms(self.path)
         for r in (first, second):
             self.assertEqual(self.send(self.host, "lookup", code=r["code"])["id"], r["id"])
-        self.assertEqual(self.send(self.host, "reset", id=first["id"])["code"], first["code"])
-        self.send(self.host, "close", id=first["id"])
+        reset = self.send(self.host, "reset", id=first["id"], closeVersion=first["closeVersion"])
+        self.assertEqual(reset["code"], first["code"])
+        self.send(self.host, "close", id=first["id"], closeVersion=reset["closeVersion"])
         with self.assertRaisesRegex(ValueError, "无效"):
             self.send(self.host, "lookup", code=first["code"])
 

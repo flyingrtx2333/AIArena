@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import connections
 from games import expressions
 from games.router_pricing import metering
-from games.mafia import exchange, identity, player
+from games.mafia import debrief, exchange, identity, player
 from games.mafia.memory import TableMemory, assertions
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, public_lineup, seer_targets,
@@ -990,6 +990,7 @@ def _correction(phase):
 
 def _compact_action(phase):
     fields = {
+        "debrief": "只填 speech，用一句话答复。",
         "listen": "只填布尔值 request。",
         "day_speech": "只填 speech 一句不超过45字的公开发言，或 pass 为 true。",
         "whisper": "只填 speech 一句狼队密语，或 pass 为 true。",
@@ -1035,7 +1036,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
 
     if "_cast" not in state:
         state = dict(state, _cast=identity.cast(state["seats"], models))
-    autonomous = "_agency" in state
+    autonomous = "_agency" in state or phase == "debrief"
     if autonomous:
         repair_invalid = True
         extra = extra or {}
@@ -1075,10 +1076,15 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         else:
             opts, limit, cap = _phase_options(provider, model_id, phase, combined)
         token = connections.token_for(provider, "")
-        messages = [
-            {"role": "system", "content": player.system(state, seat) if autonomous else _build_system_prompt(state, seat, models)},
-            {"role": "user", "content": player.prompt(state, seat, phase, extra, models) if autonomous else _build_user_prompt(state, seat, phase, models, extra=extra)},
-        ]
+        if phase == "debrief":
+            system = debrief.SYSTEM
+            prompt = debrief.prompt(state, seat, extra["thread"])
+        elif autonomous:
+            system, prompt = player.system(state, seat), player.prompt(state, seat, phase, extra, models)
+        else:
+            system = _build_system_prompt(state, seat, models)
+            prompt = _build_user_prompt(state, seat, phase, models, extra=extra)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         # Constrain the envelope, never the player's choice or notebook.
         json_reply = autonomous and provider in ("openai", "gemini", "openrouter", "flyingrtx")
         for attempt in range(2):

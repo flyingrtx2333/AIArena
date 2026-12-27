@@ -2,7 +2,7 @@ import { escHtml as esc } from '/shared/providers-modal.js'
 import { councilSeconds } from '../tetris/actors/pacing.js'
 import { reduced } from '/shared/portraits.js'
 import { mountRoom } from '/shared/room-table.js'
-import { replayLink } from '/shared/replay.js'
+import { finished, privateControls } from './room-play.js'
 import { customAvatarUrl } from '/shared/avatars.js'
 import { playerName, portrait, logo } from '/shared/room-players.js'
 import { defaultLineup, lineup, specialNames, winRules } from './lobby.js'
@@ -222,13 +222,13 @@ function mentionPicker(form, r) {
     }
     input.setRangeText(insert, start, end, 'end')
     close()
-    updateLabel()
+    input.dispatchEvent(new Event('input', { bubbles:true }))
     input.focus()
   }
   updateLabel()
 }
 
-function matchPanel(r) {
+function matchPanel(r, room) {
   const st = r.state,
     prompt = r.prompt
   const list = $('feed-list')
@@ -260,15 +260,7 @@ function matchPanel(r) {
       $('room-replace').onclick = () => r.choose(select.value)
     }
   } else if (st.result) {
-    $('room-actions').innerHTML = `<h3>${esc(st.result)}</h3>
-      <div class="room-finished">
-        <button id="room-report">终局复盘</button>
-        ${r.replay_id ? '<button id="room-replay">回放本局</button>' : ''}
-        ${r.owner ? '<button id="room-again" class="gold">再来一局</button>' : ''}
-      </div>`
-    $('room-report').onclick = () => $('report-open').click()
-    if (r.replay_id) $('room-replay').onclick = () => location.assign(replayLink('mafia',r.replay_id))
-    if (r.owner) $('room-again').onclick = () => $('room-reset').click()
+    finished(r, room)
   } else if (!prompt) {
     $('room-actions').innerHTML = `<div class="waiting" role="status">${esc(waiting(r))}</div>`
   } else if (prompt.listenMs != null) {
@@ -326,6 +318,8 @@ export function joinCouncil({ show, ...options }) {
     game: 'mafia',
     update(next, old, table) {
       const receivedAt = performance.now()
+      if (next.match !== old?.match || !next.state) privateControls(null)
+      if (next.match !== old?.match && old?.state) $('room-actions').replaceChildren()
       const seats = Object.keys(table.people)
       const map = (fn) => Object.fromEntries(seats.map((s) => [s, fn(table.people[s])]))
       const people = councilPlayers(table.people)
@@ -348,9 +342,9 @@ export function joinCouncil({ show, ...options }) {
       const last = state.log.at(-1)
       const speech =
         last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking
-          ? { ...last, suspect: last.target }
+          ? { ...last, suspect: last.target, personal:named(last,next.me), look_at:last.look_at || (named(last,next.me) ? next.me : undefined) }
           : null
-      const match = { id: table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human') } }
+      const match = { id: next.match || table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human') } }
       $('room-role').hidden = $('room-actions').hidden = $('feed-list').hidden = lobby
       $('match-id').textContent = lobby ? '' : '真人 VS AI'
       $('err-bar').hidden = true
@@ -386,7 +380,9 @@ export function joinCouncil({ show, ...options }) {
         reveal: !!state.result,
       }, () => {
         if (lobby) return
-        matchPanel({ ...next, seats: people, choose: table.choose, receivedAt })
+        const view = { ...next, seats: people, choose: table.choose, receivedAt }
+        matchPanel(view, room)
+        privateControls(view, room)
         if (!old?.state) $('feed-list').scrollTop = $('feed-list').scrollHeight
       })
       if (lobby) {
@@ -410,6 +406,15 @@ export function joinCouncil({ show, ...options }) {
     if (buttons[0].disabled) return
     buttons.forEach(button => button.disabled = true)
     const fields = new FormData(form)
+    if (e.submitter?.value === 'bid' && room.data.floor) {
+      await room.change('raise', { floor:room.data.floor })
+      buttons.forEach(button => button.disabled = false)
+      return
+    }
+    if (form.dataset.ticket && room.data.prompt?.ticket !== form.dataset.ticket) {
+      buttons.forEach(button => button.disabled = false)
+      return room.refresh()
+    }
     await room.act(e.submitter?.value || fields.get('choice') || '', fields.get('text') || '')
     buttons.forEach(button => button.disabled = false)
   }

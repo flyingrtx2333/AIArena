@@ -1,3 +1,4 @@
+import { archivedDiscussion } from './room-play.js'
 import { notebooks } from './notebooks.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { portraitFor } from '/shared/portraits.js'
@@ -141,7 +142,8 @@ export function createReport({ replay, watch, returnToEnd }) {
     panel.dataset.winner = state.winner_team
     panel.dataset.count = state.seats.length
     byId('report-match').textContent = '终局复盘　' + (view.people ? '真人房' : '#' + match.id) + '　·　' + state.seats.length + ' 人' + rule.name
-    byId('report-again').hidden = !view.owner
+    byId('report-again').hidden = !view.people || !!view.recorded
+    byId('report-chat').hidden = !view.people || (view.recorded && !state.discussion?.length)
     byId('report-replay').hidden = !!view.people && !view.recorded && !view.replayId
     byId('report-replay').innerHTML = icon('play') + (view.replayId ? '回放本局' : '再看一遍')
     byId('report-result').innerHTML = icon(state.winner_team === 'draw' ? 'vote' : 'crown') + esc(state.result)
@@ -189,7 +191,13 @@ export function createReport({ replay, watch, returnToEnd }) {
   panel.onclick = e => {
     const jump = e.target.closest('[data-watch]')
     if (e.target.closest('.ar-modal-close,#report-back')) panel.close()
-    if (current?.view.owner && e.target.closest('#report-again')) {
+    if (current?.view.people && e.target.closest('#report-chat')) {
+      const { state, match, recorded } = current.view
+      if (recorded) return archivedDiscussion(state.discussion, match.names)
+      panel.close()
+      return byId('room-discuss').click()
+    }
+    if (current?.view.people && !current.view.recorded && e.target.closest('#report-again')) {
       panel.close()
       return byId('room-again').click()
     }

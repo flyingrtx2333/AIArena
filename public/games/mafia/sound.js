@@ -75,6 +75,7 @@ export function accents(old, now) {
   if (speech && (advanced || speech.seat !== old.speech?.seat)) {
     const i = state.seats.indexOf(speech.seat)
     const pan = tablePosition(i,state.seats.length).x * .65
+    if (speech.personal && advanced) add('bell', .28, .06, 1.6, pan * .4)
     const clip = ['paper','deal','swipe'][(i + state.day) % 3]
     const level = { swipe:.16, paper:.31, deal:.24 }[clip]
     add(clip, speed > 2 ? level * .62 : level, 0, .93 + i * .03, pan)

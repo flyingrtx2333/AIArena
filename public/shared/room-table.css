@@ -92,3 +92,29 @@ body[data-room] #room-panel input { color:inherit; background:var(--hover); box-
   #room-panel h2 { font-size:17px }
   #room-panel .room-sizes button { padding:5px 0 }
 }
+
+.room-friends, .room-friends label, .room-members :is(header,section > div,div > div) { display:flex; align-items:center; gap:8px }
+.room-friends { flex:none; justify-content:space-between; margin:0 2px 7px; font-size:13px; color:var(--secondary) }
+.room-friends select { color:inherit; border:1px solid var(--rule); padding:4px 8px; border-radius:7px; background:var(--hover); font:inherit }
+.room-friends option { color:#212330; background:white }
+.room-friends button { color:var(--tint) }
+.room-top h2 { flex:1 }
+.room-top .has-applications, #room-members.has-applications { color:#ff927b }
+.has-applications::after { content:''; display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor; vertical-align:top }
+#room-members[hidden] { display:none }
+#room-members:not([hidden]) { display:inline-flex; justify-content:center; align-items:center; padding:3px; min-width:28px }
+#room-panel .presence { margin-left:5px; font-size:11px }
+[data-status=online] { color:#69cb9e }
+[data-status=away] { color:#dba554 }
+[data-status=offline] { color:#9299ad }
+.room-members { color:#eeeef5; background:#13151e; border:1px solid #ffffff29; padding:18px; margin:auto; width:min(94vw,380px); max-height:85dvh; border-radius:16px; box-sizing:border-box; font:14px/1.4 system-ui }
+.room-members::backdrop { background:#02030bb8 }
+.room-members :is(header,section > div,div > div) { min-height:44px; border-bottom:1px solid #ffffff1a }
+.room-members :is(b,strong) { margin-right:auto; overflow-wrap:anywhere }
+.room-members > div { margin-top:12px; color:#e5c68b }
+.room-members button { padding:6px 9px; border-radius:6px; background:#ffffff0c; color:inherit }
+@media(max-width:420px) {
+  #room-panel .room-top { gap:7px }
+  #room-panel .room-top h2 { font-size:15px }
+  #room-panel .room-top button { font-size:12px }
+}

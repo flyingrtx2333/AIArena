@@ -26,7 +26,8 @@ class JunqiReplays(unittest.TestCase):
 
     def manage(self, action):
         return self.api.request(
-            self.req, "owner", {"id": self.rid, "action": action}
+            self.req, "owner", {"id": self.rid, "action": action,
+                                "closeVersion": rooms._close_version(self.api._load(self.rid))}
         )[0]
 
     def play(self, limit):

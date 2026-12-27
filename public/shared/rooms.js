@@ -40,6 +40,8 @@ async function invitationPath(id, invite) {
 }
 
 function resetChoice() {
+  $('watch-form').hidden = true
+  $('watch-apply').hidden = submit.hidden = false
   details.hidden = details.disabled = true
   seat.replaceChildren()
   submit.textContent = t('加入房间')
@@ -47,6 +49,7 @@ function resetChoice() {
 }
 
 function chooseSeat(room) {
+  $('watch-apply').hidden = true
   $('join-host').textContent = t(room.title) + ' · ' + t('房主') + ' ' + room.host
   seat.replaceChildren(...room.choices.map(choice => {
     const label = english ? t(choice.position).replace(/^(\d+) 号$/, '#$1') : choice.position
@@ -115,7 +118,82 @@ form.onsubmit = async event => {
   }
 }
 
+const watching = $('watch-room')
+let token, watchTimer
+$('watch-apply').onclick = () => {
+  const code = key.value.normalize('NFKC').replace(/\s/g, '').replace(/^#/, '')
+  if (!/^\d{6}$/.test(code)) {
+    key.setCustomValidity(t('请输入六位房间号'))
+    key.reportValidity()
+    key.setCustomValidity('')
+    return
+  }
+  $('watch-form').hidden = false
+  submit.hidden = $('watch-apply').hidden = true
+  form.querySelector('p').hidden = true
+  $('watch-form').elements.nickname.focus()
+}
+$('watch-form').onsubmit = async e => {
+  e.preventDefault()
+  const code = key.value.normalize('NFKC').replace(/\s/g, '').replace(/^#/, '')
+  const attempt = joining = Symbol()
+  e.submitter.disabled = true
+  try {
+    const result = await rooms('watch_apply', { code, name: $('watch-form').elements.nickname.value })
+    if (!join.open || joining !== attempt) return
+    token = result.pass
+    join.close()
+    watching.querySelector('h2').textContent = t('观战') + ' · #' + code
+    watching.querySelector('p').textContent = t('等待房主同意')
+    watching.querySelector('div:not(.section-heading)').replaceChildren()
+    watching.querySelector('ol').replaceChildren()
+    watching.showModal()
+    follow(token)
+  } catch (e) {
+    form.querySelector('p').hidden = false
+    form.querySelector('p').textContent = t(e.message)
+  } finally {
+    $('watch-form').querySelector('button').disabled = false
+  }
+}
+watching.querySelector('button').onclick = () => watching.close()
+watching.onclose = () => {
+  clearTimeout(watchTimer)
+  if (token) rooms('watch', { pass: token, leave: true }).catch(() => {})
+  token = null
+}
+async function follow(pass) {
+  try {
+    const v = await rooms('watch', { pass })
+    if (pass !== token) return
+    if (!v.waiting) {
+      watching.querySelector('h2').textContent = t(v.title)
+      watching.querySelector('p').textContent = t(v.label)
+      watching.querySelector('div:not(.section-heading)').textContent = v.players.join(' · ')
+      const log = watching.querySelector('ol')
+      const tail = log.scrollHeight - log.scrollTop - log.clientHeight < 40
+      const html = v.events.map(r => '<li><b>'+esc(r.who)+'</b> '+esc(r.text)+'</li>').join('')
+      if (html !== log.innerHTML) log.innerHTML = html
+      if (tail) log.scrollTop = log.scrollHeight
+    }
+  } catch (e) {
+    if (pass !== token) return
+    if (e.message === '邀请已失效或你已离开房间') {
+      watching.querySelector('p').textContent = t('观战未获准或已结束')
+      token = null
+      return
+    }
+    watching.querySelector('p').textContent = t('正在重新连接')
+  }
+  watchTimer = setTimeout(() => follow(pass), 2000)
+}
+
 function renderRooms(list) {
+  const choose = params.get('choose')
+  if (choose && list.some(r => r.game === choose)) {
+    list = list.filter(r => r.game === choose)
+    $('hall-mine-title').innerHTML = t('选择要返回的房间') + ' <a href="' + localPath('/rooms#lobby') + '">' + t('全部房间') + '</a>'
+  }
   const weight = { playing: 0, lobby: 1, finished: 2 }
   list.sort((a, b) => weight[a.phase] - weight[b.phase])
   $('hall-mine').hidden = !list.length
@@ -182,6 +260,29 @@ function render(index) {
       <small>${sizes}</small><span class="room-action">${t(label)} ${arrow}</span></span>`
     return `<button type="button" data-game="${game}" ${index.owner ? '' : 'aria-haspopup="dialog" disabled'}>${body}</button>`
   }).join('')
+  const recent = Object.entries(index.previous || {}).filter(([key]) => index.games[key])
+  if (recent.length) {
+    const bar = document.createElement('div')
+    bar.id = 'room-quick'
+    bar.innerHTML = recent.map(([key, size]) =>
+      `<button data-quick="${key}">${esc(t(index.games[key].title))} · ${size} ${t('人')} ${arrow}</button>`).join('')
+    const heading = $('hall-create-title')
+    const button = document.createElement('button')
+    button.id = 'room-last'
+    button.textContent = t('按上局设置开局') + ' ⌄'
+    button.setAttribute('aria-expanded', 'false')
+    bar.hidden = true
+    heading.append(button)
+    heading.after(bar)
+    button.onclick = () => {
+      bar.hidden = !bar.hidden
+      button.setAttribute('aria-expanded', String(!bar.hidden))
+    }
+    bar.onclick = e => {
+      const button = e.target.closest('[data-quick]')
+      if (button) createRoom(button, index, button.dataset.quick)
+    }
+  }
   revealCovers($('room-games'))
   $('hall-create').querySelector('.room-loading').remove()
   $('hall-create').removeAttribute('aria-busy')
@@ -195,15 +296,15 @@ function render(index) {
   }
 }
 
-async function createRoom(button, index) {
+async function createRoom(button, index, quick) {
   // An explicit creation is different from the game's quick resume shortcut.
-  const game = button.dataset.game
+  const game = quick || button.dataset.game
   const cards = $('room-games')
   if (cards.inert) return
   cards.inert = true
   button.setAttribute('aria-busy', 'true')
   try {
-    const room = await rooms('create', newRoom(index, game))
+    const room = await rooms(quick ? 'quick' : 'create', newRoom(index, game))
     location.assign(roomPath(room))
   } catch (error) {
     button.removeAttribute('aria-busy')

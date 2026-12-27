@@ -4,10 +4,11 @@ import json
 import zlib
 
 from games import model_names
-from games.mafia import engine, identity, player, room as council
+from games.mafia import debrief, engine, identity, player, room as council
 
 
 def initialize(db):
+    debrief.initialize(db)
     db.execute("""CREATE TABLE IF NOT EXISTS mafia_replays (
         id INTEGER PRIMARY KEY, capture TEXT UNIQUE NOT NULL, audience TEXT NOT NULL,
         header TEXT NOT NULL, journal BLOB NOT NULL
@@ -129,4 +130,6 @@ def frame(db, participant, mid, turn):
                 lineup=engine.public_lineup(p["role"] for p in players.values()),
                 last_speeches=[dict(r, suspect=r["target"]) for r in view["log"]
                                if r["turn"] == turn and r["type"] == "speech"])
+    if over:
+        view["discussion"] = debrief.read(db, mid)
     return {"state": view, "events": []}

@@ -1,4 +1,5 @@
 import { confirmAction, confirmReset } from './dialog.js'
+import { roomSocial } from './room-social.js'
 import { gameReady } from './game-loading.js'
 import { english, localPath, t } from '/shared/locale.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
@@ -57,6 +58,7 @@ export function createRoomTable({
     data,
     people,
     hostNickname
+  const social = roomSocial(request, () => data, notice)
   function seatRow(s) {
     const p = people[s]
     const label = wing(s)
@@ -76,7 +78,7 @@ export function createRoomTable({
     const info = `<${tag} class="seat-choice" ${ai ? `data-model="${s}" aria-haspopup="dialog" title="选择${label}模型"` : ''}>
       <i style="${avatarStyle(p.avatar || p.art)}"></i>
       <span><b${p.human && !p.reserved ? ' translate="no"' : ''}>${logo(p)}${esc(p.reserved ? '真人' : p.name)}${ai ? '<em>⌄</em>' : ''}</b>
-      <small title="${esc(subtitle)}">${esc(subtitle)}</small></span>
+      <small title="${esc(subtitle)}">${esc(subtitle)}${p.human && !p.reserved ? '<span class="presence"></span>' : ''}</small></span>
     </${tag}>`
     let buttons = ''
     if (data.owner) {
@@ -85,7 +87,7 @@ export function createRoomTable({
         `<button data-room="reserve" aria-label="邀请真人加入${label}">链接邀请</button>`
       else if (p.reserved)
         buttons = `<button data-room="copy">${p.byCode ? '复制房号' : '复制链接'}</button><button data-room="cancel_invite" aria-label="${label}换回 AI">换回 AI</button>`
-      else buttons = `<button data-room="remove" aria-label="移出${label}玩家">移出</button>`
+      else buttons = `<button data-room="transfer">转让房主</button><button data-room="remove" aria-label="移出${label}玩家">移出</button>`
     }
     return `<div class="chair" data-side="${s}"><strong>${label}<small>${relation(s, data.me)}</small></strong>${info}<div class="seat-actions">${buttons}</div></div>`
   }
@@ -103,8 +105,11 @@ export function createRoomTable({
     const disabled = data.owner && Object.values(data.models).some((k) => !Object.hasOwn(data.options, k))
     const waiting = players.some((p) => p.human && !p.ready)
     const pending = players.some((p) => p.reserved)
+    const free = players.filter(p => !p.human || p.byCode).length
+    const open = players.filter(p => p.byCode).length
+    const fill = open && players.every(p => !p.human || p.ready || p.byCode)
     const title = disabled ? '请更换已停用模型' : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
-    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
+    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="members">成员</button><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
       ${
         data.sizes?.length > 1
           ? `<div class="room-sizes">${[...data.sizes]
@@ -113,9 +118,13 @@ export function createRoomTable({
               .join('')}</div>`
           : ''
       }
+      ${data.owner && free ? `<div class="room-friends"><label>房号邀请
+        <select aria-label="房号邀请人数" id="room-count">${Array.from({length: free + 1}, (_, i) =>
+          `<option value="${i}" ${i === open ? 'selected' : ''}>${i} 人</option>`).join('')}</select></label>
+        ${open ? '<button data-room="copy-code">复制房号</button>' : ''}</div>` : ''}
       <div class="chairs">${sides.map(seatRow).join('')}</div>
       <input hidden readonly aria-label="邀请链接" id="room-link">
-      <button id="room-go" class="primary-action" data-room="${data.owner ? 'start' : 'ready'}" ${data.owner && (waiting || disabled) ? 'disabled' : ''}>${data.owner ? title : people[data.me].ready ? '取消准备' : '准备'}</button>`
+      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}</button>`
   }
   async function apply(next) {
     if (next.unchanged) return
@@ -157,6 +166,7 @@ export function createRoomTable({
         editor.elements.name.focus({ preventScroll: true })
       }
     }
+    social.update(next)
     await update(next, old)
     gameReady()
   }
@@ -171,6 +181,10 @@ export function createRoomTable({
     else {
       try {
         const table = await request('enter', { game })
+        if (table.choose) {
+          location.replace(localPath('/rooms?choose=' + game + '#lobby'))
+          return true
+        }
         if (!table.id) return false
         await apply(table)
       } catch (e) {
@@ -178,7 +192,12 @@ export function createRoomTable({
         // assets are served. It rejects the unrecognized action with 403.
         if (!e.expired) throw e
         const index = await request('index', { game })
-        id = index.owner ? index.rooms.find(r => r.game === game && r.host !== false)?.id : index.joined
+        const matches = (index.rooms || []).filter(r => r.game === game)
+        if (matches.length > 1) {
+          location.replace(localPath('/rooms?choose=' + game + '#lobby'))
+          return true
+        }
+        id = matches[0]?.id || index.joined
         if (id) await poll()
         else if (index.owner) await apply(await request('create', { game, size: index.games[game].sizes[0], name: '房主' }))
         else return false
@@ -193,6 +212,7 @@ export function createRoomTable({
     } catch (e) {
       if (!e.expired) throw e
       id = null
+      social.stop()
       picker.close()
       $('room-error').querySelector('p').textContent = e.message
       gameReady()
@@ -200,7 +220,7 @@ export function createRoomTable({
     }
   }
   async function send(action, extras = {}) {
-    await apply(await request(action, { id, ticket: data.ticket, ...extras }))
+    await apply(await request(action, { id, ticket: data.ticket, closeVersion: data.closeVersion, ...extras }))
   }
   function choose(s) {
     if (!data.owner || !data.models?.[s]) return
@@ -240,6 +260,11 @@ export function createRoomTable({
       }
     }
   }
+  panel.onchange = e => {
+    if (e.target.id !== 'room-count') return
+    const ticket = data.ticket, count = Number(e.target.value)
+    guard(() => send('openSeats', { count, ticket }))
+  }
   panel.onclick = async (e) => {
     const btn = e.target.closest('button')
     if (!btn) return
@@ -252,6 +277,8 @@ export function createRoomTable({
     const action = btn.dataset.room
     if (!action) return
     const seat = btn.closest('[data-side]')?.dataset.side
+    if (action === 'members') return social.show()
+    if (action === 'copy-code') return copy(Object.keys(people).find(s => people[s].byCode))
     if (action === 'copy') return copy(seat)
     if (action === 'reserve-code') {
       const ticket = data.ticket
@@ -270,7 +297,14 @@ export function createRoomTable({
       editor.elements.name.select()
       return
     }
-    const ticket = data.ticket
+    const { ticket, closeVersion } = data
+    if (action === 'transfer' && !await confirmAction({
+      title: t('转让房主') + ' · ' + people[seat].name,
+      message: '对方将可以管理座位、开局和解散房间。云端模型将改为本地策略。', action: '转让房主',
+    })) return
+    if (action === 'fill' && !await confirmAction({
+      title: 'AI 补齐并开始？', message: '未入座的房号邀请将失效。', action: '开始游戏',
+    })) return
     if (action === 'close' && !await confirmAction({
       title: '解散房间？', message: '所有玩家将离开房间，邀请链接立即失效。', action: '解散房间',
     })) return
@@ -279,7 +313,8 @@ export function createRoomTable({
       message: '该座位将由 AI 接替。', action: '移出玩家',
     })) return
     if (ticket !== data.ticket) return notice(t('座位已变化，请确认最新房间'))
-    withButton(btn, () => guard(() => send(action, { seat, ticket, ready: !people[data.me].ready })))
+    if (action === 'fill') return withButton(btn, () => guard(() => send('start', { ticket, fill: true })))
+    withButton(btn, () => guard(() => send(action, { seat, ticket, closeVersion, ready: !people[data.me].ready })))
   }
   panel.onsubmit = (e) => {
     e.preventDefault()
@@ -290,7 +325,7 @@ export function createRoomTable({
   }
   function pollDelay(active = 650) {
     if (!id || data?.invited) return 0
-    if (data?.phase === 'finished') return 8000
+    if (data?.phase === 'finished') return game === 'mafia' ? 2000 : 8000
     // A host with an all-AI roster is the only possible source of seat changes.
     // Reserving a seat immediately restores the multiplayer cadence.
     if (data?.phase === 'lobby' && data.owner &&
@@ -303,6 +338,7 @@ export function createRoomTable({
     pollDelay,
     choose,
     send,
+    query: (action, fields = {}) => request(action, { id, match: data.match, ...fields }),
     configure(action, fields, ticket) {
       return guard(() => send(action, { ...fields, ticket }))
     },
@@ -338,9 +374,12 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
     return update(next, old, table)
   }
   const table = createRoomTable({ game, guard, picker, notice, manage, update: updateRoom })
-  $('room-reset').onclick = () => withButton($('room-reset'), () => guard(async () => {
-    if (table.data.phase === 'finished' || await confirmReset()) await table.send('reset')
-  }))
+  $('room-reset').onclick = () => {
+    const { phase, closeVersion } = table.data
+    return withButton($('room-reset'), () => guard(async () => {
+      if (phase === 'finished' || await confirmReset()) await table.send('reset', { closeVersion })
+    }))
+  }
   $('room-resume').onclick = () => withButton($('room-resume'), () => guard(() => table.send('resume')))
   $('room-exit').onclick = () => location.assign(home)
   function schedule() {
@@ -358,6 +397,8 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
       schedule()
     }
   }
+  window.addEventListener('online', tick)
+  window.addEventListener('pageshow', e => { if (e.persisted) tick() })
   document.addEventListener('visibilitychange', () => {
     clearTimeout(timer)
     if (!document.hidden && table.data) tick()
@@ -391,6 +432,11 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
       return table.people
     },
     refresh: () => guard(table.poll),
+    change(action, extras = {}) {
+      const { closeVersion, match } = table.data
+      return guard(() => table.send(action, { closeVersion, match, ...extras }))
+    },
+    query: table.query,
     act(choice, text) {
       const ticket = table.data.prompt?.ticket
       if (!ticket) return

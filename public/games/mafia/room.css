@@ -166,3 +166,56 @@ body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line
   body[data-room=playing] #shell > main { grid-template-rows:min(41dvh,100vw) minmax(0,1fr) }
   #room-actions { max-height:62% }
 }
+
+body[data-room] .seat-node.addressed .seat-art { filter:drop-shadow(0 0 5px #ffefc9) drop-shadow(0 0 17px #ffd273c9) }
+body[data-room] .seat-node.addressed .seat-model { box-shadow:0 0 0 2px var(--gold),0 0 22px #ffc45e80 }
+.my-role > button, #raise-hand, .after-death button, .room-finished button:not(.gold) {
+  flex:none; color:var(--gold); border:1px solid #ecc48347; background:#e4bc7810;
+  padding:6px 10px; font-size:13px; border-radius:8px
+}
+.my-role > button { margin-left:auto }
+#raise-hand { width:100%; margin-top:7px; min-height:36px }
+.listen-window + #raise-hand { display:none }
+.after-death, .lens-actions { display:flex; gap:6px; align-items:center; justify-content:space-between; font-size:13px }
+body[data-room] .lens-bar { flex-wrap:wrap; gap:5px; padding:5px 10px }
+body[data-room] .lens-bar .lens-actions button { padding:0 6px; color:var(--gold) }
+body[data-room] .lens-bar .lens-shot { padding:0 5px }
+body[data-room] .lens-bar b { font-size:12px }
+.room-finished { display:grid; grid-template-columns:repeat(auto-fit,minmax(88px,1fr)) }
+.room-finished button { border-radius:8px; padding:0 4px }
+.room-finished button:disabled, #report-again:disabled { opacity:.55 }
+#room-actions > small { font-size:12px; color:var(--muted) }
+.council-dialog {
+  width:min(94vw,530px); max-width:none; color:#eeebeb; background:linear-gradient(155deg,#1e2230,#10121c);
+  padding:16px; border:1px solid #f6cd8a42; border-radius:16px; margin:auto; max-height:90dvh;
+  box-sizing:border-box; font:14px/1.5 system-ui; box-shadow:0 25px 70px #0009; overflow:auto
+}
+.council-dialog::backdrop { background:#02020bcc }
+.council-dialog header, .notes-list label { display:flex; align-items:center; gap:8px }
+.council-dialog h2 { color:var(--gold); font:600 19px var(--serif); margin:0 auto 0 0 }
+.council-dialog header button { font-size:22px; width:32px; height:32px }
+.council-dialog :is(select,input) { min-width:0; padding:7px; border:1px solid #ffffff29; border-radius:7px; background:#101320; color:inherit; font-size:16px }
+.notes-list label { --face:28px; flex-wrap:wrap; padding:12px 0; border-block-start:1px solid #ffffff1a }
+.notes-list b { margin-right:auto; overflow-wrap:anywhere }
+.notes-list input { width:100% }
+.council-dialog em { font-size:12px; color:#abd9e7; margin-left:6px }
+#council-chat ol { height:min(46dvh,400px); margin:10px 0; padding:0; overflow:auto; overscroll-behavior:contain; list-style:none; border-block:1px solid #ffffff21 }
+#council-chat ol:empty { height:72px }
+#council-chat li { overflow-wrap:anywhere; padding:10px 0 }
+#council-chat li+li { border-top:1px solid #ffffff18 }
+#council-chat strong { color:var(--gold) }
+#council-chat small { font-size:13px; color:#bbc1d5 }
+#council-chat form { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; margin-top:9px }
+#council-chat select { grid-column:1/-1; width:fit-content; max-width:100%; font-size:14px }
+#council-chat .gold { padding:0 15px; border-radius:8px }
+@media(max-width:720px) {
+  .report-foot:has(#report-chat:not([hidden])) { flex-wrap:wrap }
+  .report-foot:has(#report-chat:not([hidden])) #report-stats { display:none }
+  .report-foot:has(#report-chat:not([hidden])) button { font-size:12px; padding:0 5px; flex:auto }
+  body[data-room] .top nav { gap:2px; flex:1 }
+  body[data-room] .top h1 { display:none }
+  body[data-room] .top nav button { padding-inline:3px; font-size:12px }
+}
+
+#council-chat .chat-ballot { margin-top:8px; color:var(--gold); font-size:13px; overflow-wrap:anywhere }
+:is(#report-chat,#room-discuss).unread::after { content:''; display:inline-block; vertical-align:top; width:6px; height:6px; border-radius:50%; background:#ff9485; margin-left:3px }

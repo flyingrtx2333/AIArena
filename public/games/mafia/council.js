@@ -225,6 +225,7 @@ function stage(v,feature) {
     if (v.people) {
       const person = v.people[s]
       node.classList.toggle('mine',s===v.me)
+      node.classList.toggle('addressed',s === v.me && !!speech?.personal)
       node.disabled = v.lobby && (!v.owner || person.human)
       if (v.lobby) tag.textContent = s===v.me ? '我' : person.reserved ? person.position : person.host ? '房主' : person.human ? person.ready ? '已准备' : '未准备' : person.position
       else if (p.role) tag.className = 'role-badge '+p.role
