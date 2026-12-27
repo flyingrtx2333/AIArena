@@ -60,11 +60,21 @@ export function escHtml(str) {
     .replaceAll('"', '&quot;')
 }
 
+const MODEL_TAG_RE = /^(?:\d[\w.-]*|q\d[\w.-]*|fp\d+|bf\d+|int\d+|latest|free|beta|alpha|nitro|online|exacto|thinking|extended|floor|instruct|chat|base|it)$/i
+const UPSTREAM_PREFIX_RE = /^[a-z]+(?:_[a-z0-9]+)*$/
+
 export function shortModelName(label) {
-  const s = String(label || '本地启发式')
-  const noPrefix = s.includes('/') ? s.split('/').pop() : s
-  if (/\/[^\s/]+:[a-z0-9-]+$/i.test(s)) return noPrefix
-  return noPrefix.includes(':') ? noPrefix.split(':').pop() : noPrefix
+  const s = String(label || '本地启发式').trim()
+  const noPipe = s.includes('|') ? s.split('|').pop() : s
+  const afterSlash = (noPipe.includes('/') ? noPipe.split('/').pop() : noPipe).trim()
+  const colon = afterSlash.indexOf(':')
+  if (colon <= 0) return afterSlash
+  const left = afterSlash.slice(0, colon)
+  const right = afterSlash.slice(colon + 1)
+  if (UPSTREAM_PREFIX_RE.test(left) && right && !MODEL_TAG_RE.test(right)) {
+    return right
+  }
+  return afterSlash
 }
 
 export function modelLogoSvg(label) {
@@ -87,7 +97,7 @@ export function describeModel(key, models = {}, profiles = {}) {
   const bar = key.indexOf('|')
   const provider = bar > 0 ? key.slice(0, bar) : 'other'
   const rawModel = bar > 0 ? key.slice(bar + 1) : key
-  const sep = provider === 'openrouter' ? -1 : rawModel.indexOf(':')
+  const sep = provider === 'flyingrtx' ? rawModel.indexOf(':') : -1
   const source = sep > 0 ? rawModel.slice(0, sep) : ''
   const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
   const providerLabel =
@@ -701,7 +711,7 @@ function groupModels(models, profiles) {
     const bar = key.indexOf('|')
     const provider = bar > 0 ? key.slice(0, bar) : 'other'
     const rawModel = bar > 0 ? key.slice(bar + 1) : key
-    const sep = provider === 'openrouter' ? -1 : rawModel.indexOf(':')
+    const sep = provider === 'flyingrtx' ? rawModel.indexOf(':') : -1
     const source = sep > 0 ? rawModel.slice(0, sep) : ''
     const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
     const providerLabel =
