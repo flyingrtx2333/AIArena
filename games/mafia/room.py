@@ -1,6 +1,11 @@
 """Mixed seats. Stop before each choice, including reactions inside a rules phase."""
 
+import logging
 import secrets
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+import connections
 
 from games.mafia import ai, forum, player
 from games.mafia import engine as e
@@ -82,10 +87,10 @@ def pending(state, answers):
                 tasks[seat] = (seat, phase, {})
         if wolves and not tasks and wolves[-1] not in answers:
             extra = {}
-            if len(wolves) == 2:
+            if len(wolves) == 2 and answers[wolves[0]].get("target"):
                 extra["proposal"] = answers[wolves[0]]
             elif len(wolves) > 2:
-                extra["proposals"] = {s: answers[s] for s in wolves[:-1]}
+                extra["proposals"] = {s: answers[s] for s in wolves[:-1] if answers[s].get("target")}
             tasks[wolves[-1]] = (wolves[-1], phase, extra)
         if not tasks:
             target = _night(state, answers)[1]["wolf_target"]
@@ -207,7 +212,7 @@ def prompt(state, task):
     if pot["poison"]:
         choices.update({s: "毒 " + s + " 号" for s in alive if s != seat})
     return {
-        "title": f"今晚 {target} 号被刀" if pot["heal"] else "今晚是否用毒？",
+        "title": f"今晚 {target} 号被刀" if pot["heal"] and target else "今晚是否用毒？",
         "choices": choices,
         **({"saveTarget": target} if "save" in choices else {}),
     }
@@ -239,25 +244,72 @@ def human(state, task, choice, text):
     return {"target": "" if choice == "pass" else choice, "note": text}
 
 
-def pause_reason(kind, *, retried=False):
-    # Even naming the model would disclose who is acting during the night.
-    if retried and kind in ("empty", "invalid"):
-        return "已自动补答一次，仍未收到有效行动。进度已保留，可重试或更换模型。"
-    return {
-        "limit": "模型输出达到上限，行动不完整。请提高输出上限、降低思考强度或更换模型。",
-        "empty": "模型没有返回行动，请检查思考设置或更换模型。",
-        "invalid": "模型返回的行动无效，请重试或更换模型。",
-        "disabled": "有模型已停用，请重新启用或更换模型。",
-        "reasoning": "平台不支持当前思考设置（400），请调整思考强度或更换模型。",
-        "parameters": "平台拒绝了请求参数（400），请检查模型配置。",
-        "access": "平台拒绝访问，请检查密钥和模型权限。",
-        "credits": "平台余额不足（402），请补充额度或更换模型。",
-        "unavailable": "模型或接口不可用（404），请检查配置或更换模型。",
-        "rate": "平台限制了请求（429），请稍后重试或检查额度。",
-        "upstream": "模型服务暂时不可用，请稍后恢复对局。",
-        "timeout": "模型响应超时，请重试或更换模型。",
-        "service": "模型请求失败，请检查连接和模型配置后重试。",
-    }.get(kind, "行动未完成，已保留进度。请重试或更换模型。")
+# One wall clock per simultaneous round, including any repair attempt.
+# A silent listener cannot hold the floor. Never synthesize a seat's opinion.
+LISTEN_SECONDS = 12
+ACTION_SECONDS = 28
+
+
+def missed(kind):
+    move = {"_missed": True}
+    if kind == "day_vote":
+        move["target"] = "abstain"
+    if kind in ("hunter_shot", "badge"):
+        move["target"] = ""
+    return move
+
+
+def collect(tasks, models, decide, acting=None):
+    """Yield each decision exactly once. Late workers have no path back to the table."""
+    seconds = LISTEN_SECONDS if all(t[1] == "listen" for t in tasks.values()) else ACTION_SECONDS
+    started = time.monotonic()
+    deadline = started + seconds
+
+    def ask(task):
+        token = connections.request_deadline.set(deadline)
+        try:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            return decide(task)
+        finally:
+            connections.request_deadline.reset(token)
+
+    pool = ThreadPoolExecutor(max_workers=min(12, len(tasks)))
+    pending = {}
+    try:
+        for slot, task in tasks.items():
+            if acting:
+                acting(task[0], "")
+            pending[pool.submit(ask, task)] = slot
+        while pending:
+            ready, _ = wait(pending, timeout=max(0, deadline-time.monotonic()), return_when=FIRST_COMPLETED)
+            for future in ready or list(pending):
+                slot = pending.pop(future)
+                seat, kind, _ = tasks[slot]
+                if acting:
+                    acting(seat, None)
+                try:
+                    if not future.done():
+                        future.cancel()
+                        raise TimeoutError
+                    move, row = future.result()
+                except Exception as exc:
+                    # Only adapter errors are scoped to one seat. Rule/storage
+                    # failures outside this boundary must never be swallowed.
+                    logging.getLogger(__name__).warning("Council request failed (%s)", type(exc).__name__)
+                    cause = "timeout" if isinstance(exc, TimeoutError) else "service"
+                    move, row = {}, {"failed": cause, "failure_kind": cause}
+                if row and row.get("failed"):
+                    reason = {"limit":"输出未完成", "invalid":"行动格式无效", "empty":"空回复",
+                              "access":"平台拒绝访问", "credits":"额度不足", "rate":"请求受限",
+                              "disabled":"模型已停用", "timeout":"响应超时"}.get(row.get("failure_kind"),"请求失败")
+                    row = dict(row, seat=seat, phase=kind, model=models[seat], thought="", response="",
+                               failed=reason + "，本次行动跳过")
+                    row.setdefault("seconds", round(time.monotonic()-started, 3))
+                    move = missed(kind)
+                yield slot, move, row
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def bot(state, task, models, *, can_retry=None):

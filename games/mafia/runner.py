@@ -5,7 +5,6 @@ import os
 import sqlite3
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from games import router_pricing, usage_audit
@@ -391,7 +390,6 @@ class MafiaManager:
                 m = self.match_info(mid)
                 if m["result"]:
                     raise ValueError("对局已结束")
-                check_models(m["config"]["models"])
                 if action == "resume":
                     self._set_active(mid)
                 self.status.update(running=True, single=(action == "step"), error="", streams={}, live_speeches=[])
@@ -448,7 +446,7 @@ class MafiaManager:
     def _clear_work(self, mid):
         self.db.execute("DELETE FROM meta WHERE key=?", (f"work:{mid}",))
 
-    def _advance(self, mid, cur, models, acting):
+    def _advance(self, mid, cur, models, acting, *, available=None):
         """One public frame. Pending simultaneous choices survive pause or restart."""
         turn = cur["turn"]
         with self.lock:
@@ -471,14 +469,6 @@ class MafiaManager:
             with self.lock:
                 return self.status["running"] and self.active_id() == mid
 
-        def decide(task):
-            seat = task[0]
-            acting(seat, "")
-            try:
-                return room.bot(work["state"], task, models, can_retry=running)
-            finally:
-                acting(seat, None)
-
         while running():
             st, answers = work["state"], work["answers"]
             tasks = room.pending(st, answers)
@@ -492,27 +482,23 @@ class MafiaManager:
                 preview()
             # Dispatch identical snapshots. Persist each completed reply without
             # waiting for the slowest seat. Only the floor decides who speaks.
-            errors = []
-            with ThreadPoolExecutor(max_workers=min(12, len(tasks))) as pool:
-                futures = {pool.submit(decide, task): k for k, task in tasks.items()}
-                for future in as_completed(futures):
-                    move, rec = future.result()
-                    if rec and rec.get("failed"):
-                        reason = room.pause_reason(rec.get("failure_kind"), retried=bool(rec.get("attempts")))
-                        rec.update(failed=reason, response="", thought="")
-                        errors.append(rec["seat"] + " · " + reason)
-                    else:
-                        answers[futures[future]] = move
-                    with self.lock, self.db:
-                        if rec:
-                            self._record_calls(mid, turn + 1, [rec])
-                        self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
-                                        (f"work:{mid}", json.dumps(work, ensure_ascii=False)))
-                        preview()
-            if errors:
-                with self.lock:
-                    self.status.update(running=False, error=" / ".join(errors))
-                break
+            def decide(task, snapshot=st):
+                key = models[task[0]]
+                if key != "local" and available is not None and key not in available:
+                    return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
+                return room.bot(snapshot, task, models, can_retry=running)
+
+            for slot, move, rec in room.collect(tasks, models, decide, acting):
+                with self.lock, self.db:
+                    # A manual pause does not forfeit a missing decision. Keep
+                    # every completed choice so resume only asks missing seats.
+                    if not move.get("_missed") or self.status["running"]:
+                        answers[slot] = move
+                    if rec:
+                        self._record_calls(mid, turn + 1, [rec])
+                    self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
+                                    (f"work:{mid}", json.dumps(work, ensure_ascii=False)))
+                    preview()
         with self.lock:
             self.status.update(busy=False, streams={}, acting=[], live_speeches=[])
         return None
@@ -571,11 +557,10 @@ class MafiaManager:
                         return self.status["running"]
 
             try:
-                check_models(cfg["models"])
                 phase = cur.get("phase")
                 forum.enable(cur, cfg["models"])
                 if cur.get("_agency"):
-                    advanced = self._advance(mid, cur, cfg["models"], on_stream)
+                    advanced = self._advance(mid, cur, cfg["models"], on_stream, available=MODELS)
                     if not advanced:
                         continue
                     nxt, events = advanced

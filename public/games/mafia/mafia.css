@@ -118,6 +118,21 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 .seat-model { font-size:clamp(11px,2cqmin,16px); font-weight:650; line-height:1.2; color:#fff5e5; padding:4px 9px; border:1px solid #c8af8147; background:#10121cef; border-radius:6px; margin-top:-2.8cqmin; white-space:nowrap; position:relative; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
 .model-logo { width:1.1em; height:1.1em; vertical-align:-.17em; margin-right:5px; }
 .speaking .seat-model,.winner .seat-model { color:var(--gold); border-color:var(--gold); }
+.thinking { z-index:2 }
+.thinking .seat-art { filter:drop-shadow(0 0 2px #dcfcff) drop-shadow(0 0 8px #53d9ffb3) }
+.thinking .seat-art:before {
+  opacity:.95; inset:-10% -26% 0;
+  background:radial-gradient(ellipse closest-side,#c3ffffb3 12%,#50d3ff82 56%,transparent);
+}
+.thinking .seat-model {
+  color:#eeffff; background:#10273d; border-color:#8ce8ff;
+  box-shadow:0 0 12px #57d7ff88,inset 0 0 9px #63dcff30;
+}
+.seat-node.thinking .stamp { background:#a7efff; color:#0c273b; box-shadow:0 0 9px #54d9ffaa }
+@media(prefers-reduced-motion:no-preference) {
+  .thinking .seat-art:before { animation:council-think 1.8s ease-in-out infinite alternate }
+  @keyframes council-think { from { opacity:.48; transform:scale(.88) } to { opacity:1; transform:scale(1.07) } }
+}
 .role-badge { margin-top:3px; font-size:clamp(10px,1.8cqmin,14px); line-height:1.2; font-weight:600; color:#d3d7dd; text-shadow:0 1px 4px #000,0 0 6px black; }
 .wolf { color:#ff9d94; }.seer { color:#95d7ff; }.witch { color:#dcc2ff; }.hunter { color:#ffd694; }.villager { color:#9de6ce; }
 #toast,#err-bar { position:fixed; width:max-content; max-width:92vw; left:50%; transform:translateX(-50%); border:1px solid #a15c48; background:#381f24; color:#ffd3b6; padding:9px 15px; border-radius:8px; font-size:13px; z-index:130; top:12%; }

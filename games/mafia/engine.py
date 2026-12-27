@@ -237,7 +237,7 @@ def choose_wolf_target(state, actions):
                 return t
             tally[t] = tally.get(t, 0) + 1
     if not tally:
-        if state.get("_agency"):
+        if state.get("_agency") or any(((actions or {}).get(w) or {}).get("_missed") for w in wolves):
             return None
         return good_alive[0]
     best = max(tally.values())
@@ -279,7 +279,7 @@ def step_night(state, actions):
             continue
         target = act.get("target")
         if target not in good_alive:
-            if state.get("_agency"):
+            if state.get("_agency") or act.get("_missed"):
                 continue
             target = good_alive[0] if good_alive else ""
         note = str(act.get("note") or "").strip()[:60]
@@ -304,7 +304,7 @@ def step_night(state, actions):
         checked = {c["target"] for c in nxt["seer_checks"]}
         target = act.get("target")
         if target not in candidates:
-            if state.get("_agency"):
+            if state.get("_agency") or act.get("_missed"):
                 continue
             unchecked = [s for s in candidates if s not in checked]
             target = unchecked[0] if unchecked else (candidates[0] if candidates else "")
@@ -487,6 +487,9 @@ def step_day_speech(state, speeches, *, allow_reply=False):
         if seat not in speakers or not nxt["players"][seat]["alive"]:
             continue
         speakers.remove(seat)
+        if item.get("_missed"):
+            _append_log(nxt, "pass", "未收到发言，本轮跳过", seat=seat)
+            continue
         text = str(item.get("speech") or "").strip()[:260]
         if not text:
             text = "我先过，听后面的。"
@@ -552,7 +555,9 @@ def step_day_vote(state, votes, hunter_shot=None):
         reason = str(((votes or {}).get(s) or {}).get("reason") or "").strip()[:80]
         if not state.get("_agency") and not election and s == exiled and not closing.get("farewell"):
             reason = ""
-        if target == "abstain":
+        if ((votes or {}).get(s) or {}).get("_missed"):
+            msg = "未收到选票，按弃票处理"
+        elif target == "abstain":
             msg = "选择弃票" + (f"（{reason}）" if reason else "")
         else:
             msg = f"投给 {target} 号" + (f"（{reason}）" if reason else "")

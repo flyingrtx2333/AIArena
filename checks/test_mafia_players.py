@@ -4,6 +4,7 @@ import os
 import random
 import time
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -216,6 +217,8 @@ class PlayersTest(unittest.TestCase):
                 if kind=="listen":
                     return {"request":False},None
                 if s=="A":
+                    # Only the user's explicit pause may leave a decision outstanding.
+                    m.control({"action":"pause"})
                     return {}, {"failed":"error","seat":s,"model":models[s]}
                 return {"target":"A","_mind":{"emotion":"PRIVATE"},"_seen":1},None
             m.status.update(running=True)
@@ -337,16 +340,11 @@ class PlayersTest(unittest.TestCase):
 
         with patch.object(app,"_bot",side_effect=respond):
             app._council_batch(table,jobs,desk)
-        saved = app._load("tmp")
-        self.assertTrue(saved["paused"])
-        self.assertEqual(set(saved["answers"]),set("BCEF"))
-        self.assertEqual(list(rooms._tasks(saved)),["D"])
-        self.assertNotIn("PRIVATE",str(rooms._view(saved,"F")))
-        saved["paused"]=False
-        app._save(saved)
-        with patch.object(app,"_bot",return_value=({"request":False},None)):
-            app._council_batch(saved,rooms._tasks(saved),desk)
         latest = app._load("tmp")
+        self.assertFalse(latest["paused"])
+        self.assertEqual(latest["answers"], {})
+        self.assertIn("PRIVATE", str(latest["state"]["_agency"]["minds"]["B"]))
+        self.assertNotIn("D", latest["state"]["_agency"]["minds"])
         self.assertEqual(forum.next_speaker(latest["state"])[0],"F")
         self.assertEqual(rooms._view(latest,"F")["prompt"]["title"],"轮到你接话")
         self.assertNotIn("PRIVATE",str(rooms._view(latest,"F")))
@@ -379,7 +377,98 @@ class PlayersTest(unittest.TestCase):
                     room.bot(st,("C","day_speech",{"floor":"base"}),model)
                     self.assertEqual(chat.call_args.args[5]["mode"],"auto")
                 else:
-                    self.assertEqual(chat.call_count,1)
-                    self.assertEqual(record["failure_kind"],"limit")
+                    self.assertEqual(chat.call_count,2)
+                    self.assertEqual(chat.call_args.args[4],4096)
                     self.assertEqual(chat.call_args.args[5]["mode"],"on")
-                    self.assertFalse(move)
+                    self.assertIn("省略 mind",chat.call_args.kwargs["messages"][-1]["content"])
+                    self.assertTrue(move["request"])
+
+    def test_hy_legacy_auto_limits_and_transient_repair(self):
+        key = "openrouter|tencent/hy4.1-flash"
+        for st in (game(), engine.new_state(4041)):
+            st["phase"] = "day_speech"
+            task = ("D", "day_speech", {"floor":"base"})
+            with self.subTest(autonomous=bool(st.get("_agency"))), patch("connections.token_for",return_value=""), \
+                    patch("connections.settings",return_value=dict(mode="auto", budget=4096, effort="low")), \
+                    patch("connections.call") as send:
+                cut = {"choices":[{"finish_reason":"length","message":{"content":'{"speech":"PRIVATE'}}],
+                       "usage":{"completion_tokens":1024}}
+                ok = {"choices":[{"finish_reason":"stop","message":{"content":'{"speech":"等等，谁能证明？"}'}}]}
+                send.side_effect = [cut,ok]
+                move,row = room.bot(st,task,{"D":key})
+                self.assertEqual(move["speech"],"等等，谁能证明？")
+                payloads = [a.args[2] for a in send.call_args_list]
+                self.assertEqual([b["max_tokens"] for b in payloads],[1024,4096])
+                self.assertTrue(all(b["reasoning"]=={"effort":"none"} for b in payloads))
+                self.assertNotIn("PRIVATE",str(payloads)+str(row))
+                send.side_effect = [TimeoutError(),ok]
+                move,row = room.bot(st,task,{"D":key})
+                self.assertEqual(len(row["attempts"]),1)
+                self.assertEqual(move["speech"],"等等，谁能证明？")
+
+    def test_remote_outage_reaches_end_without_heuristics_or_fabricated_actions(self):
+        from games.mafia.runner import MafiaManager
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ,{"ORBIT_MAFIA_DB":td+"/table.db"}):
+            manager = MafiaManager()
+            try:
+                for size in (6,8,12):
+                    st = engine.new_state(4041,engine.default_seats(size),max_days=2)
+                    models = dict.fromkeys(st["seats"], "openai|absent")
+                    forum.enable(st,models)
+                    mid = manager.create(4041,models,max_days=2)
+                    manager.status.update(running=True)
+                    with patch.object(ai,"choose_heuristic",side_effect=AssertionError) as local, \
+                            patch("connections.chat",side_effect=AssertionError) as chat:
+                        for _ in range(48):
+                            st,_ = manager._advance(mid,st,models,lambda *a:None,available={})
+                            self.assertTrue(manager.status["running"])
+                            self.assertFalse(manager.status["error"])
+                            if st["result"]:
+                                break
+                        self.assertTrue(st["result"])
+                        self.assertFalse(st["wolf_history"] or st["seer_checks"])
+                        self.assertFalse(any(r["type"] in ("speech","whisper","death") for r in st["log"]))
+                        self.assertTrue(all(r["target"]=="" for r in st["log"] if r["type"]=="vote"))
+                        self.assertTrue(any("未收到发言" in r["text"] for r in st["log"]))
+                        local.assert_not_called()
+                        chat.assert_not_called()
+            finally:
+                manager.db.close()
+
+    def test_hung_and_broken_listener_do_not_delay_or_overwrite_the_others(self):
+        tasks = {s:(s,"listen",{"can_bid":True}) for s in "ABC"}
+        release,finished = threading.Event(),threading.Event()
+        def decide(task):
+            if task[0]=="A":
+                release.wait(3)
+                finished.set()
+                return {"request":True},None
+            if task[0]=="B":
+                raise ValueError("PRIVATE")
+            return {"request":True},None
+
+        try:
+            with patch.object(room,"LISTEN_SECONDS",.15):
+                rows = {k:(move,rec) for k,move,rec in room.collect(tasks,dict.fromkeys(tasks,"openai|test"),decide)}
+            self.assertFalse(finished.is_set())
+            self.assertEqual(rows["A"][1]["failure_kind"],"timeout")
+            self.assertEqual(rows["B"][1]["failure_kind"],"service")
+            self.assertNotIn("PRIVATE",str(rows))
+            self.assertTrue(rows["C"][0]["request"])
+        finally:
+            release.set()
+        self.assertTrue(finished.wait(1))
+        self.assertEqual(rows["A"][0],room.missed("listen"))
+
+    def test_no_ghost_targets_or_lost_hunter_actions(self):
+        st = game(phase="night")
+        st["_agency"]["agreed"] = True
+        actions = {s:room.missed("night") for s in st["seats"]}
+        for autonomous in (True,False):
+            if not autonomous:
+                st.pop("_agency")
+            nxt,_ = engine.step_night(st,actions)
+            self.assertFalse(nxt["wolf_history"] or nxt["seer_checks"])
+            self.assertTrue(all(p["alive"] for p in nxt["players"].values()))
+        for kind in ("hunter_shot","badge"):
+            self.assertEqual(room.missed(kind)["target"],"")

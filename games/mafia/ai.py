@@ -986,6 +986,18 @@ def _correction(phase):
     return "刚才没有有效行动。按上面的字段和可选项重新选一次，只返回一个JSON对象。"
 
 
+def _compact_action(phase):
+    fields = {
+        "listen": "只填布尔值 request。",
+        "day_speech": "只填 speech 一句不超过45字的公开发言，或 pass 为 true。",
+        "whisper": "只填 speech 一句狼队密语，或 pass 为 true。",
+        "signup": "只填布尔值 run。",
+        "night": "狼或预言家只填 target，女巫只填 action，毒人时加 target。",
+    }
+    return ("上一条未能完整接收。保留原有记忆，本次省略 mind、表情和理由。"
+            "只输出一个极短的 JSON 对象。" + fields.get(phase, "只填合法的 target。"))
+
+
 def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=None,
                 can_retry=None, *, repair_invalid=False):
     t0 = time.monotonic()
@@ -1027,13 +1039,13 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     if on_stream:
         on_stream(seat, "")
     try:
-        if autonomous:
+        if repair_invalid:
             opts = connections.settings(provider, model_id)
             cap = opts["budget"]
             effort = connections.reasoning_level(provider, model_id, opts)
             # A high-only optional route can burn its entire automatic budget
             # before answering a short listener request. Respect explicit choices.
-            known_fast = phase == "listen" and state["_agency"].get("direct_listeners", {}).get(seat) == model_key
+            known_fast = phase == "listen" and state.get("_agency", {}).get("direct_listeners", {}).get(seat) == model_key
             if opts["mode"] == "auto" and (known_fast or effort in ("high", "xhigh", "max")):
                 fast = dict(opts, mode="off")
                 if connections.reasoning_level(provider, model_id, fast) == "off":
@@ -1052,6 +1064,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         ]
         for attempt in range(2):
             empty = False
+            transient = False
             try:
                 text, usage = connections.chat(
                     provider, token, model_id, "", limit, opts,
@@ -1068,35 +1081,46 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             except connections.EmptyReply as exc:
                 usage, finish = exc.usage, exc.finish
                 empty = True
-                if not _truncated(finish, usage, limit) and not (repair_invalid and finish == "stop"):
+                if not _truncated(finish, usage, limit) and not (repair_invalid and finish in ("stop", "unknown")):
                     raise
+            except (OSError, connections.PlatformError) as exc:
+                if not repair_invalid or attempt or not connections.retryable(exc):
+                    raise
+                transient = True
+                kind, reason = _failure_kind(exc), "临时连接异常"
+                usage = getattr(exc, "usage", None) or {}
             # Truncation and malformed answers share a single extra attempt.
             # Keep the original seat, private view, explicit preferences and ticket.
-            if _truncated(finish, usage, limit):
+            if transient:
+                retry = True
+            elif _truncated(finish, usage, limit):
                 reason, kind = "输出上限不足，未取得完整行动", "limit"
-                larger = cap if autonomous else min(cap, max(512, opts["budget"] * 2))
-                retry = larger > opts["budget"]
+                larger = cap if repair_invalid else min(cap, max(512, opts["budget"] * 2))
+                retry = larger > opts["budget"] or repair_invalid
                 # If optional automatic reasoning consumed the entire reply,
                 # increasing the length alone can yield another empty reply.
-                if autonomous and opts["mode"] == "auto":
-                    counts = _tokens(usage)
+                if repair_invalid and opts["mode"] == "auto":
                     fast = dict(opts, mode="off")
-                    if (counts["output"] and counts["output"] == counts["reasoning"]
-                            and connections.reasoning_level(provider, model_id, fast) == "off"):
+                    if connections.reasoning_level(provider, model_id, fast) == "off":
                         opts, retry = fast, True
                         direct_retry = True
             else:
                 reason, kind = ("回复为空", "empty") if empty else ("格式无效", "invalid")
                 retry = repair_invalid and finish in (None, "stop", "unknown")
-            if attempt or not retry or (can_retry and not can_retry()):
+            deadline = connections.request_deadline.get()
+            if transient and (not can_retry or can_retry()):
+                time.sleep(.8 if kind == "rate" else .25)
+            if (attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
+                    or (can_retry and not can_retry())):
                 failed, failure_kind = reason, kind
                 break
             if kind == "limit":
                 limit, opts = larger, dict(opts, budget=larger)
-            else:
+            if not transient and (kind != "limit" or repair_invalid):
                 # Do not echo a malformed reply, which may contain private notes.
                 user = messages[-1]
-                messages = [messages[0], dict(user, content=user["content"] + "\n" + _correction("action" if autonomous else phase))]
+                instruction = _compact_action(phase) if autonomous or kind == "limit" else _correction(phase)
+                messages = [messages[0], dict(user, content=user["content"] + "\n" + instruction)]
             now = time.monotonic()
             attempts.append(dict(seat=seat, model=model_key, phase=phase, thought="", response="",
                                  failed=reason + "，已重试", seconds=round(now - t0, 3), usage=_tokens(usage)))
@@ -1122,7 +1146,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     thought = usage.get("_thought") or (latest if not latest.lstrip().startswith(("{", "```")) else "")
     return result, {
         "seat": seat, "model": model_key, "phase": phase,
-        "thought": "" if combined or autonomous else thought,
+        "thought": "" if combined or repair_invalid else thought,
         "response": json.dumps(response, ensure_ascii=False),
         "failed": failed, "seconds": round(time.monotonic() - t0, 3),
         "usage": _tokens(usage),

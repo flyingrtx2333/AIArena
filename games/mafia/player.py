@@ -197,7 +197,7 @@ def _patch(raw, seats):
     if not isinstance(raw, dict):
         return {}
     result = {k: _string(raw[k]) for k in (*FIELDS, "remember") if isinstance(raw.get(k), str)}
-    if raw.get("listen") in LISTEN:
+    if isinstance(raw.get("listen"), str) and raw["listen"] in LISTEN:
         result["listen"] = raw["listen"]
     for k in MAPS:
         if isinstance(raw.get(k), dict):
@@ -207,7 +207,7 @@ def _patch(raw, seats):
 
 def acting(data, seats, *, beats=True):
     face = expressions.public(data)
-    if data.get("gesture") in GESTURES:
+    if isinstance(data.get("gesture"), str) and data["gesture"] in GESTURES:
         face["gesture"] = data["gesture"]
     if data.get("look_at") in seats:
         face["look_at"] = data["look_at"]

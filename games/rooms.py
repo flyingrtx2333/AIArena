@@ -1,7 +1,6 @@
 """Private multiplayer control plane. Game adapters never handle credentials or room policy."""
 
 import hashlib
-from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -94,6 +93,7 @@ def _unready(room):
 
 def _lobby(room):
     room.pop("pause_reason", None)
+    room.pop("listen_until", None)
     room.pop("capture", None)
     room.pop("replay_id", None)
     room.update(
@@ -125,11 +125,15 @@ def _settle(room):
         if game is council:
             _enable_council(room, state)
         room.update(state=state, answers={}, ticket=_new_ticket())
+        room.pop("listen_until", None)
         if state["result"]:
             room["phase"] = "finished"
+        elif game is council and any(t[1] == "listen" and t[0] in room["members"] for t in _tasks(room).values()):
+            # Listening is optional. A human's actual speech, vote or role action never expires.
+            room["listen_until"] = time.time() + 6
 
 
-def _view(room, seat, seen=None, *, avatars_for=None):
+def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
     game = GAMES[room["game"]]
     models = _desk(room)
     names = {s: m["name"] for s, m in room["members"].items()}
@@ -203,6 +207,8 @@ def _view(room, seat, seen=None, *, avatars_for=None):
         state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
         state["result"] = display(state["result"])
         if not room["paused"]:
+            if game is council and thinking and thinking == (room["ticket"], state["speaker"]):
+                data["thinking"] = state["speaker"]
             for slot, task in _tasks(room).items():
                 if task[0] == seat:
                     prompt = data["prompt"] = dict(
@@ -221,6 +227,8 @@ def _view(room, seat, seen=None, *, avatars_for=None):
         return {"unchanged": True}
     if room["phase"] == "lobby" and hasattr(game, "preview"):
         data["preview"] = game.preview(list(seats))
+    if room.get("listen_until") and data.get("prompt"):
+        data["prompt"]["listenMs"] = max(0, int(1000 * (room["listen_until"] - time.time())))
     data["stamp"] = stamp
     return data
 
@@ -254,6 +262,7 @@ class Rooms:
         self.meter = meter
         self.pace = pace
         self.workers = set()
+        self.speakers = {}
         self.db = sqlite3.connect(filename, check_same_thread=False)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, updated INTEGER, data TEXT)"
@@ -262,11 +271,9 @@ class Rooms:
             import_finished(self.db)
             self.db.execute("DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,))
             replays.prune(self.db)
-            # Recovery is explicit. Restarting the process must not retry a paid call.
+            # Council workers resume only when a seated player returns, never on startup.
             for room in self._all():
-                if room["phase"] == "playing":
-                    if room["game"] == "mafia" and not room["paused"]:
-                        room["pause_reason"] = "服务已重启，进度已保留。"
+                if room["phase"] == "playing" and room["game"] != "mafia":
                     room["paused"] = True
                     self.db.execute(
                         "UPDATE rooms SET data=? WHERE id=?",
@@ -301,11 +308,14 @@ class Rooms:
             )
             if expired or discard:
                 replays.prune(self.db)
+        self._wake(room)
+
+    def _wake(self, room):
         rid = room["id"]
         if (
             rid not in self.workers
             and not room["paused"]
-            and any(t[0] not in room["members"] for t in _tasks(room).values())
+            and (room.get("listen_until") or any(t[0] not in room["members"] for t in _tasks(room).values()))
         ):
             self.workers.add(rid)
             threading.Thread(target=self._run, args=(rid,), daemon=True).start()
@@ -315,7 +325,7 @@ class Rooms:
         game = GAMES[room["game"]]
         if model not in _models(room):
             if game is council:
-                raise _RoomPause(council.pause_reason("disabled"))
+                return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
             if game is junqi:
                 raise _RoomPause(junqi.pause_reason(room["state"], task[0], "disabled"))
             raise ValueError("模型已停用")
@@ -327,35 +337,44 @@ class Rooms:
             options["can_retry"] = still_current
         answer, row = game.bot(room["state"], task, models, **options)
         if row and model != "local" and self.meter:
-            for previous in row.get("attempts", ()):
-                self.meter(room["game"], model, previous)
-            self.meter(room["game"], model, row)
+            for entry in (*row.get("attempts", ()), row):
+                try:
+                    self.meter(room["game"], model, entry)
+                except sqlite3.Error:
+                    if game is not council:
+                        raise
+                    log.warning("Council usage write failed")
         return answer, row
 
     def _council_batch(self, room, jobs, models):
         """A single sealed round. Only the writer holding the room ticket commits."""
         bots = {k:t for k,t in jobs.items() if t[0] in models}
         started = time.monotonic()
-        with ThreadPoolExecutor(max_workers=len(bots)) as pool:
-            replies = {k: pool.submit(self._bot, room, task, models) for k,task in bots.items()}
+        rid = room["id"]
+        if len(bots) == 1:
+            speaker, kind, _ = next(iter(bots.values()))
+            if kind == "day_speech" and models[speaker] != "local":
+                with self.lock:
+                    self.speakers[rid] = (room["ticket"], speaker)
+        try:
+            for slot, answer, _ in council.collect(bots, models, lambda task: self._bot(room, task, models)):
+                # Save each sealed answer even when the other requests are still in flight.
+                with self.lock:
+                    latest = self._load(rid)
+                    if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
+                        return
+                    latest["answers"][slot] = answer
+                    self._save(latest)
+        finally:
+            with self.lock:
+                self.speakers.pop(rid, None)
         if any(t[1] in council.paced for t in bots.values()):
             time.sleep(max(0, self.pace - (time.monotonic() - started)))
         with self.lock:
-            latest = self._load(room["id"])
+            latest = self._load(rid)
             if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
                 return
-            for slot, future in replies.items():
-                try:
-                    answer, row = future.result()
-                    if row and row.get("failed"):
-                        raise _RoomPause(council.pause_reason(
-                            row.get("failure_kind"), retried=bool(row.get("attempts"))
-                        ))
-                    latest["answers"][slot] = answer
-                except _RoomPause as exc:
-                    latest.update(paused=True, pause_reason=str(exc))
-            if not latest["paused"]:
-                _settle(latest)
+            _settle(latest)
             self._save(latest)
 
     def _run(self, rid):
@@ -374,14 +393,27 @@ class Rooms:
                         ),
                         None,
                     )
-                    if not job:
+                    if not job and room and room.get("listen_until") and not room["paused"]:
+                        if time.time() >= room["listen_until"]:
+                            room.pop("listen_until")
+                            for key, (actor, kind, _) in jobs.items():
+                                if kind == "listen" and actor in room["members"]:
+                                    room["answers"][key] = council.missed(kind)
+                            _settle(room)
+                            self._save(room)
+                            continue
+                    elif not job:
                         self.workers.discard(rid)
                         return
-                    slot, task = job
-                    models = _desk(room)
-                    game = GAMES[room["game"]]
-                    model = models[task[0]]
-                if game is council and room["state"].get("_agency"):
+                    if job:
+                        slot, task = job
+                        models = _desk(room)
+                        game = GAMES[room["game"]]
+                        model = models[task[0]]
+                if not job:
+                    time.sleep(.1)
+                    continue
+                if game is council:
                     self._council_batch(room, jobs, models)
                     continue
                 then = time.monotonic()
@@ -399,10 +431,6 @@ class Rooms:
                     answer, row = self._bot(room, task, models, correction=True)
                 assisted = False
                 if row and model != "local" and row.get("failed"):
-                    if game is council:
-                        raise _RoomPause(council.pause_reason(
-                            row.get("failure_kind"), retried=bool(row.get("attempts"))
-                        ))
                     if game is not junqi or not row.get("failure_kind"):
                         raise ValueError("模型未返回合法行动")
                     reason = junqi.pause_reason(
@@ -632,9 +660,25 @@ class Rooms:
             elif not seat:
                 raise PermissionError
             elif action in ("read", "join"):
+                if room["game"] == "mafia" and room["phase"] == "playing" and action == "read":
+                    if (room["paused"] and identity == "owner" and room.get("pause_reason")
+                            and not room["pause_reason"].startswith("已更换模型")):
+                        # Old versions stored adapter failures as a room-wide pause.
+                        room["paused"] = False
+                        room.pop("pause_reason")
+                        if not room["answers"]:
+                            _enable_council(room, room["state"])
+                        self._save(room)
+                    elif not room["paused"] and rid not in self.workers:
+                        if not _tasks(room):
+                            # The process may have stopped just after saving the last sealed reply.
+                            _settle(room)
+                            self._save(room)
+                        else:
+                            self._wake(room)
                 return _view(
                     room, seat, body.get("seen") if action == "read" else None,
-                    avatars_for=avatars_for,
+                    avatars_for=avatars_for, thinking=self.speakers.get(rid),
                 ), None
             elif action == "close":
                 with self.db:

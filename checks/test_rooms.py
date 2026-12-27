@@ -4,6 +4,7 @@ import json
 import random
 import string
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -634,11 +635,12 @@ class Table(unittest.TestCase):
             bad = reply('{"note":"PRIVATE"}', 22)
             send.side_effect = [bad, bad]
             self.send(self.host, "resume")
-            paused = wait()
-            self.assertTrue(paused["paused"])
-            self.assertEqual(paused["state"]["speaker"], "C")
-            self.assertIn("补答一次", paused["pause_reason"])
-            self.assertEqual(self.api._load(self.rid)["state"], state)
+            skipped = wait()
+            self.assertFalse(skipped["paused"])
+            self.assertEqual(skipped["state"]["speaker"], "A")
+            self.assertIn("prompt", skipped)
+            self.assertEqual(skipped["state"]["log"][-1]["type"], "pass")
+            self.assertNotIn("pause_reason", skipped)
             self.assertEqual(metered, [(key, True, 22)] * 2)
             self.assertEqual(send.call_count, 2)
             first, second = [call.args[2] for call in send.call_args_list]
@@ -646,7 +648,8 @@ class Table(unittest.TestCase):
             self.assertEqual(first["reasoning"], second["reasoning"])
             self.assertEqual(first["max_tokens"], second["max_tokens"])
             self.assertIn("刚才发言格式无效", second["messages"][-1]["content"])
-            self.assertNotIn("PRIVATE", str(second) + str(paused) + str(self.send(self.guest)))
+            self.assertNotIn("PRIVATE", str(second) + str(skipped) + str(self.send(self.guest)))
+            self.api._save(room)
             send.side_effect = [bad, reply('{"发言":"你说都睡了，是怎么知道的？","怀疑":"B"}', 29)]
             self.send(self.host, "resume")
             view = wait()
@@ -659,6 +662,85 @@ class Table(unittest.TestCase):
             self.assertEqual(speech[0]["target"], "B")
             self.assertEqual(metered[2:], [(key, True, 22), (key, False, 29)])
             self.assertEqual(send.call_count, 4)
+
+    def test_mafia_host_return_resumes_legacy_speaker_and_only_public_thinking_is_visible(self):
+        self.create("mafia",6)
+        room = self.api._load(self.rid)
+        state = engine.new_state(4041)
+        state.update(phase="day_speech",remaining_speakers=["D","A"], turn=4)
+        key = "openrouter|tencent/hy4.1-flash"
+        room["models"]["D"] = key
+        room.update(phase="playing",state=state,paused=True,pause_reason="模型输出达到上限，行动不完整。")
+        self.api._save(room)
+        started,release = threading.Event(),threading.Event()
+        def reply(*args,**kwargs):
+            started.set()
+            release.wait(3)
+            return '{"speech":"等等","mind":{"remember":"PRIVATE"}}', {}
+        with patch.dict(rooms.MODELS,{key:"test"}), patch("connections.token_for",return_value=""), \
+                patch("connections.chat",side_effect=reply) as send:
+            try:
+                self.assertFalse(self.send(self.host)["paused"])
+                self.assertTrue(started.wait(1))
+                view = self.send(self.host)
+                self.assertEqual(view["thinking"], "D")
+                self.assertEqual(self.send(self.host,seen=view["stamp"]),{"unchanged":True})
+                self.assertTrue(view["state"]["autonomous"])
+                self.assertNotIn("pause_reason",view)
+                self.assertEqual(send.call_count,1)
+            finally:
+                release.set()
+            for _ in range(100):
+                view=self.send(self.host)
+                if view.get("prompt"): break
+                time.sleep(.01)
+            self.assertNotIn("thinking",view)
+            self.assertIn("listenMs",view["prompt"])
+            self.assertNotIn("PRIVATE",str(view))
+            self.assertEqual(view["state"]["turn"],5)
+            with self.api.lock:
+                saved = self.api._load(self.rid)
+                saved["listen_until"] = time.time() - .01
+                self.api._save(saved)
+            for _ in range(100):
+                if not self.api.workers: break
+                time.sleep(.01)
+            view=self.send(self.host)
+            self.assertNotIn("listenMs",view["prompt"])
+            self.assertEqual(view["state"]["speaker"],"A")
+            self.assertFalse(view["paused"])
+            self.assertEqual(send.call_count,1)
+
+    def test_mafia_restart_no_spontaneous_calls_and_private_ballot_retained(self):
+        self.create("mafia",6)
+        room = self.api._load(self.rid)
+        key = "openrouter|tencent/hy4.1-flash"
+        state = engine.new_state(4041)
+        state.update(phase="day_vote",turn=7)
+        room.update(phase="playing",state=state,paused=False,answers={"B":{"target":"C","reason":"SEALED"}})
+        room["models"].update(B=key,C=key)
+        rooms._enable_council(room,state)
+        self.api.workers.add(self.rid)
+        self.api._save(room)
+        self.api.workers.discard(self.rid)
+        with patch.dict(rooms.MODELS,{key:"test"}), patch("connections.token_for",return_value=""), \
+                patch("connections.chat",return_value=('{"target":"B"}',{})) as send:
+            self.api = rooms.Rooms(self.path,pace=0)
+            self.addCleanup(self.close_rooms,self.api)
+            self.assertFalse(self.api.workers)
+            send.assert_not_called()
+            first = self.send(self.host)
+            self.assertFalse(first["paused"])
+            self.assertNotIn("thinking",first)
+            self.assertNotIn("SEALED",str(first))
+            for _ in range(100):
+                if not self.api.workers: break
+                time.sleep(.01)
+            self.assertEqual(send.call_count,1)
+            self.assertEqual(self.api._load(self.rid)["answers"]["B"]["reason"],"SEALED")
+            self.assertEqual(self.send(self.host,seen=first["stamp"]),{"unchanged":True})
+            self.assertIn("prompt",first)
+
 
     def test_mafia_repair_boundaries(self):
         state = engine.new_state(4041)
@@ -687,7 +769,7 @@ class Table(unittest.TestCase):
                 self.assertEqual(move.get("speech"), "我再听一轮。" if success else None)
                 self.assertNotIn("PRIVATE", str(row))
 
-    def test_mafia_limit_pause_safe_replacement_and_resume(self):
+    def test_mafia_exhausted_seer_never_peeks_or_repeats_a_sealed_choice(self):
         key = "openrouter|z-ai/glm-5.3-flash"
         metered = []
         self.api.meter = lambda game, model, record: metered.append(record["usage"]["output"])
@@ -704,40 +786,33 @@ class Table(unittest.TestCase):
             room["models"]["D"] = key
             with self.api.lock:
                 self.api._save(room)
-            for _ in range(100):
-                owner = self.send(self.host)
-                if owner["paused"]:
-                    break
-                time.sleep(.01)
-            self.assertEqual(metered,[256,512])
-            self.assertIn("上限",owner["pause_reason"])
-            self.assertNotIn("glm",owner["pause_reason"])
-            self.assertNotIn("PRIVATE",json.dumps(owner))
-            self.assertNotIn("SEALED",json.dumps(owner))
-            guest = self.send(self.guest)
-            self.assertTrue(guest["paused"])
-            for field in ("models","options","pause_reason","ticket","prompt"):
-                self.assertNotIn(field,guest)
-            change = dict(seat="D",model="local",ticket=owner["ticket"])
-            with self.assertRaises(PermissionError):
-                self.send(self.guest,"model",**change)
-            with self.assertRaises(ValueError):
-                self.send(self.host,"model",**dict(change,seat="A"))
-            saved = self.api._load(self.rid)
-            self.assertNotIn("D",saved["answers"])
-            self.assertEqual(saved["answers"]["B"]["note"],"SEALED")
-            replaced = self.send(self.host,"model",**change)
-            self.assertTrue(replaced["paused"])
-            self.assertEqual(self.api._load(self.rid)["answers"],saved["answers"])
-            with self.assertRaises(ValueError):
-                self.send(self.host,"model",**change)
-            self.assertFalse(self.send(self.host,"resume")["paused"])
-            for _ in range(100):
+            for _ in range(200):
                 if not self.api.workers:
                     break
                 time.sleep(.01)
-            self.assertNotIn("models",self.send(self.host))
-            self.assertEqual(metered,[256,512])
+            owner = self.send(self.host)
+            self.assertFalse(owner["paused"])
+            self.assertIn("prompt", owner)
+            self.assertEqual(metered,[2048,4096])
+            self.assertNotIn("PRIVATE",json.dumps(owner))
+            self.assertNotIn("SEALED",json.dumps(owner))
+            guest = self.send(self.guest)
+            self.assertFalse(guest["paused"])
+            for field in ("models","options","pause_reason","ticket","prompt","thinking"):
+                self.assertNotIn(field,guest)
+            saved = self.api._load(self.rid)
+            self.assertTrue(saved["answers"]["D"]["_missed"])
+            self.assertEqual(saved["answers"]["B"]["note"],"SEALED")
+            self.assertEqual(saved["models"]["D"],key)
+            with self.assertRaises(PermissionError):
+                self.send(self.guest,"model",seat="D",model="local")
+            with self.assertRaises(ValueError):
+                self.send(self.host,"model",seat="D",model="local")
+            self.send(self.host,"act",ticket=owner["prompt"]["ticket"],choice="pass")
+            final = self.api._load(self.rid)
+            self.assertFalse(final["paused"])
+            self.assertEqual(final["state"]["seer_checks"], [])
+            self.assertEqual(metered,[2048,4096])
 
     def test_same_prompt_hidden_ballots(self):
         self.create("mafia", 6)

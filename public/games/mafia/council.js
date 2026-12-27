@@ -203,13 +203,13 @@ function stage(v,feature) {
     const p = players[s], node = table.children[i], voting = t.last_votes?.[s]
     const talking = speech?.seat === s, accused = speech?.suspect === s
     // The only public actor in a live room is the announced daytime speaker.
-    const thinking = v.people
-      ? v.playing && !action && !speech && t.phase === 'day_speech' && t.speaker === s && !v.people[s].human
-      : reveal && v.live && data.acting?.includes(s)
+    const thinking = p.alive && !talking && !action && (v.people
+      ? v.playing && t.phase === 'day_speech' && t.speaker === s && !v.people[s].human && data.thinking === s
+      : reveal && v.live && data.acting?.includes(s))
     const win = t.winner_team && t.winner_team === p.team
     const guess = !v.people && !reveal && guesses.has(s)
     const tag = node.querySelector('.role-badge')
-    node.className = ['seat-node',talking && 'speaking',accused && 'accused',!p.alive && 'dead',win && 'winner',
+    node.className = ['seat-node',talking && 'speaking',thinking && 'thinking',accused && 'accused',!p.alive && 'dead',win && 'winner',
       !speech && !action && positions[voting] && !thinking && !t.election?.includes(s) && 'voted',
       casting(s) && 'casting',struck(s) && 'struck'].filter(Boolean).join(' ')
     node.querySelector('.badge').hidden = t.sheriff !== s
@@ -219,11 +219,13 @@ function stage(v,feature) {
       const person = v.people[s]
       node.classList.toggle('mine',s===v.me)
       node.disabled = v.lobby && (!v.owner || person.human)
-      node.setAttribute('aria-label',person.name+' · '+person.position)
       if (v.lobby) tag.textContent = s===v.me ? '我' : person.reserved ? person.position : person.host ? '房主' : person.human ? person.ready ? '已准备' : '未准备' : person.position
       else if (p.role) tag.className = 'role-badge '+p.role
     }
-    node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : accused ? '被怀疑' : thinking ? '思考中'
+    const model = match.config.models[s]
+    const label = v.people ? v.people[s].position : model === 'local' ? '本地模拟' : model
+    node.setAttribute('aria-label',seatName(v,s)+' · '+label+(thinking ? ' · 思考中' : ''))
+    node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : thinking ? '思考中' : accused ? '被怀疑'
       : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : ''
     const name = portrait(s,i)
     if (talking && name) canvas.hidden = false
@@ -240,7 +242,7 @@ function stage(v,feature) {
   })
   const event = JSON.stringify([match.id,t.day,t.turn,speech,feature?.counter,action?.kind,action?.entry,action?.hit])
   animate(actors,event,(s,now) => {
-    const cue = councilCue(t,s,now,speech?.reply_to ? {...speech,suspect:speech.reply_to} : speech,v.duration)
+    const cue = councilCue(t,s,now,speech?.reply_to ? {...speech,suspect:speech.reply_to} : speech,v.duration,match.names)
     if (cue.poses) return cue
     if (speech?.seat === s && speech.mood) {
       const hurt = /懊恼|委屈|惊魂/.test(speech.mood)
@@ -250,7 +252,7 @@ function stage(v,feature) {
     }
     if (feature?.counter === s && speech) {
       cue.start = now
-      cue.impact = Math.min(.62,v.duration * .32)
+      if (!cue.addressed) cue.impact = Math.min(.62,v.duration * .32)
       cue.effect = 'hit'
       cue.power = .82
     }

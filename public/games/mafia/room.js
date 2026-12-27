@@ -135,9 +135,10 @@ function feed(r) {
     .join('')
 }
 
-function waiting({ state: st, seats }) {
+function waiting({ state: st, seats, thinking }) {
+  if (thinking) return seats[thinking].name + ' 正在思考'
   if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
-  if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 正在思考')
+  if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')
   if (st.phase === 'night') return '天黑请闭眼，等待夜间行动'
   return '等待其他玩家行动'
 }
@@ -182,6 +183,15 @@ function matchPanel(r) {
     $('room-actions').innerHTML = `<h3>${esc(st.result)}</h3>`
   } else if (!prompt) {
     $('room-actions').innerHTML = `<div class="waiting" role="status">${esc(waiting(r))}</div>`
+  } else if (prompt.listenMs != null) {
+    $('room-actions').innerHTML = '<form id="move" class="listen-window">' +
+      '<button value="skip">继续旁听</button><button class="gold" value="bid">申请接话</button></form>'
+    const form = $('move')
+    const remaining = Math.max(0, prompt.listenMs - (performance.now() - r.receivedAt))
+    form.style.setProperty('--window', remaining + 'ms')
+    setTimeout(() => {
+      if (form.isConnected) form.replaceWith('正在旁听')
+    }, remaining)
   } else {
     const choices = Object.entries(prompt.choices)
     $('room-actions').innerHTML = `<form id="move">
@@ -212,6 +222,7 @@ export function joinCouncil({ show, ...options }) {
     ...options,
     game: 'mafia',
     update(next, old, table) {
+      const receivedAt = performance.now()
       const people = table.people
       const seats = Object.keys(people)
       const map = (fn) => Object.fromEntries(seats.map((s) => [s, fn(people[s])]))
@@ -233,7 +244,7 @@ export function joinCouncil({ show, ...options }) {
       state.lineup = deck
       const last = state.log.at(-1)
       const speech =
-        last?.type === 'speech' && !last.secret && !next.paused && !state.result
+        last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking
           ? { ...last, suspect: last.target }
           : null
       const match = { id: table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human') } }
@@ -267,11 +278,11 @@ export function joinCouncil({ show, ...options }) {
         duration: Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068),
         turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt,
         playing: !lobby && !next.paused && !state.result,
-        data: { spectator:true }, calls: [],
+        data: { spectator:true, thinking:next.thinking }, calls: [],
         reveal: !!state.result,
       }, () => {
         if (lobby) return
-        matchPanel({ ...next, seats: people, choose: table.choose })
+        matchPanel({ ...next, seats: people, choose: table.choose, receivedAt })
         if (!old?.state) $('feed-list').scrollTop = $('feed-list').scrollHeight
       })
       if (lobby) {
@@ -291,12 +302,12 @@ export function joinCouncil({ show, ...options }) {
   $('room-actions').onsubmit = async (e) => {
     e.preventDefault()
     const form = e.target
-    const button = form.querySelector('button')
-    if (button.disabled) return
-    button.disabled = true
+    const buttons = form.querySelectorAll('button')
+    if (buttons[0].disabled) return
+    buttons.forEach(button => button.disabled = true)
     const fields = new FormData(form)
-    await room.act(fields.get('choice') || '', fields.get('text') || '')
-    button.disabled = false
+    await room.act(e.submitter?.value || fields.get('choice') || '', fields.get('text') || '')
+    buttons.forEach(button => button.disabled = false)
   }
   return room
 }

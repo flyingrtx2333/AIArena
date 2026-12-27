@@ -96,6 +96,13 @@ body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line
 #move input:is(:checked,:focus-visible)+span { color:var(--gold); border-color:var(--gold); background:#ecbf7222 }
 #move input[type=text] { border:1px solid #ffffff24; color:white; border-radius:8px; background:#ffffff08; min-width:0; padding:6px 8px; font-size:16px }
 #move button { min-height:36px; border-radius:8px }
+#move.listen-window { grid-template-columns:1fr 1fr }
+#move.listen-window::after {
+  content:""; grid-column:1/-1; height:2px; background:var(--gold); transform-origin:left;
+  animation:listen-countdown var(--window) linear forwards;
+}
+@keyframes listen-countdown { to { transform:scaleX(0) } }
+@media(prefers-reduced-motion:reduce) { #move.listen-window::after { animation-timing-function:steps(6) } }
 #move small { overflow-wrap:anywhere }
 @media(max-width:1030px) {
   .top nav button#btn-rooms span { display:inline; white-space:nowrap }

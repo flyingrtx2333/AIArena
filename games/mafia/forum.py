@@ -14,7 +14,9 @@ def floor(state):
     if current is not None:
         return current
     order = list(ai.speech_order(state))
-    return {"base": order, "queue": [], "remaining": len(order), "used": {}, "audience": order.copy()}
+    # On migration a partial speaking order omits people who already spoke.
+    audience = state.get("pk") or state.get("election") or e.alive_seats(state)
+    return {"base": order, "queue": [], "remaining": len(order), "used": {}, "audience": list(audience)}
 
 
 def next_speaker(state):
@@ -82,7 +84,7 @@ def _hear(state, answers):
     f = brain["floor"] = floor(state)
     # A later observation supersedes an earlier bid. A reserved continuation
     # always gets a chance to revise or pass when the player regains the floor.
-    queue = [q for q in f["queue"] if q[1] == "resume" or q[0] not in answers
+    queue = [q for q in f["queue"] if q[1] == "resume" or q[0] not in answers or answers[q[0]].get("_missed")
              or answers[q[0]].get("request")]
     queued = {s for s, _ in queue}
     order = f["audience"]
@@ -119,7 +121,7 @@ def _speak(state, answers):
     if move.get("reply_to"):
         tags.update(reply_to=move["reply_to"])
     if not text:
-        e._append_log(state, "pass", "放弃发言", seat=s)
+        e._append_log(state, "pass", "未收到发言，本轮跳过" if move.get("_missed") else "放弃发言", seat=s)
         state["log"][-1].update(tags)
         _finish_floor(state)
         return
