@@ -73,6 +73,25 @@ def stage(path):
     return obj
 
 
+def thumbnail(cover):
+    """Create the optional list image beside a staged, content-addressed WebP."""
+    target = cover.with_suffix(".thumb.webp")
+    if target.is_file():
+        return
+    width = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width",
+        "-of", "csv=p=0", str(cover),
+    ])
+    if int(width) <= 640:
+        return
+    with tempfile.TemporaryDirectory(dir=cover.parent) as work:
+        small = Path(work) / "thumb.webp"
+        subprocess.run(["cwebp", "-quiet", "-resize", "640", "360", "-q", "84",
+                        str(cover), "-o", str(small)], check=True)
+        if 0 < small.stat().st_size < cover.stat().st_size:
+            small.replace(target)
+
+
 def publish(args):
     slug = args.id
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
@@ -88,6 +107,7 @@ def publish(args):
                             str(args.cover.resolve()), "-o", str(picture)], check=True)
         video = stage(args.video)
         cover = stage(picture)
+        thumbnail(ROOT / "runs/highlights/preview" / cover)
         entry = dict(id=slug, game=args.game, episode=args.episode, title=args.title,
                      duration=duration, chapters=chapters, src=video, cover=cover)
         if vertical:
@@ -135,8 +155,16 @@ def publish(args):
     print(f"Published {args.episode} {args.title}.")
 
 
+def backfill_thumbnails():
+    for entry in json.loads(CATALOG.read_text()):
+        name = entry["cover"]
+        if re.fullmatch(r"[a-f0-9]{20}\.webp", name) and not entry.get("hidden"):
+            thumbnail(ROOT / "runs/highlights/preview" / name)
+
+
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__,
+                                epilog="Run with --thumbnails alone to build missing list images.")
     p.add_argument("--game", default="俄罗斯方块")
     for name in ("id", "episode", "title"):
         p.add_argument("--" + name, required=True)
@@ -144,6 +172,9 @@ if __name__ == "__main__":
     p.add_argument("--cover", type=Path, required=True)
     p.add_argument("--stage", action="store_true", help="Verify and store local files only, without listing")
     try:
-        publish(p.parse_args())
+        if sys.argv[1:] == ["--thumbnails"]:
+            backfill_thumbnails()
+        else:
+            publish(p.parse_args())
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         sys.exit(f"Publish stopped before activation: {exc}")

@@ -106,6 +106,10 @@ async function run() {
     await island.click()
     await page.waitForSelector('.racer')
     assert.equal(await page.locator('.racer').count(), 4)
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some(
+      r => r.name.includes('/bubble/cast/compact/') && r.decodedBodySize > 0))
+    assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').some(
+      r => /\/bubble\/cast\/[\w-]+\.webp$/.test(r.name))), false)
     await checkCast(page, capture)
     await page.click('#btn-new')
     await page.selectOption('#nm-count','2')

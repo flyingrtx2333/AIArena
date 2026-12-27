@@ -229,6 +229,10 @@ async function checkDuel(page) {
       assert.match(file, /^[a-f0-9]{20}\.(webp|mp4)$/)
       fs.symlinkSync(path.resolve(source, file), path.join(media, file))
     }
+    const thumbnail = film.cover.replace(/\.webp$/, '.thumb.webp')
+    if (fs.existsSync(path.resolve(source, thumbnail))) {
+      fs.symlinkSync(path.resolve(source, thumbnail), path.join(media, thumbnail))
+    }
   }
   const proc = cp.spawn(process.env.PYTHON || 'python3', ['server.py'], {
     env: {
@@ -587,7 +591,7 @@ async function checkDuel(page) {
       for (let i = 0; i < Math.floor(index / 2); i++) await guest.click('#episodes-pages button:last-child')
       const episode = episodes.nth(index % 2)
       assert.equal(await episode.getAttribute('href'), '/watch/' + film.id)
-      assert.equal(await episode.locator('img').getAttribute('src'), cover)
+      assert.equal(await episode.locator('img').getAttribute('src'), film.thumbnail || cover)
       await episode.click()
       await guest.waitForURL(origin + '/watch/' + film.id)
       await guest.waitForFunction(() => document.querySelector('video').currentTime > 0)

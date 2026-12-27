@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from games import sqlite_token_totals
@@ -21,10 +22,20 @@ MOVIES = {
 }
 
 
+@lru_cache(maxsize=2)
+def _read_catalog(path, version):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def published_films():
-    # Read an atomically replaced catalog so publishing never restarts the games.
+    # Recheck on every request, including video ranges. A publish or unlist
+    # atomically replaces the catalog and must invalidate all derived URLs.
+    stat = CATALOG.stat()
+    entries = _read_catalog(CATALOG, (stat.st_ino, stat.st_mtime_ns, stat.st_size))
     films = []
-    for film in json.loads(CATALOG.read_text(encoding="utf-8")):
+    for entry in entries:
+        film = entry.copy()
+        film.pop("thumbnail", None)
         if film.get("hidden"):
             continue
         slug = film["id"]
@@ -50,6 +61,8 @@ def lobby_films():
         slug = film["id"]
         # A poster can be replaced independently of the video at the same slug.
         version = "" if LOCAL else "?v=" + film["cover"].removesuffix(".webp")
+        if not LOCAL and (ASSETS / film["cover"]).with_suffix(".thumb.webp").is_file():
+            film["thumbnail"] = f"/highlights/{slug}.thumb.webp{version}"
         film.update(src=f"/media/{slug}.mp4", cover=f"/highlights/{slug}.webp{version}")
     return films
 
@@ -73,6 +86,10 @@ def asset_path(path):
             return ASSETS / film["src"]
         if path == f"/highlights/{film['id']}.webp":
             return ASSETS / film["cover"]
+        if path == f"/highlights/{film['id']}.thumb.webp":
+            cover = ASSETS / film["cover"]
+            thumb = cover.with_suffix(".thumb.webp")
+            return thumb if thumb.is_file() else cover
     return None
 
 

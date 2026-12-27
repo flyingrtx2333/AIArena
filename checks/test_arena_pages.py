@@ -282,7 +282,9 @@ class ArenaPages(unittest.TestCase):
         html = self.page("/en/games/tank?turn=3&match=6&replay&paused=1")
         self.assertIn("Tank Arena #6 Replay", html)
         self.assertIn('href="/games/tank?match=6&amp;replay"', html)
-        self.assertNotIn("turn=3", html)
+        # Only the data preload uses the cursor. Language and canonical URLs stay stable.
+        self.assertEqual(html.count("turn=3"), 1)
+        self.assertIn('href="/api/games/tank/frame?id=6&amp;turn=3&amp;rail=1"', html)
         self.assertNotIn("<img onerror", html)
         self.assertIn("&lt;img onerror", html)
         self.assertNotIn("<img onerror", self.page("/"))

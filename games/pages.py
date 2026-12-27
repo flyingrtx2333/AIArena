@@ -340,7 +340,7 @@ def _watch(template, film, films, lang, discussion):
         minutes, seconds = divmod(int(row["duration"]), 60)
         recommendations.append(
             f'<a href="{LANGUAGES[lang]}/watch/{row["id"]}">'
-            f'<span class="thumb"><img src="{escape(row["cover"])}" alt="" width="320" height="180" loading="lazy" fetchpriority="low">'
+            f'<span class="thumb"><img src="{escape(row.get("thumbnail") or row["cover"])}" alt="" width="320" height="180" loading="lazy" fetchpriority="low">'
             f'<time>{minutes:02}:{seconds:02}</time></span>'
             f'<span><b>{escape(_film_text(row["title"], english))}</b>'
             f'<small>{escape(_film_text(row.get("game", "俄罗斯方块"), english))} · '
@@ -365,7 +365,25 @@ def history_content(lang, query, fetch, *, fragment=False):
                           LANGUAGES[lang], fetch, fragment=fragment)
 
 
-def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False,
+def _replay_reads(game, match, params, spectator):
+    """Mirror the first reads of a published replay, without speculating on private games."""
+    turns = params.get("turn", ["0"])
+    if (len(turns) != 1 or not re.fullmatch(r"[0-9]{1,9}", turns[0])
+            or {"room", "play", "demo"}.intersection(params)):
+        return []
+    mid, last, turn = match["id"], match["turns"], int(turns[0])
+    if turn > last:
+        return []
+    rail = "&amp;rail=1" if turn and spectator and game in ("tetris", "tank") else ""
+    paths = [f"frame?id={mid}&amp;turn={turn}{rail}"]
+    if game == "starorbit":
+        paths.append(f"timeline?id={mid}")
+    elif game == "mafia" and turn != last:
+        paths.append(f"timeline?id={mid}&amp;turn={last}")
+    return paths
+
+
+def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False, spectator=True,
            films=None, guest=None, discussion=None):
     """Localize trusted static templates before adding any match-derived text."""
     english = lang == "en"
@@ -435,18 +453,12 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             endpoints.append("map")
         elif game == "sanguo":
             endpoints.append("rules")
-        if game == "starorbit" and match and not save_data:
-            endpoints.append(f'timeline?id={match["id"]}')
-            if "turn" not in params:
-                endpoints.append(f'frame?id={match["id"]}&amp;turn=0')
+        if match and not save_data:
+            endpoints.extend(_replay_reads(game, match, params, spectator))
         hints += "".join(f'<link rel="preload" as="fetch" crossorigin href="{api}/{path}">' for path in endpoints)
         if game in ("tetris", "tank", "mafia") and not save_data and not {"room", "play"}.intersection(params):
             players = ()
             if match:
-                # Deep links choose their own cursor in replay.js. Keep the cursor out of HTML.
-                if "turn" not in params:
-                    hints += (f'<link rel="preload" as="fetch" crossorigin '
-                              f'href="/api{route}/frame?id={match["id"]}&amp;turn=0">')
                 players = match["players"]
             elif active and route != "/games/mafia" and not {"match", "replay", "demo", "new"}.intersection(params):
                 players = active(route.split("/")[-1])
@@ -489,7 +501,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         if rows:
             preview["recent"] = rows
         covers = "".join(
-            f'<link rel="preload" as="image" fetchpriority="low" href="{film["cover"]}">'
+            f'<link rel="preload" as="image" fetchpriority="low" href="{escape(film.get("thumbnail") or film["cover"])}">'
             for film in preview["films"][:1] if not save_data
         )
         payload = json.dumps(preview, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")

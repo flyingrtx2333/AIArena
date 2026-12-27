@@ -134,7 +134,9 @@ rtk proxy .venv/bin/python -B -c 'import sys, pathlib; sys.path.insert(0, "tools
 
 ### 官网精彩集锦
 
-在运行官网的 Mac mini 项目根目录使用 [publish.py](../tools/tetris-reel/publish.py)。依赖项目 Python 环境、ffprobe 和 cwebp。片源为 H.264 + AAC 的 `.mp4`，横竖均可。首章从 0 秒开始，后续起点严格递增且小于片长，各章有标题。对阵可写成 `ROUND 01  选手甲 VS 选手乙`，剧情章节直接用事件名。封面用 16:9 的 PNG、JPEG 或 WebP，PNG 和 JPEG 自动转为 640×360 WebP。
+在 Mac mini 源站的项目根目录使用 [publish.py](../tools/tetris-reel/publish.py)。yunyou 负责公网入口，片源、封面和清单仍由源站管理。依赖项目 Python 环境、ffprobe 和 cwebp。片源为 H.264 + AAC 的 `.mp4`，横竖均可。首章从 0 秒开始，后续起点严格递增且小于片长，各章有标题。对阵可写成 `ROUND 01  选手甲 VS 选手乙`，剧情章节直接用事件名。封面用 16:9 的 PNG、JPEG 或 WebP，PNG 和 JPEG 自动转为 640×360 WebP。
+
+上传宽于 640 像素的 WebP 时，脚本保留原封面，并在缩小后文件更小时为首页和推荐列表生成同名 `.thumb.webp`。可在源站运行 `rtk proxy .venv/bin/python tools/tetris-reel/publish.py --thumbnails` 补齐已上架视频的缩略图。此命令只补图，不改清单、播放链接或原始素材。缺少缩略图时列表沿用原封面。
 
 1. 查[在用清单](../public/highlights/catalog.json)，确认本期 ID、上架状态及原素材。新 ID 用小写字母、数字和短横线。明确填写游戏名，脚本缺省值是俄罗斯方块。
 2. 下例只导入待发布素材。将变量设为本期真实值。`--stage` 会写入素材库和该 ID 的待发布记录，**不会上架**。只想验文件时用上节的 `probe`。

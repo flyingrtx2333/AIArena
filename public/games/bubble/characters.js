@@ -34,10 +34,22 @@ export function practiceCast(id) {
 }
 
 const sheets = new Map()
+// Reference poses 0, 6 and 13 determine the heights of the three action sheets.
+const compactHeight = Math.min(...Object.values(cast).flatMap(({ frames }) =>
+  [0, 6, 13].map(index => frames[index][3] / 2)))
+const portraitScale = .87
+const largePortrait = 160
+let compact
+export function sizePawns(pixels, seatPixels) {
+  // The seat portraits and board share sheets. Choose once before starting either.
+  compact = pixels <= compactHeight && seatPixels * portraitScale < largePortrait
+}
+
 function loadSheet(name) {
   if (!sheets.has(name)) {
     const image = new Image()
-    const sheet = { name, image, scale: matchMedia('(width < 900px)').matches ? .5 : 1 }
+    const small = compact ?? matchMedia('(width < 900px)').matches
+    const sheet = { name, image, scale: small ? .5 : 1 }
     async function decode() {
       if (sheet.scale < 1) {
         image.src = new URL('./cast/compact/' + name + '.webp', import.meta.url)
@@ -99,6 +111,8 @@ export function drawActor(c, id, seat, x, feet, size, { index, flip, lift = 0 })
     sprite(c, seat, x, feet - size * .48, size)
     return
   }
+  // Upgrade visible poses after a window resize, keeping the old pixels until decode.
+  if (compact === false && sheet.scale < 1 && !sheet.full) fullSize(sheet)
   const [sx, sy, sw, sh] = actor.frames[index]
   const scale = size / actor.frames[index >= 12 ? 13 : index >= 6 ? 6 : 0][3]
   const width = sw * scale, height = sh * scale
@@ -134,10 +148,11 @@ export function portrait(canvas, id, seat, motion) {
   const c = canvas.getContext('2d')
   const size = canvas.width
   c.clearRect(0, 0, size, size)
-  const sheet = drawActor(c, id, seat, size / 2, size * .98, size * .87, motion)
+  const sheet = drawActor(c, id, seat, size / 2, size * .98, size * portraitScale, motion)
   const prior = pending.get(canvas)
   if (prior && prior.sheet !== sheet) pending.delete(canvas)
-  if (sheet?.scale !== .5 || sheet.fullFailed || size < 320 || canvas.clientWidth * devicePixelRatio < 160) return
+  if (sheet?.scale !== .5 || sheet.fullFailed || size < 320 || canvas.classList.contains('actor') ||
+      canvas.clientWidth * devicePixelRatio < largePortrait) return
   // The winner may be painted only once. Redraw the latest pose when ready,
   // without queueing callbacks per frame or reviving a previous character.
   if (prior?.sheet === sheet) {

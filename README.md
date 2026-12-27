@@ -290,10 +290,29 @@ python3 server.py
 - `ORBIT_EDGE_FILE` 指向项目外的独立密钥文件，权限为 `0600`，首次启动自动生成。云端 HTTPS 代理须覆盖客户端的 `X-Arena-Edge` 请求头，填入该文件的值，保留原始 Origin 并将 Host 固定为公开域名。使用加密隧道，勿将站主密码或 FRP 认证令牌用作转发密钥。
 - 站长头像固定裁剪为 160 × 160 的 RGBA 像素，Base64 编码后连同资料约 133 KiB。在 Nginx 中仅为 `location = /api/member/owner-profile` 设置 `client_max_body_size 140k;`，沿用现有转发、鉴权头与限速，其他接口保留 8 KiB 上限。上线时用未登录请求向该路径 POST 约 134 KiB 的 JSON，应收到应用的 403，若收到 413 请检查反向代理的请求体上限。
 - 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理或格斗教练接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
-- 公网和本地共用 Mac mini 上的 `public/` 前端与游戏服务。公网经 HTTPS 和 FRP 转发，同域名提供页面、接口、素材和视频。集锦媒体文件存放在 `runs/highlights/preview/`。离线预览前两期可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定视频，线上服务请留空。
+
+### 当前公网部署与缓存
+
+- [在线大厅](https://arena.flyingrtx.com/) 的 HTTPS 入口在 **yunyou**。Nginx 处理 HTTP/2、限流和公开静态缓存，未命中的请求经私网 FRP 转到 Mac mini。游戏进程、账号、存档和集锦原件仍在 Mac mini。备份和发布素材在源站进行，调整反向代理在 yunyou 进行。
+- 集锦媒体存放在 `runs/highlights/preview/`。首页和推荐列表优先加载 640 × 360 缩略图，播放页沿用原封面。旧片可按[制作手册](docs/game-video-workflow.md#官网精彩集锦)批量补图。仅离线预览前两期时使用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2`。
 - 首次部署可运行 `npm ci --prefix tools/web`。配置了 `ORBIT_EDGE_PORT` 时，启动服务会从 `public/` 在内存中合并脚本和样式，按内容生成地址并缓存一年。源码改动后，页面请求会触发后台刷新，保留上一版供已打开的页面使用。未安装打包依赖时自动使用源文件。可用 `ORBIT_PACK=1` 在本地测试，或用 `ORBIT_PACK=0` 关闭。
-- 原始脚本、样式和角色配置缓存 30 秒，图片、音效缓存 1 小时，到期可用 ETag 校验。原服务器的 Nginx 为公开静态资源单独限流（每 IP 每秒 100 次，突发 260 次），只缓存带有 `X-Arena-Asset: 1` 标记的公开文件，容量上限 96 MiB。页面、接口、自定义头像、集锦和私人房间数据都不进入这层缓存。
+- 原始脚本、样式和角色配置缓存 30 秒，图片、音效缓存 1 小时，到期可用 ETag 校验。yunyou 的 Nginx 静态缓存上限为 256 MiB，连续 7 天未访问的文件会被清理。保留期限不会延长文件的有效期。静态资源独立限流，每 IP 每秒 100 次，允许突发 260 次。
+- 共享缓存只收录源站标记 `X-Arena-Asset: 1` 的公开文件。带 Cookie 的请求可以读取已缓存的公开文件，但响应不写入共享缓存。查询参数、Authorization、Range 和强制刷新会绕过缓存。HTML、API、自定义头像、集锦媒体和私人房间数据始终回源。
 - 账号、房间和战报的小头像位于 `public/games/tetris/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/games/tetris/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
+
+### 访问速度排查
+
+先测访客到公网入口，再在入口机测回源，最后在 Mac mini 测应用本身。使用相同路径，取多次中位数。下面的时间单位为秒，TLS 和首字节均从请求开始计时。
+
+```sh
+curl -fsS --compressed -o /dev/null -w 'TCP %{time_connect}  TLS %{time_appconnect}  TTFB %{time_starttransfer}  total %{time_total}\n' https://arena.flyingrtx.com/
+# 在 yunyou 上保留实际域名与 TLS，跳过访客到入口的公网链路
+curl -fsS --compressed --resolve arena.flyingrtx.com:443:127.0.0.1 -o /dev/null -w 'TTFB %{time_starttransfer}\n' https://arena.flyingrtx.com/
+# 在源站执行
+curl -fsS --compressed -o /dev/null -w 'TTFB %{time_starttransfer}\n' http://127.0.0.1:8770/
+```
+
+用浏览器网络面板核对实际体验。首次访问和再次打开分开测，保留正常缓存策略。查看 `/_assets/` 的 `X-Arena-Cache`，`HIT` 表示入口直接返回，`REVALIDATED` 表示源站验证后复用。检查公开回放时，以指定回合出现为准，确认同一帧只请求一次。
 
 ## 星海博弈 · 本地推理与进阶说明
 

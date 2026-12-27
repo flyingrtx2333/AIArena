@@ -102,6 +102,31 @@ class Gallery(unittest.TestCase):
                 with patch.object(gallery, "CATALOG", catalog):
                     self.assertEqual(gallery.published_films(), [])
 
+    def test_list_image_and_catalog_invalidation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / "catalog.json"
+            cover = "a" * 20 + ".webp"
+            film = dict(id="test-1", src="b" * 20 + ".mp4", cover=cover)
+            catalog.write_text(json.dumps([film]))
+            thumb = (root / cover).with_suffix(".thumb.webp")
+            path = "/highlights/test-1.thumb.webp"
+            with patch.multiple(gallery, CATALOG=catalog, ASSETS=root, LOCAL=False):
+                self.assertNotIn("thumbnail", gallery.lobby_films()[0])
+                thumb.write_bytes(b"small")
+                row = gallery.lobby_films()[0]
+                self.assertEqual(row["thumbnail"], path + "?v=" + "a" * 20)
+                self.assertEqual(gallery.asset_path(path), thumb)
+                self.assertEqual(gallery.asset_path("/highlights/test-1.webp"), root / cover)
+                self.assertEqual(gallery.published_films(), [film])
+                thumb.unlink()
+                self.assertEqual(gallery.asset_path(path), root / cover)
+                replacement = root / "next.json"
+                replacement.write_text(json.dumps([dict(film, hidden=True)]))
+                replacement.replace(catalog)
+                self.assertIsNone(gallery.asset_path(path))
+                self.assertEqual(gallery.lobby_films(), [])
+
     def test_recent(self):
         def match(i, done=True, demo=False):
             return {

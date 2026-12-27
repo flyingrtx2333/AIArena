@@ -162,12 +162,16 @@ export function turnMotion(frame, prev, seat, progress, t, danger) {
   return { ...motion, travel: r * r * (3 - 2 * r) }
 }
 
+const pawnSize = 1.19
+const cellSize = (w, h) => Math.min(w / (W + 1.16), h / (H + 1.02))
+export const pawnHeight = (w, h) => cellSize(w, h) * pawnSize
+
 export function paint(c, w, h, frame, prev, t, progress, hints = true, playing = false, hero = false, available = w, team = defaults) {
   const st = frame.state
   const motions = {}
   c.save()
   sea(c, w, h, t)
-  const unit = hero ? Math.min(w / 8.45, h / 3.55) : Math.min(available / (W + 1.16), h / (H + 1.02))
+  const unit = hero ? Math.min(w / 8.45, h / 3.55) : cellSize(available, h)
   c.translate(w / 2, h / 2)
   c.scale(unit, unit)
   if (hero) c.rotate(-.105 + .018 * Math.sin(t * .6))
@@ -229,7 +233,7 @@ export function paint(c, w, h, frame, prev, t, progress, hints = true, playing =
       ring(c, a, b, .53, 'white', .032, 3.4, 5.3)
     }
     const onBomb = ease === 1 && st.bombs.find(bomb => bomb.pos === p.pos)
-    const size = hero ? 1.93 : onBomb ? .98 : 1.19
+    const size = hero ? 1.93 : onBomb ? .98 : pawnSize
     const feet = b + (hero ? .75 : onBomb ? .07 : .36)
     drawActor(c, team[seat], seat, a, feet, size, motion)
     if (onBomb) {

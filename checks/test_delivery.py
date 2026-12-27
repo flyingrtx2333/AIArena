@@ -85,6 +85,30 @@ class Hints(unittest.TestCase):
             self.assertNotIn("frame?id=", page)
         self.assertNotIn("/actors/openai.webp", self.render(active=active, save_data=True))
 
+    def test_public_replay_cursor(self):
+        query = "match=7&replay&turn=4&paused=1"
+        self.assertIn('frame?id=7&amp;turn=4&amp;rail=1"', self.render(query))
+        self.assertIn('frame?id=7&amp;turn=4"', self.render(query, spectator=False))
+        for extra in ("&room=x", "&play", "&demo=1", "&turn=1"):
+            self.assertNotIn("frame?id=", self.render(query + extra))
+        for turn in ("-1", "4.5", "12", "0%22", "9" * 50):
+            self.assertNotIn("frame?id=", self.render(f"match=7&replay&turn={turn}"))
+        self.assertNotIn("frame?id=", self.render(query, save_data=True))
+        for game in pages.PUBLIC_GAMES:
+            def render(turn):
+                return pages.render("zh-CN", "/games/" + game, f"match=7&replay&turn={turn}",
+                                    lambda *a, **kw: [dict(game=game, id=7, created=42, turns=11,
+                                                            players=["local", "local"])]).decode()
+            html = render(4)
+            self.assertEqual(html.count("/frame?id=7&amp;turn=4"), 1, game)
+            if game == "mafia":
+                self.assertIn("/timeline?id=7&amp;turn=11", html)
+                self.assertNotIn("/timeline?", render(11))
+            elif game == "starorbit":
+                self.assertIn('href="/api/timeline?id=7"', html)
+            else:
+                self.assertNotIn("/timeline?", html)
+
     def test_initial_requests(self):
         for game in pages.PUBLIC_GAMES:
             route = "/games/" + game

@@ -2,8 +2,8 @@ import { gameReady, gameFailed, waitForFrame, matchPoll, activityLog } from '/sh
 import { speakerText } from '/shared/model-names.js'
 import { colors, sprite } from './art.js'
 import { bot, create, depth, possible, step } from './practice.js'
-import { paint } from './stage.js'
-import { cast, characterFor, defaults, loadActor, pose, portrait, practiceCast } from './characters.js'
+import { paint, pawnHeight } from './stage.js'
+import { cast, characterFor, defaults, loadActor, pose, portrait, practiceCast, sizePawns } from './characters.js'
 import { createDressingRoom } from './dressing-room.js'
 import { createProvidersModal, createModelPicker, describeModel, shortModelName, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
@@ -83,6 +83,8 @@ function resize() {
   const sidebars = $('seats').clientHeight === board.clientHeight
   const touchSides = $('pads').offsetHeight && getComputedStyle($('pads')).position === 'absolute'
   playWidth = touchSides ? board.clientWidth - 246 : sidebars ? board.clientWidth * .636 : board.clientWidth
+  const seatWidth = $('seats').querySelector('.actor')?.clientWidth || 0
+  sizePawns(pawnHeight(playWidth, board.clientHeight) * scale, seatWidth * scale)
   board.width = Math.round(board.clientWidth * scale)
   board.height = Math.round(board.clientHeight * scale)
   ctx.setTransform(scale, 0, 0, scale, 0, 0)
@@ -167,6 +169,7 @@ function racers() {
       '<i></i></span><span title="容量">' + icon('capacity') + '<i></i></span><span title="护盾">' + icon('shield') +
       '<i></i></span></div><em></em></button>').join('')
     icons($('seats'))
+    resize()
   }
   for (const button of $('seats').children) {
     const s = button.dataset.seat, p = st.players[s]

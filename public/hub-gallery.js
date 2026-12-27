@@ -75,7 +75,7 @@ function movies(films) {
   byId('highlights').removeAttribute('aria-busy')
   for (const film of films) {
     const { duration } = film
-    const cover = filmCover(film)
+    const cover = film.thumbnail || filmCover(film)
     const game = t(film.game || '俄罗斯方块')
     const title = t(film.title)
     const episode = t(film.episode)

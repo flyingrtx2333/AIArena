@@ -1069,7 +1069,8 @@ class HTTP(BaseHTTPRequestHandler):
                 )
             return self.send(
                 arena_pages.render(*page, url.query, page_matches, delivery=bundles,
-                                   active=active_cast, save_data=self.headers.get("Save-Data") == "on"),
+                                   active=active_cast, save_data=self.headers.get("Save-Data") == "on",
+                                   spectator=role != "owner"),
                 mime="text/html; charset=utf-8", compress=True, snapshot=page[1] == "/",
             )
         if path.suffix == ".mp4":
