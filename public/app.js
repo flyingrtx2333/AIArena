@@ -5,7 +5,7 @@ import { speakerText } from './shared/model-names.js'
 import { reasoningNote } from './shared/thinking.js'
 import { routingControls, limitButton, editLimits } from './shared/router-settings.js'
 import { localPath } from './shared/locale.js'
-import { replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
+import { readStatus, replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from './shared/speed-menu.js'
 import { campaignAt, headline, countryTitle } from './director.js'
 import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
@@ -301,7 +301,7 @@ async function sync(target) {
   if (syncing) return
   syncing = true
   try {
-    const data = viewing(await request('status'))
+    const data = viewing(await readStatus(() => request('status')))
     document.body.classList.toggle('spectator', data.spectator)
     const desired = target || (status?.id !== data.id ? data.id : mid)
     const m = data.matches.find((x) => x.id === desired)

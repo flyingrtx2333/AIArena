@@ -1,7 +1,7 @@
 import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
-import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { readStatus, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits } from '/shared/portraits.js'
 import { t } from '/shared/locale.js'
@@ -788,7 +788,7 @@ async function readMatch() {
   try {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
-    statusData = viewing(await apiGet('/api/games/tank/status'))
+    statusData = viewing(await readStatus(() => apiGet('/api/games/tank/status')))
     if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
     providerModal.setProfiles(statusData.profiles)
     if (statusData.id !== prevId) {

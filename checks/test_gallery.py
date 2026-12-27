@@ -19,11 +19,28 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import owner
-from games import gallery, usage_audit
+from games import gallery, live, usage_audit
 from games.match_listing import MatchListing
 
 
 class Gallery(unittest.TestCase):
+    def test_live_feed_shares_a_snapshot_and_stops_after_pause(self):
+        reads = []
+
+        def read():
+            reads.append(1)
+            return {"running": len(reads) == 1, "busy": False}
+
+        feed = live.Feed(read, .2)
+        with patch("games.live.time.monotonic", return_value=100) as clock:
+            snapshots = [feed.current() for _ in range(12)]
+            self.assertEqual(len(reads), 1)
+            self.assertEqual(len(set(snapshots)), 1)
+            self.assertTrue(snapshots[0][1])
+            clock.return_value += .21
+            self.assertFalse(feed.current()[1])
+            self.assertEqual(len(reads), 2)
+
     def test_status_listing_reuses_only_committed_game_data(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "games.db"
@@ -389,6 +406,30 @@ class ViewerHTTP(unittest.TestCase):
         self.assertNotIn(b'id="guest-navigation"', self.request("/rooms", cookie=cookie)[2])
         self.assertIsNotNone(json.loads(self.request("/api/hub/summary", cookie=cookie)[2])["account"])
         self.assertIsNone(json.loads(self.request("/api/hub/summary")[2])["account"])
+
+    def test_live_feed_only_exposes_guest_status(self):
+        self.start("arena.example")
+        accept = {"Accept": "text/event-stream", "Accept-Encoding": "gzip"}
+        for game in ("starorbit", "mafia", "junqi", "bubble"):
+            url = "/api/live?game=" + game
+            status = "/api/status" if game == "starorbit" else "/api/games/" + game + "/status"
+            code, headers, data = self.request(url, headers=accept)
+            self.assertEqual(code, 200)
+            self.assertIn("no-store", headers["Cache-Control"])
+            self.assertEqual(headers["X-Accel-Buffering"], "no")
+            # Paused games publish the final snapshot and release the handler.
+            message = gzip.decompress(data)
+            self.assertTrue(message.startswith(b"event: done\ndata: "))
+            snapshot = json.loads(message.split(b"data: ", 1)[1])
+            self.assertEqual(snapshot, json.loads(self.request(status)[2]))
+            self.assertNotIn("liveFeed", snapshot)
+            self.assertEqual(snapshot["profiles"], {})
+            self.assertEqual(snapshot["streams"], {})
+        self.assertEqual(self.request("/api/live?game=oops", headers=accept)[0], 404)
+        self.assertEqual(self.request(url)[0], 406)
+        self.assertEqual(self.request(url, headers={**accept, "Origin": "https://other.test"})[0], 403)
+        self.assertEqual(self.request(url, headers=accept, cookie="__Host-arena_room_x=test")[0], 403)
+        self.assertEqual(self.request(url, headers=accept, cookie=self.provision())[0], 403)
 
     def test_private_highlights(self):
         self.start("arena.example", catalog=True)

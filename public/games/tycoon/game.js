@@ -16,7 +16,7 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { readStatus, createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = (id) => document.getElementById(id)
@@ -474,7 +474,7 @@ async function seek(turn, animate = false) {
 }
 async function sync(enter = false) {
   const v = version
-  const data = await api('status')
+  const data = await readStatus(() => api('status'))
   if (v !== version) return
   status = viewing(data)
   providers.setProfiles(status.profiles)

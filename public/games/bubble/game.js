@@ -8,7 +8,7 @@ import { createDressingRoom } from './dressing-room.js'
 import { createProvidersModal, createModelPicker, describeModel, shortModelName, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { readStatus, createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = id => document.getElementById(id)
@@ -297,7 +297,7 @@ function play() {
 async function sync() {
   if (practice()) return
   const token = ++request
-  const data = await api('status')
+  const data = await readStatus(() => api('status'))
   if (token !== request || practice()) return
   status = viewing(data)
   const changed = status.id !== current?.id

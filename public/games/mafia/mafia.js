@@ -1,7 +1,7 @@
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { roomPlayers } from '/shared/room-players.js'
 import { joinCouncil, councilPlayers } from './room.js'
-import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { readStatus, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits, reduced } from '/shared/portraits.js'
 import { councilSeconds } from '../tetris/actors/pacing.js'
@@ -353,7 +353,7 @@ async function refresh() {
   clearTimeout(pollTimer)
   const token = ++version
   try {
-    const res = await request('status')
+    const res = await readStatus(() => request('status'))
     if (version !== token) return
     const next = viewing(res)
     if (next.running || next.busy || (replayId != null && !replayPaused)) fx.warm()

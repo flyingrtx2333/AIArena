@@ -4,7 +4,7 @@ import { localPath } from '/shared/locale.js'
 import { createProvidersModal, createModelPicker, describeModel, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { viewing, replayId, replayPaused, replayTurn } from '/shared/replay.js'
+import { readStatus, viewing, replayId, replayPaused, replayTurn } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { colors, identity, portrait, textFor, wardrobe } from './cast.js'
 import { arena, highlight, character, draw, panel, reduced, resizeMap } from './world.js'
@@ -293,7 +293,7 @@ async function exhibition(seed, turn = 0) {
 
 async function sync(enter = false) {
   const v = version
-  const data = await api('status')
+  const data = await readStatus(() => api('status'))
   if (v !== version) return
   status = viewing(data)
   providers.setProfiles(status.profiles)

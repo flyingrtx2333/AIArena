@@ -25,6 +25,7 @@ from brain import PHASES, open_round, turn
 from founding import roster
 from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit
 from games import pages as arena_pages
+from games import live as spectator_live
 from games.match_listing import MatchListing
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
@@ -402,6 +403,64 @@ def viewer_status(data, role):
     return data
 
 
+def orbit_status():
+    with lock:
+        data = dict(
+            status,
+            ruleset=RULESET,
+            decisionRetries=len(connections.DECISION_DELAYS),
+            id=archive.active_id(),
+            matches=_orbit_listing.read(archive.db, archive.listing),
+            models=MODELS.copy(),
+        )
+        current = next(m for m in data["matches"] if m["id"] == data["id"])
+        if not current["latest"] and current["usage"]["count"]:
+            initial = archive.frame(current["id"], 0)["state"]
+            saved = archive.pending_talk(
+                current["id"], initial, current["config"]
+            )
+            if saved:
+                preview = open_round(initial, saved)[0]
+                data["opening"] = {
+                    c: {
+                        k: n[k]
+                        for k in (
+                            "name",
+                            "nick",
+                            "logo",
+                            "paint",
+                            "color",
+                            "plan",
+                            "defaults",
+                        )
+                        if k in n
+                    }
+                    for c, n in preview["nations"].items()
+                }
+    return data
+
+
+def guest_status(game, can_login):
+    """The stream and initial GET use the same projection without a user or room."""
+    raw = orbit_status() if game == "starorbit" else ARENAS[game].manager.status_payload(include_models=True)
+    data = viewer_status(raw, "spectator")
+    if game in ("junqi", "mafia"):
+        data["matches"].sort(key=lambda m: m["created"], reverse=True)
+    if game in rooms.GAMES:
+        data.update(canCreateRooms=False, joinedRoom=None)
+        if game == "junqi":
+            data["can_login"] = can_login
+    if data["running"] or data["busy"]:
+        data["liveFeed"] = game
+    return data
+
+
+@lru_cache(maxsize=24)
+def spectator_feed(game, can_login):
+    interval = {"bubble": .15, "tiandao": .18, "tetris": .45, "tank": .3}.get(game, .2)
+    return spectator_live.Feed(lambda: guest_status(game, can_login), interval)
+
+
 def public_calls(db, game, mid, after):
     """Read metering only. Never load or render private dialogue for spectators."""
     if game == "starorbit":
@@ -668,6 +727,16 @@ class HTTP(BaseHTTPRequestHandler):
             if not picture:
                 return self.send({}, 404)
             return self.send(picture, mime="image/png", cache="private, no-cache")
+        if raw_path == "/api/live":
+            game = parse_qs(url.query).get("game", [""])[0]
+            if game != "starorbit" and game not in ARENAS:
+                return self.send({}, 404)
+            if not self.anonymous(role) or (self.headers.get("Origin") and not access.same_origin(self)):
+                return self.send({}, 403)
+            if "text/event-stream" not in self.headers.get("Accept", ""):
+                return self.send({}, 406)
+            feed = spectator_feed(game, game == "junqi" and access.audience(self) == "login")
+            return spectator_live.stream(self, feed)
         if raw_path == "/api/films/discussion":
             params = parse_qs(url.query, keep_blank_values=True)
             return film_social.discussion(self, params.get("id", [""])[0], before=params.get("before", [None])[0])
@@ -801,6 +870,9 @@ class HTTP(BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in ARENAS:
             mgr = ARENAS[parts[2]].manager
             if parts[3] == "status":
+                if self.anonymous(role):
+                    data = guest_status(parts[2], access.audience(self) == "login")
+                    return self.send(data, compress=True, snapshot=True)
                 data = viewer_status(mgr.status_payload(include_models=True), role)
                 if parts[2] in ("junqi", "mafia"):
                     data["matches"] = sorted(
@@ -813,8 +885,7 @@ class HTTP(BaseHTTPRequestHandler):
                         data["can_login"] = not member and access.audience(self) == "login"
                     data["canCreateRooms"] = bool(member)
                     data["joinedRoom"] = None if member else private_rooms.joined(self, parts[2])
-                public = self.anonymous(role)
-                return self.send(data, compress=public, snapshot=public)
+                return self.send(data)
             if parts[3] == "frame":
                 try:
                     params = parse_qs(url.query)
@@ -844,41 +915,9 @@ class HTTP(BaseHTTPRequestHandler):
             except (ValueError, KeyError):
                 return self.send({}, 400)
         if name == "api/status":
-            with lock:
-                data = dict(
-                    status,
-                    ruleset=RULESET,
-                    decisionRetries=len(connections.DECISION_DELAYS),
-                    id=archive.active_id(),
-                    matches=_orbit_listing.read(archive.db, archive.listing),
-                    models=MODELS.copy(),
-                )
-                current = next(m for m in data["matches"] if m["id"] == data["id"])
-                if not current["latest"] and current["usage"]["count"]:
-                    initial = archive.frame(current["id"], 0)["state"]
-                    saved = archive.pending_talk(
-                        current["id"], initial, current["config"]
-                    )
-                    if saved:
-                        preview = open_round(initial, saved)[0]
-                        data["opening"] = {
-                            c: {
-                                k: n[k]
-                                for k in (
-                                    "name",
-                                    "nick",
-                                    "logo",
-                                    "paint",
-                                    "color",
-                                    "plan",
-                                    "defaults",
-                                )
-                                if k in n
-                            }
-                            for c, n in preview["nations"].items()
-                        }
-            public = self.anonymous(role)
-            return self.send(viewer_status(data, role), compress=public, snapshot=public)
+            if self.anonymous(role):
+                return self.send(guest_status("starorbit", False), compress=True, snapshot=True)
+            return self.send(viewer_status(orbit_status(), role))
         if name == "api/counterplay":
             try:
                 params = parse_qs(url.query)

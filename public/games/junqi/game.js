@@ -20,7 +20,7 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { createReplayTimer, viewing, replayId, replayLink, replayPaused, replayTurn } from '/shared/replay.js'
+import { readStatus, createReplayTimer, viewing, replayId, replayLink, replayPaused, replayTurn } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = (id) => document.getElementById(id)
@@ -853,7 +853,7 @@ function toolbar() {
   $('speed').textContent = (controllable ? status.speed : speed) + '×'
 }
 async function sync() {
-  const raw = await api('status')
+  const raw = await readStatus(() => api('status'))
   // A pinned replay is read-only, including when the owner is watching.
   canLogin = !!raw.can_login
   const ownerView = !raw.spectator

@@ -5,6 +5,67 @@ const params = new URLSearchParams(location.search)
 export const replayId = params.has('match') && params.has('replay') ? Number(params.get('match')) : null
 export const replayPaused = replayId !== null && params.get('paused') === '1'
 
+// Keep the game's presentation clock (speech, animations and catching up)
+// independent of the network. Only public live status opts into this feed.
+let source, latest, watchdog, retryAt = 0
+function disconnect() {
+  clearTimeout(watchdog)
+  source?.close()
+  source = latest = null
+}
+function connect(game) {
+  const fail = () => {
+    disconnect()
+    retryAt = performance.now() + 30000
+  }
+  let feed
+  try {
+    feed = new EventSource('/api/live?game=' + encodeURIComponent(game))
+  } catch {
+    return fail()
+  }
+  source = feed
+  const heartbeat = () => {
+    if (source !== feed) return
+    clearTimeout(watchdog)
+    watchdog = setTimeout(fail, 5000)
+  }
+  heartbeat()
+  feed.addEventListener('ping', heartbeat)
+  feed.onmessage = event => {
+    if (source !== feed) return
+    latest = event.data
+    heartbeat()
+  }
+  feed.addEventListener('done', event => {
+    if (source !== feed) return
+    disconnect()
+    latest = event.data
+  })
+  feed.onerror = () => {
+    if (source === feed) fail()
+  }
+}
+
+export async function readStatus(request) {
+  if (latest) {
+    // Consumers annotate matches and mutate the status in place.
+    const raw = latest
+    if (!source) latest = null
+    try { return JSON.parse(raw) } catch { disconnect() }
+  }
+  const data = await request()
+  if (data.liveFeed && data.spectator && replayId === null && !document.hidden &&
+      !params.has('play') && !params.has('room') && !params.has('demo') &&
+      !source && performance.now() >= retryAt && typeof EventSource !== 'undefined') {
+    connect(data.liveFeed)
+  }
+  return data
+}
+
+document.addEventListener('visibilitychange', () => { if (document.hidden) disconnect() })
+window.addEventListener('pagehide', disconnect)
+
 export function replayLink(game, id) {
   return localPath(`/games/${game}?match=${id}&replay`)
 }
