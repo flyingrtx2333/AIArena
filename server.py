@@ -523,7 +523,7 @@ _leaders = None
 _MAX_BUSY_AGE = 15
 
 
-def lobby_summary():
+def lobby_summary(*, overview=False):
     """Public data only. Never put room history, identity or provider settings in this cache."""
     global _leaders
     archives, tokens, live = {}, {}, {}
@@ -555,6 +555,8 @@ def lobby_summary():
             _lobby_live[game] = (time.monotonic(), archives[game], tokens[game], live[game])
         finally:
             guard.release()
+    if overview:
+        return live
     loaded = time.monotonic()
     # LobbyStats replaces the entire per-game snapshot after a DB change.
     # Retain references rather than numeric ids, which Python could reuse.
@@ -652,7 +654,7 @@ class HTTP(BaseHTTPRequestHandler):
             encodings = self.headers.get("Accept-Encoding", "").lower().split(",")
             if len(data) >= 1024 and any(enc.strip() == "gzip" for enc in encodings):
                 # Compress before the uplink to the public reverse proxy.
-                if snapshot and len(data) <= 128 * 1024:
+                if snapshot and len(data) <= 512 * 1024:
                     data = _gzip_snapshot(data)
                 elif cache and cache.startswith("public"):
                     data = assets.gzip_code(data)
@@ -844,14 +846,38 @@ class HTTP(BaseHTTPRequestHandler):
         if name == "api/hub/leaderboard":
             _, _, board, timings = lobby_summary()
             return self.send({"leaderboard": board}, timing=timings, compress=True)
-        if name == "api/hub/summary":
+        if name == "api/hub/overview":
+            if role != "owner":
+                return self.send({}, 403)
+            return self.send(dict(live=lobby_summary(overview=True), spectator=False,
+                                  modelCount=sum("|" in key for key in MODELS.copy()),
+                                  mailReady=bool(self.server.players.mail.config)), compress=True)
+        if name in ("api/hub/summary", "api/hub/navigation"):
+            anonymous = self.anonymous(role)
+            account = None if anonymous else access.profile(self)
+            member = None if anonymous or account else self.server.players.profile(access, self)
+            if member:
+                account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
+            elif account and not account["setup"]:
+                account.update(self.server.players.owner_profile() or {})
+            can_host = role == "owner" or bool(member)
+            if name == "api/hub/navigation":
+                # No game locks, archives, leaderboards, film catalog or room history.
+                catalog = [{k: g[k] for k in ("id", "title", "route") if k in g}
+                           for g in games.CATALOG if g["id"] == "starorbit" or g["id"] in ARENAS]
+                return self.send(dict(account=account, spectator=role != "owner",
+                                      can_login=access.audience(self) == "login",
+                                      canCreateRooms=can_host, roomGames=list(rooms.GAMES),
+                                      mailReady=bool(self.server.players.mail.config),
+                                      catalog=catalog, models=MODELS.copy() if role == "owner" else {},
+                                      profiles=connections.public() if role == "owner" else {}), compress=True)
             archives, live, board, timings = lobby_summary()
             live["strike"] = {"coach": role == "owner"}
             started = time.monotonic()
             shared = dict(films=gallery.lobby_films(), can_login=access.audience(self) == "login",
                           roomGames=list(rooms.GAMES), mailReady=bool(self.server.players.mail.config),
                           live=live)
-            if self.anonymous(role):
+            if anonymous:
                 # The board is replaced on every public archive or model change.
                 # Check live status and the published catalog even on a hit.
                 cached = self.server.guest_summary
@@ -863,13 +889,6 @@ class HTTP(BaseHTTPRequestHandler):
                     self.server.guest_summary = cached
                 return self.send(cached[2], compress=True, snapshot=True,
                                  timing=timings | {"viewer": time.monotonic() - started})
-            account = access.profile(self)
-            member = None if account else self.server.players.profile(access, self)
-            if member:
-                account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
-            elif account and not account["setup"]:
-                account.update(self.server.players.owner_profile() or {})
-            can_host = role == "owner" or bool(member)
             # Personal games are visible here, never in the public leaderboard.
             actor = "owner" if role == "owner" else member["id"] if member else None
             for game in ("junqi", "mafia"):
@@ -887,23 +906,23 @@ class HTTP(BaseHTTPRequestHandler):
                     "spectator": role != "owner",
                     "leaderboard": board,
                 },
-                timing=timings | {"viewer": time.monotonic() - started},
+                timing=timings | {"viewer": time.monotonic() - started}, compress=True,
             )
         if name == "api/games/tiandao/demo":
             try:
                 seed = int(parse_qs(url.query)["seed"][0])
-                return self.send(tiandao_exhibition(seed))
+                return self.send(tiandao_exhibition(seed), compress=True)
             except (ValueError, KeyError):
                 return self.send({"error": "无效的演示种子"}, 400)
         if name == "api/games/junqi/map":
-            return self.send(junqi_practice.engine.MAP)
+            return self.send(junqi_practice.engine.MAP, compress=True, snapshot=True)
         if name == "api/games/tycoon/practice":
             try:
                 params = parse_qs(url.query)
                 return self.send(tycoon_practice(
                     int(params["seed"][0]), params.get("moves", [""])[0],
                     classic=params.get("map") == ["classic"],
-                ))
+                ), compress=True)
             except (ValueError, KeyError):
                 return self.send({"error": "无效的试玩种子或记录"}, 400)
         parts = name.split("/")
@@ -947,7 +966,7 @@ class HTTP(BaseHTTPRequestHandler):
                 if params.get("usage") == ["1"]:
                     with mgr.lock:
                         usage = usage_rows(mgr.db, params, owner=role == "owner")
-                    return self.send(usage)
+                    return self.send(usage, compress=True)
                 mid = int(params["id"][0])
                 after = int(params.get("after", ["0"])[0])
                 if role == "owner":
@@ -956,7 +975,7 @@ class HTTP(BaseHTTPRequestHandler):
                     if role != "owner":
                         rows = public_calls(mgr.db, parts[2], mid, after)
                     router_pricing.attach(mgr.db, rows, owner=role == "owner")
-                return self.send(viewer_calls(rows, role))
+                return self.send(viewer_calls(rows, role), compress=True)
             except (ValueError, KeyError):
                 return self.send({}, 400)
         if name == "api/status":
@@ -1000,7 +1019,7 @@ class HTTP(BaseHTTPRequestHandler):
                         )
                         router_pricing.attach(archive.db, rows, owner=role == "owner")
                         data = viewer_calls(rows, role)
-                return self.send(data)
+                return self.send(data, compress=True)
             except (KeyError, ValueError):
                 return self.send({}, 400)
         root = PUBLIC.resolve()

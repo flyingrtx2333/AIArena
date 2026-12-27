@@ -120,7 +120,7 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
 function overview(summary, users, rooms) {
   const games = summary.catalog.filter(g => Number.isInteger(summary.live[g.id]?.matches))
   const total = games.reduce((n, g) => n + summary.live[g.id].matches, 0)
-  const models = Object.keys(summary.models).filter(k => k.includes('|')).length
+  const models = summary.modelCount ?? Object.keys(summary.models).filter(k => k.includes('|')).length
   return `<div class="oc-stats">${stat('注册用户', users.total)}${stat('已登录用户', users.signedIn)}
       ${stat('历史对局', total)}${stat('已启用模型', models)}</div>
     <div class="oc-split">
@@ -177,7 +177,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     dispose?.()
     dispose = null
   }
-  async function show(page, state) {
+  async function show(page, state, home) {
     clear()
     const [title] = pages[page]
     const refresh = ['home','rooms','users','films'].includes(page)
@@ -208,8 +208,8 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       else panel.innerHTML = loading.rows(5)
     }
     if (page === 'films') {
-      const { mountFilms } = await import('./owner-films.js')
-      if (panel.isConnected) await mountFilms(panel, api)
+      const [{ mountFilms }, data] = await Promise.all([import('./owner-films.js'), api('films/manage')])
+      if (panel.isConnected) await mountFilms(panel, api, data)
     } else if (page === 'usage') {
       const controller = new AbortController()
       dispose = () => controller.abort()
@@ -236,10 +236,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
         <b>${esc(r.title)} <code translate="no">${esc(roomCode(r))}</code></b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>
         <span>${roomLabel(r)} ›</span></a>`).join('') : '<p class="oc-status">暂无房间</p>')
     } else {
-      const [users,rooms,response] = await Promise.all([
-        api('member/users',{operation:'summary'}), roomIndex(),
-        fetch('/api/hub/summary', { cache:'no-store', signal: AbortSignal.timeout(15000) }),
-      ])
+      const [users, rooms, response] = await home
       if (!response.ok) throw Error('站点概览加载失败，请刷新重试')
       const latest = await response.json()
       if (latest.spectator !== false) throw Error('请重新登录站长账号')

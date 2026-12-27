@@ -63,6 +63,27 @@ class Table(unittest.TestCase):
         self.rid = out["id"]
         return out
 
+    def test_poll_fast_path_rechecks_membership_avatars_and_expiry(self):
+        self.create("mafia", 6)
+        self.join()
+        owner = self.send(self.host)
+        seen = owner["stamp"]
+        with patch.object(self.api, "_load", wraps=self.api._load) as load:
+            self.assertEqual(self.send(self.host, seen=seen), {"unchanged": True})
+            load.assert_not_called()
+        self.assertNotEqual(self.send(self.guest, seen=seen)["stamp"], seen)
+        with self.assertRaises(PermissionError):
+            self.send(request(), seen=seen)
+        changed = self.api.request(self.host, "owner", {"action": "read", "id": self.rid, "seen": seen},
+                                   avatars_for=lambda ids: {"owner": "custom-avatar"})[0]
+        self.assertEqual(changed["seats"]["A"]["avatar"], "custom-avatar")
+        with patch.object(rooms.time, "time", return_value=time.time() + rooms.TTL + 10):
+            with self.assertRaises(PermissionError):
+                self.send(self.host, seen=changed["stamp"])
+        self.send(self.host, "close")
+        with self.assertRaises(PermissionError):
+            self.send(self.host, seen=seen)
+
     def test_enter_resumes_only_own_room_or_guest_seat(self):
         self.assertIsNone(self.send(self.guest, "enter", game="tycoon")["joined"])
         with self.assertRaises(ValueError):
@@ -783,7 +804,8 @@ class Table(unittest.TestCase):
                 time.sleep(.01)
             self.fail("room did not settle")
 
-        with patch.dict(rooms.MODELS, {key: "test"}), patch("connections.token_for", return_value=""), \
+        # The host's configured fallback routes must not affect this single-model repair case.
+        with patch.dict(rooms.MODELS, {key: "test"}, clear=True), patch("connections.token_for", return_value=""), \
                 patch("connections.call") as send, patch.object(council.ai, "choose_heuristic", side_effect=AssertionError):
             self.create("mafia", 6)
             self.join()

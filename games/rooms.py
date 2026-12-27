@@ -16,6 +16,7 @@ from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
 from games import model_names, room_social
+from games.replay_cache import revision
 from games.junqi import deployment, marks, replays
 from games.junqi import room as junqi
 from games.mafia import debrief, recovery
@@ -195,7 +196,15 @@ def _settle(room):
             room["listen_until"] = time.time() + (9 if personal else 6)
 
 
-def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
+def _accounts(room):
+    return {
+        s: room.get("creator", "owner") if m["id"] == "owner" else m["id"].removeprefix("player:")
+        for s, m in room["members"].items()
+        if m["id"] == "owner" or m["id"].startswith("player:")
+    }
+
+
+def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=None):
     game = GAMES[room["game"]]
     models = _desk(room)
     names = {s: m["name"] for s, m in room["members"].items()}
@@ -205,12 +214,9 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
         names.update(model_names.roster(models, reserved=names.values()))
     # A room host is not necessarily the site owner. Keep guest capabilities
     # out of account lookup and resolve the badges before comparing poll stamps.
-    accounts = {
-        s: room.get("creator", "owner") if m["id"] == "owner" else m["id"].removeprefix("player:")
-        for s, m in room["members"].items()
-        if m["id"] == "owner" or m["id"].startswith("player:")
-    }
-    avatars = avatars_for(accounts.values()) if avatars_for else {}
+    accounts = _accounts(room)
+    if avatars is None:
+        avatars = avatars_for(accounts.values()) if avatars_for else {}
     seats = {}
     for s in room["models"]:
         m = room["members"].get(s)
@@ -366,6 +372,8 @@ class Rooms:
         self.meter = meter
         self.pace = pace
         self.workers = set()
+        self._polls = {}
+        self._poll_revision = None
         self.discussing = {}
         self.visitors = room_social.Visitors()
         self.speakers = {}
@@ -412,14 +420,45 @@ class Rooms:
             )
         ]
 
-    def _load(self, rid):
+    def _poll_key(self, room, seat, member, avatars):
+        # These inputs can change without a room database write.
+        options = None
+        if room["members"][seat]["id"] == "owner" and (room["phase"] == "lobby" or room["paused"]):
+            options = _models(room), os.environ.get("ORBIT_PUBLIC_HOST")
+        return (member and (member["name"], member["avatar"]), avatars, options,
+                self.speakers.get(room["id"]), room["id"] in self.workers)
+
+    def _unchanged(self, rid, request, actor, member, avatars_for, seen):
+        # Under the room lock. Keep only membership and per-seat stamps, never a
+        # player's projection, prompts, capabilities, or the full board.
+        current = revision(self.db)
+        if current != self._poll_revision:
+            self._polls.clear()
+            self._poll_revision = current
+        cached = self._polls.get(rid)
+        if not cached or not seen:
+            return False
+        room, expires, stamps = cached
+        if time.time() > expires:
+            return False
+        seat = _seat(room, self._identity(request, room, actor))
+        if not seat or seat not in stamps or stamps[seat][0] != seen:
+            return False
+        avatars = avatars_for(_accounts(room).values()) if avatars_for else {}
+        return self._poll_key(room, seat, member, avatars) == stamps[seat][1]
+
+    def _load(self, rid, *, polling=False):
         row = self.db.execute(
-            "SELECT data FROM rooms WHERE id=? AND updated >= ?",
+            "SELECT data,updated FROM rooms WHERE id=? AND updated >= ?",
             (rid, time.time() - TTL),
         ).fetchone()
         if not row:
             return None
         room = json.loads(row[0])
+        if polling and rid not in self._polls and len(self._polls) < MAX_ROOMS:
+            meta = {k: room[k] for k in ("id", "phase", "paused", "creator") if k in room}
+            meta["members"] = {s: {"id": m["id"]} for s, m in room["members"].items()}
+            self._polls[rid] = meta, row[1] + TTL, {}
         if room["game"] == "mafia" and room["phase"] == "playing":
             _bind_council(room, room["state"])
         return room
@@ -951,7 +990,9 @@ class Rooms:
             rid = body.get("id")
             if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16}", rid):
                 raise PermissionError
-            room = self._load(rid)
+            if action == "read" and self._unchanged(rid, request, actor, member, avatars_for, body.get("seen")):
+                return {"unchanged": True}, None
+            room = self._load(rid, polling=action == "read")
             if not room:
                 raise PermissionError
             access = request.server.access
@@ -1087,10 +1128,13 @@ class Rooms:
                             self._save(room)
                         else:
                             self._wake(room)
-                return _view(
-                    room, seat, body.get("seen") if action == "read" else None,
-                    avatars_for=avatars_for, thinking=self.speakers.get(rid),
-                ), None
+                avatars = avatars_for(_accounts(room).values()) if avatars_for else {}
+                seen = body.get("seen") if action == "read" else None
+                view = _view(room, seat, seen, avatars=avatars, thinking=self.speakers.get(rid))
+                if action == "read" and rid in self._polls:
+                    stamp = view.get("stamp", seen)
+                    self._polls[rid][2][seat] = stamp, self._poll_key(room, seat, member, avatars)
+                return view, None
             elif action == "close":
                 self.visitors.clear(rid)
                 with self.db:

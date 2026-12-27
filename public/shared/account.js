@@ -24,7 +24,7 @@ const primary = (text) => `<button type="submit">${text}</button>`
 const rows = count => `<div class="ar-rows" aria-hidden="true">${'<i></i>'.repeat(count)}</div>`
 const stats = '<div class="oc-stat-loading"><i class="ar-skeleton"></i><i class="ar-skeleton"></i></div>'.repeat(4)
 function overviewLoading(summary) {
-  const games = summary.catalog.filter(g => Number.isInteger(summary.live[g.id]?.matches))
+  const games = summary.catalog.filter(g => !summary.live || Number.isInteger(summary.live[g.id]?.matches))
   const group = n => `<div class="oc-widget oc-loading"><i class="ar-skeleton"></i>${rows(n)}</div>`
   return `<div class="oc-stats">${stats}</div>
     <div class="oc-split">${group(games.length)}<div>${group(4)}${group(3)}</div></div>`
@@ -243,6 +243,13 @@ export function account(summary) {
       <button type="button" id="logout">退出登录</button>`
     return ''
   }
+  function loadOverview() {
+    return Promise.all([
+      api('member/users', { operation: 'summary' }),
+      summary.roomGames?.length ? api('rooms', { action: 'index' }) : { rooms: [], games: {} },
+      fetch('/api/hub/overview', { cache: 'no-store', signal: AbortSignal.timeout(15000) }),
+    ])
+  }
   async function render(mode, state) {
     clearCrop()
     page = mode
@@ -252,6 +259,9 @@ export function account(summary) {
     if (ownerView) {
       $('login-title').textContent = titles.home
       try {
+        // Start only on click. Hover should warm code, never account data.
+        const overview = mode === 'home' ? loadOverview() : null
+        overview?.catch(() => {}) // The dialog may close before the module arrives.
         if (!center) {
           content.innerHTML = `<aside class="oc-boot" aria-hidden="true">
             <div>${face(profile.avatar)}<b translate="no">${esc(profile.name || profile.username)}</b></div>
@@ -262,7 +272,7 @@ export function account(summary) {
           if (token !== version) return
           center = ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel, loading })
         }
-        await center.show(mode, state)
+        await center.show(mode, state, overview)
       } catch (e) {
         if (token !== version) return
         if (!center) {

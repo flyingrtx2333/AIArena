@@ -1,5 +1,5 @@
 import { english, t, localPath } from './locale.js'
-import { startNavigation, revealCovers } from './navigation.js'
+import { startNavigation, filmCover, revealCovers } from './navigation.js'
 import { avatarStyle } from './avatars.js'
 import { confirmAction } from './dialog.js'
 import { games } from './game-icons.js'
@@ -17,6 +17,8 @@ const video = $('film')
 startNavigation()
 if (video) {
   const film = JSON.parse($('film-data').textContent)
+  const poster = filmCover(film)
+  if (video.getAttribute('poster') !== poster) video.poster = poster
   const game = Object.keys(games).find(key => film.id.startsWith(key + '-'))
   if (game) $('film-game').innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${games[game]}</svg>`
   $('film-game').append(t(film.game || '俄罗斯方块'))

@@ -104,7 +104,7 @@ module.exports = async function checkLoading(browser, origin) {
   const films = hold(), cover = hold()
   const delayed = [shell, users, usage, mail, navigation, rooms, films, cover]
   try {
-    await page.route('**/api/hub/summary', async route => {
+    await page.route(/\/api\/hub\/(summary|navigation|overview)$/, async route => {
       if (page.url().includes('/rooms')) await navigation.wait
       await route.fulfill({json: summary})
     })
@@ -138,7 +138,7 @@ module.exports = async function checkLoading(browser, origin) {
       await route.fulfill({ json: { films: [film, { ...film, id: 'hidden', hidden: true }], available: [] } })
     })
     const image = { path: require('node:path').join(__dirname, '../public/highlights/tetris-01-05.webp') }
-    await page.route('**/highlights/sample.webp', async route => {
+    await page.route('**/highlights/sample.webp?v=1234567890abcdef0123', async route => {
       await cover.wait
       await route.fulfill(image)
     })

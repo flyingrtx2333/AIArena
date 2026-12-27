@@ -6,12 +6,11 @@ import { revealCovers } from './navigation.js'
 function cover(f, staged = false) {
   const src = staged || f.hidden
     ? '/api/films/covers/' + encodeURIComponent(f.cover)
-    : '/highlights/' + encodeURIComponent(f.id) + '.webp'
+    : '/highlights/' + encodeURIComponent(f.id) + '.webp?v=' + encodeURIComponent(f.cover.split('.')[0])
   return `<img class="of-cover" src="${src}" alt="" width="80" height="45" loading="lazy">`
 }
 
-export async function mountFilms(panel, api) {
-  let data = await api('films/manage')
+export async function mountFilms(panel, api, data) {
   if (!panel.isConnected) return
   panel.innerHTML = `<div class="oc-filters of-tools">
     <input type="search" placeholder="搜索集锦" title="搜索标题、游戏或期数" aria-label="搜索集锦">

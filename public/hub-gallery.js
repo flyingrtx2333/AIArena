@@ -3,7 +3,7 @@ import { english, localPath, t } from './shared/locale.js'
 import { escHtml } from './shared/providers-modal.js'
 import { brandSvg, matchModelBrand } from './logos.js'
 import { replayLink } from './shared/replay.js'
-import { revealCovers } from './shared/navigation.js'
+import { filmCover, revealCovers } from './shared/navigation.js'
 
 const byId = id => document.getElementById(id)
 const titles = new Map()
@@ -47,7 +47,8 @@ function movies(films) {
   byId('highlights').hidden = !films.length
   byId('highlights').removeAttribute('aria-busy')
   for (const film of films) {
-    const { cover, duration } = film
+    const { duration } = film
+    const cover = filmCover(film)
     const game = t(film.game || '俄罗斯方块')
     const title = t(film.title)
     const episode = t(film.episode)

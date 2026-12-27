@@ -9,6 +9,16 @@ const lazy = {
   boards: () => import('./hub-boards.js').then(m => m.createBoards()),
 }
 
+// Flatten the dynamic import waterfall only for the scene being requested.
+// Native module caching coalesces the links with each static import.
+const actors = ['logos', 'games/bubble/art', 'games/bubble/characters', 'games/bubble/cast/frames']
+const dependencies = {
+  boards: ['three.core.min', 'three.module.min', 'hub-draw', 'games/junqi/showcase'],
+  bubble: [...actors, 'games/bubble/practice'],
+  tycoon: [...actors, 'games/tycoon/pawns'],
+}
+const hinted = new Set()
+
 export function createShowcase(canvas) {
   const visual = canvas.parentElement
   const ctx = canvas.getContext('2d', { alpha: false })
@@ -95,6 +105,14 @@ export function createShowcase(canvas) {
     const key = sceneKey(id)
     if (scenes[key] || pending.has(key)) return
     pending.add(key)
+    for (const mod of dependencies[key] || []) {
+      if (hinted.has(mod)) continue
+      hinted.add(mod)
+      const link = document.createElement('link')
+      link.rel = 'modulepreload'
+      link.href = '/' + mod + '.js'
+      document.head.append(link)
+    }
     lazy[key]().then(scene => {
       scenes[key] = scene
       if (selected && sceneKey(selected) === key) prepare()

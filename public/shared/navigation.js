@@ -7,6 +7,11 @@ const byId = id => document.getElementById(id)
 const modelLogoSvg = label => brandSvg(matchModelBrand(label), 'model-logo')
 let summary
 
+// A catalog update can reach a running server before its versioned URLs do.
+export function filmCover({ cover, coverRevision }) {
+  return coverRevision && !cover.includes('?') ? cover + '?v=' + encodeURIComponent(coverRevision) : cover
+}
+
 // The list can be ready well before its images. Keep the same image box on
 // cache hits, slow downloads and missing covers, without delaying the links.
 export function revealCovers(container) {
@@ -39,8 +44,8 @@ export function revealCovers(container) {
   }
 }
 
-export async function loadSummary() {
-  const response = await fetch('/api/hub/summary', { cache: 'no-store', signal: AbortSignal.timeout(15000) })
+export async function loadSummary(section = 'summary') {
+  const response = await fetch('/api/hub/' + section, { cache: 'no-store', signal: AbortSignal.timeout(15000) })
   if (!response.ok) throw Error('竞技场加载失败')
   return response.json()
 }
@@ -272,7 +277,7 @@ export const guestNavigation = guest && JSON.parse(guest.textContent)
 export function startNavigation() {
   const initial = guestNavigation
     ? Promise.resolve({ ...guestNavigation, spectator: true, models: {} })
-    : loadSummary()
+    : loadSummary('navigation')
   return initial.then(data => {
     mountNavigation(data)
     return data

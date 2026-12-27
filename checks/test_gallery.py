@@ -91,6 +91,13 @@ class Gallery(unittest.TestCase):
                 self.assertIsNone(gallery.asset_path(path))
             with tempfile.TemporaryDirectory() as directory:
                 catalog = Path(directory) / "catalog.json"
+                film = films[0]
+                with patch.object(gallery, "CATALOG", catalog):
+                    for version in ("a" * 20, "b" * 20):
+                        catalog.write_text(json.dumps([dict(film, cover=version + ".webp")]))
+                        release = gallery.lobby_films()[0]
+                        self.assertEqual(release["cover"], f"/highlights/{film['id']}.webp?v={version}")
+                        self.assertEqual(release["src"], f"/media/{film['id']}.mp4")
                 catalog.write_text(json.dumps([dict(films[0], src="https://other.example/video.mp4")]))
                 with patch.object(gallery, "CATALOG", catalog):
                     self.assertEqual(gallery.published_films(), [])
@@ -407,6 +414,26 @@ class ViewerHTTP(unittest.TestCase):
         self.assertIsNotNone(json.loads(self.request("/api/hub/summary", cookie=cookie)[2])["account"])
         self.assertIsNone(json.loads(self.request("/api/hub/summary")[2])["account"])
 
+    def test_navigation_and_overview_skip_lobby_payloads(self):
+        self.start("arena.example")
+        self.assertEqual(self.request("/api/hub/overview")[0], 403)
+        cookie = self.provision()
+        self.assertIn(b'href="/api/hub/navigation"', self.request("/history", cookie=cookie)[2])
+        full = json.loads(self.request("/api/hub/summary", cookie=cookie)[2])
+        for section in ("navigation", "overview"):
+            code, headers, raw = self.request("/api/hub/" + section, cookie=cookie)
+            self.assertEqual(code, 200)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            data = json.loads(raw)
+            self.assertFalse(set(data).intersection(("recent", "leaderboard", "films", "joinedRooms")))
+            if section == "navigation":
+                self.assertEqual(data["account"], full["account"])
+                self.assertNotIn("live", data)
+            else:
+                self.assertEqual(data["live"]["mafia"], full["live"]["mafia"])
+                self.assertNotIn("profiles", data)
+        self.assertIsNone(json.loads(self.request("/api/hub/navigation")[2])["account"])
+
     def test_live_feed_only_exposes_guest_status(self):
         self.start("arena.example")
         accept = {"Accept": "text/event-stream", "Accept-Encoding": "gzip"}
@@ -447,7 +474,11 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(self.request("/highlights/catalog.json")[0], 404)
         for name in ("src", "cover"):
             path = films[0][name]
-            self.assertTrue(path.startswith("/") and "?" not in path)
+            self.assertTrue(path.startswith("/"))
+            if name == "cover":
+                self.assertRegex(path, r"^/highlights/[a-z0-9-]+\.webp\?v=[a-f0-9]{20}$")
+            else:
+                self.assertNotIn("?", path)
             self.assertEqual(self.request(path)[0], 403)
             for ref in ("https://arena.example.invalid/", "http://arena.example/"):
                 self.assertEqual(self.request(path, headers={"Referer": ref})[0], 403)

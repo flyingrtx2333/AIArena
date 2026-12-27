@@ -45,10 +45,13 @@ def published_films():
 
 
 def lobby_films():
-    return [
-        dict(film, src=f"/media/{film['id']}.mp4", cover=f"/highlights/{film['id']}.webp")
-        for film in published_films()
-    ]
+    films = published_films()
+    for film in films:
+        slug = film["id"]
+        # A poster can be replaced independently of the video at the same slug.
+        version = "" if LOCAL else "?v=" + film["cover"].removesuffix(".webp")
+        film.update(src=f"/media/{slug}.mp4", cover=f"/highlights/{slug}.webp{version}")
+    return films
 
 
 def from_lobby(headers, public):

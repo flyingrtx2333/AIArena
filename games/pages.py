@@ -458,7 +458,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     )
     if "<!--navigation-data-->" in template:
         nav = (f'<script type="application/json" id="guest-navigation">{_json(guest)}</script>'
-               if guest is not None else '<link rel="preload" as="fetch" crossorigin href="/api/hub/summary">')
+               if guest is not None else '<link rel="preload" as="fetch" crossorigin href="/api/hub/navigation">')
         template = template.replace("<!--navigation-data-->", nav)
     if shell_route == "/watch":
         return _watch(template, film, films, lang, discussion).encode("utf-8")
