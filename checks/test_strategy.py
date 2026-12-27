@@ -89,9 +89,8 @@ class Plans(unittest.TestCase):
                 patch("provider.remote", return_value={"text": "待"}) as call,
             ):
                 client.batch({"A": "待"}, {"A": key}, 64, {})
-                self.assertEqual(
-                    call.call_args.args[3]["mode"], "off" if mode == "auto" else "on"
-                )
+                self.assertEqual(call.call_args.args[3]["mode"], mode)
+                self.assertEqual(call.call_args.args[3]["effort"], "high")
 
     def test_conditions_and_fog(self):
         s = self.state

@@ -334,15 +334,16 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
     prediction = speaker == seat and cue == banter.CALL_SHOT
 
     opts = connections.settings(platform, model)
-    arcade_pref = dict(opts, mode="off") if opts["mode"] == "auto" else dict(opts)
+    arcade_pref = dict(opts)
     limit = opts["budget"]
-    if arcade_pref["mode"] == "off":
-        # Some gateways still generate reasoning when asked to disable it.
+    if opts["mode"] != "on":
+        # Preserve the selected effort and allow room for the visible command.
         info = previous.get(seat, {})
-        needs_room = info.get("needs_reasoning_room")
-        cap = AUTO_REASONING_LIMIT if opts["mode"] == "auto" and needs_room else FAST_LIMIT
+        needs_room = opts["mode"] == "auto" and info.get("needs_reasoning_room")
+        level = connections.reasoning_level(platform, model, opts)
+        cap = AUTO_REASONING_LIMIT if level not in ("off", "auto") or needs_room else FAST_LIMIT
         limit = min(limit, max(cap, info.get("retry_limit", 0)))
-        if connections.is_lan(platform) and connections.profiles.get(platform, {}).get("gbnf"):
+        if level == "off" and connections.is_lan(platform) and connections.profiles.get(platform, {}).get("gbnf"):
             rule = f'root ::= [0-{len(candidates) - 1}] "|" [一-龥]{{2,8}}'
             if prediction:
                 # The model chooses its own prediction. Keep it distinct

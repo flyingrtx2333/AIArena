@@ -1,3 +1,4 @@
+import { thinkingLabel } from '/shared/thinking.js'
 import { brandSvg } from '../../logos.js'
 import { names } from './board.js'
 import { readOpening } from './tactics.js'
@@ -10,10 +11,7 @@ const seats = Object.keys(names)
 export function effortText(model, profiles, saved) {
   if (saved === 'forced') return '唯一走法'
   if (model === 'local') return '本地策略'
-  const [provider, name] = model.split('|')
-  const config = profiles?.[provider]?.options?.[name]
-  const mode = saved || (config?.mode === 'on' ? config.effort : config?.mode)
-  const level = { low: '低', medium: '中', high: '高', max: '极高', off: '关', auto: '自动' }[mode]
+  const level = thinkingLabel(model, profiles, saved)
   return level ? '思考 · ' + level : '强度未记录'
 }
 

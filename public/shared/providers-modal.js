@@ -1,3 +1,4 @@
+import { reasoningNote } from './thinking.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
 import { routingControls, limitButton, editLimits } from './router-settings.js'
 
@@ -114,7 +115,7 @@ async function postJson(url, body) {
 /**
  * Reusable Provider Settings modal shared by Hub, Tetris, and Tank.
  */
-export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote, embedded = false } = {}) {
+export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded = false } = {}) {
   const pageSize = 20
   let root = embedded ? document.createElement('section') : document.getElementById('shared-providers-modal')
   if (embedded) root.className = 'pm-embedded'
@@ -249,6 +250,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
           .map((m) => {
             const on = d.enabled.has(m)
             const { budget, mode, effort } = modelOptions(d, m)
+            const note = isLan ? '' : reasoningNote(profiles[activeVendor], m, mode, effort)
             return `
               <tr class="${on ? 'pm-row-on' : 'pm-row-off'}">
                 <td>
@@ -258,6 +260,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
                   <div class="pm-model-cell">
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
                     ${modelCaption(activeVendor, m, 'pm-model-id')}
+                    ${note ? `<small class="pm-reasoning" style="flex:none;color:var(--gold,#f3c77c)">${escHtml(note)}</small>` : ''}
                   </div>
                 </td>
                 <td>
@@ -280,6 +283,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
                           <option value="low" ${effort === 'low' ? 'selected' : ''}>低</option>
                           <option value="medium" ${effort === 'medium' ? 'selected' : ''}>中</option>
                           <option value="high" ${effort === 'high' ? 'selected' : ''}>高</option>
+                          ${effort === 'max' ? '<option value="max" selected>最高</option>' : ''}
                         </select>`
                   }
                 </td>
@@ -319,6 +323,11 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
     if (!model) return
     const key = pmBudget ? 'budget' : pmMode ? 'mode' : 'effort'
     d.options[model] = { ...d.options[model], [key]: pmBudget ? Number(target.value) : target.value }
+    const note = target.closest('tr')?.querySelector('.pm-reasoning')
+    if (note) {
+      const { mode, effort } = modelOptions(d, model)
+      note.hidden = !reasoningNote(profiles[activeVendor], model, mode, effort)
+    }
   })
 
   function updateStatus(d) {
@@ -381,7 +390,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
-            <div class="pm-limit-note">单次输出上限含推理 Token。${limitNote ? escHtml(limitNote) : ''}${gameLimit ? `自动或关闭思考时，默认上限 ${gameLimit} Token。` : ''}${autoLimit ? `自动模式下，推理占满额度后下一回合上限为 ${autoLimit} Token。` : ''}</div>
+            <div class="pm-limit-note">自动优先使用所选强度，单次输出上限含推理 Token。${limitNote ? escHtml(limitNote) : ''}${gameLimit ? `自动或关闭思考时，默认上限 ${gameLimit} Token。` : ''}</div>
             <div class="pm-table-scroll">
               <table class="pm-models-table">
                 <thead>
@@ -631,7 +640,7 @@ function groupModels(models, profiles) {
       items: [
         {
           key: 'local',
-          model: '本地启发式引擎（零延迟）',
+          model: '本地启发式引擎',
           source: '',
           provider: 'local',
           providerLabel: '本地启发式',

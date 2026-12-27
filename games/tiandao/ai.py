@@ -120,17 +120,15 @@ def decide(state, seat, model, publish):
     else:
         platform, name = model.split("|", 1)
         try:
-            settings = connections.settings(platform, name)
-            if settings["mode"] == "auto":
-                settings = dict(settings, mode="off")
-            budget = settings["budget"]
+            opts = connections.game_settings(platform, name)
+            budget = opts["budget"]
             text, usage = connections.chat(
                 platform,
                 connections.token_for(platform, ""),
                 name,
                 "",
-                min(budget, 256) if settings["mode"] == "off" else budget,
-                settings,
+                budget,
+                opts,
                 (lambda fragment: publish(seat, fragment)) if publish else None,
                 messages=prompts(state, seat, options),
             )

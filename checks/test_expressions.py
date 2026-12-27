@@ -65,6 +65,23 @@ class ExpressionTests(unittest.TestCase):
         quiet, _ = classic.step_turn(nxt, {"A": "hold", "B": "hold"})
         self.assertNotIn("expression", quiet["tanks"]["A"])
 
+    def test_tank_retry_respects_saved_limits_and_drops_the_truncated_pose(self):
+        st = ricochet.create(735939, list("AB"), 80)
+        service = commander.connections
+        for saved, expected in [(256, 256), (512, 512), (4096, 1024)]:
+            for short in [service.EmptyReply({"finish_reason": "length"}, {}, 256),
+                          ("1|哈|@wink:0.8", {"_finish": "max_tokens"})]:
+                opts = service.options({"budget": saved})
+                with (
+                    patch.object(service, "token_for", return_value=""),
+                    patch.object(service, "settings", return_value=opts),
+                    patch.object(service, "chat", side_effect=[short, ("2", {})]) as send,
+                ):
+                    decision = commander._decide_seat(st, "A", "demo|test")
+                self.assertEqual([call.args[4] for call in send.call_args_list], [256, expected])
+                self.assertEqual(opts["budget"], saved)
+                self.assertNotIn("expression", decision["action"])
+
     def test_council_public_line_live_and_replay_exclude_private_ballot(self):
         st = mafia.new_state(4041, list("ABCDEF"))
         witch = next(s for s, p in st["players"].items() if p["role"] == "witch")

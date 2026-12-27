@@ -94,7 +94,7 @@ class Strategy(unittest.TestCase):
             list(range(1, len(moves) + 1)),
         )
         self.assertEqual(body["max_completion_tokens"], 4096)
-        self.assertEqual(body["reasoning_effort"], "none")
+        self.assertEqual(body["reasoning_effort"], "low")
 
     def test_schema_gateway_fallback_keeps_complete_prompt(self):
         state = g.create(0)
@@ -423,20 +423,19 @@ class Strategy(unittest.TestCase):
             "openrouter|deepseek/deepseek-v4.1-flash-1214",
             "gemini|models/gemini-3.5-flash-lite",
         ):
-            configured = {"budget": 4096, "mode": "on", "effort": "high"}
-            with self.subTest(model=model):
-                self.assertEqual(
-                    ai.request_settings(configured, model=model), (4096, configured)
-                )
-                budget, auto = ai.request_settings(
-                    dict(configured, mode="auto"), model=model
-                )
-                self.assertEqual((budget, auto["mode"]), (4096, "off"))
-                self.assertEqual(configured["mode"], "on")
-        _, other = ai.request_settings(
-            {"budget": 4096, "mode": "auto"}, deploy=True, model="openai|other"
-        )
-        self.assertEqual(other["effort"], "high")
+            provider, name = model.split("|", 1)
+            for mode in ("auto", "on", "off"):
+                configured = connections.options({"mode": mode, "effort": "high"})
+                reply = {"choices": [{"message": {"content": "1"}}]}
+                with self.subTest(model=model, mode=mode), patch.object(
+                    connections, "call", return_value=reply
+                ) as send:
+                    connections.chat(provider, "", name, "", 4096, configured)
+                    body = send.call_args.args[2]
+                    level = body.get("reasoning", {}).get("effort", body.get("reasoning_effort"))
+                    self.assertEqual(level, "none" if mode == "off" else "high")
+                    self.assertEqual(ai.effort_for(model, configured), "off" if mode == "off" else "high")
+                    self.assertEqual(configured["mode"], mode)
 
     def test_campaign_survives_log_eviction_and_roundtrip(self):
         state = scenario({0: "A师长", 34: "B军长", 1: "A排长"})

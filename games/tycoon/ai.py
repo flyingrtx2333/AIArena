@@ -116,12 +116,8 @@ def decide_turn(state, config, publish=None, on_done=None):
     if model != "local" and not row["forced"]:
         platform, name = model.split("|", 1)
         try:
-            opts = connections.settings(platform, name)
-            if opts["mode"] == "auto":
-                opts = dict(opts, mode="off")
-            budget = (
-                min(opts["budget"], 256) if opts["mode"] == "off" else opts["budget"]
-            )
+            opts = connections.game_settings(platform, name)
+            budget = opts["budget"]
             text, usage = connections.chat(
                 platform,
                 connections.token_for(platform, ""),

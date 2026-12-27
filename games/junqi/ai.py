@@ -35,30 +35,7 @@ def effort_for(model, opts=None):
         return "local"
     provider, name = model.split("|", 1)
     opts = opts or connections.settings(provider, name)
-    return opts.get("effort", "low") if opts["mode"] == "on" else opts["mode"]
-
-
-def request_settings(opts, *, deploy=False, critical=False, correction=False, model=""):
-    """Use the configured ceiling. A correction needs one integer, not another long search."""
-    if opts["mode"] == "auto":
-        # With the four measured fast models, unbounded auto reasoning can
-        # consume all 4096 tokens before producing a command.
-        fast = model.startswith(
-            (
-                "openrouter|deepseek/deepseek-v4.1-flash",
-                "openrouter|tencent/hy4.1-flash",
-                "gemini|models/gemini-3.5-flash-lite",
-                "openai|gpt-6-luna",
-            )
-        )
-        if correction or opts["budget"] <= 512 or fast:
-            opts = dict(opts, mode="off")
-        else:
-            effort = "high" if deploy or critical else "medium"
-            if opts["budget"] < 2048:
-                effort = "low"
-            opts = dict(opts, effort=effort, native_reasoning=True)
-    return opts["budget"], opts
+    return connections.reasoning_level(provider, name, opts)
 
 
 def public_tactic(comment, dst):
@@ -258,20 +235,7 @@ def decide_turn(
         try:
             opts = connections.settings(platform, name)
             effort = effort_for(model, opts)
-            critical = bool(
-                position.intruders
-                or position.raiders
-                or position.ally_intruders
-                or position.confirmed
-                or any(p["revealed"] for p in view["players"].values())
-                or any(
-                    view["board"][b] and view["board"][a][1:] in ("司令", "军长")
-                    for a, b in position.scores
-                )
-            )
-            budget, opts = request_settings(
-                opts, critical=critical, correction=correction, model=model
-            )
+            budget = opts["budget"]
             context = table.context(view) if banter and not correction else None
             messages = prompts(
                 view,

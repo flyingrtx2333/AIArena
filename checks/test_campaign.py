@@ -218,7 +218,7 @@ class CampaignTests(unittest.TestCase):
             )
         payload = send.call_args.args[2]
         self.assertTrue(payload["tools"])
-        self.assertEqual(payload["reasoning_effort"], "none")
+        self.assertEqual(payload["reasoning_effort"], "low")
 
     def test_events_and_repairs_are_reproducible(self):
         s = self.s

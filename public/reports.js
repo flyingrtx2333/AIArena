@@ -3,7 +3,7 @@ import { territoryTarget, countryTitle } from './director.js'
 
 function diagnostic(r, info) {
   const d = r.diagnostics
-  const parts = d?.budget ? [d.style, d.quick ? '快决' : d.mode, d.mode === 'on' && d.effort,
+  const parts = d?.budget ? [d.style, d.quick ? '快决' : d.mode, d.mode !== 'off' && d.effort,
     '上限 ' + d.budget, d.finish, d.category] : []
   parts.unshift('本次预估 ' + costLabel(charge(r).cost, 6))
   return info(parts.filter(Boolean).join(' · '))

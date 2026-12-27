@@ -43,7 +43,7 @@ def advise(request, *, chat=None):
         model,
         "",
         min(256, options["budget"]),
-        dict(options, mode="off") if options["mode"] == "auto" else options,
+        options,
         messages=[
             {"role": "system", "content": PROMPT},
             {"role": "user", "content": json.dumps(info, separators=(",", ":"))},

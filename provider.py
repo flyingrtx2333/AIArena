@@ -36,24 +36,11 @@ MODELS.update(connections.labels())
 
 
 def phase_options(opts, style, phase):
+    # Legacy styles used to override both mode and effort. The model's
+    # preference now applies to every phase, including repairs and quick moves.
     if style == "eco":
-        return dict(
-            opts,
-            mode="off",
-            budget=min(opts["budget"], 64 if phase == "confirm" else 256),
-        )
-    if style in ("quality", "custom"):
-        return opts
-    level = {
-        "fast": ("off", "off"),
-        "balanced": ("off", "low"),
-        "deep": ("low", "high"),
-    }[style][phase != "talk"]
-    return dict(
-        opts,
-        mode="off" if level == "off" else "on",
-        effort="low" if level == "off" else level,
-    )
+        return dict(opts, budget=min(opts["budget"], 64 if phase == "confirm" else 256))
+    return opts
 
 
 def _cached_tokens(usage):
@@ -349,7 +336,7 @@ class Inference:
         return bool(self.style == "quality" and self.publish
                     and connections.is_lan(platform)
                     and connections.profiles.get(platform, {}).get("gbnf")
-                    and self.options(key)["mode"] != "on")
+                    and self.options(key)["mode"] == "off")
 
     def stop(self):
         if self.worker and self.worker.poll() is None:
@@ -492,22 +479,17 @@ class Inference:
                 and not connections.is_lan(key.partition("|")[0])
             ):
                 budget = min(budget, 512 if self.phase == "retry" else 1536)
-                if self.phase == "retry" or key == "openai|gpt-6-luna":
-                    opts = dict(opts, mode="off")
-            elif quick:
-                opts = dict(opts, mode="off")
             elif (
                 self.phase in ("talk", "confirm")
                 and opts["mode"] == "auto"
                 and self.style == "quality"
             ):
-                opts = dict(opts, mode="off")
                 budget = min(budget, 512 if self.phase == "confirm" else 1024)
             meta.update(budget=budget, quick=quick)
             p_name = key.split("|", 1)[0] if "|" in key else ""
             if connections.is_lan(p_name):
                 meta.update(
-                    mode="on" if opts["mode"] == "on" else "off",
+                    mode=opts["mode"],
                     budget=min(budget, 4096),
                 )
             elif "|" in key:
@@ -519,7 +501,7 @@ class Inference:
                     and not isinstance(prompt, dict)
                     and spec
                     and spec["parties"]
-                    and opts["mode"] != "on"
+                    and opts["mode"] == "off"
                     and connections.profiles.get(p_name, {}).get("gbnf")
                 ):
                     preference["grammar"] = (

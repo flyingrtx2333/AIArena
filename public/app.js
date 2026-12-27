@@ -1,3 +1,4 @@
+import { reasoningNote } from './shared/thinking.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { speakerText } from './shared/model-names.js'
 import { routingControls, limitButton, editLimits } from './shared/router-settings.js'
@@ -2329,6 +2330,7 @@ function renderProviderRows() {
     .map((id) => {
       const on = providerEnabled.has(id)
       const opts = modelOpts(id)
+      const note = isLan(v) ? '' : reasoningNote(status.profiles[v], id, opts.mode, opts.effort)
       const deep = id.toLowerCase().includes('deepseek-v4')
       const sep = v === 'openrouter' ? -1 : id.indexOf(':')
       const source = sep > 0 ? id.slice(0, sep) : ''
@@ -2344,7 +2346,7 @@ function renderProviderRows() {
             ['medium', '中'],
             ['high', '高'],
           ]
-      const showEffort = !isLan(v) && (opts.mode === 'on' || (autoReason && opts.mode === 'auto'))
+      const showEffort = !isLan(v) && opts.mode !== 'off'
       const optSelect = (field, choices, val) =>
         `<select data-opt="${field}" data-model="${esc(id)}" aria-label="${esc(field)}">` +
         choices
@@ -2354,7 +2356,7 @@ function renderProviderRows() {
       return (
         `<div class="pm-row ${on ? 'is-on' : 'is-off'}" data-model="${esc(id)}">` +
         `<button type="button" class="pm-status ${on ? 'on' : 'off'}" data-act="toggleModel" data-key="${esc(id)}" title="${on ? '点击禁用' : '点击启用'}"><i></i>${on ? '启用' : '禁用'}</button>` +
-        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}</div>` +
+        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}${note ? `<span class="modal-source">${esc(note)}</span>` : ''}</div>` +
         `<div class="pm-opt-wrap">${optSelect('budget', budgets.map((x) => [x, x]), opts.budget)}</div>` +
         `<div class="pm-opt-wrap">${optSelect('mode', [['auto', deep ? '自动 · 开启' : '自动'], ['on', '开启'], ['off', '关闭']], opts.mode)}</div>` +
         `<div class="pm-opt-wrap">${showEffort ? optSelect('effort', levels, opts.effort) : '<span class="pm-na">—</span>'}</div>` +
@@ -2393,14 +2395,7 @@ function renderProvidersModal(preserveSecret = '') {
   const styleInline =
     live() && !match().result
       ? '<label class="pm-style">本局推理<select id="currentStyle">' +
-        Object.entries({
-          quality: '质量优先 · 自主多日计划',
-          eco: '省量 · 关思考 / 上限 256',
-          custom: '跟随模型设置',
-          fast: '极速 · 全程关闭',
-          balanced: '均衡 · 外交关 / 军事低',
-          deep: '深度 · 外交低 / 军事高',
-        })
+        Object.entries(styleLabels(match().config.style))
           .map(
             ([k, lbl]) =>
               `<option value="${k}" ${k === (match().config.style || 'custom') ? 'selected' : ''}>${lbl}</option>`,
@@ -2496,15 +2491,18 @@ function renderProvidersModal(preserveSecret = '') {
     '</div>'
   renderProviderRows()
 }
-function styleField(id, value) {
+function styleLabels(current) {
   const modes = {
     quality: '质量优先 · 自主多日计划',
-    eco: '省量 · 关思考 / 上限 256',
+    eco: '省量 · 输出上限 256',
     custom: '跟随模型设置',
-    fast: '极速 · 全程关闭',
-    balanced: '均衡 · 外交关 / 军事低',
-    deep: '深度 · 外交低 / 军事高',
   }
+  const legacy = { fast: '极速', balanced: '均衡', deep: '深度' }
+  if (Object.hasOwn(legacy, current)) modes[current] = '旧版' + legacy[current] + ' · 跟随模型设置'
+  return modes
+}
+function styleField(id, value) {
+  const modes = styleLabels(value)
   return (
     '<label class="row">' +
     (id === 'currentStyle' ? '本局云端推理' : '云端推理') +

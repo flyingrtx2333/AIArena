@@ -8,6 +8,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from contextvars import ContextVar
 from pathlib import Path
 
 from games import router_pricing
@@ -80,6 +81,7 @@ def public():
             "url": url,
             "models": item.get("models", []),
             "options": item.get("options", {}),
+            "reasoning": {m: reasoning_level(key, m, settings(key, m)) for m in item.get("models", [])},
             "hint": "免密"
             if is_lan(key)
             else "••••" + item["token"][-4:]
@@ -128,7 +130,18 @@ def options(value=None):
 
 
 def settings(p, model):
-    return options(profiles.get(p, {}).get("options", {}).get(model))
+    saved = profiles.get(p, {}).get("options", {}).get(model)
+    if is_lan(p) and saved is None:
+        return options({"mode": "off", "budget": 1024})
+    return options(saved)
+
+
+def game_settings(p, model, ceiling=256):
+    """A short-turn game may cap output, never choose another reasoning mode."""
+    opts = settings(p, model)
+    if opts["mode"] != "on":
+        opts = dict(opts, budget=min(opts["budget"], ceiling))
+    return opts
 
 
 # Capabilities for installed routes before the first catalog refresh. A refresh
@@ -385,6 +398,11 @@ def read_stream(response, token, publish):
     }
 
 
+# A game's turn clock also covers retries performed inside chat(). Never
+# change the process-wide socket timeout or the settings of other games.
+request_deadline = ContextVar("request_deadline", default=None)
+
+
 def call(p, token, body=None, publish=None):
     url = PRESETS[p][1] + ("/chat/completions" if body else "/models")
     req = urllib.request.Request(
@@ -399,9 +417,13 @@ def call(p, token, body=None, publish=None):
         handlers = [NoRedirect]
         if is_lan(p):
             handlers.append(urllib.request.ProxyHandler({}))
-        with urllib.request.build_opener(*handlers).open(
-            req, timeout=(90 if is_lan(p) else 180) if body else 15
-        ) as r:
+        timeout = (90 if is_lan(p) else 180) if body else 15
+        deadline = request_deadline.get()
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                raise TimeoutError
+        with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as r:
             if (
                 publish
                 and "text/event-stream" in r.headers.get("Content-Type", "").lower()

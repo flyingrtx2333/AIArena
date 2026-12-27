@@ -194,9 +194,7 @@ def submit(seat, model, messages, local=None, publish=None, *, correction=False)
         try:
             opts = connections.settings(platform, name)
             effort = ai.effort_for(model, opts)
-            budget, opts = ai.request_settings(
-                opts, deploy=True, correction=correction, model=model
-            )
+            budget = opts["budget"]
             text, usage = connections.chat(
                 platform,
                 connections.token_for(platform, ""),

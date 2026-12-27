@@ -29,7 +29,7 @@ def step():
         time.sleep(.01)
     raise AssertionError("supervisor stalled")
 def reply(p,token,body,publish=None):
-    assert body["reasoning_effort"] == "none"
+    assert body["reasoning_effort"] == "low"
     assert "enable_thinking" not in body and "thinking" not in body
     assert body["messages"][0]["role"] == "system"
     assert body["tools"], "cloud empires must receive agent tools"

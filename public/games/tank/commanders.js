@@ -1,3 +1,4 @@
+import { thinkingBadge } from '/shared/thinking.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { BRAND_COLORS, brandSvg, matchModelBrand } from '/logos.js'
 import { escHtml, shortModelName } from '/shared/providers-modal.js'
@@ -8,57 +9,9 @@ import { tankCue } from '/shared/seat-cues.js'
 export function seatThinkingMeta(seat, match, status, last, stream) {
   const key = match?.config?.models?.[seat] || 'local'
   if (key === 'local') {
-    return { cls: 'off', text: '本地引擎', title: '本地启发式引擎，不调用大模型' }
+    return { cls: 'off', text: '本地引擎', title: '本地启发式引擎' }
   }
-  const bar = key.indexOf('|')
-  const provider = bar > 0 ? key.slice(0, bar) : ''
-  const modelId = bar > 0 ? key.slice(bar + 1) : key
-  const cfg = status?.profiles?.[provider]?.options?.[modelId] || { mode: 'auto', effort: 'low' }
-  const mode = cfg.mode || 'auto'
-  const effort = cfg.effort || 'low'
-  const effortZh = { low: '低', medium: '中', high: '高', max: '极高' }[effort] || effort
-  const modeZh = { auto: '自动', on: '开启', off: '关闭' }[mode] || mode
-  const effMode = mode === 'auto' ? 'off' : mode
-  const shortLower = modelId.toLowerCase().split(':').pop().split('/').pop()
-  const isGemini = provider === 'gemini' || shortLower.startsWith('gemini-')
-  const alwaysThinkLow =
-    (isGemini && /^(gemini-4|gemini-2\.5-pro|gemini-3-pro)/.test(shortLower)) ||
-    (provider === 'flyingrtx' && /^(glm-5|glm-4\.7)/.test(shortLower))
-
-  let active = false
-  let base = '思考 · 关'
-  let policyTip = '关（坦克对决自动提速，发 reasoning_effort=none）'
-  if (effMode === 'on') {
-    active = true
-    base = `思考 · ${effortZh}`
-    policyTip = `开启（强度：${effortZh}）`
-  } else if (alwaysThinkLow) {
-    active = true
-    base = '思考 · 低 (强制)'
-    policyTip = '模型不支持关闭思考，已强制降为最低档 low 并提额保护'
-  } else if (mode === 'off') {
-    policyTip = '关闭'
-  }
-
-  const rt =
-    typeof stream?.reasoning_tokens === 'number'
-      ? stream.reasoning_tokens
-      : last?.reasoning_tokens
-  let cls = active ? 'on' : 'off'
-  let text = base
-  let measuredTip = '尚未返回思考 token 明细'
-  if (typeof rt === 'number' && rt > 0) {
-    cls = 'on'
-    text = `${active ? base : '隐式思考'} · ${rt} tok`
-    measuredTip = `最近回合实测思考 ${rt} tokens`
-  } else if (typeof rt === 'number' && rt === 0) {
-    cls = active ? 'on' : 'off'
-    text = active ? `${base} · 0 tok` : '思考 · 关 · 0 tok'
-    measuredTip = '最近回合实测思考 0 tokens'
-  }
-
-  const title = `模型中心配置：${modeZh}${mode === 'on' ? `（${effortZh}）` : ''}\n实际下发策略：${policyTip}\n${measuredTip}`
-  return { cls, text, title }
+  return thinkingBadge(key, status?.profiles, stream?.reasoning_tokens ?? last?.reasoning_tokens)
 }
 
 export function cleanThought(raw, fallbackPlan = '') {

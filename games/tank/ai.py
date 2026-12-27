@@ -316,13 +316,12 @@ def _decide_seat(
     if not platform or not model:
         return record(error="席位未配置有效模型")
     try:
-        opts = connections.settings(platform, model)
+        preference = connections.game_settings(platform, model)
         token = connections.token_for(platform, "")
     except ValueError:
         return record(error="请检查模型配置和凭据")
 
-    preference = dict(opts, mode="off") if opts["mode"] == "auto" else dict(opts)
-    limit = min(opts["budget"], 256) if preference["mode"] == "off" else opts["budget"]
+    limit = preference["budget"]
     if arcade:
         system, prompt = tactics.build_prompts(state, seat, choices=choices)
         prompt += "\n调侃称呼 " + " ".join(f"{s}={name}" for s, name in roster(actors).items())
@@ -357,8 +356,14 @@ def _decide_seat(
 
     # At most one correction, by the same player on the same frame. Never
     # reinterpret missing, ambiguous or truncated replies as a legal move.
+    truncated = False
     for attempt in range(2):
         start = time.monotonic()
+        if truncated and preference["mode"] == "auto":
+            # Leave room for a visible order when reasoning consumed the
+            # arcade cap. Keep the user's ceiling, effort and retry count.
+            limit = min(1024, connections.settings(platform, model)["budget"])
+            preference = dict(preference, budget=limit)
         if attempt and publish:
             publish(seat, "等待原模型重新出招…")
         try:
@@ -380,6 +385,7 @@ def _decide_seat(
             )
         except connections.EmptyReply as exc:
             failed = record(error="模型未返回完整指令", usage=exc.usage)
+            truncated = exc.finish in ("length", "max_tokens")
             if exc.finish == "content_filter":
                 return failed
             continue
@@ -404,17 +410,11 @@ def _decide_seat(
             )
 
         finish = usage.get("_finish")
+        truncated = finish in ("length", "max_tokens")
         act = choices.parse(text) if arcade else _classic_action(text)
-        if not act or finish in (
-            "length",
-            "max_tokens",
-            "content_filter",
-            "tool_calls",
-        ):
+        if not act or truncated or finish in ("content_filter", "tool_calls"):
             failed = record(
-                error="模型未返回完整指令"
-                if finish in ("length", "max_tokens")
-                else "指令无效",
+                error="模型未返回完整指令" if truncated else "指令无效",
                 response=json.dumps(
                     {"raw": text, "rejected": True}, ensure_ascii=False
                 ),

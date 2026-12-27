@@ -104,12 +104,8 @@ def decide(state, seat, model, publish=None):
         platform, name = model.split("|", 1)
         usage = {}
         try:
-            opts = connections.settings(platform, name)
-            if opts["mode"] == "auto":
-                opts = dict(opts, mode="off")
-            budget = (
-                min(opts["budget"], 256) if opts["mode"] == "off" else opts["budget"]
-            )
+            opts = connections.game_settings(platform, name)
+            budget = opts["budget"]
             text, usage = connections.chat(
                 platform,
                 connections.token_for(platform, ""),

@@ -201,7 +201,7 @@ class Deployment(unittest.TestCase):
                 text = "阵号 3 可选换位|守住侧翼|司令接应"
             else:
                 self.assertEqual(provider, "openrouter")
-                self.assertEqual(body["reasoning"], {"effort": "none"})
+                self.assertEqual(body["reasoning"], {"effort": "low"})
                 self.assertNotIn("thinking", body)
                 attempts.append(body["max_tokens"])
                 if len(attempts) == 1:
@@ -468,9 +468,9 @@ class Privacy(unittest.TestCase):
             patch.object(ai.connections, "call", return_value=answer) as call,
         ):
             for name, effort, cap in (
-                ("tencent_tokenhub:hy4-flash", "medium", 8192),
-                ("dashscope:qwen4-35b-a3b", "medium", 8192),
-                ("tencent_tokenhub:glm-5.4", "medium", 8192),
+                ("tencent_tokenhub:hy4-flash", "low", 8192),
+                ("dashscope:qwen4-35b-a3b", "low", 8192),
+                ("tencent_tokenhub:glm-5.4", "low", 8192),
             ):
                 config = {"models": {"A": "flyingrtx|" + name}}
                 row = ai.decide_turn(g.create(0), config)["A"]
@@ -481,7 +481,7 @@ class Privacy(unittest.TestCase):
             model = "flyingrtx|dashscope:qwen4-35b-a3b"
             self.assertFalse(deployment.submit("A", model, [])["failed"])
             self.assertEqual(call.call_args.args[2]["max_tokens"], 8192)
-            self.assertEqual(call.call_args.args[2]["reasoning_effort"], "high")
+            self.assertEqual(call.call_args.args[2]["reasoning_effort"], "low")
             call.side_effect = [
                 ai.connections.PlatformError("http", "mock", 400),
                 answer,
@@ -512,10 +512,7 @@ class Privacy(unittest.TestCase):
                 expected=opts,
                 **kwargs,
             ):
-                if expected["mode"] == "auto":
-                    self.assertEqual(settings, dict(expected, effort="low", native_reasoning=True))
-                else:
-                    self.assertEqual(settings, expected)
+                self.assertEqual(settings, expected)
                 self.assertEqual(budget, 1024)
                 publish("第一段")
                 publish("第一段，第二段")

@@ -58,7 +58,8 @@ def audit(path):
 
 class Contest(Inference):
     def options(self, key):
-        return {"budget": self.budget, "mode": "auto", "effort": "low"}
+        opts = super().options(key)
+        return dict(opts, budget=min(opts["budget"], self.budget))
 
 
 def play(ai, seed, models, turns):
