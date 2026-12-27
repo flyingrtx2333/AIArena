@@ -1,14 +1,17 @@
 """Exercise the real access boundary and media endpoint without making AI calls."""
 
 import base64
+import gzip
 import http.client
 import json
 import os
 import secrets
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -16,7 +19,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import owner
-from games import gallery
+from games import gallery, usage_audit
 
 
 class Gallery(unittest.TestCase):
@@ -416,6 +419,39 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(self.request(endpoint + "?cursor=unknown:1", cookie=cookie)[0], 400)
         self.assertEqual(self.request("/api/logout", {}, cookie=cookie)[0], 200)
         self.assertEqual(self.request(endpoint, cookie=cookie)[0], 403)
+
+    def test_private_usage_snapshot_is_revalidated_after_login_and_meter_changes(self):
+        self.start()
+        endpoint = "/api/hub/usage?snapshot=1"
+        self.assertEqual(self.request(endpoint)[0], 403)
+        cookie = self.provision()
+        self.assertEqual(self.request(endpoint + "&cursor=invalid", cookie=cookie)[0], 400)
+        db = sqlite3.connect(self.edge_file.parent / "test.sqlite")
+        self.addCleanup(db.close)
+        lock = threading.Lock()
+        for _ in range(20):
+            usage_audit.record_extra(db, lock, "test", "foo|bar", {"input_tokens": 7}, 1, False)
+        status, headers, data = self.request(endpoint, cookie=cookie, headers={"Accept-Encoding": "br, gzip"})
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Encoding"], "gzip")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn("X-Arena-Asset", headers)
+        plain = self.request(endpoint, cookie=cookie, headers={"Accept-Encoding": "gzip;q=0"})[2]
+        self.assertEqual(gzip.decompress(data), plain)
+        self.assertEqual(len(json.loads(plain)["rows"]), 20)
+        conditional = {"If-None-Match": headers["ETag"]}
+        status, headers, body = self.request(endpoint, cookie=cookie, headers=conditional)
+        self.assertEqual((status, body), (304, b""))
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn("X-Arena-Asset", headers)
+        with db:
+            db.execute("UPDATE usage_extra SET input=9 WHERE seq=1")
+        status, headers, body = self.request(endpoint, cookie=cookie, headers=conditional)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(headers["ETag"], conditional["If-None-Match"])
+        self.assertNotEqual(body, plain)
+        self.request("/api/logout", {}, cookie=cookie)
+        self.assertEqual(self.request(endpoint, cookie=cookie, headers=conditional)[0], 403)
 
     def test_change(self):
         self.start()

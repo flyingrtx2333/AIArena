@@ -1,5 +1,7 @@
 """Spectator server. The simulation runs independently of browser tabs."""
 
+import gzip
+import hashlib
 import json
 import mimetypes
 import os
@@ -447,17 +449,26 @@ class HTTP(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None, *, cache=None, etag=None):
+    def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None, *,
+             cache=None, etag=None, compress=False):
         data = item if isinstance(item, bytes) else archive.store(item).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
         if mime.startswith("application/json"):
             self.send_header("X-Robots-Tag", "noindex")
+        if compress:
+            self.send_header("Vary", "Accept-Encoding")
+            encodings = self.headers.get("Accept-Encoding", "").lower().split(",")
+            if len(data) >= 1024 and any(enc.strip() == "gzip" for enc in encodings):
+                # Compress before the uplink to the public reverse proxy.
+                data = gzip.compress(data, compresslevel=3, mtime=0)
+                self.send_header("Content-Encoding", "gzip")
         if code != 304:
             self.send_header("Content-Length", str(len(data)))
         if etag:
             self.send_header("ETag", etag)
-            self.send_header("X-Arena-Asset", "1")
+            if cache and cache.startswith("public"):
+                self.send_header("X-Arena-Asset", "1")
         self.send_header("Cache-Control", cache or ("no-store" if mime.startswith("application/json") else "no-cache"))
         if code == 429:
             self.send_header("Retry-After", "60")
@@ -555,12 +566,21 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"error": "仅限站主"}, 403)
             sources = {"starorbit": (archive.db, lock)}
             sources.update({game: (module.manager.db, module.manager.lock) for game, module in ARENAS.items()})
+            params = parse_qs(url.query)
+            cursor = params.get("cursor", [""])[0]
+            snapshot = params.get("snapshot") == ["1"]
             try:
-                cursor = parse_qs(url.query).get("cursor", [""])[0]
-                data = usage_audit.batch(sources, cursor)
+                read = usage_audit.snapshot if snapshot else usage_audit.batch
+                data = read(sources, cursor)
             except ValueError:
                 return self.send({"error": "无效分页参数"}, 400)
-            return self.send(data)
+            if snapshot and not cursor and not data["next"]:
+                # Validate the entire projection, including repricing and retired matches.
+                body = archive.store(data).encode()
+                tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
+                fresh = self.headers.get("If-None-Match") == tag
+                return self.send(b"" if fresh else body, 304 if fresh else 200, etag=tag, compress=True)
+            return self.send(data, compress=snapshot)
         if name == "api/hub/summary":
             archives, tokens = {}, {}
             live = {"strike": {"coach": role == "owner"}}

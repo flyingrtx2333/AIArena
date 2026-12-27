@@ -156,6 +156,19 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     },
   })
   const roomIndex = () => summary.roomGames?.length ? api('rooms', { action: 'index' }) : { rooms: [], games: {} }
+  // One in-memory snapshot per open dialog. Revalidate as owner before every reuse.
+  const usage = {
+    snapshot: null,
+    page(signal, cursor = '') {
+      const tag = !cursor && usage.snapshot?.tag
+      const url = '/api/hub/usage?snapshot=1' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '')
+      return fetch(url, {
+        cache: 'no-store',
+        headers: tag ? { 'If-None-Match': tag } : {},
+        signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      }).catch(() => null) // The first request can fail before the panel module is ready.
+    },
+  }
   let dispose
   function clear() {
     dispose?.()
@@ -195,9 +208,12 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       const { mountFilms } = await import('./owner-films.js')
       if (panel.isConnected) await mountFilms(panel, api)
     } else if (page === 'usage') {
+      const controller = new AbortController()
+      dispose = () => controller.abort()
+      const first = usage.page(controller.signal)
       const [{ mountUsageAudit }] = await Promise.all([import('./usage-audit.js'), loading.stylesheet('usage-audit')])
-      if (!panel.isConnected) return
-      dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading)
+      if (controller.signal.aborted || !panel.isConnected) return
+      dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading, usage, { controller, first })
     } else if (page === 'models') {
       providers.open(summary.profiles, undefined, panel)
       dispose = providers.close
@@ -229,5 +245,9 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     }
     panel.removeAttribute('aria-busy')
   }
-  return { show, clear }
+  function close() {
+    clear()
+    usage.snapshot = null
+  }
+  return { show, clear: close }
 }

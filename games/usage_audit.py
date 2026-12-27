@@ -28,6 +28,7 @@ FIELDS = (
     "billing",
 )
 PAGE_SIZE = 2000
+SNAPSHOT_PAGES = 5
 
 # These expressions are fixed for the two database schemas; no SQL comes from the client.
 _BASE = "seq,match_id,turn,seat"
@@ -109,6 +110,18 @@ def batch(sources, cursor=""):
         if before is not None:
             return {"fields": FIELDS, "rows": rows, "next": f"{name}:{before}"}
     return {"fields": FIELDS, "rows": rows, "next": None}
+
+
+def snapshot(sources, cursor=""):
+    """Amortize HTTP round trips without extending locks or reading unbounded history."""
+    block = batch(sources, cursor)
+    for _ in range(SNAPSHOT_PAGES - 1):
+        if not block["next"]:
+            break
+        page = batch(sources, block["next"])
+        block["rows"].extend(page["rows"])
+        block["next"] = page["next"]
+    return block
 
 
 def _tokens(data, *keys):

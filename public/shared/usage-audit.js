@@ -287,7 +287,7 @@ function compileShell() {
   </details>`
 }
 
-export function mountUsageAudit(catalog, parent, loading) {
+export function mountUsageAudit(catalog, parent, loading, usage, initial) {
   const sources = new Map(catalog.map((g) => [g.id, g.title]))
   sources.set('strike', tr('格斗教练', 'Fight coach'))
   sources.set('test', tr('模型测试', 'Model test'))
@@ -350,9 +350,8 @@ export function mountUsageAudit(catalog, parent, loading) {
     $('[data-act=prev]').disabled = $('[data-act=next]').disabled = true
   }
 
-  async function load() {
+  async function load({ controller = new AbortController(), first } = {}) {
     clear()
-    const controller = new AbortController()
     request = controller
     scroll.setAttribute('aria-busy', 'true')
     $('[data-act=refresh]').setAttribute('aria-busy', 'true')
@@ -363,13 +362,16 @@ export function mountUsageAudit(catalog, parent, loading) {
       const records = []
       let cursor = ''
       do {
-        const res = await fetch('/api/hub/usage' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), {
-          cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
-        })
+        const res = await (first || usage.page(controller.signal, cursor))
+        first = null
         if (controller.signal.aborted) return
+        if (!res) throw Error()
+        if (res.status === 304 && !cursor && usage.snapshot) {
+          calls = usage.snapshot.calls
+          break
+        }
+        usage.snapshot = null
         if (res.status === 403) {
-          clear()
           list.textContent = tr('登录已过期，请重新登录。', 'Session expired. Sign in again.')
           return
         }
@@ -377,13 +379,18 @@ export function mountUsageAudit(catalog, parent, loading) {
         const block = await res.json()
         if (controller.signal.aborted) return
         for (const values of block.rows) {
-          const row = Object.fromEntries(block.fields.map((key, i) => [key, values[i]]))
+          const row = {}
+          for (let i = 0; i < block.fields.length; i++) row[block.fields[i]] = values[i]
           records.push(normalizeCall(row))
+        }
+        if (!block.next) {
+          calls = records.sort((a, b) => b.created - a.created || b.seq - a.seq)
+          const tag = res.headers.get('ETag')
+          if (!cursor && tag) usage.snapshot = { tag, calls }
         }
         cursor = block.next
         status.textContent = tr('已读取 ', 'Loaded ') + fmt(records.length)
       } while (cursor)
-      calls = records.sort((a, b) => b.created - a.created || b.seq - a.seq)
       for (const key of ['game', 'provider']) {
         const control = controls[key]
         const saved = control.value
@@ -642,7 +649,7 @@ export function mountUsageAudit(catalog, parent, loading) {
     } else return
     render()
   }
-  load()
+  load(initial)
   return () => {
     clear()
     root.remove()

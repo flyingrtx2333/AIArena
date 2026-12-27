@@ -117,9 +117,16 @@ module.exports = async function checkLoading(browser, origin) {
       await mail.wait
       await route.fulfill({status: 500, json: {error: '服务不可用'}})
     })
+    const usageTags = []
     await page.route('**/api/hub/usage*', async route => {
+      usageTags.push(await route.request().headerValue('if-none-match'))
       await usage.wait
-      await route.fulfill({json: { rows: [], fields: [] }})
+      if (usageTags.length === 2) return route.fulfill({ status: 304 })
+      if (usageTags.length === 3) return route.fulfill({ status: 403 })
+      await route.fulfill({
+        headers: { ETag: 'W/"audit-1"' },
+        json: { fields: ['game', 'seq', 'model', 'input', 'output'], rows: [['mafia', 1, 'foo|bar', 21, 4]] },
+      })
     })
     const film = { id: 'sample', title: '最后一瓶毒', game: '狼人杀', episode: '第四期',
       cover: '1234567890abcdef0123.webp', plays: 100, day: 5 }
@@ -160,6 +167,16 @@ module.exports = async function checkLoading(browser, origin) {
     usage.release()
     await page.waitForSelector('#usage-audit .au-metrics b')
     assert.equal(await page.locator('#login [aria-busy=true]').count(), 0)
+    const tokens = page.locator('.au-metrics b').first()
+    assert.equal(await tokens.textContent(), '25')
+    await page.click('.oc-side [data-page=usage]')
+    assert.equal(await tokens.textContent(), '25')
+    await page.click('#usage-audit [data-act=refresh]')
+    await page.waitForSelector('#usage-audit .au-list:has-text("登录已过期")')
+    assert.equal(await tokens.count(), 0)
+    await page.click('#usage-audit [data-act=refresh]')
+    assert.equal(await tokens.textContent(), '25')
+    assert.deepEqual(usageTags, [null, 'W/"audit-1"', 'W/"audit-1"', null])
     await page.click('.oc-side [data-page=smtp]')
     await page.getByText('服务不可用', {exact: false}).last().waitFor()
     assert.equal(await page.locator('#login .ar-skeleton,#login [aria-busy=true]').count(), 0)
