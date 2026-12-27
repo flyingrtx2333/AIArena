@@ -1,4 +1,3 @@
-import { watchCloud } from './member-cloud.js'
 import { localPath } from './locale.js'
 
 // A shared replay URL pins only this tab. Never select a match in the simulation.
@@ -8,16 +7,16 @@ export const replayPaused = replayId !== null && params.get('paused') === '1'
 
 // Keep the game's presentation clock (speech, animations and catching up)
 // independent of the network. Only public live status opts into this feed.
-let source, latest, watchdog, retryAt = 0
+let source, latest, watchdog, retryAt = 0, fallback, refreshAt = 0
 function disconnect() {
   clearTimeout(watchdog)
   source?.close()
-  source = latest = null
+  source = latest = fallback = null
 }
 function connect(game) {
   const fail = () => {
     disconnect()
-    retryAt = performance.now() + 30000
+    retryAt = performance.now() + 25000 + Math.random() * 10000
   }
   let feed
   try {
@@ -55,17 +54,64 @@ export async function readStatus(request) {
     if (!source) latest = null
     try { return JSON.parse(raw) } catch { disconnect() }
   }
+  // Overflow and proxies that buffer SSE must not turn a 150 ms presentation
+  // clock into a request loop. Keep the initial anonymous snapshot during handshake.
+  if (fallback && performance.now() < refreshAt) return JSON.parse(fallback)
   const data = await request()
+  fallback = null
   if (data.liveFeed && data.spectator && replayId === null && !document.hidden &&
-      !params.has('play') && !params.has('room') && !params.has('demo') &&
-      !source && performance.now() >= retryAt && typeof EventSource !== 'undefined') {
-    connect(data.liveFeed)
+      !params.has('play') && !params.has('room') && !params.has('demo')) {
+    fallback = JSON.stringify(data)
+    refreshAt = performance.now() + 900 + Math.random() * 300
+    if (!source && performance.now() >= retryAt && typeof EventSource !== 'undefined') connect(data.liveFeed)
   }
   return data
 }
 
 document.addEventListener('visibilitychange', () => { if (document.hidden) disconnect() })
 window.addEventListener('pagehide', disconnect)
+
+// A drag previews the native slider immediately. Load only the last position
+// after a short pause, and flush it on release (including keyboard changes).
+export function bindScrub(input, seek, pause) {
+  let timer, pending
+  function flush() {
+    clearTimeout(timer)
+    if (pending == null) return
+    const turn = pending
+    pending = null
+    seek(turn)
+  }
+  input.oninput = () => {
+    pending = Number(input.value)
+    pause?.()
+    input.value = pending
+    clearTimeout(timer)
+    timer = setTimeout(flush, 90)
+  }
+  input.onchange = flush
+}
+
+// Share a foreground read with its one-turn lookahead. Only pinned public
+// matches can reuse parsed frames. Leave live and seat-private reads untouched.
+export function replayWindow(fetchFrame) {
+  const recent = new Map()
+  function read(id, turn) {
+    if (id !== replayId || id <= 0) return fetchFrame(id, turn)
+    if (!recent.has(turn)) {
+      const task = fetchFrame(id, turn)
+      recent.set(turn, task)
+      if (recent.size > 12) recent.delete(recent.keys().next().value)
+      task.catch(() => { if (recent.get(turn) === task) recent.delete(turn) })
+    }
+    return recent.get(turn)
+  }
+  function warm(id, turn, latest) {
+    if (id !== replayId || id <= 0 || turn > latest || document.hidden || navigator.connection?.saveData) return
+    read(id, turn).catch(() => {})
+  }
+  return { read, warm }
+}
 
 export function replayLink(game, id) {
   return localPath(`/games/${game}?match=${id}&replay`)
@@ -106,7 +152,10 @@ export function viewing(data) {
       location.replace(localPath('/?missing-replay'))
       throw Error('回放不可用')
     }
-    watchCloud(data.matches.find(m => m.id === replayId)).catch(() => {})
+    if (data.cloudReplay !== false && replayId > 0) {
+      const match = data.matches.find(m => m.id === replayId)
+      import('./member-cloud.js').then(({ watchCloud }) => watchCloud(match)).catch(() => {})
+    }
     Object.assign(data, {
       id: replayId, spectator: true, running: false, busy: false, error: '',
       streams: {}, opening: null, live_speeches: [], speed: 1,

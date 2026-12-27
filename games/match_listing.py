@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 
+from games.replay_cache import revision
+
 
 class MatchListing:
     def __init__(self):
@@ -11,8 +13,7 @@ class MatchListing:
         """Called under the same game lock as listing and SQLite writes."""
         if db.in_transaction:
             return listing()
-        # total_changes covers this connection, data_version covers other writers.
-        version = (db, db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
+        version = (db, revision(db))
         if not self._snapshot or self._snapshot[0] != version:
             rows = listing()
             self._snapshot = (version, rows)

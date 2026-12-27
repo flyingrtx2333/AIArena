@@ -3,9 +3,11 @@
 import json
 import os
 import time
+from collections import OrderedDict
 from pathlib import Path
 
 from games import expressions
+from games.replay_cache import revision
 from games.arcade import ArcadeManager, TurnPaused
 from games.junqi import ai, deployment, engine, marks, memory, table
 from games.junqi.banter import closing_line
@@ -255,6 +257,31 @@ class JunqiManager(ArcadeManager):
             if (r := line.get("report", {})).get("quip")
         ]
 
+    def _legacy_marks(self, mid, turn):
+        # Use only verified earlier boards in this public match. The tracker
+        # reads the previous board and ledgers without modifying either.
+        version = revision(self.db)
+        if self._mark_version != version:
+            self._mark_version = version
+            self._checkpoints.clear()
+        points = self._checkpoints
+        start = max((t for m, t in points if m == mid and t <= turn), default=-1)
+        previous = points.get((mid, start))
+
+        def remember(state):
+            t = state["turn"]
+            if t == turn or t % 16 == 0:
+                points[mid, t] = state
+                if len(points) > 64:
+                    points.popitem(last=False)
+
+        rows = self.db.execute(
+            "SELECT state FROM frames WHERE match_id=? AND turn>? AND turn<=? ORDER BY turn",
+            (mid, start, turn),
+        )
+        return marks.from_history((json.loads(data) for (data,) in rows),
+                                  previous=previous, remember=remember)
+
     def frame(self, mid, turn):
         # Apply the same names to old replays without rewriting stored frames.
         with self.lock:
@@ -267,13 +294,7 @@ class JunqiManager(ArcadeManager):
                 st.pop("seed", None)
             if turn and "_tracks" not in st and "_marks" not in st:
                 # Imported public matches retained only boards and public moves.
-                rows = self.db.execute(
-                    "SELECT state FROM frames WHERE match_id=? AND turn<=? ORDER BY turn",
-                    (mid, turn),
-                )
-                frame["marks"] = marks.from_history(
-                    json.loads(data) for (data,) in rows
-                )
+                frame["marks"] = self._legacy_marks(mid, turn)
             else:
                 frame["marks"] = marks.replay(st)
             frame["state"] = st = engine.public_state(st)
@@ -333,6 +354,8 @@ class JunqiManager(ArcadeManager):
         return rows
 
     def __init__(self):
+        self._mark_version = None
+        self._checkpoints = OrderedDict()
         self._briefing = None
         super().__init__(_db_path())
 

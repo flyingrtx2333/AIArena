@@ -110,12 +110,12 @@ def replay(state, humans=()):
     return result
 
 
-def from_history(frames, humans=()):
+def from_history(frames, humans=(), *, previous=None, remember=None):
     """Recover only evidence from a complete legacy prefix, never missing notes."""
     if len(humans) == len(g.SEATS):
         return {}
-    previous = None
-    for expected, current in enumerate(frames):
+    start = previous["turn"] + 1 if previous else 0
+    for expected, current in enumerate(frames, start):
         if current["turn"] != expected:
             return {}  # Partial imports lack the original ranks and routes.
         if not expected and any(piece.endswith("?") for piece in current["board"]):
@@ -124,5 +124,7 @@ def from_history(frames, humans=()):
             if not current["log"] or current["log"][0]["turn"] != expected:
                 return {}
             g._track_survivor(previous, current, current["log"][0])
+        if remember:
+            remember(current)
         previous = current
     return replay(previous, humans) if previous else {}

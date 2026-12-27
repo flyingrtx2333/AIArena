@@ -240,3 +240,37 @@ if __name__ == "__main__":
 
     for seed in sys.argv[1:]:
         print(import_trial(int(seed)))
+
+
+def timeline(mid):
+    """History for the director, visibility, charts and chronicle, without render frames."""
+    def pick(obj, fields):
+        return {k: obj[k] for k in fields if k in obj}
+
+    rows = db.execute("SELECT turn,state,trace FROM frames WHERE id=? ORDER BY turn", (mid,))
+    days = []
+    for turn, raw, decisions in rows:
+        state = json.loads(raw)
+        if turn != len(days) or state["turn"] != turn:
+            raise ValueError("存档不完整")
+        day = pick(state, ("turn", "events", "deadline", "result", "streak", "ruleset", "joint", "target",
+                           "influence", "allies", "wars"))
+        day["stars"] = [pick(x, ("owner", "name", "vein", "focus", "population")) for x in state["stars"]]
+        day["ships"] = [{"of": f["of"]} for f in state["ships"]]
+        day["nations"] = {
+            c: pick(n, ("home", "nick", "progress", "income", "bank", "tech", "branches", "dead")) | {
+                # Only same-day observations are visible in history and previous-day targets.
+                "known": {i: pick(k, ("turn", "owner")) for i, k in n.get("known", {}).items()
+                          if k.get("turn") == turn}
+            }
+            for c, n in state["nations"].items()
+        }
+        trace = {}
+        for c, details in (json.loads(decisions) or {}).items():
+            trace[c] = {k: True for k in ("preflight", "local_check", "executed") if details.get(k)}
+            if isinstance(details.get("action"), dict) and details["action"].get("quick"):
+                trace[c]["action"] = {"quick": True}
+        days.append({"state": day, "trace": trace})
+    if not days:
+        raise ValueError("没有该对局的存档")
+    return days

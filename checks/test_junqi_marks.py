@@ -33,8 +33,11 @@ class PieceMarks(unittest.TestCase):
                 [(mid, i, st) for i, st in enumerate(states)],
             )
         expected = {"ranks": ["军长", "司令"], "inferred": True}
-        self.assertEqual(manager.frame(mid, 2)["marks"], {"A": {0: expected}})
-        self.assertEqual(manager.frame(mid, 1)["marks"], {"A": {34: expected}})
+        with patch.object(g, "_track_survivor", wraps=g._track_survivor) as track:
+            self.assertEqual(manager.frame(mid, 1)["marks"], {"A": {34: expected}})
+            self.assertEqual(manager.frame(mid, 2)["marks"], {"A": {0: expected}})
+            self.assertEqual(manager.frame(mid, 1)["marks"], {"A": {34: expected}})
+            self.assertEqual(track.call_count, 2)
         self.assertEqual(manager.frame(mid, 0)["marks"], {})
         saved = manager.db.execute(
             "SELECT state FROM frames WHERE match_id=? ORDER BY turn", (mid,)

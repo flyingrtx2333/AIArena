@@ -55,6 +55,7 @@ class ArcadeManager:
                 seconds REAL NOT NULL DEFAULT 0,
                 created INTEGER NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS calls_match_turn ON calls(match_id, turn);
             """
         )
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}

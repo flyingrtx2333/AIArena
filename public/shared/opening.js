@@ -13,7 +13,7 @@ function start(path) {
   const url = base + path
   // Speculation must never trigger a write, a provider request or an
   // unhandled rejection if the page closes before the renderer starts.
-  const task = fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(20000) }).catch(() => null)
+  const task = fetch(url, { cache: path === 'status' ? 'no-store' : 'default', signal: AbortSignal.timeout(20000) }).catch(() => null)
   requests.set(url, task)
   return task
 }
@@ -27,11 +27,17 @@ export async function openingGet(url, options) {
 
 async function warm() {
   const response = await start('status')
-  if (!response?.ok || params.has('replay') || navigator.connection?.saveData) return
+  if (!response?.ok || navigator.connection?.saveData) return
   const data = await response.clone().json()
-  const match = data.matches.find(m => m.id === data.id)
+  const pinned = params.has('replay') && params.has('match')
+  const match = data.matches.find(m => m.id === (pinned ? Number(params.get('match')) : data.id))
   if (!match) return
-  if (orbit) {
+  if (orbit && (pinned || match.result) && match.latest) {
+    const wanted = params.has('turn') || params.has('replay') ? Math.trunc(Number(params.get('turn'))) || 0 : match.latest
+    start('frame?id=' + match.id + '&turn=' + Math.max(0, Math.min(match.latest, wanted)))
+    start('timeline?id=' + match.id)
+  } else if (params.has('replay')) return
+  else if (orbit) {
     for (let turn = 0; turn <= Math.min(5, match.latest); turn++) {
       start('frame?id=' + match.id + '&turn=' + turn)
     }

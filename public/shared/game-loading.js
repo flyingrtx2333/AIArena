@@ -76,9 +76,12 @@ export function matchPoll(read, delay) {
 // A slow activity log should never hold up the next board poll. A new match
 // replaces its rows array, invalidating replies from all earlier visits.
 export function activityLog(game, update) {
-  let pending
-  return async function refresh(id, rows, expected) {
-    if (pending === rows) return
+  let pending, task
+  return function refresh(id, rows, expected) {
+    if (pending === rows) return task
+    return task = load(id, rows, expected)
+  }
+  async function load(id, rows, expected) {
     if (rows.length === expected) {
       pending = null
       update(0)

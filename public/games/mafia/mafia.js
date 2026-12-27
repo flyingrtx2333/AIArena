@@ -2,7 +2,7 @@ import { voice } from '../../shared/voice.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { roomPlayers } from '/shared/room-players.js'
 import { joinCouncil, councilPlayers } from './room.js'
-import { readStatus, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { readStatus, replayId, replayPaused, replayWindow, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits, reduced } from '/shared/portraits.js'
 import { councilSeconds } from '../tetris/actors/pacing.js'
@@ -144,8 +144,9 @@ function flash(message) {
 async function safely(fn) {
   try { await fn() } catch (e) { flash(e.message) }
 }
+const replayFrames = replayWindow((id, turn) => request('frame?id=' + id + '&turn=' + turn))
 async function request(path, body) {
-  const res = await fetch(api + path, { cache:'no-store', signal:AbortSignal.timeout(10000), ...(body ? {
+  const res = await fetch(api + path, { cache:path.startsWith('frame?') || path.startsWith('timeline?') ? 'default' : 'no-store', signal:AbortSignal.timeout(10000), ...(body ? {
     method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body),
   } : {}) })
   if (!res.ok) {
@@ -157,7 +158,7 @@ async function request(path, body) {
 async function frame(id, n) {
   const k = id + ':' + n
   if (!frames.has(k)) {
-    const result = await waitForFrame(request('frame?id=' + id + '&turn=' + n))
+    const result = await waitForFrame(replayFrames.read(id, n))
     frames.set(k,{...result.state,events:result.events || []})
     if (frames.size > 120) frames.delete(frames.keys().next().value)
   }
@@ -378,7 +379,10 @@ async function refresh() {
     const pending = frame(m.id,target)
     const [snapshot, latest] = await Promise.all([
       pending,
-      target === m.latest ? pending : !switched && !changedCast && journal.turn === m.latest ? journal : frame(m.id,m.latest),
+      target === m.latest ? pending
+        : !switched && !changedCast && journal.turn === m.latest ? journal
+        : replayId > 0 && m.result ? request('timeline?id=' + m.id + '&turn=' + m.latest)
+        : frame(m.id,m.latest),
     ])
     if (token !== version) return
     if (switched) {
@@ -496,6 +500,7 @@ function seekNode(index) {
   return seek(node.turn,!node.key && node.turn===match().latest && !track.liveCount,false,node)
 }
 function scheduleReplay(recheck = false) {
+  if (!frames.has(data.id + ':' + (turn + 1))) replayFrames.warm(data.id, turn + 1, match().latest)
   clearTimeout(replayTimer)
   const delay = line != null ? view().duration * 1000 : (state.phase === 'night' && !turn ? 950 :
     Object.keys(tableVotes(state)).length ? 2600 : 1500) / speed

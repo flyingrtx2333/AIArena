@@ -240,6 +240,25 @@ class MafiaManager:
         self._set_active(mid)
         return mid
 
+    def timeline(self, mid, turn):
+        """Only the node index for public replay links. No last-frame notebooks or speeches."""
+        with self.lock:
+            row = self.db.execute(
+                "SELECT json_extract(state, '$.log') FROM frames WHERE match_id=? AND turn=?",
+                (mid, turn),
+            ).fetchone()
+            if not row:
+                raise ValueError("找不到帧")
+        fields = ("turn", "type", "seat", "secret", "round", "interrupt", "resume",
+                  "reply_to", "autonomous", "campaign", "defense")
+        log = []
+        for entry in json.loads(row[0]):
+            node = {k: entry[k] for k in fields if k in entry}
+            if entry["type"] == "witch":
+                node.update(target=entry.get("target"), text="毒杀" if "毒杀" in entry.get("text", "") else "")
+            log.append(node)
+        return {"turn": turn, "log": log}
+
     def frame(self, mid, turn):
         with self.lock:
             row = self.db.execute(

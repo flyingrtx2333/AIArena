@@ -26,6 +26,7 @@ from founding import roster
 from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit, voice
 from games import pages as arena_pages
 from games import live as spectator_live
+from games.replay_cache import ReplayCache
 from games.match_listing import MatchListing
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
@@ -444,6 +445,7 @@ def guest_status(game, can_login):
     """The stream and initial GET use the same projection without a user or room."""
     raw = orbit_status() if game == "starorbit" else ARENAS[game].manager.status_payload(include_models=True)
     data = viewer_status(raw, "spectator")
+    data["cloudReplay"] = False
     if game in ("junqi", "mafia"):
         data["matches"].sort(key=lambda m: m["created"], reverse=True)
     if game in rooms.GAMES:
@@ -459,6 +461,15 @@ def guest_status(game, can_login):
 def spectator_feed(game, can_login):
     interval = {"bubble": .15, "tiandao": .18, "tetris": .45, "tank": .3}.get(game, .2)
     return spectator_live.Feed(lambda: guest_status(game, can_login), interval)
+
+
+def anonymous_status(game, can_login):
+    # Spectators arriving together and clients falling back from SSE share
+    # the stream's public snapshot. Never reuse an idle status after a start.
+    current = status if game == "starorbit" else ARENAS[game].manager.status
+    if current["running"] or current["busy"]:
+        return spectator_feed(game, can_login).current()[0]
+    return guest_status(game, can_login)
 
 
 def public_calls(db, game, mid, after):
@@ -703,6 +714,32 @@ class HTTP(BaseHTTPRequestHandler):
         actor = "owner" if role == "owner" else member["id"] if member else None
         return private_rooms.room_history(game, self, actor, mid, turn)
 
+    def replay_part(self, source, mid, turn, *, timeline=False, rail=False):
+        guard = lock if source is archive else source.lock
+        def build():
+            if timeline:
+                data = archive.timeline(mid) if source is archive else source.timeline(mid, turn)
+            else:
+                data = source.frame(mid, turn)
+            if rail:
+                # Public portraits need the actual speakers, timing and failure flags.
+                # No prompts, raw responses, thoughts or account-specific prices.
+                rows = source.db.execute(
+                    "SELECT turn,seat,model,seconds,reasoning_tokens,failed != '' FROM calls "
+                    "WHERE match_id=? AND turn=? ORDER BY seq", (mid, turn))
+                data["activity"] = [dict(turn=t, seat=s, model=m, seconds=seconds,
+                                         reasoning_tokens=reasoning, failed="推理失败" if failed else "")
+                                    for t, s, m, seconds, reasoning, failed in rows]
+            return archive.store(data).encode()
+
+        with guard:
+            body, tag = self.server.replays.read(source.db, mid, (turn, timeline, rail), build)
+        # Revalidate even public replays. A deletion or replacement must win.
+        fresh = tag and self.headers.get("If-None-Match") == tag
+        return self.send(b"" if fresh else body, 304 if fresh else 200, etag=tag,
+                         cache="private, no-cache" if tag else None,
+                         compress=True, snapshot=bool(tag))
+
     def do_GET(self):
         access = self.server.access
         role = access.role(self)
@@ -874,7 +911,7 @@ class HTTP(BaseHTTPRequestHandler):
             mgr = ARENAS[parts[2]].manager
             if parts[3] == "status":
                 if self.anonymous(role):
-                    data = guest_status(parts[2], access.audience(self) == "login")
+                    data = anonymous_status(parts[2], parts[2] == "junqi" and access.audience(self) == "login")
                     return self.send(data, compress=True, snapshot=True)
                 data = viewer_status(mgr.status_payload(include_models=True), role)
                 if parts[2] in ("junqi", "mafia"):
@@ -889,13 +926,18 @@ class HTTP(BaseHTTPRequestHandler):
                     data["canCreateRooms"] = bool(member)
                     data["joinedRoom"] = None if member else private_rooms.joined(self, parts[2])
                 return self.send(data)
-            if parts[3] == "frame":
+            if parts[3] == "frame" or (parts[2] == "mafia" and parts[3] == "timeline"):
                 try:
                     params = parse_qs(url.query)
                     mid, turn = int(params["id"][0]), int(params["turn"][0])
+                    if parts[3] == "timeline":
+                        if mid <= 0:
+                            return self.send({}, 404)
+                        return self.replay_part(mgr, mid, turn, timeline=True)
                     if parts[2] in ("junqi", "mafia") and mid < 0:
-                        return self.send(self.room_records(parts[2], role, mid, turn))
-                    return self.send(mgr.frame(mid, turn))
+                        return self.send(self.room_records(parts[2], role, mid, turn), compress=True)
+                    rail = parts[2] in ("tank", "tetris") and params.get("rail") == ["1"]
+                    return self.replay_part(mgr, mid, turn, rail=rail)
                 except (ValueError, KeyError, OverflowError):
                     return self.send({}, 404)
             if parts[3] != "calls":
@@ -919,7 +961,7 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({}, 400)
         if name == "api/status":
             if self.anonymous(role):
-                return self.send(guest_status("starorbit", False), compress=True, snapshot=True)
+                return self.send(anonymous_status("starorbit", False), compress=True, snapshot=True)
             return self.send(viewer_status(orbit_status(), role))
         if name == "api/counterplay":
             try:
@@ -936,13 +978,13 @@ class HTTP(BaseHTTPRequestHandler):
                 )
             except (ValueError,KeyError) as e:
                 return self.send({"error":str(e)},400)
-        if name == "api/frame":
+        if name in ("api/frame", "api/timeline"):
             try:
                 params = parse_qs(url.query)
-                with lock:
-                    data = archive.frame(int(params["id"][0]), int(params["turn"][0]))
-                return self.send(data)
-            except (ValueError, KeyError):
+                timeline = name == "api/timeline"
+                turn = None if timeline else int(params["turn"][0])
+                return self.replay_part(archive, int(params["id"][0]), turn, timeline=timeline)
+            except (ValueError, KeyError, OverflowError):
                 return self.send({}, 404)
         if name == "api/calls":
             try:
@@ -1199,6 +1241,7 @@ class ArenaServer(ThreadingHTTPServer):
 
     def __init__(self, addr, access):
         self.guest_summary = None
+        self.replays = ReplayCache()
         self.access = access
         if not hasattr(access.account, "players"):
             access.account.players = members.Members(access.account.path.with_suffix(""))

@@ -433,8 +433,10 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         endpoints = ["status"]
         if game == "junqi":
             endpoints.append("map")
-        if game == "starorbit" and match and "turn" not in params and not save_data:
-            endpoints.append(f'frame?id={match["id"]}&amp;turn=0')
+        if game == "starorbit" and match and not save_data:
+            endpoints.append(f'timeline?id={match["id"]}')
+            if "turn" not in params:
+                endpoints.append(f'frame?id={match["id"]}&amp;turn=0')
         hints += "".join(f'<link rel="preload" as="fetch" crossorigin href="{api}/{path}">' for path in endpoints)
         if game in ("tetris", "tank", "mafia") and not save_data and not {"room", "play"}.intersection(params):
             players = ()

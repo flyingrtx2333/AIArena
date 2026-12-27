@@ -21,7 +21,7 @@ class Feed:
                 data = self.read()
                 body = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
                 self.latest = body, bool(data["running"] or data["busy"])
-                self.until = time.monotonic() + self.interval
+                self.until = time.monotonic() + (self.interval if self.latest[1] else 0)
             return *self.latest, self.until
 
 

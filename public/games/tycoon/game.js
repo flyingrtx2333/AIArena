@@ -1,6 +1,6 @@
 import { openingGet, practiceSeed } from '/shared/opening.js'
 import { confirmAction } from '/shared/dialog.js'
-import { gameReady, gameFailed, waitForFrame, matchPoll } from '/shared/game-loading.js'
+import { gameReady, gameFailed, waitForFrame, matchPoll, activityLog } from '/shared/game-loading.js'
 import { bayCast, joinBay, roomToolbar } from './room.js'
 import { logo, portrait as roomPortrait } from '/shared/room-players.js'
 import { tycoonDialogue } from './dialogue.js'
@@ -16,7 +16,7 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { readStatus, createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindScrub, readStatus, createReplayTimer, replayId, replayPaused, replayWindow, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = (id) => document.getElementById(id)
@@ -54,6 +54,13 @@ let follow = true,
   errorTimer
 const timer = createReplayTimer()
 const usageData = () => ({ match: current, matches: status.matches, models: status.models, calls })
+const refreshLog = activityLog('tycoon', () => usage.update(usageData()))
+// Keep failure markers visible on the board without opening the usage panel.
+const deferLog = () => replayId > 0 && !current.usage.failed
+async function ensureLog() {
+  if (deferLog() && current.usage.count > calls.length)
+    await waitForFrame(refreshLog(current.id, calls, current.usage.count))
+}
 const team = {},
   names = {}
 let skins = defaults
@@ -62,6 +69,7 @@ try {
 } catch {}
 const time = (ms) => new Promise((resolve) => setTimeout(resolve, reduced.matches ? 0 : ms / speed))
 
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
 async function api(path, body) {
   const res = await (body ? fetch : openingGet)(
     '/api/games/tycoon/' + path,
@@ -71,7 +79,7 @@ async function api(path, body) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         }
-      : { cache: 'no-store' },
+      : { cache: path.startsWith('frame?') ? 'default' : 'no-store' },
   )
   const data = await res.json()
   if (!res.ok) throw Error(data.error || '无法读取对局 · ' + res.status)
@@ -468,7 +476,7 @@ $('deal').onclick = guarded(async (e) => {
 let controlling = false
 async function seek(turn, animate = false) {
   const v = ++version
-  const data = await waitForFrame(api('frame?id=' + current.id + '&turn=' + turn))
+  const data = await waitForFrame(replayFrames.read(current.id, turn))
   if (v !== version || local) return
   render(data.state, animate ? 840 / speed : 0)
 }
@@ -501,7 +509,7 @@ async function sync(enter = false) {
     await seek(current.latest, st.turn + 1 === current.latest)
   } else toolbar()
   if (local || !st) return
-  if (current.usage.count > calls.length) {
+  if (!deferLog() && current.usage.count > calls.length) {
     const id = current.id
     const result = await api('calls?id=' + id + '&after=' + (calls.at(-1)?.seq || 0))
     if (current.id !== id || local) return
@@ -546,6 +554,7 @@ async function manual(turn, live = false) {
 function play() {
   stop()
   playing = true
+  replayFrames.warm(current.id, st.turn + 1, current.latest)
   follow = false
   toolbar()
   async function tick() {
@@ -556,6 +565,7 @@ function play() {
         stop()
         toolbar()
       }
+      if (playing) replayFrames.warm(current.id, st.turn + 1, current.latest)
       if (playing) timer.schedule(tick, 1180 / speed)
     } catch (e) {
       stop()
@@ -584,7 +594,7 @@ $('btn-first').onclick = guarded(() => manual(0))
 $('btn-prev').onclick = guarded(() => manual(st.turn - 1))
 $('btn-step').onclick = guarded(() => (st.turn < current.latest ? manual(st.turn + 1) : control('step')))
 $('btn-live').onclick = guarded(() => manual(current.latest, true))
-$('scrub').oninput = guarded(() => manual(+$('scrub').value))
+bindScrub($('scrub'), guarded(turn => manual(turn)), stop)
 const controlsSpeed = () => !local && follow && !status.spectator && !current.result
 bindSpeedMenu($('btn-speed'), () => speed, guarded(async (next) => {
   timer.rescale(speed, next)
@@ -609,7 +619,10 @@ $('practice').onclick = guarded(async () => {
   if (!local) return startPractice()
   await sync(true)
 })
-$('btn-usage').onclick = () => usage.open(usageData())
+$('btn-usage').onclick = async () => {
+  await ensureLog()
+  usage.open(usageData())
+}
 $('btn-matches').onclick = createMatchHistory({
   game: 'tycoon',
   colors,
@@ -771,9 +784,10 @@ function inspectSite(idx) {
       $('pair').focus({ preventScroll: true })
     }
 }
-$('players').onclick = (e) => {
+$('players').onclick = async (e) => {
   const s = e.target.closest('[data-seat]')?.dataset.seat
   if (!s) return
+  if (!local && !room.data) await ensureLog()
   const p = st.players[s]
   const deeds = st.board
     .filter((t) => t.owner === s)

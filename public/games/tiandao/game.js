@@ -1,10 +1,10 @@
 import { openingGet, demoSeed } from '/shared/opening.js'
-import { gameReady, gameFailed, waitForFrame, matchPoll } from '/shared/game-loading.js'
+import { gameReady, gameFailed, waitForFrame, matchPoll, activityLog } from '/shared/game-loading.js'
 import { localPath } from '/shared/locale.js'
 import { createProvidersModal, createModelPicker, describeModel, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { readStatus, viewing, replayId, replayPaused, replayTurn } from '/shared/replay.js'
+import { bindScrub, readStatus, viewing, replayId, replayPaused, replayWindow, replayTurn } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { colors, identity, portrait, textFor, wardrobe } from './cast.js'
 import { arena, highlight, character, draw, panel, reduced, resizeMap } from './world.js'
@@ -49,8 +49,16 @@ const latest = () => (demo ? demo.length - 1 : current.latest)
 const live = () => !demo && replayId === null && follow && !current.result
 const owner = () => live() && !status.spectator
 const usageData = () => ({ match: current, matches: status.matches, models: status.models, calls })
+const refreshLog = activityLog('tiandao', () => usage.update(usageData()))
+// Keep failure markers visible on the board without opening the usage panel.
+const deferLog = () => replayId > 0 && !current.usage.failed
+async function ensureLog() {
+  if (deferLog() && current.usage.count > calls.length)
+    await waitForFrame(refreshLog(current.id, calls, current.usage.count))
+}
 new ResizeObserver(() => resizeMap(frame, team)).observe($('map'))
 
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
 async function api(path, body) {
   const res = await (body ? fetch : openingGet)(
     '/api/games/tiandao/' + path,
@@ -60,7 +68,7 @@ async function api(path, body) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         }
-      : { cache: 'no-store' },
+      : { cache: path.startsWith('frame?') ? 'default' : 'no-store' },
   )
   if (!res.ok) throw Error((await res.json()).error || '无法读取对局 · ' + res.status)
   return res.json()
@@ -237,7 +245,7 @@ async function read(turn) {
   if (demo) return demo[turn]
   if (frames.has(turn)) return frames.get(turn)
   const cache = frames
-  const data = await waitForFrame(api(`frame?id=${current.id}&turn=${turn}`))
+  const data = await waitForFrame(replayFrames.read(current.id, turn))
   cache.set(turn, data)
   return data
 }
@@ -255,6 +263,7 @@ function schedule() {
   clearTimeout(timer)
   if (remainingMs) return
   if (!playing || frame.state.turn >= latest()) return stop()
+  if (!demo && !frames.has(frame.state.turn + 1)) replayFrames.warm(current.id, frame.state.turn + 1, latest())
   timer = setTimeout(
     guard(async () => {
       if (document.hidden || $('sheet').open || document.querySelector('.ar-modal:not([hidden])'))
@@ -326,7 +335,7 @@ async function sync(enter = false) {
   } else if (follow && frame.state.turn !== current.latest) {
     await seek(current.latest, true)
   } else toolbar()
-  if (current.usage.count > calls.length) {
+  if (!deferLog() && current.usage.count > calls.length) {
     const id = current.id
     const delta = await api(`calls?id=${id}&after=${calls.at(-1)?.seq || 0}`)
     if (id !== current.id || demo) return
@@ -370,7 +379,7 @@ $('play').onclick = guard(async () => {
 })
 $('prev').onclick = guard(() => browse(frame.state.turn - 1))
 $('next').onclick = guard(() => (owner() ? control('step') : browse(frame.state.turn + 1, true)))
-$('seek').oninput = guard(() => browse(+$('seek').value))
+bindScrub($('seek'), guard(turn => browse(turn)), stop)
 $('latest').onclick = guard(() => browse(latest()))
 $('live').onclick = guard(() => sync(true))
 bindSpeedMenu($('speed'), () => owner() ? status.speed : speed, guard((next) => {
@@ -380,9 +389,10 @@ bindSpeedMenu($('speed'), () => owner() ? status.speed : speed, guard((next) => 
   schedule()
 }), () => owner() ? liveRates : replayRates)
 $('change').onclick = guard(() => exhibition(randomSeed()))
-$('players').onclick = $('tokens').onclick = (e) => {
+$('players').onclick = $('tokens').onclick = async (e) => {
   const s = e.target.closest('[data-seat]')?.dataset.seat
   if (!s) return
+  if (!demo) await ensureLog()
   const call = calls.find((r) => r.seat === s && r.turn === frame.state.turn)
   character(frame.state, team, s, demo ? () => wardrobe(s, panel, () => paint(frame)) : null, call)
 }
@@ -418,7 +428,10 @@ $('history').onclick = $('book').onclick = guard(async () => {
     }),
   )
 })
-$('btn-usage').onclick = () => usage.open(usageData())
+$('btn-usage').onclick = async () => {
+  await ensureLog()
+  usage.open(usageData())
+}
 $('btn-matches').onclick = createMatchHistory({
   game: 'tiandao',
   colors,

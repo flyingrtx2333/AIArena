@@ -1,4 +1,4 @@
-import { gameReady, gameFailed, waitForFrame, matchPoll } from '/shared/game-loading.js'
+import { gameReady, gameFailed, waitForFrame, matchPoll, activityLog } from '/shared/game-loading.js'
 import { speakerText } from '/shared/model-names.js'
 import { colors, sprite } from './art.js'
 import { bot, create, depth, possible, step } from './practice.js'
@@ -8,7 +8,7 @@ import { createDressingRoom } from './dressing-room.js'
 import { createProvidersModal, createModelPicker, describeModel, shortModelName, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { readStatus, createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindScrub, readStatus, createReplayTimer, replayId, replayPaused, replayWindow, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = id => document.getElementById(id)
@@ -34,6 +34,13 @@ const owner = () => match() && !status.spectator
 const tempo = () => (practice() ? 310 : match() ? 1000 : 550) / speed
 const usage = createUsageModal({ game: 'bubble', seatColors: colors })
 const usageData = () => ({ match: current, matches: status.matches, models: status.models, calls })
+const refreshLog = activityLog('bubble', () => usage.update(usageData()))
+// Keep failure markers visible on the board without opening the usage panel.
+const deferLog = () => replayId > 0 && !current.usage.failed
+async function ensureLog() {
+  if (deferLog() && current.usage.count > calls.length)
+    await waitForFrame(refreshLog(current.id, calls, current.usage.count))
+}
 const picker = createModelPicker()
 const providers = createProvidersModal({
   gameLimit: 256,
@@ -45,10 +52,11 @@ function notice(text) {
   clearTimeout(errorTimer)
   errorTimer = setTimeout(() => { $('notice').hidden = true }, 4500)
 }
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
 async function api(path, body) {
   const res = await fetch(base + path, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  } : { cache: 'no-store' })
+  } : { cache: path.startsWith('frame?') ? 'default' : 'no-store' })
   const data = await res.json()
   if (!res.ok) throw Error(data.error || '无法读取对局 · ' + res.status)
   return data
@@ -273,7 +281,7 @@ async function seek(turn, animate = false) {
   const id = ++serial
   let next = cache.get(turn)
   if (!next && match()) {
-    next = await waitForFrame(api('frame?id=' + current.id + '&turn=' + turn))
+    next = await waitForFrame(replayFrames.read(current.id, turn))
     if (id !== serial) return
     cache.set(turn, next)
   }
@@ -283,6 +291,10 @@ function play() {
   playing = true
   for (const id of Object.values(team)) loadActor(id)
   update()
+  function schedule() {
+    if (match() && !cache.has(frame.turn + 1)) replayFrames.warm(current.id, frame.turn + 1, latest())
+    timer.schedule(tick, tempo())
+  }
   async function tick() {
     if (!playing) return
     try {
@@ -290,9 +302,9 @@ function play() {
       else if (!match()) localStep()
       else { stop(); update() }
     } catch (e) { stop(); notice(e.message) }
-    if (playing) timer.schedule(tick, tempo())
+    if (playing) schedule()
   }
-  timer.schedule(tick, tempo())
+  schedule()
 }
 async function sync() {
   if (practice()) return
@@ -322,7 +334,7 @@ async function sync() {
     if (fresh && !follow && match() && !replayPaused && replayTurn(current.latest) < current.latest) play()
   } else update()
   if (token !== request || !match()) return
-  if (current.usage.count > calls.length) {
+  if (!deferLog() && current.usage.count > calls.length) {
     const result = await api('calls?id=' + current.id + '&after=' + (calls.at(-1)?.seq || 0))
     if (token !== request || !match()) return
     calls.push(...result.rows)
@@ -377,7 +389,7 @@ $('btn-play').onclick = guarded(toggle)
 $('btn-first').onclick = guarded(() => manual(0))
 $('btn-prev').onclick = guarded(() => manual(frame.turn - 1))
 $('btn-live').onclick = guarded(() => manual(latest(), replayId === null))
-$('scrub').oninput = guarded(() => manual(+$('scrub').value))
+bindScrub($('scrub'), guarded(turn => manual(turn)), stop)
 $('btn-step').onclick = guarded(async () => {
   if (frame.turn < latest()) await manual(frame.turn + 1)
   else if (mode === 'demo') { stop(); if (frame.state.result) localStart('demo'); else localStep() }
@@ -461,7 +473,8 @@ function showInfo(name, html) {
   icons($('info-body'))
   $('info').hidden = false
 }
-function details(s) {
+async function details(s) {
+  if (match()) await ensureLog()
   if (!frame.state.players[s]) return
   const p = frame.state.players[s]
   const history = calls.filter(r => r.seat === s && r.turn <= frame.turn).reverse()
@@ -503,7 +516,10 @@ document.addEventListener('click', e => {
 $('btn-matches').onclick = createMatchHistory({
   game: 'bubble', colors, status: () => status, act: (action, target) => control(action, { target }),
 })
-$('btn-usage').onclick = () => usage.open(usageData())
+$('btn-usage').onclick = async () => {
+  await ensureLog()
+  usage.open(usageData())
+}
 $('btn-providers').onclick = () => providers.open(status.profiles)
 let choices = {}
 function renderPicks() {

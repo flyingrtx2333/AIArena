@@ -21,7 +21,7 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { readStatus, createReplayTimer, viewing, replayId, replayLink, replayPaused, replayTurn } from '/shared/replay.js'
+import { readStatus, createReplayTimer, viewing, replayId, replayLink, replayPaused, replayWindow, replayTurn } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = (id) => document.getElementById(id)
@@ -69,12 +69,13 @@ function notice(text) {
   $('notice').hidden = false
   noticeTimer = setTimeout(() => ($('notice').hidden = true), 3300)
 }
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
 async function api(path, body) {
   const res = await fetch(
     '/api/games/junqi/' + path,
     body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-      : { cache: 'no-store' },
+      : { cache: path.startsWith('frame?') ? 'default' : 'no-store' },
   )
   const data = await res.json()
   if (!res.ok) throw Error(data.error || '读取棋局失败')
@@ -875,7 +876,7 @@ async function sync() {
 let previousId, wasRunning
 async function show(turn, animate = false) {
   turn = Math.max(turn, current.start || 0)
-  const frame = await waitForFrame(api(`frame?id=${current.id}&turn=${turn}`))
+  const frame = await waitForFrame(replayFrames.read(current.id, turn))
   // sync clears the old ledger synchronously before requesting any new rows.
   const reports = !replayPlayers && rail.sync(api, status, current, turn).catch((e) => notice(e.message))
   if (previousId !== current.id) {
@@ -903,6 +904,7 @@ async function show(turn, animate = false) {
   wasRunning = status.running || status.busy
   render(animate)
   gameReady()
+  if (playing) replayFrames.warm(current.id, st.turn + 1, current.latest)
   if (entering) phases.deploy(rate)
   if (starting && !tour()) openingUntil = performance.now() + phases.start(st, rate) * 0.82
   if (animate && st.turn > 0 && !layer()) phases.turn(st, rate)
@@ -953,6 +955,7 @@ async function seek(turn, live = false, animate = false) {
 }
 let finishTour
 function play() {
+  replayFrames.warm(current.id, st.turn + 1, current.latest)
   const fromReview = !!review
   stop()
   if (fromReview) render()

@@ -5,7 +5,7 @@ import { speakerText } from './shared/model-names.js'
 import { reasoningNote } from './shared/thinking.js'
 import { routingControls, limitButton, editLimits } from './shared/router-settings.js'
 import { localPath } from './shared/locale.js'
-import { readStatus, replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
+import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from './shared/speed-menu.js'
 import { campaignAt, headline, countryTitle } from './director.js'
 import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
@@ -297,11 +297,56 @@ async function request(url, body) {
   if (!r.ok) throw Error(data.error || '读取失败')
   return data
 }
+// Full frames feed the renderer. Compact days feed the history, director and
+// fog-aware charts even when a user jumps directly to the end of the replay.
+let days, pendingFrame, seeking, deferCalls, prefetchedTurn
+const recentFrames = new Set()
+function normalize(day) {
+  for (const star of day.state.stars) star.name = starAliases[star.name] || star.name
+  return day
+}
+function remember(turn, full) {
+  frames[turn] = normalize(full)
+  recentFrames.add(turn)
+  if (recentFrames.size > 16) {
+    const oldest = recentFrames.values().next().value
+    recentFrames.delete(oldest)
+    frames[oldest] = days[oldest]
+  }
+}
+function readDay(turn, priority) {
+  if (pendingFrame?.turn === turn) return pendingFrame.task
+  pendingFrame?.controller.abort()
+  const controller = new AbortController()
+  const task = fetch('/api/frame?id=' + mid + '&turn=' + turn, {
+    priority, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
+  }).then(r => {
+    if (!r.ok) throw Error('回放读取失败，请重试')
+    return r.json()
+  }).finally(() => {
+    if (pendingFrame?.controller === controller) pendingFrame = null
+  })
+  pendingFrame = { controller, turn, task }
+  return task
+}
+function bufferNext() {
+  if (!days || !replay || seeking || pendingFrame || document.hidden || navigator.connection?.saveData) return
+  const turn = at + 1
+  // Try once. A failed background read must not retry on every clock tick.
+  if (turn > latest() || frames[turn] !== days[turn] || prefetchedTurn === turn) return
+  prefetchedTurn = turn
+  const index = days
+  readDay(turn, 'low').then(full => {
+    if (index === days && !seeking) remember(turn, full)
+  }).catch(() => {})
+}
 async function sync(target) {
   if (syncing) return
   syncing = true
   try {
-    const data = viewing(await readStatus(() => request('status')))
+    const raw = await readStatus(() => request('status'))
+    deferCalls = raw.spectator && replayId !== null
+    const data = viewing(raw)
     document.body.classList.toggle('spectator', data.spectator)
     const desired = target || (status?.id !== data.id ? data.id : mid)
     const m = data.matches.find((x) => x.id === desired)
@@ -312,6 +357,9 @@ async function sync(target) {
       throw Error('未找到对局，正在返回当前战局')
     }
     if (mid !== desired) {
+      pendingFrame?.controller.abort()
+      pendingFrame = seeking = days = prefetchedTurn = null
+      recentFrames.clear()
       close()
       callRows = []
       callCount = -1
@@ -332,7 +380,17 @@ async function sync(target) {
     const requested = linked ? Math.max(0, Math.min(m.latest, Math.trunc(Number(query.get('turn'))) || 0)) : 0
     status = data
     const first = frames.length
-    for (let i = first; i <= m.latest; i += 6) {
+    if (!first && m.latest && (replayId !== null || m.result)) {
+      const turn = linked ? requested : m.latest
+      const [index, full] = await waitForFrame(Promise.all([
+        request('timeline?id=' + mid), request('frame?id=' + mid + '&turn=' + turn),
+      ]))
+      if (!index[m.latest] || full.state.turn !== turn) throw Error('回放不完整')
+      days = index.slice(0, m.latest + 1).map(normalize)
+      frames = days.slice()
+      remember(turn, full)
+    }
+    for (let i = frames.length; i <= m.latest; i += 6) {
       const batch = await waitForFrame(Promise.all(
         Array.from({ length: Math.min(6, m.latest - i + 1) }, (_, j) =>
           request('frame?id=' + mid + '&turn=' + (i + j)),
@@ -367,7 +425,7 @@ async function sync(target) {
     if (updating && live() && stream && !replay) refreshThoughts()
     renderFault()
     gameReady()
-    if (callCount !== m.usage?.count) {
+    if (callCount !== m.usage?.count && (!deferCalls || query.has('decision') || query.has('usage'))) {
       const records = fetchCalls()
       if (linked && query.has('decision')) await records
     }
@@ -989,14 +1047,39 @@ function render(animate = true) {
   renderLegend()
   transport()
 }
-function go(turn, animate = false) {
-  at = Math.max(0, Math.min(turn, latest()))
+async function go(turn, animate = false) {
+  const target = Math.max(0, Math.min(turn, latest()))
+  const token = seeking = {}
+  if (days && frames[target] === days[target]) {
+    try {
+      const full = await waitForFrame(readDay(target, 'high'))
+      if (seeking !== token) return false
+      remember(target, full)
+    } catch (e) {
+      if (seeking !== token) return false
+      seeking = null
+      replay = false
+      error(e.message)
+      transport()
+      return false
+    }
+  }
+  seeking = null
+  if (days) {
+    // A revisit has to stay resident even when prefetch evicts an older day.
+    recentFrames.delete(target)
+    recentFrames.add(target)
+    if (pendingFrame && pendingFrame.turn !== target + 1) pendingFrame.controller.abort()
+  }
+  at = target
   stream = at === latest() && live()
   if (controlsSpeed()) {
     speed = status.speed
     galaxy.setRate(speed)
   }
   render(animate)
+  bufferNext()
+  return true
 }
 function close() {
   galaxy.previewRoute()
@@ -1012,6 +1095,7 @@ function close() {
   syncActiveUi()
 }
 function open(name, value, view='orbit') {
+  if (deferCalls && callCount < 0 && (name === 'usage' || name === 'thought')) fetchCalls()
   if (document.body.classList.contains('immersive')) toggleInterface()
   if (!frames.length) return
   if (name === 'providers') {
@@ -3180,7 +3264,7 @@ async function toggle() {
     return
   }
   if (status.spectator || at < latest() || match().result || !live()) {
-    if (at === latest()) go(0)
+    if (at === latest() && !await go(0)) return
     galaxy.playback(true)
     replay = true
     stream = false
@@ -3208,10 +3292,7 @@ $('live').onclick = () => {
   replay = false
   go(latest())
 }
-$('scrub').oninput = (e) => {
-  replay = false
-  go(Number(e.target.value))
-}
+bindScrub($('scrub'), turn => go(turn), () => { replay = false })
 const controlsSpeed = () => !status.spectator && live() && stream && !match().result
 bindSpeedMenu($('speed'), () => speed, (next) => {
   speed = next
@@ -3486,7 +3567,7 @@ document.addEventListener('click', async (e) => {
     const [day,site]=key.split(':').map(Number)
     replay=false
     follow(false)
-    go(day)
+    if (!await go(day)) return
     galaxy.follow({at:site},null)
     return
   }
@@ -3538,7 +3619,7 @@ document.addEventListener('click', async (e) => {
     const [day,seat]=key.split(':')
     follow(false)
     replay=false
-    go(+day,true)
+    if (!await go(+day,true)) return
     if (act === 'account' && (!fog || seat===fog)) open('thought',seat)
     else if (innerWidth<=800) close()
     else revealChapter()
@@ -3549,7 +3630,7 @@ document.addEventListener('click', async (e) => {
     follow(false)
     replay = false
     close()
-    go(+t, true)
+    if (!await go(+t, true)) return
     if (i !== '') open('star', +i, kind === 'battle' ? 'fleet' : kind === 'anomaly' ? 'incident' : 'orbit')
   }
   if (act === 'new') open('new')
@@ -3654,7 +3735,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight') step(1)
 })
 setInterval(() => {
-  if (!replay) return
+  if (!replay || seeking) return
+  bufferNext()
   if (galaxy.elapsed < duration() || galaxy.pending) {
     refreshThoughts()
     return
@@ -3688,7 +3770,7 @@ if (frame() && (query.has('turn') || query.has('replay'))) {
   if(query.has('mode')) mode(query.get('mode'))
   if(query.has('follow')) follow(true)
   const t = Math.trunc(Number(query.get('turn'))) || 0
-  go(t, true)
+  await go(t, true)
   if (query.has('battle')) {
     const fight =
       state().events.find((e) => e.kind === 'battle' && visible(state(), e))

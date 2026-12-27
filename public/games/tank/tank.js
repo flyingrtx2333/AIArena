@@ -2,7 +2,7 @@ import { voice } from '../../shared/voice.js'
 import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
-import { readStatus, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindScrub, readStatus, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits } from '/shared/portraits.js'
 import { t } from '/shared/locale.js'
@@ -78,6 +78,10 @@ let followLive = true
 let frameCache = new Map()
 let inFlightFrames = new Map()
 let callRows = []
+let deferredLog = false
+function loadLog() {
+  return refreshLog(statusData.id, callRows, currentMatch()?.usage?.count)
+}
 let activeFrame = null
 let effects = []
 let killfeed = []
@@ -99,7 +103,8 @@ const modelPicker = createModelPicker()
 const usageModal = createUsageModal({ game: 'tank', seatColors: SEAT_COLORS })
 
 async function apiGet(path) {
-  const res = await fetch(path, { cache: 'no-store' })
+  if (deferredLog && path.includes('/frame?') && !path.endsWith('&turn=0')) path += '&rail=1'
+  const res = await fetch(path, { cache: path.includes('/frame?') ? 'default' : 'no-store' })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
 }
@@ -521,8 +526,9 @@ function drawStage(now) {
 }
 
 function latestCallFor(seat) {
-  for (let i = callRows.length - 1; i >= 0; i--) {
-    const row = callRows[i]
+  const rows = callRows.length ? callRows : activeFrame?.activity || []
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]
     if (row.seat !== seat) continue
     if (row.turn <= viewTurn) return row
     if (followLive && !statusData.running && !statusData.busy && row.turn === viewTurn + 1 &&
@@ -654,7 +660,7 @@ function updateFooter() {
 }
 
 function prefetchFrames(mid, startTurn, count = 3) {
-  if (!mid) return
+  if (!mid || document.hidden || navigator.connection?.saveData) return
   const latest = currentMatch()?.latest || 0
   for (let t = startTurn; t < startTurn + count && t <= latest; t++) {
     const key = `${mid}:${t}`
@@ -673,7 +679,7 @@ function prefetchFrames(mid, startTurn, count = 3) {
 function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
   needsDraw = true
   if (data !== activeFrame) {
-    const speak = portraitDialogue(currentMatch(), callRows, turn)
+    const speak = portraitDialogue(currentMatch(), data.activity || callRows, turn)
     for (const tank of Object.values(data.state.tanks)) {
       if (tank.radio) tank.radio = speak(tank.radio)
     }
@@ -790,7 +796,9 @@ const refreshLog = activityLog('tank', added => {
 async function readMatch() {
   try {
     const prevId = statusData.id
-    statusData = viewing(await readStatus(() => apiGet('/api/games/tank/status')))
+    const raw = await readStatus(() => apiGet('/api/games/tank/status'))
+    deferredLog = replayId !== null && raw.spectator
+    statusData = viewing(raw)
     if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
     providerModal.setProfiles(statusData.profiles)
     if (statusData.id !== prevId) {
@@ -808,9 +816,9 @@ async function readMatch() {
     const latest = currentMatch()?.latest || 0
     if (replayId !== null && followLive) {
       viewTurn = replayTurn(latest)
+      followLive = false
       await ensureFrame(viewTurn)
       if (!replayPaused && viewTurn < latest) await startReplay()
-      else followLive = false
     } else if (followLive) {
       voice.setSpeed(statusData.speed || 1)
       const same = statusData.id === prevId && activeFrame
@@ -822,7 +830,7 @@ async function readMatch() {
       renderRail()
       updateFooter()
     }
-    refreshLog(statusData.id, callRows, currentMatch()?.usage?.count)
+    if (!deferredLog) loadLog()
   } catch (e) {
     gameFailed()
     console.error('tank poll error:', e)
@@ -971,7 +979,8 @@ function renderThoughtHistory(seat) {
   }
 }
 
-function openThoughtHistory(seat) {
+async function openThoughtHistory(seat) {
+  if (deferredLog) await waitForFrame(loadLog())
   openThoughtSeat = seat
   renderThoughtHistory(seat)
   document.getElementById('thought-modal').hidden = false
@@ -1155,13 +1164,15 @@ syncDirectorButtons()
 document.getElementById('btn-rail').onclick = () => setRail(!shell.classList.contains('rail-collapsed'))
 document.getElementById('btn-rail-close').onclick = () => setRail(true)
 document.getElementById('btn-rail-tab').onclick = () => setRail(false)
-document.getElementById('btn-usage').onclick = () =>
+document.getElementById('btn-usage').onclick = async () => {
+  if (deferredLog) await waitForFrame(loadLog())
   usageModal.open({
     match: currentMatch(),
     matches: statusData.matches,
     calls: callRows,
     models: statusData.models,
   })
+}
 document.getElementById('btn-providers').onclick = () => providerModal.open(statusData.profiles)
 document.getElementById('btn-new').onclick = openNewModal
 document.getElementById('btn-matches').onclick = openMatches
@@ -1237,13 +1248,11 @@ document.getElementById('btn-live').onclick = async () => {
   viewTurn = currentMatch()?.latest || 0
   await ensureFrame(viewTurn)
 }
-document.getElementById('scrub').oninput = async (e) => {
-  const turn = Number(e.target.value)
-  stopReplay()
+bindScrub(document.getElementById('scrub'), async turn => {
   followLive = false
-  viewTurn = turn
+  viewTurn = Math.min(turn, currentMatch()?.latest || 0)
   await ensureFrame(viewTurn)
-}
+}, stopReplay)
 const controlsSpeed = () => followLive && !statusData.spectator && !currentMatch()?.result
 bindSpeedMenu(document.getElementById('btn-speed'), () => localSpeed, async (next) => {
   // The animation loop advances the turn when the current shot has landed.
