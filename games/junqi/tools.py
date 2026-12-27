@@ -108,6 +108,7 @@ def risk_check(pos, menu, chosen):
         elif (
             (a, b) in pos.redeploy
             and (src, dst) in pos.loops | pos.opens_rail
+            and (src, dst) not in pos.withdrawals
             and not pos.raiders
             and dst not in pos.gates
         ):
@@ -119,6 +120,55 @@ def risk_check(pos, menu, chosen):
             continue
         facts.append([number, a + 1, b + 1, reason])
     alerts = analysis.alerts(pos, src, dst)
+    if dst in pos.enemy and not probing:
+        rank = pos.board[src][1:]
+        removed = {r for r in pos.enemy[dst] if g.duel(rank, r) >= 0}
+        ids = {m[:2]: n for n, m in enumerate(menu.values(), 1) if m[1] == dst}
+        stronger = []
+        for n, unit, origin, target, won, traded, risk in analysis.interceptions(
+            pos, ids, analysis.gates(pos)
+        ):
+            if removed < set(won + traded):
+                extra = "/".join(r for r in won + traded if r not in removed)
+                reason = f"{unit}可多拦下{extra}。"
+                if risk:
+                    reason += f"同灭后还须防[入口,可能突入兵种]{risk}"
+                stronger.append([n, origin, target, reason])
+        if stronger:
+            facts.extend(stronger)
+            alerts.append("拦截失利可能来不及再挡。核对同格更强的替手和它离开后的防线")
+    exposure = (
+        pos.board[src].endswith("司令")
+        and not pos.board[dst]
+        and pos.counters[src, dst]
+        and not actual
+        and src not in pos.danger
+        and dst not in pos.gates
+        and (src, dst) not in pos.guards
+    )
+    if exposure:
+        alerts.append(
+            "司令从安全位置空走，若与敌司令或炸弹同灭，我军立即亮旗。"
+            "反击后格子为空，有接应也没有目标可反吃。先比较留在原位或低代价替手。"
+        )
+        for n, (a, b, _) in enumerate(menu.values(), 1):
+            if b != dst or pos.board[a][1:] not in (
+                "排长",
+                "连长",
+                "营长",
+                "团长",
+                "旅长",
+                "师长",
+            ):
+                continue
+            facts.append(
+                [
+                    n,
+                    a + 1,
+                    b + 1,
+                    pos.board[a][1:] + "也能到同一格，有被反吃风险但不会亮旗",
+                ]
+            )
     reinforce = False
     if not actual and not probing:
         covers = analysis.reinforce(
@@ -159,6 +209,42 @@ def risk_check(pos, menu, chosen):
         loss = f"{dst + 1}绝非地雷也不是旗。无论对方是谁，{src + 1}的最后工兵都会从盘上消失，本军再无工兵可拆雷或拐弯。"
     elif "交战必败" in alerts:
         loss = f"{pos.board[src][1:]}必定阵亡，敌子必定留在{dst + 1}，不能清障。"
+    mine = {}
+    if (
+        any(x.startswith(("主力试雷", "非旗口试雷", "再撞未动守子")) for x in alerts)
+        and not loss
+    ):
+        unit = pos.board[src][1:]
+        price = ("最后一枚" if pos.field[unit] == 1 else "") + unit
+        ids = {m[:2]: i for i, m in enumerate(menu.values(), 1)}
+        paths = analysis.clearance(pos, ids, dst)
+        mine = {
+            "试雷代价": (
+                f"{dst + 1}未排除地雷。若是雷，{price}阵亡，雷仍在，通道没开。"
+                "只看到自己阵亡也未必能确认是雷。"
+                + ("即使吃赢，下一手也摸不到旗。" if dst not in pos.gates else "")
+                + ("阵亡会公开军旗。" if unit == "司令" else "")
+            ),
+            "该处拆雷": paths
+            or "目前没有畅通的短工兵路线。比较先让路、牵制或改攻另一处。",
+        }
+        review = (
+            "仅为试探、搜集信息、缩短静态路线，不值得白送一枚。"
+            "重新比较不撞疑雷的走法。如果只有立即强攻才来得及救旗或抢先结束比赛，"
+            "自己决定是否下注，并说明等一手会错过什么。"
+        )
+    elif dst in g.HQ and dst not in pos.targets:
+        review = (
+            "这里已排除军旗，进入就再也出不来，不能从这里接应。"
+            "本部里的子本来就不能动，打它不能消除任何贴旗威胁。"
+            "先比较保留行动子去抢真旗、救旗或截击能移动的敌人。"
+        )
+    elif exposure:
+        review = "此假设不代表敌子一定是炸弹。先比较能否立刻救旗、抢旗、强制兑掉关键子。若只是普通占位，优先改用低代价替手。最终决定权归你。"
+    elif tempo:
+        review = "对手在外面调兵，继续缩在家里可能丢掉先手。检查战局研判中的展开路线，若不能指出具体拦截对象或下一手突破口，换一个能施压的方案，并在plan里写下一手目标。"
+    else:
+        review = "比较双方最快夺旗时机、确定性和代价。无战术补偿的必败交战请改选，保留末工兵。核实棋子和终点，最终决定权归你。"
     return {
         "暂选": [list(menu).index(chosen) + 1, src + 1, dst + 1],
         "原选后果": preview(pos, src, dst),
@@ -172,13 +258,12 @@ def risk_check(pos, menu, chosen):
             if loss
             else {}
         ),
-        "复核": "对手在外面调兵，继续缩在家里可能丢掉先手。检查战局研判中的展开路线，若不能指出具体拦截对象或下一手突破口，换一个能施压的方案，并在plan里写下一手目标。"
-        if tempo
-        else "比较双方最快夺旗时机、确定性和代价。无战术补偿的必败交战请改选，保留末工兵。核实棋子和终点，最终决定权归你。",
+        "复核": review,
+        **mine,
     }
 
 
-def finish(messages, replies=None, review=None):
+def finish(messages, replies=None, review=None, *, coded=False):
     """The second pass is a final order only. Never resubmit the provisional move."""
     system, data = messages
     final = dict(
@@ -189,6 +274,8 @@ def finish(messages, replies=None, review=None):
     evidence = {}
     if review:
         draft["move"] = review["暂选"][0]
+        if coded:
+            draft["move"] = f"M{draft['move']}"
         evidence.update(review)
     if replies:
         draft["ask"] = [q for q, _ in replies]
@@ -310,7 +397,9 @@ def advances(pos, ids, horizon=5):
 
     Other pieces stand still. Start from each mobile piece separately so a scout
     cannot pass its ability to another piece. Prefer fewer contested squares at
-    equal depth. Never assume a bomb survives an exchange.
+    equal depth. Never assume a bomb survives an exchange. Do not advertise
+    paths requiring a blind mine probe as shortcuts when a scout can help. The
+    full legal menu and explicit single-move analysis still include them.
     """
     targets = set(pos.targets)
     found = {}
@@ -346,6 +435,11 @@ def advances(pos, ids, horizon=5):
                 elif dst not in g.HQ and depth + 1 < horizon:
                     obstacles = risks
                     if board[dst]:
+                        if "地雷" in pos.enemy[dst] and (
+                            unit[1:] in ("司令", "军长", "师长", "旅长")
+                            or analysis.side_probe(pos, unit[1:], dst)
+                        ):
+                            continue
                         if not any(g.duel(unit[1:], r) > 0 for r in pos.enemy[dst]):
                             continue
                         obstacles = (*risks, dst)
@@ -375,9 +469,24 @@ def preview(pos, src, dst):
     hits = pos.counters[src, dst]
     result["若存活可被反击"] = [i + 1 for i in hits]
     if hits:
-        result["敌反吃后仍存活才可接力"] = [
-            i + 1 for i in pos.backup_at(src, dst, hits)
-        ]
+        if stops := analysis.gate_stops(pos, src, dst):
+            result["当前可确定拦截[来源,反击后果]"] = [
+                [
+                    i + 1,
+                    "我方单失"
+                    if all(g.duel(r, rank) > 0 for r in pos.enemy[i])
+                    else "同灭"
+                    if all(g.duel(r, rank) == 0 for r in pos.enemy[i])
+                    else "我方单失或同灭",
+                ]
+                for i in stops
+            ]
+        if survivors := pos.surviving_replies(src, dst):
+            result["敌反吃后仍存活才可接力"] = [
+                i + 1 for i in pos.backup_at(src, dst, survivors)
+            ]
+        else:
+            result["反击上限"] = "只能同灭，无法再反吃"
         if bombs := pos.bomb_replies(src, dst):
             result["可能炸掉进攻子且无从反吃"] = [i + 1 for i in bombs]
     if exposed := pos.unsupported.get((src, dst)):

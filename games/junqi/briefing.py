@@ -124,6 +124,26 @@ def compact(payload, by_piece=False):
     return payload
 
 
+def comparisons(report, pos, menu):
+    """Join simulated results to their exact route so a model needn't remap IDs."""
+    rows_key = "对照走法[编号,棋子,起,终,存活后反击源]"
+    sample_key = "有限试算[编号,样本数,当场败,一轮后此格仍有同级己子,灭敌军次,己队出局次,推演轮数]"
+    if not report.get(rows_key):
+        return {}
+    samples = {n: data for n, *data in report.pop(sample_key, ())}
+    plans = {}
+    moves = list(menu.values())
+    for n, *_ in report.pop(rows_key):
+        src, dst = moves[n - 1][:2]
+        line = tools.preview(pos, src, dst)
+        line.pop("走法")
+        if n in samples:
+            line["抽样[总,当场败,一轮后仍有同级己子,灭敌,己队出局,轮数]"] = samples[n]
+        plans[f"{n} {orders.binding(pos.board, (src, dst))}"] = line
+    report.pop("交锋[编号,可胜,同灭,落败,可接力格]", None)
+    return plans
+
+
 def briefing(
     view, menu, speak, cue="", *, correction=False, position=None, grouped=False
 ):
@@ -249,7 +269,7 @@ def briefing(
             ):
                 tags.append("可被反击")
         if (src, dst) in pos.loops and not analysis.flag_window(pos, src, dst):
-            tags.append("重复")
+            tags.append("退回避险" if (src, dst) in pos.withdrawals else "重复")
         if view.get("advisor"):
             tags.extend(analysis.alerts(pos, src, dst))
             if analysis.flag_window(pos, src, dst):
@@ -310,10 +330,6 @@ def briefing(
         ],
     }
     ids = {move[:2]: n for n, move in enumerate(menu.values(), 1)}
-    if view.get("advisor"):
-        payload["战局研判"] = analysis.advice(pos, ids)
-        if grouped and (not correction or view.get("by_piece")):
-            payload["核对"] = view["routes"]
     choices = leads(pos, ids)
     payload["参谋建议[编号,棋子,意图]"] = choices
     if pos.reserves:
@@ -349,14 +365,18 @@ def briefing(
             "中则淘汰整军。扑空即使吃赢也永久锁在本部，暴露另一旗位。同一目标有低代价替手优先用它；"
             "只有大子能试时，权衡错失窗口、锁死主力和谁能跟进另一处。"
         )
+    paths = []
     if (
         not probes
         and not payload["可立即夺旗的编号"]
         and (view["turn"] >= 48 or view["quiet"] >= 12)
     ):
-        payload["静态夺旗路径[首手编号,逐手格,途中须赢格,首手反击源数]"] = (
-            tools.advances(pos, ids)
-        )
+        paths = tools.advances(pos, ids)
+        payload["静态夺旗路径[首手编号,逐手格,途中须赢格,首手反击源数]"] = paths
+    if view.get("advisor"):
+        payload["战局研判"] = analysis.advice(pos, ids, paths)
+        if grouped and (not correction or view.get("by_piece")):
+            payload["核对"] = view["routes"]
     if guesses := view.get("marks"):
         payload["本席疑标[格:猜测，非明牌]"] = {
             i + 1: "/".join(mark["ranks"]) for i, mark in guesses.items()
@@ -373,12 +393,13 @@ def briefing(
             "先核验上手成败，失效计划立即撤销。行动标空只调动，不发生交战，勿追打旧位置。以客观战果与确定暗子为准。"
             "先算谁先夺旗、我和队友撤守会放开哪个入口、谁能反吃得赢，再比至少两种走法。"
             "对方未动的后两排可能是雷，非工兵撞雷必死，炸弹同灭。已动绝非雷。工兵极珍贵，别撞移动子。"
-            "主力避免盲撞、无援遭炸、试雷；用小子和接应配合，算通路、代价、下手任务，避免往返。"
+            "撞雷后雷仍在。单为试探或打通路线，别送主力碰疑雷；优先让工兵清障或换线。若必须赌抢旗，算清谁先手。"
+            "主力避免盲撞、无援遭炸；用小子和接应配合，算通路、代价、下手任务，避免往返。"
             "静态路径只算能到，必须核实途中每次能否吃赢。试算按库存和战史约束抽样，简化回应，样本少不能当胜率。"
             "已校验合法性，不必逐项重算所有格子。优先比较有具体战果的路线，平静时集中算两三种，保留主动权。不要按编号先后选。"
         )
     if correction and view.get("by_piece"):
-        system += "上次回复未能落子。只输出一个合法的 起点>终点，勿用编号或JSON。"
+        system += "上次回复未能落子。只输出一个合法的 起点>终点，两个数字之间放大于号，勿用棋种、编号或JSON。"
     elif correction and (not view.get("coded") or view.get("advisor")):
         system += (
             "上次指令无效。只输出一个合法编号，照抄冒号左侧的M编号，勿写终点、解释或JSON。"
@@ -424,10 +445,25 @@ def briefing(
             payload["口吻参考"] = view.get("voice", "")
             payload["listen"] = table.listening(view, pos, menu)
             payload["喊话情境"] = cue
+            clashes = {}
+            for (src, dst), number in ids.items():
+                if dst not in pos.enemy or dst in pos.targets:
+                    continue
+                key = (
+                    speak(board[dst][0]) + " " + "/".join(table.outcomes(pos, src, dst))
+                )
+                clashes.setdefault(key, []).append(number)
+            if clashes:
+                payload["交手[对手和可能战果:编号]"] = clashes
+                payload["落子后才开口"] = (
+                    "若选交手，先想自己真赢了、双方都没了、自己白送各什么感受。"
+                    "按所选编号可能的结果填when与react.on，分别给表情，想说的才写speech。"
+                    "别提前说要去哪儿试探。选空格才用闲聊。"
+                )
             if grouped and not view.get("schema"):
                 # Commit the move before composing an in-character reaction.
                 system += (
-                    "JSON先定move和route，再写to,speech,expression,intensity，然后tactic,plan,mind及条件反应。"
+                    "JSON先定move和route，再写when,to,speech,expression,intensity,react，然后tactic,plan,mind,listen,ask。"
                     "先接桌上的话或刚才的输赢，不许把自己正打算干什么说出来。"
                     "没想回的人就让speech为空串。表情按此刻情绪选。"
                 )
@@ -496,10 +532,18 @@ def briefing(
         # full reachability map so this route needn't enumerate the map again.
         for key in ("地形", "行动列", "全部合法行动"):
             payload[key] = payload.pop(key)
+        if not correction:
+            if lines := comparisons(payload.get("战局研判", {}), pos, menu):
+                payload["重点对照（备选，非指令）"] = lines
+            payload["收束"] = (
+                "反吃、战果、下手目标已配好。对照最有利的两手，"
+                "找出会改变选择的关键差异，能定胜负优先。主线若站不住再换。"
+                "暗子保留不确定性，不反复穷举。定案后直接交指令。"
+            )
         system = (
-            "用中文推理。裁判已经代算可达性、全局战损、暗子与反击。先从战局研判选一个主攻方向及一个备选，"
-            "每个只核验对手最强应手和自己的接续，就做决定。完整走法表仅供检索。"
-            "常规行军尽量在一千五百字内想清；复杂杀局、救旗与拆雷可以深入。务必留出最终指令。"
+            "快棋局。常规行军先认清当前最急的一件事，重点比较两手。"
+            "用中文默算，直接引用已算好的反击源和样本结果，不抄棋盘、不逐枚盘点、不反复换算坐标。"
+            "完整走法表仅供检索。复杂杀局、救旗与拆雷可以深入。下定决心后立即输出，不在推理中预写多版JSON。"
         ) + system
     if grouped and view.get("coded"):
         system = system.replace(
@@ -507,6 +551,12 @@ def briefing(
             "move填字符串M加编号，照抄冒号左侧的M代码，不能填终点",
         )
         payload["move必须是"] = f"M1至M{len(menu)}中的代码"
+        if cue and not correction:
+            payload["最后检查"] = (
+                "若选交手，when填一种可能战果，主句只在此时播。其余情况放进react，"
+                "每项都写on、speech、expression、intensity。没话可以只做表情。"
+                "接话要顺着具体的事，别汇报行军、答应听话或安慰队友。"
+            )
     data = {k: v for k, v in payload.items() if v or v == 0}
     return orders.messages(
         system, compact(data, view.get("by_piece")) if grouped else data

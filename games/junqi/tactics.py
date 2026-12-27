@@ -1,6 +1,6 @@
 """One masked position, shared by the model briefing and offline opponent."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import lru_cache
 
 from games.junqi import engine as g
@@ -17,6 +17,12 @@ def distance(a, b):
 
 def home(i):
     return g.SEATS[i // 30] if i < 120 else ""
+
+
+@lru_cache(maxsize=512)
+def can_displace(attackers, defender):
+    """Could a mobile attacker remove this piece, including a mutual loss?"""
+    return any(r not in ("旗", "地雷") and g.duel(r, defender) >= 0 for r in attackers)
 
 
 def possible(view, i):
@@ -85,6 +91,13 @@ class Position:
         self.seat = seat = view["active"]
         self.friends = g.team(seat)
         self.flag = board.index(seat + "旗")
+        # An officer temporarily boxed in can still be freed. One that took
+        # an HQ (including a captured flag) is permanently out of action.
+        self.field = Counter(
+            p[1:]
+            for i, p in enumerate(board)
+            if i not in g.HQ and p.startswith(seat) and p[1:] != "地雷"
+        )
         self.enemy = {
             i: possible(view, i)
             for i, p in enumerate(board)
@@ -111,6 +124,12 @@ class Position:
             else:
                 scout = board
             for j in g.destinations(scout, i):
+                if (
+                    not ally
+                    and board[j].startswith(seat)
+                    and not can_displace(tuple(self.enemy[i]), board[j][1:])
+                ):
+                    continue
                 positions[j].append(i)
         history = view.get("campaign", {}).get(seat, {}).get("moves", [])
         self.recent = [(a, b) for _, a, b, _ in reversed(history)] or [
@@ -118,6 +137,7 @@ class Position:
         ]
         self.counters = {}
         self.loops = set()
+        self.withdrawals = set()
         self.scouts = {
             i for i, ranks in self.enemy.items() if ranks == ("工兵",) and i not in g.HQ
         }
@@ -425,6 +445,15 @@ class Position:
         """A recapture by a bomb leaves nothing for our support to take."""
         return tuple(i for i in self.counters[src, dst] if "炸弹" in self.enemy[i])
 
+    def surviving_replies(self, src, dst):
+        """Only a stronger mobile rank can remain on the square for a trade."""
+        rank = self.board[src][1:]
+        return tuple(
+            i
+            for i in self.counters[src, dst]
+            if any(r in g.RANKS and g.duel(r, rank) > 0 for r in self.enemy[i])
+        )
+
     def unsupported_replies(self, src, dst, counters):
         """Can a stronger survivor take this officer without an equal trade?
 
@@ -449,7 +478,11 @@ class Position:
     def evaluate(self, src, dst):
         rank = self.board[src][1:]
         target = self.board[dst]
-        counters = self.counters[src, dst] = self.replies(src, dst)
+        counters = self.counters[src, dst] = tuple(
+            i
+            for i in self.replies(src, dst)
+            if can_displace(tuple(self.enemy[i]), rank)
+        )
         repeated = not target and (
             (dst, src) in self.recent[:2]
             or (src, dst) in self.recent
@@ -457,6 +490,8 @@ class Position:
         )
         if repeated:
             self.loops.add((src, dst))
+            if src in self.danger and not counters:
+                self.withdrawals.add((src, dst))
         # Terminal objectives outweigh material. A bomb can also take a flag.
         if dst in self.confirmed:
             return 10000, "争夺军旗"
@@ -571,9 +606,15 @@ class Position:
                         score -= VALUE[rank] * success
             if rank == "工兵" and "地雷" not in candidates and success < 0.5:
                 score -= 24
-                if self.board.count(self.seat + "工兵") == 1:
+                if self.field["工兵"] == 1:
                     score -= 70
         else:
+            if (
+                rank in ("军长", "师长")
+                and counters
+                and (exposed := self.unsupported_replies(src, dst, counters))
+            ):
+                self.unsupported[src, dst] = exposed
             if self.raiders or src in g.ROAD[self.gate] or g.RAIL[src]:
                 shadow = self.board.copy()
                 shadow[dst], shadow[src] = shadow[src], ""

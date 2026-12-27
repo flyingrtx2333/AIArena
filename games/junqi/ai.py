@@ -246,7 +246,28 @@ def consult(position, menu, command, messages, row):
     if type(move) is int and 1 <= move <= len(menu):
         review = tools.risk_check(position, menu, list(menu)[move - 1])
         row["draft"] = move
-        dst = list(menu.values())[move - 1][1]
+        src, dst, _ = list(menu.values())[move - 1]
+        if (
+            position.view.get("coded")
+            and dst in position.enemy
+            and dst not in position.targets
+            and orders.clean(command.get("speech"), 64)
+            and not command.get("when")
+            and not command.get("react")
+        ):
+            # Seed sometimes writes a pre-move narration instead of a combat
+            # take. Use the existing single consultation, never a third call.
+            other = position.view["names"][position.board[dst][0]]
+            review = {
+                **(review or {"暂选": [move]}),
+                "演出核对": (
+                    f"暂选正在碰{other}的暗子。结算才会播，不要预告走法。"
+                    "若保留该手，对下列战果分别设想自己的真实反应。"
+                    "把它们放进react数组，每项写on、speech、expression、intensity。"
+                    "主句可空，允许沉默。若改选，按新走法作答。"
+                ),
+                "可用战果": table.outcomes(position, src, dst),
+            }
         if (
             dst in position.targets
             and dst not in position.confirmed
@@ -263,25 +284,40 @@ def consult(position, menu, command, messages, row):
                 "核对": "编号与棋子或起终点不一致，重新选择并核实route。",
                 "该编号实际走法": position.view["routes"][move - 1],
             }
+            routes = position.view["routes"]
+            if position.view.get("coded") and command.get("route") in routes:
+                # Both halves may identify a legal action. Ask the author to
+                # resolve the conflict explicitly, never choose on their behalf.
+                other = routes.index(command["route"]) + 1
+                review["冲突的两种合法行动，按意图核实并成对填写"] = {
+                    f"M{n}": routes[n - 1] for n in (move, other)
+                }
     if not replies and not review:
         return None
     row["tools"] = [q.split()[0] for q, answer in replies if answer != "参数无效"]
     row["evidence"] = [[q, answer] for q, answer in replies if answer != "参数无效"]
     if review:
-        row["review"] = review.get("核对") or review.get("风险", "攻防比较")
+        row["review"] = (
+            review.get("核对")
+            or review.get("风险")
+            or ("战果反应" if "演出核对" in review else "攻防比较")
+        )
         row["tools"].append("复核")
-    return tools.finish(messages, replies, review)
+    return tools.finish(messages, replies, review, coded=position.view.get("coded"))
 
 
 def board_caption(src, dst, pos):
     """When a model omits public speech, report observable facts only."""
     if target := pos.board[dst]:
-        return (
-            "进攻"
-            + g.NAMES[target[0]]
-            + "军"
-            + ("大本营。" if dst in g.HQ else "阵地。")
-        )
+        foe = g.NAMES[target[0]] + "军"
+        if dst in g.HQ and home(dst) == target[0]:
+            return "进攻" + foe + "大本营。"
+        if home(dst) in pos.friends:
+            ally = "己方" if home(dst) == pos.seat else "队友"
+            return "在" + ally + "阵地拦截" + foe + "。"
+        if dst >= 120:
+            return "在中央铁路迎击" + foe + "。"
+        return "进攻" + foe + "棋子。"
     if dst in g.CAMPS:
         return "进入行营。"
     if dst >= 120:
@@ -410,6 +446,8 @@ def decide_turn(
                     ):
                         command["move"] = int(command["move"][1:])
                     if command:
+                        if view["coded"]:
+                            orders.normalize_speech(command, view["routes"])
                         tools.discard_tool_echoes(command, view["routes"])
                     if command and command.get("ask") and (attempt or correction):
                         raise ValueError("超过查询轮数")
@@ -419,7 +457,7 @@ def decide_turn(
                             messages = followup
                             continue
                     key, comment, line, plan = orders.choice(
-                        text, menu, command=command
+                        text, menu, command=command, board=view["board"]
                     )
                     command = command or {}
                     number = list(menu).index(key) + 1

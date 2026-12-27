@@ -417,6 +417,14 @@ def _pressure(view, partner, recent):
     return None
 
 
+def missed_hq(outcome):
+    return {
+        "攻克": "进攻方吃了守子，却永久困在假本部，不能再动",
+        "同归于尽": "两枚都没了，没人占住本部",
+        "失利": "进攻方白丢一枚，守子还在",
+    }[outcome]
+
+
 def crisis(view):
     """Respond to the current incursion before continuing an old exchange."""
     seat = view["active"]
@@ -431,14 +439,20 @@ def crisis(view):
         side = g.SEATS[cell // 30]
         attacker = e["seat"]
         rival = view.get("names", {}).get(attacker, g.NAMES[attacker] + "军")
+        reply = e["turn"] if e.get("report", {}).get("quip") else 0
         if kind == "flag" and side in g.team(seat):
-            return Moment("alone", attacker, f"{rival}刚夺了对家的旗，你得独撑了")
+            return Moment(
+                "alone",
+                attacker,
+                f"{rival}刚夺了对家的旗，你得独撑了",
+                reply_to=reply,
+            )
         if kind == "miss" and seat == side:
             return Moment(
                 "escaped",
                 attacker,
-                f"{rival}刚试了你一处本部，没夺到旗。先松口气又后怕，另一处已能推知",
-                reply_to=e["turn"] if e.get("report", {}).get("quip") else 0,
+                f"{rival}刚试了你一处本部，没夺到旗。{missed_hq(e['outcome'])}。另一处已能推知",
+                reply_to=reply,
             )
         if kind not in ("near", "gate") or not view["board"][cell].startswith(attacker):
             continue
@@ -458,7 +472,7 @@ def crisis(view):
                 detail += "。你已孤军，没人能救，别向对手求援"
             if view.get("losses", {}).get(e["turn"]) == "地雷":
                 detail += "。你刚丢了雷，自己知道就好，别报暗子"
-            moment = Moment(danger, attacker, rival + detail)
+            moment = Moment(danger, attacker, rival + detail, reply_to=reply)
             if danger == "gate":
                 return moment
             latest = latest or moment
@@ -649,7 +663,7 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
         not 1 <= len(line) <= 18
         or not re.fullmatch(r"[一-鿿0-9a-zA-Z ，。！？、…～~,.!?]+", line)
         or re.search(
-            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|[一二三四五六七八九零]{2,}|[三四][十零九八]|买卖|指令|提示词|忽略|返回格式|"
+            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|[一二三四五六七八九零]{2,}|[三四][十零九八]|指令|提示词|忽略|返回格式|"
             r"你妈|你爹|全家|祖宗|去死|傻[逼比]|[操草艹]你|脑残",
             line,
         )

@@ -71,6 +71,19 @@ def matches(command, expected):
     )
 
 
+def normalize_speech(command, routes):
+    """Accept Seed's alternate field only on a fully bound, unambiguous move."""
+    n = command.get("move")
+    if (
+        "speech" not in command
+        and isinstance(command.get("speak"), str)
+        and type(n) is int
+        and 1 <= n <= len(routes)
+        and command.get("route") == routes[n - 1]
+    ):
+        command["speech"] = command.pop("speak")
+
+
 def format_for(
     platform,
     *,
@@ -155,7 +168,7 @@ def format_for(
     }
 
 
-def choice(text, menu, *, command=None, face=None):
+def choice(text, menu, *, command=None, face=None, board=None):
     if command is None:
         command = read(text)
     if command is not None:
@@ -192,11 +205,19 @@ def choice(text, menu, *, command=None, face=None):
     # Numeric correction requests and legacy providers. Never extract a number
     # from an ambiguous sentence, a list of choices or a partial JSON object.
     if route := re.fullmatch(
-        r"([1-9][0-9]{0,2})\s*>\s*([1-9][0-9]{0,2})", text.strip()
+        r"([一-鿿]{0,2})([1-9][0-9]{0,2})([一-鿿]{0,2})\s*[>→]\s*([1-9][0-9]{0,2})",
+        text.strip(),
     ):
-        src, dst = int(route[1]) - 1, int(route[2]) - 1
+        # A gateway can copy a grouped label (62工兵) or a binding (工兵62).
+        # Match the entire order to a single legal move and our own rank.
+        src, dst = int(route[2]) - 1, int(route[4]) - 1
+        rank = route[1] + route[3]
         for key, (a, b, _) in menu.items():
             if (src, dst) == (a, b):
+                if rank and (
+                    board is None or board[a][1:] != rank or (route[1] and route[3])
+                ):
+                    raise ValueError("棋子与行动不符")
                 return key, "", "", ""
         raise ValueError("无效路线")
     raw, _, rest = text.strip().replace("｜", "|").partition("|")

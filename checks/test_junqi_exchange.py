@@ -39,6 +39,149 @@ class Exchange(unittest.TestCase):
         self.enterContext(patch("connections.token_for", return_value=""))
         self.chat = self.enterContext(patch("connections.chat"))
 
+    def test_gate_reaction_hears_the_intruder_not_the_old_chat(self):
+        st = scenario({110: "A工兵", 111: "D地雷"})
+        st, (e,) = engine.step(st, {"A": (110, 111)})
+        e["report"] = {"to": "D", "quip": "还笑得出来嘛"}
+        st["active"] = "D"
+        view = memory.project(st, "D", SIX["D"])
+        cue, messages, rival, _ = table.context(view)
+        self.assertIn("贴住你本部", cue)
+        self.assertIn("还笑得出来嘛", cue)
+        self.assertEqual((rival, messages[0]["turn"]), ("A", 1))
+
+    def test_seed_untimed_attack_shares_review_and_does_not_force_speech(self):
+        st = scenario({0: "A旅长", 34: "B旅长"})
+        menu = Position(memory.project(st, "A", SIX["A"])).menu()
+        n = next(i for i, m in enumerate(menu.values(), 1) if m[:2] == (0, 34))
+        move = {"move": f"M{n}", "route": "旅长1>35"}
+        self.chat.side_effect = [
+            (json.dumps({**move, "speech": "先探探东线啦～"}), {}),
+            (
+                json.dumps(
+                    {**move, "react": [take("同归于尽", "你也舍得？", "doubt")]}
+                ),
+                {},
+            ),
+        ]
+        row = ai.decide_turn(st, {"models": SIX}, banter=True)["A"]
+        self.assertEqual(self.chat.call_count, 2)
+        review = json.loads(self.chat.call_args.kwargs["messages"][-1]["content"])
+        self.assertIn("演出核对", review)
+        self.assertCountEqual(review["可用战果"], ["攻克", "同归于尽", "失利"])
+        self.assertEqual(row["combat"]["同归于尽"]["quip"], "你也舍得？")
+        self.chat.reset_mock()
+        self.chat.side_effect = [(json.dumps(move), {})]
+        silent = ai.decide_turn(st, {"models": SIX}, banter=True)["A"]
+        self.chat.assert_called_once()
+        self.assertNotIn("quip", silent["broadcast"])
+
+    def test_seed_speak_requires_matching_route_and_no_duplicate_field(self):
+        routes = ["工兵23>22"]
+        cmd = {"move": 1, "route": routes[0], "speak": "这就没了？"}
+        for change in ({"speech": "另一句"}, {"move": 2}, {"route": "军长23>22"}):
+            invalid = {**cmd, **change}
+            orders.normalize_speech(invalid, routes)
+            self.assertIn("speak", invalid)
+        orders.normalize_speech(cmd, routes)
+        self.assertEqual(cmd["speech"], "这就没了？")
+        self.assertNotIn("speak", cmd)
+
+    def test_no_repeat_invitation_after_an_immediate_answer(self):
+        st = engine.create(0)
+        st, (e,) = engine.step(st, {"A": ai.best_move(st)})
+        e["report"] = {"quip": "你急啥", "to": "B"}
+        e["replies"] = [{"seat": "B", "to": "A", "quip": "手滑了"}]
+        view = memory.project(st, "B", SIX["B"])
+        cue = table.context(view)[0]
+        self.assertIn("手滑了", cue)
+        self.assertNotIn("点名", cue)
+
+    def test_tired_topic_keeps_only_the_fresh_direct_question(self):
+        st = engine.create(0)
+        st.update(
+            turn=169,
+            active="D",
+            log=[
+                {
+                    "turn": t,
+                    "seat": s,
+                    "enemy": "",
+                    "outcome": "行军",
+                    "report": {"to": dst, "quip": q},
+                }
+                for t, s, dst, q in [
+                    (169, "A", "D", "你门口那是什么？"),
+                    (168, "C", "D", "回头连门一起拆。"),
+                    (165, "C", "D", "门槛是空的？白激动了。"),
+                ]
+            ],
+        )
+        cue, replies, _, _ = table.context(memory.project(st, "D", SIX["D"]))
+        self.assertIn("同一个梗", cue)
+        self.assertIn("你门口那是什么", cue)
+        self.assertNotIn("门槛", cue)
+        self.assertEqual([e["turn"] for e in replies], [169])
+        names = {"A": "豆包"}
+        self.assertFalse(table._tired_topic(st["log"], names, 174))
+        for e in st["log"]:
+            e["report"]["quip"] = "豆包你来啊"
+        self.assertFalse(table._tired_topic(st["log"], names, 169))
+
+    def test_quiet_turn_does_not_resurface_the_previous_conversation(self):
+        st = engine.create(0)
+        st.update(
+            turn=157,
+            active="A",
+            log=[
+                {"turn": t, "seat": s, "enemy": "", "outcome": "行军"}
+                for t, s in [(157, "D"), (156, "C"), (155, "A"), (154, "D"), (153, "C")]
+            ],
+        )
+        st["log"][-1]["report"] = {"to": "D", "quip": "少得意，门还没关呢。"}
+        cue, replies, _, _ = table.context(memory.project(st, "A", SIX["A"]))
+        self.assertNotIn("门还没关", cue)
+        self.assertFalse(replies)
+        st["log"][0]["report"] = {"to": "A", "quip": "你也想来？"}
+        cue, replies, _, _ = table.context(memory.project(st, "A", SIX["A"]))
+        self.assertIn("你也想来", cue)
+        self.assertEqual(replies[0]["turn"], 157)
+
+    def test_other_battle_does_not_restart_a_stale_exchange(self):
+        st = engine.create(0)
+        st.update(
+            turn=8,
+            active="A",
+            log=[
+                {"turn": 8, "seat": "D", "enemy": "C", "outcome": "失利"},
+                {
+                    "turn": 6,
+                    "seat": "B",
+                    "enemy": "",
+                    "report": {"to": "A", "quip": "真稳吗？"},
+                },
+                {
+                    "turn": 5,
+                    "seat": "A",
+                    "enemy": "",
+                    "report": {"to": "B", "quip": "稳住"},
+                },
+                {
+                    "turn": 2,
+                    "seat": "B",
+                    "enemy": "",
+                    "report": {"to": "A", "quip": "放心吧"},
+                },
+            ],
+        )
+        view = memory.project(st, "A", SIX["A"])
+        cue = table.context(view)[0]
+        self.assertNotIn("真稳吗", cue)
+        self.assertNotIn("稳住", cue)
+        st["log"][0].update(enemy="A", path=[90, 4])
+        view = memory.project(st, "A", SIX["A"])
+        self.assertIn("真稳吗", table.context(view)[0])
+
     def test_only_the_actual_combat_branch_lands_in_a_single_turn_call(self):
         prompts = []
         for defender, spoken, face in (
@@ -189,6 +332,24 @@ class Exchange(unittest.TestCase):
         listen(st, "B", take("静默", "", "neutral"))
         self.assertNotIn("listen", st["_books"]["B"])
 
+    def test_false_headquarters_is_not_a_generic_win_or_a_mobile_raider(self):
+        for defender, fact in (
+            ("排长", "不能再动"),
+            ("旅长", "两枚都没了"),
+            ("军长", "守子还在"),
+        ):
+            st = scenario({53: "A旅长", 58: "B" + defender})
+            listen(st, "D", take("队友失利", "我来救", "startle"))
+            listen(st, "C", take("队友得手", "漂亮", "laugh"))
+            st, (event,) = engine.step(st, {"A": (53, 58)})
+            self.assertEqual(event["hq"], "miss")
+            self.assertFalse(table.interjections(st, {}))
+            for seat in engine.SEATS:
+                st["active"] = seat
+                cue = table.context(memory.project(st, seat, SIX[seat]))[0]
+                self.assertIn(fact, cue)
+                self.assertNotIn("守子是", cue)
+
     def test_falling_flag_defender_still_gets_last_word(self):
         st = scenario({51: "A旅长", 56: "B旗"})
         st["phase"] = "play"
@@ -283,6 +444,8 @@ class Exchange(unittest.TestCase):
             "走这步探探路啦", "探一步试试呀", "来探探这步路哦",
             "探下这步路呀，看看有没有硬茬", "探探路，别又翻车。", "探这步路，看看情况~",
             "我去探探那边，稳得很啦", "这步先占营啦～", "这步推进探路啦～",
+            "这步先稳住阵地", "左边我先踩一脚看看。", "wink 稳住哈~", "我守好营啦～",
+            "先挪个位置哈", "我换个地方啦",
         )
         for text in filler:
             self.assertEqual(normalize_speech(text, speak), "")
@@ -290,6 +453,9 @@ class Exchange(unittest.TestCase):
         self.assertEqual(normalize_speech(tease, speak), tease)
         self.assertEqual(normalize_speech("探什么探，别光说不练。", speak), "探什么探，别光说不练。")
         self.assertEqual(normalize_speech("刚才换子亏啦wink", speak), "刚才换子亏啦")
+        self.assertEqual(normalize_speech("wink 还敢碰？", speak), "还敢碰？")
+        self.assertEqual(normalize_speech("你这也叫稳？", speak), "你这也叫稳？")
+        self.assertEqual(normalize_speech("换个位置你就不敢了？", speak), "换个位置你就不敢了？")
         self.assertEqual(normalize_speech("东的子贴你那了快堵呀！", speak), "GPT的子贴你那了快堵呀！")
         self.assertEqual(normalize_speech("东西呢？", speak), "东西呢？")
         st = engine.create(0)
@@ -302,6 +468,21 @@ class Exchange(unittest.TestCase):
         cue = table.context(view)[0]
         self.assertNotIn(filler[-1], cue)
         self.assertIn(speak("D") + "撞" + speak("A"), cue)
+
+    def test_seed_conflicting_legal_orders_show_both_bindings_for_the_author(self):
+        st = engine.create(0)
+        moves = list(ai.menu_for(engine.view(st, "A")).values())
+        routes = [orders.binding(st["board"], move[:2]) for move in moves[:2]]
+        self.chat.side_effect = [
+            (json.dumps({"move": n, "route": routes[1]}), {}) for n in ("M1", "M2")
+        ]
+        row = ai.decide_turn(st, {"models": SIX})["A"]
+        self.assertEqual(row["action"], list(moves[1][:2]))
+        msgs = self.chat.call_args.kwargs["messages"]
+        self.assertEqual(json.loads(msgs[-2]["content"])["move"], "M1")
+        self.assertIn(
+            {"M1": routes[0], "M2": routes[1]}, json.loads(msgs[-1]["content"]).values()
+        )
 
     def test_seed_coded_menu_and_exact_retry_pair(self):
         st = engine.create(0)

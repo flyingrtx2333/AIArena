@@ -29,6 +29,10 @@ _FACE_TAG = re.compile(
     r"(?<![a-zA-Z])(?:[（(\[]|@)?(?:" + "|".join(expressions.NAMES) + r")(?:[）)\]])?(?=[，。！？…～~,.!?\s]*$)",
     re.IGNORECASE,
 )
+_FACE_START = re.compile(
+    r"^\s*[(（\[@]?(?:" + "|".join(expressions.NAMES) + r")[)）\]]?(?![a-zA-Z0-9])\s*",
+    re.IGNORECASE,
+)
 _DIRECTIONS = {name: seat for seat, name in g.NAMES.items()}
 # Tactics are welcome in the strategy panel, never read them out as small talk.
 _DISPATCH = re.compile(
@@ -38,22 +42,34 @@ _DISPATCH = re.compile(
 # A player describing their own routine move is not conversation. Match
 # the opening clause, leaving questions and teasing about another player alone.
 _NARRATION = re.compile(
-    r"^(?:[那我咱再先就来去]|这[回次步]|走这步|走一步|走个|换个|往前){0,5}"
+    r"^(?:[左右这那]边|开局|[那我咱再先就来去]|这[回次步]|走这步|走一步|走个|换个|往前){0,5}"
     r"(?:试?探(?:一?探|一?下)?(?:这步|这条|个|一)?(?:路|手|步|那边|这边|口风|虚实|深浅)|"
     r"试(?:试|一下|下)(?:这条路|这步|水|深浅)|"
-    r"(?:占|抢|进|入|蹲|躲)(?:一?个|下|进|到)?(?:行?营|铁路口)|"
+    r"(?:占|抢|进|入|蹲|躲|守好|稳住?|稳稳占住)(?:一?个|下|进|到)?(?:行?营|铁路口)|"
+    r"(?:踩|碰|撞)(?:一脚|一下|下)(?:试试|看看)|"
+    r"稳着(?:来|走|推进|调兵)|稳住(?:阵地|防守|局面)|"
     r"(?:往前|继续|向前)?推进(?:探|一|下|[啦呀咯哦，。～~]|$)|"
     r"(?:挪|走|绕)(?:一?[挪走绕下]|[一两]?步)(?:看|试|先|[，。～~]|$))"
+)
+_ACK = re.compile(
+    r"(?:(?:好|嗯|行|知道|放心|收到|稳住?|别慌|没问题)[哈呀啦哒的呢啊了哦，。！、～~,.! ]*)+"
+)
+_REPOSITION = re.compile(
+    r"(?:我|那我|咱)?(?:先|再|就)?(?:挪|换|调|调整)(?:一?下|一?个)?"
+    r"(?:位子?|位置|地方|阵型|阵形)[哈呀啦咯啊了哦，。！～~,.! ]*"
 )
 
 
 def narrating(line):
-    return bool(_NARRATION.match(line))
+    line = _FACE_START.sub("", line)
+    return bool(
+        _NARRATION.match(line) or _ACK.fullmatch(line) or _REPOSITION.fullmatch(line)
+    )
 
 
 def spoken(text, speak):
     """Only for newly authored speech. Never rewrite archived quotes or board text."""
-    text = _FACE_TAG.sub("", text).strip()
+    text = _FACE_TAG.sub("", _FACE_START.sub("", text)).strip()
     text = _CALL.sub(lambda m: speak(_DIRECTIONS[m[1]]), text)
     if _DISPATCH.search(text) or narrating(text):
         return ""

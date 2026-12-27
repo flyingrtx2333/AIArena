@@ -1,8 +1,17 @@
 """The speaker chooses when and whom to address. No lines supplied by the house."""
 
+from collections import Counter
+
 from games import expressions
 from games.junqi import engine as g
-from games.junqi.banter import Moment, crisis, public_quip, repeated_hook, sample_line
+from games.junqi.banter import (
+    Moment,
+    crisis,
+    missed_hq,
+    public_quip,
+    repeated_hook,
+    sample_line,
+)
 from games.junqi.dialogue import narrating, spoken
 from games.junqi.orders import clean
 from games.junqi.tactics import possible
@@ -21,9 +30,9 @@ VOICES = {
 }
 
 STYLE = (
-    "下棋归下棋，聊天像熟人在同桌打字。想说才说，短句、半句、反问都行。"
+    "像几个损友挤在一桌打字。突然吃亏的第一反应、逮到对方改口、怀疑一枚子、拿队友打趣都可以，半句话就够。"
     "点名或提第三人只用四军里的称呼，熟人互怼也可直接用你我，别叫方位、军别。"
-    "把走法和意图留在战术栏。聊天只聊人和刚发生的事，不播报自己下一步，不用古风、客服腔。"
+    "别报自己在干嘛，别喊口号、客套报到、接令表态、复读对方尾词。只剩相互打气或轮流放狠话就歇一下。"
 )
 INTERJECT = (
     "listen是你在别人落子时的反应，数组项{on,speech,expression,intensity}。通常零到两项，临门例外。"
@@ -32,7 +41,7 @@ INTERJECT = (
 )
 SPEECH = (
     STYLE + "speech限18字，可只做表情。to填对方称呼或全桌。没新梗就留空。"
-    "被点名就接对方原话，吃亏质疑、捡漏偷笑、吹完翻车嘴硬都行。换盘棋也能说的套话删掉。别泄暗子。"
+    "接话先听清谁对谁说的，有新意思才接。换盘棋也能说的套话删掉。别泄暗子。"
     "行军when空串且react=[]。进攻主句when选攻克/失利/同归于尽/夺旗，"
     "其余战果用react数组各写{on,speech,expression,intensity}，只播对应的一条。"
     + INTERJECT
@@ -88,7 +97,7 @@ def _thread(view, messages):
         for row in reversed(view.get("journal", ()))
         if row[4] and seat in (row[1], row[4])
     ][:3]
-    if contacts and contacts[0][0] > view["turn"] - 4:
+    if contacts and contacts[0][0] in {e["turn"] for e in _new_events(view)}:
 
         def lost(row):
             return row[5] == ("失利" if row[1] == seat else "攻克")
@@ -120,7 +129,9 @@ def _thread(view, messages):
             if row[0] >= view["turn"] - 7:
                 continue
             for line in journal_chat(row):
-                if {line["seat"], line.get("to")} == {seat, rival}:
+                if {line["seat"], line.get("to")} == {seat, rival} and not narrating(
+                    line["quip"]
+                ):
                     hints.append(
                         f"旧交锋{row[0]}{names[line['seat']]}「{line['quip']}」"
                     )
@@ -128,9 +139,92 @@ def _thread(view, messages):
     return hints
 
 
+def _exchange_done(moves, seat, other):
+    """Stop a back-and-forth after three volleys unless their situation changed."""
+    pair = {seat, other}
+    volley = []
+    for e in moves:
+        # Contact elsewhere on the board does not restart this conversation.
+        if e.get("enemy") and pair.intersection((e["seat"], e["enemy"])):
+            break
+        for line in voices(e):
+            report = line.get("report", {})
+            if report.get("quip") and {line["seat"], report.get("to")} == pair:
+                volley.append(line["seat"])
+        if len(volley) >= 3:
+            return volley[:3] == [other, seat, other]
+    return False
+
+
+def _new_events(view):
+    """Include our last result: it was still unknown when we chose that move."""
+    for event in view["log"]:
+        yield event
+        if event["seat"] == view["active"]:
+            break
+
+
+_COMMON = frozenset(
+    "你我他她它们咱谁人那这上下左右前后边里个么什哪的地得了不没是也又还真可有"
+    "先再来去就别把都要让能在到啊呀啦呢吗吧哦哈哎哟嘿嗯哼嘛一两次步手子棋旗"
+)
+
+
+def _tired_topic(spoken, names, turn):
+    """A catchword repeated across speakers can prime even a new reply."""
+    words = Counter()
+    for e in spoken[:5]:
+        if turn - e["turn"] >= 8:
+            break
+        line = e["report"]["quip"]
+        for name in names.values():
+            if name:
+                line = line.replace(name, "")
+        # Count lines, not syllables in a stammer. Only guide the author,
+        # never search and replace their words or filter a combat branch.
+        words.update({c for c in line if "一" <= c <= "鿿"} - _COMMON)
+    return any(n >= 3 for n in words.values())
+
+
+def _reversal(view, index, names):
+    """Identify a piece just taken back, without using either hidden rank."""
+    event = view["log"][index]
+    if event["outcome"] not in ("同归于尽", "攻克") or not event.get("path"):
+        return ""
+    dst = event["path"][-1]
+    for prior in view["log"][index + 1 : index + 5]:
+        if not prior.get("path"):
+            break
+        if prior["path"][-1] != dst:
+            continue
+        if prior["outcome"] == "失利":
+            continue
+        if prior["seat"] != event["enemy"] or prior["outcome"] != "攻克":
+            break
+        return (
+            f"{names[prior['seat']]}刚吃了{names[prior['enemy']]}一枚，"
+            f"那枚得手的子马上就被{names[event['seat']]}打掉了。"
+            "若有人刚夸过口，这事可以翻出来"
+        )
+    return ""
+
+
 def context(view):
     names = view.get("names", g.NAMES)
     seat = view["active"]
+    arrivals = list(_new_events(view))
+    revealed = [
+        names[side]
+        for e in arrivals
+        for side in e.get("reveal", ())
+        if view["players"][side]["alive"]
+    ]
+    shock = ""
+    if revealed:
+        shock = (
+            "、".join(revealed) + "刚损失最高级主力，被迫公开军旗，仍在场。"
+            "这件事全桌都看得见，想想谁刚吹过牛、谁现在最急。别报位置或其他棋子身份。"
+        )
     spoken = [
         e
         for move in view["log"]
@@ -147,17 +241,32 @@ def context(view):
         prompt = "先回应眼前险情：" + urgent.context
         if messages:
             prompt += "。对方刚说「" + messages[0]["report"]["quip"] + "」"
-        prompt += "。别续旧梗，不暗示真旗位置。若出手拦截，分别想想吃掉、互换、没拦住后的心情。互换时两枚都没了，已经解围，别还当人家在靠近。"
-        return prompt, messages, urgent.target, ()
+        prompt += "。别续旧梗，不暗示真旗位置。"
+        if urgent.kind in ("near", "gate"):
+            prompt += "若出手拦截，分别想想吃掉、互换、没拦住后的心情。互换时两枚都没了，已经解围，别还当人家在靠近。"
+        return shock + prompt, messages, urgent.target, ()
+    recent = {e["turn"] for e in arrivals}
     messages = [e for e in spoken[:3] if view["turn"] - e["turn"] < 8]
+    # A player already saw those lines when choosing the previous move.
+    # Keep them for a reversal, but don't keep inviting the same comeback
+    # through several quiet turns as the number of live players shrinks.
+    stale = (
+        bool(messages)
+        and messages[0]["turn"] not in recent
+        and not any(e["enemy"] or e.get("hq") for e in arrivals)
+    )
+    if stale:
+        messages = []
+    # A listener can speak immediately. The next turn must not prompt them
+    # to answer the same line again, including a reply within the same ply.
+    heard = []
+    for e in spoken:
+        if e["seat"] == seat:
+            break
+        if e["turn"] in recent:
+            heard.append(e)
     direct = next(
-        (
-            e
-            for e in spoken
-            if e["report"].get("to") == seat
-            and e["turn"] > view["turn"] - 4
-            and e["seat"] != seat
-        ),
+        (e for e in heard if e["report"].get("to") == seat),
         None,
     )
     if direct and direct not in messages:
@@ -165,64 +274,71 @@ def context(view):
     # A quiet reply from a teammate isn't another order to acknowledge.
     # Stop replaying an exhausted exchange. Keep combat branches and emotes
     # available, and let a new clash or question reopen the conversation.
-    if (
-        direct
-        and view["quiet"] >= 6
-        and not direct["report"]["quip"].endswith(("?", "？"))
-    ):
+    settled = direct and _exchange_done(view["log"], seat, direct["seat"])
+    if settled:
         pair = {seat, direct["seat"]}
-        back_and_forth = [
-            e["seat"]
-            for e in spoken
-            if e["turn"] > view["turn"] - min(12, view["quiet"])
-            and {e["seat"], e["report"].get("to")} == pair
-        ]
-        if (
-            len(back_and_forth) >= 3
-            and back_and_forth[0] == back_and_forth[2] != back_and_forth[1]
-        ):
-            return (
-                f"已与{names[direct['seat']]}互相接话多次，话题已尽。普通调动适合沉默或做表情。若有新交锋，按这次实际输赢临场反应。",
-                [],
-                "",
-                (),
-            )
+        messages = [e for e in messages if {e["seat"], e["report"].get("to")} != pair]
+        direct = None
+    tired = not stale and _tired_topic(spoken, names, view["turn"])
     lines = []
+    if tired:
+        # Retain a new question or jab, not the entire chain of callbacks.
+        messages = [direct] if direct else []
+        lines.append(
+            "桌上同一个梗已经接了好几轮，到此为止。"
+            "别换个说法再接。真有新战果就说输赢时的感受，没变化只做表情或留空。"
+        )
     for e in reversed(messages):
         r = e["report"]
         target = names.get(r.get("to"), "全桌")
         lines.append(f"{e['turn']}{names[e['seat']]}对{target}「{r['quip']}」")
     guesses = ()
     rival = ""
-    gate_reported = False
-    for i, e in enumerate(view["log"][:4]):
-        if i and view["log"][i - 1]["seat"] == seat:
-            break
-        if not e["enemy"]:
+    clash = None
+    flag = next((e for e in arrivals if e.get("outcome") == "夺旗"), None)
+    miss = next((e for e in arrivals if e.get("hq") == "miss"), None)
+    if miss:
+        lines.append(
+            f"{names[miss['seat']]}刚试了{names[miss['enemy']]}的假本部，"
+            f"{missed_hq(miss['outcome'])}。另一处已能推知"
+        )
+    if flag:
+        winner, loser = flag["seat"], flag["enemy"]
+        lines.append(
+            f"{names[winner]}夺了{names[loser]}的旗，出局的是{names[loser]}。"
+            "还在下，留意活着的人，别续出局前的话题"
+        )
+    for i, e in enumerate(arrivals):
+        if not e["enemy"] or seat not in (e["seat"], e["enemy"]):
             continue
+        clash = e
         lost = e["outcome"] == "失利"
-        if seat in (e["seat"], e["enemy"]):
-            other = e["seat"] if e["enemy"] == seat else e["enemy"]
-            rival = other
-            if (
-                not gate_reported
-                and e["enemy"] == seat
-                and counter_at_gate(view["log"][i:])
-            ):
-                gate_reported = True
-                lines.append(
-                    "你刚贴到" + names[g.SEATS[e["path"][-1] // 30]] + "本部就被拦"
-                )
-            if e["outcome"] == "同归于尽":
-                lines.append("刚与" + names[other] + "互换")
-            elif (e["seat"] == seat) != lost:
-                lines.append("刚吃了" + names[other] + "的子")
-            else:
-                lines.append("刚被" + names[other] + "吃了")
+        rival = e["seat"] if e["enemy"] == seat else e["enemy"]
+        if e["enemy"] == seat and counter_at_gate(view["log"][i:]):
+            lines.append(
+                "你刚贴到" + names[g.SEATS[e["path"][-1] // 30]] + "本部就被拦"
+            )
+        if e["outcome"] == "夺旗":
+            break
+        if reversal := _reversal(view, i, names):
+            lines.append(reversal)
+        if e["outcome"] == "同归于尽":
+            lines.append("刚与" + names[rival] + "互换，双方各没一枚")
+        elif (e["seat"] == seat) != lost:
+            lines.append(
+                names[rival] + "撞你没撞动"
+                if lost
+                else "刚吃了" + names[rival] + "的子"
+            )
+        else:
+            lines.append(
+                "你主动撞" + names[rival] + "没打过"
+                if lost
+                else "刚被" + names[rival] + "吃了"
+            )
         if (lost and e["seat"] == seat) or (
             e["outcome"] == "攻克" and e["enemy"] == seat
         ):
-            rival = e["enemy"] if lost else e["seat"]
             cell = e["path"][-1]
             for later in reversed(view["log"][:i]):
                 if later["path"][0] == cell:
@@ -242,15 +358,19 @@ def context(view):
                         )
             if guesses:
                 lines.append("对手可能是" + "".join(x + "？" for x in guesses))
-            break
+        break
     side_event = False
-    if direct:
-        lines.append("刚被" + names[direct["seat"]] + "点名，接话就回他具体说的那件事")
-    elif not rival and view["turn"] >= 4:
+    if settled:
+        lines.append("来回搭话够了。没有新战果时不续这个话题")
+    if clash and direct and direct["turn"] < clash["turn"]:
+        lines.append("输赢已经变了，别当之前的喊话是刚发生的")
+    elif direct:
+        lines.append("刚被" + names[direct["seat"]] + "点名，值得回才回，别照着重复")
+    elif not rival and not miss and view["turn"] >= 4:
         # A teammate's last public collision is a better subject than a
         # running commentary on our quiet move. No hidden ranks or guesses.
         partner = next(s for s in g.team(seat) if s != seat)
-        for event in view["log"][:3]:
+        for event in arrivals:
             if event["seat"] == seat:
                 break
             if event["enemy"] and partner in (event["seat"], event["enemy"]):
@@ -260,17 +380,41 @@ def context(view):
                     f"你和{names[partner]}一伙，想打趣或护短就冲当事人说"
                 )
                 break
-    if not lines and view["turn"] >= 8 and (not spoken or view["turn"] - spoken[0]["turn"] >= 8):
+    if (
+        not lines
+        and view["turn"] >= 8
+        and (not spoken or view["turn"] - spoken[0]["turn"] >= 8)
+    ):
         lines.append("沉默一阵了，有槽点就逗人，没事不用找话")
     elif not lines:
         if view["turn"] < 4:
-            lines.append("首次出手，想打招呼可点名，别宣战")
+            lines.append("刚坐下，观察谁有反常举动，没事可不说话，不用寒暄")
         else:
             lines.append("桌上暂静")
     # Recent speech is not itself a new event. Avoid four seats egging each other on forever.
-    if not rival and not direct and not side_event and view["turn"] >= 4 and len(messages) >= 2:
+    if (
+        not rival
+        and not direct
+        and not side_event
+        and not miss
+        and view["turn"] >= 4
+        and len(messages) >= 2
+    ):
         lines.append("没被点名，普通调兵让桌上歇一歇")
-    lines.extend(_thread(view, messages))
+    if shock:
+        lines.append(shock)
+    elif (
+        not tired and not stale and not settled and not flag and not clash and not miss
+    ):
+        lines.extend(_thread(view, messages))
+    elif clash and view.get("losses", {}).get(clash["turn"]) in (
+        "司令",
+        "军长",
+        "师长",
+    ):
+        lines.append(
+            "刚损失主力，别说出身份。自己决定是心疼、恼火还是装不在乎，别再聊普通调兵"
+        )
     return " ".join(lines), messages, rival, guesses
 
 
@@ -314,8 +458,18 @@ def listening(view, pos, menu):
     return cue
 
 
+def outcomes(pos, src, dst):
+    """Only the possible outcomes from the attacker's own information."""
+    results = {g.duel(pos.board[src][1:], r) for r in pos.enemy[dst]}
+    return [
+        label
+        for val, label in ((1, "攻克"), (0, "同归于尽"), (-1, "失利"))
+        if val in results
+    ]
+
+
 def reaction(command, line, context, speak, view):
-    when = command.get("when")
+    when = _combat_condition(command.get("when"))
     if when == "行军":
         when = ""
     if when and (not isinstance(when, str) or when not in RESULTS):
@@ -386,6 +540,16 @@ def probe_reactions(view, target, speak, command=None):
 
 RESULTS = ("攻克", "失利", "同归于尽", "夺旗")
 DEFENSE = {"攻克": "被吃", "失利": "挡住", "同归于尽": "互换"}
+
+
+def _combat_condition(key):
+    # On an attack "被吃" is our loss. As a listener it is a different
+    # event, so this normalization must never run on defensive takes.
+    if not isinstance(key, str):
+        return key
+    return {"互换": "同归于尽", "同灭": "同归于尽", "被吃": "失利"}.get(key, key)
+
+
 LISTEN = (
     *DEFENSE.values(),
     "被碰",
@@ -414,6 +578,8 @@ def branches(command, speak, view=None):
             if not isinstance(item, dict):
                 continue
             on = item.get("on")
+            if key == "react":
+                on = _combat_condition(on)
             if on not in choices or on in takes:
                 continue
             if on == "静默":
@@ -509,6 +675,10 @@ def _triggers(event, seat, report, counter=False):
             return
         if owner == partner and hq in ("gate", "near", "flag"):
             yield "队友出局" if hq == "flag" else "队友被贴", partner
+            return
+        # A missed flag is a mixed outcome for both teams. Let the player
+        # react to the actual probe on their turn, not a generic win/loss.
+        if hq == "miss":
             return
     if seat == enemy:
         if counter:

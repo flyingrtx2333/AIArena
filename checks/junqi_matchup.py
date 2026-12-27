@@ -2,6 +2,8 @@
 
     git show ad606fc:games/junqi/tactics.py > /tmp/junqi_v1.py
     python -m checks.junqi_matchup /tmp/junqi_v1.py --first 3000 --count 256
+    git show 307f181:games/junqi/tactics.py > /tmp/junqi_v2.py
+    python -m checks.junqi_matchup /tmp/junqi_v2.py --both-masked --first 5200 --count 160
 
 Use a trusted Python file containing the old Position implementation. The
 baseline receives its original command view. New evidence also scores both
@@ -25,7 +27,7 @@ def previous(path):
     return run_path(path)["Position"]
 
 
-def score(seed, path):
+def score(seed, path, both_masked=False):
     original = previous(path)
     base = g.create(seed)
     results = Counter()
@@ -39,7 +41,7 @@ def score(seed, path):
             pos = (
                 tactics.Position(v)
                 if mode == "new"
-                else original(g.command_view(state, s))
+                else original(v if both_masked else g.command_view(state, s))
             )
             a, b = pos.best()
 
@@ -82,6 +84,11 @@ if __name__ == "__main__":
     start = time.time()
     parser = argparse.ArgumentParser(description="Local Junqi policy comparison")
     parser.add_argument("baseline", help="Path to a trusted prior tactics.py")
+    parser.add_argument(
+        "--both-masked",
+        action="store_true",
+        help="Use the same projected evidence for two AI 2.0 policies",
+    )
     parser.add_argument("--first", type=int, default=3000)
     parser.add_argument("--count", type=int, default=256)
     parser.add_argument("--jobs", type=int, default=3)
@@ -92,7 +99,10 @@ if __name__ == "__main__":
         from functools import partial
 
         for i, results in enumerate(
-            pool.imap(partial(score, path=args.baseline), range(first, first + n))
+            pool.imap(
+                partial(score, path=args.baseline, both_masked=args.both_masked),
+                range(first, first + n),
+            )
         ):
             counts.update(results)
             if (i + 1) % 16 == 0 or i + 1 == n:

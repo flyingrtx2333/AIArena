@@ -13,10 +13,11 @@ from games.junqi import (
     marks,
     memory,
     orders,
+    table,
     tools,
 )
 from games.junqi import engine as g
-from games.junqi.formations import OPENINGS
+from games.junqi.formations import OPENINGS, mirror
 from games.junqi.tactics import Position, possible
 
 # Public endpoints, one-based. Same starting formations and first player.
@@ -57,6 +58,34 @@ THROUGH_CAPTURE = (
 )
 
 
+TEN = """
+33-37 65-69 91-97 1-7 37-43 68-67 104-99 3-128 31-70 75-121 96-33
+128-3 34-39 61-95 113-107 4-9 35-1
+"""
+TEN_REVEAL = (
+    TEN
+    + """
+62-33 102-103 9-13 1-2 121-65 93-33 7-2 32-31 65-75 95-122 12-17 31-32
+67-62 122-125 13-7 38-37 69-68 125-93 5-101 39-34 75-79 33-39 10-5
+36-33 66-67 39-38 3-122 45-39 67-61 100-123 5-123 39-35 80-41 105-104 6-35
+"""
+)
+TEN_GATE = (
+    TEN_REVEAL
+    + """
+34-35 85-41 108-109 122-110 35-34 41-47 106-15 11-40 48-49 63-3 111-127
+17-12 50-6 68-63 93-124 20-111 46-110 3-5 127-111 7-2 51-70 5-123 114-113
+2-52 53-52 74-69 124-127 8-3 52-51 47-52 127-35 16-6 51-52 69-65 35-39 12-11 70-69
+"""
+)
+TEN_SCOUTS = (
+    TEN_GATE
+    + """
+65-52 94-93 11-12 54-52 79-85 103-102 110-115 69-73 83-79 104-103
+21-55 73-69 123-121 111-40 12-17 42-47 63-122 103-108
+"""
+)
+
 THROUGH_RACE = (
     THROUGH_CAPTURE
     + """
@@ -68,10 +97,15 @@ THROUGH_RACE = (
 )
 
 
-def replay(lines, swap=False):
+def replay(lines, swap=False, *, tenth=False):
     st = g.create(0)
+    if tenth:
+        st["active"] = "B"
     for k, seat in enumerate(g.SEATS):
-        code = OPENINGS["左翼接力" if seat in "AD" else "双线伏击"][0]
+        formation = "AC" if tenth else "AD"
+        code = OPENINGS["左翼接力" if seat in formation else "双线伏击"][0]
+        if tenth and seat == "C":
+            code = mirror(code)
         for i, c in zip(g.SLOTS, code.replace("/", ""), strict=True):
             st["board"][k * 30 + i] = seat + g.SYMBOLS[c]
     if swap:
@@ -96,6 +130,274 @@ class Intelligence(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.frames = list(replay(SIX))
+
+    def test_ten_exposed_division_then_safe_return_under_a_scout(self):
+        frames = list(replay(TEN, tenth=True))
+        pos = Position(masked(frames[7]))
+        self.assertEqual(pos.unsupported[2, 127], [34, 95])
+        self.assertIn("35/96", " ".join(analysis.alerts(pos, 2, 127)))
+        pos = Position(masked(frames[11]))
+        self.assertEqual(pos.enemy[32], ("工兵",))
+        self.assertIn(32, pos.replies(127, 2))
+        self.assertEqual(pos.counters[127, 2], ())
+        self.assertIn((127, 2), pos.withdrawals)
+        self.assertFalse(analysis.alerts(pos, 127, 2))
+        self.assertNotIn(32, pos.danger[127])
+        self.assertEqual(tools.preview(pos, 127, 2)["若存活可被反击"], [])
+
+    def test_ten_retry_checks_the_entire_route_including_a_copied_rank(self):
+        st = list(replay(TEN, tenth=True))[-1]
+        model = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
+        view = memory.project(st, "C", model)
+        menu = Position(view).menu()
+        for answer in ("工兵62>33", "62工兵>33", "62>33"):
+            selected = orders.choice(answer, menu, board=view["board"])[0]
+            self.assertEqual(menu[selected][:2], (61, 32))
+        for bad in ("62连长>33", "62工兵>0", "工62兵>33", "62工兵>33 或 80>36"):
+            with self.assertRaises(ValueError):
+                orders.choice(bad, menu, board=view["board"])
+        with (
+            patch.object(connections, "settings", return_value=connections.options()),
+            patch.object(connections, "token_for", return_value=""),
+            patch.object(connections, "chat") as chat,
+        ):
+            cfg = {"models": dict.fromkeys(g.SEATS, model)}
+            chat.return_value = (
+                '{"move":50,"route":"营长80>36",',
+                {"_finish": "length"},
+            )
+            self.assertEqual(ai.decide_turn(st, cfg)["C"]["failure_kind"], "empty")
+            chat.return_value = ("62工兵>33", {})
+            row = ai.decide_turn(st, cfg, correction=True)["C"]
+            self.assertFalse(row["failed"])
+            self.assertEqual(row["action"], [61, 32])
+            self.assertEqual(row["audit"]["route"], "工兵62>33")
+
+    def test_ten_bragging_then_immediate_reversal(self):
+        st = list(replay(TEN + "62-33 102-103 9-13 1-2 121-65 93-33 7-2", tenth=True))[
+            -1
+        ]
+        st["log"][3]["report"] = {"quip": "拿下一子！", "to": "A"}
+        st["log"][2]["report"] = {"quip": "拿一子就嘚瑟，后面别噎着。", "to": "B"}
+        view = masked(st)
+        cue, _, rival, _ = table.context(view)
+        self.assertEqual(rival, "A")
+        self.assertIn("那枚得手的子", cue)
+        self.assertIn("刚损失主力", cue)
+        self.assertNotIn("刚吃了南的子", cue)
+        self.assertNotIn("军长", cue)
+        # A different piece being traded does not establish a recapture.
+        view["log"][3]["path"] = [0, 5]
+        self.assertNotIn("那枚得手的子", table.context(view)[0])
+
+    def test_ten_do_not_spend_three_simulations_on_camp_79(self):
+        line = (
+            TEN
+            + "62-33 102-103 9-13 1-2 121-65 93-33 7-2 32-31 65-75 95-122 12-17 31-32"
+        )
+        st = list(replay(line, tenth=True))[-1]
+        pos = Position(masked(st))
+        menu = ids(pos)
+        advice = analysis.advice(pos, menu)
+        choices = advice["对照走法[编号,棋子,起,终,存活后反击源]"]
+        destinations = [row[3] for row in choices]
+        self.assertEqual(destinations.count(79), 1)
+        self.assertIn(100, destinations)
+        self.assertIn(36, destinations)
+        self.assertGreater(sum(b == 78 for _, b in menu), 1)
+
+    def test_ten_support_cannot_retake_an_exploded_piece(self):
+        frames = list(replay(TEN_REVEAL, tenth=True))
+        pos = Position(masked(frames[48]))
+        menu = pos.menu()
+        k = next(key for key, (a, b, _) in menu.items() if (a, b) == (38, 34))
+        report = tools.risk_check(pos, menu, k)
+        self.assertIn("亮旗", str(report["风险"]))
+        self.assertIn("师长也能到同一格", str(report))
+        self.assertNotIn("敌反吃后仍存活才可接力", report["原选后果"])
+        self.assertNotIn("公开军旗", table.context(masked(frames[48]))[0])
+        self.assertIn("公开军旗", table.context(masked(frames[52]))[0])
+
+    def test_ten_scout_cannot_assume_an_empty_gate_means_a_flag_or_trade(self):
+        frames = list(replay(TEN_GATE, tenth=True))
+        pos = Position(masked(frames[89]))
+        self.assertEqual(analysis.gate_stops(pos, 64, 51), (32,))
+        self.assertFalse(analysis.flag_window(pos, 64, 51))
+        self.assertIn("无子接力", str(analysis.alerts(pos, 64, 51)))
+        forecast = tools.preview(pos, 64, 51)
+        self.assertEqual(forecast["当前可确定拦截[来源,反击后果]"], [[33, "同灭"]])
+        clock = analysis.race_clock(pos, ids(pos), [])
+        self.assertIn("有确定拦截手段", str(clock))
+        self.assertIn(
+            "己方阵地", ai.board_caption(50, 51, Position(masked(frames[84])))
+        )
+        before = Position(masked(frames[61]))
+        forecasts = analysis.advice(before, ids(before))
+        origins = {
+            row[2] for row in forecasts["对照走法[编号,棋子,起,终,存活后反击源]"]
+        }
+        self.assertGreaterEqual(len(origins), 3)
+
+    def test_ten_last_division_mine_probe_is_not_a_three_ply_shortcut(self):
+        st = list(
+            replay(TEN_GATE + "65-52 94-93 11-12 54-52 79-85 103-102", tenth=True)
+        )[-1]
+        pos = Position(masked(st))
+        menu = pos.menu()
+        number = ids(pos)[109, 114]
+        self.assertIn("地雷", pos.enemy[114])
+        self.assertGreater(len(pos.enemy[114]), 1)
+        routes = tools.advances(pos, ids(pos))
+        self.assertNotIn(number, [line[0] for line in routes])
+        risk = tools.risk_check(pos, menu, list(menu)[number - 1])
+        self.assertIn("最后一枚师长", risk["试雷代价"])
+        self.assertIn("雷仍在", risk["试雷代价"])
+        self.assertIn("摸不到旗", risk["试雷代价"])
+        self.assertEqual(pos.menu(), menu)
+
+    def test_ten_compare_side_probe_with_scout_from_camp(self):
+        line = (
+            TEN_GATE
+            + "65-52 94-93 11-12 54-52 79-85 103-102 110-115 69-73 83-79 104-103"
+        )
+        pos = Position(masked(list(replay(line, tenth=True))[-1]))
+        menu = pos.menu()
+        n = ids(pos)[20, 54]
+        self.assertNotIn(n, [step[0] for step in tools.advances(pos, ids(pos))])
+        risk = tools.risk_check(pos, menu, list(menu)[n - 1])
+        self.assertIn("非旗口试雷", str(risk))
+        self.assertEqual(risk["该处拆雷"][0][1], [12, 11, 55])
+
+    def test_ten_scout_routes_share_exposure_then_offer_a_different_start(self):
+        frames = list(replay(TEN_SCOUTS, tenth=True))
+        for t, start in ((88, [12, 7]), (108, [23, 19])):
+            pos = Position(masked(frames[t - 1]))
+            menu = ids(pos)
+            paths = analysis.clearance(pos, menu)
+            self.assertEqual(len({line[0] for line in paths}), 1)
+            advice = analysis.advice(pos, menu)
+            self.assertIn(paths[0][0], advice["工兵首手可能被截[编号:反击源]"])
+            alt = advice["先避开反击再接近（后续仍需重算）"][0]
+            self.assertEqual(alt[1][:2], start)
+            self.assertFalse(pos.counters[start[0] - 1, start[1] - 1])
+
+    def tenth_crisis(self):
+        return (
+            TEN_SCOUTS
+            + """
+        17-16 37-31 85-31 40-11 16-17 34-35 31-32 11-7 17-13 43-48 79-80
+        39-34 3-5 49-45 122-123 93-125 13-8 35-39 80-36 7-13 8-7 33-22
+        """
+        )
+
+    def tenth_after_capture(self):
+        return (
+            self.tenth_crisis()
+            + """
+        36-51 13-19 23-22 45-24 51-56 19-24 18-23 52-53 56-57 24-29 7-1
+        123-129 125-93 1-63 32-37 108-103 63-128 121-127 38-43 128-115 61-110 120-115
+        """
+        )
+
+    def test_ten_replacement_can_cover_the_open_gate_after_a_withdrawal(self):
+        st = list(replay(self.tenth_after_capture(), tenth=True))[-1]
+        pos = Position(masked(st))
+        self.assertIn([27, 22, 93, [23], []], analysis.gates(pos))
+        self.assertNotIn("撤守", str(analysis.alerts(pos, 22, 17)))
+        st["board"][24] = ""
+        self.assertIn("撤守", str(analysis.alerts(Position(masked(st)), 22, 17)))
+
+    def tenth_locked(self):
+        return (
+            self.tenth_after_capture()
+            + """
+        23-18 110-123 115-120 25-22 127-21 93-125 14-13 123-115 113-108 5-1 115-120
+        109-114 1-5 120-119 114-113 5-4 129-5 92-95 30-25 71-77 95-46 4-9
+        """
+        )
+
+    def test_ten_no_reason_to_chase_an_enemy_already_stuck_in_headquarters(self):
+        line = self.tenth_locked() + "62-67 34-35 22-17 21-24"
+        pos = Position(masked(list(replay(line, tenth=True))[-1]))
+        k = list(pos.menu())[ids(pos)[117, 118] - 1]
+        review = tools.risk_check(pos, pos.menu(), k)
+        self.assertIn("锁死", str(review["风险"]))
+        self.assertIn("不能消除", review["复核"])
+        self.assertNotIn(118, pos.intruders)
+        self.assertIn(
+            119, analysis.advice(pos, ids(pos))["已锁死的非旗敌子，无法移动或反击"]
+        )
+
+    def test_ten_compare_intercepts_before_the_last_open_entrance(self):
+        line = (
+            self.tenth_locked()
+            + """
+        62-67 34-35 22-17 21-24 118-119 18-23 76-115 46-80 9-10 82-83 113-109 13-8 115-113
+        """
+        )
+        st = list(replay(line, tenth=True))[-1]
+        pos = Position(masked(st))
+        menu = ids(pos)
+        rows = analysis.interceptions(pos, menu, analysis.gates(pos))
+        self.assertEqual([r[2] for r in rows], [107, 108, 109])
+        self.assertIn("连长", rows[0][5])
+        self.assertNotIn("连长", rows[1][5])
+        self.assertEqual(rows[0][-1], [[112, ["工兵"]]])
+        review = tools.risk_check(pos, pos.menu(), list(pos.menu())[menu[107, 112] - 1])
+        self.assertIn("可多拦下连长", str(review))
+        # Check the hypothetical against adjudication only after deciding what
+        # to present. Neither the stronger unit nor its outcome is forced.
+        for src, result in ((106, "同归于尽"), (107, "失利")):
+            _, (e,) = g.step(st, {"D": (src, 112)})
+            self.assertEqual(e["outcome"], result)
+
+    def test_ten_captured_hq_immobilizes_scout_and_changes_the_attack_plan(self):
+        pos = Position(masked(list(replay(self.tenth_locked(), tenth=True))[-1]))
+        menu = ids(pos)
+        info = analysis.advice(pos, menu, tools.advances(pos, menu))
+        self.assertIn("57工兵", info["本部永久锁定，不能出动"])
+        self.assertIn("119团长", info["本部永久锁定，不能出动"])
+        self.assertEqual(info["本部外工兵与炸弹"], ["77炸弹"])
+        self.assertIn("缺兵", info)
+        self.assertNotIn("最后工兵", info)
+        self.assertIn("现有接防", info)
+        self.assertEqual(info["突破口"]["首手"], menu[75, 128])
+        self.assertEqual(info["突破口"]["其中可能是雷"], [112])
+        self.assertIn(
+            menu[75, 128],
+            [r[0] for r in info["对照走法[编号,棋子,起,终,存活后反击源]"]],
+        )
+
+    def test_ten_rescue_clock_does_not_peek_at_partner_or_assume_help(self):
+        st = list(replay(self.tenth_crisis(), tenth=True))[-1]
+        pos = Position(masked(st))
+        (alarm,) = analysis.ally_rescue(pos, ids(pos))
+        self.assertEqual(alarm["来敌"], 22)
+        self.assertIn("无合法走法", alarm["本手直接拦截"])
+        self.assertTrue(alarm["队友能否先动"])
+        self.assertFalse(alarm["旗已确认"])
+        self.assertIn(23, alarm["队友可能够到（身份及胜负未知）"])
+        board = st["board"]
+        board[26], board[28] = board[28], board[26]
+        pos = Position(masked(st))
+        self.assertEqual([alarm], analysis.ally_rescue(pos, ids(pos)))
+
+    def test_ten_attacker_and_listener_use_different_perspectives(self):
+        frames = list(replay(TEN_REVEAL, tenth=True))
+        command = {
+            "react": [
+                {"on": "被吃", "speech": "哎，鞋又掉了。"},
+                {"on": "互换", "speech": "扯平，谁也没借成。", "expression": "grit"},
+            ],
+            "listen": [{"on": "被吃", "speech": "怎么又是我？"}],
+        }
+        combat, listen = table.branches(command, str, masked(frames[49]))
+        self.assertEqual(set(combat), {"失利", "同归于尽"})
+        self.assertEqual(set(listen), {"被吃"})
+        event = frames[50]["log"][0]
+        landed = table.landed(event, {"combat": combat, "when": "攻克"}, {}, [])
+        self.assertEqual(landed["quip"], "扯平，谁也没借成。")
+        self.assertEqual((landed["to"], landed["expression"]), ("B", "grit"))
 
     def test_perspective_and_casualties_follow_each_observer_even_off_turn(self):
         initial = self.frames[0]["board"]
