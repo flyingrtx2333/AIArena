@@ -623,8 +623,19 @@ class HTTP(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def cacheable_edge_request(self):
+        # Only the authenticated edge listener may opt a plain anonymous GET
+        # into short-lived caching. Other clients retain normal cache policy.
+        return (self.server.access.edge_key is not None and self.command == "GET"
+                and "?" not in self.path
+                and self.headers.get("Sec-Fetch-Site", "none") in ("none", "same-origin", "same-site")
+                and not any(self.headers.get(name) for name in (
+                    "Cookie", "Authorization", "Range", "Save-Data", "X-Arena-Fragment",
+                    "Cache-Control", "Pragma",
+                )))
+
     def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None, *,
-             cache=None, etag=None, compress=False, timing=None, snapshot=False):
+             cache=None, etag=None, compress=False, timing=None, snapshot=False, edge_ttl=0):
         data = item if isinstance(item, bytes) else archive.store(item).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
@@ -652,6 +663,9 @@ class HTTP(BaseHTTPRequestHandler):
             self.send_header("ETag", etag)
             if cache and cache.startswith("public"):
                 self.send_header("X-Arena-Asset", "1")
+        if edge_ttl and code == 200 and not cookie and self.cacheable_edge_request():
+            self.send_header("X-Accel-Expires", str(edge_ttl))
+            cache = "no-cache"
         self.send_header("Cache-Control", cache or ("no-store" if mime.startswith("application/json") else "no-cache"))
         if code == 429:
             self.send_header("Retry-After", "60")
@@ -905,9 +919,9 @@ class HTTP(BaseHTTPRequestHandler):
         if name == "api/games/sanguo/rules":
             rules = sanguo_runner.engine
             return self.send({"skills": rules.SKILLS, "cards": rules.CARDS,
-                              "goals": rules.GOALS, "rounds": rules.ROUNDS}, compress=True, snapshot=True)
+                              "goals": rules.GOALS, "rounds": rules.ROUNDS}, compress=True, snapshot=True, edge_ttl=60)
         if name == "api/games/junqi/map":
-            return self.send(junqi_practice.engine.MAP, compress=True, snapshot=True)
+            return self.send(junqi_practice.engine.MAP, compress=True, snapshot=True, edge_ttl=60)
         if name == "api/games/tycoon/practice":
             try:
                 params = parse_qs(url.query)
@@ -1043,28 +1057,37 @@ class HTTP(BaseHTTPRequestHandler):
                     content = arena_pages.history_content(page[0], url.query, personal_matches, fragment=True)
                     return self.send(content.encode(), mime="text/html; charset=utf-8", cache="private, no-store",
                                      compress=self.anonymous(role))
+                anonymous = self.anonymous(role)
                 return self.send(
-                    arena_pages.render(*page, url.query, personal_matches, delivery=bundles,
+                    arena_pages.render(*page, url.query, page_matches if anonymous else personal_matches, delivery=bundles,
                                        guest=self.guest_navigation(role, page[1])),
-                    mime="text/html; charset=utf-8", cache="private, no-store", compress=self.anonymous(role),
+                    mime="text/html; charset=utf-8", cache="private, no-store", compress=anonymous,
+                    edge_ttl=5 if anonymous else 0,
                 )
             if page[1] == "/rooms":
+                anonymous = self.anonymous(role)
                 return self.send(
                     arena_pages.render(*page, url.query, page_matches, delivery=bundles,
                                        guest=self.guest_navigation(role, page[1])),
-                    mime="text/html; charset=utf-8", cache="private, no-store", compress=self.anonymous(role),
+                    mime="text/html; charset=utf-8", cache="private, no-store", compress=anonymous,
+                    edge_ttl=20 if anonymous else 0,
                 )
             # An external link can omit a Strict session cookie that the subsequent
             # same-origin API call will carry. Keep that two-step path for those arrivals.
             home = None
+            edge_ttl = 0
             if page[1] == "/" and self.anonymous(role) and self.headers.get("Sec-Fetch-Site") != "cross-site":
                 archives, live, board, _ = lobby_summary()
                 home = self.guest_lobby(archives, board, self.lobby_shared(role, live)).home
+                edge_ttl = 1 if any(s.get("running") or s.get("busy") for s in live.values()) else 5
+            elif page[1].startswith("/games/") and page[1][7:] in arena_pages.PUBLIC_GAMES and self.anonymous(role):
+                # Only the public shell. Status, replays and room requests stay live.
+                edge_ttl = 15
             return self.send(
                 arena_pages.render(*page, url.query, page_matches, delivery=bundles, home=home,
                                    active=active_cast, save_data=self.headers.get("Save-Data") == "on",
                                    spectator=role != "owner"),
-                mime="text/html; charset=utf-8", compress=True, snapshot=page[1] == "/",
+                mime="text/html; charset=utf-8", compress=True, snapshot=page[1] == "/", edge_ttl=edge_ttl,
             )
         if path.suffix == ".mp4":
             return gallery.stream_movie(self, raw_path, asset=path)

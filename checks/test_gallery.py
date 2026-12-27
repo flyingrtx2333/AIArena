@@ -851,6 +851,34 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(self.request("/api/logout", {}, cookie=cookie)[0], 200)
         self.assertEqual(self.request(url, {"action": "pause"}, cookie=cookie)[0], 403)
 
+    def test_edge_guest_cache_boundaries(self):
+        self.start("arena.example", tunnel=True)
+        self.assertNotIn("X-Accel-Expires", self.request("/")[1])
+        self.port, self.host, self.origin = self.edge_port, "arena.example", "https://arena.example"
+        edge = {"X-Arena-Edge": self.edge_file.read_text().strip()}
+        for path, seconds in (("/", "5"), ("/en/history", "5"), ("/rooms", "20"),
+                              ("/games/mafia", "15"), ("/api/games/junqi/map", "60")):
+            with self.subTest(path=path):
+                code, headers, _ = self.request(path, headers=edge)
+                self.assertEqual(code, 200)
+                self.assertEqual(headers["X-Accel-Expires"], seconds)
+                self.assertNotIn("Set-Cookie", headers)
+                self.assertEqual(headers["Cache-Control"], "no-cache")
+                self.assertNotIn("X-Accel-Expires", self.request(path, headers=edge, cookie="other=1")[1])
+        for h in ({"Cache-Control": "no-cache"}, {"Pragma": "no-cache"}, {"Authorization": "0"},
+                  {"Sec-Fetch-Site": "cross-site"}, {"Save-Data": "on"}, {"Range": "bytes=0-1"},
+                  {"X-Arena-Fragment": "results"}, {"Cookie": "__Host-arena_room_test=1"}):
+            with self.subTest(header=next(iter(h))):
+                self.assertNotIn("X-Accel-Expires", self.request("/history", headers=edge | h)[1])
+        for path in ("/?login=rooms", "/history?q=test", "/games/mafia?room=demo",
+                     "/games/tetris?match=1&replay", "/api/hub/summary", "/api/hub/navigation",
+                     "/api/games/tetris/status", "/api/hub/usage", "/games/strike"):
+            self.assertNotIn("X-Accel-Expires", self.request(path, headers=edge)[1], path)
+        _, response, _ = self.request("/api/login", self.auth, headers=edge)
+        cookie = response["Set-Cookie"].split(";", 1)[0]
+        for path in ("/", "/history", "/rooms", "/games/mafia"):
+            self.assertNotIn("X-Accel-Expires", self.request(path, headers=edge, cookie=cookie)[1])
+
     def test_separate_tunnel(self):
         self.start("arena.example", tunnel=True)
         route = "/api/hub/summary"

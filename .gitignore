@@ -147,6 +147,12 @@
 !/tools/web/
 !/tools/web/*.cjs
 !/tools/web/compact-art.py
+!/tools/web/guest-maps.conf
+!/tools/web/guest-location.conf
+!/tools/web/media-upstream.conf
+!/tools/web/media-location.conf
+!/tools/web/media-tunnel.py
+!/tools/web/media-tunnel.toml
 !/tools/web/package*.json
 /tools/web/node_modules/
 !/tools/tycoon-pawns.cjs

@@ -1,0 +1,14 @@
+# The matching frps must have proxyBindAddr = "127.0.0.1".
+serverAddr = "{{ .Envs.ARENA_FRP_HOST }}"
+serverPort = {{ .Envs.ARENA_FRP_PORT }}
+auth.method = "token"
+auth.token = "{{ .Envs.ARENA_FRP_TOKEN }}"
+transport.tls.enable = true
+transport.poolCount = 4
+
+[[proxies]]
+name = "arena-media-yunyou"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = {{ .Envs.ARENA_EDGE_PORT }}
+remotePort = 18081
