@@ -880,6 +880,7 @@ async function run() {
     await shot(host, 'finished')
     console.log('mafia complete', actions)
     await host.click('#room-discuss')
+    assert.ok(await host.isDisabled('#council-chat form button'))
     await host.selectOption('#council-chat select','C')
     await host.fill('#council-chat input', '第一天你投了谁？')
     await host.click('#council-chat form button')
@@ -890,6 +891,18 @@ async function run() {
     await guest.fill('#council-chat input', '我也想复盘这一票。')
     await guest.click('#council-chat form button')
     await host.waitForSelector('#council-chat li:has-text("我也想复盘")')
+    await host.click('#council-chat .chat-mention[data-chat-target=B]')
+    assert.equal(await host.inputValue('#council-chat select'), 'B')
+    assert.match(await host.innerText('#council-chat .chat-budget'), /12/)
+    for (const p of [host, guest]) {
+      const chat = p.locator('#council-chat')
+      assert.equal(await chat.locator('.chat-role').count(), 4)
+      assert.ok(await chat.evaluate(d => {
+        const form = d.querySelector('form')
+        return d.scrollWidth === d.clientWidth && form.scrollWidth === form.clientWidth &&
+          form.getBoundingClientRect().bottom <= innerHeight
+      }))
+    }
     await shot(guest, 'discussion-phone')
     await shot(host, 'discussion')
     for (const p of [host,guest]) await p.click('#council-chat header button')
@@ -923,6 +936,8 @@ async function run() {
     await guest.click('#report-chat')
     await guest.waitForSelector('#council-chat li:has-text("我也想复盘")')
     assert.equal(await guest.locator('#council-chat input').count(), 0)
+    assert.equal(await guest.locator('#council-chat .chat-mention').count(), 0)
+    assert.equal(await guest.locator('#council-chat .portrait').count(), 4)
     await guest.goto(base)
     await host.goto(base + '/games/tycoon')
     await host.waitForSelector('#roll')

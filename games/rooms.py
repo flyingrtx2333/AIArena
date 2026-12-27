@@ -553,9 +553,14 @@ class Rooms:
                 else:
                     result = council.collect({target: task}, models, lambda job: self._bot(room, job, models))
                     with contextlib.closing(result):
-                        _, move, _ = next(result)
+                        _, move, record = next(result)
                     if move and move.get("speech"):
                         answer["text"] = model_names.seat_text(room["state"]["_cast"]["names"])(move["speech"])
+                    else:
+                        cause = (record or {}).get("failure_kind", "invalid")
+                        log.warning("Council discussion reply failed (%s)", cause)
+                        if cause in ("timeout", "rate", "limit", "empty", "invalid", "disabled"):
+                            answer["cause"] = cause
             except Exception as exc:
                 log.warning("Discussion reply failed (%s)", type(exc).__name__)
             finally:
@@ -577,9 +582,7 @@ class Rooms:
         mid = room["replay_id"]
         messages = debrief.read(self.db, mid)
         models = _desk(room)
-        used = sum(sum(models.get(s) not in (None, "local") for s in
-                       m.get("responders", [m.get("to")]))
-                   for m in messages if m.get("seat") == seat)
+        used = debrief.reply_count(messages, seat, models, self.discussing.get(mid, []))
         if body["action"] == "discuss":
             request_id = body.get("request_id")
             if request_id is not None and (not isinstance(request_id, str)

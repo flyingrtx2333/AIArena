@@ -1066,7 +1066,15 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     if on_stream:
         on_stream(seat, "")
     try:
-        if repair_invalid:
+        if phase == "debrief":
+            # The provider validates budget as a preset. The shorter per-call
+            # token limit is independent, including when a route needs reasoning.
+            opts = dict(connections.settings(provider, model_id), mode="off")
+            cap = min(opts["budget"], 1024)
+            opts["budget"] = cap
+            direct = connections.reasoning_level(provider, model_id, opts) == "off"
+            limit = min(cap, 384) if direct else cap
+        elif repair_invalid:
             opts = connections.settings(provider, model_id)
             cap = opts["budget"]
             effort = connections.reasoning_level(provider, model_id, opts)
@@ -1081,11 +1089,6 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             opts = dict(opts, budget=limit)
         else:
             opts, limit, cap = _phase_options(provider, model_id, phase, combined)
-        if phase == "debrief":
-            # Postgame chat is short, non-critical and never retries or escalates.
-            opts = dict(opts, mode="off")
-            limit = min(cap, 384 if connections.reasoning_level(provider, model_id, opts) == "off" else 1024)
-            opts = dict(opts, budget=limit)
         token = connections.token_for(provider, "")
         if phase == "debrief":
             system = debrief.SYSTEM
@@ -1156,7 +1159,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 reason, kind = ("回复为空", "empty") if empty else ("格式无效", "invalid")
                 retry = repair_invalid and finish in (None, "stop", "unknown")
             deadline = connections.request_deadline.get()
-            if transient and (not can_retry or can_retry()):
+            if phase != "debrief" and transient and (not can_retry or can_retry()):
                 time.sleep(.8 if kind == "rate" else .25)
             if (phase == "debrief" or attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
                     or (can_retry and not can_retry())):
