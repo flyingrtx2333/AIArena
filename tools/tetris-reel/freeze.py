@@ -34,6 +34,7 @@ def inputs(plan, assets):
             "cast.json",
             "renderer.js",
             "performance.js",
+            "expressions.js",
             "dynamics.js",
             "gaze.js",
         )

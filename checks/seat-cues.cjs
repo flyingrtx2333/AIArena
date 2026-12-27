@@ -42,6 +42,64 @@ test('all studio profiles support the same face and hand controls without pixel 
 
 const pose = (cue, time) => perform(cue, time, 0, 1, 0, 1)
 
+test('public lines select distinct manga expressions on all three shader variants', () => {
+  const examples = {
+    startle: '不会吧？', squeeze: '哼', fury: '可恶！', pout: '太过分了', sigh: '唉',
+    cackle: '笑死我了', laugh: '哈哈', cry: '呜呜', sweat: '手滑了', doubt: '你认真的？',
+    smug: '别急', wink: '嘻嘻', fierce: '接招！', star: '太精彩了', love: '爱了',
+    dizzy: '看晕了', blank: '完蛋', bashful: '过奖了', grit: '顶住！',
+  }
+  const cue = { turn: 1, start: 0, line: dialogue(), reply: dialogue(), impact: 0, rate: 1, power: 1 }
+  assert.equal(dialogue('我先过').expression, undefined)
+  for (const [name, text] of Object.entries(examples)) assert.equal(dialogue(text).expression, name)
+  for (const [i, actor] of cast.entries()) {
+    const render = expression => perform({ ...cue, expression }, 450, 0, i, 0, actor.energy, createMotion(actor.key))
+    const rest = render()
+    assert.deepEqual(render('unknown'), rest)
+    assert.deepEqual(render({ name: 'fury', strength: 0 }), rest)
+    const seen = new Set()
+    for (const name of Object.keys(examples)) {
+      const p = render(name)
+      assert.ok(Object.values(p).flat().every(Number.isFinite))
+      for (const key of ['waist', 'root', 'pivot', 'skull', 'shoulders', 'gesture']) {
+        assert.deepEqual(p[key], rest[key], actor.key + ' ' + name + ' ' + key)
+      }
+      seen.add(JSON.stringify([p.lidFx, p.irisFx, p.cheekFx, p.lipFx]))
+    }
+    assert.equal(seen.size, Object.keys(examples).length, actor.key)
+  }
+})
+
+test('expressions respect impact, turn cuts, replay seeks and seats', () => {
+  const cue = { turn: 1, start: 0, line: dialogue(), reply: dialogue(), impact: .3, rate: 1, power: .8, effect: 'hit' }
+  assert.equal(pose(cue, 290).lidFx[0], 0)
+  assert.equal(pose(cue, 440).lidFx[0], 1)
+  assert.equal(pose(cue, 960).lidFx[0], 0)
+  const m = createMotion('deepseek')
+  const frame = (c, t) => perform(c, t, 0, 2, 0, 1, m)
+  frame(cue, 440)
+  const idle = { ...cue, effect: 'lock', turn: 2, start: 470 }
+  m.advance(.03)
+  const tail = frame(idle, 470).lidFx[0]
+  assert.ok(tail > 0 && tail < 1)
+  assert.equal(pose(idle, 470).lidFx[0], 0)
+  for (let i = 1; i <= 18; i++) frame(idle, 470 + i * 30)
+  assert.ok(frame(idle, 1040).lidFx[0] < .001)
+})
+
+test('an expression preserves voiced jaw timing through silent gaps and release', () => {
+  const line = { ...dialogue('可恶！'), duration: .7, envelope: Array(35).fill(0) }
+  line.envelope[10] = 1
+  const cue = { turn: 1, start: 0, line, reply: dialogue(), impact: 0, rate: 1, speechStart: 400, power: 1 }
+  assert.equal(pose(cue, 390).lidFx[2], 0)
+  const voiced = pose(cue, 600)
+  assert.ok(voiced.lidFx[2] < -.6 && voiced.lipFx[2] > .9)
+  assert.equal(voiced.lip[0], .83)
+  assert.equal(pose(cue, 650).lip[0], 0)
+  assert.equal(pose(cue, 1100).lip[0], 0)
+  assert.equal(pose(cue, 1600).lipFx[2], 0)
+})
+
 test('a ricochet triggers recoil on impact, not when the turn loads', () => {
   const state = {
     turn: 5, seats: ['A', 'B', 'C'],

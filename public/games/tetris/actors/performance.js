@@ -1,3 +1,4 @@
+import { express, expressionFor } from './expressions.js'
 import { gaze } from './gaze.js'
 import { createMotion } from './dynamics.js'
 
@@ -31,7 +32,16 @@ export function dialogue(text = '', budget = 2.8) {
     beats.push({ start: span, length, rest, shape: seed % 3, amount: 0.48 + (seed % 7) * 0.055 })
     span += length
   }
-  return { text, tone: text ? tone(text) : 'quiet', beats, accents, span, duration: Math.min(budget, 0.16 * span) }
+  const feeling = text ? tone(text) : 'quiet'
+  return {
+    text,
+    tone: feeling,
+    expression: text ? expressionFor(text, feeling) : undefined,
+    beats,
+    accents,
+    span,
+    duration: Math.min(budget, 0.16 * span),
+  }
 }
 
 export function say(line, t) {
@@ -316,6 +326,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     skull,
     shoulders,
     ...secondary,
+    ...express(cue, { impact, time, spoken, heard, variant, playful, lively }, motion, { eye, lip, mood, nuance }),
     pins: [secondary.swing[0], secondary.swing[1], t + id * 0.47, 0],
     gesture,
     lip,
