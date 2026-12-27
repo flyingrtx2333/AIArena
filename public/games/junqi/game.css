@@ -2381,6 +2381,8 @@ body[data-mode='watch'] #log {
 #playback #speed {
   justify-content: center;
   padding: 0;
+  font-size: 16px;
+  border-radius: 8px;
 }
 #usage {
   color: inherit;
@@ -2604,7 +2606,7 @@ body[data-mode='watch'] #log {
     gap: 0;
   }
   #playback #speed {
-    font-size: 14px;
+    font-size: 12px;
   }
   #playback #toggle {
     width: 40px;
@@ -2680,7 +2682,7 @@ body[data-mode='watch'] #log {
 }
 @media (max-width: 370px) {
   #playback .transport {
-    grid-template-columns: 32px 28px 28px auto 28px 34px;
+    grid-template-columns: 36px 28px 28px auto 28px 34px;
   }
   #playback #toggle.command {
     width: 64px;

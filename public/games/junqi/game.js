@@ -17,7 +17,8 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { viewing, replayId, replayLink, replayPaused, replayTurn } from '/shared/replay.js'
+import { createReplayTimer, viewing, replayId, replayLink, replayPaused, replayTurn } from '/shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = (id) => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -48,7 +49,6 @@ let map,
   token = ''
 let following = true,
   playing = false,
-  frameTimer,
   replayFrame,
   refreshing,
   pollTimer,
@@ -56,6 +56,7 @@ let following = true,
   choices = {},
   speed = 1,
   busy = false
+const frameTimer = createReplayTimer()
 const cacheKey = 'junqi.session'
 const formationKey = 'junqi.formation'
 function notice(text) {
@@ -439,7 +440,7 @@ function animateMove(next, duration) {
 }
 function stop(finished = false) {
   playing = false
-  clearTimeout(frameTimer)
+  frameTimer.cancel()
   if (!finished) phases.clear()
   replayTopic = review = ''
   openingUntil = 0
@@ -698,10 +699,11 @@ $('guide').onclick = (e) => {
   if (e.target === $('guide')) $('guide').close()
 }
 
+const controlsSpeed = () => following && !status.spectator && !current.result
 function toolbar() {
   const arranging = replayOpening || !!layer() || st.phase === 'deploy'
   sound.music(st, playing || (following && (status.running || status.busy)), arranging)
-  const controllable = following && !status.spectator && !current.result
+  const controllable = controlsSpeed()
   $('toggle').textContent = controllable
     ? status.running
       ? '暂停'
@@ -841,30 +843,29 @@ function play() {
       await replayFrame
       replayFrame = null
     }
-    if (playing) frameTimer = setTimeout(tick, 660 / speed)
+    if (playing) frameTimer.schedule(tick, 660 / speed)
   }
   // Legacy replays have a complete opening board but no phase field.
   if (!replayPlayers && !fromReview && st.turn === 0 && opening && st.phase !== 'deploy') {
     replayOpening = true
     render()
     finishTour = () => {
-      clearTimeout(frameTimer)
       review = replayTopic = ''
       render()
-      frameTimer = setTimeout(tick, phases.start(st, speed))
+      frameTimer.schedule(tick, phases.start(st, speed))
     }
     const section = (topic, next) => {
       replayTopic = topic
       render()
-      frameTimer = setTimeout(next, 4800 / Math.max(1, speed))
+      frameTimer.schedule(next, 4800 / Math.max(1, speed))
     }
-    frameTimer = setTimeout(() => {
+    frameTimer.schedule(() => {
       replayOpening = false
       section('mines', () => section('force', finishTour))
     }, phases.deploy(speed))
   } else {
     toolbar()
-    frameTimer = setTimeout(tick, 600 / speed)
+    frameTimer.schedule(tick, 600 / speed)
   }
 }
 $('toggle').onclick = async () => {
@@ -924,20 +925,17 @@ $('scrub').oninput = () => {
   updateScrub()
 }
 $('scrub').onchange = () => seek(+$('scrub').value)
-const nextSpeed = (n) => (n === 4 ? (human ? 1 : 0.5) : n * 2)
-$('fast').onclick = () => {
-  speed = nextSpeed(speed)
+bindSpeedMenu($('fast'), () => speed, (next) => {
+  speed = next
   $('fast').textContent = speed + '×'
-}
-$('speed').onclick = () =>
-  guard(async () => {
-    if (following && !status.spectator && !current.result)
-      await control('speed', { speed: nextSpeed(status.speed) })
-    else {
-      speed = nextSpeed(speed)
-      toolbar()
-    }
-  })
+})
+bindSpeedMenu($('speed'), () => controlsSpeed() ? status.speed : speed, (next) => {
+  if (controlsSpeed()) return guard(() => control('speed', { speed: next }))
+  if (replayOpening || replayTopic) frameTimer.rescale(Math.max(1, speed), Math.max(1, next))
+  else frameTimer.rescale(speed, next)
+  speed = next
+  toolbar()
+}, () => controlsSpeed() ? liveRates : replayRates)
 $('perspective').onchange = render
 $('usage').onclick = () =>
   guard(async () => {

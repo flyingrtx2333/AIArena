@@ -3,6 +3,7 @@ import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-l
 import { portraitDialogue } from '/shared/model-names.js'
 import { warmPortraits } from '/shared/portraits.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { english, t } from '/shared/locale.js'
 import { gameSound, turnSounds } from './sound.js'
 import { PIECE_COLORS, PIECE_IDS, MINI_SHAPES, SHAPES, collidesBoard, computePlacement } from './pieces.js'
@@ -212,7 +213,7 @@ function buildTurnAnim(prevState, nextState, events) {
   return {
     sounds: turnSounds(list, nextState.result),
     start: stageTime(),
-    dur: Math.max(260, Math.round(640 / (localSpeed || 1))),
+    dur: Math.round(640 / localSpeed),
     resultAt: nextState.result && nextState.seats.length === 2
       ? list.some(e => e.type === 'garbage_in') ? .8 : .56
       : 0,
@@ -928,7 +929,7 @@ async function poll() {
       callRows = []
       followLive = true
     }
-    if (!replayTimer && !statusData.spectator && !currentMatch()?.result && statusData.speed) {
+    if (controlsSpeed() && statusData.speed) {
       localSpeed = statusData.speed
     }
     const latest = currentMatch()?.latest || 0
@@ -1084,9 +1085,9 @@ function stopReplay() {
 }
 
 function scheduleReplayTick() {
-  const delay = Math.max(280, Math.round(720 / (localSpeed || 1)))
-  replayTimer = setTimeout(async () => {
-    if (!replayTimer) return
+  const delay = Math.round(720 / localSpeed)
+  const timer = setTimeout(async () => {
+    if (timer !== replayTimer) return
     const latest = currentMatch()?.latest || 0
     if (viewTurn >= latest) {
       stopReplay()
@@ -1094,13 +1095,14 @@ function scheduleReplayTick() {
     }
     viewTurn += 1
     await ensureFrame(viewTurn, true)
-    if (!replayTimer) return
+    if (timer !== replayTimer) return
     if (viewTurn >= latest) {
       stopReplay()
       return
     }
     scheduleReplayTick()
   }, delay)
+  replayTimer = timer
 }
 
 async function startReplay() {
@@ -1213,20 +1215,19 @@ document.getElementById('scrub').oninput = async (e) => {
   viewTurn = requested
   await ensureFrame(viewTurn)
 }
-document.getElementById('btn-speed').onclick = async () => {
-  const speeds = [0.5, 1, 2, 4]
-  const next = speeds[(speeds.indexOf(localSpeed || statusData.speed || 1) + 1) % speeds.length]
+const controlsSpeed = () => followLive && !statusData.spectator && !currentMatch()?.result
+bindSpeedMenu(document.getElementById('btn-speed'), () => localSpeed, async (next) => {
   localSpeed = next
   updateFooter()
   if (replayTimer) {
     clearTimeout(replayTimer)
     scheduleReplayTick()
   }
-  if (!currentMatch()?.result && !statusData.spectator) {
+  if (controlsSpeed()) {
     await apiPost({ action: 'speed', speed: next }).catch((e) => alert(e.message))
     await poll()
   }
-}
+}, () => controlsSpeed() ? liveRates : replayRates)
 
 document.getElementById('rail-list').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]')

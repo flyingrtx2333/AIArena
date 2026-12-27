@@ -133,7 +133,7 @@ async function run() {
     await page.waitForSelector('[data-um="close"]')
     await page.click('[data-um="close"]')
     await page.click('#btn-speed')
-    await page.click('#btn-speed')
+    await page.click('.ar-speed-menu [data-rate="4"]')
     await page.click('#btn-play')
     await turn(7)
     await capture('island-live')

@@ -201,7 +201,7 @@ struct CouncilNode {
     if !library.sound { silence() }
   }
   private func advanceFlags(_ delta: Double) {
-    for cue in flagsStage.advance(min(0.09, delta * speed)) { effect(cue) }
+    for cue in flagsStage.advance(min(0.09, delta) * speed) { effect(cue) }
   }
   func runFlagClock() async {
     var prev = ProcessInfo.processInfo.systemUptime

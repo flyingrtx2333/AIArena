@@ -607,6 +607,14 @@ small {
     padding: 0 5px;
   }
 }
+@media (max-width: 440px) {
+  #moves, #history { width: 32px; font-size: 0; gap: 0; }
+  #modes button { padding-inline: 1px; }
+}
+@media (max-width: 360px) {
+  header a { width: 30px; font-size: 0; gap: 0; }
+  #modes button { font-size: 12px; }
+}
 @media (max-width: 765px) and (orientation: portrait) {
   #scene:has(#lab:not([hidden])) #pause {
     display: none;

@@ -25,7 +25,7 @@ enum FlagMap {
 struct FlagsView: View {
   let s: Spectator
   let perspective: () -> Void
-  let speed: () -> Void
+  let speed: ReplaySpeedButton
   @Environment(\.verticalSizeClass) private var vertical
   @State private var pieces: [String] = []
   @State private var selection: Int?

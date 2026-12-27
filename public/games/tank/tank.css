@@ -512,6 +512,9 @@ body:has(.arena-shell.mini) {
   border: 1.5px solid #aeb6d3;
   height: 32px;
   min-width: 50px;
+  padding-inline: 0;
+  font-family: var(--font);
+  font-variant-numeric: tabular-nums;
   font-size: 15px;
 }
 .mini #btn-sound {
@@ -906,6 +909,22 @@ body:has(.arena-shell.mini) {
   background: #dbeafe;
   color: #1d4ed8;
   border-color: rgba(29, 78, 216, 0.35);
+}
+@media (max-width: 430px) {
+  .mini .arena-foot { gap: 2px; padding-inline: 4px; }
+  .mini .arena-foot :is(#btn-director, #btn-trails, #btn-sound) {
+    min-width: 0;
+    padding-inline: 3px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .mini .arena-foot #btn-speed { min-width: 40px; font-size: 12px; }
+}
+@media (max-width: 350px) {
+  .mini .arena-foot .foot-btn.play { width: 36px; }
+  .mini .arena-foot .foot-btn:not(.play) { width: 26px; }
+  .mini .arena-foot .foot-scrub { min-width: 22px; }
+  .mini .arena-foot .foot-speed:not(#btn-speed) { min-width: 0; }
 }
 
 .kill-banner {

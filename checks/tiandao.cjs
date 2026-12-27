@@ -198,7 +198,7 @@ async function run() {
     await desktop.click('#prev')
     assert.equal(await desktop.innerText('#turn'), '第 3 回合')
     await desktop.click('#speed')
-    await desktop.click('#speed')
+    await desktop.click('.ar-speed-menu [data-rate="4"]')
     await desktop.click('#play')
     await desktop.waitForFunction(() => document.getElementById('turn').textContent.includes('4 回合'))
     await desktop.click('#play')
@@ -261,7 +261,7 @@ async function run() {
     await owner.click('#next')
     await owner.waitForFunction(() => document.getElementById('turn').textContent.includes('回合'))
     await owner.click('#speed')
-    await owner.click('#speed')
+    await owner.click('.ar-speed-menu [data-rate="4"]')
     await owner.click('#play')
     await owner.waitForSelector('#ending:not([hidden])', { timeout: 19000 })
     const archived = (await status()).matches[0]

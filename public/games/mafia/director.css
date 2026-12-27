@@ -97,7 +97,7 @@
 }
 @media (max-width:480px) {
   #btn-director,#btn-sound,#btn-speed { min-width:26px; }
-  #btn-speed { width:29px; font-size:12px; }
+  #btn-speed { width:36px; font-size:12px; padding-inline:0; }
   .options { gap:1px; }
 }
 @media (max-width:369px) {

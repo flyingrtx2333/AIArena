@@ -8,7 +8,8 @@ import { createDressingRoom } from './dressing-room.js'
 import { createProvidersModal, createModelPicker, describeModel, shortModelName, escHtml as esc } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = id => document.getElementById(id)
 const board = $('board'), ctx = board.getContext('2d')
@@ -23,7 +24,8 @@ const seed = () => Math.floor(100000 + Math.random() * 900000)
 let status = { matches: [], spectator: true, models: {}, profiles: {}, streams: {} }
 let current, frame, prev, calls = [], cache = new Map(), playWidth
 let mode = 'loading', follow = true, playing = false, speed = 1, turnAt = 0, lastDraw = 0
-let serial = 0, request = 0, pending = false, timer, hints = true, audio, enabled = false
+const timer = createReplayTimer()
+let serial = 0, request = 0, pending = false, hints = true, audio, enabled = false
 let queued = '', drop = false, held = new Map(), infoSeat, errorTimer
 const practice = () => mode === 'practice'
 const match = () => mode === 'match'
@@ -231,7 +233,7 @@ function apply(data, animate = false) {
 }
 function stop() {
   playing = false
-  clearTimeout(timer)
+  timer.cancel()
   held.clear()
   queued = ''
   drop = false
@@ -280,7 +282,6 @@ async function seek(turn, animate = false) {
 function play() {
   playing = true
   update()
-  clearTimeout(timer)
   async function tick() {
     if (!playing) return
     try {
@@ -288,9 +289,9 @@ function play() {
       else if (!match()) localStep()
       else { stop(); update() }
     } catch (e) { stop(); notice(e.message) }
-    if (playing) timer = setTimeout(tick, tempo())
+    if (playing) timer.schedule(tick, tempo())
   }
-  timer = setTimeout(tick, tempo())
+  timer.schedule(tick, tempo())
 }
 async function sync() {
   if (practice()) return
@@ -365,6 +366,7 @@ function guarded(fn) {
 async function manual(turn, live = false) {
   stop()
   follow = live
+  if (controlsSpeed()) speed = status.speed
   await seek(Math.max(0, Math.min(turn, latest())))
 }
 $('btn-play').onclick = guarded(toggle)
@@ -377,13 +379,13 @@ $('btn-step').onclick = guarded(async () => {
   else if (mode === 'demo') { stop(); if (frame.state.result) localStart('demo'); else localStep() }
   else if (owner()) await control('step')
 })
-$('btn-speed').onclick = guarded(async () => {
-  const next = ({ 0.5: 1, 1: 2, 2: 4, 4: 0.5 })[speed]
-  speed = practice() && next === 4 ? .5 : next
-  if (owner() && follow && !current.result) await control('speed', { speed })
-  if (playing) play()
+const controlsSpeed = () => owner() && follow && !current.result
+bindSpeedMenu($('btn-speed'), () => speed, guarded(async next => {
+  timer.rescale(speed, next)
+  speed = next
+  if (controlsSpeed()) await control('speed', { speed })
   update()
-})
+}), () => practice() ? replayRates.filter(rate => rate <= 2) : controlsSpeed() ? liveRates : replayRates)
 $('practice').onclick = guarded(async () => {
   if (practice()) {
     stop()

@@ -119,15 +119,50 @@ struct ArenaChoices<Item: Hashable>: View {
   }
 }
 
-struct SpeedDialog: View {
-  let rates: [Double]
+struct ReplaySpeedButton: View {
+  static let rates: [Double] = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3, 4, 6, 8]
   let rate: Double
+  let pause: () -> Void
   let close: () -> Void
   let choose: (Double) -> Void
+  @State private var presented = false
+
   var body: some View {
-    ArenaChoices(
-      title: tr("播放速度", "Playback speed"), items: rates, selection: rate,
-      label: { String(format: "%g×", $0) }, close: close, select: choose)
+    Button {
+      pause()
+      presented = true
+    } label: {
+      Text(String(format: "%g×", rate)).mono(13).frame(width: 48, height: 36)
+        .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
+        .frame(minHeight: 44)
+    }
+    .accessibilityIdentifier("stage-speed")
+    .accessibilityHint(tr("播放速度", "Playback speed"))
+    .onChange(of: presented) { _, open in if !open { close() } }
+    .popover(isPresented: $presented) {
+      VStack(alignment: .leading, spacing: 8) {
+        Text(tr("播放速度", "Playback speed")).font(.subheadline.bold())
+          .foregroundStyle(Color.slate).accessibilityAddTraits(.isHeader)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), spacing: 5) {
+          ForEach(Self.rates, id: \.self) { value in
+            let selected = value == rate
+            Button {
+              choose(value)
+              presented = false
+            } label: {
+              Text(String(format: "%g×", value)).mono(14)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(selected ? Color.ink : .white)
+                .background(selected ? Color.ice : .white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+            }.accessibilityAddTraits(selected ? .isSelected : [])
+              .accessibilityIdentifier("stage-rate-\(value)")
+          }
+        }
+      }
+      .padding(12).frame(width: 268).buttonStyle(.plain)
+      .presentationBackground(Color(rgb: 0x10192c))
+      .presentationCompactAdaptation(.popover)
+    }
   }
 }
 

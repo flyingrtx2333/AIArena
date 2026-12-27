@@ -4,6 +4,7 @@ import { createProvidersModal, createModelPicker, describeModel, escHtml as esc 
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 import { viewing, replayId, replayPaused, replayTurn } from '/shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { colors, identity, portrait, textFor, wardrobe } from './cast.js'
 import { arena, highlight, character, draw, panel, reduced, resizeMap } from './world.js'
 import { encounter, matchesFilm, projection } from './encounter.js'
@@ -368,14 +369,12 @@ $('next').onclick = guard(() => (owner() ? control('step') : browse(frame.state.
 $('seek').oninput = guard(() => browse(+$('seek').value))
 $('latest').onclick = guard(() => browse(latest()))
 $('live').onclick = guard(() => sync(true))
-$('speed').onclick = guard(() => {
-  const speeds = [0.5, 1, 2, 4]
-  const next = speeds[(speeds.indexOf(owner() ? status.speed : speed) + 1) % 4]
+bindSpeedMenu($('speed'), () => owner() ? status.speed : speed, guard((next) => {
   if (owner()) return control('speed', { speed: next })
   speed = next
   toolbar()
   schedule()
-})
+}), () => owner() ? liveRates : replayRates)
 $('change').onclick = guard(() => exhibition(randomSeed()))
 $('players').onclick = $('tokens').onclick = (e) => {
   const s = e.target.closest('[data-seat]')?.dataset.seat

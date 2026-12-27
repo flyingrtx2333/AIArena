@@ -1,6 +1,7 @@
 import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits } from '/shared/portraits.js'
 import { t } from '/shared/locale.js'
 import { cuesFor, playCue, silence } from './sound.js'
@@ -300,7 +301,7 @@ function drawStage(now) {
           if (distToHit > -0.04 && distToHit < 0.22) rate = 0.22
           else if (distToHit >= 0.22 && distToHit < 0.34) rate = 0.55
         }
-        rawProgress = animProgress + (dt / Math.max(120, duration)) * rate
+        rawProgress = animProgress + (dt / duration) * rate
         animProgress = Math.min(1, rawProgress)
       }
       while (cues.length && cues[0].at <= animProgress) {
@@ -799,7 +800,7 @@ async function poll() {
       followLive = true
       renderKillfeed()
     }
-    if (!replayTimer && !statusData.spectator && !currentMatch()?.result && statusData.speed) {
+    if (controlsSpeed() && statusData.speed) {
       localSpeed = statusData.speed
     }
     const latest = currentMatch()?.latest || 0
@@ -1109,10 +1110,6 @@ function scheduleReplayNext(delay = 0) {
   }, delay)
 }
 
-function scheduleReplayTick() {
-  scheduleReplayNext(0)
-}
-
 async function startReplay() {
   const latest = currentMatch()?.latest || 0
   if (!latest) return
@@ -1240,20 +1237,20 @@ document.getElementById('scrub').oninput = async (e) => {
   viewTurn = turn
   await ensureFrame(viewTurn)
 }
-document.getElementById('btn-speed').onclick = async () => {
-  const speeds = [0.5, 1, 2, 4]
-  const next = speeds[(speeds.indexOf(localSpeed || statusData.speed || 1) + 1) % speeds.length]
+const controlsSpeed = () => followLive && !statusData.spectator && !currentMatch()?.result
+bindSpeedMenu(document.getElementById('btn-speed'), () => localSpeed, async (next) => {
+  // The animation loop advances the turn when the current shot has landed.
+  if (animActive) {
+    duration *= localSpeed / next
+    motionStart = performance.now() - animProgress * duration
+  }
   localSpeed = next
   updateFooter()
-  if (replayTimer) {
-    clearTimeout(replayTimer)
-    scheduleReplayTick()
-  }
-  if (!currentMatch()?.result && !statusData.spectator) {
+  if (controlsSpeed()) {
     await apiPost({ action: 'speed', speed: next })
     await poll()
   }
-}
+}, () => controlsSpeed() ? liveRates : replayRates)
 
 document.getElementById('rail-list').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]')

@@ -116,7 +116,7 @@ html:lang(en) .cell .piece::before { inset: .2cqw }
   html:lang(en) .mini #btn-trails::after { content: 'Trails' }
   html:lang(en) .mini #btn-sound::after { content: 'Sound' }
   html:lang(en) .mini #btn-sound[aria-pressed=true] { color: #164fc2; background: #dbeafe }
-  html:lang(en) .mini #btn-speed { min-width: 32px; font-size: 12px }
+  html:lang(en) .mini #btn-speed { min-width: 40px; font-size: 12px }
   html:lang(en) .mini .arena-foot { gap: 2px; padding-inline: 4px }
   html:lang(en) .mini .foot-scrub { margin-inline: 2px }
   html:lang(en) body[data-mode] header h1 { font-size: 14px; letter-spacing: -.02em }

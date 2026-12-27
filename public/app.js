@@ -4,6 +4,7 @@ import { speakerText } from './shared/model-names.js'
 import { routingControls, limitButton, editLimits } from './shared/router-settings.js'
 import { localPath } from './shared/locale.js'
 import { replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from './shared/speed-menu.js'
 import { campaignAt, headline, countryTitle } from './director.js'
 import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
 import { fillHistoryCosts } from './shared/history-costs.js'
@@ -989,6 +990,10 @@ function render(animate = true) {
 function go(turn, animate = false) {
   at = Math.max(0, Math.min(turn, latest()))
   stream = at === latest() && live()
+  if (controlsSpeed()) {
+    speed = status.speed
+    galaxy.setRate(speed)
+  }
   render(animate)
 }
 function close() {
@@ -3204,12 +3209,13 @@ $('scrub').oninput = (e) => {
   replay = false
   go(Number(e.target.value))
 }
-$('speed').onclick = () => {
-  speed = { 0.5: 1, 1: 2, 2: 4, 4: 0.5 }[speed]
+const controlsSpeed = () => !status.spectator && live() && stream && !match().result
+bindSpeedMenu($('speed'), () => speed, (next) => {
+  speed = next
   galaxy.setRate(speed)
-  if (!status.spectator && live() && stream) control('speed', { speed })
+  if (controlsSpeed()) control('speed', { speed })
   transport()
-}
+}, () => controlsSpeed() ? liveRates : replayRates)
 $('up').onclick = () => galaxy.scroll(1.38)
 $('down').onclick = () => galaxy.scroll(1 / 1.38)
 $('map-tab').onclick = $('brand').onclick = $('home').onclick = () => {

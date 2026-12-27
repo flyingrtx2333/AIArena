@@ -14,6 +14,29 @@ export function replayTurn(latest) {
   return replayId !== null && Number.isSafeInteger(turn) ? Math.max(0, Math.min(latest, turn)) : 0
 }
 
+// Rescale only the unplayed part of a delay. While a frame is loading there
+// is no timer to restart, so changing rate cannot launch a second playback loop.
+export function createReplayTimer() {
+  let handle, callback, deadline
+  function cancel() {
+    clearTimeout(handle)
+    callback = null
+  }
+  function schedule(next, ms) {
+    cancel()
+    callback = next
+    deadline = performance.now() + ms
+    handle = setTimeout(() => {
+      callback = null
+      next()
+    }, ms)
+  }
+  function rescale(previous, rate) {
+    if (callback) schedule(callback, Math.max(0, deadline - performance.now()) * previous / rate)
+  }
+  return { schedule, cancel, rescale }
+}
+
 export function viewing(data) {
   if (replayId !== null) {
     if (!data.matches.some(m => m.id === replayId && m.latest > 0)) {

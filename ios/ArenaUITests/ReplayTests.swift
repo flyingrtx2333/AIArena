@@ -1,6 +1,29 @@
 import XCTest
 
 final class ReplayTests: XCTestCase {
+  @MainActor func testReplaySpeedMenu() throws {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launch()
+    app.open(try XCTUnwrap(
+      URL(string: "https://arena.flyingrtx.com/games/tank?match=13&replay&turn=2&paused=1")))
+    let speed = app.buttons["stage-speed"]
+    XCTAssertTrue(speed.waitForExistence(timeout: 10))
+    for label in ["1.75×", "8×", "0.25×"] {
+      speed.tap()
+      let choice = app.buttons[label]
+      XCTAssertTrue(choice.waitForExistence(timeout: 4))
+      if label == "8×" {
+        XCTAssertTrue(app.buttons["stage-rate-1.75"].isSelected)
+        capture("Replay speed")
+      }
+      choice.tap()
+      XCTAssertTrue(speed.wait(for: \.label, toEqual: label, timeout: 4))
+    }
+    XCTAssertTrue(app.staticTexts["round"].label.contains("2 / 19"))
+  }
+
   @MainActor func testFourPlayersAndRotation() throws {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

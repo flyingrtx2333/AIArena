@@ -55,6 +55,7 @@ async function exercise(page, phone) {
     await page.click('#boxes')
     assert.equal(await page.getAttribute('#boxes', 'aria-pressed'), 'true')
     await page.click('#slow')
+    await page.click('.ar-speed-menu [data-rate="0.5"]')
     assert.equal(await page.textContent('#slow'), '0.5×')
     await page.click('#reset')
     await page.waitForFunction(() => window.fight.sim.players[0].high === 0)

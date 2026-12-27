@@ -14,7 +14,8 @@ import {
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
-import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { createReplayTimer, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 
 const $ = (id) => document.getElementById(id)
 const seed = () => Math.floor(100000 + Math.random() * 900000)
@@ -47,10 +48,10 @@ let local = true,
   sound = false
 let follow = true,
   playing = false,
-  timer,
   version = 0,
   polling = false,
   errorTimer
+const timer = createReplayTimer()
 const usageData = () => ({ match: current, matches: status.matches, models: status.models, calls })
 const team = {},
   names = {}
@@ -289,7 +290,7 @@ function toolbar() {
 
 function stop() {
   playing = false
-  clearTimeout(timer)
+  timer.cancel()
 }
 function practiceURL(seed, trail) {
   return 'practice?seed=' + seed + '&moves=' + trail + (classic ? '&map=classic' : '')
@@ -539,6 +540,7 @@ async function control(action, args = {}) {
 async function manual(turn, live = false) {
   stop()
   follow = live && replayId === null
+  if (controlsSpeed()) speed = status.speed
   await seek(Math.max(0, Math.min(current.latest, turn)))
 }
 function play() {
@@ -554,14 +556,14 @@ function play() {
         stop()
         toolbar()
       }
-      if (playing) timer = setTimeout(tick, 1180 / speed)
+      if (playing) timer.schedule(tick, 1180 / speed)
     } catch (e) {
       stop()
       toolbar()
       notice(e.message)
     }
   }
-  timer = setTimeout(tick, 650 / speed)
+  timer.schedule(tick, 650 / speed)
 }
 async function toggle() {
   if (playing) {
@@ -583,12 +585,13 @@ $('btn-prev').onclick = guarded(() => manual(st.turn - 1))
 $('btn-step').onclick = guarded(() => (st.turn < current.latest ? manual(st.turn + 1) : control('step')))
 $('btn-live').onclick = guarded(() => manual(current.latest, true))
 $('scrub').oninput = guarded(() => manual(+$('scrub').value))
-$('btn-speed').onclick = guarded(async () => {
-  speed = { 0.5: 1, 1: 2, 2: 4, 4: 0.5 }[speed]
-  if (!local && follow && !status.spectator && !current.result) await control('speed', { speed })
-  else if (playing) play()
+const controlsSpeed = () => !local && follow && !status.spectator && !current.result
+bindSpeedMenu($('btn-speed'), () => speed, guarded(async (next) => {
+  timer.rescale(speed, next)
+  speed = next
+  if (controlsSpeed()) await control('speed', { speed })
   toolbar()
-})
+}), () => controlsSpeed() ? liveRates : replayRates)
 const room=joinBay({
   picker,notice,manage:guarded(async()=>providers.open((await api('status')).profiles)),
   exit:poll,

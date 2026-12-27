@@ -40,7 +40,7 @@ struct Theater: View {
     s.game == .junqi && vertical == .compact && route.movie == nil && s.ready
   }
   private enum Panel {
-    case history, speed, army, actor
+    case history, army, actor
     case member(String)
   }
   @State private var panel: Panel?
@@ -133,10 +133,16 @@ struct Theater: View {
       }
     }
   }
-  private func show(_ next: Panel) {
+  private func pauseForPanel() {
     resume = s.playing
     s.playing = false
+  }
+  private func show(_ next: Panel) {
+    pauseForPanel()
     panel = next
+  }
+  private var speedButton: ReplaySpeedButton {
+    ReplaySpeedButton(rate: s.speed, pause: pauseForPanel, close: closePanel) { s.speed = $0 }
   }
   private func closePanel() {
     panel = nil
@@ -161,8 +167,6 @@ struct Theater: View {
           library.stage = StageRoute(game: s.game, replay: replay)
         }
       }
-    case .speed:
-      SpeedDialog(rates: [0.5, 1, 2, 4], rate: s.speed, close: closePanel) { s.speed = $0 }
     case .army:
       ArenaChoices(
         title: tr("切换视角", "Perspective"), items: [""] + s.seats,
@@ -249,7 +253,7 @@ struct Theater: View {
       Divider()
       switch s.game {
       case .mafia: CouncilView(s: s, automaticCamera: automaticCamera) { show(.member($0)) }
-      case .junqi: FlagsView(s: s, perspective: { show(.army) }, speed: { show(.speed) })
+      case .junqi: FlagsView(s: s, perspective: { show(.army) }, speed: speedButton)
       case .starorbit: GalaxyView(s: s)
       case .bubble: SplashReplay(s: s)
       case .tiandao: AscensionView(s: s)
@@ -257,7 +261,7 @@ struct Theater: View {
       case .tetris: BlocksView(s: s)
       case .tank: EmptyView()
       }
-      if !s.practice && !wideFlags { Scrubber(s: s, tint: tint) { show(.speed) } }
+      if !s.practice && !wideFlags { Scrubber(s: s, tint: tint, speed: speedButton) }
     }
     .background(background.ignoresSafeArea(edges: .bottom))
     .tint(tint).buttonStyle(.plain)
@@ -277,7 +281,7 @@ struct Theater: View {
 struct Scrubber: View {
   let s: Spectator
   let tint: Color
-  let speed: () -> Void
+  let speed: ReplaySpeedButton
   @State private var preview: Double?
   var body: some View {
     let position = s.position
@@ -334,10 +338,7 @@ struct Scrubber: View {
         .accessibilityIdentifier("stage-next")
         StageButton("forward.end", tr("最新", "Latest")) { s.seek(s.last, play: s.live) }
         Spacer(minLength: 0)
-        Button(action: speed) {
-          Text(String(format: "%g×", s.speed)).mono(13).frame(width: 44, height: 36)
-            .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
-        }.accessibilityIdentifier("stage-speed")
+        speed
       }
     }.padding(.horizontal, 12).padding(.bottom, 4).foregroundStyle(.white)
       .background(.black.opacity(0.25))

@@ -1,6 +1,7 @@
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { joinCouncil } from './room.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits } from '/shared/portraits.js'
 import { createModelPicker, createProvidersModal } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
@@ -548,14 +549,12 @@ $('scrub').onchange = e => {
   $('node-preview').hidden = true
   safely(() => seekNode(e.target.valueAsNumber))
 }
-$('btn-speed').onclick = () => safely(async () => {
-  const speeds = [.5,1,2,4]
-  const next = speeds[(speeds.indexOf(currentSpeed()) + 1) % speeds.length]
+bindSpeedMenu($('btn-speed'), currentSpeed, next => safely(async () => {
   if (!isReplay()) return send({action:'speed',speed:next})
   speed = next
   if (replayTimer) scheduleReplay()
   render()
-})
+}), () => isReplay() ? replayRates : liveRates)
 $('btn-godview').onclick = () => {
   god = !god
   if (journal) indexJournal(journal)

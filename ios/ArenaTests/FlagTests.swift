@@ -16,7 +16,7 @@ import XCTest
       for i in 1..<frames.count {
         let before = frames[i - 1]["state"]
         let after = frames[i]["state"]
-        for speed: Double in [0.5, 1, 2, 4] {
+        for speed in ReplaySpeedButton.rates {
           stage.load(before, after, animate: true)
           let move = try XCTUnwrap(stage.move)
           if !viewer.isEmpty {

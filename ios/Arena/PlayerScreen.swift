@@ -6,8 +6,7 @@ struct PlayerScreen: View {
   @Environment(\.accessibilityReduceMotion) private var reduce
   @State private var player: Playback
   @State private var scrubbing: Double?
-  private enum Panel { case history, speed }
-  @State private var panel: Panel?
+  @State private var historyOpen = false
   @State private var resume = false
   @State private var follow = false
   @State private var expand = false
@@ -68,13 +67,13 @@ struct PlayerScreen: View {
       }.padding(.horizontal, wide ? 4 : 16)
     }
     .background(Color.ink.ignoresSafeArea())
-    .arenaDialog(presented: panel != nil || player.readError != nil) {
-      if panel == .history {
+    .arenaDialog(presented: historyOpen || player.readError != nil) {
+      if historyOpen {
         HistoryDialog(
           game: .tank, library: library, current: Replay(match),
           live: player.live, close: closePanel
         ) { row in
-          panel = nil
+          historyOpen = false
           if row.id == match.key {
             player.seek(0, play: true)
           } else {
@@ -89,9 +88,6 @@ struct PlayerScreen: View {
             player.close()
             library.route = nil
           }, retry: player.retry)
-      } else {
-        SpeedDialog(
-          rates: [0.5, 1, 1.5, 2], rate: player.rate, close: closePanel, choose: player.setRate)
       }
     }
     .preferredColorScheme(.dark)
@@ -114,14 +110,13 @@ struct PlayerScreen: View {
     .onChange(of: reduce) { _, on in player.reduced = on }
   }
 
-  private func show(_ next: Panel) {
+  private func pauseForPanel() {
     resume = player.playing
     follow = player.following
     if resume { player.pause() }
-    panel = next
   }
   private func closePanel() {
-    panel = nil
+    historyOpen = false
     guard resume, !player.playing, phase == .active else { return }
     if follow && player.live { player.follow() } else if !player.atEnd { player.toggle() }
   }
@@ -146,7 +141,10 @@ struct PlayerScreen: View {
         Image(systemName: library.sound ? "speaker.wave.2.fill" : "speaker.slash.fill").frame(
           width: 44, height: 44)
       }.accessibilityLabel(tr("音效", "Sound"))
-      StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) { show(.history) }
+      StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) {
+        pauseForPanel()
+        historyOpen = true
+      }
         .accessibilityIdentifier("stage-history")
       Bookmark(library: library, match: match)
       ShareLink(
@@ -207,11 +205,8 @@ struct PlayerScreen: View {
         Text("\(match.latest)").mono(13).foregroundStyle(Color.dim)
       }
       HStack(spacing: 3) {
-        Button {
-          show(.speed)
-        } label: {
-          Text("\(player.rate.formatted())×").mono(16).frame(width: 50, height: 44)
-        }.accessibilityIdentifier("stage-speed")
+        ReplaySpeedButton(
+          rate: player.rate, pause: pauseForPanel, close: closePanel, choose: player.setRate)
         Spacer()
         control("backward.end.fill", tr("上回合", "Previous"), "previous") {
           player.seek(player.turn - 1)

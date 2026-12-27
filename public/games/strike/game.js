@@ -1,4 +1,5 @@
 import { gameReady } from '/shared/game-loading.js'
+import { bindSpeedMenu } from '/shared/speed-menu.js'
 import { roster, byId, guide, styles, keys } from './roster.js'
 import { Stage } from './stage.js'
 import { loadActor, portrait } from './actors.js'
@@ -111,17 +112,8 @@ function sync() {
       buttons.append(item)
     }
   } else if (mode === 'watch' || match.replay) {
-    for (const v of [0.5, 1, 2, 4])
-      buttons.append(
-        button(
-          v + '×',
-          () => {
-            speed = v
-            sync()
-          },
-          v === speed ? 'on' : '',
-        ),
-      )
+    buttons.append(speedButton)
+    speedButton.textContent = speed + '×'
     if (paused)
       buttons.append(
         button('前进一帧', () => {
@@ -564,10 +556,14 @@ sheet.addEventListener('close', () => {
   controls1.clear()
   last = performance.now()
 })
-$('slow').onclick = () => {
-  speed = speed === 1 ? 0.5 : speed === 0.5 ? 0.25 : 1
+const speedButton = document.createElement('button')
+speedButton.id = 'btn-speed'
+function changeSpeed(next) {
+  speed = next
   sync()
 }
+bindSpeedMenu(speedButton, () => speed, changeSpeed)
+bindSpeedMenu($('slow'), () => speed, changeSpeed, () => [0.25, 0.5, 0.75, 1])
 $('boxes').onclick = () => {
   const el = $('boxes')
   el.setAttribute('aria-pressed', String(el.getAttribute('aria-pressed') !== 'true'))
