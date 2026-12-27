@@ -282,11 +282,13 @@ AIArena/
 │   ├── junqi/                 # 四国军棋规则、暗棋决策与私人试玩
 │   ├── tiandao/               # 天道争锋规则、四席决策与演示
 │   ├── tycoon/                # 海湾大富翁地产结算、AI 选路与试玩
+│   ├── bubble/                # 泡岛突围规则与 AI 决策
 │   └── tank/                  # 钢铁防线（engine.py / ai.py / runner.py）
 ├── public/
 │   ├── hub.html / hub.css / hub.js   # 育碧风全屏游戏大厅与动态背景
 │   ├── shared/                       # 全平台共享样式、模型中心与选择器弹窗
 │   ├── games/tetris/                 # 俄罗斯方块前端 Canvas 舞台
+│   ├── games/bubble/                 # 泡岛突围画面、单机试玩与赛事回放
 │   ├── games/junqi/                  # 军棋棋盘、布阵和视角回放
 │   ├── games/tiandao/                # 三维仙域、古风角色、斗法演出与山河纪事
 │   ├── games/tycoon/                 # 海湾棋盘、Q 版棋子与赛事回放
@@ -306,6 +308,7 @@ python3 -m unittest discover -s checks
 npm install --no-save playwright
 node checks/providers.cjs
 node checks/hub.cjs
+node checks/bubble.cjs
 node checks/tycoon.cjs
 node checks/junqi.cjs
 node checks/tiandao.cjs

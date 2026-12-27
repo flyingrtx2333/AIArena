@@ -1,5 +1,5 @@
 import { createProvidersModal, escHtml as esc } from './providers-modal.js'
-import { localPath } from './locale.js'
+import { english, localPath, t } from './locale.js'
 import { games as gameIcons } from './game-icons.js'
 
 const pages = {
@@ -54,8 +54,8 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
       list.innerHTML = `<div class="oc-user oc-columns"><span>用户</span><span>注册日期</span><span>会话</span><span>状态</span><span>操作</span></div>`
         + data.users.map((u, i) => `<div class="oc-user" data-row="${i}">
           <div translate="no">${face(u.avatar)}<div><b>${esc(u.name)}</b><small>${esc(u.email)}</small></div></div>
-          <time>${new Date(u.created*1000).toLocaleDateString('zh-CN')}</time>
-          <span>${u.devices}<span class="oc-mobile"> 个会话</span></span>
+          <time>${new Date(u.created*1000).toLocaleDateString(english ? 'en-US' : 'zh-CN')}</time>
+          <span>${u.devices}<span class="oc-mobile">${english ? (u.devices === 1 ? ' session' : ' sessions') : ' 个会话'}</span></span>
           <span class="${u.suspended?'oc-red':'oc-green'}">${u.suspended?'已停用':'正常'}</span>
           <div>${u.devices ? '<button data-operation="revoke">退出会话</button>' : ''}
             ${u.suspended?'<button data-operation="enable">恢复</button>':'<button class="oc-red" data-operation="suspend">停用</button>'}
@@ -94,8 +94,10 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
     const user = results.users[e.target.closest('[data-row]').dataset.row]
     const consequence = operation === 'suspend' ? '该用户将退出所有登录会话，恢复前不能登录。'
       : operation === 'revoke' ? '用户需要重新登录。' : '该用户可以重新登录。'
-    const question = operation === 'revoke' ? `让「${user.name}」退出所有登录会话？` : `确定${actions[operation]}「${user.name}」的账号？`
-    if (!confirm(`${question}\n${consequence}`)) return
+    const question = english
+      ? `${t(actions[operation])} · ${user.name}?`
+      : operation === 'revoke' ? `让「${user.name}」退出所有登录会话？` : `确定${actions[operation]}「${user.name}」的账号？`
+    if (!confirm(`${question}\n${t(consequence)}`)) return
     saving = true
     panel.inert = true
     e.target.setAttribute('aria-busy', 'true')
@@ -119,7 +121,7 @@ function overview(summary, users, rooms) {
       <section class="oc-widget"><h3>游戏运行情况<a href="${localPath('/history')}">历史对局 ↗</a></h3>
         ${games.map(g => {
           const live = summary.live[g.id]
-          return `<a class="oc-game" href="${esc(g.route)}">
+          return `<a class="oc-game" href="${esc(localPath(g.route))}">
             <svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>
             <b>${esc(g.title)}</b><span class="${live.running || live.busy ? 'oc-green':''}">${live.busy?'处理中':live.running?'进行中':'空闲'}</span>
             <span>${format(live.matches)} 场</span>›</a>`
@@ -200,7 +202,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       const {rooms,games} = await roomIndex()
       if (!rooms) throw Error('请重新登录站长账号')
       const links = summary.catalog.filter(g => games[g.id]).map(g =>
-        `<a href="${esc(g.route)}?play"><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>${esc(g.title)} ↗</a>`)
+        `<a href="${esc(localPath(g.route))}?play"><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>${esc(t(g.title))} ↗</a>`)
       panel.innerHTML = (links.length ? `<div class="oc-create">进入游戏开房 ${links.join('')}</div>` : '') + (rooms.length ? rooms.map(r => `<a class="oc-room"
         href="${esc(localPath('/games/'+r.game+'?room='+encodeURIComponent(r.id)))}">
         <b>${esc(r.title)}</b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>

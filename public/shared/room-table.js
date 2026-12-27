@@ -1,8 +1,8 @@
 import { gameReady } from './game-loading.js'
-import { localPath } from '/shared/locale.js'
+import { english, localPath, t } from '/shared/locale.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
-import { roomPlayers, logo } from '/shared/room-players.js'
 import { avatarStyle } from '/shared/avatars.js'
+import { roomPlayers, logo } from '/shared/room-players.js'
 
 const $ = (id) => document.getElementById(id)
 const params = new URLSearchParams(location.search)
@@ -45,7 +45,7 @@ export function createRoomTable({
   relation = (s, me) => (s === me ? '我' : ''),
   startLabel = '开始游戏',
   costLabel = '对局',
-  invitationText = (next) => '参加 ' + next.title,
+  invitationText = (next) => english ? 'play ' + t(next.title) : '参加 ' + next.title,
 }) {
   const url = localPath('/games/' + game)
   const path = (id) => url + '?room=' + encodeURIComponent(id)
@@ -73,7 +73,7 @@ export function createRoomTable({
         : p.detail
     const info = `<${tag} class="seat-choice" ${ai ? `data-model="${s}" aria-haspopup="dialog" title="选择${label}模型"` : ''}>
       <i style="${avatarStyle(p.avatar || p.art)}"></i>
-      <span><b>${logo(p)}${esc(p.reserved ? '真人' : p.name)}${ai ? '<em>⌄</em>' : ''}</b>
+      <span><b${p.human && !p.reserved ? ' translate="no"' : ''}>${logo(p)}${esc(p.reserved ? '真人' : p.name)}${ai ? '<em>⌄</em>' : ''}</b>
       <small title="${esc(subtitle)}">${esc(subtitle)}</small></span>
     </${tag}>`
     let buttons = ''
@@ -91,7 +91,7 @@ export function createRoomTable({
     if (data.invited) {
       panel.innerHTML = `<form id="take-seat">
         <h2>加入${esc(data.position)}</h2>
-        <p>${esc(data.host)} 邀请你${esc(invitationText(data, people))}</p>
+        <p><span translate="no">${esc(data.host)}</span> ${english ? 'invites you to ' : '邀请你'}${esc(t(invitationText(data, people)))}</p>
         <label>你的昵称<input name="name" required maxlength="12" autocomplete="off" placeholder="输入昵称" value="${esc(data.nickname)}"></label>
         <button class="primary-action" id="room-go">确认加入</button></form>`
       return
@@ -186,14 +186,14 @@ export function createRoomTable({
     }
     picker.open({
       title: '选择' + wing(s) + '选手',
-      seatActions: [
+      seatActions: data.paused ? [] : [
         { label: '我坐' + wing(s), run: () => guard(() => send('swap', { seat: s, ticket })) },
         { label: '邀请真人', run: () => guard(() => send('reserve', { seat: s, ticket })) },
       ],
       current: data.models[s],
       models: data.options,
       pick: set,
-      pickAll: Object.keys(data.models).length > 1 ? (k) => set(k, true) : null,
+      pickAll: !data.paused && Object.keys(data.models).length > 1 ? (k) => set(k, true) : null,
       applyAllLabel: '应用到全部 AI',
       onManage: data.canManageModels ? manage : null,
     })
@@ -238,8 +238,10 @@ export function createRoomTable({
       editor.elements.name.select()
       return
     }
-    if (action === 'close' && !confirm('解散房间并使全部邀请失效？')) return
-    if (action === 'remove' && !confirm('移出' + people[seat].name + '并换回 AI？')) return
+    if (action === 'close' && !confirm(t('解散房间并使全部邀请失效？'))) return
+    if (action === 'remove' && !confirm(english
+      ? 'Replace ' + people[seat].name + ' with AI?'
+      : '移出' + people[seat].name + '并换回 AI？')) return
     withButton(btn, () => guard(() => send(action, { seat, ticket: data.ticket, ready: !people[data.me].ready })))
   }
   panel.onsubmit = (e) => {
@@ -254,6 +256,9 @@ export function createRoomTable({
     poll,
     choose,
     send,
+    configure(action, fields, ticket) {
+      return guard(() => send(action, { ...fields, ticket }))
+    },
     get people() {
       return people
     },
@@ -286,7 +291,7 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
   }
   const table = createRoomTable({ game, guard, picker, notice, manage, update: updateRoom })
   $('room-reset').onclick = () => {
-    if (table.data.phase === 'finished' || confirm('结束当前对局并返回选人？本局进度将被清除。'))
+    if (table.data.phase === 'finished' || confirm(t('结束当前对局并返回选人？本局进度将被清除。')))
       withButton($('room-reset'), () => guard(() => table.send('reset')))
   }
   $('room-resume').onclick = () => withButton($('room-resume'), () => guard(() => table.send('resume')))
