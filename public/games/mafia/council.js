@@ -451,6 +451,7 @@ export function council(getView, swap, report, refresh) {
       ${mark ? '<button class="ar-btn" data-guess="' + s + '">' + (guesses.has(s) ? '取消标记' : '猜为狼人') + '</button>' : ''}</div>
       ${acting ? '<p>' + progress + '</p>' : ''}
       ${history.map(r => `<section class="record"><small>阶段 ${r.turn} · ${Number(r.seconds).toFixed(2)}s</small>
+        ${r.model && r.model !== key && !r.failed ? '<small>本次使用 ' + esc(r.model) + '</small>' : ''}
         ${r.failed ? '<p class="warning">请求失败 · ' + esc(r.failed) + '</p>' : ''}
         <p>${esc(decision(v,r,p))}</p>
         ${r.thought && key !== 'local' && r.thought !== r.response ? '<details><summary>思考记录</summary><p>' + esc(r.thought) + '</p></details>' : ''}</section>`).join('') ||

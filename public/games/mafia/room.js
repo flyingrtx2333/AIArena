@@ -135,7 +135,8 @@ function feed(r) {
     .join('')
 }
 
-function waiting({ state: st, seats, thinking }) {
+function waiting({ state: st, seats, thinking, recovering }) {
+  if (recovering) return '正在重新连接，已保留行动'
   if (thinking) return seats[thinking].name + ' 正在思考'
   if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
   if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')

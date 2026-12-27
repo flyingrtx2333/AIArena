@@ -338,7 +338,7 @@ class PlayersTest(unittest.TestCase):
                 return {},{"failed":"invalid","failure_kind":"invalid"}
             return accept(state,task,{"request":False,"mind":{"remember":"PRIVATE"}}),None
 
-        with patch.object(app,"_bot",side_effect=respond):
+        with patch.object(app,"_bot",side_effect=respond), patch.dict(rooms.MODELS, {"openai|test":"test"}):
             app._council_batch(table,jobs,desk)
         latest = app._load("tmp")
         self.assertFalse(latest["paused"])
@@ -471,34 +471,20 @@ class PlayersTest(unittest.TestCase):
                 self.assertEqual(len(row["attempts"]),1)
                 self.assertEqual(move["speech"],"等等，谁能证明？")
 
-    def test_remote_outage_reaches_end_without_heuristics_or_fabricated_actions(self):
-        from games.mafia.runner import MafiaManager
-        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ,{"ORBIT_MAFIA_DB":td+"/table.db"}):
-            manager = MafiaManager()
-            try:
-                for size in (6,8,12):
-                    st = engine.new_state(4041,engine.default_seats(size),max_days=2)
-                    models = dict.fromkeys(st["seats"], "openai|absent")
-                    forum.enable(st,models)
-                    mid = manager.create(4041,models,max_days=2)
-                    manager.status.update(running=True)
-                    with patch.object(ai,"choose_heuristic",side_effect=AssertionError) as local, \
-                            patch("connections.chat",side_effect=AssertionError) as chat:
-                        for _ in range(48):
-                            st,_ = manager._advance(mid,st,models,lambda *a:None,available={})
-                            self.assertTrue(manager.status["running"])
-                            self.assertFalse(manager.status["error"])
-                            if st["result"]:
-                                break
-                        self.assertTrue(st["result"])
-                        self.assertFalse(st["wolf_history"] or st["seer_checks"])
-                        self.assertFalse(any(r["type"] in ("speech","whisper","death") for r in st["log"]))
-                        self.assertTrue(all(r["target"]=="" for r in st["log"] if r["type"]=="vote"))
-                        self.assertTrue(any("未收到发言" in r["text"] for r in st["log"]))
-                        local.assert_not_called()
-                        chat.assert_not_called()
-            finally:
-                manager.db.close()
+    def test_total_outage_keeps_the_same_unanswered_tasks_until_recovery(self):
+        for size in (6, 8, 12):
+            st = game(size, "night")
+            models = dict.fromkeys(st["seats"], "openai|absent")
+            answers = {}
+            jobs = room.pending(st, answers)
+            with patch.object(ai,"choose_heuristic",side_effect=AssertionError), \
+                    patch("connections.chat",side_effect=AssertionError):
+                for k, move, row in room.batch(st, jobs, models, {}, None, current=lambda:True):
+                    room.accept(st, answers, k, jobs[k], models[k], move, row)
+            self.assertFalse(answers)
+            self.assertEqual(jobs, room.pending(st, answers))
+            self.assertFalse(st["wolf_history"] or st["seer_checks"])
+            self.assertTrue(st["_agency"]["retry"])
 
     def test_hung_and_broken_listener_do_not_delay_or_overwrite_the_others(self):
         tasks = {s:(s,"listen",{"can_bid":True}) for s in "ABC"}
@@ -523,9 +509,9 @@ class PlayersTest(unittest.TestCase):
         finally:
             release.set()
         self.assertTrue(finished.wait(1))
-        self.assertTrue(rows["A"][0]["_missed"])
+        self.assertIsNone(rows["A"][0])
         st = game()
-        player.remember(st,"A",rows["A"][0],"listen")
+        room.accept(st, {}, "A", tasks["A"], "openai|test", *rows["A"])
         self.assertNotIn("A",st["_agency"]["minds"])
         self.assertNotIn("A",st["_agency"]["history"])
         self.assertEqual(st["_agency"]["direct_listeners"],{"A":"openai|test"})
@@ -542,4 +528,4 @@ class PlayersTest(unittest.TestCase):
             self.assertFalse(nxt["wolf_history"] or nxt["seer_checks"])
             self.assertTrue(all(p["alive"] for p in nxt["players"].values()))
         for kind in ("hunter_shot","badge"):
-            self.assertEqual(room.missed(kind)["target"],"")
+            self.assertNotIn("target", room.missed(kind))

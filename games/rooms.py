@@ -79,6 +79,8 @@ def _seat(room, identity):
 def _tasks(room):
     if room["phase"] != "playing":
         return {}
+    if room["game"] == "mafia":
+        council.reopen(room["state"], room["answers"])
     return GAMES[room["game"]].pending(room["state"], room["answers"])
 
 
@@ -207,6 +209,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
         state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
         state["result"] = display(state["result"])
         if not room["paused"]:
+            if game is council and room["state"].get("_agency", room["state"]).get("retry"):
+                data["recovering"] = True
             if game is council and thinking and thinking == (room["ticket"], state["speaker"]):
                 data["thinking"] = state["speaker"]
             for slot, task in _tasks(room).items():
@@ -351,19 +355,28 @@ class Rooms:
         bots = {k:t for k,t in jobs.items() if t[0] in models}
         started = time.monotonic()
         rid = room["id"]
-        if len(bots) == 1:
-            speaker, kind, _ = next(iter(bots.values()))
+        for speaker, kind, _ in bots.values():
             if kind == "day_speech" and models[speaker] != "local":
                 with self.lock:
                     self.speakers[rid] = (room["ticket"], speaker)
+
+        def current():
+            with self.lock:
+                latest = self._load(rid)
+                return bool(latest and latest["ticket"] == room["ticket"] and not latest["paused"])
+
+        def decide(snapshot, task, routes):
+            return self._bot(dict(room, state=snapshot), task, routes)
+
         try:
-            for slot, answer, _ in council.collect(bots, models, lambda task: self._bot(room, task, models)):
+            for slot, answer, row in council.batch(room["state"], bots, models, _models(room), decide, current=current):
                 # Save each sealed answer even when the other requests are still in flight.
                 with self.lock:
                     latest = self._load(rid)
                     if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
                         return
-                    latest["answers"][slot] = answer
+                    task = bots[slot]
+                    council.accept(latest["state"], latest["answers"], slot, task, models[task[0]], answer, row)
                     self._save(latest)
         finally:
             with self.lock:

@@ -1,5 +1,6 @@
 """Mixed seats. Stop before each choice, including reactions inside a rules phase."""
 
+import copy
 import logging
 import secrets
 import time
@@ -7,7 +8,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import connections
 
-from games.mafia import ai, forum, player
+from games.mafia import ai, forum, player, recovery
 from games.mafia import engine as e
 
 title = "暗影议会 · 狼人杀"
@@ -244,31 +245,33 @@ def human(state, task, choice, text):
     return {"target": "" if choice == "pass" else choice, "note": text}
 
 
-# One wall clock per simultaneous round, including any repair attempt.
-# A silent listener cannot hold the floor. Never synthesize a seat's opinion.
+# These clocks apply to one request wave, never to the right to act.
 LISTEN_SECONDS = 12
 ACTION_SECONDS = 28
 
 
 def missed(kind):
-    move = {"_missed": True}
-    if kind == "day_vote":
-        move["target"] = "abstain"
-    if kind in ("hunter_shot", "badge"):
-        move["target"] = ""
-    return move
+    """Legacy save marker. Only optional human listening can expire."""
+    return {"_missed": True}
 
 
-def collect(tasks, models, decide, acting=None):
-    """Yield each decision exactly once. Late workers have no path back to the table."""
-    seconds = LISTEN_SECONDS if all(t[1] == "listen" for t in tasks.values()) else ACTION_SECONDS
+def collect(tasks, models, decide, acting=None, *, delays=None, current=None):
+    """One bounded wave. Only the ticket owner can accept a completed answer."""
     started = time.monotonic()
-    deadline = started + seconds
+    delays = delays or {}
+    deadlines = {k: started + delays.get(k, 0) + (LISTEN_SECONDS if t[1] == "listen" else ACTION_SECONDS)
+                 for k, t in tasks.items()}
 
-    def ask(task):
-        token = connections.request_deadline.set(deadline)
+    def ask(slot):
+        task = tasks[slot]
+        ready_at = started + delays.get(slot, 0)
+        while time.monotonic() < ready_at:
+            if current and not current():
+                return None, None
+            time.sleep(min(.1, max(0, ready_at - time.monotonic())))
+        token = connections.request_deadline.set(deadlines[slot])
         try:
-            if time.monotonic() >= deadline:
+            if time.monotonic() >= deadlines[slot]:
                 raise TimeoutError
             return decide(task)
         finally:
@@ -280,10 +283,17 @@ def collect(tasks, models, decide, acting=None):
         for slot, task in tasks.items():
             if acting:
                 acting(task[0], "")
-            pending[pool.submit(ask, task)] = slot
+            pending[pool.submit(ask, slot)] = slot
         while pending:
-            ready, _ = wait(pending, timeout=max(0, deadline-time.monotonic()), return_when=FIRST_COMPLETED)
-            for future in ready or list(pending):
+            remaining = min(deadlines[k] for k in pending.values()) - time.monotonic()
+            ready, _ = wait(pending, timeout=max(0, min(remaining, .3)), return_when=FIRST_COMPLETED)
+            now = time.monotonic()
+            ready.update(f for f, k in pending.items() if deadlines[k] <= now)
+            if not ready and current and not current():
+                break
+            # An overlapping make-up listen cannot hold up the new speech.
+            # Its unread events stay in the inbox if the speaker finishes first.
+            for future in sorted(ready, key=lambda f: tasks[pending[f]][1] == "day_speech"):
                 slot = pending.pop(future)
                 seat, kind, _ = tasks[slot]
                 if acting:
@@ -294,24 +304,69 @@ def collect(tasks, models, decide, acting=None):
                         raise TimeoutError
                     move, row = future.result()
                 except Exception as exc:
-                    # Only adapter errors are scoped to one seat. Rule/storage
-                    # failures outside this boundary must never be swallowed.
                     logging.getLogger(__name__).warning("Council request failed (%s)", type(exc).__name__)
                     cause = "timeout" if isinstance(exc, TimeoutError) else "service"
-                    move, row = {}, {"failed": cause, "failure_kind": cause}
+                    move, row = None, {"failed": cause, "failure_kind": cause}
                 if row and row.get("failed"):
                     reason = {"limit":"输出未完成", "invalid":"行动格式无效", "empty":"空回复",
                               "access":"平台拒绝访问", "credits":"额度不足", "rate":"请求受限",
+                              "unavailable":"模型暂不可用", "upstream":"模型服务暂不可用",
                               "disabled":"模型已停用", "timeout":"响应超时"}.get(row.get("failure_kind"),"请求失败")
                     row = dict(row, seat=seat, phase=kind, model=models[seat], thought="", response="",
-                               failed=reason + "，本次行动跳过")
-                    row.setdefault("seconds", round(time.monotonic()-started, 3))
-                    move = missed(kind)
-                    if row.get("failure_kind") in ("timeout", "limit"):
-                        move["_direct_listener"] = models[seat]
-                yield slot, move, row
+                               failed=reason + "，保留行动，自动重试")
+                    row.setdefault("seconds", round(now-started-delays.get(slot, 0), 3))
+                    move = None
+                if move is not None or row:
+                    yield slot, move, row
+                if kind == "day_speech" and move is not None:
+                    return
     finally:
+        for future, slot in pending.items():
+            future.cancel()
+            if acting:
+                acting(tasks[slot][0], None)
         pool.shutdown(wait=False, cancel_futures=True)
+
+
+def batch(state, tasks, models, available, decide, *, current, acting=None):
+    """Share the same routing, private snapshot and retry policy in both modes."""
+    routes, delays = recovery.plan(state, tasks, models, available)
+    snapshot = copy.deepcopy(state)
+
+    def request(task):
+        key = routes[task[0]]
+        if key != "local" and key not in available:
+            return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
+        return decide(snapshot, task, routes)
+
+    yield from collect(tasks, routes, request, acting, delays=delays, current=current)
+
+
+def accept(state, answers, slot, task, original, move, row):
+    """Checkpoint a valid move, or schedule recovery without consuming a turn."""
+    seat, kind, extra = task
+    brain = state.get("_agency")
+    previous = recovery.record(state, slot, task, original)
+    recovery.complete(state, slot, task, original, row)
+    if move is not None:
+        if extra.get("catchup"):
+            brain.setdefault("caught", {})[seat] = move
+        else:
+            answers[slot] = move
+        return
+    if not brain or state["phase"] != "day_speech":
+        return
+    if kind == "day_speech" and not previous:
+        forum.postpone(state, seat, extra["floor"])
+    elif kind == "listen" and not extra.get("catchup") and forum.next_speaker(state)[0]:
+        answers[slot] = {"_deferred": extra["can_bid"]}
+
+
+def reopen(state, answers):
+    """Recover uncommitted misses persisted by older servers, not human timeouts."""
+    for slot, move in list(answers.items()):
+        if move.get("_missed") and slot not in state.get("_agency", {}).get("humans", ()):
+            del answers[slot]
 
 
 def bot(state, task, models, *, can_retry=None):

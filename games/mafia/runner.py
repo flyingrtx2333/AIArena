@@ -273,7 +273,7 @@ class MafiaManager:
                     "thought": r[4],
                     "response": view_response(r[5], render),
                     "failed": r[6],
-                    "retried": r[6].endswith("，已重试"),
+                    "retried": r[6].endswith(("，已重试", "，自动重试")),
                     "seconds": r[7],
                     "created": r[8],
                     "input_tokens": r[9],
@@ -294,7 +294,8 @@ class MafiaManager:
                 "streams": dict(self.status["streams"]),
                 "live_speeches": list(self.status["live_speeches"]),
                 "acting": list(self.status["acting"]),
-                "council_version": 5,
+                "council_version": 6,
+                "recovering": bool(self.status["running"] and self.status.get("recovering")),
                 "seat_counts": list(ROLE_ROSTERS),
                 "win_rules": WIN_RULES,
                 "default_rule": DEFAULT_RULE,
@@ -452,6 +453,7 @@ class MafiaManager:
         with self.lock:
             row = self.db.execute("SELECT value FROM meta WHERE key=?", (f"work:{mid}",)).fetchone()
         work = json.loads(row[0]) if row else {"state": cur, "answers": {}, "events": []}
+        room.reopen(work["state"], work["answers"])
         render = speaker_text(models)
 
         def preview():
@@ -480,20 +482,20 @@ class MafiaManager:
                 continue
             with self.lock:
                 preview()
+                self.status["recovering"] = bool(st["_agency"].get("retry"))
             # Dispatch identical snapshots. Persist each completed reply without
             # waiting for the slowest seat. Only the floor decides who speaks.
-            def decide(task, snapshot=st):
-                key = models[task[0]]
-                if key != "local" and available is not None and key not in available:
-                    return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
-                return room.bot(snapshot, task, models, can_retry=running)
+            def decide(snapshot, task, routes):
+                return room.bot(snapshot, task, routes, can_retry=running)
 
-            for slot, move, rec in room.collect(tasks, models, decide, acting):
+            enabled = available if available is not None else models.values()
+            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=running, acting=acting):
                 with self.lock, self.db:
                     # A manual pause does not forfeit a missing decision. Keep
                     # every completed choice so resume only asks missing seats.
-                    if not move.get("_missed") or self.status["running"]:
-                        answers[slot] = move
+                    if move is not None or self.status["running"]:
+                        task = tasks[slot]
+                        room.accept(st, answers, slot, task, models[task[0]], move, rec)
                     if rec:
                         self._record_calls(mid, turn + 1, [rec])
                     self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
@@ -617,7 +619,7 @@ class MafiaManager:
                     self.db.commit()
                     if mid == self.active_id() and (nxt.get("result") or self.status.get("single")):
                         self.status["running"] = False
-                    self.status.update(busy=False, streams={}, live_speeches=[], acting=[])
+                    self.status.update(busy=False, streams={}, live_speeches=[], acting=[], recovering=False)
                     if nxt.get("autonomous") and phase == "day_speech":
                         spoken = nxt.get("last_speeches") or []
                         wait_display(min(6, 1.4 + len(spoken[-1]["text"]) * .068) if spoken else .5)

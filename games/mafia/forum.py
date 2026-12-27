@@ -21,9 +21,22 @@ def floor(state):
 
 def next_speaker(state):
     f = floor(state)
-    if f["remaining"] and f["queue"]:
+    if f["remaining"] and f["queue"] and not f.get("yield_base"):
         return f["queue"][0]
     return (f["base"][0], "base") if f["base"] else ("", "")
+
+
+def postpone(state, seat, kind):
+    """Let one other base speaker through without spending the failed turn."""
+    f = state["_agency"]["floor"] = floor(state)
+    if kind == "base":
+        if len(f["base"]) > 1:
+            f["base"].append(f["base"].pop(0))
+    else:
+        # A grant is stronger than a queued bid. Only its holder can pass it.
+        f["grant"] = seat
+        if f["base"] and f["base"][0] != seat:
+            f["yield_base"] = True
 
 
 def pending(state, answers):
@@ -37,7 +50,8 @@ def pending(state, answers):
                 continue
             direct = s in (event.get("target"), event.get("reply_to"), event.get("look_at"))
             listen = brain["minds"].get(s, {}).get("listen", "all")
-            if event["type"] == "speech" and (listen == "turn" or (listen == "direct" and not direct)):
+            if (event["type"] == "speech" and s not in brain.get("due", {})
+                    and (listen == "turn" or (listen == "direct" and not direct))):
                 continue
             can_bid = bool(f and f["remaining"] and s in f["audience"])
             if s in brain.get("humans", []) and not can_bid:
@@ -46,7 +60,17 @@ def pending(state, answers):
         return tasks
     if state["phase"] == "day_speech":
         seat, kind = next_speaker(state)
-        return {} if seat in answers else {seat: (seat, "day_speech", {"floor": kind})}
+        if seat in answers:
+            return {}
+        # Catch up in parallel with the next speaker. Never run two decisions
+        # against the same player's notebook at once.
+        jobs = {s: (s, "listen", {"can_bid": bool(bid and floor(state)["remaining"]), "catchup": True})
+                for s, bid in brain.get("due", {}).items() if s not in brain.get("caught", {})}
+        if seat in brain.get("caught", {}):
+            return {}
+        if seat and seat not in jobs:
+            jobs[seat] = (seat, "day_speech", {"floor": kind})
+        return jobs
     if state["phase"] == "night":
         pack = ai.wolf_order(state)
         if len(pack) > 1 and not brain.get("agreed"):
@@ -57,34 +81,39 @@ def pending(state, answers):
 
 
 def _finish_floor(state):
-    if not next_speaker(state)[0]:
+    if not next_speaker(state)[0] and not state["_agency"].get("due"):
         state["_agency"].pop("floor", None)
         state["phase"] = "day_vote"
 
 
-def _hear(state, answers):
+def _hear(state, answers, *, finish=True):
     brain = state["_agency"]
-    brain.pop("hear")
+    brain.pop("hear", None)
     event = state["log"][-1]
     reactions = {}
     for seat in state["seats"]:
         if seat not in answers:
             continue
         move = answers[seat]
+        if "_deferred" in move:
+            brain.setdefault("due", {})[seat] = move["_deferred"]
+            continue
+        brain.get("due", {}).pop(seat, None)
         player.remember(state, seat, move, "listen")
         face = player.acting(move, state["seats"])
         if face:
             reactions[seat] = face
     if reactions:
-        event["reactions"] = reactions
+        event.setdefault("reactions", {}).update(reactions)
         if event["type"] == "speech":
-            state["last_speeches"][-1]["reactions"] = reactions
+            state["last_speeches"][-1]["reactions"] = event["reactions"]
     if state["phase"] != "day_speech":
         return
     f = brain["floor"] = floor(state)
     # A later observation supersedes an earlier bid. A reserved continuation
     # always gets a chance to revise or pass when the player regains the floor.
-    queue = [q for q in f["queue"] if q[1] == "resume" or q[0] not in answers or answers[q[0]].get("_missed")
+    queue = [q for q in f["queue"] if q[1] == "resume" or q[0] == f.get("grant") or q[0] not in answers
+             or answers[q[0]].get("_missed") or "_deferred" in answers[q[0]]
              or answers[q[0]].get("request")]
     queued = {s for s, _ in queue}
     order = f["audience"]
@@ -93,8 +122,9 @@ def _hear(state, answers):
         if s not in queued and answers.get(s, {}).get("request") and f["remaining"]:
             queue.append([s, "interrupt"])
     # Rotate among equal bids, prefer players with fewer previous extra turns.
-    f["queue"] = sorted(queue, key=lambda q: (f["used"].get(q[0], 0), q[1] == "resume"))
-    _finish_floor(state)
+    f["queue"] = sorted(queue, key=lambda q: (q[0] != f.get("grant"), f["used"].get(q[0], 0), q[1] == "resume"))
+    if finish:
+        _finish_floor(state)
 
 
 def _speak(state, answers):
@@ -102,13 +132,18 @@ def _speak(state, answers):
     f = brain["floor"] = floor(state)
     s, kind = next_speaker(state)
     move = answers[s]
+    f.pop("yield_base", None)
     player.remember(state, s, move, "day_speech")
     if kind == "base":
         f["base"].pop(0)
     else:
+        f.pop("grant", None)
         f["queue"].pop(0)
         f["remaining"] -= 1
         f["used"][s] = f["used"].get(s, 0) + 1
+    # Late bids become eligible only after the already selected speaker.
+    if brain.get("caught"):
+        _hear(state, brain.pop("caught"), finish=False)
     state["turn"] += 1
     state["last_votes"] = {}
     state["last_speeches"] = []
@@ -143,6 +178,9 @@ def handle(state, answers):
         _hear(state, answers)
         return True
     if state["phase"] == "day_speech":
+        if not answers and brain.get("caught"):
+            _hear(state, brain.pop("caught"))
+            return True
         _speak(state, answers)
         return True
     if state["phase"] != "night" or brain.get("agreed") or len(ai.wolf_order(state)) < 2:

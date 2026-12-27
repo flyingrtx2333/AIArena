@@ -141,6 +141,8 @@ def prompt(state, seat, phase, extra):
     if not mem.get("persona"):
         lines.append("首次建立个人档案，mind中填写persona和emotion。")
     if phase == "listen":
+        if extra.get("catchup"):
+            lines.append("补听刚才错过的事件，结合当前局面重新决定是否接话。")
         window = ("现在旁听。你可自由接话、质疑或回应，无需等到常规发言。"
                   "request=true申请发言权（获准后再说，不占常规发言），false不申请或撤回。"
                   if extra["can_bid"] else "观察新事件。当前不能申请发言，request填false。")

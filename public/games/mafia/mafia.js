@@ -29,7 +29,7 @@ for (const id of ['btn-play','btn-step','btn-prev']) {
 const usage = createUsageModal({ game:'mafia', seatColors:colors })
 const picker = createModelPicker()
 const provider = createProvidersModal({
-  limitNote:'自动模式按行动分配预算，超时或输出不足后，后续旁听优先直答。手动开启时保留设定。每次行动最多补答一次，仍未完成则跳过，未收到的票按弃票处理。',
+  limitNote:'自动模式下旁听优先直答，手动推理设置优先。故障时保留行动并自动重试，授权的备用模型仅代答当前行动。',
   onUpdate(models,profiles) {
     Object.assign(data,{ models, profiles })
     if (room.active) return room.refresh()
@@ -182,7 +182,7 @@ function render(mode) {
   $('turn-label').title = describe(cursor)
   $('node-name').textContent = track.nodes[cursor].seat && (!scene || scene.clock.action.entry) ? nodeName(cursor) : ''
   const status = scene ? playing ? '行动中' : '已暂停' : replayTimer ? '回放中' : state.result || (!follow ? '回看暂停' : data.busy && !data.running ? '正在结算'
-    : data.running ? data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : turn ? '已暂停' : '待开局')
+    : data.running ? data.recovering ? '自动重连中' : data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : turn ? '已暂停' : '待开局')
   $('state-label').textContent = status
   $('state-label').classList.toggle('active',!!playing || (!scene && follow && data.running))
   const play = $('btn-play')

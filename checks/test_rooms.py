@@ -633,22 +633,22 @@ class Table(unittest.TestCase):
             room["models"]["C"] = key
             self.api._save(room)
             bad = reply('{"note":"PRIVATE"}', 22)
-            send.side_effect = [bad, bad]
+            send.side_effect = [bad, bad, reply('{"speech":"到我了。"}', 24)]
             self.send(self.host, "resume")
-            skipped = wait()
-            self.assertFalse(skipped["paused"])
-            self.assertEqual(skipped["state"]["speaker"], "A")
-            self.assertIn("prompt", skipped)
-            self.assertEqual(skipped["state"]["log"][-1]["type"], "pass")
-            self.assertNotIn("pause_reason", skipped)
-            self.assertEqual(metered, [(key, True, 22)] * 2)
-            self.assertEqual(send.call_count, 2)
-            first, second = [call.args[2] for call in send.call_args_list]
+            recovered = wait()
+            self.assertFalse(recovered["paused"])
+            self.assertEqual(recovered["state"]["speaker"], "A")
+            self.assertIn("prompt", recovered)
+            self.assertEqual(recovered["state"]["log"][-1]["type"], "speech")
+            self.assertNotIn("pause_reason", recovered)
+            self.assertEqual(metered, [(key, True, 22)] * 2 + [(key, False, 24)])
+            self.assertEqual(send.call_count, 3)
+            first, second = [call.args[2] for call in send.call_args_list[:2]]
             self.assertEqual(first["model"], second["model"])
             self.assertEqual(first["reasoning"], second["reasoning"])
             self.assertEqual(first["max_tokens"], second["max_tokens"])
             self.assertIn("刚才发言格式无效", second["messages"][-1]["content"])
-            self.assertNotIn("PRIVATE", str(second) + str(skipped) + str(self.send(self.guest)))
+            self.assertNotIn("PRIVATE", str(second) + str(recovered) + str(self.send(self.guest)))
             self.api._save(room)
             send.side_effect = [bad, reply('{"发言":"你说都睡了，是怎么知道的？","怀疑":"B"}', 29)]
             self.send(self.host, "resume")
@@ -660,8 +660,8 @@ class Table(unittest.TestCase):
             speech = [r for r in view["state"]["log"] if r["type"] == "speech"]
             self.assertEqual([r["text"] for r in speech], ["你说都睡了，是怎么知道的？"])
             self.assertEqual(speech[0]["target"], "B")
-            self.assertEqual(metered[2:], [(key, True, 22), (key, False, 29)])
-            self.assertEqual(send.call_count, 4)
+            self.assertEqual(metered[3:], [(key, True, 22), (key, False, 29)])
+            self.assertEqual(send.call_count, 5)
 
     def test_mafia_host_return_resumes_legacy_speaker_and_only_public_thinking_is_visible(self):
         self.create("mafia",6)
@@ -774,6 +774,9 @@ class Table(unittest.TestCase):
         metered = []
         self.api.meter = lambda game, model, record: metered.append(record["usage"]["output"])
         def truncated(platform, token, body):
+            if len(metered) >= 2:
+                return {"choices":[{"finish_reason":"stop","message":{"content":'{"target":"E"}'}}],
+                        "usage":{"completion_tokens":11}}
             limit = body["max_tokens"]
             return {"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"PRIVATE"}}],
                     "usage":{"completion_tokens":limit,"completion_tokens_details":{"reasoning_tokens":limit}}}
@@ -793,7 +796,7 @@ class Table(unittest.TestCase):
             owner = self.send(self.host)
             self.assertFalse(owner["paused"])
             self.assertIn("prompt", owner)
-            self.assertEqual(metered,[2048,4096])
+            self.assertEqual(metered,[2048,4096,11])
             self.assertNotIn("PRIVATE",json.dumps(owner))
             self.assertNotIn("SEALED",json.dumps(owner))
             guest = self.send(self.guest)
@@ -801,7 +804,7 @@ class Table(unittest.TestCase):
             for field in ("models","options","pause_reason","ticket","prompt","thinking"):
                 self.assertNotIn(field,guest)
             saved = self.api._load(self.rid)
-            self.assertTrue(saved["answers"]["D"]["_missed"])
+            self.assertEqual(saved["answers"]["D"]["target"],"E")
             self.assertEqual(saved["answers"]["B"]["note"],"SEALED")
             self.assertEqual(saved["models"]["D"],key)
             with self.assertRaises(PermissionError):
@@ -811,8 +814,8 @@ class Table(unittest.TestCase):
             self.send(self.host,"act",ticket=owner["prompt"]["ticket"],choice="pass")
             final = self.api._load(self.rid)
             self.assertFalse(final["paused"])
-            self.assertEqual(final["state"]["seer_checks"], [])
-            self.assertEqual(metered,[2048,4096])
+            self.assertEqual(final["state"]["seer_checks"][0]["target"], "E")
+            self.assertEqual(metered,[2048,4096,11])
 
     def test_same_prompt_hidden_ballots(self):
         self.create("mafia", 6)
