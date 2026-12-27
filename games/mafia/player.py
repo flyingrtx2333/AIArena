@@ -115,11 +115,13 @@ def system(state, seat, phase=None):
 # The same public cast is used by the spectator. Never key a style on a
 # hidden role, a private note or the changing list of survivors.
 STYLES = json.loads((Path(__file__).resolve().parents[2] / "public/games/mafia/reactions.json").read_text(encoding="utf-8"))
+# Same 0, 7, 14, 1, 8, ... order as reactions.js, without a short cycle at 21.
+_STYLE_OFFSETS = sorted(range(len(STYLES)), key=lambda i: i % 7)
 
 
 def reaction_styles(models):
     # Reserve each original first, then give duplicate portraits their own
-    # unused styles. Step seven visits all 20 entries (see reactions.js).
+    # unused styles.
     by_name = {style["family"]: i for i, style in enumerate(STYLES)}
     by_name.update({"混元四": by_name["混元"], "Gemma": by_name["Gemini"], "Muse": by_name["Llama"]})
     chosen, extras = {}, {}
@@ -130,7 +132,7 @@ def reaction_styles(models):
         else:
             chosen[seat] = index
     for seat, index in extras.items():
-        candidates = ((index + 7 * step) % len(STYLES) for step in range(len(STYLES)))
+        candidates = ((index + offset) % len(STYLES) for offset in _STYLE_OFFSETS)
         chosen[seat] = next(i for i in candidates if i not in chosen.values())
     return {s: STYLES[i] for s, i in chosen.items()}
 

@@ -8,7 +8,7 @@ export function portraitModels(seats, models) {
 
 const families = Object.entries(cast.families).map(([alias, source]) => [alias, new RegExp(source, 'i')])
 function modelId(key) {
-  key = key.replace(/:(?:free|floor|nitro|exacto|online)$/i, '')
+  key = key.replace(/:(?:free|floor|nitro|exacto|online|tee|batch)$/i, '')
   return key.replace(/:(?:latest|\d+(?:\.\d+)?[bm]\b.*)$/i, '').split(/[|/:]/).pop().trim()
 }
 

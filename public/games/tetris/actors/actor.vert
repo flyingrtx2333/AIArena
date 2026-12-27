@@ -125,7 +125,8 @@ vec3 costume(){
 }
 vec3 head(){
  #ifdef CAST
- p=mix(vec2(0.),vec2(headFit.w,1024.),coord);
+ // The rear hair can extend under the outer tips of the front hair.
+ p=mix(vec2(0.),vec2(headFit.w,accessory.w),coord);
  #else
  p=mix(vec2(72.,0.),vec2(831.,1024.),coord);
  #endif

@@ -18,5 +18,6 @@
   {"family":"零一", "hint":"谨慎犹豫，信息太密会有点晕 dizzy，听到转折会停住 blank", "peak":0.45, "lid":-0.49, "arch":0.44, "tilt":3.1},
   {"family":"阶跃", "hint":"爽快好胜，得到印证会得意 smug，憋着不服时 squeeze", "peak":0.17, "lid":0.47, "arch":-0.87, "tilt":-4.3},
   {"family":"小米", "hint":"爽朗又敏锐，听到话里有漏洞会偏头质疑 doubt，抓到关键细节会得意地眨眼 wink", "peak":0.32, "lid":-0.27, "arch":0.72, "tilt":3.7},
-  {"family":"Solar", "hint":"沉稳敏锐，先听完再判断，听到改口会挑眉质疑 doubt，推理得到印证时抿嘴笑 smug", "peak":0.51, "lid":0.28, "arch":0.86, "tilt":-3.3}
+  {"family":"Solar", "hint":"沉稳敏锐，先听完再判断，听到改口会挑眉质疑 doubt，推理得到印证时抿嘴笑 smug", "peak":0.51, "lid":0.28, "arch":0.86, "tilt":-3.3},
+  {"family":"Inkling", "hint":"观察仔细，发现票型与发言不符时眯眼警觉 wary，追问被回避会歪头质疑 doubt，猜中对方下一句便忍不住得意 smug", "peak":0.24, "lid":-0.34, "arch":0.91, "tilt":2.9}
 ]

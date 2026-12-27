@@ -184,7 +184,7 @@ struct Theater: View {
         title: tr("选择角色", "Choose character"),
         items: [
           "deepseek", "grok", "gpt", "gemini", "kimi", "claude", "qwen", "glm", "hy4", "doubao", "mimo",
-          "solar", "muse",
+          "solar", "muse", "inkling",
         ],
         selection: actor, label: Hub.label, portrait: { $0 }, close: closePanel
       ) { actor = $0 }

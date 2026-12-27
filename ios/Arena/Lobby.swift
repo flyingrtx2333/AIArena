@@ -32,6 +32,9 @@ enum Cast {
     // Provider names can contain a different brand from the selected model.
     let id = Hub.shortName(model).lowercased()
     if Hub.isMiMo(id) { return "mimo" }
+    if id.contains("inkling"),
+      id.range(of: #"^(?:thinking[-_ ]?machines[-_ ]?)?inkling(?:[-_. ]|$)"#, options: .regularExpression) != nil
+    { return "inkling" }
     if id.contains("solar"),
       id.range(of: #"^(?:upstage[-_ ]?)?solar(?:[-_. ]|$)"#, options: .regularExpression) != nil
     { return "solar" }

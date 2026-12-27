@@ -8,7 +8,7 @@ FAMILIES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CAST
 
 
 def model_id(key):
-    key = re.sub(r":(?:free|floor|nitro|exacto|online)$", "", key, flags=re.IGNORECASE)
+    key = re.sub(r":(?:free|floor|nitro|exacto|online|tee|batch)$", "", key, flags=re.IGNORECASE)
     key = re.sub(r":(?:latest|\d+(?:\.\d+)?[bm]\b.*)$", "", key, flags=re.IGNORECASE)
     return re.split(r"[|/:]", key)[-1].strip()
 

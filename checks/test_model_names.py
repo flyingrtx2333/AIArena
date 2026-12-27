@@ -43,6 +43,14 @@ class ModelNames(unittest.TestCase):
         self.assertNotEqual(family("museum"), "Muse")
         self.assertNotEqual(family("solaris"), "Solar")
 
+    def test_inkling_routes_share_a_spoken_name(self):
+        for model in ("inkling", "Thinking Machines Inkling", "fly|proxy:inkling-2-mini",
+                      "openrouter|thinkingmachines/inkling-2-small:tee", "thinkingmachines/inkling-small:batch"):
+            self.assertEqual(family(model), "Inkling")
+            self.assertEqual(speaker_text({"B": model})(model + "说B"), "Inkling说Inkling")
+        for model in ("twinkling", "inklings", "thinkingmachines/tinker"):
+            self.assertNotEqual(family(model), "Inkling")
+
     def test_duplicate_seats_and_local_actors(self):
         models = {"C": "p|deepseek-v3", "B": "p|deepseek-v4", "A": "p|deepseek-v3"}
         say = speaker_text(models)

@@ -488,7 +488,7 @@ async function checkDuel(page) {
     assert.equal(payloads.at(-1).options[mimo].budget, 4096)
     await page.click('.oc-head [data-page=cast]')
     await page.waitForSelector('.mc-grid [data-actor=mimo]')
-    assert.equal(await page.locator('.mc-grid button > img').count(), 20)
+    assert.equal(await page.locator('.mc-grid button > img').count(), 21)
     assert.equal(await page.locator('.mc-grid [data-actor=openai] .mc-provider').innerText(), 'OpenAI')
     assert.equal(await page.locator('.mc-grid [data-actor=openai] .mc-model').textContent(), 'gpt-6-luna')
     const deep = page.locator('.mc-grid [data-actor=deepseek]')

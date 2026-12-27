@@ -24,6 +24,7 @@ VOICES = (
     ("kimi|moonshot", "慢半拍，记仇"),
     ("minimax|abab", "爱起哄，能自圆其说"),
     ("grok|xai", "损友，敢说敢认"),
+    (r"(?:^|[|/:])(?:thinking[-_ ]?machines[-_ ]?)?inkling(?=$|[-_. :])", "眼尖嘴快，喜欢笑着追问一个容易漏掉的小细节"),
     (r"(?:^|[|/:])(?:upstage[-_ ]?)?solar(?=$|[-_. :])", "先听后说，喜欢笑着点破对方的算盘"),
     (r"llama|(?:^|[|/:])(?:meta[-_ ]?)?muse(?=$|[-_. :])", "慢悠悠，容易说漏嘴"),
     ("mistral|mixtral|codestral|devstral", "直截了当，输得起"),

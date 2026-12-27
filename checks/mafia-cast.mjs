@@ -3,6 +3,18 @@ import { test } from 'node:test'
 import { family, randomLineup, roster } from '../public/games/mafia/cast.js'
 import { reactionStyles } from '../public/games/mafia/reactions.js'
 
+test('Inkling keeps its own identity, including OpenRouter endpoint tags', async () => {
+  const { matchModelBrand, brandSvg } = await import('../public/logos.js')
+  for (const id of ['openrouter|thinkingmachines/inkling-2-mini', 'inkling', 'Thinking Machines Inkling',
+                    'proxy|route:inkling-2-small:tee', 'thinkingmachines/inkling-small:batch']) {
+    assert.equal(matchModelBrand(id), 'inkling')
+    assert.equal(family(id), 'Inkling')
+    assert.equal(reactionStyles({A:id}).A.family, 'Inkling')
+  }
+  assert.ok(brandSvg('inkling'))
+  for (const id of ['twinkling', 'inklings', 'thinkingmachines/tinker']) assert.equal(matchModelBrand(id), '')
+})
+
 test('Muse shares Meta art while Solar keeps its own portrait and reactions', async () => {
   const { matchModelBrand, brandSvg } = await import('../public/logos.js')
   for (const [id, actor, name, style] of [

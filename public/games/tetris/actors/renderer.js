@@ -100,7 +100,7 @@ function binding(meta, index) {
   const [nearEdge, nearCurve, nearIris] = unpack(near)
   const [farEdge, farCurve, farIris] = unpack(far)
   return {
-    accessory: [+!!meta.glasses, index, 0, 0],
+    accessory: [+!!meta.glasses, index, 0, meta.headBottom ?? 1024],
     headFit,
     bodyFit: [mid, limit, scale, bottom],
     backFit: [hx, hy, sx, sy],

@@ -17,6 +17,10 @@ test('each portrait has an explicit game voice, including MiMo', () => {
   assert.equal(solar.voice, 'sohee')
   assert.match(solar.instructions, /清澈柔和/)
   assert.equal(solar.text, '缪斯，我是 索拉！')
+  const [inkling] = scriptFor('inkling', {line:dialogue('Inkling，轮到你了！')})
+  assert.equal(inkling.voice, 'serena')
+  assert.match(inkling.instructions, /知性明快/)
+  assert.equal(inkling.text, '英克灵，轮到你了！')
 })
 
 test('only public words and validated directions are sent for synthesis', () => {

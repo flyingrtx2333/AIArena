@@ -180,7 +180,7 @@ struct Hub: Decodable {
   static func shortName(_ model: String) -> String {
     let parts = model.components(separatedBy: CharacterSet(charactersIn: "|/:"))
     let last = parts.last ?? model
-    if model.hasSuffix(":" + last), ["free", "floor", "nitro", "exacto", "online"].contains(last.lowercased()) {
+    if model.hasSuffix(":" + last), ["free", "floor", "nitro", "exacto", "online", "tee", "batch"].contains(last.lowercased()) {
       return parts.dropLast().last ?? last
     }
     return last

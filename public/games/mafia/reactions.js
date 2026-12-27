@@ -2,6 +2,8 @@ import { family } from './cast.js'
 import styles from './reactions.json' with { type: 'json' }
 
 const aliases = { '混元四':'混元', Gemma:'Gemini', Muse:'Llama' }
+// Visit every offset once, even when the cast size is a multiple of seven.
+const offsets = styles.map((_, i) => i).sort((a, b) => a % 7 - b % 7)
 
 // Match player.reaction_styles. Assign the whole public cast before play,
 // including eliminated seats, so replays and late joins keep the same faces.
@@ -19,8 +21,8 @@ export function reactionStyles(models) {
     }
   }
   for (const [seat, base] of extras) {
-    for (let step = 0; step < styles.length; step++) {
-      const style = styles[(base + 7 * step) % styles.length]
+    for (const offset of offsets) {
+      const style = styles[(base + offset) % styles.length]
       if (taken.has(style)) continue
       result[seat] = style
       taken.add(style)

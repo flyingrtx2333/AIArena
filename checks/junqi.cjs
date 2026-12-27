@@ -218,13 +218,14 @@ runpy.run_path('server.py',run_name='__main__')
           'openrouter|xiaomi/mimo-v2.6-flash:free',
           'openrouter|meta/muse-ember-1.1',
           'openrouter|upstage/solar-mini-4-5',
+          'openrouter|thinkingmachines/inkling-2-mini',
           'test|no-match',
         ].map((k) => identity('A', k))
       }),
-      ['openai', 'gemini', 'grok', 'deepseek', 'mimo', 'meta', 'solar', ''],
+      ['openai', 'gemini', 'grok', 'deepseek', 'mimo', 'meta', 'solar', 'inkling', ''],
     )
     await desktop.click('#cast-btn')
-    assert.equal(await desktop.locator('#cast-list button').count(), 20)
+    assert.equal(await desktop.locator('#cast-list button').count(), 21)
     await desktop.waitForFunction(() =>
       [...document.querySelectorAll('#cast-list canvas')].every((c) => c.toDataURL().length > 5000),
     )

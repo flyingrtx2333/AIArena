@@ -56,6 +56,7 @@ BRANDS = [
     ("minimax", "MiniMax", r"minimax|abab"),
     ("grok", "Grok", r"grok|xai"),
     ("meta", "Meta", r"llama|(?:^|[/:])(?:meta[-_ ]?)?muse(?=$|[-_. :])"),
+    ("inkling", "Inkling", r"(?:^|[/:])(?:thinking[-_ ]?machines[-_ ]?)?inkling(?=$|[-_. :])"),
     ("solar", "Solar", r"(?:^|[/:])(?:upstage[-_ ]?)?solar(?=$|[-_. :])"),
     ("mistral", "Mistral", r"mistral|mixtral|codestral|devstral"),
     ("doubao", "豆包", r"doubao|seed-"),

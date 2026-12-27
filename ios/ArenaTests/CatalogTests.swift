@@ -3,10 +3,12 @@ import XCTest
 @testable import AIArena
 
 final class CatalogTests: XCTestCase {
-  @MainActor func testMuseAndSolarPortraits() throws {
+  @MainActor func testMuseSolarAndInklingPortraits() throws {
     for (model, brand) in [
       ("openrouter|meta/muse-ember-1.1", "meta"), ("meta-llama/llama-4", "meta"),
       ("openrouter|upstage/solar-mini-4-5:free", "solar"), ("Upstage Solar", "solar"),
+      ("openrouter|thinkingmachines/inkling-2-mini", "inkling"), ("Thinking Machines Inkling", "inkling"),
+      ("thinkingmachines/inkling-2-small:tee", "inkling"), ("inkling-small:batch", "inkling"),
     ] {
       XCTAssertEqual(Cast.brand(model), brand, model)
       XCTAssertNotNil(UIImage(named: "mark-\(brand).png"))
@@ -17,6 +19,8 @@ final class CatalogTests: XCTestCase {
     }
     XCTAssertNil(Cast.brand("meta/museum"))
     XCTAssertNil(Cast.brand("upstage/solaris"))
+    XCTAssertNil(Cast.brand("twinkling"))
+    XCTAssertNil(Cast.brand("inklings"))
   }
 
   @MainActor func testMiMoPortraitsAndModelMarks() throws {

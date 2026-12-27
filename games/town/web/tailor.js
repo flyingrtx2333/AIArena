@@ -12,6 +12,7 @@ const looks = {
   grok: ['stars', 0x242031, 0xd04452, 1.96, 1.86, 12],
   qwen: ['silk', 0xebe2ff, 0x7a55c2, 2.67, 1.59, 10],
   doubao: ['jacket', 0x292935, 0xdf3344, 2.03, 1.58, 18],
+  inkling: ['jacket', 0x143449, 0xb53e27, 2.11, 1.62, 14],
   solar: ['sun', 0x422b51, 0xffcd80, 2.29, 1.73, 16],
   mimo: ['jacket', 0xfff3df, 0xff7720, 2.01, 1.56, 16],
   kimi: ['stars', 0x23295e, 0xc5c5f9, 2.18, 1.76, 14],

@@ -66,6 +66,10 @@ class LocalVoice(unittest.TestCase):
         self.assertEqual(solar["voice"], "sohee")
         self.assertIn("清澈柔和", solar["instructions"])
         self.assertEqual(json.loads(voice.payload(solar))["voice"], "sohee")
+        voice.manage(self.request, dict(action="preview", actor="inkling", voice="vivian"))
+        inkling = speech.call_args.args[1]
+        self.assertIn("知性明快", inkling["instructions"])
+        self.assertEqual(json.loads(voice.payload(inkling))["voice"], "serena")
         with self.assertRaises(ValueError):
             voice.manage(self.request, dict(action="preview", actor="unknown"))
         voice.manage(self.request, dict(action="preview", voice="serena"))

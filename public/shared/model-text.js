@@ -7,7 +7,7 @@ export function escHtml(str) {
     .replaceAll('"', '&quot;')
 }
 
-const MODEL_TAG_RE = /^(?:\d[\w.-]*|q\d[\w.-]*|fp\d+|bf\d+|int\d+|latest|free|beta|alpha|nitro|online|exacto|thinking|extended|floor|instruct|chat|base|it)$/i
+const MODEL_TAG_RE = /^(?:\d[\w.-]*|q\d[\w.-]*|fp\d+|bf\d+|int\d+|latest|free|beta|alpha|nitro|online|exacto|thinking|extended|floor|tee|batch|instruct|chat|base|it)$/i
 const UPSTREAM_PREFIX_RE = /^[a-z]+(?:_[a-z0-9]+)*$/
 
 export function upstreamSource(id) {

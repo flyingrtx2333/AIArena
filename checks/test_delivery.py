@@ -77,8 +77,9 @@ class Hints(unittest.TestCase):
         self.assertNotIn("danger", assets.portrait_hints(['../../danger"']))
         self.assertEqual(assets.portrait_hints(["gpt-6", "gpt-6"]).count("/actors/openai.webp"), 1)
         self.assertIn("/actors/compact/mimo.webp", assets.portrait_hints(["fly|workbuddy_4080:mimo-v2.6-pro"]))
-        hints = assets.portrait_hints(["openrouter|meta/muse-ember-1.1", "upstage/solar-mini-4-5:free"])
-        for key in ("meta", "solar"):
+        hints = assets.portrait_hints(["openrouter|meta/muse-ember-1.1", "upstage/solar-mini-4-5:free",
+                                       "openrouter|thinkingmachines/inkling-2-mini"])
+        for key in ("meta", "solar", "inkling"):
             self.assertIn(f"/actors/compact/{key}.webp", hints)
             self.assertIn(f"/actors/{key}.webp", hints)
         self.assertNotIn("/actors/openai.webp", self.render(active=lambda game: ["gpt-6"] * 8))
