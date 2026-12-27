@@ -64,6 +64,15 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (13)
+
+2026-12-28 从提交 `9a1b961` 归档，已分发至 [TestFlight 内部组 flyingrtx](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios)。Delivery UUID 为 `c7757f12-8cc5-40f4-8f71-fa26212d2899`。Apple 回读 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE` 和 `IN_BETA_TESTING`，已确认组关联和中英文测试说明。
+
+- 俄罗斯方块第 26 局可看下落、消行、攻击、决策和结算。坦克大战第 19 局可看弹道、反弹、击毁和选手反应。两款回放用 `node ios/Tools/pack_duel_cast.cjs` 生成的 21 套角色表情。
+- 狼人杀第 6 局可看双人对质、昼夜转场、查验、放逐及遗言。点选席位翻看决策，在终局复盘中跳转关键回合。背景音乐、环境声和动作音效可分别调节。用 `node ios/Tools/pack_council.cjs` 同步音频。胜率与复盘在 Swift 中计算，第 5、6、22 局的 187 个局面及 6 条复盘事件与官网计算结果一致。
+- iPhone 17 模拟器通过 53 项单元测试和 4 项联网界面测试。已核对 259 项发布输入、13 项测试输入、199 个包内资源和导出签名。Apple 接收的 IPA 共 50,836,184 字节，大小及 MD5 与本地一致。交付目录为 `build/TestFlight-1.0-13/`，详见 `verified.json`、`receipt.json`、`native-audit.json`、`replay-parity.json`、`test-coverage.json` 和 `screenshots/`。
+- App Store 1.0 草稿仍关联构建 9，未提交审核。真机安装和外放尚待验收。
+
 ## TestFlight 1.0 (12)
 
 2026-12-28 已分发至 [TestFlight 内部组 flyingrtx](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios)。功能提交 `7e5438b`，修复小屏遮挡后从 `58d8a87` 归档。Delivery UUID 为 `933eadc1-fbab-4509-aeec-470b9a375e7c`。Apple 确认 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE` 和 `IN_BETA_TESTING`。已核对内测组关联和中英文测试说明。
