@@ -1,5 +1,5 @@
 import { thinkingBadge } from '/shared/thinking.js'
-import { portraitDialogue } from '/shared/model-names.js'
+import { portraitDialogue, portraitModels, roster } from '/shared/model-names.js'
 import { BRAND_COLORS, brandSvg, matchModelBrand } from '/logos.js'
 import { escHtml, shortModelName } from '/shared/providers-modal.js'
 import { portraitFor } from '/shared/portraits.js'
@@ -161,7 +161,8 @@ export function animateCommanders(list, st, match, status, live, motion) {
     thinking: Boolean(live && st.tanks[seat].alive && status.streams?.[seat] && !status.streams[seat].done),
     panel: list.children[i].querySelector('canvas'),
   }))
-  animate(seats, match?.id + ':' + st.turn, (seat, now) => tankCue(st, seat, now, motion))
+  const names = roster(portraitModels(st.seats, models))
+  animate(seats, match?.id + ':' + st.turn, (seat, now) => tankCue(st, seat, now, motion, names))
 }
 
 export function portraitInfoFor(seat, match, status) {

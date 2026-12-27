@@ -1,4 +1,5 @@
-import { delivery, express, expressionFor } from './expressions.js'
+import { express } from './expressions.js'
+import { exchange, interlocutor, phrasing, temperament } from './conversation.js'
 import { gaze } from './gaze.js'
 import { createMotion } from './dynamics.js'
 import { articulation, say } from './articulation.js'
@@ -10,52 +11,39 @@ const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
 const ease = v => clamp(v) ** 2 * (3 - 2 * clamp(v))
 const pulse = (t, start, peak, end) => ease((t - start) / (peak - start)) * ease((end - t) / (end - peak))
 
-function tone(text) {
-  if (/哈[哈啊]|嘿嘿|呵呵|嘻嘻|笑死|乐死|绷不住|笑出|\blol\b/i.test(text)) return 'laugh'
-  if (/我(慌|寄|凉|输了|完了|大意|撑不住)|救命|糟了|失误|完蛋|好险|手滑|惨了|呜呜|😭/.test(text)) return 'worry'
-  if (/厉害|漂亮|佩服|好棋|甘拜|服了|精彩|打得好|\bgg\b/i.test(text)) return 'praise'
-  if (/[？?]|难道|怎么|什么|莫非|哪来的|居然|不会吧|竟然|吗$/.test(text)) return 'question'
-  if (/接招|吃我|看招|反击|清场|进攻|连击|送你|还你|挡不住|压你|[!！]/.test(text)) return 'challenge'
-  if (/你|别|嘴|还敢|也配|自信|手慢|嘲|捞|等着|先把|稳了|赢定|😏/.test(text)) return 'smirk'
-  return 'talk'
-}
-
 // A compact beat map for a silent performance. Latin model names are grouped,
 // punctuation adds a closed-mouth rest. Speeding up a replay never queues lines.
-export function dialogue(text = '', budget = 2.8, acting) {
+export function dialogue(text = '', budget = 2.8, acting, addressee) {
   const words = text.match(/[\da-z]+(?:[-.][\da-z]+)*|[^\s]/gi) || []
   const units = []
-  const accents = []
   let span = 0
   for (const word of words) {
     const rest = /^[，,。！？?!；;：:、.…~—“”「」]$/.test(word)
     const length = rest ? 1.25 : 1 + Math.min(word.length - 1, 5) * 0.16
-    if (!rest && (!units.length || units.at(-1).rest || span - accents.at(-1) >= 6)) accents.push(span)
     units.push({ word, length, rest })
     span += length
   }
-  const feeling = text ? tone(text) : 'quiet'
   const duration = Math.min(budget, 0.16 * span)
   return {
     text,
-    tone: feeling,
-    expression: text ? expressionFor(text, feeling) : undefined,
-    ...delivery(acting),
+    ...phrasing(text, units, span, acting, addressee),
     beats: articulation(units, span, duration),
-    accents,
     span,
     duration,
   }
 }
 
-export function turnCue(frame, seat, animation, replay) {
+export function turnCue(frame, seat, animation, replay, names) {
   const { state } = frame
   const events = frame.events ?? state.events ?? []
   const own = type => events.find(e => e.type === type && e.seat === seat)
   const player = state.players[seat]
-  const speaker = state.seats.find(s => s !== seat && state.players[s].taunt)
+  const { seats } = state
+  const { speaker, toward, addressed } = interlocutor(seats, seat, s => state.players[s].taunt, names,
+    s => events.find(e => e.type === 'clear' && e.seat === s)?.target)
   const other = state.players[speaker]
-  const target = speaker && events.find(e => e.type === 'clear' && e.seat === speaker)?.target
+  const index = seats.indexOf(seat)
+  const direction = index >= seats.length / 2 ? -1 : 1
   const clear = own('clear')
   const incoming = own('garbage_in')
   const won = state.winner === seat
@@ -66,14 +54,15 @@ export function turnCue(frame, seat, animation, replay) {
   const defense = animation?.seats?.[seat]?.canceled > 0
   const effect = incoming ? 'hit' : attack ? 'attack' : defense ? 'block' : clear ? 'clear' : 'lock'
   const budget = replay && !outcome ? 0.63 : 2.8
-  const line = dialogue(player.taunt || '', budget, player)
-  const reply = dialogue(other?.taunt || '', budget, other)
+  const line = dialogue(player.taunt || '', budget, player, names?.[toward])
+  const reply = dialogue(other?.taunt || '', budget, other, addressed ? names?.[seat] : undefined)
   const start = animation ? animation.start + 0.56 * animation.dur : null
   return {
     start,
     line,
     reply,
-    addressed: !target || target === seat,
+    addressed,
+    sight: toward ? [.84 * direction * Math.sign(seats.indexOf(toward) - index), -.05] : undefined,
     effect,
     danger,
     reaction: incoming ? '' : clear?.lines >= 4 ? 'star' : clear?.combo >= 3 ? 'smug' : defense ? 'wink' : '',
@@ -149,17 +138,24 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const heard = cue.replyStart == null ? time : (now - cue.replyStart) / 1000
   const [jaw, round, wide] = say(line, spoken)
   const voice = !line.text ? 0 : ease(spoken / 0.12) * ease((line.duration + 0.13 - spoken) / 0.19)
-  const hear = !reply.text ? 0 : ease((heard - 0.08) / 0.18) * ease((reply.duration + 0.23 - heard) / 0.26)
+  const style = temperament(motion.name)
+  const exchangeAt = exchange(cue, spoken, heard, style, variant)
+  const hear = exchangeAt?.addressed && reply.expression !== 'neutral'
+    ? pulse(exchangeAt.age, 0, .21, exchangeAt.span) * (reply.intensity ?? 1) : 0
   const focus = outcome ? 0 : thinking * (1 - Math.max(voice, shock, jump))
-  const contact = Math.max(voice, hear, win, attack, pose?.sight ? 1 : 0)
+  const contact = Math.max(exchangeAt?.contact ?? voice, win, attack, pose?.sight ? 1 : 0)
   const look = motion.follow('look', contact, 0.112)
-  const aim = gaze(t, id, focus, contact, loss, shock, dangerLevel, cue.sight)
-  const gx = motion.follow('gx', aim.x, 0.027)
-  const gy = motion.follow('gy', aim.y, 0.033)
+  const aim = gaze(t, id, Math.max(focus, exchangeAt?.weight ?? 0), contact, loss, shock, dangerLevel, cue.sight)
+  // An explicit look_at fixes the destination and start time. The eyes
+  // traverse the distance at the character's own speed, ahead of the head.
+  const travel = pose?.sight ? .016 + .08 * style.delay : .027
+  const gx = motion.follow('gx', aim.x, travel)
+  const gy = motion.follow('gy', aim.y, travel + .006)
   const tracking = motion.follow('tracking', gx - 0.37, 0.23)
   const pitch = motion.follow('pitch', gy - 0.19, 0.24)
   const acting = voice * (1 - loss) * (1 - 0.87 * shock)
-  const feel = type => (line.tone === type ? acting : 0)
+  const tone = line.expression === 'neutral' || line.intensity === 0 ? 'talk' : exchangeAt?.part?.tone ?? line.tone
+  const feel = type => acting * motion.follow('tone.' + type, tone === type ? 1 : 0, .062)
   // Differentiate reactions even when several seats win a vote together.
   const serene = ['openai', 'hunyuan', 'baichuan', 'kimi', 'zhipu'].includes(motion.name)
   const playful = ['qwen', 'grok', 'mistral', 'stepfun'].includes(motion.name)
@@ -174,28 +170,28 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const proud = feel('praise') + 0.85 * cheer + 0.58 * smug
   const bold = Math.max(feel('challenge'), attack)
   const worry = Math.max(feel('worry'), loss, dangerLevel * 0.38)
-  const teased = ['smirk', 'challenge', 'laugh'].includes(reply.tone) ? hear * 0.6 : 0
+  const teased = ['smug', 'fierce', 'laugh', 'cackle'].includes(reply.expression) ? hear * .54 : 0
   const wink = Math.max(
     playful || lively ? win * pulse(finish, 0.22, 0.39, 0.68) : 0,
     (cue.turn + index) % 4 === 0 ? smug * pulse(spoken, 0.13, 0.265, 0.476) : 0,
   )
   // Phrase accents move the hands and shoulders. Only the jaw articulates every syllable.
-  let stress = 0
-  if (voice && line.span) {
-    for (const pos of line.accents || []) {
-      const at = (pos / line.span) * line.duration
-      stress = Math.max(stress, pulse(spoken - at, 0, 0.13, 0.4))
+  const accent = (exchangeAt?.stress ?? 0) * acting
+  // On an autonomous table the model owns every expression, gesture and
+  // glance. Only shape its chosen face on the breath after punctuation.
+  let faceAccent = accent
+  if (pose && acting && pose.expression.strength && pose.expression.name !== 'neutral') {
+    for (const beat of line.beats) {
+      if (!beat.rest) continue
+      const resume = (beat.start + beat.length) * line.duration / line.span
+      if (resume < line.duration) faceAccent = Math.max(faceAccent, pulse(spoken - resume, -.08, .08, .32) * acting)
     }
   }
-  const accent = stress * acting
   const giggle = laugh * (0.77 * Math.sin(time * 22 + id) + 0.23 * Math.sin(time * 17))
-  const agree = Math.max(feel('praise'), hear * (reply.tone === 'praise' ? 0.93 : serene ? 0.72 : 0.31))
-  const nodAlong = agree * pulse(hear > voice ? heard : spoken, 0.17, 0.36 + variant * 0.04, 0.82)
+  const nodAlong = Math.max(feel('praise') * accent, reply.tone === 'praise' ? .73 * hear : 0)
   const recoil = effect === 'hit' ? power * pulse(impact, 0.15, 0.36, 0.69) : 0
   const shake = weightFor('shake') * Math.sin(16 * (pose?.age || 0)) +
-    (teased + 0.56 * worry) *
-    Math.sin(14 * (teased ? heard : spoken)) *
-    pulse(teased ? heard : spoken, 0.16, 0.35, 0.87)
+    .56 * worry * Math.sin(14 * spoken) * pulse(spoken, .16, .35, .87)
   const shrug = (smug + query * 0.66) * pulse(spoken, 0.01, 0.21, 0.69)
   const settle = win * pulse(finish, 0.38, 0.72, 1.36)
   const slump = loss * pulse(finish, 0.37, 0.69, 1.54)
@@ -290,7 +286,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     -1,
     1,
   )
-  const eyesClosed = Math.max(aim.blink, salute * 1.16, laugh * 0.98, pulse(finish, 0.62, 0.775, 1.06) * loss)
+  const eyesClosed = Math.max(aim.blink, exchangeAt?.blink ?? 0, salute * 1.16, laugh * 0.98, pulse(finish, 0.62, 0.775, 1.06) * loss)
   const eye = [
     clamp(Math.max(eyesClosed, 0.042 + 0.19 * smug + 0.095 * focus + 0.2 * loss + 0.12 * teased) - shock * 0.6),
     clamp(gx - 0.19 * tracking - 0.06 * shake, -0.8, 1.1),
@@ -319,7 +315,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     mood[1] = 0.58 * hello
   }
   const secondary = motion.sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy)
-  const clocks = { impact, time, spoken, heard, variant, playful, lively, serene, accent, pose, speaking }
+  const clocks = { impact, time, spoken, variant, playful, lively, serene, accent: faceAccent, pose, speaking, exchangeAt, style }
   const face = express(cue, clocks, motion, { eye, lip, mood, nuance })
   return {
     waist,

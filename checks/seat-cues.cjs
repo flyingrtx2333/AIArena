@@ -98,6 +98,83 @@ test('four players listen to the actual speaking seat, with the attack aimed at 
   assert.equal(pose(cue('D'), 830).irisFx[0], .84)
 })
 
+test('named radio and taunts distinguish duplicate portraits and competing speakers', () => {
+  const seats = [...'ABCD']
+  const names = { A: 'GPT', B: 'Gemini', C: '小GPT', D: '小Gemini' }
+  const actors = Object.fromEntries(seats.map(s => [s, { alive: true, board: [[0]] }]))
+  const state = { seats, turn: 3, players: actors, tanks: actors }
+  actors.A.taunt = actors.A.radio = '小 Gemini，别躲了！'
+  const tank = s => tankCue(state, s, 0, null, names)
+  const blocks = s => turnCue({ state }, s, { start: 0, dur: 600 }, false, names)
+  for (const cue of [tank, blocks]) {
+    assert.equal(cue('D').addressed, true)
+    assert.equal(cue('B').addressed, false)
+    assert.equal(cue('C').addressed, false)
+    assert.equal(cue('D').reply.point, cue('A').line.point)
+  }
+  assert.ok(tank('A').sight[1] > 0 && tank('D').sight[1] < 0)
+  actors.C.taunt = actors.C.radio = 'Gemini，你赢了。'
+  for (const cue of [tank, blocks]) {
+    assert.equal(cue('B').reply.text, actors.C.taunt)
+    assert.equal(cue('D').reply.text, actors.A.taunt)
+  }
+  assert.ok(blocks('B').sight[0] > 0 && blocks('C').sight[0] > 0)
+})
+
+test('a phrase changes from laughter to a challenge without changing the mouth clock', () => {
+  const text = '哈哈哈，接招吧！'
+  const render = acting => {
+    const line = dialogue(text, 3, acting)
+    return t => pose({ turn: 1, start: 0, line, reply: dialogue(), rate: 1, impact: 0, power: .6 }, t)
+  }
+  const auto = render()
+  const directed = render({ expression: 'love', intensity: .8 })
+  assert.ok(auto(300).cheekFx[1] > .95 && auto(300).mood[1] > .9)
+  assert.ok(auto(970).lidFx[1] > .4 && auto(970).lip[3] < 0)
+  assert.equal(auto(970).cheekFx[1], 0)
+  assert.equal(directed(970).irisFx[1], .8)
+  for (let t = 0; t < 1350; t += 25) assert.deepEqual(auto(t).lip.slice(0, 3), directed(t).lip.slice(0, 3))
+})
+
+test('a listener looks up, waits for the challenge and releases eye contact on the reply clock', () => {
+  const reply = dialogue('赚没赚到你自己心里没数吗？', 2.6, { expression: 'smug', intensity: .8 })
+  const cue = { turn: 4, start: 0, replyStart: 800, line: dialogue(), reply, rate: 1, impact: 0, power: .6,
+    sight: [.88, -.3], addressed: true }
+  const at = (t, addressed = true) => perform({ ...cue, addressed }, 800 + t, 0, 0, 0, 1)
+  assert.ok(at(140).eye[2] > .3 && at(630).eye[2] < -.1)
+  assert.equal(at(690).irisFx[3], 0)
+  assert.ok(at(1500).irisFx[3] > .5 && at(1500).lip[3] < -.3)
+  assert.ok(at(1500, false).eye[2] > .32)
+  assert.equal(at(1500, false).irisFx[3], 0)
+  assert.equal(at(1500, false).lip[3], .09)
+  assert.equal(at(2500).irisFx[3], 0)
+  assert.equal(at(1500).lip[0], 0)
+})
+
+test('the same public boast gets different responses without changing seat or line', () => {
+  const cue = { turn: 4, start: 0, line: dialogue(), rate: 1, impact: 0, power: .6,
+    reply: dialogue('赚没赚到你自己心里没数吗？', 2.6, { expression: 'smug', intensity: .8 }) }
+  const react = key => perform(cue, 1480, 0, 0, 0, 1, createMotion(key))
+  assert.ok(react('openai').irisFx[3] > .5)
+  assert.ok(react('deepseek').lip[3] < -.65 && react('deepseek').cheekFx[0] > .5)
+  assert.ok(react('gemini').lip[3] > .75)
+  assert.ok(react('claude').eye[1] < 0 && react('claude').cheekFx[0] > .5)
+  assert.ok(react('grok').nuance[0] > .65)
+  for (const { key } of cast) assert.deepEqual(react(key), react(key))
+})
+
+test('a late accusation waits for the spoken name, including in a compressed replay', () => {
+  const speech = { seat: 'A', suspect: 'B', text: '先等等，还有个问题，小Gemini这句是在替谁说话？', expression: 'doubt' }
+  const names = { A: 'GPT', B: '小Gemini', C: 'Gemini' }
+  for (const budget of [4, 1.2]) {
+    const cue = councilCue({ turn: 2, players, seats: Object.keys(names) }, 'B', 0, speech, budget, names)
+    assert.ok(cue.impact > cue.reply.duration * .44)
+    assert.equal(pose(cue, 320).eye[3], 0)
+    assert.equal(pose(cue, 320).cheekFx[2], 0)
+    assert.ok(pose(cue, cue.impact * 1000 + 109).eye[3] > .99)
+  }
+})
+
 test('a slow-motion kill waits for the actual explosion on the board', () => {
   const state = { turn: 3, seats: ['A', 'B'], tanks: { A: { alive: false }, B: { alive: true } },
     events: [{ type: 'kill', seat: 'A', owner: 'B', tick: 40 }], motion: [[0, {}], [80, {}]] }
@@ -340,6 +417,21 @@ test('a timed face uses its own window and keeps the directed gaze', () => {
   const gaze = expression => sample(expression, 4, .5, 3000).eye.slice(1, 3)
   assert.deepEqual(gaze('bashful'), gaze('neutral'))
   assert.deepEqual(gaze('doubt'), gaze('neutral'))
+})
+
+test('autonomous beats follow the chosen face and gaze, never the keywords or an imagined listener', () => {
+  const state = { turn: 2, players, seats: ['A', 'B', 'C'], autonomous: true }
+  const line = { autonomous: true, seat: 'A', text: '哈哈哈，接招吧！', expression: 'doubt', look_at: 'C',
+    beats: [{ at: .6, expression: 'star', look_at: 'B' }] }
+  const frame = (s, speech, t) => pose(councilCue(state, s, 0, speech, 1.36), t)
+  const resumed = frame('A', line, 760)
+  assert.equal(resumed.cheekFx[1], 0)
+  assert.ok(resumed.irisFx[3] < frame('A', line, 560).irisFx[3] - .3)
+  assert.ok(frame('A', line, 1100).irisFx[0] > .9)
+  const alternate = { ...line, text: '先等等，再看看。' }
+  assert.deepEqual(resumed.gesture, frame('A', alternate, 760).gesture)
+  assert.deepEqual(resumed.eye, frame('A', alternate, 760).eye)
+  assert.deepEqual(frame('B', line, 760), frame('B', alternate, 760))
 })
 
 test('private data is silent and cannot change a night pose', () => {
