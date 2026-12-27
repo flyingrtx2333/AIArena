@@ -1,6 +1,40 @@
 // The URL determines the language. Only navigation initiated by the user
 // remembers a preference, so shared links stay reproducible.
 export const english = document.documentElement.lang === 'en'
+
+// This module runs on every page. Show a delayed, non-blocking signal while
+// waiting for the next document, including script-driven room and replay links.
+let routeTimer
+function routeDone() {
+  clearTimeout(routeTimer)
+  document.documentElement.removeAttribute('data-route-pending')
+}
+function routePending() {
+  routeDone()
+  routeTimer = setTimeout(() => {
+    document.documentElement.setAttribute('data-route-pending', '')
+    routeTimer = setTimeout(routeDone, 30000)
+  }, 180)
+}
+if (window.navigation) {
+  window.navigation.addEventListener('navigate', event => {
+    if (event.destination.sameDocument || event.downloadRequest != null ||
+        new URL(event.destination.url).origin !== location.origin) return
+    routePending()
+    event.signal.addEventListener('abort', routeDone, { once: true })
+  })
+} else {
+  window.addEventListener('click', event => {
+    const link = event.target.closest('a[href]')
+    if (!link || link.target || link.hasAttribute('download') || event.defaultPrevented ||
+        event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+    if (link.origin === location.origin && (link.pathname !== location.pathname || link.search !== location.search))
+      routePending()
+  })
+}
+window.addEventListener('pagehide', routeDone)
+window.addEventListener('pageshow', routeDone)
+
 const resource = document.getElementById('arena-copy')
 const messages = english && resource
   ? await fetch(resource.href).then(response => response.json()).catch(() => ({}))

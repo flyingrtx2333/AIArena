@@ -7,6 +7,26 @@ const byId = id => document.getElementById(id)
 const modelLogoSvg = label => brandSvg(matchModelBrand(label), 'model-logo')
 let summary
 
+// The list can be ready well before its images. Keep the same image box on
+// cache hits, slow downloads and missing covers, without delaying the links.
+export function revealCovers(container) {
+  for (const img of container.querySelectorAll('img')) {
+    function settle() {
+      img.onload = img.onerror = null
+      img.classList.remove('cover-pending')
+      if (!img.naturalWidth) {
+        img.classList.add('cover-missing')
+        img.src = '/mark.svg'
+      }
+    }
+    if (img.complete) settle()
+    else {
+      img.classList.add('cover-pending')
+      img.onload = img.onerror = settle
+    }
+  }
+}
+
 export async function loadSummary() {
   const response = await fetch('/api/hub/summary', { cache: 'no-store', signal: AbortSignal.timeout(15000) })
   if (!response.ok) throw Error('竞技场加载失败')
@@ -188,6 +208,7 @@ for (const dialog of document.querySelectorAll('dialog')) {
 export function mountNavigation(data, updateMotion = () => {}) {
   summary = data
   updateModelPill()
+  byId('account').removeAttribute('aria-busy')
   account(summary)
   const ranking = byId('btn-leaderboard')
   ranking.disabled = false
@@ -216,6 +237,7 @@ export function startNavigation() {
     mountNavigation(data)
     return data
   }).catch(() => {
+    byId('account').removeAttribute('aria-busy')
     const retry = byId('btn-leaderboard')
     retry.disabled = false
     retry.setAttribute('aria-label', t('重新加载'))

@@ -154,6 +154,24 @@ body {
   width: 100%;
   height: 100%;
 }
+#visual:not([aria-busy]) #scene-loading { display: none }
+#visual[aria-busy] #hero-canvas[data-scene] { opacity: .55 }
+#hero-title[aria-busy] {
+  color: transparent;
+  width: min(5em, 36vw);
+  overflow: hidden;
+  white-space: nowrap;
+  background: #ffffff14;
+  border-radius: 6px;
+}
+@media (scripting: enabled) {
+  /* With no server-rendered replays the gallery still needs its space before JS. */
+  #gallery[hidden]:has(#highlights[aria-busy]) { display: grid !important }
+}
+@media (scripting: none) {
+  #scene-loading { display: none }
+  #hero-title[aria-busy] { color: inherit; background: none }
+}
 
 #hub-hero {
   position: relative;
@@ -428,7 +446,7 @@ body {
   color: #c5c5cf;
 }
 #game-filter option { background: #101013 }
-#recent[aria-busy=true] {
+#recent[aria-busy=true], #gallery[hidden] #recent:empty {
   --placeholder: linear-gradient(transparent calc(50% - 6px), #ffffff10 0 calc(50% + 6px), transparent 0);
   height: calc(var(--row-height) * 5);
   background:
@@ -438,7 +456,7 @@ body {
     linear-gradient(transparent calc(100% - 1px), #ffffff1b 0) 0 0 / 100% var(--row-height);
 }
 @media (prefers-reduced-motion: no-preference) {
-  #recent[aria-busy=true], #tele-state:empty, #hub-dock:has(#selection:only-child)::before {
+  #recent[aria-busy=true], #gallery[hidden] #recent:empty, #hero-title[aria-busy], #tele-state:empty, #hub-dock:has(#selection:only-child)::before {
     animation: ar-pulse .85s ease-in-out infinite alternate;
   }
 }
@@ -517,7 +535,8 @@ body {
 .cover img {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
+  object-fit: cover;
   transition: transform .32s ease;
 }
 .episode:hover img { transform: scale(1.045) }
@@ -583,7 +602,7 @@ body {
   .pair { gap: 11px }
 }
 @media (max-width: 680px) {
-  #recent[aria-busy=true] { --row-height: 78px }
+  #recent[aria-busy=true], #gallery[hidden] #recent:empty { --row-height: 78px }
   .hub-stage { height: clamp(375px, 50svh, 620px) }
   .gallery { padding-top: 12px }
   #episodes { grid-template-columns: 1fr }

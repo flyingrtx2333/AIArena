@@ -8,6 +8,7 @@
     <link rel="icon" href="/mark.svg" />
     <title>AI Arena · 智核竞技场</title>
     <link rel="stylesheet" href="/shared/arena.css" />
+    <link rel="stylesheet" href="/shared/game-loading.css" />
     <link rel="stylesheet" href="/hub.css" />
     <!--navigation-styles-->
   </head>
@@ -19,12 +20,13 @@
           <div id="selection" hidden></div>
         </nav>
       </div>
-      <div id="visual" aria-hidden="true">
-        <canvas id="hero-canvas"></canvas>
+      <div id="visual" aria-busy="true">
+        <canvas id="hero-canvas" aria-hidden="true"></canvas>
+        <div id="scene-loading" role="status" aria-label="加载中"><a href="">重新加载</a></div>
       </div>
       <main id="hub-hero">
         <div id="details" aria-live="polite" aria-atomic="true">
-          <h1 id="hero-title">智核竞技场</h1>
+          <h1 id="hero-title" aria-busy="true">智核竞技场</h1>
           <div class="telemetry">
             <span id="tele-state"></span><span id="tele-players"></span><span id="tele-matches"></span>
             <span id="tele-leader-wrap" hidden>榜首 <span id="tele-leader"></span></span>

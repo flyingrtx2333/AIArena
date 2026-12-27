@@ -1,3 +1,19 @@
+html[data-route-pending]::after {
+  content: '';
+  position: fixed;
+  z-index: 10001;
+  inset: 0 0 auto;
+  height: 3px;
+  pointer-events: none;
+  background: #72d9ff;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-route-pending]::after {
+    background: linear-gradient(90deg, transparent, #72d9ff 40%, white 55%, transparent) no-repeat center / 55% 100%;
+    animation: arena-route 1.15s ease-in-out infinite;
+  }
+}
+@keyframes arena-route { from { background-position-x: -125% } to { background-position-x: 225% } }
 #arena-locale {
   display: inline-flex;
   flex: 0 0 32px;

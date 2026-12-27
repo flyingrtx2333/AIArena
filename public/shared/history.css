@@ -104,6 +104,37 @@ h1 {
 .empty strong { display: block; font-weight: 500; margin-bottom: 12px; }
 .empty a, .pager a:hover { color: var(--tint); }
 #results[aria-busy] .columns { opacity: .7; }
+.search-pending .columns [role=status] {
+  color: transparent;
+  background: linear-gradient(#ffffff21 0 0) left center / 42px 10px no-repeat;
+}
+.search-pending :is(.record, .empty, .pager) {
+  pointer-events: none;
+  visibility: hidden;
+}
+.search-pending :is(.record, .empty) { position: relative }
+.search-pending :is(.record, .empty)::before {
+  content: '';
+  visibility: visible;
+  position: absolute;
+  inset: 0;
+  --bar: linear-gradient(#ffffff18 0 0);
+  background:
+    var(--bar) left center / 11% 11px,
+    var(--bar) 28% center / 32% 11px,
+    var(--bar) 76% center / 6% 10px,
+    var(--bar) 89% center / 8% 10px,
+    var(--bar) right center / 6% 20px;
+  background-repeat: no-repeat;
+  box-shadow: 0 1px var(--history-line);
+}
+.search-pending .empty::before {
+  bottom: auto;
+  height: 76px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .search-pending :is(.record, .empty)::before { animation: ar-pulse .85s ease-in-out infinite alternate }
+}
 @media (hover:hover) {
   .record:hover { background-color: #ffffff08; }
   .record:hover .watch { background: #fff; color: #070709; }
@@ -118,6 +149,16 @@ h1 {
   .filters { gap: 20px; }
 }
 @media (max-width: 820px) {
+  .search-pending .empty::before { height: 130px }
+  .search-pending :is(.record, .empty)::before {
+    background:
+      var(--bar) left 18% / 31% 10px,
+      var(--bar) right 18% / 18% 10px,
+      var(--bar) left 48% / 57% 13px,
+      var(--bar) left 80% / 14% 9px,
+      var(--bar) right 80% / 17% 20px;
+    background-repeat: no-repeat;
+  }
   .columns > :not(:first-child) { display: none; }
   .columns { height: 43px; }
   .record {

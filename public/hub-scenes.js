@@ -10,6 +10,7 @@ const lazy = {
 }
 
 export function createShowcase(canvas) {
+  const visual = canvas.parentElement
   const ctx = canvas.getContext('2d', { alpha: false })
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
   const scenes = { starorbit: starMap, tetris: blockDuel, mafia: council }
@@ -75,6 +76,7 @@ export function createShowcase(canvas) {
     ctx.save()
     render(reduced.matches ? 0 : time, x, y)
     ctx.restore()
+    if (visual.hasAttribute('aria-busy')) visual.removeAttribute('aria-busy')
     if (outgoing) {
       transition += dt / 0.48
       if (transition >= 1) outgoing = null
@@ -98,10 +100,12 @@ export function createShowcase(canvas) {
       if (selected && sceneKey(selected) === key) prepare()
     }).catch(() => {
       // Keep the previous frame and allow the next selection to retry.
+      if (selected && sceneKey(selected) === key) visual.removeAttribute('aria-busy')
     }).finally(() => pending.delete(key))
   }
 
   function select(id) {
+    if (!scenes[sceneKey(id)]) visual.setAttribute('aria-busy', 'true')
     preload(id)
     if (selected === id) return
     if (selected && !reduced.matches) {

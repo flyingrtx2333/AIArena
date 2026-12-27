@@ -1,50 +1,67 @@
-/* Reserve the actual stage. Never cover navigation, dialogs or transport. */
-#game-loading {
+/* Static HTML covers the module graph, including a cold or interrupted download. */
+:is(#game-loading, #scene-loading) {
+  --ring: #78e1ff;
+  --track: #b7dcff32;
   position: absolute;
   z-index: 12;
   inset: 0;
   margin: auto;
-  width: max-content;
-  height: max-content;
-  max-width: 95%;
+  width: 44px;
+  height: 44px;
+  color: #f3f7ff;
+  text-shadow: 0 1px 6px #030818e6;
+  font: 500 12px/18px system-ui, sans-serif;
+  letter-spacing: .04em;
   white-space: nowrap;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 15px;
-  border: 1px solid #dbeaff30;
-  border-radius: 999px;
-  background: #0c1629eb;
-  box-shadow: 0 5px 18px #02091c29;
-  color: #edf4ff;
-  font: 500 13px/20px system-ui, sans-serif;
-  letter-spacing: .03em;
-  pointer-events: auto;
+  pointer-events: none;
 }
-#game-loading:not(.failed)::before {
+:is(#game-loading:not(.failed), #scene-loading)::before,
+:is(#game-loading:not(.failed), #scene-loading)::after {
   content: '';
-  width: 14px;
-  height: 14px;
-  border: 2px solid #d5ebff45;
-  border-top-color: #a4e4ff;
-  border-right-color: #a4e4ff;
+  position: absolute;
+  inset: 0;
   border-radius: 50%;
 }
-#game-loading a {
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  line-height: 20px;
-  height: 20px;
-  color: #9ce4ff;
+:is(#game-loading:not(.failed), #scene-loading)::before {
+  inset: 5px;
+  background: #090c14 url(/mark.svg) center / 72% no-repeat;
+  box-shadow: 0 3px 16px #04091840;
+}
+:is(#game-loading:not(.failed), #scene-loading)::after {
+  border: 2px solid var(--track);
+  border-top-color: var(--ring);
+  border-right-color: var(--ring);
+}
+#game-loading:not(.failed) { translate: 0 -12px }
+#game-loading:not(.failed) span, #game-loading:not(.failed) a, #scene-loading a {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 50%;
+  translate: -50% 0;
+}
+#game-loading.failed {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: fit-content;
+  width: fit-content;
+  border: 1px solid #b7dcff26;
+  background: #0c1629ed;
+  border-radius: 12px;
+  padding: 8px 14px;
+}
+#game-loading a, #scene-loading a {
+  color: #91e3ff;
   text-decoration: underline;
   text-underline-offset: 3px;
+  pointer-events: auto;
 }
-#game-loading:not(.failed) a { animation: game-retry 12s step-end forwards; }
-@keyframes game-retry {
-  from { visibility: hidden; width: 0; margin-left: -10px; overflow: hidden; }
-  to { visibility: visible; width: auto; margin-left: 0; }
+#game-loading:not(.failed) a, #scene-loading a {
+  top: calc(100% + 32px);
+  animation: game-retry 12s step-end forwards;
 }
+#scene-loading a { top: calc(100% + 9px) }
+@keyframes game-retry { from { visibility: hidden } to { visibility: visible } }
 #game-buffering {
   position: fixed;
   z-index: 100;
@@ -53,32 +70,125 @@
   background: linear-gradient(90deg, transparent, #67dfff, #fff, #67dfff, transparent) no-repeat center/50% 100%;
   pointer-events: none;
 }
-.arena-stage #game-loading { background: #ffffffed; color: #284065; border-color: #68789930; box-shadow: 0 4px 14px #21345812; }
-.arena-stage #game-loading:not(.failed)::before { border-color: #c9d7ee; border-top-color: #3867dc; border-right-color: #3867dc; }
-.arena-stage #game-loading a { color: #315dc6; }
+
+.arena-stage #game-loading:not(.failed), #island #game-loading:not(.failed) {
+  --ring: #265bbb;
+  --track: #00345f20;
+  color: #15335e;
+  text-shadow: none;
+}
+#island #game-loading:not(.failed) { --ring: #fff; color: #073147 }
+:is(.arena-stage, #island) #game-loading:not(.failed) a { color: inherit }
+:is(#council-stage, #map) #game-loading { --ring: #f7cd87; --track: #dbbd8933 }
+#scene #game-loading { --ring: #ffda63 }
 #new-modal #setup-error[role=alert] { padding: 0 20px 10px; color: #d14945; font-size: 13px; }
-body:has(#game-loading) :is(.table-core, #console, #phase-pill, #headline, #btn-godview, footer > *) { visibility: hidden; }
-body:has(#game-loading) :is(#players, #feed-list, #insights #rail-list):empty::before {
+body:has(#game-loading) :is(.table-core, #console, #phase-pill, #headline, #btn-godview, #queue, footer:has(#scrub, #seek) > *) { visibility: hidden; }
+
+/* Keep the controls' own layout boxes. Never paint over a modal's footer. */
+body:has(#game-loading:not(.failed)) {
+  --ghost: #d8e6ff1f;
+  --ghost-faint: #d8e6ff10;
+}
+body:has(#game-loading:not(.failed)) :is(#round-no, #format:empty, footer) {
+  --bone: linear-gradient(var(--ghost) 0 0);
+  --soft-bone: linear-gradient(var(--ghost-faint) 0 0);
+}
+body:has(#game-loading:not(.failed)) :is(#round-no, #format:empty) {
+  color: transparent;
+  background: var(--bone) center / 100% 12px no-repeat;
+  min-width: 6em;
+}
+body:has(#game-loading:not(.failed)) footer:has(#scrub, #seek) {
+  background-image: var(--bone), var(--soft-bone), radial-gradient(circle, var(--ghost) 14px, transparent 15px), var(--bone);
+  background-repeat: no-repeat;
+  background-position: 4% center, 25% center, center, 96% center;
+  background-size: min(16%, 84px) 11px, min(12%, 52px) 10px, 32px 32px, min(18%, 78px) 10px;
+}
+body:has(#game-loading:not(.failed)) :is(#players, #feed-list, #insights #rail-list, #nations, #ledger #log, #annals #news):empty::before,
+#sea:has(#game-loading:not(.failed)) #players:empty::after {
   content: '';
   display: block;
-  height: 160px;
-  max-height: 25vh;
-  margin: 8px 12px;
-  background:
-    radial-gradient(circle at 16px 50%, #ffffff19 14px, transparent 15px),
-    linear-gradient(transparent 15px, #ffffff19 15px 24px, transparent 24px) 42px 0;
-  background-size: 100% 40px, 42% 40px;
+  flex: 1;
+  width: calc(100% - 24px);
+  height: 208px;
+  max-height: 26vh;
+  margin: 4px 12px;
+  /* Repeat avatars, names and secondary lines without adding DOM rows. */
+  background-image: radial-gradient(circle at 16px center, var(--ghost) 14px, transparent 15px),
+    linear-gradient(transparent 13px, var(--ghost) 13px 23px, transparent 23px),
+    linear-gradient(transparent 31px, var(--ghost-faint) 31px 38px, transparent 38px);
+  background-size: 100% 52px, 48% 52px, 31% 52px;
+  background-position: 0 0, 43px 0, 43px 0;
   background-repeat: repeat-y;
 }
+body:has(#game-loading:not(.failed)) :is(#ledger #log, #annals #news):empty::before {
+  background-position: 0 0;
+  background-size: 0 0, 82% 52px, 56% 52px;
+}
+@media (min-width: 921px) {
+  #sea:has(#game-loading:not(.failed)) #players:empty::after { display: none }
+}
+@media (max-width: 920px) {
+  #sea:has(#game-loading) aside { --ghost: #30497420; --ghost-faint: #30497410 }
+  #sea:has(#game-loading:not(.failed)) #rank #players:empty::before,
+  #sea:has(#game-loading:not(.failed)) #players:empty::after { height: 104px }
+}
+.arena-shell:has(#game-loading:not(.failed)) {
+  --ghost: #19396820;
+  --ghost-faint: #19396812;
+}
+.mini:has(#game-loading:not(.failed)) .rail-list:empty::before,
+.mini:has(#game-loading:not(.failed)) .rail-list:empty::after {
+  content: '';
+  align-self: center;
+  height: min(100%, 250px);
+  background:
+    radial-gradient(circle, var(--ghost) 48%, transparent 49%) center 22% / 100px 100px no-repeat,
+    linear-gradient(var(--ghost) 0 0) center 68% / 55% 12px no-repeat,
+    linear-gradient(var(--ghost-faint) 0 0) center 80% / 38% 9px no-repeat;
+}
+.mini .arena-stage:has(#game-loading:not(.failed))::before {
+  content: '';
+  position: absolute;
+  inset: 6% 1%;
+  border-radius: 14px;
+  border: 1px solid #1939680d;
+  background: linear-gradient(#19396808 1px, transparent 1px) center / 100% 36px,
+    linear-gradient(90deg, #19396808 1px, transparent 1px) center / 36px 100%, #ffffff30;
+}
+#island main:has(#game-loading:not(.failed)), #sea #table:has(#game-loading:not(.failed)) {
+  background-image: radial-gradient(ellipse, #fff1, #07406b22 65%, #06466c38);
+}
+
+/* A pair of empty playfields, sized from the stage rather than the viewport. */
+#field:has(> #game-loading:not(.failed) + #tetris-canvas) { container-type: size }
+#field:has(> #game-loading:not(.failed) + #tetris-canvas)::before,
+#field:has(> #game-loading:not(.failed) + #tetris-canvas)::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  right: 57%;
+  translate: 0 -50%;
+  width: min(39cqh, 38cqw);
+  aspect-ratio: 1 / 2;
+  border: 1px solid #88ddf533;
+  background: linear-gradient(#80e7ff09 1px, transparent 1px) 0 0 / 100% 5%,
+    linear-gradient(90deg, #80e7ff09 1px, transparent 1px) 0 0 / 10% 100%, #80e7ff07;
+  pointer-events: none;
+}
+#field:has(> #game-loading:not(.failed) + #tetris-canvas)::after { right: auto; left: 57%; filter: hue-rotate(158deg) }
 #new-modal .primary[aria-busy=true] { --spinner-color: #20344b; }
 @keyframes game-arrive { from { opacity: 0; } to { opacity: 1; } }
 @keyframes game-pulse { from { opacity: .45; } to { opacity: 1; } }
 @keyframes game-rotate { to { transform: rotate(1turn); } }
 @keyframes game-track { from { background-position-x: -100%; } to { background-position-x: 200%; } }
 @media (prefers-reduced-motion: no-preference) {
-  #game-loading:not(.failed) { animation: game-arrive .14s .1s both; }
-  body:has(#game-loading) :is(#players, #feed-list, #insights #rail-list):empty::before { animation: game-pulse 1s infinite alternate; }
-  #game-loading::before { animation: game-rotate .8s linear infinite; }
+  #game-loading:not(.failed), #visual[aria-busy] #scene-loading { animation: game-arrive .12s .15s both; }
+  body:has(#game-loading:not(.failed)) :is(#players, #feed-list, #insights #rail-list, #nations, #ledger #log, #annals #news, .mini .rail-list):empty::before,
+  #sea:has(#game-loading:not(.failed)) #players:empty::after,
+  .mini:has(#game-loading:not(.failed)) .rail-list:empty::after { animation: game-pulse 1s infinite alternate; }
+  :is(#game-loading:not(.failed), #scene-loading)::after { animation: game-rotate .85s linear infinite; }
   #game-buffering { animation: game-track 1.2s linear infinite; }
 }
 

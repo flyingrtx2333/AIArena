@@ -67,6 +67,7 @@ function selectGame(index, animate = true) {
   })
   alignSelection(animate)
   byId('hero-title').textContent = g.title
+  byId('hero-title').removeAttribute('aria-busy')
   byId('tele-state').textContent = locked ? '即将推出' : demo ? '本地演示' : play ? '可试玩' : live.running ? '对战进行中'
     : archived ? (archived.id < 0 ? '真人局回放' : `最新完赛 #${archived.id}`) : summary.spectator ? '暂无比赛' : '已就绪'
   byId('tele-players').textContent = g.players
@@ -184,6 +185,14 @@ function activate(game) {
   selectGame(Math.max(0, summary.catalog.findIndex(g => g.id === game)), false)
 }
 async function load() {
+  byId('account').setAttribute('aria-busy', 'true')
+  if (failed) {
+    dock.hidden = false
+    byId('tele-state').textContent = ''
+    byId('visual').setAttribute('aria-busy', 'true')
+    byId('hero-title').setAttribute('aria-busy', 'true')
+    byId('highlights').setAttribute('aria-busy', 'true')
+  }
   if (!summary.preview) launch.disabled = true
   try {
     const data = await loadSummary()
@@ -203,6 +212,7 @@ async function load() {
     summary = data
     activate(selected)
   } catch {
+    byId('account').removeAttribute('aria-busy')
     if (summary.preview) {
       byId('tele-state').textContent = t('未连接')
       if (!summary.recent) {
@@ -213,6 +223,11 @@ async function load() {
       return
     }
     failed = true
+    dock.hidden = true
+    byId('tele-state').textContent = t('未连接')
+    byId('visual').removeAttribute('aria-busy')
+    byId('hero-title').removeAttribute('aria-busy')
+    byId('highlights').removeAttribute('aria-busy')
     byId('hero-title').textContent = '竞技场加载失败'
     byId('model-count-pill').textContent = '未连接'
     launch.querySelector('span').textContent = '重新加载'

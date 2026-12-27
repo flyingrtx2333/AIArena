@@ -50,7 +50,9 @@ let pending, timer
 function cancel() {
   clearTimeout(timer)
   pending?.abort()
-  document.getElementById('results').removeAttribute('aria-busy')
+  const results = document.getElementById('results')
+  results.removeAttribute('aria-busy')
+  results.classList.remove('search-pending')
   submit.removeAttribute('aria-busy')
 }
 function urlForSearch() {
@@ -68,6 +70,11 @@ async function refresh() {
   const list = document.getElementById('results')
   list.setAttribute('aria-busy', 'true')
   submit.setAttribute('aria-busy', 'true')
+  // Short searches finish with only the button spinner. Preserve the previous
+  // row heights on longer waits, including when the user changes the query.
+  const placeholder = setTimeout(() => {
+    if (!request.signal.aborted) list.classList.add('search-pending')
+  }, 180)
   try {
     const response = await fetch(url, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]) })
     if (!response.ok) throw Error(response.status)
@@ -81,10 +88,12 @@ async function refresh() {
   } catch (error) {
     if (!request.signal.aborted) {
       list.removeAttribute('aria-busy')
+      list.classList.remove('search-pending')
       // A normal submission still works if the live search request failed.
       form.submit()
     }
   } finally {
+    clearTimeout(placeholder)
     if (pending === request) {
       pending = null
       submit.removeAttribute('aria-busy')

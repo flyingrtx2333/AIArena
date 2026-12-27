@@ -65,6 +65,18 @@ dialog button, .hub-top button, .hub-search button {
 }
 body > .hub-top { box-shadow: 0 1px #ffffff1a }
 .hub-brand { width: clamp(128px, 10vw, 147px); height: auto; display: block }
+.cover-pending {
+  background: linear-gradient(105deg, #191b22 30%, #262933 50%, #191b22 70%) 0 0 / 250% 100%;
+}
+#room-games img.cover-missing, .episode .cover img.cover-missing {
+  object-fit: contain;
+  padding: 6%;
+  background: #101118;
+}
+@keyframes cover-light { from { background-position-x: 100% } to { background-position-x: 0 } }
+@media (prefers-reduced-motion: no-preference) {
+  .cover-pending { animation: cover-light 1.5s ease-in-out infinite }
+}
 .hub-home { min-height: 44px }
 .hub-top svg, .hub-search svg {
   width: 18px;
@@ -76,6 +88,23 @@ body > .hub-top { box-shadow: 0 1px #ffffff1a }
   stroke-linecap: round;
 }
 .hub-nav #account[hidden] { display: flex !important; visibility: hidden }
+.hub-nav #account[hidden][aria-busy]::after {
+  visibility: visible;
+  height: 24px;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(circle at 12px center, #ffffff21 11px, transparent 12px),
+    linear-gradient(#ffffff18 0 0) right center / calc(100% - 32px) 10px no-repeat;
+  animation: none;
+}
+@media (max-width: 520px) {
+  .hub-nav #account[hidden][aria-busy]::after { width: 24px; background: #ffffff1a; border-radius: 50%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hub-nav #account[hidden][aria-busy]::after { animation: ar-pulse .85s ease-in-out infinite alternate; }
+}
 .hub-nav { gap: clamp(16px, 2.1vw, 36px) }
 .hub-nav > a, .hub-top button {
   position: relative;

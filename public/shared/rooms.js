@@ -1,4 +1,4 @@
-import { startNavigation } from './navigation.js'
+import { revealCovers, startNavigation } from './navigation.js'
 import { english, localPath, t } from './locale.js'
 import { games as icons } from './game-icons.js'
 import { escHtml as esc } from './providers-modal.js'
@@ -104,6 +104,7 @@ function render(index) {
       ? `<a data-game="${game}" href="${existing ? roomPath(existing) : playPath(game)}">${body}</a>`
       : `<button data-game="${game}" aria-haspopup="dialog" disabled>${body}</button>`
   }).join('')
+  revealCovers($('room-games'))
   $('hall-create').querySelector('.room-loading').remove()
   $('hall-create').removeAttribute('aria-busy')
 }

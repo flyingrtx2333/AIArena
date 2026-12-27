@@ -3,6 +3,7 @@ import { english, localPath, t } from './shared/locale.js'
 import { escHtml } from './shared/providers-modal.js'
 import { brandSvg, matchModelBrand } from './logos.js'
 import { replayLink } from './shared/replay.js'
+import { revealCovers } from './shared/navigation.js'
 
 const byId = id => document.getElementById(id)
 const titles = new Map()
@@ -107,6 +108,7 @@ function movies(films) {
     byId('episodes').append(button)
     byId('highlights').hidden = false
   }
+  revealCovers(byId('episodes'))
   if (!first) return
   modal.addEventListener('close', () => {
     video.ontimeupdate = null

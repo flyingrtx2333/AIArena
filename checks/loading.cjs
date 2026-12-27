@@ -7,7 +7,85 @@ function hold() {
   return { wait, release }
 }
 
+async function checkPublicPages(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' })
+  page.setDefaultTimeout(6000)
+  const script = hold(), document = hold(), search = hold(), cover = hold(), scene = hold()
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  try {
+    await page.route('**/hub.js', async r => { await script.wait; await r.continue() })
+    await page.goto(origin + '/', { waitUntil: 'commit' })
+    await page.waitForSelector('#scene-loading')
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('#scene-loading'), '::after').animationName !== 'none')
+    const title = page.locator('#hero-title')
+    const initial = await title.boundingBox()
+    assert.ok(initial.height < 36)
+    assert.ok(await page.isVisible('#highlights .film-skeleton'))
+    script.release()
+    await page.waitForSelector('#visual:not([aria-busy])')
+    await page.waitForSelector('#btn-leaderboard:enabled')
+    assert.ok(await page.isHidden('#scene-loading'))
+    assert.equal((await title.boundingBox()).height, initial.height)
+    await page.route('**/games/tycoon/showcase.js', async r => { await scene.wait; await r.continue() })
+    await page.click('[data-game=tycoon].dock-card')
+    await page.waitForSelector('#scene-loading')
+    await page.click('[data-game=tetris].dock-card')
+    await page.waitForSelector('#scene-loading', { state: 'hidden' })
+    scene.release()
+    await page.route('**/history', async r => { await document.wait; await r.continue() })
+    // Playwright's locators wait for a pending navigation to finish. Inspect
+    // the outgoing document from its own task before releasing the response.
+    const progress = await page.evaluate(async () => {
+      document.querySelector('.history-link').click()
+      await new Promise(resolve => setTimeout(resolve, 350))
+      return getComputedStyle(document.documentElement, '::after').animationName
+    })
+    assert.equal(progress, 'arena-route')
+    document.release()
+    await page.waitForURL('**/history')
+    assert.equal(await page.locator('html[data-route-pending]').count(), 0)
+    await page.route('**/history?q=slow', async r => { await search.wait; await r.continue().catch(() => {}) })
+    await page.fill('#search', 'slow')
+    await page.waitForSelector('#results.search-pending[aria-busy]')
+    await page.fill('#search', 'latest')
+    await page.waitForURL('**/history?q=latest')
+    search.release()
+    assert.equal(await page.locator('.search-pending, #results[aria-busy], .hub-search [aria-busy]').count(), 0)
+    assert.equal(await page.inputValue('#search'), 'latest')
+    await page.route('**/shared/room-mafia.webp', async r => { await cover.wait; await r.continue() })
+    await page.route('**/shared/room-junqi.webp', r => r.fulfill({ status: 404 }))
+    await page.goto(origin + '/rooms#lobby', { waitUntil: 'domcontentloaded' })
+    const img = page.locator('#room-games [data-game=mafia] img')
+    await page.waitForSelector('#room-games .cover-pending')
+    await page.waitForSelector('#room-games .cover-missing')
+    const before = await img.boundingBox()
+    cover.release()
+    await page.waitForSelector('#room-games .cover-pending', { state: 'detached' })
+    assert.deepEqual(await img.boundingBox(), before)
+    // Without a server preview, a failed catalog request must leave a usable retry.
+    await page.route(origin + '/', async route => {
+      const response = await route.fetch()
+      await route.fulfill({ response, body: (await response.text()).replace('id="arena-public"', 'id="no-preview"') })
+    })
+    await page.route('**/api/hub/summary', route => route.fulfill({ status: 503 }), { times: 1 })
+    await page.goto(origin + '/')
+    await page.waitForSelector('#btn-launch:enabled')
+    assert.ok(await page.isHidden('#scene-loading'))
+    assert.ok(await page.isHidden('#hub-dock'))
+    assert.ok(await page.isHidden('.film-skeleton'))
+    await page.click('#btn-launch')
+    await page.waitForSelector('#hub-dock .active')
+    await page.waitForSelector('#visual:not([aria-busy])')
+    assert.deepEqual(errors, [])
+  } finally {
+    for (const gate of [script, document, search, cover, scene]) gate.release()
+    await page.close()
+  }
+}
+
 module.exports = async function checkLoading(browser, origin) {
+  await checkPublicPages(browser, origin)
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(6000)
   const errors = []
@@ -121,6 +199,7 @@ module.exports.games = async function checkGames(context, origin) {
     page.setDefaultTimeout(10000)
     try {
       // Some games run entirely on the client, before any status API.
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
       const initial = id === 'strike' ? /\/games\/strike\/game\.js/ : /\/api\/.*\bstatus\b/
       await page.route(initial, async route => { await gate.wait; await route.continue() })
       await page.route(/\/api\/.*\/calls\?/, async route => { await records.wait; await route.continue() })
@@ -129,6 +208,12 @@ module.exports.games = async function checkGames(context, origin) {
       await entered
       const stage = page.locator('#game-loading')
       await stage.waitFor({ state: 'visible' })
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('#game-loading'), '::after').animationName !== 'none')
+      const spinner = () => stage.evaluate(n => getComputedStyle(n, '::after').animationName)
+      assert.equal(await spinner(), 'game-rotate', id)
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      assert.equal(await spinner(), 'none', id)
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
       for (const [width, height] of [[1280, 800], [390, 844]]) {
         await page.setViewportSize({ width, height })
         const rect = await stage.boundingBox()
