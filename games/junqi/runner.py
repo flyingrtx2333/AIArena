@@ -224,7 +224,13 @@ class JunqiManager(ArcadeManager):
                     data["deployment"] = deployment.progress(
                         ready, failed, data["streams"]
                     )
-            data["efforts"] = {s: ai.effort_for(m) for s, m in models.items()}
+            retrying = data.get("deployment", {}).get("retrying", ())
+            data["efforts"] = {
+                s: ai.effort_for(m, deployment.settings_for(m, correction=s in retrying))
+                if "deployment" in data and m != "local"
+                else ai.effort_for(m)
+                for s, m in models.items()
+            }
         if data["streams"]:
             speak = dialogue(models)
             for seat, stream in data["streams"].items():

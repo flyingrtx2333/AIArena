@@ -103,33 +103,51 @@ def parse(response, *, correction=False):
     return pieces
 
 
+def settings_for(model, *, correction=False):
+    platform, name = model.split("|", 1)
+    opts = connections.settings(platform, name)
+    # WorkBuddy HY can use the whole completion on reasoning even when
+    # asked for a single digit. Keep the user's explicit preferences intact.
+    route, _, family = name.partition(":")
+    if (
+        platform == "flyingrtx"
+        and opts["mode"] == "auto"
+        and opts.get("effort", "low") == "low"
+        and (correction or (route.startswith("workbuddy_") and family == "hy4.1-flash"))
+    ):
+        return dict(opts, mode="off")
+    return opts
+
+
 def prompts(seat, models, first, *, correction=False):
+    order = g.SEATS[g.SEATS.index(first) :] + g.SEATS[: g.SEATS.index(first)]
     if correction:
+        # The referee already validated all four layouts. Don't invite a
+        # second square-by-square reconstruction on the recovery request.
         options = "\n".join(
-            f"{i} {name} {code} {hint}"
-            for i, (name, (code, hint)) in enumerate(OPENINGS.items(), 1)
+            f"{i} {name}：{hint}"
+            for i, (name, (_, hint)) in enumerate(OPENINGS.items(), 1)
         )
         return [
             {
                 "role": "system",
-                "content": "四国暗棋，四军同时秘密布阵。上次未收到合法阵型。只回一个数字1至4，不换位，不解释。",
+                "content": "四国暗棋，四军同时秘密布阵。四套阵型均合法，按先后手选择。只回一个数字1至4，不换位，不解释。",
             },
             {
                 "role": "user",
-                "content": f"你是{g.NAMES[seat]}军，{g.NAMES[first]}军先行。\n{options}",
+                "content": f"你是{g.NAMES[seat]}军，行动顺序{'→'.join(g.NAMES[s] for s in order)}。\n{options}",
             },
         ]
     speak = dialogue(models)
     ally = next(s for s in g.team(seat) if s != seat)
     lineup = "，".join(f"{g.NAMES[s]}军是{speak(s)}" for s in g.SEATS)
     idx = g.SEATS.index(seat)
-    order = g.SEATS[g.SEATS.index(first) :] + g.SEATS[: g.SEATS.index(first)]
     platform = models.get(seat, "").partition("|")[0]
     names_only = connections.is_lan(platform) or platform == "gemini"
     formation = "只填方案名，不抄棋子编码" if names_only else "写方案名或完整六排编码"
     system = (
         "你指挥四国暗棋一军，和对家协同淘汰左右两敌。四军同时秘密布阵，无法看到他人阵型。"
-        "先比较至少两种阵型及其镜像，依据出手次序，左右翼最早受击方向和敌人潜在突入线路决定阵型。"
+        "候选原阵和镜像均已校验，无需逐格复算。按先后手判断哪翼先受压，选好接应与反击路线即可。"
         "从己方视角，首排左右角能与相邻敌军直接交锋，首排中点通往中央铁路，工兵能沿铁路转弯。"
         "司令阵亡会亮旗，军长次强，炸弹同灭，工兵能排雷。部署时检查第一轮若一翼失守谁能反击，"
         "主力背后安排炸弹或接应，留出行营调度点和工兵出口。避免大子、工兵、炸弹困在大本营。"
@@ -137,15 +155,15 @@ def prompts(seat, models, first, *, correction=False):
         f"只输出一个 JSON 对象。formation {formation}，mirror 为是否左右镜像的布尔值，"
         "镜像由裁判自动完成，切勿手工重复镜像。swaps 默认填 []，仅有明确战术目的才填镜像后的局部交换格号对，"
         "每对都必须避开行营7、9、13、17、19。不要随意调动旗或地雷。"
-        "mines 和 force 分别是公开布雷意图、主力配合，各不超32字，不报格号和旗位。"
+        "必填plan，私下写首手、接应和变招条件，最多180字。必填mines和force，分别公开概述布雷意图、主力配合，各不超32字，不报格号和旗位。"
         'mind 是私有数组，严格按["性格 自定棋风和说话习惯","承诺 自定开局配合"]填写，保留性格、承诺两键和空格，替换其余文字。'
-        "plan 是给本席的私有计划，写明开局路线、接应和变招条件，最多180字。"
     )
     return orders.messages(
         system
         + table.STYLE
         + table.INTERJECT
-        + "只填他人先走时的反应，不超18字，不泄露暗子。expression用英文，intensity为0到1。",
+        + "只填他人先走时的反应，不超18字，不泄露暗子。expression用英文，intensity为0到1。"
+        "JSON键依次为formation,mirror,swaps,plan,mines,force,mind,listen。",
         {
             "口吻参考": table.voice(models[seat]),
             "身份": f"{lineup}。你是{g.NAMES[seat]}军{speak(seat)}，队友是{speak(ally)}",
@@ -199,7 +217,7 @@ def submit(
     else:
         platform, name = model.split("|", 1)
         try:
-            opts = connections.settings(platform, name)
+            opts = settings_for(model, correction=correction)
             effort = ai.effort_for(model, opts)
             budget = opts["budget"]
             text, usage = connections.chat(
@@ -232,6 +250,15 @@ def submit(
             row["failure_kind"] = kind
             row["failed"] = FAILURES[kind]
         ai.record_usage(row, usage)
+        if (
+            row.get("failure_kind") == "budget"
+            and row["output_tokens"]
+            and row["reasoning_tokens"] == row["output_tokens"]
+        ):
+            row["failed"] = "思考耗尽输出上限，未返回阵型"
+            # Some streams echo private reasoning as truncated content too.
+            if (usage.get("_thought") or "").startswith(row["response"]):
+                row["response"] = ""
     # Keep the command, private positions and provider thoughts out of public reports.
     intent = _intent(row["response"]) if pieces else {}
     command = orders.read(row["response"]) if pieces else None

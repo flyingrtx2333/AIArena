@@ -182,6 +182,82 @@ class Rules(unittest.TestCase):
 
 
 class Deployment(unittest.TestCase):
+    def test_workbuddy_auto_only_changes_opening_preserves_plans_and_manual_effort(self):
+        model = "flyingrtx|workbuddy_4080:hy4.1-flash"
+        opening = {
+            "formation": "左翼接力", "mirror": True, "swaps": [],
+            "plan": "先抢营，遇阻换边", "mines": "护住后排", "force": "主力接应",
+            "mind": ["性格 谨慎", "承诺 支援队友"], "listen": [],
+        }
+        answer = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(opening)}}]}
+        for mode, effort, expected in (
+            ("auto", "low", "none"), ("auto", "high", "high"),
+            ("on", "low", "low"), ("off", "low", "none"),
+        ):
+            opts = {"mode": mode, "effort": effort, "budget": 4096}
+            with (
+                self.subTest(mode=mode, effort=effort),
+                patch("connections.settings", return_value=opts),
+                patch("connections.token_for", return_value=""),
+                patch("connections.call", return_value=answer) as send,
+            ):
+                models = dict.fromkeys(g.SEATS, "local")
+                models["C"] = model
+                rows = deployment.decide(g.create(1, deploying=True), {"models": models})
+                send.assert_called_once()
+                body = send.call_args.args[2]
+                self.assertEqual(body["reasoning_effort"], expected)
+                self.assertEqual(body["max_tokens"], 4096)
+                self.assertEqual(opts["mode"], mode)
+                self.assertEqual(ai.effort_for(model), "off" if mode == "off" else effort)
+                row = rows["C"]["action"]
+                self.assertEqual(row["plan"], opening["plan"])
+                self.assertEqual(len(row["intent"]), 2)
+                self.assertEqual(len(row["mind"]), 2)
+                g.validate(row["pieces"])
+
+    def test_budget_retry_keeps_ready_seats_without_repeating_board_or_thought(self):
+        model = "flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1214"
+        models = dict.fromkeys(g.SEATS, "local")
+        models["C"] = model
+        state = g.create(1, deploying=True)
+        state["pending"] = {
+            s: {"model": "local", "pieces": deployment.parse("1"), "effort": "local"} for s in "ABD"
+        }
+        exhausted = {
+            "choices": [{"finish_reason": "length", "message": {
+                "content": "未完分析", "reasoning_content": "未完分析，继续",
+            }}],
+            "usage": {"completion_tokens": 4096, "completion_tokens_details": {"reasoning_tokens": 4096}},
+        }
+        fixed = {"choices": [{"finish_reason": "stop", "message": {"content": "2"}}]}
+        failures = []
+        with (
+            patch("connections.settings", return_value=ai.connections.options()),
+            patch("connections.token_for", return_value=""),
+            patch("connections.call", side_effect=[exhausted, fixed]) as send,
+        ):
+            rows = deployment.decide(
+                state, {"models": models}, on_retry=lambda s, r: failures.append(r) or True
+            )
+        self.assertEqual(list(rows), ["C"])
+        first, retry = [c.args[2] for c in send.call_args_list]
+        self.assertEqual(first["reasoning_effort"], "low")
+        self.assertEqual(retry["reasoning_effort"], "none")
+        self.assertEqual(first["model"], retry["model"])
+        self.assertIn("思考耗尽", failures[0]["failed"])
+        self.assertEqual(failures[0]["failure_kind"], "budget")
+        self.assertEqual(failures[0]["response"], "")
+        self.assertEqual(failures[0]["reasoning_tokens"], 4096)
+        menu = retry["messages"][1]["content"]
+        for name, (code, _) in deployment.OPENINGS.items():
+            self.assertIn(name, menu)
+            self.assertNotIn(code, menu)
+        after, _ = deployment.settle(state, {"C": rows["C"]["action"]})
+        self.assertEqual(after["phase"], "play")
+        self.assertEqual(sum(bool(p) for p in after["board"]), 100)
+        self.assertNotIn("未完分析", str(after))
+
     def test_labelled_numbers_do_not_bypass_swap_validation(self):
         for command in ("阵号 3 可选换位", "阵号 3 ", "阵号：３", "3 不换位"):
             self.assertEqual(deployment.parse(command + "｜守左路｜侧翼支援"), deployment.parse("3"))
