@@ -75,6 +75,26 @@ class CouncilReplays(unittest.TestCase):
         self.assertEqual(self.history("host", mid, 2)["state"]["last_speeches"][0]["seat"], self.victim)
         self.assertEqual(self.history("host", mid, 3)["state"]["last_votes"], self.states[-1]["last_votes"])
 
+    def test_closing_one_of_two_rooms_keeps_the_private_replay(self):
+        for st in self.states[1:]:
+            replays.checkpoint(self.room, st)
+        self.api._save(self.room)
+        mid = self.room["replay_id"]
+        member = {"id": "host", "name": "北风", "avatar": "gemini"}
+
+        def send(action, **kwargs):
+            return self.api.request(self.req, "spectator", dict(action=action, **kwargs), member)[0]
+
+        other = send("create", game="mafia", size=8)
+        finished = next(r for r in send("index")["rooms"] if r["phase"] == "finished")
+        send("close", id=finished["id"], closeVersion=finished["closeVersion"])
+        self.assertEqual([r["id"] for r in send("index")["rooms"]], [other["id"]])
+        self.assertEqual(send("read", id=other["id"])["ticket"], other["ticket"])
+        self.assertEqual(self.history("host", mid, 3)["state"]["last_votes"], self.states[-1]["last_votes"])
+        self.assertEqual(self.history("B")[0]["me"], "B")
+        self.assertEqual(self.history("B", mid, 1)["state"]["phase"], self.states[1]["phase"])
+        self.assertEqual(self.history("stranger"), [])
+
     def test_import_once_before_expiry(self):
         db = self.api.db
         end = int(time.time()) - 2 * rooms.TTL

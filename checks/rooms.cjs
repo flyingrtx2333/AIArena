@@ -283,6 +283,63 @@ async function junqi(host, guest, browser, errors) {
   console.log('Junqi 4 players passed')
 }
 
+async function checkParallelRooms(host) {
+  const initial = host.viewportSize()
+  const card = '#room-games [data-game=mafia]'
+  const codes = new Map()
+  const create = async () => {
+    await host.goto(base + '/rooms')
+    await host.waitForSelector(card)
+    assert.match(await host.innerText(card), /新建房间/)
+    await host.click(card)
+    await host.waitForSelector('#room-panel [data-model=B]')
+    const id = new URL(host.url()).searchParams.get('room')
+    codes.set(id, await host.innerText('.room-top h2 small'))
+    assert.match(codes.get(id), /^#\d{6}$/)
+    return id
+  }
+  const first = await create()
+  const second = await create()
+  assert.notEqual(first, second)
+  await host.reload()
+  await host.waitForSelector('#room-panel [data-model=B]')
+  await host.goto(base + '/rooms')
+  await host.waitForSelector('.hall-row:nth-child(2)')
+  assert.equal(await host.locator('.hall-row').count(), 2)
+  const row = id => host.locator('.hall-row').filter({has:host.locator('a[href$="' + id + '"]')})
+  for (const id of [first, second]) assert.equal(await row(id).locator('code').innerText(), codes.get(id))
+  for (const width of [1440, 320, 390]) {
+    await host.setViewportSize({width,height:width === 320 ? 568 : 844})
+    await host.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.ok(await row(first).evaluate(el => {
+      const close = el.querySelector('button').getBoundingClientRect()
+      const back = el.querySelector('.room-action').getBoundingClientRect()
+      const phase = el.querySelector('.room-phase').getBoundingClientRect()
+      return close.right <= innerWidth && close.left >= phase.right &&
+        (back.right <= close.left || back.bottom <= close.top) && document.documentElement.scrollWidth <= innerWidth
+    }), 'overlapping controls at ' + width)
+    if (width !== 320) await shot(host, 'lobby-parallel-' + width)
+  }
+  await row(first).locator('button').click()
+  assert.ok((await host.innerText('#ar-decision-title')).includes(codes.get(first)))
+  await host.click('dialog.ar-decision [data-cancel]')
+  assert.equal(await host.locator('.hall-row').count(), 2)
+  await row(first).locator('button').click()
+  await host.click('dialog.ar-decision [data-accept]')
+  await row(first).waitFor({state:'detached'})
+  assert.equal((await api(host, {action:'read', id:first})).status(), 403)
+  await row(second).locator('a').click()
+  await host.waitForSelector('#room-panel [data-model=B]')
+  assert.equal(new URL(host.url()).searchParams.get('room'), second)
+  await host.goto(base + '/en/rooms')
+  await host.click('.hall-close')
+  assert.match(await host.innerText('#ar-decision-title'), /^Close /)
+  await host.click('dialog.ar-decision [data-accept]')
+  await host.waitForSelector('#hall-mine', {state:'hidden'})
+  assert.ok(await host.isVisible(card))
+  await host.setViewportSize(initial)
+}
+
 async function checkNavigation(host, guest) {
   const layout = async p => p.evaluate(() => {
     const items = document.querySelectorAll('.hub-home,.hub-nav > a,.hub-nav > button')
@@ -347,7 +404,10 @@ async function checkNavigation(host, guest) {
   assert.equal(await guest.innerText('#room-panel [data-side=B] .seat-choice b'), '对手')
   assert.equal(await guest.innerText('#room-panel [data-side=A] .seat-choice b'), '准备')
   await guest.goto(base + '/en/rooms')
+  await guest.waitForSelector('#room-list a')
+  assert.equal(await guest.locator('.hall-close').count(), 0)
   assert.ok((await api(host, { action: 'close', id: trial.id })).ok())
+  await checkParallelRooms(host)
   // With two active private matches the lobby offers a choice. No other
   // visitor sees the host's rooms. Only local players are used.
   const started = []
@@ -356,9 +416,17 @@ async function checkNavigation(host, guest) {
     const result = await api(host, { action: 'start', id: room.id, ticket: room.ticket })
     assert.equal(result.status(), 200)
     started.push(room)
+    if (started.length === 1) {
+      await host.goto(base + '/rooms')
+      await host.waitForSelector('#room-list a[data-phase=playing]')
+      await host.click('.hall-close')
+      assert.match(await host.innerText('#ar-decision-message'), /本局进度将丢失/)
+      await host.click('dialog.ar-decision [data-cancel]')
+      assert.ok(await host.isVisible('#room-games [data-game=tycoon]'))
+    }
   }
   await host.goto(base + '/rooms')
-  await host.waitForSelector('#room-list a:nth-child(2)')
+  await host.waitForSelector('#room-list .hall-row:nth-child(2) a')
   // Two existing rooms must still leave all three game actions above the fold.
   const previousSize = host.viewportSize()
   for (const [width, height] of [[320, 568], [390, 844], [768, 640], [1429, 660]]) {

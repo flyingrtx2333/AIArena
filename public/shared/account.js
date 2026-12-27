@@ -1,6 +1,6 @@
 import { escHtml as esc } from './providers-modal.js'
-import { localPath } from './locale.js'
 import { avatars, avatarStyle } from './avatars.js'
+import { roomCode, roomPath } from './room-links.js'
 
 const $ = (id) => document.getElementById(id)
 const face = (id) => `<i class="account-face" aria-hidden="true" style="${avatarStyle(id)}"></i>`
@@ -303,7 +303,7 @@ export function account(summary) {
         ? data.rooms
             .map(
               (r) =>
-                `<a href="${localPath('/games/' + r.game + '?room=' + encodeURIComponent(r.id))}"><span>${esc(r.title)} <small>${r.host ? '房主' : '已加入'}</small></span><b>${roomLabel(r)} ›</b></a>`,
+                `<a href="${esc(roomPath(r))}"><span>${esc(r.title)} <code translate="no">${esc(roomCode(r.id))}</code> <small>${r.host ? '房主' : '已加入'}</small></span><b>${roomLabel(r)} ›</b></a>`,
             )
             .join('')
         : '<small>暂无房间</small>'

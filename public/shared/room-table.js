@@ -3,6 +3,7 @@ import { english, localPath, t } from '/shared/locale.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { avatarStyle } from '/shared/avatars.js'
 import { roomPlayers, logo } from '/shared/room-players.js'
+import { newRoom, roomCode } from './room-links.js'
 
 const $ = (id) => document.getElementById(id)
 const params = new URLSearchParams(location.search)
@@ -100,7 +101,7 @@ export function createRoomTable({
     const waiting = players.some((p) => p.human && !p.ready)
     const pending = players.some((p) => p.reserved)
     const title = disabled ? '请更换已停用模型' : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
-    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI</h2><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
+    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(id))}</small></h2><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
       ${
         data.sizes?.length > 1
           ? `<div class="room-sizes">${[...data.sizes]
@@ -148,6 +149,12 @@ export function createRoomTable({
     gameReady()
   }
   async function enter() {
+    if (!id && params.get('play') === 'new') {
+      const index = await request('index', { game })
+      if (!index.owner) return false
+      await apply(await request('create', newRoom(index, game)))
+      return true
+    }
     let index
     if (!id) {
       index = await request('index', { game })

@@ -43,17 +43,31 @@ html, body { min-height: 100%; height: auto; overflow: visible }
   height: 15px;
 }
 #room-list { border-top: 1px solid var(--border) }
+.hall-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid var(--border);
+}
 .hall-room {
+  flex: 1;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 20px minmax(175px, 1.35fr) 1fr 1fr .65fr auto;
+  grid-template-columns: 20px minmax(190px, 1.55fr) minmax(40px,1fr) minmax(max-content,1fr) minmax(max-content,.7fr) auto;
   gap: 10px;
   align-items: center;
-  min-height: 48px;
-  border-bottom: 1px solid var(--border);
+  min-height: 54px;
 }
 .hall-room > svg { width: 20px }
 .hall-room strong { font-weight: 550 }
-.hall-room > small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.hall-room code { color: var(--secondary); font: 12px ui-monospace, monospace; white-space: nowrap; margin-left: 4px }
+.room-meta { display: contents }
+.room-meta > small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.hall-close {
+  padding: 8px 0 8px 16px; font-size: var(--hall-label);
+  color: #efa19d; white-space: nowrap; background: none; border: 0;
+}
+.hall-close:hover, .hall-close:focus-visible { color: #ffccc7 }
 .room-count, .room-phase { white-space: nowrap }
 .room-phase { display: flex; align-items: center; gap: 6px }
 .room-phase::before { content: ''; width: 5px; height: 5px; background: currentColor; border-radius: 50% }
@@ -122,13 +136,15 @@ html, body { min-height: 100%; height: auto; overflow: visible }
 @media (max-width: 700px) {
   .room-hall { width: calc(100% - 32px); margin-top: 16px; --hall-gap: 16px }
   .room-hall h2 { margin-bottom: 8px }
-  .hall-room { grid-template-columns: 18px minmax(30px,max-content) minmax(max-content,1fr) auto; gap: 3px 8px; padding-block: 6px }
+  .hall-row { position: relative; gap: 0 }
+  .hall-room { grid-template-columns: 18px minmax(0,1fr) auto; gap: 4px 6px; padding-block: 8px }
   .hall-room > svg { width: 18px }
-  .hall-room strong { grid-area: 1/2/2/4 }
-  .hall-room > small { grid-area: 2/2 }
-  .room-count { grid-area: 2/3; border-left: 1px solid var(--border); padding-left: 8px; line-height: 1.1 }
-  .room-phase { grid-area: 1/4; justify-self: end }
-  .hall-room .room-action { grid-area: 2/4 }
+  .hall-room strong { grid-area: 1/2; font-size: 13px }
+  .hall-room code { margin-left: 0; font-size: 11px }
+  .room-meta { display: flex; align-items: center; gap: 8px; grid-area: 2/1/3/3 }
+  .room-phase { gap: 4px }
+  .hall-room .room-action { grid-area: 1/3; justify-self: end }
+  .hall-close { position: absolute; bottom: 0; right: 0; min-height: 28px; padding: 4px 0 6px 6px }
   #join-room { min-height: 36px; padding-inline: 10px }
   #join-form input { font-size: 16px }
   #join-form input, #join-form button { height: 40px }

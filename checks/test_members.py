@@ -391,8 +391,11 @@ class MembersTest(unittest.TestCase):
             self.assertFalse(first["canManageModels"])
             self.assertFalse(send(friend, "index")["rooms"])
             rid = first["id"]
-            with self.assertRaises(ValueError):
-                create(member)
+            other = create(member)
+            self.assertNotEqual(other["id"], rid)
+            self.assertEqual(list(other["options"]), ["local"])
+            self.assertEqual({r["id"] for r in send(member, "index")["rooms"]}, {rid, other["id"]})
+            self.assertFalse(send(friend, "index")["rooms"])
             with self.assertRaises(ValueError):
                 send(
                     member,
@@ -405,6 +408,12 @@ class MembersTest(unittest.TestCase):
             reserved = send(member, "reserve", id=rid, seat="B", ticket=first["ticket"])
             joined = send(friend, "join", id=rid, invite=reserved["invites"]["B"])
             self.assertFalse(joined["owner"])
+            self.assertNotIn("closeVersion", send(friend, "index")["rooms"][0])
+            with self.assertRaises(PermissionError):
+                send(friend, "close", id=rid)
+            with self.assertRaises(PermissionError):
+                send(friend, "read", id=other["id"])
+            self.assertTrue(send(member, "close", id=other["id"])["left"])
             self.assertEqual(send(friend, "read", id=rid)["me"], "B")
             self.assertEqual(send(friend, "read", id=rid)["seats"]["B"]["avatar"], "yi")
             second = create(friend)

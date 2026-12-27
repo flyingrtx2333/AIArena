@@ -2,6 +2,7 @@ import { confirmAction } from './dialog.js'
 import { createProvidersModal, escHtml as esc } from './providers-modal.js'
 import { english, localPath, t } from './locale.js'
 import { games as gameIcons } from './game-icons.js'
+import { roomCode, roomPath } from './room-links.js'
 
 const pages = {
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
@@ -227,10 +228,10 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       const {rooms,games} = await roomIndex()
       if (!rooms) throw Error('请重新登录站长账号')
       const links = summary.catalog.filter(g => games[g.id]).map(g =>
-        `<a href="${esc(localPath(g.route))}?play"><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>${esc(t(g.title))} ↗</a>`)
+        `<a href="${esc(localPath(g.route))}?play=new"><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>${esc(t(g.title))} ↗</a>`)
       panel.innerHTML = (links.length ? `<div class="oc-create">进入游戏开房 ${links.join('')}</div>` : '') + (rooms.length ? rooms.map(r => `<a class="oc-room"
-        href="${esc(localPath('/games/'+r.game+'?room='+encodeURIComponent(r.id)))}">
-        <b>${esc(r.title)}</b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>
+        href="${esc(roomPath(r))}">
+        <b>${esc(r.title)} <code translate="no">${esc(roomCode(r.id))}</code></b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>
         <span>${roomLabel(r)} ›</span></a>`).join('') : '<p class="oc-status">暂无房间</p>')
     } else {
       const [users,rooms,response] = await Promise.all([

@@ -67,6 +67,39 @@ class Table(unittest.TestCase):
     def start(self):
         return self.send(self.host, "start", ticket=self.send(self.host)["ticket"])
 
+    def test_multi_room_cap_and_independent_invitations(self):
+        invitations = {}
+        for _ in range(rooms.MAX_ROOMS):
+            room = self.create("mafia", 6)
+            invitations[room["id"]] = self.reserve("B")
+        with self.assertRaisesRegex(ValueError, "上限"):
+            self.create("mafia", 6)
+        first, second, *_ = invitations
+        self.send(self.host, "close", id=first)
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, id=first, invite=invitations[first])
+        self.assertTrue(self.send(self.guest, id=second, invite=invitations[second])["invited"])
+        self.assertNotIn(self.create("mafia", 6)["id"], invitations)
+
+    def test_stale_close_cannot_disband_a_new_match(self):
+        self.create("tycoon", 2)
+        self.api.workers.add(self.rid)
+        self.addCleanup(self.api.workers.discard, self.rid)
+
+        def version():
+            return self.send(self.host, "index")["rooms"][0]["closeVersion"]
+
+        lobby = version()
+        self.start()
+        first = version()
+        self.send(self.host, "reset")
+        self.start()
+        for old in (lobby, first):
+            with self.assertRaisesRegex(ValueError, "重新确认"):
+                self.send(self.host, "close", closeVersion=old)
+        self.assertEqual(self.send(self.host)["phase"], "playing")
+        self.assertTrue(self.send(self.host, "close", closeVersion=version())["left"])
+
     def test_mafia_lineup_privacy_and_ready(self):
         room = self.create("mafia", 8)
         # Inspect the deal before any bot acts or the first night can resolve.

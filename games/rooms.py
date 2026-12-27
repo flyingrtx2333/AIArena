@@ -89,6 +89,13 @@ def _new_ticket():
     return secrets.token_urlsafe(12)
 
 
+def _close_version(room):
+    # Closing from a stale lobby must not end a different match. Ordinary
+    # turns within a live match should not invalidate the host's confirmation.
+    tag = room.get("matchTag", room["id"]) if room["phase"] == "playing" else room["ticket"]
+    return _hash(room["phase"] + ":" + tag)
+
+
 def _unready(room):
     for member in room["members"].values():
         member["ready"] = member["id"] == "owner"
@@ -524,8 +531,6 @@ class Rooms:
             raise ValueError("请选择有效的游戏和人数")
         existing = self._all()
         mine = [r for r in existing if r.get("creator", "owner") == actor]
-        if actor != "owner" and any(r["game"] == key for r in mine):
-            raise ValueError("已有该游戏的房间，请返回原房间")
         if len(mine) >= MAX_ROOMS or (actor != "owner" and len(existing) >= MAX_ROOMS * 4):
             raise ValueError("房间数量已达上限，请稍后重试或解散闲置房间")
         host = {"id": "owner", "name": member["name"] if member else _name(body)}
@@ -598,6 +603,7 @@ class Rooms:
                     "phase": r["phase"],
                     "paused": r["paused"],
                     "host": identity == "owner",
+                    **({"closeVersion": _close_version(r)} if identity == "owner" else {}),
                     "hostName": r["members"][_seat(r, "owner")]["name"],
                     "count": len(r["members"]),
                     "size": len(r["models"]),
@@ -735,6 +741,8 @@ class Rooms:
                     avatars_for=avatars_for, thinking=self.speakers.get(rid),
                 ), None
             elif action == "close":
+                if "closeVersion" in body and body["closeVersion"] != _close_version(room):
+                    raise ValueError("房间状态已变化，请重新确认")
                 with self.db:
                     self.db.execute("DELETE FROM rooms WHERE id=?", (rid,))
                     if room.get("capture") and room["phase"] != "finished":
@@ -856,6 +864,7 @@ class Rooms:
             settings = {"lineup": room["lineup"]} if game is council and "lineup" in room else {}
             room.update(
                 phase="playing",
+                matchTag=_new_ticket(),
                 invite="",
                 state=game.begin(list(room["models"]), **settings),
             )

@@ -2,6 +2,8 @@ import { revealCovers, startNavigation } from './navigation.js'
 import { english, localPath, t } from './locale.js'
 import { games as icons } from './game-icons.js'
 import { escHtml as esc } from './providers-modal.js'
+import { confirmAction, showError } from './dialog.js'
+import { newRoom, roomCode, roomPath } from './room-links.js'
 
 const $ = id => document.getElementById(id)
 const status = $('hall-status')
@@ -10,8 +12,6 @@ const form = $('join-form')
 const arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
 const params = new URLSearchParams(location.search)
 const hash = new URLSearchParams(location.hash.slice(1))
-const roomPath = room => localPath('/games/' + room.game + '?room=' + encodeURIComponent(room.id))
-const playPath = game => localPath('/games/' + game + '?play')
 
 async function rooms(action, extra = {}) {
   const response = await fetch('/api/rooms', {
@@ -20,8 +20,10 @@ async function rooms(action, extra = {}) {
     body: JSON.stringify({ action, ...extra }),
     signal: AbortSignal.timeout(12000),
   })
-  if (!response.ok) throw Error(response.status === 403 ? '邀请已失效或你已离开房间' : '无法读取房间')
-  return response.json()
+  if (response.status === 403) throw Error('邀请已失效或你已离开房间')
+  const data = await response.json()
+  if (!response.ok) throw Error(data.error || '无法读取房间')
+  return data
 }
 
 // Resolve legacy invitations and pasted links locally. Never navigate to an
@@ -73,8 +75,7 @@ form.onsubmit = async event => {
   }
 }
 
-function render(index) {
-  const list = index.rooms
+function renderRooms(list) {
   const weight = { playing: 0, lobby: 1, finished: 2 }
   list.sort((a, b) => weight[a.phase] - weight[b.phase])
   $('hall-mine').hidden = !list.length
@@ -85,36 +86,91 @@ function render(index) {
     const role = room.host ? t('房主') : t('已加入') + host
     const count = english ? room.count + (room.count === 1 ? ' human' : ' humans') + ' · ' + room.size + ' seats'
       : room.count + ' 位真人 · ' + room.size + ' 席'
-    return `<a href="${roomPath(room)}" class="hall-room" data-phase="${room.phase}">
+    return `<div class="hall-row"><a href="${roomPath(room)}" class="hall-room" data-phase="${room.phase}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${icons[room.game] || ''}</svg>
-      <strong>${esc(t(room.title))}</strong><small translate="no">${role}</small>
-      <span class="room-count">${count}</span>
-      <span class="room-phase">${t(label)}</span>
-      <span class="room-action">${t(action)} ${arrow}</span></a>`
+      <strong>${esc(t(room.title))} <code translate="no">${esc(roomCode(room.id))}</code></strong>
+      <span class="room-meta"><small translate="no">${role}</small>
+        <span class="room-count">${count}</span>
+        <span class="room-phase">${t(label)}</span></span>
+      <span class="room-action">${t(action)} ${arrow}</span></a>
+      ${room.host ? `<button type="button" class="hall-close" aria-haspopup="dialog"
+        aria-label="${t('解散房间')} ${esc(t(room.title))} ${esc(roomCode(room.id))}">${t('解散房间')}</button>` : ''}
+      </div>`
   }).join('')
+  for (const [i, row] of [...$('room-list').children].entries()) {
+    const button = row.querySelector('.hall-close')
+    if (button) button.onclick = () => closeRoom(list[i], button)
+  }
+}
 
+async function closeRoom(room, button) {
+  const name = t(room.title) + ' ' + roomCode(room.id)
+  const message = room.phase === 'playing' ? '本局进度将丢失，所有玩家将离开房间，邀请链接立即失效。'
+    : room.phase === 'finished' ? '邀请链接将失效，已保存的回放会保留。'
+    : '所有玩家将离开房间，邀请链接立即失效。'
+  if (!await confirmAction({
+    title: english ? 'Close ' + name + '?' : '解散「' + name + '」？', message, action: '解散房间',
+  })) return
+  button.disabled = true
+  try {
+    await rooms('close', { id: room.id, closeVersion: room.closeVersion })
+    button.closest('.hall-row').remove()
+    $('hall-mine').hidden = !$('room-list').childElementCount
+  } catch (error) {
+    button.disabled = false
+    await showError(error.name === 'Error' ? error.message : '房间操作失败')
+    await refreshRooms()
+  }
+}
+
+async function refreshRooms() {
+  try {
+    renderRooms((await rooms('index')).rooms)
+  } catch {
+    status.hidden = false
+    status.innerHTML = `<a href="">${t('无法读取房间')} · ${t('重新加载')}</a>`
+  }
+}
+
+function render(index) {
+  renderRooms(index.rooms)
   $('room-games').innerHTML = Object.entries(index.games).map(([game, info]) => {
-    const existing = list.find(room => room.game === game && room.host)
     const sizes = [...info.sizes].sort((a, b) => a - b).join(' / ') + (english ? ' players' : ' 人')
-    const label = existing ? '返回房间' : index.owner ? '创建房间' : '登录后创建'
+    const label = index.owner ? '新建房间' : '登录后创建'
     const body = `<img src="/shared/room-${game}.webp" alt="" width="840" height="496">
       <span class="room-caption"><strong>${esc(t(info.title))}</strong>
       <small>${sizes}</small><span class="room-action">${t(label)} ${arrow}</span></span>`
-    return index.owner
-      ? `<a data-game="${game}" href="${existing ? roomPath(existing) : playPath(game)}">${body}</a>`
-      : `<button data-game="${game}" aria-haspopup="dialog" disabled>${body}</button>`
+    return `<button type="button" data-game="${game}" ${index.owner ? '' : 'aria-haspopup="dialog" disabled'}>${body}</button>`
   }).join('')
   revealCovers($('room-games'))
   $('hall-create').querySelector('.room-loading').remove()
   $('hall-create').removeAttribute('aria-busy')
+  $('room-games').onclick = event => {
+    const button = event.target.closest('button[data-game]')
+    if (!button) return
+    if (index.owner) return createRoom(button, index)
+    history.replaceState(null, '', '#create=' + button.dataset.game)
+    $('login').addEventListener('close', () => history.replaceState(null, '', '#lobby'), { once: true })
+    $('account').click()
+  }
 }
 
-$('room-games').onclick = event => {
-  const button = event.target.closest('button[data-game]')
-  if (!button) return
-  history.replaceState(null, '', '#create=' + button.dataset.game)
-  $('login').addEventListener('close', () => history.replaceState(null, '', '#lobby'), { once: true })
-  $('account').click()
+async function createRoom(button, index) {
+  // An explicit creation is different from the game's quick resume shortcut.
+  const game = button.dataset.game
+  const cards = $('room-games')
+  if (cards.inert) return
+  cards.inert = true
+  button.setAttribute('aria-busy', 'true')
+  try {
+    const room = await rooms('create', newRoom(index, game))
+    location.assign(roomPath(room))
+  } catch (error) {
+    button.removeAttribute('aria-busy')
+    cards.inert = false
+    await showError(error.name === 'Error' ? error.message : '房间操作失败')
+    await refreshRooms()
+  }
 }
 
 async function openHall() {
@@ -130,16 +186,18 @@ async function openHall() {
   }
   const index = await rooms('index')
   const game = params.get('game') || hash.get('create')
-  if (game && Object.hasOwn(index.games, game) && index.owner) return location.replace(playPath(game))
-  // A game links back with #lobby so that leaving the table never
-  // immediately redirects the player into the same match.
-  const live = index.rooms.filter(room => room.phase === 'playing')
-  if (live.length === 1 && !location.hash && !location.search) return location.replace(roomPath(live[0]))
+  // A signed-in host must always be able to reach the creation controls.
+  if (!index.owner && index.rooms.length === 1 && index.rooms[0].phase === 'playing' && !location.hash && !location.search)
+    return location.replace(roomPath(index.rooms[0]))
   render(index)
+  if (game && Object.hasOwn(index.games, game) && index.owner) {
+    history.replaceState(null, '', localPath('/rooms#lobby'))
+    return createRoom($('room-games').querySelector(`[data-game="${game}"]`), index)
+  }
   status.textContent = message
   status.hidden = !message
   const summary = await navigation
-  if (summary?.can_login) {
+  if (!index.owner && summary?.can_login) {
     for (const button of $('room-games').querySelectorAll('button')) button.disabled = false
   }
   if (!summary && !index.owner && !message) {
@@ -147,6 +205,10 @@ async function openHall() {
     status.hidden = false
   }
 }
+
+window.addEventListener('pageshow', event => {
+  if (event.persisted) location.reload()
+})
 
 openHall().catch(() => {
   $('hall-create').hidden = true
