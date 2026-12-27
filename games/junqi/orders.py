@@ -96,9 +96,10 @@ def format_for(
     recipients=(),
 ):
     """Non-schema gateways still receive the same JSON contract in the prompt."""
-    if (
-        platform not in ("openai", "gemini") and not connections.is_lan(platform)
-    ) or correction:
+    if platform not in ("openai", "gemini") and not connections.is_lan(platform):
+        return {}
+    if correction and (not count or routes is not None):
+        # Legacy deployment and move repair use a bare menu number.
         return {}
     string = {"type": "string"}
     if count:
@@ -154,6 +155,8 @@ def format_for(
         if connections.is_lan(platform) or platform == "gemini":
             props["formation"] = {"type": "string", "enum": list(OPENINGS)}
             props["swaps"]["items"].update(minItems=2, maxItems=2)
+    if correction:
+        props = {"move": props["move"]}
     return {
         "response_format": {
             "type": "json_schema",

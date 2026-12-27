@@ -14,6 +14,12 @@ HELP = (
 )
 
 
+MENU_HELP = (
+    "已有对照足够就填ask=[]。只为改变选择的新信息查一次，ask至多三个字符串，名称与参数空格分隔。"
+    "比较或试算 后接1到4个编号，棋子、威胁、拆雷 后接格号，路线 起格 目标格，回忆 起始步。必要时可请求深算。"
+)
+
+
 def discard_tool_echoes(command, routes):
     """Some text gateways copy the tool legend as extra response keys.
 
@@ -263,17 +269,6 @@ def risk_check(pos, menu, chosen):
                 f"若{source}进{entry}贴旗{flag}，原守子未必打得过。下轮才调兵可能来不及"
             )
             facts.append([n, a, b, f"{rank}可提前接应，多挡{'/'.join(improved)}"])
-    if (
-        dst in pos.gates
-        and "地雷" in pos.enemy.get(dst, ())
-        and pos.board[src][1:] in ("团长", "营长", "连长", "排长")
-        and not pos.confirmed.intersection(g.ROAD[dst])
-        and not pos.backup.get((src, dst))
-        and not actual
-    ):
-        alerts.append(
-            "疑旗旁的未动暗子，可能有雷且没接力。撞死不能开路，先比较绕行或调拆雷子"
-        )
     deferred = []
     if (
         not facts
@@ -323,7 +318,7 @@ def risk_check(pos, menu, chosen):
     mine = {}
     if (
         any(
-            x.startswith(("主力试雷", "非旗口试雷", "再撞未动守子", "疑旗旁的未动暗子"))
+            x.startswith(("主力试雷", "非旗口试雷", "再撞未动守子", "小子试雷"))
             for x in alerts
         )
         and not loss
@@ -339,6 +334,7 @@ def risk_check(pos, menu, chosen):
                 + ("即使吃赢，下一手也摸不到旗。" if dst not in pos.gates else "")
                 + ("阵亡会公开军旗。" if unit == "司令" else "")
             ),
+            "本手能占格的条件": analysis.entry_condition(pos, src, dst),
             "该处拆雷": paths
             or "目前没有畅通的短工兵路线。比较先让路、牵制或改攻另一处。",
         }
@@ -407,7 +403,8 @@ def finish(messages, replies=None, review=None, *, coded=False, proposal=None):
     system, data = messages
     final = dict(
         system,
-        content=system["content"].replace(HELP, "现在只提交最终决策，不要再提问。"),
+        content=system["content"].replace(HELP, "").replace(MENU_HELP, "")
+        + "现在只提交最终决策，不要再提问。",
     )
     draft = dict(proposal or {})
     evidence = {"来源": "对局程序·工具结果和复核，仍由你本人落子"}
@@ -600,8 +597,18 @@ def preview(pos, src, dst):
         outcome = {0: "同灭", 1: "胜", -1: "负"}[g.duel(rank, other)]
         results.setdefault("夺旗" if other == "旗" else outcome, []).append(other)
     result = {"走法": [rank, src + 1, dst + 1], "分支": results or "行军"}
+    if dst in pos.gates and (condition := analysis.entry_condition(pos, src, dst)):
+        result["占格前提"] = condition + "。未取胜不能贴旗"
+    if sample := analysis.opening_matchup(pos, rank, dst):
+        result["若对手未换位，兼容公开阵型[胜,换,负]，非定论"] = sample
+    if follow := analysis.engineer_followup(pos, src, dst):
+        result["拆后接力"] = follow
     if rank == "工兵" and ranks and not {"旗", "地雷"}.intersection(ranks):
-        result["确定"] = "必损工兵，无论如何都不能占领此格，不能当拆雷算"
+        result["确定"] = (
+            "工兵同灭能清除贴旗来敌，代价是损失拆雷子"
+            if analysis.trades_for_flag(pos, src, dst)
+            else "必损工兵，无论如何都不能占领此格，不能当拆雷算"
+        )
     if dst in pos.targets and dst not in pos.confirmed:
         result["试旗代价"] = "若扑空，即使攻克也永久不能移动"
     if dst in g.HQ or (ranks and "胜" not in results):
@@ -654,7 +661,7 @@ def preview(pos, src, dst):
     return result
 
 
-def query(pos, menu, calls):
+def query(pos, menu, calls, *, deep=False):
     """Portable JSON tool protocol. Never accept paths, state, or a seat from the caller."""
     if not isinstance(calls, list):
         return []
@@ -683,7 +690,9 @@ def query(pos, menu, calls):
                 and all(1 <= i <= len(moves) for i in values)
             ):
                 response = (
-                    analysis.compare(pos, {i: moves[i - 1][:2] for i in values})
+                    analysis.compare(
+                        pos, {i: moves[i - 1][:2] for i in values}, deep=deep
+                    )
                     or "没有可靠样本"
                 )
             elif name == "拆雷" and len(values) == 1 and 1 <= values[0] <= 120:

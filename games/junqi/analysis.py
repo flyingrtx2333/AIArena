@@ -4,7 +4,7 @@ from collections import Counter, deque
 from itertools import pairwise
 
 from games.junqi import engine as g
-from games.junqi import intelligence
+from games.junqi import formations, intelligence
 from games.junqi.tactics import VALUE, combat, distance, home, possible
 
 
@@ -159,7 +159,7 @@ def approach(pos, ids):
                     continue
                 if board[dst]:
                     ranks = pos.enemy.get(dst, ())
-                    if thin_attack(pos, rank, dst):
+                    if thin_attack(pos, rank, dst) or bad_opening_trade(pos, rank, dst):
                         continue
                     if "地雷" in ranks and rank not in ("工兵", "炸弹"):
                         continue
@@ -216,6 +216,35 @@ def approach(pos, ids):
             if len(choices) >= 2:
                 break
     return choices
+
+
+# Both orientations are public. Never inspect the opponent's chosen layout
+# or constrain their identity set: local exchanges are legal.
+_FRONT = tuple(
+    code[:5]
+    for layout, _ in formations.OPENINGS.values()
+    for code in (layout, formations.mirror(layout))
+)
+
+
+def opening_matchup(pos, rank, dst):
+    """Counts under unmodified openings, distinct from fog-of-war deductions."""
+    if not pos.view.get("tracked_from_start") or len(pos.enemy.get(dst, ())) < 2:
+        return
+    origin = pos.view.get("tracks", {}).get(dst, {}).get("origin", dst)
+    if type(origin) is not int or home(origin) != pos.board[dst][0] or origin % 30 >= 5:
+        return
+    samples = [g.SYMBOLS[r[origin % 30]] for r in _FRONT]
+    results = [g.duel(rank, enemy) for enemy in samples if enemy in pos.enemy[dst]]
+    if len(results) >= 6:
+        return results.count(1), results.count(0), results.count(-1)
+
+
+def bad_opening_trade(pos, rank, dst):
+    if dst in pos.gates or dst in pos.intruders or dst in pos.ally_intruders:
+        return False
+    sample = opening_matchup(pos, rank, dst)
+    return bool(sample and not sample[0] and sample[2] > sample[1])
 
 
 def thin_attack(pos, rank, dst):
@@ -281,7 +310,7 @@ def joint_front(pos, ids):
         if target in g.HQ or target not in pos.enemy:
             return False
         options = pos.enemy[target]
-        if thin_attack(pos, unit, target):
+        if thin_attack(pos, unit, target) or bad_opening_trade(pos, unit, target):
             return False
         if "地雷" in options:
             return unit == "工兵" and len(options) == 1
@@ -431,6 +460,7 @@ def continuation(pos, ids):
         options = pos.enemy[target]
         if (
             thin_attack(pos, rank, target)
+            or bad_opening_trade(pos, rank, target)
             or ("地雷" in options and rank != "工兵")
             or not any(g.duel(rank, r) > 0 for r in options)
         ):
@@ -455,6 +485,85 @@ def continuation(pos, ids):
     ]
 
 
+def challenge(pos, ids):
+    """Offer a stand-off against a mobile blocker, never a blind mine probe.
+
+    The other player can still retreat or trade. Count visible material and
+    actual interceptors, not the sampled identities of their hidden pieces.
+    """
+    if (
+        pos.view["quiet"] < 7
+        or pos.intruders
+        or pos.ally_intruders
+        or pos.direct_raiders
+        or pos.retake
+        or len(pos.targets) != 1
+    ):
+        return
+    target = next(iter(pos.confirmed), None)
+    if target is None or last_army(pos):
+        return
+    choices = []
+    for (a, b), number in ids.items():
+        rank = pos.board[a][1:]
+        if (
+            rank not in ("司令", "军长", "师长", "旅长")
+            or pos.board[b]
+            or b in g.HQ
+            or (a, b) in pos.loops
+            or (a, b) in pos.opens_rail
+            or pos.surviving_replies(a, b)
+        ):
+            continue
+        hits = pos.counters[a, b]
+        if len(hits) != 1:
+            continue
+        foe = hits[0]
+        ranks = pos.enemy[foe]
+        if (
+            "地雷" in ranks
+            or "旗" in ranks
+            or foe in pos.legal[a]
+            or any(g.duel(rank, r) < 0 for r in ranks)
+            or not any(g.duel(rank, r) > 0 for r in ranks)
+        ):
+            continue
+        board = pos.board.copy()
+        board[b], board[a] = board[a], ""
+        if foe not in g.destinations(board, b):
+            continue
+        guard = bool(set(g.ROAD[foe]).intersection(g.ROAD[target]))
+        score = (
+            guard,
+            home(foe) == home(target),
+            -distance(b, target),
+            -VALUE[rank],
+            -number,
+        )
+        timing = "牵制守子" if guard else "逼移动子应招"
+        risk = (
+            "有炸或同级可同灭"
+            if any(g.duel(rank, r) == 0 for r in ranks)
+            else "正碰我占优"
+        )
+        choices.append(
+            (
+                score,
+                [
+                    number,
+                    rank,
+                    [a + 1, b + 1],
+                    f"{timing}，对方可逃；{risk}，无单损反吃",
+                    foe + 1,
+                    [],
+                    [foe + 1],
+                ],
+            )
+        )
+    if choices:
+        return max(choices)[1]
+
+
 def attack_options(pos, ids):
     """One bounded set of alternatives for briefing, simulations and review."""
     if (
@@ -466,6 +575,10 @@ def attack_options(pos, ids):
     ):
         return []
     rows = joint_front(pos, ids)
+    if (line := challenge(pos, ids)) and not any(
+        row[2][-1] == row[4] or row[0] == line[0] for row in rows
+    ):
+        rows = [line, *rows[:1]]
     if follow := continuation(pos, ids):
         other = [line for line in rows if line[0] != follow[0]]
         same = next((line for line in rows if line[0] == follow[0]), None)
@@ -559,6 +672,46 @@ def flag_window(pos, src, dst):
     )
 
 
+def entry_condition(pos, src, dst):
+    """Do not describe the best-case outcome as an unconditional flag entry."""
+    unit = pos.board[src][1:]
+    ranks = pos.enemy.get(dst, ())
+    wins = [r for r in ranks if g.duel(unit, r) > 0]
+    if len(wins) == len(ranks):
+        return ""
+    if not wins:
+        return "无法占格"
+    if len(wins) <= 3:
+        return "仅胜" + "/".join(wins)
+    return "须先吃赢"
+
+
+def cleared_by_partner(log, seat, at):
+    """Return the ally who traded on a square, until it is reoccupied."""
+    for event in log:
+        if event["path"][-1] != at:
+            continue
+        if event["outcome"] == "同归于尽":
+            return next(
+                (
+                    s
+                    for s in (event["seat"], event["enemy"])
+                    if s and s != seat and s in g.team(seat)
+                ),
+                None,
+            )
+        break
+
+
+def trades_for_flag(pos, src, dst):
+    """Trading the last scout can save either flag, even without a capture."""
+    return (
+        pos.board[src].endswith("工兵")
+        and (dst in pos.intruders or dst in pos.ally_intruders)
+        and all(g.duel("工兵", r) >= 0 for r in pos.enemy[dst])
+    )
+
+
 def gate_stops(pos, src, dst):
     """Visible counters that can stop the intruder for every feasible rank.
 
@@ -575,6 +728,54 @@ def gate_stops(pos, src, dst):
         for i in pos.counters[src, dst]
         if all(r not in ("旗", "地雷") and g.duel(r, rank) >= 0 for r in pos.enemy[i])
     )
+
+
+def engineer_followup(pos, src, dst):
+    """After a successful defusal, can either ally exploit the opening?
+
+    Show reach after a visible interception, including an empty destination
+    after a trade. Only count ally reach that doesn't require an unconfirmed rank.
+    """
+    if (
+        not pos.board[src].endswith("工兵")
+        or "地雷" not in pos.enemy.get(dst, ())
+        or dst in g.HQ
+        or not pos.counters[src, dst]
+    ):
+        return
+    result = {}
+    if len(pos.enemy[dst]) > 1:
+        result["前提"] = "未证雷。仅遇真雷可占格，撞普通子无胜算"
+    lines = []
+    for counter in gate_stops(pos, src, dst):
+        board = pos.board.copy()
+        board[src] = board[counter] = ""
+        kinds = {g.duel(r, "工兵") for r in pos.enemy[counter]}
+        for win in sorted(kinds):
+            board[dst] = pos.board[counter] if win else ""
+            own, ally = [], []
+            for i, piece in enumerate(board):
+                if not piece or piece[0] not in pos.friends or i in g.HQ:
+                    continue
+                if piece[0] == pos.seat:
+                    if dst in g.destinations(board, i):
+                        own.append(i + 1)
+                else:
+                    ranks = possible(pos.view, i)
+                    if {"旗", "地雷"}.intersection(ranks):
+                        continue
+                    # Don't count a rail bend unless we know this is an engineer.
+                    if tuple(ranks) == ("工兵",):
+                        board[i] = piece[0] + "工兵"
+                    if dst in g.destinations(board, i):
+                        ally.append(i + 1)
+                    board[i] = piece
+            lines.append([counter + 1, "敌留" if win else "同灭空格", own, ally])
+    if lines:
+        result["贴旗后若被拦[拦截格,结果,我可达起点,队友确定可达起点]"] = lines
+        if not any(own or ally for _, _, own, ally in lines):
+            result["代价"] = "即使拆成，被拦后没有确定能接上的子。比较先送接应再拆"
+    return result
 
 
 def side_probe(pos, rank, dst):
@@ -665,6 +866,13 @@ def alerts(pos, src, dst):
                 reasons.append(
                     "工兵盲拆：未证实是雷，即使拆成也可能被反吃，本军没有接力"
                 )
+            elif (
+                dst in pos.gates
+                and own in ("排长", "连长", "营长", "团长")
+                and len(options) > 1
+                and not (pos.intruders or pos.ally_intruders)
+            ):
+                reasons.append("小子试雷，撞雷不清障")
             elif side_probe(pos, own, dst):
                 reasons.append("非旗口试雷，先比较工兵通路")
             if own not in ("工兵", "炸弹") and pos.view["tracks"].get(dst, {}).get(
@@ -675,6 +883,7 @@ def alerts(pos, src, dst):
             own == "工兵"
             and pos.field["工兵"] == 1
             and not {"旗", "地雷"}.intersection(options)
+            and not trades_for_flag(pos, src, dst)
         ):
             reasons.append("末名工兵试非雷")
     else:
@@ -763,6 +972,7 @@ def alerts(pos, src, dst):
         and options
         and not {"地雷", "旗"}.intersection(options)
         and not reasons
+        and not trades_for_flag(pos, src, dst)
     ):
         reasons.append("工兵碰非雷至多同灭")
     if (
@@ -1056,7 +1266,7 @@ def race_clock(pos, ids, paths):
                         if gate_stops(pos, a, b)
                         else "必能贴旗"
                         if all(wins)
-                        else "须先吃赢",
+                        else entry_condition(pos, a, b),
                         [i + 1 for i in pos.counters[a, b]],
                     ]
                 )
@@ -1149,14 +1359,15 @@ def mine_evidence(pos):
     return {g.NAMES[s]: v for s, v in counts.items()}
 
 
-def compare(pos, moves):
+def compare(pos, moves, *, deep=False):
     """Sample common boards. Extend a flag race by one lap, always reapplying fog."""
     v = pos.view
-    sample = list(intelligence.worlds(v))
+    sample = list(intelligence.worlds(v, count=24 if deep else 8))
     if not sample:
         return []
     race = bool(
-        gates(pos)
+        deep
+        or gates(pos)
         or pos.intruders
         or pos.ally_intruders
         or pos.raiders

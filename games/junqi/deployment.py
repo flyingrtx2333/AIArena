@@ -143,8 +143,7 @@ def prompts(seat, models, first, *, correction=False):
         'mind 是私有数组，严格按["性格 自定棋风和说话习惯","承诺 自定开局配合"]填写，保留性格、承诺两键和空格，替换其余文字。'
     )
     return orders.messages(
-        system
-        + "JSON键依次为formation,mirror,swaps,plan,mines,force,mind。",
+        system + "JSON键依次为formation,mirror,swaps,plan,mines,force,mind。",
         {
             "口吻参考": table.voice(models[seat]),
             "身份": f"{lineup}。你是{g.NAMES[seat]}军{speak(seat)}，队友是{speak(ally)}",
@@ -279,7 +278,18 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
             )
 
         row = request()
-        if on_retry and row.get("failure_kind") in RETRYABLE and on_retry(seat, row):
+        if (
+            on_retry
+            and row.get("failure_kind") == "service"
+            and not row.get("input_tokens")
+            and not row.get("output_tokens")
+            and models[seat].startswith("flyingrtx|workbuddy_")
+            and on_retry(seat, row)
+        ):
+            # Reuse all sealed formations when just one worker is busy.
+            time.sleep(4)
+            row = request()
+        elif on_retry and row.get("failure_kind") in RETRYABLE and on_retry(seat, row):
             if publish:
                 publish(seat, "正在重选阵型…")
             row = request(correction=True)

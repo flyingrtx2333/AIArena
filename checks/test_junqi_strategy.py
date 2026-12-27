@@ -93,7 +93,7 @@ class Strategy(unittest.TestCase):
             schema["schema"]["properties"]["move"]["enum"],
             list(range(1, len(moves) + 1)),
         )
-        self.assertEqual(body["max_completion_tokens"], 8192)
+        self.assertEqual(body["max_completion_tokens"], 4096)
         self.assertEqual(body["reasoning_effort"], "low")
 
     def test_schema_gateway_fallback_keeps_complete_prompt(self):
@@ -396,7 +396,7 @@ class Strategy(unittest.TestCase):
         for mode, urgent, expected in (
             ("auto", False, "medium"),
             ("on", False, "low"),
-            ("auto", True, "medium"),
+            ("auto", True, "low"),  # This intruder cannot be intercepted.
         ):
             opts = connections.options({"mode": mode})
             if urgent:

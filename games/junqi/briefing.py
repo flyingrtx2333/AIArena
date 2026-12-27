@@ -1,7 +1,7 @@
 """Build the model's entire observation from a single seat's masked board."""
 
 from games import expressions
-from games.junqi import analysis, orders, table, tools
+from games.junqi import analysis, atlas, orders, table, tools
 from games.junqi import engine as g
 from games.junqi.tactics import Position
 
@@ -167,7 +167,7 @@ def comparisons(report, pos, menu):
         line.pop("走法")
         line["地段"] = location(src) + "→" + location(dst)
         if n in samples:
-            line["抽样[总,当场败,一轮后仍有同级己子,灭敌,己队出局,轮数]"] = samples[n]
+            line[atlas.SAMPLE] = samples[n]
         plans[f"{n} {orders.binding(pos.board, (src, dst))}"] = line
     report.pop("交锋[编号,可胜,同灭,落败,可接力格]", None)
     return plans
@@ -734,6 +734,20 @@ def briefing(
                 "每项都写on、speech、expression、intensity。没话可以只做表情。"
                 "接话要顺着具体的事，别汇报行军、答应听话或安慰队友。"
             )
+    if view.get("atlas"):
+        atlas.pack(payload, pos, menu)
+        system = atlas.instructions(view)
+        if correction:
+            system += (
+                "重交。只给含整数编号move的JSON对象。"
+                if view.get("schema")
+                else "重交。只输出一个合法编号，纯数字。"
+            )
+        else:
+            system += (
+                "只回JSON对象，键move、plan、mind、tactic、ask。" + tools.MENU_HELP
+            )
+        grouped = False
     data = {k: v for k, v in payload.items() if v or v == 0}
     if grouped:
         data = compact(data, view.get("by_piece"), view.get("coded"))

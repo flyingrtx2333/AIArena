@@ -4,7 +4,7 @@ import re
 
 from games import expressions
 from games.junqi import engine as g
-from games.junqi import intelligence, marks, table
+from games.junqi import intelligence, marks, protocol, table
 from games.junqi.orders import clean
 
 TRAITS = ("性格", "心情", "承诺", "信心", "压力", "对家信任", *g.NAMES.values())
@@ -126,6 +126,10 @@ def project(state, seat, model):
         for key, take in book.get("listen", {}).items()
         if take.get("until", -1) > state["turn"]
     ]
+    # A protocol rejection only affects this seat and model for this match.
+    view["json_only"] = bool(
+        audit and audit.get("json_only") and audit.get("tool_spec") == protocol.VERSION
+    )
     view["journal"] = state.get("_journal", [])
     view["losses"] = dict(state.get("_losses", {}).get(seat, []))
     return view

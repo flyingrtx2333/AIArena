@@ -1,10 +1,19 @@
 """Decisions use exactly the information visible at the active seat."""
 
+import json
 import re
 import time
 
 import connections
-from games.junqi import analysis, memory, orders, table, tools
+from games.junqi import (
+    analysis,
+    memory,
+    orders,
+    protocol,
+    table,
+    thinking,
+    tools,
+)
 from games.junqi import engine as g
 from games.junqi.banter import (
     conversation,
@@ -31,38 +40,14 @@ def quip_cue(view, speak, moment=None):
 
 
 def settings_for(model, *, correction=False):
-    platform, name = model.split("|", 1)
-    opts = connections.settings(platform, name)
-    if opts["mode"] != "auto" or connections.is_lan(platform):
-        return opts
-    family = name.split(":")[-1].removeprefix("models/")
-    if not family.startswith(
-        ("gpt-6", "gemini-3", "deepseek-v4", "hy4.1", "bytedance-seed/seed-2")
-    ):
-        return opts
-    # Preserve manual choices. Only one bounded, lighter format-repair attempt.
-    effort = opts.get("effort", "low")
-    if effort == "low" and not correction:
-        effort = "medium"
-    mode = "on" if family.startswith("bytedance-seed/seed-2") else "auto"
-    if (
-        correction
-        and model.startswith("flyingrtx|workbuddy_")
-        and (family == "hy4.1-flash" or family.startswith("deepseek-v4"))
-        and effort == "low"
-    ):
-        mode = "off"
-    budget = opts["budget"]
-    if budget == 4096:
-        budget = 16384 if family.startswith(("deepseek-v4", "hy4.1")) else 8192
-    return dict(opts, mode=mode, effort=effort, budget=budget)
+    return thinking.choose(model, "repair" if correction else "deployment")
 
 
 def transport_options(model, opts):
     if (
         opts["mode"] == "off"
         and model.startswith("flyingrtx|workbuddy_")
-        and ":deepseek-v4" in model
+        and thinking.family(model).startswith(("deepseek-v4", "hy4.1"))
     ):
         return dict(opts, preserve_effort_on_busy=True)
     return opts
@@ -113,31 +98,33 @@ def critical(pos):
 def committed_risk(pos, a, b):
     # Most long railway menus contain some terrible moves. Charge for
     # deliberation on an actual commitment, not every hypothetical blunder.
-    rank = pos.board[a][1:]
     return bool(
         b in pos.gates
-        or "地雷" in pos.enemy.get(b, ())
-        or (rank in ("司令", "军长") and (b in pos.enemy or pos.counters[a, b]))
+        or (a, b) in pos.opens_rail
+        or ("地雷" in pos.enemy.get(b, ()) and pos.board[a][1:] != "工兵")
+        or (
+            b in pos.enemy
+            and pos.board[a][1:] in ("司令", "军长")
+            and all(g.duel(pos.board[a][1:], r) <= 0 for r in pos.enemy[b])
+        )
     )
 
 
+def phase_for(pos, correction=False):
+    if correction:
+        return "repair"
+    if critical(pos):
+        return "race"
+    if any(
+        b in pos.enemy and b not in g.HQ and "地雷" not in pos.enemy[b]
+        for _, b in pos.scores
+    ):
+        return "contact"
+    return "quiet"
+
+
 def turn_settings(model, pos, correction):
-    opts = settings_for(model, correction=correction)
-    if correction or opts.get("effort") != "medium":
-        return opts
-    platform, name = model.split("|", 1)
-    if not name.removeprefix("models/").startswith(
-        ("gpt-6", "gemini-3", "bytedance-seed/seed-2")
-    ) and not (model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in name):
-        return opts
-    profile = connections.settings(platform, name)
-    if (profile["mode"], profile.get("effort")) != ("auto", "low") or critical(pos):
-        return opts
-    # Low effort still triggers unbounded enumeration on WorkBuddy Flash.
-    # A risk review or a player request can always reopen full deliberation.
-    if model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in model:
-        return dict(opts, mode="off", effort="low")
-    return dict(opts, effort="low")
+    return thinking.choose(model, phase_for(pos, correction))
 
 
 def public_tactic(comment, dst):
@@ -289,10 +276,12 @@ def failure_kind(exc):
     return "config"
 
 
-def consult(position, menu, command, messages, row):
+def consult(position, menu, command, row, *, deep=False):
     """Answer a batch and flag any immediate oversight in the same follow-up."""
     questions = command.get("ask")
-    replies = tools.query(position, menu, questions) if questions else []
+    if isinstance(questions, list) and "深算" in questions[:3]:
+        deep = True
+    replies = tools.query(position, menu, questions, deep=deep) if questions else []
     if questions and not replies:
         raise ValueError("无效查询")
     move = command.get("move")
@@ -301,14 +290,10 @@ def consult(position, menu, command, messages, row):
         review = tools.risk_check(position, menu, list(menu)[move - 1])
         row["draft"] = move
         src, dst, _ = list(menu.values())[move - 1]
-        if committed_risk(position, src, dst) and (review or position.view.get("fast")):
+        # A theoretical counterattack is already visible in the menu. Only
+        # reconsider when the referee found a specific risk with this choice.
+        if review and committed_risk(position, src, dst):
             row["deepen"] = True
-            if not review and not replies:
-                review = {
-                    "暂选": [move],
-                    "原选后果": tools.preview(position, src, dst),
-                    "复核": "涉及主力、雷或本部。比较实际收益与最坏反击后定案。",
-                }
         if (
             position.view.get("preplay")
             and position.view.get("coded")
@@ -382,9 +367,7 @@ def consult(position, menu, command, messages, row):
         }
     if position.view.get("route_only") and row.get("draft"):
         proposal = {"route": position.view["routes"][move - 1]}
-    return tools.finish(
-        messages, replies, review, coded=position.view.get("coded"), proposal=proposal
-    )
+    return replies, review, proposal
 
 
 def board_caption(src, dst, pos):
@@ -417,6 +400,7 @@ def decide_turn(
     banter=False,
     correction=False,
     on_effort=None,
+    native=True,
 ):
     start = time.monotonic()
     seat = state["active"]
@@ -431,8 +415,17 @@ def decide_turn(
     position = Position(view)
     menu = position.menu()
     view["advisor"] = model != "local" and len(menu) > 1
+    view["atlas"] = native and not banter and model != "local"
+    native = (
+        view["atlas"]
+        and not correction
+        and not view["json_only"]
+        and protocol.enabled(model)
+    )
+    if view["atlas"]:
+        view["coded"] = False
     view["routes"] = [orders.binding(position.board, m) for m in menu.values()]
-    view["route_only"] = platform == "gemini" and not correction
+    view["route_only"] = platform == "gemini" and not correction and not view["atlas"]
     src, dst, note = next(iter(menu.values()))
     row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
@@ -449,21 +442,21 @@ def decide_turn(
         platform, name = model.split("|", 1)
         record_usage(row, {})
         try:
-            opts = turn_settings(model, position, correction)
+            phase = phase_for(position, correction)
+            opts = thinking.choose(model, phase)
+            if model == "openai|gpt-6-luna" and opts["mode"] != "off":
+                # Luna's reasoning Chat Completions reject function tools.
+                # Keep the requested reasoning and use the constrained menu.
+                native = False
             effort = effort_for(model, opts)
-            view["by_piece"] = (
-                model.startswith("flyingrtx|workbuddy_") and ":deepseek-v4" in model
-            )
+            view["by_piece"] = model.startswith(
+                "flyingrtx|workbuddy_"
+            ) and thinking.family(model).startswith(("deepseek-v4", "hy4.1"))
             if on_effort:
                 on_effort(seat, effort)
             budget = opts["budget"]
             context = table.context(view) if banter and not correction else None
             view["preplay"] = bool(context)
-            view["fast"] = (
-                effort == "off"
-                and view["by_piece"]
-                and connections.settings(platform, name)["mode"] == "auto"
-            )
             probes = {
                 b
                 for _, b, _ in menu.values()
@@ -480,6 +473,8 @@ def decide_turn(
             )
             token = connections.token_for(platform, "")
             attempts = []
+            wire = protocol.start(messages, view) if native else None
+            json_only = view["json_only"]
             for attempt in range(2):
 
                 def preview(_text, attempt=attempt):
@@ -487,7 +482,18 @@ def decide_turn(
                         _text = "正在核对推演…" if attempt else "正在研判局面…"
                     publish(seat, _text)
 
+                params = protocol.request(
+                    platform,
+                    view,
+                    messages,
+                    wire if native else None,
+                    final=bool(attempt),
+                    correction=correction,
+                    speech=bool(context),
+                    probe=bool(probes),
+                )
                 sent = time.monotonic()
+                budget = opts["budget"]
                 text, usage = connections.chat(
                     platform,
                     token,
@@ -496,22 +502,22 @@ def decide_turn(
                     budget,
                     transport_options(model, opts),
                     preview if publish else None,
-                    messages=messages,
-                    **orders.format_for(
-                        platform,
-                        count=len(menu),
-                        routes=view["routes"],
-                        speech=bool(context),
-                        recipients=[view["names"][s] for s in g.SEATS if s != seat],
-                        probe=bool(probes),
-                        correction=correction,
-                        consult=not attempt,
-                    ),
+                    **params,
                 )
+                if usage.get("_tool_fallback"):
+                    json_only = True
+                    native = False
                 accumulate(row, usage)
                 attempts.append(
                     {
                         "effort": effort,
+                        "phase": phase,
+                        "limit": budget,
+                        "method": "native"
+                        if usage.get("_tool_calls")
+                        else "fallback"
+                        if usage.get("_tool_fallback")
+                        else "json",
                         "input": usage.get("prompt_tokens"),
                         "output": usage.get("completion_tokens"),
                         "reasoning": (usage.get("completion_tokens_details") or {}).get(
@@ -526,7 +532,17 @@ def decide_turn(
                     row["failure_kind"] = "empty"
                     raise ValueError("回复截断")
                 try:
-                    command = orders.read(text)
+                    if not native and usage.get("_tool_calls"):
+                        raise ValueError("本轮未启用工具")
+                    command, calls = protocol.unpack(text, usage, final=bool(attempt))
+                    if calls:
+                        text = json.dumps(command, ensure_ascii=False)
+                        row["response"] = text
+                        attempts[-1]["calls"] = [c["function"]["name"] for c in calls]
+                    elif native:
+                        # Some compatible endpoints silently ignore tools.
+                        json_only = True
+                        native = False
                     if (
                         command
                         and isinstance(command.get("move"), str)
@@ -546,30 +562,31 @@ def decide_turn(
                     if command and command.get("ask") and (attempt or correction):
                         raise ValueError("超过查询轮数")
                     if command and not attempt and not correction:
-                        followup = consult(position, menu, command, messages, row)
-                        if followup:
-                            if (
-                                view["by_piece"]
-                                and effort == "medium"
-                                and connections.settings(platform, name)["mode"]
-                                == "auto"
-                                and row.get("draft")
-                                and "深算" not in row.get("tools", ())
-                            ):
-                                # The player has already deliberated. Let the
-                                # same player apply the newly computed evidence
-                                # without starting another full board search.
-                                opts = dict(opts, mode="off")
-                                effort = effort_for(model, opts)
-                                if on_effort:
-                                    on_effort(seat, effort)
-                            elif row.get("deepen") or "深算" in row.get("tools", ()):
-                                # Routine route checks retain the current effort.
-                                opts = settings_for(model)
-                                effort = effort_for(model, opts)
-                                if on_effort:
-                                    on_effort(seat, effort)
-                            messages = followup
+                        deep = protocol.deep_requested(calls)
+                        evidence = consult(position, menu, command, row, deep=deep)
+                        if evidence:
+                            replies, review, proposal = evidence
+                            if native:
+                                wire = protocol.followup(wire, calls, review, replies)
+                            # Keep a separate, plain transcript for a gateway
+                            # that rejects the follow-up tool declaration.
+                            messages = tools.finish(
+                                messages,
+                                replies,
+                                review,
+                                coded=view["coded"],
+                                proposal=proposal,
+                            )
+                            if "深算" in row.get("tools", ()) or deep:
+                                phase = "study"
+                            elif row.get("deepen") and effort in ("off", "low"):
+                                phase = "race"
+                            else:
+                                phase = "apply"
+                            opts = thinking.choose(model, phase)
+                            effort = effort_for(model, opts)
+                            if on_effort:
+                                on_effort(seat, effort)
                             continue
                     key, comment, line, plan = orders.choice(
                         text, menu, command=command, board=view["board"]
@@ -579,7 +596,9 @@ def decide_turn(
                     if not orders.matches(command, view["routes"][number - 1]):
                         raise ValueError("棋子与行动不符")
                     row["audit"] = {
-                        "version": 3,
+                        "version": 4,
+                        "json_only": json_only,
+                        "tool_spec": protocol.VERSION,
                         **(
                             {"follow": view["follow"][number]}
                             if number in view.get("follow", {})
@@ -601,7 +620,11 @@ def decide_turn(
                         "budget": budget,
                     }
                 except ValueError:
-                    row["failure_kind"] = "invalid" if text.strip() else "empty"
+                    row["failure_kind"] = (
+                        "invalid"
+                        if text.strip() or usage.get("_tool_calls")
+                        else "empty"
+                    )
                     raise
                 src, dst, note = menu[key]
                 comment = public_tactic(comment, dst)
@@ -630,7 +653,7 @@ def decide_turn(
                 accumulate(row, extra)
             row.setdefault("failure_kind", failure_kind(exc))
             if temporary_outage(exc):
-                row["backoff"] = 2
+                row["backoff"] = 5 if model.startswith("flyingrtx|workbuddy_") else 2
                 row["failed"] = "模型通道暂不可用"
             else:
                 row["failed"] = f"{type(exc).__name__} · 未取得合法决策"

@@ -485,7 +485,7 @@ class Exchange(unittest.TestCase):
         self.chat.side_effect = [
             (json.dumps({"move": n, "route": routes[1]}), {}) for n in ("M1", "M2")
         ]
-        row = ai.decide_turn(st, {"models": SIX})["A"]
+        row = ai.decide_turn(st, {"models": SIX}, native=False)["A"]
         self.assertEqual(row["action"], list(moves[1][:2]))
         msgs = self.chat.call_args.kwargs["messages"]
         self.assertEqual(json.loads(msgs[-2]["content"])["move"], "M1")
@@ -499,14 +499,14 @@ class Exchange(unittest.TestCase):
         moves = ai.menu_for(engine.view(st, "A"))
         src, dst, _ = list(moves.values())[1]
         self.chat.return_value = ('{"move":"M2"}', {})
-        row = ai.decide_turn(st, cfg)["A"]
+        row = ai.decide_turn(st, cfg, native=False)["A"]
         self.assertEqual(row["action"], [src, dst])
         self.assertIn(
             f"M2:{dst + 1}", self.chat.call_args.kwargs["messages"][1]["content"]
         )
         self.chat.return_value = (f"{src + 1}>{dst + 1}", {})
         self.assertEqual(
-            ai.decide_turn(st, cfg, correction=True)["A"]["action"], [src, dst]
+            ai.decide_turn(st, cfg, correction=True, native=False)["A"]["action"], [src, dst]
         )
         for bad in ("125", "126", "0>1", "1>1", "1>2 或 2>3"):
             with self.assertRaises(ValueError):

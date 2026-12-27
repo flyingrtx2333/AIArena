@@ -332,7 +332,7 @@ class Briefing(unittest.TestCase):
                 ],
             ) as call,
         ):
-            row = ai.decide_turn(st, {"models": LINEUP})["B"]
+            row = ai.decide_turn(st, {"models": LINEUP}, native=False)["B"]
         self.assertFalse(row["failed"])
         self.assertEqual(row["audit"]["draft"], 2)
         self.assertEqual(row["audit"]["chosen"], 1)

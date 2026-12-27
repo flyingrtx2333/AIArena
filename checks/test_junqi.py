@@ -191,7 +191,7 @@ class Deployment(unittest.TestCase):
         }
         answer = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(opening)}}]}
         for mode, effort, expected in (
-            ("auto", "low", "medium"), ("auto", "high", "high"),
+            ("auto", "low", "none"), ("auto", "high", "high"),
             ("on", "low", "low"), ("off", "low", "none"),
         ):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
@@ -207,7 +207,7 @@ class Deployment(unittest.TestCase):
                 send.assert_called_once()
                 body = send.call_args.args[2]
                 self.assertEqual(body["reasoning_effort"], expected)
-                self.assertEqual(body["max_tokens"], 16384 if mode=="auto" else 4096)
+                self.assertEqual(body["max_tokens"], 4096)
                 self.assertEqual(opts["mode"], mode)
                 self.assertEqual(ai.effort_for(model), "off" if expected == "none" else expected)
                 row = rows["C"]["action"]
@@ -430,14 +430,14 @@ class Deployment(unittest.TestCase):
 
 
 class Dialogue(unittest.TestCase):
-    def test_workbuddy_auto_moves_and_retries_share_the_opening_policy(self):
+    def test_workbuddy_auto_moves_and_retries_use_bounded_effort(self):
         model = "flyingrtx|workbuddy_4080:hy4.1-flash"
         st = g.create(2)
         seat = st["active"]
         models = dict.fromkeys(g.SEATS, "local")
         models[seat] = model
         for mode, effort, expected in (
-            ("auto", "low", "medium"), ("auto", "high", "high"),
+            ("auto", "low", "none"), ("auto", "high", "high"),
             ("on", "low", "low"), ("off", "low", "none"),
         ):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
@@ -455,10 +455,9 @@ class Dialogue(unittest.TestCase):
                     self.assertFalse(row["forced"])
                     self.assertEqual(row["broadcast"]["effort"], ai.effort_for(model, ai.settings_for(model, correction=retry)))
                 self.assertGreaterEqual(send.call_count, 2)
-                for index,call in enumerate(send.call_args_list):
-                    level = "none" if index and expected == "medium" else expected
-                    self.assertEqual(call.args[2]["reasoning_effort"], level)
-                    self.assertEqual(call.args[2]["max_tokens"], 16384 if mode=="auto" else 4096)
+                for call in send.call_args_list:
+                    self.assertEqual(call.args[2]["reasoning_effort"], expected)
+                    self.assertEqual(call.args[2]["max_tokens"], 4096)
                 self.assertEqual(opts["mode"], mode)
 
     models: ClassVar = {
