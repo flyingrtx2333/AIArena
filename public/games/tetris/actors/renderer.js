@@ -132,19 +132,6 @@ function binding(meta, index) {
 
 async function actorTexture(name) {
   const image = new Image()
-  // Published atlases are CDN-hosted and must remain readable by WebGL.
-  // Native modules, offline previews and older image decoders use the original.
-  const url = import.meta.arenaAtlases?.[name]
-  if (url) {
-    image.crossOrigin = 'anonymous'
-    image.src = url
-    try {
-      await image.decode()
-      if (image.naturalWidth === 1536 && image.naturalHeight === 1024) return image
-    } catch {
-      // CDN or decoder unavailable. Retry once from our same-origin cache.
-    }
-  }
   image.src = assets(name + '.webp')
   await image.decode()
   return image

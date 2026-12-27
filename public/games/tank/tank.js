@@ -1,6 +1,7 @@
 import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { warmPortraits } from '/shared/portraits.js'
 import { t } from '/shared/locale.js'
 import { cuesFor, playCue, silence } from './sound.js'
 import {
@@ -784,6 +785,7 @@ async function poll() {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
     statusData = viewing(await apiGet('/api/games/tank/status'))
+    if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
     providerModal.setProfiles(statusData.profiles)
     if (statusData.id !== prevId) {
       stopReplay()

@@ -5,12 +5,10 @@ import os
 import re
 from pathlib import Path
 
-from games import media
-
 ROOT = Path(__file__).resolve().parents[1]
 HIGHLIGHTS = ROOT / "runs/highlights"
 CATALOG = ROOT / "public/highlights/catalog.json"
-CDN = media.CDN
+ASSETS = Path(os.getenv("ORBIT_HIGHLIGHTS_DIR", HIGHLIGHTS / "preview"))
 # Local release overrides are used for offline previews and isolated tests.
 LOCAL = bool(os.getenv("ORBIT_HIGHLIGHT") or os.getenv("ORBIT_HIGHLIGHT_2"))
 MOVIE_ROUTE = "/media/tetris-01-05.mp4"
@@ -33,33 +31,41 @@ def published_films():
             if src not in MOVIES or not MOVIES[src].is_file():
                 continue
             film.update(src=src, cover=f"/highlights/{slug}.webp")
-        else:
-            prefix = re.escape(f"{CDN}/{slug}/") + r"[a-f0-9]{20}\."
-            if not re.fullmatch(prefix + "mp4", film["src"]) or not re.fullmatch(
-                prefix + "webp", film["cover"]
-            ):
-                continue
+        elif not (
+            re.fullmatch(r"[a-f0-9]{20}\.mp4", film["src"])
+            and re.fullmatch(r"[a-f0-9]{20}\.webp", film["cover"])
+        ):
+            continue
         films.append(film)
     return films
 
 
 def lobby_films():
-    # A tab may sit open for hours. Sign on playback, not on page load.
     return [
         dict(film, src=f"/media/{film['id']}.mp4", cover=f"/highlights/{film['id']}.webp")
         for film in published_films()
     ]
 
 
-def redirect(path):
-    """Preserve old bookmarks without routing video bodies through the Mac."""
+def from_lobby(headers, public):
+    """Only serve published media to the arena. The host was validated by owner.Access."""
+    origin = ("https://" if public else "http://") + headers["Host"].lower()
+    return (
+        headers.get("Referer", "").startswith(origin + "/")
+        and headers.get("Sec-Fetch-Site", "same-origin") == "same-origin"
+        and headers.get("Origin", origin) == origin
+    )
+
+
+def asset_path(path):
+    """Resolve only allowlisted routes to validated local file names."""
     if LOCAL or not path.startswith(("/media/", "/highlights/")):
         return None
     for film in published_films():
         if path == f"/media/{film['id']}.mp4":
-            return film["src"]
+            return ASSETS / film["src"]
         if path == f"/highlights/{film['id']}.webp":
-            return film["cover"]
+            return ASSETS / film["cover"]
     return None
 
 
@@ -105,9 +111,9 @@ def byte_range(header, length):
     return start, end
 
 
-def stream_movie(request, route, *, preview=None):
+def stream_movie(request, route, *, asset=None):
     try:
-        file = (preview if preview is not None else MOVIES[route]).open("rb")
+        file = (asset if asset is not None else MOVIES[route]).open("rb")
     except OSError:
         return request.send({}, 404)
     with file:

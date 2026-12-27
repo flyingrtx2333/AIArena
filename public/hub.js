@@ -228,7 +228,7 @@ async function load() {
 // Never derive permissions, live game state or launch URLs from a snapshot.
 load()
 if (initial) {
-  const { catalog, films, recent, posters } = JSON.parse(initial.textContent)
+  const { catalog, films, recent } = JSON.parse(initial.textContent)
   localize(catalog)
   Object.assign(summary, readSnapshot(), { catalog, films, spectator: true, preview: true })
   // The server embeds only the first page. Keep cached filters and pagination
@@ -239,5 +239,5 @@ if (initial) {
   })) summary.recent = recent
   activate(requestedGame)
   showLeader()
-  mountGallery(summary, posters)
+  mountGallery(summary)
 }

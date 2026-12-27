@@ -1,6 +1,7 @@
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { joinCouncil } from './room.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { warmPortraits } from '/shared/portraits.js'
 import { createModelPicker, createProvidersModal } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
@@ -221,6 +222,7 @@ async function refresh() {
     const target = replayId != null ? replayTurn(m.latest) : opening ? 0 : switched ? m.latest : follow ? Math.min(turn+1,m.latest) : turn
     const changedCast = !switched && JSON.stringify(m.config.models) !== JSON.stringify(match().config.models)
     if (changedCast) frames.clear()
+    if (switched || changedCast) warmPortraits(m, next.models)
     const prev = switched || changedCast ? [] : calls
     const need = switched || m.usage?.count !== prev.length
     const snapshot = await frame(m.id, target)

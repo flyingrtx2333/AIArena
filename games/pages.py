@@ -7,7 +7,7 @@ from html import escape, unescape
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from games import CATALOG, gallery, history
+from games import CATALOG, assets, gallery, history
 
 ROOT = Path(__file__).resolve().parents[1] / "public"
 ORIGIN = "https://arena.flyingrtx.com"
@@ -303,9 +303,16 @@ def render(lang, route, query, fetch):
     if english:
         head += f'<link id="arena-copy" rel="preload" as="fetch" href="{EN_URL}" crossorigin>'
     template = re.sub(r"<title>.*?</title>", lambda _: head, template, count=1)
+    hints = assets.preload_modules(template)
+    if route in ("/games/tetris", "/games/tank", "/games/mafia", "/games/junqi") and not (
+        {"room", "play"} & params.keys()
+    ):
+        # Only the initial request of the current game. It remains private and no-store.
+        hints += f'<link rel="preload" as="fetch" crossorigin href="/api{route}/status">'
     template = template.replace(
         "</head>",
         '<link rel="stylesheet" href="/shared/locale.css">\n'
+        f'{hints}'
         '<script type="module" src="/shared/locale.js"></script>\n</head>',
     )
     template = template.replace(
@@ -336,9 +343,13 @@ def render(lang, route, query, fetch):
         }
         if rows:
             preview["recent"] = rows
+        covers = "".join(
+            f'<link rel="preload" as="image" fetchpriority="low" href="{film["cover"]}">'
+            for film in preview["films"][:3]
+        )
         payload = json.dumps(preview, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
         template = template.replace(
-            "</head>", f'<script type="application/json" id="arena-public">{payload}</script>\n</head>'
+            "</head>", f'{covers}<script type="application/json" id="arena-public">{payload}</script>\n</head>'
         )
         if rows:
             links = []

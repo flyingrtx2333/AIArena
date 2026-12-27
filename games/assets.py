@@ -1,0 +1,69 @@
+"""Delivery hints for the one public/ tree shared by local and public listeners."""
+
+import posixpath
+import re
+from functools import lru_cache
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1] / "public"
+CODE = {".js", ".css", ".vert", ".frag"}
+MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
+MANIFESTS = {ROOT / "games/tetris/actors/cast.json", ROOT / "shared/model-names.json"}
+
+
+def lifetime(path):
+    """Opt in only static files after the server has checked access and resolved the path."""
+    if path.is_relative_to(ROOT / "games/strike"):
+        return None
+    if path.suffix in CODE or path in MANIFESTS:
+        return 30
+    if path.suffix in MEDIA:
+        return 3600
+    return None
+
+
+# Follow literal ES module imports only. Lazy import() scenes, workers and
+# computed assets must not be fetched just because a visitor opens the lobby.
+_IMPORTS = re.compile(
+    r"""^\s*(?:import|export)\s*(?:(?:[\w$*, \t]+\s*)?(?:\{[^}]*\}\s*)?from\s*)?["']([./][\w./-]+\.js)["']""",
+    re.MULTILINE,
+)
+
+
+@lru_cache(maxsize=256)
+def _dependencies(path, mtime, size):
+    return tuple(_IMPORTS.findall(path.read_text(encoding="utf-8")))
+
+
+def preload_modules(template):
+    """Send discovery hints, never transform JS or build a separate bundle."""
+    entries = re.findall(r'<script type="module" src="(/[\w./-]+\.js)"', template)
+    existing = set(re.findall(r'<link rel="modulepreload" href="([^"]+)"', template))
+    pending = list(entries)
+    links = []
+    scanned = set()
+    while pending:
+        url = pending.pop()
+        if url in scanned:
+            continue
+        scanned.add(url)
+        path = ROOT / url.lstrip("/")
+        try:
+            stat = path.stat()
+            imports = _dependencies(path, stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            continue
+        if url not in existing and url != "/shared/locale.js":
+            links.append(f'<link rel="modulepreload" href="{url}">')
+        for specifier in imports:
+            pending.append(posixpath.normpath(posixpath.join(posixpath.dirname(url), specifier)))
+    if "/shared/model-names.js" in scanned:
+        links.append('<link rel="modulepreload" as="json" href="/shared/model-names.json">')
+    if "/games/tetris/actors/renderer.js" in scanned:
+        links.extend(
+            f'<link rel="preload" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)" '
+            f'href="/games/tetris/actors/{name}">'
+            for name in ("cast.json", "actor.vert", "actor.frag")
+        )
+    return "".join(links)

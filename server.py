@@ -20,7 +20,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import gallery, media, rooms, usage_audit
+from games import assets, gallery, rooms, usage_audit
 from games import pages as arena_pages
 from games.bubble import runner as bubble_runner
 from games.mafia import runner as mafia_runner
@@ -417,13 +417,17 @@ class HTTP(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None, *, cache=None):
+    def send(self, item, code=200, mime="application/json; charset=utf-8", cookie=None, *, cache=None, etag=None):
         data = item if isinstance(item, bytes) else archive.store(item).encode()
         self.send_response(code)
         self.send_header("Content-Type", mime)
         if mime.startswith("application/json"):
             self.send_header("X-Robots-Tag", "noindex")
-        self.send_header("Content-Length", str(len(data)))
+        if code != 304:
+            self.send_header("Content-Length", str(len(data)))
+        if etag:
+            self.send_header("ETag", etag)
+            self.send_header("X-Arena-Asset", "1")
         self.send_header("Cache-Control", cache or ("no-store" if mime.startswith("application/json") else "no-cache"))
         if code == 429:
             self.send_header("Retry-After", "60")
@@ -432,12 +436,12 @@ class HTTP(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            f"default-src 'self'; img-src 'self' data: {gallery.CDN}; "
-            f"media-src 'self' {gallery.CDN}; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; img-src 'self' data:; "
+            "media-src 'self'; style-src 'self' 'unsafe-inline'; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
         )
         self.end_headers()
-        if self.command == "HEAD":
+        if self.command == "HEAD" or code == 304:
             return
         try:
             self.wfile.write(data)
@@ -461,25 +465,10 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
-        if target := gallery.redirect(raw_path):
-            if not media.from_lobby(self.headers, access.host):
+        if target := gallery.asset_path(raw_path):
+            if not gallery.from_lobby(self.headers, access.host):
                 return self.send({}, 403)
-            if not access.host:
-                # Local and LAN previews never require public CDN exceptions.
-                preview = gallery.HIGHLIGHTS / "preview" / target.rsplit("/", 1)[-1]
-                if preview.is_file():
-                    return gallery.stream_movie(self, raw_path, preview=preview)
-            try:
-                target = media.signed_url(target)
-            except (ValueError, OSError):
-                return self.send({"error": "视频暂时不可用"}, 503)
-            self.send_response(307)
-            self.send_header("Location", target)
-            self.send_header("Content-Length", "0")
-            self.send_header("Cache-Control", "private, no-store")
-            self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
-            self.end_headers()
-            return
+            return gallery.stream_movie(self, raw_path, asset=target)
         if gallery.LOCAL and raw_path in gallery.MOVIES:
             return gallery.stream_movie(self, raw_path)
         if self.path == arena_pages.EN_URL:
@@ -704,9 +693,23 @@ class HTTP(BaseHTTPRequestHandler):
                     mime="text/html; charset=utf-8", cache="private, no-store",
                 )
             return self.send(arena_pages.render(*page, url.query, page_matches), mime="text/html; charset=utf-8")
+        if path.suffix == ".mp4":
+            return gallery.stream_movie(self, raw_path, asset=path)
+        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        if ttl := assets.lifetime(path):
+            # Validators and bytes refer to the same file even during atomic replacement.
+            with path.open("rb") as file:
+                stat = os.fstat(file.fileno())
+                tag = f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+                candidates = self.headers.get("If-None-Match", "").split(",")
+                fresh = any(item.strip() in ("*", tag, tag[2:]) for item in candidates)
+                return self.send(
+                    b"" if fresh else file.read(), 304 if fresh else 200, mime,
+                    cache=f"public, max-age={ttl}, must-revalidate", etag=tag,
+                )
         self.send(
             path.read_bytes(),
-            mime=mimetypes.guess_type(name)[0] or "application/octet-stream",
+            mime=mime,
         )
 
     def do_POST(self):

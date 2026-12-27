@@ -181,7 +181,9 @@ python3 server.py
 - 使用 FRP 同时保留本地入口时，在同一个进程中设置 `ORBIT_PUBLIC_HOST`、`ORBIT_EDGE_PORT` 和 `ORBIT_EDGE_FILE`。本地入口继续使用 `ORBIT_PORT`，frpc 只转到 `127.0.0.1:$ORBIT_EDGE_PORT`。两端共用存档和游戏进程，登录会话各自独立。
 - `ORBIT_EDGE_FILE` 指向项目外的独立密钥文件，权限为 `0600`，首次启动自动生成。云端 HTTPS 代理须覆盖客户端的 `X-Arena-Edge` 请求头，填入该文件的值，保留原始 Origin 并将 Host 固定为公开域名。使用加密隧道，勿将站主密码或 FRP 认证令牌用作转发密钥。
 - 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
-- 「精彩集锦」的视频与封面由腾讯云 COS 存储，官网按需签发 10 分钟有效的 CDN 链接。运行[集锦发布脚本](tools/tetris-reel/README.md#发布到精彩集锦)后首页自动读取 `public/highlights/catalog.json`。迁移时需单独安全配置 CDN 签名密钥。本地预览副本存放在 `runs/highlights/preview/`。离线预览前两期也可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定视频，线上服务请留空。
+- 公网和本地共用 Mac mini 上的 `public/` 前端与游戏服务。公网经 HTTPS 和 FRP 转发，同域名提供页面、接口、素材和视频。[发布集锦](tools/tetris-reel/README.md#发布到精彩集锦)后刷新首页即可，媒体文件存放在 `runs/highlights/preview/`。离线预览前两期可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定视频，线上服务请留空。
+- 页面只预加载当前入口依赖的模块。静态脚本、样式和角色配置的缓存期为 30 秒，图片、音效为 1 小时，到期可用 ETag 校验。原服务器的 Nginx 按请求缓存带有 `X-Arena-Asset: 1` 标记的公开文件，容量上限 96 MiB。页面、接口、自定义头像、集锦和私人房间数据都不进入这层缓存。无需单独构建或同步前端。
+- 账号、房间和战报的小头像位于 `public/games/tetris/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/games/tetris/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
 
 ## 星海博弈 · 本地推理与进阶说明
 

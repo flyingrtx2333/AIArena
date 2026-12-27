@@ -3,6 +3,7 @@ import { estimate, costLabel } from '/shared/pricing.js'
 import { randomLineup, roster } from './cast.js'
 import { icon } from './icons.js'
 import { portraitFor } from '/shared/portraits.js'
+import { avatarStyle } from '/shared/avatars.js'
 
 const byId = id => document.getElementById(id)
 const roll = () => 1 + Math.floor(Math.random() * 999999)
@@ -79,7 +80,7 @@ export function setup({ status, match, picker, manage, send }) {
         const k = draft[s], m = describeModel(k, status().models, status().profiles)
         const art = portraitFor(k, m.model, slots.indexOf(s))
         return `<button data-pick-seat="${s}" title="${esc(k)}" class="${valid(k) ? '' : 'invalid'}">
-          ${art ? '<div class="face" style="background-image:url(/games/tetris/' + art + '.webp)"></div>' : icon('people')}
+          ${art ? '<div class="face" style="' + avatarStyle(art) + '"></div>' : icon('people')}
           <span><b>${m.isLocal ? '' : modelLogoSvg(m.model)}${esc(nick[s])}</b><small>${valid(k) ? esc(m.isLocal ? describe(m) : shortModelName(m.model) + ' · ' + describe(m)) : '模型不可用'}</small></span>
           ${icon('next')}</button>`
       }).join('')}</div>

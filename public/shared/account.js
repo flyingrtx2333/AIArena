@@ -1,10 +1,10 @@
 import { escHtml as esc } from './providers-modal.js'
 import { localPath } from './locale.js'
+import { avatarStyle } from './avatars.js'
 
 const $ = (id) => document.getElementById(id)
 const avatars = ['baichuan', 'yi', 'cohere', 'mistral', 'meta', 'stepfun', 'qwen', 'deepseek', 'gemini', 'openai']
-const face = (id) =>
-  `<i class="account-face" style="background-image:url(/games/tetris/${avatars.includes(id) ? id : avatars[0]}.webp)"></i>`
+const face = (id) => `<i class="account-face" aria-hidden="true" style="${avatarStyle(id)}"></i>`
 const facePicker = (selected = avatars[0]) =>
   `<div class="avatar-grid" role="group" aria-label="头像">${avatars.map((id, i) => `<button aria-label="头像 ${i + 1}" type="button" data-face="${id}" aria-pressed="${id === selected}">${face(id)}</button>`).join('')}</div>`
 const titles = {

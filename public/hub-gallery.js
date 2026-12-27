@@ -38,7 +38,7 @@ function clock(seconds) {
 }
 
 let activeFilms
-export function movies(films, posters = {}) {
+function movies(films) {
   const signature = JSON.stringify(films)
   if (signature === activeFilms) return
   byId('episodes').replaceChildren()
@@ -61,8 +61,6 @@ export function movies(films, posters = {}) {
       </button>`).join('')
     const buttons = Array.from(list.children)
     let current = -1
-    let issued = Date.now()
-    let resumeAt = 0
     function select(seconds) {
       const index = chapters.findLastIndex(([start]) => start <= seconds)
       if (index === current) return
@@ -72,34 +70,13 @@ export function movies(films, posters = {}) {
     }
     buttons.forEach((button, i) => {
       button.onclick = () => {
-        resumeAt = chapters[i][0]
         video.currentTime = chapters[i][0]
         play()
       }
     })
-    video.ontimeupdate = () => {
-      if (!video.error && video.readyState) resumeAt = video.currentTime
-      select(video.currentTime)
-    }
-    // A paused browser may try a new range on an expired redirect target.
-    // Renew once per URL lifetime, preserving the current chapter.
-    video.onerror = () => {
-      if (!modal.open || Date.now() - issued < 540000) return
-      issued = Date.now()
-      const at = resumeAt
-      video.onloadedmetadata = () => {
-        video.onloadedmetadata = null
-        video.currentTime = at
-        play()
-      }
-      // preload="none" would wait for another click before loadedmetadata.
-      // A new lobby URL also discards the browser's expired media redirect.
-      video.preload = 'metadata'
-      video.src = src + '?renew=' + issued
-      play()
-    }
+    video.ontimeupdate = () => select(video.currentTime)
     select(0)
-    video.poster = posters[cover] || cover
+    video.poster = cover
     modal.showModal()
     modal.querySelector('aside').scrollTop = 0
     video.src = src
@@ -117,7 +94,7 @@ export function movies(films, posters = {}) {
     button.setAttribute('aria-haspopup', 'dialog')
     button.setAttribute('aria-label', english ? `Play ${game} · ${episode}, ${title}, ${clock(duration)}` : `播放${game}${episode}，${title}，${clock(duration)}`)
     button.innerHTML = `
-      <span class="cover"><img src="${escHtml(posters[cover] || cover)}" width="640" height="360" alt=""/></span>
+      <span class="cover"><img src="${escHtml(cover)}" width="640" height="360" alt=""/></span>
       <span class="caption">
         <small>${escHtml(game)} <span>·</span> ${escHtml(episode)}</small>
         <b>${escHtml(title)}</b>
@@ -133,7 +110,6 @@ export function movies(films, posters = {}) {
   if (!first) return
   modal.addEventListener('close', () => {
     video.ontimeupdate = null
-    video.onerror = video.onloadedmetadata = null
     video.pause()
     video.removeAttribute('poster')
     video.preload = 'none'
@@ -144,9 +120,9 @@ export function movies(films, posters = {}) {
 
 let count = 5
 let visibleRows
-export function mountGallery(summary, posters = {}) {
+export function mountGallery(summary) {
   byId('gallery').hidden = false
-  movies(summary.films || [], posters)
+  movies(summary.films || [])
   byId('recent').setAttribute('aria-busy', String(!summary.recent))
   byId('game-filter').disabled = !summary.recent
   if (!summary.recent) return
