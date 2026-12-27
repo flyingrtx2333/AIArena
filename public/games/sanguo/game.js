@@ -27,7 +27,9 @@ let rate = 1, epoch = 0, playing = false, busy = false, calls = []
 const usageData = () => ({ match:game, matches:status.matches, models:status.models, calls })
 const refreshCalls = activityLog('sanguo', () => usage.update(usageData()))
 
-const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn), {
+  game: 'sanguo', speed: () => rate,
+})
 async function api(path, body) {
   const res = await fetch('/api/games/sanguo/' + path, {
     cache:path.startsWith('frame?') ? 'default' : 'no-store', signal:AbortSignal.timeout(15000),

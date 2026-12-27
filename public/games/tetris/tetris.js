@@ -845,9 +845,14 @@ function updateFooter() {
   errBar.textContent = statusData.error || ''
 }
 
+const replayFrames = replayWindow(
+  (mid, turn) => apiGet(`/api/games/tetris/frame?id=${mid}&turn=${turn}`),
+  { game: 'tetris', speed: () => localSpeed, rail: () => deferredLog, maxFrames: 8 },
+)
+
 // Clean legacy speech for portraits, board callouts and the rail without rewriting the archive.
 async function fetchFrame(mid, turn) {
-  const frame = await apiGet(`/api/games/tetris/frame?id=${mid}&turn=${turn}`)
+  const frame = await waitForFrame(replayFrames.read(mid, turn))
   const speak = portraitDialogue(statusData.matches.find(m => m.id === mid), frame.activity || callRows, turn)
   for (const player of Object.values(frame.state.players)) {
     if (!player.taunt) continue
@@ -858,8 +863,6 @@ async function fetchFrame(mid, turn) {
   return frame
 }
 
-const replayFrames = replayWindow(fetchFrame)
-
 async function ensureFrame(turn, animate = false) {
   const mid = statusData.id
   if (!mid) return
@@ -867,7 +870,7 @@ async function ensureFrame(turn, animate = false) {
   const key = `${mid}:${turn}`
   let data = frameCache.get(key)
   if (!data) {
-    data = await waitForFrame(replayFrames.read(mid, turn))
+    data = await fetchFrame(mid, turn)
     frameCache.set(key, data)
   }
   let prevFrame = null
@@ -875,7 +878,7 @@ async function ensureFrame(turn, animate = false) {
     const prevKey = `${mid}:${turn - 1}`
     prevFrame = frameCache.get(prevKey)
     if (!prevFrame) {
-      prevFrame = await waitForFrame(replayFrames.read(mid, turn - 1))
+      prevFrame = await fetchFrame(mid, turn - 1)
       frameCache.set(prevKey, prevFrame)
     }
   }

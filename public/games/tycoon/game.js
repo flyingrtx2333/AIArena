@@ -69,7 +69,9 @@ try {
 } catch {}
 const time = (ms) => new Promise((resolve) => setTimeout(resolve, reduced.matches ? 0 : ms / speed))
 
-const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn), {
+  game: 'tycoon', speed: () => speed,
+})
 async function api(path, body) {
   const res = await (body ? fetch : openingGet)(
     '/api/games/tycoon/' + path,

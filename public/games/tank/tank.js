@@ -2,7 +2,7 @@ import { voice } from '../../shared/voice.js'
 import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
-import { bindScrub, readStatus, replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
+import { bindScrub, readStatus, replayId, replayPaused, replayTurn, replayWindow, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits } from '/shared/portraits.js'
 import { t } from '/shared/locale.js'
@@ -659,13 +659,24 @@ function updateFooter() {
   }
 }
 
+const replayFrames = replayWindow(
+  (mid, turn) => apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`),
+  { game: 'tank', speed: () => localSpeed, rail: () => deferredLog, maxFrames: 8 },
+)
+
 function prefetchFrames(mid, startTurn, count = 3) {
   if (!mid || document.hidden || navigator.connection?.saveData) return
   const latest = currentMatch()?.latest || 0
+  if (mid === replayId) {
+    if (frameCache.has(`${mid}:${startTurn}`)) return
+    replayFrames.warm(mid, startTurn, latest)
+    // Promote only the immediate next frame for the animation loop.
+    count = 1
+  }
   for (let t = startTurn; t < startTurn + count && t <= latest; t++) {
     const key = `${mid}:${t}`
     if (frameCache.has(key) || inFlightFrames.has(key)) continue
-    const req = apiGet(`/api/games/tank/frame?id=${mid}&turn=${t}`)
+    const req = replayFrames.read(mid, t)
       .then((data) => {
         if (statusData.id === mid) frameCache.set(key, data)
         return data
@@ -769,7 +780,7 @@ async function ensureFrame(turn, emitFx = false) {
   let data = frameCache.get(key)
   if (!data) {
     const pending = inFlightFrames.get(key)
-    data = await waitForFrame(pending || apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`))
+    data = await waitForFrame(pending || replayFrames.read(mid, turn))
     if (data && statusData.id === mid) frameCache.set(key, data)
   }
   if (!data || request !== frameRequest) return

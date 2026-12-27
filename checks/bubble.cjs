@@ -68,6 +68,36 @@ async function checkCast(page, capture) {
   await page.waitForSelector('#cast-room', { state: 'hidden' })
 }
 
+async function checkPlayback(page, url, match) {
+  const path = url + '/games/bubble?match=' + match.id + '&replay&paused=1&turn='
+  const requests = []
+  page.on('request', r => {
+    const u = new URL(r.url())
+    if (/\/bubble\/frames?$/.test(u.pathname))
+      requests.push([+u.searchParams.get('turn'), +(u.searchParams.get('count') || 1)])
+  })
+  async function play(start) {
+    requests.length = 0
+    await page.goto(path + start)
+    await page.waitForFunction(n => document.querySelector('#scrub').valueAsNumber === n, start)
+    assert.deepEqual(requests, [[start, 1]])
+    await page.click('#btn-speed')
+    await page.click('.ar-speed-menu [data-rate="8"]')
+    await page.click('#btn-play')
+    await page.waitForFunction(n => document.querySelector('#scrub').valueAsNumber === n, match.latest)
+  }
+  const end = match.latest
+  await play(end - 16)
+  assert.deepEqual(requests, [[end - 16, 1], [end - 15, 8], [end - 7, 8]])
+  // A foreground read can be waiting on a range when an older server rejects it.
+  await page.route('**/api/games/bubble/frames?*', async route => {
+    await new Promise(resolve => setTimeout(resolve, 200))
+    await route.fulfill({ status: 404, json: {} })
+  })
+  await play(end - 3)
+  assert.deepEqual(requests, [[end - 3, 1], [end - 2, 3], [end - 2, 1], [end - 1, 1], [end, 1]])
+}
+
 async function run() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-island-'))
   const port = await freePort(), url = 'http://127.0.0.1:' + port
@@ -230,6 +260,7 @@ async function run() {
     assert.equal(await phone.textContent('#cast-name'), '千问')
     await phone.tap('#cast-room .ar-modal-close')
     assert(await phone.isHidden('#btn-new'))
+    await checkPlayback(page, url, final)
     assert.deepEqual(errors, [])
     console.log('Bubble E2E PASS', { turn: final.latest, result: final.result, calls: rows.length })
   } finally {

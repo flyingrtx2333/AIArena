@@ -52,7 +52,9 @@ function notice(text) {
   clearTimeout(errorTimer)
   errorTimer = setTimeout(() => { $('notice').hidden = true }, 4500)
 }
-const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn), {
+  game: 'bubble', speed: () => speed, maxFrames: 8,
+})
 async function api(path, body) {
   const res = await fetch(base + path, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),

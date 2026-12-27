@@ -354,6 +354,50 @@ class ViewerHTTP(unittest.TestCase):
             self.assertNotEqual(code, 304, path)
             self.assertNotIn("X-Arena-Asset", headers, path)
 
+    def test_replay_ranges_match_single_frames_and_recheck_publication(self):
+        self.start("arena.example")
+        db = sqlite3.connect(self.edge_file.parent / "tetris.db")
+        self.addCleanup(db.close)
+        with db:
+            mid = db.execute(
+                """INSERT INTO matches(seed,config,latest,result,created)
+                   VALUES(11,'{"models":{"A":"local"}}',8,'done',12)"""
+            ).lastrowid
+            db.executemany("INSERT INTO frames VALUES(?,?,?,'[]')",
+                           [(mid, n, json.dumps({"turn": n, "board": "." * 260})) for n in range(1, 9)])
+            db.execute("""INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,created)
+                          VALUES(?,3,'A','local','private thought','private reply','private error',12)""", (mid,))
+        base = "/api/games/tetris/"
+        batch = f"{base}frames?id={mid}&turn=1&count=8"
+        for suffix in ("&rail=1", ""):
+            path = batch + suffix
+            code, headers, body = self.request(path, headers={"Accept-Encoding": "gzip"})
+            self.assertEqual(code, 200)
+            self.assertEqual(headers["Cache-Control"], "private, no-cache")
+            self.assertNotIn("X-Arena-Asset", headers)
+            frames = json.loads(gzip.decompress(body))
+            self.assertEqual(frames, [json.loads(self.request(f"{base}frame?id={mid}&turn={n}{suffix}")[2])
+                                      for n in range(1, 9)])
+            self.assertEqual("activity" in frames[2], bool(suffix))
+            self.assertNotIn("private", str(frames))
+            conditional = {"If-None-Match": headers["ETag"]}
+            self.assertEqual(self.request(path, headers=conditional)[0], 304)
+        for query in ("turn=1", "turn=-1&count=2", "turn=1&count=1", "turn=1&count=9",
+                      "turn=8&count=2", "turn=3&count=x"):
+            self.assertEqual(self.request(f"{base}frames?id={mid}&{query}")[0], 404)
+        for game in ("junqi", "mafia"):
+            self.assertEqual(self.request(f"/api/games/{game}/frames?id=-1&turn=1&count=2&review=1")[0], 404)
+        with db:
+            db.execute("UPDATE frames SET state='{}' WHERE match_id=? AND turn=1", (mid,))
+        code, _, body = self.request(batch, headers=conditional)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body)[0]["state"], {})
+        for result, demo in [("", False), ("null", False), ("done", True)]:
+            with db:
+                db.execute("UPDATE matches SET result=?,config=? WHERE id=?",
+                           (result, json.dumps({"demo": demo}), mid))
+            self.assertEqual(self.request(batch, headers=conditional)[0], 404)
+
     def test_public_calls_skip_private_text_and_unpublished_turns(self):
         self.start()
         db = sqlite3.connect(self.edge_file.parent / "mafia.db")

@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from games import CATALOG, assets, gallery, history
+from games.replay_cache import PUBLIC_MATCH
 
 ROOT = Path(__file__).resolve().parents[1] / "public"
 ORIGIN = "https://arena.flyingrtx.com"
@@ -58,9 +59,7 @@ def public_matches(game, db, *, mid=None, limit=12):
     """Only read public match headers. Don't load gameplay, usage or model calls."""
     if game not in PUBLIC_GAMES:
         return []
-    sql = """SELECT id, created, latest, json_extract(config, '$.models') FROM matches
-             WHERE latest > 0 AND result NOT IN ('', 'null')
-             AND NOT coalesce(json_extract(config, '$.demo'), 0)"""
+    sql = f"SELECT id, created, latest, json_extract(config, '$.models') FROM matches WHERE {PUBLIC_MATCH}"
     if mid is not None:
         sql += " AND id = ?"
     sql += " ORDER BY id DESC"

@@ -58,7 +58,9 @@ async function ensureLog() {
 }
 new ResizeObserver(() => resizeMap(frame, team)).observe($('map'))
 
-const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn), {
+  game: 'tiandao', speed: () => speed,
+})
 async function api(path, body) {
   const res = await (body ? fetch : openingGet)(
     '/api/games/tiandao/' + path,

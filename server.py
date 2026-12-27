@@ -755,9 +755,9 @@ class HTTP(BaseHTTPRequestHandler):
         actor = "owner" if role == "owner" else member["id"] if member else None
         return private_rooms.room_history(game, self, actor, mid, turn, review=review)
 
-    def replay_part(self, source, mid, turn, *, timeline=False, rail=False):
+    def replay_part(self, source, mid, turn, *, timeline=False, rail=False, count=None):
         guard = lock if source is archive else source.lock
-        def build():
+        def build(turn=turn):
             if timeline:
                 data = archive.timeline(mid) if source is archive else source.timeline(mid, turn)
             else:
@@ -774,7 +774,10 @@ class HTTP(BaseHTTPRequestHandler):
             return archive.store(data).encode()
 
         with guard:
-            body, tag = self.server.replays.read(source.db, mid, (turn, timeline, rail), build)
+            if count is None:
+                body, tag = self.server.replays.read(source.db, mid, (turn, timeline, rail), build)
+            else:
+                body, tag = self.server.replays.frames(source.db, mid, turn, count, rail, build)
         # Revalidate even public replays. A deletion or replacement must win.
         fresh = tag and self.headers.get("If-None-Match") == tag
         return self.send(b"" if fresh else body, 304 if fresh else 200, etag=tag,
@@ -977,7 +980,7 @@ class HTTP(BaseHTTPRequestHandler):
                     data["canCreateRooms"] = bool(member)
                     data["joinedRoom"] = None if member else private_rooms.joined(self, parts[2])
                 return self.send(data)
-            if parts[3] == "frame" or (parts[2] == "mafia" and parts[3] == "timeline"):
+            if parts[3] in ("frame", "frames") or (parts[2] == "mafia" and parts[3] == "timeline"):
                 try:
                     params = parse_qs(url.query)
                     mid, turn = int(params["id"][0]), int(params["turn"][0])
@@ -985,10 +988,12 @@ class HTTP(BaseHTTPRequestHandler):
                         if mid <= 0:
                             return self.send({}, 404)
                         return self.replay_part(mgr, mid, turn, timeline=True)
+                    rail = parts[2] in ("tank", "tetris") and params.get("rail") == ["1"]
+                    if parts[3] == "frames":
+                        return self.replay_part(mgr, mid, turn, rail=rail, count=int(params["count"][0]))
                     if parts[2] in ("junqi", "mafia") and mid < 0:
                         return self.send(self.room_records(parts[2], role, mid, turn,
                                                            review=params.get("review") == ["1"]), compress=True)
-                    rail = parts[2] in ("tank", "tetris") and params.get("rail") == ["1"]
                     return self.replay_part(mgr, mid, turn, rail=rail)
                 except (ValueError, KeyError, OverflowError):
                     return self.send({}, 404)

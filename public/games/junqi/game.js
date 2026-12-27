@@ -69,7 +69,9 @@ function notice(text) {
   $('notice').hidden = false
   noticeTimer = setTimeout(() => ($('notice').hidden = true), 3300)
 }
-const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn))
+const replayFrames = replayWindow((id, turn) => api('frame?id=' + id + '&turn=' + turn), {
+  game: 'junqi', speed: () => speed, maxFrames: 8,
+})
 async function api(path, body) {
   const res = await fetch(
     '/api/games/junqi/' + path,

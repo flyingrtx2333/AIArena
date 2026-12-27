@@ -92,23 +92,63 @@ export function bindScrub(input, seek, pause) {
   input.onchange = flush
 }
 
-// Share a foreground read with its one-turn lookahead. Only pinned public
-// matches can reuse parsed frames. Leave live and seat-private reads untouched.
-export function replayWindow(fetchFrame) {
+// The initial frame and manual seeks keep their single-frame URLs (also used
+// by HTML preload). Only continuous playback can start a bounded range read.
+let finishedReplay = false
+export function replayWindow(fetchFrame, { game, speed, rail, maxFrames = 4 } = {}) {
   const recent = new Map()
+  let pending, singleOnly = false
+  function remember(turn, task) {
+    recent.set(turn, task)
+    if (recent.size > 16) recent.delete(recent.keys().next().value)
+  }
   function read(id, turn) {
     if (id !== replayId || id <= 0) return fetchFrame(id, turn)
     if (!recent.has(turn)) {
+      if (pending && turn >= pending.start && turn < pending.end)
+        return pending.task.then(() => read(id, turn))
       const task = fetchFrame(id, turn)
-      recent.set(turn, task)
-      if (recent.size > 12) recent.delete(recent.keys().next().value)
+      remember(turn, task)
       task.catch(() => { if (recent.get(turn) === task) recent.delete(turn) })
     }
     return recent.get(turn)
   }
+  async function load(id, start, count) {
+    const extra = rail?.() ? '&rail=1' : ''
+    const res = await fetch(`/api/games/${game}/frames?id=${id}&turn=${start}&count=${count}${extra}`, {
+      signal: AbortSignal.timeout(6000),
+    })
+    if (!res.ok) throw Error('Unavailable replay range')
+    const frames = await res.json()
+    if (!Array.isArray(frames) || frames.length !== count ||
+        frames.some((frame, i) => frame?.turn !== start + i || !frame.state))
+      throw Error('Invalid replay range')
+    frames.forEach(frame => remember(frame.turn, Promise.resolve(frame)))
+  }
   function warm(id, turn, latest) {
     if (id !== replayId || id <= 0 || turn > latest || document.hidden || navigator.connection?.saveData) return
-    read(id, turn).catch(() => {})
+    if (!game || !finishedReplay || singleOnly) {
+      read(id, turn).catch(() => {})
+      return
+    }
+    if (pending) return
+    const rate = speed()
+    const size = Math.min(maxFrames, rate >= 6 ? 8 : rate >= 2 ? 4 : 2)
+    // At high rates start the next request while the last few turns play.
+    let start = turn
+    while (start <= latest && recent.has(start)) start++
+    if (start > latest || start - turn > Math.min(size - 1, Math.floor(rate * .8))) return
+    let count = 1
+    while (count < size && start + count <= latest && !recent.has(start + count)) count++
+    if (count === 1) {
+      read(id, start).catch(() => {})
+      return
+    }
+    // Old servers, timeouts and oversized ranges fall back only on demand.
+    // Never turn one failed request into a burst of speculative retries.
+    const task = load(id, start, count).catch(() => { singleOnly = true })
+      .finally(() => { pending = null })
+    pending = { start, end: start + count, task }
   }
   return { read, warm }
 }
@@ -147,13 +187,14 @@ export function createReplayTimer() {
 
 export function viewing(data) {
   if (replayId !== null) {
-    if (!data.matches.some(m => m.id === replayId && m.latest > 0)) {
+    const match = data.matches.find(m => m.id === replayId && m.latest > 0)
+    if (!match) {
       // A deleted or stale link must not play the active match by mistake.
       location.replace(localPath('/?missing-replay'))
       throw Error('回放不可用')
     }
+    finishedReplay = replayId > 0 && !!match.result && match.result !== 'null' && !match.config?.demo
     if (data.cloudReplay !== false && replayId > 0) {
-      const match = data.matches.find(m => m.id === replayId)
       import('./member-cloud.js').then(({ watchCloud }) => watchCloud(match)).catch(() => {})
     }
     Object.assign(data, {

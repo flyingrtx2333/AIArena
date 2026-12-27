@@ -147,7 +147,10 @@ function flash(message) {
 async function safely(fn) {
   try { await fn() } catch (e) { flash(e.message) }
 }
-const replayFrames = replayWindow((id, turn) => request('frame?id=' + id + '&turn=' + turn + (id < 0 && god ? '&review=1' : '')))
+const replayFrames = replayWindow(
+  (id, turn) => request('frame?id=' + id + '&turn=' + turn + (id < 0 && god ? '&review=1' : '')),
+  { game: 'mafia', speed: () => speed },
+)
 async function request(path, body) {
   const res = await fetch(api + path, { cache:path.startsWith('frame?') || path.startsWith('timeline?') ? 'default' : 'no-store', signal:AbortSignal.timeout(10000), ...(body ? {
     method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body),

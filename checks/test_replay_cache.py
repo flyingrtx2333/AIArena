@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from games.replay_cache import ReplayCache
+from games.replay_cache import MAX_BATCH_BYTES, ReplayCache
 
 
 class ReplayResponses(unittest.TestCase):
@@ -59,3 +59,24 @@ class ReplayResponses(unittest.TestCase):
         self.read(1, 2)
         self.assertEqual(self.cache.size, 6)
         self.assertEqual(len(self.cache.entries), 1)
+
+    def test_ranges_reuse_individual_entries_and_limit_work(self):
+        with self.db:
+            self.db.execute("ALTER TABLE matches ADD latest INTEGER DEFAULT 20")
+            self.db.execute("ALTER TABLE matches ADD config TEXT DEFAULT '{}'")
+        cache = ReplayCache()
+        build = Mock(side_effect=lambda n: str(n).encode())
+        cache.read(self.db, 1, (2, False, True), lambda: b"2")
+        body, tag = cache.frames(self.db, 1, 1, 3, True, build)
+        self.assertEqual(body, b"[1,2,3]")
+        self.assertEqual(cache.frames(self.db, 1, 1, 3, True, build), (body, tag))
+        self.assertEqual(cache.frames(self.db, 1, 2, 3, True, build)[0], b"[2,3,4]")
+        self.assertEqual([call.args[0] for call in build.call_args_list], [1, 3, 4])
+        self.assertEqual(len(cache.entries), 4)
+        for mid in (-1, 0, 2, 3):
+            with self.assertRaises(ValueError):
+                cache.frames(self.db, mid, 1, 2, True, build)
+        large = Mock(return_value=b"." * (MAX_BATCH_BYTES // 2))
+        with self.assertRaises(ValueError):
+            cache.frames(self.db, 1, 1, 8, False, large)
+        self.assertEqual(large.call_count, 2)
