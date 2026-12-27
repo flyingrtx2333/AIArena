@@ -20,6 +20,24 @@ async function generate(browser) {
     return route.abort()
   })
   await page.goto("http://localhost/")
+  // Use the same colors, paths and gradient as the web history and ranks.
+  const marks = await page.evaluate(async () => {
+    const { BRAND_SVGS, brandSvg } = await import("/logos.js")
+    const result = {}
+    for (const key of Object.keys(BRAND_SVGS)) {
+      const svg = brandSvg(key).replace("<svg ", '<svg xmlns="http://www.w3.org/2000/svg" ')
+      const img = new Image()
+      img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)
+      await img.decode()
+      const canvas = document.createElement("canvas")
+      canvas.width = canvas.height = 60
+      canvas.getContext("2d").drawImage(img, 0, 0, 60, 60)
+      result[key] = canvas.toDataURL()
+    }
+    return result
+  })
+  for (const [key, url] of Object.entries(marks)) await save("mark-"+key+".png", url)
+  if (process.argv.includes("--logos-only")) return
   await page.evaluate(async () => {
     const {createShowcase} = await import("/hub-scenes.js")
     window.scenes = createShowcase(document.querySelector("canvas"))

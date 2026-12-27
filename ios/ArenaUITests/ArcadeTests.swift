@@ -65,6 +65,11 @@ final class ArcadeTests: XCTestCase {
     } else if button == "practice-bubble" {
       let drop = app.buttons["splash-drop"]
       XCTAssertTrue(drop.waitForExistence(timeout: 8))
+      app.buttons["splash-actor"].tap()
+      XCTAssertTrue(app.buttons["Kimi"].waitForExistence(timeout: 5))
+      capture("ActorChoice")
+      app.buttons["Kimi"].tap()
+      XCTAssertTrue(drop.waitForExistence(timeout: 5))
       capture(game + "-" + button)
       drop.tap()
       XCTAssertTrue(app.staticTexts["splash-round"].label.contains("1 / 80"))
@@ -349,4 +354,117 @@ final class ArcadeTests: XCTestCase {
   @MainActor func testTycoon() { exercise("tycoon") }
   @MainActor func testAscension() { exercise("tiandao") }
   @MainActor func testBlocks() { exercise("tetris") }
+
+  @MainActor func testHistoryDialog() {
+    let app = openCouncil(6)
+    let history = app.buttons["stage-history"]
+    let play = app.buttons["stage-play"]
+    let position = app.staticTexts["stage-position"]
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "0 / 57", timeout: 12))
+    history.tap()
+    let next = app.buttons["history-play-5"]
+    let current = app.buttons["history-play-6"]
+    XCTAssertTrue(current.waitForExistence(timeout: 20))
+    XCTAssertTrue(current.isHittable)
+    XCTAssertFalse(app.menus.firstMatch.exists)
+    XCTAssertFalse(play.exists && play.isHittable)
+    capture("CouncilHistory")
+    app.buttons["history-details-6"].tap()
+    XCTAssertTrue(app.staticTexts["种子 837619"].waitForExistence(timeout: 5))
+    capture("CouncilDetails")
+    app.buttons["history-ranks"].tap()
+    XCTAssertTrue(app.staticTexts["胜率"].waitForExistence(timeout: 6))
+    capture("CouncilRanks")
+    app.buttons["history-unfinished"].tap()
+    XCTAssertFalse(current.exists)
+    app.buttons["history-all"].tap()
+    let search = app.textFields["history-query"]
+    search.tap()
+    search.typeText("#5")
+    XCTAssertTrue(next.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["history-play-6"].exists)
+    capture("CouncilSearch")
+    next.tap()
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "0 / 24", timeout: 24))
+    app.buttons["stage-start"].tap()
+    history.tap()
+    XCTAssertTrue(next.waitForExistence(timeout: 18))
+    app.buttons["dialog-close"].tap()
+    XCTAssertTrue(play.wait(for: \.label, toEqual: "播放", timeout: 6))
+    XCTAssertEqual(position.label, "0 / 24")
+    app.buttons["stage-speed"].tap()
+    app.buttons["2×"].tap()
+    XCTAssertEqual(app.buttons["stage-speed"].label, "2×")
+  }
+
+  @MainActor func testModalResumeAndPrivacy() {
+    let app = openCouncil(6)
+    let play = app.buttons["stage-play"]
+    app.buttons["council-reveal"].tap()
+    XCTAssertTrue(app.staticTexts["公开视角"].waitForExistence(timeout: 6))
+    app.buttons["seat-A"].tap()
+    XCTAssertTrue(app.staticTexts["身份未知"].waitForExistence(timeout: 5))
+    capture("PublicSeat")
+    app.buttons["dialog-close"].tap()
+    play.tap()
+    XCTAssertTrue(play.wait(for: \.label, toEqual: "暂停", timeout: 8))
+    app.buttons["stage-history"].tap()
+    let details = app.buttons["history-details-6"]
+    XCTAssertTrue(details.waitForExistence(timeout: 18))
+    details.tap()
+    XCTAssertTrue(app.staticTexts["种子 837619"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.staticTexts["狼人阵营胜"].exists)
+    capture("PublicHistory")
+    app.buttons["dialog-close"].tap()
+    XCTAssertTrue(play.wait(for: \.label, toEqual: "暂停", timeout: 5))
+    play.tap()
+  }
+
+  @MainActor func testFlagsDialogs() {
+    let app = openFlags()
+    app.buttons["flags-view"].tap()
+    XCTAssertTrue(app.buttons["南军视角"].waitForExistence(timeout: 6))
+    capture("ArmyChoice")
+    app.buttons["南军视角"].tap()
+    XCTAssertEqual(app.buttons["flags-view"].label, "南军视角")
+    app.buttons["stage-history"].tap()
+    XCTAssertTrue(app.buttons["history-play-2"].waitForExistence(timeout: 20))
+    capture("FlagsHistory")
+    XCUIDevice.shared.orientation = .landscapeLeft
+    defer { XCUIDevice.shared.orientation = .portrait }
+    XCTAssertTrue(app.buttons["dialog-close"].waitForExistence(timeout: 8))
+    capture("FlagsLandscapeHistory")
+    app.buttons["dialog-close"].tap()
+    XCTAssertEqual(app.buttons["stage-play"].label, "播放")
+  }
+
+  @MainActor func testLobbyHistory() {
+    let app = openApp("tetris")
+    app.buttons["game-history"].tap()
+    let field = app.textFields["history-query"]
+    XCTAssertTrue(field.waitForExistence(timeout: 6))
+    field.tap()
+    field.typeText("#1\n")
+    // The oldest public match has zero turns. It has details but no playable frame.
+    let oldest = app.buttons["history-details-1"]
+    XCTAssertTrue(oldest.waitForExistence(timeout: 22))
+    XCTAssertFalse(app.buttons["history-play-1"].exists)
+    XCTAssertFalse(app.buttons["history-details-10"].exists)
+    capture("TetrisHistory")
+    app.buttons["dialog-close"].tap()
+    app.buttons["all-games"].tap()
+    app.buttons["choose-tank"].tap()
+    app.buttons["game-history"].tap()
+    let top = app.buttons["history-play-19"]
+    XCTAssertTrue(top.waitForExistence(timeout: 22))
+    top.tap()
+    XCTAssertTrue(app.buttons["play"].waitForExistence(timeout: 10))
+    app.buttons["stage-history"].tap()
+    XCTAssertTrue(top.waitForExistence(timeout: 22))
+    capture("TankHistory")
+    app.buttons["dialog-close"].tap()
+    app.buttons["stage-speed"].tap()
+    app.buttons["1.5×"].tap()
+    XCTAssertEqual(app.buttons["stage-speed"].label, "1.5×")
+  }
 }

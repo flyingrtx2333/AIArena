@@ -1,0 +1,188 @@
+import Foundation
+
+// Public status contains the full index. Hub.recent is only a short list of
+// finished games. Do not fetch private calls or entire replay frames here.
+struct HistoryEntry: Identifiable {
+  struct Player: Identifiable {
+    let id: String
+    let model: String
+    let nickname: String
+    let won: Bool
+    let score: Int?
+    let metrics: String
+    var label: String { nickname.isEmpty ? Hub.label(model) : nickname }
+    func matches(_ query: String) -> Bool {
+      [model, label, Hub.label(model)].contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+  }
+
+  let replay: Replay
+  var tank: Match {
+    Match(
+      id: replay.id, latest: replay.turns, created: replay.created,
+      config: .init(
+        models: Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.model) }),
+        seats: players.map(\.id)),
+      result: result, winner: players.first(where: \.won)?.id)
+  }
+  let seed: String
+  let players: [Player]
+  let result: String
+  let live: Bool
+  let progress: String
+  let tokens: Int?
+  let failed, missing: Int
+  var id: String { replay.key }
+  var finished: Bool { !result.isEmpty }
+
+  func matches(_ query: String) -> Bool {
+    if query.hasPrefix("#") { return query == "#\(replay.id)" || query == "#" }
+    return query.isEmpty || "#\(replay.id)".contains(query) || seed.contains(query)
+      || players.contains { $0.matches(query) }
+  }
+
+  static func visible(_ rows: [Self], current: String?, finished: Bool?, term: String) -> [Self] {
+    var filtered = rows.filter { (finished == nil || $0.finished == finished) && $0.matches(term) }
+    if let current, let index = filtered.firstIndex(where: { $0.id == current }), index > 0 {
+      let active = filtered.remove(at: index)
+      filtered.insert(active, at: 0)
+    }
+    return filtered
+  }
+
+  init(_ replay: Replay, row: Field = Field(), live: Bool = false) {
+    self.replay = replay
+    let game = replay.kind
+    self.live = live
+    let config = row["config"]
+    let models = config["models"]
+    let seats = config["seats"].strings.isEmpty ? models.keys : config["seats"].strings
+    let star = row["result"]["winners"].text
+    let winners =
+      game == .starorbit
+      ? Set(star.map(String.init)) : Set(row["winner"].text.split(separator: ",").map(String.init))
+    if !row.exists {
+      result = live ? "" : tr("已完赛", "Finished")
+    } else if game == .starorbit {
+      result = row["result"]["reason"].text
+    } else {
+      result = row["result"].text
+    }
+    let seedValue = row["seed"]
+    seed = seedValue.exists ? (seedValue.text.isEmpty ? String(seedValue.int) : seedValue.text) : ""
+    let usage = row["usage"]
+    tokens = usage["tokens"].exists ? usage["tokens"].int : nil
+    failed = usage["failed"].int
+    missing = usage["missing"].int
+    let days = game == .mafia && row["day"].exists
+    let maximum =
+      days
+      ? config["max_days"].int : game == .starorbit ? config["limit"].int : config["max_turns"].int
+    let now = days ? row["day"].int : replay.turns
+    let unit = days ? tr("天", "days") : game?.unit ?? ""
+    progress = (maximum > 0 ? "\(now) / \(maximum)" : "\(now)") + " " + unit
+    players = replay.players.enumerated().map { i, name in
+      let seat = seats.indices.contains(i) ? seats[i] : String(UnicodeScalar(65 + i) ?? "?")
+      let p = row["summary"][seat]
+      let raw = models[seat].text
+      let metrics: String
+      if game == .starorbit, row["seats"][seat].exists {
+        let activity = row["seats"][seat]
+        metrics = tr(
+          "输入 \(activity["input"].int)   输出 \(activity["output"].int)",
+          "In \(activity["input"].int)   Out \(activity["output"].int)")
+      } else if !p.exists {
+        metrics = ""
+      } else {
+        switch game {
+        case .mafia:
+          metrics =
+            p["role_name"].text + " · " + (p["alive"].flag ? tr("存活", "Alive") : tr("出局", "Out"))
+        case .junqi:
+          metrics = tr(
+            "余子 \(p["count"].int)   夺旗 \(p["flags"].int)",
+            "Pieces \(p["count"].int)   Flags \(p["flags"].int)")
+        case .bubble:
+          metrics = tr(
+            "击倒 \(p["kills"].int)   破箱 \(p["crates"].int)",
+            "KOs \(p["kills"].int)   Crates \(p["crates"].int)")
+        case .tycoon:
+          metrics = tr(
+            "地产 \(p["plots"].int)   租金 \(p["income"].int)",
+            "Plots \(p["plots"].int)   Rent \(p["income"].int)")
+        case .tiandao:
+          metrics = p["realm"].text + tr("   灵石 ", "   Stones ") + String(p["stones"].int)
+        case .tetris:
+          metrics = tr(
+            "消行 \(p["lines"].int)   攻击 \(p["garbage_sent"].int)",
+            "Lines \(p["lines"].int)   Attack \(p["garbage_sent"].int)")
+        case .tank:
+          metrics = tr("击杀 ", "Kills ") + "\(p["kills"].int)   HP \(p["hp"].int)/\(p["max_hp"].int)"
+        default: metrics = ""
+        }
+      }
+      return Player(
+        id: seat, model: raw.isEmpty ? name : raw, nickname: row["names"][seat].text,
+        won: winners.contains(seat), score: p["score"].exists ? p["score"].int : nil,
+        metrics: metrics)
+    }
+  }
+
+  static func entries(_ game: Game, status: Field) throws -> [Self] {
+    guard status["matches"].exists else { throw ArenaError.invalid }
+    let playing = status["running"].flag || status["busy"].flag
+    var known = Set<String>()
+    return status["matches"].rows.compactMap { row -> Self? in
+      let config = row["config"]
+      let models = config["models"]
+      let seats = config["seats"].strings.isEmpty ? models.keys : config["seats"].strings
+      guard row["id"].int > 0, row["created"].int > 0, !row["roomSeats"].exists,
+        !seats.isEmpty, Set(seats).count == seats.count
+      else { return nil }
+      let replay = Replay(
+        game: game.id, id: row["id"].int, created: row["created"].int,
+        turns: row["latest"].int, players: seats.map { Hub.shortName(models[$0].text) })
+      guard known.insert(replay.key).inserted else { return nil }
+      return Self(replay, row: row, live: playing && status["id"].int == replay.id)
+    }.sorted { $0.replay.id > $1.replay.id }
+  }
+
+  struct Record: Identifiable {
+    let id: String
+    var wins = 0
+    var played = 0
+    var percentage: Int { Int((100 * Double(wins) / Double(played)).rounded()) }
+  }
+
+  static func standings(_ rows: [Self]) -> [Record] {
+    var stats: [String: Record] = [:]
+    for row in rows where row.finished {
+      // Multiple seats using one model count as a single appearance.
+      for (model, players) in Dictionary(grouping: row.players, by: \.model) {
+        var record = stats[model] ?? Record(id: model)
+        record.played += 1
+        if players.contains(where: \.won) { record.wins += 1 }
+        stats[model] = record
+      }
+    }
+    return stats.values.sorted {
+      if $0.wins != $1.wins { return $0.wins > $1.wins }
+      if $0.played != $1.played { return $0.played < $1.played }
+      return $0.id < $1.id
+    }
+  }
+}
+
+extension Library {
+  func openHistory(_ row: HistoryEntry) {
+    guard let game = row.replay.kind, row.replay.turns > 0 else { return }
+    if game == .tank {
+      // Preserve the original provider IDs for offline sample recognition.
+      let known = matches.first { $0.key == row.id && $0.latest == row.replay.turns }
+      open(known ?? row.tank, turn: 0)
+    } else {
+      select(game)
+      stage = StageRoute(game: game, replay: row.replay)
+    }
+  }
+}

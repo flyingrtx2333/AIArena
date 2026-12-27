@@ -31,7 +31,9 @@ struct SplashPractice: View {
   let s: Spectator
   @State private var game = SplashEngine(seed: Int.random(in: 1...999999))
   @State private var auto = false
-  @State private var actor = "deepseek"
+  let actor: String
+  let choosing: Bool
+  let choose: () -> Void
   @Environment(\.scenePhase) var phase
   var cast: [String] {
     var a = s.accentName
@@ -51,18 +53,8 @@ struct SplashPractice: View {
             GameIcon(game: .bubble)
             Text(Game.bubble.title).bold()
             Spacer()
-            Menu {
-              ForEach(
-                [
-                  "deepseek", "grok", "gpt", "gemini", "kimi", "claude", "qwen", "glm", "hy4",
-                  "doubao",
-                ], id: \.self
-              ) { k in
-                Button(Hub.label(k)) { actor = k }
-              }
-            } label: {
-              Image(systemName: "theatermasks.fill").frame(width: 42, height: 40)
-            }
+            StageButton("theatermasks.fill", tr("选择角色", "Choose character"), choose)
+              .accessibilityIdentifier("splash-actor")
             Button("重新开局") {
               auto = false
               game = SplashEngine(seed: Int.random(in: 1...999999))
@@ -111,8 +103,8 @@ struct SplashPractice: View {
     }.background(Color(rgb: 0x082133).ignoresSafeArea(edges: .bottom))
       .buttonStyle(.plain)
       .onChange(of: phase) { _, v in if v != .active { auto = false } }
-      .task(id: auto) {
-        while auto && !Task.isCancelled {
+      .task(id: auto && !choosing) {
+        while auto && !choosing && !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(1 / s.speed)) } catch { return }
           step("S")
         }

@@ -24,6 +24,8 @@ enum FlagMap {
 
 struct FlagsView: View {
   let s: Spectator
+  let perspective: () -> Void
+  let speed: () -> Void
   @Environment(\.verticalSizeClass) private var vertical
   @State private var pieces: [String] = []
   @State private var selection: Int?
@@ -133,7 +135,7 @@ struct FlagsView: View {
           field(d)
           VStack(spacing: 0) {
             ScrollView { details }
-            if !s.practice { Scrubber(s: s, tint: .sand) }
+            if !s.practice { Scrubber(s: s, tint: .sand, speed: speed) }
           }
         }
       } else {
@@ -157,6 +159,7 @@ struct FlagsView: View {
       }.allowsHitTesting(false)
     }
     .onAppear { configure() }
+    .onChange(of: stage.viewer) { _, _ in clear() }
     .onChange(of: s.setup) { _, _ in configure() }
     .onChange(of: s.position) { _, _ in
       clear()
@@ -296,12 +299,7 @@ struct FlagsView: View {
             }
             .accessibilityIdentifier("flags-replay").disabled(stage.move == nil || s.busy)
           }
-          Menu {
-            Button("全局明棋") { watch("") }
-            ForEach(s.seats, id: \.self) { seat in
-              Button((FlagMap.names[seat] ?? "") + "视角") { if stage.viewer != seat { watch(seat) } }
-            }
-          } label: {
+          Button(action: perspective) {
             Image(systemName: stage.viewer.isEmpty ? "eye" : "eye.slash.fill").frame(
               width: 34, height: 42)
           }.accessibilityLabel(

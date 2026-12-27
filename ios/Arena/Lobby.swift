@@ -156,6 +156,7 @@ struct GameDock: View {
 struct GameStage: View {
   let library: Library
   let showRanks: () -> Void
+  let showHistory: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduce
   private var game: Game { library.selection }
   private var row: Replay? { library.feature(game) }
@@ -220,6 +221,8 @@ struct GameStage: View {
       }.font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1).minimumScaleFactor(0.76)
         .padding(.top, 6).padding(.bottom, 10)
       HStack(spacing: 12) {
+        StageButton("clock.arrow.circlepath", tr("历史对局", "Match history"), showHistory)
+          .accessibilityIdentifier("game-history")
         Button(action: showRanks) {
           Text(tr("查看战绩", "Stats")).frame(minHeight: 44)
         }.accessibilityIdentifier("game-ranks")
@@ -341,6 +344,7 @@ struct Lobby: View {
   @State private var filter: Game?
   @State private var ranking: Game?
   @State private var savedOnly = true
+  @State private var history: Game?
   @State private var confirm = false
   @State private var picker = false
   @FocusState private var searching: Bool
@@ -402,6 +406,8 @@ struct Lobby: View {
       GameStage(library: library) {
         ranking = library.selection
         library.screen = 2
+      } showHistory: {
+        history = library.selection
       }
       Divider()
       let films = library.hub.films.filter(\.supported)
@@ -528,12 +534,6 @@ struct Lobby: View {
       }
       if !savedOnly && !rows.isEmpty {
         Button(tr("清空观看记录", "Clear history"), role: .destructive) { confirm = true }
-          .confirmationDialog(
-            tr("清空观看记录及进度？", "Delete history and progress?"), isPresented: $confirm,
-            titleVisibility: .visible
-          ) {
-            Button(tr("清空", "Clear"), role: .destructive) { library.clearHistory() }
-          }
       }
     }
   }
@@ -545,51 +545,75 @@ struct Lobby: View {
       standings.tabItem { Label(tr("排行", "Ranks"), systemImage: "trophy.fill") }.tag(2)
       personal.tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
     }
-    .sheet(isPresented: $picker) {
-      NavigationStack {
-        ScrollView {
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 14) {
-            ForEach(library.hub.games) { game in
-              Button {
-                library.select(game)
-                picker = false
-              } label: {
-                VStack(spacing: 6) {
-                  Artwork(name: "stage-" + game.id).aspectRatio(540 / 268, contentMode: .fit)
-                  HStack(spacing: 5) {
-                    Text(game == .mafia ? tr("暗影议会 · 狼人杀", "Shadow Council") : game.title)
-                      .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
-                    if library.selection == game {
-                      Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ice).font(
-                        .caption)
-                    }
-                  }.frame(minHeight: 22)
-                }
-                .padding(.top, 8).padding(.bottom, 12).frame(maxWidth: .infinity)
-                .background(.black, in: RoundedRectangle(cornerRadius: 15))
-                .overlay(
-                  RoundedRectangle(cornerRadius: 15).stroke(
-                    library.selection == game ? Color.ice : Color.white.opacity(0.17)))
-              }.buttonStyle(.plain).accessibilityIdentifier("choose-" + game.id)
-            }
-          }.padding(16)
-        }.background(Color.ink).navigationTitle(tr("全部游戏", "All games"))
-          .navigationBarTitleDisplayMode(.inline)
-          .toolbar { Button(tr("完成", "Done")) { picker = false } }
-      }.presentationDetents([.large])
+    .arenaDialog(presented: picker || confirm || history != nil || library.message != nil) {
+      if let message = library.message {
+        ArenaDialog(
+          title: tr("无法打开", "Unavailable"), width: 365, height: 182,
+          close: { library.message = nil }
+        ) {
+          ScrollView { Text(message).padding(.horizontal).padding(.top, 6) }
+          Button(tr("好", "OK")) { library.message = nil }
+            .frame(maxWidth: .infinity, minHeight: 48).foregroundStyle(Color.ice)
+        }
+      } else if confirm {
+        ArenaDialog(
+          title: tr("清空观看记录及进度？", "Clear history and progress?"), width: 365, height: 115,
+          close: { confirm = false }
+        ) {
+          HStack {
+            Button(tr("取消", "Cancel")) { confirm = false }
+              .frame(maxWidth: .infinity, minHeight: 44)
+            Button(tr("清空", "Clear"), role: .destructive) {
+              library.clearHistory()
+              confirm = false
+            }.foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 44)
+          }.background(.white.opacity(0.04))
+        }
+      } else if let history {
+        HistoryDialog(game: history, library: library, current: nil, close: { self.history = nil })
+        { row in
+          self.history = nil
+          library.openHistory(row)
+        }
+      } else if picker {
+        ArenaDialog(
+          title: tr("全部游戏", "All games"), width: 690, height: 664, close: { picker = false }
+        ) {
+          ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], spacing: 14) {
+              ForEach(library.hub.games) { game in
+                Button {
+                  library.select(game)
+                  picker = false
+                } label: {
+                  VStack(spacing: 6) {
+                    Artwork(name: "stage-" + game.id).aspectRatio(540 / 268, contentMode: .fit)
+                    HStack(spacing: 5) {
+                      Text(game == .mafia ? tr("暗影议会 · 狼人杀", "Shadow Council") : game.title)
+                        .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
+                      if library.selection == game {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ice).font(
+                          .caption)
+                      }
+                    }.frame(minHeight: 22)
+                  }
+                  .padding(.top, 8).padding(.bottom, 12).frame(maxWidth: .infinity)
+                  .background(.black, in: RoundedRectangle(cornerRadius: 15))
+                  .overlay(
+                    RoundedRectangle(cornerRadius: 15).stroke(
+                      library.selection == game ? Color.ice : Color.white.opacity(0.17)))
+                }.buttonStyle(.plain).accessibilityIdentifier("choose-" + game.id)
+              }
+            }.padding(.horizontal, 14).padding(.vertical, 10)
+          }
+        }
+      }
     }
     .fullScreenCover(item: $library.route) { route in
       PlayerScreen(route: route, library: library).id(route.id)
     }
     .fullScreenCover(item: $library.stage) { route in
       Theater(route: route, library: library).id(route.id)
-    }
-    .alert(
-      library.message ?? "",
-      isPresented: Binding(
-        get: { library.message != nil }, set: { if !$0 { library.message = nil } })
-    ) {
-      Button(tr("好", "OK")) { library.message = nil }
     }
   }
 }

@@ -1,0 +1,95 @@
+import XCTest
+
+@testable import AIArena
+
+final class HistoryTests: XCTestCase {
+  private func row(_ id: Int, done: Bool = true) -> [String: Any] {
+    [
+      "id": id, "created": 100 + id, "seed": 837619, "latest": 11, "day": 3,
+      "config": [
+        "models": [
+          "A": "a|glm-5.4", "B": "b|seed:doubao-seed-2-1-pro-260628",
+          "C": "a|glm-5.4",
+        ], "seats": ["B", "A", "C"], "max_days": 8,
+      ],
+      "result": done ? "狼人阵营胜" : "", "winner": done ? "C" : "",
+      "summary": ["C": ["role_name": "狼人", "score": 1, "alive": true]],
+      "usage": ["tokens": 19557, "failed": 1],
+    ]
+  }
+
+  func testCompleteHistoryAndExactSearch() throws {
+    var rows = (1...26).map { row($0) }
+    rows.append(row(1))
+    rows.append(["roomSeats": ["A"], "id": 27, "created": 2, "config": row(1)["config"]!])
+    let entries = try HistoryEntry.entries(.mafia, status: Field(["matches": rows]))
+    XCTAssertEqual(entries.count, 26)
+    XCTAssertEqual(entries.first?.replay.id, 26)
+    XCTAssertEqual(entries.filter { $0.matches("#1") }.map(\.replay.id), [1])
+    let m = try XCTUnwrap(entries.last)
+    let pinned = HistoryEntry.visible(entries, current: m.id, finished: true, term: "")
+    XCTAssertEqual(pinned.first?.id, m.id)
+    XCTAssertEqual(pinned.dropFirst().map(\.id), entries.dropLast().map(\.id))
+    XCTAssertTrue(HistoryEntry.visible(entries, current: m.id, finished: false, term: "").isEmpty)
+    XCTAssertEqual(
+      HistoryEntry.visible(entries, current: m.id, finished: nil, term: "#10").map(\.replay.id),
+      [10])
+    XCTAssertEqual(m.replay.players, ["doubao-seed-2-1-pro-260628", "glm-5.4", "glm-5.4"])
+    XCTAssertTrue(m.matches("Pro-260628"))
+    XCTAssertTrue(m.matches("837619"))
+    XCTAssertFalse(m.matches("not-a-model"))
+    XCTAssertEqual(m.tokens, 19557)
+    XCTAssertEqual(m.failed, 1)
+    XCTAssertTrue(m.progress.hasPrefix("3 / 8"))
+    XCTAssertTrue(try XCTUnwrap(m.players.last).won)
+    XCTAssertEqual(m.players.last?.score, 1)
+    XCTAssertThrowsError(try HistoryEntry.entries(.junqi, status: Field()))
+  }
+
+  func testUnfinishedAndRepeatedSeats() throws {
+    let status = Field(["matches": [row(1), row(2, done: false)], "running": true, "id": 2])
+    let rows = try HistoryEntry.entries(.mafia, status: status)
+    XCTAssertTrue(rows[0].live)
+    XCTAssertFalse(rows[0].finished)
+    let scores = HistoryEntry.standings(rows)
+    XCTAssertEqual(scores.count, 2)
+    XCTAssertEqual(scores[0].id, "a|glm-5.4")
+    XCTAssertEqual(scores[0].played, 1)
+    XCTAssertEqual(scores[0].wins, 1)
+    XCTAssertEqual(scores[0].percentage, 100)
+    XCTAssertEqual(scores[1].percentage, 0)
+  }
+
+  func testCoalitionsAndFallback() throws {
+    var match = row(2)
+    match["config"] = ["models": ["B": "openai|gpt-6", "A": "glm-5.4", "C": "qwen4"], "limit": 80]
+    match["result"] = ["winners": "BC", "reason": "联合称霸"]
+    let records = try HistoryEntry.entries(.starorbit, status: Field(["matches": [match]]))
+    XCTAssertEqual(records.first?.players.filter(\.won).map(\.id), ["B", "C"])
+    XCTAssertEqual(HistoryEntry.standings(records).map(\.wins), [1, 1, 0])
+    let offline = HistoryEntry(try XCTUnwrap(Hub.initial.recent.first { $0.kind == .junqi }))
+    XCTAssertTrue(offline.finished)
+    XCTAssertEqual(offline.players.map(\.id), ["A", "B", "C", "D"])
+    XCTAssertNil(offline.tokens)
+    XCTAssertNil(offline.players.first?.score)
+  }
+
+  @MainActor func testHistoryAlwaysStartsAtBeginning() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let library = Library(defaults: defaults)
+    let history = try XCTUnwrap(
+      HistoryEntry.entries(.mafia, status: Field(["matches": [row(6)]])).first)
+    library.save(history.replay, turn: 9)
+    library.openHistory(history)
+    XCTAssertEqual(library.stage?.start, 0)
+    XCTAssertEqual(library.progress[history.id], 9)
+    library.stage = nil
+    let tank = try XCTUnwrap(ArenaAPI.samples.first)
+    library.openHistory(HistoryEntry(Replay(tank)))
+    XCTAssertEqual(library.route?.match, tank)
+    XCTAssertEqual(library.route?.turn, 0)
+    XCTAssertTrue(ArenaAPI.isLocal(try XCTUnwrap(library.route?.match)))
+  }
+}

@@ -39,6 +39,13 @@ struct Theater: View {
   private var wideFlags: Bool {
     s.game == .junqi && vertical == .compact && route.movie == nil && s.ready
   }
+  private enum Panel {
+    case history, speed, army, actor
+    case member(String)
+  }
+  @State private var panel: Panel?
+  @State private var resume = false
+  @State private var actor = "deepseek"
   @State private var s: Spectator
   init(route: StageRoute, library: Library) {
     self.route = route
@@ -85,7 +92,7 @@ struct Theater: View {
       if let film = route.movie {
         HighlightPlayer(film: film)
       } else if s.practice && s.game == .bubble {
-        SplashPractice(s: s)
+        SplashPractice(s: s, actor: actor, choosing: panel != nil) { show(.actor) }
       } else if s.ready {
         stage
       } else {
@@ -95,21 +102,16 @@ struct Theater: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .overlay(alignment: .center) {
-      if s.error {
-        VStack(spacing: 16) {
-          Text(tr("对局加载失败", "Unable to load match")).font(.headline)
-          Button(tr("重试", "Retry")) { s.begin() }.buttonStyle(.borderedProminent)
-          if s.practice { Button(tr("重新开局", "Restart")) { s.restart() } }
-        }.padding(26).plate()
-      }
-    }
     .background(.black).preferredColorScheme(.dark)
+    .arenaDialog(presented: panel != nil || s.error) { dialog }
     .onAppear { if route.movie == nil { s.begin() } }
     .onDisappear { s.stop() }
     .onChange(of: phase) { _, v in
       s.suspended = v != .active
-      if v != .active { s.playing = false }
+      if v != .active {
+        s.playing = false
+        resume = false
+      }
     }
     .task(id: s.playing) {
       guard s.playing else { return }
@@ -131,6 +133,62 @@ struct Theater: View {
       }
     }
   }
+  private func show(_ next: Panel) {
+    resume = s.playing
+    s.playing = false
+    panel = next
+  }
+  private func closePanel() {
+    panel = nil
+    if resume && phase == .active && !s.error { s.playing = true }
+    resume = false
+  }
+
+  @ViewBuilder private var dialog: some View {
+    switch panel {
+    case .history:
+      HistoryDialog(
+        game: s.game, library: library, current: s.match, live: s.live,
+        concealed: !s.reveal || !s.flagsStage.viewer.isEmpty, close: closePanel
+      ) { entry in
+        let replay = entry.replay
+        panel = nil
+        resume = false
+        if replay.key == s.match?.key {
+          s.seek(0, play: true)
+        } else {
+          s.stop()
+          library.stage = StageRoute(game: s.game, replay: replay)
+        }
+      }
+    case .speed:
+      SpeedDialog(rates: [0.5, 1, 2, 4], rate: s.speed, close: closePanel) { s.speed = $0 }
+    case .army:
+      ArenaChoices(
+        title: tr("切换视角", "Perspective"), items: [""] + s.seats,
+        selection: s.flagsStage.viewer,
+        label: { $0.isEmpty ? "全局明棋" : (FlagMap.names[$0] ?? $0) + "视角" },
+        portrait: { $0.isEmpty ? nil : s.model($0) },
+        close: closePanel, select: s.switchArmy)
+    case .member(let seat):
+      CouncilDetail(scene: CouncilScene(s), seat: seat, close: closePanel)
+    case .actor:
+      ArenaChoices(
+        title: tr("选择角色", "Choose character"),
+        items: [
+          "deepseek", "grok", "gpt", "gemini", "kimi", "claude", "qwen", "glm", "hy4", "doubao",
+        ],
+        selection: actor, label: Hub.label, portrait: { $0 }, close: closePanel
+      ) { actor = $0 }
+    case nil:
+      let restart: (() -> Void)? = s.practice ? { s.restart() } : nil
+      RecoveryDialog(
+        title: tr("对局加载失败", "Unable to load match"),
+        close: { if s.ready { s.error = false } else { dismiss() } },
+        retry: { s.begin() }, restart: restart)
+    }
+  }
+
   @ViewBuilder var stage: some View {
     let tint: Color = s.game == .bubble ? .lagoon : s.game == .tetris ? .white : .sand
     VStack(spacing: 0) {
@@ -149,7 +207,7 @@ struct Theater: View {
           Artwork(name: "riviera").frame(width: 122, height: 38)
         } else {
           if [.tetris, .starorbit, .bubble].contains(s.game) { GameIcon(game: s.game) }
-          Text(s.game.title).font(.headline)
+          Text(s.game.title).font(.headline).lineLimit(1).minimumScaleFactor(0.68)
         }
         Spacer()
         if !s.practice && s.game.practice {
@@ -178,16 +236,9 @@ struct Theater: View {
             .disabled(s.busy)
         }
         if !s.practice {
-          Menu {
-            ForEach(library.allReplays.filter { $0.kind == s.game }, id: \.key) { replay in
-              Button("#\(replay.id) · \(replay.players.map(Hub.label).joined(separator:" / "))") {
-                library.launch(s.game, replay: replay)
-              }
-            }
-            Button(tr("从头观看", "Start over")) { s.seek(0, play: true) }
-          } label: {
-            Image(systemName: "clock.arrow.circlepath").frame(width: 36, height: 40)
-          }
+          StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) {
+            show(.history)
+          }.accessibilityIdentifier("stage-history")
           Button(tr("退出回放", "Exit")) { dismiss() }.font(.caption.bold()).foregroundStyle(.black)
             .padding(8)
             .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
@@ -197,8 +248,8 @@ struct Theater: View {
         .background(s.game == .tycoon ? Color(rgb: 0xfff9ef) : .clear)
       Divider()
       switch s.game {
-      case .mafia: CouncilView(s: s, automaticCamera: automaticCamera)
-      case .junqi: FlagsView(s: s)
+      case .mafia: CouncilView(s: s, automaticCamera: automaticCamera) { show(.member($0)) }
+      case .junqi: FlagsView(s: s, perspective: { show(.army) }, speed: { show(.speed) })
       case .starorbit: GalaxyView(s: s)
       case .bubble: SplashReplay(s: s)
       case .tiandao: AscensionView(s: s)
@@ -206,7 +257,7 @@ struct Theater: View {
       case .tetris: BlocksView(s: s)
       case .tank: EmptyView()
       }
-      if !s.practice && !wideFlags { Scrubber(s: s, tint: tint) }
+      if !s.practice && !wideFlags { Scrubber(s: s, tint: tint) { show(.speed) } }
     }
     .background(background.ignoresSafeArea(edges: .bottom))
     .tint(tint).buttonStyle(.plain)
@@ -226,6 +277,7 @@ struct Theater: View {
 struct Scrubber: View {
   let s: Spectator
   let tint: Color
+  let speed: () -> Void
   @State private var preview: Double?
   var body: some View {
     let position = s.position
@@ -282,9 +334,7 @@ struct Scrubber: View {
         .accessibilityIdentifier("stage-next")
         StageButton("forward.end", tr("最新", "Latest")) { s.seek(s.last, play: s.live) }
         Spacer(minLength: 0)
-        Button {
-          s.speed = s.speed >= 4 ? 0.5 : s.speed * 2
-        } label: {
+        Button(action: speed) {
           Text(String(format: "%g×", s.speed)).mono(13).frame(width: 44, height: 36)
             .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 9))
         }.accessibilityIdentifier("stage-speed")

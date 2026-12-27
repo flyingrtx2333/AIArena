@@ -126,7 +126,7 @@ struct CouncilView: View {
   let s: Spectator
   let automaticCamera: Bool
   @State private var tab = 0
-  @State private var detail = ""
+  let inspect: (String) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     let scene = CouncilScene(s)
@@ -147,23 +147,7 @@ struct CouncilView: View {
           history(scene)
         }
       }
-    }.sheet(isPresented: Binding(get: { !detail.isEmpty }, set: { if !$0 { detail = "" } })) {
-      ScrollView {
-        if let p = scene.person(detail) {
-          Portrait(model: p.model).frame(height: 155)
-          Text(p.name + (p.role.isEmpty ? "" : " · " + p.role)).font(.title2.bold())
-          Text(Hub.label(p.model)).font(.caption).foregroundStyle(Color.dim)
-          if !p.alive { Text("已出局").foregroundStyle(Color.sand) }
-          ForEach(
-            Array(scene.lines.filter { $0["seat"].text == detail }.enumerated()), id: \.offset
-          ) { _, line in entry(line, scene) }
-        }
-      }.padding().presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-    }.onChange(of: s.reveal) { _, _ in detail = "" }
-  }
-  func inspect(_ seat: String) {
-    s.playing = false
-    detail = seat
+    }
   }
   func caption(_ scene: CouncilScene, compact: Bool) -> some View {
     let tint = scene.beat.kind.light
@@ -247,12 +231,12 @@ struct CouncilView: View {
             ).font(.caption.bold()).foregroundStyle(Color.sand)
           }
           if entries.isEmpty { Text("尚未投票").foregroundStyle(Color.dim) }
-          ForEach(Array(entries.enumerated()), id: \.offset) { _, line in entry(line, scene) }
+          ForEach(Array(entries.enumerated()), id: \.offset) { _, line in Self.entry(line, scene) }
         }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(13)
     }.id("\(scene.lines.count)-\(tab)").scrollIndicators(.hidden)
   }
-  func entry(_ line: Field, _ scene: CouncilScene) -> some View {
+  static func entry(_ line: Field, _ scene: CouncilScene) -> some View {
     let seat = line["seat"].text
     return VStack(alignment: .leading, spacing: 7) {
       HStack {
@@ -265,6 +249,43 @@ struct CouncilView: View {
       Text(line["text"].text).font(.subheadline).foregroundStyle(Color.dim).lineSpacing(3).padding(
         .leading, 14)
       Divider()
+    }
+  }
+}
+
+struct CouncilDetail: View {
+  let scene: CouncilScene
+  let seat: String
+  let close: () -> Void
+
+  var body: some View {
+    let lines = scene.lines.filter { $0["seat"].text == seat }
+    ArenaDialog(
+      title: tr("席位详情", "Seat details"), game: .mafia,
+      height: min(540, 230 + CGFloat(lines.count) * 110), close: close
+    ) {
+      ScrollView {
+        if let member = scene.person(seat) {
+          VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+              Portrait(model: member.model).frame(width: 82, height: 102)
+              VStack(alignment: .leading, spacing: 7) {
+                Text(member.name).font(.title3.bold())
+                Text(Hub.label(member.model)).font(.subheadline).foregroundStyle(Color.slate)
+                HStack {
+                  Text(member.role.isEmpty ? "身份未知" : member.role).foregroundStyle(member.color)
+                  if !member.alive { Text("已出局").foregroundStyle(Color.sand) }
+                }.font(.caption.bold())
+              }
+            }
+            Divider()
+            if lines.isEmpty { Text("暂无记录").font(.subheadline).foregroundStyle(Color.slate) }
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+              CouncilView.entry(line, scene)
+            }
+          }.padding(.horizontal, 16).padding(.bottom, 16)
+        }
+      }
     }
   }
 }
