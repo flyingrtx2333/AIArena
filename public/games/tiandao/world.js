@@ -146,7 +146,7 @@ function move(p, team) {
 export function character(state, team, s, change, call) {
   const p = state.players[s],
     actor = team[s]
-  const html = `<div class="person">${portrait(actor.id)}<div>
+  const html = `<div class="person">${portrait(actor.id, true)}<div>
     <h3>${actor.alias} · ${p.realm}期</h3>
     <p>${actor.local ? '本地策略' : esc(actor.name)} · ${p.location}</p>
     ${arena ? '<button id="focus">跟拍修士</button>' : ''}

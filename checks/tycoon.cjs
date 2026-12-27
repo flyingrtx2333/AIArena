@@ -57,10 +57,10 @@ async function run() {
         sessionStorage.setItem('tycoon.trail', JSON.stringify({ seed: 1, moves: '' }))
     })
     await desktop.goto(url)
-    await desktop.click('[data-game=tycoon]')
-    await desktop.waitForTimeout(800)
+    const tycoon = desktop.locator('a[data-game=tycoon]')
+    await tycoon.scrollIntoViewIfNeeded()
     await shot(desktop, 'hub')
-    await desktop.click('#btn-launch')
+    await tycoon.click()
     await desktop.waitForSelector('#roll')
     assert.equal(await desktop.locator('.site').count(), 44)
     await desktop.waitForSelector('#track[data-renderer="3d"][data-camera="wide"]')
@@ -199,6 +199,8 @@ async function run() {
       await phone.click('[data-key="' + key + '"]')
     }
     await phone.waitForSelector('#again')
+    await phone.waitForFunction(() => performance.getEntriesByType('resource').some(
+      r => /\/bubble\/cast\/[a-z-]+\.webp$/.test(r.name) && r.decodedBodySize > 0))
     await shot(phone, 'end')
     await phone.click('#again')
     await phone.waitForSelector('#roll')

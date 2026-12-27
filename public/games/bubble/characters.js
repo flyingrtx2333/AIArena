@@ -37,7 +37,7 @@ const sheets = new Map()
 function loadSheet(name) {
   if (!sheets.has(name)) {
     const image = new Image()
-    const sheet = { image, scale: matchMedia('(width < 900px)').matches ? .5 : 1 }
+    const sheet = { name, image, scale: matchMedia('(width < 900px)').matches ? .5 : 1 }
     async function decode() {
       if (sheet.scale < 1) {
         image.src = new URL('./cast/compact/' + name + '.webp', import.meta.url)
@@ -108,11 +108,47 @@ export function drawActor(c, id, seat, x, feet, size, { index, flip, lift = 0 })
   const k = sheet.scale
   c.drawImage(sheet.image, sx * k, sy * k, sw * k, sh * k, -width / 2, -height, width, height)
   c.restore()
+  return sheet
 }
 
+// A preview or winner fills much more of the screen than a pawn. Replace
+// only its current action sheet, keeping the compact one usable during decode.
+function fullSize(sheet) {
+  if (!sheet.full) {
+    const image = new Image()
+    image.src = new URL('./cast/' + sheet.name + '.webp', import.meta.url)
+    sheet.full = image.decode().then(() => {
+      sheet.image = image
+      sheet.scale = 1
+      return true
+    }, () => {
+      sheet.fullFailed = true
+      return false
+    })
+  }
+  return sheet.full
+}
+
+const pending = new WeakMap()
 export function portrait(canvas, id, seat, motion) {
   const c = canvas.getContext('2d')
   const size = canvas.width
   c.clearRect(0, 0, size, size)
-  drawActor(c, id, seat, size / 2, size * .98, size * .87, motion)
+  const sheet = drawActor(c, id, seat, size / 2, size * .98, size * .87, motion)
+  const prior = pending.get(canvas)
+  if (prior && prior.sheet !== sheet) pending.delete(canvas)
+  if (sheet?.scale !== .5 || sheet.fullFailed || size < 320 || canvas.clientWidth * devicePixelRatio < 160) return
+  // The winner may be painted only once. Redraw the latest pose when ready,
+  // without queueing callbacks per frame or reviving a previous character.
+  if (prior?.sheet === sheet) {
+    Object.assign(prior, { id, seat, motion })
+    return
+  }
+  const frame = { sheet, id, seat, motion }
+  pending.set(canvas, frame)
+  fullSize(sheet).then(ready => {
+    if (pending.get(canvas) !== frame) return
+    pending.delete(canvas)
+    if (ready && canvas.isConnected) portrait(canvas, frame.id, frame.seat, frame.motion)
+  })
 }

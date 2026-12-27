@@ -83,7 +83,7 @@ async function run() {
     server.stderr.on('data', bytes => errors.push(bytes.toString()))
     browser = await chromium.launch({ channel: 'chrome', headless: true })
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-    const phone = await browser.newPage({ viewport: { width: 375, height: 667 }, hasTouch: true, isMobile: true })
+    const phone = await browser.newPage({ viewport: { width: 375, height: 667 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true })
     for (const p of [page, phone]) {
       p.setDefaultTimeout(9000)
       p.on('pageerror', e => errors.push(e.message))
@@ -100,10 +100,10 @@ async function run() {
     }
     await page.goto(url)
     await require('./owner.cjs')(page, key)
-    await page.click('[data-game="bubble"]')
-    await page.waitForTimeout(800)
+    const island = page.locator('a[data-game="bubble"]')
+    await island.scrollIntoViewIfNeeded()
     await capture('island-hub')
-    await page.click('#btn-launch')
+    await island.click()
     await page.waitForSelector('.racer')
     assert.equal(await page.locator('.racer').count(), 4)
     await checkCast(page, capture)
@@ -172,6 +172,8 @@ async function run() {
     await phone.tap('#btn-cast')
     await phone.tap('[data-character="qwen"]')
     await phone.tap('[data-action="guard"]')
+    await phone.waitForFunction(() => performance.getEntriesByType('resource').some(
+      r => r.name.endsWith('/bubble/cast/lotus-move.webp') && r.decodedBodySize > 0))
     await phone.tap('#wear')
     assert.equal(await phone.getAttribute('[data-seat="A"]', 'data-actor'), 'qwen')
     await phone.tap('[data-key="R"]')

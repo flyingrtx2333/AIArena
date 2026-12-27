@@ -23,9 +23,12 @@ export function identity(s, key, status) {
   return { s, id, name, key, local, alias: aliases[s] }
 }
 
-export function portrait(id) {
+export function portrait(id, detail = false) {
   const i = atlas.flat().indexOf(id)
-  return `<i class="portrait" data-art="${id}" style="background-image:url(/games/tiandao/compact/cast-${1 + Math.floor(i / 6)}.webp);background-position:${(i % 3) * 50}% ${(Math.floor(i / 3) % 2) * 100}%"></i>`
+  const file = `cast-${1 + Math.floor(i / 6)}.webp`
+  const small = `url(/games/tiandao/compact/${file})`
+  const image = detail ? `image-set(${small} 1x, url(/games/tiandao/${file}) 2x)` : small
+  return `<i class="portrait" data-art="${id}" style="background-image:${image};background-position:${(i % 3) * 50}% ${(Math.floor(i / 3) % 2) * 100}%"></i>`
 }
 
 export function wardrobe(s, open, redraw) {
