@@ -296,9 +296,11 @@ export function createRoomTable({
       const editor = document.createElement('form')
       editor.id = 'rename-seat'
       editor.innerHTML = `<input name="name" value="${esc(people[data.me].name)}" maxlength="12" aria-label="你的昵称" required><button>保存</button><button type="button">取消</button>`
-      editor.querySelector('button[type=button]').onclick = lobby
+      // Preserve game-specific lobby controls, including the selected script.
+      const cancel = () => { editor.closest('.chair').outerHTML = seatRow(data.me) }
+      editor.querySelector('button[type=button]').onclick = cancel
       editor.onkeydown = (event) => {
-        if (event.key === 'Escape') lobby()
+        if (event.key === 'Escape') cancel()
       }
       chair.replaceChildren(editor)
       editor.elements.name.select()
