@@ -563,16 +563,39 @@ body {
 .watch svg { width: 16px; height: 16px; fill: currentColor }
 .match:hover, .match:focus-visible { background: #ffffff0c }
 .match:hover .watch { color: #6fdcff }
-.gallery #more {
-  font-size: .85rem;
-  color: var(--secondary);
-  margin: 6px auto 0;
-  min-height: 42px;
-  width: 100%;
-}
 #recent p { color: var(--secondary); padding: 42px 0; text-align: center }
 #missing-replay { color: #f5b455; font-size: .9rem }
-.gallery #more:hover, #game-filter:hover { color: white }
+#game-filter:hover { color: white }
+.gallery-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  margin-top: 4px;
+  font: .81rem var(--mono);
+  color: var(--secondary);
+}
+.gallery-pager span { min-width: 6ch; text-align: center }
+.gallery-pager button {
+  width: 38px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  color: #dedee6;
+  border-radius: 8px;
+}
+.gallery-pager button::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(135deg);
+}
+.gallery-pager button:last-child::before { transform: rotate(-45deg) }
+.gallery-pager button:disabled { opacity: .3; cursor: default }
+.gallery-pager button:enabled:is(:hover, :focus-visible) { color: white; background: #ffffff12 }
 #episodes {
   display: grid;
   gap: clamp(14px, 1.25vw, 24px);
@@ -608,20 +631,50 @@ body {
   transition: transform .32s ease;
 }
 .episode:hover img { transform: scale(1.045) }
-.caption { display: grid; gap: clamp(6px, .6vw, 12px); line-height: 1.4 }
-.caption b { font-size: clamp(.94rem, 1.15vw, 1.25rem); text-wrap: balance; font-weight: 600 }
-.caption small { font-size: clamp(.76rem, .91vw, .94rem); color: #b9b9c5 }
-.caption small span { margin: 0 2px }
-.movie-play { color: var(--secondary); gap: 6px; font: 500 .79rem var(--mono) }
-.movie-play svg {
-  width: 23px;
-  padding: 4px;
-  fill: #fafafa;
-  border-radius: 50%;
-  background: #ffffff21;
+.caption { display: grid; gap: 5px; line-height: 1.3; overflow-wrap: anywhere }
+.caption b {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: clamp(.91rem, 1.1vw, 1rem);
+  text-wrap: balance;
+  font-weight: 600;
 }
-.episode:hover .movie-play svg, .episode:focus-visible .movie-play svg { background: white; fill: #111118 }
-.episode:hover .movie-play { color: white }
+.caption small {
+  font-size: clamp(.75rem, .88vw, .81rem);
+  color: var(--secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.caption small span { margin: 0 2px }
+.movie-play { gap: 4px; color: var(--secondary); font: 500 .76rem/1.2 var(--mono) }
+.movie-play svg { width: 15px; fill: currentColor }
+.episode:is(:hover, :focus-visible) .movie-play { color: #6fdcff }
+
+/* Both lists share a top edge, a baseline and a pager, including during loading. */
+@media (min-width: 951px) {
+  .gallery section { display: flex; flex-direction: column }
+  #recent, #episodes {
+    flex: 1;
+    min-height: calc(var(--row-height) * 5);
+    box-shadow: inset 0 1px var(--hub-line), inset 0 -1px #ffffff1b;
+  }
+  .match:first-child { border-top: 0 }
+  #episodes {
+    grid-template-rows: repeat(2, 1fr);
+    gap: 0;
+  }
+  #episodes :is(.episode, .film-skeleton) {
+    --poster-width: calc((var(--row-height) * 2.5 - 20px) * 16 / 9);
+    grid-template-columns: minmax(0, min(51%, var(--poster-width))) minmax(0, 1fr);
+    padding-block: 9px;
+    border-radius: 0;
+  }
+  #episodes > :nth-child(2) { border-top: 1px solid #ffffff1b }
+  .gallery-pager[hidden] { display: flex !important; visibility: hidden }
+}
 @media (max-width: 1280px) {
   .match { grid-template-columns: 136px minmax(0, 1fr) 48px 54px }
   .turns { display: none }

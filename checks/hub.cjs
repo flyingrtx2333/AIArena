@@ -50,6 +50,17 @@ async function stepTurns(page, game) {
   await page.waitForFunction(() => /回合 [1-9]/.test(document.querySelector('#turn-label').textContent))
 }
 
+async function checkGalleryAlignment(page) {
+  const edges = await page.evaluate(() => {
+    const box = id => document.getElementById(id).getBoundingClientRect()
+    return ['recent', 'episodes'].map(id => {
+      const { top, bottom } = box(id)
+      return [top, bottom, box(id + '-pages').bottom].map(Math.round)
+    })
+  })
+  assert.deepEqual(edges[0], edges[1], 'replays and highlights must align from heading to pager')
+}
+
 async function checkLobbyPreview(browser, origin) {
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -85,14 +96,25 @@ async function checkLobbyPreview(browser, origin) {
     assert.equal(await page.textContent('#tele-leader'), 'test-leader')
     assert.equal(await page.locator('#recent .match').count(), 5)
     assert.ok(await page.isDisabled('#btn-hero-lb'))
+    assert.equal(await page.locator('#episodes a').count(), 2)
+    await checkGalleryAlignment(page)
+    await page.click('#episodes-pages button:last-child')
+    const film = await page.getAttribute('#episodes a', 'href')
+    assert.equal(film, '/watch/' + summary.films[2].id)
     await page.selectOption('#game-filter', 'tank')
-    await page.click('#more')
+    await page.click('#recent-pages button:last-child')
+    await checkGalleryAlignment(page)
     await page.click('.dock-card[data-game="tank"]')
     release()
     await page.waitForSelector('#btn-hero-lb:enabled')
     assert.equal(await page.inputValue('#game-filter'), 'tank')
     assert.equal(await page.locator('#game-filter option[value=tank]').count(), 1)
-    assert.equal(await page.locator('#recent .match').count(), 7)
+    assert.equal(await page.locator('#recent .match').count(), 2)
+    assert.equal(await page.textContent('#recent-pages span'), '2 / 2')
+    assert.ok(await page.isDisabled('#recent-pages button:last-child'))
+    assert.equal(await page.getAttribute('#episodes a', 'href'), film)
+    await page.click('#recent-pages button:first-child')
+    assert.equal(await page.locator('#recent .match').count(), 5)
     assert.ok(await page.isHidden('#tele-leader-wrap'))
     assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), 'tank')
     await page.click('.dock-card[data-game="tetris"]')
@@ -100,6 +122,11 @@ async function checkLobbyPreview(browser, origin) {
     await page.selectOption('#game-filter', 'starorbit')
     assert.equal(await page.locator('#recent .match').count(), 1)
     assert.match(await page.getAttribute('#recent .match', 'href'), /games\/starorbit\?match=1&replay/)
+    assert.ok(await page.isHidden('#recent-pages button'))
+    await checkGalleryAlignment(page)
+    await page.selectOption('#game-filter', '')
+    assert.equal(await page.textContent('#recent-pages span'), '1 / 2')
+    assert.equal(await page.getAttribute('#episodes a', 'href'), film)
     assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), 'tetris')
     assert.equal(requests, 2)
   } finally {
@@ -491,12 +518,14 @@ async function checkDuel(page) {
     assert.ok(await guest.locator('#hub-dock').evaluate(dock => dock.scrollWidth <= dock.clientWidth))
     const releases = (await (await guest.request.get(origin + '/api/hub/summary')).json()).films
     const episodes = guest.locator('#episodes a')
-    assert.equal(await episodes.count(), releases.length)
+    assert.equal(await episodes.count(), Math.min(2, releases.length))
     for (const [index, film] of releases.entries()) {
       const { src, cover, chapters, title } = film
-      assert.equal(await episodes.nth(index).getAttribute('href'), '/watch/' + film.id)
-      assert.equal(await episodes.nth(index).locator('img').getAttribute('src'), cover)
-      await episodes.nth(index).click()
+      for (let i = 0; i < Math.floor(index / 2); i++) await guest.click('#episodes-pages button:last-child')
+      const episode = episodes.nth(index % 2)
+      assert.equal(await episode.getAttribute('href'), '/watch/' + film.id)
+      assert.equal(await episode.locator('img').getAttribute('src'), cover)
+      await episode.click()
       await guest.waitForURL(origin + '/watch/' + film.id)
       await guest.waitForFunction(() => document.querySelector('video').currentTime > 0)
       assert.equal(await guest.getAttribute('#film', 'src'), film.revision ? src + '?v=' + film.revision : src)

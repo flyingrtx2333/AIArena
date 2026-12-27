@@ -38,6 +38,33 @@ function clock(seconds) {
   return [Math.floor(seconds / 60), Math.floor(seconds % 60)].map(x => String(x).padStart(2, '0')).join(':')
 }
 
+// Keep each column on its own page as the cached lobby gives way to live data.
+function pagedList(id, size, draw) {
+  let page = 0
+  return (items, reset = false) => {
+    const bar = byId(id + '-pages')
+    if (!bar.childElementCount) {
+      bar.innerHTML = `
+        <button type="button" aria-controls="${id}" aria-label="${t('上一页')}"></button>
+        <span aria-live="polite"></span>
+        <button type="button" aria-controls="${id}" aria-label="${t('下一页')}"></button>`
+    }
+    const [prev, label, next] = bar.children
+    const pages = Math.ceil(items.length / size)
+    function show(index) {
+      page = Math.max(0, Math.min(index, pages - 1))
+      bar.hidden = pages < 2
+      prev.disabled = page === 0
+      next.disabled = page + 1 >= pages
+      label.textContent = pages ? `${page + 1} / ${pages}` : ''
+      draw(items.slice(page * size, (page + 1) * size))
+    }
+    prev.onclick = () => show(page - 1)
+    next.onclick = () => show(page + 1)
+    show(reset ? 0 : page)
+  }
+}
+
 let activeFilms
 function movies(films) {
   const signature = JSON.stringify(films)
@@ -55,6 +82,7 @@ function movies(films) {
     const link = document.createElement('a')
     link.href = localPath('/watch/' + film.id)
     link.className = 'episode'
+    link.title = title
     link.setAttribute('aria-label', english ? `Play ${game} · ${episode}, ${title}, ${clock(duration)}` : `播放${game}${episode}，${title}，${clock(duration)}`)
     link.innerHTML = `
       <span class="cover"><img loading="lazy" decoding="async" fetchpriority="low" src="${escHtml(cover)}" width="640" height="360" alt=""/></span>
@@ -71,11 +99,19 @@ function movies(films) {
   revealCovers(byId('episodes'))
 }
 
-let count = 5
 let visibleRows
+const showFilms = pagedList('episodes', 2, movies)
+const showMatches = pagedList('recent', 5, visible => {
+  // Preserve focused replay links when the live data confirms the preview.
+  const signature = JSON.stringify(visible, ['game', 'id', 'turns', 'created', 'players'])
+  if (signature === visibleRows) return
+  byId('recent').innerHTML = visible.map(row).join('') || '<p>暂无已完赛对局</p>'
+  visibleRows = signature
+})
+
 export function mountGallery(summary) {
   byId('gallery').hidden = false
-  movies(summary.films || [])
+  showFilms(summary.films || [])
   byId('recent').setAttribute('aria-busy', String(!summary.recent))
   byId('game-filter').disabled = !summary.recent
   if (!summary.recent) return
@@ -85,7 +121,6 @@ export function mountGallery(summary) {
     history.replaceState(null, '', localPath('/'))
   }
   const filter = byId('game-filter')
-  const more = byId('more')
   const recent = summary.recent
   const selected = filter.value
   const available = new Set(recent.map(m => m.game))
@@ -96,18 +131,7 @@ export function mountGallery(summary) {
   }
   filter.replaceChildren(filter.options[0], ...options)
   if (available.has(selected)) filter.value = selected
-  function render() {
-    const rows = recent.filter(m => !filter.value || m.game === filter.value)
-    const visible = rows.slice(0, count)
-    // Preserve focused replay links when the live data confirms the preview.
-    const signature = JSON.stringify(visible, ['game', 'id', 'turns', 'created', 'players'])
-    if (signature !== visibleRows) {
-      byId('recent').innerHTML = visible.map(row).join('') || '<p>暂无已完赛对局</p>'
-      visibleRows = signature
-    }
-    more.hidden = rows.length <= count
-  }
-  more.onclick = () => { count += 8; render() }
-  filter.onchange = () => { count = 5; render() }
-  render()
+  const filtered = () => recent.filter(m => !filter.value || m.game === filter.value)
+  filter.onchange = () => showMatches(filtered(), true)
+  showMatches(filtered(), selected !== filter.value)
 }
