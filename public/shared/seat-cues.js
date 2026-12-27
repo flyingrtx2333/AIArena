@@ -1,11 +1,12 @@
 import { dialogue } from '../games/tetris/actors/performance.js'
 import { delivery } from '../games/tetris/actors/expressions.js'
+import { interlocutor } from '../games/tetris/actors/conversation.js'
 
 const quiet = dialogue()
 
 // Use the same sampled projectile clock as the board and sound. A kill is
 // present in the saved turn before the shell reaches its victim on screen.
-export function tankCue(state, seat, now, motion) {
+export function tankCue(state, seat, now, motion, names) {
   const { tanks, events = [], shells = [], turn, winner } = state
   const t = tanks[seat]
   const own = type => events.find(e => e.seat === seat && e.type === type)
@@ -14,7 +15,10 @@ export function tankCue(state, seat, now, motion) {
   const active = t.alive || !!hit
   const fired = active && (t.fired ?? !!(own('fire') || state.motion?.[0]?.[1]?.[seat]))
   const near = shells.some(b => (b.owner !== seat || b.bounces) && Math.hypot(b.x - t.x, b.y - t.y) < 1.4)
-  const partner = state.seats.find(s => s !== seat && (tanks[s].alive || state.motion?.[0]?.[1]?.[s]) && tanks[s].radio)
+  const { speaker: partner, toward, addressed } = interlocutor(state.seats, seat,
+    s => (tanks[s].alive || state.motion?.[0]?.[1]?.[s]) && tanks[s].radio, names)
+  // The rail has two facing columns. Never use a future hit to select the target.
+  const i = state.seats.indexOf(seat), j = state.seats.indexOf(toward)
   const face = delivery(t)
   const end = state.motion?.at(-1)?.[0] || 1
   const seconds = motion ? motion.duration / 1000 : 0
@@ -38,8 +42,10 @@ export function tankCue(state, seat, now, motion) {
     power: hit ? 1 : fired ? 0.68 : 0.8,
     danger: t.alive && near,
     outcome: winner === seat ? 'win' : !t.alive || winner ? 'loss' : '',
-    line: active && t.radio ? dialogue(t.radio, budget, t) : quiet,
-    reply: active && partner ? dialogue(tanks[partner].radio, budget, tanks[partner]) : quiet,
+    line: active && t.radio ? dialogue(t.radio, budget, t, names?.[toward]) : quiet,
+    reply: active && partner ? dialogue(tanks[partner].radio, budget, tanks[partner], addressed ? names?.[seat] : undefined) : quiet,
+    addressed,
+    sight: j < 0 ? undefined : [i % 2 === j % 2 ? .1 : .83, (Math.floor(j / 2) - Math.floor(i / 2)) * .48],
     reaction: (!t.radio && face.expression) || (kill ? 'star' : own('shield_hit') ? 'grit' : own('pickup') ? 'wink' : ''),
     strength: !t.radio && face.expression ? face.intensity : undefined,
     speechStart: motion?.start ?? now,
@@ -72,7 +78,7 @@ function councilSight(seats, seat, toward) {
 
 // Only public dialogue, revealed votes, deaths and the final result drive the
 // council. Private model streams and hidden night actions are never speech.
-export function councilCue(state, seat, now, speech, budget) {
+export function councilCue(state, seat, now, speech, budget, names) {
   if (speech?.secret) speech = null
   const { turn, players, last_votes = {}, winner_team, phase } = state
   const player = players[seat]
@@ -108,16 +114,16 @@ export function councilCue(state, seat, now, speech, budget) {
       line:talking ? {...line, tone:'talk', expression:undefined} : quiet,
       reply:quiet, danger:false, outcome:'', addressed:false}
   }
-  const line = speech ? dialogue(speech.text, budget, speech) : quiet
+  const line = speech ? dialogue(speech.text, budget, speech, names?.[speech.suspect]) : quiet
   return {
     turn,
     start: effect || talking || won || lost ? now : null,
     rate: 1,
-    impact: accused ? Math.min(0.4, line.duration / 3) : 0,
+    impact: accused ? line.point * line.duration : 0,
     effect,
     power: eliminated ? 1 : votes ? Math.min(1, 0.48 + votes * 0.15) : 0.55,
     sight: councilSight(state.seats, seat, talking ? speech.suspect : speech?.seat),
-    danger: accused || votes > 0,
+    danger: votes > 0,
     outcome: won ? 'win' : lost || !player.alive ? 'loss' : '',
     line: talking ? line : quiet,
     reply: player.alive && !talking ? line : quiet,

@@ -1,4 +1,5 @@
 import { turnCue } from './actors/performance.js'
+import { portraitModels, roster } from '/shared/model-names.js'
 import { portraitFor, reduced, preparePortraits, drawPortrait } from '/shared/portraits.js'
 
 // The same frame is polled repeatedly while a model thinks. Only a new turn
@@ -9,6 +10,7 @@ export function duelCast(frame, models, labels, previous, { id, animation, repla
     preparePortraits([], 0, 0, null)
     return []
   }
+  const names = roster(portraitModels(seats, models))
   return seats.map((seat, index) => {
     const side = index >= seats.length / 2 ? 1 : 0
     const key = models[seat]
@@ -17,7 +19,7 @@ export function duelCast(frame, models, labels, previous, { id, animation, repla
     const prior = previous[index]
     const same = prior && prior.name === name && prior.id === id && prior.seat === seat
     if (same && prior.frame === frame) return prior
-    const cue = turnCue(frame, seat, animation, replay)
+    const cue = turnCue(frame, seat, animation, replay, names)
     const previousCue = same && prior.cue.turn === cue.turn - 1 ? prior.cue : null
     return { id, frame, seat, name, side, cue, previousCue, current: cue, attention: same ? prior.attention : 0 }
   })
