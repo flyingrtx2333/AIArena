@@ -221,6 +221,8 @@ def _speak(state, answers):
     state.pop("duel", None)
     text = move.get("speech", "")
     tags = dict(autonomous=True, **player.acting(move, state["seats"]))
+    if move.get("_assisted"):
+        tags["assisted"] = True
     if kind != "base":
         tags[kind] = True
     if move.get("reply_to"):

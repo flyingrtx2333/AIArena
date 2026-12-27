@@ -1,7 +1,7 @@
 """Retry a decision under its original seat. Never use another seat's context."""
 import time
 
-# Only these six routes may stand in for each other. A route is a fresh,
+# Only these six routes may cover a failed cloud action. A route is a fresh,
 # stateless request with the affected player's prompt, never a second player.
 POOL = (
     "openai|gpt-6-luna",
@@ -26,11 +26,17 @@ def _store(state):
 
 def record(state, slot, task, model):
     item = _store(state).get("retry", {}).get(_key(slot, task), {})
-    return item if item.get("original") == model else {}
+    if item.get("original") != model:
+        return {}
+    # Old servers retried these primaries indefinitely. Start the first backup
+    # sweep at its beginning, without carrying over a long outage delay.
+    if model not in POOL and "cause" not in item and item.get("failures", 0) >= 2:
+        return dict(item, failures=2, after=0)
+    return item
 
 
 def route(model, item, available):
-    if model not in POOL:
+    if "|" not in model:
         return model
     choices = [k for k in POOL if k != model and k in available]
     if not choices:
@@ -57,6 +63,36 @@ def plan(state, tasks, models, available):
     return routes, delays
 
 
+def status(state, tasks, models, available, speaker=None):
+    """Only a public speech may identify its actor. Ignore deferred retries."""
+    hidden = None
+    for slot, task in tasks.items():
+        seat, kind, _ = task
+        if seat not in models:
+            continue
+        original = models[seat]
+        item = record(state, slot, task, original)
+        if not item:
+            continue
+        info = {"cause": item.get("cause", "service"),
+                "backup": route(original, item, available) != original}
+        if kind == "day_speech" and seat == speaker:
+            return dict(info, seat=seat)
+        hidden = info
+    return hidden
+
+
+def reset_seat(state, seat):
+    store = _store(state)
+    for key in list(store.get("retry", {})):
+        parts = key.split("/")
+        if len(parts) == 4 and parts[2] == seat:
+            del store["retry"][key]
+    if not store.get("retry"):
+        store.pop("retry", None)
+    store.get("direct_listeners", {}).pop(seat, None)
+
+
 def complete(state, slot, task, original, row):
     """Called only by the ticket owner, atomically with its answer checkpoint."""
     store = _store(state)
@@ -78,7 +114,11 @@ def complete(state, slot, task, original, row):
     # Bounded request rate even during a complete outage. The decision does
     # not expire and no player action is created by the retry clock.
     delay = min(30, .35 * 2 ** min(7, max(0, n - 2)))
+    cause = row.get("failure_kind")
+    if cause not in ("timeout", "invalid", "limit", "empty", "rate"):
+        cause = "service"
     store.setdefault("retry", {})[key] = {
+        "cause": cause,
         "original": original, "failures": n, "after": time.time() + delay,
     }
     if row.get("failure_kind") in ("timeout", "limit") and "_agency" in state:

@@ -742,6 +742,7 @@ export function createModelPicker() {
   let activeProvider = 'local'
   let query = ''
   let selectedKey = ''
+  let assignments = []
   let applyAllLabel = '应用到全部席位'
   let modalTitle = '选择模型'
 
@@ -765,14 +766,20 @@ export function createModelPicker() {
           .map((x) => {
             const full = (x.source ? `${x.source}:` : '') + x.model
             const active = x.key === selectedKey
+            const seats = assignments.filter(({ key }) => key === x.key)
+            const check = '<span class="mp-check" aria-hidden="true">✓</span>'
             return `
-              <button type="button" class="mp-m-btn ${active ? 'active' : ''}" data-mp="pick" data-key="${escHtml(x.key)}">
+              <button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}" data-mp="pick" data-key="${escHtml(x.key)}">
                 <span class="mp-m-main">
                   ${x.provider === 'local' ? providerIconSvg('local') : modelLogoSvg(x.model)}
                   ${modelCaption(x.provider, x.model, 'mp-m-name', full)}
                   ${x.source ? `<span class="mp-source">${escHtml(x.source)}</span>` : ''}
                 </span>
-                ${active ? '<span class="mp-check" aria-hidden="true">✓</span>' : ''}
+                ${seats.length ? `<span class="mp-seats">${seats.map(({ position, name, current }) =>
+                  `<span class="mp-seat"${current ? ' aria-current="true"' : ''}>
+                    ${current ? check : ''}<b>${escHtml(position)}</b> ${escHtml(name)}
+                  </span>`
+                ).join('')}</span>` : active ? check : ''}
               </button>`
           })
           .join('')
@@ -837,6 +844,7 @@ export function createModelPicker() {
     models = {},
     profiles = {},
     current = '',
+    assignments: nextAssignments = [],
     pick,
     pickAll = null,
     applyAllLabel: nextApplyLabel = '应用到全部席位',
@@ -850,6 +858,7 @@ export function createModelPicker() {
     onManage = nextManage
     applyAllLabel = nextApplyLabel
     selectedKey = current || 'local'
+    assignments = nextAssignments
     query = ''
     routerQuotes = profiles.openrouter?.prices
     groups = groupModels(models, profiles)

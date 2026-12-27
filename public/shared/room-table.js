@@ -225,21 +225,28 @@ export function createRoomTable({
   function choose(s) {
     if (!data.owner || !data.models?.[s]) return
     const ticket = data.ticket
+    const live = game === 'mafia' && data.phase === 'playing'
     const set = (model, all = false) => {
       if (data.ticket !== ticket) return notice('座位已变化，请重新选择')
-      guard(() => send('model', { seat: s, model, all, ticket }))
+      guard(async () => {
+        await send('model', { seat: s, model, all, ticket })
+        if (live) notice(wing(s) + ' · ' + t('模型已更换'))
+      })
     }
     picker.open({
-      title: '选择' + wing(s) + '选手',
-      seatActions: data.paused ? [] : [
+      title: live ? t('更换本局模型') + ' · ' + wing(s) + ' ' + people[s].name : '选择' + wing(s) + '选手',
+      seatActions: live || data.paused ? [] : [
         { label: '我坐' + wing(s), run: () => guard(() => send('swap', { seat: s, ticket })) },
         { label: '链接邀请', run: () => guard(() => send('reserve', { seat: s, ticket })) },
         ...(data.code ? [{ label: '房号邀请', run: () => guard(() => send('reserve', { seat: s, ticket, byCode: true })) }] : []),
       ],
       current: data.models[s],
       models: data.options,
+      assignments: game === 'mafia' ? Object.entries(data.models).map(([seat, key]) => ({
+        key, position: wing(seat), name: people[seat].name, current: seat === s,
+      })) : [],
       pick: set,
-      pickAll: !data.paused && Object.keys(data.models).length > 1 ? (k) => set(k, true) : null,
+      pickAll: !live && !data.paused && Object.keys(data.models).length > 1 ? (k) => set(k, true) : null,
       applyAllLabel: '应用到全部 AI',
       onManage: data.canManageModels ? manage : null,
     })

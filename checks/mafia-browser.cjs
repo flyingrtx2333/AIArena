@@ -109,15 +109,16 @@ async function checkRoom(p, origin) {
   const players = Object.fromEntries(Object.keys(desk.seats).map(s=>[s,{alive:true}]))
   players.A = {alive:true,role:'villager',role_name:'村民',team:'good'}
   const state = {day:1,turn:2,phase:'day_vote',win_rule:'edge',players,log:[]}
-  let prompt
+  let prompt, recovery
   await p.route(origin+'/api/rooms',route=>{
     const body = route.request().postDataJSON()
     const stamp = String(state.turn)
     const unchanged = body.seen === stamp
-    return route.fulfill({json:unchanged ? {unchanged} : {...desk,stamp,phase:'playing',state,prompt}})
+    return route.fulfill({json:unchanged ? {unchanged} : {...desk,stamp,phase:'playing',state,prompt,recovery,recovering:!!recovery}})
   })
   await p.reload()
   await p.waitForSelector('#council-stage[data-phase=day_vote]')
+  assert.equal(await p.locator('#seat-turn').count(),0)
   const last_votes = {A:'C',B:'C',C:'B',D:'C',E:'C',F:'abstain'}
   const log = Object.entries(last_votes).map(([seat,to])=>({
     day:1,turn:3,phase:'day_vote',type:'vote',seat,target:to==='abstain'?'':to,
@@ -141,6 +142,16 @@ async function checkRoom(p, origin) {
     assert.equal(await p.locator('.entry.vote').count(),6)
     assert.equal(await p.locator('#links .seat-route,.seat-node.voted,.seat-node:not(.dead) .stamp:not(:empty)').count(),0)
     assert.equal(await p.innerText('.seat-node.dead .stamp'),'放逐')
+    await p.hover('#core-stats')
+    await p.waitForSelector('#table-lineup:visible')
+    assert.equal(await p.locator('#table-lineup li').count(),6)
+    assert.equal(await p.locator('#table-lineup .out b').innerText(),'3')
+    assert.equal(await p.locator('#table-lineup li[aria-current] b').innerText(),'1')
+    assert.equal(await p.locator('#table-lineup .deck-roles').innerText(),'预言家 · 女巫')
+    assert.deepEqual(await p.locator('#table-lineup .deck-counts b').allTextContents(),['2','2','2'])
+    assert.doesNotMatch(await p.locator('#table-lineup ol').innerText(),/预言家|女巫|村民|狼人/)
+    await p.mouse.move(1,1)
+    await p.waitForSelector('#table-lineup',{state:'hidden'})
   }
   await p.click('.seat-node.mine')
   await p.waitForSelector('.seat-journal:visible')
@@ -154,12 +165,17 @@ async function checkRoom(p, origin) {
   assert.ok(await p.isHidden('#focus-shot .focus-orbit img'))
   assert.ok(await p.isVisible('.focus-portrait canvas'))
   desk.seats.F.name = 'Gemini'
+  state.last_votes = {}
   state.phase = 'day_speech'
   state.turn = 4
   state.log.push({turn:4,day:2,phase:'day_speech',seat:'F',type:'speech',text:'你怎么看？',mentions:['A']})
   prompt = {ticket:'listen',listenMs:9000,choices:{skip:'旁听',bid:'申请发言'}}
   await p.reload()
   await p.waitForSelector('.listen-window h3')
+  const clock = p.locator('.seat-node.mine [role=timer]')
+  assert.equal(await clock.innerText(),'9 秒')
+  await p.waitForSelector('#seat-turn:text("8 秒")')
+  assert.equal(await p.locator('.seat-node:not(.mine) #seat-turn').count(),0)
   assert.match(await p.innerText('.listen-window h3'),/Gemini/)
   assert.equal(await p.locator('.entry.mentioned').count(),1)
   async function submit(selector) {
@@ -172,6 +188,8 @@ async function checkRoom(p, origin) {
   prompt = {ticket:'speak',title:'轮到你接话',choices:{done:'说完了',more:'还想继续'},text:'公开发言，留空放弃',limit:260}
   const input = p.locator('#move input[name=text]')
   await input.waitFor()
+  assert.equal(await clock.count(),0)
+  assert.equal(await p.innerText('.seat-node.mine #seat-turn'),'轮到你')
   for (const width of [320,390,1440]) {
     await p.setViewportSize({width,height:width<400 ? 780 : 900})
     await input.fill('我想问')
@@ -189,6 +207,59 @@ async function checkRoom(p, origin) {
   const submitted = await submit('#move button[type=submit]')
   assert.equal(submitted.choice,'done')
   assert.equal(submitted.text,'我想问@Gemini 你怎么看？')
+  prompt = {ticket:'short',listenMs:1800,choices:{skip:'旁听',bid:'申请发言'}}
+  state.turn++
+  await p.waitForSelector('#seat-turn.urgent')
+  // Updating the same prompt cannot grant another full window.
+  prompt.listenMs = 9000
+  state.turn++
+  await clock.waitFor({state:'detached'})
+  await p.waitForSelector('.listen-window',{state:'detached'})
+  assert.equal(await p.locator('.seat-node.mine[aria-describedby]').count(),0)
+
+  prompt = undefined
+  desk.ticket = 'repair'
+  desk.options = {'openai|first':'first','openai|second':'second'}
+  desk.models.F = 'openai|first'
+  desk.thinking = state.speaker = 'F'
+  recovery = {seat:'F',cause:'timeout',backup:true}
+  state.turn++
+  await p.waitForSelector('.seat-node[data-seat=F][data-replace]')
+  assert.match(await p.innerText('#room-recovery'),/Gemini.*响应超时.*备用模型代答中/)
+  await p.click('.seat-node[data-seat=F]')
+  const picker = p.locator('#shared-model-picker')
+  await picker.waitFor()
+  assert.match(await picker.innerText(),/更换.*Gemini/)
+  assert.doesNotMatch(await picker.innerText(),/邀请|我坐|应用到全部/)
+  const sent = p.waitForRequest(req=>req.url()===origin+'/api/rooms' && req.postDataJSON().action==='model')
+  await picker.locator('[data-key="openai|second"]').click()
+  const change = (await sent).postDataJSON()
+  assert.equal(change.ticket,'repair')
+  assert.equal(change.seat,'F')
+  assert.equal(change.model,'openai|second')
+  assert.equal(change.all,false)
+  await p.setViewportSize({width:320,height:780})
+  state.phase = 'night'
+  desk.thinking = state.speaker = ''
+  recovery = {cause:'timeout',backup:false}
+  state.turn++
+  state.log.push({turn:state.turn,day:++state.day,phase:'night',type:'system',text:'请闭眼。'})
+  await p.waitForSelector('#council-stage[data-phase=night] #table-seats')
+  await p.waitForSelector('#room-recovery select')
+  assert.equal(await p.locator('[data-replace]').count(),0)
+  assert.equal(await p.inputValue('#room-recovery select'),'')
+  assert.ok(await p.locator('#room-actions').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await p.selectOption('#room-recovery select','F')
+  await p.click('#room-recovery button')
+  await picker.waitFor()
+  await picker.locator('[data-mp=close]').click()
+  desk.owner = false
+  state.turn++
+  await p.waitForSelector('#room-recovery button',{state:'detached'})
+  assert.match(await p.innerText('#room-recovery'),/正在重试/)
+  recovery = undefined
+  state.turn++
+  await p.waitForSelector('#room-recovery',{state:'detached'})
 }
 
 async function run() {
@@ -219,6 +290,7 @@ async function run() {
     const status = async () => (await p.request.get(api+'status')).json()
     await p.goto(origin)
     await require('./owner.cjs')(p, env.ORBIT_OWNER_FILE)
+    let serverRepair = true
     await p.route(api+'status',async route => {
       const response = await route.fetch()
       const json = await response.json()
@@ -226,6 +298,8 @@ async function run() {
       json.models = Object.fromEntries(["flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1017","flyingrtx|dashscope:kimi-k3","flyingrtx|tencent_tokenhub:hy4-flash","flyingrtx|zhipu:glm-4.7-flash","openai|gpt-5","gemini|gemini-2.5-flash","xai|grok-4","flyingrtx|dashscope:qwen3.5-plus","fly|dashscope:deepseek-chat","fly|dashscope:glm-5"]
         .map(key => [key, key.split('|')[1]]))
       json.matches.find(m => m.id === 1).config.models.C = 'disabled|old-model'
+      if (serverRepair) Object.assign(json,{running:true,busy:true,recovering:true,
+        recovery:{seat:'A',cause:'timeout',backup:false,ticket:'public-turn'}})
       await route.fulfill({json})
     })
     await p.addInitScript(() => {
@@ -238,6 +312,13 @@ async function run() {
       }
     })
     await p.goto(url)
+    await p.click('.seat-node[data-seat=A][data-replace]')
+    await p.waitForSelector('#shared-model-picker')
+    assert.match(await p.innerText('#shared-model-picker h3'),/更换/)
+    assert.match(await p.innerText('#state-label'),/响应超时/)
+    await p.click('[data-mp=close]')
+    serverRepair = false
+    await p.waitForSelector('[data-replace]',{state:'detached'})
     await p.click('#btn-new')
     assert.match(await p.innerText('#setup-error'),/绫 的原模型已停用/)
     assert.equal(await p.getAttribute('[data-rule=edge]','aria-pressed'), 'true')
@@ -257,6 +338,11 @@ async function run() {
     await p.click('[data-preset=local]')
     await p.setViewportSize({width:320,height:640})
     assert.equal(await p.locator('#new-body').evaluate(el => el.scrollWidth <= el.clientWidth),true)
+    await p.click('[data-pick-seat=H]')
+    assert.equal(await p.locator('.mp-m-btn.active .mp-seat').count(),8)
+    assert.equal(await p.innerText('.mp-seat[aria-current] b'),'8 号')
+    assert(await p.locator('.mp-list').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await p.click('[data-mp=close]')
     await p.setViewportSize({width:1440,height:900})
     await p.fill('#nm-seed','0')
     assert(await p.isDisabled('#btn-start-match'))
@@ -292,6 +378,13 @@ async function run() {
     assert.equal(paused.matches[0].config.win_rule,'city')
     assert.equal(paused.matches[0].config.double_save,false)
     assert.match(await p.innerText('#core-stats'),/屠城/)
+    await p.focus('#core-stats')
+    await p.keyboard.press('Enter')
+    assert.equal(await p.getAttribute('#core-stats','aria-expanded'),'true')
+    assert.match(await p.innerText('#table-lineup'),/八人猎人局/)
+    assert.match(await p.innerText('#table-lineup'),/全部好人出局/)
+    await p.keyboard.press('Escape')
+    assert.equal(await p.getAttribute('#core-stats','aria-expanded'),'false')
     await p.waitForSelector('#win-odds')
     assert.match(await p.getAttribute('#win-odds','aria-label'),/好人 \d+%，狼人 \d+%，平局 \d+%/)
     await p.click('#btn-usage')

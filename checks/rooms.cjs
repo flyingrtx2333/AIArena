@@ -23,7 +23,7 @@ fs.writeFileSync(
   JSON.stringify({
     flyingrtx: {
       token: 'fixture',
-      models: ['dashscope:qwen3-35b-a3b', 'deepseek-v4.1-flash', 'hy4-flash', 'glm-5.4'],
+      models: ['dashscope:qwen3-35b-a3b', 'other:qwen3-35b-a3b', 'deepseek-v4.1-flash', 'hy4-flash', 'glm-5.4'],
     },
     openai: { token: 'fixture', models: ['gpt-6-luna'] },
     gemini: { token: 'fixture', models: ['gemini-3.5-flash-lite'] },
@@ -643,6 +643,12 @@ async function run() {
     assert.match(await host.innerText('.lineup-rule'), /人数判胜/)
     await host.click('#lineup-apply')
     await host.waitForSelector('#phase-pill:text("人数判胜")')
+    await host.hover('#core-stats')
+    await host.waitForSelector('#table-lineup:visible')
+    assert.match(await host.innerText('#table-lineup'),/6 人自定义局/)
+    assert.deepEqual(await host.locator('#table-lineup .deck-counts b').allTextContents(), ['2','4','0'])
+    assert.equal(await host.locator('#table-lineup .deck-roles').count(), 0)
+    await host.keyboard.press('Escape')
     await host.click('#rules')
     await host.waitForSelector('#thought-body:has-text("4 村民")')
     assert.doesNotMatch(await host.innerText('#thought-body'), /预言家|女巫|猎人|愚者/)
@@ -667,11 +673,29 @@ async function run() {
         await host.waitForTimeout(650)
         await shot(host, 'mafia-lineup-lobby')
       }
-      if (n === 12) await shot(host, 'mafia-twelve')
+      if (n === 12) {
+        await shot(host, 'mafia-twelve')
+        await pick(host, 'C', 'flyingrtx', 'dashscope:qwen3-35b-a3b')
+        await pick(host, 'L', 'flyingrtx', 'dashscope:qwen3-35b-a3b')
+        const { seats } = await (await api(host, { action: 'read', id })).json()
+        await host.click('#room-panel [data-model=L]')
+        await host.fill('.mp-search', 'qwen')
+        assert.equal(await host.locator('.mp-m-btn').count(), 2)
+        assert.equal(await host.locator('.mp-m-btn.in-use').count(), 1)
+        const badges = host.locator('.mp-m-btn.active .mp-seat')
+        assert.deepEqual(await badges.evaluateAll(els => els.map(el => el.textContent.replace('✓', '').trim())),
+          ['C', 'L'].map(s => seats[s].position + ' ' + seats[s].name))
+        assert.equal(await host.innerText('.mp-seat[aria-current] b'), '12 号')
+        await host.fill('.mp-search', '')
+        await host.click('[data-mp=provider][data-id=local]')
+        assert.equal(await host.locator('.mp-seat').count(), 9)
+        await host.click('[data-mp=close]')
+      }
     }
     assert.ok(await board.evaluate((b) => b === document.querySelector('#council-table')))
     await host.click('#table-seats [data-seat=C]')
     await host.waitForSelector('#shared-model-picker:visible')
+    assert.equal(await host.locator('.mp-m-btn.active .mp-seat').count(), 1)
     await host.click('[data-mp=provider][data-id=openai]')
     await shot(host, 'mafia-picker')
     await host.click('[data-mp=pick][data-key="openai|gpt-6-luna"]')
@@ -685,6 +709,10 @@ async function run() {
     await host.getByText('南风', { exact: true }).first().waitFor()
     await host.click('[data-side=B] [data-room=reserve]')
     await host.waitForSelector('[data-side=B] [data-room=copy]')
+    await host.click('#room-panel [data-model=D]')
+    await host.click('[data-mp=provider][data-id=local]')
+    assert.equal(await host.locator('.mp-seat').count(), 0)
+    await host.click('[data-mp=close]')
     assert.ok(await host.isDisabled('#room-go'))
     await host.waitForTimeout(900)
     await shot(host, 'mafia-reserved')
@@ -716,6 +744,11 @@ async function run() {
     await host.click('#lineup-apply')
     await host.waitForSelector('[data-room=start]:disabled')
     await guest.waitForSelector('#core-potions:text("猎人")')
+    await guest.tap('#core-stats')
+    await guest.waitForSelector('#table-lineup:visible')
+    assert.equal(await guest.innerText('#table-lineup .deck-roles'), '预言家 · 猎人')
+    await guest.tap('#core-stats')
+    assert.ok(await guest.isHidden('#table-lineup'))
     await guest.click('[data-room=ready]')
     await host.waitForSelector('[data-room=start]:enabled')
     for (const p of [host, guest]) {
@@ -795,6 +828,10 @@ async function run() {
         assert.equal(view.me, seat)
         assert.ok(!('seed' in view.state) && !view.answers && !view.options && !view.invite)
         if (!view.prompt) continue
+        // A ballot animation can still be showing the previous form while the
+        // server is already asking this player to defend a tie.
+        await p.waitForFunction(ticket => document.querySelector('#room-actions:not([inert]) #move')?.dataset.ticket === ticket, view.prompt.ticket)
+        assert.equal(await p.innerText('.seat-node.mine #seat-turn'), '轮到你')
         const choice = Object.keys(view.prompt.choices)[0] || ''
         const text = view.prompt.required ? '我先听听后面的发言，今天别急着跟票。' : ''
         if (text) {
@@ -815,7 +852,10 @@ async function run() {
           await p.locator('#move label').first().click()
           if (view.state.phase === 'day_vote') await shot(p, 'vote-' + seat)
         }
+        const acted = p.waitForResponse(res => res.url() === base + '/api/rooms' &&
+          res.request().postDataJSON().action === 'act' && res.request().postDataJSON().ticket === view.prompt.ticket)
         await p.click('#move .gold')
+        assert.ok((await acted).ok())
         const duplicate = await api(p, { id, action: 'act', ticket: view.prompt.ticket, choice, text })
         assert.equal(duplicate.status(), 400)
         actions[seat]++

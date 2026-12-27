@@ -13,6 +13,7 @@ import { defaultLineup, lineup, winReason, winRules } from './lobby.js'
 import { createDirector } from './director.js'
 import { visibleLines } from './highlights.js'
 import { createSeatLens } from './seat-lens.js'
+import { createTableStatus } from './table-status.js'
 
 const el = id => document.getElementById(id)
 const table = el('table-seats'), list = el('feed-list'), detail = el('live-callout')
@@ -126,7 +127,6 @@ function stage(v,feature) {
   const alive = seats.filter(s => players[s].alive)
   const wolf = alive.filter(s => players[s].team === 'wolf').length
   const villagers = alive.filter(s => players[s].role === 'villager').length
-  const rule = winRules[t.win_rule] || winRules.parity
   const phase = stagePhase(t, speech, action)
   const shownDay = action?.kind === 'dusk' && action.hit ? action.day : day
   const pendingReply = !speech && !action && t.duel
@@ -157,8 +157,6 @@ function stage(v,feature) {
   }
   const isNight = phase === 'night' || t.finish_phase === 'night'
   el('phase-pill').innerHTML = icon(symbol) + '第 ' + shownDay + (isNight ? ' 夜' : ' 天') + ' ‧ ' + label
-  el('core-stats').innerHTML = '<span>'+rule.name+' ·</span>' + icon('people') + alive.length + ' / ' + seats.length
-  el('core-stats').title = rule.goal
   change(el('crest'), icon(speech ? 'speech' : symbol))
   el('core-day').textContent = phase === 'done' ? 'FINALE' : (phase === 'night' ? 'NIGHT ' : 'DAY ') + String(shownDay).padStart(2,'0')
   el('core-phase').textContent = t.result || (speech ? seatName(v,speech.seat) + (speech.interrupt ? '插话' : speech.resume ? '续言' : speech.reply_to ? '回应' : '发言') : label)
@@ -233,8 +231,10 @@ function stage(v,feature) {
     }
     const model = match.config.models[s]
     const label = v.people ? v.people[s].position : model === 'local' ? '本地模拟' : model
-    node.setAttribute('aria-label',seatName(v,s)+' · '+label+(thinking ? ' · 思考中' : ''))
-    node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : thinking ? '思考中' : accused ? '被怀疑'
+    const repair = data.recovery?.seat === s && (v.people ? v.owner : v.live && !data.spectator && data.recovery.ticket)
+    node.toggleAttribute('data-replace', !!repair)
+    node.setAttribute('aria-label',seatName(v,s)+' · '+label+(repair ? ' · 换模型' : thinking ? ' · 思考中' : ''))
+    node.querySelector('.stamp').textContent = repair ? '换模型' : !p.alive ? p.death_cause : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : thinking ? '思考中' : accused ? '被怀疑'
       : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : ''
     const name = portrait(s,i)
     if (talking && name && !v.people?.[s].photo) canvas.hidden = false
@@ -376,7 +376,7 @@ function feed(v,rows) {
       : r.reply_to ? '对质 · 回应 ' + seatName(v,r.reply_to)
       : r.secret ? '密语' : r.campaign ? '竞选' : r.type === 'vote' ? '投票' : r.type === 'farewell' ? '遗言' : r.target ? '怀疑 ' + seatName(v,r.target) : '发言'
     items.push(`<article class="entry ${r.secret ? 'secret' : ''}">${marker(r.seat)}
-      <div><div class="who"><b>${identity(v,r.seat)}</b><small>${esc(tag)}</small></div>
+      <div><div class="who"><b>${identity(v,r.seat)}</b><small>${esc(tag)}${r.assisted ? ' · 备用代答' : ''}</small></div>
       <p>${esc(r.text)}</p></div></article>`)
   }
   if (t.result) {
@@ -397,6 +397,7 @@ export function council(getView, swap, report, refresh) {
   const director = createDirector({getView,render:refresh,readSeat})
   const lens = createSeatLens(el('council-stage'),document.querySelector('.journal'),director.select)
   const odds = createOddsMeter(el('win-odds'))
+  const tableStatus = createTableStatus()
   // Replacing a profile photo retires its URL. Keep the seat's original
   // character available in older replays without borrowing a newer photo.
   table.addEventListener('error', ({target}) => {
@@ -429,6 +430,7 @@ export function council(getView, swap, report, refresh) {
       guesses,!v.people && secrets,lens.active || v.lobby || v.paused || v.prompt)
     render.slow = !!feature?.slow
     const positions = stage(v,feature)
+    tableStatus(v)
     lens.update(v.lobby || feature || ['dawn','dusk','announce'].includes(v.action?.kind) ? null : {
       id:v.match.id, state:v.state, names:v.match.names, rows, positions, me:v.me,
       blockFocus:v.paused || v.prompt,
@@ -496,6 +498,10 @@ export function council(getView, swap, report, refresh) {
     const btn = e.target.closest('button')
     if (!btn) return
     const { seat, guess, switch: changeSeat } = btn.dataset
+    if (seat && btn.hasAttribute('data-replace')) {
+      const v = getView()
+      return v.people ? v.choose(seat) : swap(seat, v.data.recovery.ticket)
+    }
     if (seat && getView()?.people) return getView().lobby ? getView().choose(seat) : director.select(seat)
     if (seat) director.select(seat)
     if (changeSeat) { el('thought-modal').hidden = true; swap(changeSeat) }

@@ -63,6 +63,99 @@ class Table(unittest.TestCase):
         self.rid = out["id"]
         return out
 
+    def test_host_replaces_only_failed_ai_during_speech_without_stale_write(self):
+        from checks.test_mafia_players import game
+        self.create("mafia",6)
+        self.join()
+        self.api.workers.add(self.rid)
+        self.addCleanup(self.api.workers.discard,self.rid)
+        lite = "flyingrtx|volcengine_ark:doubao-seed-2-1-lite-260915"
+        other = rooms.recovery.POOL[0]
+        table = self.api._load(self.rid)
+        st = game()
+        st.pop("_cast")
+        st["_agency"].update(humans=["A","B"],minds={"F":{"plan":"SAVED"}})
+        st["_agency"]["floor"] = dict(council.forum.floor(st),base=[],queue=[["F","interrupt"]])
+        table.update(phase="playing",state=st,answers={},models=dict.fromkeys("ABCDEF",lite))
+        rooms._bind_council(table,st)
+        task = rooms._tasks(table)["F"]
+        council.accept(st,{},"F",task,lite,None,{"failed":"service","failure_kind":"timeout"})
+        self.api._save(table)
+        blocked,release = threading.Event(),threading.Event()
+
+        def ask(snapshot, job, routes, **kwargs):
+            if routes["F"] == lite:
+                blocked.set()
+                release.wait(5)
+                return {"speech":"LATE"},None
+            self.assertEqual(routes["F"],other)
+            self.assertEqual(snapshot["_cast"],st["_cast"])
+            self.assertEqual(snapshot["_agency"]["minds"]["F"],{"plan":"SAVED"})
+            return {"speech":"NEW"},None
+
+        with patch.dict(rooms.MODELS,{lite:"original",other:"new"},clear=True), patch.object(council,"bot",side_effect=ask):
+            guest = self.send(self.guest)
+            self.assertNotIn("models",guest)
+            self.assertNotIn("options",guest)
+            owner = self.send(self.host)
+            self.assertEqual(owner["recovery"],dict(seat="F",cause="timeout",backup=False))
+            args = dict(seat="F",ticket=owner["ticket"],model=other)
+            with self.assertRaises(PermissionError):
+                self.send(self.guest,"model",**args)
+            for change in [dict(all=True),dict(seat="B"),dict(seat="C"),dict(model="missing"),dict(ticket="old")]:
+                with self.assertRaises(ValueError):
+                    self.send(self.host,"model",**dict(args,**change))
+            def wave():
+                current = self.api._load(self.rid)
+                self.api._council_batch(current,rooms._tasks(current),rooms._desk(current))
+            worker = threading.Thread(target=wave)
+            worker.start()
+            try:
+                self.assertTrue(blocked.wait(2))
+                updated = self.send(self.host,"model",**args)
+                self.assertNotIn("recovering",updated)
+                self.assertFalse(updated["paused"])
+                with self.assertRaises(ValueError):
+                    self.send(self.host,"model",**args)
+                worker.join(1.5)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(self.api._load(self.rid)["answers"],{})
+                wave()
+            finally:
+                release.set()
+                worker.join(2)
+            saved = self.api._load(self.rid)
+            self.assertEqual(saved["models"]["F"],other)
+            self.assertEqual(saved["state"]["log"][-1]["text"],"NEW")
+            self.assertTrue(saved["state"]["log"][-1]["interrupt"])
+            self.assertEqual(saved["state"]["turn"],st["turn"]+1)
+
+    def test_repair_during_ballot_keeps_human_ticket_and_sealed_answers(self):
+        from checks.test_mafia_players import game
+        self.create("mafia",6)
+        self.join()
+        self.api.workers.add(self.rid)
+        self.addCleanup(self.api.workers.discard,self.rid)
+        first, second = rooms.recovery.POOL[:2]
+        table = self.api._load(self.rid)
+        st = game(phase="day_vote")
+        st["_agency"]["humans"] = ["A","B"]
+        table.update(phase="playing",state=st,answers={"E":{"target":"A"}},models=dict.fromkeys("ABCDEF",first))
+        job = rooms._tasks(table)["D"]
+        rooms.recovery.complete(st,"D",job,first,{"failed":"error","failure_kind":"timeout"})
+        self.api._save(table)
+        with patch.dict(rooms.MODELS,{first:"one",second:"two"},clear=True):
+            before = self.send(self.host)
+            self.assertEqual(before["recovery"],dict(cause="timeout",backup=False))
+            self.assertEqual(self.send(self.guest)["recovery"],before["recovery"])
+            self.assertEqual(set(before["models"]),set("CDEF"))
+            after = self.send(self.host,"model",seat="D",ticket=before["ticket"],model=second)
+            self.assertEqual(before["prompt"],after["prompt"])
+            saved = self.api._load(self.rid)
+            self.assertEqual(saved["answers"],table["answers"])
+            self.assertIn("D",rooms._tasks(saved))
+            self.assertNotIn("recovery",after)
+
     def test_poll_fast_path_rechecks_membership_avatars_and_expiry(self):
         self.create("mafia", 6)
         self.join()

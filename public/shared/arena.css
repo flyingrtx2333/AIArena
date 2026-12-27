@@ -2639,6 +2639,55 @@ select.ar-input {
   background: rgba(var(--accent-rgb), 0.12);
 }
 
+.mp-m-btn.in-use {
+  flex: none;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.mp-m-btn.in-use:not(.active) {
+  border-color: rgba(94, 226, 193, 0.46);
+  background: rgba(94, 226, 193, 0.08);
+}
+
+.mp-m-btn.in-use:hover {
+  border-color: currentColor;
+}
+
+.mp-m-btn.in-use .mp-m-main {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.mp-seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mp-seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(94, 226, 193, 0.13);
+  color: #a1f4df;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.mp-seat[aria-current] {
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--accent);
+}
+
+.mp-seat b {
+  white-space: nowrap;
+}
+
 .mp-m-main {
   display: inline-flex;
   align-items: center;

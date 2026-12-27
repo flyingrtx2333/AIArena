@@ -1,7 +1,8 @@
+import { t } from '/shared/locale.js'
 import { voice } from '../../shared/voice.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { roomPlayers } from '/shared/room-players.js'
-import { joinCouncil, councilPlayers } from './room.js'
+import { joinCouncil, councilPlayers, recoveryLabel } from './room.js'
 import { readStatus, replayId, replayPaused, replayWindow, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits, reduced } from '/shared/portraits.js'
@@ -19,7 +20,7 @@ import { tableVotes } from './relations.js'
 import { timeline, replaySteps, discussion } from './timeline.js'
 import { ritual } from './ritual.js'
 import { createReport } from './report.js'
-import { setup, winReason, winRules } from './lobby.js'
+import { modelSeats, setup, winReason, winRules } from './lobby.js'
 
 const $ = id => document.getElementById(id)
 const api = '/api/games/mafia/'
@@ -107,10 +108,12 @@ const report = createReport({
     if (data.id === id && turn === n-1) await seek(n,false,true)
   }),
 })
-const draw = council(view, seat => picker.open({
-  title: '更换' + match().names[seat] + '的模型', current: match().config.models[seat],
+const draw = council(view, (seat, repair) => picker.open({
+  title: repair ? t('更换本局模型') + ' · ' + match().names[seat] : '更换' + match().names[seat] + '的模型',
+  current: match().config.models[seat],
+  assignments: modelSeats(match().config.models, match().names, seat),
   models:data.models, profiles:data.profiles, onManage:manage,
-  pick: model => safely(() => send({ action:'seat_model', seat, model })),
+  pick: model => safely(() => send({ action:'seat_model', seat, model, repair })),
 }), report, render)
 const refreshSetup = setup({status:() => data, match, picker, manage, send})
 const history = createMatchHistory({
@@ -190,7 +193,7 @@ function render(mode) {
   $('turn-label').title = describe(cursor)
   $('node-name').textContent = track.nodes[cursor].seat && (!scene || scene.clock.action.entry) ? nodeName(cursor) : ''
   const status = scene ? playing ? '行动中' : '已暂停' : replayTimer ? '回放中' : state.result || (!follow ? '回看暂停' : data.busy && !data.running ? '正在结算'
-    : data.running ? data.recovering ? '自动重连中' : data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : turn ? '已暂停' : '待开局')
+    : data.running ? data.recovering ? recoveryLabel(data.recovery) : data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : turn ? '已暂停' : '待开局')
   $('state-label').textContent = status
   $('state-label').classList.toggle('active',!!playing || (!scene && follow && data.running))
   const play = $('btn-play')
@@ -364,7 +367,7 @@ async function refresh() {
     if (version !== token) return
     const next = viewing(res)
     if (next.running || next.busy || (replayId != null && !replayPaused)) fx.warm()
-    for (const item of next.matches) if (!item.roomSeats) item.names = roster(item.config.models)
+    for (const item of next.matches) if (!item.roomSeats) item.names = roster(item.config.cast_models || item.config.models)
     const m = next.matches.find(x => x.id === next.id)
     if (!m) throw new Error('没有可用的对局')
     if (m.roomSeats) m.people = councilPlayers(roomPlayers(m.roomSeats))

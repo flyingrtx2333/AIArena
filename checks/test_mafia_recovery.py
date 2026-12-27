@@ -50,10 +50,35 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(answers["A"]["_mind"], {"plan":"NEXT"})
         self.assertEqual(recovery.plan(restored,jobs,models,available)[0],models)
         for n in range(12):
-            self.assertEqual(recovery.route("openai|outside", {"failures":n},available),"openai|outside")
+            self.assertEqual(recovery.route("local", {"failures":n},available), "local")
             self.assertIn(recovery.route(PRIMARY,{"failures":n},available),(PRIMARY,BACKUP))
         self.assertEqual(recovery.route(PRIMARY,{},[BACKUP]),BACKUP)
         self.assertEqual(recovery.route(PRIMARY,{},[]),PRIMARY)
+
+    def test_migrate_stuck_cloud_speech_and_return_to_original_after_one_action(self):
+        st = game()
+        st["_agency"]["floor"] = forum.floor(st)
+        lite = "flyingrtx|volcengine_ark:doubao-seed-2-1-lite-260915"
+        available = [lite, PRIMARY, "custom|unapproved"]
+        models = {"A": lite}
+        tasks = room.pending(st, {})
+        slot, task = next(iter(tasks.items()))
+        st["_agency"]["retry"] = {"day_speech/A/A/base": {
+            "original": lite, "after":time.time()+30, "failures":21}}
+        self.assertEqual(recovery.plan(st, tasks, models, available), ({"A":PRIMARY},{"A":0}))
+        self.assertEqual(recovery.status(st,tasks,models,available,"A")["seat"], "A")
+        self.assertIsNone(recovery.status(st,{},models,available,"A"))
+        room.accept(st, {}, slot, task, lite, None, FAILED)
+        for n in range(12):
+            got = recovery.route(lite, {"failures":n}, available)
+            self.assertEqual(got, lite if n < 2 or n % 2 else PRIMARY)
+        answers = {}
+        room.accept(st, answers, slot, task, lite, {"speech":"我来说。"}, {"model":PRIMARY})
+        self.assertEqual(recovery.plan(st,tasks,models,available)[0], models)
+        nxt = room.resolve(st,answers)
+        self.assertTrue(nxt["log"][-1]["assisted"])
+        self.assertEqual(nxt["log"][-1]["seat"], "A")
+        self.assertEqual(nxt["log"][-1]["text"], "我来说。")
 
     def test_rotates_after_failed_repairs_and_preserves_every_required_action(self):
         for kind in ("signup","day_vote","whisper","night","hunter_shot","badge"):
@@ -143,6 +168,48 @@ class RecoveryTest(unittest.TestCase):
         self.assertIn("上一句",prompt)
         self.assertIn("下一句",prompt)
         self.assertFalse(forum.floor(st)["queue"])
+
+    def test_site_owner_replaces_live_speaker_and_late_reply_is_discarded(self):
+        from games.mafia import runner
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ,{"ORBIT_MAFIA_DB":td+"/live.db"}), \
+                patch.dict(runner.MODELS,{PRIMARY:"one",BACKUP:"two"},clear=True):
+            m = runner.MafiaManager()
+            self.addCleanup(m.db.close)
+            models = dict.fromkeys("ABCDEF",PRIMARY)
+            mid = m.create(4041,models)
+            st = game()
+            forum.enable(st,models)
+            st["_agency"]["floor"] = dict(forum.floor(st),base=["A"])
+            reject(st,"A")
+            m.status.update(running=True,busy=True)
+            seen = []
+            def ask(snapshot,task,routes,**kwargs):
+                seat,kind,_ = task
+                if kind == "listen":
+                    return {"request":False},None
+                seen.append((seat,routes[seat]))
+                if routes[seat] == PRIMARY:
+                    info = m.status_payload()["recovery"]
+                    request = dict(action="seat_model",id=mid,model=BACKUP,seat="A",repair=info["ticket"])
+                    for change in [dict(seat="B"),dict(repair="expired"),dict(model=PRIMARY)]:
+                        with self.assertRaises(ValueError):
+                            m.control(dict(request,**change))
+                    m.control(request)
+                    self.assertFalse(kwargs["can_retry"]())
+                    with self.assertRaises(ValueError):
+                        m.control(request)
+                    return {"speech":"LATE"},None
+                return {"speech":"NEW"},None
+            with patch.object(room,"bot",side_effect=ask):
+                nxt,_ = m._advance(mid,st,models,lambda *a:None,available=runner.MODELS)
+            self.assertTrue(m.status["running"])
+            self.assertFalse(m.status.get("recovery"))
+            self.assertEqual(seen,[("A",PRIMARY),("A",BACKUP)])
+            self.assertEqual(nxt["_cast"],st["_cast"])
+            self.assertEqual([r["text"] for r in nxt["log"] if r["type"]=="speech"],["NEW"])
+            cfg = m.match_info(mid)["config"]
+            self.assertEqual(cfg["models"],dict(models,A=BACKUP))
+            self.assertEqual(cfg["cast_models"],models)
 
     def test_blackout_resumes_without_touching_other_sealed_votes(self):
         from games.mafia.runner import MafiaManager

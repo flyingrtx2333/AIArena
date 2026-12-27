@@ -402,6 +402,8 @@ def viewer_status(data, role):
         used = {k for m in data["matches"] for k in m["config"]["models"].values()}
         data["models"] = {k: label for k, label in data["models"].items() if k in used}
         data["streams"] = {}
+        if data.get("recovery") and "ticket" in data["recovery"]:
+            data["recovery"] = {k: v for k, v in data["recovery"].items() if k != "ticket"}
         if data.get("error"):
             data["error"] = "对局已中断，等待站主处理"
     return data

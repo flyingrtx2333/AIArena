@@ -52,6 +52,37 @@ html[lang=en] .room-lineup { gap:8px; font-size:12px; flex-wrap:wrap }
 }
 body[data-room] .seat-node:disabled { opacity:1 }
 body[data-room] .seat-node.mine .seat-model { border-color:var(--gold); color:var(--gold) }
+.seat-node:has(#seat-turn) { z-index:3 }
+#seat-turn {
+  position:absolute; bottom:100%; display:flex; align-items:center; gap:4px;
+  padding:3px 9px; border-radius:20px; border:1px solid #ffdf9a; color:#ffe7ae;
+  background:#211b19f7; box-shadow:0 0 12px #ffc66d57,0 2px 5px #050815;
+  font-size:clamp(11px,1.8cqmin,15px); line-height:1.3; font-weight:700;
+  font-variant-numeric:tabular-nums; white-space:nowrap; pointer-events:none;
+}
+#seat-turn .glyph { width:1.1em; height:1.1em }
+#seat-turn.urgent { background:#46191d; border-color:#ff9585; color:#ffcec3; box-shadow:0 0 12px #ff6d506e }
+/* Reserve the top row even between prompts so the table stays still. */
+@container (height < 660px) {
+  body[data-room=playing] #council-table { max-height:calc(100cqh - 66px); top:calc(50% + 23px) }
+}
+@container (height < 540px) {
+  #seat-turn { padding:2px 6px; gap:2px }
+}
+/* Tuck the clock beside the head where the seat above has a nameplate. */
+[data-size="6"] [data-seat=C] #seat-turn,
+[data-size="8"] [data-seat=D] #seat-turn,
+[data-size="12"] :is([data-seat=E],[data-seat=F]) #seat-turn { right:78%; bottom:70% }
+[data-size="6"] [data-seat=E] #seat-turn,
+[data-size="8"] [data-seat=G] #seat-turn,
+[data-size="12"] :is([data-seat=K],[data-seat=L]) #seat-turn { left:78%; bottom:70% }
+@container (height < 350px) {
+  #seat-turn .glyph { display:none }
+  #seat-turn { padding:1px 5px }
+  [data-size="12"] :is([data-seat=E],[data-seat=L]) #seat-turn { bottom:50% }
+  [data-size="12"] [data-seat=G] #seat-turn { right:70%; bottom:84% }
+  [data-size="12"] [data-seat=J] #seat-turn { left:70%; bottom:84% }
+}
 #council-stage .profile-photo:not([hidden]) {
   display:block; aspect-ratio:1; object-fit:cover; border-radius:50%; background:#131723;
   border:2px solid var(--light,var(--ink)); box-shadow:0 0 0 3px #11131ed9,0 4px 14px #04061099;
@@ -91,6 +122,11 @@ body[data-room] .entry:is(.system,.death) { color:#cfa77b; font-size:13px; paddi
 .recover { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
 .recover select { min-width:70px; flex:1; max-width:100%; background:#191e29; color:var(--ink); border:1px solid var(--line); padding:5px 7px; border-radius:7px }
 .recover button { padding-inline:8px }
+#room-recovery { font-size:13px; line-height:1.5; flex:none }
+#room-recovery:not(:only-child) { margin-bottom:8px }
+#room-recovery span { flex:1; min-width:120px; overflow-wrap:anywhere }
+#room-recovery:has(select) span { flex-basis:100% }
+#room-recovery button { color:#211504; background:var(--gold); font-weight:600 }
 .recover :is(button,select) { height:34px; font-size:13px }
 body[data-room] #mixer { position:fixed; top:calc(var(--room-bar) + 6px); bottom:auto; z-index:20 }
 body[data-room] .top nav #btn-sound { padding-inline:7px }

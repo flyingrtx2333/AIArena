@@ -255,7 +255,7 @@ def missed(kind):
     return {"_missed": True}
 
 
-def collect(tasks, models, decide, acting=None, *, delays=None, current=None):
+def collect(tasks, models, decide, acting=None, *, delays=None, current=None, cancelled=None):
     """One bounded wave. Only the ticket owner can accept a completed answer."""
     started = time.monotonic()
     delays = delays or {}
@@ -266,7 +266,7 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None):
         task = tasks[slot]
         ready_at = started + delays.get(slot, 0)
         while time.monotonic() < ready_at:
-            if current and not current():
+            if (current and not current()) or (cancelled and task[0] in cancelled):
                 return None, None
             time.sleep(min(.1, max(0, ready_at - time.monotonic())))
         token = connections.request_deadline.set(deadlines[slot])
@@ -291,6 +291,12 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None):
             ready.update(f for f, k in pending.items() if deadlines[k] <= now)
             if not ready and current and not current():
                 break
+            if cancelled:
+                for future, slot in list(pending.items()):
+                    if tasks[slot][0] in cancelled:
+                        future.cancel()
+                        ready.discard(future)
+                        del pending[future]
             # An overlapping make-up listen cannot hold up the new speech.
             # Its unread events stay in the inbox if the speaker finishes first.
             for future in sorted(ready, key=lambda f: tasks[pending[f]][1] == "day_speech"):
@@ -328,7 +334,7 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None):
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def batch(state, tasks, models, available, decide, *, current, acting=None):
+def batch(state, tasks, models, available, decide, *, current, acting=None, cancelled=None):
     """Share the same routing, private snapshot and retry policy in both modes."""
     routes, delays = recovery.plan(state, tasks, models, available)
     snapshot = copy.deepcopy(state)
@@ -341,7 +347,7 @@ def batch(state, tasks, models, available, decide, *, current, acting=None):
             return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
         return decide(snapshot, task, routes)
 
-    yield from collect(tasks, routes, request, acting, delays=delays, current=current)
+    yield from collect(tasks, routes, request, acting, delays=delays, current=current, cancelled=cancelled)
 
 
 def accept(state, answers, slot, task, original, move, row):
@@ -351,6 +357,8 @@ def accept(state, answers, slot, task, original, move, row):
     previous = recovery.record(state, slot, task, original)
     recovery.complete(state, slot, task, original, row)
     if move is not None:
+        if kind == "day_speech" and row and row.get("model", original) != original:
+            move = dict(move, _assisted=True)
         if extra.get("catchup"):
             brain.setdefault("caught", {})[seat] = move
         else:
@@ -437,6 +445,8 @@ def resolve(state, answers, *, events_out=None):
         nxt, events = e.step_day_speech(
             state, [dict(answers[speaker], seat=speaker, remaining=entering + others)], allow_reply=True
         )
+        if answers[speaker].get("_assisted"):
+            nxt["log"][-1]["assisted"] = True
         if extra:
             nxt["log"][-1]["interrupt"] = True
         if hands:

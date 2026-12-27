@@ -44,7 +44,8 @@
         <div class="stage-head">
           <span id="phase-pill">连接中</span>
           <button id="report-open" data-icon="crown" hidden><span>终局复盘</span></button>
-          <span id="core-stats"></span>
+          <button id="core-stats" type="button" aria-controls="table-lineup" aria-expanded="false"></button>
+          <section id="table-lineup" aria-label="本局阵容" tabindex="0" hidden></section>
           <div id="win-odds" role="img" hidden>
             <span class="odds-good">好人 <b></b></span>
             <small>预估胜率</small>

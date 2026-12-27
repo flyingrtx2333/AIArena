@@ -149,7 +149,7 @@ export function createSeatLens(stage,aside,focus) {
   body.addEventListener('focusin',review)
   function preview(e) {
     const node = seatOf(e.target)
-    if (!node || !view || e.pointerType === 'touch' || pinned || (e.type === 'focusin' && !node.matches(':focus-visible'))) return
+    if (!node || !view || node.hasAttribute('data-replace') || e.pointerType === 'touch' || pinned || (e.type === 'focusin' && !node.matches(':focus-visible'))) return
     if (node.contains(e.relatedTarget)) return
     clearTimeout(closeTimer)
     clearTimeout(openTimer)
@@ -170,6 +170,7 @@ export function createSeatLens(stage,aside,focus) {
   stage.addEventListener('click',e=>{
     const node = seatOf(e.target)
     if (!node || !view) return
+    if (node.hasAttribute('data-replace')) { close(); return }
     if (focus && !view.me && !touch) { close(); return }
     e.stopPropagation()
     const seat = idOf(node)

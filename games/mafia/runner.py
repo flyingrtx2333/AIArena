@@ -2,6 +2,7 @@
 
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -9,7 +10,7 @@ from pathlib import Path
 
 from games import router_pricing, usage_audit
 from games.match_listing import MatchListing
-from games.mafia import forum, player, room
+from games.mafia import forum, player, recovery, room
 from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
 from games.mafia.names import roster, speaker_text, view_frame, view_response
 from games.mafia.engine import (
@@ -106,6 +107,7 @@ class MafiaManager:
             "acting": [],
         }
         self._started = False
+        self._model_revision = 0
         if not self.active_id():
             self.create(4041, _default_models(6), max_days=8)
 
@@ -274,7 +276,8 @@ class MafiaManager:
             frame["state"].pop("_cast", None)
             if notebooks:
                 frame["state"]["notebooks"] = notebooks
-            return view_frame(frame, self.match_info(mid)["config"]["models"])
+            cfg = self.match_info(mid)["config"]
+            return view_frame(frame, cfg.get("cast_models", cfg["models"]))
 
     def calls(self, mid, after=0):
         with self.lock:
@@ -285,7 +288,8 @@ class MafiaManager:
             if not rows:
                 return []
             match = self.match_info(mid)
-            render = speaker_text(match["config"]["models"])
+            cfg = match["config"]
+            render = speaker_text(cfg.get("cast_models", cfg["models"]))
             return [
                 {
                     "seq": r[0],
@@ -317,7 +321,8 @@ class MafiaManager:
                 "live_speeches": list(self.status["live_speeches"]),
                 "acting": list(self.status["acting"]),
                 "council_version": 6,
-                "recovering": bool(self.status["running"] and self.status.get("recovering")),
+                "recovering": bool(self.status["running"] and self.status.get("recovery")),
+                "recovery": self.status.get("recovery") if self.status["running"] else None,
                 "seat_counts": list(ROLE_ROSTERS),
                 "win_rules": WIN_RULES,
                 "default_rule": DEFAULT_RULE,
@@ -365,8 +370,13 @@ class MafiaManager:
                 self.status.update(error="", streams={}, live_speeches=[])
                 self.db.commit()
             elif action == "seat_model":
-                if self.status["busy"] or self.status["running"]:
-                    raise ValueError("请先暂停再更换模型")
+                live = self.status["busy"] or self.status["running"]
+                repair = self.status.get("recovery") or {}
+                if live or "repair" in body:
+                    if (not self.status["running"] or not repair.get("seat")
+                            or body.get("seat") != repair["seat"] or not repair.get("ticket")
+                            or body.get("repair") != repair["ticket"]):
+                        raise ValueError("该行动已变化，请刷新对局")
                 mid = self.active_id()
                 m = self.match_info(mid)
                 if m["result"]:
@@ -374,19 +384,27 @@ class MafiaManager:
                 seat = body.get("seat")
                 key = body.get("model")
                 models = dict(m["config"]["models"])
-                if seat not in models:
-                    raise ValueError("未知席位")
+                if not isinstance(seat, str) or seat not in models or not isinstance(key, str):
+                    raise ValueError("请选择一个 AI 座位和可用模型")
+                if live and key == models[seat]:
+                    raise ValueError("请选择其他模型")
                 check_models({seat: key})
                 pending = self._ballot(mid)
                 if pending and pending["seat"] == seat and key != models[seat]:
                     self._clear_ballot(mid)
                 models[seat] = key
                 cfg = dict(m["config"], models=models)
+                if live:
+                    # Keep every public name and alias stable through the replay.
+                    cfg.setdefault("cast_models", m["config"]["models"])
                 self.db.execute(
                     "UPDATE matches SET config=? WHERE id=?",
                     (json.dumps(cfg, ensure_ascii=False), mid),
                 )
                 self.db.commit()
+                if live:
+                    self._model_revision += 1
+                    self.status["recovery"] = None
                 self.status["error"] = ""
             elif action == "new":
                 if self.status["busy"] or self.status["running"]:
@@ -469,16 +487,17 @@ class MafiaManager:
     def _clear_work(self, mid):
         self.db.execute("DELETE FROM meta WHERE key=?", (f"work:{mid}",))
 
-    def _advance(self, mid, cur, models, acting, *, available=None):
+    def _advance(self, mid, cur, models, acting, *, available=None, cast_models=None):
         """One public frame. Pending simultaneous choices survive pause or restart."""
         turn = cur["turn"]
         with self.lock:
             row = self.db.execute("SELECT value FROM meta WHERE key=?", (f"work:{mid}",)).fetchone()
         work = json.loads(row[0]) if row else {"state": cur, "answers": {}, "events": []}
-        # A deliberate model change updates public table names on resumed work.
+        # Use the same public identities as the current frame after restart.
         work["state"]["_cast"] = cur["_cast"]
         room.reopen(work["state"], work["answers"])
-        render = speaker_text(models)
+        render = speaker_text(cast_models or models)
+        revision = self._model_revision
 
         def preview():
             # Preview only actor-supplied public fields, without modifying the
@@ -505,28 +524,47 @@ class MafiaManager:
                     return st, work["events"]
                 continue
             with self.lock:
+                if revision != self._model_revision:
+                    updated = self.match_info(mid)["config"]["models"]
+                    for seat in models:
+                        if models[seat] != updated[seat]:
+                            recovery.reset_seat(st, seat)
+                    revision, models = self._model_revision, updated
+                enabled = available if available is not None else models.values()
                 preview()
-                self.status["recovering"] = bool(st["_agency"].get("retry"))
+                speaker = next((t[0] for t in tasks.values() if t[1] == "day_speech"), None)
+                info = recovery.status(st, tasks, models, enabled, speaker)
+                if info and info.get("seat"):
+                    prior = self.status.get("recovery") or {}
+                    info["ticket"] = prior.get("ticket") or secrets.token_urlsafe(12)
+                self.status["recovery"] = info
+
+            def current(version=revision):
+                return running() and version == self._model_revision
+
             # Dispatch identical snapshots. Persist each completed reply without
             # waiting for the slowest seat. Only the floor decides who speaks.
-            def decide(snapshot, task, routes):
-                return room.bot(snapshot, task, routes, can_retry=running)
+            def decide(snapshot, task, routes, active=current):
+                return room.bot(snapshot, task, routes, can_retry=active)
 
-            enabled = available if available is not None else models.values()
-            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=running, acting=acting):
+            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=acting):
                 with self.lock, self.db:
+                    if revision != self._model_revision:
+                        break
                     # A manual pause does not forfeit a missing decision. Keep
                     # every completed choice so resume only asks missing seats.
                     if move is not None or self.status["running"]:
                         task = tasks[slot]
                         room.accept(st, answers, slot, task, models[task[0]], move, rec)
+                        if move is not None and task[1] == "day_speech":
+                            self.status["recovery"] = None
                     if rec:
                         self._record_calls(mid, turn + 1, [rec])
                     self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
                                     (f"work:{mid}", json.dumps(work, ensure_ascii=False)))
                     preview()
         with self.lock:
-            self.status.update(busy=False, streams={}, acting=[], live_speeches=[])
+            self.status.update(busy=False, streams={}, acting=[], live_speeches=[], recovery=None)
         return None
 
     def _loop(self):
@@ -549,7 +587,8 @@ class MafiaManager:
                     cur = json.loads(f_row[0])
                     sealed = self._ballot(mid) if cur["phase"] == "day_vote" else None
                     cfg = m["config"]
-                    render = speaker_text(cfg["models"])
+                    cast_models = cfg.get("cast_models", cfg["models"])
+                    render = speaker_text(cast_models)
                 except (sqlite3.Error, ValueError, KeyError, TypeError):
                     self.status.update(running=False, busy=False, error="读取存档失败，已暂停，请重试或切换对局")
                     continue
@@ -584,9 +623,10 @@ class MafiaManager:
 
             try:
                 phase = cur.get("phase")
-                forum.enable(cur, cfg["models"])
+                forum.enable(cur, cast_models)
                 if cur.get("_agency"):
-                    advanced = self._advance(mid, cur, cfg["models"], on_stream, available=MODELS)
+                    advanced = self._advance(mid, cur, cfg["models"], on_stream,
+                                             available=MODELS, cast_models=cast_models)
                     if not advanced:
                         continue
                     nxt, events = advanced
@@ -643,7 +683,7 @@ class MafiaManager:
                     self.db.commit()
                     if mid == self.active_id() and (nxt.get("result") or self.status.get("single")):
                         self.status["running"] = False
-                    self.status.update(busy=False, streams={}, live_speeches=[], acting=[], recovering=False)
+                    self.status.update(busy=False, streams={}, live_speeches=[], acting=[], recovery=None)
                     if nxt.get("autonomous") and phase == "day_speech":
                         spoken = nxt.get("last_speeches") or []
                         wait_display(min(6, 1.4 + len(spoken[-1]["text"]) * .068) if spoken else .5)
@@ -658,6 +698,7 @@ class MafiaManager:
                         busy=False,
                         streams={},
                         live_speeches=[],
+                        recovery=None,
                         error=f"推理暂停 · {type(exc).__name__}: {str(exc)[:120]}",
                     )
 

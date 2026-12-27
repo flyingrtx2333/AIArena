@@ -1,6 +1,7 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { councilSeconds } from '../tetris/actors/pacing.js'
 import { reduced } from '/shared/portraits.js'
+import { t } from '/shared/locale.js'
 import { mountRoom } from '/shared/room-table.js'
 import { finished, privateControls } from './room-play.js'
 import { customAvatarUrl } from '/shared/avatars.js'
@@ -140,7 +141,7 @@ function feed(r) {
       const reply = row.reply_to && r.seats[row.reply_to]
         ? '回应' + (row.reply_to === r.me ? '你' : ' ' + r.seats[row.reply_to].name)
         : personal ? '提到你' : ''
-      const tag = [action, reply].filter(Boolean).join(' · ')
+      const tag = [action, reply, row.assisted && t('备用代答')].filter(Boolean).join(' · ')
       return `<div class="entry ${row.secret ? 'secret' : ''} ${personal ? 'mentioned' : ''} ${row.type}">
       ${row.seat ? portrait(r.seats[row.seat]) : ''}
       <div>${row.seat ? `<strong>${playerName(r.seats[row.seat])}</strong>` : ''}${tag ? `<em>${esc(tag)}</em>` : ''}
@@ -149,9 +150,47 @@ function feed(r) {
     .join('')
 }
 
+export function recoveryLabel(info) {
+  const reason = {timeout:'响应超时', limit:'输出未完成', invalid:'回复无效', empty:'回复为空', rate:'请求受限'}
+  return t(reason[info?.cause] || '模型暂不可用') + ' · ' + t(info?.backup ? '备用模型代答中' : '正在重试')
+}
+
+function recoveryControls(r) {
+  $('room-recovery')?.remove()
+  if (!r.recovery || r.paused || r.state.result) return
+  const actions = $('room-actions')
+  if (!r.requested) actions.querySelector('.waiting')?.remove()
+  const bar = document.createElement('div')
+  bar.id = 'room-recovery'
+  bar.className = 'recover'
+  const seat = r.recovery.seat
+  const name = seat ? r.seats[seat].name + ' · ' : ''
+  bar.innerHTML = '<span role="status">' + esc(name + recoveryLabel(r.recovery)) + '</span>'
+  if (r.owner && r.models) {
+    const button = document.createElement('button')
+    button.textContent = t('换模型')
+    // There is no suggested seat during secret actions, even for the host.
+    if (seat) button.onclick = () => r.choose(seat)
+    else {
+      const select = document.createElement('select')
+      select.setAttribute('aria-label', t('选择要更换模型的座位'))
+      select.add(new Option(t('选择座位'), ''))
+      for (const s of Object.keys(r.models)) {
+        select.add(new Option(r.seats[s].position + ' ' + r.seats[s].name, s))
+      }
+      button.disabled = true
+      select.onchange = () => { button.disabled = !select.value }
+      button.onclick = () => r.choose(select.value)
+      bar.append(select)
+    }
+    bar.append(button)
+  }
+  actions.prepend(bar)
+}
+
 function waiting({ state: st, seats, thinking, recovering, requested }) {
   if (requested) return '已申请接话'
-  if (recovering) return '正在重新连接，已保留行动'
+  if (recovering) return '模型正在重试，已保留行动'
   if (thinking) return seats[thinking].name + ' 正在思考'
   if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
   if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')
@@ -270,7 +309,7 @@ function matchPanel(r, room) {
       ${called ? `<h3 role="status">${esc(r.seats[last.seat].name)} 提到了你</h3>` : ''}
       <button value="skip">继续旁听</button><button class="gold" value="bid">${called ? '我要回应' : '申请接话'}</button></form>`
     const form = $('move')
-    const remaining = Math.max(0, prompt.listenMs - (performance.now() - r.receivedAt))
+    const remaining = Math.max(0, r.listenUntil - performance.now())
     form.style.setProperty('--window', remaining + 'ms')
     setTimeout(() => {
       if (form.isConnected) form.replaceWith('正在旁听')
@@ -313,11 +352,18 @@ function matchPanel(r, room) {
 // Only the server's projection is passed into the same stage used by spectators.
 // Lobby chairs have no assigned roles yet.
 export function joinCouncil({ show, ...options }) {
+  let previousDeadline
   const room = mountRoom({
     ...options,
     game: 'mafia',
     update(next, old, table) {
-      const receivedAt = performance.now()
+      // The action bar and seat share one deadline, including time spent in a transition.
+      const ms = next.prompt?.listenMs
+      let listenUntil = ms == null ? null : performance.now() + ms
+      if (listenUntil != null && previousDeadline != null && old?.prompt?.ticket === next.prompt.ticket) {
+        listenUntil = Math.min(listenUntil, previousDeadline)
+      }
+      previousDeadline = listenUntil
       if (next.match !== old?.match || !next.state) privateControls(null)
       if (next.match !== old?.match && old?.state) $('room-actions').replaceChildren()
       const seats = Object.keys(table.people)
@@ -374,15 +420,16 @@ export function joinCouncil({ show, ...options }) {
         replayId: next.replay_id,
         choose: table.choose,
         duration: councilSeconds(speech, 1, reduced.matches),
-        turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt,
+        turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt, listenUntil,
         playing: !lobby && !next.paused && !state.result,
-        data: { spectator:true, thinking:next.thinking }, calls: [],
+        data: { spectator:true, thinking:next.thinking, recovery:next.recovery }, calls: [],
         reveal: !!state.result,
       }, () => {
         if (lobby) return
-        const view = { ...next, seats: people, choose: table.choose, receivedAt }
+        const view = { ...next, seats: people, choose: table.choose, listenUntil }
         matchPanel(view, room)
         privateControls(view, room)
+        recoveryControls(view)
         if (!old?.state) $('feed-list').scrollTop = $('feed-list').scrollHeight
       })
       if (lobby) {
@@ -395,7 +442,6 @@ export function joinCouncil({ show, ...options }) {
             ? '准备就绪'
             : '等待准备'
         $('core-potions').textContent = lineup(seats.length, deck)
-        $('core-stats').textContent = Object.values(people).filter((p) => p.human && !p.reserved).length + ' 位真人'
       }
     },
   })

@@ -8,6 +8,12 @@ import { avatarStyle } from '/shared/avatars.js'
 const byId = id => document.getElementById(id)
 const roll = () => 1 + Math.floor(Math.random() * 999999)
 const slots = [...'ABCDEFGHIJKL']
+export function modelSeats(models, names, current) {
+  return slots.filter(s => names[s]).map(s => ({
+    key: models[s], position: (slots.indexOf(s) + 1) + ' 号', name: names[s], current: s === current,
+  }))
+}
+
 const boards = {
   6: ['六人经典局','2 狼 · 2 民 · 预巫'],
   8: ['八人猎人局','2 狼 · 3 民 · 预巫猎'],
@@ -18,6 +24,12 @@ export function defaultLineup(size) {
   const wolves = size === 12 ? 4 : 2
   const specials = Object.keys(specialNames).slice(0, size === 12 ? 4 : size === 8 ? 3 : 2)
   return { wolves, villagers: size - wolves - specials.length, specials }
+}
+export function boardName(size, deck) {
+  const standard = defaultLineup(size)
+  return deck.wolves === standard.wolves && deck.villagers === standard.villagers &&
+    deck.specials.length === standard.specials.length && deck.specials.every(role => standard.specials.includes(role))
+    ? boards[size][0] : ''
 }
 export function lineup(size, config = defaultLineup(size)) {
   const { wolves, villagers, specials } = config
@@ -124,8 +136,10 @@ export function setup({ status, match, picker, manage, send }) {
         replaced = replaced.filter(x => !list.includes(x))
         render()
       }
+      const nick = names()
       return picker.open({
-        title: '为' + names()[s] + '选择模型', current: draft[s], models: status().models, profiles: status().profiles,
+        title: '为' + nick[s] + '选择模型', current: draft[s], models: status().models, profiles: status().profiles,
+        assignments: modelSeats(draft, nick, s),
         applyAllLabel: '全员使用当前模型',
         onManage: manage, pick: k => set([s], k), pickAll: k => set(seats(), k),
       })

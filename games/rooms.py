@@ -102,6 +102,15 @@ def _tasks(room):
     return GAMES[room["game"]].pending(room["state"], room["answers"])
 
 
+def _repair_ticket(room):
+    # A model change invalidates other pickers, never a human's open action.
+    return _hash(room["ticket"] + json.dumps(room.get("model_changes", {}), sort_keys=True))
+
+
+def _same_assignment(before, after, seat):
+    return before.get("model_changes", {}).get(seat) == after.get("model_changes", {}).get(seat)
+
+
 def _new_ticket():
     return secrets.token_urlsafe(12)
 
@@ -135,6 +144,7 @@ def _unready(room):
 
 def _lobby(room):
     room.pop("matchTag", None)
+    room.pop("model_changes", None)
     room.pop("again", None)
     room.pop("deployments", None)
     room.pop("pause_reason", None)
@@ -264,9 +274,6 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         data["closeVersion"] = _close_version(room)
     if game is council:
         data["lineup"] = room.get("lineup") or council.lineup(len(seats))
-        if data["owner"] and room["paused"] and room["phase"] == "playing":
-            data.update(ticket=room["ticket"], options=_models(room), models=models,
-                        canManageModels=_host(room) == "owner" and room.get("creator", "owner") == "owner")
     if data["owner"] and room["paused"] and room.get("pause_reason"):
         data["pause_reason"] = room["pause_reason"]
     if room.get("replay_id"):
@@ -311,11 +318,14 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                     data["requested"] = True
             if game is council and room["answers"].get(seat, {}).get("request"):
                 data["requested"] = True
+            tasks = _tasks(room)
             if game is council and room["state"].get("_agency", room["state"]).get("retry"):
-                data["recovering"] = True
+                info = recovery.status(room["state"], tasks, models, _models(room), state["speaker"])
+                if info:
+                    data.update(recovering=True, recovery=info)
             if game is council and thinking and thinking == (room["ticket"], state["speaker"]):
                 data["thinking"] = state["speaker"]
-            for slot, task in _tasks(room).items():
+            for slot, task in tasks.items():
                 if task[0] == seat:
                     prompt = data["prompt"] = dict(
                         game.prompt(room["state"], task), ticket=room["ticket"] + slot
@@ -326,6 +336,11 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                     prompt["choices"] = {
                         key: display(label) for key, label in prompt["choices"].items()
                     }
+        if (game is council and data["owner"] and room["phase"] == "playing"
+                and (room["paused"] or data.get("recovering"))):
+            data.update(ticket=room["ticket"] if room["paused"] else _repair_ticket(room),
+                        options=_models(room), models=models,
+                        canManageModels=_host(room) == "owner" and room.get("creator", "owner") == "owner")
     # Poll only the seat's projection. Other seats' sealed choices must not
     # change this identifier or even signal a pending action to a spectator.
     stamp = _hash(json.dumps(data, ensure_ascii=False))
@@ -424,7 +439,7 @@ class Rooms:
     def _poll_key(self, room, seat, member, avatars):
         # These inputs can change without a room database write.
         options = None
-        if room["members"][seat]["id"] == "owner" and (room["phase"] == "lobby" or room["paused"]):
+        if room["members"][seat]["id"] == "owner" and (room["phase"] == "lobby" or room["paused"] or room.get("game") == "mafia"):
             options = _models(room), os.environ.get("ORBIT_PUBLIC_HOST")
         return (member and (member["name"], member["avatar"]), avatars, options,
                 self.speakers.get(room["id"]), room["id"] in self.workers)
@@ -457,7 +472,7 @@ class Rooms:
             return None
         room = json.loads(row[0])
         if polling and rid not in self._polls and len(self._polls) < MAX_ROOMS:
-            meta = {k: room[k] for k in ("id", "phase", "paused", "creator") if k in room}
+            meta = {k: room[k] for k in ("id", "phase", "paused", "creator", "game") if k in room}
             meta["members"] = {s: {"id": m["id"]} for s, m in room["members"].items()}
             self._polls[rid] = meta, row[1] + TTL, {}
         if room["game"] == "mafia" and room["phase"] == "playing":
@@ -502,7 +517,8 @@ class Rooms:
             def still_current():
                 with self.lock:
                     current = self._load(room["id"])
-                    return bool(current and not current["paused"] and current["ticket"] == room["ticket"])
+                    return bool(current and not current["paused"] and current["ticket"] == room["ticket"]
+                                and _same_assignment(room, current, task[0]))
             options["can_retry"] = still_current
         answer, row = game.bot(room["state"], task, models, **options)
         if row and model != "local" and self.meter:
@@ -645,22 +661,32 @@ class Rooms:
                 with self.lock:
                     self.speakers[rid] = (room["ticket"], speaker)
 
+        cancelled = set()
+
         def current():
             with self.lock:
                 latest = self._load(rid)
-                return bool(latest and latest["ticket"] == room["ticket"] and not latest["paused"])
+                if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
+                    return False
+                cancelled.update(s for s in models if not _same_assignment(room, latest, s))
+                return True
 
         def decide(snapshot, task, routes):
+            if not current() or task[0] in cancelled:
+                return None, None
             return self._bot(dict(room, state=snapshot), task, routes)
 
         try:
-            for slot, answer, row in council.batch(room["state"], bots, models, _models(room), decide, current=current):
+            for slot, answer, row in council.batch(room["state"], bots, models, _models(room), decide,
+                                                   current=current, cancelled=cancelled):
                 # Save each sealed answer even when the other requests are still in flight.
                 with self.lock:
                     latest = self._load(rid)
                     if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
                         return
                     task = bots[slot]
+                    if not _same_assignment(room, latest, task[0]):
+                        continue
                     council.accept(latest["state"], latest["answers"], slot, task, models[task[0]], answer, row)
                     self._save(latest)
         finally:
@@ -1164,17 +1190,30 @@ class Rooms:
             elif action == "resume" and room["paused"]:
                 room["paused"] = False
                 room.pop("pause_reason", None)
-            elif action == "model" and room["game"] == "mafia" and room["paused"] and room["phase"] == "playing":
+            elif action == "model" and room["game"] == "mafia" and room["phase"] == "playing":
                 target, model = body.get("seat"), body.get("model")
-                if body.get("ticket") != room["ticket"]:
+                ticket = room["ticket"] if room["paused"] else _repair_ticket(room)
+                if body.get("ticket") != ticket:
                     raise ValueError("对局已变化，请重新选择")
                 if (not isinstance(target, str) or target not in _desk(room)
                         or not isinstance(model, str) or model not in _models(room) or body.get("all")):
                     raise ValueError("请选择一个 AI 座位和可用模型")
-                # Keep all sealed decisions, roles and human seats intact.
+                if room["paused"]:
+                    room["ticket"] = _new_ticket()
+                    room["pause_reason"] = "已更换模型，恢复后从暂停处继续。"
+                else:
+                    state = room["state"]
+                    speaker = council.view(state, seat)["speaker"]
+                    info = recovery.status(state, _tasks(room), _desk(room), _models(room), speaker)
+                    # Secret rounds give the same controls for every AI. Do
+                    # not reveal the pending seat through validation errors.
+                    if not info or info.get("seat", target) != target:
+                        raise ValueError("该行动已变化，请刷新对局")
+                    if room["models"][target] == model:
+                        raise ValueError("请选择其他模型")
+                    room.setdefault("model_changes", {})[target] = _new_ticket()
+                recovery.reset_seat(room["state"], target)
                 room["models"][target] = model
-                room["ticket"] = _new_ticket()
-                room["pause_reason"] = "已更换模型，恢复后从暂停处继续。"
             elif room["phase"] == "lobby":
                 if body.get("ticket") != room["ticket"]:
                     raise ValueError("座位已变化，请确认最新房间")
