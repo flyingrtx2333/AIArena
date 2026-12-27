@@ -1,12 +1,40 @@
 import unittest
 
-from games.tank import exchange, physics, ricochet, tactics
+from games.tank import exchange, physics, reactions, ricochet, tactics
 
 
 class RicochetTests(unittest.TestCase):
     def setUp(self):
         self.state = ricochet.create(8842, ["A", "B"], 80)
         self.state["walls"] = self.state["walls"][:4]
+
+    def test_graze_uses_actual_closest_pass_and_expires_after_one_frame(self):
+        still = {s: {"fire": False} for s in "AB"}
+        b = dict(id=7, owner="B", x=2.8, y=1.82, vx=-2.6, vy=0, bounces=0)
+        self.state["shells"] = [b]
+        after, events = ricochet.step(self.state, still)
+        self.assertFalse(events)
+        self.assertEqual(after["tanks"]["A"]["near_miss"],
+                         dict(tick=40, shell_id=7, owner="B", bounces=0))
+        self.assertEqual(reactions.speaker(after), "A")
+        self.assertNotIn("near_miss", self.state["tanks"]["A"])
+        after["shells"] = []
+        still["A"]["radio"] = "好险！"
+        quiet, _ = ricochet.step(after, still)
+        self.assertNotIn("near_miss", quiet["tanks"]["A"])
+        self.assertEqual(quiet["tanks"]["A"]["last_radio_turn"], 2)
+        self.assertIsNone(reactions.speaker(quiet))
+
+    def test_incoming_receding_unarmed_and_lethal_shells_do_not_count_as_dodges(self):
+        still = {s: {"fire": False} for s in "AB"}
+        b = dict(id=7, owner="B", x=2.8, y=1.82, vx=-2.6, vy=0, bounces=0)
+        for change in (dict(x=4.2), dict(x=1.42), dict(owner="A"), dict(y=1.5)):
+            self.state["shells"] = [dict(b, **change)]
+            after, _ = ricochet.step(self.state, still)
+            self.assertNotIn("near_miss", after["tanks"]["A"])
+        self.state["shells"] = [dict(b, owner="A", bounces=1)]
+        after, _ = ricochet.step(self.state, still)
+        self.assertEqual(reactions.moment(after, "A"), "self")
 
     def test_returning_shot(self):
         state, events = ricochet.step(

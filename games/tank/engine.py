@@ -286,6 +286,8 @@ def step_turn(state, actions):
         t["last_action"] = act_name
         t["plan"] = plan
         t["radio"] = radio
+        if radio:
+            t["last_radio_turn"] = turn_idx
 
         if act_name.startswith("move_"):
             d = act_name[-1].upper()

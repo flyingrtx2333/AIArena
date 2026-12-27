@@ -12,26 +12,29 @@ from games.tank.tactics import load_object
 RADIO_LIMIT = 15
 _ACTING = {
     "radio": {
-        "type": "string", "maxLength": RADIO_LIMIT,
-        "description": "可省略。对对手说一句短话，不报战术、不自称名字",
+        "type": "string", "minLength": 1, "maxLength": RADIO_LIMIT,
+        "description": "针对刚才的事件说一句中文短话",
     },
     "expression": {
         "type": "string", "enum": list(expressions.NAMES),
-        "description": "可只做表情 " + expressions.MENU,
     },
     "intensity": {"type": "number", "minimum": 0, "maximum": 1},
 }
 
 
-def definition(count=None, *, radio=True, face=True):
+def is_mistral_nano(platform, model):
+    return platform == "openrouter" and model.partition(":")[0] == "mistralai/mistral-5-nano"
+
+
+def definition(count=None, *, radio=False, faces=()):
     if count is None:
-        required = "action"
+        required = ["action"]
         fields = {
             "action": {"type": "string", "enum": list(ACTIONS)},
             "plan": {"type": "string", "maxLength": 20, "description": "简短战术意图"},
         }
     else:
-        required = "choice"
+        required = ["choice"]
         fields = {
             "choice": {
                 "type": "integer",
@@ -41,8 +44,14 @@ def definition(count=None, *, radio=True, face=True):
         }
     if radio:
         fields["radio"] = _ACTING["radio"]
-    if face:
-        fields["expression"] = _ACTING["expression"]
+        required.append("radio")
+    if faces:
+        fields["expression"] = {
+            "type": "string", "enum": list(faces),
+            "description": " ".join(k + expressions.NAMES[k] for k in faces),
+        }
+        if radio:
+            required.append("expression")
         fields["intensity"] = _ACTING["intensity"]
     return {
         "type": "function",
@@ -52,17 +61,17 @@ def definition(count=None, *, radio=True, face=True):
             "parameters": {
                 "type": "object",
                 "additionalProperties": False,
-                "required": [required],
+                "required": required,
                 "properties": fields,
             },
         },
     }
 
 
-def submission(platform, model, preference, count, *, radio=True, face=True):
+def submission(platform, model, preference, count, *, radio=False, faces=()):
     if preference.get("grammar"):
         return "text", None, {}
-    tool = definition(count, radio=radio, face=face)
+    tool = definition(count, radio=radio, faces=faces)
     if platform == "openai" and model == "gpt-6-luna" and preference["mode"] != "off":
         # Luna rejects function tools with reasoning in Chat Completions.
         # Keep the requested effort and send the identical fields as structured text.
@@ -72,7 +81,7 @@ def submission(platform, model, preference, count, *, radio=True, face=True):
         }
         return "json", tool, {"response_format": output}
     request = {"tools": [tool], "tool_choice": "auto"}
-    if platform == "openrouter" and model.partition(":")[0] == "mistralai/mistral-5-nano":
+    if is_mistral_nano(platform, model):
         # Before the first catalog refresh this route otherwise defaults to high.
         request["router_auto_efforts"] = ("low", "high", "max")
     return "tool", tool, request
@@ -81,10 +90,11 @@ def submission(platform, model, preference, count, *, radio=True, face=True):
 def _valid(args, tool):
     # Tool arguments can still arrive unconstrained, especially after a 400.
     schema = tool["function"]["parameters"]
-    # Some gateways still emit optional fields from a prior, speaking turn.
-    # Check them against the full vocabulary, then gate only the public line.
-    fields = {**_ACTING, **schema["properties"]}
-    if not args or args.keys() - fields.keys() or set(schema["required"]) - args.keys():
+    # Request a performance on key events, but never retry a legal action
+    # just because a gateway omitted the line or chose another known face.
+    fields = {**schema["properties"], **_ACTING}
+    required = set(schema["required"]) - _ACTING.keys()
+    if not args or args.keys() - fields.keys() or required - args.keys():
         return False
     for key, value in args.items():
         field = fields[key]
