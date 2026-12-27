@@ -51,6 +51,104 @@ class TankToolTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(result["response"])["raw"], raw)
 
+    def test_radio_rotates_one_live_seat_every_four_turns(self):
+        for seats in ("AB", "ABCD"):
+            state = ricochet.create(735939, list(seats), 80)
+            invited = [ai._radio_seat(dict(state, turn=i)) for i in range(50)]
+            self.assertEqual([i for i, seat in enumerate(invited) if seat], list(range(0, 50, 4)))
+            self.assertEqual(invited[::4], [seats[i % len(seats)] for i in range(13)])
+            state["tanks"]["B"]["alive"] = False
+            for i in range(0, 20, 4):
+                state["turn"] = i
+                self.assertNotEqual(ai._radio_seat(state), "B")
+
+    def test_quiet_turn_is_action_only_for_tools_luna_and_grammar(self):
+        self.state["turn"] = 1
+        raw = '{"choice":2,"radio":"又来了"}'
+        for model, answer in (("demo|test", reply(call(raw))), ("openai|gpt-6-luna", (raw, {}))):
+            result = self.decide(answer, model=model)
+            self.assertEqual(result["action"], self.menu.parse("2"))
+            self.assertEqual(json.loads(result["response"])["raw"], raw)
+            req = self.requests[0].kwargs
+            schema = (
+                req["tools"][0]["function"]["parameters"] if "tools" in req
+                else req["response_format"]["json_schema"]["schema"]
+            )
+            self.assertEqual(list(schema["properties"]), ["choice"])
+            self.assertNotIn("radio", str(req["messages"]))
+            self.assertNotIn("台词", str(req["messages"]))
+        connections.profiles["lan"] = {"gbnf": True}
+        result = self.decide(("2|又来了", {}), model="lan|test")
+        self.assertEqual(result["action"], self.menu.parse("2"))
+        self.assertNotIn("|", self.requests[0].args[5]["grammar"])
+        self.assertNotIn("tools", self.requests[0].kwargs)
+
+    def test_close_shell_invites_a_face_without_radio(self):
+        self.state["turn"] = 1
+        t = self.state["tanks"]["A"]
+        shell = {"owner": "B", "x": t["x"] + .5, "y": t["y"], "bounces": 0}
+        self.state["shells"] = [shell]
+        result = self.decide(reply(call('{"choice":1,"expression":"sweat","intensity":0.65}')))
+        fields = self.requests[0].kwargs["tools"][0]["function"]["parameters"]["properties"]
+        self.assertEqual(set(fields), {"choice", "expression", "intensity"})
+        self.assertEqual(result["action"], dict(self.menu.parse("1"), expression="sweat", intensity=.65))
+        shell["owner"] = "A"
+        self.assertFalse(ai._reaction_turn(self.state, "A"))
+        shell["bounces"] = 1
+        self.assertTrue(ai._reaction_turn(self.state, "A"))
+
+    def test_classic_radio_is_also_optional_and_a_hit_allows_silent_acting(self):
+        state = engine.new_state(8842)
+        state.update(turn=2, events=[{"seat": "A", "type": "hit"}])
+        result = self.decide(reply(call('{"action":"hold","radio":"接招","expression":"grit"}')), state=state)
+        req = self.requests[0].kwargs
+        self.assertNotIn("radio", req["tools"][0]["function"]["parameters"]["properties"])
+        self.assertEqual(result["action"], dict(action="hold", plan="hold", radio="", expression="grit"))
+
+    def test_eliminated_seats_do_not_repeat_radio_or_expression_on_later_frames(self):
+        for state, step in (
+            (engine.new_state(8842, list("ABC")), engine.step_turn),
+            (ricochet.create(8842, list("ABC"), 80), ricochet.step),
+        ):
+            state["tanks"]["C"].update(alive=False, hp=0, radio="接招", expression="wink")
+            quiet = {"fire": False} if state.get("mode") == "ricochet" else "hold"
+            after, _ = step(state, {"A": quiet, "B": quiet})
+            self.assertFalse(after["tanks"]["C"]["radio"])
+            self.assertNotIn("expression", after["tanks"]["C"])
+            self.assertEqual(state["tanks"]["C"]["radio"], "接招")
+
+    def test_overlong_line_or_echoed_schema_never_costs_a_valid_move(self):
+        raw = '{"choice":2,"radio":"A，预判反弹命中，同时保留退路。","expression":"grit"}'
+        result = self.decide(reply(call(raw)))
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(result["action"], dict(self.menu.parse("2"), expression="grit"))
+        self.assertEqual(json.loads(result["response"])["raw"], raw)
+        raw = '{"type":"submit_turn","choice":2,"radio":"又躲过了"}'
+        result = self.decide((raw, {}), model="openai|gpt-6-luna")
+        self.assertEqual(result["action"], self.menu.parse("2|又躲过了"))
+        self.assertEqual(json.loads(result["response"])["raw"], raw)
+        for invalid in (
+            '{"type":"other","choice":2}', '{"type":"submit_turn","choice":2,"move":1}',
+            '{"type":"submit_turn","choice":2,"choice":1}',
+        ):
+            self.assertIsNone(self.menu.parse(invalid))
+
+    def test_truncation_retries_same_menu_without_acting(self):
+        for model in ("demo|test", "openai|gpt-6-luna", "lan|test"):
+            connections.profiles["lan"] = {"gbnf": True}
+            result = self.decide(("", {"_finish": "length"}), ("2", {}), model=model)
+            first, second = self.requests
+            self.assertEqual(first.args[4], second.args[4])
+            self.assertEqual(first.args[5]["mode"], second.args[5]["mode"])
+            self.assertEqual(
+                first.kwargs["messages"][1]["content"].split("\n对手 ")[0],
+                second.kwargs["messages"][1]["content"],
+            )
+            self.assertNotIn("radio", str(second.kwargs))
+            self.assertNotIn("expression", str(second.kwargs))
+            self.assertNotIn("|", second.args[5].get("grammar", ""))
+            self.assertEqual(result["action"], self.menu.parse("2"))
+
     def test_schema_tracks_the_menu_and_has_no_duplicate_face_prompt(self):
         self.decide(("2", {}))
         request = self.requests[0].kwargs

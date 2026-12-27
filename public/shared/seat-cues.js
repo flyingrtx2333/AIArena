@@ -22,9 +22,23 @@ export function tankCue(state, seat, now, motion, names) {
   const face = delivery(t)
   const end = state.motion?.at(-1)?.[0] || 1
   const seconds = motion ? motion.duration / 1000 : 0
-  const contact = hit || kill
-  const impact = (seconds * (contact?.tick ?? end)) / end
+  const lastKill = winner === seat && events.findLast(e => e.type === 'kill')
+  const contact = hit || lastKill || kill
+  // A silent face belongs to the decision. Waiting for the end of the shot
+  // would skip it entirely when a short replay advances to the next turn.
+  const onMove = !contact && !winner && !t.radio && face.expression
+  const impact = onMove ? 0 : (seconds * (contact?.tick ?? end)) / end
   const budget = motion?.replay && !state.result ? seconds : 2.8
+  const outcome = winner === seat ? 'win' : !t.alive || winner ? 'loss' : ''
+  // Hold the *current* turn's face through a long model wait or a replay seek.
+  // A pre-shot boast is no longer the right face after the explosion.
+  const settled = outcome === 'win' ? ['star', .92]
+    : outcome === 'loss' ? ['cry', .86]
+    : face.expression ? [face.expression, face.intensity * .8]
+    : kill ? ['smug', .8]
+    : own('shield_hit') ? ['grit', .55]
+    : own('pickup') ? ['relief', .75]
+    : near ? ['wary', .78] : null
   return {
     turn,
     start: active && turn ? motion?.start ?? now : null,
@@ -41,7 +55,8 @@ export function tankCue(state, seat, now, motion, names) {
     celebrate: !!kill && !hit,
     power: hit ? 1 : fired ? 0.68 : 0.8,
     danger: t.alive && near,
-    outcome: winner === seat ? 'win' : !t.alive || winner ? 'loss' : '',
+    outcome,
+    settled,
     line: active && t.radio ? dialogue(t.radio, budget, t, names?.[toward]) : quiet,
     reply: active && partner ? dialogue(tanks[partner].radio, budget, tanks[partner], addressed ? names?.[seat] : undefined) : quiet,
     addressed,

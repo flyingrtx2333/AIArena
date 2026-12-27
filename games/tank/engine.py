@@ -271,6 +271,7 @@ def step_turn(state, actions):
         t = nxt["tanks"][s]
         expressions.refresh(t, actions.get(s) if t["alive"] else None)
         if not t["alive"]:
+            t["radio"] = ""
             continue
         act_obj = actions.get(s) or {}
         if isinstance(act_obj, str):

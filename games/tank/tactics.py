@@ -29,16 +29,16 @@ from games.tank.physics import (
 # are free to change course, and their new shots are not known at decision time.
 _RULES = (
     "你操控一辆坦克，被击中一次即淘汰。对局程序每回合发来局面和编号菜单，"
-    "每行是已推演的移动与射击组合。快速比较胜负和风险，抢先命中并保留退路。"
-    "方位和弹道已算好，无需重算。\n"
+    "每行是已推演的移动与射击组合。抢先命中并留退路，效果相近时直接任选其一，无需重算弹道。\n"
     "坐标x向右、y向下为正。角度从右侧0°顺时针增加，下方90°。"
-    "直=直射，反=反弹，预=预判移动。胜、负、同归分别是推演中敌方先中弹、我方先中弹、同时中弹的次数。"
+    f"直=直射，反=反弹，预=预判移动，刻数是预计到达用时（每回合{STEPS}刻）。"
+    "胜、负、同归分别是推演中敌方先中弹、我方先中弹、同时中弹的次数。"
     "贴脸a/b表示b次推演中有a次下回合近到双方难以躲避，出掩体贴脸指离开掩体后有此风险，越低越好。"
     "退路窄或被困表示下一步安全出口少。\n"
 )
-SYSTEM_PROMPT = _RULES + "调用一次 submit_turn 提交行号，可附一句公开台词。"
-JSON_SYSTEM_PROMPT = _RULES + "只提交一个 JSON 对象，choice 填行号，可在 radio 附一句公开台词。"
-TEXT_SYSTEM_PROMPT = _RULES + "回复一个行号，可在行号后加 | 和一句中文台词。"
+SYSTEM_PROMPT = _RULES + "调用一次 submit_turn 提交行号。"
+JSON_SYSTEM_PROMPT = _RULES + "只提交一个 JSON 对象，choice 填行号。"
+TEXT_SYSTEM_PROMPT = _RULES + "回复一个行号。"
 
 
 @lru_cache(maxsize=1024)
@@ -553,6 +553,9 @@ class Options:
             obj = load_object(line)
             if obj is None:
                 return None
+            # Luna sometimes echoes the response schema name next to choice.
+            if obj.get("type") == "submit_turn":
+                del obj["type"]
             face = expressions.public(obj)
             if set(obj) - {"choice", "radio", "expression", "intensity"} or "choice" not in obj:
                 return None
@@ -717,12 +720,16 @@ def build_prompts(st, seat, shell_tracks=None, choices=None, *, protocol="tool")
             dx, dy = tank["x"] - me["x"], tank["y"] - me["y"]
             enemies.append(f"{s}({dx:+.1f},{dy:+.1f})方位{_bearing(dx, dy)}°")
     lines = [f"【对局程序·第{st['turn'] + 1}回合】敌方相对位置 {' '.join(enemies)}"]
+    # Distinguish near-identical angles with the time already found by _shots.
+    compare_time = len({shot.tick for _, shot in choices.menu.values() if shot}) > 1
     for number, (key, (move, shot)) in enumerate(choices.menu.items(), 1):
         label = "停" if move.angle is None else f"{_heading(move.angle)}{move.angle}"
         desc = "停火"
         if shot:
             kind = "反" if shot.bounces else "直"
             desc = f"{'预' if shot.lead else ''}{kind}{shot.target}{shot.angle}°"
+            if compare_time:
+                desc += f"·{shot.tick}刻"
         race = choices.races.get(key)
         tags = []
         if race:

@@ -1,4 +1,5 @@
 import { voice } from '../../shared/voice.js'
+import { english } from '/shared/locale.js'
 import { thinkingBadge } from '/shared/thinking.js'
 import { portraitDialogue, portraitModels, roster } from '/shared/model-names.js'
 import { BRAND_COLORS, brandSvg, matchModelBrand } from '/logos.js'
@@ -77,7 +78,7 @@ export function formatActionSummary(responseRaw) {
   }
 }
 
-function updateThinkAndStream(card, seat, st, match, status, last, stream, live) {
+function updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving) {
   const thinkEl = card.querySelector('.pilot-think')
   if (thinkEl) {
     const meta = seatThinkingMeta(seat, match, status, last, stream)
@@ -117,6 +118,10 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live)
   } else if (last?.turn > st.turn) {
     headHtml = '<span class="pilot-stream-head">✓ 已提交，等待结算</span>'
     bodyText = cleanThought(last.thought, formatActionSummary(last.response))
+  } else if (!moving && st.result && st.tanks[seat].plan && (st.tanks[seat].alive || st.motion?.[0]?.[1]?.[seat])) {
+    const elapsed = last?.turn === st.turn && Number.isFinite(last.seconds) ? ` · ${last.seconds}s` : ''
+    headHtml = `<span class="pilot-stream-head">${english ? 'Final move' : '终局动作'}${elapsed}</span>`
+    bodyText = st.tanks[seat].plan
   } else if (last?.thought) {
     headHtml = `<span class="pilot-stream-head">上回合思考 · ${last.seconds}s</span>`
     bodyText = cleanThought(last.thought, st.tanks?.[seat]?.plan || formatActionSummary(last.response))
@@ -154,6 +159,7 @@ const animate = createAnimatedSeats(document.getElementById('rail-list'))
 
 export function animateCommanders(list, st, match, status, live, motion, speak = !!motion) {
   const models = match?.config.models || {}
+  const closeup = document.querySelector('#cutin-overlay:not([hidden]) canvas')
   const seats = st.seats.map((seat, i) => ({
     seat,
     id: match?.id,
@@ -161,9 +167,11 @@ export function animateCommanders(list, st, match, status, live, motion, speak =
     side: i % 2,
     thinking: Boolean(live && st.tanks[seat].alive && status.streams?.[seat] && !status.streams[seat].done),
     panel: list.children[i].querySelector('canvas'),
+    closeup: closeup?.dataset.seat === seat ? closeup : null,
   }))
   const names = roster(portraitModels(st.seats, models))
-  const cast = animate(seats, match?.id + ':' + st.turn, (seat, now) => tankCue(st, seat, now, motion, names))
+  const cast = animate(seats, match?.id + ':' + st.turn,
+    (seat, now) => tankCue(st, seat, speak ? now : null, motion, names))
   if (speak) voice.play(match?.id + ':' + st.turn, cast)
 }
 
@@ -173,11 +181,9 @@ export function portraitInfoFor(seat, match, status) {
   const label = key === 'local' ? '本地引擎' : shortModelName(status?.models?.[key] || key)
   const brand = matchModelBrand(key) || matchModelBrand(label)
   const title = portraitDialogue(match)(seat)
-  const seatIdx = Math.max(0, Object.keys(models).indexOf(seat))
-  const name = portraitFor(key, status?.models?.[key], seatIdx) || brand || 'deepseek'
-  const src = name ? new URL('../tetris/' + name + '.webp', import.meta.url).href : ''
+  const name = portraitFor(key, status?.models?.[key], Object.keys(models).indexOf(seat))
   const color = BRAND_COLORS?.[brand] || BRAND_COLORS?.[name] || '#38bdf8'
-  return { seat, key, label, brand, title, color, src }
+  return { seat, key, label, brand, title, color }
 }
 
 // Keep each portrait in place across status polls and update just the changed seats.
@@ -197,6 +203,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
     const last = latestCall(seat)
     const actor = portraitFor(models[seat], status.models[models[seat]], i)
     const alive = t.alive || Boolean(moving && st.motion?.[0]?.[1]?.[seat])
+    const radio = alive && (moving || !st.result) ? t.radio : ''
     const flag = !alive
       ? '已淘汰'
       : !moving && st.winner === seat
@@ -207,10 +214,10 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
             ? '思考中'
             : ''
     const info = [label, t.last_action, speak(t.plan), last && last.seconds + 's'].filter(Boolean).join(' · ')
-    const key = JSON.stringify([seat, label, title, t.radio, flag, actor, t.kills, status.spectator])
+    const key = JSON.stringify([seat, label, title, radio, flag, actor, t.kills, status.spectator])
     let card = list.children[i]
     if (card?._signature === key) {
-      updateThinkAndStream(card, seat, st, match, status, last, stream, live)
+      updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving)
       return
     }
     if (!card || !card.classList.contains('pilot')) {
@@ -233,7 +240,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
         <small title="${escHtml(info)}">${flag || escHtml(label)}${st.seats.length > 2 ? ' · 击杀 ' + t.kills : ''}</small>
       </div>
       <div class="pilot-think"></div>
-      <div class="pilot-line">${t.radio ? `<span class="${t.radio.length > 20 ? 'long' : ''}" title="${escHtml(t.radio)}"><em>${escHtml(t.radio)}</em></span>` : ''}</div>
+      <div class="pilot-line">${radio ? `<span class="${radio.length > 20 ? 'long' : ''}" title="${escHtml(radio)}"><em>${escHtml(radio)}</em></span>` : ''}</div>
       <div class="pilot-art">${actor ? '<canvas width="432" height="586" aria-hidden="true"></canvas>' : badge || seat}</div>
       <div class="pilot-stream" data-act="history" data-seat="${seat}" title="点击查看完整思考记录"></div>
       <div class="pilot-actions">
@@ -241,7 +248,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
         ${status.spectator ? '' : `<button data-act="switch" data-seat="${seat}">换模型</button>`}
         <button data-act="history" data-seat="${seat}">思考记录</button>
       </div>`
-    updateThinkAndStream(card, seat, st, match, status, last, stream, live)
+    updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving)
     if (actor && portrait) card.querySelector('canvas').replaceWith(portrait)
   })
   animateCommanders(list, st, match, status, live, motion)

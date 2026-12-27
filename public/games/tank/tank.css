@@ -1038,12 +1038,11 @@ body:has(.arena-shell.mini) {
   justify-content: center;
   mask-image: linear-gradient(90deg, transparent, #000 18%, #000 84%, transparent);
 }
-.cutin-art img {
-  height: 185%;
+.cutin-art canvas {
+  flex: none;
+  height: 220%;
   width: auto;
-  object-fit: cover;
-  object-position: left top;
-  transform: translateY(-6%);
+  transform: translateY(-9%);
   filter: drop-shadow(0 0 12px var(--cutin-color, #38bdf8));
 }
 .cutin-text {
@@ -1081,6 +1080,31 @@ body:has(.arena-shell.mini) {
   margin-top: 3px;
   font: 600 clamp(12px, 1.1vw, 15px) var(--font);
   color: rgba(255, 255, 255, 0.85);
+}
+@media (max-width: 620px) {
+  .cutin-band {
+    gap: 10px;
+    padding: 0 24px;
+    height: clamp(112px, 14vh, 130px);
+  }
+  .cutin-art canvas {
+    height: 190%;
+  }
+  .cutin-top {
+    gap: 5px;
+  }
+  .cutin-top span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .cutin-line {
+    white-space: normal;
+    text-wrap: balance;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 }
 @keyframes cutin-sweep {
   0% {
