@@ -635,3 +635,22 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 .speech-rules small { color:var(--muted); font-weight:400; font-size:12px }
 .speech-rules button, #room-interruption { white-space:nowrap; border-radius:6px; padding:6px 10px; color:var(--muted); border:1px solid var(--line); background:#ffffff08 }
 .speech-rules button[aria-checked=true], #room-interruption[aria-checked=true] { color:var(--gold); background:#e2b6691a; border-color:#d8ad6e66 }
+
+/* Keep the main report readable, and make the live roundtable easy to find. */
+#report { width:min(980px,96vw); }
+#report .report-player { padding:5px 7px; border-radius:8px; }
+#report .report-player:nth-child(even) { background:#ffffff04; }
+#report .report-team { margin-bottom:4px; padding:10px 7px; border-bottom:1px solid #ffffff12; }
+#report .report-foot:has(#report-chat:not([hidden])) #report-chat { border:1px solid #eac17d80; background:#eac17d19; color:#ffe0a4; font-weight:650; }
+@media(max-width:740px) {
+  #report { width:96vw; }
+  #report .report-content section { padding-inline:10px; }
+  #report .report-player { padding-inline:4px; }
+  #report .report-foot:has(#report-chat:not([hidden])) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+  #report .report-foot:has(#report-chat:not([hidden])) #report-chat { grid-column:1/-1; order:-1; height:42px; justify-content:center; }
+  #report .report-foot:has(#report-chat:not([hidden])) button { justify-content:center; }
+}
+
+@media(max-width:740px) {
+  #report .report-foot:has(#report-chat:not([hidden])) #report-replay { grid-column:1/-1; }
+}

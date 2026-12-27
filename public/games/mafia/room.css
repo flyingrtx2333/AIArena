@@ -295,3 +295,49 @@ body[data-room] .lens-bar b { font-size:12px }
 
 #council-chat .chat-ballot { margin-top:8px; color:var(--gold); font-size:13px; overflow-wrap:anywhere }
 :is(#report-chat,#room-discuss).unread::after { content:''; display:inline-block; vertical-align:top; width:6px; height:6px; border-radius:50%; background:#ff9485; margin-left:3px }
+
+/* The after-match lounge is a real conversation, not a transcript dump. */
+#council-chat { width:min(690px,96vw); height:min(690px,90dvh); padding:0; overflow:hidden; }
+#council-chat[open] { display:flex; flex-direction:column; }
+#council-chat header { padding:18px 22px 0; }
+#council-chat h2 { font-size:23px; }
+#council-chat .chat-intro { margin:4px 22px 15px; color:#a9b1c5; font-size:13px; }
+#council-chat ol,#council-chat ol:empty { flex:1; min-height:0; height:auto; margin:0; padding:18px 22px; background:#0d101aba; border-block:1px solid #ffffff14; }
+#council-chat .chat-empty { display:grid; height:100%; align-content:center; text-align:center; gap:8px; color:#9da6b9; }
+#council-chat .chat-empty b { font:600 22px var(--serif); color:var(--gold); }
+#council-chat .chat-message { display:flex; align-items:flex-start; gap:10px; border:0; padding:0 0 19px; }
+#council-chat .chat-avatar { --face:36px; flex:0 0 36px; width:36px; height:36px; border-radius:50%; background:#252c3d; display:grid; place-items:center; overflow:hidden; color:var(--gold); font-weight:650; }
+#council-chat .chat-avatar .portrait { width:36px; height:36px; }
+#council-chat .chat-message-main { min-width:0; max-width:84%; }
+#council-chat .chat-meta { display:flex; flex-wrap:wrap; align-items:baseline; gap:5px; margin:0 0 5px; }
+#council-chat .chat-meta em { margin:0; font-style:normal; color:#95a9b7; font-size:11px; }
+#council-chat .chat-meta small { color:#8c98ae; font-size:12px; }
+#council-chat .chat-bubble { padding:10px 13px; background:#202839; border:1px solid #ffffff0e; border-radius:3px 13px 13px 13px; line-height:1.65; white-space:pre-wrap; }
+#council-chat .mine { flex-direction:row-reverse; }
+#council-chat .mine .chat-meta { justify-content:flex-end; }
+#council-chat .mine .chat-bubble { background:#403522; border-color:#e7bb7028; border-radius:13px 3px 13px 13px; }
+#council-chat .failed .chat-bubble { color:#e4ac9a; }
+#council-chat .chat-status { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; padding:11px 22px 0; }
+#council-chat .chat-budget { color:#daa964; white-space:nowrap; font-size:12px; }
+#council-chat.chat-waiting [role=status] { color:#f3cb86; }
+#council-chat form { padding:0 22px 22px; flex:none; }
+#council-chat .chat-routing { grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; gap:7px; color:#aab4c6; font-size:12px; }
+#council-chat .chat-routing label { display:flex; align-items:center; gap:7px; min-width:0; }
+#council-chat select { max-width:11em; }
+#council-chat .chat-ballot { grid-column:1/-1; margin:0; color:#b7c3d4; }
+#council-chat input { min-height:45px; padding-inline:12px; }
+#council-chat .gold { min-width:70px; }
+#council-chat .gold:disabled { opacity:.48; cursor:wait; }
+@media(max-width:720px) {
+  #council-chat { width:96vw; height:min(730px,92dvh); }
+  #council-chat header { padding:14px 14px 0; }
+  #council-chat .chat-intro { margin:4px 14px 12px; }
+  #council-chat ol { padding:14px; }
+  #council-chat .chat-message { gap:7px; }
+  #council-chat .chat-status { padding:9px 14px 0; }
+  #council-chat form { padding:0 14px max(14px,env(safe-area-inset-bottom)); }
+  #council-chat .chat-routing span { font-size:11px; }
+}
+
+#council-chat .chat-mention { color:inherit; font:inherit; background:none; border:0; padding:0; }
+#council-chat .chat-mention:hover { text-decoration:underline; }

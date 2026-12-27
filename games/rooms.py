@@ -537,65 +537,93 @@ class Rooms:
                     log.warning("Council usage write failed")
         return answer, row
 
-    def _reply(self, room, target, thread):
-        # Never wait on model I/O under the room lock. The destination is the
-        # immutable replay id, even if the table has already dealt new roles.
+    def _reply(self, room, targets, thread):
+        # One conversational wave, at most two calls, no recursive AI replies.
+        # Replies are anchored to the immutable replay and original question.
         mid = room["replay_id"]
         models = _desk(room)
-        original = models[target]
-        answer = {"seat": target, "to": thread[-1]["seat"]}
-        try:
-            task = (target, "debrief", {"thread": thread})
-            tried = set()
-            for failures in (0, 2, 3):
-                route = recovery.route(original, {"failures": failures}, _models(room))
-                if route in tried:
-                    continue
-                tried.add(route)
-                routes = {**models, target: route}
-                result = council.collect({target: task}, routes,
-                                         lambda job: self._bot(room, job, routes))
-                with contextlib.closing(result):
-                    _, move, _ = next(result)
-                if move and move.get("speech"):
-                    answer.update(text=model_names.seat_text(room["state"]["_cast"]["names"])(move["speech"]))
-                    if route != original:
-                        answer["assisted"] = True
-                    break
-        except Exception as exc:
-            log.warning("Discussion reply failed (%s)", type(exc).__name__)
-        finally:
-            if not answer.get("text"):
-                answer.update(error=True, text="暂时无法回答，请稍后重试")
-            with self.lock:
-                self.discussing.pop(mid, None)
-                debrief.append(self.db, mid, answer)
+        question = thread[-1]
+        for target in targets:
+            answer = {"seat": target, "to": question["seat"]}
+            try:
+                task = (target, "debrief", {"thread": thread})
+                if models[target] == "local":
+                    answer.update(local=True, text=debrief.local_record(room["state"], target, question["text"]))
+                else:
+                    result = council.collect({target: task}, models, lambda job: self._bot(room, job, models))
+                    with contextlib.closing(result):
+                        _, move, _ = next(result)
+                    if move and move.get("speech"):
+                        answer["text"] = model_names.seat_text(room["state"]["_cast"]["names"])(move["speech"])
+            except Exception as exc:
+                log.warning("Discussion reply failed (%s)", type(exc).__name__)
+            finally:
+                if not answer.get("text"):
+                    answer.update(error=True, text="暂时无法回答，请稍后重试")
+                with self.lock:
+                    debrief.append(self.db, mid, answer)
+                    remaining = self.discussing.get(mid, [])
+                    remaining = [s for s in remaining if s != target]
+                    if remaining:
+                        self.discussing[mid] = remaining
+                    else:
+                        self.discussing.pop(mid, None)
+                # The second respondent can react to the first while still
+                # answering the original human message.
+                thread = [*thread[:-1], answer, question]
 
     def _discussion(self, room, seat, body):
         mid = room["replay_id"]
         messages = debrief.read(self.db, mid)
+        models = _desk(room)
+        used = sum(sum(models.get(s) not in (None, "local") for s in
+                       m.get("responders", [m.get("to")]))
+                   for m in messages if m.get("seat") == seat)
         if body["action"] == "discuss":
+            request_id = body.get("request_id")
+            if request_id is not None and (not isinstance(request_id, str)
+                    or not re.fullmatch(r"[a-zA-Z0-9_-]{8,64}", request_id)):
+                raise ValueError("无效讨论请求")
+            if request_id and any(m.get("seat") == seat and m.get("request_id") == request_id for m in messages):
+                pending = self.discussing.get(mid, [])
+                return {"messages": messages, "pending": pending[0] if pending else None,
+                        "pending_seats": pending, "remaining": max(0, debrief.MAX_REPLIES - used)}
             state = room["state"]
             _bind_council(room, state)
             row = debrief.question(state, seat, body, messages)
-            target = row.get("to")
-            model = _desk(room).get(target)
-            if model and mid in self.discussing:
+            if request_id:
+                row["request_id"] = request_id
+            if mid in self.discussing:
                 raise ValueError("请等当前玩家答完再提问")
-            if model and model != "local" and sum(1 for m in messages if
-                    m.get("seat") == seat and m.get("to") in _desk(room)) >= 12:
+            targets = debrief.respondents(state, row, models, messages)
+            available = max(0, debrief.MAX_REPLIES - used)
+            selected = []
+            for target in targets:
+                if models[target] == "local":
+                    selected.append(target)
+                elif available:
+                    selected.append(target)
+                    available -= 1
+                    used += 1
+            if targets and not selected:
                 raise ValueError("本局 AI 提问次数已用完")
+            if len(messages) + 1 + len(selected) > 120:
+                raise ValueError("本局讨论已满")
+            row["responders"] = selected
             debrief.append(self.db, mid, row)
             messages.append(row)
-            if model == "local":
-                record = dict(seat=target, to=seat, local=True,
-                              text=debrief.local_record(state, target, row["text"]))
-                debrief.append(self.db, mid, record)
-                messages.append(record)
-            elif model:
-                self.discussing[mid] = target
-                threading.Thread(target=self._reply, args=(room, target, messages), daemon=True).start()
-        return {"messages": messages, "pending": self.discussing.get(mid)}
+            if selected and all(models[s] == "local" for s in selected):
+                for target in selected:
+                    record = dict(seat=target, to=seat, local=True,
+                                  text=debrief.local_record(state, target, row["text"]))
+                    debrief.append(self.db, mid, record)
+                    messages.append(record)
+            elif selected:
+                self.discussing[mid] = selected
+                threading.Thread(target=self._reply, args=(room, selected, messages), daemon=True).start()
+        pending = self.discussing.get(mid, [])
+        return {"messages": messages, "pending": pending[0] if pending else None,
+                "pending_seats": pending, "remaining": max(0, debrief.MAX_REPLIES - used)}
 
     def _deploy_batch(self, room, jobs, models):
         """Run independent armies together. Only the current ticket may save or retry."""

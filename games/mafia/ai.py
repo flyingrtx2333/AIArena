@@ -1075,6 +1075,11 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             opts = dict(opts, budget=limit)
         else:
             opts, limit, cap = _phase_options(provider, model_id, phase, combined)
+        if phase == "debrief":
+            # Postgame chat is short, non-critical and never retries or escalates.
+            opts = dict(opts, mode="off")
+            limit = min(cap, 384 if connections.reasoning_level(provider, model_id, opts) == "off" else 1024)
+            opts = dict(opts, budget=limit)
         token = connections.token_for(provider, "")
         if phase == "debrief":
             system = debrief.SYSTEM
@@ -1087,7 +1092,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         # Constrain the envelope, never the player's choice or notebook.
         json_reply = autonomous and provider in ("openai", "gemini", "openrouter", "flyingrtx")
-        for attempt in range(2):
+        for attempt in range(1 if phase == "debrief" else 2):
             empty = False
             transient = False
             try:
@@ -1138,7 +1143,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             deadline = connections.request_deadline.get()
             if transient and (not can_retry or can_retry()):
                 time.sleep(.8 if kind == "rate" else .25)
-            if (attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
+            if (phase == "debrief" or attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
                     or (can_retry and not can_retry())):
                 failed, failure_kind = reason, kind
                 break

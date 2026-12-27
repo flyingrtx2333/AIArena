@@ -33,12 +33,57 @@ def question(state, seat, body, history):
     target = body.get("to", "")
     if not isinstance(target, str) or target and (target == seat or target not in state["seats"]):
         raise ValueError("请选择本局其他玩家")
-    if not target and row["text"].startswith(("@", "＠")):
-        target = next((s for s in row.get("mentions", ()) if s != seat), "")
     if target:
         row["to"] = target
     return row
 
+
+MAX_REPLIES = 12
+MAX_PER_MESSAGE = 2
+
+
+def respondents(state, row, models, history):
+    """Cheap deterministic routing: no extra model call and no AI-to-AI loop."""
+    if row.get("to"):
+        return [row["to"]] if row["to"] in models else []
+    named = [s for s in row.get("mentions", ()) if s != row["seat"]]
+    if named:
+        return [s for s in named if s in models][:MAX_PER_MESSAGE]
+    text, author = row["text"], row["seat"]
+    opening = bool(re.search(r"开局|首[夜轮日]|第一[天夜轮]|一开始", text))
+    attack = bool(re.search(r"打我|刀我|杀我|投我|针对我|踩我|怀疑我|攻击我|出我", text))
+    day = re.search(r"第\s*(\d+)\s*[天夜轮]", text)
+    def affinity(seat):
+        score = 0
+        for event in state["log"]:
+            if event.get("seat") != seat:
+                continue
+            if opening and event.get("day") != 1 or day and str(event.get("day")) != day[1]:
+                continue
+            if event.get("secret") and event["type"] != "wolf_chat":
+                continue
+            if event.get("target") == author:
+                score = max(score, 12 if event["type"] in ("wolf_chat", "vote", "hunter") else 4)
+            elif not event.get("secret") and author in event.get("mentions", ()):
+                score = max(score, 5)
+        return score
+    eligible = [s for s in state["seats"] if s in models and s != author and models[s] != "local"]
+    if not eligible:
+        eligible = [s for s in state["seats"] if s in models and s != author]
+    if attack:
+        relevant = [s for s in eligible if affinity(s)]
+        if relevant:
+            return sorted(relevant, key=affinity, reverse=True)[:MAX_PER_MESSAGE]
+    # A short follow-up should stay with the last model that answered; otherwise
+    # rotate the conversational floor rather than summon the whole table.
+    last = next((m["seat"] for m in reversed(history) if m.get("seat") in eligible
+                 and not m.get("error")), None)
+    if last and re.search(r"那|所以|但是|可是|刚才|继续|说的", text):
+        return [last]
+    if not eligible:
+        return []
+    recent = [m["seat"] for m in history[-8:] if m.get("seat") in eligible]
+    return [max(eligible, key=lambda s: (-recent.count(s), affinity(s)))]
 
 def local_record(state, seat, text):
     """Quote real published evidence. A rules-only seat has no language model."""
@@ -56,43 +101,51 @@ def local_record(state, seat, text):
 
 def prompt(state, seat, thread):
     brain = state.get("_agency", {})
-    rows = []
-    for row in state["log"]:
-        if row.get("secret"):
-            continue
-        rows.append({k: row[k] for k in ("day", "type", "seat", "text", "target", "reply_to", "refs")
-                     if row.get(k)})
-    # Preserve every day and the respondent's own statements even in a long game.
-    if len(rows) > 140:
-        rows = [r for r in rows[:-80] if r.get("seat") == seat or seat in r.get("refs", {}).values()] + rows[-80:]
-    facts = {"胜负": state["result"], "原因": state["win_reason"],
-             "亮牌": {s: p["role_name"] for s, p in state["players"].items()},
-             **player.public_record(state)}
+    question = thread[-1]
+    author = question["seat"]
+    opening = bool(re.search(r"开局|首[夜轮日]|第一[天夜轮]|一开始", question["text"]))
+    day = re.search(r"第\s*(\d+)\s*[天夜轮]", question["text"])
+    wanted_day = 1 if opening else int(day[1]) if day else None
     names = state["_cast"]["names"]
     me = state["players"][seat]
     known = {"我": names[seat], "开局身份": me["role_name"]}
     if me["role"] == "wolf":
-        known["从首夜起就知道的狼队友"] = [names[s] for s, p in state["players"].items()
-                                         if s != seat and p["role"] == "wolf"]
-    personal = []
-    for r in state["log"]:
-        if r.get("seat") != seat or r["type"] not in (
-                "seer", "witch", "wolf_chat", "whisper", "vote", "election_vote", "hunter"):
-            continue
-        personal.append([r["day"], r["type"], names.get(r.get("target"), ""), r["text"]])
+        known["首夜已知队友"] = [names[s] for s, p in state["players"].items()
+                                if s != seat and p["role"] == "wolf"]
+    facts = {"胜负": state["result"], "原因": state["win_reason"],
+             "亮牌": {s: p["role_name"] for s, p in state["players"].items()}}
+    # Keep the most relevant evidence, including opening records even in long
+    # games. Never pass another player's private notes or night deliberations.
+    def priority(r):
+        return (int(wanted_day is not None and r.get("day") == wanted_day),
+                int(r.get("seat") == seat or r.get("target") == author),
+                int(r["type"] in ("vote", "wolf_chat", "death", "seer", "witch", "hunter")),
+                r.get("turn", 0))
+    records = [r for r in state["log"] if not r.get("secret") or r.get("seat") == seat]
+    rows = []
+    for r in sorted(records, key=priority, reverse=True)[:18]:
+        item = {**{k: r[k] for k in ("day", "turn", "type", "seat", "target") if k in r},
+                "text": r.get("text", "")[:180]}
+        if len(player.compact([*rows, item])) <= 3300:
+            rows.append(item)
+    rows.sort(key=lambda r: (r.get("turn", 0), r.get("day", 0)))
     memory = {k: v for k, v in brain.get("minds", {}).get(seat, {}).items() if k != "seen"}
-    decisions = [r for r in brain.get("history", {}).get(seat, []) if r["phase"] != "listen"]
+    notes = [r for r in brain.get("history", {}).get(seat, [])
+             if r.get("phase") != "listen" and (wanted_day is None or r.get("day") == wanted_day)]
+    # Remove client request identifiers and routing bookkeeping from the prompt.
+    def chat(r):
+        return {k: r[k] for k in ("seat", "to", "text") if k in r}
+    # Compact bounded excerpts, not ever-growing full match or chat history.
     return "\n".join((identity.describe(state, seat), "开局已知 " + player.compact(known),
-                      "本人行动（天、类型、对象、原记录） " + player.compact(personal),
                       "终局信息 " + player.compact(facts),
-                      "全桌公开记录 " + player.compact(rows),
-                      "你的记忆 " + player.compact(memory),
-                      "你当时的判断 " + player.compact(decisions[-24:]),
-                      "赛后讨论 " + player.compact(thread[-16:]),
-                      "你开局就知道 " + player.compact(known),
-                      "以本局本人身份回答最后一句。用昵称，明确区分当时所知和赛后亮牌。"
-                      "结合具体原话、投票或转折点，自由回应质疑、承认失误或反问。"
-                      "记录不足要说明，不编造行动或他人想法。只输出 JSON，speech 为一段自然口语，最多 260 字。"))
+                      "相关真实记录 " + player.compact(rows),
+                      "你的游戏笔记 " + player.compact(memory)[:700],
+                      "相关当时记录 " + player.compact(notes[-4:])[:650],
+                      "最近讨论 " + player.compact([chat(r) for r in thread[-5:-1]])[:900],
+                      "现在的问题 " + player.compact(chat(question)),
+                      "以本人身份自然接话，直接回答，不要复述问题。"
+                      "区别当时所知和赛后亮牌；记录不足就说明，不编造。"
+                      "用昵称，输出 JSON，speech 为 1 至 2 句简短口语，最多 120 字。"))
 
 
 SYSTEM = ("真人狼人杀赛后圆桌，游戏已结束。你是被问到的参赛者，延续自己的语气和立场。"

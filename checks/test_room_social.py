@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from games import rooms
-from games.mafia import debrief, engine, forum, recovery
+from games.mafia import ai, debrief, engine, forum, identity, recovery
 from games.mafia import room as council
 
 
@@ -133,7 +133,7 @@ class Social(unittest.TestCase):
     def test_raise_during_ai_action_leaves_base_order(self):
         for remote in (True, False):
             d = self.api._load(self.id)
-            d.update(phase="playing", matchTag=rooms._new_ticket(), state=engine.new_state(4041))
+            d.update(phase="playing", matchTag=rooms._new_ticket(), state=engine.new_state(4041, free_interruption=True))
             d["state"].update(phase="day_speech", remaining_speakers=list("BCDEFA"))
             d["models"]["C"] = recovery.POOL[1] if remote else "local"
             rooms._enable_council(d, d["state"])
@@ -153,6 +153,64 @@ class Social(unittest.TestCase):
                 self.assertEqual(st["remaining_speakers"], list("ACDEFA"))
             self.assertEqual(council.view(st, "A")["speaker"], "A")
             self.send(self.host, "reset", closeVersion=v["closeVersion"])
+
+    def test_debrief_short_model_call_does_not_retry(self):
+        state = engine.new_state(4)
+        state.update(result="平局", win_reason="测试")
+        models = {"B": "openai|fixture"}
+        state["_cast"] = identity.cast(state["seats"], models)
+        def malformed(*args, **kwargs):
+            self.assertEqual(args[4], 384)
+            self.assertEqual(args[5]["mode"], "off")
+            return "malformed", {"_finish": "stop"}
+        with patch.object(ai.connections, "settings", return_value={"budget": 8192, "mode": "on", "effort": "high"}), \
+             patch.object(ai.connections, "token_for", return_value="fixture"), \
+             patch.object(ai.connections, "chat", side_effect=malformed) as request:
+            _, record = ai._call_model(state, "B", models["B"], "debrief", models,
+                                       extra={"thread": [{"seat": "A", "text": "为什么投我？"}]})
+            self.assertTrue(record["failed"])
+            self.assertEqual(request.call_count, 1)
+
+    def test_debrief_smart_reply_is_bounded_and_idempotent(self):
+        d = self.api._load(self.id)
+        d["models"].update(C=recovery.POOL[0], D=recovery.POOL[1], E=recovery.POOL[2])
+        st = engine.new_state(4041)
+        d.update(phase="playing", state=st, matchTag=rooms._new_ticket())
+        rooms._enable_council(d, st)
+        for seat in ("C", "D"):
+            engine._append_log(st, "wolf_chat", "首夜提出袭击A", seat=seat, target="A", secret=True)
+        engine._append_log(st, "speech", "OTHER_SECRET", seat="E", secret=True)
+        st.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
+        d.update(phase="finished")
+        self.api._save(d)
+        v = self.send(self.host)
+        mid, match = v["replay_id"], v["match"]
+        calls = []
+        def reply(room, task, routes):
+            calls.append(task[0])
+            context = debrief.prompt(room["state"], task[0], task[2]["thread"])
+            self.assertNotIn("OTHER_SECRET", context)
+            self.assertIn("首夜提出袭击A", context)
+            self.assertLess(len(context), 7500)
+            return {"speech": "首夜我确实提议过袭击你。"}, {}
+        with patch.dict(rooms.MODELS, {k: "test" for k in recovery.POOL[:3]}), patch.object(self.api, "_bot", side_effect=reply):
+            req = dict(match=match, text="开局为什么要打我？", request_id="smart-wave-1")
+            response = self.send(self.host, "discuss", **req)
+            self.assertEqual(response["pending_seats"], ["C", "D"])
+            self.assertEqual(response["remaining"], 10)
+            for _ in range(200):
+                with self.api.lock:
+                    if mid not in self.api.discussing:
+                        break
+                time.sleep(.01)
+            retry = self.send(self.host, "discuss", **req)
+            self.assertEqual(len(retry["messages"]), 3)
+            self.assertEqual(retry["remaining"], 10)
+            self.assertEqual(calls, ["C", "D"])
+            self.assertEqual(self.send(self.host, "discussion", match=match)["remaining"], 10)
+            self.assertEqual(calls, ["C", "D"])
+        row = debrief.question(st, "A", {"text":"@"+st["_cast"]["names"]["C"]+" @"+st["_cast"]["names"]["D"]+" 怎么看？"}, [])
+        self.assertEqual(debrief.respondents(st, row, rooms._desk(d), []), ["C", "D"])
 
     def test_private_postmatch_answer_survives_rematch(self):
         self.join()
