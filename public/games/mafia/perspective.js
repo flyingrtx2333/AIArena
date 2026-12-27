@@ -5,6 +5,7 @@ import { reason } from './highlights.js'
 const confidential = new Set(['seer','wolf_chat','whisper','witch'])
 // Display the public performance, not an inference about the player's motive.
 const expressions = {
+  agree:'认同',ponder:'沉思',wary:'警觉',hesitate:'迟疑',annoyed:'不耐',relief:'松口气',
   fierce:'认真',doubt:'疑惑',smug:'得意',wink:'眨眼',sweat:'冒汗',pout:'撇嘴',startle:'吃惊',
   laugh:'开怀',sigh:'叹气',fury:'生气',squeeze:'憋气',grit:'咬牙',cackle:'笑出泪',star:'星星眼',
   blank:'愣住',cry:'泪目',bashful:'脸红',dizzy:'眩晕',love:'爱心眼',neutral:'平静',

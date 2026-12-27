@@ -7,6 +7,7 @@ import { visibleLines } from '../public/games/mafia/highlights.js'
 import { replaySteps, timeline } from '../public/games/mafia/timeline.js'
 import { perspective } from '../public/games/mafia/perspective.js'
 import { findings } from '../public/games/mafia/recap.js'
+import { deliveryContext, interpretation, precedingLines, reactionStyles } from '../public/games/mafia/reactions.js'
 
 const seats = [...'ABCDEF']
 const state = {autonomous:true,turn:4,seats,players:Object.fromEntries(seats.map(s=>[s,{alive:true}]))}
@@ -77,4 +78,61 @@ test('the seat view shows chosen public poses and never reports private intent',
   const recap = findings({...state,result:'结束',log:[row]},names)
   assert.equal(recap[0].label,'主动插话')
   assert.doesNotMatch(JSON.stringify([recap,view]),/undefined|PRIVATE/)
+})
+
+test('the same published prefix drives a live reaction and a replay seek', () => {
+  const first = { type:'speech', day:1, turn:2, seat:'A', target:'B',
+    reactions:{ B:{expression:'startle', beats:[{at:.5,expression:'wary'}]} } }
+  const hidden = {...first,secret:true,reactions:{B:{expression:'smug'}}}
+  const current = {...first,turn:3,seat:'C',suspect:'B'}
+  const live = precedingLines({log:[first],day:1},3)
+  const replay = precedingLines({log:[first,hidden,current,{...first,turn:4}],day:1},3)
+  assert.deepEqual(live,replay)
+  const c = deliveryContext(replay,'B',current)
+  assert.equal(c.pressed,true)
+  assert.equal(c.last.opening,'startle')
+  assert.equal(c.last.end,'wary')
+  assert.equal(deliveryContext(replay,'B',{...current,suspect:'',reply_to:'B'}).pressed,false)
+  assert.deepEqual(precedingLines({log:[first],day:2},3),[])
+  assert.deepEqual(precedingLines({log:[first,{...first,type:'vote'}],day:1},3),[])
+})
+
+test('a repeated sigh, bow or startled entrance settles without restarting, including when speaking next', () => {
+  const style = reactionStyles({B:'kimi'}).B
+  const sample = (name, rows, t) => {
+    const face = {expression:name,intensity:.7,gesture:'lower',look_at:'A'}
+    const speech = {...line,reactions:{B:face}}
+    const cue = councilCue(state,'B',0,speech,5)
+    cue.interpret = interpretation(style,true,false,deliveryContext(rows,'B',speech))
+    return perform(cue,t,0,0,0,1)
+  }
+  const last = {seat:'B',expression:'sigh',gesture:'lower'}
+  const a = sample('sigh',[],1100), b = sample('sigh',[last],1100)
+  assert.ok(a.eye[0] > b.eye[0] + .35)
+  assert.deepEqual(a.eye.slice(1,3),b.eye.slice(1,3))
+  assert.notDeepEqual(sample('sigh',[],240).chest,sample('sigh',[last],240).chest)
+  assert.ok(sample('startle',[],230).lip[0] > .2)
+  assert.equal(sample('startle',[{...last,expression:'startle'}],230).lip[0],0)
+  assert.deepEqual(sample('neutral',[],500),sample('neutral',[last],500))
+})
+
+test('council expressions respect anchors, explicit gaze, silence and articulation', () => {
+  const style = reactionStyles({B:'gemini'}).B
+  const faces = new Set()
+  for (const name of ['agree','relief','wary','annoyed','hesitate','ponder']) {
+    const act = {look_at:'C', beats:[{at:.6,expression:name,intensity:.75}]}
+    const sample = (s,t,action) => {
+      const cue = councilCue(state,s,0,{autonomous:true,seat:'A',text:'我提议今天先听听他怎么说。',...action,reactions:{B:action}},4)
+      cue.interpret = interpretation(style,false,s==='A')
+      return perform(cue,t,0,0,0,1)
+    }
+    const quiet = {look_at:'C'}
+    assert.deepEqual(sample('B',2100,act), sample('B',2100,quiet))
+    const response = sample('B',2800,act)
+    assert.deepEqual(response.eye.slice(1,3),sample('B',2800,quiet).eye.slice(1,3))
+    assert.equal(response.lip[0],0)
+    assert.deepEqual(sample('A',2820,act).lip.slice(0,3),sample('A',2820,quiet).lip.slice(0,3))
+    faces.add(JSON.stringify([response.mood,response.lidFx,response.lip]))
+  }
+  assert.equal(faces.size,6)
 })

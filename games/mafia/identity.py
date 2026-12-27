@@ -137,10 +137,14 @@ def normalize(table, data):
     if not isinstance(data, dict):
         return data
     result = dict(data)
+
+    def shorten(text):
+        pattern = _double_labels(tuple(table["names"].items()), tuple(table["aliases"].items()))
+        return pattern.sub(lambda m: table["names"][m.lastgroup], text)
+
     for field in ("speech", "reason", "note", "farewell"):
         if isinstance(data.get(field), str):
-            pattern = _double_labels(tuple(table["names"].items()), tuple(table["aliases"].items()))
-            result[field] = pattern.sub(lambda m: table["names"][m.lastgroup], data[field])
+            result[field] = shorten(data[field])
     for field in ("target", "reply_to", "suspect", "look_at", "vote"):
         value = data.get(field)
         if isinstance(value, str) and fold(value) not in ("pass", "abstain", "弃票"):
@@ -149,10 +153,17 @@ def normalize(table, data):
         vote = data["vote"]
         result["vote"] = {**vote, "target": resolve(table, vote["target"]) or vote["target"]}
     if isinstance(data.get("beats"), list):
-        result["beats"] = [
-            {**b, "look_at": resolve(table, b["look_at"])} if isinstance(b, dict) and "look_at" in b else b
-            for b in data["beats"][:3]
-        ]
+        beats = result["beats"] = []
+        shortened = result.get("speech") != data.get("speech")
+        for beat in data["beats"][:3]:
+            if isinstance(beat, dict):
+                if "look_at" in beat:
+                    beat = {**beat, "look_at": resolve(table, beat["look_at"])}
+                # Keep a speaker's anchor in sync with their shortened nickname.
+                quote = beat.get("on")
+                if shortened and isinstance(quote, str) and 2 <= len(quote) <= 16 and quote in data["speech"]:
+                    beat = {**beat, "on": shorten(quote)}
+            beats.append(beat)
     if isinstance(data.get("mind"), dict):
         mind = result["mind"] = dict(data["mind"])
         for field in ("beliefs", "relations"):

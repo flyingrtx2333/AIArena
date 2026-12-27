@@ -1,3 +1,4 @@
+import { measure, speechTime } from './pacing.js'
 import { express } from './expressions.js'
 import { exchange, interlocutor, phrasing, temperament } from './conversation.js'
 import { gaze } from './gaze.js'
@@ -14,16 +15,8 @@ const pulse = (t, start, peak, end) => ease((t - start) / (peak - start)) * ease
 // A compact beat map for a silent performance. Latin model names are grouped,
 // punctuation adds a closed-mouth rest. Speeding up a replay never queues lines.
 export function dialogue(text = '', budget = 2.8, acting, addressee) {
-  const words = text.match(/[\da-z]+(?:[-.][\da-z]+)*|[^\s]/gi) || []
-  const units = []
-  let span = 0
-  for (const word of words) {
-    const rest = /^[，,。！？?!；;：:、.…~—“”「」]$/.test(word)
-    const length = rest ? 1.25 : 1 + Math.min(word.length - 1, 5) * 0.16
-    units.push({ word, length, rest })
-    span += length
-  }
-  const duration = Math.min(budget, 0.16 * span)
+  const { units, span } = measure(text)
+  const duration = speechTime(span, budget)
   return {
     text,
     ...phrasing(text, units, span, acting, addressee),
@@ -105,7 +98,7 @@ export function poseAt(cue, seconds) {
   const age = seconds - pose.at
   const end = cue.poses.find(p => p.at > seconds)?.at ?? cue.duration
   const envelope = ease(age / .12) * ease((cue.duration - seconds) / .22)
-  return { sight:pose.sight, expression:{name:pose.expression,strength:pose.intensity * envelope},
+  return { at:pose.at, sight:pose.sight, expression:{name:pose.expression,strength:pose.intensity * envelope},
     gesture:pose.gesture, amount:pulse(age,0,.24,.84), age, span:end - pose.at }
 }
 
@@ -114,8 +107,11 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const t = now / 1000
   const age = start == null ? 10 : (now - start) / 1000
   const pose = poseAt(cue,age)
-  if (pose) cue = {...cue,expression:pose.expression,sight:pose.sight}
-  const weightFor = kind => pose?.gesture === kind ? pose.amount : 0
+  if (pose) {
+    pose.inflection = cue.interpret?.(pose)
+    cue = {...cue,expression:pose.expression,sight:pose.sight}
+  }
+  const weightFor = kind => pose?.gesture === kind ? pose.amount * (pose.inflection?.gestureScale ?? 1) : 0
   const time = age * rate
   const impact = (age - cue.impact) * rate
   const id = index * 31 + seat * 79
@@ -218,7 +214,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   )
   const bow = motion.follow(
     'bow',
-    8 * weightFor('lower') + 3.72 * focus +
+    (pose?.inflection?.bow ?? 0) + 8 * weightFor('lower') + 3.72 * focus +
       6 * loss -
       7.5 * flinch -
       3.6 * proud -
@@ -232,7 +228,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   )
   const tilt = motion.follow(
     'tilt',
-    direction * (4.53 * query + 2.9 * rest + 2.31 * settle) -
+    (pose?.inflection?.tilt ?? 0) + direction * (4.53 * query + 2.9 * rest + 2.31 * settle) -
       3 * smug +
       2.73 * worry -
       2.26 * teased +

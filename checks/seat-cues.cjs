@@ -434,6 +434,65 @@ test('autonomous beats follow the chosen face and gaze, never the keywords or an
   assert.deepEqual(frame('B', line, 760), frame('B', alternate, 760))
 })
 
+test('council timing extends public speech only and skips fast or reduced playback', () => {
+  const { councilSeconds } = require('../public/games/tetris/actors/pacing.js')
+  const speech = {text:'你别急，我还有话要说。'.repeat(12), beats:[{at:.6}]}
+  assert.ok(councilSeconds(speech, 1) > 5.2 && councilSeconds(speech, 1) <= 9)
+  assert.equal(councilSeconds({...speech,secret:true}, 1), councilSeconds(null, 1))
+  assert.equal(councilSeconds(speech, 4), 1.3)
+  assert.equal(councilSeconds(speech, 1, true), 5.2)
+  const state = {turn:2, players, seats:['A','B','C'], autonomous:true}
+  const line = {seat:'A', autonomous:true, text:'等一下。', beats:[{at:.5, expression:'agree'}]}
+  assert.equal(councilCue(state, 'A', 0, line, .6).poses.length, 1)
+  assert.equal(councilCue(state, 'A', 0, line, 2).poses.length, 2)
+})
+
+test('council styles preserve silence, speech articulation, authored beats and eye contact', () => {
+  const { interpretation } = require('../public/games/mafia/reactions.js')
+  const styles = require('../public/games/mafia/reactions.json')
+  const state = { turn: 2, players, seats: ['A','B','C'], autonomous:true }
+  const speech = { seat:'A', autonomous:true, text:'我想听听你怎么说。', expression:'startle', look_at:'B',
+    beats:[{at:.5,expression:'love',look_at:'C'}], reactions:{B:{expression:'doubt',intensity:.63,look_at:'A'}} }
+  const cue = (s, line = speech) => councilCue(state, s, 0, line, 4)
+  const faces = new Set()
+  for (const style of styles) {
+    const play = (c, t) => pose({...c,interpret:interpretation(style, false, !!c.line.text)}, t)
+    const result = play(cue('B'), 730)
+    faces.add(JSON.stringify([result.mood, result.eye[0]]))
+    assert.deepEqual(result.eye.slice(1,3), pose(cue('B'), 730).eye.slice(1,3))
+    assert.equal(result.lip[0], 0)
+    for (const c of [cue('C'), cue('B',{...speech, secret:true}),
+      cue('B',{...speech,reactions:{B:{expression:'neutral'}}}),
+      cue('B',{...speech,reactions:{B:{expression:'smug',intensity:0}}})]) {
+      assert.deepEqual(play(c, 730), pose(c, 730))
+    }
+    for (const t of [0, 140, 640, 1390, 2040, 2480, 3920, 4200]) {
+      const c = cue('A'), actual = play(c, t), ref = pose(c, t)
+      assert.deepEqual(actual.lip.slice(0,3), ref.lip.slice(0,3))
+      assert.deepEqual(actual.eye.slice(1,3), ref.eye.slice(1,3))
+      assert.equal(actual.irisFx[1], ref.irisFx[1])
+      assert.ok(Object.values(actual).flat().every(Number.isFinite))
+    }
+    assert.equal(play(cue('A'), 2480).irisFx[1], 1)
+    assert.deepEqual(play(cue('B'), 4200), pose(cue('B'), 4200))
+  }
+  assert.equal(faces.size, 18)
+})
+
+test('identical sighs release at different times, and a long surprise closes the jaw', () => {
+  const { reactionStyles, interpretation } = require('../public/games/mafia/reactions.js')
+  const styles = reactionStyles({A:'gpt-6', B:'kimi', C:'gemini'})
+  const state = { turn:2, players, seats:['A','B','C'], autonomous:true }
+  const sample = (style, expression, ms) => {
+    const c = councilCue(state, 'A', 0, {seat:'C', autonomous:true, text:'等一下。', reactions:{A:{expression,intensity:.6}}}, 8)
+    return pose({...c, interpret:interpretation(style, false, false)}, ms)
+  }
+  assert.ok(sample(styles.A, 'sigh', 440).eye[0] > sample(styles.B, 'sigh', 440).eye[0] + .45)
+  assert.ok(sample(styles.B, 'sigh', 1510).eye[0] > sample(styles.A, 'sigh', 1510).eye[0] + .45)
+  assert.ok(sample(styles.C, 'startle', 240).lip[0] > .18)
+  assert.equal(sample(styles.C, 'startle', 2200).lip[0], 0)
+})
+
 test('private data is silent and cannot change a night pose', () => {
   const state = { phase: 'night', turn: 3, players }
   const before = councilCue(state, 'A', 0)

@@ -1077,7 +1077,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         token = connections.token_for(provider, "")
         messages = [
             {"role": "system", "content": player.system(state, seat) if autonomous else _build_system_prompt(state, seat, models)},
-            {"role": "user", "content": player.prompt(state, seat, phase, extra) if autonomous else _build_user_prompt(state, seat, phase, models, extra=extra)},
+            {"role": "user", "content": player.prompt(state, seat, phase, extra, models) if autonomous else _build_user_prompt(state, seat, phase, models, extra=extra)},
         ]
         # Constrain the envelope, never the player's choice or notebook.
         json_reply = autonomous and provider in ("openai", "gemini", "openrouter", "flyingrtx")

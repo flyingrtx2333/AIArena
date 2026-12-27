@@ -38,6 +38,72 @@ def hear(st, **options):
 
 
 class PlayersTest(unittest.TestCase):
+    def test_public_delivery_belongs_to_the_cast_not_the_role(self):
+        models = dict(zip("ABCDEF", ["openai|gpt-6-luna","gemini|models/gemini-3.5-flash-lite"] * 3))
+        styles = player.reaction_styles(models)
+        self.assertEqual([styles[s]["family"] for s in models],
+                         ["GPT", "Gemini", "豆包", "MiniMax", "Kimi", "Grok"])
+        self.assertEqual(styles, player.reaction_styles(dict(reversed(list(models.items())))))
+        clones = player.reaction_styles(dict.fromkeys("ABCDEFGHIJKL", "route|glm-5.4"))
+        self.assertEqual(len({v["hint"] for v in clones.values()}), 12)
+        mixed = player.reaction_styles(dict(models, G="fly|doubao", H="fly|hy4-flash"))
+        self.assertEqual(mixed["G"]["family"], "豆包")
+        self.assertEqual(mixed["H"]["family"], "混元")
+        self.assertEqual(len({v["family"] for v in mixed.values()}), 8)
+        st = game()
+        for seat in models:
+            hint = styles[seat]["hint"]
+            for phase, extra in (("listen", {"can_bid": True}), ("day_speech", {"floor": "base"})):
+                prompt = player.prompt(st, seat, phase, extra, models)
+                self.assertIn(hint, prompt)
+                self.assertNotIn(models[seat], prompt)
+                self.assertEqual(sum(s["hint"] in prompt for s in player.STYLES), 1)
+            for phase, extra in (("whisper", {"round": 1, "captain": "B"}), ("day_vote", {}), ("night", {})):
+                self.assertNotIn(hint, player.prompt(st, seat, phase, extra, models))
+        quiet = accept(st, ("A", "listen", {"can_bid": False}), {"request": False})
+        self.assertEqual(player.acting(quiet, st["seats"]), {})
+
+
+    def test_public_anchors_use_this_line_only_and_are_never_stored(self):
+        st = settle(game(), {"A": {"speech": "先听完，我改票。", "expression": "ponder",
+                     "beats": [{"on": "我改票", "expression": "wary"}]}})
+        self.assertEqual(st["last_speeches"][0]["beats"], [{"at": .85, "expression": "wary"}])
+        st = hear(st, B={"look_at":"A", "beats":[{"on":"我改票", "expression":"annoyed"},
+                                                   {"on":"查杀", "expression":"doubt"}]})
+        self.assertEqual(st["log"][-1]["reactions"]["B"],
+                         {"look_at":"A", "beats":[{"at":.85, "expression":"annoyed"}]})
+        st = settle(st, {"B":{"speech":"等等，等等。"}})
+        payload = {"request":False, "beats":[{"on":"等等", "expression":"sigh"},
+                                               {"on":"我改票", "expression":"wary"},
+                                               {"on":None, "at":.3, "expression":"relief"}]}
+        move = accept(st, ("C","listen",{"can_bid":True}), payload)
+        self.assertEqual(move["beats"], [{"at":.3,"expression":"relief"}])
+        st["log"][-1].update(secret=True, text="我改票")
+        move = accept(st, ("C","listen",{"can_bid":True}), payload)
+        self.assertEqual(move["beats"], [{"at":.3,"expression":"relief"}])
+
+    def test_prior_public_faces_affect_suggestions_only_and_reset_after_settlement(self):
+        st = settle(game(), {"A":{"speech":"我先问C。", "suspect":"C", "expression":"agree"}})
+        st = hear(st, C={"expression":"ponder","gesture":"lean","beats":[{"at":.5,"expression":"wary"}]})
+        models = dict.fromkeys(st["seats"], "openai|gpt-6-luna")
+        st = settle(st, {"B":{"speech":"C你再说说。","reply_to":"A","suspect":"C"}})
+        previous, recent = player.exchange_history(st, "C", "listen")
+        self.assertEqual(previous, [{"发言":"A","你":"ponder/lean→wary","怀疑":"C"}])
+        self.assertEqual(recent, ["ponder","wary"])
+        style = player.reaction_styles(models)["C"]
+        hint = player._delivery_context(st, "C", "listen", style)
+        self.assertIn("上一句也怀疑你", hint)
+        self.assertNotIn("wary警觉", hint)
+        self.assertIn("agree会心认同", hint)
+        # A secret between public rows cannot change the prompt supplement.
+        st["log"].insert(-1, dict(st["log"][-1], secret=True, text="秘密", target="B"))
+        self.assertEqual(player._delivery_context(st, "C", "listen", style), hint)
+        st = hear(st, C={"expression":"wary"})
+        self.assertEqual(st["log"][-1]["reactions"]["C"], {"expression":"wary"})
+        self.assertEqual(player.exchange_history(st, "C", "day_speech")[0][-1]["回应"], "A")
+        st["log"].append(dict(st["log"][-1],type="vote"))
+        self.assertEqual(player.exchange_history(st, "C", "day_speech"), ([], []))
+
     def test_accept_only_one_complete_action_despite_redundant_closing_brace(self):
         data = {"speech":"A说的是 }", "mind":{"emotion":"PRIVATE"}}
         raw = json.dumps(data,ensure_ascii=False)

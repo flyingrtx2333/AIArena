@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { family, randomLineup, roster } from '../public/games/mafia/cast.js'
+import { reactionStyles } from '../public/games/mafia/reactions.js'
+
+test('portrait copies get distinct styles without taking another original on the table', () => {
+  const models = Object.fromEntries([...'ABCDEF'].map((s, i) => [s, i%2 ? 'gemini|models/gemini-3.5-flash-lite' : 'openai|gpt-6-luna']))
+  const styles = reactionStyles(models)
+  assert.deepEqual([...'ABCDEF'].map(s => styles[s].family), ['GPT','Gemini','豆包','MiniMax','Kimi','Grok'])
+  assert.deepEqual(reactionStyles(Object.fromEntries(Object.entries(models).reverse())), styles)
+  const mixed = reactionStyles({...models,G:'fly|doubao',H:'fly|hy4-flash'})
+  assert.equal(new Set(Object.values(mixed)).size, 8)
+  assert.equal(mixed.G.family, '豆包')
+  assert.equal(mixed.H.family, '混元')
+  const copies = Object.fromEntries([...'ABCDEFGHIJKL'].map(s => [s,'route|glm-5.4']))
+  assert.equal(new Set(Object.values(reactionStyles(copies))).size, 12)
+})
 
 test('all twelve seats have unique names and resolve double-digit seat numbers', async () => {
   const { speakerText, localCast } = await import('../public/shared/model-names.js')

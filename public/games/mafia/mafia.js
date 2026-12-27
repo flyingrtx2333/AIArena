@@ -3,7 +3,8 @@ import { roomPlayers } from '/shared/room-players.js'
 import { joinCouncil, councilPlayers } from './room.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
-import { warmPortraits } from '/shared/portraits.js'
+import { warmPortraits, reduced } from '/shared/portraits.js'
+import { councilSeconds } from '../tetris/actors/pacing.js'
 import { createModelPicker, createProvidersModal } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
@@ -83,7 +84,7 @@ function view() {
   const spoken = !scene && follow && state.autonomous && state.log.at(-1)?.type === 'speech'
   const current = live && state.phase === 'day_speech' && speeches?.at(-1)
   const speech = line != null ? state.last_speeches[line] : current || (spoken ? state.last_speeches.at(-1) : null)
-  const duration = Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068) / currentSpeed()
+  const duration = councilSeconds(speech, currentSpeed(), reduced.matches)
   const visible = onStage(state)
   return { people:match().people, me:match().me, recorded:!!match().roomSeats,
     data:{...data,live_speeches:speeches}, match:match(), turn, state:visible, line, live, speech, duration, calls:calls.filter(completedAttempts),

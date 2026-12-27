@@ -1,4 +1,6 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
+import { councilSeconds } from '../tetris/actors/pacing.js'
+import { reduced } from '/shared/portraits.js'
 import { mountRoom } from '/shared/room-table.js'
 import { replayLink } from '/shared/replay.js'
 import { customAvatarUrl } from '/shared/avatars.js'
@@ -377,7 +379,7 @@ export function joinCouncil({ show, ...options }) {
         owner: next.owner,
         replayId: next.replay_id,
         choose: table.choose,
-        duration: Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068),
+        duration: councilSeconds(speech, 1, reduced.matches),
         turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt,
         playing: !lobby && !next.paused && !state.result,
         data: { spectator:true, thinking:next.thinking }, calls: [],

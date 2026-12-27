@@ -15,11 +15,11 @@ JSON_HINT = "公开台词另填expression选英文名，intensity填0到1。只�
 SHORT_HINT = "有对白才在行末追加|@英文名:强度(0到1)，按语气选 " + MENU
 
 
-def public(data):
+def public(data, *, names=NAMES):
     if not isinstance(data, dict):
         return {}
     name = data.get("expression")
-    if not isinstance(name, str) or name not in NAMES:
+    if not isinstance(name, str) or name not in names:
         return {}
     result = {"expression": name}
     value = data.get("intensity")

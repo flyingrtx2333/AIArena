@@ -2,6 +2,12 @@
 // the painted face. An absent control keeps the underlying performance.
 const poses = {
   neutral: {},
+  agree: { close: .37, joy: .57, brow: .44, smile: .88, flush: .36, stretch: .11 },
+  ponder: { close: .45, flat: .38, brow: -.28, smile: -.32, stretch: -.37, down: .62 },
+  wary: { grow: .64, slant: .47, dilate: -.34, brow: -.46, smile: -.7, stretch: -.26 },
+  hesitate: { grow: .33, slant: -.49, brow: .79, wave: .44, smile: -.61, flush: .23 },
+  annoyed: { close: .52, slant: .65, flat: .64, brow: -.87, smile: -.98, stretch: -.42, flush: .31 },
+  relief: { close: .45, joy: .72, brow: .48, smile: .72, flush: .46 },
   startle: { grow: 1, dilate: .14, brow: .95, smile: -.36, jaw: .38, round: 1, flush: .36 },
   squeeze: { squeeze: 1, brow: -.8, slant: .82, smile: -1, stretch: -.39, flush: .72 },
   fury: { slant: .98, grow: .28, dilate: -.24, brow: -.95, smile: -.93, jaw: .86, depth: .77, stretch: .44, flush: .69 },
@@ -206,7 +212,9 @@ export function express(cue, clocks, motion, { eye, lip, mood, nuance }) {
   const reset = directed || cue.line.expression === 'neutral' || cue.line.intensity === 0
   const pressure = hurt ? cue.power ?? 1 : cue.danger ? .68 : 0
   const tension = motion.retain('tension', reset ? null : pressure, 2.4)
-  const pose = inflect(name, age, span, clocks, tension, cue.celebrate && !directed)
+  const base = inflect(name, age, span, clocks, tension, cue.celebrate && !directed)
+  const detail = clocks.pose?.inflection?.face
+  const pose = detail ? { ...base, ...detail } : base
   const smile = w * (pose.smile || 0)
   const warmth = motion.retain('warmth', reset ? null : Math.max(0, smile), 2.25)
   const upset = motion.retain('upset', reset ? null : Math.max(0, -smile), 2.65)

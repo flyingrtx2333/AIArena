@@ -4,6 +4,7 @@ import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { portraitFor } from '/shared/portraits.js'
 import { councilCue, tablePosition } from '/shared/seat-cues.js'
 import { icon } from './icons.js'
+import { deliveryContext, interpretation, precedingLines, reactionStyles } from './reactions.js'
 import { relationMarkup, tableLinks, tableVotes } from './relations.js'
 import { position, estimate, samples } from './odds.js'
 import { caption, stagePhase, voteTotal } from './actions.js'
@@ -203,6 +204,8 @@ function stage(v,feature) {
   trace(v, positions)
   const casting = s => action?.sources.includes(s) && (action.individual || action.kind !== 'vote')
   const struck = s => action?.hit && action.targets.includes(s)
+  const speechTurn = t.turn + (v.live && data.live_speeches?.length && v.line == null ? 1 : 0)
+  const history = speech?.autonomous && !speech.secret ? precedingLines(t, speechTurn) : []
   const actors = seats.map((s,i) => {
     const p = players[s], node = table.children[i], voting = t.last_votes?.[s]
     const talking = speech?.seat === s, accused = speech?.suspect === s
@@ -240,14 +243,22 @@ function stage(v,feature) {
     // Each listener's face can arrive separately. Other actors keep their
     // clocks, including when the live line becomes a saved replay frame.
     const cueKey = speech?.autonomous ? JSON.stringify([match.id,t.day,
-      t.turn + (v.live && data.live_speeches?.length ? 1 : 0),speech.seat,speech.text,speech.reactions?.[s]]) : null
+      speechTurn,speech.seat,speech.text,speech.reactions?.[s]]) : null
     return { seat:s, name, cueKey, id:match.id, side:positions[s].side, thinking, panel:node.querySelector('canvas'), closeup:talking ? canvas : null,
       feature:featured ? feature.canvas : reacting ? feature.reaction : null, frozen:(featured || reacting) && feature.freeze }
   })
   const event = JSON.stringify([match.id,t.day,t.turn,speech,feature?.counter,action?.kind,action?.entry,action?.hit])
+  const styles = t.autonomous || speech?.autonomous ? reactionStyles(match.config.models) : null
   animate(actors,event,(s,now) => {
     const cue = councilCue(t,s,now,speech?.reply_to ? {...speech,suspect:speech.reply_to} : speech,v.duration,match.names)
-    if (cue.poses) return cue
+    if (cue.poses) {
+      if (styles && players[s].alive && !speech?.secret) {
+        const addressed = speech?.reply_to === s || speech?.suspect === s
+        const context = speech ? deliveryContext(history, s, speech) : undefined
+        cue.interpret = interpretation(styles[s], addressed, speech?.seat === s, context)
+      }
+      return cue
+    }
     if (speech?.seat === s && speech.mood) {
       const hurt = /懊恼|委屈|惊魂/.test(speech.mood)
       cue.effect = hurt ? 'hit' : 'attack'

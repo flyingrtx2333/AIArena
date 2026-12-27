@@ -1,0 +1,20 @@
+[
+  {"family":"GPT", "hint":"冷静审视，先静听，听到漏洞才敛眼认真 fierce，听烦了轻叹 sigh", "peak":0.37, "lid":0.58, "arch":0.48, "tilt":-2.8},
+  {"family":"Gemini", "hint":"好奇又机灵，意外会睁圆眼 startle，听懂弦外之音会忍笑 smug", "peak":0.16, "lid":-0.9, "arch":-0.75, "tilt":5.5},
+  {"family":"蓝色大肥鱼", "hint":"情绪写在脸上，听懵了 blank，受挤兑会鼓腮 pout，接到梗就笑 laugh", "peak":0.19, "lid":-0.72, "arch":0.81, "tilt":-5.9},
+  {"family":"Claude", "hint":"温和内敛，被夸稍显羞涩 bashful，难接的话先垂眼再轻叹 sigh", "peak":0.47, "lid":0.39, "arch":-0.37, "tilt":3.4},
+  {"family":"千问", "hint":"机敏爱接梗，识破玩笑会眨眼 wink，反将一军时带笑 smug", "peak":0.24, "lid":0.21, "arch":0.93, "tilt":4.7},
+  {"family":"智谱", "hint":"细致慢热，平时不露声色，碰上矛盾会凝神 fierce，绕晕时 dizzy", "peak":0.61, "lid":0.56, "arch":-0.59, "tilt":2.6},
+  {"family":"混元", "hint":"沉着稳重，听到重复拉扯会闭眼 sigh，佩服好推理时眼睛一亮 star", "peak":0.56, "lid":0.74, "arch":0.31, "tilt":2.1},
+  {"family":"豆包", "hint":"直率爱较真，受委屈就撇嘴 pout，想反驳却忍住时 squeeze", "peak":0.21, "lid":-0.34, "arch":0.94, "tilt":-4.4},
+  {"family":"MiniMax", "hint":"反应快，被突然点名会一怔 blank，被误会会鼓腮 pout，急了会炸毛 fury", "peak":0.14, "lid":-0.64, "arch":0.6, "tilt":-5.2},
+  {"family":"Nemotron", "hint":"专注而直接，听到关键线索会凝眉 fierce，忍着反对时会咬牙 grit", "peak":0.25, "lid":0.32, "arch":-0.77, "tilt":-3.6},
+  {"family":"Llama", "hint":"热络捧场，认同时眼睛发亮 star，被逗乐就笑 laugh", "peak":0.23, "lid":-0.61, "arch":-0.45, "tilt":4.6},
+  {"family":"Mistral", "hint":"爱调侃，默契时 wink，听到拙劣借口会忍不住笑 laugh", "peak":0.28, "lid":0.35, "arch":0.88, "tilt":-4.9},
+  {"family":"百川", "hint":"寡言，斟酌之后才有反应，听累了会闭眼 sigh，认同时轻点头", "peak":0.68, "lid":0.65, "arch":-0.21, "tilt":-1.9},
+  {"family":"Cohere", "hint":"含蓄敏感，受关注会脸红 bashful，左右为难时额头冒汗 sweat", "peak":0.43, "lid":-0.24, "arch":-0.68, "tilt":3.9},
+  {"family":"Kimi", "hint":"老练慢半拍，荒唐处先闭眼叹气 sigh，真意外时反而愣住 blank", "peak":0.64, "lid":0.92, "arch":-0.79, "tilt":4.4},
+  {"family":"Grok", "hint":"嘴角藏不住戏谑，看穿话术会挑眉坏笑 smug，听到笑点会笑出声 laugh", "peak":0.18, "lid":0.13, "arch":1.0, "tilt":-6.5},
+  {"family":"零一", "hint":"谨慎犹豫，信息太密会有点晕 dizzy，听到转折会停住 blank", "peak":0.45, "lid":-0.49, "arch":0.44, "tilt":3.1},
+  {"family":"阶跃", "hint":"爽快好胜，得到印证会得意 smug，憋着不服时 squeeze", "peak":0.17, "lid":0.47, "arch":-0.87, "tilt":-4.3}
+]

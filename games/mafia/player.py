@@ -4,10 +4,13 @@ All inputs to a model are projections. The engine never interprets a claim,
 selects a grievance, or infers a player's intent from their words.
 """
 import json
+import re
 from copy import deepcopy
+from pathlib import Path
 
 from games import expressions
 from games.mafia import engine as e, identity
+from games.model_names import family
 
 
 FIELDS = ("persona", "emotion", "plan", "self", "intent")
@@ -80,11 +83,42 @@ def system(state, seat):
     )
 
 
-def _acting_hint():
+# The same public cast is used by the spectator. Never key a style on a
+# hidden role, a private note or the changing list of survivors.
+STYLES = json.loads((Path(__file__).resolve().parents[2] / "public/games/mafia/reactions.json").read_text(encoding="utf-8"))
+
+
+def reaction_styles(models):
+    # Reserve each original first, then give duplicate portraits their own
+    # unused styles. Step seven visits all 18 entries (see reactions.js).
+    by_name = {style["family"]: i for i, style in enumerate(STYLES)}
+    by_name.update({"混元四": by_name["混元"], "Gemma": by_name["Gemini"]})
+    chosen, extras = {}, {}
+    for seat, key in sorted(models.items()):
+        index = by_name.get(family(key or ""))
+        if index is None or index in chosen.values():
+            extras[seat] = index if index is not None else ord(seat) - ord("A")
+        else:
+            chosen[seat] = index
+    for seat, index in extras.items():
+        candidates = ((index + 7 * step) % len(STYLES) for step in range(len(STYLES)))
+        chosen[seat] = next(i for i in candidates if i not in chosen.values())
+    return {s: STYLES[i] for s, i in chosen.items()}
+
+
+COUNCIL_FACES = {
+    "agree": "会心认同", "ponder": "沉思", "wary": "警觉", "hesitate": "迟疑",
+    "annoyed": "不耐烦", "relief": "松口气", **expressions.NAMES,
+}
+
+
+def _acting_hint(recent):
+    # Only change the suggestions. Repeating any valid expression remains legal.
+    menu = " ".join(k + v for k, v in COUNCIL_FACES.items() if k not in recent)
     return ("可选公开字段 expression表情英文名、intensity强度0到1、look_at看向席位、"
             "gesture动作nod点头/shake摇头/lean前倾/back后仰/lower低头。"
             "可加beats数组，至多3次变化，每项含at（整句话进度0至1）及上述表演字段。"
-            "不填就不做表演。表情：" + expressions.MENU)
+            "不填就不做表演。推荐表情：" + menu)
 
 
 def visible(state, seat):
@@ -117,7 +151,73 @@ def public_record(state):
     return {"已公布票型": list(ballots.values()), "已发表遗言": farewells}
 
 
-def prompt(state, seat, phase, extra):
+def exchange_history(state, seat, phase):
+    """Previous public performances only. The live speaker is still awaiting reactions."""
+    past, recent = [], []
+    listening = phase == "listen"
+    for row in reversed(state["log"]):
+        if row.get("secret"):
+            continue
+        if row["day"] != state["day"] or row["type"] != "speech":
+            break
+        if listening:
+            listening = False
+            continue
+        own = row["seat"] == seat
+        face = row if own else row.get("reactions", {}).get(seat, {})
+        sequence = []
+        for part in (face, *face.get("beats", [])):
+            name = part.get("expression") if part.get("intensity") != 0 else None
+            if name and name != "neutral" and name not in recent and len(past) < 2:
+                recent.append(name)
+            action = "/".join(filter(None, (name, part.get("gesture"))))
+            if action:
+                sequence.append(action)
+        item = {"发言": row["seat"], "你": "→".join(sequence) or "无表情"}
+        if row.get("target"):
+            item["怀疑"] = row["target"]
+        if row.get("reply_to"):
+            item["回应"] = row["reply_to"]
+        past.append(item)
+        if len(past) == 3:
+            break
+    return past[::-1], recent
+
+
+def _delivery_context(state, seat, phase, style):
+    past, recent = exchange_history(state, seat, phase)
+    hint = style["hint"]
+    for name in recent:
+        hint = hint.replace(" " + name, "")
+    lines = [_acting_hint(recent), f"你的表演个性：{hint}。保留气质，只演愿意公开的感受，别泄露身份。"
+             "当面反问时才做质疑脸。留意自己是听懂了、被噎住、被触怒还是在忍笑。"]
+    if recent:
+        lines.append("你刚演过" + "、".join(recent) + "。这次优先从推荐表情里选贴切的，情绪没变就只给视线，别重新起势。")
+    if past:
+        lines.append("刚才的公开互动（按先后，含你自己的动作）" + compact(past))
+        lines.append("接住上一句的情绪，对照已公布的死讯、票型和自己的发言。区分补充事实、附和、改口、矛头转向你。"
+                     "同一质疑又来一次，别再从吃惊演起。没有新信息可不演。")
+    if phase == "day_speech":
+        lines.append("开口时承接你刚听完的反应，在自己反问、澄清或改口处再变化。")
+    elif state["log"] and state["log"][-1]["type"] == "speech" and not state["log"][-1].get("secret"):
+        current = state["log"][-1]
+        if current.get("target") == seat:
+            lines.append("本句明确怀疑你。" if not past or past[-1].get("怀疑") != seat else "上一句也怀疑你，留意这次有无新依据。")
+        elif current.get("reply_to") == seat:
+            lines.append("本句在回应你，分清对方是在附和、追问还是反驳。")
+        elif past and current.get("target") and current["target"] == past[-1].get("怀疑"):
+            lines.append("两句指向同一人，留意有无新信息。")
+        lines.append("只回应最新一句与前文的变化。先听再反应，不要在开头就演出听到后半句的表情。")
+    else:
+        lines.append("只对刚公布的结果作反应。")
+        return "".join(lines)
+    lines.append('遇到关键变化优先在beats里用on代替at，摘本句唯一的2至16字原文，听到或说到那里才切换。'
+                 '如{"look_at":"A","beats":[{"on":"原话片段","expression":"表情英文名","intensity":0.75}]}。'
+                 '可用1至2个变化，普通0.5，明显0.7到0.9。')
+    return "".join(lines)
+
+
+def prompt(state, seat, phase, extra, models=None):
     brain = state["_agency"]
     mem = brain["minds"].get(seat, {})
     role = state["players"][seat]["role"]
@@ -160,13 +260,14 @@ def prompt(state, seat, phase, extra):
                   "request=true申请发言权（获准后再说，不占常规发言），false不申请或撤回。"
                   if extra["can_bid"] else "观察新事件。当前不能申请发言，request填false。")
         lines.append(window + "本次无台词。可以只观察、更新记忆、做表情。"
-                     "只记这次的新变化，不复述已有档案，整份回复尽量控制在200字内。" + _acting_hint())
+                     "只记这次的新变化，不复述已有档案，整份回复尽量控制在200字内。")
     elif phase == "day_speech":
         floor = extra["floor"]
         lines.append({"base":"轮到你自由发言", "interrupt":"你申请的插话轮到了", "resume":"可继续之前的发言"}[floor]
                      + "。speech填一句公开台词（最多120字），或pass为true放弃。"
                      "可选reply_to回应谁、suspect公开怀疑谁（均用其他存活席位字母）。表达意图只记在mind里。"
-                     "如还想接着说，more填true，期间别人也能插话。" + _acting_hint())
+                     "如还想接着说，more填true，期间别人也能插话。"
+                     "平铺直叙时可省略表演。")
     elif phase == "whisper":
         lines.append("狼队私聊，仅狼队可见。speech填你的密语，或pass为true沉默。"
                      "如需再谈一轮more填true。末位狼在讨论后决定刀口。"
@@ -190,6 +291,11 @@ def prompt(state, seat, phase, extra):
     elif phase == "night":
         targets = e.alive_seats(state, team="good") if role == "wolf" else e.seer_targets(state, seat)
         lines.append(("决定狼刀" if role == "wolf" else "查验") + "，target从" + "".join(targets) + "中选一。")
+    if phase in ("listen", "day_speech"):
+        if models and seat in models:
+            lines.append(_delivery_context(state, seat, phase, reaction_styles(models)[seat]))
+        else:
+            lines.append(_acting_hint(()))
     action = {
         "listen": "request（布尔值，不加引号）",
         "day_speech": "speech（字符串）或pass（布尔值）",
@@ -221,8 +327,26 @@ def _patch(raw, seats):
     return result
 
 
-def acting(data, seats, *, beats=True):
-    face = expressions.public(data)
+def _cue_point(line, quote):
+    # Use the public syllable weights from actors/pacing.js. Store only the
+    # resulting progress, never a model-supplied quote or private text.
+    if not isinstance(quote, str) or not 2 <= len(quote) <= 16:
+        return
+    start = line.find(quote)
+    if start < 0 or start != line.rfind(quote):
+        return
+
+    def span(text):
+        return sum(1.25 if word in "，,。！？?!；;：:、.…~—“”「」" else 1 + min(len(word) - 1, 5) * .16
+                   for word in re.findall(r"[a-zA-Z0-9]+(?:[-.][a-zA-Z0-9]+)*|[^\s]", text))
+
+    duration = span(line)
+    if duration and span(quote):
+        return min(1, span(line[:start + len(quote)]) / duration)
+
+
+def acting(data, seats, *, beats=True, line=""):
+    face = expressions.public(data, names=COUNCIL_FACES)
     if isinstance(data.get("gesture"), str) and data["gesture"] in GESTURES:
         face["gesture"] = data["gesture"]
     if data.get("look_at") in seats:
@@ -233,6 +357,8 @@ def acting(data, seats, *, beats=True):
             if not isinstance(item, dict):
                 continue
             at = item.get("at")
+            if "at" not in item and line:
+                at = _cue_point(line, item.get("on"))
             patch = acting(item, seats, beats=False)
             if patch and type(at) in (int, float) and 0 <= at <= 1:
                 changes.append(dict(patch, at=round(at, 2)))
@@ -255,10 +381,13 @@ def validate(state, seat, phase, data, extra, validate_rule):
     others = [s for s in e.alive_seats(state) if s != seat]
     patch = _patch(data.get("mind"), state["seats"])
     if phase == "listen":
+        event = state["log"][-1] if state["log"] else {}
+        line = event.get("text", "") if event.get("type") == "speech" and not event.get("secret") else ""
+        face = acting(data, others, line=line)
         if not isinstance(data.get("request"), bool) and not (data.get("pass") is True or
-                ("request" not in data and (patch or acting(data, others)))):
+                ("request" not in data and (patch or face))):
             return
-        move = {"request": data.get("request") is True and extra["can_bid"], **acting(data, others)}
+        move = {"request": data.get("request") is True and extra["can_bid"], **face}
     elif phase in ("day_speech", "whisper"):
         speech = _string(data.get("speech"), 261)
         if data.get("pass") is True:
@@ -267,7 +396,7 @@ def validate(state, seat, phase, data, extra, validate_rule):
             return
         move = {"speech": speech, "more": bool(speech) and data.get("more") is True}
         if phase == "day_speech":
-            move.update(acting(data, others))
+            move.update(acting(data, others, line=speech))
             for key in ("reply_to", "suspect"):
                 s = _string(data.get(key), 10).upper().removesuffix("号")
                 if s in others:

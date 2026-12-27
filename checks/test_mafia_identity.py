@@ -129,6 +129,18 @@ class IdentityTest(unittest.TestCase):
         identity.annotate({"_cast":cast}, row)
         self.assertEqual(row["mentions"], ["B", "E", "F"])
 
+    def test_speech_anchor_survives_shortened_nickname(self):
+        st = table()["state"]
+        beat = {"on": "D混元四", "expression": "wary", "look_at": "hy4"}
+        data = {"speech": "我先听D混元四解释。", "beats": [beat]}
+        move = player.validate(st, "F", "day_speech", data, {}, ai._validate)
+        self.assertEqual(move["speech"], "我先听混元四解释。")
+        self.assertEqual(move["beats"], [{"at": .65, "expression": "wary", "look_at": "D"}])
+        self.assertEqual(beat["on"], "D混元四")
+        speak(st, data["speech"])
+        heard = player.validate(st, "F", "listen", {"beats": [beat]}, {"can_bid": True}, ai._validate)
+        self.assertEqual(heard["beats"], [{"at": .68, "expression": "wary", "look_at": "D"}])
+
     def test_only_duplicate_ai_labels_are_shortened(self):
         st = table()["state"]
         text = "A小舟，F号（双子座）说D混元四可疑。小舟小舟，A和Gemini都听到了吗？"

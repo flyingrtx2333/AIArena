@@ -97,11 +97,11 @@ export function councilCue(state, seat, now, speech, budget, names) {
   const decision = talking ? speech : !event?.secret && (passing ? event : event?.reactions?.[seat])
   if (speech?.autonomous || (!speech && state.autonomous)) {
     // No keyword acting, forced recoil or mirrored expression on model tables.
-    const line = talking ? dialogue(speech.text,budget,speech) : quiet
+    const line = talking ? dialogue(speech.text,budget) : quiet
     const duration = budget || 2.8
     const poses = []
     let pose = {expression:'neutral', intensity:0}
-    const changes = Array.isArray(decision?.beats) ? decision.beats.slice(0, 3) : []
+    const changes = duration >= .76 && Array.isArray(decision?.beats) ? decision.beats.slice(0, 3) : []
     for (const part of [decision || {}, ...changes]) {
       if (!part || typeof part !== 'object') continue
       // Reserve time to show the last face even for a beat on the final word.
