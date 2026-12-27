@@ -19,6 +19,9 @@
 !/owner.py
 !/members.py
 !/member_mail.py
+!/templates/
+!/templates/mail/
+!/templates/mail/verification.html
 !/orders.py
 !/provider.py
 !/sectors.py

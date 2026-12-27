@@ -6,10 +6,39 @@ import re
 import smtplib
 import ssl
 import tempfile
+from html import escape
 from email.message import EmailMessage
 from pathlib import Path
 
 from owner import text
+
+
+ROOT = Path(__file__).resolve().parent
+MARK_CID = "mark@arena.flyingrtx.com"
+MAIL_LABELS = {"register": "注册账号", "reset": "重置密码", "email": "更换邮箱", "test": "发信测试"}
+
+
+def verification_html(purpose, code):
+    label = MAIL_LABELS[purpose]
+    if purpose == "test":
+        title = "邮件通道测试"
+        intro = "这是一封由 AI Arena 站主发起的测试邮件，用于验证邮件服务是否正常。"
+        preheader = "AI Arena 邮件服务投递测试。"
+        panel = """<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td style="padding:20px;background:#eaf8fc;border:1px solid #c6e7f3;border-radius:12px;font-size:15px;font-weight:700;color:#14667c">✓ &nbsp; 邮件送达成功</td></tr></table>"""
+        notice = "收到此邮件表示发信通道可用，无需回复。"
+    else:
+        title = label + "验证码"
+        intro = f"你正在 AI Arena {label}。请在 5 分钟内输入以下验证码，完成本次操作。"
+        preheader = "验证码 5 分钟内有效，仅可使用一次。"
+        panel = f"""<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center" bgcolor="#0d1c2c" style="padding:25px 8px 22px;border:1px solid #234761;border-radius:14px">
+        <div style="font-size:11px;line-height:20px;letter-spacing:2px;color:#9fb8cb;font-weight:700">VERIFICATION CODE</div>
+        <div class="digits" style="margin-top:8px;font:bold 42px/54px Menlo,Consolas,monospace;letter-spacing:8px;padding-left:8px;color:#8de9ff;white-space:nowrap">{escape(code)}</div>
+        <div style="margin-top:7px;font-size:12px;line-height:21px;color:#bfd5e1">5 分钟内有效 &nbsp;·&nbsp; 仅可使用一次</div></td></tr></table>"""
+        notice = "请勿向任何人透露验证码，包括网站工作人员。<br>如果不是你本人操作，请忽略此邮件。"
+    template = (ROOT / "templates/mail/verification.html").read_text(encoding="utf-8")
+    for key, value in {"TITLE": title, "INTRO": intro, "PREHEADER": preheader, "PANEL": panel, "NOTICE": notice}.items():
+        template = template.replace("{{" + key + "}}", value)
+    return template
 
 
 def address(value):
@@ -92,12 +121,7 @@ class Mail:
     def send(self, recipient, purpose, code):
         config = self.config
         msg = EmailMessage()
-        label = {
-            "register": "注册账号",
-            "reset": "重置密码",
-            "email": "更换邮箱",
-            "test": "发信测试",
-        }[purpose]
+        label = MAIL_LABELS[purpose]
         msg["From"] = "AI Arena <" + config["sender"] + ">"
         msg["To"] = recipient
         msg["Subject"] = "AI Arena · " + label
@@ -109,6 +133,11 @@ class Mail:
             msg.set_content(
                 f"你正在 AI Arena {label}。\n\n验证码  {code}\n\n5 分钟内有效，请勿转发。若非本人操作，请忽略此邮件。"
             )
+        msg.add_alternative(verification_html(purpose, code), subtype="html")
+        msg.get_payload()[-1].add_related(
+            (ROOT / "ios/Arena/Assets.xcassets/Mark.imageset/Mark.png").read_bytes(),
+            maintype="image", subtype="png", cid=f"<{MARK_CID}>", disposition="inline",
+        )
         ctx = ssl.create_default_context()
         host, port = config["host"], config["port"]
         connection = (

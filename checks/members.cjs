@@ -25,7 +25,7 @@ const serverCode = [
   '    def login(self,user,password): assert user=="test-user" and password=="test-only"',
   '    def send_message(self,msg):',
   '        assert str(msg["To"]).endswith("@example.test")',
-  '        code=re.search(r"\\d{6}",msg.get_content())',
+  '        code=re.search(r"\\d{6}",msg.get_body(preferencelist=("plain",)).get_content())',
   '        print("INBOX",msg["To"],code.group() if code else "test")',
   'smtplib.SMTP_SSL=smtplib.SMTP=Inbox',
   'runpy.run_path("server.py",run_name="__main__")',

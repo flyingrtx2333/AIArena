@@ -67,7 +67,15 @@ class MembersTest(unittest.TestCase):
             ]
         )
         self.assertEqual(str(message["To"]), email)
-        code = message.get_content().split("验证码  ")[1][:6]
+        code = message.get_body(preferencelist=("plain",)).get_content().split("验证码  ")[1][:6]
+        html = message.get_body(preferencelist=("html",)).get_content()
+        self.assertIn(code, html)
+        self.assertIn("智核竞技场", html)
+        self.assertIn("5 分钟内有效", html)
+        self.assertIn("cid:mark@arena.flyingrtx.com", html)
+        inline = [part for part in message.walk() if part.get_content_type() == "image/png"]
+        self.assertEqual(len(inline), 1)
+        self.assertEqual(inline[0]["Content-ID"], "<mark@arena.flyingrtx.com>")
         self.assertTrue(code.isdigit())
         self.assertNotIn(code, json.dumps(result))
         return code
