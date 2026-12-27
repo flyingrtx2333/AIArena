@@ -179,6 +179,7 @@ def step(state, actions):
     for s, t in tanks.items():
         expressions.refresh(t, actions.get(s) if t["alive"] else None)
         if not t["alive"]:
+            t["radio"] = ""
             continue
         act = actions.get(s)
         if not act or (act.get("fire", True) and act.get("aim") is None):

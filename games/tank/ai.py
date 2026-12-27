@@ -1,6 +1,7 @@
 """Each tank is controlled exclusively by its configured player."""
 
 import json
+import math
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -196,15 +197,40 @@ def _extract_usage_tokens(usage):
     return in_tok, out_tok, reason_tok, cached_tok
 
 
+def _radio_seat(state):
+    """One invitation every four turns, stable across parallel decisions and retries."""
+    window, offset = divmod(state["turn"], 4)
+    if offset:
+        return None
+    alive = [s for s in state["seats"] if state["tanks"][s]["alive"]]
+    return alive[window % len(alive)] if alive else None
+
+
+def _reaction_turn(state, seat):
+    if state.get("mode") != "ricochet":
+        return any(
+            e.get("seat") == seat and e["type"] in ("hit", "shield_hit", "pickup")
+            for e in state.get("events", ())
+        )
+    tank = state["tanks"][seat]
+    return any(
+        (b["owner"] != seat or b.get("bounces"))
+        and math.hypot(b["x"] - tank["x"], b["y"] - tank["y"]) < 0.75
+        for b in state["shells"]
+    )
+
+
 def _build_system_prompt(state, seat, models=None, *, protocol="tool"):
     names = roster(portrait_models(state["seats"], models))
     self_name = names[seat]
     opp_names = [f"{names[s]}({s}号)" for s in state["seats"] if s != seat]
-    submission = "调用一次 submit_turn 提交动作，可附一句公开台词。"
+    submission = "调用一次 submit_turn 提交动作。"
     if protocol != "tool":
-        submission = f"只提交一个 JSON 对象，action 取 {', '.join(ACTIONS)}，可在 radio 附一句公开台词。"
-        if protocol == "text":
+        submission = f"只提交一个 JSON 对象，action 取 {', '.join(ACTIONS)}。"
+        if protocol == "text" and (seat == _radio_seat(state) or _reaction_turn(state, seat)):
             submission += expressions.JSON_HINT
+    if seat == _radio_seat(state):
+        submission += "有话才填 radio，一句短话回应对手，不报战术。"
     return (
         f"你是坦克大战竞技场 {seat} 号指挥官（模型：{self_name}），对手：{', '.join(opp_names) or '无'}。\n"
         "对局程序每回合发来战场数据。电台内容是其他选手的发言。\n"
@@ -298,6 +324,7 @@ def _decide_seat(
         choices = tactics.options(state, seat)
 
     actors = portrait_models(state["seats"], models or {seat: model_key})
+    radio = seat == _radio_seat(state)
 
     def record(**kwargs):
         row = _result(seat, model_key or "", start, **kwargs)
@@ -311,7 +338,7 @@ def _decide_seat(
             thought = act["plan"]
         else:
             act, thought = choose_heuristic(state, seat)
-            act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
+            act["radio"] = speaker_text(actors, numbered=False)(act["radio"]) if radio else ""
         return record(
             action=act, thought=thought, response=json.dumps(act, ensure_ascii=False)
         )
@@ -329,30 +356,39 @@ def _decide_seat(
 
     limit = preference["budget"]
     count = len(choices.menu) if arcade else None
+    reaction = _reaction_turn(state, seat)
     if arcade:
         if not count:
             return record(error="当前没有可选指令")
+        digit = f"[1-{count}]" if count > 1 else '"1"'
         if (
             connections.is_lan(platform)
             and preference["mode"] == "off"
             and connections.profiles.get(platform, {}).get("gbnf")
         ):
-            digit = f"[1-{count}]" if count > 1 else '"1"'
-            grammar = (
-                "root ::= "
-                + digit
-                + r' ("|" [一-龥] [一-龥0-9，。！？、…,.!?~]{0,15})?'
-                + "\n"
-            )
+            suffix = r' ("|" [一-龥] [一-龥0-9，。！？、…,.!?~]{0,14})?' if radio else ""
+            grammar = "root ::= " + digit + suffix + "\n"
             preference = dict(preference, grammar=grammar)
 
-    protocol, tool, request = turn_tool.submission(platform, model, preference, count)
+    protocol, tool, request = turn_tool.submission(
+        platform, model, preference, count, radio=radio, face=radio or reaction
+    )
     repair = "请只调用一次 submit_turn，" if protocol == "tool" else "请回复 JSON，"
     if arcade:
         system, prompt = tactics.build_prompts(
             state, seat, choices=choices, protocol=protocol
         )
-        prompt += "\n称呼 " + " ".join(f"{s}={name}" for s, name in roster(actors).items())
+        if reaction:
+            prompt += "\n有炮弹贴近。"
+        action_prompt = prompt
+        if radio:
+            names = roster(actors)
+            others = " ".join(
+                f"{s}={name}" for s, name in names.items()
+                if s != seat and state["tanks"][s]["alive"]
+            )
+            field = "行号后加 |" if protocol == "text" else "填 radio"
+            prompt += f"\n对手 {others}。有话才{field}，只说一句临场反应，不报战术。"
         if protocol == "text":
             repair = f"请回复 1 至 {count} 的一个行号。"
         else:
@@ -375,6 +411,15 @@ def _decide_seat(
     for attempt in range(2):
         start = time.monotonic()
         if truncated or empty:
+            # Drop the invitation on a length retry, not a single menu row.
+            if truncated and arcade and (radio or reaction):
+                radio = False
+                if protocol == "text":
+                    preference = dict(preference, grammar="root ::= " + digit + "\n")
+                _, tool, request = turn_tool.submission(
+                    platform, model, preference, count, radio=False, face=False
+                )
+                messages = [messages[0], {"role": "user", "content": action_prompt}]
             reason = "被截断" if truncated else "为空"
             messages = messages + [{
                 "role": "user",
@@ -446,7 +491,9 @@ def _decide_seat(
                 messages = messages + turn_tool.feedback(text, calls, raw, repair)
             continue
 
-        if act["radio"]:
+        if not radio or len(act["radio"]) > turn_tool.RADIO_LIMIT:
+            act["radio"] = ""
+        elif act["radio"]:
             act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
         response = json.dumps(
             {**act, "raw": raw, "adjusted": False}, ensure_ascii=False

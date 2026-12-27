@@ -679,6 +679,7 @@ function prefetchFrames(mid, startTurn, count = 3) {
 function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
   needsDraw = true
   if (data !== activeFrame) {
+    if (manualFocus) closeCutIn()
     const speak = portraitDialogue(currentMatch(), data.activity || callRows, turn)
     for (const tank of Object.values(data.state.tanks)) {
       if (tank.radio) tank.radio = speak(tank.radio)
@@ -1029,22 +1030,25 @@ function triggerCutIn(seat) {
   const st = activeFrame?.state
   if (!st || !st.tanks[seat]) return
   const info = portraitInfoFor(seat, currentMatch(), statusData)
-  const last = latestCallFor(seat)
-  const line = portraitDialogue(currentMatch())(cleanThought(last?.thought, st.tanks[seat]?.plan || st.tanks[seat]?.radio || '战术推演中…'))
-  const quote = st.tanks[seat]?.radio ? `“${st.tanks[seat].radio}”` : ''
+  const list = document.getElementById('rail-list')
+  const card = list.children[st.seats.indexOf(seat)]
+  const line = portraitDialogue(currentMatch())(st.tanks[seat].plan || cleanThought(latestCallFor(seat)?.thought, '战术推演中…'))
+  const quote = card?.querySelector('.pilot-line em')?.textContent
   const el = document.getElementById('cutin-overlay')
   if (el) {
     el.style.setProperty('--cutin-color', info.color)
     el.innerHTML = `
       <div class="cutin-band">
-        ${info.src ? `<div class="cutin-art"><img src="${info.src}" alt="" /></div>` : ''}
+        ${card?.querySelector('canvas') ? `<div class="cutin-art"><canvas data-seat="${escHtml(seat)}" width="432" height="586" aria-hidden="true"></canvas></div>` : ''}
         <div class="cutin-text">
           <div class="cutin-top">${info.brand ? brandSvg(info.brand, 'cutin-logo') : ''}<b>${escHtml(info.title)}</b><span>${escHtml(info.label)}</span></div>
           <div class="cutin-line">${escHtml(line)}</div>
-          ${quote ? `<div class="cutin-quote">${escHtml(quote)}</div>` : ''}
+          ${quote ? `<div class="cutin-quote">“${escHtml(quote)}”</div>` : ''}
         </div>
       </div>`
     el.hidden = false
+    // Attach the second canvas to the running pose without restarting speech.
+    animateCommanders(list, st, currentMatch(), statusData, followLive, null, false)
     el.classList.remove('play')
     void el.offsetWidth
     el.classList.add('play')

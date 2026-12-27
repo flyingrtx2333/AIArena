@@ -9,7 +9,21 @@ from games.tank.engine import ACTIONS
 from games.tank.tactics import load_object
 
 
-def definition(count=None):
+RADIO_LIMIT = 15
+_ACTING = {
+    "radio": {
+        "type": "string", "maxLength": RADIO_LIMIT,
+        "description": "可省略。对对手说一句短话，不报战术、不自称名字",
+    },
+    "expression": {
+        "type": "string", "enum": list(expressions.NAMES),
+        "description": "可只做表情 " + expressions.MENU,
+    },
+    "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+}
+
+
+def definition(count=None, *, radio=True, face=True):
     if count is None:
         required = "action"
         fields = {
@@ -25,15 +39,11 @@ def definition(count=None):
                 "description": "菜单行号",
             }
         }
-    fields.update(
-        radio={"type": "string", "maxLength": 15, "description": "可选，一句公开台词，用称呼"},
-        expression={
-            "type": "string",
-            "enum": list(expressions.NAMES),
-            "description": "台词表情 " + expressions.MENU,
-        },
-        intensity={"type": "number", "minimum": 0, "maximum": 1},
-    )
+    if radio:
+        fields["radio"] = _ACTING["radio"]
+    if face:
+        fields["expression"] = _ACTING["expression"]
+        fields["intensity"] = _ACTING["intensity"]
     return {
         "type": "function",
         "function": {
@@ -49,10 +59,10 @@ def definition(count=None):
     }
 
 
-def submission(platform, model, preference, count):
+def submission(platform, model, preference, count, *, radio=True, face=True):
     if preference.get("grammar"):
         return "text", None, {}
-    tool = definition(count)
+    tool = definition(count, radio=radio, face=face)
     if platform == "openai" and model == "gpt-6-luna" and preference["mode"] != "off":
         # Luna rejects function tools with reasoning in Chat Completions.
         # Keep the requested effort and send the identical fields as structured text.
@@ -71,7 +81,9 @@ def submission(platform, model, preference, count):
 def _valid(args, tool):
     # Tool arguments can still arrive unconstrained, especially after a 400.
     schema = tool["function"]["parameters"]
-    fields = schema["properties"]
+    # Some gateways still emit optional fields from a prior, speaking turn.
+    # Check them against the full vocabulary, then gate only the public line.
+    fields = {**_ACTING, **schema["properties"]}
     if not args or args.keys() - fields.keys() or set(schema["required"]) - args.keys():
         return False
     for key, value in args.items():
@@ -82,9 +94,9 @@ def _valid(args, tool):
             type(value) not in (int, float) or not field["minimum"] <= value <= field["maximum"]
         ):
             return False
-        if field["type"] == "string" and (
-            not isinstance(value, str) or ("maxLength" in field and len(value) > field["maxLength"])
-        ):
+        if field["type"] == "string" and not isinstance(value, str):
+            return False
+        if key != "radio" and "maxLength" in field and len(value) > field["maxLength"]:
             return False
         if "enum" in field and value not in field["enum"]:
             return False

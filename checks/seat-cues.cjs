@@ -191,6 +191,46 @@ test('a slow-motion kill waits for the actual explosion on the board', () => {
   assert.ok(pose(shooter, 1390).irisFx[0] > .6)
 })
 
+test('tank faces survive a replay seek and a silent wait, without carrying into the next turn', () => {
+  const a = {alive:true, expression:'star', intensity:.75}
+  const state = {turn:4, seats:['A','B'], tanks:{A:a,B:{alive:true}}}
+  const silent = tankCue(state, 'A', 0)
+  assert.equal(silent.line.text, '')
+  assert.ok(pose(silent, 4700).irisFx[0] > .55)
+  const fast = tankCue(state, 'A', 0, {start:0, duration:340, replay:true})
+  assert.ok(pose(fast, 145).irisFx[0] > .65)
+  a.radio = '好险！'
+  const speaking = tankCue(state, 'A', 0)
+  assert.equal(speaking.line.expression, 'star')
+  assert.ok(pose(speaking, 4700).irisFx[0] > .55)
+  const seek = tankCue(state, 'A', null)
+  assert.equal(seek.start, null)
+  assert.ok(pose(seek, 0).irisFx[0] > .55)
+  state.tanks.A = {alive:true}
+  state.turn++
+  assert.equal(pose(tankCue(state, 'A', null), 0).irisFx[0], 0)
+})
+
+test('a settled tank result outlives pre-shot expressions, only after the explosion', () => {
+  const state = {
+    turn:50, seats:['A','B'], winner:'A', result:'A 胜出',
+    tanks:{A:{alive:true,radio:'来吧',expression:'fierce'}, B:{alive:false,radio:'接招',expression:'fierce'}},
+    events:[{type:'kill',owner:'A',seat:'B',tick:46}], motion:[[0,{A:[],B:[]}],[46,{A:[]}]],
+  }
+  const destructionTimes = new Map()
+  const motion = {start:0, duration:680, replay:true, destructionTimes}
+  const win = tankCue(state,'A',0,motion), loss = tankCue(state,'B',0,motion)
+  assert.equal(pose(win, 3200).irisFx[0], 0)
+  assert.equal(pose(loss, 3200).cheekFx[1], 0)
+  destructionTimes.set('B',3300)
+  assert.ok(pose(win, 8200).irisFx[0] > .8)
+  assert.ok(pose(loss, 8200).cheekFx[1] > .8)
+  assert.ok(pose(tankCue(state,'B',null), 0).cheekFx[1] > .8)
+  state.events[0].owner = 'B'
+  destructionTimes.clear()
+  assert.equal(pose(tankCue(state,'A',0,motion), 3200).irisFx[0], 0)
+})
+
 test('only a public Junqi quip and its target can trigger a spoken exchange', () => {
   const report = { text: '照原计划', quip: '嘿嘿', expression: 'wink', intensity: .6, to: 'B' }
   const state = { turn: 4, players: { A: { alive: true }, B: { alive: true }, C: { alive: true } },

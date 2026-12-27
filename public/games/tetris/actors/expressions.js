@@ -78,6 +78,7 @@ function direct(cue, { impact, time, spoken, variant, playful, lively, pose, exc
   }
   if (cue.greeting) return ['neutral', 0]
   if (outcome && impact > .2) {
+    if (cue.settled && impact >= 1.15) return cue.settled
     const age = impact - .2
     if (outcome === 'loss') return [lively ? 'cry' : playful ? 'pout' : 'sigh', beat(age, .24, .99, 1.67), age, 1.67]
     return [playful ? 'wink' : lively ? 'laugh' : 'star', beat(age, .17, .74, 1.36), age, 1.36]
@@ -121,6 +122,7 @@ function direct(cue, { impact, time, spoken, variant, playful, lively, pose, exc
     const amount = (.39 + .48 * style.lift) * Math.sqrt(reply.intensity ?? 1)
     return [response, amount * beat(age, Math.min(.2, span * .32), span * .69, span), age, span]
   }
+  if (cue.settled && !outcome && impact >= 1.1) return cue.settled
   if (cue.celebrate || (effect === 'attack' && power >= .87)) {
     return [cue.celebrate ? 'star' : playful && variant === 0 ? 'smug' : 'fierce', beat(impact, .1, .31, .71)]
   }
