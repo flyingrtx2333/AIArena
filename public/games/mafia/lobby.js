@@ -1,9 +1,8 @@
-import { describeModel, escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
+import { escHtml as esc } from '/shared/model-text.js'
+import { clearLineupUndo, openLineupPicker, seatModel } from '/shared/lineup.js'
 import { estimate, costLabel } from '/shared/pricing.js'
 import { randomLineup, roster } from './cast.js'
 import { icon } from './icons.js'
-import { portraitFor } from '/shared/portraits.js'
-import { avatarStyle } from '/shared/avatars.js'
 
 const byId = id => document.getElementById(id)
 const roll = () => 1 + Math.floor(Math.random() * 999999)
@@ -44,12 +43,6 @@ export function winReason(t) {
   if (!t.result) return ''
   return t.win_reason || ({ good:'全狼出局', wolf:'人数达标' })[t.winner_team] || ''
 }
-const describe = d => {
-  const source = { dashscope:'阿里云', tencent_tokenhub:'腾讯云', nvidia:'NVIDIA', volcengine_ark:'火山引擎' }
-  const name = { flyingrtx:'FlyingRTX', openai:'OpenAI', gemini:'Google AI Studio' }
-  return d.isLocal ? '本地模拟' :
-    [name[d.provider] || d.providerLabel, source[d.source] || d.source].filter(Boolean).join(' · ')
-}
 export function setup({ status, match, picker, manage, send }) {
   const modal = byId('new-modal'), body = byId('new-body'), start = byId('btn-start-match')
   const warn = byId('setup-error')
@@ -76,6 +69,7 @@ export function setup({ status, match, picker, manage, send }) {
 
   function render() {
     if (modal.hidden) return
+    clearLineupUndo()
     const nick = names()
     const keys = seats().map(s => draft[s])
     const local = keys.every(k => k === 'local')
@@ -90,13 +84,13 @@ export function setup({ status, match, picker, manage, send }) {
       <div class="board-summary">标准暗牌 · 屠边　<span>顺序发言 · 出局不翻牌</span></div>
       <div class="lineup"><b>参赛阵容</b><button data-preset="local">${icon('bolt')}全员本地</button>
         <button data-preset="random" ${options().length ? '' : 'disabled'}>${icon('shuffle')}随机模型</button></div>
-      <div class="assign" data-size="${count}">${seats().map(s => {
-        const k = draft[s], m = describeModel(k, status().models, status().profiles)
-        const art = portraitFor(k, m.model, slots.indexOf(s))
-        return `<button data-pick-seat="${s}" title="${esc(k)}" class="${valid(k) ? '' : 'invalid'}">
-          ${art ? '<div class="face" style="' + avatarStyle(art) + '"></div>' : icon('people')}
-          <span><b>${m.isLocal ? '' : modelLogoSvg(m.model)}${esc(nick[s])}</b><small>${valid(k) ? esc(m.isLocal ? describe(m) : shortModelName(m.model) + ' · ' + describe(m)) : '模型不可用'}</small></span>
-          ${icon('next')}</button>`
+      <div class="assign" data-size="${count}">${seats().map((s,i) => {
+        const k = draft[s], m = seatModel(k, status(), i)
+        return `<button data-pick-seat="${s}" title="${m.title}" aria-haspopup="dialog" class="${valid(k) ? '' : 'invalid'}">
+          ${m.face}
+          <span><b>${esc(nick[s])}</b>${k !== 'local' && valid(k) ? `<em>${m.effort}</em>` : ''}
+            <small>${!valid(k) ? '模型不可用' : k === 'local' ? '本地模拟' : m.name}</small></span>
+        </button>`
       }).join('')}</div>
       <div class="seed"><label>随机种子 <input id="nm-seed" type="number" min="1" max="2147483647" value="${seed}"></label>
       <button data-preset="seed" title="随机种子">${icon('shuffle')}</button>
@@ -122,17 +116,14 @@ export function setup({ status, match, picker, manage, send }) {
     const { count: n, preset, pickSeat: s } = btn.dataset
     if (n) count = Number(n)
     if (s) {
-      const set = (list, key) => {
-        for (const x of list) draft[x] = key
-        replaced = replaced.filter(x => !list.includes(x))
-        render()
-      }
-      const nick = names()
-      return picker.open({
-        title: '为' + nick[s] + '选择模型', current: draft[s], models: status().models, profiles: status().profiles,
+      const nick = names(), previous = replaced
+      return openLineupPicker({
+        picker, title: '为' + nick[s] + '选择模型', seat:s, seats:seats(), draft, status:status(), manage,
         assignments: modelSeats(draft, nick, s),
-        applyAllLabel: '全员使用当前模型',
-        onManage: manage, pick: k => set([s], k), pickAll: k => set(seats(), k),
+        render(changed) {
+          replaced = previous.filter(x => !changed.includes(x))
+          render()
+        },
       })
     }
     if (preset === 'manage') return manage()

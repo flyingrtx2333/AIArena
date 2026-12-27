@@ -69,8 +69,7 @@
   outline: 2px solid #80ccff;
   outline-offset: 2px;
 }
-.theater svg:not(.model-logo, h1 svg, .shape),
-.setup-pick-btn .local {
+.theater svg:not(.model-logo, h1 svg, .shape) {
   width: 18px;
   height: 18px;
   fill: none;
@@ -817,37 +816,6 @@ h1 svg {
   color: #ff918a;
   margin: 0 0 8px;
   font-size: 13px;
-}
-.setup-grid {
-  gap: 0;
-}
-.setup-seat {
-  background: transparent;
-  border-radius: 0;
-  border-width: 1px 0 0;
-  padding: 10px 0;
-}
-.setup-seat-tag {
-  white-space: nowrap;
-}
-.setup-pick-btn {
-  flex: 1;
-  max-width: 73%;
-  padding: 8px 12px;
-  min-height: 46px;
-  gap: 10px;
-  border-radius: 10px;
-}
-.setup-pick-meta {
-  flex: 1;
-  gap: 2px;
-}
-.setup-pick-meta strong {
-  font-size: 13px;
-}
-.setup-pick-meta small {
-  font-size: 11px;
-  font-family: inherit;
 }
 #rules-modal .ar-modal-body {
   line-height: 1.75;

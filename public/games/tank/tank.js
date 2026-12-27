@@ -1,4 +1,5 @@
 import { voice } from '../../shared/voice.js'
+import { clearLineupUndo, lineupRows, openLineupPicker } from '/shared/lineup.js'
 import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
@@ -21,7 +22,6 @@ import { portraitFor } from '/shared/portraits.js'
 import {
   createModelPicker,
   createProvidersModal,
-  describeModel,
   escHtml,
   modelLogoSvg,
   shortModelName,
@@ -863,6 +863,8 @@ function openNewModal() {
 }
 
 function renderNewModal() {
+  clearLineupUndo()
+  const seats = ['A', 'B', 'C', 'D'].slice(0, draftCount)
   const body = document.getElementById('new-body')
   const rules = statusData.new_match_rules
   const pace = rules?.accelerate_after
@@ -878,30 +880,7 @@ function renderNewModal() {
     <div style="font-size:12px;line-height:1.7;margin:10px 0 14px">
       ${rules ? `${pace} · ` : ''}<span style="white-space:nowrap">${rules ? `最多反弹 ${Number(rules.max_bounces)} 次 · ` : ''}一击淘汰</span>
     </div>
-    <div class="setup-grid">
-      ${['A', 'B', 'C', 'D'].slice(0, draftCount)
-        .map((s) => {
-          const k = draftSeats[s] || 'local'
-          const lbl = k === 'local' ? '本地启发式引擎' : statusData.models[k] || k
-          const info = describeModel(k, statusData.models, statusData.profiles)
-          return `
-            <div class="setup-seat">
-              <div class="setup-seat-tag">
-                <i class="setup-dot" style="background:${SEAT_COLORS[s]}"></i>
-                ${s} 号坦克
-              </div>
-              <button class="ar-btn setup-pick-btn" data-pick-seat="${s}" title="${escHtml(lbl)}">
-                ${info.icon}
-                <span class="setup-pick-meta">
-                  <strong>${escHtml(info.model)}</strong>
-                  <small>${escHtml(info.source ? `${info.providerLabel} · ${info.source}` : info.providerLabel)}</small>
-                </span>
-                <span class="setup-pick-caret" aria-hidden="true">▾</span>
-              </button>
-            </div>`
-        })
-        .join('')}
-    </div>
+    <div class="setup-grid">${lineupRows(seats, draftSeats, statusData, SEAT_COLORS)}</div>
   `
   const count = body.querySelector('#nm-count')
   count.value = String(draftCount)
@@ -912,27 +891,15 @@ function renderNewModal() {
   body.querySelector('#nm-seed').onchange = (e) => {
     draftSeed = Number(e.target.value) || 8842
   }
-  body.querySelectorAll('[data-pick-seat]').forEach((btn) => {
-    btn.onclick = () => {
-      const s = btn.dataset.pickSeat
-      modelPicker.open({
-        title: `为 ${s} 号坦克选择模型`,
-        models: statusData.models,
-        profiles: statusData.profiles,
-        current: draftSeats[s],
-        onManage: statusData.spectator ? null : () => providerModal.open(statusData.profiles),
-        applyAllLabel: '应用到全部坦克',
-        pickAll: (key) => {
-          ;['A', 'B', 'C', 'D'].forEach((seat) => (draftSeats[seat] = key))
-          renderNewModal()
-        },
-        pick: (key) => {
-          draftSeats[s] = key
-          renderNewModal()
-        },
-      })
-    }
-  })
+  body.querySelector('.setup-grid').onclick = (event) => {
+    const seat = event.target.closest('[data-pick-seat]')?.dataset.pickSeat
+    if (!seat) return
+    openLineupPicker({
+      picker: modelPicker, title: `为 ${seat} 号坦克选择模型`,
+      seat, seats, draft: draftSeats, status: statusData, render: renderNewModal,
+      manage: statusData.spectator ? null : () => providerModal.open(statusData.profiles),
+    })
+  }
 }
 
 function renderThoughtHistory(seat) {

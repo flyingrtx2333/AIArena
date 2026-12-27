@@ -89,6 +89,7 @@
 !/checks/
 !/checks/test_*.py
 !/checks/providers.cjs
+!/checks/lineup.cjs
 !/checks/hub.cjs
 !/checks/loading.cjs
 !/checks/owner.cjs

@@ -1,5 +1,6 @@
 import { escHtml, shortModelName, upstreamSource } from './model-text.js'
 import { confirmRemoveProvider } from './dialog.js'
+import { t } from './locale.js'
 import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
 import { reasoningNote } from './thinking.js'
 import { routingControls, limitButton, editLimits } from './router-settings.js'
@@ -759,6 +760,7 @@ const searchKey = value => value.toLowerCase().replace(/[\s._:/-]/g, '')
 
 function pickerChoices(models, profiles, current, localName) {
   const choices = new Map()
+  const counts = new Map()
   const keys = Object.keys(models).filter(key => key !== 'local')
   if (localName) keys.unshift('local')
   for (const key of keys) {
@@ -769,7 +771,9 @@ function pickerChoices(models, profiles, current, localName) {
     const label = local ? '本地' : brand === 'mimo' ? '小米 MiMo' : BRAND_META[brand]?.label || '其他'
     const id = local ? key : 'model:' + name
     if (!choices.has(id)) {
-      choices.set(id, {key, name, brand, label, provider, model, keys:[], search:searchKey([label, brand, name].join(' '))})
+      const caption = local ? t(name) : name.split('/').pop() || name
+      counts.set(caption, (counts.get(caption) || 0) + 1)
+      choices.set(id, {key, name, caption, brand, label, provider, model, keys:[], search:searchKey([label, brand, name].join(' '))})
     }
     const item = choices.get(id)
     item.keys.push(key)
@@ -777,22 +781,23 @@ function pickerChoices(models, profiles, current, localName) {
     // enabled order, independent of client sorting and the search term.
     if (key === current) Object.assign(item, {key, provider, model})
   }
+  // Keep the namespace visible when two distinct choices share a short ID.
+  for (const item of choices.values()) if (counts.get(item.caption) > 1) item.caption = item.name
   return [...choices.values()]
 }
 
 export function createModelPicker(rootId = 'shared-model-picker') {
   let root = document.getElementById(rootId)
   if (!root) {
-    root = document.createElement('div')
+    root = document.createElement('dialog')
     root.id = rootId
     root.className = 'ar-modal'
     root.hidden = true
-    root.setAttribute('role', 'dialog')
-    root.setAttribute('aria-modal', 'true')
     document.body.appendChild(root)
   }
+  root.classList.add('mp-overlay')
 
-  let onPick, onPickAll, seatActions, onManage, items, selectedKey, assignments, routerQuotes, trigger
+  let onPick, onPickAll, seatActions, onManage, items, selectedKey, assignments, routerQuotes, restoreFocus
 
   function option(x) {
     const active = x.key === selectedKey
@@ -803,10 +808,10 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
         data-mp="pick" data-key="${escHtml(x.key)}" aria-pressed="${active}">
       <span class="mp-m-main">
-        ${modelCaption(x.provider, x.name, 'mp-m-name', x.key, priceId)}
+        ${modelCaption(x.provider, x.caption, 'mp-m-name', x.key, priceId)}
         ${active && !seats.some(s => s.current) ? check : ''}
       </span>
-      ${seats.length ? `<span class="mp-seats">${seats.map(({ position, name, current }) =>
+      ${seats.length ? `<span class="mp-seats">${seats.map(({ position, name = '', current }) =>
         `<span class="mp-seat"${current ? ' aria-current="true"' : ''}>
           ${current ? check : ''}<b>${escHtml(position)}</b> ${escHtml(name)}
         </span>`
@@ -845,6 +850,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       const target = visible.length === 1 ? visible[0] : visible.find(item => item.key === selectedKey)
       applyAll.disabled = !target
       applyAll.dataset.choice = target?.key || ''
+      applyAll.textContent = target ? applyAll.dataset.label + ' · ' + target.caption : applyAll.dataset.label
     }
     box.scrollTop = 0
     if (visible.some(x => hasCloudPricing(x.provider))) {
@@ -862,10 +868,12 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     pick,
     pickAll = null,
     applyAllLabel = '应用到全部席位',
+    returnFocus = null,
     onManage: nextManage = null,
     seatActions: actions = [],
   }) {
-    trigger = document.activeElement
+    const trigger = document.activeElement
+    restoreFocus = returnFocus || (() => trigger)
     onPick = pick
     onPickAll = pickAll
     seatActions = actions
@@ -894,38 +902,58 @@ export function createModelPicker(rootId = 'shared-model-picker') {
         </div>
         ${onManage || onPickAll ? `<div class="mp-foot">
           ${onManage ? '<button type="button" class="mp-link" data-mp="manage">模型设置 ›</button>' : ''}
-          ${onPickAll ? `<button type="button" class="ar-btn" data-mp="applyAll">${escHtml(applyAllLabel)}</button>` : ''}
+          ${onPickAll ? `<button type="button" class="ar-btn" data-mp="applyAll" data-label="${escHtml(t(applyAllLabel))}"></button>` : ''}
         </div>` : ''}
       </div>`
     const input = root.querySelector('.mp-search')
-    input.oninput = () => renderList(input.value)
-    const pricingReady = renderList()
-    root.hidden = false
     const list = root.querySelector('.mp-list')
-    list.style.height = list.scrollHeight + 'px'
-    pricingReady?.then(() => {
-      if (root.hidden || input.value || !list.isConnected) return
+    let interacted = false
+    const stopPositioning = () => { interacted = true }
+    input.oninput = () => { stopPositioning(); renderList(input.value) }
+    for (const type of ['pointerdown', 'wheel', 'keydown']) {
+      list.closest('.mp-card').addEventListener(type, stopPositioning, { once:true, passive:true })
+    }
+    const pricingReady = renderList()
+    const selected = root.querySelector('.mp-m-btn.active')
+    const initial = matchMedia('(pointer:fine)').matches ? input : selected || root.querySelector('[data-mp=close]')
+    initial.autofocus = true
+    root.hidden = false
+    root.showModal()
+    // Reserve the initial list height while filtering. Prices can change row
+    // heights after opening, but must never pull a browsing user back.
+    function position() {
+      if (interacted || !list.isConnected || !root.open) return
       list.style.height = ''
       list.style.height = list.scrollHeight + 'px'
-    })
-    const selected = root.querySelector('.mp-m-btn.active')
-    selected?.scrollIntoView({block:'nearest'})
-    if (matchMedia('(pointer:fine)').matches) input.focus({preventScroll:true})
-    else selected?.focus({preventScroll:true})
+      selected?.scrollIntoView({block:'center'})
+    }
+    position()
+    pricingReady?.then(position)
   }
 
   function close() {
     if (root.hidden) return
+    root.close()
     root.hidden = true
-    trigger?.focus?.({preventScroll:true})
+    restoreFocus()?.focus({preventScroll:true})
   }
 
+  root.addEventListener('cancel', e => { e.preventDefault(); close() })
   root.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !e.isComposing) {
+    e.stopPropagation()
+    if (e.isComposing) return
+    if (e.key === 'Tab') {
+      const controls = root.querySelectorAll('button:enabled:not([inert] *), input:enabled')
+      const first = controls[0], last = controls[controls.length - 1]
+      if (e.target === (e.shiftKey ? first : last)) {
+        e.preventDefault()
+        const next = e.shiftKey ? last : first
+        next.focus()
+      }
+    } else if (e.key === 'Escape') {
       e.preventDefault()
-      e.stopPropagation()
       close()
-    } else if (e.target.matches('.mp-search') && !e.isComposing) {
+    } else if (e.target.matches('.mp-search')) {
       if (e.key === 'ArrowDown') root.querySelector('.mp-m-btn')?.focus()
       if (e.key === 'Enter' && root.querySelectorAll('.mp-m-btn').length === 1) {
         e.preventDefault()
@@ -933,6 +961,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       }
     }
   })
+  root.addEventListener('keyup', e => e.stopPropagation())
   root.addEventListener('click', async e => {
     if (e.target === root) return close()
     const btn = e.target.closest('[data-mp]')
@@ -948,11 +977,17 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       }
       return
     }
+    if (btn.dataset.mp === 'applyAll') {
+      if (!btn.disabled && btn.dataset.choice) {
+        onPickAll(btn.dataset.choice)
+        close()
+      }
+      return
+    }
     close()
     switch (btn.dataset.mp) {
       case 'seat': return seatActions[Number(btn.dataset.index)]?.run()
       case 'manage': return onManage?.()
-      case 'applyAll': return onPickAll?.(btn.dataset.choice)
     }
   })
 

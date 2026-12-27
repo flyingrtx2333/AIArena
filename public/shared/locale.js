@@ -160,6 +160,8 @@ const labels = [
   [/^最多反弹 (\d+) 次 · 一击淘汰$/, 'Up to $1 bounces · One hit to eliminate'],
   [/^([A-D]) 号坦克( · .+)?$/, 'Tank $1$2'],
   [/^为 ([A-D]) 号坦克选择模型$/, 'Select model for tank $1'],
+  [/^为 ([A-D]) 号席位选择模型$/, 'Select model for seat $1'],
+  [/^为(\S+)选择模型$/, (_, name) => 'Select model for ' + t(name)],
   [/^切换 ([A-D]) 号坦克模型$/, 'Change model for tank $1'],
   [/^([A-H]) · (听澜|明焰|霁月|星遥)$/, (_, seat, name) => seat + ' · ' + t(name)],
   [/^([A-H]) · 本地 · (\d+) 分$/, '$1 · Local · $2 pts'],

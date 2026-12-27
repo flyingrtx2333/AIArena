@@ -6,7 +6,8 @@ import { roomPlayers } from '/shared/room-players.js'
 import { roster } from '/shared/model-names.js'
 import { english, localPath } from '/shared/locale.js'
 import { actorName, createCast, identity, portraitCanvas } from './cast.js'
-import { createInsights, effortText } from './insights.js'
+import { createInsights } from './insights.js'
+import { clearLineupUndo, openLineupPicker, seatModel } from '/shared/lineup.js'
 import { createTactics } from './tactics.js'
 import { createPhases } from './phases.js'
 import { createSound } from './sound.js'
@@ -1140,11 +1141,13 @@ function switchModel(s) {
   })
 }
 function picks() {
+  clearLineupUndo()
   $('picks').innerHTML = seats
     .map((s) => {
       const id = identity(s, choices[s], status.models[choices[s]])
       const avatar = portraitCanvas(id, 128)
-      return `<button data-pick="${s}" data-side="${s}">${avatar}<strong>${phaseName(s)}</strong><span class="pick-model">${esc(modelName(choices[s]))}<small>${esc(effortText(choices[s], status.profiles))}</small></span></button>`
+      const model = seatModel(choices[s], status)
+      return `<button data-pick="${s}" data-side="${s}" title="${model.title}" aria-haspopup="dialog">${avatar}<strong>${phaseName(s)}</strong><span class="pick-model">${model.name}<small>${model.effort}</small></span></button>`
     })
     .join('')
   stage.preview($('picks'))
@@ -1169,21 +1172,10 @@ $('btn-new').onclick = () =>
 $('picks').onclick = (e) => {
   const s = e.target.closest('[data-pick]')?.dataset.pick
   if (!s) return
-  picker.open({
-    title: '选择' + phaseName(s) + '模型',
-    current: choices[s],
-    models: status.models,
-    profiles: status.profiles,
-    onManage: () => providers.open(status.profiles),
-    pick: (k) => {
-      choices[s] = k
-      picks()
-    },
-    pickAll: (k) => {
-      for (const s of seats) choices[s] = k
-      picks()
-    },
-    applyAllLabel: '应用到全部四席',
+  openLineupPicker({
+    picker, title: '选择' + phaseName(s) + '模型', seat: s, seats, draft: choices, status, render: picks,
+    assignments: seats.map(id => ({key: choices[id], position: phaseName(id), current: s === id})),
+    manage: () => providers.open(status.profiles),
   })
 }
 $('btn-providers').onclick = () => providers.open(status.profiles)

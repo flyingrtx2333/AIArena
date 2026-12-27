@@ -1072,6 +1072,8 @@
   "输出上限": "Output limit",
   "强度": "Effort",
   "自动": "Auto",
+  "最低": "Minimal",
+  "最高": "Max",
   "低": "Low",
   "中": "Medium",
   "高": "High",

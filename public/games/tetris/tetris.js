@@ -1,4 +1,5 @@
 import { voice } from '../../shared/voice.js'
+import { clearLineupUndo, lineupRows, openLineupPicker } from '/shared/lineup.js'
 import { showError } from '/shared/dialog.js'
 import { thinkingBadge } from '/shared/thinking.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
@@ -15,7 +16,6 @@ import { brandSvg, matchModelBrand } from '/logos.js'
 import {
   createModelPicker,
   createProvidersModal,
-  describeModel,
   escHtml,
   providerIconSvg,
   shortModelName,
@@ -994,6 +994,7 @@ function openNewModal() {
 }
 
 function renderNewModal() {
+  clearLineupUndo()
   const seats = ['A', 'B', 'C', 'D'].slice(0, draftCount)
   const body = document.getElementById('new-body')
   body.innerHTML = `
@@ -1007,29 +1008,7 @@ function renderNewModal() {
       <label for="nm-seed">种子</label>
       <input class="ar-input" id="nm-seed" type="number" value="${draftSeed}" />
     </div>
-    <div class="setup-grid">
-      ${seats
-        .map((s) => {
-          const k = draftSeats[s] || 'local'
-          const lbl = k === 'local' ? '本地启发式引擎' : statusData.models[k] || k
-          const info = describeModel(k, statusData.models, statusData.profiles)
-          return `
-            <div class="setup-seat">
-              <div class="setup-seat-tag">
-                <span class="seat-id" style="--seat-color:${SEAT_COLORS[s]}">${s}</span> 选手
-              </div>
-              <button class="ar-btn setup-pick-btn" data-pick-seat="${s}" title="${escHtml(lbl)}">
-                ${info.isLocal ? '<svg class="local" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3M10 10h4v4h-4z"/></svg>' : info.icon}
-                <span class="setup-pick-meta">
-                  <strong>${escHtml(info.model)}</strong>
-                  ${info.isLocal ? '' : `<small>${escHtml(info.source ? `${info.providerLabel} · ${info.source}` : info.providerLabel)}</small>`}
-                </span>
-                <span class="setup-pick-caret" aria-hidden="true">▾</span>
-              </button>
-            </div>`
-        })
-        .join('')}
-    </div>
+    <div class="setup-grid">${lineupRows(seats, draftSeats, statusData, SEAT_COLORS)}</div>
   `
   body.querySelector('#nm-count').onchange = (e) => {
     draftCount = Number(e.target.value)
@@ -1038,27 +1017,15 @@ function renderNewModal() {
   body.querySelector('#nm-seed').onchange = (e) => {
     draftSeed = Number(e.target.value) || 202601
   }
-  body.querySelectorAll('[data-pick-seat]').forEach((btn) => {
-    btn.onclick = () => {
-      const s = btn.dataset.pickSeat
-      modelPicker.open({
-        title: `为 ${s} 号席位选择模型`,
-        models: statusData.models,
-        profiles: statusData.profiles,
-        current: draftSeats[s],
-        onManage: statusData.spectator ? null : () => providerModal.open(statusData.profiles),
-        applyAllLabel: '应用到全部席位',
-        pickAll: (key) => {
-          ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((seat) => (draftSeats[seat] = key))
-          renderNewModal()
-        },
-        pick: (key) => {
-          draftSeats[s] = key
-          renderNewModal()
-        },
-      })
-    }
-  })
+  body.querySelector('.setup-grid').onclick = (event) => {
+    const seat = event.target.closest('[data-pick-seat]')?.dataset.pickSeat
+    if (!seat) return
+    openLineupPicker({
+      picker: modelPicker, title: `为 ${seat} 号席位选择模型`,
+      seat, seats, draft: draftSeats, status: statusData, render: renderNewModal,
+      manage: statusData.spectator ? null : () => providerModal.open(statusData.profiles),
+    })
+  }
 }
 
 async function openThoughtHistory(seat) {
