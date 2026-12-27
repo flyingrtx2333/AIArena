@@ -20,7 +20,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import assets, gallery, rooms, usage_audit
+from games import assets, delivery, gallery, rooms, usage_audit
 from games import pages as arena_pages
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
@@ -39,6 +39,7 @@ from world import IDS, RULESET
 PORT = int(os.environ.get("ORBIT_PORT", "8770"))
 HOST = f"127.0.0.1:{PORT}"
 PUBLIC = ROOT / "public"
+bundles = None
 ARENAS = {
     "tetris": tetris_runner,
     "tank": tank_runner,
@@ -400,6 +401,23 @@ def viewer_calls(rows, role):
 
 
 _public_history = {}
+_lobby_stats = gallery.LobbyStats()
+
+
+def active_cast(game):
+    """Best-effort hint for a public game. Never wait for the engine or query rooms."""
+    manager = ARENAS[game].manager
+    if not manager.lock.acquire(blocking=False):
+        return ()
+    try:
+        mid = manager.active_id()
+        if mid:
+            return tuple(manager.match_info(mid)["config"]["models"].values())
+    except (KeyError, ValueError):
+        pass
+    finally:
+        manager.lock.release()
+    return ()
 
 
 def page_matches(game, **filters):
@@ -470,6 +488,18 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
+        if raw_path.startswith("/_assets/"):
+            data = bundles.lookup(raw_path) if bundles else None
+            if data is None:
+                return self.send({}, 404)
+            tag = f'"{raw_path.rsplit("/", 1)[-1]}"'
+            fresh = any(v.strip().removeprefix("W/") in ("*", tag)
+                        for v in self.headers.get("If-None-Match", "").split(","))
+            return self.send(
+                b"" if fresh else data, 304 if fresh else 200,
+                "text/css" if raw_path.endswith(".css") else "text/javascript",
+                cache="public, max-age=31536000, immutable", etag=tag,
+            )
         if raw_path.startswith("/api/avatars/") and raw_path.endswith(".png"):
             picture = self.server.players.owner_picture(raw_path[len("/api/avatars/"):-4])
             if not picture:
@@ -508,30 +538,22 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"error": "无效分页参数"}, 400)
             return self.send(data)
         if name == "api/hub/summary":
-            with lock:
-                so_matches = archive.listing()
-                so_tokens = archive.token_totals()
-                so_live = {
-                    "running": status["running"],
-                    "busy": status["busy"],
-                    "matches": len(so_matches),
-                    "latest": next((m["latest"] for m in so_matches if m["id"] == archive.active_id()), 0),
-                }
-            archives = {"starorbit": so_matches}
-            live = {"starorbit": so_live, "strike": {"coach": role == "owner"}}
-            tokens = {"starorbit": so_tokens}
-            for game, module in ARENAS.items():
-                data = module.manager.status_payload(include_models=False)
-                matches = archives[game] = data["matches"]
-                live[game] = {
-                    "running": data["running"],
-                    "busy": data["busy"],
-                    "matches": len(matches),
-                    "latest": next((m["latest"] for m in matches if m["id"] == data["id"]), 0),
-                }
-                tokens[game] = games.sqlite_token_totals(module._db_path())
+            archives, tokens = {}, {}
+            live = {"strike": {"coach": role == "owner"}}
+            sources = {"starorbit": archive, **{game: module.manager for game, module in ARENAS.items()}}
+            for game, source in sources.items():
+                with lock if source is archive else source.lock:
+                    data = status if source is archive else source.status
+                    archives[game], tokens[game] = _lobby_stats.read(game, source.db)
+                    mid = source.active_id()
+                    live[game] = {
+                        "running": data["running"],
+                        "busy": data["busy"],
+                        "matches": len(archives[game]),
+                        "latest": next((m["latest"] for m in archives[game] if m["id"] == mid), 0),
+                    }
             board = games.global_leaderboard(
-                so_matches, archives["tetris"], archives["tank"], MODELS,
+                archives["starorbit"], archives["tetris"], archives["tank"], MODELS,
                 mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
                 tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
                 tiandao_matches=archives["tiandao"],
@@ -712,10 +734,14 @@ class HTTP(BaseHTTPRequestHandler):
                     return rows + gallery.recent_matches({game: records}, limit=None)
 
                 return self.send(
-                    arena_pages.render(*page, url.query, personal_matches),
+                    arena_pages.render(*page, url.query, personal_matches, delivery=bundles),
                     mime="text/html; charset=utf-8", cache="private, no-store",
                 )
-            return self.send(arena_pages.render(*page, url.query, page_matches), mime="text/html; charset=utf-8")
+            return self.send(
+                arena_pages.render(*page, url.query, page_matches, delivery=bundles,
+                                   active=active_cast, save_data=self.headers.get("Save-Data") == "on"),
+                mime="text/html; charset=utf-8",
+            )
         if path.suffix == ".mp4":
             return gallery.stream_movie(self, raw_path, asset=path)
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
@@ -876,6 +902,8 @@ if __name__ == "__main__":
     account = owner.Account()
     host = os.getenv("ORBIT_PUBLIC_HOST", "")
     edge_port = os.getenv("ORBIT_EDGE_PORT")
+    if os.getenv("ORBIT_PACK", "1" if edge_port else "0") == "1":
+        bundles = delivery.Bundles()
     access = owner.Access(account, PORT, "" if edge_port else host)
     server = ArenaServer(("127.0.0.1", PORT), access)
     # Scope sessions to their listener, revoke both on credential changes.

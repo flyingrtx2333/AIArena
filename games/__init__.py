@@ -171,17 +171,22 @@ def _extract_simple_winners(match):
 
 def sqlite_token_totals(db_path, in_col="input_tokens", out_col="output_tokens"):
     """Read cumulative input+output tokens per model from a game SQLite DB (read-only)."""
+    def totals(conn):
+        rows = conn.execute(
+            f"SELECT model, SUM(COALESCE({in_col},0)+COALESCE({out_col},0)) FROM calls "
+            "WHERE model IS NOT NULL AND model != '' GROUP BY model"
+        )
+        return {m: int(total) for m, total in rows if total}
+
+    if isinstance(db_path, sqlite3.Connection):
+        return totals(db_path)
     path = Path(db_path)
     if not path.is_file():
         return {}
     try:
         conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         try:
-            rows = conn.execute(
-                f"SELECT model, SUM(COALESCE({in_col},0)+COALESCE({out_col},0)) FROM calls "
-                "WHERE model IS NOT NULL AND model != '' GROUP BY model"
-            ).fetchall()
-            return {m: int(total) for m, total in rows if total}
+            return totals(conn)
         finally:
             conn.close()
     except sqlite3.Error:

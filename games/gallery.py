@@ -5,6 +5,8 @@ import os
 import re
 from pathlib import Path
 
+from games import sqlite_token_totals
+
 ROOT = Path(__file__).resolve().parents[1]
 HIGHLIGHTS = ROOT / "runs/highlights"
 CATALOG = ROOT / "public/highlights/catalog.json"
@@ -67,6 +69,36 @@ def asset_path(path):
         if path == f"/highlights/{film['id']}.webp":
             return ASSETS / film["cover"]
     return None
+
+
+class LobbyStats:
+    """One snapshot per game. Call under its lock, before adding any viewer data."""
+
+    def __init__(self):
+        self.snapshots = {}
+
+    def read(self, game, db):
+        version = (id(db), db.total_changes, db.execute("PRAGMA data_version").fetchone()[0])
+        cached = self.snapshots.get(game)
+        if cached and cached[0] == version and not db.in_transaction:
+            return cached[1]
+
+        # No frames, transcripts, per-seat usage reports or account data on this path.
+        orbit = game == "starorbit"
+        winner = "NULL" if orbit else "winner"
+        rows = db.execute(
+            f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
+            "json_extract(config, '$.demo') FROM matches ORDER BY id DESC"
+        )
+        matches = [
+            dict(id=mid, created=created, latest=latest, result=json.loads(result) if orbit else result,
+                 winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo))
+            for mid, created, latest, result, won, models, demo in rows
+        ]
+        totals = sqlite_token_totals(db, "input", "output") if orbit else sqlite_token_totals(db)
+        if not db.in_transaction:
+            self.snapshots[game] = (version, (matches, totals))
+        return matches, totals
 
 
 def recent_matches(archives, limit=12):

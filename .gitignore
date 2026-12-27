@@ -122,6 +122,10 @@
 !/docs/screenshots/*.webp
 !/requirements-mlx.txt
 !/tools/
+!/tools/web/
+!/tools/web/*.cjs
+!/tools/web/package*.json
+/tools/web/node_modules/
 !/tools/tycoon-pawns.cjs
 !/tools/tetris-reel/
 !/tools/tetris-reel/*.py

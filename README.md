@@ -203,7 +203,8 @@ python3 server.py
 - 站长头像固定裁剪为 160 × 160 的 RGBA 像素，Base64 编码后连同资料约 133 KiB。在 Nginx 中仅为 `location = /api/member/owner-profile` 设置 `client_max_body_size 140k;`，沿用现有转发、鉴权头与限速，其他接口保留 8 KiB 上限。上线时用未登录请求向该路径 POST 约 134 KiB 的 JSON，应收到应用的 403，若收到 413 请检查反向代理的请求体上限。
 - 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理或格斗教练接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
 - 公网和本地共用 Mac mini 上的 `public/` 前端与游戏服务。公网经 HTTPS 和 FRP 转发，同域名提供页面、接口、素材和视频。[发布集锦](tools/tetris-reel/README.md#发布到精彩集锦)后刷新首页即可，媒体文件存放在 `runs/highlights/preview/`。离线预览前两期可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定视频，线上服务请留空。
-- 页面只预加载当前入口依赖的模块。静态脚本、样式和角色配置的缓存期为 30 秒，图片、音效为 1 小时，到期可用 ETag 校验。原服务器的 Nginx 按请求缓存带有 `X-Arena-Asset: 1` 标记的公开文件，容量上限 96 MiB。页面、接口、自定义头像、集锦和私人房间数据都不进入这层缓存。无需单独构建或同步前端。
+- 首次部署可运行 `npm ci --prefix tools/web`。配置了 `ORBIT_EDGE_PORT` 时，启动服务会从 `public/` 在内存中合并脚本和样式，按内容生成地址并缓存一年。源码改动后，页面请求会触发后台刷新，保留上一版供已打开的页面使用。未安装打包依赖时自动使用源文件。可用 `ORBIT_PACK=1` 在本地测试，或用 `ORBIT_PACK=0` 关闭。
+- 原始脚本、样式和角色配置缓存 30 秒，图片、音效缓存 1 小时，到期可用 ETag 校验。原服务器的 Nginx 为公开静态资源单独限流（每 IP 每秒 100 次，突发 260 次），只缓存带有 `X-Arena-Asset: 1` 标记的公开文件，容量上限 96 MiB。页面、接口、自定义头像、集锦和私人房间数据都不进入这层缓存。
 - 账号、房间和战报的小头像位于 `public/games/tetris/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/games/tetris/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
 
 ## 星海博弈 · 本地推理与进阶说明

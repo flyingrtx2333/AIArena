@@ -247,9 +247,8 @@ def _translate(m):
     return m.group().replace(value.strip(), escape(EN[key]))
 
 
-def render(lang, route, query, fetch):
-    """Localize trusted static templates before adding any match-derived text."""
-    english = lang == "en"
+def shell(route):
+    """Trusted markup only. Keep the asset list independent of viewer and match."""
     template = (ROOT / PAGES[route]).read_text(encoding="utf-8")
     if "<!--navigation-->" in template:
         header, dialogs = (ROOT / "shared/navigation.html").read_text(encoding="utf-8").split("<!--dialogs-->")
@@ -261,6 +260,22 @@ def render(lang, route, query, fetch):
             '<link rel="stylesheet" href="/shared/navigation.css">'
             '<link rel="stylesheet" href="/shared/account.css">',
         )
+    return template.replace(
+        "</head>",
+        '<link rel="stylesheet" href="/shared/locale.css">\n<!--hints-->'
+        '<script type="module" src="/shared/locale.js"></script>\n</head>',
+    )
+
+
+def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=False):
+    """Localize trusted static templates before adding any match-derived text."""
+    english = lang == "en"
+    packed = delivery.prepare(route) if delivery else None
+    if packed:
+        template, hints = packed
+    else:
+        template = shell(route)
+        hints = assets.preload_modules(template)
     params = parse_qs(query, keep_blank_values=True)
     match = None
     if route.startswith("/games/") and "replay" in params and route != "/games/strike":
@@ -303,18 +318,26 @@ def render(lang, route, query, fetch):
     if english:
         head += f'<link id="arena-copy" rel="preload" as="fetch" href="{EN_URL}" crossorigin>'
     template = re.sub(r"<title>.*?</title>", lambda _: head, template, count=1)
-    hints = assets.preload_modules(template)
     if route in ("/games/tetris", "/games/tank", "/games/mafia", "/games/junqi") and not (
         {"room", "play"} & params.keys()
     ):
         # Only the initial request of the current game. It remains private and no-store.
         hints += f'<link rel="preload" as="fetch" crossorigin href="/api{route}/status">'
-    template = template.replace(
-        "</head>",
-        '<link rel="stylesheet" href="/shared/locale.css">\n'
-        f'{hints}'
-        '<script type="module" src="/shared/locale.js"></script>\n</head>',
-    )
+        if route != "/games/junqi" and not save_data:
+            players = ()
+            if match:
+                # Deep links choose their own cursor in replay.js. Keep the cursor out of HTML.
+                if "turn" not in params:
+                    hints += (f'<link rel="preload" as="fetch" crossorigin '
+                              f'href="/api{route}/frame?id={match["id"]}&amp;turn=0">')
+                players = match["players"]
+            elif active and route != "/games/mafia" and not {"match", "replay", "demo", "new"}.intersection(params):
+                players = active(route.split("/")[-1])
+            # A full council's textures would compete with its stage and core scripts.
+            # Larger casts start via warmPortraits as soon as the status arrives.
+            if len(players) <= 2 and params.get("portraits", [""])[0] != "3d":
+                hints += assets.portrait_hints(players)
+    template = template.replace("<!--hints-->", hints)
     template = template.replace(
         "<!--locale-->", _switch(lang, _match_path(route, match))
     )

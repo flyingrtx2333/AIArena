@@ -23,7 +23,11 @@ export function ritual() {
   const canvas = document.getElementById('spell')
   const g = canvas.getContext('2d')
   const atlas = new Image()
-  atlas.src = new URL('./sigils.webp', import.meta.url).href
+  function warm() {
+    if (!atlas.src) atlas.src = new URL('./sigils.webp', import.meta.url).href
+  }
+  // A paused seek may paint only once while the full-resolution sheet loads.
+  atlas.onload = () => { if (current) paint(current, progress) }
   const quiet = matchMedia('(prefers-reduced-motion:reduce)')
   let positions, current, color, light, sprite, progress
   function measure() {
@@ -276,6 +280,7 @@ export function ritual() {
   }
 
   function paint(action,p) {
+    warm()
     if (!current) { canvas.hidden = false; measure() }
     if (action !== current) {
       ;[color,light,sprite] = styles[action.kind]
@@ -326,6 +331,7 @@ export function ritual() {
     canvas.style.opacity = alpha
   }
   return {
+    warm,
     paint,
     clear() {
       current = null

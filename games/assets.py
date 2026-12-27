@@ -5,6 +5,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from games import model_names
+
 
 ROOT = Path(__file__).resolve().parents[1] / "public"
 CODE = {".js", ".css", ".vert", ".frag"}
@@ -61,9 +63,36 @@ def preload_modules(template):
     if "/shared/model-names.js" in scanned:
         links.append('<link rel="modulepreload" as="json" href="/shared/model-names.json">')
     if "/games/tetris/actors/renderer.js" in scanned:
-        links.extend(
-            f'<link rel="preload" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)" '
-            f'href="/games/tetris/actors/{name}">'
-            for name in ("cast.json", "actor.vert", "actor.frag")
-        )
+        links.append(actor_hints())
     return "".join(links)
+
+
+def actor_hints():
+    return "".join(
+        f'<link rel="preload" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)" '
+        f'href="/games/tetris/actors/{name}">'
+        for name in ("cast.json", "actor.vert", "actor.frag")
+    )
+
+
+_PORTRAITS = {
+    "蓝色大肥鱼": "deepseek", "混元": "hunyuan", "混元四": "hunyuan", "千问": "qwen",
+    "智谱": "zhipu", "GPT": "openai", "Gemma": "gemini", "豆包": "doubao",
+    "Nemotron": "nvidia", "Llama": "meta", "阶跃": "stepfun", "百川": "baichuan",
+    "零一": "yi", "Claude": "claude", "Gemini": "gemini", "Kimi": "kimi",
+    "Grok": "grok", "MiniMax": "minimax", "Mistral": "mistral", "Cohere": "cohere",
+}
+
+
+def portrait_hints(players):
+    """Only emit known image names, never a model ID or a user-supplied path."""
+    selected = {}
+    for key, local in zip(players, model_names.CAST["portraits"]):
+        name = local if not key or key == "local" else _PORTRAITS.get(model_names.family(key))
+        if name:
+            selected[name] = None
+    return "".join(
+        f'<link rel="preload" as="image" fetchpriority="low" media="(prefers-reduced-motion: no-preference)" '
+        f'href="/games/tetris/actors/{name}.webp">'
+        for name in selected
+    )

@@ -1,0 +1,132 @@
+"""Request scope, cache isolation and relative URL preservation for public assets."""
+import re
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from games import assets, delivery, gallery, pages
+
+
+class Summary(unittest.TestCase):
+    def test_refresh_only_changed_games(self):
+        stats = gallery.LobbyStats()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = tmp + "/game.db"
+            first, other = sqlite3.connect(path), sqlite3.connect(path)
+            try:
+                first.executescript("""
+                    CREATE TABLE matches(id, created, latest, result, winner, config);
+                    CREATE TABLE calls(model, input_tokens, output_tokens);
+                    INSERT INTO matches VALUES(1, 42, 3, 'won', 'A',
+                        '{"models":{"A":"model"},"private":"hidden"}');
+                    INSERT INTO calls VALUES('model', 6, 2);
+                """)
+                def read():
+                    return stats.read("tetris", first)
+
+                rows, totals = read()
+                self.assertEqual(totals, {"model": 8})
+                self.assertNotIn("private", rows[0]["config"])
+                self.assertIs(read()[0], rows)
+                first.execute("UPDATE matches SET latest=4")
+                first.commit()
+                self.assertEqual(read()[0][0]["latest"], 4)
+                other.execute("INSERT INTO calls VALUES('model', 3, NULL)")
+                other.commit()
+                self.assertEqual(read()[1], {"model": 11})
+                first.execute("DELETE FROM matches")
+                self.assertFalse(read()[0])
+                first.rollback()
+                self.assertEqual(len(read()[0]), 1)
+            finally:
+                first.close()
+                other.close()
+
+
+class Hints(unittest.TestCase):
+    def render(self, query="", **options):
+        def fetch(game, **filters):
+            return [dict(game=game, id=7, created=42, turns=11,
+                         players=["gpt-6-luna", "gemini-3.5-flash-lite"])]
+
+        return pages.render("zh-CN", "/games/tetris", query, fetch, **options).decode()
+
+    def test_replay(self):
+        html = self.render("match=7&replay")
+        self.assertEqual(html.count("frame?id=7&amp;turn=0"), 1)
+        self.assertNotIn("frame?id=", self.render("match=7&replay&turn=123"))
+        for name in ("openai", "gemini"):
+            self.assertEqual(html.count(f'/actors/{name}.webp'), 1)
+        self.assertNotIn("/actors/openai.webp", self.render("match=7&replay&portraits=3d"))
+
+    def test_public_only(self):
+        def active(game):
+            self.assertEqual(game, "tetris")
+            return ["local", "gpt-6"]
+
+        html = self.render(active=active)
+        self.assertNotIn("danger", assets.portrait_hints(['../../danger"']))
+        self.assertEqual(assets.portrait_hints(["gpt-6", "gpt-6"]).count("/actors/openai.webp"), 1)
+        self.assertNotIn("/actors/openai.webp", self.render(active=lambda game: ["gpt-6"] * 8))
+        self.assertEqual(html.count("/actors/openai.webp"), 1)
+        self.assertIn("/actors/deepseek.webp", html)
+        for query in ("room=1", "play", "match=123&match=4&replay", "replay&match=-1"):
+            page = self.render(query, active=active)
+            self.assertNotIn("/actors/openai.webp", page)
+            self.assertNotIn("frame?id=", page)
+        self.assertNotIn("/actors/openai.webp", self.render(active=active, save_data=True))
+
+    def test_no_node(self):
+        with patch("games.delivery.build", side_effect=FileNotFoundError):
+            bundle = delivery.Bundles()
+        html = self.render(delivery=bundle)
+        self.assertNotIn("/_assets/", html)
+        self.assertIn("/games/tetris/tetris.js", html)
+
+    def test_failed_refresh_keeps_last_good_assets(self):
+        initial = delivery.Build({"/first.js": b"first"}, {"page": ("ok", "")}, {})
+        latest = delivery.Build({"/second.js": b"second"}, {"page": ("new", "")}, {})
+        with patch("games.delivery.build", side_effect=[initial, ValueError(), latest]):
+            bundle = delivery.Bundles()
+            bundle.refresh()
+            self.assertEqual(bundle.prepare("page"), ("ok", ""))
+            bundle.refresh()
+        self.assertEqual(bundle.lookup("/first.js"), b"first")
+        self.assertEqual(bundle.lookup("/second.js"), b"second")
+
+
+@unittest.skipUnless((delivery.PACK.parent / "node_modules/esbuild").is_dir(), "npm ci --prefix tools/web")
+class Packed(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.bundle = delivery.Bundles()
+
+    def test_public_entries(self):
+        for route in pages.PAGES:
+            result = self.bundle.prepare(route)
+            if route == "/games/strike":
+                self.assertIsNone(result)
+                continue
+            html, hints = result
+            self.assertEqual(html.count('rel="stylesheet"'), 1)
+            urls = re.findall(r'(?:src|href)="(/_assets/[^"]+)"', html + hints)
+            self.assertGreater(len(urls), 2)
+            for url in urls:
+                self.assertRegex(url, r"^/_assets/(app|part)-[A-Z0-9]+\.(css|js)$")
+                self.assertTrue(self.bundle.lookup(url))
+        self.assertIsNone(self.bundle.lookup("/_assets/../games/strike/game.js"))
+        self.assertIsNone(self.bundle.lookup("/_assets/private.json"))
+
+    def test_media_and_lazy_imports(self):
+        html, hints = self.bundle.prepare("/games/mafia")
+        self.assertNotIn("sigils.webp", html)
+        self.assertIn("actor.frag", hints)
+        css = self.bundle.lookup(delivery.STYLE.findall(html)[0])
+        self.assertIn(b"/games/mafia/hall.webp", css)
+        lobby = "".join(self.bundle.prepare("/"))
+        scripts = b"".join(self.bundle.lookup(url) for url in re.findall(r'(/_assets/[^"]+\.js)"', lobby))
+        self.assertNotIn(b"/games/strike/game.js", scripts)
+        self.assertNotIn(b"actor.frag", scripts)
+        self.assertIn(b"/hub-boards.js", scripts)
+        self.assertNotIn("three.module.min.js", lobby)

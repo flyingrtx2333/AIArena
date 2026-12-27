@@ -18,6 +18,11 @@ const $ = id => document.getElementById(id)
 const api = '/api/games/mafia/'
 const sound = councilSound(icon)
 const fx = ritual()
+for (const id of ['btn-play','btn-step','btn-prev']) {
+  for (const event of ['pointerenter','pointerdown','focus']) {
+    $(id).addEventListener(event, fx.warm, { once:true })
+  }
+}
 const usage = createUsageModal({ game:'mafia', seatColors:colors })
 const picker = createModelPicker()
 const provider = createProvidersModal({
@@ -172,6 +177,7 @@ function present(snapshot, mode, paused = false) {
   clearTimeout(replayTimer)
   replayTimer = null
   line = null
+  fx.warm()
   const clock = playback(steps, {
     // Live discussion may already be arriving while night is on screen.
     rate:() => currentSpeed() * (mode === 'live' && state.phase === 'night' ? 1.6 : 1),
@@ -214,6 +220,7 @@ async function refresh() {
     const res = await request('status')
     if (version !== token) return
     const next = viewing(res)
+    if (next.running || next.busy || (replayId != null && !replayPaused)) fx.warm()
     for (const item of next.matches) item.names = roster(item.config.models)
     const m = next.matches.find(x => x.id === next.id)
     if (!m) throw new Error('没有可用的对局')
@@ -432,5 +439,8 @@ document.addEventListener('keydown', e => {
   const id = { ' ':'btn-play',ArrowLeft:'btn-prev',ArrowRight:'btn-step' }[e.key]
   if (id && !e.repeat) { e.preventDefault(); $(id).click() }
 })
-if (room.requested && replayId === null) room.open()
+if (room.requested && replayId === null) {
+  fx.warm()
+  room.open()
+}
 else refresh()
