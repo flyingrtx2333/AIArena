@@ -4,7 +4,7 @@ import json
 import zlib
 
 from games import model_names
-from games.mafia import engine, player, room as council
+from games.mafia import engine, identity, player, room as council
 
 
 def initialize(db):
@@ -123,7 +123,8 @@ def frame(db, participant, mid, turn):
     # Use the live room's role, wolf chat and secret action visibility rules.
     view = council.view(state, me, replay=True)
     display = model_names.seat_text(info["names"])
-    view["log"] = [dict(r, text=display(r["text"])) for r in view["log"]]
+    humans = {s for s, p in info["roomSeats"].items() if p["human"]}
+    view["log"] = identity.display_log(view["log"], info["names"], humans)
     view.update(seats=state["seats"], result=display(view["result"]), win_reason=view["reason"],
                 lineup=engine.public_lineup(p["role"] for p in players.values()),
                 last_speeches=[dict(r, suspect=r["target"]) for r in view["log"]

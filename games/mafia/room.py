@@ -8,7 +8,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import connections
 
-from games.mafia import ai, forum, player, recovery
+from games.mafia import ai, forum, identity, player, recovery
 from games.mafia import engine as e
 
 title = "暗影议会 · 狼人杀"
@@ -332,6 +332,8 @@ def batch(state, tasks, models, available, decide, *, current, acting=None):
     """Share the same routing, private snapshot and retry policy in both modes."""
     routes, delays = recovery.plan(state, tasks, models, available)
     snapshot = copy.deepcopy(state)
+    if "_cast" not in snapshot:
+        snapshot["_cast"] = identity.cast(state["seats"], models)
 
     def request(task):
         key = routes[task[0]]
@@ -377,8 +379,11 @@ def bot(state, task, models, *, can_retry=None):
         choices = prompt(state, task)["choices"]
         if len(choices) == 1:
             return {"target": next(iter(choices))}, None
+    view = extra.get("view", state)
+    if view is not state and "_cast" in state:
+        view = dict(view, _cast=state["_cast"])
     move, row = ai._call_model(
-        extra.get("view", state), seat, models[seat], kind, models, extra=extra,
+        view, seat, models[seat], kind, models, extra=extra,
         can_retry=can_retry, repair_invalid=True,
     )
     return move, row

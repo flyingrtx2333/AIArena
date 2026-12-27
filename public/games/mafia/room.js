@@ -125,19 +125,30 @@ function heading({ state: st, me, seats }) {
   return `<div class="my-role">${portrait(seats[me])}<div><h2 class="${p.team}">${esc(seats[me].name)} · ${p.role_name}</h2><small>${note}</small></div></div>`
 }
 
+function named(row, me) {
+  return row?.type === 'speech' && row.seat !== me &&
+    (row.mentions?.includes(me) || row.reply_to === me || row.target === me)
+}
+
 function feed(r) {
   return r.state.log
     .map((row) => {
-      const tag = row.interrupt ? '插话' : row.resume ? '续言' : row.type === 'whisper' ? '狼队密议' : row.reply_to ? '回应' : row.secret ? (row.type === 'wolf_chat' ? '狼队' : '私密') : ''
-      return `<div class="entry ${row.secret ? 'secret' : ''} ${row.type}">
+      const personal = named(row, r.me)
+      const action = row.interrupt ? '插话' : row.resume ? '续言' : row.type === 'whisper' ? '狼队密议' : row.secret ? (row.type === 'wolf_chat' ? '狼队' : '私密') : ''
+      const reply = row.reply_to && r.seats[row.reply_to]
+        ? '回应' + (row.reply_to === r.me ? '你' : ' ' + r.seats[row.reply_to].name)
+        : personal ? '提到你' : ''
+      const tag = [action, reply].filter(Boolean).join(' · ')
+      return `<div class="entry ${row.secret ? 'secret' : ''} ${personal ? 'mentioned' : ''} ${row.type}">
       ${row.seat ? portrait(r.seats[row.seat]) : ''}
-      <div>${row.seat ? `<strong>${playerName(r.seats[row.seat])}</strong>` : ''}${tag ? `<em>${tag}</em>` : ''}
+      <div>${row.seat ? `<strong>${playerName(r.seats[row.seat])}</strong>` : ''}${tag ? `<em>${esc(tag)}</em>` : ''}
       ${esc(row.text)}</div></div>`
     })
     .join('')
 }
 
-function waiting({ state: st, seats, thinking, recovering }) {
+function waiting({ state: st, seats, thinking, recovering, requested }) {
+  if (requested) return '已申请接话'
   if (recovering) return '正在重新连接，已保留行动'
   if (thinking) return seats[thinking].name + ' 正在思考'
   if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
@@ -154,6 +165,65 @@ function choice(key, label, player) {
 export function councilPlayers(people) {
   return Object.fromEntries(Object.entries(people).map(([s,p]) =>
     [s, {...p, photo:p.human ? customAvatarUrl(p.avatar) : ''}]))
+}
+
+// Insert only a nickname. The server resolves names in all free text,
+// including pasted speech, and only an explicit action selects a target.
+function mentionPicker(form, r) {
+  const input = form.elements.text
+  const toggle = form.querySelector('.mention-toggle')
+  const list = form.querySelector('.mention-choices')
+  const submit = form.querySelector('.gold')
+  const others = Object.entries(r.seats).filter(([s]) => s !== r.me)
+  const updateLabel = () => {
+    if (r.state.phase === 'day_speech') submit.textContent = input.value.trim() || input.required ? '发言' : '过麦'
+  }
+  let start, end
+  function close() {
+    list.hidden = true
+    toggle.setAttribute('aria-expanded','false')
+  }
+  function open(begin, finish, term = '') {
+    start = begin
+    end = finish
+    const matches = others.filter(([,p]) => p.name.toLowerCase().includes(term.toLowerCase()))
+    if (!matches.length) return close()
+    const feed = $('feed-list')
+    const pinned = feed.scrollTop + feed.clientHeight >= feed.scrollHeight - 45
+    list.innerHTML = matches.map(([s,p]) =>
+      `<button type="button" data-mention="${s}" translate="no">${portrait(p)}${esc(p.name)}</button>`
+    ).join('')
+    list.hidden = false
+    toggle.setAttribute('aria-expanded','true')
+    if (pinned) feed.scrollTop = feed.scrollHeight
+  }
+  toggle.onclick = () => list.hidden ? open(input.selectionStart, input.selectionEnd) : close()
+  input.oninput = () => {
+    updateLabel()
+    const match = input.value.slice(0,input.selectionStart).match(/[@＠]([^@＠\s，。！？,!?]*)$/u)
+    if (match) open(match.index, input.selectionStart, match[1])
+    else close()
+  }
+  input.onclick = close
+  form.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); close(); input.focus() }
+  })
+  list.onclick = e => {
+    const item = e.target.closest('[data-mention]')
+    if (!item) return
+    const insert = '@' + r.seats[item.dataset.mention].name + ' '
+    if (input.value.length - end + start + insert.length > input.maxLength) {
+      input.setCustomValidity('字数不足，请先缩短发言')
+      input.reportValidity()
+      input.setCustomValidity('')
+      return
+    }
+    input.setRangeText(insert, start, end, 'end')
+    close()
+    updateLabel()
+    input.focus()
+  }
+  updateLabel()
 }
 
 function matchPanel(r) {
@@ -200,8 +270,11 @@ function matchPanel(r) {
   } else if (!prompt) {
     $('room-actions').innerHTML = `<div class="waiting" role="status">${esc(waiting(r))}</div>`
   } else if (prompt.listenMs != null) {
-    $('room-actions').innerHTML = '<form id="move" class="listen-window">' +
-      '<button value="skip">继续旁听</button><button class="gold" value="bid">申请接话</button></form>'
+    const last = st.log.at(-1)
+    const called = named(last, r.me)
+    $('room-actions').innerHTML = `<form id="move" class="listen-window">
+      ${called ? `<h3 role="status">${esc(r.seats[last.seat].name)} 提到了你</h3>` : ''}
+      <button value="skip">继续旁听</button><button class="gold" value="bid">${called ? '我要回应' : '申请接话'}</button></form>`
     const form = $('move')
     const remaining = Math.max(0, prompt.listenMs - (performance.now() - r.receivedAt))
     form.style.setProperty('--window', remaining + 'ms')
@@ -209,7 +282,10 @@ function matchPanel(r) {
       if (form.isConnected) form.replaceWith('正在旁听')
     }, remaining)
   } else {
+    // An unrelated poll (e.g. a profile photo refresh) must not erase a draft.
+    if ($('move')?.dataset.ticket === prompt.ticket && prompt.ticket) return
     const choices = Object.entries(prompt.choices)
+    const canMention = prompt.text && (st.phase === 'day_speech' || prompt.limit === 260)
     $('room-actions').innerHTML = `<form id="move">
       <h3>${esc(prompt.title)}</h3>
       ${prompt.hint ? `<small>${esc(prompt.hint)}</small>` : ''}
@@ -220,14 +296,23 @@ function matchPanel(r) {
               .join('')}</div>`
           : ''
       }
+      ${canMention ? `<div class="mention-choices" id="mention-choices" hidden></div>
+        <button type="button" class="mention-toggle" aria-label="点名玩家" aria-controls="mention-choices" aria-expanded="false">@</button>` : ''}
       ${
         prompt.text
           ? `<input type="text" name="text" placeholder="${esc(prompt.text)}" aria-label="${esc(prompt.text)}"
         autocomplete="off" maxlength="${prompt.limit}" ${prompt.required ? 'required' : ''}>`
           : ''
       }
-      <button class="gold">${prompt.required ? '发言' : '确认行动'}</button>
+      <button class="gold" type="submit">${prompt.required ? '发言' : '确认行动'}</button>
     </form>`
+    const form = $('move')
+    form.dataset.ticket = prompt.ticket
+    if (canMention) {
+      const done = form.querySelector('input[value="done"]')
+      if (done) done.checked = true
+      mentionPicker(form, r)
+    }
   }
 }
 

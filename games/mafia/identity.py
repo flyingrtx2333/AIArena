@@ -1,0 +1,168 @@
+"""Public seat identities. A player's name never comes from a retry route."""
+import json
+import re
+import unicodedata
+from collections import defaultdict
+from functools import lru_cache
+
+from games import model_names
+
+# Nicknames are assigned by the same roster as the table. Alternative forms
+# belong to a model family only when that family has a single possible seat.
+ALIASES = {
+    "蓝色大肥鱼": ("DeepSeek", "Deep Seek", "Deep-Seek", "DS", "深度求索", "大肥鱼", "肥鱼", "蓝鱼"),
+    "GPT": ("ChatGPT", "Chat GPT", "OpenAI", "小G"),
+    "Gemini": ("双子座", "双子", "谷歌", "Google", "杰米尼"),
+    "混元四": ("混元", "混元4", "HY", "HY4", "HY4.1", "Hunyuan", "腾讯混元"),
+    "混元": ("Hunyuan", "HY", "腾讯混元"),
+    "智谱": ("GLM", "ChatGLM", "Zhipu", "智谱清言"),
+    "千问": ("Qwen", "通义千问", "通义"),
+    "豆包": ("Doubao", "豆包助手"),
+    "Kimi": ("Moonshot", "月之暗面"),
+    "Claude": ("Anthropic", "克劳德"),
+    "Grok": ("xAI", "格罗克"),
+    "MiniMax": ("海螺",),
+}
+
+
+def fold(value):
+    return unicodedata.normalize("NFKC", value).strip().casefold()
+
+
+def cast(seats, models, humans=None):
+    humans = humans or {}
+    bots = {s: models.get(s, "local") for s in seats if s not in humans}
+    names = model_names.roster(bots, reserved=humans.values())
+    names.update(humans)
+    names = {s: names[s] for s in seats}
+    candidates = defaultdict(list)
+    for s, key in bots.items():
+        if key and key != "local":
+            base = model_names.family(key)
+            for label in (base, *ALIASES.get(base, ())):
+                candidates[label].append(s)
+    exact = {fold(n) for n in names.values()}
+    aliases = {k: v[0] for k, v in candidates.items() if len(v) == 1 and fold(k) not in exact}
+    return {"names": names, "aliases": aliases}
+
+
+def describe(state, seat):
+    table = state.get("_cast") or cast(state["seats"], {})
+    return json.dumps({"座位昵称": table["names"], "你": seat, "别称": table["aliases"]},
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+@lru_cache(maxsize=128)
+def _index(names, aliases):
+    # Never let a short alias steal part of a longer nickname, or an ASCII
+    # acronym match inside a word. Seat letters in action fields are canonical.
+    lookup = {fold(name): s for name, s in aliases}
+    for s, name in names:
+        lookup[fold(name)] = s
+    for i, (s, _) in enumerate(names):
+        for label in (s.lower(), str(i+1), model_names.CAST["numbers"][i]):
+            lookup[label + "号"] = s
+            lookup[label + "号位"] = s
+        lookup.setdefault(s.lower(), s)
+
+    def term(key):
+        if key[0] in "一二三四五六七八九十" and "号" in key:
+            left = r"(?<![一二三四五六七八九十])"
+        else:
+            left = r"(?<![a-z0-9_])" if key[0].isascii() and key[0].isalnum() else ""
+        right = r"(?![a-z0-9_])" if key[-1].isascii() and key[-1].isalnum() else ""
+        return left + re.escape(key) + right
+
+    pattern = "|".join(term(k) for k in sorted(lookup, key=len, reverse=True))
+    return lookup, re.compile(pattern)
+
+
+def index(table):
+    return _index(tuple(table["names"].items()), tuple(table["aliases"].items()))
+
+
+def resolve(table, value):
+    if not isinstance(value, str):
+        return ""
+    key = fold(value).removeprefix("@").strip()
+    if key.upper() in table["names"]:
+        return key.upper()
+    if key.isascii() and key.isdigit():
+        key += "号"
+    return index(table)[0].get(key, "")
+
+
+def annotate(state, row):
+    """Keep verbatim text and the ordered references. No inference of intent."""
+    table = state.get("_cast")
+    if not table or not row.get("text"):
+        return
+    lookup, pattern = index(table)
+    refs = {m[0]: lookup[m[0]] for m in pattern.finditer(fold(row["text"]))}
+    if refs:
+        row["refs"] = refs
+        row["mentions"] = list(dict.fromkeys(refs.values()))
+
+
+def addressed(row, seat):
+    return seat in row.get("mentions", ()) or seat in (row.get("reply_to"), row.get("target"))
+
+
+def compact_text(row):
+    """A separate seat-letter copy for the offline rules-based memory parser."""
+    refs = row.get("refs")
+    if not refs:
+        return row["text"]
+    _, pattern = _index((), tuple(refs.items()))
+    return pattern.sub(lambda m: refs[m[0]], fold(row["text"])).replace("@", "")
+
+
+@lru_cache(maxsize=128)
+def _double_labels(names, aliases):
+    # Models sometimes echo both identifiers, e.g. A小舟 or F号（双子座）.
+    # Only collapse pairs naming the same player, never ordinary repetitions.
+    labels = defaultdict(list)
+    for name, seat in aliases:
+        labels[seat].append(name)
+    pairs = []
+    for seat, name in names:
+        words = sorted([name, *labels[seat]], key=len, reverse=True)
+        nickname = "(?:" + "|".join(re.escape(w) for w in words) + ")"
+        pairs.append(rf"(?P<{seat}>{seat}\s*(?:号位?)?\s*(?:[（(]{nickname}[）)]|{nickname}(?![a-z0-9_])))")
+    return re.compile(r"(?<![a-z0-9_])(?:" + "|".join(pairs) + ")", re.IGNORECASE)
+
+
+def normalize(table, data):
+    """Resolve model-authored fields before the normal role/legality checks."""
+    if not isinstance(data, dict):
+        return data
+    result = dict(data)
+    for field in ("speech", "reason", "note", "farewell"):
+        if isinstance(data.get(field), str):
+            pattern = _double_labels(tuple(table["names"].items()), tuple(table["aliases"].items()))
+            result[field] = pattern.sub(lambda m: table["names"][m.lastgroup], data[field])
+    for field in ("target", "reply_to", "suspect", "look_at", "vote"):
+        value = data.get(field)
+        if isinstance(value, str) and fold(value) not in ("pass", "abstain", "弃票"):
+            result[field] = resolve(table, value) or value
+    if isinstance(data.get("vote"), dict) and "target" in data["vote"]:
+        vote = data["vote"]
+        result["vote"] = {**vote, "target": resolve(table, vote["target"]) or vote["target"]}
+    if isinstance(data.get("beats"), list):
+        result["beats"] = [
+            {**b, "look_at": resolve(table, b["look_at"])} if isinstance(b, dict) and "look_at" in b else b
+            for b in data["beats"][:3]
+        ]
+    if isinstance(data.get("mind"), dict):
+        mind = result["mind"] = dict(data["mind"])
+        for field in ("beliefs", "relations"):
+            if isinstance(mind.get(field), dict):
+                mind[field] = {s: v for k, v in mind[field].items() if (s := resolve(table, k))}
+    return result
+
+
+def display_log(rows, names, humans):
+    """A human's own words stay verbatim on the table and in the replay."""
+    expand = model_names.seat_text(names)
+    return [dict(r) if r.get("seat") in humans and r["type"] in ("speech", "whisper", "farewell")
+            else dict(r, text=expand(r["text"])) for r in rows]

@@ -250,6 +250,7 @@ class MafiaManager:
             frame["state"].pop("pending_dawn", None)
             notebooks = player.archive(frame["state"])
             frame["state"].pop("_agency", None)
+            frame["state"].pop("_cast", None)
             if notebooks:
                 frame["state"]["notebooks"] = notebooks
             return view_frame(frame, self.match_info(mid)["config"]["models"])
@@ -453,6 +454,8 @@ class MafiaManager:
         with self.lock:
             row = self.db.execute("SELECT value FROM meta WHERE key=?", (f"work:{mid}",)).fetchone()
         work = json.loads(row[0]) if row else {"state": cur, "answers": {}, "events": []}
+        # A deliberate model change updates public table names on resumed work.
+        work["state"]["_cast"] = cur["_cast"]
         room.reopen(work["state"], work["answers"])
         render = speaker_text(models)
 

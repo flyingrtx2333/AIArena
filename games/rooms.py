@@ -111,12 +111,23 @@ def _lobby(room):
     _unready(room)
 
 
+def _bind_council(room, state):
+    if "_cast" not in state:
+        humans = {s: p["name"] for s, p in room["members"].items()}
+        state["_cast"] = council.identity.cast(state["seats"], _desk(room), humans)
+        # Upgrade earlier speech once, including an unfinished listening window.
+        for row in state["log"]:
+            if row["type"] in ("speech", "whisper", "farewell"):
+                council.identity.annotate(state, row)
+
+
 def _enable_council(room, state):
-    if not room.get("models") or state.get("_agency") or state.get("duel") or state["result"]:
+    if not room.get("models"):
         return
-    council.forum.enable(state, _desk(room))
-    if state.get("_agency"):
-        state["_agency"]["humans"] = list(room["members"])
+    _bind_council(room, state)
+    if state.get("_agency") or state.get("duel") or state["result"]:
+        return
+    council.forum.enable(state, _desk(room), room["members"])
 
 
 def _settle(room):
@@ -135,14 +146,21 @@ def _settle(room):
             room["phase"] = "finished"
         elif game is council and any(t[1] == "listen" and t[0] in room["members"] for t in _tasks(room).values()):
             # Listening is optional. A human's actual speech, vote or role action never expires.
-            room["listen_until"] = time.time() + 6
+            called = state["log"][-1]
+            personal = called["type"] == "speech" and any(
+                s != called["seat"] and council.identity.addressed(called, s) for s in room["members"]
+            )
+            room["listen_until"] = time.time() + (9 if personal else 6)
 
 
 def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
     game = GAMES[room["game"]]
     models = _desk(room)
     names = {s: m["name"] for s, m in room["members"].items()}
-    names.update(model_names.roster(models, reserved=names.values()))
+    if game is council and room.get("state") and "_cast" in room["state"]:
+        names = room["state"]["_cast"]["names"]
+    else:
+        names.update(model_names.roster(models, reserved=names.values()))
     # A room host is not necessarily the site owner. Keep guest capabilities
     # out of account lookup and resolve the badges before comparing poll stamps.
     accounts = {
@@ -209,9 +227,14 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
         # their compact identifiers, including when two models are identical.
         display = model_names.seat_text(names)
         state = data["state"] = game.view(room["state"], seat)
-        state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
+        if game is council:
+            state["log"] = council.identity.display_log(state["log"], names, room["members"])
+        else:
+            state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
         state["result"] = display(state["result"])
         if not room["paused"]:
+            if game is council and room["answers"].get(seat, {}).get("request"):
+                data["requested"] = True
             if game is council and room["state"].get("_agency", room["state"]).get("retry"):
                 data["recovering"] = True
             if game is council and thinking and thinking == (room["ticket"], state["speaker"]):
@@ -306,7 +329,12 @@ class Rooms:
             "SELECT data FROM rooms WHERE id=? AND updated >= ?",
             (rid, time.time() - TTL),
         ).fetchone()
-        return json.loads(row[0]) if row else None
+        if not row:
+            return None
+        room = json.loads(row[0])
+        if room["game"] == "mafia" and room["phase"] == "playing":
+            _bind_council(room, room["state"])
+        return room
 
     def _save(self, room, *, discard=False):
         with self.db:

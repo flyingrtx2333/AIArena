@@ -1,10 +1,15 @@
 """Turn-taking for model tables. Selection depends on seats and bids only."""
-from games.mafia import ai, engine as e, player
+from games.mafia import ai, engine as e, identity, player
 
 
-def enable(state, models):
+def enable(state, models, members=None):
+    if members is None or "_cast" not in state:
+        humans = {s: p["name"] for s, p in (members or {}).items()}
+        state["_cast"] = identity.cast(state["seats"], models, humans)
     if any("|" in key for key in models.values()):
-        state.setdefault("_agency", {"minds": {}, "history": {}})
+        brain = state.setdefault("_agency", {"minds": {}, "history": {}})
+        if members is not None:
+            brain["humans"] = list(members)
         state["autonomous"] = True
 
 
@@ -21,7 +26,7 @@ def floor(state):
 
 def next_speaker(state):
     f = floor(state)
-    if f["remaining"] and f["queue"] and not f.get("yield_base"):
+    if (f["remaining"] or f.get("priority")) and f["queue"] and not f.get("yield_base"):
         return f["queue"][0]
     return (f["base"][0], "base") if f["base"] else ("", "")
 
@@ -39,6 +44,19 @@ def postpone(state, seat, kind):
             f["yield_base"] = True
 
 
+def _called(brain, event, seat):
+    humans = brain.get("humans", ())
+    return (event["type"] == "speech" and (event["seat"] in humans or seat in humans)
+            and identity.addressed(event, seat))
+
+
+def _can_bid(brain, event, f, seat):
+    # A late question can open one additional reply per seat on this floor.
+    # It never creates a bid, bypasses an election or takes away a base turn.
+    return bool(f and seat in f["audience"] and (f["remaining"] or
+                (seat not in f.get("extra", ()) and _called(brain, event, seat))))
+
+
 def pending(state, answers):
     brain = state["_agency"]
     if brain.get("hear"):
@@ -48,12 +66,13 @@ def pending(state, answers):
         for s in e.alive_seats(state):
             if (event["type"] == "speech" and s == event["seat"]) or s in answers:
                 continue
-            direct = s in (event.get("target"), event.get("reply_to"), event.get("look_at"))
+            direct = identity.addressed(event, s) or s == event.get("look_at")
             listen = brain["minds"].get(s, {}).get("listen", "all")
             if (event["type"] == "speech" and s not in brain.get("due", {})
+                    and not _called(brain, event, s)
                     and (listen == "turn" or (listen == "direct" and not direct))):
                 continue
-            can_bid = bool(f and f["remaining"] and s in f["audience"])
+            can_bid = _can_bid(brain, event, f, s)
             if s in brain.get("humans", []) and not can_bid:
                 continue
             tasks[s] = (s, "listen", {"can_bid": can_bid})
@@ -64,7 +83,7 @@ def pending(state, answers):
             return {}
         # Catch up in parallel with the next speaker. Never run two decisions
         # against the same player's notebook at once.
-        jobs = {s: (s, "listen", {"can_bid": bool(bid and floor(state)["remaining"]), "catchup": True})
+        jobs = {s: (s, "listen", {"can_bid": bid and _can_bid(brain, state["log"][-1], floor(state), s), "catchup": True})
                 for s, bid in brain.get("due", {}).items() if s not in brain.get("caught", {})}
         if seat in brain.get("caught", {}):
             return {}
@@ -76,7 +95,7 @@ def pending(state, answers):
         if len(pack) > 1 and not brain.get("agreed"):
             current = brain.get("round", 1)
             return {s: (s, "whisper", {"round": current, "captain": pack[-1]})
-                    for s in pack if s not in answers}
+                    for s in brain.get("private_replies", pack) if s not in answers}
     return None
 
 
@@ -118,11 +137,18 @@ def _hear(state, answers, *, finish=True):
     queued = {s for s, _ in queue}
     order = f["audience"]
     pivot = order.index(event["seat"]) + 1 if event["seat"] in order else state["day"] % len(order)
+    priority = [s for s in f.get("priority", []) if s in queued]
     for s in order[pivot:] + order[:pivot]:
-        if s not in queued and answers.get(s, {}).get("request") and f["remaining"]:
+        if not answers.get(s, {}).get("request") or not _can_bid(brain, event, f, s):
+            continue
+        if _called(brain, event, s) and s not in priority:
+            priority.append(s)
+        if s not in queued:
             queue.append([s, "interrupt"])
-    # Rotate among equal bids, prefer players with fewer previous extra turns.
-    f["queue"] = sorted(queue, key=lambda q: (q[0] != f.get("grant"), f["used"].get(q[0], 0), q[1] == "resume"))
+    # A recovered grant comes first, then requested replies to a human exchange.
+    f["priority"] = priority
+    f["queue"] = sorted(queue, key=lambda q: (q[0] != f.get("grant"), q[0] not in priority,
+                                               f["used"].get(q[0], 0), q[1] == "resume"))
     if finish:
         _finish_floor(state)
 
@@ -139,7 +165,12 @@ def _speak(state, answers):
     else:
         f.pop("grant", None)
         f["queue"].pop(0)
-        f["remaining"] -= 1
+        if s in f.get("priority", ()):
+            f["priority"].remove(s)
+        if f["remaining"]:
+            f["remaining"] -= 1
+        else:
+            f.setdefault("extra", []).append(s)
         f["used"][s] = f["used"].get(s, 0) + 1
     # Late bids become eligible only after the already selected speaker.
     if brain.get("caught"):
@@ -163,7 +194,8 @@ def _speak(state, answers):
     target = move.get("suspect", "")
     e._append_log(state, "speech", text, seat=s, target=target)
     state["log"][-1].update(tags, defense=bool(state["pk"]), campaign=bool(state.get("election")))
-    state["last_speeches"] = [dict(seat=s, text=text, suspect=target, **tags)]
+    event = state["log"][-1]
+    state["last_speeches"] = [dict(seat=s, text=text, suspect=target, mentions=event.get("mentions", []), **tags)]
     if move.get("more") and f["remaining"]:
         f["queue"].append([s, "resume"])
     brain["hear"] = True
@@ -186,14 +218,23 @@ def handle(state, answers):
     if state["phase"] != "night" or brain.get("agreed") or len(ai.wolf_order(state)) < 2:
         return False
     current = brain.get("round", 1)
-    for s in ai.wolf_order(state):
+    pack = ai.wolf_order(state)
+    called = set()
+    for s in brain.pop("private_replies", pack):
         move = answers[s]
         player.remember(state, s, move, "whisper")
         if move.get("speech"):
             e._append_log(state, "whisper", move["speech"], seat=s, secret=True)
             state["log"][-1].update(turn=state["turn"] + 1, round=current)
+            if s in brain.get("humans", ()):
+                called.update(state["log"][-1].get("mentions", ()))
+    # Chats in a wave are simultaneous. If nobody requested another full
+    # round, a named wolf ally can still answer privately or choose to pass.
+    replies = [s for s in pack if s in called and s not in brain.get("humans", ())]
     if current < 3 and any(a.get("more") for a in answers.values()):
         brain["round"] = current + 1
+    elif current < 3 and replies:
+        brain.update(round=current + 1, private_replies=replies)
     else:
         brain["agreed"] = True
     return True

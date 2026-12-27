@@ -3,7 +3,7 @@
 import copy
 import random
 from games import expressions
-from games.mafia import exchange
+from games.mafia import exchange, identity
 
 SEAT_IDS = tuple("ABCDEFGHIJKL")
 
@@ -164,6 +164,8 @@ def _append_log(state, entry_type, text, seat="", target="", secret=False):
             "secret": bool(secret),
         }
     )
+    if entry_type in ("speech", "whisper", "farewell", "vote", "election_vote", "wolf_chat", "hunter"):
+        identity.annotate(state, state["log"][-1])
 
 
 def _kill_player(state, seat, cause):

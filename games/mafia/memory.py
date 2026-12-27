@@ -4,6 +4,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 import re
 
+from games.mafia import identity
+
 
 # Only a first-person assertion is a commitment. Questions, conditions, quoted
 # dialogue and the engine's suspect tag alone are not a promise to vote.
@@ -115,7 +117,7 @@ class TableMemory:
             kind, day, s, t = row["type"], row["day"], row["seat"], row["target"]
             if kind == "speech":
                 self.talks.append(row)
-                for act, value, clause in assertions(row["text"]):
+                for act, value, clause in assertions(identity.compact_text(row)):
                     if act == "role":
                         old = self.roles.get(s)
                         if old and old[1] == value:

@@ -3,6 +3,7 @@
 from collections import Counter
 import re
 
+from games.mafia import identity
 from games.mafia.memory import assertions
 
 
@@ -13,7 +14,7 @@ def floor(state):
 
 def accused(row):
     """Only an explicit public claim. Never consult the real seer or the wolf list."""
-    text = re.sub(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’', "…", row["text"])
+    text = re.sub(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’', "…", identity.compact_text(row))
     for line in re.findall(r"[^。！？!?；;]+[？?]?", text):
         if re.search(r"[？?]|如果|要是|假如|假设|未必|不是|没有|他说|[A-L]号?说|别说|比如|听说", line):
             continue
@@ -40,7 +41,7 @@ def challenge(state):
     rows = floor(state)
     spoke, claimants, pressure, options = set(), {}, Counter(), []
     for i, row in enumerate(rows):
-        speaker, text = row["seat"], row["text"]
+        speaker, text = row["seat"], identity.compact_text(row)
         checked = accused(row)
         target = checked or row["target"]
         addressed = re.match(r"^([A-L])号?[，,你]", text)

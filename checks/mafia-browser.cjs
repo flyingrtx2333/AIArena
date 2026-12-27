@@ -109,10 +109,12 @@ async function checkRoom(p, origin) {
   const players = Object.fromEntries(Object.keys(desk.seats).map(s=>[s,{alive:true}]))
   players.A = {alive:true,role:'villager',role_name:'村民',team:'good'}
   const state = {day:1,turn:2,phase:'day_vote',win_rule:'edge',players,log:[]}
+  let prompt
   await p.route(origin+'/api/rooms',route=>{
+    const body = route.request().postDataJSON()
     const stamp = String(state.turn)
-    const unchanged = route.request().postDataJSON().seen === stamp
-    return route.fulfill({json:unchanged ? {unchanged} : {...desk,stamp,phase:'playing',state}})
+    const unchanged = body.seen === stamp
+    return route.fulfill({json:unchanged ? {unchanged} : {...desk,stamp,phase:'playing',state,prompt}})
   })
   await p.reload()
   await p.waitForSelector('#council-stage[data-phase=day_vote]')
@@ -151,6 +153,42 @@ async function checkRoom(p, origin) {
   await p.click('#focus-next')
   assert.ok(await p.isHidden('#focus-shot .focus-orbit img'))
   assert.ok(await p.isVisible('.focus-portrait canvas'))
+  desk.seats.F.name = 'Gemini'
+  state.phase = 'day_speech'
+  state.turn = 4
+  state.log.push({turn:4,day:2,phase:'day_speech',seat:'F',type:'speech',text:'你怎么看？',mentions:['A']})
+  prompt = {ticket:'listen',listenMs:9000,choices:{skip:'旁听',bid:'申请发言'}}
+  await p.reload()
+  await p.waitForSelector('.listen-window h3')
+  assert.match(await p.innerText('.listen-window h3'),/Gemini/)
+  assert.equal(await p.locator('.entry.mentioned').count(),1)
+  async function submit(selector) {
+    const sent = p.waitForRequest(req=>req.url()===origin+'/api/rooms' && req.postDataJSON().action==='act')
+    await p.click(selector)
+    return (await sent).postDataJSON()
+  }
+  assert.equal((await submit('.listen-window [value=bid]')).choice,'bid')
+  state.turn++
+  prompt = {ticket:'speak',title:'轮到你接话',choices:{done:'说完了',more:'还想继续'},text:'公开发言，留空放弃',limit:260}
+  const input = p.locator('#move input[name=text]')
+  await input.waitFor()
+  for (const width of [320,390,1440]) {
+    await p.setViewportSize({width,height:width<400 ? 780 : 900})
+    await input.fill('我想问')
+    await p.click('.mention-toggle')
+    await p.waitForSelector('[data-mention=F]')
+    assert.ok(await p.locator('#room-actions').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    assert.equal((await input.boundingBox()).y, (await p.locator('#move button[type=submit]').boundingBox()).y)
+    await p.click('[data-mention=F]')
+    assert.equal(await input.inputValue(),'我想问@Gemini ')
+  }
+  await input.fill('我想问@gEm')
+  assert.equal(await p.locator('[data-mention]').count(),1)
+  await p.click('[data-mention=F]')
+  await input.pressSequentially('你怎么看？')
+  const submitted = await submit('#move button[type=submit]')
+  assert.equal(submitted.choice,'done')
+  assert.equal(submitted.text,'我想问@Gemini 你怎么看？')
 }
 
 async function run() {

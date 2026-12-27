@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import connections
 from games import expressions
 from games.router_pricing import metering
-from games.mafia import exchange, player
+from games.mafia import exchange, identity, player
 from games.mafia.memory import TableMemory, assertions
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, public_lineup, seer_targets,
@@ -118,7 +118,7 @@ def _floor_talk(state):
 
 def _addressed(row, seat):
     # Human room messages do not carry the bot's structured suspect field.
-    return row["target"] == seat or bool(re.search(rf"(?<![A-Za-z]){seat}(?![A-Za-z])", row["text"]))
+    return identity.addressed(row, seat) or bool(re.search(rf"(?<![A-Za-z]){seat}(?![A-Za-z])", row["text"]))
 
 
 def _line_to_answer(row, seat):
@@ -324,6 +324,8 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
     if phase == "signup" or (phase != "day_speech" and recall and recall.weight < 7):
         recall = None
     lines = _public_brief(state, seat, phase, memory, recall)
+    if "_cast" in state:
+        lines.insert(0, identity.describe(state, seat))
     dead = []
     for s, player in state["players"].items():
         if not player["alive"]:
@@ -1031,6 +1033,8 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             "usage": None,
         }
 
+    if "_cast" not in state:
+        state = dict(state, _cast=identity.cast(state["seats"], models))
     autonomous = "_agency" in state
     if autonomous:
         repair_invalid = True
@@ -1090,6 +1094,8 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 parsed = player.decode(text) if autonomous else _extract_json(text)
                 if repair_invalid and not autonomous and phase == "day_speech" and not combined:
                     parsed = _room_speech(text, parsed)
+                if not autonomous:
+                    parsed = identity.normalize(state["_cast"], parsed)
                 result = (player.validate(state, seat, phase, parsed, extra, _validate) if autonomous
                           else _validate(state, seat, phase, parsed, extra=extra))
                 if result is not None:
