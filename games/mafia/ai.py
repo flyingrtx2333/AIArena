@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import connections
+from games.router_pricing import metering
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, seer_targets,
     tally_votes, vote_targets, voters, win_rule,
@@ -704,6 +705,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         "response": json.dumps(response, ensure_ascii=False),
         "failed": failed, "seconds": round(time.monotonic() - t0, 3),
         "usage": {
+            **metering(usage),
             "input": usage.get("prompt_tokens"), "output": usage.get("completion_tokens"),
             "reasoning": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
             "cached": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", usage.get("prompt_cache_hit_tokens")),

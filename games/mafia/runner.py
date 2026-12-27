@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from games import usage_audit
+from games import router_pricing, usage_audit
 from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
 from games.mafia.names import roster, speaker_text, view_frame, view_response
 from games.mafia.engine import (
@@ -410,7 +410,7 @@ class MafiaManager:
             out_tok = usage.get("output") if isinstance(usage, dict) and isinstance(usage.get("output"), int) else None
             rea_tok = usage.get("reasoning") if isinstance(usage, dict) and isinstance(usage.get("reasoning"), int) else None
             ca_tok = usage.get("cached") if isinstance(usage, dict) and isinstance(usage.get("cached"), int) else None
-            self.db.execute(
+            cursor = self.db.execute(
                 """
                 INSERT INTO calls(
                     match_id,turn,seat,model,thought,response,failed,seconds,created,
@@ -433,6 +433,7 @@ class MafiaManager:
                     ca_tok,
                 ),
             )
+            router_pricing.save(self.db, cursor.lastrowid, rec.get("model"), usage)
 
     def _loop(self):
         while True:

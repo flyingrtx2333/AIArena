@@ -1,4 +1,4 @@
-import { estimate, emptyCost, costLabel, costNote } from './pricing.js'
+import { estimate, emptyCost, costLabel, costNote, billingNote } from './pricing.js'
 
 // One game per page. Keep only totals, never prompts or responses.
 const cache = new Map()
@@ -63,7 +63,7 @@ export function fillHistoryCosts(container, game, matches) {
       const cost = costs.get(Number(node.dataset.matchCost))
       if (!cost) continue
       node.textContent = costLabel(cost)
-      node.title = [costNote(cost), cost.noCacheInfo && '未报缓存的输入按原价估算'].filter(Boolean).join(' · ') || '按公开单价估算'
+      node.title = [costNote(cost), billingNote(cost), cost.noCacheInfo && '未报缓存的输入按原价估算'].filter(Boolean).join(' · ') || '按公开单价估算'
       node.setAttribute('aria-label', '预估费用 ' + node.textContent + '，' + node.title)
     }
   })

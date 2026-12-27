@@ -20,7 +20,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import assets, delivery, gallery, rooms, usage_audit
+from games import assets, delivery, gallery, rooms, router_pricing, usage_audit
 from games import pages as arena_pages
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
@@ -60,24 +60,31 @@ def meter_room(game, model, record):
     usage = record.get("usage") or {}
     counts = {key + "_tokens": usage.get(key, record.get(key + "_tokens"))
               for key in ("input", "output", "cached", "reasoning")}
-    usage_audit.record_extra(archive.db, lock, game, model, counts, record["seconds"], bool(record["failed"]))
+    usage_audit.record_extra(archive.db, lock, game, model, counts, record["seconds"], bool(record["failed"]),
+                             billing=usage.get("billing", record.get("billing")))
 
 
 private_rooms = rooms.Rooms(rooms.path(), meter_room)
 
 
-def usage_rows(db, params, *, orbit=False):
+def usage_rows(db, params, *, orbit=False, owner=False):
     """Batch history pricing without loading responses, thoughts or game frames."""
     ids = list(dict.fromkeys(int(i) for i in params["id"]))
     if not 1 <= len(ids) <= 40 or any(i < 1 or i >= 2**63 for i in ids):
         raise ValueError("无效对局")
-    fields = "input,output,cached,stamp" if orbit else "input_tokens,output_tokens,cached_tokens,created"
+    fields = "input,output,cached,stamp,NULL" if orbit else "input_tokens,output_tokens,cached_tokens,created,reasoning_tokens"
     placeholders = ",".join("?" for _ in ids)
     groups = {mid: [] for mid in ids}
-    for mid, model, inp, out, cached, stamp in db.execute(
-        f"SELECT match_id,model,{fields} FROM calls WHERE match_id IN ({placeholders})", ids
+    router_rows = []
+    for seq, mid, model, inp, out, cached, stamp, reasoning in db.execute(
+        f"SELECT seq,match_id,model,{fields} FROM calls WHERE match_id IN ({placeholders})", ids
     ):
-        groups[mid].append({"model": model, "input": inp, "output": out, "cached": cached, "stamp": stamp})
+        row = {"model": model, "input": inp, "output": out, "cached": cached, "stamp": stamp}
+        if (model or "").startswith("openrouter|"):
+            row.update(seq=seq, reasoning=reasoning)
+            router_rows.append(row)
+        groups[mid].append(row)
+    router_pricing.attach(db, router_rows, owner=owner)
     return {"by_match": groups}
 
 
@@ -390,7 +397,7 @@ def viewer_calls(rows, role):
         public_fields = {
             "seq", "match_id", "turn", "seat", "phase", "model", "seconds",
             "stamp", "input", "output", "cached", "created", "input_tokens",
-            "output_tokens", "reasoning_tokens", "cached_tokens",
+            "output_tokens", "reasoning_tokens", "cached_tokens", "billing",
         }
         rows = [
             {k: v for k, v in row.items() if k in public_fields}
@@ -637,9 +644,11 @@ class HTTP(BaseHTTPRequestHandler):
                 params = parse_qs(url.query)
                 if params.get("usage") == ["1"]:
                     with mgr.lock:
-                        usage = usage_rows(mgr.db, params)
+                        usage = usage_rows(mgr.db, params, owner=role == "owner")
                     return self.send(usage)
                 rows = mgr.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
+                with mgr.lock:
+                    router_pricing.attach(mgr.db, rows, owner=role == "owner")
                 return self.send(viewer_calls(rows, role))
             except (ValueError, KeyError):
                 return self.send({}, 400)
@@ -706,9 +715,10 @@ class HTTP(BaseHTTPRequestHandler):
                 with lock:
                     params = parse_qs(url.query)
                     if params.get("usage") == ["1"]:
-                        data = usage_rows(archive.db, params, orbit=True)
+                        data = usage_rows(archive.db, params, orbit=True, owner=role == "owner")
                     else:
                         rows = archive.calls(int(params["id"][0]), int(params.get("after", ["0"])[0]))
+                        router_pricing.attach(archive.db, rows, owner=role == "owner")
                         data = viewer_calls(rows, role)
                 return self.send(data)
             except (KeyError, ValueError):
@@ -838,9 +848,22 @@ class HTTP(BaseHTTPRequestHandler):
                 p = body["platform"]
                 action = body["action"]
                 key = body.get("key", "")
+                if p == "openrouter" and action == "prices":
+                    return self.send({"prices": router_pricing.catalog_updates()})
                 if action == "catalog":
-                    return self.send({"items": connections.catalog(p, key)})
+                    items = connections.catalog(p, key)
+                    result = {"items": items}
+                    if p == "openrouter":
+                        result["prices"] = {m: router_pricing.quote(m) for m in items}
+                    return self.send(result)
                 if action == "test":
+                    preference = body.get("options", {}).get(body["model"])
+                    preview = {}
+                    if p == "openrouter":
+                        if "routing" in body:
+                            preview["routing"] = body["routing"]
+                        if preference and "max_price" in preference:
+                            preview["max_price"] = preference["max_price"]
                     chat = usage_audit.metered(connections.chat, archive.db, lock, "test")
                     chat(
                         p,
@@ -848,7 +871,8 @@ class HTTP(BaseHTTPRequestHandler):
                         body["model"],
                         "仅回答 OK",
                         None,
-                        body.get("options", {}).get(body["model"]),
+                        preference,
+                        **({"router_preview": preview} if preview else {}),
                     )
                     return self.send({"ok": True})
                 if action not in ("save", "remove"):
@@ -863,6 +887,7 @@ class HTTP(BaseHTTPRequestHandler):
                         body.get("models"),
                         action == "remove",
                         body.get("options"),
+                        routing=body.get("routing"),
                     )
                     for k in old:
                         MODELS.pop(k, None)

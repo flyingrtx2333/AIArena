@@ -5,6 +5,7 @@ import os
 import sqlite3
 import time
 
+from games import router_pricing
 from provider import ROOT
 from world import start
 
@@ -48,7 +49,7 @@ def store(obj):
 
 
 def record(mid, turn, c, phase, model, response, failed="", stamp=None):
-    db.execute(
+    cursor = db.execute(
         "INSERT INTO calls(match_id,turn,seat,phase,model,input,output,seconds,failed,response,stamp,thought,timing,diagnostics,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             mid,
@@ -68,6 +69,7 @@ def record(mid, turn, c, phase, model, response, failed="", stamp=None):
             response.get("cached"),
         ),
     )
+    router_pricing.save(db, cursor.lastrowid, model, response)
 
 
 def restore(mid, turn, trace):

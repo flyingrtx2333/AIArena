@@ -1,0 +1,105 @@
+.or-routing, .or-routing label, .or-limits header, .or-limits footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.or-routing {
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  color: var(--muted, #b6b7c2);
+  font-size: 12px;
+}
+#login .or-routing label {
+  display: flex;
+  margin: 0;
+  font-size: 12px;
+}
+#login .or-routing select.ar-select, .or-routing select.ar-select {
+  width: auto;
+  height: 29px;
+  border: 1px solid var(--line-strong, #ffffff30);
+  border-radius: 6px;
+  padding: 0 26px 0 8px;
+  color: var(--text, #f1f1f5);
+  background-color: #18181e;
+  font-size: 12px;
+}
+.pm-model-cell:has(.router-caption) {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 3px 7px;
+}
+.pm-model-cell:has(.router-caption) .pm-reasoning { grid-column: 2; }
+.pm-model-cell .router-caption .pm-model-id {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.pm-model-cell .router-caption small { font: 11px/1.4 system-ui, sans-serif; }
+.pm-main:has(.or-routing) .pm-models-table :is(td, th) { padding-inline: 4px; }
+.pm-main:has(.or-routing) .pm-models-table .pm-toggle { padding-inline: 7px; }
+.pm-main:has(.or-routing) .pm-models-table select.ar-select {
+  max-width: 100%;
+  background-position: right 5px center;
+  padding-inline: 6px 20px;
+}
+.or-fallback { font-size: 11px; }
+.or-fallback::before {
+  content: '';
+  display: inline-block;
+  margin: 0 6px 2px 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #73d8bf;
+}
+@media (min-width: 761px) {
+  .pm-main:has(.or-routing) :is(.pm-table-head, .pm-table .pm-row) {
+    grid-template-columns: 66px minmax(146px, 1fr) 88px 104px 76px 130px;
+  }
+}
+.pm-models-table .or-cap[data-capped=true], .pm-row-act .or-cap[data-capped=true] {
+  color: #82e1ca;
+  background: #73d8bf12;
+  border-color: #73d8bf55;
+}
+dialog.or-limits {
+  box-sizing: border-box;
+  width: min(368px, calc(100vw - 28px));
+  margin: auto;
+  padding: 19px;
+  background: #15151b;
+  color: #f2f2f6;
+  border: 1px solid #ffffff26;
+  border-radius: 14px;
+  box-shadow: 0 20px 80px #0008;
+  font-size: 12px;
+}
+.or-limits::backdrop { background: #040409b0; }
+.or-limits header { justify-content: space-between; color: #b3b4c1; }
+.or-limits strong { color: #fafafa; font-size: 15px; }
+.or-model {
+  margin: 7px 0 16px;
+  color: #c2c3ce;
+  font: 12px/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.or-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.or-fields label { min-width: 0; display: grid; gap: 6px; }
+.or-fields input, .or-limits button {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 33px;
+  padding: 0 11px;
+  color: inherit;
+  background: #202027;
+  border: 1px solid #ffffff24;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.or-fields input { width: 100%; font-variant-numeric: tabular-nums; }
+.or-fields input:focus { outline: 1px solid #73d8bf; }
+.or-limits p { color: #b3b4c1; line-height: 1.6; margin: 10px 0 17px; }
+.or-limits button { cursor: pointer; }
+.or-limits button:hover { border-color: #ffffff54; }
+.or-limits [type=reset] { margin-right: auto; padding: 0; color: #c2c3ce; background: none; border: none; }
+.or-limits [type=submit] { color: #0a2824; background: #73d8bf; font-weight: 600; }

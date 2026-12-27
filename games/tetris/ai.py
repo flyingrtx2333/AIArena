@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
+from games.router_pricing import metering
 from games.model_names import portrait_models, roster, speaker_text
 from games.tetris import banter, tactics
 from games.tetris.engine import SHAPES, board_metrics, garbage_effect, legal_placements
@@ -413,6 +414,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             "input_tokens": in_tok,
             "output_tokens": out_tok,
             "reasoning_tokens": reason_tok,
+            **metering(usage),
             "cached_tokens": cached_tok,
         }
     except Exception as exc:  # noqa: BLE001 - the supervisor records and retries this seat
@@ -431,6 +433,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             "input_tokens": in_tok,
             "output_tokens": out_tok,
             "reasoning_tokens": reason_tok,
+            **metering(usage),
             "cached_tokens": cached_tok,
         }
 

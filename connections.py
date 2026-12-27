@@ -1,6 +1,7 @@
 """Local provider profiles. Only identifiers and masked hints leave the server."""
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -8,6 +9,8 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+from games import router_pricing
 
 PRESETS = {
     "flyingrtx": ("FlyingRTX", "https://api.flyingrtx.com/v1"),
@@ -32,6 +35,7 @@ FILE = Path(
         "ORBIT_PROFILES", str(Path.home() / ".config" / "star-orbit" / "providers.json")
     )
 )
+router_pricing.load(FILE)
 profiles = json.loads(FILE.read_text()) if FILE.exists() else {}
 # A LAN endpoint must be provisioned on the host. The HTTP API cannot change its URL.
 LAN_FILE = FILE.with_name(FILE.name + ".lan.json")
@@ -64,7 +68,7 @@ def redact(value, token):
     return value.replace(token, "[已隐藏]") if token else value
 
 
-VALID = re.compile(r"[a-zA-Z0-9._:/@+\-]{1,160}")
+VALID = re.compile(r"[a-zA-Z0-9._:/@~+\-]{1,160}")
 
 
 def public():
@@ -82,6 +86,10 @@ def public():
             if item
             else "",
         }
+    result["openrouter"]["prices"] = {
+        m: router_pricing.quote(m) for m in result["openrouter"]["models"]
+    }
+    result["openrouter"]["routing"] = profiles.get("openrouter", {}).get("routing", "price")
     return result
 
 
@@ -123,7 +131,40 @@ def settings(p, model):
     return options(profiles.get(p, {}).get("options", {}).get(model))
 
 
-def save(p, key, models, remove=False, preferences=None):
+def _router_strategy(strategy):
+    if strategy not in ("price", "throughput", "latency", "auto"):
+        raise ValueError("OpenRouter 路由策略无效")
+    return strategy
+
+
+def _router_limits(limits):
+    # OpenRouter accepts USD per million tokens, not the catalog's per-token rates.
+    if not isinstance(limits, dict) or any(
+        k not in ("prompt", "completion") or type(v) not in (int, float)
+        or not 0 <= v <= 2**53 - 1 or not math.isfinite(v)
+        for k, v in limits.items()
+    ):
+        raise ValueError("OpenRouter 输入和输出限价须为非负数")
+    return dict(limits)
+
+
+def _router_policy(model, preview=None):
+    # Read independently of game-specific reasoning/budget overrides. Only the
+    # model-center test action supplies an unsaved preview.
+    profile = profiles.get("openrouter", {})
+    saved = profile.get("options", {}).get(model, {})
+    preview = preview or {}
+    strategy = _router_strategy(preview.get("routing", profile.get("routing", "price")))
+    limits = _router_limits(preview.get("max_price", saved.get("max_price", {})))
+    policy = {"allow_fallbacks": True}
+    if strategy != "auto":
+        policy["sort"] = strategy
+    if limits:
+        policy["max_price"] = limits
+    return policy
+
+
+def save(p, key, models, remove=False, preferences=None, *, routing=None):
     if p not in PRESETS:
         raise ValueError("未知平台")
     data = profiles.copy()
@@ -148,6 +189,18 @@ def save(p, key, models, remove=False, preferences=None):
                 m: options((preferences or {}).get(m, settings(p, m))) for m in models
             },
         }
+        if p == "openrouter":
+            previous = profiles.get(p, {})
+            data[p]["routing"] = _router_strategy(
+                previous.get("routing", "price") if routing is None else routing
+            )
+            for model, opts in data[p]["options"].items():
+                saved = previous.get("options", {}).get(model, {})
+                draft = (preferences or {}).get(model, {})
+                # Old clients omit the field. An explicit empty object clears the cap.
+                limits = _router_limits(draft.get("max_price", saved.get("max_price", {})))
+                if limits:
+                    opts["max_price"] = limits
     lans = {k: data.pop(k) for k in list(data) if is_lan(k)}
     target = lan_file_for(p) if is_lan(p) else FILE
     lan_payload = None
@@ -352,6 +405,8 @@ def catalog(p, key):
     )
     if not items:
         raise ValueError("未获取到模型，请手动填写模型 ID")
+    if p == "openrouter":
+        router_pricing.sync(data["data"], set(items))
     return items
 
 
@@ -424,6 +479,8 @@ def chat(
     tools=None,
     tool_choice=None,
     response_format=None,
+    *,
+    router_preview=None,
 ):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
@@ -443,6 +500,8 @@ def chat(
         body["parallel_tool_calls"] = True
     limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
     body[limit_key] = limit
+    if p == "openrouter":
+        body["provider"] = _router_policy(model, router_preview)
     mode = opts["mode"]
     name = model.lower().split(":")[-1].split("/")[-1]
     dash = p.startswith("bailian") or model.startswith("dashscope:")

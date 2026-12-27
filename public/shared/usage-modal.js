@@ -1,4 +1,4 @@
-import { rateFor, usdCny, fxSource, reviewed, money, costLabel, costNote } from './pricing.js'
+import { rateFor, usdCny, fxSource, reviewed, money, costLabel, costNote, billingNote, billingSource } from './pricing.js'
 import { currentUsage, historyUsage, shares, tokens, yuan } from './usage-data.js'
 import { historyCosts } from './history-costs.js'
 import { escHtml, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
@@ -21,36 +21,41 @@ function modelLabel(models, key) {
 function priceList(models, calls) {
   const rows = new Map()
   const used = new Set()
-  function add(key, time, input) {
-    const rate = rateFor(key, time, input)
-    const id = key + '|' + (rate?.tier || '') + '|' + (rate?.rates || '')
+  function add(key, time, input, billing) {
+    const rate = rateFor(key, time, input, billing?.quote)
+    const id = key + '|' + JSON.stringify(rate)
     if (rows.has(id)) return
     const name = escHtml(shortModelName(modelLabel(models, key)))
     const label = `<td title="${escHtml(key)}">${name}</td>`
     if (!rate) {
-      rows.set(id, `<tr>${label}<td colspan="4">暂无单价</td></tr>`)
+      rows.set(id, `<tr>${label}<td colspan="5">${key.startsWith('openrouter|') ? '按回执计费' : '暂无单价'}</td></tr>`)
       return
     }
     const source = rate.url ? `<a href="${rate.url}" target="_blank" rel="noreferrer">${rate.name} ↗</a>` : rate.name
     const unit = rate.currency === 'CNY' ? '¥' : '$'
-    rows.set(id, `<tr>${label}<td>${source}${rate.tier ? ' · ' + rate.tier : ''}</td>
-      ${rate.rates.map(n => `<td class="num">${unit}${n}</td>`).join('')}</tr>`)
+    const stamp = rate.asOf ? ' · ' + new Date(rate.asOf * 1000).toISOString().slice(0,10) : ''
+    const flat = rate.request ? ' + $' + rate.request + '/次' : ''
+    const write = rate.write == null ? '—' : unit + rate.write + (rate.hour == null ? '' : ' / ' + unit + rate.hour + ' (1h)')
+    rows.set(id, `<tr>${label}<td>${source}${stamp}${rate.tier ? ' · ' + rate.tier : ''}${flat}</td>
+      ${rate.rates.map(n => `<td class="num">${unit}${n}</td>`).join('')}<td class="num">${write}</td></tr>`)
   }
   for (const r of calls) {
     used.add(r.model)
-    add(r.model, r.created, r.input_tokens)
+    if (r.billing?.parts?.length) {
+      for (const part of r.billing.parts) add(r.model, r.created, part.input, r.billing)
+    } else add(r.model, r.created, r.input_tokens, r.billing)
   }
   for (const key of Object.keys(models)) {
     if (!used.has(key) && key !== 'local' && !key.startsWith('lan')) add(key, Date.now() / 1000, 0)
   }
   return `<div class="um-prices">
-    <div class="um-section-title">每百万文本 Token · ${reviewed} 核对 · <a href="${fxSource}" target="_blank" rel="noreferrer">1 美元 ≈ ${usdCny} 元 ↗</a></div>
+    <div class="um-section-title">每百万文本 Token · 汇率 ${reviewed} · <a href="${fxSource}" target="_blank" rel="noreferrer">1 美元 ≈ ${usdCny} 元 ↗</a></div>
     <div class="um-table-wrap"><table class="um-table">
-      <thead><tr><th>模型</th><th>价格来源</th><th class="num">普通输入</th><th class="num">缓存命中</th><th class="num">输出</th></tr></thead>
-      <tbody>${[...rows.values()].join('') || '<tr><td colspan="5">暂无模型</td></tr>'}</tbody>
+      <thead><tr><th>模型</th><th>价格来源</th><th class="num">普通输入</th><th class="num">缓存命中</th><th class="num">输出</th><th class="num">缓存写入</th></tr></thead>
+      <tbody>${[...rows.values()].join('') || '<tr><td colspan="6">暂无模型</td></tr>'}</tbody>
     </table></div>
     <details><summary>计费说明</summary><div>按本局记录时间选价，其他启用模型显示当前价。FlyingRTX 按上游计，NVIDIA 按开发试用，本地仅计 API 费用。</div>
-    <div>缓存未返回时按普通输入计，思考已含在输出中。未计额外缓存写入费、账户折扣和赠送额度，实际扣费以账单为准。</div></details>
+    <div>OpenRouter 优先使用平台回执。缺回执时按调用时的价格快照估算，早于首次快照的记录按最早已知价格补算。缓存未报按普通输入计，未单列推理价格时不重复计费。</div></details>
   </div>`
 }
 
@@ -72,7 +77,7 @@ const avg = r => r.count ? fmtSec(r.seconds/r.count) : '—'
 
 function headline(stats) {
   const values = [
-    ['预估费用',costLabel(stats.cost)],['总 Token',tokenLabel(stats)],
+    [stats.cost?.actual ? billingSource(stats.cost) : '预估费用',costLabel(stats.cost)],['总 Token',tokenLabel(stats)],
     ['调用次数',fmtNum(stats.count)],['缓存命中率',hitRate(stats)],['平均耗时',avg(stats)],
   ]
   return `<dl class="um-metrics">${values.map(([key,value]) =>
@@ -86,6 +91,10 @@ function breakdown(s) {
     ['思考 Token',fmtNum(s.reasoning)], ['可计价',cost ? fmtNum(cost.priced) + ' 次' : '…'],
     ['缓存未报',cost ? fmtNum(cost.noCacheInfo) + ' 次' : '…'],
   ]
+  if (cost?.actual) parts.push(['平台实扣',fmtNum(cost.actual) + ' 次'])
+  if (cost?.snapshot) parts.push(['快照估算',fmtNum(cost.snapshot) + ' 次'])
+  if (cost?.retro) parts.push(['其中历史补算',fmtNum(cost.retro) + ' 次'])
+  if (cost?.written) parts.push(['缓存写入',fmtNum(cost.written)])
   if (cost?.USD) parts.push(['原币费用',money(cost.USD,'$',6) + ' + ' + money(cost.CNY,'¥',6)])
   return `<dl class="um-meta">${parts.map(([key,value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>`
 }
@@ -176,7 +185,7 @@ function table(rows,{ history, calls, active, failure, unit, expanded }) {
   return `<table class="um-table">
     <thead><tr>
       <th>${history ? '对局' : calls ? unit + ' / 模型' : '模型'}</th>
-      <th>预估费用</th><th class="um-usage">总 Token</th>
+      <th>费用</th><th class="um-usage">总 Token</th>
       <th class="um-extra">输入</th><th class="um-extra">输出</th>
       <th class="um-cache">缓存命中</th><th>${calls ? '状态' : '调用'}</th>
       <th class="um-time">${history ? '总耗时' : calls ? '耗时' : '均耗时'}</th>
@@ -189,14 +198,14 @@ function table(rows,{ history, calls, active, failure, unit, expanded }) {
           <strong>${escHtml(r.name)}</strong><span class="${!calls && r.name === r.seat ? 'um-model-id' : ''}">${escHtml(shortModelName(r.full))}</span>`
       const status = calls ? (r.failed ? `<em>${r.retry ? '重试失败' : failure}</em>` : r.retry ? '重试成功' : '成功')
         : fmtNum(r.count) + (r.failed ? ` <em title="${failure} ${r.failed} 次">(${r.failed} 异常)</em>` : '')
-      const note = r.cost && costNote(r.cost)
+      const note = r.cost && [costNote(r.cost), billingNote(r.cost)].filter(Boolean).join(' · ')
       const title = [r.cost?.USD ? money(r.cost.USD,'$',6) : '',note].filter(Boolean).join(' · ')
       return `<tr class="um-item" data-row="${i}">
         <td><button class="um-identity" title="${escHtml(r.model || r.name)}" data-um="row-${i}"
           ${calls || history ? `aria-expanded="${details}"` : `aria-label="查看${escHtml(r.name)}的调用明细"`}>
           ${id}${icon(details ? 'down' : 'next')}
         </button></td>
-        <td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}</td>
+        <td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}${billingSource(r.cost) ? '<small>' + billingSource(r.cost) + '</small>' : ''}</td>
         <td class="um-usage"><div><span class="um-meter"><i style="width:${tokens(r)/max*100}%;background:${escHtml(r.color)}"></i></span>${tokenLabel(r)}</div></td>
         <td class="um-extra">${!r.input && r.missing ? '—' : fmtNum(r.input)}</td>
         <td class="um-extra">${!r.output && r.missing ? '—' : fmtNum(r.output)}</td>

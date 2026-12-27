@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { charge, estimate, rateFor, costLabel, usdCny } = require('../public/shared/pricing.js')
+const { charge, estimate, rateFor, costLabel, usdCny, billingSource } = require('../public/shared/pricing.js')
 const { historyCosts } = require('../public/shared/history-costs.js')
 
 const terra = 'openai|gpt-6.1-terra'
@@ -33,7 +33,8 @@ test('match a provider and exact ID, never charge a different gateway by suffix'
   assert.deepEqual(rateFor('gemini|models/gemini-3.5-flash-lite').rates, [0.3, 0.03, 2.5])
   assert.equal(rateFor('flyingrtx|unknown:hy4-flash'), null)
   assert.equal(rateFor('bailian|glm-5.4'), null)
-  assert.equal(rateFor('openrouter|openai/gpt-6.1-terra'), null)
+  assert.equal(rateFor('openrouter|openai/gpt-6.1-terra').name, 'OpenRouter')
+  assert.equal(rateFor('openrouter|unknown/gpt-6.1-terra'), null)
   assert.equal(rateFor('openai|gpt-6.1-terra-mock'), null)
   assert.equal(rateFor('tencent-intl|glm-5.4'), null)
   assert.equal(costLabel(estimate([{model:'local'}, {model:'lan-3070ti|x'}])), '¥0.00')
@@ -185,4 +186,43 @@ test('audit trend preserves quiet hours, unknown values and the exact calls behi
   const year = usageTimeline(calls, '2024-01-01', '2024-12-31')
   assert.ok(year.length <= 90)
   assert.equal(year.reduce((sum, p) => sum + p.count, 0), 3)
+})
+
+test('OpenRouter exact IDs, historical pricing and reported zero', () => {
+  const ds = 'openrouter|deepseek/deepseek-v4.1-flash-1214'
+  const model = 'openrouter|tencent/hy4.1-flash'
+  const stamp = at('2026-12-26T10:00')
+  const cost = estimate([
+    {model:ds, input:88748, output:2669, cached:0, stamp},
+    {model, input:102545, output:2804, cached:0, stamp},
+  ])
+  near(cost.USD, 0.006024897)
+  assert.equal(cost.retro, 2)
+  const actual = charge({model, input:100, output:200, billing:{usd:0}}).cost
+  assert.equal(actual.actual,1)
+  assert.equal(actual.USD,0)
+  assert.equal(billingSource(actual), '平台实扣')
+  assert.equal(billingSource(estimate([{model,billing:{usd:.01}}, {model:terra,input:100,output:0}])), '实扣 + 估算')
+  assert.equal(charge({model:'openrouter|openrouter/auto',billing:{usd:.125}}).cost.USD,.125)
+  assert.equal(charge({model:'openrouter|openrouter/auto'}).cost.unpriced,1)
+  assert.equal(charge({model:'openrouter|nvidia/nemotron-3.5-super-vl:free'}).cost.priced,1)
+  assert.equal(charge({model, billing:{usd:-1}}).cost.missing,1)
+  assert.equal(charge({model:terra, input:100, output:0, billing:{usd:23}}).cost.USD,.0001)
+})
+
+test('OpenRouter handles cache writes, time windows, context boundaries and partial tool receipts', () => {
+  const model = 'openrouter|org/v1', stamp = Date.parse('2026-12-27T22:00:00Z')/1000
+  const quote = {at: stamp-1, prices: {in:1, read:.1, write:2, out:8, reason:4, request:.01, tiers:[
+    {utc_start:2000,utc_end:800,read:.2}, {min_prompt_tokens:100,in:2},{min_prompt_tokens:150,in:4}
+  ]}}
+  assert.equal(rateFor(model,stamp,100,quote).rates[0],1)
+  assert.equal(rateFor(model,stamp,151,quote).rates[0],4)
+  const row={model, stamp, input:100, output:20, reasoning:10, cached:30, billing:{write:20,quote}}
+  near(charge(row).cost.USD,.01+(50+6+40+80+40)/1e6)
+  assert.equal(charge({...row,cached:81}).cost.missing,1)
+  const cost=charge({model,stamp,billing:{quote,parts:[
+    {input:100,output:20,billing:{usd:.02}}, {input:100,output:0,cached:0}
+  ]}}).cost
+  near(cost.USD,.0301)
+  assert.deepEqual([cost.actual,cost.snapshot,cost.priced],[1,1,1])
 })

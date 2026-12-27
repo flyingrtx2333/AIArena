@@ -1,4 +1,5 @@
 import { brandSvg, matchModelBrand } from '/logos.js'
+import { routingControls, limitButton, editLimits } from './router-settings.js'
 
 const VENDORS = [
   { id: 'flyingrtx', name: 'FlyingRTX', hint: '统一聚合网关（推荐）' },
@@ -13,6 +14,41 @@ const VENDORS = [
   { id: 'openrouter', name: 'OpenRouter', hint: '多模型路由' },
 ]
 
+// Keep the public price sheet off the lobby's initial request path.
+async function showRouterPrices(root, quotes) {
+  const labels = root.querySelectorAll('[data-router-price]')
+  if (!labels.length && !quotes) return
+  try {
+    const { rateFor, setRouterPrices } = await import('./pricing.js')
+    setRouterPrices(quotes)
+    for (const el of labels) {
+      const key = 'openrouter|' + el.dataset.routerPrice
+      const rate = rateFor(key)
+      if (!rate) {
+        el.textContent = '按回执计费'
+        continue
+      }
+      const [input, read, output] = rate.rates
+      const extra = rate.request ? ' + $' + rate.request + '/次' : ''
+      el.textContent = input || output || rate.request
+        ? '输入 $' + input + ' · 输出 $' + output + ' / 百万' + extra
+        : '免费'
+      el.title = ['每百万 Token', '缓存读取 $' + read,
+        rate.write != null && '缓存写入 $' + rate.write,
+        rate.hour != null && '1 小时写入 $' + rate.hour,
+        new Date(rate.asOf * 1000).toISOString().slice(0,10)].filter(Boolean).join(' · ')
+    }
+  } catch {
+    for (const el of labels) el.textContent = '价格暂不可用'
+  }
+}
+
+function modelCaption(provider, model, cls, title = model) {
+  const name = `<span class="${cls}" title="${escHtml(title)}">${escHtml(model)}</span>`
+  if (provider !== 'openrouter') return name
+  return `<span class="router-caption">${name}<small data-router-price="${escHtml(model)}">单价加载中…</small></span>`
+}
+
 export function escHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -24,6 +60,7 @@ export function escHtml(str) {
 export function shortModelName(label) {
   const s = String(label || '本地启发式')
   const noPrefix = s.includes('/') ? s.split('/').pop() : s
+  if (/\/[^\s/]+:[a-z0-9-]+$/i.test(s)) return noPrefix
   return noPrefix.includes(':') ? noPrefix.split(':').pop() : noPrefix
 }
 
@@ -47,7 +84,7 @@ export function describeModel(key, models = {}, profiles = {}) {
   const bar = key.indexOf('|')
   const provider = bar > 0 ? key.slice(0, bar) : 'other'
   const rawModel = bar > 0 ? key.slice(bar + 1) : key
-  const sep = rawModel.indexOf(':')
+  const sep = provider === 'openrouter' ? -1 : rawModel.indexOf(':')
   const source = sep > 0 ? rawModel.slice(0, sep) : ''
   const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
   const providerLabel =
@@ -95,6 +132,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
   let profiles = {}
   let activeVendor = 'flyingrtx'
   let drafts = {}
+  let catalogPrices
 
   function isLanVendor(id) {
     return id === 'lan' || String(id || '').startsWith('lan-')
@@ -146,6 +184,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
         catalog,
         enabled: new Set(savedModels),
         options: structuredClone(p.options || {}),
+        routing: p.routing ?? 'price',
         newModel: '',
         filter: '',
         page: 1,
@@ -166,6 +205,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
       budget: Number(saved.budget ?? (lan ? 1024 : 4096)),
       mode: saved.mode || (lan ? 'off' : 'auto'),
       effort: saved.effort || 'low',
+      ...(activeVendor === 'openrouter' ? { max_price: saved.max_price ?? {} } : {}),
     }
   }
 
@@ -217,7 +257,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
                 <td>
                   <div class="pm-model-cell">
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
-                    <span class="pm-model-id">${escHtml(m)}</span>
+                    ${modelCaption(activeVendor, m, 'pm-model-id')}
                   </div>
                 </td>
                 <td>
@@ -244,6 +284,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
                   }
                 </td>
                 <td>
+                  ${activeVendor === 'openrouter' ? limitButton(escHtml(m), d.options[m]?.max_price) : ''}
                   <button class="seat-mini-btn" data-pm="test" data-model="${escHtml(m)}" ${d.pending ? 'disabled' : ''}>测试</button>
                   <button class="seat-mini-btn" data-pm="del" data-model="${escHtml(m)}">删除</button>
                 </td>
@@ -251,10 +292,24 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
           })
           .join('')
       : `<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:28px 0">${d.catalog.length ? '无匹配模型' : '暂无模型，点击「拉取模型列表」或手动添加模型 ID'}</td></tr>`
+    if (activeVendor === 'openrouter') {
+      showRouterPrices(tbody, profiles.openrouter?.prices)
+      // One local read on opening the catalog, never on polling or pagination.
+      if (!catalogPrices) {
+        catalogPrices = postJson('/api/providers', { platform: 'openrouter', action: 'prices' })
+          .then(({ prices }) => showRouterPrices(root, prices))
+          .catch(() => { catalogPrices = null })
+      }
+    }
   }
 
   root.addEventListener('change', ({ target }) => {
     const d = draftFor(activeVendor)
+    if (target.matches('[data-router-strategy]')) {
+      d.routing = target.value
+      d.message = '点击保存配置后生效'
+      return updateStatus(d)
+    }
     if (target.matches('.pm-page')) {
       d.page = Number(target.value)
       return renderTableBody()
@@ -282,6 +337,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
     if (!list.some((v) => v.id === activeVendor)) activeVendor = list[0].id
     const curProf = profiles[activeVendor] || {}
     const d = draftFor(activeVendor)
+    const router = activeVendor === 'openrouter'
     const isLan = isLanVendor(activeVendor)
     const hasSaved = isLan || Boolean(curProf.hint)
     const count = (v) => drafts[v.id]?.enabled.size ?? profiles[v.id]?.models?.length
@@ -319,6 +375,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
               }
               <button class="ar-btn" data-pm="catalog">${d.catalog.length ? '重新拉取' : '拉取模型列表'}</button>
             </div>
+            ${router ? routingControls(d.routing) : ''}
             <div class="pm-row">
               <input class="ar-input" id="sp-filter" type="search" style="flex:1" aria-label="筛选模型" value="${escHtml(d.filter)}" />
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
@@ -329,12 +386,12 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
               <table class="pm-models-table">
                 <thead>
                   <tr>
-                    <th style="width:92px">状态</th>
+                    <th style="width:${router ? 74 : 92}px">状态</th>
                     <th>模型 ID</th>
-                    <th style="width:94px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
-                    <th style="width:84px">思考</th>
-                    <th style="width:74px">强度</th>
-                    <th style="width:104px">操作</th>
+                    <th style="width:${router ? 82 : 94}px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
+                    <th style="width:${router ? 70 : 84}px">思考</th>
+                    <th style="width:${router ? 68 : 74}px">强度</th>
+                    <th style="width:${router ? 138 : 104}px">操作</th>
                   </tr>
                 </thead>
                 <tbody id="sp-tbody"></tbody>
@@ -420,6 +477,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
     if (action === 'remove' && !confirm(`确定移除 ${vendor} 的配置吗？`)) return
     const payload = { platform: vendor, action }
     if (action !== 'remove') payload.key = d.key
+    if (vendor === 'openrouter' && ['test', 'save'].includes(action)) payload.routing = d.routing
     if (action === 'test') {
       payload.model = model
       payload.options = { [model]: modelOptions(d, model) }
@@ -437,6 +495,10 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
         d.message = `模型 ${model} 连通正常`
       } else if (action === 'catalog') {
         const items = res.items || []
+        if (vendor === 'openrouter' && res.prices) {
+          profiles = { ...profiles, openrouter: { ...profiles.openrouter, prices: res.prices } }
+          await showRouterPrices(root, res.prices)
+        }
         d.catalog = [...new Set([...d.catalog, ...items])]
         saveCachedCatalog(vendor, d.catalog)
         d.message = `已获取 ${items.length} 个模型`
@@ -461,6 +523,16 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
 
   root.addEventListener('click', (e) => {
     if (e.target === root && !embedded) return close()
+    const model = e.target.closest('[data-router-limit]')?.dataset.routerLimit
+    if (model && activeVendor === 'openrouter') {
+      const draft = draftFor(activeVendor)
+      return editLimits(model, draft.options[model]?.max_price, limits => {
+        draft.options[model] = { ...draft.options[model], max_price: limits }
+        draft.message = draft.enabled.has(model) ? '点击保存配置后生效' : '启用该模型并保存配置后生效'
+        renderTableBody(false)
+        updateStatus(draft)
+      })
+    }
     const btn = e.target.closest('[data-pm]')
     if (!btn) return
     const act = btn.dataset.pm
@@ -502,6 +574,7 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
   })
 
   function open(nextProfiles, vendor, parent) {
+    catalogPrices = null
     if (nextProfiles) profiles = nextProfiles
     if (vendor) activeVendor = vendor
     if (embedded) parent.replaceChildren(root)
@@ -516,7 +589,11 @@ export function createProvidersModal({ onUpdate, gameLimit, autoLimit, limitNote
     root.replaceChildren()
   }
 
-  return { open, close, setProfiles: (p) => (profiles = p || {}) }
+  return { open, close, setProfiles(p) {
+    profiles = p || {}
+    if (p?.openrouter?.prices && Object.keys(p.openrouter.prices).length)
+      showRouterPrices(root, p.openrouter.prices)
+  } }
 }
 
 export function providerIconSvg(id) {
@@ -568,7 +645,7 @@ function groupModels(models, profiles) {
     const bar = key.indexOf('|')
     const provider = bar > 0 ? key.slice(0, bar) : 'other'
     const rawModel = bar > 0 ? key.slice(bar + 1) : key
-    const sep = rawModel.indexOf(':')
+    const sep = provider === 'openrouter' ? -1 : rawModel.indexOf(':')
     const source = sep > 0 ? rawModel.slice(0, sep) : ''
     const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
     const providerLabel =
@@ -605,6 +682,7 @@ export function createModelPicker() {
   let seatActions = []
   let onManage = null
   let groups = []
+  let routerQuotes
   let activeProvider = 'local'
   let query = ''
   let selectedKey = ''
@@ -635,7 +713,7 @@ export function createModelPicker() {
               <button type="button" class="mp-m-btn ${active ? 'active' : ''}" data-mp="pick" data-key="${escHtml(x.key)}">
                 <span class="mp-m-main">
                   ${x.provider === 'local' ? providerIconSvg('local') : modelLogoSvg(x.model)}
-                  <span class="mp-m-name" title="${escHtml(full)}">${escHtml(x.model)}</span>
+                  ${modelCaption(x.provider, x.model, 'mp-m-name', full)}
                   ${x.source ? `<span class="mp-source">${escHtml(x.source)}</span>` : ''}
                 </span>
                 ${active ? '<span class="mp-check" aria-hidden="true">✓</span>' : ''}
@@ -643,6 +721,7 @@ export function createModelPicker() {
           })
           .join('')
       : '<div class="mp-empty">无匹配模型</div>'
+    if (activeProvider === 'openrouter') showRouterPrices(box, routerQuotes)
   }
 
   function render() {
@@ -716,6 +795,7 @@ export function createModelPicker() {
     applyAllLabel = nextApplyLabel
     selectedKey = current || 'local'
     query = ''
+    routerQuotes = profiles.openrouter?.prices
     groups = groupModels(models, profiles)
     const found = groups.find((g) => g.items.some((x) => x.key === selectedKey))
     activeProvider = found ? found.id : groups[0]?.id || 'local'

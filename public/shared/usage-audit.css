@@ -470,3 +470,10 @@
   #usage-audit td:last-child { color: var(--au-accent); }
   #usage-audit details[open] { overflow: auto; max-height: 26dvh; }
 }
+
+#usage-audit .au-basis {
+  display: block;
+  color: var(--au-muted);
+  font-size: 10px;
+  line-height: 1.35;
+}

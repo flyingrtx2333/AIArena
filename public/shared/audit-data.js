@@ -16,7 +16,7 @@ export function normalizeCall(row) {
   const output = known(row.output) ? row.output : null
   const cached = known(row.cached) && input !== null && row.cached <= input ? row.cached : null
   const missing = input === null || output === null
-  const cost = charge(row).cost
+  const { cost, rate } = charge(row)
   const total = !missing
     ? input + output
     : known(row.reported_total)
@@ -26,6 +26,7 @@ export function normalizeCall(row) {
         : null
   return {
     ...row,
+    rateDate: rate?.asOf,
     model,
     provider,
     name: model.slice(pipe + 1) || '—',
@@ -192,6 +193,11 @@ export function auditCsv(rows) {
       'unpriced',
       'missing_usage_for_cost',
       'cache_assumed',
+      'openrouter_reported',
+      'openrouter_estimated',
+      'openrouter_backfilled',
+      'openrouter_cache_write_tokens',
+      'openrouter_snapshot_unix',
     ].join(','),
   ]
   for (const r of rows) {
@@ -206,6 +212,7 @@ export function auditCsv(rows) {
         c.unpriced,
         c.missing,
         c.noCacheInfo,
+        c.actual, c.snapshot, c.retro, c.written, r.rateDate,
       ]
         .map(csvCell)
         .join(','),

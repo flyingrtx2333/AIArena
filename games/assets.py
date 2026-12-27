@@ -11,7 +11,7 @@ from games import model_names
 ROOT = Path(__file__).resolve().parents[1] / "public"
 CODE = {".js", ".css", ".vert", ".frag"}
 MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
-MANIFESTS = {ROOT / "games/tetris/actors/cast.json", ROOT / "shared/model-names.json"}
+MANIFESTS = {ROOT / "games/tetris/actors/cast.json", ROOT / "shared/model-names.json", ROOT / "shared/openrouter-rates.json"}
 
 
 def lifetime(path):
@@ -60,6 +60,8 @@ def preload_modules(template):
             links.append(f'<link rel="modulepreload" href="{url}">')
         for specifier in imports:
             pending.append(posixpath.normpath(posixpath.join(posixpath.dirname(url), specifier)))
+    if "/shared/pricing.js" in scanned:
+        links.append('<link rel="modulepreload" as="json" href="/shared/openrouter-rates.json">')
     if "/shared/model-names.js" in scanned:
         links.append('<link rel="modulepreload" as="json" href="/shared/model-names.json">')
     if "/games/tetris/actors/renderer.js" in scanned:

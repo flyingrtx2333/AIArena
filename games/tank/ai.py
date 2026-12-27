@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
+from games.router_pricing import metering
 from games.model_names import portrait_models, roster, speaker_text
 from games.tank import ricochet, tactics
 from games.tank.engine import (
@@ -264,6 +265,7 @@ def _result(
         "input_tokens": inp,
         "output_tokens": out,
         "reasoning_tokens": reasoning,
+        **metering(usage),
         "cached_tokens": cached,
     }
 

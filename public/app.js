@@ -1,5 +1,6 @@
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { speakerText } from './shared/model-names.js'
+import { routingControls, limitButton, editLimits } from './shared/router-settings.js'
 import { localPath } from './shared/locale.js'
 import { replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
 import { campaignAt, headline, countryTitle } from './director.js'
@@ -2164,6 +2165,7 @@ function thoughtText(r) {
   return `<div class="subhead">${esc(parts.join(' · '))}</div><pre class="thoughtText ${r.active ? 'streaming' : ''}">${esc(dialogue(r.thought))}</pre>`
 }
 let preferences,
+  providerRouting = 'price',
   providerVendor = '',
   providerCatalog = [],
   providerEnabled = new Set(),
@@ -2198,12 +2200,14 @@ function saveProviderDraft() {
   pmDrafts[providerVendor] = {
     catalog: [...providerCatalog],
     enabled: [...providerEnabled],
+    routing: providerRouting,
     preferences: JSON.parse(JSON.stringify(preferences || {})),
   }
 }
 function loadProviderState(v) {
   const p = status.profiles[v] || {}
   const saved = pmDrafts[v]
+  providerRouting = saved?.routing ?? p.routing ?? 'price'
   preferences = Object.assign(
     Object.create(null),
     JSON.parse(JSON.stringify(saved ? saved.preferences : p.options || {})),
@@ -2326,10 +2330,7 @@ function renderProviderRows() {
       const on = providerEnabled.has(id)
       const opts = modelOpts(id)
       const deep = id.toLowerCase().includes('deepseek-v4')
-      const baseName = id.toLowerCase().split(':').pop().split('/').pop()
-      const autoReason =
-        deep || /^(deepseek-r|glm-5|glm-4\.7|hy4|nemotron|qwen3|o1|o3|o4|gpt-5)/.test(baseName)
-      const sep = id.indexOf(':')
+      const sep = v === 'openrouter' ? -1 : id.indexOf(':')
       const source = sep > 0 ? id.slice(0, sep) : ''
       const shortName = sep > 0 ? id.slice(sep + 1) : id
       const levels = deep
@@ -2357,7 +2358,7 @@ function renderProviderRows() {
         `<div class="pm-opt-wrap">${optSelect('budget', budgets.map((x) => [x, x]), opts.budget)}</div>` +
         `<div class="pm-opt-wrap">${optSelect('mode', [['auto', deep ? '自动 · 开启' : '自动'], ['on', '开启'], ['off', '关闭']], opts.mode)}</div>` +
         `<div class="pm-opt-wrap">${showEffort ? optSelect('effort', levels, opts.effort) : '<span class="pm-na">—</span>'}</div>` +
-        `<div class="pm-row-act"><button type="button" data-act="testRow" data-key="${esc(id)}" title="测试此模型">测试</button><button type="button" class="pm-del" data-act="removeModel" data-key="${esc(id)}" title="移除此行" aria-label="移除 ${esc(id)}">×</button></div>` +
+        `<div class="pm-row-act">${v === 'openrouter' ? limitButton(esc(id), opts.max_price) : ''}<button type="button" data-act="testRow" data-key="${esc(id)}" title="测试此模型">测试</button><button type="button" class="pm-del" data-act="removeModel" data-key="${esc(id)}" title="移除此行" aria-label="移除 ${esc(id)}">×</button></div>` +
         `</div>`
       )
     })
@@ -2468,6 +2469,7 @@ function renderProvidersModal(preserveSecret = '') {
         '">') +
     '<button type="button" data-act="catalog">拉取模型</button>' +
     '</div>' +
+    (v === 'openrouter' ? routingControls(providerRouting) : '') +
     '<div class="pm-toolbar">' +
     '<div class="pm-toolbar-left"><input id="pmFilter" type="search" placeholder="筛选模型…" value="' +
     esc(pmFilter) +
@@ -2551,6 +2553,7 @@ async function manage(act, targetModel) {
       models,
       model: testId,
       options: preferences,
+      ...(vendor === 'openrouter' && (act === 'save' || act === 'test') ? { routing: providerRouting } : {}),
     })
     if (!feedback.isConnected) return
     if (act === 'catalog') {
@@ -3239,6 +3242,10 @@ document.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('change', (e) => {
+  if (e.target.matches('#providers-modal [data-router-strategy]')) {
+    providerRouting = e.target.value
+    return markPmDirty()
+  }
   if (['count', 'width'].includes(e.target.id)) {
     const count = +$('count').value,
       width = +$('width').value
@@ -3275,6 +3282,14 @@ document.addEventListener('change', (e) => {
   if (e.target.dataset.layer) galaxy.params[e.target.dataset.layer] = e.target.checked
 })
 document.addEventListener('click', async (e) => {
+  const cappedModel = e.target.closest('#providers-modal [data-router-limit]')?.dataset.routerLimit
+  if (cappedModel && providerVendor === 'openrouter') {
+    return editLimits(cappedModel, modelOpts(cappedModel).max_price, limits => {
+      modelOpts(cappedModel).max_price = limits
+      renderProviderRows()
+      markPmDirty()
+    })
+  }
   if (e.target.id === 'model-modal') {
     closeModelPicker()
     return

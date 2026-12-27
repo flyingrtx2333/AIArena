@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from games import usage_audit
+from games import router_pricing, usage_audit
 from games.tetris import banter
 from games.tetris.ai import FAST_LIMIT, decide_turn
 from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
@@ -419,7 +419,7 @@ class TetrisManager:
             # frame is committed. Never send another player's choice to a model.
             action = None if d["failed"] else d["action"]
             with self.lock, self.db:
-                self.db.execute(
+                cursor = self.db.execute(
                     """INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,
                        created,input_tokens,output_tokens,reasoning_tokens,cached_tokens,action_json,retry_limit)
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -428,6 +428,7 @@ class TetrisManager:
                      d.get("reasoning_tokens"), d.get("cached_tokens"),
                      json.dumps(action, ensure_ascii=False) if action else None, d.get("retry_limit")),
                 )
+                router_pricing.save(self.db, cursor.lastrowid, d["model"], d)
             if action:
                 actions[seat] = action
                 publish(seat, d["thought"], ready=True, seconds=d["seconds"])

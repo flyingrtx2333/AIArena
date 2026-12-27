@@ -4,6 +4,8 @@ import logging
 import sqlite3
 import time
 
+from games import router_pricing
+
 logger = logging.getLogger(__name__)
 
 FIELDS = (
@@ -23,6 +25,7 @@ FIELDS = (
     "failed",
     "reported_total",
     "deleted",
+    "billing",
 )
 PAGE_SIZE = 2000
 
@@ -94,10 +97,15 @@ def batch(sources, cursor=""):
                 if _has_table(db, "usage_retired"):
                     stmt += f" UNION ALL SELECT {_BASE},'',{_METER},failed,NULL,1 FROM usage_retired{bound}"
             records = db.execute(stmt + " ORDER BY seq DESC LIMIT ?", args).fetchall()
+            if not extra:
+                records = [(name, *r) for r in records]
+            amounts = router_pricing.lookup(
+                db, [r[1] for r in records if (r[6] or "").startswith("openrouter|")], extra=extra
+            )
         if len(records) == args[-1]:
             last = records.pop()
-            before = last[1 if extra else 0]
-        rows.extend(records if extra else ((name, *r) for r in records))
+            before = last[1]
+        rows.extend((*r, router_pricing.project(r[6], r[12], amounts.get(r[1]))) for r in records)
         if before is not None:
             return {"fields": FIELDS, "rows": rows, "next": f"{name}:{before}"}
     return {"fields": FIELDS, "rows": rows, "next": None}
@@ -111,7 +119,7 @@ def _tokens(data, *keys):
     return None
 
 
-def record_extra(db, lock, kind, model, usage, seconds, failed):
+def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None):
     """Store metering only for operations without a match ledger."""
     usage = usage if isinstance(usage, dict) else {}
     cached = _tokens(usage.get("prompt_tokens_details"), "cached_tokens")
@@ -125,7 +133,7 @@ def record_extra(db, lock, kind, model, usage, seconds, failed):
             seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, model TEXT NOT NULL, created INTEGER NOT NULL,
             seconds REAL NOT NULL, failed INTEGER NOT NULL, input INTEGER, output INTEGER, cached INTEGER,
             reasoning INTEGER, total INTEGER)""")
-        db.execute(
+        cursor = db.execute(
             """INSERT INTO usage_extra(kind,model,created,seconds,failed,input,output,cached,reasoning,total)
                       VALUES (?,?,?,?,?,?,?,?,?,?)""",
             (
@@ -141,6 +149,8 @@ def record_extra(db, lock, kind, model, usage, seconds, failed):
                 _tokens(usage, "total_tokens"),
             ),
         )
+        fields = {"billing": billing} if billing else router_pricing.metering(usage)
+        router_pricing.save(db, cursor.lastrowid, model, fields, extra=True)
 
 
 def metered(chat, db, lock, kind):

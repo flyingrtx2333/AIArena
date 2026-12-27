@@ -249,18 +249,24 @@ async function checkDuel(page) {
     await page.waitForSelector('#login[open] .pm-embedded')
     // A catalog row without a saved option must use the same budget for display, test and save.
     const payloads = []
+    let routerTest
     await page.route('**/api/providers', async (route) => {
       const body = route.request().postDataJSON()
       if (body.platform === 'openrouter') {
+        if (body.action === 'prices')
+          return route.fulfill({ json: { prices: {} } })
         if (body.action === 'catalog')
           return route.fulfill({ json: { items: Array.from({ length: 426 }, (_, i) => 'demo/model-' + i) } })
-        if (body.action === 'test')
+        if (body.action === 'test') {
+          routerTest = body
           return route.fulfill({ status: 429, json: { error: 'HTTP 429' } })
+        }
       }
       payloads.push(body)
       await route.fulfill({ json: { ok: true } })
     })
     await page.click('[data-pm="vendor"][data-key="openai"]')
+    assert.equal(await page.locator('[data-router-strategy], [data-router-limit]').count(), 0)
     await page.fill('#sp-new', 'test-new test-custom')
     await page.click('[data-pm="add"]')
     assert.equal(await page.inputValue('[data-pm-budget="test-new"]'), '4096')
@@ -273,12 +279,18 @@ async function checkDuel(page) {
     assert.equal(payloads[1].options['test-new'].budget, 4096)
     assert.equal(payloads[1].options['test-custom'].budget, 8192)
     await page.click('[data-key=openrouter]')
+    assert.equal(await page.inputValue('[data-router-strategy]'), 'price')
+    await page.selectOption('[data-router-strategy]', 'latency')
     await page.click('[data-pm=catalog]')
     await page.waitForSelector('[data-pm=next]:enabled')
     assert.equal(await page.locator('#sp-tbody tr').count(), 20)
     await page.click('[data-pm=next]')
     await page.selectOption('[data-pm-budget="demo/model-21"]', '2048')
     await page.click('[data-pm=toggle][data-model="demo/model-21"]')
+    await page.click('[data-router-limit="demo/model-21"]')
+    await page.fill('.or-limits [name=prompt]', '0.05')
+    await page.fill('.or-limits [name=completion]', '0.25')
+    await page.click('.or-limits [type=submit]')
     await page.selectOption('.pm-page', '22')
     assert.equal(await page.locator('#sp-tbody tr').count(), 6)
     await page.click('[data-pm=toggle][data-model="demo/model-425"]')
@@ -290,6 +302,8 @@ async function checkDuel(page) {
     const row = await page.locator('#sp-tbody tr').first().elementHandle()
     await page.click('[data-pm=test][data-model="demo/model-21"]')
     await page.waitForSelector('.pm-message.error')
+    assert.equal(routerTest.routing, 'latency')
+    assert.deepEqual(routerTest.options['demo/model-21'].max_price, { prompt: 0.05, completion: 0.25 })
     assert.match(await page.textContent('.pm-message'), /429/)
     assert(await row.evaluate(el => el.isConnected))
     await page.click('.oc-side [data-page=users]')
@@ -298,6 +312,9 @@ async function checkDuel(page) {
     await page.waitForSelector('[data-pm=save]:enabled')
     assert.deepEqual(payloads[2].models, ['demo/model-21', 'demo/model-425'])
     assert.equal(payloads[2].options['demo/model-21'].budget, 2048)
+    assert.equal(payloads[2].routing, 'latency')
+    assert.deepEqual(payloads[2].options['demo/model-21'].max_price, routerTest.options['demo/model-21'].max_price)
+    assert.deepEqual(payloads[2].options['demo/model-425'].max_price, {})
     await page.unroute('**/api/providers')
     await page.click('#login .dismiss')
     await page.waitForSelector('.pm-embedded', { state: 'detached' })

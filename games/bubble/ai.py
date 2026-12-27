@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import pairwise
 
 import connections
+from games.router_pricing import metering
 from games.bubble import engine as game
 from games.bubble.tactics import analyze, shortlist
 
@@ -126,6 +127,7 @@ def decide(state, seat, model, publish=None):
             usage = getattr(exc, "usage", None) or usage
             row["failed"] = f"{type(exc).__name__} · 本地接管"
         row.update(
+            **metering(usage),
             input_tokens=usage.get("prompt_tokens"),
             output_tokens=usage.get("completion_tokens"),
             reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(

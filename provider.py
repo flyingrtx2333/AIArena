@@ -14,6 +14,7 @@ from threading import Event
 import agent
 import brain
 import connections
+from games.router_pricing import metering
 from grammar import lan_orders, lan_talk
 
 ROOT = Path(__file__).resolve().parent
@@ -96,6 +97,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
                 "input": usage.get("prompt_tokens"),
                 "output": usage.get("completion_tokens"),
                 "cached": _cached_tokens(usage),
+                **metering(usage),
                 "seconds": round(time.monotonic() - start, 2),
             }
         if not is_struct:
@@ -109,6 +111,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
                 "input": usage.get("prompt_tokens"),
                 "output": usage.get("completion_tokens"),
                 "cached": _cached_tokens(usage),
+                **metering(usage),
                 "seconds": round(time.monotonic() - start, 2),
             }
 
@@ -118,6 +121,25 @@ def remote(key, prompt, limit, preference=None, publish=None):
         total_in, total_out, total_cached = 0, 0, 0
         has_in = has_out = has_cached = False
         thought_parts = []
+        requests = []
+
+        def remember(usage):
+            if platform != "openrouter":
+                return
+            requests.append({
+                "input": usage.get("prompt_tokens"), "output": usage.get("completion_tokens"),
+                "cached": _cached_tokens(usage),
+                "reasoning": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                **metering(usage),
+            })
+
+        def receipts():
+            if len(requests) > 1:
+                return {"billing": {"parts": requests}}
+            if requests and "billing" in requests[0]:
+                return {"billing": requests[0]["billing"]}
+            return {}
+
         last_finish = "stop"
         text, tool_calls = "", None
 
@@ -134,17 +156,17 @@ def remote(key, prompt, limit, preference=None, publish=None):
                 else None
             )
             # Keep tools list identical across every round so provider prefix caches stay warm.
-            text, usage = connections.chat(
-                platform,
-                token,
-                model,
-                "",
-                limit,
-                preference,
-                step_publish,
-                messages=messages,
-                tools=base_tools or None,
-            )
+            try:
+                text, usage = connections.chat(
+                    platform, token, model, "", limit, preference, step_publish,
+                    messages=messages, tools=base_tools or None,
+                )
+            except Exception as exc:
+                if requests:
+                    remember(getattr(exc, "usage", None) or {})
+                    exc.receipts = receipts()
+                raise
+            remember(usage)
             if type(usage.get("prompt_tokens")) is int:
                 total_in += usage["prompt_tokens"]
                 has_in = True
@@ -213,12 +235,11 @@ def remote(key, prompt, limit, preference=None, publish=None):
             }
             if has_cached:
                 err_usage["prompt_tokens_details"] = {"cached_tokens": total_cached}
-            raise connections.EmptyReply(
-                {"finish_reason": last_finish},
-                err_usage,
-                limit,
-            )
+            error = connections.EmptyReply({"finish_reason": last_finish}, err_usage, limit)
+            error.receipts = receipts()
+            raise error
         return {
+            **receipts(),
             "text": text,
             "finish": last_finish,
             "thought": "\n\n".join(thought_parts),
@@ -517,12 +538,14 @@ class Inference:
             else:
                 reply = remote(key, prompt, budget)
             if not brain.recognized_decision(self.phase, reply.get("text", ""), c):
-                raise connections.PlatformError(
+                error = connections.PlatformError(
                     "response", "未收到可识别的决策",
                     usage={"prompt_tokens": reply.get("input"),
                            "completion_tokens": reply.get("output"),
                            "prompt_cache_hit_tokens": reply.get("cached")},
                 )
+                error.receipts = {"billing": reply["billing"]} if "billing" in reply else {}
+                raise error
         except Exception as exc:  # noqa: BLE001 - account for every dispatched request
             failed.set()
             empty = isinstance(exc, connections.EmptyReply)
@@ -567,6 +590,7 @@ class Inference:
                     "input": usage.get("prompt_tokens"),
                     "output": usage.get("completion_tokens"),
                     "cached": _cached_tokens(usage),
+                    **(getattr(exc, "receipts", None) or metering(usage)),
                 },
                 reason,
             )
@@ -577,7 +601,7 @@ class Inference:
             reply["quick"] = True
         self.log(c, key, reply, "")
         # The call ledger owns the transcript. Keep replay frames compact.
-        return {c: {k: v for k, v in reply.items() if k != "thought"}}
+        return {c: {k: v for k, v in reply.items() if k not in ("thought", "billing")}}
 
     def run_local(self, local, requests, models, limit, spec):
         out = {}

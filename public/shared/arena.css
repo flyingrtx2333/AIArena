@@ -2613,6 +2613,21 @@ select.ar-input {
   white-space: nowrap;
 }
 
+.router-caption {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  text-align: left;
+}
+.router-caption small {
+  font: 11px/1.3 var(--mono);
+  color: var(--dim);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.mp-m-btn:has(.router-caption) { height: auto; }
+.um-price small { display: block; color: var(--um-quiet); font-size: 10px; }
+
 .mp-source {
   padding: 1px 6px;
   border-radius: 5px;

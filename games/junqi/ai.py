@@ -4,6 +4,7 @@ import re
 import time
 
 import connections
+from games.router_pricing import metering
 from games.junqi import engine as g
 from games.junqi import orders
 from games.junqi.banter import (
@@ -151,6 +152,7 @@ def describe_move(src, dst, note, position, speak):
 
 def record_usage(row, usage):
     row.update(
+        **metering(usage),
         input_tokens=usage.get("prompt_tokens"),
         output_tokens=usage.get("completion_tokens"),
         reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(

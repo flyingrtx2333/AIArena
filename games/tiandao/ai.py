@@ -5,6 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
+from games.router_pricing import metering
 from games.tiandao import engine as g
 
 STYLES = ("苦修", "丹修", "剑修", "寻珍")
@@ -140,6 +141,7 @@ def decide(state, seat, model, publish):
             row["failed"] = f"{type(exc).__name__} · 本地接管"
             action = dict(local(state, seat), failed=True)
         row.update(
+            **metering(usage),
             input_tokens=usage.get("prompt_tokens"),
             output_tokens=usage.get("completion_tokens"),
             reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(

@@ -5,7 +5,7 @@ import sqlite3
 import threading
 import time
 
-from games import usage_audit
+from games import router_pricing, usage_audit
 from provider import MODELS
 
 
@@ -379,7 +379,7 @@ class ArcadeManager:
         return {s: d["action"] for s, d in decisions.items()}, decisions
 
     def _record_call(self, mid, turn, s, d):
-        self.db.execute(
+        cursor = self.db.execute(
             "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 mid,
@@ -397,6 +397,7 @@ class ArcadeManager:
                 d.get("cached_tokens"),
             ),
         )
+        router_pricing.save(self.db, cursor.lastrowid, d["model"], d)
 
     def acting_seats(self, state):
         return [s for s in state["seats"] if state[self.player_key][s]["alive"]]

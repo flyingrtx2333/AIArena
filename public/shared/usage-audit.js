@@ -1,7 +1,7 @@
 import { english } from './locale.js'
 import { escHtml as esc, shortModelName } from './providers-modal.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
-import { money, reviewed, usdCny } from './pricing.js'
+import { money, reviewed, usdCny, billingSource } from './pricing.js'
 import { auditCsv, dayKey, filterCalls, groupCalls, normalizeCall, summarize, usageTimeline } from './audit-data.js'
 
 const tr = (zh, en) => (english ? en : zh)
@@ -80,7 +80,7 @@ function gameShares(panel, groups, gameName) {
     const values = groups.map(measure.value)
     const total = values.reduce((sum, v) => sum + (v ?? 0), 0)
     const leader = total ? values.indexOf(Math.max(...values)) : -1
-    const label = key === 'total' ? 'Token' : tr('预估费用', 'Est. cost')
+    const label = key === 'total' ? 'Token' : tr('费用', 'Cost')
     let offset = 0
     const slices = values.map((value, i) => {
       if (!value) return ''
@@ -216,7 +216,7 @@ function metrics(s, allowDrill) {
       `${fmt(s.cached)} / ${fmt(s.cacheReports ? s.cacheInput : null)} ${tr('已报输入', 'reported input')}`,
     ),
     heading(
-      tr('预估费用', 'Est. cost'),
+      s.cost.actual ? billingSource(s.cost, english) : tr('预估费用', 'Est. cost'),
       amount(s.cost),
       priceNotice(s, allowDrill) || tr('已计价 ', 'Priced ') + fmt(s.cost.priced) + ' / ' + fmt(s.count),
     ),
@@ -280,8 +280,8 @@ function compileShell() {
       'Includes recorded retries and failures. Excludes rule-based moves. From activation, tests and coaching count and usage survives match deletion. Dates use browser time. Undated entries appear under All time.',
     )}</p>
     <p>${tr(
-      '缓存命中率仅用已报告缓存的输入计算。缓存已含在输入中，推理已含在输出中。缺失值显示为 —。费用占比按已计价金额计算，未报缓存按普通输入计。黄色提示仅统计成功但未计价的调用，实际扣费以账单为准。',
-      'Cache rate uses only reported cache data. Cached input and reasoning are included in input and output. A dash means unavailable. Cost shares use priced amounts. Unknown cache is priced as regular input. Warnings count only successful unpriced calls. Check provider invoices for actual charges.',
+      '缓存命中率仅用已报告缓存的输入计算。缓存已含在输入中，推理已含在输出中。缺失值显示为 —。费用占比按已计价金额计算，未报缓存按普通输入计。OpenRouter 优先使用平台回执，历史补算按最早已知价格估算。黄色提示仅统计成功但未计价的调用。',
+      'Cache rate uses only reported cache data. Cached input and reasoning are included in input and output. A dash means unavailable. Cost shares use priced amounts. Unknown cache is priced as regular input. OpenRouter uses reported costs first. Backfills use the earliest known rate. Warnings count only successful unpriced calls.',
     )}</p>
     <p>${reviewed} · 1 USD ≈ ${usdCny} CNY</p>
   </details>`
@@ -479,7 +479,7 @@ export function mountUsageAudit(catalog, parent, loading) {
       tr('输出', 'Output'),
       tr('推理', 'Reasoning'),
       details ? tr('耗时', 'Time') : tr('平均耗时', 'Avg. time'),
-      tr('预估费用', 'Est. cost'),
+      tr('费用', 'Cost'),
     ]
     return `<table><thead><tr>${labels.map((n) => '<th>' + n + '</th>').join('')}</tr></thead><tbody>${rows
       .map((r, i) => {
@@ -489,6 +489,7 @@ export function mountUsageAudit(catalog, parent, loading) {
         const cacheInput = details ? r.input : r.cacheInput
         const cacheRate =
           r.cached != null && cacheInput ? '<small>' + ratio(r.cached, cacheInput) + '</small>' : ''
+        const basis = billingSource(r.cost, english)
         const cells = [
           details ? detailName(r) : groupName(r, start + i),
           state,
@@ -498,7 +499,7 @@ export function mountUsageAudit(catalog, parent, loading) {
           fmt(r.output),
           fmt(r.reasoning),
           duration(details ? r.seconds : r.timed ? r.seconds / r.timed : null),
-          amount(r.cost) + priceNotice(r),
+          amount(r.cost) + priceNotice(r) + (basis ? '<small class="au-basis">' + basis + '</small>' : ''),
         ]
         return '<tr>' + cells.map((value, j) => `<td data-label="${labels[j]}">${value}</td>`).join('') + '</tr>'
       })
@@ -537,6 +538,12 @@ export function mountUsageAudit(catalog, parent, loading) {
         tr('已计价原币', 'Priced amounts') +
           ' ' +
           (totals.cost.priced ? money(totals.cost.CNY) + ' + ' + money(totals.cost.USD, '$') : '—'),
+        ...(totals.cost.actual || totals.cost.snapshot ? [
+          'OpenRouter ' + tr('平台实扣', 'reported') + ' ' + fmt(totals.cost.actual),
+          tr('快照估算', 'Estimated') + ' ' + fmt(totals.cost.snapshot),
+          tr('其中历史补算', 'Backfilled') + ' ' + fmt(totals.cost.retro),
+          tr('缓存写入 Token', 'Cache writes') + ' ' + fmt(totals.cost.written),
+        ] : []),
         tr('推理 Token', 'Reasoning tokens') + ' ' + fmt(totals.reasoning),
         tr('累计耗时', 'Total time') + ' ' + duration(totals.timed ? totals.seconds : null),
         tr('缓存未报', 'Cache unknown') + ' ' + fmt(totals.count - totals.cacheReports),
