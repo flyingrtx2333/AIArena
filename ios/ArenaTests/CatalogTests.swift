@@ -51,6 +51,28 @@ final class CatalogTests: XCTestCase {
     XCTAssertTrue(c.saved(false).isEmpty)
     XCTAssertTrue(c.progress.isEmpty)
   }
+  func testNewOnlineHighlightDoesNotRequireBundledArtwork() throws {
+    let fresh = """
+      {"id":"new-film-999","game":"AI狼人杀","episode":"第二期","title":"新集锦",
+       "duration":90,"cover":"/highlights/new-film-999.webp?v=1234567890abcdef1234",
+       "chapters":[[0,"开始"]]}
+      """
+    let film = try JSONDecoder().decode(Highlight.self, from: Data(fresh.utf8))
+    XCTAssertNil(Bundle.main.url(forResource: film.cover, withExtension: "webp"))
+    XCTAssertTrue(film.supported)
+    XCTAssertEqual(film.posterURL?.absoluteString,
+                   "https://arena.flyingrtx.com/highlights/new-film-999.webp?v=1234567890abcdef1234")
+    let outside = fresh.replacingOccurrences(of: "/highlights/new-film-999.webp",
+                                              with: "https://other.test/highlights/new-film-999.webp")
+    let remote = try JSONDecoder().decode(Highlight.self, from: Data(outside.utf8))
+    XCTAssertEqual(remote.posterURL?.absoluteString,
+                   "https://arena.flyingrtx.com/highlights/new-film-999.webp")
+    let invalid = fresh.replacingOccurrences(of: "\"new-film-999\"", with: "\"../private\"")
+    let bad = try JSONDecoder().decode(Highlight.self, from: Data(invalid.utf8))
+    XCTAssertFalse(bad.supported)
+    XCTAssertNil(bad.posterURL)
+  }
+
   func testPublicFilteringAndStandings() throws {
     let json = """
       {"catalog":[{"id":"mafia","status":"live"},{"id":"strike","status":"live"},{"id":"junqi","status":"soon"}],

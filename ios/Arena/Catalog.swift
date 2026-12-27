@@ -114,10 +114,29 @@ struct Highlight: Decodable, Identifiable {
   }
   let chapters: [Chapter]?
   let duration: Int
+  let publishedCover: String?
+  private enum CodingKeys: String, CodingKey {
+    case id, game, episode, title, chapters, duration
+    case publishedCover = "cover"
+  }
   var cover: String { "film-" + id }
   var supported: Bool {
     duration > 0 && id.range(of: #"^[a-z0-9-]{1,80}$"#, options: .regularExpression) != nil
-      && Bundle.main.url(forResource: cover, withExtension: "webp") != nil
+  }
+  // A new release does not require a new app bundle. Only use the fixed,
+  // same-origin published-poster route and its validated cache-busting revision.
+  var posterURL: URL? {
+    guard supported else { return nil }
+    let path = "/highlights/" + id + ".webp"
+    var url = URLComponents(url: Hub.origin, resolvingAgainstBaseURL: false)!
+    url.path = path
+    if let cover = publishedCover, let source = URLComponents(string: cover),
+      source.scheme == nil, source.host == nil, source.path == path,
+      let revision = source.queryItems?.first(where: { $0.name == "v" })?.value,
+      revision.range(of: #"^[a-f0-9]{20}$"#, options: .regularExpression) != nil {
+      url.queryItems = [URLQueryItem(name: "v", value: revision)]
+    }
+    return url.url
   }
 }
 

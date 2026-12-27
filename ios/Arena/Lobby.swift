@@ -253,13 +253,47 @@ struct GameStage: View {
   }
 }
 
+private struct FilmPoster: View {
+  let item: Highlight
+  @State private var image: UIImage?
+
+  var body: some View {
+    ZStack {
+      Color.panel
+      if let thumbnail = image ?? UIImage(named: item.cover + ".webp") {
+        Image(uiImage: thumbnail).resizable().scaledToFit()
+      } else {
+        Image(systemName: "play.rectangle").font(.title2).foregroundStyle(Color.dim)
+      }
+    }
+    .accessibilityHidden(true)
+    .task(id: item.posterURL) {
+      image = nil
+      guard let url = item.posterURL else { return }
+      var request = URLRequest(url: url)
+      request.setValue(Hub.origin.absoluteString + "/", forHTTPHeaderField: "Referer")
+      do {
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard !Task.isCancelled, let http = response as? HTTPURLResponse,
+          http.statusCode == 200, http.url?.scheme == "https",
+          http.url?.host == Hub.origin.host, data.count <= 5_242_880,
+          let thumbnail = UIImage(data: data)
+        else { return }
+        image = thumbnail
+      } catch {
+        // Keep the bundled thumbnail or placeholder when offline.
+      }
+    }
+  }
+}
+
 struct MovieRow: View {
   let item: Highlight
   let open: () -> Void
   var body: some View {
     Button(action: open) {
       HStack(spacing: 13) {
-        Artwork(name: item.cover).aspectRatio(16 / 9, contentMode: .fit)
+        FilmPoster(item: item).aspectRatio(16 / 9, contentMode: .fit)
           .clipShape(RoundedRectangle(cornerRadius: 10))
           .frame(maxWidth: .infinity)
         VStack(alignment: .leading, spacing: 7) {
@@ -549,6 +583,9 @@ struct Lobby: View {
       standings.tabItem { Label(tr("排行", "Ranks"), systemImage: "trophy.fill") }.tag(2)
       personal.tabItem { Label(tr("我的", "Library"), systemImage: "person.fill") }.tag(3)
     }
+    .task(id: library.screen) {
+      if library.screen == 0 || library.screen == 1 { await library.refresh() }
+    }
     .sheet(item: $panel) { item in
       NavigationStack {
         Group {
@@ -625,10 +662,14 @@ struct Lobby: View {
         }
       }
     }
-    .fullScreenCover(item: $library.route) { route in
+    .fullScreenCover(item: $library.route, onDismiss: {
+      Task { await library.refresh() }
+    }) { route in
       PlayerScreen(route: route, library: library).id(route.id)
     }
-    .fullScreenCover(item: $library.stage) { route in
+    .fullScreenCover(item: $library.stage, onDismiss: {
+      Task { await library.refresh() }
+    }) { route in
       Theater(route: route, library: library).id(route.id)
     }
   }
