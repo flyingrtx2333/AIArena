@@ -307,7 +307,7 @@ private struct HistoryRow: View {
     return HStack(spacing: 8) {
       Text(p.id).mono(11).foregroundStyle(Color.seat(p.id)).frame(width: 18, height: 18)
         .background(Color.seat(p.id).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-      ModelMark(model: p.model)
+      ParticipantFace(model: p.model, size: expanded ? 30 : 24)
       VStack(alignment: .leading, spacing: 3) {
         Text(expanded ? Hub.label(p.model) : p.label)
           .font(.system(size: 13, weight: .medium))

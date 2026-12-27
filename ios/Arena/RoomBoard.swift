@@ -215,6 +215,7 @@ struct CouncilRoom: View {
           let speaking = speaker == key
           let alive = p["alive"].flag
           HStack(spacing: 6) {
+            RoomFace(player: seats[key], size: 30)
             VStack(alignment: .leading, spacing: 4) {
               Text(key + " · " + seats[key]["name"].text).font(.subheadline.bold()).lineLimit(1)
                 .minimumScaleFactor(0.7)

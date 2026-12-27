@@ -211,9 +211,13 @@ final class ArcadeTests: XCTestCase {
       ).firstMatch
       XCTAssertTrue(item.waitForExistence(timeout: seconds))
     }
+    waitFor("council-callout", "天黑请闭眼", 4)
+    capture("NightCall")
     waitFor("council-action", "袭击", 18)
     waitFor("council-narration", "查验结果", 20)
-    waitFor("council-phase", "昨夜出局", 20)
+    waitFor("council-callout", "白天请睁眼", 20)
+    capture("DayCall")
+    waitFor("council-phase", "昨夜出局", 10)
     waitFor("council-narration", "我是预言家", 16)
     Thread.sleep(forTimeInterval: 6)
     play.tap()
@@ -661,5 +665,56 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["席位详情"].firstMatch.waitForExistence(timeout: 8))
     XCTAssertTrue(app.staticTexts["MiMo-v2.6-pro"].firstMatch.exists)
     capture("MiMoSeat")
+  }
+
+  @MainActor func testReplayLineups() {
+    let app = openApp("mafia")
+    let recent = app.buttons["最近对局"].firstMatch
+    for _ in 0..<6 where !recent.isHittable { app.swipeUp(velocity: .slow) }
+    XCTAssertTrue(recent.isHittable)
+    capture("RecentLineups")
+    recent.tap()
+    let search = app.textFields["search"]
+    XCTAssertTrue(search.waitForExistence(timeout: 6))
+    search.tap()
+    search.typeText("mafia #22\n")
+    let row = app.buttons["replay-mafia-22"]
+    XCTAssertTrue(row.waitForExistence(timeout: 22))
+    for model in ["MiMo-v2.6-pro", "DeepSeek-v4.1-flash", "GPT-6-luna", "GLM-5.3-flash"] {
+      XCTAssertTrue(row.label.contains(model), row.label)
+    }
+    capture("ReplayLineup")
+    row.tap()
+    XCTAssertTrue(app.buttons["stage-play"].waitForExistence(timeout: 20))
+  }
+
+  @MainActor func testCouncilSingleStepAndMute() {
+    let app = openCouncil(22)
+    let sound = app.buttons["stage-sound"]
+    if sound.value as? String == "关" { sound.tap() }
+    XCTAssertEqual(sound.value as? String, "开")
+    let play = app.buttons["stage-play"]
+    app.buttons["stage-next"].tap()
+    let position = app.staticTexts["stage-position"]
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "1 / 82", timeout: 10))
+    XCTAssertEqual(play.label, "暂停")
+    Thread.sleep(forTimeInterval: 1.3)
+    capture("WhisperCloseUp")
+    XCTAssertTrue(play.wait(for: \.label, toEqual: "播放", timeout: 8))
+    XCTAssertEqual(position.label, "1 / 82")
+    sound.tap()
+    XCTAssertEqual(sound.value as? String, "关")
+    app.buttons["stage-next"].tap()
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "2 / 82", timeout: 10))
+    XCTAssertTrue(play.wait(for: \.label, toEqual: "播放", timeout: 6))
+    sound.tap()
+    XCTAssertEqual(sound.value as? String, "开")
+    app.buttons["stage-close"].tap()
+    let match = app.buttons["replay-mafia-22"]
+    XCTAssertTrue(match.waitForExistence(timeout: 6))
+    match.tap()
+    XCTAssertTrue(play.waitForExistence(timeout: 15))
+    XCTAssertEqual(play.label, "暂停")
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "3 / 82", timeout: 12))
   }
 }

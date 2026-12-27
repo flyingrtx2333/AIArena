@@ -201,6 +201,7 @@ struct RoomPanel: View {
         ForEach(room["seats"].keys, id: \.self) { key in
           let player = room["seats"][key]
           HStack {
+            RoomFace(player: player)
             Text(gameText(player["position"].text)).font(.caption).foregroundStyle(Color.dim)
             Text(player["name"].text).font(.subheadline.bold()).lineLimit(2)
             if key == seat { Text(tr("我", "Me")).foregroundStyle(Color.ice) }
@@ -300,6 +301,7 @@ struct RoomPanel: View {
       ForEach(state["players"].keys, id: \.self) { side in
         let p = state["players"][side]
         HStack {
+          RoomFace(player: room["seats"][side], size: 24)
           Text(room["seats"][side]["name"].text).bold()
           Text(gameText(state["board"][p["pos"].int]["name"].text))
           Spacer()
@@ -359,7 +361,12 @@ struct RoomPanel: View {
         let event = entries[i]
         let name = room["seats"][event["seat"].text]["name"].text
         VStack(alignment: .leading, spacing: 3) {
-          if !name.isEmpty { Text(name).font(.caption.bold()).foregroundStyle(Color.ice) }
+          if !name.isEmpty {
+            HStack(spacing: 6) {
+              RoomFace(player: room["seats"][event["seat"].text], size: 24)
+              Text(name).font(.caption.bold()).foregroundStyle(Color.ice)
+            }
+          }
           Text(gameText(event["text"].text)).font(.subheadline)
         }
       }

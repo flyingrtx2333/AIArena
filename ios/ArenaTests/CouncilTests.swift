@@ -154,10 +154,93 @@ import XCTest
       XCTAssertEqual(
         CouncilShot(scene: scene, progress: progress, auto: true, reduce: true).scale, 1)
     }
-    for type in ["speech", "vote", "election_vote", "wolf_chat"] {
+    for type in ["vote", "election_vote", "wolf_chat"] {
       let cue = stage([["type": type, "seat": "B", "target": "C", "text": "提议刀 C"]]).director.beat
       XCTAssertFalse(cue.focus)
     }
     XCTAssertNotNil(UIImage(named: "council-sigils.webp"))
+  }
+
+  func testFirstWhisperAndSpeechGetCloseUpsWithoutLeakingSecrets() {
+    let rows: [[String: Any]] = [
+      ["type": "whisper", "seat": "A", "text": "先听大家说", "secret": true],
+      ["type": "whisper", "seat": "B", "text": "好", "secret": true],
+    ]
+    let scene = CouncilScene(stage(rows))
+    XCTAssertTrue(scene.beat.focus)
+    XCTAssertGreaterThan(
+      CouncilShot(scene: scene, progress: 0.66, auto: true, reduce: false).focus, 0.9)
+    XCTAssertFalse(stage(rows, index: 2).director.beat.focus)
+    let hidden = stage(rows, reveal: false)
+    XCTAssertFalse(hidden.director.beat.focus)
+    XCTAssertFalse(hidden.director.beat.kind == .proposal)
+    XCTAssertTrue(hidden.lines.isEmpty)
+    let speech = stage([["type": "speech", "seat": "D", "text": "先听发言"]], phase: "day_speech")
+    XCTAssertTrue(speech.director.beat.focus)
+  }
+
+  func testDayAndNightTransitions() {
+    let opening = stage([], index: 0).director
+    XCTAssertTrue(opening.beat.transition)
+    XCTAssertEqual(opening.beat.kind, .opening)
+    let day = stage([["type": "system", "text": "昨晚是平安夜。"]])
+    XCTAssertEqual(day.director.beat.kind, .dawn)
+    XCTAssertTrue(day.director.beat.transition)
+    XCTAssertFalse(CouncilScene(day).isDay)
+    XCTAssertFalse(CouncilScene(day).path.contains("平安夜"))
+    _ = day.director.advance(seconds: 2)
+    XCTAssertTrue(CouncilScene(day).isDay)
+    XCTAssertEqual(CouncilScene(day).result, "平安夜")
+    let report = stage([["type": "death", "target": "D"]], phase: "dawn")
+    XCTAssertFalse(report.director.beat.transition)
+    XCTAssertTrue(CouncilScene(report).isDay)
+    let dusk = stage([["type": "system", "text": "第 2 夜降临，请闭眼。", "day": 2]], phase: "day_vote")
+    dusk.director.load(
+      log: dusk.journal, nodes: dusk.nodes, index: 1, before: dusk.state,
+      after: Field(["state": ["day": 2, "phase": "night"]]), reveal: false, playing: true)
+    XCTAssertEqual(dusk.director.beat.kind, .dusk)
+    XCTAssertTrue(dusk.director.beat.transition)
+    XCTAssertEqual(dusk.director.beat.day, 2)
+    XCTAssertNotEqual(day.director.beat.callout, dusk.director.beat.callout)
+    let prior = dusk.director.shotID
+    dusk.director.resume()
+    XCTAssertEqual(prior, dusk.director.shotID)
+    dusk.director.replay()
+    XCTAssertNotEqual(prior, dusk.director.shotID)
+  }
+
+  func testMixerPlaysBothCallsAndPausesWithTable() async throws {
+    let mixer = CouncilAudio(announcements: true)
+    defer { mixer.stop() }
+    let s = stage([["type": "system", "text": "昨晚是平安夜。"]], index: 0)
+    let d = s.director
+    for i in 0...1 {
+      if i == 1 {
+        d.load(
+          log: s.journal, nodes: s.nodes, index: 1, before: s.state,
+          after: Field(["state": ["phase": "day_speech"]]), reveal: false, playing: true)
+      }
+      mixer.update(d, speed: 1)
+      XCTAssertFalse(mixer.unavailable)
+      XCTAssertEqual(mixer.tracks, i == 0 ? ["moon", "wind"] : ["debate", "hearth"])
+      let voice = try XCTUnwrap(mixer.voice)
+      XCTAssertEqual(voice.url?.lastPathComponent, i == 0 ? "council-night.wav" : "council-day.wav")
+      voice.isMeteringEnabled = true
+      try await Task.sleep(for: .milliseconds(420))
+      voice.updateMeters()
+      print("Council audio", i, voice.currentTime, voice.peakPower(forChannel: 0))
+      XCTAssertGreaterThan(voice.currentTime, 0.05)
+      XCTAssertGreaterThan(voice.peakPower(forChannel: 0), -60)
+      mixer.pause()
+      XCTAssertTrue(mixer.tracks.isEmpty)
+      XCTAssertFalse(mixer.speaking)
+      mixer.update(d, speed: 1)
+      XCTAssertTrue(mixer.voice === voice)
+      mixer.impact("bell", on: d.beat)
+      XCTAssertTrue(mixer.playingEffects)
+    }
+    mixer.stop()
+    XCTAssertTrue(mixer.tracks.isEmpty)
+    XCTAssertFalse(mixer.speaking || mixer.playingEffects)
   }
 }

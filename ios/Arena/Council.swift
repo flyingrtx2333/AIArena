@@ -69,17 +69,19 @@ struct CouncilScene {
     return beat.outcome
   }
   var isDay: Bool {
-    if beat.kind == .dawn { return landed }
+    if beat.kind == .dawn { return !beat.transition || landed }
     if beat.kind == .dusk { return !landed }
     return !beat.night
   }
   var heading: String {
+    if beat.transition && !landed { return gameText(beat.title) }
     let label = beat.kind == .dawn && landed ? beat.outcome : beat.title
     return tr("第 \(beat.day) \(isDay ? "天":"夜") · ", "Round \(beat.day) \(isDay ? "天":"夜") · ")
       + label
   }
   var path: String {
     let source = name(beat.source)
+    if beat.transition && (!landed || beat.kind != .dawn) { return gameText(beat.title) }
     if beat.kind == .finish { return landed ? result : "终局" }
     if beat.kind == .dawn || beat.kind == .tally {
       if !landed { return beat.kind == .dawn ? "天亮了" : "正在计票" }
@@ -104,7 +106,7 @@ struct CouncilScene {
     return source + "  " + verb + "  →  " + targetNames
   }
   var narration: String {
-    if !landed { return "" }
+    if !landed || beat.kind == .dusk || beat.kind == .opening { return "" }
     if beat.kind == .seer && !result.isEmpty {
       return "查验结果 · " + result + "   " + reason
     }
@@ -137,7 +139,7 @@ struct CouncilView: View {
       let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
       layout {
         CouncilStage(
-          scene: scene, director: s.director, auto: automaticCamera && s.speed < 4 && !reduceMotion,
+          scene: scene, director: s.director, auto: automaticCamera && !reduceMotion,
           reduce: reduceMotion, inspect: inspect
         )
         .frame(width: wide ? min(g.size.width * 0.56, height * 1.4) : g.size.width, height: height)
@@ -211,13 +213,13 @@ struct CouncilView: View {
               inspect(p.id)
             } label: {
               HStack {
-                Circle().fill(p.color).frame(width: 7, height: 7)
-                Text(p.name).bold()
+                ParticipantFace(model: p.model)
+                Text(Hub.label(p.model)).bold().lineLimit(1).minimumScaleFactor(0.72)
                 if !p.alive { Text(gameText("出局")).foregroundStyle(Color.dim) }
                 Spacer()
                 Text(p.role.isEmpty ? gameText("身份未知") : gameText(p.role)).foregroundStyle(p.color)
                 Image(systemName: "chevron.right").foregroundStyle(Color.dim)
-              }.font(.subheadline).frame(height: 30)
+              }.font(.subheadline).frame(minHeight: 40)
             }
           }
         } else {
@@ -241,7 +243,9 @@ struct CouncilView: View {
     let seat = line["seat"].text
     return VStack(alignment: .leading, spacing: 7) {
       HStack {
-        Circle().fill(scene.person(seat)?.color ?? .sand).frame(width: 7, height: 7)
+        if let member = scene.person(seat) {
+          ParticipantFace(model: member.model, size: 24)
+        }
         Text(
           seat.isEmpty ? tr("第 \(line["day"].int) 天", "Day \(line["day"].int)") : scene.name(seat)
         ).font(.subheadline.bold())
@@ -274,7 +278,10 @@ struct CouncilDetail: View {
               Portrait(model: member.model).frame(width: 82, height: 102)
               VStack(alignment: .leading, spacing: 7) {
                 Text(member.name).font(.title3.bold())
-                Text(Hub.label(member.model)).font(.subheadline).foregroundStyle(Color.slate)
+                HStack(spacing: 5) {
+                  ModelMark(model: member.model)
+                  Text(Hub.label(member.model)).font(.subheadline).foregroundStyle(Color.slate)
+                }
                 HStack {
                   Text(member.role.isEmpty ? gameText("身份未知") : gameText(member.role))
                     .foregroundStyle(member.color)

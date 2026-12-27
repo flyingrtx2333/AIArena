@@ -162,7 +162,7 @@ struct CouncilNode {
   var suspended = false
   @ObservationIgnored private var flagSounds: [AVAudioPlayer] = []
   private func silence() {
-    sound?.stop()
+    councilAudio.pause()
     for player in flagSounds { player.stop() }
     flagSounds.removeAll()
   }
@@ -180,37 +180,35 @@ struct CouncilNode {
   var journal: [Field] = []
   var reveal = true
   let director = CouncilDirector()
+  let councilAudio = CouncilAudio()
+  private var councilSingle = false
   var seed = Int.random(in: 1...999999)
   var setup = false
   var legal = Field()
   var choices = Field()
   var moves = ""
-  @ObservationIgnored private var sound: AVAudioPlayer?
   func effect(_ name: String) {
-    guard library.sound,
+    guard game == .junqi, library.sound,
       let url = Bundle.main.url(forResource: name, withExtension: "wav")
         ?? Bundle.main.url(forResource: name, withExtension: "mp3")
     else {
       return
     }
-    if game == .junqi {
-      guard let clip = try? AVAudioPlayer(contentsOf: url) else { return }
-      flagSounds.removeAll { !$0.isPlaying }
-      clip.volume = ["slide", "rail", "shelter"].contains(name) ? 0.24 : 0.45
-      if let r = flagsStage.move?.route {
-        clip.pan = Float(FlagMap.points[["slide", "rail"].contains(name) ? r.start : r.end].x / 14)
-      }
-      clip.play()
-      flagSounds.append(clip)
-      return
+    guard let clip = try? AVAudioPlayer(contentsOf: url) else { return }
+    flagSounds.removeAll { !$0.isPlaying }
+    clip.volume = ["slide", "rail", "shelter"].contains(name) ? 0.24 : 0.45
+    if let r = flagsStage.move?.route {
+      clip.pan = Float(FlagMap.points[["slide", "rail"].contains(name) ? r.start : r.end].x / 14)
     }
-    sound = try? AVAudioPlayer(contentsOf: url)
-    sound?.volume = 0.45
-    sound?.play()
+    clip.play()
+    flagSounds.append(clip)
   }
   func mute() {
     library.sound.toggle()
-    if !library.sound { silence() }
+    if !library.sound {
+      silence()
+      councilAudio.stop()
+    }
   }
   private func advanceFlags(_ delta: Double) {
     for cue in flagsStage.advance(min(0.09, delta) * speed) { effect(cue) }
@@ -251,6 +249,12 @@ struct CouncilNode {
     playing = true
   }
   func stepForward() {
+    if game == .mafia {
+      guard position < last else { return }
+      seek(position + 1, play: true)
+      councilSingle = true
+      return
+    }
     if game != .junqi {
       seek(position + 1)
       return
@@ -280,7 +284,8 @@ struct CouncilNode {
   }
   func replayAction() {
     guard game == .mafia, !busy else { return }
-    sound?.stop()
+    councilAudio.pause()
+    councilSingle = false
     director.replay()
     playing = true
   }
@@ -295,9 +300,17 @@ struct CouncilNode {
       // leave enough frames to see the next impact instead of skipping it.
       let delta = min(0.45, now - previous)
       previous = now
-      guard playing, !busy else { continue }
+      guard playing, !busy, !suspended, ready else { continue }
       if !director.complete {
-        if let clip = director.advance(seconds: delta * speed) { effect(clip) }
+        if library.sound { councilAudio.update(director, speed: speed) }
+        // Even at 4×, leave enough time for the short host cue to finish.
+        let rate = director.beat.transition ? min(speed, 2) : speed
+        if let clip = director.advance(seconds: delta * rate), library.sound {
+          councilAudio.impact(clip, on: director.beat)
+        }
+      } else if councilSingle {
+        councilSingle = false
+        playing = false
       } else if position < last {
         tick()
       } else if live {
@@ -360,6 +373,7 @@ struct CouncilNode {
     job?.cancel()
     upcoming?.task.cancel()
     upcoming = nil
+    councilAudio.stop()
     silence()
     playing = false
     busy = false
@@ -391,7 +405,7 @@ struct CouncilNode {
         ? position
         : live
           ? last : route.paused ? min(last, route.start) : route.start >= last ? 0 : route.start
-      playing = !suspended && !route.paused && (start == 0 || live)
+      playing = !suspended && !route.paused && (start == 0 || live || game == .mafia)
       try await display(start)
     }
   }
@@ -524,7 +538,7 @@ struct CouncilNode {
     if i == last && !live && game != .mafia && game != .junqi { playing = false }
   }
   func seek(_ index: Int, play: Bool = false) {
-    if game == .mafia { sound?.stop() }
+    if game == .mafia { councilSingle = false }
     if game == .junqi {
       flagsStage.single = false
       if !play || index != position + 1 { silence() }

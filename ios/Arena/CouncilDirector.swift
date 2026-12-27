@@ -43,6 +43,14 @@ struct CouncilBeat {
   let outcome: String
   let cutoff: Int
   let focus: Bool
+  var transition: Bool {
+    kind == .opening || kind == .dusk || (kind == .dawn && title == "破晓")
+  }
+  var callout: String {
+    kind == .dawn
+      ? tr("白天请睁眼", "Open your eyes")
+      : tr("天黑请闭眼", "Close your eyes")
+  }
   let duration: Double
   let hit: Double
   var target: String { targets.first ?? "" }
@@ -64,16 +72,16 @@ struct CouncilBeat {
     self.focus = focus
     let timing: (Double, Double)
     switch kind {
-    case .opening: timing = (2.3, 0)
-    case .proposal: timing = (2.45, 0.47)
+    case .opening: timing = (3.15, 0)
+    case .proposal: timing = focus ? (4.0, 0.27) : (2.45, 0.47)
     case .wolf, .seer, .heal, .poison, .hunter: timing = (4.55, 0.36)
     case .hold: timing = (2.2, 0.3)
     case .speech, .farewell:
       timing = (min(12, max(focus ? 5.0 : 3.75, Double(text.count) * 0.138 + 1.1)), 0.16)
     case .vote, .election, .badge: timing = (1.85, 0.44)
     case .tally: timing = (3.1, 0.4)
-    case .dawn: timing = (3.35, 0.49)
-    case .dusk: timing = (2.15, 0.4)
+    case .dawn: timing = (3.65, 0.52)
+    case .dusk: timing = (3.2, 0.60)
     case .phase: timing = (1.75, 0)
     case .finish: timing = (3.4, 0.2)
     }
@@ -101,6 +109,8 @@ struct CouncilBeat {
     let events = after["events"].rows
     let isNight = phase == "night" || phase == "dawn"
     let isVote = phase == "day_vote"
+    // In a sheriff election the table has already woken before the night report.
+    let dawnTitle = phase == "dawn" ? "昨夜结果" : "破晓"
     var shots = [Self]()
     // Resolve public notices in journal order, including those embedded between
     // two action nodes (a hunter shot, farewell or sheriff transfer).
@@ -127,7 +137,7 @@ struct CouncilBeat {
       if i == node.line {
         switch type {
         case "whisper":
-          add(.proposal, "狼队密议", night: true)
+          add(.proposal, "狼队密议", focus: i == sameTurn.first, night: true)
         case "wolf_chat":
           let proposal =
             text.hasPrefix("提议")
@@ -153,7 +163,8 @@ struct CouncilBeat {
               }
             }
           } else {
-            add(.wolf, "狼人袭击", "锁定目标", focus: true, night: true)
+            let empty = targets.isEmpty && text.contains("空刀")
+            add(.wolf, empty ? "狼人空刀" : "狼人袭击", empty ? "空刀" : "锁定目标", focus: true, night: true)
           }
         case "seer":
           let team =
@@ -189,6 +200,7 @@ struct CouncilBeat {
             where: text.contains)
           let focus =
             claim || row["defense"].flag || !replying.isEmpty || before["sheriff"].text == seat
+            || !sameTurn.contains { $0 < i && log[$0]["type"].text == "speech" }
           let title = !replying.isEmpty ? "当面对质" : node.label
           add(
             .speech, title, !replying.isEmpty ? "回应" : targets.isEmpty ? "发言" : "质疑", focus: focus,
@@ -196,7 +208,7 @@ struct CouncilBeat {
         default: break
         }
       } else if type == "death" && isNight {
-        add(.dawn, "破晓", "昨夜出局", subject: "")
+        add(.dawn, dawnTitle, "昨夜出局", subject: "")
       } else if type == "death" && isVote {
         add(.tally, "放逐结果", "放逐出局", subject: "")
       } else if type == "fool" {
@@ -210,9 +222,9 @@ struct CouncilBeat {
           to: sheriff.isEmpty ? [] : [sheriff])
       } else if type == "system" {
         if isNight && text.contains("平安夜") {
-          add(.dawn, "破晓", "平安夜")
-        } else if isNight && state["phase"].text == "signup" {
-          add(.dawn, "破晓", "竞选警长")
+          add(.dawn, dawnTitle, "平安夜")
+        } else if phase == "night" && state["phase"].text == "signup" {
+          add(.dawn, dawnTitle, "竞选警长")
         } else if isVote && text.contains("平票加赛") {
           add(.tally, "票数相同", "平票加赛", to: state["pk"].strings)
         } else if isVote && text.contains("无人出局") {
@@ -248,13 +260,14 @@ struct CouncilBeat {
 
 @MainActor @Observable final class CouncilDirector {
   private(set) var beat = CouncilBeat(.opening, "黑夜行动", night: true)
+  private(set) var shotID = 0
   private(set) var elapsed = 0.0
   private(set) var landed = false
   private(set) var cutoff = 0
   private(set) var before = Field()
   private var remaining = ArraySlice<CouncilBeat>()
   private var initialCutoff = 0
-  private var stillFrame = false
+  private(set) var stillFrame = false
   private var script = [CouncilBeat]()
   var progress: Double { min(1, elapsed / beat.duration) }
   var complete: Bool { remaining.isEmpty && elapsed >= beat.duration }
@@ -299,6 +312,7 @@ struct CouncilBeat {
     if stillFrame { replay() }
   }
   private func begin(_ next: CouncilBeat) {
+    shotID &+= 1
     beat = next
     elapsed = 0
     landed = next.hit == 0

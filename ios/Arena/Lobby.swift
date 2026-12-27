@@ -320,6 +320,59 @@ struct MovieRow: View {
   }
 }
 
+struct ParticipantFace: View {
+  let model: String
+  var size: CGFloat = 30
+  var body: some View {
+    PlayerFace(avatar: model, size: size)
+      .overlay(alignment: .bottomTrailing) {
+        if Cast.brand(model) != nil {
+          ModelMark(model: model).padding(2).background(Color.black, in: Circle())
+            .offset(x: 5, y: 3)
+        }
+      }.padding(.trailing, 4).accessibilityHidden(true)
+  }
+}
+
+struct RoomFace: View {
+  let player: Field
+  var size: CGFloat = 28
+  var body: some View {
+    if !player["human"].flag {
+      ParticipantFace(model: player["model"].text, size: size)
+    } else if player["avatar"].text.isEmpty {
+      Image(systemName: player["reserved"].flag ? "person.badge.plus" : "person.fill")
+        .foregroundStyle(Color.dim).frame(width: size, height: size)
+        .background(Color.ice.opacity(0.1), in: Circle()).accessibilityHidden(true)
+    } else {
+      PlayerFace(avatar: player["avatar"].text, size: size).accessibilityHidden(true)
+    }
+  }
+}
+
+private struct ReplayLineup: View {
+  let players: [String]
+  @Environment(\.dynamicTypeSize) private var typeSize
+  var body: some View {
+    let count = typeSize.isAccessibilitySize || players.count == 1 ? 1 : 2
+    Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
+      ForEach(Array(stride(from: 0, to: players.count, by: count)), id: \.self) { start in
+        GridRow {
+          ForEach(start..<min(start + count, players.count), id: \.self) { i in
+            let model = players[i]
+            HStack(spacing: 6) {
+              ParticipantFace(model: model, size: 33)
+              Text(Hub.label(model)).font(.caption.weight(.medium))
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.83)
+                .fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+          }
+        }
+      }
+    }.padding(.bottom, 3)
+  }
+}
+
 struct ReplayList: View {
   let library: Library
   let rows: [Replay]
@@ -327,57 +380,48 @@ struct ReplayList: View {
     LazyVStack(spacing: 0) {
       ForEach(rows, id: \.key) { row in
         if let game = row.kind {
-          HStack(spacing: 0) {
-            Button {
-              library.launch(game, replay: row)
-            } label: {
-              HStack(spacing: 12) {
+          let marked = library.bookmarks.contains(row.key)
+          Button {
+            library.launch(game, replay: row)
+          } label: {
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(spacing: 7) {
                 GameIcon(game: game)
-                VStack(alignment: .leading, spacing: 5) {
-                  HStack(spacing: 7) {
-                    Text(game.title).font(.system(size: 15, weight: .semibold))
-                    Text("#\(row.id)").mono().foregroundStyle(Color.dim)
-                    if library.completed(row) {
-                      Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(
-                        Color.ice
-                      )
-                      .accessibilityLabel(tr("已看完，重新观看", "Finished, watch again"))
-                    }
-                    if game == .tank && ArenaAPI.samples.contains(where: { $0.key == row.key }) {
-                      Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(
-                        Color.ice)
-                    }
-                  }
-                  Text(
-                    row.players.count == 2
-                      ? row.players.map(Hub.label).joined(separator: "  vs  ")
-                      : tr("\(row.players.count) 人局", "\(row.players.count) players")
-                        + "  ·  \(row.turns) \(game.unit)"
-                  )
-                  .lineLimit(1).font(.caption).foregroundStyle(Color.dim)
+                Text(game.title).font(.subheadline.bold())
+                Text("#\(row.id)").mono().foregroundStyle(Color.dim)
+                if library.completed(row) {
+                  Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.ice)
+                    .accessibilityLabel(tr("已看完，重新观看", "Finished, watch again"))
                 }
-                Spacer(minLength: 2)
+                if game == .tank && ArenaAPI.samples.contains(where: { $0.key == row.key }) {
+                  Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(Color.ice)
+                }
+                Spacer(minLength: 0)
                 if game == .tank && library.liveID == row.id {
-                  Text(tr("直播", "Live")).font(.caption).foregroundStyle(.green)
+                  Text(tr("直播", "Live")).foregroundStyle(.green)
                 } else {
-                  Text(
-                    Date(timeIntervalSince1970: TimeInterval(row.created)),
-                    format: .dateTime.month(.twoDigits).day(.twoDigits)
-                  )
-                  .font(.caption.monospacedDigit()).foregroundStyle(Color.dim)
+                  if !row.players.isEmpty {
+                    Label(String(row.players.count), systemImage: "person.2").foregroundStyle(Color.dim)
+                  }
+                  Text("\(row.turns) \(game.unit)").foregroundStyle(Color.dim)
+                  Text(Date(timeIntervalSince1970: TimeInterval(row.created)),
+                    format: .dateTime.month(.twoDigits).day(.twoDigits)).foregroundStyle(Color.dim)
                 }
-                Image(systemName: "play.fill").font(.caption)
-              }.padding(.vertical, 14).contentShape(Rectangle())
-            }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
-            Button {
-              library.toggle(row)
-            } label: {
-              let on = library.bookmarks.contains(row.key)
-              Image(systemName: on ? "bookmark.fill" : "bookmark")
-                .foregroundStyle(on ? Color.ice : .dim).frame(width: 44, height: 48)
-            }.accessibilityLabel(
-              library.bookmarks.contains(row.key) ? tr("取消收藏", "Unsave") : tr("收藏", "Bookmark"))
-          }.buttonStyle(.plain)
+                Image(systemName: "play.fill").foregroundStyle(Color.ice)
+              }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(minHeight: 44).padding(.trailing, 43)
+              if !row.players.isEmpty { ReplayLineup(players: row.players) }
+            }.contentShape(Rectangle())
+          }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
+            .overlay(alignment: .topTrailing) {
+              Button {
+                library.toggle(row)
+              } label: {
+                Image(systemName: marked ? "bookmark.fill" : "bookmark")
+                  .foregroundStyle(marked ? Color.ice : .dim).frame(width: 44, height: 44)
+                  .contentShape(Rectangle())
+              }.accessibilityLabel(marked ? tr("取消收藏", "Unsave") : tr("收藏", "Bookmark"))
+            }.buttonStyle(.plain).padding(.bottom, 13)
           if row.key != rows.last?.key { Divider() }
         }
       }

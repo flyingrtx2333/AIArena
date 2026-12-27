@@ -223,9 +223,14 @@ struct Theater: View {
           }
         }
         if [.mafia, .junqi].contains(s.game) {
-          StageButton(library.sound ? "speaker.wave.2" : "speaker.slash", tr("音效", "Sound")) {
-            s.mute()
-          }
+          let failed = s.game == .mafia && s.councilAudio.unavailable
+          StageButton(failed ? "speaker.badge.exclamationmark" :
+            library.sound ? "speaker.wave.2.fill" : "speaker.slash", tr("音效", "Sound")) {
+            if failed { s.councilAudio.stop() } else { s.mute() }
+          }.foregroundStyle(failed ? Color.orange : library.sound ? .ice : .dim)
+            .accessibilityIdentifier("stage-sound")
+            .accessibilityValue(failed ? tr("声音不可用，轻点重试", "Audio unavailable, tap to retry")
+              : library.sound ? tr("开", "On") : tr("关", "Off"))
         }
         if s.game == .mafia {
           StageButton(

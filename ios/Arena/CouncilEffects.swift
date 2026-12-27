@@ -273,7 +273,7 @@ extension CouncilShot {
     _ c: inout GraphicsContext, _ name: String, _ at: CGPoint, _ size: Double, _ color: Color,
     pill: Bool
   ) {
-    let width = scene.people.count > 8 ? 160.0 : 207.0
+    let width = size >= 45 ? 436.0 : scene.people.count > 8 ? 160.0 : 207.0
     let key = "\(name)|\(size)|\(color)|\(pill)" as NSString
     let image: UIImage
     if let old = Self.plates.object(forKey: key) {

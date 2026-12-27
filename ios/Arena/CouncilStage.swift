@@ -80,8 +80,9 @@ struct CouncilShot {
       auto && !reduce && !b.kind.ballot && !b.source.isEmpty
       ? Self.smooth(0, 0.18, p) * (1 - Self.smooth(0.79, 1, p)) : 0
     let follow = source.towards(dest, Self.smooth(0.1, b.hit, p))
-    let zoom = 1 + 0.045 * glide
-    let anchor = Self.center.towards(follow, 0.04 * glide)
+    // Leave room for the outer seats and their nameplates until the cut-in.
+    let zoom = 1 + (count > 8 ? 0.035 : 0.045) * glide
+    let anchor = Self.center.towards(follow, 0.035 * glide)
     let zoomed = zoom + (650 / side - zoom) * close
     let projected = Self.center.moved((source.x - anchor.x) * zoom, (source.y - anchor.y) * zoom)
     let landing = projected.towards(CGPoint(x: 236, y: 480), close)
@@ -129,13 +130,17 @@ struct CouncilStage: View {
               }.accessibilityLabel(member.name + " " + member.role).accessibilityIdentifier(
                 "seat-" + member.id
               )
-              .position(x: w / 2 + (pos.x - 500) * d / 1000, y: h / 2 + (pos.y - 480) * d / 1000)
+              .position(x: w / 2 + (pos.x - 500) * d / 1000, y: h / 2 + (pos.y - 500) * d / 1000)
             }
           }
         }
+        if scene.beat.transition && !director.stillFrame {
+          CouncilSky(shot: shot).allowsHitTesting(false)
+        }
         VStack {
           HStack {
-            Label(scene.heading, systemImage: scene.isDay ? "sun.max.fill" : "moon.stars.fill")
+            let daylight = scene.beat.transition ? scene.beat.kind == .dawn : scene.isDay
+            Label(scene.heading, systemImage: daylight ? "sun.max.fill" : "moon.stars.fill")
               .foregroundStyle(shot.tint).accessibilityIdentifier("council-phase")
             Spacer()
             Label(
@@ -152,7 +157,7 @@ struct CouncilStage: View {
 extension CouncilShot {
   func draw(_ context: inout GraphicsContext) {
     let day =
-      beat.kind == .dawn
+      beat.kind == .dawn && beat.transition
       ? Self.smooth(0.2, 0.64, p)
       : beat.kind == .dusk ? 1 - Self.smooth(0.18, 0.7, p) : scene.isDay ? 1.0 : 0.0
     var sky = context
@@ -214,7 +219,8 @@ extension CouncilShot {
     if beat.kind == .opening || beat.kind == .phase || beat.kind == .dawn || beat.kind == .dusk
       || beat.kind == .finish
     {
-      let text = scene.landed && !beat.outcome.isEmpty ? beat.outcome : beat.title
+      let text = beat.kind == .opening ? beat.callout
+        : scene.landed && !beat.outcome.isEmpty ? beat.outcome : beat.title
       let header =
         beat.kind == .finish && scene.landed
         ? "F I N A L" : String(format: scene.isDay ? "D A Y   %02d" : "N I G H T   %02d", beat.day)
@@ -329,7 +335,7 @@ extension CouncilShot {
       with: .linearGradient(
         Gradient(colors: [.clear, Color(rgb: 0x090b17), Color(rgb: 0x090b17)]),
         startPoint: CGPoint(x: 0, y: 590), endPoint: CGPoint(x: 0, y: 1000)))
-    label(&ctx, hero.name, CGPoint(x: 242, y: 820), 56, .white)
+    nameplate(&ctx, hero.name, CGPoint(x: 242, y: 820), 56, .white, pill: false)
     label(&ctx, hero.role.isEmpty ? "发言席" : hero.role, CGPoint(x: 242, y: 893), 34, tint)
     let at = CGPoint(x: 758, y: 410)
     if let other = scene.person(beat.target), hero.id != other.id {
@@ -339,7 +345,7 @@ extension CouncilShot {
       pair.clip(to: disc(at, 142))
       let reaction = [.wolf, .hunter, .poison].contains(beat.kind) ? 4 : beat.kind == .heal ? 2 : 0
       portrait(&pair, other, reaction, at: at.moved(0, 30), size: 320)
-      label(&ctx, other.name, at.moved(0, 198), 46, .white)
+      nameplate(&ctx, other.name, at.moved(0, 198), 46, .white, pill: false)
       stroke(&ctx, CGPoint(x: 453, y: 410), CGPoint(x: 598, y: 410), tint, 4, 0.88)
       arrow(&ctx, CGPoint(x: 600, y: 410), 0, tint)
     } else if let n = beat.kind.emblem {
