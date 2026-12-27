@@ -998,6 +998,21 @@ def _compact_action(phase):
             "只输出一个极短的 JSON 对象。" + fields.get(phase, "只填合法的 target。"))
 
 
+def _prefer_direct(state, seat, model_key, phase, effort):
+    """Route timing only. Never change the view, reasoning preference or action."""
+    if effort in ("high", "xhigh", "max"):
+        return True
+    # Even low effort on this route has consumed the full 28 s action clock.
+    if model_key.startswith("flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-"):
+        return True
+    if phase != "listen":
+        return False
+    # Only the shorter 12 s listener window is at risk here.
+    if model_key == "flyingrtx|dashscope:qwen4-35b-a3b":
+        return True
+    return state.get("_agency", {}).get("direct_listeners", {}).get(seat) == model_key
+
+
 def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=None,
                 can_retry=None, *, repair_invalid=False):
     t0 = time.monotonic()
@@ -1043,10 +1058,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             opts = connections.settings(provider, model_id)
             cap = opts["budget"]
             effort = connections.reasoning_level(provider, model_id, opts)
-            # A high-only optional route can burn its entire automatic budget
-            # before answering a short listener request. Respect explicit choices.
-            known_fast = phase == "listen" and state.get("_agency", {}).get("direct_listeners", {}).get(seat) == model_key
-            if opts["mode"] == "auto" and (known_fast or effort in ("high", "xhigh", "max")):
+            if opts["mode"] == "auto" and _prefer_direct(state, seat, model_key, phase, effort):
                 fast = dict(opts, mode="off")
                 if connections.reasoning_level(provider, model_id, fast) == "off":
                     opts, effort = fast, "off"
@@ -1062,6 +1074,8 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             {"role": "system", "content": player.system(state, seat) if autonomous else _build_system_prompt(state, seat, models)},
             {"role": "user", "content": player.prompt(state, seat, phase, extra) if autonomous else _build_user_prompt(state, seat, phase, models, extra=extra)},
         ]
+        # Constrain the envelope, never the player's choice or notebook.
+        json_reply = autonomous and provider in ("openai", "gemini", "openrouter", "flyingrtx")
         for attempt in range(2):
             empty = False
             transient = False
@@ -1069,6 +1083,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 text, usage = connections.chat(
                     provider, token, model_id, "", limit, opts,
                     publish=preview if on_stream else None, messages=messages,
+                    response_format={"type": "json_object"} if json_reply else None,
                 )
                 finish = usage.get("_finish")
                 parsed = player.decode(text) if autonomous else _extract_json(text)

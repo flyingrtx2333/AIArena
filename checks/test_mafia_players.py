@@ -349,10 +349,64 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(rooms._view(latest,"F")["prompt"]["title"],"轮到你接话")
         self.assertNotIn("PRIVATE",str(rooms._view(latest,"F")))
 
+    def test_doubao_turbo_first_answer_keeps_notes_and_respects_manual_reasoning(self):
+        model = {"C":"flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-261215"}
+        for mode, effort in (("auto", "none"), ("on", "low"), ("off", "none")):
+            for phase, extra, action in (
+                ("listen", {"can_bid": True}, {"request": True, "expression": "doubt"}),
+                ("day_speech", {"floor": "base"}, {"speech": "我想听听A的解释。"}),
+                ("day_vote", {}, {"target": "A"}),
+            ):
+                with self.subTest(mode=mode, phase=phase), patch("connections.token_for", return_value=""), \
+                        patch("connections.settings", return_value=dict(mode=mode, budget=512, effort="low")), \
+                        patch("connections.call") as send:
+                    reply = json.dumps(dict(action, mind={"plan": "PRIVATE"}))
+                    send.return_value = {"choices":[{"finish_reason":"stop","message":{"content":reply}}]}
+                    move, row = room.bot(game(phase=phase), ("C", phase, extra), model)
+                    send.assert_called_once()
+                    payload = send.call_args.args[2]
+                    self.assertEqual(payload["response_format"], {"type":"json_object"})
+                    self.assertEqual(payload["reasoning_effort"], effort)
+                    self.assertEqual(payload["max_tokens"], 512)
+                    self.assertNotIn("省略 mind", payload["messages"][-1]["content"])
+                    self.assertEqual(move["_mind"], {"plan": "PRIVATE"})
+                    self.assertNotIn("PRIVATE", str(row))
+                    self.assertNotIn("attempts", row)
+                    for key, value in action.items():
+                        self.assertEqual(move[key], value)
+
+    def test_qwen_automatic_direct_response_only_for_listening(self):
+        model = {"C": "flyingrtx|dashscope:qwen4-35b-a3b"}
+        for mode, expected in (("auto", ["none", "low"]), ("on", ["low", "low"])):
+            with self.subTest(mode=mode), patch("connections.token_for", return_value=""), \
+                    patch("connections.settings", return_value=dict(mode=mode, budget=4096, effort="low")), \
+                    patch("connections.call") as send:
+                send.side_effect = [
+                    {"choices":[{"finish_reason":"stop", "message":{"content":reply}}]}
+                    for reply in ('{"request":false}', '{"target":"A"}')
+                ]
+                room.bot(game(), ("C", "listen", {"can_bid":True}), model)
+                room.bot(game(phase="day_vote"), ("C", "day_vote", {}), model)
+                self.assertEqual([a.args[2]["reasoning_effort"] for a in send.call_args_list], expected)
+
+    def test_listener_json_envelope_still_checks_the_decision(self):
+        for key in ("openai|gpt-6-luna", "gemini|models/gemini-3.5-flash-lite",
+                    "openrouter|tencent/hy4.1-flash", "flyingrtx|dashscope:qwen4-35b-a3b"):
+            with self.subTest(model=key), patch("connections.token_for", return_value=""), \
+                    patch("connections.call") as send:
+                send.return_value = {"choices":[{"finish_reason":"stop","message":{"content":'{"request":"false"}'}}]}
+                move, row = room.bot(game(), ("C","listen",{"can_bid":True}), {"C": key}, can_retry=lambda: False)
+                send.assert_called_once()
+                body = send.call_args.args[2]
+                self.assertEqual(body["response_format"], {"type":"json_object"})
+                self.assertNotIn('"request":布尔值', body["messages"][-1]["content"])
+                self.assertEqual(row["failure_kind"], "invalid")
+                self.assertFalse(move)
+
     def test_all_reasoning_retry_direct_only_for_optional_auto(self):
         st = game()
         task = ("C","listen",{"can_bid":True})
-        model = {"C":"flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-261215"}
+        model = {"C":"flyingrtx|volcengine_ark:unknown"}
         for mode in ("auto", "on"):
             with self.subTest(mode=mode), patch("connections.token_for",return_value=""), \
                     patch("connections.settings",return_value={"mode":mode,"budget":4096,"effort":"low"}), \
