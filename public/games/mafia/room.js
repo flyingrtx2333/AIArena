@@ -1,5 +1,6 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { mountRoom } from '/shared/room-table.js'
+import { replayLink } from '/shared/replay.js'
 import { customAvatarUrl } from '/shared/avatars.js'
 import { playerName, portrait, logo } from '/shared/room-players.js'
 import { defaultLineup, lineup, specialNames, winRules } from './lobby.js'
@@ -150,6 +151,11 @@ function choice(key, label, player) {
   return `<label><input type="radio" value="${esc(key)}" name="choice" required><span>${face}${esc(label)}</span></label>`
 }
 
+export function councilPlayers(people) {
+  return Object.fromEntries(Object.entries(people).map(([s,p]) =>
+    [s, {...p, photo:p.human ? customAvatarUrl(p.avatar) : ''}]))
+}
+
 function matchPanel(r) {
   const st = r.state,
     prompt = r.prompt
@@ -182,7 +188,15 @@ function matchPanel(r) {
       $('room-replace').onclick = () => r.choose(select.value)
     }
   } else if (st.result) {
-    $('room-actions').innerHTML = `<h3>${esc(st.result)}</h3>`
+    $('room-actions').innerHTML = `<h3>${esc(st.result)}</h3>
+      <div class="room-finished">
+        <button id="room-report">终局复盘</button>
+        ${r.replay_id ? '<button id="room-replay">回放本局</button>' : ''}
+        ${r.owner ? '<button id="room-again" class="gold">再来一局</button>' : ''}
+      </div>`
+    $('room-report').onclick = () => $('report-open').click()
+    if (r.replay_id) $('room-replay').onclick = () => location.assign(replayLink('mafia',r.replay_id))
+    if (r.owner) $('room-again').onclick = () => $('room-reset').click()
   } else if (!prompt) {
     $('room-actions').innerHTML = `<div class="waiting" role="status">${esc(waiting(r))}</div>`
   } else if (prompt.listenMs != null) {
@@ -227,7 +241,7 @@ export function joinCouncil({ show, ...options }) {
       const receivedAt = performance.now()
       const seats = Object.keys(table.people)
       const map = (fn) => Object.fromEntries(seats.map((s) => [s, fn(table.people[s])]))
-      const people = map(p => ({ ...p, photo:p.human ? customAvatarUrl(p.avatar) : '' }))
+      const people = councilPlayers(table.people)
       const lobby = !next.state
       const deck = next.lineup || defaultLineup(seats.length)
       const state = lobby
@@ -257,9 +271,9 @@ export function joinCouncil({ show, ...options }) {
         $('btn-rooms').hidden =
         $('btn-new').hidden =
         $('btn-usage').hidden =
-        $('btn-matches').hidden =
         $('btn-providers').hidden =
           true
+      $('btn-matches').hidden = !state.result
       $('guest').hidden =
         $('win-odds').hidden =
         $('jump').hidden =
@@ -276,6 +290,7 @@ export function joinCouncil({ show, ...options }) {
         me: next.me,
         lobby,
         owner: next.owner,
+        replayId: next.replay_id,
         choose: table.choose,
         duration: Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068),
         turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt,

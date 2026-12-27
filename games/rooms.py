@@ -16,6 +16,7 @@ from pathlib import Path
 from games import model_names
 from games.junqi import replays
 from games.junqi import room as junqi
+from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 from games.tycoon import room as bay
 from provider import MODELS, ROOT
@@ -98,6 +99,7 @@ def _lobby(room):
     room.pop("listen_until", None)
     room.pop("capture", None)
     room.pop("replay_id", None)
+    room.pop("council_turns", None)
     room.update(
         phase="lobby",
         invite="",
@@ -126,6 +128,7 @@ def _settle(room):
         # submitted legacy actions are always settled with their original rules.
         if game is council:
             _enable_council(room, state)
+            mafia_replays.checkpoint(room, state)
         room.update(state=state, answers={}, ticket=_new_ticket())
         room.pop("listen_until", None)
         if state["result"]:
@@ -242,13 +245,18 @@ def _record(db, room, timestamp):
     if room["game"] == "junqi" and state and state.get("phase") == "play":
         seats = _view(room, _seat(room, "owner"))["seats"] if state["result"] else None
         replays.save(db, room, timestamp, seats)
+    elif (room["game"] == "mafia" and room["phase"] == "finished"
+          and state and state["result"] and not room.get("replay_id")):
+        seats = _view(room, _seat(room, "owner"))["seats"]
+        mafia_replays.save(db, room, timestamp, seats)
 
 
 def import_finished(db):
     """Archive pre-upgrade results before a room expires or gets reused."""
     replays.initialize(db)
+    mafia_replays.initialize(db)
     for timestamp, raw in db.execute(
-        """SELECT updated,data FROM rooms WHERE json_extract(data,'$.game')='junqi'
+        """SELECT updated,data FROM rooms WHERE json_extract(data,'$.game') IN ('junqi','mafia')
         AND json_extract(data,'$.phase')='finished'
         AND json_extract(data,'$.replay_id') IS NULL"""
     ).fetchall():
@@ -515,13 +523,18 @@ class Rooms:
         return _guest(request, request.server.access.cookie + "_room_" + room["id"])
 
     def junqi_history(self, request, actor, mid=None, turn=None):
+        return self.room_history("junqi", request, actor, mid, turn)
+
+    def room_history(self, game, request, actor, mid=None, turn=None):
+        archive = {"junqi": replays, "mafia": mafia_replays}[game]
+
         def participant(audience):
             return _seat(audience, self._identity(request, audience, actor))
 
         with self.lock:
             if mid is None:
-                return replays.listing(self.db, participant)
-            return replays.frame(self.db, participant, mid, turn)
+                return archive.listing(self.db, participant)
+            return archive.frame(self.db, participant, mid, turn)
 
     def joined(self, request, game=None, actor=None):
         return next(iter(self.joined_rooms(request, game, actor).values()), None)

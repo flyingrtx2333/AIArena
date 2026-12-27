@@ -191,7 +191,7 @@ export function createMatchHistory({ game, colors, status, act }) {
         )
     const header = `<div class="mh-heading mh-row">
       <span>对局</span><div class="mh-stats"><span>选手</span><span>${tiandao ? '修为' : tycoon ? '总资产' : junqi ? '战果' : '得分'}</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
-      <span>${isMafia ? '天数' : junqi ? '步数' : '回合'}</span><span>${junqi && rows.some((m) => m.roomSeats) ? '结果 / 用量' : 'Token / 预估'}</span><span>操作</span></div>`
+      <span>${isMafia ? '天数' : junqi ? '步数' : '回合'}</span><span>${rows.some((m) => m.roomSeats) ? '结果 / 用量' : 'Token / 预估'}</span><span>操作</span></div>`
     list.innerHTML = !rows.length
       ? `<div class="mh-empty">${q ? '没有匹配的记录' : rank ? '暂无完赛记录' : '暂无对局'}</div>`
       : rank

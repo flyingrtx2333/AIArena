@@ -69,7 +69,7 @@ function roles({ state, match, people }, guesses, rounds) {
   }).join('')
 }
 
-function timeline({ state, match, people }, rounds) {
+function timeline({ state, match, people, recorded }, rounds) {
   const name = s => esc(match.names[s] || '未知')
   const picks = findings(state,match.names)
   const moments = picks.length ? '<div class="report-picks">' + picks.map(p =>
@@ -111,7 +111,7 @@ function timeline({ state, match, people }, rounds) {
       <div><small>${when}</small><b>${result}</b>
       ${details.length ? '<p>'+details.join('　')+'</p>' : ''}
       ${ballot ? '<details><summary>查看票型</summary>'+ballot+'</details>' : ''}</div>
-      ${people ? '' : `<button data-watch="${r.turn}" aria-label="回看${when}">${icon('play')}回看</button>`}
+      ${people && !recorded ? '' : `<button data-watch="${r.turn}" aria-label="回看${when}">${icon('play')}回看</button>`}
     </article>`
   }).join('')
 }
@@ -141,7 +141,9 @@ export function createReport({ replay, watch, returnToEnd }) {
     panel.dataset.winner = state.winner_team
     panel.dataset.count = state.seats.length
     byId('report-match').textContent = '终局复盘　' + (view.people ? '真人房' : '#' + match.id) + '　·　' + state.seats.length + ' 人' + rule.name
-    byId('report-replay').hidden = !!view.people
+    byId('report-again').hidden = !view.owner
+    byId('report-replay').hidden = !!view.people && !view.recorded && !view.replayId
+    byId('report-replay').innerHTML = icon('play') + (view.replayId ? '回放本局' : '再看一遍')
     byId('report-result').innerHTML = icon(state.winner_team === 'draw' ? 'vote' : 'crown') + esc(state.result)
     byId('report-reason').textContent = ['第 ' + state.day + (state.finish_phase === 'night' ? ' 夜' : ' 天'),winReason(state)].filter(Boolean).join(' · ')
     const wolves = state.seats.filter(s => state.players[s].team === 'wolf').length
@@ -153,8 +155,8 @@ export function createReport({ replay, watch, returnToEnd }) {
     syncTabs()
     rolesPane.innerHTML = roles(view,guesses,rounds)
     timelinePane.innerHTML = timeline(view,rounds)
-    if (view.people) {
-      // A room has no spectator replay ID. Expand the public evidence in place.
+    if (view.people && !view.recorded) {
+      // Keep the live room open when expanding a quote.
       for (const pick of timelinePane.querySelectorAll('[data-moment]')) {
         const row = state.log.find(r => !r.secret && [r.turn,r.type,r.seat].join('/') === pick.dataset.moment)
         pick.querySelector('svg')?.remove()
@@ -187,7 +189,12 @@ export function createReport({ replay, watch, returnToEnd }) {
   panel.onclick = e => {
     const jump = e.target.closest('[data-watch]')
     if (e.target.closest('.ar-modal-close,#report-back')) panel.close()
-    if (!current?.view.people && (jump || e.target.closest('#report-replay'))) {
+    if (current?.view.owner && e.target.closest('#report-again')) {
+      panel.close()
+      return byId('room-again').click()
+    }
+    if (current?.view.replayId && e.target.closest('#report-replay')) return byId('room-replay').click()
+    if ((!current?.view.people || current.view.recorded) && (jump || e.target.closest('#report-replay'))) {
       if (jump) {
         clip = {
           id:current.view.match.id, turn:Number(jump.dataset.watch), top:timelinePane.scrollTop,

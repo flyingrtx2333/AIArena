@@ -483,10 +483,10 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 404)
         return self.do_GET()
 
-    def junqi_records(self, role, mid=None, turn=None):
+    def room_records(self, game, role, mid=None, turn=None):
         member = None if role == "owner" else self.server.players.profile(self.server.access, self)
         actor = "owner" if role == "owner" else member["id"] if member else None
-        return private_rooms.junqi_history(self, actor, mid, turn)
+        return private_rooms.room_history(game, self, actor, mid, turn)
 
     def do_GET(self):
         access = self.server.access
@@ -592,7 +592,8 @@ class HTTP(BaseHTTPRequestHandler):
             can_host = role == "owner" or bool(member)
             # Personal games are visible here, never in the public leaderboard.
             actor = "owner" if role == "owner" else member["id"] if member else None
-            archives["junqi"] = archives["junqi"] + private_rooms.junqi_history(self, actor)
+            for game in ("junqi", "mafia"):
+                archives[game] = archives[game] + private_rooms.room_history(game, self, actor)
             return self.send(
                 {
                     "catalog": games.CATALOG,
@@ -633,9 +634,9 @@ class HTTP(BaseHTTPRequestHandler):
             mgr = ARENAS[parts[2]].manager
             if parts[3] == "status":
                 data = viewer_status(mgr.status_payload(include_models=True), role)
-                if parts[2] == "junqi":
+                if parts[2] in ("junqi", "mafia"):
                     data["matches"] = sorted(
-                        data["matches"] + self.junqi_records(role),
+                        data["matches"] + self.room_records(parts[2], role),
                         key=lambda m: m["created"], reverse=True,
                     )
                 if data["spectator"] and parts[2] in rooms.GAMES:
@@ -647,8 +648,8 @@ class HTTP(BaseHTTPRequestHandler):
                 try:
                     params = parse_qs(url.query)
                     mid, turn = int(params["id"][0]), int(params["turn"][0])
-                    if parts[2] == "junqi" and mid < 0:
-                        return self.send(self.junqi_records(role, mid, turn))
+                    if parts[2] in ("junqi", "mafia") and mid < 0:
+                        return self.send(self.room_records(parts[2], role, mid, turn))
                     return self.send(mgr.frame(mid, turn))
                 except (ValueError, KeyError, OverflowError):
                     return self.send({}, 404)
@@ -749,12 +750,11 @@ class HTTP(BaseHTTPRequestHandler):
             return
         if page:
             if page[1] == "/history":
-                records = self.junqi_records(role)
-
                 def personal_matches(game, **filters):
                     rows = page_matches(game, **filters)
-                    if game != "junqi":
+                    if game not in ("junqi", "mafia"):
                         return rows
+                    records = self.room_records(game, role)
                     return rows + gallery.recent_matches({game: records}, limit=None)
 
                 return self.send(

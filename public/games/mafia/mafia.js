@@ -1,5 +1,6 @@
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
-import { joinCouncil } from './room.js'
+import { roomPlayers } from '/shared/room-players.js'
+import { joinCouncil, councilPlayers } from './room.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits } from '/shared/portraits.js'
@@ -41,7 +42,7 @@ const provider = createProvidersModal({
 const manage = () => provider.open(data.profiles)
 let data = { matches:[], spectator:true, models:{} }
 let state, turn = 0, line = null, follow = true, speed = 1
-let god = localStorage.getItem('arena.mafia.godview') !== '0'
+let god = !(replayId < 0) && localStorage.getItem('arena.mafia.godview') !== '0'
 let replayTimer, pollTimer, flashTimer, version = 0, sending = false
 let scene = null, speechIndex = -1, spokeAt = 0
 const frames = new Map()
@@ -84,7 +85,8 @@ function view() {
   const speech = line != null ? state.last_speeches[line] : current || (spoken ? state.last_speeches.at(-1) : null)
   const duration = Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068) / currentSpeed()
   const visible = onStage(state)
-  return { data:{...data,live_speeches:speeches}, match:match(), turn, state:visible, line, live, speech, duration, calls:calls.filter(completedAttempts),
+  return { people:match().people, me:match().me, recorded:!!match().roomSeats,
+    data:{...data,live_speeches:speeches}, match:match(), turn, state:visible, line, live, speech, duration, calls:calls.filter(completedAttempts),
     action:scene?.clock.action, running:data.running, reveal:god || !!state.result, speed:currentSpeed(),
     playing:scene ? !scene.clock.paused : !!replayTimer || (follow && data.running) }
 }
@@ -127,7 +129,7 @@ function usageContext() {
   // Even a list of nocturnal callers can identify the wolves.
   const hidden = !god && !state?.result
   const rows = calls.filter(r => r.turn < turn || (r.turn === turn && line == null))
-  return { match:match(), matches:data.matches, models:data.models, calls:hidden ? [] : rows }
+  return { match:match(), matches:data.matches.filter(m => !m.roomSeats), models:data.models, calls:hidden ? [] : rows }
 }
 
 function flash(message) {
@@ -164,7 +166,8 @@ function render(mode) {
   if (!state) return
   const m = match(), replay = isReplay()
   const playing = scene ? !scene.clock.paused : replay ? !!replayTimer : data.running
-  $('match-id').textContent = '#' + m.id
+  $('match-id').textContent = m.roomSeats ? '真人局 ' + Math.abs(m.id) : '#' + m.id
+  $('btn-godview').hidden = $('btn-usage').hidden = $('fee').hidden = !!m.roomSeats
   $('btn-new').disabled = sending || data.busy || data.running
   $('btn-new').title = data.busy || data.running ? '请先暂停对局' : '新建对局'
   $('btn-providers').disabled = data.running || data.busy
@@ -210,7 +213,7 @@ function render(mode) {
   $('err-bar').hidden = !warn
   const ctx = usageContext()
   $('fee').textContent = !god && !state.result ? '用量已隐藏' : costLabel(estimate(ctx.calls))
-  usage.update(ctx)
+  if (!m.roomSeats) usage.update(ctx)
   const live = follow && data.running
   renderStage(scene ? playing : !!replayTimer || live,currentSpeed(),mode)
 }
@@ -226,7 +229,8 @@ function clearScene() {
   fx.clear()
 }
 function present(snapshot, mode, paused = false, opening = !turn && mode !== 'step', entry = '') {
-  const base = sequence(state,snapshot,god,opening)
+  const base = match().roomSeats ? roomSequence(state,snapshot) : sequence(state,snapshot,god,opening)
+  if (match().roomSeats && opening) base.unshift(openingNight(state.day))
   const steps = mode === 'replay' ? replaySteps(base,snapshot) : base
   if (!steps.length) return false
   const startAt = entry ? steps.findIndex(step=>step.entry===entry) : -1
@@ -347,9 +351,10 @@ async function refresh() {
     if (version !== token) return
     const next = viewing(res)
     if (next.running || next.busy || (replayId != null && !replayPaused)) fx.warm()
-    for (const item of next.matches) item.names = roster(item.config.models)
+    for (const item of next.matches) if (!item.roomSeats) item.names = roster(item.config.models)
     const m = next.matches.find(x => x.id === next.id)
     if (!m) throw new Error('没有可用的对局')
+    if (m.roomSeats) m.people = councilPlayers(roomPlayers(m.roomSeats))
     const switched = next.id !== data.id || !state
     const opening = switched && next.running && m.latest === 1
     const target = replayId != null ? replayTurn(m.latest) : opening ? 0 : switched ? m.latest : Math.min(turn+(follow ? 1 : 0),m.latest)
@@ -368,7 +373,7 @@ async function refresh() {
       stop()
       follow = replayId === null
       // Pin a speech link to its actual node before starting the replay clock.
-      const speech = replayId != null && snapshot.autonomous && !snapshot.result &&
+      const speech = replayId != null && (snapshot.autonomous || m.roomSeats) && !snapshot.result &&
         snapshot.log.at(-1)?.type === 'speech' && snapshot.last_speeches?.length
       line = speech ? snapshot.last_speeches.length - 1 : null
       speed = 1
@@ -388,11 +393,11 @@ async function refresh() {
     }
     catchUpSpeech()
     calls = prev
-    if (updated) refreshSetup()
+    if (updated && !m.roomSeats) refreshSetup()
     if (switched && replayId != null && !replayPaused && target < m.latest) scheduleReplay()
     render()
     gameReady()
-    if (need) {
+    if (need && !m.roomSeats) {
       const records = await request('calls?id=' + m.id + '&after=' + (prev.at(-1)?.seq || 0))
       if (token !== version || !records.rows.length) return
       calls = prev.concat(records.rows)
@@ -575,7 +580,13 @@ const room = joinCouncil({
   show:showRoom,
 })
 $('btn-rooms').onclick = room.open
-$('btn-matches').onclick = () => { if (state) history() }
+$('btn-matches').onclick = () => safely(async () => {
+  if (privateView) {
+    const status = await request('status')
+    data = {...status, id:privateView.replayId, spectator:true, running:false, busy:false}
+  }
+  if (privateView || state) history()
+})
 $('fee').onclick = $('btn-usage').onclick = () => {
   if (!state) return
   if (!god && !state.result) return flash('迷雾视角下隐藏用量，终局后揭晓')

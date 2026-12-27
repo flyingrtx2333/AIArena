@@ -440,7 +440,7 @@ def resolve(state, answers, *, events_out=None):
     return nxt
 
 
-def view(state, seat):
+def view(state, seat, *, replay=False):
     me = state["players"][seat]
     over = bool(state["result"])
     players = {}
@@ -475,7 +475,7 @@ def view(state, seat):
     stage = state["phase"]
     brain = state.get("_agency")
     current = ""
-    if stage == "day_speech":
+    if stage == "day_speech" and not replay:
         current = ("" if brain and brain.get("hear") else
                    forum.next_speaker(state)[0] if brain else ai.speech_order(state)[0])
     label = e.PHASE_LABELS[stage]

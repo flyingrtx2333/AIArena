@@ -232,7 +232,7 @@ function stage(v,feature) {
     node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : thinking ? '思考中' : accused ? '被怀疑'
       : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : ''
     const name = portrait(s,i)
-    if (talking && name) canvas.hidden = false
+    if (talking && name && !v.people?.[s].photo) canvas.hidden = false
     const featured = feature?.seat === s
     const reacting = feature?.counter === s
     if (featured) feature.canvas.style.setProperty('--flip',positions[s].side ? -1 : 1)
@@ -300,8 +300,8 @@ function records(v,s) {
 function feed(v,rows) {
   const t = v.state
   if (pane === 'seats') {
-    const potions = t.witch_potions
-    const pot = v.reveal ? `<div class="event">解药 ${potions.heal ? '可用' : '已用'}　·　毒药 ${potions.poison ? '可用' : '已用'}</div>` : ''
+    const potions = t.witch_potions || t.potions
+    const pot = potions && v.reveal ? `<div class="event">解药 ${potions.heal ? '可用' : '已用'}　·　毒药 ${potions.poison ? '可用' : '已用'}</div>` : ''
     return pot + t.seats.map(s => {
       const p = t.players[s]
       const action = records(v,s)[0]
@@ -331,7 +331,7 @@ function feed(v,rows) {
     const count = t.seats.filter(s => v.match.config.models[s] === 'local').length
     items.push(`<div class="roster"><h3>本局阵容</h3>
       <div>${lineup(t.seats.length, t.lineup)}</div>
-      <span>${count === t.seats.length ? '全员本地模拟' : (t.seats.length-count) + ' 席模型 · ' + count + ' 席本地'}</span>
+      <span>${v.people ? Object.values(v.people).filter(p => p.human).length + ' 席真人' : count === t.seats.length ? '全员本地模拟' : (t.seats.length-count) + ' 席模型 · ' + count + ' 席本地'}</span>
       ${t.seats.map(s => `<button data-seat="${s}">${marker(s)}<b>${identity(v,s)}</b>${role(v,s)} ${icon('next')}</button>`).join('')}</div>`)
   }
   for (const r of rows) {
@@ -367,7 +367,7 @@ function feed(v,rows) {
     const hits = wolves.filter(s => guesses.has(s)).length
     items.push(`<section class="recap"><b>${icon('crown')} ${esc([t.result,winReason(t)].filter(Boolean).join(' · '))}</b>
       <p>狼人　${wolves.map(s => esc(seatName(v,s))).join('、')}${guesses.size ? ' · 猜中 ' + hits + '/' + wolves.length : ''}</p>
-      <p>查验　${t.seer_checks.map(c => esc(seatName(v,c.target)) + (c.team === 'wolf' ? ' 狼' : ' 好人')).join('、') || '无'}</p>
+      ${t.seer_checks ? `<p>查验　${t.seer_checks.map(c => esc(seatName(v,c.target)) + (c.team === 'wolf' ? ' 狼' : ' 好人')).join('、') || '无'}</p>` : ''}
       <p>出局　${t.seats.filter(s => !t.players[s].alive).sort((a,b) => t.players[a].death_turn - t.players[b].death_turn).map(s => esc(seatName(v,s))).join(' → ') || '无'}</p>
       </section>`)
   }
@@ -380,6 +380,16 @@ export function council(getView, swap, report, refresh) {
   const director = createDirector({getView,render:refresh,readSeat})
   const lens = createSeatLens(el('council-stage'),document.querySelector('.journal'),director.select)
   const odds = createOddsMeter(el('win-odds'))
+  // Replacing a profile photo retires its URL. Keep the seat's original
+  // character available in older replays without borrowing a newer photo.
+  table.addEventListener('error', ({target}) => {
+    const v = getView()
+    if (!v?.recorded || !target.matches('img.profile-photo')) return
+    const player = v.people[target.closest('[data-seat]').dataset.seat]
+    if (player.photo !== target.getAttribute('src')) return
+    player.photo = player.avatar = ''
+    refresh()
+  }, true)
   new ResizeObserver(() => {
     if (pinned && pane === 'log' && list.lastTurn) list.scrollTop = list.scrollHeight
   }).observe(list)
@@ -396,7 +406,7 @@ export function council(getView, swap, report, refresh) {
       lastMatch = v.match.id
       lastLog = ''
     }
-    const rows = v.people ? v.state.log : visibleLines(v,secrets)
+    const rows = v.people && !v.recorded ? v.state.log : visibleLines(v,secrets)
     if (!v.people) odds(v,rows)
     const feature = director.update(v,v.people ? rows.filter(r => !r.secret) : rows,
       guesses,!v.people && secrets,lens.active || v.lobby || v.paused || v.prompt)
@@ -407,9 +417,9 @@ export function council(getView, swap, report, refresh) {
       blockFocus:v.paused || v.prompt,
       privateFor:v.people ? v.me : v.reveal && secrets ? 'all' : '',
     })
-    if (v.people) return report(v,guesses)
+    if (v.people && !v.recorded) return report(v,guesses)
     const filter = el('secret-toggle')
-    filter.hidden = !v.reveal || pane !== 'log'
+    filter.hidden = !!v.people || !v.reveal || pane !== 'log'
     filter.textContent = secrets ? '含密语' : '仅公开'
     filter.setAttribute('aria-pressed', String(secrets))
     const key = JSON.stringify([pane,v.match.id,v.turn,v.line,v.reveal,v.live,secrets,v.action?.kind,v.action?.entry,v.action?.hit,v.data.live_speeches?.length,layout,v.calls.length,v.data.acting,[...guesses]])
