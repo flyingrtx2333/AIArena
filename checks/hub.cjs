@@ -174,6 +174,7 @@ async function checkDuel(page) {
     await require('./owner.cjs')(page, path.join(tmp, 'owner.key'))
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
+    page.on('dialog', dialog => { errors.push('Unexpected browser dialog'); dialog.dismiss() })
     page.setDefaultTimeout(6000)
 
     if (process.argv.includes('--duel')) {
@@ -424,6 +425,17 @@ async function checkDuel(page) {
     await page.waitForSelector('.mh-detail:not([hidden])')
     await page.setViewportSize({ width: 320, height: 568 })
     assert.ok(await page.locator('.mh-list').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await page.click('[data-del="2"]')
+    await page.waitForSelector('dialog.ar-decision [data-cancel]:focus')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('dialog.ar-decision', { state: 'detached' })
+    await page.click('[data-del="2"]')
+    await page.route('**/api/games/tetris/control', route =>
+      route.fulfill({ status: 409, json: { error: '对局已变化' } }), { times: 1 })
+    await page.click('dialog.ar-decision [data-accept]')
+    await page.getByRole('alertdialog').filter({ hasText: '对局已变化' }).waitFor()
+    assert.equal(await page.locator('dialog.ar-decision button:visible').count(), 1)
+    await page.click('dialog.ar-decision [data-accept]')
     await page.click('[data-replay="2"]')
     await page.waitForURL('**/games/tetris?match=2&replay')
     await page.waitForSelector('#matches-modal', { state: 'hidden' })

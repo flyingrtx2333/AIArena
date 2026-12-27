@@ -1,4 +1,5 @@
 import { openingGet, practiceSeed } from '/shared/opening.js'
+import { confirmAction } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, matchPoll } from '/shared/game-loading.js'
 import { bayCast, joinBay, roomToolbar } from './room.js'
 import { logo, portrait as roomPortrait } from '/shared/room-players.js'
@@ -817,7 +818,9 @@ $('rules').onclick = () => {
   )
   if ($('restart'))
     $('restart').onclick = guarded(async () => {
-      if (moves && !st.result && !confirm('重新开局会替换本标签页的试玩进度，继续吗？')) return
+      if (moves && !st.result && !await confirmAction({
+        title: '重新开局？', message: '本标签页的试玩进度将被替换。', action: '重新开局',
+      })) return
       $('sheet').close()
       await startPractice(true)
     })

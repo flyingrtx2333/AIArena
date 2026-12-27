@@ -1,3 +1,4 @@
+import { confirmAction, confirmReset } from './dialog.js'
 import { gameReady } from './game-loading.js'
 import { english, localPath, t } from '/shared/locale.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
@@ -229,7 +230,7 @@ export function createRoomTable({
       }
     }
   }
-  panel.onclick = (e) => {
+  panel.onclick = async (e) => {
     const btn = e.target.closest('button')
     if (!btn) return
     if (btn.dataset.size) {
@@ -259,11 +260,16 @@ export function createRoomTable({
       editor.elements.name.select()
       return
     }
-    if (action === 'close' && !confirm(t('解散房间并使全部邀请失效？'))) return
-    if (action === 'remove' && !confirm(english
-      ? 'Replace ' + people[seat].name + ' with AI?'
-      : '移出' + people[seat].name + '并换回 AI？')) return
-    withButton(btn, () => guard(() => send(action, { seat, ticket: data.ticket, ready: !people[data.me].ready })))
+    const ticket = data.ticket
+    if (action === 'close' && !await confirmAction({
+      title: '解散房间？', message: '所有玩家将离开房间，邀请链接立即失效。', action: '解散房间',
+    })) return
+    if (action === 'remove' && !await confirmAction({
+      title: english ? 'Remove ' + people[seat].name + '?' : '移出「' + people[seat].name + '」？',
+      message: '该座位将由 AI 接替。', action: '移出玩家',
+    })) return
+    if (ticket !== data.ticket) return notice(t('座位已变化，请确认最新房间'))
+    withButton(btn, () => guard(() => send(action, { seat, ticket, ready: !people[data.me].ready })))
   }
   panel.onsubmit = (e) => {
     e.preventDefault()
@@ -322,10 +328,9 @@ export function mountRoom({ game, picker, notice, manage, update, exit }) {
     return update(next, old, table)
   }
   const table = createRoomTable({ game, guard, picker, notice, manage, update: updateRoom })
-  $('room-reset').onclick = () => {
-    if (table.data.phase === 'finished' || confirm(t('结束当前对局并返回选人？本局进度将被清除。')))
-      withButton($('room-reset'), () => guard(() => table.send('reset')))
-  }
+  $('room-reset').onclick = () => withButton($('room-reset'), () => guard(async () => {
+    if (table.data.phase === 'finished' || await confirmReset()) await table.send('reset')
+  }))
   $('room-resume').onclick = () => withButton($('room-resume'), () => guard(() => table.send('resume')))
   $('room-exit').onclick = () => location.assign(home)
   function schedule() {

@@ -1,3 +1,5 @@
+import { confirmAction, showError } from './dialog.js'
+import { english } from './locale.js'
 import { replayLink } from './replay.js'
 import { escHtml, modelLogoSvg, shortModelName } from './providers-modal.js'
 import { fillHistoryCosts } from './history-costs.js'
@@ -257,7 +259,10 @@ export function createMatchHistory({ game, colors, status, act }) {
       location.href = replayLink(game, target)
       return
     }
-    if (key === 'del' && !confirm(`确定删除对局 #${target} 及其所有回放与思考记录吗？`)) return
+    if (key === 'del' && !await confirmAction({
+      title: english ? `Delete match #${target}?` : `删除对局 #${target}？`,
+      message: '本局的回放与思考记录也将永久删除。', action: '删除对局',
+    })) return
     busy = true
     btn.disabled = true
     btn.setAttribute('aria-busy', 'true')
@@ -266,7 +271,7 @@ export function createMatchHistory({ game, colors, status, act }) {
       if (key === 'del') render()
       else close.click()
     } catch (err) {
-      alert(err.message)
+      await showError(err.message)
     } finally {
       busy = false
       btn.disabled = false

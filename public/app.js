@@ -1,4 +1,5 @@
 import { openingGet } from '/shared/opening.js'
+import { confirmAction, confirmRemoveProvider } from './shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { speakerText } from './shared/model-names.js'
 import { reasoningNote } from './shared/thinking.js'
@@ -2540,11 +2541,12 @@ async function manage(act, targetModel) {
   if (
     act === 'test' &&
     !isLan(vendor) &&
-    !confirm('向 ' + status.profiles[vendor].label + ' 发送一次测试请求（' + testId + '），可能产生费用。继续？')
+    !await confirmAction({
+      title: '测试模型可能产生费用，继续吗？', message: status.profiles[vendor].label + ' · ' + testId, action: '测试', danger: false,
+    })
   )
     return
-  if (act === 'remove' && !confirm('移除本机此平台密钥与模型？使用它们的存档需要重新配置才能继续。'))
-    return
+  if (act === 'remove' && !(await confirmRemoveProvider(status.profiles[vendor].label))) return
   const modal = $('providers-modal')
   const controls = [...modal.querySelectorAll('select,input,button')]
   controls.forEach((b) => (b.disabled = true))

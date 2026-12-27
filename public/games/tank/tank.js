@@ -1,3 +1,4 @@
+import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
@@ -1246,7 +1247,7 @@ bindSpeedMenu(document.getElementById('btn-speed'), () => localSpeed, async (nex
   localSpeed = next
   updateFooter()
   if (controlsSpeed()) {
-    await apiPost({ action: 'speed', speed: next })
+    await apiPost({ action: 'speed', speed: next }).catch((e) => showError(e.message))
     await poll()
   }
 }, () => controlsSpeed() ? liveRates : replayRates)
@@ -1272,7 +1273,7 @@ document.getElementById('rail-list').addEventListener('click', (e) => {
             await apiPost({ action: 'seat_model', seat, model: key })
             await poll()
           } catch (err) {
-            alert(err.message)
+            await showError(err.message)
           }
         },
       })

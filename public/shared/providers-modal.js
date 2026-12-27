@@ -1,5 +1,6 @@
-import { reasoningNote } from './thinking.js'
+import { confirmRemoveProvider } from './dialog.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
+import { reasoningNote } from './thinking.js'
 import { routingControls, limitButton, editLimits } from './router-settings.js'
 
 const VENDORS = [
@@ -483,7 +484,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     const vendor = activeVendor
     const d = draftFor(vendor)
     if (d.pending) return
-    if (action === 'remove' && !confirm(`确定移除 ${vendor} 的配置吗？`)) return
+    if (action === 'remove' && !(await confirmRemoveProvider(profiles[vendor]?.label || vendor))) return
     const payload = { platform: vendor, action }
     if (action !== 'remove') payload.key = d.key
     if (vendor === 'openrouter' && ['test', 'save'].includes(action)) payload.routing = d.routing

@@ -1,3 +1,4 @@
+import { showError } from '/shared/dialog.js'
 import { thinkingBadge } from '/shared/thinking.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
@@ -1172,7 +1173,7 @@ document.getElementById('btn-play').onclick = async () => {
     return
   }
   followLive = true
-  await apiPost({ action: statusData.running ? 'pause' : 'play' }).catch((e) => alert(e.message))
+  await apiPost({ action: statusData.running ? 'pause' : 'play' }).catch((e) => showError(e.message))
   await poll()
 }
 document.getElementById('btn-step').onclick = async () => {
@@ -1186,7 +1187,7 @@ document.getElementById('btn-step').onclick = async () => {
     return
   }
   followLive = true
-  await apiPost({ action: 'step' }).catch((e) => alert(e.message))
+  await apiPost({ action: 'step' }).catch((e) => showError(e.message))
   await poll()
 }
 document.getElementById('btn-first').onclick = async () => {
@@ -1224,7 +1225,7 @@ bindSpeedMenu(document.getElementById('btn-speed'), () => localSpeed, async (nex
     scheduleReplayTick()
   }
   if (controlsSpeed()) {
-    await apiPost({ action: 'speed', speed: next }).catch((e) => alert(e.message))
+    await apiPost({ action: 'speed', speed: next }).catch((e) => showError(e.message))
     await poll()
   }
 }, () => controlsSpeed() ? liveRates : replayRates)
@@ -1246,7 +1247,7 @@ document.getElementById('rail-list').addEventListener('click', (e) => {
             await apiPost({ action: 'seat_model', seat, model: key })
             await poll()
           } catch (err) {
-            alert(err.message)
+            await showError(err.message)
           }
         },
       })
