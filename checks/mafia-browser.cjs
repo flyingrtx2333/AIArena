@@ -339,6 +339,12 @@ async function run() {
     assert.equal(await p.locator('#report-minds article').count(),0)
     await p.waitForFunction(()=>[...document.querySelectorAll('#focus-shot canvas')].every(c=>
       c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(value=>value>0)))
+    const pinned = await p.inputValue('#scrub')
+    await p.goto(url+'?match='+mid+'&replay&turn='+(last-1))
+    await p.waitForSelector('#focus-shot[data-pair][data-seat=B]')
+    assert.match(await p.innerText('#focus-topic'),/主动插话/)
+    assert.equal(await p.innerText('#state-label'),'回放中')
+    assert.equal(await p.inputValue('#scrub'),pinned)
     await p.goto(pausedURL+last)
     await p.click('#report[open] [data-report-tab=minds]')
     const books = p.locator('#report-minds [data-player]')

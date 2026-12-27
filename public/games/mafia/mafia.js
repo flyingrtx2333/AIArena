@@ -77,7 +77,7 @@ function view() {
   if (!state) return
   const live = !scene && follow && data.busy && match().latest === turn
   const speeches = live ? data.live_speeches?.slice(0,speechIndex + 1) : []
-  const spoken = !scene && (follow || (!replayTimer && replayPaused)) && state.autonomous && state.log.at(-1)?.type === 'speech'
+  const spoken = !scene && follow && state.autonomous && state.log.at(-1)?.type === 'speech'
   const current = live && state.phase === 'day_speech' && speeches?.at(-1)
   const speech = line != null ? state.last_speeches[line] : current || (spoken ? state.last_speeches.at(-1) : null)
   const duration = Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068) / currentSpeed()
@@ -365,7 +365,10 @@ async function refresh() {
     if (switched) {
       stop()
       follow = replayId === null
-      line = null
+      // Pin a speech link to its actual node before starting the replay clock.
+      const speech = replayId != null && snapshot.autonomous && !snapshot.result &&
+        snapshot.log.at(-1)?.type === 'speech' && snapshot.last_speeches?.length
+      line = speech ? snapshot.last_speeches.length - 1 : null
       speed = 1
     }
     const updated = JSON.stringify(data.models) !== JSON.stringify(next.models)
