@@ -342,7 +342,7 @@ export function account(summary) {
     content.inert = true
     action?.setAttribute('aria-busy', 'true')
     try {
-      await task()
+      return await task()
     } catch (e) {
       if (token === version) message(e.message || '操作失败，请稍后再试')
     } finally {
@@ -367,7 +367,7 @@ export function account(summary) {
       const result = await api('member/code', { email, purpose: page })
       wait(result.retry)
       message('验证码已发送，5 分钟内有效。', true)
-      requestAnimationFrame(() => $('mail-code')?.focus())
+      return field.isConnected ? $('mail-code') : null
     } catch (e) {
       if (e.retry) wait(e.retry)
       throw e
@@ -512,7 +512,9 @@ export function account(summary) {
       message()
       $('upload-avatar').focus()
     }
-    if (b.id === 'send-code') run(b, sendCode)
+    // Focus as soon as run() clears inert. Waiting a frame can steal focus
+    // from the next input when the browser autofills a verification code.
+    if (b.id === 'send-code') run(b, sendCode).then(field => field?.focus())
     if (b.id === 'logout' || b.id === 'logout-all')
       run(b, async () => {
         await api(b.id === 'logout' ? 'logout' : 'member/logout-all')

@@ -145,7 +145,7 @@ async function testAvatar(admin, guest) {
   assert.equal(updated.seats.A.avatar, 'gemini')
   await table.waitForSelector('#room-panel [data-side=A] .seat-choice i[style*="faces/gemini.webp"]', { timeout: 6500 })
   await table.close()
-  assert.ok((await api(admin, { action: 'close', id: room.id })).ok())
+  assert.ok((await api(admin, { action: 'close', id: room.id, closeVersion: updated.closeVersion })).ok())
 }
 const pair = async (p, pass) => {
   await p.fill('#new-password', pass)
@@ -214,7 +214,7 @@ async function test() {
     assert.equal(created.seats.A.name, '夜航员')
     assert.equal(created.seats.A.avatar, 'gemini')
     assert.ok(created.canManageModels)
-    assert.ok((await api(admin, { action: 'close', id: created.id })).ok())
+    assert.ok((await api(admin, { action: 'close', id: created.id, closeVersion: created.closeVersion })).ok())
     assert.equal((await api(guest, {}, '/api/member/owner-profile')).status(), 403)
     console.log('Owner avatar, in-game nickname, login separation and host identity OK')
     await admin.click('.oc-side [data-page=smtp]')
