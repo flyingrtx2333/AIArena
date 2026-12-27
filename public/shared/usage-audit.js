@@ -64,6 +64,7 @@ const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSig
 const gameColors = new Map(Object.entries({
   starorbit: '#63bbff', tetris: '#a992ff', tank: '#ffae69', bubble: '#5ddbc3',
   mafia: '#ff798d', junqi: '#eed371', tycoon: '#afd872', tiandao: '#e9a2dc',
+  sanguo: '#ffae67',
   strike: '#8898ff', test: '#abb1c0',
 }))
 

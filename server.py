@@ -32,6 +32,8 @@ from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
 from games.junqi import runner as junqi_runner
 from games.mafia import runner as mafia_runner
+from games.sanguo import practice as sanguo_practice
+from games.sanguo import runner as sanguo_runner
 from games.strike import coach as strike_coach
 from games.tank import runner as tank_runner
 from games.tetris import runner as tetris_runner
@@ -54,6 +56,7 @@ ARENAS = {
     "tycoon": tycoon_runner,
     "junqi": junqi_runner,
     "tiandao": tiandao_runner,
+    "sanguo": sanguo_runner,
 }
 CONTROLS = {f"/api/games/{name}/control": module.manager for name, module in ARENAS.items()}
 lock = threading.Condition()
@@ -570,6 +573,7 @@ def lobby_summary(*, overview=False):
             mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
             tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
             tiandao_matches=archives["tiandao"],
+            sanguo_matches=archives["sanguo"],
             tokens_by_game=tokens,
         )
         _leaders = (snapshots, MODELS.copy(), board)
@@ -914,6 +918,10 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send(tiandao_exhibition(seed), compress=True)
             except (ValueError, KeyError):
                 return self.send({"error": "无效的演示种子"}, 400)
+        if name == "api/games/sanguo/rules":
+            rules = sanguo_runner.engine
+            return self.send({"skills": rules.SKILLS, "cards": rules.CARDS,
+                              "goals": rules.GOALS, "rounds": rules.ROUNDS}, compress=True, snapshot=True)
         if name == "api/games/junqi/map":
             return self.send(junqi_practice.engine.MAP, compress=True, snapshot=True)
         if name == "api/games/tycoon/practice":
@@ -1115,7 +1123,8 @@ class HTTP(BaseHTTPRequestHandler):
         elif session:
             if access.audience(self) != "login":
                 return self.send({}, 403)
-        elif self.path in ("/api/games/junqi/practice", "/api/rooms", "/api/films/play", "/api/films/discussion"):
+        elif self.path in ("/api/games/junqi/practice", "/api/games/sanguo/practice",
+                           "/api/rooms", "/api/films/play", "/api/films/discussion"):
             if access.role(self) == "deny":
                 return self.send({}, 403)
         elif self.path not in (
@@ -1182,6 +1191,8 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"ok": True}, cookie=access.logout(self))
             if self.path == "/api/games/junqi/practice":
                 return self.send(junqi_practice.play(body))
+            if self.path == "/api/games/sanguo/practice":
+                return self.send(sanguo_practice.play(body))
             if self.path == "/api/games/strike/plan":
                 chat = usage_audit.metered(connections.chat, archive.db, lock, "strike")
                 return self.send(strike_coach.advise(body, chat=chat))

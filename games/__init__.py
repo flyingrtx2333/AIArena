@@ -122,6 +122,19 @@ CATALOG = [
         "players": "4 AI",
     },
     {
+        "id": "sanguo",
+        "title": "三国烽火",
+        "en_title": "SIGNAL FIRES",
+        "genre": "五人身份局 · 杀闪桃",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/sanguo",
+        "accent": "#ffae67",
+        "cover": "/games/sanguo/river.webp",
+        "desc": "主公明牌，忠臣护主，反贼合攻，内奸独胜。出杀、闪避、用桃救人。",
+        "players": "5 人 · 真人 VS AI",
+    },
+    {
         "id": "chess",
         "title": "弈境争锋",
         "en_title": "CHESS ARENA",
@@ -204,6 +217,7 @@ def global_leaderboard(
     tycoon_matches=None,
     junqi_matches=None,
     tiandao_matches=None,
+    sanguo_matches=None,
 ):
     """Aggregate per-model win/match/token statistics across all live games."""
     labels = labels or {}
@@ -220,6 +234,8 @@ def global_leaderboard(
         game_ids.append("junqi")
     if tiandao_matches is not None:
         game_ids.append("tiandao")
+    if sanguo_matches is not None:
+        game_ids.append("sanguo")
 
     def ensure(model_key):
         if model_key not in stats:
@@ -256,6 +272,8 @@ def global_leaderboard(
         sources.append(("junqi", junqi_matches, _extract_simple_winners))
     if tiandao_matches is not None:
         sources.append(("tiandao", tiandao_matches, _extract_simple_winners))
+    if sanguo_matches is not None:
+        sources.append(("sanguo", sanguo_matches, _extract_simple_winners))
 
     for game_id, matches, winner_fn in sources:
         for m in matches:

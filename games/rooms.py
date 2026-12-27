@@ -22,10 +22,11 @@ from games.junqi import room as junqi
 from games.mafia import debrief, recovery
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
+from games.sanguo import room as sanguo
 from games.tycoon import room as bay
 from provider import MODELS, ROOT
 
-GAMES = {"mafia": council, "tycoon": bay, "junqi": junqi}
+GAMES = {"mafia": council, "tycoon": bay, "junqi": junqi, "sanguo": sanguo}
 TTL = 24 * 3600
 MAX_ROOMS = 8
 log = logging.getLogger(__name__)

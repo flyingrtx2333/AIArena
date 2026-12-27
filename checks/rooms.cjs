@@ -475,7 +475,7 @@ async function checkNavigation(host, guest) {
     await p.click('#btn-rooms')
     await p.waitForSelector('#room-games > *')
     assert.deepEqual(await layout(p), original)
-    assert.equal(await p.locator('#room-games > *').count(), 3)
+    assert.equal(await p.locator('#room-games > *').count(), 4)
     await shot(p, p === host ? 'lobby-desktop' : 'lobby-guest')
   }
   await guest.click('#room-games [data-game=mafia]')
@@ -537,7 +537,7 @@ async function checkNavigation(host, guest) {
   }
   await host.goto(base + '/rooms')
   await host.waitForSelector('#room-list .hall-row:nth-child(2) a')
-  // Two existing rooms must still leave all three game actions above the fold.
+  // Two existing rooms must still leave all four game actions above the fold.
   const previousSize = host.viewportSize()
   for (const [width, height] of [[320, 568], [390, 844], [768, 640], [1429, 660]]) {
     await host.setViewportSize({ width, height })
@@ -546,7 +546,7 @@ async function checkNavigation(host, guest) {
       const actions = [...document.querySelectorAll('.room-hall .room-action')]
       return (
         document.documentElement.scrollWidth <= innerWidth &&
-        actions.length === 5 &&
+        actions.length === 6 &&
         actions.every((button) => {
           const rect = button.getBoundingClientRect()
           return rect.height > 0 && rect.bottom <= innerHeight && rect.right <= innerWidth

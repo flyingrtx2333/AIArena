@@ -67,6 +67,8 @@
 !/games/junqi/*.py
 !/games/tiandao/
 !/games/tiandao/*.py
+!/games/sanguo/
+!/games/sanguo/*.py
 !/games/tycoon/
 !/games/tycoon/*.py
 !/games/strike/
@@ -85,6 +87,7 @@
 !/checks/bubble.cjs
 !/checks/junqi.cjs
 !/checks/tiandao.cjs
+!/checks/sanguo.cjs
 !/checks/tycoon.cjs
 !/checks/strike.mjs
 !/checks/strike-browser.cjs
@@ -103,6 +106,7 @@
 !/preview.png
 !/docs/
 !/docs/tiandao-art.md
+!/docs/sanguo-art.md
 !/docs/ios-plan.md
 !/ios/
 !/ios/**/

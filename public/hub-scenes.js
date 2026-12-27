@@ -5,6 +5,7 @@ const lazy = {
   bubble: () => import('./games/bubble/stage.js').then(m => m.showcase),
   tycoon: () => import('./games/tycoon/showcase.js').then(m => m.tycoon),
   tiandao: () => import('./games/tiandao/showcase.js').then(m => m.tiandao),
+  sanguo: () => import('./games/sanguo/showcase.js').then(m => m.sanguo),
   strike: () => import('./games/strike/stage.js').then(m => m.showcase()),
   boards: () => import('./hub-boards.js').then(m => m.createBoards()),
 }

@@ -433,6 +433,8 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         endpoints = ["status"]
         if game == "junqi":
             endpoints.append("map")
+        elif game == "sanguo":
+            endpoints.append("rules")
         if game == "starorbit" and match and not save_data:
             endpoints.append(f'timeline?id={match["id"]}')
             if "turn" not in params:

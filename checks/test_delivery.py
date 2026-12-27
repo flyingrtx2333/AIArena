@@ -91,8 +91,8 @@ class Hints(unittest.TestCase):
             html = pages.render("zh-CN", route, "", lambda *args, **kwargs: []).decode()
             api = "/api" if game == "starorbit" else "/api" + route
             self.assertEqual(html.count(f'href="{api}/status"'), 1, game)
-            if game == "junqi":
-                path = "map"
+            if game in ("junqi", "sanguo"):
+                path = "map" if game == "junqi" else "rules"
                 self.assertIn(f'href="{api}/{path}"', html)
         self.assertIn("compact/openai.webp", self.render("match=7&replay"))
 

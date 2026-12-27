@@ -99,7 +99,7 @@ def _row(row, title, prefix, english):
         lineup = "".join(_player(p, n, english) for p, n in Counter(players).items())
     played = datetime.fromtimestamp(row["created"], UTC)
     turns = row["turns"]
-    unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move")}.get(
+    unit = {"mafia": ("阶段", "phase"), "junqi": ("步", "move"), "sanguo": ("步", "move")}.get(
         game, ("回合", "turn")
     )
     suffix = unit[1] + ("s" if turns != 1 else "") if english else unit[0]
