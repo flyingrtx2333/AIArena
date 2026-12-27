@@ -55,7 +55,7 @@ struct SplashPractice: View {
             Spacer()
             StageButton("theatermasks.fill", tr("选择角色", "Choose character"), choose)
               .accessibilityIdentifier("splash-actor")
-            Button("重新开局") {
+            Button(gameText("重新开局")) {
               auto = false
               game = SplashEngine(seed: Int.random(in: 1...999999))
             }
@@ -80,21 +80,26 @@ struct SplashPractice: View {
             Button {
               step("S!")
             } label: {
-              Text("放泡").font(.title3.bold()).frame(width: 74 * scale, height: 74 * scale)
+              Text(gameText("放泡")).font(.title3.bold()).frame(width: 74 * scale, height: 74 * scale)
                 .background(Color(rgb: 0xffdf62), in: Circle()).foregroundStyle(.black).shadow(
                   color: .orange, radius: 0, y: 5)
             }.accessibilityIdentifier("splash-drop").disabled(!game.legal("A").contains("S!"))
           }.frame(maxWidth: .infinity).disabled(!game.result.isEmpty || !game.players["A"]!.alive)
           HStack {
-            Text("回合 \(game.turn) / \(game.max_turns)").mono().accessibilityIdentifier(
-              "splash-round")
+            Text(tr("回合 \(game.turn) / \(game.max_turns)", "Turn \(game.turn) / \(game.max_turns)"))
+              .mono().accessibilityIdentifier(
+                "splash-round")
             Spacer()
-            StageButton(auto ? "pause.fill" : "play.fill", "自动推进") { auto.toggle() }
+            StageButton(auto ? "pause.fill" : "play.fill", gameText("自动推进")) { auto.toggle() }
               .foregroundStyle(Color.lagoon).disabled(!game.result.isEmpty)
             Button("\(Int(s.speed))×") { s.speed = s.speed == 1 ? 2 : 1 }.frame(
               width: 40, height: 40)
             Spacer()
-            Text(game.turn < 40 ? "\(40-game.turn) 回合后涨潮" : "潮汐 \(game.depth(game.turn)) 级").font(
+            Text(
+              game.turn < 40
+                ? tr("\(40-game.turn) 回合后涨潮", "\(40-game.turn) turns to tide")
+                : tr("潮汐 \(game.depth(game.turn)) 级", "Tide \(game.depth(game.turn))")
+            ).font(
               .caption
             ).foregroundStyle(Color.ice)
           }.padding(.horizontal, 12)
@@ -141,9 +146,12 @@ struct SplashArena: View {
             let p = state["players"][seat]
             VStack(spacing: 3) {
               Chibi(model: actor(i), pose: p["alive"].flag ? 0 : 5).frame(height: h * 0.44)
-              Text((practice && i == 0 ? "你 · " : "") + Hub.label(actor(i))).font(.caption2.bold())
-                .lineLimit(1).minimumScaleFactor(0.5)
-              Text("\(seat) · \(p["score"].int) 分").mono(10).foregroundStyle(Color.sand)
+              Text((practice && i == 0 ? tr("你 · ", "You · ") : "") + Hub.label(actor(i))).font(
+                .caption2.bold()
+              )
+              .lineLimit(1).minimumScaleFactor(0.5)
+              Text(tr("\(seat) · \(p["score"].int) 分", "\(seat) · \(p["score"].int) pts")).mono(10)
+                .foregroundStyle(Color.sand)
               HStack(spacing: 3) {
                 Image(systemName: "flame.fill").foregroundStyle(.orange)
                 Text("\(p["reach"].int)")

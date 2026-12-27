@@ -226,7 +226,10 @@ extension CouncilShot {
         scene.landed && !beat.targets.isEmpty
         ? scene.targetNames
         : beat.kind == .finish && scene.landed
-          ? beat.text : "存活  \(scene.people.filter(\.alive).count) / \(scene.people.count)"
+          ? beat.text
+          : tr(
+            "存活  \(scene.people.filter(\.alive).count) / \(scene.people.count)",
+            "Alive  \(scene.people.filter(\.alive).count) / \(scene.people.count)")
       label(&ctx, line, center.moved(0, 68), 28, .dim)
     } else if beat.kind == .speech || beat.kind == .farewell {
       let wave = beat.kind == .farewell ? "遗言" : beat.title

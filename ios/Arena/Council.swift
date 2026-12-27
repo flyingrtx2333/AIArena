@@ -75,7 +75,8 @@ struct CouncilScene {
   }
   var heading: String {
     let label = beat.kind == .dawn && landed ? beat.outcome : beat.title
-    return "第 \(beat.day) \(isDay ? "天":"夜") · " + label
+    return tr("第 \(beat.day) \(isDay ? "天":"夜") · ", "Round \(beat.day) \(isDay ? "天":"夜") · ")
+      + label
   }
   var path: String {
     let source = name(beat.source)
@@ -163,7 +164,7 @@ struct CouncilView: View {
               "council-narration")
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
-      StageButton("arrow.counterclockwise", "重播本段") { s.replayAction() }
+      StageButton("arrow.counterclockwise", gameText("重播本段")) { s.replayAction() }
         .foregroundStyle(tint).accessibilityIdentifier("council-replay")
     }.padding(.leading, 15).padding(.trailing, 8).frame(height: compact ? 65 : 88)
       .background(
@@ -190,14 +191,14 @@ struct CouncilView: View {
         }.foregroundStyle(tab == i ? Color.sand : .dim).accessibilityIdentifier("council-tab-\(i)")
       }
       Spacer(minLength: 4)
-      Text(s.reveal ? "含密语" : "公开视角").foregroundStyle(Color.dim)
+      Text(s.reveal ? gameText("含密语") : gameText("公开视角")).foregroundStyle(Color.dim)
     }.font(.system(size: 13)).lineLimit(1).minimumScaleFactor(0.77).padding(.horizontal, 13)
   }
   func history(_ scene: CouncilScene) -> some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 10) {
         if tab == 1 || s.position == 0 && tab == 0 {
-          Text("本局阵容").font(.headline).foregroundStyle(Color.sand)
+          Text(gameText("本局阵容")).font(.headline).foregroundStyle(Color.sand)
           if s.reveal {
             let counts = Dictionary(grouping: scene.people, by: \.role)
             Text(
@@ -212,9 +213,9 @@ struct CouncilView: View {
               HStack {
                 Circle().fill(p.color).frame(width: 7, height: 7)
                 Text(p.name).bold()
-                if !p.alive { Text("出局").foregroundStyle(Color.dim) }
+                if !p.alive { Text(gameText("出局")).foregroundStyle(Color.dim) }
                 Spacer()
-                Text(p.role.isEmpty ? "身份未知" : p.role).foregroundStyle(p.color)
+                Text(p.role.isEmpty ? gameText("身份未知") : gameText(p.role)).foregroundStyle(p.color)
                 Image(systemName: "chevron.right").foregroundStyle(Color.dim)
               }.font(.subheadline).frame(height: 30)
             }
@@ -230,7 +231,7 @@ struct CouncilView: View {
               }.joined(separator: "   ")
             ).font(.caption.bold()).foregroundStyle(Color.sand)
           }
-          if entries.isEmpty { Text("尚未投票").foregroundStyle(Color.dim) }
+          if entries.isEmpty { Text(gameText("尚未投票")).foregroundStyle(Color.dim) }
           ForEach(Array(entries.enumerated()), id: \.offset) { _, line in Self.entry(line, scene) }
         }
       }.frame(maxWidth: .infinity, alignment: .leading).padding(13)
@@ -241,10 +242,12 @@ struct CouncilView: View {
     return VStack(alignment: .leading, spacing: 7) {
       HStack {
         Circle().fill(scene.person(seat)?.color ?? .sand).frame(width: 7, height: 7)
-        Text(seat.isEmpty ? "第 \(line["day"].int) 天" : scene.name(seat)).font(.subheadline.bold())
+        Text(
+          seat.isEmpty ? tr("第 \(line["day"].int) 天", "Day \(line["day"].int)") : scene.name(seat)
+        ).font(.subheadline.bold())
         Spacer()
-        if line["secret"].flag { Text("密语").foregroundStyle(Color(rgb: 0xc895f5)) }
-        Text(CouncilNode.names[line["type"].text] ?? "").foregroundStyle(Color.dim)
+        if line["secret"].flag { Text(gameText("密语")).foregroundStyle(Color(rgb: 0xc895f5)) }
+        Text(gameText(CouncilNode.names[line["type"].text] ?? "")).foregroundStyle(Color.dim)
       }.font(.caption)
       Text(line["text"].text).font(.subheadline).foregroundStyle(Color.dim).lineSpacing(3).padding(
         .leading, 14)
@@ -273,13 +276,16 @@ struct CouncilDetail: View {
                 Text(member.name).font(.title3.bold())
                 Text(Hub.label(member.model)).font(.subheadline).foregroundStyle(Color.slate)
                 HStack {
-                  Text(member.role.isEmpty ? "身份未知" : member.role).foregroundStyle(member.color)
-                  if !member.alive { Text("已出局").foregroundStyle(Color.sand) }
+                  Text(member.role.isEmpty ? gameText("身份未知") : gameText(member.role))
+                    .foregroundStyle(member.color)
+                  if !member.alive { Text(gameText("已出局")).foregroundStyle(Color.sand) }
                 }.font(.caption.bold())
               }
             }
             Divider()
-            if lines.isEmpty { Text("暂无记录").font(.subheadline).foregroundStyle(Color.slate) }
+            if lines.isEmpty {
+              Text(gameText("暂无记录")).font(.subheadline).foregroundStyle(Color.slate)
+            }
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
               CouncilView.entry(line, scene)
             }

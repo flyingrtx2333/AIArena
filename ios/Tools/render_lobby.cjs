@@ -4,7 +4,7 @@ const fs = require("node:fs")
 const path = require("node:path")
 const root = path.resolve(__dirname, "../../public")
 const output = path.resolve(__dirname, "../Arena/Resources")
-const entries = ["mafia","junqi","tank","starorbit","bubble","tycoon","tiandao","tetris"]
+const entries = ["mafia","junqi","tank","starorbit","bubble","tycoon","tiandao","tetris","sanguo"]
 
 async function generate(browser) {
   const page = await browser.newPage({
@@ -44,6 +44,7 @@ async function generate(browser) {
     window.icons = (await import("/shared/game-icons.js")).games
   })
   async function save(file, url) {
+    if (process.argv.includes("--sanguo-only") && !file.includes("-sanguo.")) return
     const data = Buffer.from(url.split(",")[1],"base64")
     if (data.length < 100) throw new Error("Empty artwork for " + file)
     fs.writeFileSync(path.join(output,file),data)
@@ -65,6 +66,7 @@ async function generate(browser) {
   }
   await save("wordmark.png",await vector(null))
   for (const id of entries) {
+    if (process.argv.includes("--sanguo-only") && id !== "sanguo") continue
     await save("icon-"+id+".png",await vector(id))
     await page.evaluate(id=>window.scenes.select(id),id)
     await page.waitForLoadState("networkidle")

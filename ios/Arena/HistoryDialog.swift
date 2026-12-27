@@ -166,7 +166,8 @@ struct HistoryDialog: View {
     if visible.isEmpty { empty(tr("暂无对局", "No games yet")) }
     ForEach(visible) { row in
       HistoryRow(
-        row: row, wide: wide, active: row.id == current?.key, expanded: row.id == expanded,
+        row: row, wide: wide, active: row.id == current?.key,
+        continuing: current == nil && library.resume(row.replay) > 0, expanded: row.id == expanded,
         concealed: concealed && row.id == current?.key
       ) {
         searching = false
@@ -225,7 +226,7 @@ struct HistoryDialog: View {
 private struct HistoryRow: View {
   let row: HistoryEntry
   let wide: Bool
-  let active, expanded, concealed: Bool
+  let active, continuing, expanded, concealed: Bool
   let expand: () -> Void
   let play: () -> Void
 
@@ -249,7 +250,9 @@ private struct HistoryRow: View {
           Button(action: play) {
             HStack(spacing: 5) {
               Image(systemName: active ? "arrow.counterclockwise" : "play.fill").font(.caption2)
-              Text(active ? tr("从头看", "Restart") : tr("回放", "Replay")).font(.caption.bold())
+              Text(
+                active ? tr("从头看", "Restart") : continuing ? tr("续看", "Resume") : tr("回放", "Replay")
+              ).font(.caption.bold())
             }.lineLimit(1).fixedSize().padding(.horizontal, 12).frame(height: 30)
               .foregroundStyle(active ? Color.black : .white)
               .background(active ? Color.ice : .white.opacity(0.045), in: Capsule())

@@ -23,7 +23,9 @@ struct GalaxyView: View {
       VStack(spacing: 0) {
         HStack(spacing: 0) {
           ForEach(0..<5, id: \.self) { i in
-            Button(["星图", "排行", "外交", "战报", "对局"][i]) { tab = i }.font(.subheadline.bold())
+            Button(
+              [gameText("星图"), gameText("排行"), gameText("外交"), gameText("战报"), gameText("对局")][i]
+            ) { tab = i }.font(.subheadline.bold())
               .foregroundStyle(tab == i ? Color.sand : .white).frame(width: 58, height: 38)
               .background(tab == i ? Color.sand.opacity(0.1) : .clear)
               .overlay(alignment: .bottom) {
@@ -85,22 +87,25 @@ struct GalaxyView: View {
               VStack(alignment: .leading) {
                 Text(star["name"].text + " · " + star["kind"].text).bold()
                 Text(
-                  "驻防 \(star["guard"].int)   舰船 \(ships.filter{$0["at"].int==i}.count)   产出 "
+                  tr(
+                    "驻防 \(star["guard"].int)   舰船 \(ships.filter{$0["at"].int==i}.count)   产出 ",
+                    "Guard \(star["guard"].int)   Ships \(ships.filter{$0["at"].int==i}.count)   Output "
+                  )
                     + star["prod"].numbers.map(String.init).joined(separator: " / ")
                 ).font(.caption)
               }
               Spacer()
-              StageButton("xmark", "关闭") { picked = nil }
+              StageButton("xmark", gameText("关闭")) { picked = nil }
             }.padding(.horizontal, 13).background(.ultraThinMaterial)
           }
           HStack {
             Text("\(String(2200+s.position/12)).\(String(format:"%02d",s.position%12+1)).01").mono(
               14)
             Spacer()
-            StageButton(labels ? "eye" : "eye.slash", "星名") { labels.toggle() }
-            StageButton("point.3.connected.trianglepath.dotted", "航路") { routes.toggle() }
-            StageButton("plus.magnifyingglass", "放大") { zoom = min(4, zoom * 1.4) }
-            StageButton("scope", "复位") {
+            StageButton(labels ? "eye" : "eye.slash", gameText("星名")) { labels.toggle() }
+            StageButton("point.3.connected.trianglepath.dotted", gameText("航路")) { routes.toggle() }
+            StageButton("plus.magnifyingglass", gameText("放大")) { zoom = min(4, zoom * 1.4) }
+            StageButton("scope", gameText("复位")) {
               yaw = 0
               pitch = 0.32
               zoom = 1
@@ -175,7 +180,10 @@ struct GalaxyView: View {
             VStack(alignment: .leading, spacing: 9) {
               Text(seat + " · " + n["name"].text).foregroundStyle(Color.seat(seat)).bold()
               Text(
-                "星系 \(stars.filter{$0["owner"].text==seat}.count)     舰船 \(ships.filter{$0["of"].text==seat}.count)     储备 "
+                tr(
+                  "星系 \(stars.filter{$0["owner"].text==seat}.count)     舰船 \(ships.filter{$0["of"].text==seat}.count)     储备 ",
+                  "Stars \(stars.filter{$0["owner"].text==seat}.count)     Ships \(ships.filter{$0["of"].text==seat}.count)     Reserve "
+                )
                   + n["bank"].numbers.map(String.init).joined(separator: " / ")
               ).font(.caption)
               if tab == 4 { Text(n["plan"].text).font(.subheadline) }
@@ -184,9 +192,10 @@ struct GalaxyView: View {
           }
         } else {
           if tab == 2 {
-            Text("同盟   " + s.state["allies"].strings.joined(separator: "   "))
-            Text("交战   " + s.state["wars"].strings.joined(separator: "   ")).foregroundStyle(
-              .orange)
+            Text(tr("同盟   ", "Allies   ") + s.state["allies"].strings.joined(separator: "   "))
+            Text(tr("交战   ", "Wars   ") + s.state["wars"].strings.joined(separator: "   "))
+              .foregroundStyle(
+                .orange)
           }
           ForEach(Array(s.state["events"].rows.enumerated()), id: \.offset) { _, e in
             if tab == 3 || ["offer", "mail", "treaty", "war", "ally"].contains(e["kind"].text) {

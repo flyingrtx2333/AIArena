@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import Observation
 
-// The seven public frame APIs have different state and event shapes.
+// The public frame APIs have different state and event shapes.
 struct Field {
   private let value: Any?
   init(_ value: Any? = nil) { self.value = value }
@@ -74,11 +74,20 @@ actor MatchService {
     while true {
       do {
         try Task.checkCancellation()
-        return try await session.data(for: request)
+        let result = try await session.data(for: request)
+        if retries > 0, let response = result.1 as? HTTPURLResponse,
+          [502, 503, 504].contains(response.statusCode)
+        {
+          retries -= 1
+          try await Task.sleep(for: .milliseconds(500))
+          continue
+        }
+        return result
       } catch let failure as URLError
         where retries > 0
         && [
-          .networkConnectionLost, .cannotConnectToHost, .secureConnectionFailed,
+          .networkConnectionLost, .cannotConnectToHost, .secureConnectionFailed, .timedOut,
+          .dnsLookupFailed,
         ].contains(failure.code)
       {
         // A new handshake may succeed. Keep system certificate validation
@@ -95,11 +104,14 @@ struct CouncilNode {
   let line: Int?
   let label: String
   static let names = [
-    "whisper": "狼队密议", "wolf_chat": "狼队决策", "seer": "查验", "witch": "用药决策", "hunter": "开枪", "speech": "发言",
+    "whisper": "狼队密议", "wolf_chat": "狼队决策", "seer": "查验", "witch": "用药决策", "hunter": "开枪",
+    "speech": "发言",
     "election_vote": "警长投票", "vote": "放逐投票", "farewell": "遗言", "badge": "警徽",
   ]
   static func visible(_ row: Field, _ reveal: Bool) -> Bool {
-    reveal || !(row["secret"].flag || ["whisper", "wolf_chat", "witch", "seer"].contains(row["type"].text))
+    reveal
+      || !(row["secret"].flag
+        || ["whisper", "wolf_chat", "witch", "seer"].contains(row["type"].text))
   }
   static func timeline(_ log: [Field], _ turns: Int, reveal: Bool) -> [Self] {
     var groups = Array(repeating: [Self](), count: max(0, turns) + 1)
@@ -311,8 +323,10 @@ struct CouncilNode {
   func name(_ seat: String) -> String {
     let raw = model(seat)
     let labels = [
-      "hy4": "混元四", "qwen": "千问", "gpt": "GPT", "deepseek": "DeepSeek", "gemini": "Gemini",
-      "grok": "Grok", "glm": "智谱", "doubao": "豆包", "kimi": "Kimi", "nemotron": "Nemotron",
+      "hy4": tr("混元四", "HY4"), "qwen": tr("千问", "Qwen"), "gpt": "GPT", "deepseek": "DeepSeek",
+      "gemini": "Gemini",
+      "grok": "Grok", "glm": tr("智谱", "GLM"), "doubao": tr("豆包", "Doubao"), "kimi": "Kimi",
+      "nemotron": "Nemotron",
       "claude": "Claude",
     ]
     return labels.first { raw.lowercased().hasPrefix($0.key) }?.value ?? Hub.label(raw)
@@ -354,6 +368,7 @@ struct CouncilNode {
       if practice {
         if game == .junqi { try await flags(token.isEmpty ? "new" : "resume") }
         if game == .tycoon { try await trade(moves) }
+        if game == .sanguo { try await cards(token.isEmpty ? "new" : "resume") }
         return
       }
       if match == nil && !route.demo {
@@ -370,8 +385,12 @@ struct CouncilNode {
       } else {
         throw ArenaError.missing
       }
-      let start = ready ? position : live ? last : route.start >= last ? 0 : route.start
-      playing = start == 0 || live
+      let start =
+        ready
+        ? position
+        : live
+          ? last : route.paused ? min(last, route.start) : route.start >= last ? 0 : route.start
+      playing = !suspended && !route.paused && (start == 0 || live)
       try await display(start)
     }
   }
@@ -387,9 +406,12 @@ struct CouncilNode {
       game: game.id, id: id, created: m["created"].int, turns: m["latest"].int,
       players: seats.map { Hub.shortName(config["models"][$0].text) })
     let changed = match?.turns != replay.turns
+    let wasLive = live
     match = replay
-    live = m["result"].text.isEmpty
-    if changed {
+    live =
+      (status["busy"].flag || status["running"].flag) && id == status["id"].int
+      && (game == .starorbit ? m["result"]["reason"].text : m["result"].text).isEmpty
+    if changed || (wasLive && !live) {
       last = replay.turns
       if game == .mafia { try await council() }
     }
@@ -430,6 +452,19 @@ struct CouncilNode {
     journal = end["state"]["log"].rows
     nodes = CouncilNode.timeline(journal, match.turns, reveal: reveal)
     last = nodes.count - 1
+    if !live {
+      library.rememberEnd(
+        match,
+        end: reveal ? last : CouncilNode.timeline(journal, match.turns, reveal: true).count - 1)
+    }
+  }
+  var canonicalPosition: Int {
+    guard game == .mafia, !reveal, let match, nodes.indices.contains(position) else {
+      return position
+    }
+    return CouncilNode.timeline(journal, match.turns, reveal: true).firstIndex {
+      $0.line == node.line && $0.turn == node.turn
+    } ?? position
   }
   func flipPerspective() {
     let old = node
@@ -484,14 +519,7 @@ struct CouncilNode {
     try Task.checkCancellation()
     frame = newFrame
     position = i
-    if let match {
-      let stored =
-        game == .mafia && !reveal
-        ? CouncilNode.timeline(journal, match.turns, reveal: true).firstIndex(where: {
-          $0.line == node.line && $0.turn == node.turn
-        }) ?? i : i
-      library.save(match, turn: stored)
-    }
+    if let match { library.save(match, turn: canonicalPosition) }
     if i == last && !live && game != .mafia && game != .junqi { playing = false }
   }
   func seek(_ index: Int, play: Bool = false) {
@@ -596,6 +624,31 @@ struct CouncilNode {
       frame = start
       try await playFlags(Array(flagsStage.round.dropFirst()))
     }
+  }
+  func deal(_ hero: String, _ role: String) {
+    run { [self] in
+      var options = ["hero": hero]
+      if !role.isEmpty { options["role"] = role }
+      try await cards("new", options)
+    }
+  }
+  func playCard(_ key: String) {
+    guard practice, game == .sanguo, !busy, choices[key].exists else { return }
+    run { [self] in try await cards("move", ["choice": key]) }
+  }
+  private func cards(_ action: String, _ options: [String: String] = [:]) async throws {
+    var body: [String: Any] = ["action": action, "turn": state["turn"].int, "token": token]
+    for (key, value) in options { body[key] = value }
+    let result = try await MatchService.shared.read(game, "practice", post: body)
+    try Task.checkCancellation()
+    let frames = result["frames"].rows
+    guard !result["token"].text.isEmpty, frames.last?["players"]["A"]["hand"].exists == true else {
+      throw ArenaError.invalid
+    }
+    token = result["token"].text
+    choices = Field()
+    try await animate(frames)
+    choices = result["moves"]
   }
   func choose(_ choice: String) { run { [self] in try await trade(moves + choice) } }
   private func trade(_ history: String) async throws {

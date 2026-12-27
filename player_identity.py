@@ -46,7 +46,7 @@ CREATE TRIGGER IF NOT EXISTS player_cleanup AFTER DELETE ON players BEGIN
  DELETE FROM player_clears WHERE player=OLD.id;
 END;
 """
-GAMES = {"tank", "junqi", "starorbit", "mafia", "bubble", "tycoon", "tiandao", "tetris"}
+GAMES = {"tank", "junqi", "starorbit", "mafia", "bubble", "tycoon", "tiandao", "tetris", "sanguo"}
 ACTIONS = {"me", "sync", "apple-start", "apple", "pass-create", "pass-login", "delete"}
 
 

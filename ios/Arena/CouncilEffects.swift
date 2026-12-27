@@ -36,13 +36,14 @@ extension CouncilShot {
   func label(
     _ c: inout GraphicsContext, _ s: String, _ point: CGPoint, _ size: Double, _ color: Color
   ) {
-    let text = Text(s).font(.system(size: size, weight: .bold))
+    let text = Text(gameText(s)).font(.system(size: size, weight: .bold))
     c.draw(text.foregroundColor(.black.opacity(0.78)), at: point.moved(0, 3))
     c.draw(text.foregroundColor(color), at: point)
   }
   func pill(_ c: inout GraphicsContext, _ s: String, _ at: CGPoint, _ size: Double, _ color: Color)
   {
-    let text = c.resolve(Text(s).font(.system(size: size, weight: .bold)).foregroundColor(color))
+    let text = c.resolve(
+      Text(gameText(s)).font(.system(size: size, weight: .bold)).foregroundColor(color))
     let bounds = text.measure(in: CGSize(width: 760, height: 120))
     let rect = CGRect(
       x: at.x - bounds.width / 2 - 10, y: at.y - bounds.height / 2 - 4, width: bounds.width + 20,

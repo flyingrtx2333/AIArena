@@ -2,6 +2,9 @@ import SwiftUI
 
 // Spectator renderer only. The server provides the wells, scores and upcoming queue.
 struct BlocksView: View {
+  static func title(_ n: Int) -> String {
+    tr([2: "双人对决", 3: "三人对决", 4: "四人对决"][n] ?? "\(n) 人对决", "\(n) players")
+  }
   let s: Spectator
   @State private var focus = ""
   let colors = [
@@ -11,7 +14,7 @@ struct BlocksView: View {
     GeometryReader { g in
       VStack(spacing: 5) {
         HStack {
-          Text(s.seats.count == 2 ? "双人对决" : "四人对决")
+          Text(Self.title(s.seats.count))
           Spacer()
           ForEach(0..<3, id: \.self) { i in
             next(s.state["queue"][s.position + i].text)
@@ -87,13 +90,20 @@ struct BlocksView: View {
         .overlay(Rectangle().stroke(tint.opacity(0.55)))
         .overlay {
           if !p["alive"].flag || lines > 0 {
-            Text(!p["alive"].flag ? "出局" : ["", "单消", "双消", "三消", "四消"][min(lines, 4)]).font(
+            Text(
+              !p["alive"].flag
+                ? gameText("出局") : gameText(["", "单消", "双消", "三消", "四消"][min(max(lines, 0), 4)])
+            ).font(
               .caption.bold()
             )
             .padding(6).background(.black.opacity(0.8), in: Capsule()).foregroundStyle(tint)
           }
         }
-      Text("消行 \(p["lines"].int)     攻击 \(p["garbage_sent"].int)     连击 \(p["combo"].int)").font(
+      Text(
+        tr(
+          "消行 \(p["lines"].int)     攻击 \(p["garbage_sent"].int)     连击 \(p["combo"].int)",
+          "Lines \(p["lines"].int)     Sent \(p["garbage_sent"].int)     Combo \(p["combo"].int)")
+      ).font(
         .caption2
       ).foregroundStyle(Color.dim)
       if !compact {

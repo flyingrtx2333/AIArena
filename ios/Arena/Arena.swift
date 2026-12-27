@@ -212,6 +212,38 @@ actor ArenaAPI {
 
 @MainActor @Observable final class Library {
   private let defaults: UserDefaults
+  private var ends: [String: Int]
+  func rememberEnd(_ replay: Replay, end: Int) {
+    let key = replay.key + "-\(replay.turns)"
+    guard replay.kind == .mafia, end > 0, ends[key] != end else { return }
+    ends[key] = end
+    defaults.set(ends, forKey: "councilEnds")
+  }
+  // Existing installs and progress received from another device may only know
+  // the saved node. Resolve the end once from the same public journal as playback.
+  func resolveEnd(_ replay: Replay?) async {
+    guard let replay, replay.kind == .mafia, !isLive(.mafia),
+      (progress[replay.key] ?? 0) > 0, (1...5000).contains(replay.turns),
+      ends[replay.key + "-\(replay.turns)"] == nil
+    else { return }
+    guard
+      let frame = try? await MatchService.shared.read(
+        .mafia,
+        "frame?id=\(replay.id)&turn=\(replay.turns)", cacheKey: "\(replay.key)-\(replay.turns)"),
+      !Task.isCancelled, frame["state"]["turn"].int == replay.turns, frame["state"]["log"].exists
+    else { return }
+    let timeline = CouncilNode.timeline(frame["state"]["log"].rows, replay.turns, reveal: true)
+    rememberEnd(replay, end: timeline.count - 1)
+  }
+  func completed(_ replay: Replay) -> Bool {
+    (progress[replay.key] ?? 0) > 0 && resume(replay) == 0
+  }
+  func resume(_ replay: Replay) -> Int {
+    let pos = progress[replay.key] ?? 0
+    let end =
+      replay.kind == .mafia ? ends[replay.key + "-\(replay.turns)"] ?? Int.max : replay.turns
+    return pos > 0 && pos < end ? pos : 0
+  }
   let account = PlayerAccount()
   private var queue = CloudQueue()
   private var flush: Task<Void, Never>?
@@ -234,6 +266,7 @@ actor ArenaAPI {
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
+    ends = defaults.dictionary(forKey: "councilEnds") as? [String: Int] ?? [:]
     bookmarks = Set(defaults.stringArray(forKey: "stars") ?? [])
     progress = defaults.dictionary(forKey: "turns") as? [String: Int] ?? [:]
     history = defaults.stringArray(forKey: "played") ?? []
@@ -269,7 +302,7 @@ actor ArenaAPI {
     progress[r.key] = turn
     if account.signedIn {
       savedReplays[r.key] = r
-      queue.add(r, position: max(0,turn), at: timestamp())
+      queue.add(r, position: max(0, turn), at: timestamp())
       scheduleSync()
       return
     }
@@ -315,7 +348,9 @@ actor ArenaAPI {
       queue = CloudQueue()
       return
     }
-    queue = (try? JSONDecoder().decode(CloudQueue.self, from: defaults.data(forKey: "pending." + ref) ?? Data())) ?? CloudQueue()
+    queue =
+      (try? JSONDecoder().decode(
+        CloudQueue.self, from: defaults.data(forKey: "pending." + ref) ?? Data())) ?? CloudQueue()
     bookmarks = []
     history = []
     progress = [:]
@@ -331,8 +366,11 @@ actor ArenaAPI {
     }
   }
   private func persistQueue() {
-    if queue.empty { defaults.removeObject(forKey: queueKey) }
-    else { defaults.set(try? JSONEncoder().encode(queue), forKey: queueKey) }
+    if queue.empty {
+      defaults.removeObject(forKey: queueKey)
+    } else {
+      defaults.set(try? JSONEncoder().encode(queue), forKey: queueKey)
+    }
   }
   private func scheduleSync() {
     persistQueue()
@@ -353,7 +391,8 @@ actor ArenaAPI {
         let batch = Array(queue.changes.prefix(4))
         let clear = queue.clear
         let changes = try JSONSerialization.jsonObject(with: JSONEncoder().encode(batch))
-        let result = try await account.post("member/sync", ["ref":user, "changes":changes, "clear":clear])
+        let result = try await account.post(
+          "member/sync", ["ref": user, "changes": changes, "clear": clear])
         guard account.ref == user, result["ref"].text == user else { return }
         queue.acknowledge(batch, cleared: clear)
         persistQueue()
@@ -365,12 +404,15 @@ actor ArenaAPI {
     }
   }
   func applyCloud(_ rows: [Field]) {
-    var stars = Set<String>(), turns: [String:Int] = [:], recent: [String] = []
-    var replays: [String:Replay] = [:]
+    var stars = Set<String>()
+    var turns: [String: Int] = [:]
+    var recent: [String] = []
+    var replays: [String: Replay] = [:]
     for row in rows {
       let m = row["replay"]
-      let r = Replay(game:m["game"].text, id:m["id"].int, created:m["created"].int,
-                     turns:m["turns"].int, players:m["players"].strings)
+      let r = Replay(
+        game: m["game"].text, id: m["id"].int, created: m["created"].int,
+        turns: m["turns"].int, players: m["players"].strings)
       guard r.kind != nil, r.id > 0 else { continue }
       replays[r.key] = r
       if row["saved"].flag { stars.insert(r.key) }
@@ -418,6 +460,39 @@ actor ArenaAPI {
       }
     }
   }
+  private var archives: [Game: [Replay]] = [:]
+  private var indexTask = UUID()
+  var loadingHistory = false
+  var incompleteHistory = false
+
+  var replayIndex: [Replay] {
+    var seen = Set<String>()
+    let rows = allReplays + hub.games.flatMap { archives[$0] ?? [] }
+    return rows.filter { seen.insert($0.key).inserted }.sorted { $0.created > $1.created }
+  }
+  func loadHistory(_ filter: Game?) async {
+    let token = UUID()
+    indexTask = token
+    loadingHistory = true
+    incompleteHistory = false
+    let games = hub.games.filter { $0 != .tank && (filter == nil || filter == $0) }
+    defer { if indexTask == token { loadingHistory = false } }
+    for start in stride(from: 0, to: games.count, by: 3) {
+      guard !Task.isCancelled, token == indexTask else { return }
+      await withTaskGroup(of: (Game, [Replay]?).self) { group in
+        for game in games.dropFirst(start).prefix(3) {
+          group.addTask {
+            let result = try? await HistoryEntry.publicReplays(game)
+            return (game, result)
+          }
+        }
+        for await (game, rows) in group {
+          guard !Task.isCancelled, token == indexTask else { return }
+          if let rows { archives[game] = rows } else { incompleteHistory = true }
+        }
+      }
+    }
+  }
   var allReplays: [Replay] {
     let available = Set(hub.games)
     let current = hub.recent.filter {
@@ -444,8 +519,8 @@ actor ArenaAPI {
     let rows = allReplays.filter { $0.kind == game }
     if isLive(game) { return game == .tank ? rows.first { $0.id == liveID } : nil }
     for key in history {
-      if let r = rows.first(where: { $0.key == key }), let n = progress[key],
-        n > 0 && (game == .mafia || n < r.turns)
+      if let r = rows.first(where: { $0.key == key }) ?? savedReplays[key],
+        r.kind == game, game != .tank || rows.contains(r), resume(r) > 0
       {
         return r
       }
@@ -468,8 +543,7 @@ actor ArenaAPI {
       open(m)
       return
     }
-    let position = replay.flatMap { progress[$0.key] } ?? 0
-    let start = game == .mafia || position < (replay?.turns ?? 0) ? position : 0
+    let start = replay.map(resume) ?? 0
     stage = StageRoute(
       game: game, replay: replay, practice: practice, demo: replay == nil && !isLive(game),
       start: start)
@@ -481,7 +555,35 @@ actor ArenaAPI {
     let start = turn ?? (live ? m.latest : (saved < m.latest ? saved : 0))
     route = Route(match: m, turn: max(0, min(m.latest, start)), live: live, paused: paused)
   }
+  private var lastLink = UUID()
   func handle(_ url: URL) async {
+    let token = UUID()
+    lastLink = token
+    if let link = GameLink(url) {
+      if !hub.games.contains(link.game) { await refreshHub() }
+      guard token == lastLink, hub.games.contains(link.game) else { return }
+      if let id = link.match {
+        var row = replayIndex.first { $0.kind == link.game && $0.id == id }
+        if row == nil {
+          row = try? await HistoryEntry.publicReplays(link.game).first { $0.id == id }
+        }
+        guard token == lastLink, !Task.isCancelled else { return }
+        guard let row else {
+          message = tr("回放不可用，请检查网络或局号", "Check your connection or match number.")
+          return
+        }
+        route = nil
+        select(link.game)
+        stage = StageRoute(game: link.game, replay: row, start: link.position, paused: link.paused)
+      } else {
+        route = nil
+        stage = nil
+        screen = 0
+        select(link.game)
+        if link.practice || link.demo { launch(link.game, practice: link.practice) }
+      }
+      return
+    }
     if Game.from(url) == .tank || url.scheme == "aiarena" && url.host == "tank" {
       stage = nil
       select(.tank)
@@ -498,6 +600,7 @@ actor ArenaAPI {
       return
     }
     if !matches.contains(where: { $0.id == target.id }) { await refreshTank() }
+    guard token == lastLink else { return }
     guard let m = matches.first(where: { $0.id == target.id }) else {
       route = nil
       message = tr("回放不可用，请检查网络或局号", "Replay unavailable. Check your connection or match number.")
@@ -526,8 +629,9 @@ actor ArenaAPI {
           if phase == .background { await library.sync() }
           guard phase == .active else { return }
           while !Task.isCancelled {
-            do { try await library.account.refresh(library) }
-            catch { if !Task.isCancelled { library.account.status = error.localizedDescription } }
+            do { try await library.account.refresh(library) } catch {
+              if !Task.isCancelled { library.account.status = error.localizedDescription }
+            }
             try? await Task.sleep(for: .seconds(30))
           }
         }

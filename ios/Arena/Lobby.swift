@@ -162,14 +162,13 @@ struct GameStage: View {
   private var row: Replay? { library.feature(game) }
   private var live: Bool { library.isLive(game) }
   private var position: Int {
-    guard let r = row, let n = library.progress[r.key], !live,
-      game == .mafia || n < r.turns
-    else { return 0 }
-    return n
+    guard let row, !live else { return 0 }
+    return library.resume(row)
   }
   private var action: String {
     if live { return tr("观看直播", "Watch live") }
     if position > 0 { return tr("继续观看", "Resume") }
+    if let row, library.completed(row) { return tr("重新观看", "Watch again") }
     if row != nil { return tr("观看回放", "Watch replay") }
     if game == .tiandao { return tr("观看演示", "Watch demo") }
     return tr("进入游戏", "Enter game")
@@ -246,6 +245,9 @@ struct GameStage: View {
           .background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: 11))
         }.accessibilityLabel("\(action) · \(game.title) · \(state)")
           .accessibilityIdentifier("featured")
+          .task(id: row.map { "\($0.key)/\(library.progress[$0.key] ?? 0)/\(live)" }) {
+            await library.resolveEnd(row)
+          }
           .layoutPriority(1)
       }.font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8).buttonStyle(
         .plain)
@@ -330,6 +332,12 @@ struct ReplayList: View {
                   HStack(spacing: 7) {
                     Text(game.title).font(.system(size: 15, weight: .semibold))
                     Text("#\(row.id)").mono().foregroundStyle(Color.dim)
+                    if library.completed(row) {
+                      Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(
+                        Color.ice
+                      )
+                      .accessibilityLabel(tr("已看完，重新观看", "Finished, watch again"))
+                    }
                     if game == .tank && ArenaAPI.samples.contains(where: { $0.key == row.key }) {
                       Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(
                         Color.ice)
@@ -382,6 +390,8 @@ struct Lobby: View {
   @State private var savedOnly = true
   @State private var history: Game?
   @State private var confirm = false
+  @State private var clearOwner = ""
+  @State private var retryIndex = 0
   @State private var picker = false
   @FocusState private var searching: Bool
 
@@ -392,7 +402,10 @@ struct Lobby: View {
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
     }.scrollDismissesKeyboard(.interactively)
-      .refreshable { await library.refresh() }.background(Color.ink.ignoresSafeArea())
+      .refreshable {
+        await library.refresh()
+        if library.screen == 1 && !showingHighlights { retryIndex += 1 }
+      }.background(Color.ink.ignoresSafeArea())
   }
 
   private func title(_ text: String) -> some View {
@@ -458,12 +471,17 @@ struct Lobby: View {
           HStack {
             Text(tr("精彩集锦", "Highlights")).font(.system(size: 19, weight: .semibold))
             Spacer()
-            Text(tr("全部 \(films.count) 部", "All \(films.count)")).font(.caption)
+            Text(
+              library.hubOffline
+                ? tr("离线 · 仅可浏览目录", "Offline · Catalog only")
+                : tr("全部 \(films.count) 部", "All \(films.count)")
+            ).font(.caption)
             Image(systemName: "chevron.right").font(.caption.bold())
           }.foregroundStyle(.white).frame(minHeight: 35).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("all-highlights")
         ForEach(films.prefix(3)) { item in
-          MovieRow(item: item) { library.stage = StageRoute(movie: item) }
+          MovieRow(item: item) { library.stage = StageRoute(movie: item) }.disabled(
+            library.hubOffline)
         }
         Divider().padding(.top, 4)
       }
@@ -486,7 +504,8 @@ struct Lobby: View {
     page {
       title(tr("回放", "Replays"))
       HStack(spacing: 5) {
-        replaySection(tr("历史记录", "Match history"), highlights: false, icon: "clock.arrow.circlepath")
+        replaySection(
+          tr("历史记录", "Match history"), highlights: false, icon: "clock.arrow.circlepath")
         replaySection(tr("精彩集锦", "Highlights"), highlights: true, icon: "film")
       }.padding(4).plate(14)
       if showingHighlights {
@@ -519,7 +538,7 @@ struct Lobby: View {
       Text(tr("共 \(films.count) 部", "\(films.count) films")).font(.subheadline)
       Spacer()
       if library.hubOffline {
-        Text(tr("离线 · 已有集锦", "Offline · available films"))
+        Text(tr("离线 · 仅可浏览目录", "Offline · Catalog only"))
       } else {
         Text(tr("最新发布", "Latest releases"))
       }
@@ -536,7 +555,8 @@ struct Lobby: View {
     } else {
       LazyVStack(spacing: 15) {
         ForEach(films) { item in
-          MovieRow(item: item) { library.stage = StageRoute(movie: item) }
+          MovieRow(item: item) { library.stage = StageRoute(movie: item) }.disabled(
+            library.hubOffline)
         }
       }
     }
@@ -558,10 +578,21 @@ struct Lobby: View {
       }
     }.padding(14).plate(13)
     GameDock(games: library.hub.games, selected: filter) { filter = $0 }
-    let rows = library.allReplays.filter {
+      .task(id: "\(filter?.id ?? "*")/\(library.screen)/\(retryIndex)/\(library.hub.games.count)") {
+        if library.screen == 1 { await library.loadHistory(filter) }
+      }
+    let rows = library.replayIndex.filter {
       (filter == nil || $0.kind == filter) && $0.contains(query)
     }
-    if rows.isEmpty {
+    if library.loadingHistory {
+      ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+    } else if library.incompleteHistory || ((filter == nil || filter == .tank) && library.offline) {
+      Button(tr("部分历史未加载，点此重试", "Some matches unavailable. Retry")) {
+        retryIndex += 1
+        if library.offline { Task { await library.refreshTank() } }
+      }.font(.callout)
+    }
+    if rows.isEmpty && !library.loadingHistory && !library.incompleteHistory {
       if let game = filter, query.isEmpty {
         ContentUnavailableView {
           Label(tr("暂无完赛回放", "No replays yet"), systemImage: "play.rectangle")
@@ -629,7 +660,7 @@ struct Lobby: View {
       title(tr("我的", "My library"))
       MemberCard(account: library.account) { panel = .member }
       RoomEntry { panel = .rooms }
-      Toggle(tr("钢铁防线音效", "Tank Arena sound"), isOn: $library.sound).padding().plate(14)
+      Toggle(tr("游戏音效", "Game sounds"), isOn: $library.sound).padding().plate(14)
       Picker("", selection: $savedOnly) {
         Text(tr("收藏", "Saved")).tag(true)
         Text(tr("观看记录", "History")).tag(false)
@@ -643,8 +674,15 @@ struct Lobby: View {
         ReplayList(library: library, rows: rows)
       }
       if !savedOnly && !rows.isEmpty {
-        Button(tr("清空观看记录", "Clear history"), role: .destructive) { confirm = true }
+        Button(tr("清空观看记录", "Clear history"), role: .destructive) {
+          clearOwner = library.account.ref
+          confirm = true
+        }
       }
+      HStack(spacing: 24) {
+        Link(tr("隐私政策", "Privacy"), destination: Hub.origin.appendingPathComponent("ios/privacy"))
+        Link(tr("使用帮助", "Support"), destination: Hub.origin.appendingPathComponent("ios/support"))
+      }.font(.subheadline).padding(.vertical, 8)
     }
   }
 
@@ -658,14 +696,14 @@ struct Lobby: View {
     .task(id: library.screen) {
       if library.screen == 0 || library.screen == 1 { await library.refresh() }
     }
+    .onChange(of: library.account.ref) { _, _ in confirm = false }
     .sheet(item: $panel) { item in
       NavigationStack {
         Group {
-          if item == .member { MemberPanel(library:library) }
-          else { RoomPanel(library:library) }
+          if item == .member { MemberPanel(library: library) } else { RoomPanel(library: library) }
         }.toolbar {
-          ToolbarItem(placement:.confirmationAction) {
-            Button(tr("完成","Done")) { panel = nil }
+          ToolbarItem(placement: .confirmationAction) {
+            Button(tr("完成", "Done")) { panel = nil }
           }
         }
       }.presentationBackground(Color.ink).tint(.ice)
@@ -682,14 +720,24 @@ struct Lobby: View {
         }
       } else if confirm {
         ArenaDialog(
-          title: tr("清空观看记录及进度？", "Clear history and progress?"), width: 365, height: 115,
+          title: tr("清空观看记录？", "Clear history?"), width: 365, height: 188,
           close: { confirm = false }
         ) {
+          Text(
+            clearOwner.isEmpty
+              ? tr(
+                "仅清空本机的观看记录和进度。收藏会保留。",
+                "History and progress on this device will be cleared. Bookmarks stay.")
+              : tr(
+                "将清空所有设备和网页上的观看记录和进度。收藏会保留。",
+                "History and progress will be cleared on all devices and the web. Bookmarks stay.")
+          )
+          .font(.subheadline).padding(.horizontal, 16).frame(maxHeight: .infinity)
           HStack {
             Button(tr("取消", "Cancel")) { confirm = false }
               .frame(maxWidth: .infinity, minHeight: 44)
             Button(tr("清空", "Clear"), role: .destructive) {
-              library.clearHistory()
+              if library.account.ref == clearOwner { library.clearHistory() }
               confirm = false
             }.foregroundStyle(.red).frame(maxWidth: .infinity, minHeight: 44)
           }.background(.white.opacity(0.04))
@@ -698,7 +746,7 @@ struct Lobby: View {
         HistoryDialog(game: history, library: library, current: nil, close: { self.history = nil })
         { row in
           self.history = nil
-          library.openHistory(row)
+          library.openHistory(row, continuing: true)
         }
       } else if picker {
         ArenaDialog(
@@ -734,14 +782,20 @@ struct Lobby: View {
         }
       }
     }
-    .fullScreenCover(item: $library.route, onDismiss: {
-      Task { await library.refresh() }
-    }) { route in
+    .fullScreenCover(
+      item: $library.route,
+      onDismiss: {
+        Task { await library.refresh() }
+      }
+    ) { route in
       PlayerScreen(route: route, library: library).id(route.id)
     }
-    .fullScreenCover(item: $library.stage, onDismiss: {
-      Task { await library.refresh() }
-    }) { route in
+    .fullScreenCover(
+      item: $library.stage,
+      onDismiss: {
+        Task { await library.refresh() }
+      }
+    ) { route in
       Theater(route: route, library: library).id(route.id)
     }
   }

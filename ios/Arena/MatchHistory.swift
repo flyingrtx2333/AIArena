@@ -97,7 +97,8 @@ struct HistoryEntry: Identifiable {
         switch game {
         case .mafia:
           metrics =
-            p["role_name"].text + " · " + (p["alive"].flag ? tr("存活", "Alive") : tr("出局", "Out"))
+            gameText(p["role_name"].text) + " · "
+            + (p["alive"].flag ? tr("存活", "Alive") : tr("出局", "Out"))
         case .junqi:
           metrics = tr(
             "余子 \(p["count"].int)   夺旗 \(p["flags"].int)",
@@ -111,7 +112,11 @@ struct HistoryEntry: Identifiable {
             "地产 \(p["plots"].int)   租金 \(p["income"].int)",
             "Plots \(p["plots"].int)   Rent \(p["income"].int)")
         case .tiandao:
-          metrics = p["realm"].text + tr("   灵石 ", "   Stones ") + String(p["stones"].int)
+          metrics = gameText(p["realm"].text) + tr("   灵石 ", "   Stones ") + String(p["stones"].int)
+        case .sanguo:
+          metrics =
+            gameText(p["name"].text) + " · " + gameText(p["role"].text) + tr(" · 体力 ", " · HP ")
+            + "\(p["hp"].int)/\(p["max_hp"].int)"
         case .tetris:
           metrics = tr(
             "消行 \(p["lines"].int)   攻击 \(p["garbage_sent"].int)",
@@ -128,6 +133,11 @@ struct HistoryEntry: Identifiable {
     }
   }
 
+  static func publicReplays(_ game: Game) async throws -> [Replay] {
+    let status = try await MatchService.shared.read(game, "status")
+    return try entries(game, status: status).filter { $0.finished && $0.replay.turns > 0 }.map(
+      \.replay)
+  }
   static func entries(_ game: Game, status: Field) throws -> [Self] {
     guard status["matches"].exists else { throw ArenaError.invalid }
     let playing = status["running"].flag || status["busy"].flag
@@ -174,15 +184,15 @@ struct HistoryEntry: Identifiable {
 }
 
 extension Library {
-  func openHistory(_ row: HistoryEntry) {
+  func openHistory(_ row: HistoryEntry, continuing: Bool = false) {
     guard let game = row.replay.kind, row.replay.turns > 0 else { return }
     if game == .tank {
       // Preserve the original provider IDs for offline sample recognition.
       let known = matches.first { $0.key == row.id && $0.latest == row.replay.turns }
-      open(known ?? row.tank, turn: 0)
+      open(known ?? row.tank, turn: continuing ? resume(row.replay) : 0)
     } else {
       select(game)
-      stage = StageRoute(game: game, replay: row.replay)
+      stage = StageRoute(game: game, replay: row.replay, start: continuing ? resume(row.replay) : 0)
     }
   }
 }

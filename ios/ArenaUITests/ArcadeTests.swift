@@ -174,7 +174,8 @@ final class ArcadeTests: XCTestCase {
     }
     XCTAssertFalse(app.webViews.firstMatch.exists)
     app.buttons["stage-close"].tap()
-    XCTAssertTrue(app.buttons[button.hasPrefix("film") ? button : "featured"].waitForExistence(timeout: 8))
+    XCTAssertTrue(
+      app.buttons[button.hasPrefix("film") ? button : "featured"].waitForExistence(timeout: 8))
   }
 
   @MainActor func testCouncil() { exercise("mafia") }
@@ -375,7 +376,8 @@ final class ArcadeTests: XCTestCase {
   @MainActor func testLatestHighlightsAndReplaySections() {
     let app = openApp("mafia")
     let latest = app.buttons["film-mafia-02"]
-    XCTAssertTrue(latest.waitForExistence(timeout: 20), "New online film must appear without bundled artwork")
+    XCTAssertTrue(
+      latest.waitForExistence(timeout: 20), "New online film must appear without bundled artwork")
     app.buttons["all-highlights"].tap()
     XCTAssertTrue(app.buttons["replay-history"].waitForExistence(timeout: 8))
     XCTAssertTrue(latest.waitForExistence(timeout: 8))
@@ -525,5 +527,67 @@ final class ArcadeTests: XCTestCase {
     app.buttons["stage-speed"].tap()
     app.buttons["1.5×"].tap()
     XCTAssertEqual(app.buttons["stage-speed"].label, "1.5×")
+  }
+
+  @MainActor func testSignalFires() {
+    let app = openApp("sanguo")
+    let practice = app.buttons["practice-sanguo"]
+    (practice.exists ? practice : app.buttons["featured"]).tap()
+    let role = app.staticTexts["general-role"]
+    XCTAssertTrue(role.waitForExistence(timeout: 25))
+    capture("SignalPractice")
+    app.buttons["换将开局"].firstMatch.tap()
+    let chosen = app.buttons["choose-general-赵云"]
+    XCTAssertTrue(chosen.waitForExistence(timeout: 8))
+    capture("ChooseGeneral")
+    chosen.tap()
+    XCTAssertTrue(
+      app.staticTexts.matching(
+        NSPredicate(format: "identifier == 'general-role' AND label CONTAINS '赵云'")
+      ).firstMatch.waitForExistence(timeout: 16))
+    app.segmentedControls.buttons["蓄势"].firstMatch.tap()
+    let play = app.buttons["general-move-蓄势"]
+    XCTAssertTrue(play.waitForExistence(timeout: 5))
+    play.tap()
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS '赵云 · 蓄势'")).firstMatch
+        .waitForExistence(timeout: 16))
+    capture("SignalMove")
+  }
+
+  @MainActor func testArchiveOutsideRecentMatches() {
+    let app = openApp("tetris")
+    app.buttons["搜索"].firstMatch.tap()
+    let field = app.textFields["search"]
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    field.tap()
+    field.typeText("tetris #13\n")
+    let replay = app.buttons["replay-tetris-13"]
+    XCTAssertTrue(replay.waitForExistence(timeout: 25))
+    XCTAssertFalse(app.buttons["replay-tetris-1"].exists)
+    capture("ArchiveSearch")
+    replay.tap()
+    let stage = app.staticTexts["stage-position"]
+    XCTAssertTrue(stage.waitForExistence(timeout: 25))
+    XCTAssertTrue(stage.label.hasSuffix("/ 120"))
+  }
+  @MainActor func testEnglishPracticeAndSettings() {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-selectedGame", "sanguo",
+    ]
+    app.launch()
+    XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 15))
+    let practice = app.buttons["practice-sanguo"]
+    (practice.exists ? practice : app.buttons["featured"]).tap()
+    XCTAssertTrue(app.staticTexts["general-role"].waitForExistence(timeout: 25))
+    XCTAssertTrue(app.buttons["Choose a new general"].firstMatch.exists)
+    capture("EnglishPractice")
+    app.buttons["stage-close"].tap()
+    app.tabBars.buttons["Library"].tap()
+    XCTAssertTrue(app.switches["Game sounds"].firstMatch.waitForExistence(timeout: 8))
+    capture("EnglishLibrary")
   }
 }

@@ -116,7 +116,8 @@ enum FlagArt {
         disk(41, 0xf5feff, 0x28617a, 4)
         disk(34, 0xd5f0f6, 0x8cbfcf, 2)
         c.draw(
-          Text("营").font(.system(size: 44, weight: .heavy)).foregroundColor(Color(rgb: 0x154965)),
+          Text(gameText("营")).font(.system(size: 44, weight: .heavy)).foregroundColor(
+            Color(rgb: 0x154965)),
           at: p)
       } else if FlagMap.bases.contains(i) {
         let house = Path { h in
@@ -129,7 +130,8 @@ enum FlagArt {
         c.fill(house, with: .color(Color(rgb: 0xe7f4ff)))
         c.stroke(house, with: .color(Color(rgb: 0x7190ba)), lineWidth: 4)
         c.draw(
-          Text("本").font(.system(size: 38, weight: .heavy)).foregroundColor(Color(rgb: 0x48628e)),
+          Text(gameText("本")).font(.system(size: 38, weight: .heavy)).foregroundColor(
+            Color(rgb: 0x48628e)),
           at: p)
       } else {
         disk(13, 0xe9f3ff, 0x6080b0, 3)

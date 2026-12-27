@@ -20,22 +20,28 @@ struct AscensionView: View {
         VStack(alignment: .leading, spacing: 10) {
           world(geo.size.width)
           if let text = effects[site] {
-            Text(site + "  ·  " + text).font(.caption).padding(.horizontal, 12)
+            Text(gameText(site) + "  ·  " + gameText(text)).font(.caption).padding(.horizontal, 12)
           }
           HStack {
-            Text("第 \(max(1,state["turn"].int)) 轮").foregroundStyle(Color.sand)
+            Text(tr("第 \(max(1,state["turn"].int)) 轮", "Round \(max(1,state["turn"].int))"))
+              .foregroundStyle(Color.sand)
             Text(state["weather"].text)
             Spacer()
             if state["forecast"].exists {
-              Text("第 \(state["forecast"]["turn"].int) 轮 · " + state["forecast"]["name"].text)
+              Text(
+                tr(
+                  "第 \(state["forecast"]["turn"].int) 轮 · ",
+                  "Round \(state["forecast"]["turn"].int) · ")
+                  + gameText(state["forecast"]["name"].text))
             }
           }.font(.caption.bold()).padding(.horizontal, 12)
           Divider()
           HStack {
-            Label("境界榜", systemImage: "diamond.inset.filled").foregroundStyle(Color.sand).font(
-              .headline)
+            Label(gameText("境界榜"), systemImage: "diamond.inset.filled").foregroundStyle(Color.sand)
+              .font(
+                .headline)
             Spacer()
-            Text("修为 72 入化神").font(.caption)
+            Text(gameText("修为 72 入化神")).font(.caption)
           }.padding(.horizontal, 12)
           LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
             ForEach(order, id: \.self) { seat in
@@ -49,9 +55,13 @@ struct AscensionView: View {
                   face(i).frame(width: 58, height: 68).clipped()
                   VStack(alignment: .leading, spacing: 4) {
                     Text(s.name(seat)).font(.subheadline.bold())
-                    Text(p["realm"].text + "  \(p["score"].int)/72").foregroundStyle(Color.sand)
-                    Text(p["location"].text + " · " + (p["ally"].text.isEmpty ? "未结盟" : "已结盟"))
-                      .foregroundStyle(Color.dim)
+                    Text(gameText(p["realm"].text) + "  \(p["score"].int)/72").foregroundStyle(
+                      Color.sand)
+                    Text(
+                      gameText(p["location"].text) + " · "
+                        + (p["ally"].text.isEmpty ? gameText("未结盟") : gameText("已结盟"))
+                    )
+                    .foregroundStyle(Color.dim)
                   }.font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                   Spacer(minLength: 0)
                 }.background(
@@ -63,14 +73,18 @@ struct AscensionView: View {
             let p = players[selected]
             Text(
               p["name"].text
-                + "   灵石 \(p["stones"].int)    灵草 \(p["herbs"].int)    灵丹 \(p["stock"].int)    "
-                + p["gear"].strings.joined(separator: "、")
+                + tr(
+                  "   灵石 \(p["stones"].int)    灵草 \(p["herbs"].int)    灵丹 \(p["stock"].int)    ",
+                  "   Stones \(p["stones"].int)    Herbs \(p["herbs"].int)    Pills \(p["stock"].int)    "
+                )
+                + p["gear"].strings.map(gameText).joined(separator: tr("、", ", "))
             ).font(.caption).padding(.horizontal, 12)
           }
-          Label("山河纪事", systemImage: "scroll").font(.headline).foregroundStyle(Color.sand).padding(
-            .horizontal, 12)
+          Label(gameText("山河纪事"), systemImage: "scroll").font(.headline).foregroundStyle(Color.sand)
+            .padding(
+              .horizontal, 12)
           if state["news"].rows.isEmpty {
-            Text("四位 AI 从炼气期出发，争夺唯一仙位。").font(.subheadline).padding(.horizontal, 12)
+            Text(gameText("四位 AI 从炼气期出发，争夺唯一仙位。")).font(.subheadline).padding(.horizontal, 12)
           }
           ForEach(Array(state["news"].rows.reversed().enumerated()), id: \.offset) { _, event in
             HStack {
@@ -124,7 +138,7 @@ struct AscensionView: View {
             s.playing = false
           } label: {
             Text(
-              "✦ " + loc
+              "✦ " + gameText(loc)
                 + (site == loc && state["sites"][loc].exists ? "  +\(state["sites"][loc].int)" : "")
             )
             .font(.caption.bold()).foregroundStyle(Color.sand).padding(4).background(
@@ -134,13 +148,16 @@ struct AscensionView: View {
       }
     }.frame(width: w, height: h).clipped()
       .overlay(alignment: .bottomTrailing) {
-        Button(zoom ? "全景" : "俯瞰") { withAnimation { zoom.toggle() } }.font(.caption.bold())
-          .padding(9).background(.black.opacity(0.6)).padding(5)
+        Button(zoom ? gameText("全景") : gameText("俯瞰")) { withAnimation { zoom.toggle() } }.font(
+          .caption.bold()
+        )
+        .padding(9).background(.black.opacity(0.6)).padding(5)
       }
       .overlay(alignment: .topLeading) {
-        Text(state["result"].text.isEmpty ? "天 道 争 锋   ❖  仙 途" : state["result"].text).font(
-          .headline
-        ).foregroundStyle(Color.sand).shadow(color: .black, radius: 3).padding(12)
+        Text(state["result"].text.isEmpty ? gameText("天 道 争 锋   ❖  仙 途") : state["result"].text)
+          .font(
+            .headline
+          ).foregroundStyle(Color.sand).shadow(color: .black, radius: 3).padding(12)
       }
   }
 }

@@ -4,8 +4,8 @@ import XCTest
 
 final class CatalogTests: XCTestCase {
   @MainActor func testPublicCatalogAndArtwork() throws {
-    XCTAssertEqual(Game.allCases.count, 8)
-    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon])
+    XCTAssertEqual(Game.allCases.count, 9)
+    XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .sanguo])
     for g in Game.allCases {
       XCTAssertEqual(Game.from(g.url()), g)
       XCTAssertNotNil(UIImage(named: "stage-" + g.id + ".webp"))
@@ -60,13 +60,16 @@ final class CatalogTests: XCTestCase {
     let film = try JSONDecoder().decode(Highlight.self, from: Data(fresh.utf8))
     XCTAssertNil(Bundle.main.url(forResource: film.cover, withExtension: "webp"))
     XCTAssertTrue(film.supported)
-    XCTAssertEqual(film.posterURL?.absoluteString,
-                   "https://arena.flyingrtx.com/highlights/new-film-999.webp?v=1234567890abcdef1234")
-    let outside = fresh.replacingOccurrences(of: "/highlights/new-film-999.webp",
-                                              with: "https://other.test/highlights/new-film-999.webp")
+    XCTAssertEqual(
+      film.posterURL?.absoluteString,
+      "https://arena.flyingrtx.com/highlights/new-film-999.webp?v=1234567890abcdef1234")
+    let outside = fresh.replacingOccurrences(
+      of: "/highlights/new-film-999.webp",
+      with: "https://other.test/highlights/new-film-999.webp")
     let remote = try JSONDecoder().decode(Highlight.self, from: Data(outside.utf8))
-    XCTAssertEqual(remote.posterURL?.absoluteString,
-                   "https://arena.flyingrtx.com/highlights/new-film-999.webp")
+    XCTAssertEqual(
+      remote.posterURL?.absoluteString,
+      "https://arena.flyingrtx.com/highlights/new-film-999.webp")
     let invalid = fresh.replacingOccurrences(of: "\"new-film-999\"", with: "\"../private\"")
     let bad = try JSONDecoder().decode(Highlight.self, from: Data(invalid.utf8))
     XCTAssertFalse(bad.supported)
@@ -85,5 +88,64 @@ final class CatalogTests: XCTestCase {
     XCTAssertEqual(hub.rankings(nil).map(\.id), ["a", "b"])
     XCTAssertEqual(hub.rankings(.mafia).map(\.id), ["b", "a"])
     XCTAssertTrue(hub.rankings(.junqi).isEmpty)
+  }
+
+  @MainActor func testCouncilFinalNodeAndHistoryResume() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let a = Library(defaults: defaults)
+    let r = Replay(game: "mafia", id: 12, created: 1000, turns: 22, players: ["A", "B"])
+    a.rememberEnd(r, end: 78)
+    a.save(r, turn: 77)
+    XCTAssertEqual(a.resume(r), 77)
+    a.openHistory(HistoryEntry(r), continuing: true)
+    XCTAssertEqual(a.stage?.start, 77)
+    a.save(r, turn: 78)
+    let b = Library(defaults: defaults)
+    XCTAssertEqual(b.resume(r), 0)
+    b.launch(.mafia, replay: r)
+    XCTAssertEqual(b.stage?.start, 0)
+    XCTAssertEqual(b.progress[r.key], 78)
+  }
+
+  func testPublicReplayLinks() throws {
+    for g in Game.allCases where g != .tank {
+      let url = g.url(number: 13, turn: 46)
+      let link = try XCTUnwrap(GameLink(url))
+      XCTAssertEqual(link.game, g)
+      XCTAssertEqual(link.match, 13)
+      XCTAssertEqual(link.position, 46)
+      XCTAssertTrue(link.paused)
+      XCTAssertEqual(GameLink(g.url(practice: true))?.practice, g.practice)
+      XCTAssertNil(GameLink(URL(string: url.absoluteString + "&match=2")!))
+      XCTAssertNil(GameLink(URL(string: url.absoluteString + "&room=private")!))
+    }
+    XCTAssertNil(GameLink(URL(string: "https://arena.flyingrtx.com/games/mafia?match=1&node=-1")!))
+    XCTAssertEqual(
+      GameLink(URL(string: "https://arena.flyingrtx.com/en/games/sanguo?play")!)?.practice, true)
+  }
+
+  @MainActor func testFourPrivateDeployments() throws {
+    for (side, seat) in ["A", "B", "C", "D"].enumerated() {
+      var board = Array(repeating: "", count: 129)
+      let offset = side * 30
+      for i in FlagMap.slots { board[offset + i] = seat + "工兵" }
+      board[offset + FlagMap.slots.last!] = seat + "地雷"
+      var layout = try XCTUnwrap(ArmyLayout(board: board, seat: seat))
+      XCTAssertEqual(layout.command.count, 25)
+      XCTAssertTrue(layout.command.hasSuffix("雷"))
+      XCTAssertFalse(layout.swap(offset + FlagMap.slots.last!, offset))
+      XCTAssertTrue(layout.swap(offset, offset + 1))
+      XCTAssertFalse(layout.swap(offset, (offset + 30) % 120))
+      board[offset] = seat + "?"
+      XCTAssertNil(ArmyLayout(board: board, seat: seat))
+      XCTAssertEqual(FlagVision.piece("B司令", Field(), "A"), "B?")
+    }
+  }
+  @MainActor func testThreePlayerBlocksAndRoomArt() {
+    XCTAssertEqual(BlocksView.title(3), tr("三人对决", "3 players"))
+    XCTAssertNotNil(UIImage(named: "generals.webp"))
+    XCTAssertNotNil(UIImage(named: "river.webp"))
   }
 }

@@ -250,7 +250,7 @@ struct FlagsView: View {
     } label: {
       HStack(spacing: size * 0.01) {
         Image(systemName: officers ? "chevron.down.2" : "light.beacon.max")
-        Text(officers ? "主力" : "雷区")
+        Text(officers ? gameText("主力") : gameText("雷区"))
       }.font(.system(size: size * 0.029, weight: .heavy))
         .foregroundStyle(
           selected ? Color(rgb: officers ? 0x0d335d : 0x4c2a05) : Color(rgb: 0xc0d0f2)
@@ -264,7 +264,7 @@ struct FlagsView: View {
           }
         }
     }
-    .accessibilityLabel(officers ? "看主力" : "看雷区")
+    .accessibilityLabel(officers ? gameText("看主力") : gameText("看雷区"))
     .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
@@ -287,13 +287,13 @@ struct FlagsView: View {
         Spacer(minLength: 0)
         if !s.practice {
           if tour || isPlan {
-            Button(tour ? "跳过  ›" : "返回  ›") { leavePlan() }
+            Button(tour ? gameText("跳过  ›") : gameText("返回  ›")) { leavePlan() }
               .font(.subheadline.bold()).frame(minWidth: 48, minHeight: 42).foregroundStyle(
                 Color.sand
               )
               .accessibilityIdentifier("flags-skip")
           } else {
-            StageButton("arrow.counterclockwise", "重播这一步") {
+            StageButton("arrow.counterclockwise", gameText("重播这一步")) {
               clear()
               s.replayMove()
             }
@@ -303,11 +303,12 @@ struct FlagsView: View {
             Image(systemName: stage.viewer.isEmpty ? "eye" : "eye.slash.fill").frame(
               width: 34, height: 42)
           }.accessibilityLabel(
-            stage.viewer.isEmpty ? "全局明棋" : (FlagMap.names[stage.viewer] ?? "") + "视角"
+            stage.viewer.isEmpty
+              ? "全局明棋" : gameText(FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
           )
           .accessibilityIdentifier("flags-view")
         }
-        StageButton(enlarged ? "minus.magnifyingglass" : "plus.magnifyingglass", "缩放棋盘") {
+        StageButton(enlarged ? "minus.magnifyingglass" : "plus.magnifyingglass", gameText("缩放棋盘")) {
           enlarged.toggle()
         }
         .accessibilityIdentifier("flags-zoom")
@@ -322,7 +323,10 @@ struct FlagsView: View {
     if s.setup { return "南军布阵" }
     if stage.phase == .deploy { return "四军布阵" }
     if !state["result"].text.isEmpty { return state["result"].text }
-    if trace.exists { return "第 \(trace["turn"].int) 步 · " + trace["outcome"].text }
+    if trace.exists {
+      return tr("第 \(trace["turn"].int) 步 · ", "Move \(trace["turn"].int) · ")
+        + trace["outcome"].text
+    }
     if let move = stage.move {
       return move.caption
     }
@@ -379,7 +383,7 @@ struct FlagsView: View {
           selection = nil
           s.deploy(pieces)
         } label: {
-          Label("确认出征", systemImage: "flag.fill").bold().foregroundStyle(.black).padding(
+          Label(gameText("确认出征"), systemImage: "flag.fill").bold().foregroundStyle(.black).padding(
             .horizontal, 16
           ).frame(height: 46)
             .background(Color.sand.gradient, in: RoundedRectangle(cornerRadius: 10))
@@ -397,13 +401,13 @@ struct FlagsView: View {
           clear()
           s.restart()
         } label: {
-          Label("重新布阵", systemImage: "arrow.counterclockwise")
+          Label(gameText("重新布阵"), systemImage: "arrow.counterclockwise")
         }.accessibilityIdentifier("flags-again")
         Spacer()
         if s.busy {
           ProgressView()
         } else {
-          Button("复看本轮") {
+          Button(gameText("复看本轮")) {
             clear()
             s.reviewRound()
           }.disabled(stage.round.isEmpty).accessibilityIdentifier("flags-round")
@@ -416,11 +420,16 @@ struct FlagsView: View {
       }.padding(.horizontal, 16).frame(height: 38)
       HStack {
         Text(
-          stage.reviewing ? "本轮回看" : "第 \(stage.state["turn"].int) / \(state["max_turns"].int) 步")
+          stage.reviewing
+            ? tr("本轮回看", "Review")
+            : tr(
+              "第 \(stage.state["turn"].int) / \(state["max_turns"].int) 步",
+              "Move \(stage.state["turn"].int) / \(state["max_turns"].int)"))
         Spacer()
-        Label("可行军", systemImage: "smallcircle.filled.circle.fill").foregroundStyle(Color.lagoon)
+        Label(gameText("可行军"), systemImage: "smallcircle.filled.circle.fill").foregroundStyle(
+          Color.lagoon)
         Spacer()
-        Label("可进攻", systemImage: "scope").foregroundStyle(.orange)
+        Label(gameText("可进攻"), systemImage: "scope").foregroundStyle(.orange)
       }.font(.caption).padding(.horizontal, 16)
       records
     }
@@ -449,7 +458,9 @@ struct FlagsView: View {
             }
             tab = i
           } label: {
-            Text(["AI 思考", "布阵解读", "行军记录"][i]).font(.system(size: 14, weight: .bold)).frame(
+            Text([gameText("AI 思考"), gameText("布阵解读"), gameText("行军记录")][i]).font(
+              .system(size: 14, weight: .bold)
+            ).frame(
               height: 34
             )
             .foregroundStyle(picked == i ? Color.sand : .white)
@@ -459,8 +470,11 @@ struct FlagsView: View {
           }.disabled(i == 1 && !stage.opening["turn"].exists)
         }
         Spacer(minLength: 0)
-        Text(stage.viewer.isEmpty ? "全局明棋" : (FlagMap.names[stage.viewer] ?? "") + "视角")
-          .font(.caption2).foregroundStyle(Color(rgb: 0xc9dcff))
+        Text(
+          stage.viewer.isEmpty
+            ? gameText("全局明棋") : gameText(FlagMap.names[stage.viewer] ?? "") + tr("视角", " view")
+        )
+        .font(.caption2).foregroundStyle(Color(rgb: 0xc9dcff))
       }.padding(.horizontal, 14)
       Divider()
       if picked == 2 {
@@ -512,12 +526,16 @@ struct FlagsView: View {
           Text(plan.title).bold().foregroundStyle(showForce ? Color(rgb: 0x7eedff) : Color.sand)
           Text(plan.detail)
         } else {
-          Text("暗棋视角").foregroundStyle(.secondary)
+          Text(gameText("暗棋视角")).foregroundStyle(.secondary)
         }
       } else if canRead && !text.isEmpty {
         Text(text).lineSpacing(2)
       } else {
-        Text("余子 \(p["count"].int)   ·   战果 \(p["score"].int)").foregroundStyle(
+        Text(
+          tr(
+            "余子 \(p["count"].int)   ·   战果 \(p["score"].int)",
+            "Left \(p["count"].int)   ·   Score \(p["score"].int)")
+        ).foregroundStyle(
           Color(rgb: 0xc8dbff))
       }
     }
@@ -540,7 +558,7 @@ struct FlagsView: View {
   private var records: some View {
     VStack(spacing: 0) {
       if state["log"].rows.isEmpty {
-        Text("暂无行军记录").font(.caption).foregroundStyle(.secondary).padding()
+        Text(gameText("暂无行军记录")).font(.caption).foregroundStyle(.secondary).padding()
       }
       ForEach(Array(state["log"].rows.enumerated()), id: \.offset) { _, e in
         let seat = e["seat"].text

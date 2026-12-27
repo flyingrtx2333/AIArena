@@ -82,7 +82,8 @@ struct Theater: View {
           if route.movie == nil {
             ShareLink(
               item: s.game.url(
-                number: s.match?.id, turn: s.position, practice: s.practice, demo: route.demo)
+                number: s.match?.id, turn: s.canonicalPosition, practice: s.practice,
+                demo: route.demo)
             ) {
               Image(systemName: "square.and.arrow.up").frame(width: 42, height: 42)
             }
@@ -164,14 +165,16 @@ struct Theater: View {
           s.seek(0, play: true)
         } else {
           s.stop()
-          library.stage = StageRoute(game: s.game, replay: replay)
+          library.openHistory(entry)
         }
       }
     case .army:
       ArenaChoices(
         title: tr("切换视角", "Perspective"), items: [""] + s.seats,
         selection: s.flagsStage.viewer,
-        label: { $0.isEmpty ? "全局明棋" : (FlagMap.names[$0] ?? $0) + "视角" },
+        label: {
+          $0.isEmpty ? gameText("全局明棋") : gameText(FlagMap.names[$0] ?? $0) + tr("视角", " view")
+        },
         portrait: { $0.isEmpty ? nil : s.model($0) },
         close: closePanel, select: s.switchArmy)
     case .member(let seat):
@@ -226,7 +229,8 @@ struct Theater: View {
         }
         if s.game == .mafia {
           StageButton(
-            automaticCamera ? "video.fill" : "video.slash", automaticCamera ? "切换全景" : "开启自动运镜"
+            automaticCamera ? "video.fill" : "video.slash",
+            automaticCamera ? gameText("切换全景") : gameText("开启自动运镜")
           ) { automaticCamera.toggle() }
           .foregroundStyle(automaticCamera ? Color.sand : Color.dim).accessibilityIdentifier(
             "council-camera")
@@ -259,6 +263,7 @@ struct Theater: View {
       case .tiandao: AscensionView(s: s)
       case .tycoon: BayView(s: s)
       case .tetris: BlocksView(s: s)
+      case .sanguo: SignalFires(s: s)
       case .tank: EmptyView()
       }
       if !s.practice && !wideFlags { Scrubber(s: s, tint: tint, speed: speedButton) }

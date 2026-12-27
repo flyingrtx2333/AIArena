@@ -128,6 +128,20 @@ class IdentityTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.apply("apple-start", web=True)
 
+    def test_sanguo_replay_sync_and_offline_clear(self):
+        self.register()
+        ref = self.apply("me")["ref"]
+        replay = dict(game="sanguo", id=3, created=123456, players=list("ABCDE"), turns=25)
+        edit = dict(replay=replay, at=10, saved=True, position=9)
+        self.apply("sync", ref=ref, changes=[edit])
+        site = self.client()
+        self.apply("login", site, email=test_members.EMAIL, password=test_members.PASS)
+        self.assertEqual(self.apply("sync", site, ref=ref)["rows"],
+                         [dict(replay=replay, saved=True, position=9)])
+        self.apply("sync", ref=ref, clear=20)
+        self.assertEqual(self.apply("sync", site, ref=ref, changes=[edit])["rows"],
+                         [dict(replay=replay, saved=True, position=None)])
+
     def test_sync_and_logout(self):
         self.register()
         ref = self.apply("me")["ref"]

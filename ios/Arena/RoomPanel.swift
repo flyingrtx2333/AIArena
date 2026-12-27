@@ -34,6 +34,7 @@ struct RoomPanel: View {
   @State private var busy = false
   @State private var revision = 0
   @State private var error = ""
+  @State private var disconnected = false
   @State private var closing = ""
   @State private var login = false
   private var games: Field { index["games"] }
@@ -53,6 +54,9 @@ struct RoomPanel: View {
     defer { if !poll { busy = false } }
     do {
       var body: [String: Any] = ["action": action, "id": id, "ticket": room["ticket"].text]
+      if poll && action == "read" && !room["prompt"]["listenMs"].exists {
+        body["seen"] = room["stamp"].text
+      }
       body.merge(payload) { _, new in new }
       var result = try await account.post("rooms", body)
       if (action == "lookup" || action == "join") && result["id"].exists && !result["seats"].exists
@@ -60,6 +64,10 @@ struct RoomPanel: View {
         result = try await account.post("rooms", ["action": "read", "id": result["id"].text])
       }
       guard token == revision, !Task.isCancelled else { return }
+      if disconnected {
+        error = ""
+        disconnected = false
+      }
       if action == "index" {
         index = result
         if !games[game].exists { game = games.keys.first ?? "" }
@@ -73,13 +81,20 @@ struct RoomPanel: View {
       } else if result["choices"].exists {
         offers = result
       } else if result["seats"].exists {
-        if room["prompt"]["ticket"].text != result["prompt"]["ticket"].text { speech = "" }
+        if room["prompt"]["ticket"].text != result["prompt"]["ticket"].text
+          || result["id"].text != id
+        {
+          speech = ""
+        }
         room = result
         offers = Field()
         code = ""
       }
     } catch {
-      if token == revision && !Task.isCancelled { self.error = error.localizedDescription }
+      if token == revision && !Task.isCancelled {
+        disconnected = poll || error is URLError
+        self.error = error.localizedDescription
+      }
     }
   }
   private func send(_ action: String, _ args: [String: Any] = [:]) {
@@ -87,6 +102,8 @@ struct RoomPanel: View {
   }
   private func leaveView() {
     revision += 1
+    speech = ""
+    disconnected = false
     room = Field()
     offers = Field()
     error = ""
@@ -121,7 +138,7 @@ struct RoomPanel: View {
           } label: {
             HStack {
               VStack(alignment: .leading, spacing: 8) {
-                Text(r["title"].text).bold()
+                Text(gameText(r["title"].text)).bold()
                 Text(r["code"].text + "  ·  " + r["hostName"].text).font(.caption).foregroundStyle(
                   Color.dim)
               }
@@ -144,7 +161,7 @@ struct RoomPanel: View {
                 game = key
                 size = games[key]["sizes"].numbers.first ?? 0
               } label: {
-                Text(games[key]["title"].text).font(.subheadline.bold())
+                Text(gameText(games[key]["title"].text)).font(.subheadline.bold())
                   .foregroundStyle(game == key ? Color.ice : .white)
                   .frame(maxWidth: .infinity, minHeight: 48)
                   .background(
@@ -175,43 +192,52 @@ struct RoomPanel: View {
         Label(tr("我的房间", "My rooms"), systemImage: "chevron.left")
       }
       HStack {
-        Text(room["title"].text).font(.title3.bold())
+        Text(gameText(room["title"].text)).font(.title3.bold())
         Spacer()
         Text(room["code"].text).mono(21).textSelection(.enabled)
       }
-      if !waiting { play }
-      ForEach(room["seats"].keys, id: \.self) { key in
-        let player = room["seats"][key]
-        HStack {
-          Text(player["position"].text).font(.caption).foregroundStyle(Color.dim)
-          Text(player["name"].text).font(.subheadline.bold()).lineLimit(2)
-          if key == seat { Text(tr("我", "Me")).foregroundStyle(Color.ice) }
-          Spacer()
-          if waiting && host && (player["reserved"].flag || !player["human"].flag) {
-            Button(player["reserved"].flag ? tr("取消预留", "Cancel") : tr("开放座位", "Invite")) {
-              send(
-                player["reserved"].flag ? "cancel_invite" : "reserve",
-                ["seat": key, "byCode": true])
+      if !waiting { play.id(id + seat) }
+      if waiting || !["mafia", "sanguo"].contains(room["game"].text) {
+        ForEach(room["seats"].keys, id: \.self) { key in
+          let player = room["seats"][key]
+          HStack {
+            Text(gameText(player["position"].text)).font(.caption).foregroundStyle(Color.dim)
+            Text(player["name"].text).font(.subheadline.bold()).lineLimit(2)
+            if key == seat { Text(tr("我", "Me")).foregroundStyle(Color.ice) }
+            Spacer()
+            if waiting && host && (player["reserved"].flag || !player["human"].flag) {
+              Button(player["reserved"].flag ? tr("取消预留", "Cancel") : tr("开放座位", "Invite")) {
+                send(
+                  player["reserved"].flag ? "cancel_invite" : "reserve",
+                  ["seat": key, "byCode": true])
+              }
+            } else if player["host"].flag {
+              Image(systemName: "crown.fill").foregroundStyle(.yellow)
+            } else if player["ready"].flag {
+              Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            } else if !player["human"].flag {
+              Text("AI").foregroundStyle(Color.dim)
             }
-          } else if player["host"].flag {
-            Image(systemName: "crown.fill").foregroundStyle(.yellow)
-          } else if player["ready"].flag {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-          } else if !player["human"].flag {
-            Text("AI").foregroundStyle(Color.dim)
-          }
-        }.font(.footnote).padding(.horizontal, 12).frame(minHeight: 48).plate(12)
+          }.font(.footnote).padding(.horizontal, 12).frame(minHeight: 48).plate(12)
+        }
       }
       if waiting {
         if room["game"].text == "mafia" {
-          Toggle(tr("自由插话", "Free interruptions"), isOn: Binding(
-            get: { room["free_interruption"].flag },
-            set: { send("free_interruption", ["enabled": $0]) }
-          ))
+          Toggle(
+            tr("自由插话", "Free interruptions"),
+            isOn: Binding(
+              get: { room["free_interruption"].flag },
+              set: { send("free_interruption", ["enabled": $0]) }
+            )
+          )
           .disabled(!host)
           .padding(.horizontal, 12)
-          Text(tr("关闭时按顺序发言，AI 仍会旁听并更新判断", "When off, turns stay ordered and AI still listens and updates its assessment."))
-            .font(.caption).foregroundStyle(Color.dim)
+          Text(
+            tr(
+              "关闭时按顺序发言，AI 仍会旁听并更新判断",
+              "When off, turns stay ordered and AI still listens and updates its assessment.")
+          )
+          .font(.caption).foregroundStyle(Color.dim)
         }
         if host {
           Button(tr("开始对局", "Start match")) { send("start") }.buttonStyle(.borderedProminent)
@@ -229,12 +255,7 @@ struct RoomPanel: View {
       }
       if host {
         Button(tr("解散房间", "Close room"), role: .destructive) {
-          Task {
-            await load("index")
-            if let current = index["rooms"].rows.first(where: { $0["id"].text == id }) {
-              closing = current["closeVersion"].text
-            }
-          }
+          closing = room["closeVersion"].text
         }.confirmationDialog(
           tr("解散后所有人都将退出房间", "Close the room for everyone?"),
           isPresented: Binding(get: { !closing.isEmpty }, set: { if !$0 { closing = "" } }),
@@ -250,26 +271,98 @@ struct RoomPanel: View {
   @ViewBuilder private var play: some View {
     let prompt = room["prompt"]
     let state = room["state"]
-    if !state["result"].text.isEmpty { Text(state["result"].text).bold() }
+    let key = room["game"].text
+    let ticket = prompt["ticket"].text
+    let act: (String, String) -> Void = { choice, text in
+      guard !ticket.isEmpty else { return }
+      send("act", ["ticket": ticket, "choice": choice, "text": text])
+    }
+    if !state["result"].text.isEmpty && key != "sanguo" {
+      Text(gameText(state["result"].text)).bold()
+    }
+    if key == "junqi" {
+      ArmyRoom(room: room, submit: act).id(id + seat + room["match"].text)
+    } else if key == "sanguo" {
+      SignalTable(
+        state: state, me: seat, moves: prompt["moves"],
+        label: { room["seats"][$0]["name"].text }, choose: { act($0, "") })
+    } else if key == "mafia" {
+      CouncilRoom(room: room)
+      if room["floor"].exists {
+        Button(tr("举手发言", "Raise hand")) {
+          send("raise", ["floor": room["floor"].text, "match": room["match"].text])
+        }
+        .buttonStyle(.bordered)
+      } else if room["requested"].flag {
+        Text(tr("已举手", "Hand raised")).foregroundStyle(Color.ice)
+      }
+    } else if key == "tycoon" {
+      ForEach(state["players"].keys, id: \.self) { side in
+        let p = state["players"][side]
+        HStack {
+          Text(room["seats"][side]["name"].text).bold()
+          Text(gameText(state["board"][p["pos"].int]["name"].text))
+          Spacer()
+          Text(tr("现金", "Cash") + " \(p["cash"].int) · " + tr("地产", "Plots") + " \(p["plots"].int)")
+        }.font(.caption).foregroundStyle(side == seat ? Color.ice : .white)
+      }
+    }
     if room["paused"].flag {
       Text(room["pause_reason"].text.isEmpty ? tr("已暂停", "Paused") : room["pause_reason"].text)
       if host { Button(tr("恢复", "Resume")) { send("resume") } }
-    } else if prompt.exists {
-      Text(prompt["title"].text).font(.headline)
-      if !prompt["hint"].text.isEmpty { Text(prompt["hint"].text).foregroundStyle(Color.dim) }
-      if prompt["limit"].int > 0 {
-        TextField(tr("输入发言", "Message"), text: $speech, axis: .vertical).padding().plate(12)
+    } else if prompt.exists && key != "junqi" && key != "sanguo" {
+      Text(gameText(prompt["title"].text)).font(.headline)
+      if !prompt["hint"].text.isEmpty {
+        Text(gameText(prompt["hint"].text)).foregroundStyle(Color.dim)
+      }
+      if prompt["listenMs"].exists {
+        let seconds = (prompt["listenMs"].int + 999) / 1000
+        Text(tr("剩余 \(seconds) 秒", "\(seconds) s left")).font(.caption.monospacedDigit())
+          .foregroundStyle(Color.sand)
+      }
+      let limit = prompt["limit"].int
+      if limit > 0 {
+        TextField(
+          prompt["text"].text.isEmpty ? tr("输入发言", "Message") : gameText(prompt["text"].text),
+          text: $speech, axis: .vertical
+        )
+        .lineLimit(1...5).padding().plate(12)
+        .onChange(of: speech) { _, value in
+          speech = String(
+            value.replacingOccurrences(of: "\n", with: " ").unicodeScalars.prefix(limit).map(
+              String.init
+            ).joined())
+        }
+        Text("\(speech.unicodeScalars.count) / \(limit)").font(.caption).foregroundStyle(Color.dim)
       }
       let choices = prompt["choices"]
-      ForEach(choices.keys.isEmpty ? [""] : choices.keys, id: \.self) { key in
-        Button(choices[key].text.isEmpty ? tr("确认", "Confirm") : choices[key].text) {
-          send("act", ["ticket": prompt["ticket"].text, "choice": key, "text": speech])
-        }.buttonStyle(.bordered)
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: 128))], spacing: 8) {
+        ForEach(choices.keys.isEmpty ? [""] : choices.keys, id: \.self) { option in
+          Button {
+            act(option, speech)
+          } label: {
+            Text(
+              choices[option].text.isEmpty ? tr("确认", "Confirm") : gameText(choices[option].text)
+            )
+            .frame(maxWidth: .infinity, minHeight: 36)
+          }.buttonStyle(.bordered)
+            .disabled(
+              prompt["required"].flag
+                && speech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
       }
     }
-    let entries = Array(state["log"].rows.suffix(10).reversed())
-    ForEach(entries.indices, id: \.self) { i in
-      Text(entries[i]["text"].text).font(.subheadline)
+    if key != "sanguo" {
+      let log = state["log"].rows
+      let entries = key == "mafia" ? Array(log.suffix(30).reversed()) : Array(log.prefix(16))
+      ForEach(entries.indices, id: \.self) { i in
+        let event = entries[i]
+        let name = room["seats"][event["seat"].text]["name"].text
+        VStack(alignment: .leading, spacing: 3) {
+          if !name.isEmpty { Text(name).font(.caption.bold()).foregroundStyle(Color.ice) }
+          Text(gameText(event["text"].text)).font(.subheadline)
+        }
+      }
     }
   }
 
@@ -289,7 +382,12 @@ struct RoomPanel: View {
     }.refreshable { await load(id.isEmpty ? "index" : "read") }
       .safeAreaInset(edge: .bottom) {
         if !error.isEmpty {
-          Button(error) { error = "" }.foregroundStyle(.orange).padding().plate().padding()
+          Button {
+            error = ""
+            if disconnected { send(id.isEmpty ? "index" : "read") }
+          } label: {
+            Text(error + (disconnected ? tr(" · 刷新", " · Refresh") : ""))
+          }.foregroundStyle(.orange).padding().plate().padding()
         }
       }
       .overlay { if busy { ProgressView().padding().plate() } }
@@ -304,7 +402,8 @@ struct RoomPanel: View {
         guard phase == .active, account.signedIn else { return }
         while !Task.isCancelled {
           await load(id.isEmpty ? "index" : "read", poll: true)
-          try? await Task.sleep(for: .seconds(id.isEmpty ? 10 : 3))
+          try? await Task.sleep(
+            for: .seconds(id.isEmpty ? 10 : room["game"].text == "mafia" && !waiting ? 1 : 3))
         }
       }
   }

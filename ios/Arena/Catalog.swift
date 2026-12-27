@@ -2,7 +2,7 @@ import Foundation
 
 // Each entry has an iPhone presentation. Never navigate to a server-supplied URL.
 enum Game: String, Codable, CaseIterable, Identifiable {
-  case mafia, junqi, tank, starorbit, bubble, tycoon, tiandao, tetris
+  case mafia, junqi, tank, starorbit, bubble, tycoon, tiandao, tetris, sanguo
   var id: String { rawValue }
   var title: String {
     switch self {
@@ -13,6 +13,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .bubble: tr("泡岛突围", "Splash Blitz")
     case .tycoon: tr("海湾大富翁", "Tycoon Bay")
     case .tiandao: tr("天道争锋", "Ascension")
+    case .sanguo: tr("三国烽火", "Signal Fires")
     case .tetris: tr("俄罗斯方块", "Tetris Arena")
     }
   }
@@ -25,13 +26,14 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     case .bubble: tr("水泡爆破 · 2 / 4 人", "Bubble battle · 2 / 4 players")
     case .tycoon: tr("海岛经营 · 2–4 人", "Island trading · 2–4 players")
     case .tiandao: tr("修仙斗法 · 4 人", "Cultivation · 4 players")
+    case .sanguo: tr("五人身份局 · 杀闪桃", "Five roles · Strike, Dodge, Peach")
     case .tetris: tr("同步竞速 · 2–4 人", "Race · 2–4 players")
     }
   }
   var unit: String {
     self == .mafia ? tr("阶段", "phases") : self == .junqi ? tr("步", "moves") : tr("回合", "rounds")
   }
-  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon }
+  var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .sanguo }
   var path: String { tr("", "/en") + "/games/" + id }
   func url(number: Int? = nil, turn: Int = 0, practice: Bool = false, demo: Bool = false) -> URL {
     var c = URLComponents(url: Hub.origin, resolvingAgainstBaseURL: false)!
@@ -44,13 +46,14 @@ enum Game: String, Codable, CaseIterable, Identifiable {
       // Council's timeline is indexed by individual lines, not server phases.
       if turn > 0 {
         if self == .mafia {
+          parts.append(.init(name: "node", value: String(turn)))
           parts.append(.init(name: "paused", value: "1"))
         } else {
           parts.append(.init(name: "turn", value: String(turn)))
         }
       }
       c.queryItems = parts
-    } else if practice && self == .junqi {
+    } else if practice && self.practice {
       c.query = "play"
     } else if demo && self == .tiandao {
       c.query = "demo=1"
@@ -133,7 +136,8 @@ struct Highlight: Decodable, Identifiable {
     if let cover = publishedCover, let source = URLComponents(string: cover),
       source.scheme == nil, source.host == nil, source.path == path,
       let revision = source.queryItems?.first(where: { $0.name == "v" })?.value,
-      revision.range(of: #"^[a-f0-9]{20}$"#, options: .regularExpression) != nil {
+      revision.range(of: #"^[a-f0-9]{20}$"#, options: .regularExpression) != nil
+    {
       url.queryItems = [URLQueryItem(name: "v", value: revision)]
     }
     return url.url
@@ -205,8 +209,10 @@ struct StageRoute: Identifiable {
   let practice: Bool
   let start: Int
   let demo: Bool
+  let paused: Bool
   init(
-    game: Game, replay: Replay? = nil, practice: Bool = false, demo: Bool = false, start: Int = 0
+    game: Game, replay: Replay? = nil, practice: Bool = false, demo: Bool = false, start: Int = 0,
+    paused: Bool = false
   ) {
     self.game = game
     self.replay = replay
@@ -214,6 +220,7 @@ struct StageRoute: Identifiable {
     self.start = start
     movie = nil
     self.demo = demo
+    self.paused = paused
   }
   init(movie: Highlight) {
     self.movie = movie
@@ -222,5 +229,51 @@ struct StageRoute: Identifiable {
     practice = false
     start = 0
     demo = false
+    paused = false
+  }
+}
+
+private enum GameLabels {
+  static let english = (try? ArenaAPI.resource("game-en", as: [String: String].self)) ?? [:]
+}
+func gameText(_ value: String) -> String {
+  guard tr("zh", "en") == "en" else { return value }
+  return GameLabels.english[value] ?? value
+}
+
+struct GameLink {
+  let game: Game
+  let match: Int?
+  let position: Int
+  let practice, demo, paused: Bool
+  init?(_ url: URL) {
+    guard let g = Game.from(url), g != .tank,
+      let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    else { return nil }
+    let items = parts.queryItems ?? []
+    var params = [String: String]()
+    let key = g == .mafia ? "node" : "turn"
+    for item in items {
+      guard ["match", key, "paused", "replay", "play", "demo"].contains(item.name),
+        params[item.name] == nil
+      else { return nil }
+      params[item.name] = item.value ?? ""
+    }
+    game = g
+    practice = params["play"] != nil
+    demo = params["demo"] != nil
+    guard !practice || g.practice && items.count == 1, !demo || g == .tiandao && items.count == 1
+    else { return nil }
+    if let id = params["match"] {
+      guard let n = Int(id), n > 0, let pos = Int(params[key] ?? "0"), pos >= 0 else { return nil }
+      match = n
+      position = pos
+      paused = pos > 0 || params["paused"] == "1"
+    } else {
+      guard items.isEmpty || practice || demo else { return nil }
+      match = nil
+      position = 0
+      paused = false
+    }
   }
 }

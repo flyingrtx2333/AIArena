@@ -7,10 +7,72 @@
         ],
         "components": [
           {
+            "/": "/*",
+            "?": {
+              "room": "?*"
+            },
+            "exclude": true
+          },
+          {
+            "/": "/*",
+            "?": {
+              "invite": "?*"
+            },
+            "exclude": true
+          },
+          {
             "/": "/games/tank"
           },
           {
             "/": "/en/games/tank"
+          },
+          {
+            "/": "/games/mafia"
+          },
+          {
+            "/": "/en/games/mafia"
+          },
+          {
+            "/": "/games/junqi"
+          },
+          {
+            "/": "/en/games/junqi"
+          },
+          {
+            "/": "/games/starorbit"
+          },
+          {
+            "/": "/en/games/starorbit"
+          },
+          {
+            "/": "/games/tetris"
+          },
+          {
+            "/": "/en/games/tetris"
+          },
+          {
+            "/": "/games/bubble"
+          },
+          {
+            "/": "/en/games/bubble"
+          },
+          {
+            "/": "/games/tycoon"
+          },
+          {
+            "/": "/en/games/tycoon"
+          },
+          {
+            "/": "/games/tiandao"
+          },
+          {
+            "/": "/en/games/tiandao"
+          },
+          {
+            "/": "/games/sanguo"
+          },
+          {
+            "/": "/en/games/sanguo"
           }
         ]
       }

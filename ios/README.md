@@ -5,21 +5,22 @@
 ## 本版范围
 
 - 钢铁防线的公开观赛、已结算回合回放、倍速、逐步播放、击毁跳转、前后台切换与横屏。画面根据存档中的运动采样插值，胜负直接读取服务端数据。
-- [大厅](Arena/Lobby.swift)用 SwiftUI 实现。左右滑动场景或点游戏栏切换，右上角四格图标打开全部游戏。全站和分游戏榜单、最近完赛回放、集锦取自[公开大厅](https://arena.flyingrtx.com/api/hub/summary)。站点的最近对局每个游戏最多 12 场，钢铁防线另从其状态接口获取完整列表。 首页展示最新三部集锦，点「全部」进入回放页；回放页提供「历史记录」与「精彩集锦」两个入口，集锦列表和远端封面随公开接口刷新，无需为新视频重新发版。
-- 大厅游戏卡片和观赛工具栏的时钟图标打开[历史对局](Arena/HistoryDialog.swift)。八款游戏分别从公开状态接口加载[完整对局列表](Arena/MatchHistory.swift)。当前局置顶，可以按完赛状态筛选、按模型名和种子搜索，用 `#6` 精确查找第 6 局。展开一局可看各席战果。弹窗内的回放从头开始，大厅的继续观看保留原有进度逻辑。加载失败时提供已有记录和重试按钮。
+- [大厅](Arena/Lobby.swift)用 SwiftUI 实现。左右滑动场景或点游戏栏切换，右上角四格图标打开全部游戏。全站和分游戏榜单、最近完赛回放、集锦取自[公开大厅](https://arena.flyingrtx.com/api/hub/summary)。首屏按每款游戏最多 12 场展示最近对局。打开回放历史后分批读取完整公开索引，失败时保留已有结果并允许重试。 首页展示最新三部集锦，点「全部」进入回放页；回放页提供「历史记录」与「精彩集锦」两个入口，集锦列表和远端封面随公开接口刷新，无需为新视频重新发版。
+- 大厅游戏卡片和观赛工具栏的时钟图标打开[历史对局](Arena/HistoryDialog.swift)。九款游戏分别从公开状态接口加载[完整对局列表](Arena/MatchHistory.swift)。当前局置顶，可以按完赛状态筛选、按模型名和种子搜索，用 `#6` 精确查找第 6 局。展开一局可看各席战果。观赛中切换对局从头开始。大厅的历史搜索、单游戏历史和排行榜跳转沿用同一份续看进度。加载失败时提供已有记录和重试按钮。
 - [通用弹窗](Arena/ArenaDialog.swift)用于历史、战绩榜、游戏目录、席位、视角、角色、倍速、确认及加载错误。打开观赛弹窗时暂停，正常关闭时恢复此前的播放状态。狼人杀公开视角和军棋单军视角下，当前局的胜负和席位统计不会在弹窗中提前显示，战绩榜也排除该局。费用估算和站主管理操作未接入。使用 `node ios/Tools/render_lobby.cjs --logos-only` 可从仓库内的网页标志生成原生图标。
 - [游戏目录](Arena/Catalog.swift)和[观赛控制](Arena/Theater.swift)只路由到本机 Swift 视图。官网 HTTPS 链接用于分享与接收系统跳转。运行时不加载 HTML、不执行脚本，也没有浏览器兜底。站主专用的巅峰格斗和未上线的国际象棋未纳入游客目录。
 - [对局接口](Arena/Spectator.swift)读取公开 JSON，按游戏、局号、开局时间和回合缓存。集锦通过 [FilmStream](Arena/FilmStream.swift) 分段读取 MP4，交给系统播放器。短期媒体地址和军棋会话只在内存里使用。收藏和续看沿用前两版的本机键。
-- [暗影议会](Arena/Council.swift)以原节点保存进度，第 6 局含开局共 58 个节点。[回放时序](Arena/CouncilDirector.swift)把一个节点内的多个事件依次播放，例如先计票、再放逐、最后才轮到遗言。行动前使用上阶段的座次和状态，生死、验人结果与实录在相应事件生效时更新。公开视角剔除秘密行动。
+- [暗影议会](Arena/Council.swift)按完整时间线保存进度与末节点。已看完的对局可重新观看。第 6 局含开局共 58 个节点。[回放时序](Arena/CouncilDirector.swift)把一个节点内的多个事件依次播放，例如先计票、再放逐、最后才轮到遗言。行动前使用上阶段的座次和状态，生死、验人结果与实录在相应事件生效时更新。公开视角剔除秘密行动。
 - [圆桌镜头](Arena/CouncilStage.swift)与[技能动画](Arena/CouncilEffects.swift)共用坐标，先交代行动人和目标，再对关键动作推近、拉回。点摄像机可固定全景，4 倍速和系统“减弱动态效果”也会关闭推镜。点下方回转箭头重播当前节点，点人物可暂停查看历史。拖动进度条后显示动作结果，点播放从本段开头开始。播放中暂停则保留当前画面。
 - [四国军棋](Arena/Flags.swift)支持观战和试玩。棋盘、四军角标、站点、行营、大本营与棋子均用 [SwiftUI 和 Core Graphics](Arena/FlagBoard.swift) 绘制。按头像在全局明棋和单军视角间切换，布阵解读可查看开局雷区、军旗与主力分布，点一军的解读即可高亮该军。AI 思考与行军记录随落子更新。
 - [行军时序](Arena/FlagDirector.swift)使用服务端给出的完整路径，按距离插值并沿四条二次曲线拐弯。行军时保持上一步的余子数和战报，落点再显示结算帧。短途走子、长途铁路、入营、攻克、失利、同级对消、炸弹、地雷、排雷、亮旗、夺旗和胜负使用[原生特效](Arena/FlagEffects.swift)与分段音效。隐藏兵种按可见信息选择特效。系统“减弱动态效果”保留路线和战果，关闭飞行、爆炸粒子和翻棋。
 - 观赛可暂停、变速、逐步播放和重播当前一步。第 2 局的 90 个公开局面收录在 [junqi-2.json](Arena/Resources/junqi-2.json)，可离线观看。只有局号、开局时间和步数一致的完赛记录才会使用本机样本。试玩可换阵、交换棋子、保存与载入阵型、出征、走棋。合法落点和胜负来自服务器。“复看本轮”重放内存中已结算的回合，不再发送行棋请求。
+- [三国烽火](Arena/SignalFires.swift)支持选将、选择身份、出牌、抵御和救援。试玩、公开回放和真人房间共用原生牌桌，试玩和真人房间只使用本席数据。更新服务端时需同时部署 player_identity.py 和 public/shared/member-cloud.js 以支持三国收藏及进度同步。
 - [泡岛突围](Arena/Splash.swift)支持观看和本机试玩。对战、连锁爆破、护盾、涨潮和寻路在 [SplashEngine](Arena/SplashEngine.swift) 中运行，无需服务器开局。点击方向或放泡执行一步，中间按钮原地等待，下方播放键自动推进。
 - [星海博弈](Arena/Galaxy.swift)投影真实星系与舰船，提供旋转、缩放、星系详情和战报。[方块观赛](Arena/Blocks.swift)绘制存档中的棋盘、分数和队列。
-- [海湾大富翁](Arena/Bay.swift)从试玩接口读取路线、交易和 AI 回合。[天道争锋](Arena/Ascension.swift)提供演示、角色、秘境、榜单与日志。两者用原项目预渲染的无人物布景加原生交互层，包含海湾平移缩放、天道俯瞰切换。尚未还原官网自由三维镜头、完整战斗特效和全部辅助面板。场内部分文字仅有中文。
+- [海湾大富翁](Arena/Bay.swift)从试玩接口读取路线、交易和 AI 回合。[天道争锋](Arena/Ascension.swift)提供演示、角色、秘境、榜单与日志。两者用原项目预渲染的无人物布景加原生交互层，包含海湾平移缩放、天道俯瞰切换。尚未还原官网自由三维镜头、完整战斗特效和全部辅助面板。界面支持中英文，模型发言和部分动态战报保留原文。
 - [线上接口](https://arena.flyingrtx.com/api/games/tank/status)仅进行访客读取。钢铁防线内含第 13、14、19 局，可在无网冷启动时观看。除上述四场样本外，其他比赛需要网络。公开观赛不会触发开局或模型计费，登录后会同步回放进度。
-- 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 对应 [apple-app-site-association](apple-app-site-association)，仅包括钢铁防线的中英文路径。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
+- 官网的 [关联文件](https://arena.flyingrtx.com/.well-known/apple-app-site-association) 对应 [apple-app-site-association](apple-app-site-association)，包括九款游戏的中英文路径，带房间或邀请参数的链接留在网页。用 [第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55) 验证开场定位。
 - 在开发机仓库根目录运行 `node ios/Tools/render_lobby.cjs` 可重绘大厅美术，`node ios/Tools/render_scenery.cjs` 可从项目自有模型导出天道、海湾的布景、角色和坐标。这些离线工具只读取本地公开资源，使用 Playwright 和 Chrome，不随 App 分发。随包的 `showcase.json` 仅含已公开的近期对局与集锦元数据，用于首屏加载。集锦封面来自 `public/highlights`。
 
 ## 玩家账号与真人房间
@@ -27,9 +28,11 @@
 - 在「我的」用 Apple 账户登录或注册。已有网页账号先用邮箱登录，再验证密码并绑定 Apple。登录凭证保存于本机钥匙串，公开观赛请求不携带玩家凭证。
 - 在 App 个人中心获取一次性网页登录码，在 [网页大厅](https://arena.flyingrtx.com) 的登录框输入。有效期 2 分钟，重新生成或退出登录后旧码失效。不要转发或截图分享登录码。
 - 登录后同步昵称、头像、收藏、观看记录和回放进度。游客记录保留在本机，退出登录后恢复。云端保留最多 500 条对局记录，收藏优先。清空观看记录会作用于所有设备。
-- 从首页或「我的」打开真人房间，可建房、开放座位、用六位房间号选座和返回已加入的房间。局内只显示当前席位可见的行动选项和最近记录，完整棋盘及专用操作仍以网页房间为准。
+- 从首页或「我的」打开真人房间，可建房、开放座位、用六位房间号选座和返回已加入的房间。军棋可布阵、选子并按高亮的合法落点行军。狼人杀显示本人身份、发言席和药剂。三国显示本人的手牌和武将，其他席位遵循服务端可见范围。
 - 服务端在运行服务的 Python 环境执行 `python -m pip install -r requirements-identity.txt`。会员数据库启动时自动加表。Apple 授权须由服务端使用 Apple 公钥验证签名、发行方、客户端、有效期和一次性随机数。
 - 可选的网页直接授权需将 Services ID 关联到 `com.flyingrtx.AIArena`，配置返回地址 `https://arena.flyingrtx.com/api/member/apple-return`。将 team、kid、key（专用私钥路径）及 service（Services ID）写入部署机独立的 `~/.config/star-orbit/apple.json`，配置文件及密钥权限均为 0600。未配置时隐藏网页 Apple 按钮，App 注销会删除站内账号和云端记录，需在 [Apple 账户](https://account.apple.com/) 手动停止授权。已配密钥时，服务端在注销前用本次授权码换取令牌并向 Apple 撤销。
+
+[使用帮助](Store/support.html)、[隐私政策](Store/privacy.html)和[简体中文商店资料](Store/zh-Hans.json)存放于 Store 目录。静态页面由官网提供，不打入 App。
 
 ## 验证
 

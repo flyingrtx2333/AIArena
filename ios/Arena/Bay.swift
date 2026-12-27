@@ -19,9 +19,14 @@ struct BayView: View {
         VStack(alignment: .leading, spacing: 10) {
           island(g.size.width)
           HStack {
-            Text("第 \(s.state["round"].int) / \(s.state["rounds"].int) 轮").bold()
+            Text(
+              tr(
+                "第 \(s.state["round"].int) / \(s.state["rounds"].int) 轮",
+                "Round \(s.state["round"].int) / \(s.state["rounds"].int)")
+            ).bold()
             Divider().frame(height: 24)
-            Text(s.state["board"][players["A"]["pos"].int]["name"].text).fontWeight(.semibold)
+            Text(gameText(s.state["board"][players["A"]["pos"].int]["name"].text)).fontWeight(
+              .semibold)
             Spacer()
             if !s.state["result"].text.isEmpty {
               Text(s.state["result"].text).bold()
@@ -32,7 +37,8 @@ struct BayView: View {
                 rolled.toggle()
               } label: {
                 Label(
-                  rolled ? "\(die) 点" : "掷骰子", systemImage: "die.face.\(min(6,max(1,die))).fill"
+                  rolled ? tr("\(die) 点", "\(die)") : "掷骰子",
+                  systemImage: "die.face.\(min(6,max(1,die))).fill"
                 )
                 .bold().padding(.horizontal, 15).frame(height: 42).background(
                   Color.sand.gradient, in: RoundedRectangle(cornerRadius: 12))
@@ -42,13 +48,15 @@ struct BayView: View {
           if let i = focus, board.indices.contains(i) {
             let lot = board[i]
             HStack {
-              Text(lot["name"].text).bold()
+              Text(gameText(lot["name"].text)).bold()
               Text(
                 lot["price"].int > 0
-                  ? "地价 \(lot["price"].int)  ·  租金 \(lot["rent"].int)   " + lot["owner"].text
-                  : lot["detail"].text)
+                  ? tr(
+                    "地价 \(lot["price"].int)  ·  租金 \(lot["rent"].int)   ",
+                    "Price \(lot["price"].int)  ·  Rent \(lot["rent"].int)   ") + lot["owner"].text
+                  : gameText(lot["detail"].text))
               Spacer()
-              StageButton("xmark", "关闭") { focus = nil }
+              StageButton("xmark", gameText("关闭")) { focus = nil }
             }.padding(.horizontal, 12).font(.caption)
           }
           if rolled && s.practice {
@@ -62,10 +70,14 @@ struct BayView: View {
                 } label: {
                   VStack(alignment: .leading, spacing: 4) {
                     Text(
-                      (c["cross"].flag ? "过桥" : "直行") + (c["boost"].int > 0 ? " +1" : "") + " · "
-                        + s.state["board"][c["pos"].int]["name"].text)
-                    Text(c["action"].text + "  \(c["cost"].int>0 ? "-"+String(c["cost"].int):"")")
-                      .bold()
+                      (c["cross"].flag ? gameText("过桥") : gameText("直行"))
+                        + (c["boost"].int > 0 ? " +1" : "") + " · "
+                        + gameText(s.state["board"][c["pos"].int]["name"].text))
+                    Text(
+                      gameText(c["action"].text)
+                        + "  \(c["cost"].int>0 ? "-"+String(c["cost"].int):"")"
+                    )
+                    .bold()
                   }.font(.caption).padding(9).frame(maxWidth: .infinity, alignment: .leading)
                     .background(
                       c["cost"].int > 0 ? Color.sand.opacity(0.59) : Color.oceanInk.opacity(0.07),
@@ -75,7 +87,7 @@ struct BayView: View {
             }.padding(.horizontal, 12)
           }
           Divider()
-          Label("资产榜", systemImage: "trophy").bold().padding(.horizontal, 12)
+          Label(gameText("资产榜"), systemImage: "trophy").bold().padding(.horizontal, 12)
           LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
             ForEach(s.seats, id: \.self) { seat in
               let p = players[seat]
@@ -87,7 +99,11 @@ struct BayView: View {
                     Spacer()
                     Text("\(p["score"].int)").bold()
                   }
-                  Text("现金 \(p["cash"].int)   地产 \(p["plots"].int)").foregroundStyle(
+                  Text(
+                    tr(
+                      "现金 \(p["cash"].int)   地产 \(p["plots"].int)",
+                      "Cash \(p["cash"].int)   Lots \(p["plots"].int)")
+                  ).foregroundStyle(
                     Color.oceanInk.opacity(0.75))
                 }.font(.caption.bold()).minimumScaleFactor(0.7)
               }.padding(7).background(
@@ -97,10 +113,10 @@ struct BayView: View {
               .overlay(RoundedRectangle(cornerRadius: 12).stroke(.brown.opacity(0.23)))
             }
           }.padding(.horizontal, 10)
-          Label("航线", systemImage: "map").bold().padding(.horizontal, 12)
+          Label(gameText("航线"), systemImage: "map").bold().padding(.horizontal, 12)
           ForEach(Array(s.state["log"].rows.enumerated()), id: \.offset) { _, e in
             Text(
-              "\(s.name(e["seat"].text))   \(e["steps"].int) 步   \(s.state["board"][e["pos"].int]["name"].text)   \(e["action"].text)  \(e["delta"].int)"
+              "\(s.name(e["seat"].text))   \(e["steps"].int) \(tr("步","steps"))   \(gameText(s.state["board"][e["pos"].int]["name"].text))   \(gameText(e["action"].text))  \(e["delta"].int)"
             )
             .font(.caption).padding(.horizontal, 12)
           }
@@ -128,21 +144,23 @@ struct BayView: View {
         Button {
           focus = i
         } label: {
-          Text(lot["name"].text).font(.system(size: dim * (i < 28 ? 0.268 : 0.241), weight: .heavy))
-            .lineLimit(1).minimumScaleFactor(0.47)
-            .frame(width: dim, height: v * (i < 28 ? 0.63 : 0.45))
-            .background(tone, in: RoundedRectangle(cornerRadius: 4))
-            .overlay(
-              RoundedRectangle(cornerRadius: 4).stroke(
-                focus == i ? Color.orange : .clear, lineWidth: 2)
-            )
-            .overlay(alignment: .top) {
-              if !owner.isEmpty {
-                Image(systemName: "house.fill").font(.caption2).foregroundStyle(Color.seat(owner))
-                  .offset(y: -11)
-              }
+          Text(gameText(lot["name"].text)).font(
+            .system(size: dim * (i < 28 ? 0.268 : 0.241), weight: .heavy)
+          )
+          .lineLimit(1).minimumScaleFactor(0.47)
+          .frame(width: dim, height: v * (i < 28 ? 0.63 : 0.45))
+          .background(tone, in: RoundedRectangle(cornerRadius: 4))
+          .overlay(
+            RoundedRectangle(cornerRadius: 4).stroke(
+              focus == i ? Color.orange : .clear, lineWidth: 2)
+          )
+          .overlay(alignment: .top) {
+            if !owner.isEmpty {
+              Image(systemName: "house.fill").font(.caption2).foregroundStyle(Color.seat(owner))
+                .offset(y: -11)
             }
-            .contentShape(Rectangle())
+          }
+          .contentShape(Rectangle())
         }.position(position(i))
       }
       ForEach(Array(s.seats.enumerated()), id: \.element) { i, seat in
@@ -172,8 +190,10 @@ struct BayView: View {
             pan = .zero
           }
         } label: {
-          Label(zoom ? "全景" : "放大", systemImage: zoom ? "minus" : "plus").font(.caption.bold())
-            .padding(9).background(.white, in: Capsule())
+          Label(zoom ? gameText("全景") : gameText("放大"), systemImage: zoom ? "minus" : "plus").font(
+            .caption.bold()
+          )
+          .padding(9).background(.white, in: Capsule())
         }.padding(10)
       }
   }
