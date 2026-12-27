@@ -56,6 +56,15 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
+## TestFlight 1.0 (10)
+
+2026-12-27 已分发至 [TestFlight 内部组 flyingrtx](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios)。归档来自提交 `1cb4feb`，Delivery UUID 为 `93104f95-ed49-41c7-bf73-3e34f8be5daa`。Apple 已确认 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE` 和 `IN_BETA_TESTING`，中英文测试说明均已核对。
+
+- 小米 MiMo 现可设为个人头像，也可在泡岛突围试玩中选用。第 22 局暗影议会回放和席位详情展示 MiMo 角色，历史对局与战绩榜使用小米标志。修正了泡岛棋盘上沿遮住角色的问题。
+- 交付目录为 `build/TestFlight-1.0-10/`。已核对 163 项发布输入和 9 项测试输入。Apple 接收的 IPA 与本地签名包的 MD5 和大小一致，共 28,521,038 字节。核验结果见 `receipt.json` 和 `verified.json`。
+- iPhone 17 模拟器通过 34 项单元测试、4 项界面测试，另用独立包名通过 3 项专项测试。临时账号更换头像后重启，选中状态和资料页头像均保留。服务端通过 74 项测试。结果和截图见 `test-coverage.json` 和 `MiMo-1.0-10.html`。
+- App Store 1.0 草稿仍关联构建 9，未提交审核。真机安装未验证。
+
 ## TestFlight 1.0 (9)
 
 2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 的内部组 `flyingrtx` 分发。归档来自提交 `bca2b9c`，Delivery UUID 为 `354c0f3a-e1ff-487f-b378-6519f21ca0e2`。Apple 确认 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE`、`IN_BETA_TESTING`，中英文测试说明已核对。
