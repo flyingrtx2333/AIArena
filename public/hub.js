@@ -21,6 +21,60 @@ let failed = false
 const tabs = [...dock.querySelectorAll('.dock-card')]
 const directory = byId('all-games')
 revealCovers(directory)
+
+// Filter the original links in place. Permissions, live badges and focus stay
+// on the same elements when the full summary arrives after the public preview.
+const categories = {
+  strategy: ['starorbit', 'junqi', 'tiandao', 'sanguo', 'chess'],
+  action: ['tank', 'strike', 'bubble'],
+  casual: ['tetris', 'bubble', 'tycoon'],
+  deduction: ['mafia', 'sanguo'],
+}
+const search = byId('game-search')
+const categoryButtons = [...directory.querySelectorAll('#game-categories button')]
+const empty = byId('game-empty')
+const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '')
+let category = ''
+let games = []
+
+function filterGames() {
+  const query = normalize(search.value)
+  for (const button of categoryButtons) button.setAttribute('aria-pressed', String(button.value === category))
+  let count = 0
+  for (const { card, terms, groups } of games) {
+    card.hidden = (category && !groups.includes(category)) || !terms.some(term => term.includes(query))
+    if (!card.hidden) count++
+  }
+  empty.hidden = count > 0
+}
+
+function indexGames(catalog, roomGames) {
+  const byGame = new Map(catalog.map(game => [game.id, game]))
+  games = [...directory.querySelectorAll('[data-game]')].map(card => {
+    const id = card.dataset.game
+    const { title, en_title, genre, players } = byGame.get(id) || {}
+    const groups = Object.keys(categories).filter(key => categories[key].includes(id))
+    if (roomGames ? roomGames.includes(id) : players?.includes('真人')) groups.push('rooms')
+    const terms = [id, title, t(title), en_title, genre, t(genre)]
+    for (const button of categoryButtons) {
+      if (groups.includes(button.value)) terms.push(button.textContent)
+    }
+    return { card, groups, terms: terms.filter(Boolean).map(normalize) }
+  })
+  filterGames()
+}
+
+search.oninput = filterGames
+for (const button of categoryButtons) button.onclick = () => {
+  category = button.value
+  filterGames()
+}
+empty.querySelector('button').onclick = () => {
+  category = search.value = ''
+  filterGames()
+  search.focus()
+}
+
 let featured = []
 tabs.forEach((tab, i) => {
   tab.onpointerenter = tab.onfocus = () => showcase.preload(tab.dataset.game)
@@ -152,7 +206,8 @@ function showLeader() {
   byId('tele-leader').innerHTML = leader?.wins > 0
     ? `${modelLogoSvg(leader.label)}<span>${escHtml(shortModelName(leader.label))}</span>` : ''
 }
-function localize(catalog) {
+function prepareCatalog(catalog, roomGames) {
+  indexGames(catalog, roomGames)
   for (const game of catalog) {
     game.title = t(game.title)
     game.genre = t(game.genre)
@@ -207,7 +262,7 @@ async function load() {
   try {
     const data = await loadSummary()
     if (!data.catalog?.length) throw Error()
-    localize(data.catalog)
+    prepareCatalog(data.catalog, data.roomGames)
     const selected = featured[activeIdx]?.id || requestedGame
     summary = data
     activate(selected)
@@ -257,7 +312,7 @@ async function load() {
 load()
 if (initial) {
   const { catalog, films, recent } = JSON.parse(initial.textContent)
-  localize(catalog)
+  prepareCatalog(catalog)
   Object.assign(summary, readSnapshot(), { catalog, films, spectator: true, preview: true })
   // The server embeds only the first page. Keep cached filters and pagination
   // when its public match IDs are still current.

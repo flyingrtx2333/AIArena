@@ -42,28 +42,48 @@
         </div>
       </main>
     </div>
-    <section id="all-games" aria-labelledby="all-games-title">
-      <div class="section-heading"><h2 id="all-games-title">全部游戏</h2></div>
-      <div class="game-grid"><!--directory--></div>
-    </section>
-    <div class="gallery" id="gallery" hidden>
-      <section aria-labelledby="recent-title">
+    <div class="hub-library">
+      <section id="all-games" aria-labelledby="all-games-title">
         <div class="section-heading">
-          <h2 id="recent-title"><a href="/history" class="all-records">最近对局<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></a></h2>
-          <select id="game-filter" aria-label="按游戏筛选回放"><option value="">全部游戏</option></select>
+          <h2 id="all-games-title">全部游戏</h2>
+          <label class="game-search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input id="game-search" type="search" aria-label="搜索游戏" placeholder="搜索游戏" maxlength="80" autocomplete="off" spellcheck="false" aria-controls="game-grid" />
+          </label>
         </div>
-        <p id="missing-replay" role="status" hidden>这场对局已不存在或暂无回放。</p>
-        <div id="recent"></div>
-        <div class="gallery-pager" id="recent-pages"></div>
-      </section>
-      <section id="highlights" aria-labelledby="highlights-title" aria-busy="true">
-        <div class="section-heading"><h2 id="highlights-title">精彩集锦</h2></div>
-        <div id="episodes">
-          <div class="film-skeleton" aria-hidden="true"><i class="ar-skeleton"></i><i class="ar-skeleton"></i></div>
-          <div class="film-skeleton" aria-hidden="true"><i class="ar-skeleton"></i><i class="ar-skeleton"></i></div>
+        <div id="game-categories" role="group" aria-label="游戏分类">
+          <button type="button" value="" aria-pressed="true">全部</button>
+          <button type="button" value="strategy" aria-pressed="false">策略</button>
+          <button type="button" value="action" aria-pressed="false">动作</button>
+          <button type="button" value="casual" aria-pressed="false">休闲</button>
+          <button type="button" value="deduction" aria-pressed="false">推理</button>
+          <button type="button" value="rooms" aria-pressed="false">真人 VS AI</button>
         </div>
-        <div class="gallery-pager" id="episodes-pages"></div>
+        <div class="game-grid" id="game-grid"><!--directory--></div>
+        <div id="game-empty" hidden>
+          <span role="status">没有匹配的游戏</span>
+          <button type="button">清除筛选</button>
+        </div>
       </section>
+      <div class="gallery" id="gallery" hidden>
+        <section aria-labelledby="recent-title">
+          <div class="section-heading">
+            <h2 id="recent-title"><a href="/history" class="all-records">最近对局<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"/></svg></a></h2>
+            <select id="game-filter" aria-label="按游戏筛选回放"><option value="">全部游戏</option></select>
+          </div>
+          <p id="missing-replay" role="status" hidden>这场对局已不存在或暂无回放。</p>
+          <div id="recent"></div>
+          <div class="gallery-pager" id="recent-pages"></div>
+        </section>
+        <section id="highlights" aria-labelledby="highlights-title" aria-busy="true">
+          <div class="section-heading"><h2 id="highlights-title">精彩集锦</h2></div>
+          <div id="episodes">
+            <div class="film-skeleton" aria-hidden="true"><i class="ar-skeleton"></i><i class="ar-skeleton"></i></div>
+            <div class="film-skeleton" aria-hidden="true"><i class="ar-skeleton"></i><i class="ar-skeleton"></i></div>
+          </div>
+          <div class="gallery-pager" id="episodes-pages"></div>
+        </section>
+      </div>
     </div>
     <!--navigation-dialogs-->
     <script type="module" src="/hub.js"></script>
