@@ -18,39 +18,73 @@ const VENDORS = [
   { id: 'openrouter', name: 'OpenRouter', hint: '多模型路由' },
 ]
 
+function hasCloudPricing(provider) {
+  return Boolean(
+    provider &&
+    provider !== 'local' &&
+    !/^lan(-|$)/.test(provider) &&
+    provider !== 'qwen-tts' &&
+    provider !== 'workbuddy'
+  )
+}
+
 // Keep the public price sheet off the lobby's initial request path.
-async function showRouterPrices(root, quotes) {
-  const labels = root.querySelectorAll('[data-router-price]')
+async function showModelPrices(root, quotes) {
+  const labels = root.querySelectorAll('[data-model-price]')
   if (!labels.length && !quotes) return
   try {
-    const { rateFor, setRouterPrices } = await import('./pricing.js')
-    setRouterPrices(quotes)
+    const { rateFor, setRouterPrices, reviewed } = await import('./pricing.js')
+    if (quotes) setRouterPrices(quotes)
+    const now = Date.now() / 1000
     for (const el of labels) {
-      const key = 'openrouter|' + el.dataset.routerPrice
-      const rate = rateFor(key)
+      const key = el.dataset.modelPrice
+      const isRouter = key.startsWith('openrouter|')
+      const rate = isRouter ? rateFor(key) : rateFor(key, now, 0)
       if (!rate) {
-        el.textContent = '按回执计费'
+        if (isRouter) {
+          el.textContent = '按回执计费'
+          el.hidden = false
+        } else {
+          el.textContent = ''
+          el.hidden = true
+        }
         continue
       }
+      const unit = rate.currency === 'CNY' ? '¥' : '$'
       const [input, read, output] = rate.rates
-      const extra = rate.request ? ' + $' + rate.request + '/次' : ''
+      const extra = rate.request ? ' + ' + unit + rate.request + '/次' : ''
+      const tier = rate.tier ? ' · ' + rate.tier : ''
       el.textContent = input || output || rate.request
-        ? '输入 $' + input + ' · 输出 $' + output + ' / 百万' + extra
+        ? `输入 ${unit}${input} · 输出 ${unit}${output} / 百万${extra}${tier}`
         : '免费'
-      el.title = ['每百万 Token', '缓存读取 $' + read,
-        rate.write != null && '缓存写入 $' + rate.write,
-        rate.hour != null && '1 小时写入 $' + rate.hour,
-        new Date(rate.asOf * 1000).toISOString().slice(0,10)].filter(Boolean).join(' · ')
+      const stamp = rate.asOf ? new Date(rate.asOf * 1000).toISOString().slice(0, 10) : reviewed
+      el.title = [
+        isRouter ? '' : rate.name,
+        '每百万 Token',
+        '缓存读取 ' + unit + read,
+        rate.write != null && '缓存写入 ' + unit + rate.write,
+        rate.hour != null && '1 小时写入 ' + unit + rate.hour,
+        stamp,
+      ].filter(Boolean).join(' · ')
+      el.hidden = false
     }
   } catch {
-    for (const el of labels) el.textContent = '价格暂不可用'
+    for (const el of labels) {
+      if (el.dataset.modelPrice?.startsWith('openrouter|')) {
+        el.textContent = '价格暂不可用'
+      }
+    }
   }
 }
 
 function modelCaption(provider, model, cls, title = model, priceId = model) {
   const name = `<span class="${cls}" title="${escHtml(title)}">${escHtml(model)}</span>`
-  if (provider !== 'openrouter') return name
-  return `<span class="router-caption">${name}<small data-router-price="${escHtml(priceId)}">单价加载中…</small></span>`
+  if (!hasCloudPricing(provider)) return name
+  const key = `${provider}|${priceId}`
+  if (provider === 'openrouter') {
+    return `<span class="router-caption">${name}<small data-model-price="${escHtml(key)}" data-router-price="${escHtml(priceId)}">单价加载中…</small></span>`
+  }
+  return `<span class="router-caption">${name}<small data-model-price="${escHtml(key)}" hidden></small></span>`
 }
 
 export { escHtml, shortModelName }
@@ -168,12 +202,22 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     return drafts[v]
   }
 
+  function sortEnabledFirst(d) {
+    const enabled = []
+    const disabled = []
+    for (const m of d.catalog) {
+      if (d.enabled.has(m)) enabled.push(m)
+      else disabled.push(m)
+    }
+    d.catalog = [...enabled, ...disabled]
+  }
+
   const writes = providerSync((vendor, result, key) => {
     const d = drafts[vendor]
     if (result) {
       profiles = result.profiles
       if (!writes.saving(vendor)) {
-        cacheModels(vendor, d.catalog)
+        cacheModels(vendor, [...d.catalog.filter(m => d.enabled.has(m)), ...d.catalog.filter(m => !d.enabled.has(m))])
         if (d.key === key) d.key = ''
         if (!d.pending) d.message = '已保存'
       }
@@ -314,12 +358,12 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
           })
           .join('')
       : `<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:28px 0">${d.catalog.length ? '无匹配模型' : '暂无模型，点击「拉取模型列表」或手动添加模型 ID'}</td></tr>`
-    if (activeVendor === 'openrouter') {
-      showRouterPrices(tbody, profiles.openrouter?.prices)
+    if (hasCloudPricing(activeVendor)) {
+      showModelPrices(tbody, activeVendor === 'openrouter' ? profiles.openrouter?.prices : undefined)
       // One local read on opening the catalog, never on polling or pagination.
-      if (!catalogPrices) {
+      if (activeVendor === 'openrouter' && !catalogPrices) {
         catalogPrices = postJson('/api/providers', { platform: 'openrouter', action: 'prices' })
-          .then(({ prices }) => showRouterPrices(root, prices))
+          .then(({ prices }) => showModelPrices(root, prices))
           .catch(() => { catalogPrices = null })
       }
     }
@@ -464,6 +508,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (filterInput) {
       filterInput.oninput = (e) => {
         d.filter = e.target.value
+        sortEnabledFirst(d)
         d.page = 1
         renderTableBody()
       }
@@ -500,6 +545,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (!parts.length) return
     d.catalog = [...new Set([...parts, ...d.catalog])]
     for (const p of parts) d.enabled.add(p)
+    sortEnabledFirst(d)
     d.newModel = ''
     d.page = 1
     d.filter = ''
@@ -533,9 +579,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
         const items = res.items || []
         if (vendor === 'openrouter' && res.prices) {
           profiles = { ...profiles, openrouter: { ...profiles.openrouter, prices: res.prices } }
-          await showRouterPrices(root, res.prices)
+          await showModelPrices(root, res.prices)
         }
         d.catalog = [...new Set([...d.catalog, ...items])]
+        sortEnabledFirst(d)
+        d.page = 1
         cacheModels(vendor, d.catalog)
         d.message = `已获取 ${items.length} 个模型`
         refresh = true
@@ -581,12 +629,16 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     } else if (act === 'vendor') {
       if (activeVendor === btn.dataset.key) return
       activeVendor = btn.dataset.key
+      const next = draftFor(activeVendor)
+      sortEnabledFirst(next)
+      next.page = 1
       render()
     } else if (act === 'prev' || act === 'next') {
       d.page += act === 'next' ? 1 : -1
       renderTableBody()
     } else if (act === 'enabled') {
       d.enabledOnly = !d.enabledOnly
+      sortEnabledFirst(d)
       d.page = 1
       renderTableBody()
     } else if (act === 'add') {
@@ -617,6 +669,9 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (nextProfiles) profiles = nextProfiles
     if (vendor) activeVendor = vendor
     if (model) Object.assign(draftFor(activeVendor), {filter:model, enabledOnly:false, page:1})
+    const current = draftFor(activeVendor)
+    sortEnabledFirst(current)
+    current.page = 1
     if (embedded) parent.replaceChildren(root)
     root.hidden = false
     resize.observe(root)
@@ -650,7 +705,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
   return { open, close, setEnabled, settled: writes.settled, setProfiles(p) {
     profiles = p || {}
     if (p?.openrouter?.prices && Object.keys(p.openrouter.prices).length)
-      showRouterPrices(root, p.openrouter.prices)
+      showModelPrices(root, p.openrouter.prices)
   } }
 }
 
@@ -729,10 +784,12 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     const active = x.key === selectedKey
     const seats = assignments.filter(({key}) => x.keys.includes(key))
     const check = '<span class="mp-check" aria-hidden="true">✓</span>'
+    const bar = x.key.indexOf('|')
+    const priceId = bar > 0 ? x.key.slice(bar + 1) : x.model
     return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
         data-mp="pick" data-key="${escHtml(x.key)}" aria-pressed="${active}">
       <span class="mp-m-main">
-        ${modelCaption(x.provider, x.name, 'mp-m-name', x.key, x.model)}
+        ${modelCaption(x.provider, x.name, 'mp-m-name', x.key, priceId)}
         ${active && !seats.some(s => s.current) ? check : ''}
       </span>
       ${seats.length ? `<span class="mp-seats">${seats.map(({ position, name, current }) =>
@@ -776,7 +833,9 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       applyAll.dataset.choice = target?.key || ''
     }
     box.scrollTop = 0
-    if (visible.some(x => x.provider === 'openrouter')) showRouterPrices(box, routerQuotes)
+    if (visible.some(x => hasCloudPricing(x.provider))) {
+      return showModelPrices(box, routerQuotes)
+    }
   }
 
   function open({
@@ -826,10 +885,15 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       </div>`
     const input = root.querySelector('.mp-search')
     input.oninput = () => renderList(input.value)
-    renderList()
+    const pricingReady = renderList()
     root.hidden = false
     const list = root.querySelector('.mp-list')
     list.style.height = list.scrollHeight + 'px'
+    pricingReady?.then(() => {
+      if (root.hidden || input.value || !list.isConnected) return
+      list.style.height = ''
+      list.style.height = list.scrollHeight + 'px'
+    })
     const selected = root.querySelector('.mp-m-btn.active')
     selected?.scrollIntoView({block:'nearest'})
     if (matchMedia('(pointer:fine)').matches) input.focus({preventScroll:true})

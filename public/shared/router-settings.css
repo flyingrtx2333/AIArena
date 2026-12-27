@@ -35,6 +35,7 @@
   overflow-wrap: anywhere;
 }
 .pm-model-cell .router-caption small { font: 11px/1.4 system-ui, sans-serif; }
+.pm-model-cell .router-caption small[hidden] { display: none; }
 .pm-main:has(.or-routing) .pm-models-table :is(td, th) { padding-inline: 4px; }
 .pm-main:has(.or-routing) .pm-models-table .pm-toggle { padding-inline: 7px; }
 .pm-main:has(.or-routing) .pm-models-table select.ar-select {

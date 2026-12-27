@@ -2630,7 +2630,13 @@ async function manage(act, targetModel) {
         pmFeedback('已移除')
       }
     } else if (feedback.isConnected && act === 'catalog') {
-      providerCatalog = [...new Set([...providerCatalog, ...data.items])]
+      providerCatalog = [
+        ...new Set([
+          ...providerCatalog.filter((id) => providerEnabled.has(id)),
+          ...providerCatalog,
+          ...data.items,
+        ]),
+      ]
       cacheModels(vendor, providerCatalog)
       renderProviderRows()
       pmFeedback(`已获取 ${data.items.length} 个模型`)

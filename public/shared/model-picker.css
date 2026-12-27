@@ -112,6 +112,7 @@
 .mp-m-name { font-size: 13px; line-height: 1.4; font-weight: 500; overflow-wrap: anywhere; }
 .mp-m-main .router-caption { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .mp-m-main .router-caption small { color: var(--muted); font: 11px/1.4 var(--mono); }
+.mp-m-main .router-caption small[hidden] { display: none; }
 .mp-seats { display: flex; flex-wrap: wrap; gap: 4px; }
 .mp-seat {
   display: inline-flex;

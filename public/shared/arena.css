@@ -2668,6 +2668,18 @@ select.ar-input {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.router-caption small[hidden] { display: none; }
+.pm-model-cell:has(.router-caption) {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 3px 7px;
+}
+.pm-model-cell:has(.router-caption) .pm-reasoning { grid-column: 2; }
+.pm-model-cell .router-caption .pm-model-id {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.pm-model-cell .router-caption small { font: 11px/1.4 system-ui, sans-serif; }
 .um-price small { display: block; color: var(--um-quiet); font-size: 10px; }
 
 @media (max-width: 860px) {
