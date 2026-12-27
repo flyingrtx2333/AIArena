@@ -303,7 +303,7 @@ export function account(summary) {
         ? data.rooms
             .map(
               (r) =>
-                `<a href="${esc(roomPath(r))}"><span>${esc(r.title)} <code translate="no">${esc(roomCode(r.id))}</code> <small>${r.host ? '房主' : '已加入'}</small></span><b>${roomLabel(r)} ›</b></a>`,
+                `<a href="${esc(roomPath(r))}"><span>${esc(r.title)} <code translate="no">${esc(roomCode(r))}</code> <small>${r.host ? '房主' : '已加入'}</small></span><b>${roomLabel(r)} ›</b></a>`,
             )
             .join('')
         : '<small>暂无房间</small>'

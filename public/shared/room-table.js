@@ -61,7 +61,7 @@ export function createRoomTable({
     const ai = !p.human && data.owner
     const tag = ai ? 'button' : 'div'
     const subtitle = p.reserved
-      ? '等待好友加入'
+      ? p.byCode ? '等待房号加入' : '等待好友加入'
       : p.human
         ? p.host
           ? p.name === '房主'
@@ -79,9 +79,10 @@ export function createRoomTable({
     let buttons = ''
     if (data.owner) {
       if (p.host) buttons = '<button data-room="rename">改昵称</button>'
-      else if (ai) buttons = `<button data-room="reserve" aria-label="邀请真人加入${label}">邀请真人</button>`
+      else if (ai) buttons = (data.code ? `<button data-room="reserve-code" aria-label="${label} 房号邀请">房号邀请</button>` : '') +
+        `<button data-room="reserve" aria-label="邀请真人加入${label}">链接邀请</button>`
       else if (p.reserved)
-        buttons = `<button data-room="copy" aria-label="复制${label}邀请链接">复制链接</button><button data-room="cancel_invite" aria-label="${label}换回 AI">换回 AI</button>`
+        buttons = `<button data-room="copy">${p.byCode ? '复制房号' : '复制链接'}</button><button data-room="cancel_invite" aria-label="${label}换回 AI">换回 AI</button>`
       else buttons = `<button data-room="remove" aria-label="移出${label}玩家">移出</button>`
     }
     return `<div class="chair" data-side="${s}"><strong>${label}<small>${relation(s, data.me)}</small></strong>${info}<div class="seat-actions">${buttons}</div></div>`
@@ -101,7 +102,7 @@ export function createRoomTable({
     const waiting = players.some((p) => p.human && !p.ready)
     const pending = players.some((p) => p.reserved)
     const title = disabled ? '请更换已停用模型' : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
-    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(id))}</small></h2><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
+    panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
       ${
         data.sizes?.length > 1
           ? `<div class="room-sizes">${[...data.sizes]
@@ -192,7 +193,8 @@ export function createRoomTable({
       title: '选择' + wing(s) + '选手',
       seatActions: data.paused ? [] : [
         { label: '我坐' + wing(s), run: () => guard(() => send('swap', { seat: s, ticket })) },
-        { label: '邀请真人', run: () => guard(() => send('reserve', { seat: s, ticket })) },
+        { label: '链接邀请', run: () => guard(() => send('reserve', { seat: s, ticket })) },
+        ...(data.code ? [{ label: '房号邀请', run: () => guard(() => send('reserve', { seat: s, ticket, byCode: true })) }] : []),
       ],
       current: data.models[s],
       models: data.options,
@@ -203,15 +205,17 @@ export function createRoomTable({
     })
   }
   async function copy(seat) {
-    const url = (data.origin || location.origin) + path(id) + '#invite=' + data.invites[seat]
+    const byCode = people[seat].byCode
+    const value = byCode ? data.code : (data.origin || location.origin) + path(id) + '#invite=' + data.invites[seat]
     try {
-      await navigator.clipboard.writeText(url)
-      notice(wing(seat) + '邀请链接已复制')
+      await navigator.clipboard.writeText(value)
+      notice(byCode ? t('房号已复制') : wing(seat) + '邀请链接已复制')
     } catch {
       const input = $('room-link')
       if (input) {
         input.hidden = false
-        input.value = url
+        input.setAttribute('aria-label', t(byCode ? '房间号' : '邀请链接'))
+        input.value = value
         input.select()
       }
     }
@@ -229,6 +233,10 @@ export function createRoomTable({
     if (!action) return
     const seat = btn.closest('[data-side]')?.dataset.side
     if (action === 'copy') return copy(seat)
+    if (action === 'reserve-code') {
+      const ticket = data.ticket
+      return withButton(btn, () => guard(() => send('reserve', { seat, ticket, byCode: true })))
+    }
     if (action === 'rename') {
       const chair = btn.closest('.chair')
       const editor = document.createElement('form')

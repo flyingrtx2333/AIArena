@@ -19,7 +19,7 @@
         <h1>房间大厅</h1>
         <button id="join-room" aria-haspopup="dialog">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l3-3a5 5 0 0 1 7 7l-3 3M14 17l-3 3a5 5 0 0 1-7-7l3-3M8 16l8-8"/></svg>
-          通过链接加入
+          加入房间
         </button>
       </div>
       <p id="hall-status" role="status" hidden></p>
@@ -41,7 +41,12 @@
         <button class="dismiss" type="button" aria-label="关闭">×</button>
       </div>
       <form id="join-form">
-        <input type="url" required aria-label="邀请链接" placeholder="粘贴邀请链接" autofocus autocomplete="off" spellcheck="false" maxlength="1024">
+        <input id="join-key" type="text" inputmode="numeric" required aria-label="房间号或邀请链接" placeholder="输入六位房间号或粘贴邀请链接" autofocus autocomplete="off" spellcheck="false" maxlength="1024">
+        <fieldset id="join-details" hidden disabled>
+          <strong id="join-host" translate="no"></strong>
+          <label>选择座位<select id="join-seat"></select></label>
+          <label>你的昵称<input id="join-name" required maxlength="12" placeholder="输入昵称" autocomplete="off"></label>
+        </fieldset>
         <p role="alert" hidden></p>
         <button type="submit">加入房间</button>
       </form>

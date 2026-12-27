@@ -283,6 +283,46 @@ async function junqi(host, guest, browser, errors) {
   console.log('Junqi 4 players passed')
 }
 
+async function checkRoomCode(host, guest) {
+  const room = await (await api(host, {action:'create', game:'mafia', size:6, name:'南风'})).json()
+  await host.goto(base + '/games/mafia?room=' + room.id)
+  const chair = (s, action) => `#room-panel [data-side=${s}] [data-room=${action}]`
+  for (const s of ['B','C','D']) {
+    await host.click(chair(s, s === 'C' ? 'reserve' : 'reserve-code'))
+    await host.waitForSelector(chair(s, 'copy'))
+  }
+  await host.click(chair('B','copy'))
+  assert.equal(await host.evaluate(() => window.copied), room.code)
+  assert.equal(await host.innerText('.room-top h2 small'), '#' + room.code)
+  await shot(host, 'invite-code')
+  await guest.goto(base + '/rooms')
+  await guest.click('#join-room')
+  await guest.fill('#join-key', '#'+room.code)
+  await guest.click('#join-form button')
+  await guest.waitForSelector('#join-seat')
+  assert.deepEqual(await guest.locator('#join-seat option').allTextContents(), ['2 号','4 号'])
+  await guest.selectOption('#join-seat', 'D')
+  await guest.fill('#join-name','小舟')
+  await guest.locator('#join-name').blur()
+  await shot(guest, 'join-code')
+  await guest.click('#join-form button')
+  await guest.waitForSelector('[data-room=ready]')
+  assert.equal(new URL(guest.url()).search, '?room=' + room.id)
+  assert.equal(new URL(guest.url()).hash, '')
+  await host.waitForSelector(chair('D','remove'))
+  assert.equal(await host.innerText('#room-panel [data-side=D] .seat-choice b'), '小舟')
+  await guest.goto(base + '/en/rooms')
+  await guest.click('#join-room')
+  await guest.fill('#join-key', room.code)
+  await guest.click('#join-form button')
+  await guest.waitForSelector('[data-room=ready]')
+  assert.equal(new URL(guest.url()).pathname, '/en/games/mafia')
+  assert.equal(new URL(guest.url()).searchParams.get('room'), room.id)
+  await guest.goto(base + '/rooms')
+  await host.goto(base + '/rooms')
+  assert.ok((await api(host, {action:'close', id:room.id})).ok())
+}
+
 async function checkParallelRooms(host) {
   const initial = host.viewportSize()
   const card = '#room-games [data-game=mafia]'
@@ -408,6 +448,7 @@ async function checkNavigation(host, guest) {
   assert.equal(await guest.locator('.hall-close').count(), 0)
   assert.ok((await api(host, { action: 'close', id: trial.id })).ok())
   await checkParallelRooms(host)
+  await checkRoomCode(host, guest)
   // With two active private matches the lobby offers a choice. No other
   // visitor sees the host's rooms. Only local players are used.
   const started = []
@@ -724,6 +765,7 @@ async function run() {
     await host.click('.room-sizes [data-size="3"]')
     await host.waitForFunction(() => document.querySelectorAll('#room-panel .chair').length === 3)
     await host.click('.room-sizes [data-size="4"]')
+    await host.waitForFunction(() => document.querySelectorAll('#room-panel .chair').length === 4)
     await host.click('#room-panel [data-model=B]')
     await host.click('[data-mp=seat][data-index="0"]')
     await host.waitForSelector('#room-panel [data-model=A]')

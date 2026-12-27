@@ -231,7 +231,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
         `<a href="${esc(localPath(g.route))}?play=new"><svg viewBox="0 0 24 24" aria-hidden="true">${gameIcons[g.id] || ''}</svg>${esc(t(g.title))} ↗</a>`)
       panel.innerHTML = (links.length ? `<div class="oc-create">进入游戏开房 ${links.join('')}</div>` : '') + (rooms.length ? rooms.map(r => `<a class="oc-room"
         href="${esc(roomPath(r))}">
-        <b>${esc(r.title)} <code translate="no">${esc(roomCode(r.id))}</code></b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>
+        <b>${esc(r.title)} <code translate="no">${esc(roomCode(r))}</code></b><small>${r.host?'房主':'已加入'} · ${r.count}/${r.size} 人</small>
         <span>${roomLabel(r)} ›</span></a>`).join('') : '<p class="oc-status">暂无房间</p>')
     } else {
       const [users,rooms,response] = await Promise.all([

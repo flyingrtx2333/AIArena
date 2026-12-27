@@ -89,6 +89,21 @@ def _new_ticket():
     return secrets.token_urlsafe(12)
 
 
+def _new_code(taken):
+    while True:
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        if code not in taken:
+            return code
+
+
+def _legacy_code(rid):
+    # Preserve the six digits displayed by room-links.js before code entry.
+    number = 0
+    for char in rid:
+        number = (number * 31 + ord(char)) % 1_000_000
+    return f"{number:06d}"
+
+
 def _close_version(room):
     # Closing from a stale lobby must not end a different match. Ordinary
     # turns within a live match should not invalidate the host's confirmation.
@@ -111,6 +126,7 @@ def _lobby(room):
         phase="lobby",
         invite="",
         invites={},
+        code_seats={},
         state=None,
         answers={},
         paused=False,
@@ -189,6 +205,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
                 "name": "待加入",
                 "human": True,
                 "reserved": True,
+                "byCode": s in room.get("code_seats", {}),
                 "ready": False,
             }
         else:
@@ -202,6 +219,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None):
             seats[s]["host"] = True
     data = {
         "id": room["id"],
+        "code": room.get("code"),
         "game": room["game"],
         "title": game.title,
         "phase": room["phase"],
@@ -305,6 +323,8 @@ class Rooms:
         self.pace = pace
         self.workers = set()
         self.speakers = {}
+        self.code_failures = {}
+        self.code_window = time.monotonic()
         self.db = sqlite3.connect(filename, check_same_thread=False)
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, updated INTEGER, data TEXT)"
@@ -313,14 +333,27 @@ class Rooms:
             import_finished(self.db)
             self.db.execute("DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,))
             replays.prune(self.db)
-            # Council workers resume only when a seated player returns, never on startup.
-            for room in self._all():
+            existing = self._all()
+            taken = {r["code"] for r in existing if r.get("code")}
+            for room in existing:
+                changed = False
+                if not room.get("code"):
+                    code = _legacy_code(room["id"])
+                    room["code"] = code if code not in taken else _new_code(taken)
+                    taken.add(room["code"])
+                    changed = True
+                # Council workers resume only when a seated player returns, never on startup.
                 if room["phase"] == "playing" and room["game"] != "mafia":
                     room["paused"] = True
+                    changed = True
+                if changed:
                     self.db.execute(
                         "UPDATE rooms SET data=? WHERE id=?",
                         (json.dumps(room), room["id"]),
                     )
+            self.db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS room_codes ON rooms(json_extract(data, '$.code'))"
+            )
 
     def _all(self):
         return [
@@ -350,7 +383,8 @@ class Rooms:
                 "DELETE FROM rooms WHERE updated < ?", (time.time() - TTL,)
             ).rowcount
             self.db.execute(
-                "INSERT OR REPLACE INTO rooms VALUES (?,?,?)",
+                "INSERT INTO rooms VALUES (?,?,?) ON CONFLICT(id) DO UPDATE "
+                "SET updated=excluded.updated, data=excluded.data",
                 (room["id"], time.time(), json.dumps(room, ensure_ascii=False)),
             )
             if expired or discard:
@@ -538,6 +572,7 @@ class Rooms:
             host["avatar"] = member["avatar"]
         room = {
             "id": secrets.token_urlsafe(12),
+            "code": _new_code({r["code"] for r in existing if r.get("code")}),
             "game": key,
             "ticket": _new_ticket(),
             "models": dict.fromkeys(string.ascii_uppercase[:size], "local"),
@@ -598,6 +633,7 @@ class Rooms:
             records.append(
                 {
                     "id": r["id"],
+                    "code": r["code"],
                     "game": r["game"],
                     "title": GAMES[r["game"]].title,
                     "phase": r["phase"],
@@ -617,6 +653,35 @@ class Rooms:
             "rooms": records,
         }
 
+    def _lookup_code(self, request, actor, code):
+        # Only count misses. A group of players sharing a connection may all
+        # look up the same valid room, then confirm their seats together.
+        if time.monotonic() - self.code_window >= 60:
+            self.code_window = time.monotonic()
+            self.code_failures.clear()
+        ip = getattr(request, "client_address", ("local",))[0]
+        if getattr(request.server.access, "edge_key", None):
+            ip = request.headers.get("X-Real-IP", ip)
+        if self.code_failures.get(ip, 0) >= 10:
+            raise ValueError("尝试次数过多，请稍后再试")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            raise ValueError("请输入六位房间号")
+        row = self.db.execute(
+            "SELECT id FROM rooms WHERE json_extract(data, '$.code')=? AND updated>=?",
+            (code, time.time() - TTL),
+        ).fetchone()
+        room = self._load(row[0]) if row else None
+        if room:
+            if _seat(room, self._identity(request, room, actor)):
+                return room, None
+            if room["phase"] == "lobby":
+                seats = {s: _hash(token) for s, token in room.get("invites", {}).items()
+                         if s in room.get("code_seats", {}) and s not in room["members"]}
+                if seats:
+                    return room, seats
+        self.code_failures[ip] = self.code_failures.get(ip, 0) + 1
+        raise ValueError("房间号无效或暂无开放座位")
+
     def request(self, request, role, body, member=None, *, avatars_for=None):
         """The site role, player account and room capability are distinct."""
         action = body.get("action")
@@ -628,6 +693,28 @@ class Rooms:
         with self.lock:
             if action == "index":
                 return self._index(request, actor), None
+            if action == "lookup" or (action == "join" and "code" in body):
+                room, offers = self._lookup_code(request, actor, body.get("code"))
+                if offers is None:
+                    return {"id": room["id"], "game": room["game"]}, None
+                if action == "lookup":
+                    game = GAMES[room["game"]]
+                    positions = getattr(game, "positions", {})
+                    return {
+                        "title": game.title,
+                        "host": room["members"][_seat(room, "owner")]["name"],
+                        "nickname": member["name"] if member else "",
+                        "choices": [
+                            {"seat": s, "position": positions.get(s, f"{i} 号"), "offer": offers[s]}
+                            for i, s in enumerate(room["models"], 1) if s in offers
+                        ],
+                    }, None
+                # Recheck the specific reservation under the same lock as join.
+                # Never hand out a seat link or trust a client-supplied room id.
+                seat = body.get("seat")
+                if not isinstance(seat, str) or seat not in offers or body.get("offer") != offers[seat]:
+                    raise ValueError("座位已变化，请重新选择")
+                body = dict(body, id=room["id"], invite=room["invites"][seat])
             if action == "create":
                 if not actor:
                     raise PermissionError
@@ -705,6 +792,7 @@ class Rooms:
                 ):
                     raise ValueError("昵称已经有人用了")
                 room.get("invites", {}).pop(seat, None)
+                room.get("code_seats", {}).pop(seat, None)
                 if actor:
                     identity = "player:" + actor
                 else:
@@ -834,6 +922,10 @@ class Rooms:
                 raise ValueError("请选择空闲席位")
             room["invite"] = ""
             room.setdefault("invites", {})[target] = secrets.token_urlsafe(32)
+            if body.get("byCode") is True:
+                room.setdefault("code_seats", {})[target] = True
+            else:
+                room.get("code_seats", {}).pop(target, None)
             _unready(room)
         elif (
             action == "cancel_invite"
@@ -841,6 +933,7 @@ class Rooms:
             and target in room.get("invites", {})
         ):
             del room["invites"][target]
+            room.get("code_seats", {}).pop(target, None)
             _unready(room)
         elif action == "remove" and target in members and target != host:
             del members[target]

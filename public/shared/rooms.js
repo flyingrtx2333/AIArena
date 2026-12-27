@@ -9,6 +9,11 @@ const $ = id => document.getElementById(id)
 const status = $('hall-status')
 const join = $('join-dialog')
 const form = $('join-form')
+const key = $('join-key')
+const details = $('join-details')
+const seat = $('join-seat')
+const nickname = $('join-name')
+const submit = form.querySelector('button')
 const arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
 const params = new URLSearchParams(location.search)
 const hash = new URLSearchParams(location.hash.slice(1))
@@ -34,27 +39,61 @@ async function invitationPath(id, invite) {
   return roomPath({ game: room.game, id }) + (room.invited ? '#invite=' + encodeURIComponent(invite) : '')
 }
 
+function resetChoice() {
+  details.hidden = details.disabled = true
+  seat.replaceChildren()
+  submit.textContent = t('加入房间')
+  form.querySelector('p').hidden = true
+}
+
+function chooseSeat(room) {
+  $('join-host').textContent = t(room.title) + ' · ' + t('房主') + ' ' + room.host
+  seat.replaceChildren(...room.choices.map(choice => {
+    const label = english ? t(choice.position).replace(/^(\d+) 号$/, '#$1') : choice.position
+    const option = new Option(label, choice.seat)
+    option.dataset.offer = choice.offer
+    return option
+  }))
+  nickname.value ||= room.nickname
+  details.hidden = details.disabled = false
+  submit.textContent = t('确认加入')
+  if (!nickname.value) nickname.focus()
+  else seat.focus()
+}
+
 let joining
 join.addEventListener('close', () => {
   joining = null
-  const button = form.querySelector('button')
-  button.disabled = false
-  button.removeAttribute('aria-busy')
+  key.readOnly = submit.disabled = false
+  submit.removeAttribute('aria-busy')
 })
+key.oninput = resetChoice
 $('join-room').onclick = () => {
   form.reset()
-  form.querySelector('p').hidden = true
+  resetChoice()
   join.showModal()
 }
 form.onsubmit = async event => {
   event.preventDefault()
-  const button = form.querySelector('button')
-  if (button.disabled) return
+  if (submit.disabled) return
   const attempt = joining = Symbol()
-  button.disabled = true
-  button.setAttribute('aria-busy', 'true')
+  key.readOnly = submit.disabled = true
+  submit.setAttribute('aria-busy', 'true')
+  form.querySelector('p').hidden = true
   try {
-    const url = new URL(form.querySelector('input').value.trim())
+    const value = key.value.trim()
+    const code = value.normalize('NFKC').replace(/^#/, '').replace(/\s/g, '')
+    if (/^\d{6}$/.test(code)) {
+      const data = details.hidden
+        ? await rooms('lookup', {code})
+        : await rooms('join', {code, seat: seat.value, offer: seat.selectedOptions[0].dataset.offer, name: nickname.value})
+      if (joining !== attempt || !join.open) return
+      if (data.id) return location.assign(roomPath(data))
+      chooseSeat(data)
+      return
+    }
+    if (!/^https?:\/\//i.test(value)) throw Error('请输入六位房间号或有效邀请链接')
+    const url = new URL(value)
     const legacy = /^\/(en\/)?rooms\/?$/.test(url.pathname)
     const id = url.searchParams.get(legacy ? 'id' : 'room')
     const invite = new URLSearchParams(url.hash.slice(1)).get('invite')
@@ -64,13 +103,14 @@ form.onsubmit = async event => {
     if (joining === attempt && join.open) location.assign(path)
   } catch (error) {
     if (joining !== attempt) return
+    if (['座位已变化，请重新选择', '房间号无效或暂无开放座位'].includes(error.message)) resetChoice()
     const message = form.querySelector('p')
-    message.textContent = error.name === 'Error' ? error.message : '无法读取房间'
+    message.textContent = t(error.name === 'Error' ? error.message : '无法读取房间')
     message.hidden = false
   } finally {
     if (joining === attempt) {
-      button.disabled = false
-      button.removeAttribute('aria-busy')
+      key.readOnly = submit.disabled = false
+      submit.removeAttribute('aria-busy')
     }
   }
 }
@@ -88,13 +128,13 @@ function renderRooms(list) {
       : room.count + ' 位真人 · ' + room.size + ' 席'
     return `<div class="hall-row"><a href="${roomPath(room)}" class="hall-room" data-phase="${room.phase}">
       <svg viewBox="0 0 24 24" aria-hidden="true">${icons[room.game] || ''}</svg>
-      <strong>${esc(t(room.title))} <code translate="no">${esc(roomCode(room.id))}</code></strong>
+      <strong>${esc(t(room.title))} <code translate="no">${esc(roomCode(room))}</code></strong>
       <span class="room-meta"><small translate="no">${role}</small>
         <span class="room-count">${count}</span>
         <span class="room-phase">${t(label)}</span></span>
       <span class="room-action">${t(action)} ${arrow}</span></a>
       ${room.host ? `<button type="button" class="hall-close" aria-haspopup="dialog"
-        aria-label="${t('解散房间')} ${esc(t(room.title))} ${esc(roomCode(room.id))}">${t('解散房间')}</button>` : ''}
+        aria-label="${t('解散房间')} ${esc(t(room.title))} ${esc(roomCode(room))}">${t('解散房间')}</button>` : ''}
       </div>`
   }).join('')
   for (const [i, row] of [...$('room-list').children].entries()) {
@@ -104,7 +144,7 @@ function renderRooms(list) {
 }
 
 async function closeRoom(room, button) {
-  const name = t(room.title) + ' ' + roomCode(room.id)
+  const name = t(room.title) + ' ' + roomCode(room)
   const message = room.phase === 'playing' ? '本局进度将丢失，所有玩家将离开房间，邀请链接立即失效。'
     : room.phase === 'finished' ? '邀请链接将失效，已保存的回放会保留。'
     : '所有玩家将离开房间，邀请链接立即失效。'
