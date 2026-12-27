@@ -3,6 +3,42 @@ import { escHtml as esc } from '/shared/providers-modal.js'
 import { icon } from './icons.js'
 import { boardName, defaultLineup, specialNames, winRules } from './lobby.js'
 
+const nightTitles = english ? {
+  dusk: 'Night falls', wolf: 'Waiting for wolves', seer: 'Waiting for seer',
+  witch: 'Witch phase', dawn: 'Waiting for dawn',
+} : {
+  dusk: '天黑请闭眼', wolf: '等待狼人行动', seer: '等待预言家行动',
+  witch: '女巫行动阶段', dawn: '等待天亮',
+}
+
+export function nightStatus(view) {
+  if (!view.me || !view.playing || view.recorded || view.action || view.state.phase !== 'night') return null
+  if (view.prompt) return { title: english ? 'Your turn' : '轮到你行动', detail: view.promptTitle }
+  return { title: nightTitles[view.nightStage] || (english ? 'Night in progress' : '等待夜间行动') }
+}
+
+// Measure only this viewer's wait. No server timestamps or private deadlines.
+function createNightTimer() {
+  const elapsed = document.getElementById('night-elapsed')
+  let key, start, timer
+  function tick() {
+    const seconds = Math.floor((performance.now() - start) / 1000)
+    elapsed.textContent = english ? 'Waiting ' + seconds + 's' : '已等待 ' + seconds + ' 秒'
+  }
+  return view => {
+    const next = document.getElementById('council-stage').hasAttribute('data-night-wait')
+      ? [view.match.id, view.state.day, view.nightStage].join('/') : null
+    if (key === next) return
+    key = next
+    clearInterval(timer)
+    elapsed.hidden = !key
+    if (!key) return
+    start = performance.now()
+    tick()
+    timer = setInterval(tick, 1000)
+  }
+}
+
 // Always show the public starting deck, never a count of surviving hidden roles.
 function lineupCard({ state, match, people, me }, rule) {
   const { seats, players } = state
@@ -80,7 +116,9 @@ export function createTableStatus() {
   })
 
   const updateTurn = createTurnMarker()
+  const updateNight = createNightTimer()
   return view => {
+    updateNight(view)
     if (current?.match.id !== view.match.id || button.hidden) close()
     current = view
     const { state, lobby, people } = view

@@ -387,7 +387,7 @@ export function joinCouncil({ show, ...options }) {
       state.lineup = deck
       const last = state.log.at(-1)
       const speech =
-        last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking
+        state.phase !== 'night' && last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking
           ? { ...last, suspect: last.target, personal:named(last,next.me), look_at:last.look_at || (named(last,next.me) ? next.me : undefined) }
           : null
       const match = { id: next.match || table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human') } }
@@ -421,6 +421,7 @@ export function joinCouncil({ show, ...options }) {
         choose: table.choose,
         duration: councilSeconds(speech, 1, reduced.matches),
         turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt, listenUntil,
+        nightStage: next.nightStage, promptTitle: next.prompt?.title,
         playing: !lobby && !next.paused && !state.result,
         data: { spectator:true, thinking:next.thinking, recovery:next.recovery }, calls: [],
         reveal: !!state.result,

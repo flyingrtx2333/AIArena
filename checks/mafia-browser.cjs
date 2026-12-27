@@ -112,7 +112,7 @@ async function checkRoom(p, origin) {
   let prompt, recovery
   await p.route(origin+'/api/rooms',route=>{
     const body = route.request().postDataJSON()
-    const stamp = String(state.turn)
+    const stamp = [state.turn,desk.nightStage,prompt?.ticket].join('/')
     const unchanged = body.seen === stamp
     return route.fulfill({json:unchanged ? {unchanged} : {...desk,stamp,phase:'playing',state,prompt,recovery,recovering:!!recovery}})
   })
@@ -127,15 +127,21 @@ async function checkRoom(p, origin) {
   log.push({turn:3,day:1,phase:'day_vote',type:'death',target:'C',text:'投票结果：放逐'},
     {turn:3,day:2,phase:'night',type:'system',text:'第 2 夜降临，请闭眼。'})
   players.C = {alive:false,role:'seer',role_name:'预言家',death_cause:'放逐',death_turn:3}
+  desk.nightStage = 'wolf'
   Object.assign(state,{day:2,turn:3,phase:'night',last_votes,log})
   await p.waitForSelector('[data-action=vote][data-hit=true] #links .seat-route')
   assert.equal(await p.locator('#links .seat-route').count(),5)
   await p.waitForSelector('[data-action=dusk][data-hit=true]')
+  assert.equal(await p.locator('[data-night-wait]').count(),0)
   assert.equal(await p.locator('#links .seat-route').count(),0)
   for (const width of [390,1440]) {
     if (width === 1440) await p.reload()
     await p.setViewportSize({width,height:width===390?844:900})
     await p.waitForSelector('#council-table:not([data-action]) #core-day:text("NIGHT 02")')
+    await p.waitForSelector('[data-night-wait] #core-phase:text("等待狼人行动")')
+    assert.ok(await p.isVisible('#night-elapsed'))
+    assert.equal(await p.locator('#seat-turn').count(),0)
+    assert.ok(await p.locator('#core-phase').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     await mine.evaluate(img=>img.decode())
     assert.equal(await mine.getAttribute('src'),photo)
     assert.ok((await p.getAttribute('#room-role .portrait','style')).includes(photo))
@@ -153,6 +159,26 @@ async function checkRoom(p, origin) {
     await p.mouse.move(1,1)
     await p.waitForSelector('#table-lineup',{state:'hidden'})
   }
+  await p.waitForFunction(()=>/[1-9]/.test(document.querySelector('#night-elapsed').textContent))
+  desk.nightStage = 'witch'
+  await p.waitForSelector('[data-night-wait] #core-phase:text("女巫行动阶段")')
+  // An actionable poll within the same turn must lift the veil immediately.
+  delete desk.nightStage
+  prompt = {ticket:'potion',title:'今晚是否用毒？',choices:{pass:'不用药'}}
+  await p.waitForSelector('[data-night-turn] #core-phase:text("轮到你行动")')
+  assert.equal(await p.innerText('#core-potions'),prompt.title)
+  assert.equal(await p.locator('[data-night-wait]').count(),0)
+  assert.ok(await p.isHidden('#night-elapsed'))
+  await p.setViewportSize({width:320,height:568})
+  assert.ok(await p.isHidden('#core-potions'))
+  assert.equal(await p.innerText('#move h3'),prompt.title)
+  await p.click('#move .choices label')
+  assert.equal((await submit('#move button[type=submit]')).choice,'pass')
+  prompt = undefined
+  desk.nightStage = 'dawn'
+  await p.waitForSelector('[data-night-wait] #core-phase:text("等待天亮")')
+  assert.equal(await p.locator('#seat-turn').count(),0)
+  await p.setViewportSize({width:1440,height:900})
   await p.click('.seat-node.mine')
   await p.waitForSelector('.seat-journal:visible')
   assert.equal(await p.locator('.lens-scene .seat-route').count(),0)
@@ -172,6 +198,8 @@ async function checkRoom(p, origin) {
   prompt = {ticket:'listen',listenMs:9000,choices:{skip:'旁听',bid:'申请发言'}}
   await p.reload()
   await p.waitForSelector('.listen-window h3')
+  assert.equal(await p.locator('[data-night-wait],[data-night-turn]').count(),0)
+  assert.ok(await p.isHidden('#night-elapsed'))
   const clock = p.locator('.seat-node.mine [role=timer]')
   assert.equal(await clock.innerText(),'9 秒')
   await p.waitForSelector('#seat-turn:text("8 秒")')

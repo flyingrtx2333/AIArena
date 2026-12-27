@@ -13,7 +13,7 @@ import { defaultLineup, lineup, winReason, winRules } from './lobby.js'
 import { createDirector } from './director.js'
 import { visibleLines } from './highlights.js'
 import { createSeatLens } from './seat-lens.js'
-import { createTableStatus } from './table-status.js'
+import { createTableStatus, nightStatus } from './table-status.js'
 
 const el = id => document.getElementById(id)
 const table = el('table-seats'), list = el('feed-list'), detail = el('live-callout')
@@ -128,6 +128,9 @@ function stage(v,feature) {
   const wolf = alive.filter(s => players[s].team === 'wolf').length
   const villagers = alive.filter(s => players[s].role === 'villager').length
   const phase = stagePhase(t, speech, action)
+  const night = !feature && !speech && nightStatus(v)
+  el('council-stage').toggleAttribute('data-night-wait', !!night && !v.prompt)
+  el('council-stage').toggleAttribute('data-night-turn', !!night && v.prompt)
   const shownDay = action?.kind === 'dusk' && action.hit ? action.day : day
   const pendingReply = !speech && !action && t.duel
   const label = speech?.interrupt ? '插话' : speech?.resume ? '继续发言'
@@ -159,8 +162,8 @@ function stage(v,feature) {
   el('phase-pill').innerHTML = icon(symbol) + '第 ' + shownDay + (isNight ? ' 夜' : ' 天') + ' ‧ ' + label
   change(el('crest'), icon(speech ? 'speech' : symbol))
   el('core-day').textContent = phase === 'done' ? 'FINALE' : (phase === 'night' ? 'NIGHT ' : 'DAY ') + String(shownDay).padStart(2,'0')
-  el('core-phase').textContent = t.result || (speech ? seatName(v,speech.seat) + (speech.interrupt ? '插话' : speech.resume ? '续言' : speech.reply_to ? '回应' : '发言') : label)
-  el('core-potions').textContent = winReason(t) || (speech?.reply_to ? (speech.autonomous ? '回应' : speech.challenge) + ' · ' + seatName(v,speech.reply_to)
+  el('core-phase').textContent = night?.title || t.result || (speech ? seatName(v,speech.seat) + (speech.interrupt ? '插话' : speech.resume ? '续言' : speech.reply_to ? '回应' : '发言') : label)
+  el('core-potions').textContent = night ? night.detail || '' : winReason(t) || (speech?.reply_to ? (speech.autonomous ? '回应' : speech.challenge) + ' · ' + seatName(v,speech.reply_to)
     : pendingReply ? seatName(v,pendingReply.seat) + ' 回应 ' + seatName(v,pendingReply.source)
     : speech?.suspect ? '怀疑 ' + seatName(v,speech.suspect)
     : t.election ? t.election.length + ' 人上警 · ' + (alive.length-t.election.length) + ' 人投票'

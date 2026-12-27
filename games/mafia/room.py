@@ -116,6 +116,26 @@ def pending(state, answers):
     return tasks
 
 
+def night_stage(state, tasks, seat):
+    """Announce a phase, never the actor, target, or number of sealed answers."""
+    brain = state.get("_agency", {})
+    if state.get("lost") or brain.get("hear"):
+        return "dusk"
+    # Keep the entire private discussion (including the gap between waves)
+    # and the final target in one phase. A seer can act in parallel.
+    if brain and not brain.get("agreed") and len(ai.wolf_order(state)) > 1:
+        return "wolf"
+    pending_roles = {state["players"][s]["role"] for s, kind, _ in tasks.values() if kind == "night"}
+    if "wolf" in pending_roles:
+        return "wolf"
+    if "seer" in pending_roles:
+        return "seer"
+    # All deaths are publicly revealed. Keep the witch phase through dawn
+    # even if no potion is available or a hunter has a private last shot.
+    witches = e.alive_seats(state, role="witch")
+    return "witch" if witches and seat not in witches else "dawn"
+
+
 def prompt(state, task):
     seat, kind, extra = task
     role = state["players"][seat]["role"]

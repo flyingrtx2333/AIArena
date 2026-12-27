@@ -336,13 +336,16 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                     prompt["choices"] = {
                         key: display(label) for key, label in prompt["choices"].items()
                     }
+            if (game is council and room["phase"] == "playing"
+                    and state["phase"] == "night" and "prompt" not in data):
+                data["nightStage"] = council.night_stage(room["state"], tasks, seat)
         if (game is council and data["owner"] and room["phase"] == "playing"
                 and (room["paused"] or data.get("recovering"))):
             data.update(ticket=room["ticket"] if room["paused"] else _repair_ticket(room),
                         options=_models(room), models=models,
                         canManageModels=_host(room) == "owner" and room.get("creator", "owner") == "owner")
-    # Poll only the seat's projection. Other seats' sealed choices must not
-    # change this identifier or even signal a pending action to a spectator.
+    # Public phase transitions can wake a poll. Individual sealed choices
+    # within a phase must not change another seat's identifier.
     stamp = _hash(json.dumps(data, ensure_ascii=False))
     if stamp == seen:
         return {"unchanged": True}

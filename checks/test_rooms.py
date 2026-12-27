@@ -1093,6 +1093,61 @@ class Table(unittest.TestCase):
             self.assertEqual(final["state"]["seer_checks"][0]["target"], "E")
             self.assertEqual(metered,[2048,4096,11])
 
+    def test_night_progress_is_shared_by_phase_only(self):
+        self.create("mafia", 6)
+        self.join()
+        room = self.api._load(self.rid)
+        # A is a villager, B the seer, C/D wolves, F the witch.
+        state = engine.new_state(0)
+        council.forum.enable(state, {"C": "openai|test"}, room["members"])
+        room.update(state=state, phase="playing", answers={})
+        brain = state["_agency"]
+        brain["hear"] = True
+        self.assertEqual(rooms._view(room, "A")["nightStage"], "dusk")
+        del brain["hear"]
+        villager = rooms._view(room, "A")
+        self.assertEqual(villager["nightStage"], "wolf")
+        self.assertNotIn("prompt", villager)
+        self.assertNotIn("nightStage", rooms._view(room, "C"))
+        brain.update(round=2, private_replies=["C"])
+        self.assertEqual(rooms._view(room, "A", villager["stamp"]), {"unchanged": True})
+        brain["agreed"] = True
+        self.assertEqual(rooms._view(room, "A"), villager)
+        seer = rooms._view(room, "B")
+        self.assertIn("prompt", seer)
+        self.assertNotIn("nightStage", seer)
+        room["answers"]["D"] = {"target": "E", "note": "PRIVATE"}
+        self.assertEqual(rooms._view(room, "B"), seer)
+        self.assertEqual(rooms._view(room, "A")["nightStage"], "seer")
+        room["answers"]["B"] = {"target": "D"}
+        witch_phase = rooms._view(room, "A")
+        self.assertEqual(witch_phase["nightStage"], "witch")
+        self.assertNotIn("PRIVATE", str(witch_phase))
+        self.assertIn("prompt", rooms._view(room, "F"))
+        room["answers"]["D"]["target"] = "A"
+        self.assertEqual(rooms._view(room, "A"), witch_phase)
+        room["answers"]["F"] = {"action": "save"}
+        self.assertEqual(rooms._view(room, "A"), witch_phase)
+        self.assertEqual(rooms._view(room, "F")["nightStage"], "dawn")
+        room.update(paused=True)
+        self.assertNotIn("nightStage", rooms._view(room, "A"))
+
+    def test_night_stage_does_not_reveal_medicine_or_hunter(self):
+        self.create("mafia", 8)
+        room = self.api._load(self.rid)
+        state = engine.new_state(2, engine.default_seats(8))
+        room.update(state=state, phase="playing", answers={
+            "D": {"target": "C"}, "H": {"target": "C"}, "E": {"target": "A"},
+        })
+        public = rooms._view(room, "A")
+        self.assertEqual(public["nightStage"], "witch")
+        self.assertIn("prompt", rooms._view(room, "B"))
+        state["witch_potions"].update(heal=False, poison=False)
+        self.assertEqual(set(rooms._tasks(room)), {"shot"})
+        self.assertIn("prompt", rooms._view(room, "C"))
+        self.assertEqual(rooms._view(room, "A"), public)
+        self.assertEqual(rooms._view(room, "B")["nightStage"], "dawn")
+
     def test_same_prompt_hidden_ballots(self):
         self.create("mafia", 6)
         self.join()
@@ -1102,6 +1157,7 @@ class Table(unittest.TestCase):
         room.update(state=state, phase="playing")
         owner = rooms._view(room, "A")
         guest = rooms._view(room, "B")
+        self.assertNotIn("nightStage", owner)
         self.api._act(
             room,
             "B",
