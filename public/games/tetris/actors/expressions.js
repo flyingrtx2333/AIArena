@@ -23,6 +23,15 @@ const poses = {
   grit: { squeeze: 1, slant: .82, brow: -.87, smile: -.74, jaw: .59, stretch: .62, teeth: 1, sweat: .96, flush: .5 },
 }
 
+// Match files are untrusted. Never let a reply name a shader control.
+export function delivery(data) {
+  const name = data?.expression
+  if (typeof name !== 'string' || !Object.hasOwn(poses, name)) return {}
+  const value = data.intensity
+  const intensity = Number.isFinite(value) && value >= 0 && value <= 1 ? value : 1
+  return { expression: name, intensity }
+}
+
 export function expressionFor(text, tone) {
   if (/笑死|绷不住|哈哈哈|笑出|🤣|😂/.test(text)) return 'cackle'
   if (/可爱|爱了|喜欢|心动|😍|🥰|❤/.test(text)) return 'love'
@@ -96,8 +105,10 @@ export function express(cue, clocks, motion, { eye, lip, mood, nuance }) {
   // Close first so a half-open eye cannot peek through a folding crease.
   eye[0] = Math.max(eye[0] * (1 - lidFx[3]), clamp(2.15 * lidFx[0]), channel('close'))
   const shy = channel('shy')
-  eye[1] += (-.55 - eye[1]) * shy
-  eye[2] += (.61 - eye[2]) * shy
+  if (!clocks.pose?.sight) {
+    eye[1] += (-.55 - eye[1]) * shy
+    eye[2] += (.61 - eye[2]) * shy
+  }
   mood[0] = mix(mood[0], 'brow')
   mood[1] = Math.max(mood[1], channel('joy'))
   mood[3] = mix(mood[3], 'skew')

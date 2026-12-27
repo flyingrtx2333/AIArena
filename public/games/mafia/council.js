@@ -4,9 +4,13 @@ import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { portraitFor } from '/shared/portraits.js'
 import { councilCue, tablePosition } from '/shared/seat-cues.js'
 import { icon } from './icons.js'
-import { createSeatLens } from './seat-lens.js'
+import { relationMarkup, tableLinks } from './relations.js'
+import { position, estimate, samples } from './odds.js'
 import { caption, stagePhase, voteTotal } from './actions.js'
-import { lineup, winReason, winRules } from './lobby.js'
+import { defaultLineup, lineup, winReason, winRules } from './lobby.js'
+import { createDirector } from './director.js'
+import { visibleLines } from './highlights.js'
+import { createSeatLens } from './seat-lens.js'
 
 const el = id => document.getElementById(id)
 const table = el('table-seats'), list = el('feed-list'), detail = el('live-callout')
@@ -52,26 +56,68 @@ function ballotCard(v,{day,votes,sheriff,election,revote}) {
     `<div><strong>${target === 'abstain' ? '弃票' : esc(seatName(v,target))}</strong><span>${from.map(s => `<i style="color:${colors[s]}">${esc(seatName(v,s))}${s===sheriff ? ' ×1.5':''}</i>`).join('')}</span>${voteTotal(from,sheriff)} 票</div>`).join('')}</section>`
 }
 function trace(v, positions) {
-  const from = v.speech?.seat
-  const links = from ? [[from, v.speech.suspect]] : Object.entries(v.state.last_votes || {})
-  const result = links.map(([a,b]) => {
-    if (!positions[b] || !positions[a]) return ''
-    const { x, y } = positions[a], { x:tx, y:ty } = positions[b]
-    const mx = (x + tx) * 5, my = (y + ty) * 5
-    const dx = mx - 500, dy = my - 500
-    const d = Math.hypot(dx,dy)
-    const bend = d > 20 ? Math.max(1, (520 - d) / d) : 0
-    const cx = bend ? 500 + dx * bend : mx + (ty-y)*6
-    const cy = bend ? 500 + dy * bend : my + (x-tx)*6
-    return `<path stroke="${from ? '#ffb685' : colors[a]}" d="M${x*10} ${y*10} Q${cx} ${cy} ${tx*10} ${ty*10}"/>`
-  }).join('')
-  if (el('links').dataset.lines !== result) {
-    el('links').dataset.lines = result
-    el('links').innerHTML = result
+  const svg = el('links')
+  const pairs = tableLinks(v,secrets)
+  const ballots = v.action ? v.action.kind === 'vote' : !v.speech
+  const key = JSON.stringify([v.state.seats,v.action?.kind,ballots,pairs])
+  if (svg.dataset.lines === key) return
+  svg.dataset.lines = key
+  svg.innerHTML = relationMarkup(positions,pairs,ballots ? colors : null,!!v.action)
+}
+
+function createOddsMeter(node) {
+  let worker, current, matchId, turn
+  const cache = new Map()
+  function show(key,odds) {
+    if (cache.size >= 128 && !cache.has(key)) cache.delete(cache.keys().next().value)
+    cache.set(key,odds)
+    if (current !== key) return
+    const {good,wolf,draw} = odds
+    node.querySelector('.odds-good b').textContent = good+'%'
+    node.querySelector('.odds-wolf b').textContent = wolf+'%'
+    node.querySelector('small').textContent = draw ? '平 '+draw+'%' : '胜率'
+    node.toggleAttribute('data-draw',!!draw)
+    node.removeAttribute('data-pending')
+    node.style.setProperty('--good',good+'%')
+    node.style.setProperty('--wolf',wolf+'%')
+    node.setAttribute('aria-label',`预估胜率，好人 ${good}%，狼人 ${wolf}%，平局 ${draw}%`)
+    node.hidden = false
+  }
+  function fallback() {
+    worker?.terminate()
+    worker = null
+    if (current) show(current,estimate(JSON.parse(current)))
+  }
+  node.title = `按当前局面和固定策略在本地推演 ${samples} 次，未计入模型实力差异`
+  return (v,rows)=>{
+    if (!v.reveal || !secrets || v.state.result) {
+      current = null
+      node.hidden = true
+      return
+    }
+    const key = JSON.stringify(position(v.state,rows))
+    if (key === current) return
+    current = key
+    // A backwards seek must never animate from a later, possibly deciding vote.
+    const seek = !v.playing || v.match.id!==matchId || v.turn<turn
+    matchId = v.match.id
+    turn = v.turn
+    node.toggleAttribute('data-still',seek)
+    if (cache.has(key)) return show(key,cache.get(key))
+    node.toggleAttribute('data-pending',seek)
+    if (worker === undefined) {
+      try {
+        worker = new Worker(new URL('./odds-worker.js',import.meta.url),{type:'module'})
+        worker.onmessage = ({data}) => show(data.key,data.odds)
+        worker.onerror = fallback
+      } catch { return fallback() }
+    }
+    if (worker) worker.postMessage(key)
+    else fallback()
   }
 }
 
-function stage(v) {
+function stage(v,feature) {
   const { state:t, speech, data, match, reveal, action } = v
   const { seats, players, pk = [], day } = t
   const alive = seats.filter(s => players[s].alive)
@@ -80,7 +126,9 @@ function stage(v) {
   const rule = winRules[t.win_rule] || winRules.parity
   const phase = stagePhase(t, speech, action)
   const shownDay = action?.kind === 'dusk' && action.hit ? action.day : day
-  const label = phase === 'night' ? labels.night : t.election
+  const pendingReply = !speech && !action && t.duel
+  const label = speech?.interrupt ? '插话' : speech?.resume ? '继续发言'
+    : speech?.autonomous && speech.reply_to ? '现场回应' : speech?.reply_to || pendingReply ? '当面对质' : phase === 'night' ? labels.night : t.election
     ? (phase === 'day_vote' ? (pk.length ? '警长复投' : '警长投票') : (pk.length ? '警长加赛' : '竞选发言'))
     : pk.length ? (phase === 'day_vote' ? '加赛复投' : '平票辩护') : labels[phase]
   const symbol = t.election ? 'crown' : ({ night:'moon',signup:'crown',dawn:'sun',day_speech:'sun',day_vote:'dagger',done:'crown' })[phase]
@@ -94,6 +142,12 @@ function stage(v) {
     title.firstElementChild.textContent = name
     title.lastElementChild.textContent = note
     title.lastElementChild.title = note
+    if (action.kind === 'dusk' || action.kind === 'dawn') {
+      const sky = el('twilight')
+      sky.querySelector('small').textContent = '第 ' + action.day + (action.kind === 'dusk' ? ' 夜' : ' 天')
+      sky.querySelector('strong').textContent = name
+      sky.querySelector('span').textContent = note
+    }
   } else {
     delete board.dataset.action
     delete board.dataset.hit
@@ -104,8 +158,10 @@ function stage(v) {
   el('core-stats').title = rule.goal
   change(el('crest'), icon(speech ? 'speech' : symbol))
   el('core-day').textContent = phase === 'done' ? 'FINALE' : (phase === 'night' ? 'NIGHT ' : 'DAY ') + String(shownDay).padStart(2,'0')
-  el('core-phase').textContent = t.result || (speech ? seatName(v,speech.seat) + '发言' : label)
-  el('core-potions').textContent = winReason(t) || (speech?.suspect ? '怀疑 ' + seatName(v,speech.suspect)
+  el('core-phase').textContent = t.result || (speech ? seatName(v,speech.seat) + (speech.interrupt ? '插话' : speech.resume ? '续言' : speech.reply_to ? '回应' : '发言') : label)
+  el('core-potions').textContent = winReason(t) || (speech?.reply_to ? (speech.autonomous ? '回应' : speech.challenge) + ' · ' + seatName(v,speech.reply_to)
+    : pendingReply ? seatName(v,pendingReply.seat) + ' 回应 ' + seatName(v,pendingReply.source)
+    : speech?.suspect ? '怀疑 ' + seatName(v,speech.suspect)
     : t.election ? t.election.length + ' 人上警 · ' + (alive.length-t.election.length) + ' 人投票'
     : pk.length ? pk.map(s => seatName(v,s)).join(' · ') + ' 平票'
     : reveal && t.win_rule === 'edge' ? `${wolf} 狼 · ${alive.length-wolf-villagers} 神 · ${villagers} 民`
@@ -131,21 +187,25 @@ function stage(v) {
     }).join('')
   }
   const canvas = detail.querySelector('canvas')
-  detail.hidden = !speech || pane !== 'log'
+  detail.hidden = !speech || pane !== 'log' || feature?.seat === speech.seat
   if (speech) {
     detail.style.setProperty('--ink',colors[speech.seat])
-    detail.querySelector('b').textContent = seatName(v,speech.seat) + (speech.suspect ? '   →   ' + seatName(v,speech.suspect) : '')
+    const other = speech.reply_to || speech.suspect
+    detail.querySelector('b').textContent = seatName(v,speech.seat) + (other ? '   →   ' + seatName(v,other) : '')
     const p = detail.querySelector('p')
     if (p.textContent !== speech.text) { p.textContent = speech.text; p.scrollTop = 0 }
     canvas.hidden = true
   }
   trace(v, positions)
-  const casting = s => action?.sources.includes(s) && action.kind !== 'vote'
+  const casting = s => action?.sources.includes(s) && (action.individual || action.kind !== 'vote')
   const struck = s => action?.hit && action.targets.includes(s)
   const actors = seats.map((s,i) => {
     const p = players[s], node = table.children[i], voting = t.last_votes?.[s]
     const talking = speech?.seat === s, accused = speech?.suspect === s
-    const thinking = reveal && v.live && data.acting?.includes(s)
+    // The only public actor in a live room is the announced daytime speaker.
+    const thinking = v.people
+      ? v.playing && !action && !speech && t.phase === 'day_speech' && t.speaker === s && !v.people[s].human
+      : reveal && v.live && data.acting?.includes(s)
     const win = t.winner_team && t.winner_team === p.team
     const guess = !v.people && !reveal && guesses.has(s)
     const tag = node.querySelector('.role-badge')
@@ -163,17 +223,39 @@ function stage(v) {
       if (v.lobby) tag.textContent = s===v.me ? '我' : person.reserved ? person.position : person.host ? '房主' : person.human ? person.ready ? '已准备' : '未准备' : person.position
       else if (p.role) tag.className = 'role-badge '+p.role
     }
-    node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? '发言中' : accused ? '被怀疑' : thinking ? '思考中'
+    node.querySelector('.stamp').textContent = !p.alive ? p.death_cause : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : accused ? '被怀疑' : thinking ? '思考中'
       : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : ''
     const name = portrait(s,i)
     if (talking && name) canvas.hidden = false
-    return { seat:s, name, id:match.id, side:positions[s].side, thinking, panel:node.querySelector('canvas'), closeup:talking ? canvas : null }
+    const featured = feature?.seat === s
+    const reacting = feature?.counter === s
+    if (featured) feature.canvas.style.setProperty('--flip',positions[s].side ? -1 : 1)
+    if (reacting) feature.reaction.style.setProperty('--flip',positions[s].side ? 1 : -1)
+    // Each listener's face can arrive separately. Other actors keep their
+    // clocks, including when the live line becomes a saved replay frame.
+    const cueKey = speech?.autonomous ? JSON.stringify([match.id,t.day,
+      t.turn + (v.live && data.live_speeches?.length ? 1 : 0),speech.seat,speech.text,speech.reactions?.[s]]) : null
+    return { seat:s, name, cueKey, id:match.id, side:positions[s].side, thinking, panel:node.querySelector('canvas'), closeup:talking ? canvas : null,
+      feature:featured ? feature.canvas : reacting ? feature.reaction : null, frozen:(featured || reacting) && feature.freeze }
   })
-  const event = JSON.stringify([match.id,t.day,speech || t.turn,action?.kind,action?.hit])
+  const event = JSON.stringify([match.id,t.day,t.turn,speech,feature?.counter,action?.kind,action?.entry,action?.hit])
   animate(actors,event,(s,now) => {
-    const cue = councilCue(t,s,now,speech,v.duration)
+    const cue = councilCue(t,s,now,speech?.reply_to ? {...speech,suspect:speech.reply_to} : speech,v.duration)
+    if (cue.poses) return cue
+    if (speech?.seat === s && speech.mood) {
+      const hurt = /懊恼|委屈|惊魂/.test(speech.mood)
+      cue.effect = hurt ? 'hit' : 'attack'
+      cue.power = hurt ? .62 : .95
+      cue.rate = hurt ? .76 : 1.12
+    }
+    if (feature?.counter === s && speech) {
+      cue.start = now
+      cue.impact = Math.min(.62,v.duration * .32)
+      cue.effect = 'hit'
+      cue.power = .82
+    }
     if (!action) return cue
-    const harm = !['heal','seer'].includes(action.kind)
+    const harm = !action.election && !action.fool && !['heal','seer'].includes(action.kind)
     const effect = struck(s) ? harm ? 'hit' : action.kind === 'heal' ? 'block' : 'lock'
       : casting(s) && !action.hit ? 'attack' : ''
     const toward = positions[casting(s) ? action.targets[0] : action.sources[0]]
@@ -181,7 +263,9 @@ function stage(v) {
       const {x,y,side} = positions[s]
       cue.sight = [(toward.x-x) / (side ? -92 : 92), (toward.y-y) / 97]
     }
-    return {...cue, start:effect ? now : null, effect, danger:struck(s) && harm, power:.95}
+    const focus = feature?.slow && feature.seat === s
+    return {...cue, start:effect || focus ? now : null, rate:focus ? .42 : 1,
+      effect:focus && !effect ? 'lock' : effect, danger:struck(s) && harm, power:.95}
   })
   return positions
 }
@@ -189,9 +273,13 @@ function decision(v, row, p) {
   if (!row) return '等待行动'
   let r
   try { r = JSON.parse(row.response) } catch { return '本阶段已行动' }
+  if (r.phase === 'listen') return '旁听'
+  if (r.phase === 'whisper') return r.speech ? '狼队密议 · ' + r.speech : '保持沉默'
+  if (r.phase === 'day_speech' && !r.speech) return '放弃发言'
+  if (r.phase === 'day_vote') return [r.target === 'abstain' ? '弃票' : '投票给 ' + seatName(v,r.target),r.reason].filter(Boolean).join(' · ')
   if (r.speech) return r.speech
   if (typeof r.run === 'boolean') return r.run ? '上警' : '留在警下'
-  if (r.action === 'badge') return r.target ? '移交警徽给 ' + seatName(v,r.target) : '撕毁警徽'
+  if (r.phase === 'badge' || r.action === 'badge') return r.target ? '移交警徽给 ' + seatName(v,r.target) : '撕毁警徽'
   if (r.action === 'save' && r.target === p.seat) return '首夜双药自救'
   if (p.role === 'hunter' && !r.target) return ['放弃开枪',r.note].filter(Boolean).join(' · ')
   const action = r.action === 'save' ? '使用解药' : r.action === 'pass' ? '保留药水' : r.action === 'poison' ? '使用毒药'
@@ -203,17 +291,8 @@ function records(v,s) {
   return v.calls.filter(r => r.seat === s && (r.turn < v.turn || (r.turn === v.turn && v.line == null))).reverse()
 }
 
-function feed(v) {
+function feed(v,rows) {
   const t = v.state
-  let line = 0
-  const rows = t.log.filter(row => {
-    if (row.secret && (!v.reveal || !secrets)) return false
-    if (row.type === 'speech' && row.turn === v.turn && v.line != null) return line++ <= v.line
-    return true
-  })
-  if (v.live) for (const sp of v.data.live_speeches || []) {
-    rows.push({ ...sp, type:'speech', day:t.day, target:sp.suspect })
-  }
   if (pane === 'seats') {
     const potions = t.witch_potions
     const pot = v.reveal ? `<div class="event">解药 ${potions.heal ? '可用' : '已用'}　·　毒药 ${potions.poison ? '可用' : '已用'}</div>` : ''
@@ -221,7 +300,7 @@ function feed(v) {
       const p = t.players[s]
       const action = records(v,s)[0]
       const note = !p.alive ? p.death_cause : v.reveal && v.live && v.data.acting?.includes(s) ? '正在决策…'
-        : action ? (action.failed ? '本地接管 · ' : '') + decision(v,action,p) : v.reveal ? '存活' : guesses.has(s) ? '猜测为狼人' : '未标记'
+        : action ? (action.failed ? '请求失败 · ' : '') + decision(v,action,p) : v.reveal ? '存活' : guesses.has(s) ? '猜测为狼人' : '未标记'
       return `<button class="entry persona" data-seat="${s}">${marker(s)}<span><strong>${identity(v,s)} · ${role(v,s)}</strong><span>${esc(note)}</span></span>${icon('next')}</button>`
     }).join('')
   }
@@ -245,7 +324,7 @@ function feed(v) {
   if (!v.turn && !v.live && !v.action) {
     const count = t.seats.filter(s => v.match.config.models[s] === 'local').length
     items.push(`<div class="roster"><h3>本局阵容</h3>
-      <div>${lineup(t.seats.length)}</div>
+      <div>${lineup(t.seats.length, t.lineup)}</div>
       <span>${count === t.seats.length ? '全员本地模拟' : (t.seats.length-count) + ' 席模型 · ' + count + ' 席本地'}</span>
       ${t.seats.map(s => `<button data-seat="${s}">${marker(s)}<b>${identity(v,s)}</b>${role(v,s)} ${icon('next')}</button>`).join('')}</div>`)
   }
@@ -268,7 +347,11 @@ function feed(v) {
       }
       continue
     }
-    const tag = r.secret ? '密语' : r.campaign ? '竞选' : r.type === 'vote' ? '投票' : r.type === 'farewell' ? '遗言' : r.target ? '怀疑 ' + seatName(v,r.target) : '发言'
+    const tag = r.type === 'whisper' ? '狼队密议' : r.type === 'pass' ? '让麦'
+      : r.autonomous ? [r.interrupt ? '插话' : r.resume ? '续言' : '',
+          r.reply_to ? '回应 ' + seatName(v,r.reply_to) : r.target ? '怀疑 ' + seatName(v,r.target) : ''].filter(Boolean).join(' · ') || '发言'
+      : r.reply_to ? '对质 · 回应 ' + seatName(v,r.reply_to)
+      : r.secret ? '密语' : r.campaign ? '竞选' : r.type === 'vote' ? '投票' : r.type === 'farewell' ? '遗言' : r.target ? '怀疑 ' + seatName(v,r.target) : '发言'
     items.push(`<article class="entry ${r.secret ? 'secret' : ''}">${marker(r.seat)}
       <div><div class="who"><b>${identity(v,r.seat)}</b><small>${esc(tag)}</small></div>
       <p>${esc(r.text)}</p></div></article>`)
@@ -285,10 +368,12 @@ function feed(v) {
   return items.join('')
 }
 
-export function council(getView, swap) {
+export function council(getView, swap, report, refresh) {
   let selected = null
   let pinned = true
-  const lens = createSeatLens(el('council-stage'),document.querySelector('.journal'))
+  const director = createDirector({getView,render:refresh,readSeat})
+  const lens = createSeatLens(el('council-stage'),document.querySelector('.journal'),director.select)
+  const odds = createOddsMeter(el('win-odds'))
   new ResizeObserver(() => {
     if (pinned && pane === 'log' && list.lastTurn) list.scrollTop = list.scrollHeight
   }).observe(list)
@@ -298,12 +383,6 @@ export function council(getView, swap) {
   function render() {
     const v = getView()
     if (!v) return
-    if (v.people) {
-      const positions = stage(v)
-      lens.update(v.lobby ? null : {id:v.match.id, state:v.state, names:v.match.names,
-        rows:v.state.log, positions, me:v.me, privateFor:v.me})
-      return
-    }
     if (v.match.id !== lastMatch) {
       if (selected) el('thought-modal').hidden = true
       selected = null
@@ -311,29 +390,41 @@ export function council(getView, swap) {
       lastMatch = v.match.id
       lastLog = ''
     }
-    stage(v)
+    const rows = v.people ? v.state.log : visibleLines(v,secrets)
+    if (!v.people) odds(v,rows)
+    const feature = director.update(v,v.people ? rows.filter(r => !r.secret) : rows,
+      guesses,!v.people && secrets,lens.active || v.lobby || v.paused || v.prompt)
+    render.slow = !!feature?.slow
+    const positions = stage(v,feature)
+    lens.update(v.lobby || feature || ['dawn','dusk','announce'].includes(v.action?.kind) ? null : {
+      id:v.match.id, state:v.state, names:v.match.names, rows, positions, me:v.me,
+      blockFocus:v.paused || v.prompt,
+      privateFor:v.people ? v.me : v.reveal && secrets ? 'all' : '',
+    })
+    if (v.people) return report(v,guesses)
     const filter = el('secret-toggle')
     filter.hidden = !v.reveal || pane !== 'log'
     filter.textContent = secrets ? '含密语' : '仅公开'
     filter.setAttribute('aria-pressed', String(secrets))
-    const key = JSON.stringify([pane,v.match.id,v.turn,v.line,v.reveal,v.live,secrets,v.action?.kind,v.action?.hit,v.data.live_speeches?.length,layout,v.calls.length,v.data.acting,[...guesses]])
+    const key = JSON.stringify([pane,v.match.id,v.turn,v.line,v.reveal,v.live,secrets,v.action?.kind,v.action?.entry,v.action?.hit,v.data.live_speeches?.length,layout,v.calls.length,v.data.acting,[...guesses]])
     if (lastLog !== key) {
       const atEnd = !lastLog || pinned || list.scrollHeight - list.scrollTop - list.clientHeight < 45
       const old = list.scrollTop
-      list.innerHTML = feed(v)
+      list.innerHTML = feed(v,rows)
       list.scrollTop = pane === 'log' && (v.turn || v.action) && (atEnd || !list.lastTurn || v.turn < list.lastTurn) ? list.scrollHeight : old
       list.lastTurn = v.turn
       lastLog = key
       list.onscroll()
     }
     if (selected && !el('thought-modal').hidden) readSeat(selected)
+    report(v,guesses)
   }
   list.onscroll = () => {
     if (list.scrollHeight - list.scrollTop - list.clientHeight < 12) pinned = true
     el('jump').hidden = pane !== 'log' || list.scrollHeight - list.scrollTop - list.clientHeight < 48
   }
   el('jump').onclick = () => { pinned = true; list.scrollTop = list.scrollHeight }
-  el('secret-toggle').onclick = () => { secrets = !secrets; lastLog = ''; render() }
+  el('secret-toggle').onclick = () => { secrets = !secrets; lastLog = ''; refresh() }
   document.querySelectorAll('[data-pane]').forEach(btn => btn.onclick = () => {
     document.querySelector('.tabs .chosen').classList.remove('chosen')
     btn.classList.add('chosen')
@@ -347,7 +438,7 @@ export function council(getView, swap) {
     const v = getView(), p = v.state.players[s], modal = el('thought-modal')
     const key = v.match.config.models[s]
     const allow = !v.data.spectator && !v.match.result && v.turn === v.match.latest && !v.running && !v.data.busy
-    const mark = !v.reveal && p.alive
+    const mark = !v.reveal && (guesses.has(s) || (p.alive && !p.revealed))
     const history = records(v,s)
     const acting = v.reveal && v.live && v.data.acting?.includes(s)
     const streaming = acting && v.data.streams[s]
@@ -358,7 +449,7 @@ export function council(getView, swap) {
       ${mark ? '<button class="ar-btn" data-guess="' + s + '">' + (guesses.has(s) ? '取消标记' : '猜为狼人') + '</button>' : ''}</div>
       ${acting ? '<p>' + progress + '</p>' : ''}
       ${history.map(r => `<section class="record"><small>阶段 ${r.turn} · ${Number(r.seconds).toFixed(2)}s</small>
-        ${r.failed ? '<p class="warning">本地接管 · ' + esc(r.failed) + '</p>' : ''}
+        ${r.failed ? '<p class="warning">请求失败 · ' + esc(r.failed) + '</p>' : ''}
         <p>${esc(decision(v,r,p))}</p>
         ${r.thought && key !== 'local' && r.thought !== r.response ? '<details><summary>思考记录</summary><p>' + esc(r.thought) + '</p></details>' : ''}</section>`).join('') ||
         '<p class="event">' + (!v.reveal ? '迷雾视角隐藏私密决策' : v.data.spectator ? '观战模式仅展示对局实录' : '暂无决策记录') + '</p>'}`
@@ -371,8 +462,8 @@ export function council(getView, swap) {
     const btn = e.target.closest('button')
     if (!btn) return
     const { seat, guess, switch: changeSeat } = btn.dataset
-    if (seat && getView()?.people) return getView().choose(seat)
-    if (seat) readSeat(seat)
+    if (seat && getView()?.people) return getView().lobby ? getView().choose(seat) : director.select(seat)
+    if (seat) director.select(seat)
     if (changeSeat) { el('thought-modal').hidden = true; swap(changeSeat) }
     if (guess) {
       if (guesses.has(guess)) guesses.delete(guess)
@@ -385,15 +476,23 @@ export function council(getView, swap) {
     const t = getView()?.state
     if (!t) return
     const rule = winRules[t.win_rule] || winRules.parity
+    const deck = t.lineup || defaultLineup(t.seats.length)
+    const night = [
+      deck.wolves === 1 ? '狼人独自选择目标。' : t.autonomous ? '狼队最多密议三轮，每晚轮换一人决定目标。' : '狼人提出刀人目标，轮流拍板。',
+      deck.specials.includes('seer') && (t.win_rule ? '预言家查验一名没验过的玩家。' : '预言家查验一人。'),
+      deck.specials.includes('witch') && ('女巫有解药和毒药各一瓶，通常每夜用一瓶，不能自毒。' + (t.double_save ? '仅首夜被刀时可同时消耗两瓶药自救。' : '不能自救。')),
+      deck.specials.includes('hunter') && ('猎人被刀或放逐后可开枪。' + (deck.specials.includes('witch') ? '中毒不能开枪。' : '')),
+    ].filter(Boolean).join('')
     selected = null
     el('thought-title').textContent = '暗影议会 · 游戏规则'
     el('thought-body').innerHTML = `<section class="rules">
-      <h4>${t.seats.length} 人局 · ${rule.name}</h4><p>${lineup(t.seats.length)}。${rule.goal}用药和开枪全部结算后，若狼人全部出局，优先判好人胜。</p>
-      <h4>夜间行动</h4><p>狼人提出刀人目标，轮流拍板。预言家查验${t.win_rule ? '一名没验过的玩家，只剩一个目标时自动查验' : '一人'}。女巫有解药和毒药各一瓶，通常每夜用一瓶，不能自毒。${t.double_save ? '仅首夜被刀时可同时消耗两瓶药自救。' : '不能自救。'}${t.seats.length >= 8 ? '猎人被刀或放逐后可开枪，中毒不能开枪。' : ''}</p>
+      <h4>${t.seats.length} 人局 · ${rule.name}</h4><p>${lineup(t.seats.length, deck)}。${rule.goal}本轮结算后，若狼人全部出局，优先判好人胜。</p>
+      <h4>夜间行动</h4><p>${night}</p>
       ${t.seats.length === 12 ? `<h4>警长竞选</h4><p>首夜之后先竞选，再公布死讯。上警者发言，警下投票。仅一人上警则直接当选。平票加赛一次，仍平票、无有效票、全员或无人上警时无警长。</p>
-      <p>警长在常规发言中最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>
-      <h4>愚者翻牌</h4><p>愚者被放逐时自动翻牌，仍计入存活神职，可发言，不能投票或再被放逐。若持有警徽则警徽作废。狼刀和毒药仍然有效。</p>` : ''}
-      <h4>白天议会</h4><p>出局翻牌。依次发言后投票放逐。最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。第 ${t.max_days} 天投票结束仍未分胜负则平局。</p>
+      <p>警长在常规发言中最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>` : ''}
+      ${deck.specials.includes('fool') ? `<h4>愚者翻牌</h4><p>愚者被放逐时自动翻牌，仍计入存活神职，可发言，不能投票或再被放逐。${t.seats.length === 12 ? '若持有警徽则警徽作废。' : ''}狼刀${deck.specials.includes('witch') ? '和毒药' : ''}仍然有效。</p>` : ''}
+      <h4>白天议会</h4><p>${t.autonomous ? '出局翻牌。每人保留常规发言，可放弃，也可在别人说完一句后申请插话。每轮插话和续言的总次数不超过该轮可发言人数。讨论结束后同时投票。' : '出局翻牌。依次发言后，已发过言又遭查杀、对跳或点名质疑的人可当面回应。每天最多追加一次回应，随后投票放逐。'}</p>
+      <p>最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。第 ${t.max_days} 天投票结束仍未分胜负则平局。</p>
       ${getView().people ? '' : `<h4>观战与竞猜</h4><p>点角色查看决策，暂停并回到最新阶段后可换模型。切换迷雾视角，最多标记 ${wolfCount(t)} 名角色猜狼，终局揭晓。</p>`}</section>`
     el('thought-modal').hidden = false
     el('thought-body').scrollTop = 0

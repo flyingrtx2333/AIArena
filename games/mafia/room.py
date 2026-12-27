@@ -2,16 +2,20 @@
 
 import secrets
 
-from games.mafia import ai
+from games.mafia import ai, forum, player
 from games.mafia import engine as e
 
 title = "暗影议会 · 狼人杀"
 sizes = (6, 8, 12)
-paced = {"day_speech"}
+paced = {"day_speech", "listen"}
 
 
-def begin(seats):
-    return e.new_state(secrets.randbits(128), seats)
+def lineup(size, config=None):
+    return e.public_lineup(e.role_cards(size, config))
+
+
+def begin(seats, *, lineup=None):
+    return e.new_state(secrets.randbits(128), seats, lineup=lineup)
 
 
 def _night(state, answers):
@@ -36,7 +40,11 @@ def _shot(state, answers):
             return None
         target, _, ballots = e.tally_votes(state, answers)
         if target and state["players"][target]["role"] == "hunter":
-            return target, ai._hunter_view(state, target, ballots=ballots)
+            view = ai._hunter_view(state, target, ballots=ballots)
+            if state.get("_agency") and target in answers:
+                # The hunter remembers their own vote, never anyone else's notes.
+                player.remember(view, target, answers[target], "day_vote")
+            return target, view
     else:
         if (
             state["phase"] == "night"
@@ -60,9 +68,15 @@ def pending(state, answers):
     phase = state["phase"]
     if state.get("lost"):
         return {} if "badge" in answers else {"badge": (state["lost"], "badge", {})}
+    if state.get("_agency"):
+        active = forum.pending(state, answers)
+        if active is not None:
+            return active
     tasks = {}
     if phase == "night":
         wolves = ai.wolf_order(state)
+        if state.get("_agency"):
+            wolves = wolves[-1:]
         for seat in wolves[:-1]:
             if seat not in answers:
                 tasks[seat] = (seat, phase, {})
@@ -104,9 +118,21 @@ def prompt(state, task):
     def options(seats):
         return {s: s + " 号" for s in seats}
 
+    if kind == "listen":
+        return {"title": "要接话吗？", "choices": {"skip": "旁听", "bid": "申请发言"}}
+    if kind == "whisper":
+        return {"title": f"狼队密议 · 第 {extra['round']} 轮",
+                "choices": {"done": "结束讨论", **({"more": "再谈一轮"} if extra["round"] < 3 else {})},
+                "text": "仅狼队可见（选填）", "limit": 260}
+    if kind == "day_speech" and state.get("_agency"):
+        label = {"base": "轮到你发言", "interrupt": "轮到你接话", "resume": "继续发言"}
+        return {"title": label[extra["floor"]], "choices": {"done": "说完了", "more": "还想继续"},
+                "text": "公开发言，留空放弃", "limit": 260}
     if kind == "day_speech":
+        duel = state.get("duel")
         label = (
-            "平票辩护"
+            f"回应{duel['source']}号 · {duel['reason']}"
+            if duel else "平票辩护"
             if state["pk"]
             else "竞选发言"
             if state.get("election")
@@ -115,7 +141,7 @@ def prompt(state, task):
         return {
             "title": label,
             "choices": {},
-            "text": "说说你的判断…",
+            "text": "说说你怎么回应…" if duel else "说说你的判断…",
             "limit": 260,
             "required": True,
         }
@@ -150,10 +176,18 @@ def prompt(state, task):
             "title": "查验一人的阵营",
             "choices": options(e.seer_targets(state, seat)),
         }
+    if role == "wolf" and state.get("_agency"):
+        return {"title": "决定今晚的目标", "choices": options(e.alive_seats(state, team="good")),
+                "text": "狼队密语（选填）", "limit": 60}
     if role == "wolf":
         proposals = list(extra.get("proposals", {}).values())
         if extra.get("proposal"):
             proposals.append(extra["proposal"])
+        note = "狼队密语（选填）" if len(ai.wolf_order(state)) > 1 else "行动理由（选填）"
+        if proposals:
+            note = "可先写我冲锋、我潜伏或卖我"
+            if any(p["role"] == "seer" for p in state["players"].values()):
+                note = "可先写我悍跳、我冲锋、我潜伏或卖我"
         return {
             "title": "决定今晚的目标"
             if proposals or len(ai.wolf_order(state)) == 1
@@ -162,7 +196,7 @@ def prompt(state, task):
                 f"建议刀 {a['target']} 号 {a.get('note', '')}" for a in proposals
             ),
             "choices": options(e.alive_seats(state, team="good")),
-            "text": "狼队密语（选填）",
+            "text": note,
             "limit": 60,
         }
     target = extra["wolf_target"]
@@ -181,12 +215,20 @@ def prompt(state, task):
 
 def human(state, task, choice, text):
     seat, kind, extra = task
+    if kind == "listen":
+        return {"request": choice == "bid" and extra["can_bid"]}
+    if kind in ("whisper", "day_speech") and state.get("_agency"):
+        return {"speech": text, "more": choice == "more" and bool(text)}
     if kind == "day_speech":
         return {"speech": text}
     if kind == "signup":
         return {"run": choice == "yes"}
     if kind == "day_vote":
         return {"target": choice, "reason": text}
+    if kind == "night" and state["players"][seat]["role"] == "wolf" and (extra.get("proposal") or extra.get("proposals")):
+        for prefix, code in (("我悍跳", "跳"), ("我冲锋", "冲"), ("我潜伏", "藏"), ("卖我", "卖")):
+            if text.startswith(prefix):
+                return {"target": choice, "plan": seat + code, "note": text[len(prefix):].lstrip(" ，,。")}
     if kind == "night" and state["players"][seat]["role"] == "witch":
         if choice in ("save", "pass"):
             return {
@@ -197,27 +239,65 @@ def human(state, task, choice, text):
     return {"target": "" if choice == "pass" else choice, "note": text}
 
 
-def bot(state, task, models):
+def pause_reason(kind, *, retried=False):
+    # Even naming the model would disclose who is acting during the night.
+    if retried and kind in ("empty", "invalid"):
+        return "已自动补答一次，仍未收到有效行动。进度已保留，可重试或更换模型。"
+    return {
+        "limit": "模型输出达到上限，行动不完整。请提高输出上限、降低思考强度或更换模型。",
+        "empty": "模型没有返回行动，请检查思考设置或更换模型。",
+        "invalid": "模型返回的行动无效，请重试或更换模型。",
+        "disabled": "有模型已停用，请重新启用或更换模型。",
+        "reasoning": "平台不支持当前思考设置（400），请调整思考强度或更换模型。",
+        "parameters": "平台拒绝了请求参数（400），请检查模型配置。",
+        "access": "平台拒绝访问，请检查密钥和模型权限。",
+        "credits": "平台余额不足（402），请补充额度或更换模型。",
+        "unavailable": "模型或接口不可用（404），请检查配置或更换模型。",
+        "rate": "平台限制了请求（429），请稍后重试或检查额度。",
+        "upstream": "模型服务暂时不可用，请稍后恢复对局。",
+        "timeout": "模型响应超时，请重试或更换模型。",
+        "service": "模型请求失败，请检查连接和模型配置后重试。",
+    }.get(kind, "行动未完成，已保留进度。请重试或更换模型。")
+
+
+def bot(state, task, models, *, can_retry=None):
     seat, kind, extra = task
-    if kind == "night" and state["players"][seat]["role"] in ("wolf", "seer"):
+    if models[seat] == "local" and kind in ("listen", "whisper"):
+        return ({"request": False} if kind == "listen" else {"speech": ""}), None
+    if not state.get("_agency") and kind == "night" and state["players"][seat]["role"] in ("wolf", "seer"):
         choices = prompt(state, task)["choices"]
         if len(choices) == 1:
             return {"target": next(iter(choices))}, None
     move, row = ai._call_model(
-        extra.get("view", state), seat, models[seat], kind, models, extra=extra
+        extra.get("view", state), seat, models[seat], kind, models, extra=extra,
+        can_retry=can_retry, repair_invalid=True,
     )
     return move, row
 
 
-def resolve(state, answers):
+def resolve(state, answers, *, events_out=None):
+    active = state.get("_agency")
+    if active:
+        if forum.handle(state, answers):
+            return state
+        for slot, move in answers.items():
+            if slot not in ("shot", "badge"):
+                player.remember(state, slot, move, state["phase"])
+        if "shot" in answers:
+            player.remember(state, _shot(state, answers)[0], answers["shot"], "hunter_shot")
+        if "badge" in answers:
+            player.remember(state, state["lost"], answers["badge"], "badge")
     if state.get("lost"):
         former = state.pop("lost")
+        badge_events = [{"type": "badge_lost", "seat": former}]
         e.transfer_badge(
             state,
-            [{"type": "badge_lost", "seat": former}],
+            badge_events,
             former,
             answers["badge"]["target"],
         )
+        if events_out is not None:
+            events_out.extend(badge_events[1:])
         return state
     phase = state["phase"]
     if phase in ("night", "dawn"):
@@ -236,10 +316,14 @@ def resolve(state, answers):
     elif phase == "day_speech":
         speaker, *others = ai.speech_order(state)
         nxt, events = e.step_day_speech(
-            state, [dict(answers[speaker], seat=speaker, remaining=others)]
+            state, [dict(answers[speaker], seat=speaker, remaining=others)], allow_reply=True
         )
     else:
         nxt, events = e.step_day_vote(state, answers, hunter_shot=answers.get("shot"))
+    if events_out is not None:
+        events_out.extend(events)
+    if active:
+        forum.after_rules(nxt, phase)
     if not nxt["result"]:
         for event in events:
             if event["type"] == "badge_lost":
@@ -267,6 +351,7 @@ def view(state, seat):
                 cause=p["death_cause"],
                 death_cause=p["death_cause"],
                 death_turn=p["death_turn"],
+                death_day=p["death_day"],
             )
 
     def visible_entry(row):
@@ -274,14 +359,21 @@ def view(state, seat):
             return True
         return (
             me["role"] == "wolf"
-            and row["type"] == "wolf_chat"
+            and row["type"] in ("wolf_chat", "whisper")
             and (me["alive"] or row["turn"] <= me["death_turn"])
         )
 
     stage = state["phase"]
+    brain = state.get("_agency")
+    current = ""
+    if stage == "day_speech":
+        current = ("" if brain and brain.get("hear") else
+                   forum.next_speaker(state)[0] if brain else ai.speech_order(state)[0])
     label = e.PHASE_LABELS[stage]
     if state.get("lost"):
         label = "移交警徽"
+    elif state.get("duel"):
+        label = "当面对质"
     elif state.get("pk"):
         label = "平票辩护" if stage == "day_speech" else "平票复投"
     elif state.get("election"):
@@ -296,15 +388,17 @@ def view(state, seat):
         "day": state["day"],
         "phase": stage,
         "label": label,
+        "duel": state.get("duel"),
         "turn": state["turn"],
         "players": players,
         "sheriff": state["sheriff"],
         "result": state["result"],
         "reason": state["win_reason"],
         "winner_team": state["winner_team"],
-        "speaker": ai.speech_order(state)[0]
-        if stage == "day_speech" and not state.get("lost")
-        else "",
+        "finish_phase": state.get("finish_phase"),
+        "speaker": current if not state.get("lost") else "",
+        "autonomous": bool(brain),
+        "notebooks": player.archive(state),
         "log": [r for r in state["log"] if visible_entry(r)],
         "potions": state["witch_potions"] if me["role"] == "witch" else None,
     }

@@ -1,4 +1,5 @@
 import { dialogue } from '../games/tetris/actors/performance.js'
+import { delivery } from '../games/tetris/actors/expressions.js'
 
 const quiet = dialogue()
 
@@ -62,6 +63,7 @@ function councilSight(seats, seat, toward) {
 // Only public dialogue, revealed votes, deaths and the final result drive the
 // council. Private model streams and hidden night actions are never speech.
 export function councilCue(state, seat, now, speech, budget) {
+  if (speech?.secret) speech = null
   const { turn, players, last_votes = {}, winner_team, phase } = state
   const player = players[seat]
   const won = phase === 'done' && winner_team === player.team
@@ -73,7 +75,30 @@ export function councilCue(state, seat, now, speech, budget) {
   const voting = !!last_votes[seat] && last_votes[seat] !== 'abstain'
   const challenges = (talking && speech.suspect) || voting
   const effect = eliminated || accused || votes ? 'hit' : challenges ? 'attack' : ''
-  const line = speech ? dialogue(speech.text, budget) : quiet
+  const latest = state.log?.at(-1)
+  const event = speech || (latest?.type !== 'speech' ? latest : null)
+  const passing = !speech && event?.type === 'pass' && event.seat === seat
+  const decision = talking ? speech : !event?.secret && (passing ? event : event?.reactions?.[seat])
+  if (speech?.autonomous || (!speech && state.autonomous)) {
+    // No keyword acting, forced recoil or mirrored expression on model tables.
+    const line = talking ? dialogue(speech.text,budget,speech) : quiet
+    const duration = budget || 2.8
+    const poses = []
+    let pose = {expression:'neutral', intensity:0}
+    const changes = Array.isArray(decision?.beats) ? decision.beats.slice(0, 3) : []
+    for (const part of [decision || {}, ...changes]) {
+      if (!part || typeof part !== 'object') continue
+      // Reserve time to show the last face even for a beat on the final word.
+      const at = Number.isFinite(part.at) ? Math.min(Math.max(0, duration - .24), Math.max(0, part.at) * duration) : 0
+      pose = {...pose,...delivery(part),at,gesture:part.gesture,
+        sight:councilSight(state.seats,seat,part.look_at) || pose.sight}
+      poses.push(pose)
+    }
+    return {turn,start:now,impact:0,effect:'',rate:1,power:0,poses,duration,
+      line:talking ? {...line, tone:'talk', expression:undefined} : quiet,
+      reply:quiet, danger:false, outcome:'', addressed:false}
+  }
+  const line = speech ? dialogue(speech.text, budget, speech) : quiet
   return {
     turn,
     start: effect || talking || won || lost ? now : null,
@@ -86,6 +111,7 @@ export function councilCue(state, seat, now, speech, budget) {
     outcome: won ? 'win' : lost || !player.alive ? 'loss' : '',
     line: talking ? line : quiet,
     reply: player.alive && !talking ? line : quiet,
+    addressed: accused,
     replyStart: now,
   }
 }

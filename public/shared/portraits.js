@@ -127,6 +127,7 @@ export function preparePortraits(cast, now, width, invalidate) {
 }
 
 function fallbackPose({ current, thinking }) {
+  if (current.poses) return 0 // Static sheets have no authored facial controls.
   if (current.outcome) return current.outcome === 'win' ? 2 : 5
   if (current.effect === 'hit') return 4
   if (current.effect === 'attack') return 3

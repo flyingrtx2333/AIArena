@@ -2,6 +2,8 @@
 
 import copy
 import random
+from games import expressions
+from games.mafia import exchange
 
 SEAT_IDS = tuple("ABCDEFGHIJKL")
 
@@ -19,6 +21,35 @@ ROLE_ROSTERS = {
     8: ["wolf", "wolf", "seer", "witch", "hunter", "villager", "villager", "villager"],
     12: ["wolf"] * 4 + ["seer", "witch", "hunter", "fool"] + ["villager"] * 4,
 }
+SPECIALS = ("seer", "witch", "hunter", "fool")
+
+
+def public_lineup(roles):
+    """Count the full deck in a fixed order, never expose the seat order."""
+    roles = list(roles)
+    return {
+        "wolves": roles.count("wolf"),
+        "villagers": roles.count("villager"),
+        "specials": [r for r in SPECIALS if r in roles],
+    }
+
+
+def role_cards(size, lineup=None):
+    if lineup is None:
+        return list(ROLE_ROSTERS[size])
+    if not isinstance(lineup, dict) or set(lineup) != {"wolves", "villagers", "specials"}:
+        raise ValueError("阵容配置无效")
+    wolves, villagers, specials = lineup["wolves"], lineup["villagers"], lineup["specials"]
+    if type(wolves) is not int or not 1 <= wolves < size / 2:
+        raise ValueError("至少需要 1 名狼人，且狼人须少于总人数的一半")
+    if type(villagers) is not int or villagers < 1:
+        raise ValueError("至少保留 1 名村民")
+    if (not isinstance(specials, list) or len(specials) > len(SPECIALS)
+            or any(r not in SPECIALS for r in specials) or len(set(specials)) != len(specials)):
+        raise ValueError("神职无效或重复")
+    if wolves + villagers + len(specials) != size:
+        raise ValueError("阵容人数与房间人数不符")
+    return ["wolf"] * wolves + [r for r in SPECIALS if r in specials] + ["villager"] * villagers
 
 WIN_RULES = {
     "edge": "屠边",
@@ -48,14 +79,16 @@ def default_seats(count=6):
     return list(SEAT_IDS[:count])
 
 
-def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE):
+def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE, *, lineup=None):
     seats = list(seats or default_seats(6))
     if not isinstance(win_rule, str) or win_rule not in WIN_RULES:
         raise ValueError("不支持的胜利条件")
     if len(seats) not in ROLE_ROSTERS or len(set(seats)) != len(seats):
         raise ValueError("请提供 6、8 或 12 个不同席位")
     rng = random.Random(int(seed))
-    roles = list(ROLE_ROSTERS[len(seats)])
+    roles = role_cards(len(seats), lineup)
+    if win_rule == "edge" and not any(r in SPECIALS for r in roles):
+        win_rule = "parity"
     rng.shuffle(roles)
     players = {}
     for seat, role in zip(seats, roles):
@@ -77,13 +110,13 @@ def new_state(seed, seats=None, max_days=8, win_rule=DEFAULT_RULE):
         "max_days": int(max_days),
         "win_rule": win_rule,
         # Per-match flag: older saves never allowed self-rescue.
-        "double_save": len(seats) == 6,
+        "double_save": len(seats) == 6 and "witch" in roles,
         "sheriff": "",
         "win_reason": "",
         "phase": "night",
         "seats": seats,
         "players": players,
-        "witch_potions": {"heal": True, "poison": True},
+        "witch_potions": {"heal": "witch" in roles, "poison": "witch" in roles},
         "seer_checks": [],
         "wolf_history": [],
         "log": [
@@ -204,6 +237,8 @@ def choose_wolf_target(state, actions):
                 return t
             tally[t] = tally.get(t, 0) + 1
     if not tally:
+        if state.get("_agency"):
+            return None
         return good_alive[0]
     best = max(tally.values())
     for s in good_alive:
@@ -239,14 +274,22 @@ def step_night(state, actions):
     good_alive = alive_seats(nxt, team="good")
     for w in sorted(wolves, key=lambda s: bool((actions.get(s) or {}).get("final"))):
         act = actions.get(w) or {}
+        if state.get("_agency") and not act:
+            # Only the captain submits a target after free-form pack discussion.
+            continue
         target = act.get("target")
         if target not in good_alive:
+            if state.get("_agency"):
+                continue
             target = good_alive[0] if good_alive else ""
         note = str(act.get("note") or "").strip()[:60]
         if target:
-            nxt["wolf_history"].append(
-                {"day": nxt["day"], "seat": w, "target": target, "note": note}
-            )
+            record = {"day": nxt["day"], "seat": w, "target": target, "note": note}
+            plan = exchange.valid_plan(nxt, act.get("plan")) if act.get("final") and len(wolves) > 1 else ""
+            if plan:
+                record["plan"] = plan
+                note += f" · {plan[0]}号{exchange.TACTICS[plan[1]]}"
+            nxt["wolf_history"].append(record)
             msg = ("决定刀" if act.get("final") or len(wolves) == 1 else "提议刀") + f" {target} 号" + (f"：{note}" if note else "")
             _append_log(nxt, "wolf_chat", msg, seat=w, target=target, secret=True)
             events.append({"type": "wolf_chat", "seat": w, "target": target, "note": note})
@@ -261,6 +304,8 @@ def step_night(state, actions):
         checked = {c["target"] for c in nxt["seer_checks"]}
         target = act.get("target")
         if target not in candidates:
+            if state.get("_agency"):
+                continue
             unchecked = [s for s in candidates if s not in checked]
             target = unchecked[0] if unchecked else (candidates[0] if candidates else "")
         note = str(act.get("note") or "").strip()[:60]
@@ -278,6 +323,8 @@ def step_night(state, actions):
     witches = alive_seats(nxt, role="witch")
     for witch in witches:
         act = actions.get(witch) or {}
+        if state.get("_agency") and not act:
+            continue
         wact = str(act.get("action") or "pass").lower()
         target = act.get("target")
         note = str(act.get("note") or "").strip()[:60]
@@ -427,7 +474,7 @@ def vote_targets(state, seat):
     return [s for s in pool if s != seat]
 
 
-def step_day_speech(state, speeches):
+def step_day_speech(state, speeches, *, allow_reply=False):
     nxt = copy.deepcopy(state)
     events = []
     if nxt["phase"] != "day_speech":
@@ -446,17 +493,26 @@ def step_day_speech(state, speeches):
         suspect = str(item.get("suspect") or "").strip().upper()
         if suspect not in nxt["players"] or suspect == seat or not nxt["players"][suspect]["alive"]:
             suspect = ""
-        row = {"seat": seat, "text": text, "suspect": suspect}
+        tags = {**exchange.speech_tags(nxt, seat), **expressions.public(item)}
+        row = {"seat": seat, "text": text, "suspect": suspect, **tags}
         cleaned.append(row)
         _append_log(nxt, "speech", text, seat=seat, target=suspect, secret=False)
+        nxt["log"][-1].update(tags)
         if nxt.get("election"):
             nxt["log"][-1]["campaign"] = True
         if nxt.get("pk"):
             nxt["log"][-1]["defense"] = True
-        events.append({"type": "speech", "seat": seat, "text": text, "suspect": suspect})
+        events.append({"type": "speech", **row})
     nxt["last_speeches"] = cleaned
     nxt["last_votes"] = {}
     nxt["remaining_speakers"] = speeches[-1].get("remaining", []) if speeches else []
+    if nxt.pop("duel", None):
+        nxt["remaining_speakers"] = []
+    elif allow_reply and cleaned and not speakers and not nxt["remaining_speakers"]:
+        duel = exchange.challenge(nxt)
+        if duel:
+            nxt["duel"] = duel
+            nxt["remaining_speakers"] = [duel["seat"]]
     nxt["phase"] = "day_speech" if nxt["remaining_speakers"] else "day_vote"
     return nxt, events
 
@@ -491,10 +547,10 @@ def step_day_vote(state, votes, hunter_shot=None):
     kind = "election_vote" if election else "vote"
 
     closing = (votes or {}).get(exiled) or {}
-    farewell = str(closing.get("farewell") or closing.get("reason") or "").strip()[:60]
+    farewell = str(closing.get("farewell") or ("" if state.get("_agency") else closing.get("reason")) or "").strip()[:60]
     for s, target in cleaned.items():
         reason = str(((votes or {}).get(s) or {}).get("reason") or "").strip()[:80]
-        if not election and s == exiled and not closing.get("farewell"):
+        if not state.get("_agency") and not election and s == exiled and not closing.get("farewell"):
             reason = ""
         if target == "abstain":
             msg = "选择弃票" + (f"（{reason}）" if reason else "")

@@ -1,0 +1,385 @@
+import copy
+import json
+import os
+import random
+import time
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from games.mafia import ai, engine, forum, player, room
+
+
+def game(size=6, phase="day_speech"):
+    st = engine.new_state(4041, engine.default_seats(size))
+    st["phase"] = phase
+    forum.enable(st, {"A": "openai|test"})
+    return st
+
+
+def accept(st, task, payload):
+    s, phase, extra = task
+    result = player.validate(extra.get("view", st), s, phase, payload, extra, ai._validate)
+    assert result is not None, (task, payload)
+    return result
+
+
+def settle(st, data):
+    jobs = room.pending(st, {})
+    assert jobs.keys() == data.keys(), (jobs.keys(), data.keys())
+    actions = {k: accept(st, jobs[k], v) for k,v in data.items()}
+    assert not room.pending(st, actions)
+    return room.resolve(st, actions)
+
+
+def hear(st, **options):
+    return settle(st, {s: {"request": False, **options.get(s, {})} for s in room.pending(st,{})})
+
+
+class PlayersTest(unittest.TestCase):
+    def test_accept_only_one_complete_action_despite_redundant_closing_brace(self):
+        data = {"speech":"A说的是 }", "mind":{"emotion":"PRIVATE"}}
+        raw = json.dumps(data,ensure_ascii=False)
+        self.assertEqual(player.decode(raw + "}"), data)
+        self.assertEqual(player.decode("```json\n"+raw+"\n```"), data)
+        for invalid in (raw+raw, raw[:-1], "分析 " + raw, raw + " 所以", "[]"):
+            self.assertIsNone(player.decode(invalid))
+
+    def test_appearance_reaction_privacy_and_own_notes(self):
+        st = game()
+        phrase = "根据目前信息，今天建议先投C。"
+        st = settle(st, {"A": {"speech": phrase, "expression": "smug", "intensity": .84,
+                               "suspect": "C", "look_at": "B", "mind": {
+                                   "persona": "冷静", "emotion": "心里很紧张", "remember": "假装冷静",
+                                   "relations": {"B": "私人印象"}, "beliefs": {"E":"我的判断"},
+                                   "self":"我的承诺", "plan":"私人目标"}}})
+        self.assertNotIn("私人目标", json.dumps(room.view(st,"A"),ensure_ascii=False))
+        self.assertNotIn("私人印象", player.prompt(st,"B","listen",{"can_bid": True}))
+        self.assertEqual(st["log"][-1]["text"], phrase)
+        st = hear(st, B={"expression":"fury","intensity":.68,"look_at":"C","gesture":"shake",
+                         "beats":[{"at":.6,"expression":"laugh","intensity":.5},{"at":9,"expression":"bad"}],
+                         "mind":{"plan":"不公开", "listen":"direct"}})
+        r = st["last_speeches"][0]
+        self.assertEqual(r["expression"],"smug")
+        self.assertEqual(r["reactions"]["B"]["expression"],"fury")
+        self.assertEqual(len(r["reactions"]["B"]["beats"]),1)
+        self.assertNotIn("不公开", str(r))
+        self.assertEqual(st["log"][-1]["reactions"], r["reactions"])
+        self.assertEqual(forum.next_speaker(st), ("B","base"))
+        prompt = player.prompt(st, "B", "day_speech", {"floor":"base"})
+        self.assertIn("不公开", prompt)
+        self.assertIn("smug", prompt)
+        self.assertNotIn("心里很紧张",prompt)
+        self.assertIn("心里很紧张",player.prompt(st,"A","day_vote",{}))
+        self.assertFalse(player.archive(st))
+        st["result"] = "终局"
+        self.assertIn("我的承诺", str(room.view(st,"D")["notebooks"]))
+
+    def test_bids_withdrawal_resumption_and_fair_queue(self):
+        st = settle(game(), {"A":{"speech":"等一下。","more":True}})
+        st = hear(st, D={"request":True}, C={"request":True})
+        self.assertEqual(tuple(forum.next_speaker(st)), ("C","interrupt"))
+        st = settle(st, {"C":{"speech":"A，我认你。","reply_to":"A","intent":"支持"}})
+        self.assertTrue(st["log"][-1]["interrupt"])
+        self.assertNotIn("intent",st["log"][-1])
+        self.assertNotIn("支持",player.prompt(st,"A","listen",{"can_bid":True}))
+        self.assertEqual(st["_agency"]["minds"]["C"]["intent"],"支持")
+        st = hear(st, D={"request":False}, F={"request":True})
+        self.assertEqual(forum.next_speaker(st)[0],"F")
+        st = settle(st, {"F":{"pass":True}})
+        self.assertEqual(forum.next_speaker(st)[0],"A")
+        st = settle(st, {"A":{"speech":"我改主意了。"}})
+        self.assertTrue(st["log"][-1]["resume"])
+        st = hear(st)
+        self.assertEqual(forum.next_speaker(st)[0],"B")
+        self.assertEqual(st["_agency"]["floor"]["base"],list("BCDEF"))
+
+    def test_no_forced_response_or_speech_even_on_explicit_accusation(self):
+        st = settle(game(), {"A":{"pass":True}})
+        self.assertFalse(st["last_speeches"])
+        st = settle(st, {"B":{"speech":"我是预言家，昨晚验A是狼。","suspect":"A"}})
+        st = hear(st, A={"expression":"smug","mind":{"listen":"turn"}})
+        st = settle(st, {"C":{"speech":"A查杀。","suspect":"A"}})
+        self.assertNotIn("A",room.pending(st,{}))
+        st = hear(st)
+        for s in "DEF":
+            st = settle(st,{s:{"pass":True}})
+        self.assertEqual(st["phase"],"day_vote")
+        self.assertNotIn("duel",st)
+        self.assertIn("A查杀",player.prompt(st,"A","day_vote",{}))
+
+    def test_everyone_bids_does_not_starve_remaining_players(self):
+        st = game()
+        base = []
+        for i in range(20):
+            if st["phase"] == "day_vote":
+                break
+            s,kind = forum.next_speaker(st)
+            if kind == "base":
+                base.append(s)
+            st = settle(st, {s:{"speech":"在。","more":True}})
+            st = hear(st, **{x:{"request": True} for x in st["seats"]})
+        self.assertEqual(base,list("ABCDEF"))
+        self.assertEqual(st["turn"],12)
+        self.assertEqual(st["phase"],"day_vote")
+
+    def test_multi_round_private_pack_can_disagree(self):
+        st = game(phase="night")
+        st = settle(st,{"B":{"speech":"我想留着D。","more":True,"mind":{"plan":"密谋"}},
+                        "C":{"pass":True}})
+        self.assertIn("我想留着D",player.prompt(st,"C","whisper",{"round":2,"captain":"C"}))
+        self.assertNotIn("密谋",str(room.view(st,"C")))
+        for seat in "ADEF":
+            self.assertNotIn("我想留着D",str(room.view(st,seat)))
+            self.assertNotIn("我想留着D",player.prompt(st,seat,"night",{}))
+        st = settle(st,{"B":{"pass":True},"C":{"speech":"我不赞成。"}})
+        tasks = room.pending(st,{})
+        self.assertEqual(set(tasks), {"C","D"})
+        answers = {s:accept(st,t,{"target":"E"}) for s,t in tasks.items()}
+        task = room.pending(st,answers)["A"]
+        self.assertEqual(task[2]["wolf_target"],"E")
+        answers["A"] = accept(st,task,{"action":"save"})
+        st = room.resolve(st,answers)
+        self.assertEqual(st["last_night"]["saved"],"E")
+        self.assertEqual([w["seat"] for w in st["wolf_history"]],["C"])
+        self.assertNotIn("刀口",player.prompt(st,"B","listen",{"can_bid":True}))
+        self.assertNotIn("密谋",player.prompt(st,"C","listen",{"can_bid":True}))
+
+    def test_public_record_keeps_actual_speaker_and_published_votes_across_days(self):
+        st = game(phase="day_vote")
+        ballots = {s:{"target":"B" if s!="B" else "A","farewell":"遗言来自"+s} for s in st["seats"]}
+        self.assertNotIn("遗言来自",player.prompt(st,"D","day_vote",{}))
+        st = room.resolve(st,ballots)
+        for _ in range(8):
+            engine._append_log(st,"speech","我的记忆也许不准",seat="D")
+        st["_agency"]["minds"]["D"]={"seen":len(player.visible(st,"D"))}
+        prompt = player.prompt(st,"D","listen",{"can_bid":False})
+        self.assertIn('"已发表遗言":{"B":"遗言来自B"}',prompt)
+        self.assertIn('"投向":{"A":"B","B":"A"',prompt)
+        self.assertNotIn("遗言来自A",prompt)
+
+    def test_no_phantom_night_choices(self):
+        st = game(phase="night")
+        nxt,events = engine.step_night(st,{})
+        self.assertEqual(nxt["wolf_history"],[])
+        self.assertEqual(nxt["seer_checks"],[])
+        self.assertEqual(nxt["last_night"]["killed"],[])
+        self.assertFalse(any(r["secret"] for r in nxt["log"]))
+
+    def test_election_voters_do_not_learn_the_pending_death(self):
+        st = game(12, "night")
+        st["_agency"]["agreed"] = True
+        target = next(s for s,p in st["players"].items() if p["role"]=="villager")
+        actions = {ai.wolf_order(st)[-1]:{"target":target}}
+        st = room.resolve(st,actions)
+        self.assertEqual(st["phase"],"signup")
+        self.assertTrue(all(p["alive"] for p in st["players"].values()))
+        self.assertNotIn("hear",st["_agency"])
+        self.assertNotIn("wolf_target",player.prompt(st,target,"signup",{}))
+        self.assertNotIn("pending_dawn",room.view(st,target))
+        st = settle(st,{s:{"run":s in "AB"} for s in st["seats"]})
+        st = settle(st,{"A":{"speech":"参选。"}})
+        self.assertFalse(room.pending(st,{})["F"][2]["can_bid"])
+        st = hear(st,F={"request":True})
+        self.assertEqual(forum.next_speaker(st)[0],"B")
+
+    def test_exact_response_no_private_stream_or_heuristic(self):
+        st = game()
+        model = {"A":"openai|test"}
+        calls = []
+        with patch("connections.token_for",return_value=""), patch("connections.chat") as chat, \
+                patch.object(ai,"choose_heuristic",side_effect=AssertionError):
+            chat.return_value = ('{"speech":"暂无发言","mind":{"emotion":"PRIVATE"}}', {"_thought":"secret"})
+            move, row = ai._call_model(st,"A",model["A"],"day_speech",model,
+                                       lambda *a: calls.append(a), {"floor":"base"})
+            self.assertEqual(move["speech"],"暂无发言")
+            self.assertNotIn("PRIVATE",str(row)+str(calls))
+            self.assertNotIn("secret",str(row))
+            self.assertNotIn("心软",str(chat.call_args))
+            self.assertNotIn("投票带队",str(chat.call_args))
+            chat.return_value = ('{"note":"PRIVATE"}', {"_finish":"stop"})
+            move,row = room.bot(st,("A","day_speech",{"floor":"base"}),model)
+            self.assertFalse(move)
+            self.assertTrue(row["failed"])
+            self.assertEqual(len(row["attempts"]),1)
+            self.assertNotIn("PRIVATE",str(row))
+
+    def test_partial_ballot_checkpoint_across_restart(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ,{"ORBIT_MAFIA_DB":td+"/table.db"}):
+            from games.mafia.runner import MafiaManager
+            models = {s:"openai|test" for s in "ABCDEF"}
+            st = game(phase="day_vote")
+            m = MafiaManager()
+            mid = m.create(4041, models)
+            def ask(st,task,models,**options):
+                s,kind,_ = task
+                if kind=="listen":
+                    return {"request":False},None
+                if s=="A":
+                    return {}, {"failed":"error","seat":s,"model":models[s]}
+                return {"target":"A","_mind":{"emotion":"PRIVATE"},"_seen":1},None
+            m.status.update(running=True)
+            with patch.object(room,"bot",side_effect=ask):
+                self.assertIsNone(m._advance(mid,copy.deepcopy(st),models,lambda *a:None))
+            self.assertFalse(m.status["running"])
+            self.assertNotIn("PRIVATE",str(m.frame(mid,0)))
+            self.assertNotIn("_agency",str(m.frame(mid,0)))
+            m.db.close()
+            new = MafiaManager()
+            new.status.update(running=True)
+            def finish(st,task,models,**options):
+                if task[1]=="listen":
+                    return {"request":False},None
+                self.assertEqual(task[0],"A")
+                return {"target":"B"},None
+            with patch.object(room,"bot",side_effect=finish):
+                final,_ = new._advance(mid,st,models,lambda *a:None)
+            self.assertFalse(final["players"]["A"]["alive"])
+            self.assertEqual(final["_agency"]["minds"]["F"]["emotion"],"PRIVATE")
+            new.db.close()
+
+    def test_live_speaker_then_independent_reactions_before_all_listeners_return(self):
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"ORBIT_MAFIA_DB": td+"/live.db"}):
+            from games.mafia.runner import MafiaManager
+            m = MafiaManager()
+            self.addCleanup(m.db.close)
+            models = dict.fromkeys("ABCDEF", "openai|test")
+            mid = m.create(4041, models)
+            m.status.update(running=True)
+
+            def ask(st, task, models, **options):
+                seat, kind, _ = task
+                if kind == "day_speech":
+                    return accept(st, task, {"speech":"这句公开", "mind":{"intent":"PRIVATE"}}), None
+                if seat == "F":
+                    until = time.monotonic() + 2
+                    while time.monotonic() < until:
+                        snapshot = m.status_payload(False)
+                        if "B" in snapshot["live_speeches"][0]["reactions"]:
+                            break
+                        time.sleep(.01)
+                    line = snapshot["live_speeches"][0]
+                    self.assertEqual(line["text"], "这句公开")
+                    self.assertEqual(line["reactions"]["B"], {"expression":"laugh"})
+                    self.assertNotIn("request", str(snapshot))
+                    self.assertNotIn("PRIVATE", str(snapshot))
+                    self.assertNotIn("laugh", player.prompt(st, seat, kind, task[2]).split("本次无台词")[0])
+                return accept(st, task, {"request":seat=="B","expression":"laugh",
+                                         "mind":{"emotion":"PRIVATE"}}), None
+
+            with patch.object(room, "bot", side_effect=ask):
+                final,_ = m._advance(mid,game(),models,lambda *a:None)
+            self.assertEqual(len(final["log"][-1]["reactions"]),5)
+            self.assertEqual(forum.next_speaker(final)[0],"B")
+
+    def test_complete_tables_include_elections_shots_and_secret_ballots(self):
+        # Exercise every real phase with independent, legal wire messages.
+        rng = random.Random(55)
+        phases = set()
+        for size in (6,8,12):
+            for seed in range(4):
+                st = engine.new_state(seed+1, engine.default_seats(size), max_days=4)
+                forum.enable(st, dict.fromkeys(st["seats"],"openai|test"))
+                answers = {}
+                for _ in range(600):
+                    if st["result"]:
+                        break
+                    tasks = room.pending(st, answers)
+                    if not tasks:
+                        st = room.resolve(st,answers)
+                        answers = {}
+                        continue
+                    for key,task in tasks.items():
+                        s,kind,extra = task
+                        phases.add(kind)
+                        view = extra.get("view", st)
+                        msg = player.prompt(view,s,kind,extra)
+                        self.assertNotIn("_agency",msg)
+                        opts = list(room.prompt(st,task)["choices"])
+                        if kind=="day_speech":
+                            data = {"speech":"轮到我了", "more":rng.random()<.1}
+                        elif kind=="listen":
+                            data = {"request":rng.random()<.05}
+                        elif kind=="whisper":
+                            data = {"speech":"先商量", "more":rng.random()<.3}
+                        elif kind=="signup":
+                            data = {"run":s in "ABCD"}
+                        elif kind=="night" and st["players"][s]["role"]=="witch":
+                            data = {"action":"pass"}
+                        else:
+                            data = {"target":rng.choice(opts)}
+                        data["mind"] = {"remember":"本人的记录"+s}
+                        answers[key] = accept(st,task,data)
+                self.assertTrue(st["result"], (size,seed,st["phase"]))
+                self.assertTrue(player.archive(st))
+        self.assertTrue({"signup","whisper","day_speech","listen","day_vote","hunter_shot","badge"} <= phases, phases)
+
+    def test_room_batch_retains_accepted_replies_and_human_bid_on_failure(self):
+        from games import rooms
+        app = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(app.db.close)
+        models = dict.fromkeys("ABCDEF","openai|test")
+        state = settle(game(),{"A":{"speech":"各位怎么看？"}})
+        state["_agency"]["humans"] = ["F"]
+        table = dict(id="tmp", ticket="first", phase="playing", game="mafia", models=models,
+                     members={"F":{"id":"owner","name":"玩家","ready":True}}, state=state,
+                     answers={},paused=False)
+        app.workers.add(table["id"])
+        app._save(table)
+        desk = rooms._desk(table)
+        jobs = rooms._tasks(table)
+        app._act(table,"F",{"ticket":"firstF","choice":"bid"})
+        app._save(table)
+        def respond(room_data,task,models):
+            if task[0]=="D":
+                return {},{"failed":"invalid","failure_kind":"invalid"}
+            return accept(state,task,{"request":False,"mind":{"remember":"PRIVATE"}}),None
+
+        with patch.object(app,"_bot",side_effect=respond):
+            app._council_batch(table,jobs,desk)
+        saved = app._load("tmp")
+        self.assertTrue(saved["paused"])
+        self.assertEqual(set(saved["answers"]),set("BCEF"))
+        self.assertEqual(list(rooms._tasks(saved)),["D"])
+        self.assertNotIn("PRIVATE",str(rooms._view(saved,"F")))
+        saved["paused"]=False
+        app._save(saved)
+        with patch.object(app,"_bot",return_value=({"request":False},None)):
+            app._council_batch(saved,rooms._tasks(saved),desk)
+        latest = app._load("tmp")
+        self.assertEqual(forum.next_speaker(latest["state"])[0],"F")
+        self.assertEqual(rooms._view(latest,"F")["prompt"]["title"],"轮到你接话")
+        self.assertNotIn("PRIVATE",str(rooms._view(latest,"F")))
+
+    def test_all_reasoning_retry_direct_only_for_optional_auto(self):
+        st = game()
+        task = ("C","listen",{"can_bid":True})
+        model = {"C":"flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-261215"}
+        for mode in ("auto", "on"):
+            with self.subTest(mode=mode), patch("connections.token_for",return_value=""), \
+                    patch("connections.settings",return_value={"mode":mode,"budget":4096,"effort":"low"}), \
+                    patch("connections.chat") as chat:
+                limit = 1024 if mode == "auto" else 4096
+                chat.side_effect = [
+                    ("", {"_finish":"length", "completion_tokens":limit,
+                          "completion_tokens_details":{"reasoning_tokens":limit}}),
+                    ('{"request":true,"expression":"doubt"}',{"_finish":"stop"}),
+                ]
+                move,record = room.bot(st,task,model)
+                if mode == "auto":
+                    self.assertEqual(chat.call_args.args[5]["mode"], "off")
+                    self.assertTrue(move["request"])
+                    self.assertEqual(record["attempts"][0]["usage"]["reasoning"],1024)
+                    player.remember(st,"C",move,"listen")
+                    self.assertNotIn("flyingrtx",player.prompt(st,"C","listen",task[2]))
+                    chat.side_effect = [('{"request":false}',{"_finish":"stop"})]
+                    room.bot(st,task,model)
+                    self.assertEqual(chat.call_args.args[5]["mode"],"off")
+                    chat.side_effect = [('{"speech":"听到了"}',{"_finish":"stop"})]
+                    room.bot(st,("C","day_speech",{"floor":"base"}),model)
+                    self.assertEqual(chat.call_args.args[5]["mode"],"auto")
+                else:
+                    self.assertEqual(chat.call_count,1)
+                    self.assertEqual(record["failure_kind"],"limit")
+                    self.assertEqual(chat.call_args.args[5]["mode"],"on")
+                    self.assertFalse(move)

@@ -10,8 +10,10 @@ import { roster } from './cast.js'
 import { icon } from './icons.js'
 import { councilSound } from './sound.js'
 import { council, colors } from './council.js'
-import { sequence, playback } from './actions.js'
+import { sequence, playback, openingNight, roomSequence } from './actions.js'
+import { timeline, replaySteps, discussion } from './timeline.js'
 import { ritual } from './ritual.js'
+import { createReport } from './report.js'
 import { setup, winReason, winRules } from './lobby.js'
 
 const $ = id => document.getElementById(id)
@@ -26,7 +28,7 @@ for (const id of ['btn-play','btn-step','btn-prev']) {
 const usage = createUsageModal({ game:'mafia', seatColors:colors })
 const picker = createModelPicker()
 const provider = createProvidersModal({
-  limitNote:'自动或关闭思考时，上警报名和移交警徽 48、夜间和开枪 96、投票 112、发言 192、末位发言含密票 256。必须推理的模型最多 256，发言最多 512。手动开启思考时按模型设置。',
+  limitNote:'自动模式按行动分配预算。仅支持高强度思考或思考耗尽输出时，可直答的模型使用直答。旁听补答成功后，本局该席后续旁听沿用直答。手动开启时保留设定。无效行动最多补答一次，失败后保留进度。',
   onUpdate(models,profiles) {
     Object.assign(data,{ models, profiles })
     if (room.active) return room.refresh()
@@ -41,28 +43,68 @@ let god = localStorage.getItem('arena.mafia.godview') !== '0'
 let replayTimer, pollTimer, flashTimer, version = 0, sending = false
 let scene = null, speechIndex = -1, spokeAt = 0
 const frames = new Map()
+let journal, track
+function indexJournal(latest) {
+  journal = latest
+  track = timeline(latest.log,latest.turn,god,data.live_speeches || [])
+}
+function position() {
+  if (follow && !scene && speechIndex>=0 && turn===journal.turn && speechIndex<track.liveCount) {
+    return track.position(turn+1,speechIndex)
+  }
+  return track.position(turn,line,scene?.clock)
+}
+function nodeName(index) {
+  const node = track.nodes[index]
+  return node.seat ? match().names[node.seat] + ' · ' + node.label : node.label
+}
+function describe(index) {
+  return nodeName(index) + '　' + index + ' / ' + (track.nodes.length-1)
+}
 let calls = []
+const completedAttempts = row => !row.retried && !row.failed?.endsWith('，已重试')
 const match = () => data.matches.find(m => m.id === data.id)
 const isReplay = () => !follow || data.spectator || !!match()?.result
 const canPlay = () => !data.spectator && !match()?.result
 const currentSpeed = () => isReplay() ? speed : data.speed
-let privateView
+let privateView, pendingRoom, speechTimer
+function onStage(snapshot) {
+  return scene ? {...snapshot, last_votes:{}, log:snapshot.log.concat(scene.clock.rows)} : snapshot
+}
 function view() {
-  if (privateView) return privateView
+  if (privateView) return scene ? {...privateView, state:onStage(privateView.state),
+    action:scene.clock.action, speech:null, prompt:false, playing:true} : privateView
   if (!state) return
   const live = !scene && follow && data.busy && match().latest === turn
   const speeches = live ? data.live_speeches?.slice(0,speechIndex + 1) : []
-  const speech = line != null ? state.last_speeches[line] : live && state.phase === 'day_speech' ? speeches?.at(-1) : null
+  const spoken = !scene && (follow || (!replayTimer && replayPaused)) && state.autonomous && state.log.at(-1)?.type === 'speech'
+  const current = live && state.phase === 'day_speech' && speeches?.at(-1)
+  const speech = line != null ? state.last_speeches[line] : current || (spoken ? state.last_speeches.at(-1) : null)
   const duration = Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068) / currentSpeed()
-  const visible = scene ? {...state, last_votes:{}, log:state.log.concat(scene.clock.rows)} : state
-  return { data:{...data,live_speeches:speeches}, match:match(), turn, state:visible, line, live, speech, duration, calls,
-    action:scene?.clock.action, running:data.running, reveal:god || !!state.result }
+  const visible = onStage(state)
+  return { data:{...data,live_speeches:speeches}, match:match(), turn, state:visible, line, live, speech, duration, calls:calls.filter(completedAttempts),
+    action:scene?.clock.action, running:data.running, reveal:god || !!state.result, speed:currentSpeed(),
+    playing:scene ? !scene.clock.paused : !!replayTimer || (follow && data.running) }
 }
+const report = createReport({
+  replay:() => safely(togglePlay),
+  returnToEnd:done => safely(async () => {
+    await seek(match().latest,true)
+    done()
+  }),
+  watch:(n,key) => safely(async () => {
+    const moment = key && track.nodes.find(node=>node.key===key)
+    if (moment) return seek(n,false,false,moment)
+    const id = data.id
+    await seek(n-1)
+    if (data.id === id && turn === n-1) await seek(n,false,true)
+  }),
+})
 const draw = council(view, seat => picker.open({
   title: '更换' + match().names[seat] + '的模型', current: match().config.models[seat],
   models:data.models, profiles:data.profiles, onManage:manage,
   pick: model => safely(() => send({ action:'seat_model', seat, model })),
-}))
+}), report, render)
 const refreshSetup = setup({status:() => data, match, picker, manage, send})
 const history = createMatchHistory({
   game:'mafia', colors, status:() => {
@@ -116,6 +158,7 @@ async function frame(id, n) {
 }
 
 function render(mode) {
+  if (privateView) return renderStage(view().playing,1,mode)
   if (!state) return
   const m = match(), replay = isReplay()
   const playing = scene ? !scene.clock.paused : replay ? !!replayTimer : data.running
@@ -133,7 +176,10 @@ function render(mode) {
   $('btn-godview').innerHTML = icon(god ? 'eye':'mask') + '<span>' + (god ? '上帝视角' : '迷雾视角') + '</span>'
   $('btn-godview').setAttribute('aria-pressed',String(god))
   $('btn-godview').setAttribute('aria-label',god ? '切换到迷雾视角':'切换到上帝视角')
-  $('turn-label').textContent = '阶段 ' + turn + ' / ' + m.latest
+  const cursor = position(), end = track.nodes.length-1
+  $('turn-label').textContent = '节点 ' + cursor + ' / ' + end
+  $('turn-label').title = describe(cursor)
+  $('node-name').textContent = track.nodes[cursor].seat && (!scene || scene.clock.action.entry) ? nodeName(cursor) : ''
   const status = scene ? playing ? '行动中' : '已暂停' : replayTimer ? '回放中' : state.result || (!follow ? '回看暂停' : data.busy && !data.running ? '正在结算'
     : data.running ? data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : turn ? '已暂停' : '待开局')
   $('state-label').textContent = status
@@ -145,24 +191,30 @@ function render(mode) {
   play.setAttribute('aria-label',play.title)
   play.disabled = sending || (!scene && (replay ? !m.latest : data.busy && !data.running))
   $('btn-speed').textContent = currentSpeed() + '×'
-  $('btn-first').disabled = $('btn-prev').disabled = (!turn && !scene) || sending
-  $('btn-step').disabled = sending || (turn >= m.latest && (!canPlay() || data.busy || data.running || !follow))
-  $('btn-live').disabled = follow && !replayTimer && turn === m.latest
+  $('btn-first').disabled = $('btn-prev').disabled = (!cursor && !scene) || sending
+  $('btn-step').disabled = sending || (cursor >= end && (!canPlay() || data.busy || data.running || !follow))
+  $('btn-live').disabled = follow && !replayTimer && cursor === end
   const scrub = $('scrub')
   scrub.dataset.playing = String(playing)
-  scrub.max = m.latest
-  if (!scrubbing) scrub.value = turn
-  scrub.style.setProperty('--progress',(100*turn/(m.latest||1))+'%')
-  const failed = calls.filter(r => r.failed && r.turn <= turn).length
-  const warn = data.error || (failed && (god || state.result) ? '本地接管 ' + failed + ' 次 · 详见 AI 用量' : '')
+  scrub.max = end
+  if (!scrubbing) {
+    scrub.value = cursor
+    scrub.setAttribute('aria-valuetext',describe(cursor))
+    scrub.style.setProperty('--progress',(100*cursor/(end||1))+'%')
+  }
+  const failed = calls.filter(r => r.failed && completedAttempts(r) && r.turn <= turn).length
+  const warn = data.error || (failed && (god || state.result) ? (state.autonomous ? '请求失败 ' : '本地接管 ') + failed + ' 次 · 详见 AI 用量' : '')
   $('err-bar').textContent = warn
   $('err-bar').hidden = !warn
   const ctx = usageContext()
   $('fee').textContent = !god && !state.result ? '用量已隐藏' : costLabel(estimate(ctx.calls))
   usage.update(ctx)
-  draw()
   const live = follow && data.running
-  sound(view(), scene ? playing : !!replayTimer || live, currentSpeed(), mode)
+  renderStage(scene ? playing : !!replayTimer || live,currentSpeed(),mode)
+}
+function renderStage(playing,rate,mode) {
+  draw()
+  sound({...view(),slow:draw.slow},playing,rate,mode)
 }
 
 function clearScene() {
@@ -171,32 +223,104 @@ function clearScene() {
   scene = null
   fx.clear()
 }
-function present(snapshot, mode, paused = false) {
-  const steps = sequence(state,snapshot,god)
+function present(snapshot, mode, paused = false, opening = !turn && mode !== 'step', entry = '') {
+  const base = sequence(state,snapshot,god,opening)
+  const steps = mode === 'replay' ? replaySteps(base,snapshot) : base
   if (!steps.length) return false
+  const startAt = entry ? steps.findIndex(step=>step.entry===entry) : -1
+  if (entry && startAt < 0) return false
   clearTimeout(replayTimer)
   replayTimer = null
   line = null
+  playScene(steps,snapshot,mode,() => {
+    turn = snapshot.turn
+    state = snapshot
+    line = null
+    if (mode === 'replay' && !snapshot.result) scheduleReplay()
+    catchUpSpeech()
+    render()
+  },startAt,paused)
+  return true
+}
+
+function playScene(steps,snapshot,mode,commit,startAt = -1,paused = false) {
   fx.warm()
   const clock = playback(steps, {
+    startAt,
     // Live discussion may already be arriving while night is on screen.
-    rate:() => currentSpeed() * (mode === 'live' && state.phase === 'night' ? 1.6 : 1),
+    rate:() => privateView ? (draw.slow ? .94 : 1.32)
+      : currentSpeed() * (draw.slow ? (mode === 'live' ? .61 : .39)
+      : mode === 'live' && state.phase === 'night' ? 1.6 : 1),
     change:render,
-    paint:fx.paint,
+    paint(action,progress) {
+      fx.paint(action,progress)
+      if (draw.slow && progress > .94) {
+        $('focus-shot').style.setProperty('--shot-opacity',String((1-progress)/.06))
+      }
+    },
     done() {
       clearScene()
-      turn = snapshot.turn
-      state = snapshot
-      line = null
-      if (mode === 'replay') scheduleReplay()
-      catchUpSpeech()
-      render()
+      commit()
     },
   })
   scene = { mode, snapshot, clock }
   clock.pause(paused)
-  if (paused) fx.paint(clock.action,.28)
-  return true
+  if (paused) fx.paint(clock.action,startAt >= 0 ? .7 : .28)
+}
+
+// Keep polling while a cue plays. Only commit a new log, role card and
+// actionable form together. The latest projection includes any missed turns.
+function showRoom(next, panel) {
+  if (!privateView) {
+    ++version
+    clearTimeout(pollTimer)
+    stop()
+    state = null
+  }
+  const entering = !privateView || privateView.lobby || next.match.id !== privateView.match.id
+  if (next.lobby || next.paused || entering) {
+    clearScene()
+    pendingRoom = null
+  } else if (scene) {
+    pendingRoom = [next,panel]
+    $('room-actions').inert = true
+    return
+  }
+  clearTimeout(speechTimer)
+  const started = privateView?.lobby && !next.lobby && !next.paused
+  const opening = !next.lobby && !next.paused && !next.turn && (entering || privateView.paused)
+  const steps = next.lobby || next.paused || (entering && !started)
+    ? [] : roomSequence(privateView.state,next.state)
+  if (opening || started) steps.unshift(openingNight(1))
+  function commit() {
+    privateView = next
+    $('room-actions').inert = false
+    render()
+    if (!opening) panel()
+    if (next.speech) speechTimer = setTimeout(() => {
+      if (privateView === next && !scene) {
+        privateView = {...next,speech:null}
+        render()
+      }
+    },next.duration * 1000)
+    const queued = pendingRoom
+    pendingRoom = null
+    if (queued) showRoom(...queued)
+  }
+  if (!steps.length) return commit()
+  if (started && !opening) {
+    // A fast night can finish between a guest's last lobby poll and their first game poll.
+    privateView = {...privateView,lobby:false,playing:true}
+    $('feed-list').replaceChildren()
+    $('room-actions').replaceChildren()
+    $('room-role').replaceChildren()
+  } else if (opening) {
+    privateView = next
+    panel()
+  }
+  $('room-actions').inert = true
+  playScene(steps,next.state,'live',commit)
+  render()
 }
 function catchUpSpeech() {
   const count = data.live_speeches?.length || 0
@@ -226,13 +350,17 @@ async function refresh() {
     if (!m) throw new Error('没有可用的对局')
     const switched = next.id !== data.id || !state
     const opening = switched && next.running && m.latest === 1
-    const target = replayId != null ? replayTurn(m.latest) : opening ? 0 : switched ? m.latest : follow ? Math.min(turn+1,m.latest) : turn
+    const target = replayId != null ? replayTurn(m.latest) : opening ? 0 : switched ? m.latest : Math.min(turn+(follow ? 1 : 0),m.latest)
     const changedCast = !switched && JSON.stringify(m.config.models) !== JSON.stringify(match().config.models)
     if (changedCast) frames.clear()
     if (switched || changedCast) warmPortraits(m, next.models)
     const prev = switched || changedCast ? [] : calls
     const need = switched || m.usage?.count !== prev.length
-    const snapshot = await frame(m.id, target)
+    const pending = frame(m.id,target)
+    const [snapshot, latest] = await Promise.all([
+      pending,
+      target === m.latest ? pending : !switched && !changedCast && journal.turn === m.latest ? journal : frame(m.id,m.latest),
+    ])
     if (token !== version) return
     if (switched) {
       stop()
@@ -242,8 +370,13 @@ async function refresh() {
     }
     const updated = JSON.stringify(data.models) !== JSON.stringify(next.models)
     data = next
+    if (latest !== journal || track.liveCount !== (next.live_speeches?.length || 0)) indexJournal(latest)
     if (changedCast) clearScene()
     if (switched || changedCast) { turn = target; state = snapshot }
+    else if (state.provisional && !follow) {
+      if (target === turn) state = snapshot
+      else if (track.liveCount) state = discussion(journal,next.live_speeches)
+    }
     else if (follow && !scene && target > turn && !present(snapshot,next.running ? 'live':'step')) {
       turn = target
       state = snapshot
@@ -296,20 +429,39 @@ function stop() {
   clearTimeout(replayTimer)
   replayTimer = null
 }
-async function seek(n, live = false, animate = false) {
+async function seek(n, live = false, animate = false, node = null) {
   if (sending) return
   stop()
   follow = false
+  const matchId = data.id
   if (!live && data.running && canPlay()) await send({action:'pause'})
+  if (matchId !== data.id) return
   const id = ++seekId
-  const snapshot = await frame(data.id,n)
+  const decision = node?.key && node.line == null
+  const pending = node?.line != null && n===journal.turn+1 && node.line<track.liveCount
+  const [snapshot,before] = await Promise.all([pending ? discussion(journal,data.live_speeches) : frame(data.id,n),
+    decision ? frame(data.id,n-1) : null])
   if (id !== seekId) return
   follow = live
   if (animate && n === turn + 1 && present(snapshot,'step')) { render(); return }
+  if (decision) {
+    turn = n-1
+    state = before
+    line = null
+    const found = present(snapshot,'replay',true,false,node.key)
+    render('seek')
+    if (!found) flash('这条行动记录不可用，已退回上一阶段')
+    return
+  }
   turn = n
   state = snapshot
-  line = null
+  line = node?.line ?? null
   render('seek')
+}
+function seekNode(index) {
+  const node = track.nodes[index]
+  if (!node) return
+  return seek(node.turn,!node.key && node.turn===match().latest && !track.liveCount,false,node)
 }
 function scheduleReplay() {
   clearTimeout(replayTimer)
@@ -354,23 +506,44 @@ function togglePlay() {
   if (replayTimer) { stop(); render('pause'); return }
   return safely(async () => {
     if (turn >= match().latest && line == null) await seek(0)
-    if (line == null && state.phase === 'day_vote') line = 0
     follow = false
     scheduleReplay()
     render()
   })
 }
 $('btn-play').onclick = () => safely(togglePlay)
-$('btn-prev').onclick = () => safely(() => seek(Math.max(0,turn-1)))
+$('btn-prev').onclick = () => safely(() => seekNode(Math.max(0,position()-1)))
 $('btn-first').onclick = () => safely(() => seek(0))
-$('btn-step').onclick = () => safely(() => turn < match().latest ? seek(turn + 1,turn + 1 === match().latest,!scene) : send({action:'step'}))
+$('btn-step').onclick = () => safely(() => position() < track.nodes.length-1 ? seekNode(position()+1) : send({action:'step'}))
 $('btn-live').onclick = () => safely(() => seek(match().latest,true))
 let scrubbing = false
-$('scrub').oninput = () => { scrubbing = true }
+function previewNode(index) {
+  const preview = $('node-preview')
+  preview.hidden = false
+  preview.textContent = describe(index)
+  const pct = 100 * index / (track.nodes.length-1 || 1) + '%'
+  preview.style.left = 'clamp(min(120px,50%),'+pct+',max(100% - 120px,50%))'
+  return pct
+}
+$('scrub').onpointermove = e => {
+  if (!track || scrubbing || e.pointerType !== 'mouse') return
+  const rect = e.currentTarget.getBoundingClientRect()
+  const ratio = Math.max(0,Math.min(1,(e.clientX-rect.left-5.5)/(rect.width-11)))
+  previewNode(Math.round((track.nodes.length-1)*ratio))
+}
+$('scrub').onpointerleave = () => { if (!scrubbing) $('node-preview').hidden = true }
+$('scrub').oninput = e => {
+  if (!track) return
+  scrubbing = true
+  const index = e.target.valueAsNumber
+  e.target.setAttribute('aria-valuetext',describe(index))
+  e.target.style.setProperty('--progress',previewNode(index))
+}
+$('scrub').onpointercancel = () => { scrubbing = false; $('node-preview').hidden = true; render() }
 $('scrub').onchange = e => {
   scrubbing = false
-  const n = Number(e.target.value)
-  safely(() => seek(n,n === match().latest))
+  $('node-preview').hidden = true
+  safely(() => seekNode(e.target.valueAsNumber))
 }
 $('btn-speed').onclick = () => safely(async () => {
   const speeds = [.5,1,2,4]
@@ -382,12 +555,13 @@ $('btn-speed').onclick = () => safely(async () => {
 })
 $('btn-godview').onclick = () => {
   god = !god
+  if (journal) indexJournal(journal)
   localStorage.setItem('arena.mafia.godview',god ? '1':'0')
   if (scene && !god && state.phase === 'night' && !['dawn','hunter'].includes(scene.clock.action.kind)) {
     const { snapshot, mode, clock } = scene
     const paused = clock.paused
     clearScene()
-    present(snapshot,mode,paused)
+    present(snapshot,mode,paused,false)
     render('seek')
   } else render()
 }
@@ -395,16 +569,7 @@ $('btn-providers').onclick = manage
 const room = joinCouncil({
   picker, notice:flash, manage:()=>safely(async()=>provider.open((await request('status')).profiles)),
   exit:refresh,
-  show(v) {
-    if (!privateView) {
-      ++version
-      clearTimeout(pollTimer)
-      stop()
-      state = null
-    }
-    privateView = v
-    draw()
-  },
+  show:showRoom,
 })
 $('btn-rooms').onclick = room.open
 $('btn-matches').onclick = () => { if (state) history() }
@@ -426,6 +591,7 @@ document.addEventListener('click', e => {
   if (e.target.classList.contains('ar-modal')) e.target.hidden = true
 })
 document.addEventListener('keydown', e => {
+  if ($('report').open) return
   const open = [...document.querySelectorAll('.ar-modal:not([hidden])')].at(-1)
   if (open) {
     if (e.key === 'Escape' && !e.defaultPrevented) {
@@ -435,7 +601,8 @@ document.addEventListener('keydown', e => {
     }
     return
   }
-  if (!state || e.target.matches('input,button,select,textarea') || e.altKey || e.metaKey || e.ctrlKey) return
+  if (!state || e.defaultPrevented || e.target.matches('input,select,textarea,[contenteditable]') || e.altKey || e.metaKey || e.ctrlKey) return
+  if (e.key===' ' && e.target.matches('button')) return
   const id = { ' ':'btn-play',ArrowLeft:'btn-prev',ArrowRight:'btn-step' }[e.key]
   if (id && !e.repeat) { e.preventDefault(); $(id).click() }
 })

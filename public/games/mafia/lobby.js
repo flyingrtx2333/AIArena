@@ -13,9 +13,15 @@ const boards = {
   8: ['八人猎人局','2 狼 · 3 民 · 预巫猎'],
   12: ['十二人标准场','4 狼 · 4 民 · 预巫猎白'],
 }
-export function lineup(size) {
-  return size === 12 ? '4 狼人 · 4 村民 · 预言家 · 女巫 · 猎人 · 愚者'
-    : '2 狼人 · 预言家 · 女巫 · ' + (size === 8 ? '猎人 · 3 村民' : '2 村民')
+export const specialNames = { seer:'预言家', witch:'女巫', hunter:'猎人', fool:'愚者' }
+export function defaultLineup(size) {
+  const wolves = size === 12 ? 4 : 2
+  const specials = Object.keys(specialNames).slice(0, size === 12 ? 4 : size === 8 ? 3 : 2)
+  return { wolves, villagers: size - wolves - specials.length, specials }
+}
+export function lineup(size, config = defaultLineup(size)) {
+  const { wolves, villagers, specials } = config
+  return [wolves + ' 狼人', villagers + ' 村民', ...specials.map(r => specialNames[r])].join(' · ')
 }
 export const winRules = {
   edge: { name:'屠边', hint:'神或民全灭', goal:'神职或村民任一方全出局，狼人胜。狼与好人人数相同仍继续。' },
@@ -29,7 +35,7 @@ export function winReason(t) {
 const describe = d => {
   const source = { dashscope:'阿里云', tencent_tokenhub:'腾讯云', nvidia:'NVIDIA', volcengine_ark:'火山引擎' }
   const name = { flyingrtx:'FlyingRTX', openai:'OpenAI', gemini:'Google AI Studio' }
-  return d.isLocal ? '免费 · 本地模拟' :
+  return d.isLocal ? '本地模拟' :
     [name[d.provider] || d.providerLabel, source[d.source] || d.source].filter(Boolean).join(' · ')
 }
 export function setup({ status, match, picker, manage, send }) {
@@ -87,10 +93,17 @@ export function setup({ status, match, picker, manage, send }) {
       <div class="seed"><label>随机种子 <input id="nm-seed" type="number" min="1" max="2147483647" value="${seed}"></label>
       <button data-preset="seed" title="随机种子">${icon('shuffle')}</button>
       <button data-preset="manage">管理模型 →</button></div>`
-    const input = count === 6 ? 260 : count === 8 ? 310 : 440
-    const cost = estimate(keys.map(model => ({ model, input, output: 60, cached: 0, created: Date.now()/1000 })))
-    byId('forecast').textContent = local ? '本地模拟 · 免费' : cost.unpriced ? '部分模型缺单价' : '全员发言一轮约 ' + costLabel(cost)
-    byId('forecast').title = `按每席输入 ${input}、输出 60 Token 粗估，不含夜间、投票及额外思考`
+    const forecast = byId('forecast')
+    forecast.hidden = local
+    if (!local) {
+      const remote = keys.filter(k => k !== 'local')
+      // Each active seat can listen to every other speaker as well as speak.
+      const requests = count * remote.length
+      const cost = estimate(remote.map(model => ({model,input:1600*count,output:300*count,cached:0,created:Date.now()/1000})))
+      forecast.textContent = '全员旁听约 ' + requests + ' 次调用' + (cost.unpriced ? ' · 部分缺价' : ' · ' + costLabel(cost))
+      forecast.title = '按每人发言一次，每次输入 1600、输出 300 Token 估算。插话、夜间、投票、额外思考另计。'
+
+    }
     byId('nm-seed').oninput = e => { seed = Number(e.target.value); validate() }
     validate()
   }

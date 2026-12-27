@@ -17,7 +17,7 @@ export function createAnimatedSeats(container) {
     if (!visible || document.hidden || !cast.length) return
     if (now - last < 1000 / 30 - 1) return wake()
     last = now
-    const width = Math.max(...cast.map(a => a.panel.width))
+    const width = Math.max(...cast.map(a => a.feature ? Math.min(a.feature.width,cast.length > 8 ? 336 : 416) : a.panel.width))
     preparePortraits(cast, now, width, wake)
     for (const actor of cast) {
       const { panel, closeup } = actor
@@ -28,6 +28,16 @@ export function createAnimatedSeats(container) {
         const detail = closeup.getContext('2d')
         detail.clearRect(0, 0, closeup.width, closeup.height)
         detail.drawImage(panel, 0, 0)
+      }
+      // Draw the broadcast view directly from the actor atlas. Upscaling
+      // the small seat canvas blurs the face, especially on retina screens.
+      if (actor.feature && !actor.feature.hidden && (!actor.frozen || !actor.featureReady)) {
+        const { width:w, height:h } = actor.feature
+        const ctx = actor.feature.getContext('2d')
+        ctx.clearRect(0,0,w,h)
+        // An initial paused seek can precede texture loading. Freeze the first
+        // real portrait, never an empty canvas left by the loading pass.
+        actor.featureReady = drawPortrait(ctx,actor,w/2,0,w,h,false)
       }
     }
     if (cast.some(a => !a.fallback)) wake()
@@ -45,8 +55,10 @@ export function createAnimatedSeats(container) {
     cast = seats.filter(a => a.panel && a.name).map(a => {
       const prior = cast.find(p => p.seat === a.seat && p.name === a.name)
       const actor = prior || { attention: 0 }
-      if (!prior || prior.event !== event) actor.current = cueFor(a.seat, now)
-      return Object.assign(actor, a, { event })
+      const key = a.cueKey ?? event
+      if (prior?.feature !== a.feature || prior?.event !== key || !a.frozen) actor.featureReady = false
+      if (!prior || prior.event !== key) actor.current = cueFor(a.seat, now)
+      return Object.assign(actor, a, { event:key })
     })
     if (!cast.length) preparePortraits([], now, 0, null)
     else wake()

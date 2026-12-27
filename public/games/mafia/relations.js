@@ -10,7 +10,7 @@ export function tableLinks({action,speech,state,reveal},secrets=true) {
     }
     return []
   }
-  if (speech) return speech.suspect ? [[speech.seat,speech.suspect]] : []
+  if (speech) return speech.reply_to || speech.suspect ? [[speech.seat,speech.reply_to || speech.suspect]] : []
   return Object.entries(state.last_votes || {})
 }
 

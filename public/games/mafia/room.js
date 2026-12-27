@@ -1,9 +1,104 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { mountRoom } from '/shared/room-table.js'
 import { playerName, portrait, logo } from '/shared/room-players.js'
+import { defaultLineup, lineup, specialNames, winRules } from './lobby.js'
+import { icon } from './icons.js'
 const $ = (id) => document.getElementById(id)
 
-const lineup = { 6: '2 狼 · 预言家 · 女巫 · 2 民', 8: '2 狼 · 预巫猎 · 3 民', 12: '4 狼 · 预巫猎愚 · 4 民' }
+function editLineup(table, size, initial) {
+  const { ticket, seats } = table.data
+  const choices = Object.keys(specialNames)
+  const otherPlayers = Object.values(seats).some(p => p.human && !p.host && p.ready)
+  let wolves = initial.wolves
+  let selected = new Set(initial.specials)
+  const villagers = () => size - wolves - selected.size
+  const dialog = document.createElement('dialog')
+  dialog.id = 'lineup-editor'
+  dialog.setAttribute('aria-labelledby', 'lineup-title')
+  const counter = (key, label, glyph) => `<div class="role-counter">
+    <span>${icon(glyph)}${label}</span>
+    <div><button data-less="${key}" aria-label="减少${label}">−</button>
+    <output id="count-${key}" aria-label="${label}人数"></output>
+    <button data-more="${key}" aria-label="增加${label}">+</button></div></div>`
+  dialog.innerHTML = `<header><h3 id="lineup-title">调整阵容</h3><span>${size} 人局</span>
+    <button class="ar-modal-close" aria-label="关闭">×</button></header>
+    <div class="role-counts">${counter('wolves','狼人','wolf')}${counter('villagers','村民','people')}</div>
+    <div class="specials-heading">神职 <output id="count-specials"></output></div>
+    <div class="specials" role="group" aria-label="神职">
+      ${choices.map(r => `<button data-special="${r}">${specialNames[r]}</button>`).join('')}
+    </div>
+    <p class="lineup-rule" aria-live="polite"></p>
+    ${otherPlayers ? '<p>调整后，其他玩家需要重新准备。</p>' : ''}
+    <footer><button id="lineup-reset">恢复默认</button>
+      <button id="lineup-apply" class="gold">确定阵容</button></footer>`
+  const find = selector => dialog.querySelector(selector)
+  function render() {
+    find('#count-wolves').value = wolves
+    find('#count-villagers').value = villagers()
+    find('#count-specials').value = selected.size + ' 人'
+    find('[data-less=wolves]').disabled = wolves <= 1
+    find('[data-more=wolves]').disabled = wolves + 1 >= size / 2 || villagers() <= 1
+    find('[data-less=villagers]').disabled = villagers() <= 1 || selected.size === choices.length
+    find('[data-more=villagers]').disabled = !selected.size
+    for (const b of dialog.querySelectorAll('[data-special]')) {
+      const on = selected.has(b.dataset.special)
+      b.setAttribute('aria-pressed', String(on))
+      b.disabled = !on && villagers() <= 1
+    }
+    find('.lineup-rule').textContent = selected.size
+      ? '屠边 · 狼人淘汰全部村民或全部神职即胜'
+      : '人数判胜 · 无神职，存活狼人达到好人人数即胜'
+  }
+  dialog.onclick = e => {
+    const button = e.target.closest('button')
+    if (!button || button.disabled) return
+    const { special, more, less } = button.dataset
+    if (button.id === 'lineup-apply') {
+      const specials = choices.filter(r => selected.has(r))
+      const config = { wolves, villagers: villagers(), specials }
+      if (wolves !== initial.wolves || specials.join() !== initial.specials.join())
+        table.configure('lineup', { lineup: config }, ticket)
+      return dialog.close()
+    }
+    if (button.id === 'lineup-reset') {
+      const defaults = defaultLineup(size)
+      wolves = defaults.wolves
+      selected = new Set(defaults.specials)
+    } else if (special) {
+      if (!selected.delete(special)) selected.add(special)
+    } else if (more === 'wolves') wolves++
+    else if (less === 'wolves') wolves--
+    else if (more === 'villagers') selected.delete([...selected].at(-1))
+    else if (less === 'villagers') selected.add(choices.find(r => !selected.has(r)))
+    else return dialog.close()
+    render()
+  }
+  dialog.onclose = () => dialog.remove()
+  document.body.append(dialog)
+  render()
+  dialog.showModal()
+}
+
+function showLineup(table, size, deck) {
+  const { owner, invited } = table.data
+  const bar = document.createElement('div')
+  bar.className = 'room-lineup'
+  bar.innerHTML = `<span>${deck.wolves} 狼</span><span>${deck.villagers} 民</span><span>${deck.specials.length} 神</span>`
+  if (owner) {
+    const edit = document.createElement('button')
+    edit.id = 'edit-lineup'
+    edit.setAttribute('aria-haspopup', 'dialog')
+    edit.innerHTML = icon('models') + '调整阵容'
+    edit.onclick = () => editLineup(table, size, deck)
+    bar.append(edit)
+  } else {
+    const summary = document.createElement('small')
+    summary.textContent = deck.specials.map(r => specialNames[r]).join(' · ') || '人数判胜'
+    bar.append(summary)
+  }
+  $('room-panel').querySelector(invited ? '#take-seat label' : '.chairs').before(bar)
+}
+
 const roles = {
   wolf: '与狼队密议，淘汰全部神职或村民',
   seer: '每晚查验一人的阵营',
@@ -24,14 +119,14 @@ function heading({ state: st, me, seats }) {
     ? '已出局 · ' + p.cause
     : pot
       ? (pot.heal ? '解药可用' : '解药已用') + ' · ' + (pot.poison ? '毒药可用' : '毒药已用')
-      : roles[p.role]
+      : p.role === 'wolf' && st.win_rule === 'parity' ? '存活狼人达到好人人数即胜' : roles[p.role]
   return `<div class="my-role">${portrait(seats[me])}<div><h2 class="${p.team}">${esc(seats[me].name)} · ${p.role_name}</h2><small>${note}</small></div></div>`
 }
 
 function feed(r) {
   return r.state.log
     .map((row) => {
-      const tag = row.secret ? (row.type === 'wolf_chat' ? '狼队' : '私密') : ''
+      const tag = row.interrupt ? '插话' : row.resume ? '续言' : row.type === 'whisper' ? '狼队密议' : row.reply_to ? '回应' : row.secret ? (row.type === 'wolf_chat' ? '狼队' : '私密') : ''
       return `<div class="entry ${row.secret ? 'secret' : ''} ${row.type}">
       ${row.seat ? portrait(r.seats[row.seat]) : ''}
       <div>${row.seat ? `<strong>${playerName(r.seats[row.seat])}</strong>` : ''}${tag ? `<em>${tag}</em>` : ''}
@@ -41,7 +136,8 @@ function feed(r) {
 }
 
 function waiting({ state: st, seats }) {
-  if (st.speaker) return seats[st.speaker].name + ' 正在发言'
+  if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
+  if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 正在思考')
   if (st.phase === 'night') return '天黑请闭眼，等待夜间行动'
   return '等待其他玩家行动'
 }
@@ -60,11 +156,32 @@ function matchPanel(r) {
   list.innerHTML = feed(r)
   if (pinned) list.scrollTop = list.scrollHeight
   if (r.paused) {
-    $('room-actions').innerHTML = '<p>对局暂停，请房主检查模型或恢复对局。</p>'
+    const actions = $('room-actions')
+    if (!r.owner) {
+      actions.innerHTML = '<p>对局暂停，等待房主恢复。</p>'
+      return
+    }
+    const bots = Object.keys(r.models || {})
+    // The current speaker is public. Never infer a night actor or a secret ballot.
+    const speaker = st.phase === 'day_speech' && bots.includes(st.speaker) ? st.speaker : ''
+    const title = speaker ? esc(r.seats[speaker].name) + ' · 发言暂停' : '对局已暂停'
+    actions.innerHTML = `<h3>${title}</h3>
+      <p>${esc(r.pause_reason || '进度已保留，可以从当前行动继续。')}</p>
+      <div class="recover">${bots.length ? `<select aria-label="选择要更换模型的座位">
+        ${speaker ? '' : '<option value="" disabled selected>选择座位</option>'}
+        ${bots.map(s=>`<option value="${s}" ${s === speaker ? 'selected' : ''}>${esc(r.seats[s].name)}</option>`).join('')}
+        </select><button id="room-replace" ${speaker ? '' : 'disabled'}>换模型</button>` : ''}
+        <button class="gold" id="room-continue">恢复对局</button></div>`
+    $('room-continue').onclick = () => $('room-resume').click()
+    if (bots.length) {
+      const select = actions.querySelector('select')
+      select.onchange = () => { $('room-replace').disabled = !select.value }
+      $('room-replace').onclick = () => r.choose(select.value)
+    }
   } else if (st.result) {
     $('room-actions').innerHTML = `<h3>${esc(st.result)}</h3>`
   } else if (!prompt) {
-    $('room-actions').innerHTML = `<div class="waiting">${esc(waiting(r))}</div>`
+    $('room-actions').innerHTML = `<div class="waiting" role="status">${esc(waiting(r))}</div>`
   } else {
     const choices = Object.entries(prompt.choices)
     $('room-actions').innerHTML = `<form id="move">
@@ -99,23 +216,25 @@ export function joinCouncil({ show, ...options }) {
       const seats = Object.keys(people)
       const map = (fn) => Object.fromEntries(seats.map((s) => [s, fn(people[s])]))
       const lobby = !next.state
+      const deck = next.lineup || defaultLineup(seats.length)
       const state = lobby
         ? {
             day: 1,
             turn: 0,
             phase: 'night',
-            win_rule: 'edge',
+            win_rule: deck.specials.length ? 'edge' : 'parity',
             max_days: 8,
-            double_save: seats.length === 6,
+            double_save: seats.length === 6 && deck.specials.includes('witch'),
             players: map(() => ({ alive: true })),
             seats,
             log: [],
           }
         : { ...next.state, seats, win_reason: next.state.reason }
+      state.lineup = deck
       const last = state.log.at(-1)
       const speech =
-        last?.type === 'speech' && state.phase === 'day_speech' && !state.result
-          ? { seat: last.seat, text: last.text, suspect: last.target }
+        last?.type === 'speech' && !last.secret && !next.paused && !state.result
+          ? { ...last, suspect: last.target }
           : null
       const match = { id: table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human') } }
       $('room-role').hidden = $('room-actions').hidden = $('feed-list').hidden = lobby
@@ -129,8 +248,13 @@ export function joinCouncil({ show, ...options }) {
         $('btn-providers').hidden =
           true
       $('guest').hidden =
+        $('win-odds').hidden =
         $('jump').hidden =
           true
+      if (!$('btn-sound').closest('nav')) {
+        $('rules').before($('btn-director'), $('btn-sound'), $('mixer'))
+      }
+      $('btn-director').hidden = lobby
       show({
         state,
         match,
@@ -140,22 +264,27 @@ export function joinCouncil({ show, ...options }) {
         lobby,
         owner: next.owner,
         choose: table.choose,
-        duration: 2,
+        duration: Math.min(5.2, 1.4 + (speech?.text.length || 0) * .068),
+        turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt,
+        playing: !lobby && !next.paused && !state.result,
+        data: { spectator:true }, calls: [],
         reveal: !!state.result,
+      }, () => {
+        if (lobby) return
+        matchPanel({ ...next, seats: people, choose: table.choose })
+        if (!old?.state) $('feed-list').scrollTop = $('feed-list').scrollHeight
       })
       if (lobby) {
-        $('phase-pill').textContent = seats.length + ' 人局 · 屠边'
+        showLineup(table, seats.length, deck)
+        $('phase-pill').textContent = seats.length + ' 人局 · ' + winRules[state.win_rule].name
         $('core-day').textContent = '暗影议会'
         $('core-phase').textContent = next.invited
           ? '邀请入座'
           : Object.values(people).every((p) => !p.human || p.ready)
             ? '准备就绪'
             : '等待准备'
-        $('core-potions').textContent = lineup[seats.length]
+        $('core-potions').textContent = lineup(seats.length, deck)
         $('core-stats').textContent = Object.values(people).filter((p) => p.human && !p.reserved).length + ' 位真人'
-      } else {
-        matchPanel({ ...next, seats: people })
-        if (!old?.state) $('feed-list').scrollTop = $('feed-list').scrollHeight
       }
     },
   })

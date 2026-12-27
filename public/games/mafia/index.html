@@ -7,6 +7,7 @@
   <title>暗影议会 · 狼人杀 | AI Arena</title>
   <link rel="stylesheet" href="/shared/arena.css">
   <link rel="stylesheet" href="/games/mafia/mafia.css">
+  <link rel="stylesheet" href="/games/mafia/director.css">
   <link rel="stylesheet" href="/games/mafia/seat-lens.css">
   <link rel="preload" href="/games/mafia/hall.webp" as="image" fetchpriority="high">
   <link rel="stylesheet" href="/shared/room-table.css">
@@ -39,7 +40,17 @@
       <section id="council-stage" data-phase="night" aria-label="议会圆桌">
         <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
         <div class="sky"></div><div id="dust" aria-hidden="true"></div>
-        <div class="stage-head"><span id="phase-pill">连接中</span><span id="core-stats"></span></div>
+        <div class="stage-head">
+          <span id="phase-pill">连接中</span>
+          <button id="report-open" data-icon="crown" hidden><span>终局复盘</span></button>
+          <span id="core-stats"></span>
+          <div id="win-odds" role="img" hidden>
+            <span class="odds-good">好人 <b></b></span>
+            <small>预估胜率</small>
+            <span class="odds-wolf"><b></b> 狼人</span>
+            <div class="odds-track"></div>
+          </div>
+        </div>
         <div id="council-table">
           <div class="rim" aria-hidden="true"></div>
           <svg id="links" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"></svg>
@@ -51,6 +62,42 @@
           <canvas id="spell" aria-hidden="true" hidden></canvas>
           <div id="action-caption" role="status" hidden><strong></strong><span></span></div>
         </div>
+        <div id="twilight" hidden aria-hidden="true">
+          <canvas></canvas>
+          <div><small></small><strong></strong><span></span></div>
+        </div>
+        <section id="focus-shot" aria-label="选手特写" hidden>
+          <div class="focus-light" aria-hidden="true"></div>
+          <div class="focus-orbit" aria-hidden="true"></div>
+          <div class="focus-portrait" aria-hidden="true">
+            <canvas width="504" height="683"></canvas>
+            <div class="focus-logo" hidden></div>
+          </div>
+          <div class="focus-embers" aria-hidden="true"></div>
+          <div class="focus-counter" hidden>
+            <canvas width="336" height="455" aria-hidden="true"></canvas>
+            <strong></strong>
+          </div>
+          <div class="focus-copy">
+            <div class="focus-line"><span id="focus-when"></span><i></i><span id="focus-topic"></span></div>
+            <h2 id="focus-title"></h2>
+            <blockquote id="focus-quote"></blockquote>
+            <div id="focus-fact"></div>
+          </div>
+          <div class="focus-name"><div><strong id="focus-name"></strong><span id="focus-role"></span></div><small id="focus-model"></small></div>
+          <div class="focus-history" hidden>
+            <button id="focus-earlier" data-icon="back" title="上一条决策"></button>
+            <span id="focus-index"></span>
+            <button id="focus-later" data-icon="next" title="下一条决策"></button>
+          </div>
+          <div class="focus-controls">
+            <button id="focus-prev" data-icon="back" title="上一位选手"></button>
+            <button id="focus-next" data-icon="next" title="下一位选手"></button>
+            <button id="focus-guess" hidden></button>
+            <button id="focus-records">席位详情</button>
+          </div>
+          <button id="focus-exit" title="回到圆桌" aria-label="回到圆桌" aria-keyshortcuts="Escape">×</button>
+        </section>
         <div id="err-bar" hidden role="alert"></div>
       </section>
       <aside class="journal">
@@ -72,17 +119,19 @@
       </aside>
     </main>
     <footer>
-      <input id="scrub" aria-label="阶段进度" type="range" min="0" max="0" value="0">
-      <div class="readout"><b id="state-label">连接中</b><span id="turn-label"></span></div>
+      <input id="scrub" aria-label="对局节点" type="range" min="0" max="0" value="0">
+      <output id="node-preview" for="scrub" hidden></output>
+      <div class="readout"><b id="state-label">连接中</b><span id="turn-label"></span><span id="node-name"></span></div>
       <div class="transport">
         <button id="btn-first" data-icon="first" title="回到开局"></button>
-        <button id="btn-prev" data-icon="back" title="上一阶段"></button>
+        <button id="btn-prev" data-icon="back" title="上一节点" aria-keyshortcuts="ArrowLeft"></button>
         <button id="btn-play" class="gold" title="播放" disabled></button>
-        <button id="btn-step" data-icon="next" title="下一阶段"></button>
+        <button id="btn-step" data-icon="next" title="下一节点" aria-keyshortcuts="ArrowRight"></button>
         <button id="btn-live" data-icon="last" title="最新阶段"></button>
       </div>
       <div class="options">
         <button id="fee" title="AI 用量"></button>
+        <button id="btn-director" data-icon="camera" aria-label="自动导播" aria-pressed="true" aria-keyshortcuts="C" title="自动导播"><span>导播</span></button>
         <button id="btn-sound" aria-label="声音设置" aria-expanded="false" aria-controls="mixer" data-icon="volume"></button>
         <div id="mixer" role="group" aria-label="声音设置" hidden>
           <div><strong>声音</strong><button id="btn-mute" aria-pressed="false" aria-keyshortcuts="M"></button></div>
@@ -121,6 +170,27 @@
       <div class="ar-modal-body" id="matches-body"></div>
     </div>
   </div>
+  <dialog id="report" aria-labelledby="report-result">
+    <div class="report-head">
+      <div><small id="report-match"></small><h2 id="report-result"></h2><p id="report-reason"></p></div>
+      <button class="ar-modal-close" aria-label="关闭复盘" autofocus>×</button>
+    </div>
+    <div class="report-tabs">
+      <button data-report-tab="roles" data-icon="people">身份揭晓</button>
+      <button data-report-tab="timeline" data-icon="history">关键回合</button>
+      <button data-report-tab="minds" data-icon="book" hidden>心理档案</button>
+    </div>
+    <div class="report-content">
+      <section id="report-roles" aria-label="身份揭晓"></section>
+      <section id="report-minds" aria-label="心理档案"></section>
+      <section id="report-timeline" aria-label="关键回合"></section>
+    </div>
+    <div class="report-foot">
+      <span id="report-stats"></span>
+      <button id="report-back">返回圆桌</button>
+      <button id="report-replay" class="gold" data-icon="play">再看一遍</button>
+    </div>
+  </dialog>
   <script type="module" src="/games/mafia/mafia.js"></script>
   <dialog id="room-error"><p></p><a href="/games/mafia">返回游戏</a></dialog>
 </body>

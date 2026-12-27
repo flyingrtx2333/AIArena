@@ -184,6 +184,80 @@ class TestMafiaEngine(unittest.TestCase):
         for text in ("充分的理由","查杀","自己的看法"):
             self.assertIn(text,prompt)
 
+    def test_reply_keeps_both_sides_and_skips_secret_lines(self):
+        st = mafia_engine.new_state(4041)
+        st["phase"] = "day_speech"
+        st, _ = mafia_engine.step_day_speech(st, [
+            {"seat": "B", "speech": "D，你昨天那票怎么改了？"},
+            {"seat": "C", "speech": "我还坐在这儿呢，谁说我倒了？", "suspect": "A"},
+            {"seat": "E", "speech": "我想先看看大伙接下来怎么说。", "suspect": "A"},
+            {"seat": "F", "speech": "我跟着E先听C怎么说。", "suspect": "A"},
+        ])
+        st["log"].append(dict(st["log"][-1], seat="A", target="D", text="绝密问题", secret=True))
+        prompt = mafia_ai._build_user_prompt(st, "D", "day_speech", {})
+        self.assertIn("你昨天那票怎么改了", prompt)
+        self.assertIn("我还坐在这儿呢", prompt)
+        self.assertNotIn("绝密问题", prompt)
+        self.assertIn("接B", mafia_ai._speech_cue(st, "D"))
+        st["log"][1]["text"] = "我再听一圈。"
+        self.assertIn("C已经发过言", mafia_ai._speech_cue(st, "D"))
+
+    def test_short_history_distinguishes_checks_from_reactions(self):
+        st = mafia_engine.new_state(4041)
+        st["phase"] = "day_speech"
+        st, _ = mafia_engine.step_day_speech(st, [
+            {"seat": "B", "speech": "昨晚验F是狼，先出F。", "suspect": "F"},
+            {"seat": "C", "speech": "B这预言家我不太信，等会再说。", "suspect": "B"},
+            {"seat": "D", "speech": "我先听听大家的。"},
+        ])
+        st.update(day=2, phase="day_speech")
+        st["log"].append(dict(st["log"][-1], day=2, seat="F", target="D", text="D昨天在跟风。"))
+        prompt = mafia_ai._build_user_prompt(st, "D", "day_speech", {})
+        self.assertIn("昨晚验F是狼", prompt)
+        self.assertIn("我先听听大家的", prompt)
+        self.assertIn("C疑B", prompt)
+        self.assertNotIn("等会再说", prompt)
+        self.assertNotIn("我先听听大家的", mafia_ai._build_user_prompt(st, "A", "day_vote", {}))
+
+    def test_runoff_callback_only_uses_actual_public_ballots(self):
+        st = mafia_engine.new_state(4041)
+        st.update(day=2, phase="day_speech")
+        st["log"].extend(dict(day=1, turn=i, type="vote", seat="C", target=dst, secret=i == 2)
+                         for i, dst in enumerate("ABD", 1))
+        self.assertEqual(mafia_ai._vote_switch(st), ("C", "A", "D"))
+        self.assertIn("从A改投D", mafia_ai._speech_cue(st, "F"))
+        st["log"][-1]["secret"] = True
+        self.assertIsNone(mafia_ai._vote_switch(st))
+
+    def test_long_room_claim_and_weighted_ballots_survive_compression(self):
+        st = mafia_engine.new_state(23, mafia_engine.default_seats(12))
+        st["phase"] = "day_speech"
+        text = "我是预言家。" + "我想听你怎么解释。" * 10 + "昨晚验F是狼。"
+        st, _ = mafia_engine.step_day_speech(st, [{"seat":"G", "speech":text, "suspect":"F"}])
+        st["log"].extend(dict(day=1, turn=2, type="vote", seat=s, target="F", weight=1.5 if s == "E" else None)
+                         for s in "ABCDE")
+        st["log"].append(dict(day=1, turn=4, type="vote", seat="A", target="K"))
+        st.update(day=2, phase="night")
+        prompt = mafia_ai._build_user_prompt(st, "J", "night", {})
+        self.assertIn("我是预言家", prompt)
+        self.assertIn("昨晚验F是狼", prompt)
+        self.assertIn("票ABCD>F E>F×1.5\n票A>K", prompt)
+        self.assertEqual(st["log"][1]["text"], text)
+
+    def test_local_wolf_cannot_invent_a_second_first_night_check(self):
+        st = mafia_engine.new_state(23, mafia_engine.default_seats(12))
+        first = mafia_engine.alive_seats(st, role="wolf")[0]
+        st["phase"] = "day_speech"
+        st["election"] = [first, "L"]
+        claim = mafia_ai.choose_heuristic(st, first, "day_speech")
+        st, _ = mafia_engine.step_day_speech(st, [dict(claim, seat=first)])
+        del st["election"]
+        st["phase"] = "day_speech"
+        reply = mafia_ai.choose_heuristic(st, first, "day_speech")
+        cover = claim["speech"].split("金水")[0][-1]
+        self.assertIn(cover + "金水", reply["speech"])
+        self.assertNotEqual(reply["suspect"], cover)
+
     def test_pause_speech_does_not_repeat_completed_calls(self):
         st = mafia_engine.new_state(5)
         st["phase"] = "day_speech"
@@ -264,6 +338,94 @@ class TestMafiaEngine(unittest.TestCase):
             with patch("connections.settings",return_value={"budget":2048,"mode":"on","effort":"low"}):
                 mafia_ai._call_model(st,"A","openai|test","night",{})
         self.assertEqual(seen,[96,112,192,256,96,256,256,512,512,256,2048])
+
+    def test_reasoning_retry_reuses_prompt_and_accounts_for_both_requests(self):
+        st = mafia_engine.new_state(4041)
+        first = {"choices":[{"finish_reason":"length","message":{"content":""}}],
+                 "usage":{"prompt_tokens":109, "completion_tokens":256,
+                          "completion_tokens_details":{"reasoning_tokens":256}}}
+        second = {"choices":[{"finish_reason":"stop","message":{"content":'{"target":"E"}'}}],
+                  "usage":{"prompt_tokens":109, "completion_tokens":12}}
+        key = "openrouter|z-ai/glm-5.3-flash"
+        with patch("connections.call",side_effect=[first,second]) as call, patch("connections.token_for",return_value=""):
+            move, rec = mafia_ai._call_model(st,"D",key,"night",{})
+        bodies = [c.args[2] for c in call.call_args_list]
+        self.assertEqual([b["max_tokens"] for b in bodies],[256,512])
+        self.assertTrue(all(b["reasoning"] == {"effort":"low"} and "enable_thinking" not in b for b in bodies))
+        self.assertEqual(bodies[0]["messages"],bodies[1]["messages"])
+        self.assertEqual(move["target"],"E")
+        self.assertFalse(rec["failed"])
+        self.assertEqual(rec["attempts"][0]["usage"]["reasoning"],256)
+        self.assertEqual(rec["usage"]["output"],12)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"ORBIT_MAFIA_DB":str(Path(tmp)/"mafia.db")}):
+            from games.mafia.runner import MafiaManager
+            mgr = MafiaManager()
+            try:
+                mid = mgr.create(4041,dict.fromkeys(st["seats"],key))
+                mgr._record_calls(mid,1,[rec])
+                self.assertEqual(mgr.db.execute("SELECT COUNT(*),SUM(input_tokens),SUM(output_tokens) FROM calls WHERE match_id=?", (mid,)).fetchone(),(2,218,268))
+            finally:
+                mgr.db.close()
+
+    def test_openrouter_required_reasoning_uses_low_without_first_failing(self):
+        api = mafia_ai.connections
+        state = mafia_engine.new_state(4041)
+        reply = {"choices":[{"finish_reason":"stop","message":{"content":'{"target":"E"}'}}]}
+        for model, effort in (("glm-5.3-flash","low"), ("glm-5.4","low"), ("glm-5.2","high")):
+            key = "openrouter|z-ai/" + model
+            with self.subTest(model=model), patch.object(api,"call",return_value=reply) as send, \
+                    patch.object(api,"token_for",return_value=""), patch.object(api,"settings",return_value=api.options()):
+                move, record = mafia_ai._call_model(state,"D",key,"night",{})
+                send.assert_called_once()
+                body = send.call_args.args[2]
+                self.assertEqual(body["reasoning"],{"effort":effort})
+                self.assertEqual(body["max_tokens"],256)
+                self.assertNotIn("reasoning_effort",body)
+                self.assertFalse(record["failed"])
+                self.assertEqual(move["target"],"E")
+
+    def test_only_explicit_mandatory_reasoning_error_permits_one_compatibility_retry(self):
+        api = mafia_ai.connections
+        state = mafia_engine.new_state(4041)
+        key = "openrouter|z-ai/glm-5.2"
+        mandatory = api.PlatformError("http","Reasoning is mandatory for this endpoint and cannot be disabled.",400)
+        reply = {"choices":[{"finish_reason":"stop","message":{"content":'{"target":"E"}'}}]}
+        with patch.object(api,"token_for",return_value=""), patch.object(api,"settings",return_value=api.options({"mode":"off"})):
+            with patch.object(api,"call",side_effect=[mandatory,reply]) as send:
+                move, record = mafia_ai._call_model(state,"D",key,"night",{})
+                first, second = [call.args[2] for call in send.call_args_list]
+                self.assertEqual(first["reasoning"],{"effort":"none"})
+                self.assertEqual(second,dict(first,reasoning={"effort":"low"}))
+                self.assertFalse(record["failed"])
+                self.assertEqual(move["target"],"E")
+            for status,kind in ((400,"parameters"),(401,"access"),(402,"credits"),(429,"rate")):
+                with self.subTest(status=status), patch.object(api,"call",side_effect=api.PlatformError("http","private",status)) as send:
+                    _, record = mafia_ai._call_model(state,"D",key,"night",{})
+                    send.assert_called_once()
+                    self.assertEqual(record["failure_kind"],kind)
+            with patch.object(api,"call",side_effect=mandatory) as send:
+                _, record = mafia_ai._call_model(state,"D",key,"night",{})
+                self.assertEqual(send.call_count,2)
+                self.assertEqual(record["failure_kind"],"reasoning")
+
+    def test_no_retry_on_invalid_content_moderation_or_cancelled_room(self):
+        st = mafia_engine.new_state(4041)
+        for finish, content, active, count in [
+            ("stop","{}",True,1), ("content_filter","",True,1),
+            ("length",'{"targ',False,1), ("length",'{"targ',True,2),
+            ("max_tokens",'{"target":"E"}',True,1),
+        ]:
+            with self.subTest(finish=finish,content=content,active=active):
+                reply = {"choices":[{"finish_reason":finish,"message":{"content":content}}]}
+                with patch("connections.call",return_value=reply) as call, patch("connections.token_for",return_value=""):
+                    mafia_ai._call_model(st,"D","openai|test","night",{},can_retry=lambda:active)
+                self.assertEqual(call.call_count,count)
+        with patch("connections.settings",return_value={"budget":256,"mode":"on","effort":"low"}), \
+                patch("connections.token_for",return_value=""), \
+                patch("connections.call",return_value={"choices":[{"finish_reason":"length","message":{}}]}) as call:
+            _,rec = mafia_ai._call_model(st,"D","openai|test","night",{})
+        self.assertEqual(call.call_count,1)
+        self.assertEqual(rec["failure_kind"],"limit")
 
     def test_final_speaker_vote_is_independent_and_private(self):
         st = mafia_engine.new_state(4041)

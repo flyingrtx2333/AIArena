@@ -1,13 +1,14 @@
 import { tablePosition } from '../../shared/seat-cues.js'
+import { stagePhase } from './actions.js'
 
 // Both the live callout and the individual lines of a replay count as discussion.
 // Only the step currently visible on the table may trigger a private cue.
-export function scene({ match, turn, state, speech, action }, playing, speed) {
-  const phase = speech ? 'day_speech' : state.phase
+export function scene({ match, turn, state, speech, action, slow }, playing, speed) {
+  const phase = stagePhase(state,speech,action)
   const night = phase === 'night', pk = !!state.pk?.length
   const music = night ? 'moon' : pk || phase === 'day_vote' ? 'verdict' : 'council'
   return {
-    id:match.id, turn, phase, pk, state, speech, playing, speed, action,
+    id:match.id, turn, phase, pk, state, speech, playing, speed, action, slow,
     music, ambience:night ? 'wind' : 'hearth',
   }
 }
@@ -22,24 +23,29 @@ export function accents(old, now) {
     const { kind, hit, sources, targets } = now.action
     const i = state.seats.indexOf((hit ? targets : sources)[0])
     const pan = i < 0 ? 0 : tablePosition(i,state.seats.length).x * .58
+    if (now.action.individual) {
+      if (hit) add('paper',.38,0,1.1,pan)
+      return sounds
+    }
     if (!hit) {
       if (kind === 'vote') add('deal',.72)
       else if (kind === 'wolf' || kind === 'poison') add('pulse',.65,0,.93,pan)
+      else if (kind === 'dusk') add('swipe',.34,0,.72)
       else if (kind !== 'dawn') add('swipe',.42,0,1.2,pan)
     } else {
       const [clip, level, rate] = {
-        wolf:['swipe',1,.72], seer:['bell',.64,1.52], heal:['bell',.61,1.95],
-        poison:['knell',.63,1.21], hold:['paper',.36,.84], hunter:['rifle',.94,1], vote:['gavel',.88,.94],
-        dawn:[targets.length ? 'knell':'bell',.88,1],
+        whisper:['paper',.28,.92], wolf:['swipe',1,.72], seer:['bell',.64,1.52], heal:['bell',.61,1.95],
+        poison:['knell',.63,1.21], hold:['paper',.36,.84], hunter:['rifle',.94,1],
+        vote:[now.action.election || now.action.fool ? 'bell' : 'gavel',.88,.94],
+        announce:[targets.length ? 'knell':'bell',.88,1],
+        dawn:[targets.length ? 'knell':'bell',.88,1], dusk:['howl',.62,.94],
       }[kind]
-      add(clip,level,0,rate,pan)
+      add(clip,level,0,now.slow ? rate*.88 : rate,pan)
+      if (now.slow) add('pulse',.29,.16,.76,pan)
     }
     return sounds
   }
-  if (!old?.playing || old.id !== now.id) {
-    if (now.playing && !turn && phase === 'night') add('howl', .68)
-    return sounds
-  }
+  if (!old?.playing || old.id !== now.id) return sounds
   const advanced = turn === old.turn + 1
   if (!advanced && turn !== old.turn) return sounds
   if (advanced) {
@@ -61,7 +67,7 @@ export function accents(old, now) {
       const at = old.action ? .1 : has('hunter') ? .98 : .56
       if (state.winner_team === 'draw') add('bell', .86, at, .8)
       else add(state.winner_team === 'wolf' ? 'wolf' : 'good', 1.04, at, 1, 0, 'music')
-    } else if (phase === 'night' && !fast) {
+    } else if (phase === 'night' && !fast && old.action?.kind !== 'dusk') {
       add('howl', .58, .66 / Math.max(1,speed), state.day % 2 ? 1 : .9, .28)
     }
   }
@@ -125,7 +131,7 @@ export function councilSound(icon) {
   }
   function mix() {
     for (const [name,node] of Object.entries(bus)) {
-      const duck = name === 'music' && current?.speech ? .8 : 1
+      const duck = name === 'music' ? current?.slow ? .52 : current?.speech ? .8 : 1 : 1
       gain(node.gain, audible() ? prefs[name] * .01 * duck : 0,.12)
     }
   }
@@ -239,7 +245,7 @@ export function councilSound(icon) {
     change()
   }
   function unlock(e) {
-    if (playing() || e.target.closest('#btn-play,#btn-start-match,#btn-step,#btn-sound')) enable(true)
+    if (playing() || e.target.closest('#btn-play,#btn-start-match,#btn-step,#btn-sound,#room-go,#room-continue')) enable(true)
   }
   document.addEventListener('click',e => {
     if (!mixer.contains(e.target) && !button.contains(e.target)) open(false)
@@ -281,7 +287,7 @@ export function councilSound(icon) {
     if (playing()) enable(false)
     if (!ctx) return
     if (old?.playing !== running || reset) paint()
-    if (!!old?.speech !== !!view.speech) mix()
+    if (!!old?.speech !== !!view.speech || old?.slow !== current.slow) mix()
     beds()
     if (!audible() || mode === 'seek' || ctx.state !== 'running') return
     if (!running && !(old?.playing && current.state.result)) return

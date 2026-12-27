@@ -96,13 +96,24 @@ function actionShot(v, rows) {
 }
 
 function speechShot(v,rows,manual) {
-  const {seat,suspect,text} = v.speech
+  const {seat,suspect,text,reply_to,challenge,mood} = v.speech
   const {state,match:{names}} = v
   const last = rows.findLastIndex(r => r.type === 'speech' && r.seat === seat)
   const prior = rows.slice(0,last)
   const previous = prior.findLast(r => r.type === 'speech' && r.day === state.day)
+  const source = reply_to && prior.findLast(r => r.type === 'speech' && r.seat === reply_to && r.day === state.day)
+  if (v.speech.autonomous) {
+    const topic = v.speech.interrupt ? '主动插话' : v.speech.resume ? '继续发言' : '现场发言'
+    if (!manual && !source && !v.speech.interrupt && !v.speech.resume) return
+    const target = reply_to || suspect
+    return {seat,kind:'speech',topic, title:target ? '对 ' + names[target] + ' 说' : names[seat],
+      quote:text,source:'发言原话',fact:source ? [names[reply_to],source.text] : null,
+      counter:target,duel:!!source}
+  }
+  if (source) return {seat,kind:'speech',topic:'当面对质 · ' + challenge,title:'回应 ' + names[reply_to],
+    quote:text,source:'现场回应',fact:[names[reply_to],source.text],counter:reply_to,duel:true}
   const answer = previous?.target === seat
-  const claim = /我是预言家|我跳预言家|查杀|我是女巫|我昨夜验|我是猎人|我验了/.test(text)
+  const claim = /我是预言家|我跳预言家|查杀|我是女巫|我昨[夜晚]验|我是猎人|我验了/.test(text)
   const campaign = !!state.election
   if (!manual && !answer && !claim && !state.pk?.length && !campaign && state.sheriff !== seat) return
   const topic = state.pk?.length ? '平票辩护' : campaign ? '竞选发言' : answer ? '回应质疑'
@@ -111,7 +122,9 @@ function speechShot(v,rows,manual) {
   const title = answer ? '回应 ' + names[previous.seat] : suspect ? '质疑 ' + names[suspect] : topic
   const fact = answer && suspect && previous.seat !== suspect ? ['本轮怀疑',names[suspect]]
     : evidence(prior,seat,suspect,names)
-  return {seat,kind:'speech',topic:title === topic ? '议会现场' : topic,title,quote:text,source:'发言原话',fact}
+  const counter = answer ? previous.seat : claim && suspect ? suspect : ''
+  return {seat,kind:'speech',topic:title === topic ? '议会现场' : topic,title,quote:text,
+    source:mood ? '发言原话 · ' + mood : '发言原话',fact,counter}
 }
 
 function manualShot(v,rows,seat,row) {

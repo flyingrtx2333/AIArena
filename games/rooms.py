@@ -1,6 +1,7 @@
 """Private multiplayer control plane. Game adapters never handle credentials or room policy."""
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -106,11 +107,23 @@ def _lobby(room):
     _unready(room)
 
 
+def _enable_council(room, state):
+    if not room.get("models") or state.get("_agency") or state.get("duel") or state["result"]:
+        return
+    council.forum.enable(state, _desk(room))
+    if state.get("_agency"):
+        state["_agency"]["humans"] = list(room["members"])
+
+
 def _settle(room):
     """Resolve complete simultaneous decisions atomically. Never fill in a missing human."""
     game = GAMES[room["game"]]
     while room["phase"] == "playing" and not _tasks(room):
         state = game.resolve(room["state"], room["answers"])
+        # Upgrade existing tables only at a decision boundary, so partially
+        # submitted legacy actions are always settled with their original rules.
+        if game is council:
+            _enable_council(room, state)
         room.update(state=state, answers={}, ticket=_new_ticket())
         if state["result"]:
             room["phase"] = "finished"
@@ -163,6 +176,11 @@ def _view(room, seat, seen=None, *, avatars_for=None):
         "owner": seat == _seat(room, "owner"),
         "paused": room["paused"],
     }
+    if game is council:
+        data["lineup"] = room.get("lineup") or council.lineup(len(seats))
+        if data["owner"] and room["paused"] and room["phase"] == "playing":
+            data.update(ticket=room["ticket"], options=_models(room), models=models,
+                        canManageModels=room.get("creator", "owner") == "owner")
     if data["owner"] and room["paused"] and room.get("pause_reason"):
         data["pause_reason"] = room["pause_reason"]
     if room.get("replay_id"):
@@ -247,6 +265,8 @@ class Rooms:
             # Recovery is explicit. Restarting the process must not retry a paid call.
             for room in self._all():
                 if room["phase"] == "playing":
+                    if room["game"] == "mafia" and not room["paused"]:
+                        room["pause_reason"] = "服务已重启，进度已保留。"
                     room["paused"] = True
                     self.db.execute(
                         "UPDATE rooms SET data=? WHERE id=?",
@@ -294,13 +314,49 @@ class Rooms:
         model = models[task[0]]
         game = GAMES[room["game"]]
         if model not in _models(room):
+            if game is council:
+                raise _RoomPause(council.pause_reason("disabled"))
             if game is junqi:
                 raise _RoomPause(junqi.pause_reason(room["state"], task[0], "disabled"))
             raise ValueError("模型已停用")
+        if game is council and model != "local":
+            def still_current():
+                with self.lock:
+                    current = self._load(room["id"])
+                    return bool(current and not current["paused"] and current["ticket"] == room["ticket"])
+            options["can_retry"] = still_current
         answer, row = game.bot(room["state"], task, models, **options)
         if row and model != "local" and self.meter:
+            for previous in row.get("attempts", ()):
+                self.meter(room["game"], model, previous)
             self.meter(room["game"], model, row)
         return answer, row
+
+    def _council_batch(self, room, jobs, models):
+        """A single sealed round. Only the writer holding the room ticket commits."""
+        bots = {k:t for k,t in jobs.items() if t[0] in models}
+        started = time.monotonic()
+        with ThreadPoolExecutor(max_workers=len(bots)) as pool:
+            replies = {k: pool.submit(self._bot, room, task, models) for k,task in bots.items()}
+        if any(t[1] in council.paced for t in bots.values()):
+            time.sleep(max(0, self.pace - (time.monotonic() - started)))
+        with self.lock:
+            latest = self._load(room["id"])
+            if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
+                return
+            for slot, future in replies.items():
+                try:
+                    answer, row = future.result()
+                    if row and row.get("failed"):
+                        raise _RoomPause(council.pause_reason(
+                            row.get("failure_kind"), retried=bool(row.get("attempts"))
+                        ))
+                    latest["answers"][slot] = answer
+                except _RoomPause as exc:
+                    latest.update(paused=True, pause_reason=str(exc))
+            if not latest["paused"]:
+                _settle(latest)
+            self._save(latest)
 
     def _run(self, rid):
         """One writer per table. Polls and player submissions never wait for model I/O."""
@@ -325,6 +381,9 @@ class Rooms:
                     models = _desk(room)
                     game = GAMES[room["game"]]
                     model = models[task[0]]
+                if game is council and room["state"].get("_agency"):
+                    self._council_batch(room, jobs, models)
+                    continue
                 then = time.monotonic()
                 answer, row = self._bot(room, task, models)
                 if game is junqi and row and row.get("failure_kind") in junqi.retryable:
@@ -340,6 +399,10 @@ class Rooms:
                     answer, row = self._bot(room, task, models, correction=True)
                 assisted = False
                 if row and model != "local" and row.get("failed"):
+                    if game is council:
+                        raise _RoomPause(council.pause_reason(
+                            row.get("failure_kind"), retried=bool(row.get("attempts"))
+                        ))
                     if game is not junqi or not row.get("failure_kind"):
                         raise ValueError("模型未返回合法行动")
                     reason = junqi.pause_reason(
@@ -534,6 +597,7 @@ class Rooms:
                     view = _view(room, seat, avatars_for=avatars_for)
                     return {
                         "invited": True,
+                        **({"lineup": view["lineup"]} if "lineup" in view else {}),
                         "nickname": member["name"] if member else "",
                         "game": room["game"],
                         "title": game.title,
@@ -584,6 +648,17 @@ class Rooms:
             elif action == "resume" and room["paused"]:
                 room["paused"] = False
                 room.pop("pause_reason", None)
+            elif action == "model" and room["game"] == "mafia" and room["paused"] and room["phase"] == "playing":
+                target, model = body.get("seat"), body.get("model")
+                if body.get("ticket") != room["ticket"]:
+                    raise ValueError("对局已变化，请重新选择")
+                if (not isinstance(target, str) or target not in _desk(room)
+                        or not isinstance(model, str) or model not in _models(room) or body.get("all")):
+                    raise ValueError("请选择一个 AI 座位和可用模型")
+                # Keep all sealed decisions, roles and human seats intact.
+                room["models"][target] = model
+                room["ticket"] = _new_ticket()
+                room["pause_reason"] = "已更换模型，恢复后从暂停处继续。"
             elif room["phase"] == "lobby":
                 if body.get("ticket") != room["ticket"]:
                     raise ValueError("座位已变化，请确认最新房间")
@@ -625,8 +700,18 @@ class Rooms:
             seats = string.ascii_uppercase[:size]
             if (members.keys() | room.get("invites", {}).keys()) - set(seats):
                 raise ValueError("请先换座、移出玩家或取消对应座位的邀请")
+            if size != len(room["models"]):
+                room.pop("lineup", None)
             room["models"] = {s: room["models"].get(s, "local") for s in seats}
             _unready(room)
+        elif action == "lineup" and room["game"] == "mafia" and seat == host:
+            if not isinstance(body.get("lineup"), dict):
+                raise ValueError("阵容配置无效")
+            size = len(room["models"])
+            config = council.lineup(size, body["lineup"])
+            if config != room.get("lineup", council.lineup(size)):
+                room["lineup"] = config
+                _unready(room)
         elif action == "swap" and seat == host:
             if not isinstance(target, str) or target not in _desk(room):
                 raise ValueError("只能与 AI 换座")
@@ -669,11 +754,15 @@ class Rooms:
                 raise ValueError("请等好友准备好")
             if not set(_desk(room).values()) <= _models(room).keys():
                 raise ValueError("有模型已停用，请重新选择")
+            game = GAMES[room["game"]]
+            settings = {"lineup": room["lineup"]} if game is council and "lineup" in room else {}
             room.update(
                 phase="playing",
                 invite="",
-                state=GAMES[room["game"]].begin(list(room["models"])),
+                state=game.begin(list(room["models"]), **settings),
             )
+            if game is council:
+                _enable_council(room, room["state"])
             _settle(room)
         else:
             raise ValueError("无效的房间操作")

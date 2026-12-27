@@ -231,7 +231,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   document.body.appendChild(root)
 
   const unit = game === 'mafia' ? '阶段' : '回合'
-  const failure = game === 'tank' || game === 'tetris' ? '失败' : '失败 / 降级'
+  const failure = ['tank','tetris','mafia'].includes(game) ? '失败' : '失败 / 降级'
   let ctx = { match:null, matches:[], calls:[], models:{} }
   let scope = 'current', tab = 'models', metric, filter, expanded
   let prices = false, details = false, limit = 40

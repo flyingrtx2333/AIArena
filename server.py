@@ -397,7 +397,7 @@ def viewer_calls(rows, role):
         public_fields = {
             "seq", "match_id", "turn", "seat", "phase", "model", "seconds",
             "stamp", "input", "output", "cached", "created", "input_tokens",
-            "output_tokens", "reasoning_tokens", "cached_tokens", "billing",
+            "output_tokens", "reasoning_tokens", "cached_tokens", "billing", "retried",
         }
         rows = [
             {k: v for k, v in row.items() if k in public_fields}

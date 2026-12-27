@@ -1,0 +1,172 @@
+"""Turn-taking for model tables. Selection depends on seats and bids only."""
+from games.mafia import ai, engine as e, player
+
+
+def enable(state, models):
+    if any("|" in key for key in models.values()):
+        state.setdefault("_agency", {"minds": {}, "history": {}})
+        state["autonomous"] = True
+
+
+def floor(state):
+    """A protected base floor plus a finite, rotating extra floor per discussion."""
+    current = state["_agency"].get("floor")
+    if current is not None:
+        return current
+    order = list(ai.speech_order(state))
+    return {"base": order, "queue": [], "remaining": len(order), "used": {}, "audience": order.copy()}
+
+
+def next_speaker(state):
+    f = floor(state)
+    if f["remaining"] and f["queue"]:
+        return f["queue"][0]
+    return (f["base"][0], "base") if f["base"] else ("", "")
+
+
+def pending(state, answers):
+    brain = state["_agency"]
+    if brain.get("hear"):
+        event = state["log"][-1]
+        f = floor(state) if state["phase"] == "day_speech" else None
+        tasks = {}
+        for s in e.alive_seats(state):
+            if (event["type"] == "speech" and s == event["seat"]) or s in answers:
+                continue
+            direct = s in (event.get("target"), event.get("reply_to"), event.get("look_at"))
+            listen = brain["minds"].get(s, {}).get("listen", "all")
+            if event["type"] == "speech" and (listen == "turn" or (listen == "direct" and not direct)):
+                continue
+            can_bid = bool(f and f["remaining"] and s in f["audience"])
+            if s in brain.get("humans", []) and not can_bid:
+                continue
+            tasks[s] = (s, "listen", {"can_bid": can_bid})
+        return tasks
+    if state["phase"] == "day_speech":
+        seat, kind = next_speaker(state)
+        return {} if seat in answers else {seat: (seat, "day_speech", {"floor": kind})}
+    if state["phase"] == "night":
+        pack = ai.wolf_order(state)
+        if len(pack) > 1 and not brain.get("agreed"):
+            current = brain.get("round", 1)
+            return {s: (s, "whisper", {"round": current, "captain": pack[-1]})
+                    for s in pack if s not in answers}
+    return None
+
+
+def _finish_floor(state):
+    if not next_speaker(state)[0]:
+        state["_agency"].pop("floor", None)
+        state["phase"] = "day_vote"
+
+
+def _hear(state, answers):
+    brain = state["_agency"]
+    brain.pop("hear")
+    event = state["log"][-1]
+    reactions = {}
+    for seat in state["seats"]:
+        if seat not in answers:
+            continue
+        move = answers[seat]
+        player.remember(state, seat, move, "listen")
+        face = player.acting(move, state["seats"])
+        if face:
+            reactions[seat] = face
+    if reactions:
+        event["reactions"] = reactions
+        if event["type"] == "speech":
+            state["last_speeches"][-1]["reactions"] = reactions
+    if state["phase"] != "day_speech":
+        return
+    f = brain["floor"] = floor(state)
+    # A later observation supersedes an earlier bid. A reserved continuation
+    # always gets a chance to revise or pass when the player regains the floor.
+    queue = [q for q in f["queue"] if q[1] == "resume" or q[0] not in answers
+             or answers[q[0]].get("request")]
+    queued = {s for s, _ in queue}
+    order = f["audience"]
+    pivot = order.index(event["seat"]) + 1 if event["seat"] in order else state["day"] % len(order)
+    for s in order[pivot:] + order[:pivot]:
+        if s not in queued and answers.get(s, {}).get("request") and f["remaining"]:
+            queue.append([s, "interrupt"])
+    # Rotate among equal bids, prefer players with fewer previous extra turns.
+    f["queue"] = sorted(queue, key=lambda q: (f["used"].get(q[0], 0), q[1] == "resume"))
+    _finish_floor(state)
+
+
+def _speak(state, answers):
+    brain = state["_agency"]
+    f = brain["floor"] = floor(state)
+    s, kind = next_speaker(state)
+    move = answers[s]
+    player.remember(state, s, move, "day_speech")
+    if kind == "base":
+        f["base"].pop(0)
+    else:
+        f["queue"].pop(0)
+        f["remaining"] -= 1
+        f["used"][s] = f["used"].get(s, 0) + 1
+    state["turn"] += 1
+    state["last_votes"] = {}
+    state["last_speeches"] = []
+    state.pop("remaining_speakers", None)
+    state.pop("duel", None)
+    text = move.get("speech", "")
+    tags = dict(autonomous=True, **player.acting(move, state["seats"]))
+    if kind != "base":
+        tags[kind] = True
+    if move.get("reply_to"):
+        tags.update(reply_to=move["reply_to"])
+    if not text:
+        e._append_log(state, "pass", "放弃发言", seat=s)
+        state["log"][-1].update(tags)
+        _finish_floor(state)
+        return
+    target = move.get("suspect", "")
+    e._append_log(state, "speech", text, seat=s, target=target)
+    state["log"][-1].update(tags, defense=bool(state["pk"]), campaign=bool(state.get("election")))
+    state["last_speeches"] = [dict(seat=s, text=text, suspect=target, **tags)]
+    if move.get("more") and f["remaining"]:
+        f["queue"].append([s, "resume"])
+    brain["hear"] = True
+
+
+def handle(state, answers):
+    """Intermediate decisions (private chats, listeners) share their parent turn."""
+    brain = state["_agency"]
+    if state.get("lost"):
+        return False
+    if brain.get("hear"):
+        _hear(state, answers)
+        return True
+    if state["phase"] == "day_speech":
+        _speak(state, answers)
+        return True
+    if state["phase"] != "night" or brain.get("agreed") or len(ai.wolf_order(state)) < 2:
+        return False
+    current = brain.get("round", 1)
+    for s in ai.wolf_order(state):
+        move = answers[s]
+        player.remember(state, s, move, "whisper")
+        if move.get("speech"):
+            e._append_log(state, "whisper", move["speech"], seat=s, secret=True)
+            state["log"][-1].update(turn=state["turn"] + 1, round=current)
+    if current < 3 and any(a.get("more") for a in answers.values()):
+        brain["round"] = current + 1
+    else:
+        brain["agreed"] = True
+    return True
+
+
+def after_rules(state, previous):
+    brain = state["_agency"]
+    brain.pop("agreed", None)
+    brain.pop("round", None)
+    if state["result"]:
+        return
+    # Batch public settlement events. No listening across the hidden first
+    # night of an election. A ballot itself remains fully simultaneous.
+    if previous in ("night", "dawn", "day_vote") and not state.get("pending_dawn"):
+        if state["log"][-1]["type"] in ("death", "system", "hunter", "fool", "badge", "sheriff", "farewell"):
+            brain["hear"] = True

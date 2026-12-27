@@ -131,6 +131,74 @@ def settings(p, model):
     return options(profiles.get(p, {}).get("options", {}).get(model))
 
 
+# Capabilities for installed routes before the first catalog refresh. A refresh
+# can teach us about new routes without another network call during a match.
+_ROUTER_DEFAULTS = {
+    "z-ai/glm-5.3-flash": (True, ("low", "high", "max")),
+    "z-ai/glm-5.3": (True, ("low", "high", "max")),
+    "z-ai/glm-5.4": (True, ("low", "high", "max")),
+    "z-ai/glm-5.2": (False, ("high", "xhigh")),
+    "tencent/hy4.1-flash": (False, ("high",)),
+    "deepseek/deepseek-v4.1-flash": (False, ("low", "high", "max")),
+    "nvidia/nemotron-3.5-super-vl": (False, ()),
+}
+_router_models = {}
+_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+
+def _router_capabilities(model):
+    if model in _router_models:
+        return _router_models[model]
+    model = model.lower().partition(":")[0]
+    if model in _router_models:
+        return _router_models[model]
+    base = re.sub(r"-(?:\d{4}|\d{8})$", "", model)
+    return _ROUTER_DEFAULTS.get(base)
+
+
+def _model_name(p, model):
+    # Router suffixes select routes. Other gateways use a vendor prefix.
+    name = model.partition(":")[0] if p == "openrouter" else model.rpartition(":")[2]
+    return name.lower().split("/")[-1]
+
+
+def reasoning_level(p, model, opts):
+    """Resolve the requested setting once for both API requests and UI badges."""
+    mode, effort = opts["mode"], opts.get("effort", "low")
+    if is_lan(p):
+        return mode  # Local templates support a switch, not effort levels.
+    name = _model_name(p, model)
+    if p == "openrouter":
+        capability = _router_capabilities(model)
+        if capability is not None:
+            mandatory, supported = capability
+            if mode == "off":
+                if not mandatory:
+                    return "off"
+                if supported is None:
+                    return "low"
+                return supported[0] if supported else "on"
+            if supported == ():
+                return "on"
+            if mode == "auto" and supported and effort not in supported:
+                # Never map a nonzero preference to "none".
+                lower = [s for s in supported if _EFFORTS.index(s) <= _EFFORTS.index(effort)]
+                return lower[-1] if lower else supported[0]
+            return effort
+    if mode == "off":
+        if (name.startswith(("gemini-4", "gemini-2.5-pro", "gemini-3-pro"))
+                or p == "flyingrtx" and name.startswith(("glm-5", "glm-4.7", "kimi-k3"))):
+            return "low"
+        return "off"
+    if mode == "on" or p == "deepseek" or name.startswith((
+        "deepseek-v4", "deepseek-r", "deepseek-flash", "glm-5", "glm-4.7",
+        "kimi-k3", "hy4", "nemotron", "qwen3", "qwen4", "o1", "o3", "o4",
+        "gpt-5", "gpt-6", "gemini-2.5", "gemini-3", "gemini-4",
+    )):
+        return effort
+    return "auto"  # Unknown model: keep the provider default, never force off.
+
+
 def _router_strategy(strategy):
     if strategy not in ("price", "throughput", "latency", "auto"):
         raise ValueError("OpenRouter 路由策略无效")
@@ -407,6 +475,16 @@ def catalog(p, key):
         raise ValueError("未获取到模型，请手动填写模型 ID")
     if p == "openrouter":
         router_pricing.sync(data["data"], set(items))
+        for entry in data["data"]:
+            if not isinstance(entry, dict) or entry.get("id") not in items:
+                continue
+            meta = entry.get("reasoning")
+            if not isinstance(meta, dict):
+                continue
+            levels = meta.get("supported_efforts", [])
+            if levels is None or isinstance(levels, list):
+                supported = None if levels is None else tuple(s for s in _EFFORTS if s in levels)
+                _router_models[entry["id"]] = (meta.get("mandatory") is True, supported)
     return items
 
 
@@ -500,52 +578,26 @@ def chat(
         body["parallel_tool_calls"] = True
     limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
     body[limit_key] = limit
-    if p == "openrouter":
-        body["provider"] = _router_policy(model, router_preview)
     mode = opts["mode"]
-    name = model.lower().split(":")[-1].split("/")[-1]
+    name = _model_name(p, model)
     dash = p.startswith("bailian") or model.startswith("dashscope:")
     deep = name.startswith("deepseek-v4")
     is_gemini = p == "gemini" or name.startswith("gemini-")
-    gemini_always_think = name.startswith(("gemini-4", "gemini-2.5-pro", "gemini-3-pro"))
-    always_think_low = (is_gemini and gemini_always_think) or (
-        p == "flyingrtx" and name.startswith(("glm-5", "glm-4.7", "kimi-k3"))
-    )
-    auto_reason = deep or name.startswith(
-        (
-            "deepseek-r",
-            "glm-5",
-            "glm-4.7",
-            "kimi-k3",
-            "hy4",
-            "nemotron",
-            "qwen3",
-            "o1",
-            "o3",
-            "o4",
-            "gpt-5",
-            "gemini-2.5",
-            "gemini-3",
-            "gemini-4",
-        )
-    )
+    level = reasoning_level(p, model, opts)
     if is_lan(p):
         if not tools and preference and preference.get("grammar"):
             body["grammar"] = preference["grammar"]
-        body["chat_template_kwargs"] = {"enable_thinking": mode == "on"}
+        if level != "auto":
+            body["chat_template_kwargs"] = {"enable_thinking": level == "on"}
         body["max_tokens"] = min(limit, 4096)
-    elif p == "openai" and name == "gpt-6-luna" and tools and mode == "auto":
-        # Luna Chat Completions rejects function tools with its default effort.
-        # Set this explicitly so the generic HTTP 400 retry never drops orders.
-        body["reasoning_effort"] = "none"
-    elif mode == "off":
-        if p == "openrouter" and (deep or name.startswith("hy4")):
-            # Gateways may ignore enable_thinking and spend the entire reply on reasoning.
-            body["reasoning"] = {"effort": "none"}
-        elif always_think_low:
-            body["reasoning_effort"] = "low"
-            body[limit_key] = max(limit, min(opts["budget"], 1024))
-        elif p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
+    elif p == "openrouter":
+        body["provider"] = _router_policy(model, router_preview)
+        if level == "on":
+            body["reasoning"] = {"enabled": True}
+        elif level != "auto":
+            body["reasoning"] = {"effort": "none" if level == "off" else level}
+    elif level == "off":
+        if p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
             body["reasoning_effort"] = "none"
         elif dash:
             body["enable_thinking"] = False
@@ -553,32 +605,19 @@ def chat(
             body["thinking"] = {"type": "disabled"}
         else:
             body["enable_thinking"] = False
-    elif (
-        mode == "auto" and p == "openrouter" and deep
-        and preference and preference.get("native_reasoning")
-    ):
-        body["reasoning"] = {"effort": opts["effort"]}
-    elif mode == "on" or (
-        mode == "auto" and (
-            auto_reason or (preference and preference.get("native_reasoning")
-                            and name.startswith(("gpt-6", "qwen4")))
-        )
-    ):
-        if mode == "on" and p not in ("flyingrtx", "gemini"):
-            if deep or p == "deepseek":
-                if dash:
-                    body["enable_thinking"] = True
-                else:
-                    body["thinking"] = {"type": "enabled"}
-            elif p != "openai" and not name.startswith(("gpt-", "o1", "o3", "o4")):
+    elif level != "auto":
+        if mode == "off":
+            # This route requires reasoning, even when the user disables it.
+            body[limit_key] = max(limit, min(opts["budget"], 1024))
+        if p not in ("flyingrtx", "gemini", "openai"):
+            if dash:
                 body["enable_thinking"] = True
-        body["reasoning_effort"] = opts["effort"]
-    elif (
-        dash
-        and p != "flyingrtx"
-        and name.startswith(("qwen3", "qwen-plus", "qwen-flash", "qwen-turbo"))
-    ):
-        body["enable_thinking"] = False
+            elif deep or p == "deepseek":
+                body["thinking"] = {"type": "enabled"}
+            elif mode == "on" and not name.startswith(("gpt-", "o1", "o3", "o4")):
+                body["enable_thinking"] = True
+        body["reasoning_effort"] = level
+
     def send(payload):
         if publish:
             payload = dict(
@@ -602,11 +641,19 @@ def chat(
                 )
             )
         )
-        if exc.status == 503 and not flyingrtx_none_rejected:
+        if (p == "openrouter" and exc.status == 400
+                and body.get("reasoning") == {"effort": "none"}
+                and "reasoning is mandatory" in str(exc).lower()):
+            # A new model or route can start requiring reasoning. Retry only
+            # this explicit parameter rejection, preserving the original cap.
+            data = send(dict(body, reasoning={"effort": "low"}))
+        elif exc.status == 503 and not flyingrtx_none_rejected:
             time.sleep(1.5)
             data = send(body)
         else:
-            strip_effort = mode == "auto" and "reasoning_effort" in body
+            # A schema rejection must not also remove a supported effort.
+            strip_effort = (mode == "auto" and "reasoning_effort" in body
+                            and (not (tools or response_format) or "reasoning" in str(exc).lower()))
             if flyingrtx_none_rejected or (
                 exc.status == 400 and (tools or response_format or strip_effort or retry_none)
             ):

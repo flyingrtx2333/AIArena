@@ -29,8 +29,19 @@ class Table(unittest.TestCase):
         self.host = request()
         self.guest = request()
         self.api = rooms.Rooms(self.path, pace=0)
-        self.addCleanup(self.api.db.close)
+        self.addCleanup(self.close_rooms, self.api)
         self.rid = None
+
+    def close_rooms(self, api):
+        # A paused view can arrive before the last worker finishes its SQLite write.
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with api.lock:
+                if not api.workers:
+                    api.db.close()
+                    return
+            time.sleep(.01)
+        self.fail("room workers still running during cleanup")
 
     def send(self, actor, action="read", **fields):
         data, cookie = self.api.request(
@@ -54,6 +65,76 @@ class Table(unittest.TestCase):
 
     def start(self):
         return self.send(self.host, "start", ticket=self.send(self.host)["ticket"])
+
+    def test_mafia_lineup_privacy_and_ready(self):
+        room = self.create("mafia", 8)
+        # Inspect the deal before any bot acts or the first night can resolve.
+        self.api.workers.add(self.rid)
+        self.addCleanup(self.api.workers.discard, self.rid)
+        self.assertEqual(room["lineup"], council.lineup(8))
+        default = engine.new_state(1, engine.default_seats(8))
+        self.assertIn("2狼预巫猎3民", council.ai._build_system_prompt(default, "A", {}))
+        invite = self.reserve("B")
+        config = {"wolves": 3, "villagers": 3, "specials": ["hunter", "fool"]}
+        self.send(self.host, "lineup", ticket=self.send(self.host)["ticket"], lineup=config)
+        self.assertEqual(self.send(self.guest, invite=invite)["lineup"], config)
+        player = self.send(self.guest, "join", name="小秋", invite=invite)
+        ready = self.send(self.guest, "ready", ticket=player["ticket"], ready=True)
+        with self.assertRaises(PermissionError):
+            self.send(self.guest, "lineup", ticket=ready["ticket"], lineup=config)
+        with self.assertRaises(ValueError):
+            self.send(self.host, "lineup", ticket=room["ticket"], lineup=config)
+        updated = {"wolves": 3, "villagers": 4, "specials": ["hunter"]}
+        edited = self.send(self.host, "lineup", ticket=ready["ticket"], lineup=updated)
+        self.assertFalse(edited["seats"]["B"]["ready"])
+        with self.assertRaises(ValueError):
+            self.start()
+        self.send(self.guest, "ready", ticket=edited["ticket"], ready=True)
+        self.assertEqual(self.start()["lineup"], updated)
+        view = self.send(self.guest)
+        self.assertEqual(view["lineup"], updated)
+        self.assertNotIn("seed", view["state"])
+        self.assertLessEqual(sum("role" in p for p in view["state"]["players"].values()), 3)
+        state = self.api._load(self.rid)["state"]
+        actual = state["players"]
+        self.assertEqual(engine.public_lineup(p["role"] for p in actual.values()), updated)
+        self.assertIn("3狼猎4民", council.ai._build_system_prompt(state, "A", {}))
+        with self.assertRaises(ValueError):
+            self.send(self.host, "lineup", ticket=edited["ticket"], lineup=config)
+        reset = self.send(self.host, "reset")
+        self.assertEqual(reset["lineup"], updated)
+        smaller = self.send(self.host, "size", size=6, ticket=reset["ticket"])
+        self.assertEqual(smaller["lineup"], council.lineup(6))
+
+    def test_mafia_lineup_limits_and_no_specials(self):
+        lobby = self.create("mafia", 6)
+        self.api.workers.add(self.rid)
+        self.addCleanup(self.api.workers.discard, self.rid)
+        base = lobby["lineup"]
+        for fields in (
+            {"wolves": 0, "villagers": 4}, {"wolves": 3, "villagers": 1},
+            {"wolves": True, "villagers": 3}, {"villagers": 2.0},
+            {"villagers": 0, "specials": list(engine.SPECIALS)},
+            {"specials": ["seer", "seer"]}, {"specials": ["wolf", "seer"]},
+            {"specials": ["witch"]}, {"specials": "巫猎"}, {"seat": "A"},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                self.send(self.host, "lineup", ticket=lobby["ticket"], lineup=base | fields)
+        plain = {"wolves": 2, "villagers": 4, "specials": []}
+        self.send(self.host, "lineup", ticket=lobby["ticket"], lineup=plain)
+        self.assertEqual(self.start()["state"]["win_rule"], "parity")
+        state = self.api._load(self.rid)["state"]
+        self.assertFalse(engine.check_winner(state))
+        self.assertFalse(state["double_save"])
+        self.assertEqual(len(council.pending(state, {})), 1)
+        wolf = engine.alive_seats(state, role="wolf")[0]
+        prompt = council.ai._build_system_prompt(state, wolf, {})
+        self.assertIn("2狼4民", prompt)
+        self.assertNotIn("悍跳", prompt)
+        for seat in engine.alive_seats(state, role="villager")[:2]:
+            state["players"][seat]["alive"] = False
+        self.assertTrue(engine.check_winner(state))
+        self.assertEqual(state["winner_team"], "wolf")
 
     def test_invitation_and_revocation(self):
         owner = self.create()
@@ -161,7 +242,7 @@ class Table(unittest.TestCase):
         self.assertIn("prompt", guest)
         self.assertNotIn("seed", guest["state"])
         self.api = rooms.Rooms(self.path, pace=0)
-        self.addCleanup(self.api.db.close)
+        self.addCleanup(self.close_rooms, self.api)
         self.assertTrue(self.send(self.guest)["paused"])
         self.send(self.host, "resume")
         self.assertEqual(self.send(self.guest)["prompt"], guest["prompt"])
@@ -522,6 +603,141 @@ class Table(unittest.TestCase):
             time.sleep(0.01)
         self.assertEqual(self.send(self.host)["phase"], "lobby")
         self.chat.assert_called_once()
+
+    def test_mafia_speaker_repairs_only_its_own_turn(self):
+        key = "openrouter|deepseek/deepseek-v4.1-flash-1214"
+        metered = []
+        self.api.meter = lambda game, model, record: metered.append(
+            (model, bool(record["failed"]), record["usage"]["output"]))
+
+        def reply(content, size):
+            return {"choices": [{"finish_reason": "stop", "message": {"content": content}}],
+                    "usage": {"completion_tokens": size}}
+
+        def wait():
+            for _ in range(150):
+                if not self.api.workers:
+                    return self.send(self.host)
+                time.sleep(.01)
+            self.fail("room did not settle")
+
+        with patch.dict(rooms.MODELS, {key: "test"}), patch("connections.token_for", return_value=""), \
+                patch("connections.call") as send, patch.object(council.ai, "choose_heuristic", side_effect=AssertionError):
+            self.create("mafia", 6)
+            self.join()
+            room = self.api._load(self.rid)
+            state = engine.new_state(4041)
+            state.update(phase="day_speech", remaining_speakers=["C", "A"])
+            room.update(phase="playing", state=state, paused=True)
+            room["models"]["C"] = key
+            self.api._save(room)
+            bad = reply('{"note":"PRIVATE"}', 22)
+            send.side_effect = [bad, bad]
+            self.send(self.host, "resume")
+            paused = wait()
+            self.assertTrue(paused["paused"])
+            self.assertEqual(paused["state"]["speaker"], "C")
+            self.assertIn("补答一次", paused["pause_reason"])
+            self.assertEqual(self.api._load(self.rid)["state"], state)
+            self.assertEqual(metered, [(key, True, 22)] * 2)
+            self.assertEqual(send.call_count, 2)
+            first, second = [call.args[2] for call in send.call_args_list]
+            self.assertEqual(first["model"], second["model"])
+            self.assertEqual(first["reasoning"], second["reasoning"])
+            self.assertEqual(first["max_tokens"], second["max_tokens"])
+            self.assertIn("刚才发言格式无效", second["messages"][-1]["content"])
+            self.assertNotIn("PRIVATE", str(second) + str(paused) + str(self.send(self.guest)))
+            send.side_effect = [bad, reply('{"发言":"你说都睡了，是怎么知道的？","怀疑":"B"}', 29)]
+            self.send(self.host, "resume")
+            view = wait()
+            self.assertFalse(view["paused"])
+            self.assertEqual(view["state"]["speaker"], "A")
+            self.assertIn("prompt", view)
+            self.assertEqual(view["state"]["turn"], state["turn"] + 1)
+            speech = [r for r in view["state"]["log"] if r["type"] == "speech"]
+            self.assertEqual([r["text"] for r in speech], ["你说都睡了，是怎么知道的？"])
+            self.assertEqual(speech[0]["target"], "B")
+            self.assertEqual(metered[2:], [(key, True, 22), (key, False, 29)])
+            self.assertEqual(send.call_count, 4)
+
+    def test_mafia_repair_boundaries(self):
+        state = engine.new_state(4041)
+        state["phase"] = "day_speech"
+        key = "openrouter|deepseek/deepseek-v4.1-flash-1214"
+        ok = '{"speech":"我再听一轮。"}'
+        for finish, text, active, expected, success in [
+            ("stop", '{"say":"我再听一轮。",}', True, 1, True),
+            ("stop", '[{"公开发言":"我再听一轮。"}]', True, 1, True),
+            ("stop", '{"speech":"…"}', True, 2, True),
+            ("stop", '{"speech":"甲","say":"乙"}', True, 2, True),
+            ("stop", "PRIVATE", True, 2, True),
+            ("stop", "", True, 2, True),
+            ("stop", "{}", False, 1, False),
+            ("content_filter", "", True, 1, False),
+            ("content_filter", "{}", True, 1, False),
+            ("length", '{"speech":', False, 1, False),
+        ]:
+            def response(content, reason):
+                return {"choices": [{"finish_reason": reason, "message": {"content": content}}]}
+            with self.subTest(text=text, finish=finish), patch("connections.token_for", return_value=""), \
+                    patch("connections.call", side_effect=[response(text, finish), response(ok, "stop")]) as send:
+                move, row = council.bot(state, ("C", "day_speech", {}), {"C": key}, can_retry=lambda: active)
+                self.assertEqual(send.call_count, expected)
+                self.assertEqual(not row["failed"], success)
+                self.assertEqual(move.get("speech"), "我再听一轮。" if success else None)
+                self.assertNotIn("PRIVATE", str(row))
+
+    def test_mafia_limit_pause_safe_replacement_and_resume(self):
+        key = "openrouter|z-ai/glm-5.3-flash"
+        metered = []
+        self.api.meter = lambda game, model, record: metered.append(record["usage"]["output"])
+        def truncated(platform, token, body):
+            limit = body["max_tokens"]
+            return {"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"PRIVATE"}}],
+                    "usage":{"completion_tokens":limit,"completion_tokens_details":{"reasoning_tokens":limit}}}
+        with patch.dict(rooms.MODELS,{key:"test"}), patch("connections.call",side_effect=truncated), \
+                patch("connections.token_for",return_value=""):
+            self.create("mafia",6)
+            self.join()
+            room = self.api._load(self.rid)
+            room.update(phase="playing",state=engine.new_state(4041),answers={"B":{"target":"E","note":"SEALED"}})
+            room["models"]["D"] = key
+            with self.api.lock:
+                self.api._save(room)
+            for _ in range(100):
+                owner = self.send(self.host)
+                if owner["paused"]:
+                    break
+                time.sleep(.01)
+            self.assertEqual(metered,[256,512])
+            self.assertIn("上限",owner["pause_reason"])
+            self.assertNotIn("glm",owner["pause_reason"])
+            self.assertNotIn("PRIVATE",json.dumps(owner))
+            self.assertNotIn("SEALED",json.dumps(owner))
+            guest = self.send(self.guest)
+            self.assertTrue(guest["paused"])
+            for field in ("models","options","pause_reason","ticket","prompt"):
+                self.assertNotIn(field,guest)
+            change = dict(seat="D",model="local",ticket=owner["ticket"])
+            with self.assertRaises(PermissionError):
+                self.send(self.guest,"model",**change)
+            with self.assertRaises(ValueError):
+                self.send(self.host,"model",**dict(change,seat="A"))
+            saved = self.api._load(self.rid)
+            self.assertNotIn("D",saved["answers"])
+            self.assertEqual(saved["answers"]["B"]["note"],"SEALED")
+            replaced = self.send(self.host,"model",**change)
+            self.assertTrue(replaced["paused"])
+            self.assertEqual(self.api._load(self.rid)["answers"],saved["answers"])
+            with self.assertRaises(ValueError):
+                self.send(self.host,"model",**change)
+            self.assertFalse(self.send(self.host,"resume")["paused"])
+            for _ in range(100):
+                if not self.api.workers:
+                    break
+                time.sleep(.01)
+            self.assertNotIn("models",self.send(self.host))
+            self.assertEqual(metered,[256,512])
 
     def test_same_prompt_hidden_ballots(self):
         self.create("mafia", 6)

@@ -1,4 +1,4 @@
-import { express, expressionFor } from './expressions.js'
+import { delivery, express, expressionFor } from './expressions.js'
 import { gaze } from './gaze.js'
 import { createMotion } from './dynamics.js'
 
@@ -19,7 +19,7 @@ function tone(text) {
 
 // A compact beat map for a silent performance. Latin model names are grouped,
 // punctuation adds a closed-mouth rest. Speeding up a replay never queues lines.
-export function dialogue(text = '', budget = 2.8) {
+export function dialogue(text = '', budget = 2.8, acting) {
   const words = text.match(/[\da-z]+(?:[-.][\da-z]+)*|[^\s]/gi) || []
   const beats = []
   const accents = []
@@ -37,6 +37,7 @@ export function dialogue(text = '', budget = 2.8) {
     text,
     tone: feeling,
     expression: text ? expressionFor(text, feeling) : undefined,
+    ...delivery(acting),
     beats,
     accents,
     span,
@@ -123,10 +124,26 @@ const joint = (base, matrix, length) => base.map((v, i) => v - length * matrix[3
 
 // Sample relative to lock time so slow motion, manual steps and repeated polls
 // share a single clock. Direct seeks have no outstanding gesture or speech.
+// A player can change gaze, gesture and face independently within one line.
+// Use the same relative clock for both renders of a seat and for replay.
+export function poseAt(cue, seconds) {
+  if (!cue.poses || seconds < 0 || seconds >= cue.duration) return
+  const pose = cue.poses.findLast(p => p.at <= seconds)
+  if (!pose) return
+  const age = seconds - pose.at
+  const end = cue.poses.find(p => p.at > seconds)?.at ?? cue.duration
+  const envelope = ease(age / .12) * ease((cue.duration - seconds) / .22)
+  return { sight:pose.sight, expression:{name:pose.expression,strength:pose.intensity * envelope},
+    gesture:pose.gesture, amount:pulse(age,0,.24,.84), age, span:end - pose.at }
+}
+
 export function perform(cue, now, thinking, index, seat, energy, motion = createMotion('openai')) {
   const { start, line, reply, effect, danger, outcome, rate, power } = cue
   const t = now / 1000
   const age = start == null ? 10 : (now - start) / 1000
+  const pose = poseAt(cue,age)
+  if (pose) cue = {...cue,expression:pose.expression,sight:pose.sight}
+  const weightFor = kind => pose?.gesture === kind ? pose.amount : 0
   const time = age * rate
   const impact = (age - cue.impact) * rate
   const id = index * 31 + seat * 79
@@ -151,7 +168,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const voice = !line.text ? 0 : ease(spoken / 0.12) * ease((line.duration + 0.13 - spoken) / 0.19)
   const hear = !reply.text ? 0 : ease((heard - 0.08) / 0.18) * ease((reply.duration + 0.23 - heard) / 0.26)
   const focus = outcome ? 0 : thinking * (1 - Math.max(voice, shock, jump))
-  const contact = Math.max(voice, hear, win, attack)
+  const contact = Math.max(voice, hear, win, attack, pose?.sight ? 1 : 0)
   const look = motion.follow('look', contact, 0.112)
   const aim = gaze(t, id, focus, contact, loss, shock, dangerLevel, cue.sight)
   const gx = motion.follow('gx', aim.x, 0.027)
@@ -192,7 +209,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const agree = Math.max(feel('praise'), hear * (reply.tone === 'praise' ? 0.93 : serene ? 0.72 : 0.31))
   const nodAlong = agree * pulse(hear > voice ? heard : spoken, 0.17, 0.36 + variant * 0.04, 0.82)
   const recoil = effect === 'hit' ? power * pulse(impact, 0.15, 0.36, 0.69) : 0
-  const shake =
+  const shake = weightFor('shake') * Math.sin(16 * (pose?.age || 0)) +
     (teased + 0.56 * worry) *
     Math.sin(14 * (teased ? heard : spoken)) *
     pulse(teased ? heard : spoken, 0.16, 0.35, 0.87)
@@ -206,11 +223,11 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   // Walk-on direction is optional. Keep the normal match clock and reactions independent.
   const greeting = cue.greeting
   const hello = greeting?.strength || 0
-  const nod = 1.35 * accent + 3.8 * salute + thump + giggle * 1.94 + 4.6 * nodAlong + (greeting?.nod || 0)
+  const nod = 7 * weightFor('nod') + 1.35 * accent + 3.8 * salute + thump + giggle * 1.94 + 4.6 * nodAlong + (greeting?.nod || 0)
   const lean = motion.follow(
     'lean',
     energy *
-      (3.78 * attack -
+      (5 * (weightFor('lean') - weightFor('back')) + 3.78 * attack -
         4.52 * flinch +
         1.58 * bold +
         1.37 * focus -
@@ -222,7 +239,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   )
   const bow = motion.follow(
     'bow',
-    3.72 * focus +
+    8 * weightFor('lower') + 3.72 * focus +
       6 * loss -
       7.5 * flinch -
       3.6 * proud -
@@ -326,7 +343,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     skull,
     shoulders,
     ...secondary,
-    ...express(cue, { impact, time, spoken, heard, variant, playful, lively }, motion, { eye, lip, mood, nuance }),
+    ...express(cue, { impact, time, spoken, heard, variant, playful, lively, pose }, motion, { eye, lip, mood, nuance }),
     pins: [secondary.swing[0], secondary.swing[1], t + id * 0.47, 0],
     gesture,
     lip,

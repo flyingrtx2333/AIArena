@@ -1,35 +1,101 @@
 /* The council table stays put. Only the journal changes between seating and play. */
-body[data-room] #shell { grid-template-rows:clamp(48px,7dvh,60px) minmax(0,1fr) }
+body[data-room] #shell { --room-bar:44px; grid-template-rows:var(--room-bar) minmax(0,1fr) }
+@media(min-width:851px) {
+  body[data-room] .top { gap:12px; padding-inline:16px }
+  body[data-room] .home { padding-right:12px }
+  body[data-room] .top h1 { font-size:18px }
+  body[data-room] .top h1 .glyph { width:22px; height:22px }
+  body[data-room] .top nav { gap:3px }
+  body[data-room] .top nav button { height:32px; padding-inline:9px; font-size:13px }
+  body[data-room] #match-id { margin-left:-4px; font-size:12px }
+}
+@media(min-width:1031px) and (min-height:560px) {
+  body:is([data-room=playing],[data-room=finished]) main { grid-template-columns:minmax(0,1fr) clamp(320px,25vw,440px) }
+}
 body[data-room] #shell > footer,body[data-room] .journal :is(.tabs,#live-callout,#jump) { display:none }
 body[data-room] #room-panel { margin-inline:18px; --rule:var(--line); --tint:var(--gold); --secondary:var(--muted); --hover:#ffffff0d; --font:system-ui,sans-serif }
 #room-panel .model-logo { margin:0 }
+body[data-room=lobby] #core-potions,body[data-room=invite] #core-potions { white-space:normal; text-wrap:balance }
+.room-lineup { display:flex; align-items:center; flex:none; gap:14px; margin:0 2px 6px; min-height:32px; font-size:13px; font-weight:600; color:var(--ink); font-variant-numeric:tabular-nums }
+.room-lineup span { white-space:nowrap }
+html[lang=en] .room-lineup { gap:8px; font-size:12px; flex-wrap:wrap }
+.room-lineup span:first-child, #lineup-editor .role-counter:first-child span { color:#ffa697 }
+.room-lineup span:nth-child(2), #lineup-editor .role-counter:nth-child(2) span { color:#a9ceff }
+.room-lineup span:nth-child(3), .room-lineup button { color:var(--gold) }
+.room-lineup small { margin-left:auto; color:var(--muted); text-align:right; line-height:1.6; font-weight:400 }
+#edit-lineup { margin-left:auto; display:flex; align-items:center; gap:6px; min-height:32px; border-radius:6px; font-size:13px }
+#edit-lineup:hover { color:#ffe5b7 }
+#edit-lineup .glyph { width:15px; height:15px }
+#lineup-editor { box-sizing:border-box; width:min(400px,94vw); max-width:none; max-height:92dvh; margin:auto; padding:20px; border:1px solid #ffffff24; border-radius:15px; background:#141620; color:#eeeef5; font:14px/1.45 system-ui,sans-serif; box-shadow:0 16px 72px #0009 }
+#lineup-editor::backdrop { background:rgb(2 5 14 / 70%) }
+#lineup-editor header, #lineup-editor .role-counter :is(span,div), #lineup-editor footer { display:flex; align-items:center; gap:9px }
+#lineup-editor h3 { margin:0; font-size:17px }
+#lineup-editor header span, #count-specials, #lineup-editor p { color:var(--muted); font-size:12px; font-weight:400 }
+#lineup-editor .ar-modal-close { margin-left:auto; width:30px; height:30px; font-size:21px }
+.role-counts, #lineup-editor .specials { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:16px 0 }
+#lineup-editor .role-counter span { gap:6px; font-weight:600 }
+#lineup-editor .role-counter div { margin-top:8px; padding:3px; background:#0d0f17; border:1px solid var(--line); border-radius:9px; justify-content:space-between }
+.role-counter button { height:32px; width:36px; font-size:19px; background:#ffffff0c; border-radius:6px }
+.role-counter output { font-size:17px; font-weight:600; font-variant-numeric:tabular-nums }
+.specials-heading { font-weight:600 }
+#count-specials { margin-left:4px }
+#lineup-editor .specials { grid-template-columns:repeat(4,minmax(0,1fr)); gap:7px; margin:8px 0 12px }
+#lineup-editor .specials button { min-height:36px; border-radius:7px; font-size:13px; border:1px solid var(--line); color:var(--muted) }
+#lineup-editor .specials [aria-pressed=true] { background:#d4a96816; color:var(--gold); border-color:#e6bf8085; font-weight:600 }
+#lineup-editor :is(.specials,.role-counter) button:enabled:hover { background:#ffffff19 }
+#lineup-editor p { margin:5px 0 }
+#lineup-editor footer { margin-top:17px; padding:15px 0 0; justify-content:space-between; font-size:13px }
+#lineup-editor .gold { padding-inline:20px; border-radius:8px }
+@media (max-width:380px) {
+  #lineup-editor { padding:14px }
+  .room-lineup { gap:9px }
+}
 body[data-room] .seat-node:disabled { opacity:1 }
 body[data-room] .seat-node.mine .seat-model { border-color:var(--gold); color:var(--gold) }
-body[data-room] #feed-list { flex:1 }
+body[data-room] #feed-list { flex:1; padding:2px 14px 8px; --face:24px }
 body[data-room] .portrait { display:inline-block; width:var(--face,32px); height:var(--face,32px); flex:none; border-radius:50%; background-color:#ffffff0d; background-size:330% auto; background-position:1.5% 0; box-shadow:inset 0 0 0 1px #ffffff21 }
-#room-role { padding:16px 18px; border-bottom:1px solid var(--line); --face:44px }
-.my-role { display:flex; gap:12px; align-items:center }
-.my-role h2 { font-size:17px; color:var(--gold); margin:0 0 5px; overflow-wrap:anywhere }
+#room-role { padding:9px 14px; border-bottom:1px solid var(--line); --face:32px }
+.my-role { display:flex; gap:9px; align-items:center }
+.my-role > div { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; min-width:0 }
+.my-role h2 { font-size:15px; color:var(--gold); margin:0; overflow-wrap:anywhere }
 .my-role h2.wolf { color:#ffa394 }
-.my-role small { color:var(--muted) }
-body[data-room] .entry { line-height:1.65; overflow-wrap:anywhere; color:#d8dce8 }
-body[data-room] .entry strong { color:var(--gold); margin-right:8px }
+.my-role small { color:var(--muted); font-size:12px }
+body[data-room] .entry { gap:8px; padding:8px 0; line-height:1.55; overflow-wrap:anywhere; color:#d8dce8 }
+body[data-room] .entry strong { color:var(--gold); margin-right:5px }
 body[data-room] .entry.secret,body[data-room] .entry.secret strong { color:#c5b2ff }
 body[data-room] .entry em { margin-right:8px; padding:1px 4px; border:1px solid #ffffff35; border-radius:4px; font:12px system-ui }
-body[data-room] .entry.speech strong { display:block; margin-bottom:4px }
-body[data-room] .entry:is(.system,.death) { color:#cfa77b }
-#room-actions { max-height:52%; overflow:auto; padding:16px 18px; border-top:1px solid var(--line); color:var(--gold); flex:none }
-#room-actions h3,#room-actions p { font-size:16px; margin:0 }
+body[data-room] .entry:is(.system,.death) { color:#cfa77b; font-size:13px; padding-block:6px }
+#room-actions { max-height:52%; overflow:auto; padding:10px 14px; border-top:1px solid var(--line); color:var(--gold); flex:none }
+#room-actions h3,#room-actions p { font-size:15px; margin:0 }
+#room-actions h3 + p { margin:4px 0 8px; font-size:13px; line-height:1.5; color:var(--muted) }
+.recover { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+.recover select { min-width:70px; flex:1; max-width:100%; background:#191e29; color:var(--ink); border:1px solid var(--line); padding:5px 7px; border-radius:7px }
+.recover button { padding-inline:8px }
+.recover :is(button,select) { height:34px; font-size:13px }
+body[data-room] #mixer { position:fixed; top:calc(var(--room-bar) + 6px); bottom:auto; z-index:20 }
+body[data-room] .top nav #btn-sound { padding-inline:7px }
+body[data-room] .top nav #room-resume { display:none }
+body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line-height:1.6; overflow-wrap:anywhere }
 #room-actions .waiting { color:var(--muted); text-align:center }
-#move { display:grid; gap:10px }
-#move .choices { display:flex; flex-wrap:wrap; gap:6px; --face:24px }
-#move label { cursor:pointer; flex:auto; position:relative }
-#move label span { display:flex; justify-content:center; align-items:center; padding:6px 8px; border:1px solid var(--line); border-radius:9px; color:#eee }
-#move .portrait { margin-right:6px }
+#room-actions .waiting::after { content:''; display:inline-block; width:4px; height:4px; margin:0 18px 2px 9px; border-radius:50%; background:var(--gold); box-shadow:7px 0 var(--gold),14px 0 var(--gold) }
+@media (prefers-reduced-motion:no-preference) {
+  #room-actions .waiting::after { animation:room-wait 1.3s ease-in-out infinite alternate }
+  @keyframes room-wait { from { opacity:.36 } to { opacity:1 } }
+}
+#room-actions:has(#move) { display:flex; flex-direction:column }
+#move { display:grid; gap:7px; min-height:0 }
+#move:has(input[type=text]) { grid-template-columns:minmax(0,1fr) auto }
+#move :is(h3,small,.choices) { grid-column:1/-1 }
+#move .choices { display:flex; flex-wrap:wrap; gap:5px; --face:20px; overflow-y:auto; scrollbar-width:thin }
+#move label { cursor:pointer; flex:auto; position:relative; max-width:100%; overflow-wrap:anywhere }
+#move .choices:has(label:nth-child(6)) label { min-width:25% }
+#move label span { display:flex; justify-content:center; align-items:center; padding:4px 5px; border:1px solid var(--line); border-radius:8px; color:#eee; min-height:34px }
+#move .portrait { margin-right:4px }
+#move .portrait + .model-logo { display:none }
 #move input[type=radio] { position:absolute; opacity:0 }
 #move input:is(:checked,:focus-visible)+span { color:var(--gold); border-color:var(--gold); background:#ecbf7222 }
-#move input[type=text] { border:1px solid #ffffff24; color:white; border-radius:8px; background:#ffffff08; min-width:0; padding:9px; font-size:16px }
-#move button { min-height:40px; border-radius:8px }
+#move input[type=text] { border:1px solid #ffffff24; color:white; border-radius:8px; background:#ffffff08; min-width:0; padding:6px 8px; font-size:16px }
+#move button { min-height:36px; border-radius:8px }
 #move small { overflow-wrap:anywhere }
 @media(max-width:1030px) {
   .top nav button#btn-rooms span { display:inline; white-space:nowrap }
@@ -37,15 +103,16 @@ body[data-room] .entry:is(.system,.death) { color:#cfa77b }
   .top nav #btn-rooms { border:1px solid #efce9640; color:var(--gold); border-radius:8px; padding:0 7px }
 }
 @media(max-width:850px) and (min-height:560px),(max-width:659px) {
-  body[data-room] main { grid-template-rows:min(46dvh,100vw) minmax(0,1fr) }
+  body[data-room] #shell > main { grid-template-rows:min(46dvh,100vw) minmax(0,1fr) }
   body[data-room] #room-panel { margin-inline:14px }
-  #room-role,#room-actions { padding:8px 13px; --face:34px }
+  body[data-room] #feed-list { padding-inline:12px }
+  body[data-room] .entry { padding-block:6px }
+  #room-role,#room-actions { padding:7px 12px; --face:28px }
   #room-actions { max-height:57% }
   #move { gap:6px }
   #move h3,.my-role h2 { font-size:14px }
   #move label span { padding:4px 6px; font-size:13px }
-  #move button { min-height:34px }
-  .my-role h2 { margin:0 }
+  .recover :is(button,select) { height:36px }
   .top nav button { font-size:12px; white-space:nowrap }
 }
 @media(max-width:510px) {
@@ -60,4 +127,8 @@ body[data-room] .entry:is(.system,.death) { color:#cfa77b }
   .top:has(#btn-rooms:not([hidden])) nav .glyph { width:16px; height:16px }
   #room-role small { display:none }
   #room-actions { max-height:52% }
+}
+@media(max-width:659px) and (max-height:640px) {
+  body[data-room=playing] #shell > main { grid-template-rows:min(41dvh,100vw) minmax(0,1fr) }
+  #room-actions { max-height:62% }
 }

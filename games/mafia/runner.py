@@ -5,9 +5,11 @@ import os
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from games import router_pricing, usage_audit
+from games.mafia import forum, player, room
 from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
 from games.mafia.names import roster, speaker_text, view_frame, view_response
 from games.mafia.engine import (
@@ -221,6 +223,7 @@ class MafiaManager:
     def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE):
         seats = list(models.keys())
         state = new_state(seed, seats=seats, max_days=max_days, win_rule=win_rule)
+        forum.enable(state, models)
         cfg = {"models": models, "max_days": int(max_days), "seats": seats, "win_rule": win_rule,
                "double_save": state["double_save"]}
         now = int(time.time())
@@ -246,6 +249,10 @@ class MafiaManager:
                 raise ValueError("找不到帧")
             frame = {"turn": turn, "state": json.loads(row[0]), "events": json.loads(row[1])}
             frame["state"].pop("pending_dawn", None)
+            notebooks = player.archive(frame["state"])
+            frame["state"].pop("_agency", None)
+            if notebooks:
+                frame["state"]["notebooks"] = notebooks
             return view_frame(frame, self.match_info(mid)["config"]["models"])
 
     def calls(self, mid, after=0):
@@ -256,7 +263,8 @@ class MafiaManager:
             ).fetchall()
             if not rows:
                 return []
-            render = speaker_text(self.match_info(mid)["config"]["models"])
+            match = self.match_info(mid)
+            render = speaker_text(match["config"]["models"])
             return [
                 {
                     "seq": r[0],
@@ -266,6 +274,7 @@ class MafiaManager:
                     "thought": r[4],
                     "response": view_response(r[5], render),
                     "failed": r[6],
+                    "retried": r[6].endswith("，已重试"),
                     "seconds": r[7],
                     "created": r[8],
                     "input_tokens": r[9],
@@ -273,7 +282,7 @@ class MafiaManager:
                     "reasoning_tokens": r[11],
                     "cached_tokens": r[12],
                 }
-                for r in rows
+                for r in rows if r[1] <= match["latest"]
             ]
 
     def status_payload(self, include_models=True):
@@ -324,6 +333,7 @@ class MafiaManager:
                 self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
                 usage_audit.delete_match_calls(self.db, target)
                 self._clear_ballot(target)
+                self._clear_work(target)
                 self.db.execute("DELETE FROM matches WHERE id=?", (target,))
                 remaining = self.db.execute("SELECT id FROM matches ORDER BY id DESC LIMIT 1").fetchone()
                 if remaining and self.active_id() == target:
@@ -400,7 +410,7 @@ class MafiaManager:
 
     def _record_calls(self, mid, turn_no, records):
         now = int(time.time())
-        for rec in records:
+        for rec in (row for final in records for row in (*final.get("attempts", ()), final)):
             if rec.get("sealed_vote"):
                 sealed = {"turn": turn_no, "seat": rec["seat"], "model": rec["model"], "vote": rec["sealed_vote"]}
                 self.db.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
@@ -435,24 +445,102 @@ class MafiaManager:
             )
             router_pricing.save(self.db, cursor.lastrowid, rec.get("model"), usage)
 
+    def _clear_work(self, mid):
+        self.db.execute("DELETE FROM meta WHERE key=?", (f"work:{mid}",))
+
+    def _advance(self, mid, cur, models, acting):
+        """One public frame. Pending simultaneous choices survive pause or restart."""
+        turn = cur["turn"]
+        with self.lock:
+            row = self.db.execute("SELECT value FROM meta WHERE key=?", (f"work:{mid}",)).fetchone()
+        work = json.loads(row[0]) if row else {"state": cur, "answers": {}, "events": []}
+        render = speaker_text(models)
+
+        def preview():
+            # Preview only actor-supplied public fields, without modifying the
+            # snapshot being read by the other listeners.
+            state = work["state"]
+            if not state["_agency"].get("hear") or state["log"][-1]["type"] != "speech":
+                return
+            speech = state["last_speeches"][-1]
+            reactions = {s: face for s, move in work["answers"].items()
+                         if (face := player.acting(move, state["seats"]))}
+            self.status["live_speeches"] = [dict(speech, text=render(speech["text"]), reactions=reactions)]
+
+        def running():
+            with self.lock:
+                return self.status["running"] and self.active_id() == mid
+
+        def decide(task):
+            seat = task[0]
+            acting(seat, "")
+            try:
+                return room.bot(work["state"], task, models, can_retry=running)
+            finally:
+                acting(seat, None)
+
+        while running():
+            st, answers = work["state"], work["answers"]
+            tasks = room.pending(st, answers)
+            if not tasks:
+                st = room.resolve(st, answers, events_out=work["events"])
+                work.update(state=st, answers={})
+                if st["turn"] > turn and not st.get("lost") and not st["_agency"].get("hear"):
+                    return st, work["events"]
+                continue
+            with self.lock:
+                preview()
+            # Dispatch identical snapshots. Persist each completed reply without
+            # waiting for the slowest seat. Only the floor decides who speaks.
+            errors = []
+            with ThreadPoolExecutor(max_workers=min(12, len(tasks))) as pool:
+                futures = {pool.submit(decide, task): k for k, task in tasks.items()}
+                for future in as_completed(futures):
+                    move, rec = future.result()
+                    if rec and rec.get("failed"):
+                        reason = room.pause_reason(rec.get("failure_kind"), retried=bool(rec.get("attempts")))
+                        rec.update(failed=reason, response="", thought="")
+                        errors.append(rec["seat"] + " · " + reason)
+                    else:
+                        answers[futures[future]] = move
+                    with self.lock, self.db:
+                        if rec:
+                            self._record_calls(mid, turn + 1, [rec])
+                        self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
+                                        (f"work:{mid}", json.dumps(work, ensure_ascii=False)))
+                        preview()
+            if errors:
+                with self.lock:
+                    self.status.update(running=False, error=" / ".join(errors))
+                break
+        with self.lock:
+            self.status.update(busy=False, streams={}, acting=[], live_speeches=[])
+        return None
+
     def _loop(self):
         while True:
             with self.lock:
                 if not self.status["running"]:
                     self.lock.wait(timeout=30)
                     continue
-                mid = self.active_id()
-                m = self.match_info(mid)
-                if m["result"]:
-                    self.status.update(running=False, busy=False)
+                try:
+                    mid = self.active_id()
+                    m = self.match_info(mid)
+                    if m["result"]:
+                        self.status.update(running=False, busy=False)
+                        continue
+                    f_row = self.db.execute(
+                        "SELECT state FROM frames WHERE match_id=? AND turn=?", (mid, m["latest"])
+                    ).fetchone()
+                    if not f_row:
+                        raise ValueError("缺少当前回合存档")
+                    cur = json.loads(f_row[0])
+                    sealed = self._ballot(mid) if cur["phase"] == "day_vote" else None
+                    cfg = m["config"]
+                    render = speaker_text(cfg["models"])
+                except (sqlite3.Error, ValueError, KeyError, TypeError):
+                    self.status.update(running=False, busy=False, error="读取存档失败，已暂停，请重试或切换对局")
                     continue
-                f_row = self.db.execute(
-                    "SELECT state FROM frames WHERE match_id=? AND turn=?", (mid, m["latest"])
-                ).fetchone()
-                cur = json.loads(f_row[0])
-                sealed = self._ballot(mid) if cur["phase"] == "day_vote" else None
-                cfg = m["config"]
-                render = speaker_text(cfg["models"])
                 self.status.update(busy=True, streams={}, live_speeches=[], acting=[])
 
             def on_stream(seat, text):
@@ -485,7 +573,14 @@ class MafiaManager:
             try:
                 check_models(cfg["models"])
                 phase = cur.get("phase")
-                if phase == "night":
+                forum.enable(cur, cfg["models"])
+                if cur.get("_agency"):
+                    advanced = self._advance(mid, cur, cfg["models"], on_stream)
+                    if not advanced:
+                        continue
+                    nxt, events = advanced
+                    records = []
+                elif phase == "night":
                     actions, records = decide_night(cur, cfg, on_stream=on_stream)
                     nxt, events = step_night(cur, actions)
                 elif phase == "signup":
@@ -496,9 +591,13 @@ class MafiaManager:
                     nxt, events = step_dawn(cur, actions)
                 elif phase == "day_speech":
                     speeches, records = decide_day_speech(
-                        cur, cfg, on_stream=on_stream, on_speech=on_speech
+                        cur, cfg, on_stream=on_stream, on_speech=on_speech, allow_reply=True
                     )
-                    nxt, events = step_day_speech(cur, speeches)
+                    nxt, events = step_day_speech(cur, speeches, allow_reply=True)
+                    if nxt.get("duel"):
+                        # No vote is binding until everyone has heard the response.
+                        for record in records:
+                            record.pop("sealed_vote", None)
                 elif phase == "day_vote":
                     votes, hunter_shot, records = decide_day_vote(cur, cfg, on_stream=on_stream, sealed=sealed)
                     nxt, events = step_day_vote(cur, votes, hunter_shot=hunter_shot)
@@ -508,13 +607,14 @@ class MafiaManager:
                     continue
 
                 former = next((e["seat"] for e in events if e["type"] == "badge_lost"), None)
-                if former and not nxt["result"]:
+                if former and not nxt["result"] and not cur.get("_agency"):
                     choice, rec = decide_badge(nxt, former, cfg, on_stream=on_stream)
                     transfer_badge(nxt, events, former, choice["target"])
                     records.append(rec)
                 with self.lock:
                     if phase == "day_vote":
                         self._clear_ballot(mid)
+                    self._clear_work(mid)
                     self._record_calls(mid, nxt["turn"], records)
                     self.db.execute(
                         "INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,?,?,?)",
@@ -533,10 +633,11 @@ class MafiaManager:
                     if mid == self.active_id() and (nxt.get("result") or self.status.get("single")):
                         self.status["running"] = False
                     self.status.update(busy=False, streams={}, live_speeches=[], acting=[])
-                    remote = [r for r in records if r["model"] != "local"]
-                    if remote and all(r["failed"] for r in remote) and not nxt.get("result"):
-                        self.status.update(running=False, error="本阶段模型全部失败，已由本地接管并暂停，请检查模型设置")
-                    wait_display(3.6 if phase == "day_vote" else 2.1)
+                    if nxt.get("autonomous") and phase == "day_speech":
+                        spoken = nxt.get("last_speeches") or []
+                        wait_display(min(6, 1.4 + len(spoken[-1]["text"]) * .068) if spoken else .5)
+                    else:
+                        wait_display(3.6 if phase == "day_vote" else 2.1)
             except Exception as exc:  # noqa: BLE001
                 with self.lock:
                     self.db.rollback()

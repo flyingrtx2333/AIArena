@@ -170,12 +170,38 @@ test('only the speaker talks and the named suspect reacts after the accusation',
   assert.equal(cue('C').reply.text, speech.text)
 })
 
+test('public council reactions and timed changes stay on their own seat', () => {
+  const state = { turn: 2, players }
+  const speech = { autonomous: true, seat: 'A', text: '我想先听听你的解释。', expression: 'love', beats: [{ at: .5, expression: 'dizzy' }],
+    reactions: { B: { expression: 'star', intensity: .45 } } }
+  const cue = seat => councilCue(state, seat, 0, speech, 2)
+  assert.equal(pose(cue('A'), 340).irisFx[1], 1)
+  assert.equal(pose(cue('A'), 1360).irisFx[2], 1)
+  assert.equal(pose(cue('B'), 340).irisFx[0], .45)
+  assert.equal(pose(cue('C'), 340).irisFx[0], 0)
+  assert.equal(pose(cue('B'), 2400).irisFx[0], 0)
+  assert.deepEqual(councilCue(state, 'B', 0, { ...speech, secret: true }), councilCue(state, 'B', 0))
+})
+
+test('a timed face uses its own window and keeps the directed gaze', () => {
+  const state = { turn: 2, players, seats: ['A', 'B', 'C'] }
+  const speech = { autonomous: true, seat: 'A', text: '我想先听听你的解释。', look_at: 'C' }
+  const sample = (expression, duration, at, t) => {
+    const beats = [{ at, expression, intensity: .8, look_at: 'B' }]
+    return pose(councilCue(state, 'A', 0, { ...speech, beats }, duration), t)
+  }
+  assert.deepEqual(sample('sigh', 4, .5, 3000).eye[0], sample('sigh', 2, 0, 1000).eye[0])
+  const gaze = expression => sample(expression, 4, .5, 3000).eye.slice(1, 3)
+  assert.deepEqual(gaze('bashful'), gaze('neutral'))
+  assert.deepEqual(gaze('doubt'), gaze('neutral'))
+})
+
 test('private data is silent and cannot change a night pose', () => {
   const state = { phase: 'night', turn: 3, players }
   const before = councilCue(state, 'A', 0)
   const after = councilCue({
     ...state, players: { ...players, A: players.B },
-    wolf_history: [{ seat: 'A' }], seer_checks: [{ target: 'A' }], log: [{ secret: true, text: '秘密' }],
+    wolf_history: [{ seat: 'A' }], seer_checks: [{ target: 'A' }], log: [{ secret: true, text: '秘密', reactions: { A: { expression: 'sweat' } } }],
   }, 'A', 0)
   assert.deepEqual(before, after)
   assert.equal(after.line.text, '')

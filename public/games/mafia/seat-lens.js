@@ -69,7 +69,7 @@ export function createSeatLens(stage,aside,focus) {
           {duration:360,delay:i*36,fill:'backwards',easing:'ease-out'})
       } else if (old.players[s]?.alive && !state.players[s].alive) {
         art?.animate([{opacity:1,translate:'0 0'},{opacity:.32,translate:'0 5%'},{translate:'0 0'}],{duration:700})
-      } else if (last?.type === 'speech' && last.target === s) {
+      } else if (!last?.autonomous && last?.type === 'speech' && last.target === s) {
         art?.animate([{translate:'0 0'}, {translate:'-3% 1%'},{translate:'1% 0'},{translate:'0 0'}],{duration:420})
       }
     })
@@ -197,7 +197,7 @@ export function createSeatLens(stage,aside,focus) {
     update(next) {
       if (!next || view?.id !== next.id || view?.privateFor !== next.privateFor || next.state.turn < view?.state.turn) close()
       view = next
-      if (focus) panel.querySelector('.lens-shot').hidden = !!next?.me
+      if (focus) panel.querySelector('.lens-shot').hidden = !!next?.blockFocus
       if (next) animateTable(next)
       if (current) show(current,pinned,true)
     },

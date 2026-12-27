@@ -453,9 +453,37 @@ async function run() {
     const id = new URL(host.url()).searchParams.get('room')
     assert.ok(id)
     assert.equal(new URL(host.url()).pathname, '/games/mafia')
+    await host.click('#edit-lineup')
+    assert.ok(await host.isDisabled('[data-more=wolves]'))
+    await host.click('[data-more=villagers]')
+    await host.click('[data-more=villagers]')
+    assert.match(await host.innerText('.lineup-rule'), /人数判胜/)
+    await host.click('#lineup-apply')
+    await host.waitForSelector('#phase-pill:text("人数判胜")')
+    await host.click('#rules')
+    await host.waitForSelector('#thought-body:has-text("4 村民")')
+    assert.doesNotMatch(await host.innerText('#thought-body'), /预言家|女巫|猎人|愚者/)
+    await host.click('[data-close=thought-modal]')
     for (const n of [8, 12, 6]) {
       await host.click('.room-sizes [data-size="' + n + '"]')
       await host.waitForFunction((n) => document.querySelectorAll('#table-seats .seat-node canvas').length === n, n)
+      if (n === 8) {
+        await host.click('#edit-lineup')
+        await host.click('[data-more=wolves]')
+        assert.ok(await host.isDisabled('[data-more=wolves]'))
+        await host.click('#lineup-reset')
+        assert.equal(await host.innerText('#count-wolves'), '2')
+        await host.click('[data-more=wolves]')
+        await shot(host, 'mafia-lineup')
+        await host.setViewportSize({ width: 390, height: 844 })
+        await host.waitForTimeout(450)
+        await shot(host, 'mafia-lineup-mobile')
+        await host.click('#lineup-apply')
+        await host.waitForSelector('#core-potions:text("3 狼人")')
+        await host.setViewportSize({ width: 1440, height: 900 })
+        await host.waitForTimeout(650)
+        await shot(host, 'mafia-lineup-lobby')
+      }
       if (n === 12) await shot(host, 'mafia-twelve')
     }
     assert.ok(await board.evaluate((b) => b === document.querySelector('#council-table')))
@@ -496,6 +524,15 @@ async function run() {
     assert.ok(!guest.url().includes('#invite'))
     await host.waitForSelector('[data-side=B] [data-room=remove]')
     assert.equal(await guest.locator('#room-panel [data-model]').count(), 0)
+    assert.equal(await guest.locator('#edit-lineup').count(), 0)
+    await guest.click('[data-room=ready]')
+    await host.waitForSelector('[data-room=start]:enabled')
+    await host.click('#edit-lineup')
+    await host.click('[data-special=witch]')
+    await host.click('[data-special=hunter]')
+    await host.click('#lineup-apply')
+    await host.waitForSelector('[data-room=start]:disabled')
+    await guest.waitForSelector('#core-potions:text("猎人")')
     await guest.click('[data-room=ready]')
     await host.waitForSelector('[data-room=start]:enabled')
     for (const p of [host, guest]) {
@@ -513,11 +550,14 @@ async function run() {
     await guest.waitForSelector('[data-room=ready]')
     assert.equal(new URL(guest.url()).searchParams.get('room'), id)
     await guest.click('[data-room=ready]')
-    for (const action of ['start', 'model', 'reset', 'remove', 'size', 'swap']) {
+    for (const action of ['start', 'model', 'reset', 'remove', 'size', 'swap', 'lineup']) {
       assert.equal((await api(guest, { action, id })).status(), 403)
     }
     assert.equal((await api(guest, { action: 'play' }, '/api/games/mafia/control')).status(), 403)
     await host.click('[data-room=start]:enabled')
+    await host.waitForSelector('#council-table[data-action=dusk]')
+    assert.equal(await host.textContent('#twilight span'), '天黑请闭眼')
+    assert.ok(await host.isVisible('#btn-sound') && await host.isVisible('#btn-director'))
     await guest.waitForSelector('body[data-room=playing]')
     assert.equal(
       (await api(outsider, { id, action: 'join', invite: invitation.split('#invite=')[1], name: 'late' })).status(),
@@ -529,6 +569,7 @@ async function run() {
     assert.ok(await board.evaluate((b) => b === document.querySelector('#council-table')))
     await shot(host, 'mafia-playing')
     await shot(guest, 'mafia-mobile-playing')
+    await host.waitForSelector('#council-table:not([data-action])')
     await host.click('#table-seats [data-seat=C]')
     await host.waitForSelector('.seat-journal:visible')
     await host.click('.lens-close')
@@ -565,6 +606,12 @@ async function run() {
       await host.waitForTimeout(260)
     }
     await guest.waitForSelector('body[data-room=finished]')
+    for (const p of [host, guest]) {
+      await p.waitForSelector('#report[open]')
+      assert.equal(await p.locator('.report-player').count(), 6)
+      assert.equal(await p.isVisible('#report-replay'), false)
+      await p.click('#report-back')
+    }
     await noSeatCodes(host)
     await noSeatCodes(guest)
     await shot(host, 'finished')

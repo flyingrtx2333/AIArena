@@ -1,6 +1,9 @@
+import { twilight } from './twilight.js'
+
 // All lengths in table units (height = 1000). The same trails land on the
-// portrait's chest in six- and eight-seat games, independent of aspect ratio.
+// portrait's chest in every layout, independent of aspect ratio.
 const styles = {
+  whisper:['#943346','#ffc1bd',0],
   wolf:   ['#ff3951','#ff9791',0],
   seer:   ['#459bff','#9ee5ff',1],
   heal:   ['#26df9e','#9effcc',2],
@@ -8,7 +11,9 @@ const styles = {
   hold:   ['#8f7ea9','#e1cdfe',2],
   hunter: ['#ff842e','#ffd494',4],
   vote:   ['#f0ac49','#ffdb96',5],
+  announce: ['#e3b571','#ffda9f',5],
   dawn:   ['#ffb253','#ffe2a5'],
+  dusk:   ['#5379db','#bad9ff'],
 }
 const { sin, cos, PI } = Math
 const circle = 2 * PI
@@ -19,6 +24,7 @@ const fade = (x,inTime,outTime) => clamp(x/inTime) * clamp((1-x)/outTime)
 const seed = n => (sin(n*423.53+7.127)*3472.1 % 1 + 1) % 1
 
 export function ritual() {
+  const sky = twilight()
   const board = document.getElementById('council-table')
   const canvas = document.getElementById('spell')
   const g = canvas.getContext('2d')
@@ -147,7 +153,6 @@ export function ritual() {
   function seal(t) {
     g.save()
     g.translate(center.x,center.y)
-    const sun = current.kind === 'dawn'
     const lift = ease(clamp(t/.24))
     const size = .7+.3*lift
     g.scale(size,size)
@@ -182,31 +187,20 @@ export function ritual() {
       star(side*129,0,14,'#fff2bf',.96)
       star(side*245,0,8,light,.88)
     }
-    if (sun) {
-      for (let i=0;i<64;i++) {
-        const a = i*circle/64+t*.22, length = (80+seed(i)*170)*t
-        line(37*cos(a),37*sin(a),length*cos(a),length*sin(a),light,i%4 ? 1.2:4,.42)
-      }
-      glow(0,0,176,color,.94)
-      glow(0,0,94,light,.92)
-      ring(0,0,52,52,'#fff5ce',3,.94)
-      star(0,0,55,'#fffbe7',.94)
+    g.globalCompositeOperation = 'source-over'
+    g.globalAlpha = lift
+    if (current.self || current.kind === 'hold') {
+      const { heal, poison } = current.potions || {heal:true,poison:true}
+      if (heal) emblem(2,poison ? -47 : 0,0,145)
+      if (poison) emblem(3,heal ? 47 : 0,0,145)
     } else {
-      g.globalCompositeOperation = 'source-over'
-      g.globalAlpha = lift
-      if (current.self || current.kind === 'hold') {
-        const { heal, poison } = current.potions || {heal:true,poison:true}
-        if (heal) emblem(2,poison ? -47 : 0,0,145)
-        if (poison) emblem(3,heal ? 47 : 0,0,145)
-      } else {
-        const y = current.kind === 'vote' ? -14 + 24*ease(clamp((t-.45)*10)) : 0
-        emblem(sprite,0,y,183 + 7*sin(t*PI))
-      }
-      if (current.kind === 'seer') {
-        g.globalCompositeOperation = 'lighter'
-        glow(0,0,53,'#6abaff',sin(t*PI)*.85)
-        star(0,0,10+sin(t*PI)*18,'#f8f8ff',.78)
-      }
+      const y = current.kind === 'vote' ? -14 + 24*ease(clamp((t-.45)*10)) : 0
+      emblem(sprite,0,y,183 + 7*sin(t*PI))
+    }
+    if (current.kind === 'seer') {
+      g.globalCompositeOperation = 'lighter'
+      glow(0,0,53,'#6abaff',sin(t*PI)*.85)
+      star(0,0,10+sin(t*PI)*18,'#f8f8ff',.78)
     }
     g.restore()
   }
@@ -288,6 +282,13 @@ export function ritual() {
     }
     current = action
     progress = p
+    if (action.kind === 'dusk' || action.kind === 'dawn') {
+      sky.draw(action,p,quiet.matches)
+      if (action.kind === 'dusk' || p < .8 || quiet.matches) {
+        canvas.style.opacity = 0
+        return
+      }
+    } else sky.clear()
     const t = quiet.matches ? action.hit ? .75 : .32 : p
     const alpha = fade(t,.1,.11)
     board.querySelector('#action-caption').style.opacity = alpha
@@ -297,13 +298,6 @@ export function ritual() {
     const sources = action.sources.map(s => positions[s]).filter(Boolean)
     const targets = action.targets.map(s => positions[s]).filter(Boolean)
     const vote = action.kind === 'vote'
-    if (action.kind === 'dawn') {
-      g.save()
-      g.globalCompositeOperation = 'lighter'
-      g.scale(1,.52)
-      glow(0,855,915,color,.27*sin(PI*t))
-      g.restore()
-    }
     for (const [i,src] of sources.entries()) {
       const k = vote ? .48 : 1
       const radius = src.size*.58
@@ -312,12 +306,8 @@ export function ritual() {
       glow(src.x,y,src.size*.37,color,.58*alpha*k)
       stream({x:src.x,y:src.y+30},center,(t-.03*i)/.255,src.x<0 ? -57:57,k)
     }
-    // The ballot stays sealed until the tally. Then trace each vote to its recipient.
-    if (vote && action.hit) {
-      for (const [from,to] of Object.entries(action.votes)) {
-        if (positions[from] && positions[to]) stream(positions[from],positions[to],(t-.55)/.28,71,.55)
-      }
-    } else if (!vote && action.kind !== 'dawn') {
+    // The SVG layer keeps revealed ballots visible through the tally.
+    if (!vote && !['dawn','announce'].includes(action.kind)) {
       for (const dest of targets) {
         const shot = action.kind === 'hunter'
         const origin = shot ? sources[0] : center
@@ -325,8 +315,9 @@ export function ritual() {
         stream(origin,dest,shot ? (t-.44)/.11 : (t-.28)/.27,shot ? 0 : dest.x>0 ? -88:88,1,potion)
       }
     }
-    if (action.hit) for (const dest of targets) impact(dest,(t-.55)/.45,action.kind)
-    seal(t)
+    const dawn = action.kind === 'dawn'
+    if (action.hit && !action.election && !action.fool) for (const dest of targets) impact(dest,dawn ? (t-.8)/.2 : (t-.55)/.45,action.kind)
+    if (!dawn && action.kind !== 'whisper') seal(t)
     g.restore()
     canvas.style.opacity = alpha
   }
@@ -335,6 +326,7 @@ export function ritual() {
     paint,
     clear() {
       current = null
+      sky.clear()
       canvas.hidden = true
       board.style.removeProperty('--aura')
     },

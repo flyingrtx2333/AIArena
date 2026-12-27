@@ -2,7 +2,25 @@
 // Never infer a check from the target's actual role, or use future frame data.
 import { reason } from './highlights.js'
 
-const confidential = new Set(['seer','wolf_chat','witch'])
+const confidential = new Set(['seer','wolf_chat','whisper','witch'])
+// Display the public performance, not an inference about the player's motive.
+const expressions = {
+  fierce:'认真',doubt:'疑惑',smug:'得意',wink:'眨眼',sweat:'冒汗',pout:'撇嘴',startle:'吃惊',
+  laugh:'开怀',sigh:'叹气',fury:'生气',squeeze:'憋气',grit:'咬牙',cackle:'笑出泪',star:'星星眼',
+  blank:'愣住',cry:'泪目',bashful:'脸红',dizzy:'眩晕',love:'爱心眼',neutral:'平静',
+}
+const gestures = {nod:'点头',shake:'摇头',lean:'前倾',back:'后仰',lower:'低头'}
+
+function performanceOf(row,seat,names) {
+  if (!row || row.secret) return ''
+  const act = row.autonomous && row.seat === seat ? row : row.reactions?.[seat]
+  if (!act) return ''
+  return [act,...(act.beats || [])].map(pose=>[
+    pose.intensity !== 0 && expressions[pose.expression],
+    gestures[pose.gesture],
+    names[pose.look_at] && '看向'+names[pose.look_at],
+  ].filter(Boolean).join(' · ')).filter(Boolean).join(' → ')
+}
 const moves = {
   seer:'查验', witch:'女巫行动', wolf_chat:'狼队密议', hunter:'猎人开枪', badge:'移交警徽',
   speech:'发言', farewell:'遗言', fool:'翻牌免放逐', vote:'放逐投票', election_vote:'警长投票',
@@ -22,6 +40,8 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
   const wolf = personal && role === 'wolf'
   const name = s => names[s] || s
   const notes = [], facts = [], allies = [], checks = new Map(), ballots = new Map()
+  const face = performanceOf(rows.findLast(row=>!row.secret),seat,names)
+  if (face) facts.push(['现场表情',face])
   let link
   const status = !player.alive ? player.death_cause || player.cause || '已出局'
     : state.sheriff === seat ? '警长' : player.revealed ? '已翻牌' : '存活'
@@ -35,7 +55,7 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
     const {type, target, seat:from, turn, day, text} = row
     const own = from === seat
     const secret = confidential.has(type) || !!row.secret
-    const pack = type === 'wolf_chat' && wolf && (!player.death_turn || turn <= player.death_turn)
+    const pack = ['whisper','wolf_chat'].includes(type) && wolf && (!player.death_turn || turn <= player.death_turn)
     if (secret && (!personal || (!own && !pack))) continue
     const night = confidential.has(type) || row.phase === 'night'
     const add = (label,body='',tone='plain') => {
@@ -51,6 +71,8 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
       add('接过警徽',text,'gold')
     } else if (type === 'hunter' && target === seat) {
       add(name(from) + ' 开枪带走我',reason(row),'danger')
+    } else if (type === 'speech' && row.reply_to === seat) {
+      add(name(from) + ' 回应我',text,'gold')
     } else if (type === 'speech' && target === seat) {
       add(name(from) + ' 质疑我',text,'danger')
     } else if ((type === 'vote' || type === 'election_vote') && target === seat) {
@@ -59,6 +81,8 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
       const {voters,note} = ballots.get(key)
       voters.push(name(from) + (row.weight === 1.5 ? ' ×1.5' : ''))
       note.body = voters.join('、')
+    } else if (type === 'whisper' && pack) {
+      add(name(from) + ' · 狼队密议',text)
     } else if (pack && !own) {
       add(name(from) + (text.startsWith('决定') ? ' 决定袭击 ' : ' 提议袭击 ') + name(target),reason(row))
     } else if (own && moves[type]) {
@@ -70,7 +94,10 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
         edge = '查验'
       } else if (type === 'speech') {
         label = row.campaign ? '竞选发言' : row.defense ? '平票辩护' : '我的发言'
-        if (target) { edge = '质疑'; label = '质疑 ' + name(target) }
+        if (row.reply_to) { edge = '回应'; label = '回应 ' + name(row.reply_to) }
+        else if (target) { edge = '质疑'; label = '质疑 ' + name(target) }
+        if (row.interrupt) label = '插话 · ' + label
+        if (row.resume) label = '续言 · ' + label
       } else if (type === 'wolf_chat') {
         edge = text.startsWith('决定') ? '袭击' : '提议袭击'
         label = edge + ' ' + name(target)
@@ -85,8 +112,9 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
         label = target ? edge + ' ' + name(target) : text
       }
       const note = add(label,body,type === 'speech' ? 'plain' : 'gold')
-      if (edge && target && target !== seat && names[target]) {
-        link = {target,edge,day,night}
+      const other = row.reply_to || target
+      if (edge && other && other !== seat && names[other]) {
+        link = {target:other,edge,day,night}
         note.link = link
       }
     }
