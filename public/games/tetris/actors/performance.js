@@ -1,5 +1,5 @@
 import { measure, speechTime } from './pacing.js'
-import { express } from './expressions.js'
+import { delivery, express } from './expressions.js'
 import { exchange, interlocutor, phrasing, temperament } from './conversation.js'
 import { gaze } from './gaze.js'
 import { createMotion } from './dynamics.js'
@@ -20,6 +20,10 @@ export function dialogue(text = '', budget = 2.8, acting, addressee) {
   return {
     text,
     ...phrasing(text, units, span, acting, addressee),
+    changes: Array.isArray(acting?.beats) ? acting.beats.slice(0,3)
+      .map(p => ({ ...delivery(p), at:p?.at }))
+      .filter(p => p.expression && Number.isFinite(p.at) && p.at > 0 && p.at < 1)
+      .sort((a,b) => a.at - b.at) : [],
     beats: articulation(units, span, duration),
     span,
     duration,
@@ -103,17 +107,24 @@ export function poseAt(cue, seconds) {
 }
 
 export function perform(cue, now, thinking, index, seat, energy, motion = createMotion('openai')) {
+  const audio = cue.audio && !cue.audio.signal.aborted ? cue.audio : null
+  if (audio?.own || audio?.peer) {
+    // Read the board's live impact getter on each frame.
+    cue = {...cue, line:audio.own?.line || cue.line, reply:audio.peer?.line || cue.reply}
+  }
   const { start, line, reply, effect, danger, outcome, rate, power } = cue
   const t = now / 1000
   const age = start == null ? 10 : (now - start) / 1000
-  const pose = poseAt(cue,age)
+  const poseTime = audio?.poses ? audio.poses.seconds() * cue.duration / audio.poses.line.duration : age
+  const pose = poseAt(cue,poseTime)
   if (pose) {
     pose.inflection = cue.interpret?.(pose)
     cue = {...cue,expression:pose.expression,sight:pose.sight}
   }
   const weightFor = kind => pose?.gesture === kind ? pose.amount * (pose.inflection?.gestureScale ?? 1) : 0
   const time = age * rate
-  const impact = (age - cue.impact) * rate
+  const impact = audio?.peer && cue.speechImpact
+    ? audio.peer.seconds() - reply.point * reply.duration : (age - cue.impact) * rate
   const id = index * 31 + seat * 79
   const variant = (id + (cue.turn || 0) * 7 + line.text.length) % 5
   const phase = t * (0.67 + (id % 9) * 0.021) + index * 1.2 + seat * 2.1
@@ -130,8 +141,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const flinch = shock * power
   const dangerLevel = danger && !outcome ? ease(time / 0.18) : 0
   const offset = seat && reply.text ? 0.085 : 0
-  const spoken = cue.speechStart == null ? time - offset : (now - cue.speechStart) / 1000
-  const heard = cue.replyStart == null ? time : (now - cue.replyStart) / 1000
+  const spoken = audio?.own?.seconds() ?? (cue.speechStart == null ? time - offset : (now - cue.speechStart) / 1000)
+  const heard = audio?.peer?.seconds() ?? (cue.replyStart == null ? time : (now - cue.replyStart) / 1000)
   const [jaw, round, wide] = say(line, spoken)
   const voice = !line.text ? 0 : ease(spoken / 0.12) * ease((line.duration + 0.13 - spoken) / 0.19)
   const style = temperament(motion.name)

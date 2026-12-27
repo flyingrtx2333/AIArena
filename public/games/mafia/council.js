@@ -1,3 +1,4 @@
+import { voice } from '../../shared/voice.js'
 import { escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
 import { logo as playerLogo } from '/shared/room-players.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
@@ -250,7 +251,7 @@ function stage(v,feature) {
   })
   const event = JSON.stringify([match.id,t.day,t.turn,speech,feature?.counter,action?.kind,action?.entry,action?.hit])
   const styles = t.autonomous || speech?.autonomous ? reactionStyles(match.config.models) : null
-  animate(actors,event,(s,now) => {
+  const cast = animate(actors,event,(s,now) => {
     const cue = councilCue(t,s,now,speech?.reply_to ? {...speech,suspect:speech.reply_to} : speech,v.duration,match.names)
     if (cue.poses) {
       if (styles && players[s].alive && !speech?.secret) {
@@ -285,6 +286,10 @@ function stage(v,feature) {
     return {...cue, start:effect || focus ? now : null, rate:focus ? .42 : 1,
       effect:focus && !effect ? 'lock' : effect, danger:struck(s) && harm, power:.95}
   })
+  if (speech?.text && !speech.secret && (v.playing || v.live)) {
+    voice.setSpeed(v.speed || 1)
+    voice.play(JSON.stringify([match.id, t.day, speechTurn, speech.seat, speech.text]), cast)
+  }
   return positions
 }
 function decision(v, row, p) {

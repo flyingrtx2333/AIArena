@@ -116,7 +116,7 @@ async function postJson(url, body) {
 /**
  * Reusable Provider Settings modal shared by Hub, Tetris, and Tank.
  */
-export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded = false } = {}) {
+export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded = false, voicePanel } = {}) {
   const pageSize = 20
   let root = embedded ? document.createElement('section') : document.getElementById('shared-providers-modal')
   if (embedded) root.className = 'pm-embedded'
@@ -133,6 +133,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
 
   let profiles = {}
   let activeVendor = 'flyingrtx'
+  let disposeVoice
   let drafts = {}
   let catalogPrices
 
@@ -343,14 +344,29 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
   }
 
   function render() {
-    const list = vendorList()
+    disposeVoice?.()
+    disposeVoice = null
+    const list = [...vendorList()]
+    if (voicePanel) list.splice(1, 0, {id:'qwen-tts', name:'千问 TTS'})
     if (!list.some((v) => v.id === activeVendor)) activeVendor = list[0].id
+    const sidebar = `<div class="pm-vendors">${list.map(v => `
+      <button class="pm-vendor-btn ${v.id === activeVendor ? 'active' : ''}" data-pm="vendor" data-key="${escHtml(v.id)}">
+        ${providerIconSvg(v.id)}
+        <span>${escHtml(v.name)}</span>
+        <span class="pm-vendor-count">${v.id === 'qwen-tts' ? '语音' : (drafts[v.id]?.enabled.size ?? profiles[v.id]?.models?.length) || ''}</span>
+      </button>`).join('')}</div>`
+    if (activeVendor === 'qwen-tts' && voicePanel) {
+      root.innerHTML = `<div class="ar-modal-card wide"><div class="pm-shell">${sidebar}
+        <section class="pm-main oc-voice" aria-label="千问 TTS"></section></div></div>`
+      disposeVoice = voicePanel(root.querySelector('.oc-voice'))
+      revealVendor()
+      return
+    }
     const curProf = profiles[activeVendor] || {}
     const d = draftFor(activeVendor)
     const router = activeVendor === 'openrouter'
     const isLan = isLanVendor(activeVendor)
     const hasSaved = isLan || Boolean(curProf.hint)
-    const count = (v) => drafts[v.id]?.enabled.size ?? profiles[v.id]?.models?.length
 
     root.innerHTML = `
       <div class="ar-modal-card wide">
@@ -359,18 +375,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
           <button class="ar-modal-close" data-pm="close" aria-label="关闭">×</button>
         </div>`}
         <div class="pm-shell">
-          <div class="pm-vendors">
-            ${list
-              .map(
-                (v) => `
-              <button class="pm-vendor-btn ${v.id === activeVendor ? 'active' : ''}" data-pm="vendor" data-key="${escHtml(v.id)}">
-                ${providerIconSvg(v.id)}
-                <span>${escHtml(v.name)}</span>
-                <span class="pm-vendor-count">${count(v) || ''}</span>
-              </button>`
-              )
-              .join('')}
-          </div>
+          ${sidebar}
           <div class="pm-main">
             <div>
               <strong style="font-size:14px">${escHtml(list.find((v) => v.id === activeVendor)?.name || activeVendor)}</strong>
@@ -594,6 +599,8 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
   }
 
   function close() {
+    disposeVoice?.()
+    disposeVoice = null
     resize.disconnect()
     root.hidden = true
     root.replaceChildren()
@@ -608,6 +615,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
 
 export function providerIconSvg(id) {
   const icons = {
+    'qwen-tts': '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#72dec5" stroke-linecap="round" stroke-width="1.6" aria-hidden="true"><path d="M2 6v4m3-7v10M8 1v14m3-11v8m3-6v4"/></svg>',
     local:
       '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.4"/><path d="M6.5 1.8V4M9.5 1.8V4M6.5 12v2.2M9.5 12v2.2M1.8 6.5H4M1.8 9.5H4M12 6.5h2.2M12 9.5h2.2" stroke-linecap="round"/></svg>',
     lan:

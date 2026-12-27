@@ -1,3 +1,4 @@
+import { voice } from '../../shared/voice.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { roomPlayers } from '/shared/room-players.js'
 import { joinCouncil, councilPlayers } from './room.js'
@@ -338,7 +339,7 @@ function catchUpSpeech() {
   const count = data.live_speeches?.length || 0
   if (scene || !follow || !count || state.phase !== 'day_speech') { speechIndex = -1; return }
   const now = performance.now()
-  if (speechIndex < 0 || (speechIndex < count - 1 && (now - spokeAt) * data.speed >= 1350)) {
+  if (speechIndex < 0 || (!voice.busy && speechIndex < count - 1 && (now - spokeAt) * data.speed >= 1350)) {
     speechIndex++
     spokeAt = now
   }
@@ -348,7 +349,7 @@ function schedulePoll() {
   clearTimeout(pollTimer)
   if (replayId === null || !state) pollTimer = setTimeout(() => {
     if (!document.hidden) refresh()
-  }, data.busy || data.running ? 280 : match()?.result ? 10000 : 1600)
+  }, data.busy || data.running || (follow && match()?.latest > turn) ? 280 : match()?.result ? 10000 : 1600)
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && !room.active && (replayId === null || !state) && !sending) refresh()
@@ -398,7 +399,7 @@ async function refresh() {
       if (target === turn) state = snapshot
       else if (track.liveCount) state = discussion(journal,next.live_speeches)
     }
-    else if (follow && !scene && target > turn && !present(snapshot,next.running ? 'live':'step')) {
+    else if (follow && !scene && !voice.busy && target > turn && !present(snapshot,next.running ? 'live':'step')) {
       turn = target
       state = snapshot
     }
@@ -454,6 +455,7 @@ async function send(body) {
 
 let seekId = 0
 function stop() {
+  voice.cancel()
   seekId++
   clearScene()
   clearTimeout(replayTimer)
@@ -493,12 +495,13 @@ function seekNode(index) {
   if (!node) return
   return seek(node.turn,!node.key && node.turn===match().latest && !track.liveCount,false,node)
 }
-function scheduleReplay() {
+function scheduleReplay(recheck = false) {
   clearTimeout(replayTimer)
   const delay = line != null ? view().duration * 1000 : (state.phase === 'night' && !turn ? 950 :
     Object.keys(tableVotes(state)).length ? 2600 : 1500) / speed
   const timer = setTimeout(async () => {
     if (timer !== replayTimer) return
+    if (voice.busy) return scheduleReplay(true)
     try {
       if (line != null && line + 1 < state.last_speeches.length) {
         line++
@@ -521,7 +524,7 @@ function scheduleReplay() {
       scheduleReplay()
       render()
     } catch (e) { stop(); render(); flash(e.message) }
-  },delay)
+  },recheck ? 50 : delay)
   replayTimer = timer
 }
 function togglePlay() {
@@ -577,6 +580,7 @@ $('scrub').onchange = e => {
 }
 bindSpeedMenu($('btn-speed'), currentSpeed, next => safely(async () => {
   if (!isReplay()) return send({action:'speed',speed:next})
+  voice.setSpeed(next)
   speed = next
   if (replayTimer) scheduleReplay()
   render()
@@ -645,3 +649,5 @@ if (room.requested && replayId === null) {
   room.open()
 }
 else refresh()
+
+voice.install()

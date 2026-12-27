@@ -62,5 +62,6 @@ export function createAnimatedSeats(container) {
     })
     if (!cast.length) preparePortraits([], now, 0, null)
     else wake()
+    return cast
   }
 }

@@ -23,7 +23,7 @@ import skirmish
 import strategy
 from brain import PHASES, open_round, turn
 from founding import roster
-from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit
+from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit, voice
 from games import pages as arena_pages
 from games import live as spectator_live
 from games.match_listing import MatchListing
@@ -710,6 +710,9 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
+        if raw_path == "/api/voice":
+            game = parse_qs(url.query).get("game", [""])[0]
+            return self.send(voice.availability(self, game), cache="no-store")
         if raw_path.startswith("/_assets/"):
             data = bundles.lookup(raw_path) if bundles else None
             if data is None:
@@ -1045,7 +1048,10 @@ class HTTP(BaseHTTPRequestHandler):
         session = member_api or self.path in ("/api/login", "/api/logout", "/api/account")
         if not access.same_origin(self) or self.headers.get_content_type() != "application/json":
             return self.send({}, 403)
-        if session:
+        if self.path == "/api/voice":
+            if access.host or self.client_address[0] != "127.0.0.1" or access.role(self) == "deny":
+                return self.send({}, 403)
+        elif session:
             if access.audience(self) != "login":
                 return self.send({}, 403)
         elif self.path in ("/api/games/junqi/practice", "/api/rooms", "/api/films/play", "/api/films/discussion"):
@@ -1075,6 +1081,8 @@ class HTTP(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             if not isinstance(body, dict):
                 raise TypeError("无效参数")
+            if self.path == "/api/voice":
+                return voice.speech(self, body)
             if self.path == "/api/films/manage":
                 return self.send(film_admin.manage(body))
             if self.path == "/api/films/discussion":
@@ -1121,6 +1129,8 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"ok": True})
             if self.path == "/api/providers":
                 p = body["platform"]
+                if p == "qwen-tts":
+                    return voice.manage(self, body)
                 action = body["action"]
                 key = body.get("key", "")
                 if p == "openrouter" and action == "prices":

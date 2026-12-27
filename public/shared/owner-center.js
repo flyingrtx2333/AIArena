@@ -1,3 +1,4 @@
+import { mountVoiceProvider } from './owner-voice.js'
 import { confirmAction } from './dialog.js'
 import { createProvidersModal, escHtml as esc } from './providers-modal.js'
 import { english, localPath, t } from './locale.js'
@@ -151,6 +152,7 @@ function overview(summary, users, rooms) {
 export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPanel, roomLabel, loading }) {
   const providers = createProvidersModal({
     embedded: true,
+    voicePanel: panel => mountVoiceProvider(panel, api),
     onUpdate(models, profiles) {
       Object.assign(summary, { models, profiles })
       dialog.dispatchEvent(new Event('models-updated'))

@@ -1,3 +1,4 @@
+import { voice } from '../../shared/voice.js'
 import { BRAND_META, brandSvg } from '../../logos.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
 import { avatarStyle } from '/shared/avatars.js'
@@ -145,7 +146,7 @@ export function createCast(root, onPick) {
     if (timers.length) clock = setTimeout(tick, 500)
   }
 
-  function render(st, people, setup, human, perspective, gameId, deployment) {
+  function render(st, people, setup, human, perspective, gameId, deployment, speak) {
     const lead = human && spotlight(st, people, setup)
     const next = JSON.stringify([people, setup, human])
     if (next !== stamp) {
@@ -271,8 +272,11 @@ export function createCast(root, onPick) {
     const landed = match === gameId && (st.turn === turn + 1 || (human && st.turn > turn))
     match = gameId
     turn = st.turn
-    updateBoard = () =>
-      animate(seats, gameId + ':' + st.turn, (s, now) => junqiCue(st, s, landed ? now : null, facing))
+    updateBoard = () => {
+      const key = gameId + ':' + st.turn
+      const cast = animate(seats, key, (s, now) => junqiCue(st, s, landed ? now : null, facing))
+      if (landed && (human || speak)) voice.play(key, cast)
+    }
     if (!panel.open && $('new-modal').hidden) updateBoard()
   }
   return { open, render, preview, indicate, resume: () => updateBoard?.() }

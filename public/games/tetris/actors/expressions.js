@@ -87,6 +87,16 @@ function direct(cue, { impact, time, spoken, variant, playful, lively, pose, exc
     return [hit, beat(impact, .085, .23, .54)]
   }
   if (line.text && spoken >= 0 && spoken < line.duration + .2) {
+    // Voiced beats are fractions of the spoken line, independent of the board clock.
+    if (line.envelope && line.changes?.length) {
+      const progress = spoken / line.duration
+      const change = line.changes.findLast(p => p.at <= progress)
+      const next = line.changes.find(p => p.at > progress)
+      const age = spoken - (change?.at || 0) * line.duration
+      const span = ((next?.at ?? 1) - (change?.at || 0)) * line.duration + .14
+      const face = change || line
+      if (face.expression) return [face.expression, (face.intensity ?? 1) * beat(age, .1, span-.16, span), age, span]
+    }
     // Explicit direction owns the whole line. In its absence the speaker
     // can laugh, pause and turn serious without restarting articulation.
     const part = exchangeAt?.part

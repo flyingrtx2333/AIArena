@@ -318,3 +318,44 @@
   #login .of-tools input { grid-column: 1 / -1; width: 100%; max-width: none; }
   .of-loading .ar-skeleton { height: calc(2 * var(--oc-field) + 8px); }
 }
+
+/* Optional speech provider in the owner's model center. */
+.pm-embedded .oc-voice {
+  overflow: auto;
+  gap: 0;
+  padding: 0 22px;
+  font-size: 13px;
+  color: var(--text);
+}
+.oc-voice :is(header,footer,.ov-sample,.ov-toggle,.ov-games,.ov-games label) {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.oc-voice header, .oc-voice footer, .oc-voice fieldset, .oc-voice dl, .oc-voice .ov-sample {
+  padding: 18px 0; border: 0; margin: 0; min-width: 0;
+}
+.oc-voice header strong { font-size: 16px; }
+.oc-voice header button, .oc-voice footer button, .oc-voice .ov-toggle input { margin-left: auto; }
+.oc-voice dl, .oc-voice fieldset, .oc-voice .ov-sample, .oc-voice footer { border-top: 1px solid var(--stroke); }
+.oc-voice dl { display: grid; grid-template-columns: 76px minmax(0,1fr); gap: 13px 6px; }
+.oc-voice dt, .oc-voice [role=status] { color: var(--muted); font-size: 12px; }
+.oc-voice dd { margin: 0; font: 12px/1.5 var(--mono); overflow-wrap: anywhere; }
+#login .oc-voice label { display: flex; align-items: center; margin: 0; cursor: pointer; }
+#login .oc-voice input { cursor: pointer; }
+#login .oc-voice input:focus-visible { outline: 2px solid var(--oc-accent); }
+#login .oc-voice input[role=switch] {
+  appearance: none; width: 34px; height: 20px; margin: 0 0 0 auto; padding: 3px; background: #474852; border: 0; border-radius: 20px;
+}
+.oc-voice [role=switch]::after { content: ''; display: block; background: white; border-radius: 50%; width: 14px; height: 14px; }
+#login .oc-voice input[role=switch]:checked { background: var(--oc-accent); }
+.oc-voice [role=switch]:checked::after { transform: translateX(14px); background: #102725; }
+.oc-voice .ov-games { gap: 12px 20px; margin: 16px 0; }
+.oc-voice .ov-games label { gap: 6px; }
+#login .oc-voice .ov-games input { margin: 0; padding: 0; width: 14px; height: 14px; accent-color: var(--oc-accent); }
+#login .oc-voice .ov-games label:has(:disabled) { opacity: .5; cursor: default; }
+#login .oc-voice .ov-sample select { width: 104px; height: 32px; margin-left: auto; }
+.oc-voice footer { margin-top: auto; }
+@container owner (max-width: 700px) {
+  .pm-embedded .pm-main.oc-voice { padding: 0 14px; }
+  #login .oc-voice .ov-games { display: grid; grid-template-columns: 1fr 1fr; }
+  .oc-voice header, .oc-voice footer, .oc-voice fieldset, .oc-voice dl, .oc-voice .ov-sample { padding: 13px 0; }
+}

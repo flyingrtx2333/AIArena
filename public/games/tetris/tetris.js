@@ -1,3 +1,4 @@
+import { voice } from '../../shared/voice.js'
 import { showError } from '/shared/dialog.js'
 import { thinkingBadge } from '/shared/thinking.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
@@ -881,6 +882,7 @@ async function ensureFrame(turn, animate = false) {
     }
   }
   if (activeFrame !== data || cast.some(Boolean)) dirty = true
+  const changed = activeFrame !== data
   activeFrame = data
   if (!reduceMotion.matches && animate && prevFrame?.state && data?.state) {
     turnAnim = buildTurnAnim(prevFrame.state, data.state, data.events || [])
@@ -891,6 +893,11 @@ async function ensureFrame(turn, animate = false) {
   cast = duelCast(data, currentMatch()?.config?.models || {}, statusData.models, cast, {
     id: mid, animation: turnAnim, replay: !!replayTimer,
   })
+  if (changed) {
+    voice.setSpeed(replayTimer ? localSpeed : statusData.speed || 1)
+    if (animate) voice.play(mid + ':' + turn, cast, (turnAnim?.dur || 0) * .00056)
+    else voice.cancel()
+  }
   renderRail()
   updateFooter()
   gameReady()
@@ -940,8 +947,11 @@ async function readMatch() {
       if (!replayPaused && viewTurn < latest) await startReplay()
       else followLive = false
     } else if (followLive) {
-      const advanced = latest > prevLatest && statusData.id === prevId
-      viewTurn = latest
+      voice.setSpeed(statusData.speed || 1)
+      const same = statusData.id === prevId && activeFrame
+      const target = same ? voice.liveTurn(viewTurn, latest) : latest
+      const advanced = same && target > viewTurn
+      viewTurn = target
       await ensureFrame(viewTurn, advanced)
     } else {
       renderRail()
@@ -1077,7 +1087,8 @@ const openMatches = createMatchHistory({
   },
 })
 
-function stopReplay() {
+function stopReplay(finished = false) {
+  if (!finished) voice.cancel()
   if (replayTimer) {
     clearTimeout(replayTimer)
     replayTimer = null
@@ -1085,20 +1096,20 @@ function stopReplay() {
   updateFooter()
 }
 
-function scheduleReplayTick() {
-  const delay = Math.round(720 / localSpeed)
+function scheduleReplayTick(delay = Math.round(720 / localSpeed)) {
   const timer = setTimeout(async () => {
     if (timer !== replayTimer) return
+    if (voice.busy) return scheduleReplayTick(50)
     const latest = currentMatch()?.latest || 0
     if (viewTurn >= latest) {
-      stopReplay()
+      stopReplay(true)
       return
     }
     viewTurn += 1
     await ensureFrame(viewTurn, true)
     if (timer !== replayTimer) return
     if (viewTurn >= latest) {
-      stopReplay()
+      stopReplay(true)
       return
     }
     scheduleReplayTick()
@@ -1218,6 +1229,7 @@ document.getElementById('scrub').oninput = async (e) => {
 }
 const controlsSpeed = () => followLive && !statusData.spectator && !currentMatch()?.result
 bindSpeedMenu(document.getElementById('btn-speed'), () => localSpeed, async (next) => {
+  voice.setSpeed(next)
   localSpeed = next
   updateFooter()
   if (replayTimer) {
@@ -1336,7 +1348,10 @@ requestAnimationFrame(raf)
 
 const poll = matchPoll(readMatch, () => {
   if (replayId !== null && activeFrame) return 0
+  if (followLive && viewTurn < currentMatch()?.latest) return 280
   if (!statusData.running && !statusData.busy && currentMatch()?.result && activeFrame) return 10000
   return 750
 })
 poll()
+
+voice.install()

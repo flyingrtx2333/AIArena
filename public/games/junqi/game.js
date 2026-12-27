@@ -1,3 +1,4 @@
+import { voice } from '../../shared/voice.js'
 import { confirmAction, confirmReset } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
 import { createTable, orient, waitingBoard } from './room.js'
@@ -354,7 +355,7 @@ function myTurn() {
     (!table.data || !!table.data.prompt?.legal)
 }
 
-function render() {
+function render(speak = false) {
   const topic = layer()
   const deployment = !human && st.phase === 'deploy' && status.deployment
   const arranging =
@@ -437,6 +438,7 @@ function render() {
     human ? token : current.id,
     arranging ? { ...deployment, streams: status.streams, paused: !status.busy && !status.running }
       : table.data?.deployment ? { ...table.data.deployment, paused: table.data.paused } : null,
+    speak,
   )
   const acting = !topic && !replayOpening && !setup && !st.result && !table.data?.paused &&
     st.phase !== 'deploy' && st.active
@@ -557,6 +559,7 @@ function animateMove(next, duration) {
   return board.animate(event, ms, () => sound.land(next, map, human ? me : $('perspective').value, before, duration))
 }
 function stop(finished = false) {
+  if (!finished) voice.cancel()
   playing = false
   frameTimer.cancel()
   if (!finished) phases.clear()
@@ -888,6 +891,7 @@ async function show(turn, animate = false) {
   const starting = animate && st?.phase === 'deploy' && frame.state.phase === 'play'
   const moving = animate && st && st.turn + 1 === turn && !starting
   const rate = following ? status.speed : speed
+  voice.setSpeed(rate || 1)
   if (moving && !layer()) await animateMove(frame.state, 225 / rate)
   human = setup = false
   selected = null
@@ -897,7 +901,7 @@ async function show(turn, animate = false) {
   chatRows = frame.chat ?? st.log.filter((e) => e.report?.quip).reverse().map((e) => e.report)
   previousId = current.id
   wasRunning = status.running || status.busy
-  render()
+  render(animate)
   gameReady()
   if (entering) phases.deploy(rate)
   if (starting && !tour()) openingUntil = performance.now() + phases.start(st, rate) * 0.82
@@ -956,6 +960,7 @@ function play() {
   $('phase').textContent = phaseText()
   const tick = async () => {
     if (!playing) return
+    if (voice.busy) return frameTimer.schedule(tick, 50)
     if (!busy) {
       replayFrame = guard(async () => {
         if (st.turn < current.latest) await show(st.turn + 1, true)
@@ -1055,6 +1060,7 @@ bindSpeedMenu($('fast'), () => speed, (next) => {
 })
 bindSpeedMenu($('speed'), () => controlsSpeed() ? status.speed : speed, (next) => {
   if (controlsSpeed()) return guard(() => control('speed', { speed: next }))
+  voice.setSpeed(next)
   if (replayOpening || replayTopic) frameTimer.rescale(Math.max(1, speed), Math.max(1, next))
   else frameTimer.rescale(speed, next)
   speed = next
@@ -1211,7 +1217,7 @@ async function poll() {
           }
           if (status.briefing === 'force') sound.cue('pick', 0.5, 1.14)
           render()
-        } else if (following && current.latest !== st.turn && performance.now() >= openingUntil) {
+        } else if (following && !voice.busy && current.latest !== st.turn && performance.now() >= openingUntil) {
           // A very quick local move can arrive while the opening is still on
           // screen. Play through short gaps, but jump to live after a long absence.
           await show(current.latest - st.turn <= 3 ? st.turn + 1 : current.latest, true)
@@ -1249,7 +1255,7 @@ async function poll() {
       ? Math.min(360, 580 / status.speed)
       : !human && current?.result ? 10000 : 1200
   clearTimeout(pollTimer)
-  pollTimer = setTimeout(poll, behind ? 75 : interval)
+  pollTimer = setTimeout(poll, behind ? (voice.busy ? 300 : 75) : interval)
 }
 document.addEventListener('visibilitychange', () => {
   if (table.data) {
@@ -1270,3 +1276,5 @@ guard(async () => {
   gameReady()
   poll()
 })
+
+voice.install()

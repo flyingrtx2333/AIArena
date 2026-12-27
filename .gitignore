@@ -92,6 +92,7 @@
 !/checks/limits.cjs
 !/checks/pricing.cjs
 !/checks/seat-cues.cjs
+!/checks/voice.cjs
 !/checks/mafia-browser.cjs
 !/checks/mafia-director.mjs
 !/checks/mafia-players.mjs

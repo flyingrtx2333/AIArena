@@ -120,6 +120,7 @@ export function councilCue(state, seat, now, speech, budget, names) {
     start: effect || talking || won || lost ? now : null,
     rate: 1,
     impact: accused ? line.point * line.duration : 0,
+    speechImpact: accused,
     effect,
     power: eliminated ? 1 : votes ? Math.min(1, 0.48 + votes * 0.15) : 0.55,
     sight: councilSight(state.seats, seat, talking ? speech.suspect : speech?.seat),

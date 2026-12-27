@@ -1,3 +1,4 @@
+import { voice } from '../../shared/voice.js'
 import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
@@ -369,7 +370,7 @@ function drawStage(now) {
 
     const ready = drawArena(ctx, st, w, h, animProgress, seatModelLabel, flashes, now, camera)
     needsDraw = !ready || animActive || camActive || now < holdUntil
-    if (animActive && animProgress >= 1 && now >= holdUntil) {
+    if (animActive && animProgress >= 1 && now >= holdUntil && !(replayTimer && voice.busy)) {
       animActive = false
       motionStart = -Infinity
       if (killCam) {
@@ -530,7 +531,7 @@ function latestCallFor(seat) {
   return null
 }
 
-function renderRail() {
+function renderRail(emitFx = false) {
   const list = document.getElementById('rail-list')
   const st = activeFrame?.state
   if (!st) return
@@ -588,7 +589,7 @@ function renderRail() {
   portraits.forEach((prior, i) => {
     if (prior) list.children[i]?.querySelector('.tank-avatar')?.replaceWith(prior)
   })
-  animateCommanders(list, st, currentMatch(), statusData, followLive, null)
+  animateCommanders(list, st, currentMatch(), statusData, followLive, null, emitFx)
 }
 
 function renderKillfeed() {
@@ -687,6 +688,8 @@ function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
         }
       }
     }
+    voice.setSpeed(replayTimer ? localSpeed : statusData.speed || 1)
+    if (!emitFx) voice.cancel()
     duration = (replayTimer ? 680 : 940) / localSpeed
     const animate = Boolean(emitFx && data.state.motion)
     animActive = animate
@@ -747,7 +750,7 @@ function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
     }
     renderKillfeed()
   }
-  renderRail()
+  renderRail(emitFx)
   updateFooter()
   if (replayTimer) prefetchFrames(statusData.id, turn + 1, 3)
 }
@@ -787,7 +790,6 @@ const refreshLog = activityLog('tank', added => {
 async function readMatch() {
   try {
     const prevId = statusData.id
-    const prevLatest = currentMatch()?.latest || 0
     statusData = viewing(await readStatus(() => apiGet('/api/games/tank/status')))
     if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
     providerModal.setProfiles(statusData.profiles)
@@ -810,8 +812,11 @@ async function readMatch() {
       if (!replayPaused && viewTurn < latest) await startReplay()
       else followLive = false
     } else if (followLive) {
-      const advanced = latest > prevLatest && statusData.id === prevId
-      viewTurn = latest
+      voice.setSpeed(statusData.speed || 1)
+      const same = statusData.id === prevId && activeFrame
+      const target = same ? voice.liveTurn(viewTurn, latest) : latest
+      const advanced = same && target > viewTurn
+      viewTurn = target
       await ensureFrame(viewTurn, advanced)
     } else if (!replayTimer) {
       renderRail()
@@ -1079,6 +1084,7 @@ function toggleRecordingMode() {
 }
 
 function stopReplay() {
+  voice.cancel()
   if (replayTimer) {
     clearTimeout(replayTimer)
     replayTimer = null
@@ -1094,6 +1100,7 @@ function scheduleReplayNext(delay = 0) {
   replayTimer = setTimeout(async () => {
     replayTimerPending = false
     if (!replayTimer) return
+    if (voice.busy) return scheduleReplayNext(50)
     const latest = currentMatch()?.latest || 0
     if (viewTurn >= latest) {
       stopReplay()
@@ -1102,7 +1109,7 @@ function scheduleReplayNext(delay = 0) {
     viewTurn += 1
     await ensureFrame(viewTurn, true)
     if (!replayTimer) return
-    if (viewTurn >= latest && !animActive) {
+    if (viewTurn >= latest && !animActive && !voice.busy) {
       stopReplay()
       return
     }
@@ -1244,6 +1251,7 @@ bindSpeedMenu(document.getElementById('btn-speed'), () => localSpeed, async (nex
     duration *= localSpeed / next
     motionStart = performance.now() - animProgress * duration
   }
+  voice.setSpeed(next)
   localSpeed = next
   updateFooter()
   if (controlsSpeed()) {
@@ -1336,7 +1344,10 @@ requestAnimationFrame(raf)
 
 const poll = matchPoll(readMatch, () => {
   if (replayId !== null && activeFrame) return 0
+  if (followLive && viewTurn < currentMatch()?.latest) return 280
   if (!statusData.running && !statusData.busy && currentMatch()?.result && activeFrame) return 10000
   return statusData.busy ? 350 : 750
 })
 poll()
+
+voice.install()

@@ -1,3 +1,4 @@
+import { voice } from '../../shared/voice.js'
 import { thinkingBadge } from '/shared/thinking.js'
 import { portraitDialogue, portraitModels, roster } from '/shared/model-names.js'
 import { BRAND_COLORS, brandSvg, matchModelBrand } from '/logos.js'
@@ -151,7 +152,7 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live)
 
 const animate = createAnimatedSeats(document.getElementById('rail-list'))
 
-export function animateCommanders(list, st, match, status, live, motion) {
+export function animateCommanders(list, st, match, status, live, motion, speak = !!motion) {
   const models = match?.config.models || {}
   const seats = st.seats.map((seat, i) => ({
     seat,
@@ -162,7 +163,8 @@ export function animateCommanders(list, st, match, status, live, motion) {
     panel: list.children[i].querySelector('canvas'),
   }))
   const names = roster(portraitModels(st.seats, models))
-  animate(seats, match?.id + ':' + st.turn, (seat, now) => tankCue(st, seat, now, motion, names))
+  const cast = animate(seats, match?.id + ':' + st.turn, (seat, now) => tankCue(st, seat, now, motion, names))
+  if (speak) voice.play(match?.id + ':' + st.turn, cast)
 }
 
 export function portraitInfoFor(seat, match, status) {
