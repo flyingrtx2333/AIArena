@@ -2,6 +2,7 @@ import { BRAND_COLORS, BRAND_META, brandSvg } from '/logos.js'
 import { createActorRenderer } from '/games/tetris/actors/renderer.js'
 import { dialogue } from '/games/tetris/actors/performance.js'
 import { avatars } from './avatars.js'
+import { upstreamVendors } from './model-text.js'
 import { family } from './model-names.js'
 import { portraitFor, reduced } from './portraits.js'
 import { describeModel, escHtml as esc, providerIconSvg, showModelPrices } from './providers-modal.js'
@@ -14,17 +15,6 @@ const count = (n, zh, en) => english ? n + ' ' + en + (n === 1 ? '' : 's') : n +
 
 // Collect saved IDs, including disabled ones with persisted options. A downloaded
 // vendor catalog is not a binding. Never collapse distinct providers or ID suffixes.
-const upstream = new Map([
-  ['tencent_tokenhub', ['tencent', '腾讯云 TokenHub']],
-  ['volcengine_ark', ['volcengine', '火山方舟']],
-  ['dashscope', ['bailian', '阿里百炼']],
-  ['deepseek_official', ['deepseek', 'DeepSeek 官方']],
-  ['openai_official', ['openai', 'OpenAI']],
-  ['workbuddy_4080', ['workbuddy', 'WorkBuddy 4080']],
-  ['nvidia', ['nvidia', 'NVIDIA']],
-  ['zhipu', ['zhipu', '智谱']],
-])
-
 function catalog({ profiles, models }, order) {
   // Resolve the primary in game order before applying either display filter.
   const rank = new Map(Object.keys(models).map((key, i) => [key, i]))
@@ -39,7 +29,7 @@ function catalog({ profiles, models }, order) {
       const row = rows.get(portraitFor(full)) || missing
       if (!order.has(full)) order.set(full, order.size)
       const { source, model } = describeModel(full)
-      const [logo, name] = upstream.get(source) || [source, source]
+      const [logo, name] = upstreamVendors.get(source) || [source, source]
       const route = { id, model, provider, full, label:profile.label || provider, enabled:enabled.has(id),
         alias:family(full), logo, name, order:rank.get(full) ?? rank.size + order.get(full) }
       row.models.push(route)
@@ -112,16 +102,21 @@ function mountPreview(panel, key) {
 }
 
 function heading({key, name, voice, style}) {
-  return key ? `<div class="mc-stage" style="--tint:${BRAND_COLORS[key]}">
+  return key ? `<div class="mc-preview">
+    <div class="mc-stage" style="--tint:${BRAND_COLORS[key]}">
       <img alt="" src="/games/tetris/faces/${key}.webp">
       <canvas hidden width="544" height="737" aria-hidden="true"></canvas>
-      <strong translate="no">${brandSvg(key,'mc-logo')}${esc(name)}</strong></div>
+      <strong translate="no">${brandSvg(key,'mc-logo')}${esc(name)}</strong>
+      <button class="mc-expand" aria-expanded="false" aria-label="${english ? 'Character preview' : '形象预览'}">
+        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+      </button>
+    </div>
     <div class="mc-sample">
       <div><span>声线</span> <b translate="no">${voice[0].toUpperCase()+voice.slice(1)}</b><small>${esc(style)}</small></div>
       <button data-page="models" data-state="qwen-tts">千问 TTS</button>
       <button data-play>试听</button>
     </div>
-    <div role="status"></div>` : `<strong>${name}</strong>`
+    </div><div role="status"></div>` : `<strong>${name}</strong>`
 }
 
 function tile({ key, name, models, primary }) {
@@ -141,12 +136,16 @@ function tile({ key, name, models, primary }) {
     <span class="mc-info"><strong translate="no">${esc(name)}</strong>${info}</span></button>`
 }
 
-function routes({ key, models, primary }) {
-  const enabled = models.filter(m => m.enabled).length
-  const sortable = key && enabled > 1
+function routes({ key, models, all, primary }) {
+  const enabled = all.filter(m => m.enabled).length
+  const sortable = key && models.filter(m => m.enabled).length > 1
+  const hiddenPrimary = primary && !models.includes(primary)
   const hint = english ? 'Drag or use ↑ ↓ to reorder' : '拖动或按 ↑ ↓ 调整优先级'
   return `<div class="mc-models">
-    <div class="mc-subhead"><b>模型与提供商</b><span>${enabled} / ${models.length} ${english ? 'enabled' : '已启用'}</span></div>
+    <div class="mc-subhead"><b>模型与提供商</b><span>${enabled} / ${all.length} ${english ? 'enabled' : '已启用'}</span></div>
+    ${models.length < all.length ? `<div class="mc-filtered">
+      <span>${english ? 'Matches' : '匹配'} ${models.length}${hiddenPrimary ? (english ? ' · Primary hidden' : ' · 首选已隐藏') : ''}</span>
+      <button data-clear-filters>${english ? 'Show all' : '查看全部'}</button></div>` : ''}
     ${models.length ? models.map(m => `<div class="mc-route">
       ${sortable && m.enabled ? `<button class="mc-grip" data-grip="${esc(m.full)}" title="${hint}"
         aria-label="${hint} · ${esc(m.label + ' · ' + m.id)}" aria-keyshortcuts="ArrowUp ArrowDown">
@@ -237,7 +236,7 @@ function priorityControls(detail, move) {
   return cancel
 }
 
-export function mountCast(panel, summary, dialog, providers) {
+export function mountCast(panel, summary, dialog, providers, view) {
   panel.innerHTML = `<div class="mc-library">
     <div class="mc-tools">
       <input type="search" aria-label="搜索形象或模型" placeholder="搜索形象或模型" autocomplete="off">
@@ -248,7 +247,8 @@ export function mountCast(panel, summary, dialog, providers) {
   </div><section class="mc-detail" aria-label="形象预览"></section>`
   const get = selector => panel.querySelector(selector)
   const input = get('input'), provider = get('select'), grid = get('.mc-grid'), detail = get('.mc-detail')
-  const tests = new Map(), order = new Map()
+  const order = new Map()
+  input.value = view.search || ''
   let rows, visible, selected, stop, saving = null
   function select(row) {
     cancelDrag()
@@ -261,6 +261,14 @@ export function mountCast(panel, summary, dialog, providers) {
       stop?.()
       selected = row?.key
       detail.innerHTML = row ? heading(row) + routes(row) : ''
+      const expand = detail.querySelector('.mc-expand')
+      if (expand) {
+        expand.setAttribute('aria-expanded', String(!!view.expanded))
+        expand.onclick = () => {
+          view.expanded = !view.expanded
+          expand.setAttribute('aria-expanded', String(view.expanded))
+        }
+      }
       stop = row?.key ? mountPreview(detail, row.key) : null
       detail.scrollTop = 0
     }
@@ -282,7 +290,7 @@ export function mountCast(panel, summary, dialog, providers) {
       const parent = matches(row.key, row.name, row.voice, row.style, BRAND_META[row.key]?.label, row.key && family(row.key))
       const models = row.models.filter(m => (!provider.value || provider.value === m.provider) &&
         (parent || matches(m.id, m.alias, m.label, m.provider, m.name)))
-      if (models.length || (row.key && !provider.value && parent)) visible.push({...row, models})
+      if (models.length || (row.key && !provider.value && parent)) visible.push({...row, all:row.models, models})
     }
     const num = visible.filter(row => row.key).length
     const missing = visible.find(row => !row.key)?.models.length || 0
@@ -292,12 +300,12 @@ export function mountCast(panel, summary, dialog, providers) {
         + (missing ? `<button data-missing>${missing} ${english?'unmatched':'个未匹配'}</button>` : '')
       : '没有匹配的模型'
     grid.innerHTML = visible.map(tile).join('')
-    select(visible.find(row => row.key === selected) || visible[0])
+    select(visible.find(row => row.key === (selected ?? view.actor)) || visible[0])
     reveal()
   }
   function update() {
+    const current = rows ? provider.value : view.provider
     rows = catalog(summary, order)
-    const current = provider.value
     const vendors = new Map(rows.flatMap(row => row.models.map(m => [m.provider, m.label])))
     provider.innerHTML = '<option value="">全部提供商</option>' + [...vendors].map(([id, name]) =>
       `<option value="${esc(id)}">${esc(name)}</option>`).join('')
@@ -315,29 +323,14 @@ export function mountCast(panel, summary, dialog, providers) {
     if (tile && tile.dataset.actor !== selected) select(visible.find(row => row.key === tile.dataset.actor))
   }
   function showTest(button) {
-    const state = tests.get(button.dataset.testModel)
+    const state = providers.testState(button.dataset.testModel)
     if (!state) return
     const receipt = button.previousElementSibling
     button.disabled = !!state.pending
     button.textContent = state.pending ? (english ? 'Testing…' : '测试中…') : '测试'
     receipt.classList.toggle('mc-failed', !!state.error)
     receipt.textContent = state.error || state.result || ''
-  }
-  async function test(button) {
-    const route = button.dataset.testModel
-    if (tests.get(route)?.pending) return
-    const start = performance.now()
-    tests.set(route, {pending:true})
-    showTest(button)
-    try {
-      await providers.testModel(...route.split('|'))
-      const elapsed = ((performance.now() - start) / 1000).toFixed(2)
-      tests.set(route, {result:`✓ ${elapsed} s`})
-    } catch (err) {
-      tests.set(route, {error:err.message || '模型测试失败'})
-    }
-    const current = detail.querySelector(`[data-test-model="${CSS.escape(route)}"]`)
-    if (current) showTest(current)
+    state.pending?.then(() => { if (button.isConnected) showTest(button) })
   }
   function lockControls() {
     for (const button of detail.querySelectorAll('[data-route],[data-grip]')) {
@@ -381,19 +374,40 @@ export function mountCast(panel, summary, dialog, providers) {
     save(handles[from], () => providers.setPriority(before, ordered))
   })
   detail.onclick = e => {
+    if (e.target.closest('[data-clear-filters]')) {
+      input.value = provider.value = ''
+      filter()
+      detail.scrollTop = 0
+      detail.querySelector('.mc-route [data-page]')?.focus({preventScroll:true})
+      return
+    }
     const button = e.target.closest('[data-route],[data-test-model]')
     if (!button) return
-    if (button.hasAttribute('data-test-model')) return test(button)
+    if (button.hasAttribute('data-test-model')) {
+      providers.testModel(...button.dataset.testModel.split('|'))
+      return showTest(button)
+    }
     const [platform, model] = button.dataset.route.split('|')
     const enabled = button.getAttribute('aria-checked') !== 'true'
     save(button, () => providers.setEnabled(platform, model, enabled))
   }
-  input.oninput = provider.onchange = filter
+  input.oninput = provider.onchange = () => {
+    filter()
+    detail.scrollTop = 0
+  }
   const resize = new ResizeObserver(reveal)
   resize.observe(grid)
   dialog.addEventListener('models-updated', update)
   update()
+  if (selected === view.actor && view.provider === provider.value) {
+    grid.scrollTop = view.gridTop
+    reveal()
+    detail.scrollTop = view.detailTop
+    panel.scrollTop = view.panelTop
+  }
   return () => {
+    Object.assign(view, {actor:selected, search:input.value, provider:provider.value,
+      gridTop:grid.scrollTop, detailTop:detail.scrollTop, panelTop:panel.scrollTop})
     cancelDrag()
     resize.disconnect()
     dialog.removeEventListener('models-updated', update)

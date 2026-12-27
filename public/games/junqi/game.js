@@ -7,7 +7,7 @@ import { roster } from '/shared/model-names.js'
 import { english, localPath } from '/shared/locale.js'
 import { actorName, createCast, identity, portraitCanvas } from './cast.js'
 import { createInsights } from './insights.js'
-import { clearLineupUndo, openLineupPicker, seatModel } from '/shared/lineup.js'
+import { clearLineupUndo, openLineupPicker, seatModel, validateLineup } from '/shared/lineup.js'
 import { createTactics } from './tactics.js'
 import { createPhases } from './phases.js'
 import { createSound } from './sound.js'
@@ -38,7 +38,7 @@ const providers = createProvidersModal({
   onUpdate(models, profiles) {
     Object.assign(status, { models, profiles })
     if (table.data) guard(table.poll)
-    if (!$('new-modal').hidden) picks()
+    if (!$('new-modal').hidden) validateLineup(choices, status)
   },
 })
 const usage = createUsageModal({ game: 'junqi', seatColors: colors })
@@ -893,6 +893,7 @@ async function sync() {
   canLogin = !!raw.can_login
   const ownerView = !raw.spectator
   status = Object.assign(viewing(raw), { ownerView })
+  if (!$('new-modal').hidden) validateLineup(choices, status)
   providers.setProfiles(status.profiles)
   current = status.matches.find((m) => m.id === status.id)
   replayPlayers = current.roomSeats ? roomPlayers(current.roomSeats) : null
@@ -1141,7 +1142,6 @@ function switchModel(s) {
   })
 }
 function picks() {
-  clearLineupUndo()
   $('picks').innerHTML = seats
     .map((s) => {
       const id = identity(s, choices[s], status.models[choices[s]])
@@ -1151,6 +1151,7 @@ function picks() {
     })
     .join('')
   stage.preview($('picks'))
+  validateLineup(choices, status)
 }
 $('btn-new').onclick = () =>
   guard(async () => {
@@ -1166,6 +1167,7 @@ $('btn-new').onclick = () =>
     )
     $('seed').value = Math.floor(Math.random() * 900000 + 100000)
     $('new-error').textContent = ''
+    clearLineupUndo()
     picks()
     $('new-modal').hidden = false
   })
@@ -1181,17 +1183,19 @@ $('picks').onclick = (e) => {
 $('btn-providers').onclick = () => providers.open(status.profiles)
 $('launch').onclick = () =>
   guard(async () => {
-    if (!$('seed').reportValidity() || status.spectator) return
+    await providers.settled()
+    if ($('new-modal').hidden || !validateLineup(choices, status) || !$('seed').reportValidity() || status.spectator) return
     $('launch').disabled = true
     $('launch').setAttribute('aria-busy', 'true')
     try {
       await control('new', { models: choices, seed: +$('seed').value, max_turns: +$('limit').value })
       closeNew()
     } catch (e) {
+      $('new-error').hidden = false
       $('new-error').textContent = e.message
     } finally {
-      $('launch').disabled = false
       $('launch').removeAttribute('aria-busy')
+      validateLineup(choices, status)
     }
   })
 function closeNew() {

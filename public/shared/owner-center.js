@@ -173,7 +173,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       }).catch(() => null) // The first request can fail before the panel module is ready.
     },
   }
-  let dispose
+  let dispose, castView = {}
   function clear() {
     dispose?.()
     dispose = null
@@ -223,7 +223,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       panel.innerHTML = loading.rows(6)
       const [{ mountCast }] = await Promise.all([import('./owner-cast.js'), loading.stylesheet('owner-cast')])
       if (!panel.isConnected) return
-      dispose = mountCast(panel, summary, dialog, providers)
+      dispose = mountCast(panel, summary, dialog, providers, castView)
     } else if (page === 'models') {
       await providers.settled()
       if (!panel.isConnected) return
@@ -257,6 +257,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
   }
   function close() {
     clear()
+    castView = {}
     usage.snapshot = null
   }
   return { show, clear: close }

@@ -7,6 +7,133 @@ const { createServer } = require('node:net')
 const path = require('node:path')
 const { chromium } = require('playwright')
 
+async function checkCast(page) {
+  let finish, sent = 0
+  const gate = new Promise(resolve => { finish = resolve })
+  const hold = async route => {
+    if (route.request().postDataJSON().action !== 'test') return route.continue()
+    sent++
+    await gate
+    return route.fulfill({ json:{ok:true} })
+  }
+  await page.route('**/api/providers', hold)
+  try {
+    await page.goto('/')
+    await page.click('#account')
+    await page.click('.oc-side [data-page=models]')
+    const search = page.locator('.mc-tools input')
+    const provider = page.locator('.mc-tools select')
+    const selected = page.locator('.mc-grid [aria-pressed=true]')
+    await page.click('.oc-head [data-page=cast]')
+    await search.fill('deepseek-v3.2')
+    assert.match(await page.innerText('.mc-subhead'), /1 \/ 2 已启用/)
+    assert.match(await page.innerText('.mc-filtered'), /匹配 1 · 首选已隐藏/)
+    assert.equal(await page.locator('.mc-route').count(), 1)
+    await page.click('[data-clear-filters]')
+    assert.equal(await selected.getAttribute('data-actor'), 'deepseek')
+    assert.equal(await search.inputValue(), '')
+    assert.equal(await page.locator('.mc-route').count(), 2)
+    assert.match(await page.locator('.mc-route').first().innerText(), /首选/)
+    await provider.selectOption('openrouter')
+    await search.fill('inkling')
+    const test = page.locator('.mc-rate [data-test-model]')
+    await test.click()
+    await page.click('.mc-route [data-page=models]')
+    assert(await page.locator('#sp-tbody [data-pm=test]').isDisabled())
+    await page.click('.oc-head [data-page=cast]')
+    assert.equal(await selected.getAttribute('data-actor'), 'inkling')
+    assert.equal(await provider.inputValue(), 'openrouter')
+    assert.equal(await search.inputValue(), 'inkling')
+    assert(await test.isDisabled())
+    finish()
+    await page.waitForSelector('.mc-rate output:not(:empty)')
+    assert.match(await page.innerText('.mc-rate output'), /✓/)
+    assert(await test.isEnabled())
+    assert.equal(sent, 1)
+    await search.fill('')
+    await provider.selectOption('')
+    await page.click('.mc-grid [data-actor=inkling]')
+    await page.click('.mc-route [data-page=models]')
+    await page.click('.oc-head [data-page=cast]')
+    assert.equal(await selected.getAttribute('data-actor'), 'inkling')
+    for (const [width,height] of [[390,844],[320,568]]) {
+      await page.setViewportSize({width,height})
+      await page.click('.mc-grid [data-actor=deepseek]')
+      await page.click('.mc-grid [data-actor=inkling]')
+      for (const selector of ['[data-model-price]', '[role=switch]', '[data-test-model]']) {
+        assert(await page.locator('.mc-route ' + selector).evaluate(el => {
+          const r = el.getBoundingClientRect()
+          return r.top > 0 && r.bottom <= innerHeight && el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))
+        }), 'first route at ' + width + ' ' + selector)
+      }
+      await page.click('.mc-expand')
+      assert(await page.isVisible('.mc-sample [data-page]'))
+      await page.click('.mc-expand')
+      assert(await page.isVisible('.mc-sample [data-play]'))
+    }
+    console.log('PASS owner cast filters, mobile controls and model test across views')
+  } finally {
+    finish()
+    await page.unroute('**/api/providers', hold)
+  }
+}
+
+async function checkSettings(page, seats, game) {
+  const editor = page.locator('#shared-providers-modal')
+  const start = page.locator('#btn-start-match, #launch')
+  const manage = async seat => {
+    await seat.click()
+    await page.click('[data-mp=manage]')
+    await editor.waitFor()
+  }
+  await manage(seats.last())
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab')
+    assert(await editor.evaluate(root => root.matches(':modal') && root.contains(document.activeElement)))
+  }
+  await start.evaluate(el => el.focus())
+  assert(await editor.evaluate(root => root.contains(document.activeElement)))
+  await page.keyboard.press('Escape')
+  assert(await seats.last().evaluate(el => el === document.activeElement))
+
+  for (const disabled of [true, false]) {
+    await manage(seats.first())
+    await editor.locator('[data-pm=vendor][data-key=openrouter]').click()
+    await editor.locator('#sp-filter').fill('inkling')
+    const saved = page.waitForResponse(res => res.url().endsWith('/api/providers') &&
+      res.request().postDataJSON().action === 'save')
+    await editor.locator('[data-pm=toggle]').click()
+    const response = await saved
+    assert(response.ok(), (await response.json()).error)
+    await editor.locator('.pm-message').filter({hasText:'已保存'}).waitFor()
+    await editor.locator('.ar-modal-close').click()
+    assert.equal(await start.isDisabled(), disabled, game + ' unavailable seat')
+    const warning = page.locator('#setup-error, #new-error')
+    assert.equal((await warning.textContent()).includes('已停用'), disabled)
+    assert.equal((await seats.first().innerText()).includes('模型不可用'), disabled)
+  }
+}
+
+async function checkSeed(page, game) {
+  const seed = page.locator('#nm-seed'), start = page.locator('#btn-start-match')
+  for (const invalid of ['', '2.5']) {
+    await seed.fill(invalid)
+    assert(await start.isDisabled())
+    assert.match(await page.innerText('#setup-error'), /整数/)
+  }
+  await seed.fill('0')
+  assert(await start.isEnabled())
+  const url = '**/api/games/' + game + '/control*'
+  const intercept = route => route.fulfill({status:400, json:{error:'fixture'}})
+  await page.route(url, intercept)
+  const sent = page.waitForRequest(url)
+  await start.click()
+  const body = (await sent).postDataJSON()
+  assert.equal(body.action, 'new')
+  assert.equal(body.seed, 0)
+  await page.unroute(url, intercept)
+}
+
 async function check(page, game) {
   const mafia = game === 'mafia'
   const seats = page.locator(game === 'junqi' ? '#picks [data-pick]' : '#new-body [data-pick-seat]')
@@ -27,6 +154,10 @@ async function check(page, game) {
   await first.waitFor()
   assert.equal(await seats.count(), count)
   await first.click()
+  for (const [term, id] of [['蓝色大肥鱼', 'deepseek'], ['混元四', 'hy4'], ['火山方舟', 'volcengine_ark']]) {
+    await search.fill(term)
+    assert.match(await picker.locator('.mp-m-btn').first().getAttribute('data-key'), new RegExp(id))
+  }
   await search.fill('inkling')
   await search.press('Enter')
   await picker.waitFor({state:'hidden'})
@@ -72,9 +203,16 @@ async function check(page, game) {
   assert(await apply.evaluate(button => button === document.activeElement))
   await page.keyboard.press('Enter')
   assert.deepEqual(await lineup(), Array(count).fill('openrouter|upstage/solar-mini-4-5'))
+  if (mafia) {
+    await page.click('[data-preset=seed]')
+    await page.fill('#nm-seed', '4466')
+  }
   await page.click('.lineup-undo button')
   assert.deepEqual(await lineup(), before)
   assert(await first.evaluate(node => node === document.activeElement))
+  if (mafia) assert.equal(await page.inputValue('#nm-seed'), '4466')
+  await page.setViewportSize({width:1440,height:900})
+  await checkSettings(page, seats, game)
   if (['tank', 'tetris'].includes(game)) {
     await page.selectOption('#nm-count', '2')
     await first.click()
@@ -84,6 +222,7 @@ async function check(page, game) {
     await page.selectOption('#nm-count', '4')
     assert.deepEqual((await lineup()).slice(2), before.slice(2))
     assert.equal(await page.locator('.lineup-undo').count(), 0)
+    await checkSeed(page, game)
   }
   console.log('PASS', game)
 }
@@ -100,10 +239,13 @@ async function run() {
     ORBIT_PORT: String(port), ORBIT_DB: path.join(tmp, 'main.db'),
     ORBIT_PROFILES: path.join(tmp, 'profiles'), ORBIT_OWNER_FILE: path.join(tmp, 'owner'),
   })
-  fs.writeFileSync(env.ORBIT_PROFILES, JSON.stringify({openrouter: {token:'fixture', models:[
-    'deepseek/deepseek-v4.1-flash-1214', 'openai/gpt-6-luna', 'google/gemini-3.5-flash-lite',
-    'xiaomi/mimo-v2.6-pro', 'meta/muse-ember-1.1', 'upstage/solar-mini-4-5', 'thinkingmachines/inkling-2-mini',
-  ]}}))
+  fs.writeFileSync(env.ORBIT_PROFILES, JSON.stringify({
+    flyingrtx: {token:'lineup-fixture', models:['volcengine_ark:hy4-flash']},
+    openrouter: {token:'lineup-fixture', options:{'deepseek/deepseek-v3.2':{budget:1024}}, models:[
+      'deepseek/deepseek-v4.1-flash-1214', 'openai/gpt-6-luna', 'google/gemini-3.5-flash-lite',
+      'xiaomi/mimo-v2.6-pro', 'meta/muse-ember-1.1', 'upstage/solar-mini-4-5', 'thinkingmachines/inkling-2-mini',
+    ]},
+  }))
   const server = spawn(env.PYTHON || 'python3', ['server.py'], {env, stdio:['ignore','ignore','inherit']})
   let browser
   try {
@@ -124,6 +266,7 @@ async function run() {
     await page.goto('/')
     if (env.ORBIT_PACK === '1') await page.waitForSelector('script[src^="/_assets/"]', {state:'attached'})
     await require('./owner.cjs')(page, env.ORBIT_OWNER_FILE)
+    await checkCast(page)
     for (const game of ['tetris', 'tank', 'mafia', 'junqi']) {
       await page.setViewportSize({width:1440, height:900})
       await check(page, game)

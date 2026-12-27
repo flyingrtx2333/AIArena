@@ -1,5 +1,5 @@
 import { voice } from '../../shared/voice.js'
-import { clearLineupUndo, lineupRows, openLineupPicker } from '/shared/lineup.js'
+import { clearLineupUndo, lineupRows, openLineupPicker, validateLineup } from '/shared/lineup.js'
 import { showError } from '/shared/dialog.js'
 import { thinkingBadge } from '/shared/thinking.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
@@ -76,6 +76,7 @@ const providerModal = createProvidersModal({
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles
+    if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
     renderRail()
   },
 })
@@ -935,6 +936,7 @@ async function readMatch() {
     const raw = await readStatus(() => apiGet('/api/games/tetris/status'))
     deferredLog = replayId !== null && raw.spectator
     statusData = viewing(raw)
+    if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
     if (prevId !== statusData.id && Object.keys(currentMatch()?.config.models || {}).length === 2)
       warmPortraits(currentMatch(), statusData.models)
     // An already running server may not report per-turn timing until its next restart.
@@ -980,6 +982,7 @@ async function readMatch() {
 }
 
 function openNewModal() {
+  clearLineupUndo()
   const cur = currentMatch()?.config?.models || {}
   const seatIds = ['A', 'B', 'C', 'D']
   draftCount = Object.keys(cur).length === 2 ? 2 : 4
@@ -994,7 +997,6 @@ function openNewModal() {
 }
 
 function renderNewModal() {
-  clearLineupUndo()
   const seats = ['A', 'B', 'C', 'D'].slice(0, draftCount)
   const body = document.getElementById('new-body')
   body.innerHTML = `
@@ -1006,16 +1008,19 @@ function renderNewModal() {
         <option value="4" ${draftCount === 4 ? 'selected' : ''}>四人混战</option>
       </select>
       <label for="nm-seed">种子</label>
-      <input class="ar-input" id="nm-seed" type="number" value="${draftSeed}" />
+      <input class="ar-input" id="nm-seed" type="number" required value="${escHtml(draftSeed)}" />
     </div>
     <div class="setup-grid">${lineupRows(seats, draftSeats, statusData, SEAT_COLORS)}</div>
   `
   body.querySelector('#nm-count').onchange = (e) => {
+    clearLineupUndo()
     draftCount = Number(e.target.value)
     renderNewModal()
   }
-  body.querySelector('#nm-seed').onchange = (e) => {
-    draftSeed = Number(e.target.value) || 202601
+  validateLineup(draftSeats, statusData)
+  body.querySelector('#nm-seed').oninput = (e) => {
+    draftSeed = e.target.value
+    validateLineup(draftSeats, statusData)
   }
   body.querySelector('.setup-grid').onclick = (event) => {
     const seat = event.target.closest('[data-pick-seat]')?.dataset.pickSeat
@@ -1133,6 +1138,8 @@ document.getElementById('btn-new').onclick = openNewModal
 document.getElementById('btn-matches').onclick = openMatches
 
 document.getElementById('btn-start-match').onclick = async () => {
+  await providerModal.settled()
+  if (document.getElementById('new-modal').hidden || !validateLineup(draftSeats, statusData)) return
   stopReplay()
   const models = {}
   ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
@@ -1140,15 +1147,15 @@ document.getElementById('btn-start-match').onclick = async () => {
   submit.disabled = true
   submit.setAttribute('aria-busy', 'true')
   try {
-    await apiPost({ action: 'new', models, seed: draftSeed, count: draftCount, max_turns: 120 })
+    await apiPost({ action: 'new', models, seed: Number(draftSeed), count: draftCount, max_turns: 120 })
   } catch (e) {
     const error = document.getElementById('setup-error')
     error.hidden = false
     error.textContent = e.message
     return
   } finally {
-    submit.disabled = false
     submit.removeAttribute('aria-busy')
+    validateLineup(draftSeats, statusData)
   }
   document.getElementById('new-modal').hidden = true
   followLive = true

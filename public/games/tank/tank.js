@@ -1,5 +1,5 @@
 import { voice } from '../../shared/voice.js'
-import { clearLineupUndo, lineupRows, openLineupPicker } from '/shared/lineup.js'
+import { clearLineupUndo, lineupRows, openLineupPicker, validateLineup } from '/shared/lineup.js'
 import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
@@ -96,6 +96,7 @@ const providerModal = createProvidersModal({
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles
+    if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
     renderRail()
   },
 })
@@ -811,6 +812,7 @@ async function readMatch() {
     const raw = await readStatus(() => apiGet('/api/games/tank/status'))
     deferredLog = replayId !== null && raw.spectator
     statusData = viewing(raw)
+    if (!document.getElementById('new-modal').hidden) validateLineup(draftSeats, statusData)
     if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
     providerModal.setProfiles(statusData.profiles)
     if (statusData.id !== prevId) {
@@ -850,6 +852,7 @@ async function readMatch() {
 }
 
 function openNewModal() {
+  clearLineupUndo()
   const cur = currentMatch()?.config?.models || {}
   const cloud = Object.keys(statusData.models).filter((k) => k.includes('|'))
   draftCount = Object.keys(cur).length === 2 ? 2 : 4
@@ -864,7 +867,6 @@ function openNewModal() {
 }
 
 function renderNewModal() {
-  clearLineupUndo()
   const seats = ['A', 'B', 'C', 'D'].slice(0, draftCount)
   const body = document.getElementById('new-body')
   const rules = statusData.new_match_rules
@@ -875,7 +877,7 @@ function renderNewModal() {
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <select class="ar-select" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option></select>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-left:auto;white-space:nowrap">种子
-        <input class="ar-input" id="nm-seed" type="number" style="width:100px" value="${draftSeed}" />
+        <input class="ar-input" id="nm-seed" type="number" required style="width:100px" value="${escHtml(draftSeed)}" />
       </label>
     </div>
     <div style="font-size:12px;line-height:1.7;margin:10px 0 14px">
@@ -886,11 +888,14 @@ function renderNewModal() {
   const count = body.querySelector('#nm-count')
   count.value = String(draftCount)
   count.onchange = () => {
+    clearLineupUndo()
     draftCount = Number(count.value)
     renderNewModal()
   }
-  body.querySelector('#nm-seed').onchange = (e) => {
-    draftSeed = Number(e.target.value) || 8842
+  validateLineup(draftSeats, statusData)
+  body.querySelector('#nm-seed').oninput = (e) => {
+    draftSeed = e.target.value
+    validateLineup(draftSeats, statusData)
   }
   body.querySelector('.setup-grid').onclick = (event) => {
     const seat = event.target.closest('[data-pick-seat]')?.dataset.pickSeat
@@ -1160,6 +1165,8 @@ document.getElementById('btn-new').onclick = openNewModal
 document.getElementById('btn-matches').onclick = openMatches
 
 document.getElementById('btn-start-match').onclick = async () => {
+  await providerModal.settled()
+  if (document.getElementById('new-modal').hidden || !validateLineup(draftSeats, statusData)) return
   stopReplay()
   const models = {}
   ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
@@ -1169,14 +1176,14 @@ document.getElementById('btn-start-match').onclick = async () => {
   submit.disabled = true
   submit.setAttribute('aria-busy', 'true')
   try {
-    await apiPost({ action: 'new', models, seed: draftSeed, max_turns: 80 })
+    await apiPost({ action: 'new', models, seed: Number(draftSeed), max_turns: 80 })
   } catch (e) {
     error.hidden = false
     error.textContent = e.message
     return
   } finally {
-    submit.disabled = false
     submit.removeAttribute('aria-busy')
+    validateLineup(draftSeats, statusData)
   }
   document.getElementById('new-modal').hidden = true
   followLive = true

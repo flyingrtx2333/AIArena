@@ -115,7 +115,7 @@ const draw = council(view, (seat, repair) => picker.open({
   models:data.models, profiles:data.profiles, onManage:manage,
   pick: model => safely(() => send({ action:'seat_model', seat, model, repair })),
 }), report, render)
-const refreshSetup = setup({status:() => data, match, picker, manage, send})
+const refreshSetup = setup({status:() => data, match, picker, manage, settled:provider.settled, send})
 const history = createMatchHistory({
   game:'mafia', colors, status:() => {
     // The details view should describe the rules that were actually used.

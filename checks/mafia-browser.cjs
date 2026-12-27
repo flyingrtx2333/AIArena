@@ -290,6 +290,34 @@ async function checkRoom(p, origin) {
   await p.waitForSelector('#room-recovery',{state:'detached'})
 }
 
+async function checkCompactLog(p) {
+  const auto = await p.getAttribute('#btn-director','aria-pressed') === 'true'
+  if (auto) await p.click('#btn-director')
+  const feed = p.locator('#feed-list')
+  await p.waitForSelector('#live-callout[data-in-feed]')
+  const line = await p.textContent('#live-callout p')
+  assert(line)
+  assert.equal(await feed.locator('.entry:last-child p').textContent(), line)
+  for (const [width,height] of [[320,568],[390,844],[844,390]]) {
+    await p.setViewportSize({width,height})
+    await p.waitForFunction(() => {
+      const el = document.getElementById('feed-list')
+      return el.clientHeight > 120 && el.scrollHeight - el.scrollTop - el.clientHeight < 2
+    })
+    assert(await p.isHidden('#live-callout'))
+    await feed.evaluate(el => { el.scrollTop = 0 })
+    await p.waitForSelector('#live-callout')
+    assert.equal(await p.textContent('#live-callout p'), line)
+    assert.equal(await feed.evaluate(el => el.scrollTop), 0)
+    await p.click('#jump')
+    await p.waitForSelector('#live-callout', {state:'hidden'})
+    assert(await p.isHidden('#jump'))
+  }
+  await p.setViewportSize({width:1440,height:900})
+  await p.waitForSelector('#live-callout')
+  if (auto) await p.click('#btn-director')
+}
+
 async function run() {
   await checkCues()
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'council-'))
@@ -491,6 +519,8 @@ async function run() {
     }
     await seekSpeaker('#btn-prev', firstSpeaker)
     await seekSpeaker('#btn-step', secondSpeaker)
+    // A replay cursor is stable even if the server finished another live line.
+    await checkCompactLog(p)
     await p.click('#btn-live')
     await p.click('#btn-step')
     // A normal floor now has one turn per speaker and no extra reply turn.

@@ -1159,6 +1159,13 @@ select.ar-input {
 }
 .setup-pick-meta strong { font-weight: 600; }
 .setup-pick-meta small { font-size: 12px; color: var(--muted); }
+#new-modal button[aria-invalid=true] {
+  border-color: #f09076;
+  box-shadow: inset 3px 0 #f09076;
+}
+#new-modal input[aria-invalid=true] { border-color: #f09076; }
+#new-modal button[aria-invalid=true] small,
+#new-modal [role=alert][data-validation] { color: #ffae94; font-size: 13px; }
 @media (max-width: 480px) {
   .setup-pick-btn { gap: 8px; padding-inline: 7px 10px; }
 }

@@ -10,6 +10,17 @@ export function escHtml(str) {
 const MODEL_TAG_RE = /^(?:\d[\w.-]*|q\d[\w.-]*|fp\d+|bf\d+|int\d+|latest|free|beta|alpha|nitro|online|exacto|thinking|extended|floor|tee|batch|instruct|chat|base|it)$/i
 const UPSTREAM_PREFIX_RE = /^[a-z]+(?:_[a-z0-9]+)*$/
 
+export const upstreamVendors = new Map([
+  ['tencent_tokenhub', ['tencent', '腾讯云 TokenHub']],
+  ['volcengine_ark', ['volcengine', '火山方舟']],
+  ['dashscope', ['bailian', '阿里百炼']],
+  ['deepseek_official', ['deepseek', 'DeepSeek 官方']],
+  ['openai_official', ['openai', 'OpenAI']],
+  ['workbuddy_4080', ['workbuddy', 'WorkBuddy 4080']],
+  ['nvidia', ['nvidia', 'NVIDIA']],
+  ['zhipu', ['zhipu', '智谱']],
+])
+
 export function upstreamSource(id) {
   const colon = id.indexOf(':')
   if (colon <= 0) return ''

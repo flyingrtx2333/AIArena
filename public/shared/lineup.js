@@ -3,13 +3,18 @@ import { portraitFor } from './portraits.js'
 import { describeModel, escHtml as esc, shortModelName } from './providers-modal.js'
 import { thinkingLabel } from './thinking.js'
 
+function seatEffort(key, profiles) {
+  if (!key || key === 'local') return t('本地策略')
+  const level = thinkingLabel(key, profiles)
+  return level ? (english ? 'Reasoning · ' : '思考 · ') + t(level) : t('强度未记录')
+}
+
 // Keep the route key intact for selection and submission. Only the visible
 // caption drops the provider and namespace, never the version or date.
 export function seatModel(key, status, index) {
   const info = describeModel(key, status.models, status.profiles)
-  const level = !info.isLocal && thinkingLabel(key, status.profiles)
   const name = info.isLocal ? t('本地电脑') : shortModelName(info.model)
-  const effort = info.isLocal ? t('本地策略') : level ? (english ? 'Reasoning · ' : '思考 · ') + t(level) : t('强度未记录')
+  const effort = seatEffort(key, status.profiles)
   const actor = portraitFor(key, info.model, index)
   const face = actor ? `<img class="lineup-face" alt="" src="/games/tetris/faces/${actor}.webp">` : info.icon
   const title = info.isLocal ? t('本地启发式引擎') : key
@@ -29,6 +34,41 @@ export function lineupRows(seats, draft, status, colors) {
   }).join('')
 }
 
+// Only mounted seats participate. A hidden C or D in two-player mode must
+// neither block the match nor be silently reassigned after a provider edit.
+export function validateLineup(draft, { models, profiles }) {
+  const modal = document.getElementById('new-modal')
+  const submit = modal.querySelector('#btn-start-match, #launch')
+  const error = modal.querySelector('#setup-error, #new-error')
+  const missing = []
+  for (const button of modal.querySelectorAll('[data-pick-seat], [data-pick]')) {
+    const seat = button.dataset.pickSeat || button.dataset.pick
+    const key = draft[seat]
+    const unavailable = key !== 'local' && !Object.hasOwn(models, key)
+    const detail = button.querySelector('small')
+    const text = unavailable ? t('模型不可用') : seatEffort(key, profiles)
+    if (detail.textContent !== text) detail.textContent = text
+    if (unavailable) {
+      missing.push(button.dataset.pickSeat || button.querySelector('strong').textContent)
+      button.setAttribute('aria-invalid', 'true')
+    } else button.removeAttribute('aria-invalid')
+  }
+  const seed = modal.querySelector('#nm-seed')
+  const invalidSeed = seed && !Number.isSafeInteger(seed.valueAsNumber)
+  if (seed) seed.setAttribute('aria-invalid', String(invalidSeed))
+  const problem = missing.length
+    ? (english ? `Choose a new model for ${missing.join(', ')}. The previous model is unavailable.`
+      : missing.join('、') + (modal.querySelector('#launch') ? '' : ' 席') + '的模型已停用，请重新选择')
+    : invalidSeed ? (english ? 'Enter an integer seed.' : '请输入整数种子') : ''
+  if (problem || error.hasAttribute('data-validation')) {
+    if (error.textContent !== problem) error.textContent = problem
+    error.toggleAttribute('data-validation', !!problem)
+    error.hidden = !problem
+  }
+  submit.disabled = !!problem || submit.hasAttribute('aria-busy')
+  return !submit.disabled
+}
+
 export function clearLineupUndo() {
   document.querySelector('#new-modal .lineup-undo')?.remove()
 }
@@ -45,12 +85,14 @@ export function openLineupPicker({ picker, title, seat, seats, draft, status, ma
     onManage: manage,
     applyAllLabel: english ? `Apply to all ${count} seats` : `全部 ${count} 席改用`,
     pick(key) {
+      if (draft[seat] !== key) clearLineupUndo()
       draft[seat] = key
       render([seat])
     },
     pickAll(key) {
       const before = seats.map(s => draft[s])
       if (before.every(k => k === key)) return
+      clearLineupUndo()
       for (const s of seats) draft[s] = key
       render(seats)
       const notice = document.createElement('div')
@@ -58,6 +100,7 @@ export function openLineupPicker({ picker, title, seat, seats, draft, status, ma
       notice.innerHTML = `<span role="status"></span><button type="button">${english ? 'Undo' : '撤销'}</button>`
       notice.firstChild.textContent = english ? `Updated all ${count} seats` : `已更换全部 ${count} 席`
       notice.querySelector('button').onclick = () => {
+        notice.remove()
         seats.forEach((s, i) => { draft[s] = before[i] })
         render([])
         returnFocus()?.focus({preventScroll:true})

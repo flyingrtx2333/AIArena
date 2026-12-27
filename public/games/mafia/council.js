@@ -445,7 +445,15 @@ export function council(getView, swap, report, refresh) {
       blockFocus:v.paused || v.prompt,
       privateFor:v.state.review && secrets ? 'all' : v.people ? v.me : v.reveal && secrets ? 'all' : '',
     })
-    if (v.people && !v.recorded) return report(v,guesses)
+    if (v.people && !v.recorded) {
+      detail.removeAttribute('data-in-feed')
+      return report(v,guesses)
+    }
+    // Only collapse a speech that actually reached the visible end of the log.
+    // The room, private rows and the replay cursor can all differ from the stage.
+    const last = rows.at(-1)
+    detail.toggleAttribute('data-in-feed', !detail.hidden && !v.state.result && last?.type === 'speech'
+      && last.seat === v.speech.seat && last.text === v.speech.text)
     const filter = el('secret-toggle')
     filter.hidden = (!!v.people && !v.state.review) || !v.reveal || pane !== 'log'
     filter.textContent = secrets ? '含密语' : '仅公开'
@@ -464,8 +472,12 @@ export function council(getView, swap, report, refresh) {
     report(v,guesses)
   }
   list.onscroll = () => {
-    if (list.scrollHeight - list.scrollTop - list.clientHeight < 12) pinned = true
-    el('jump').hidden = pane !== 'log' || list.scrollHeight - list.scrollTop - list.clientHeight < 48
+    const gap = list.scrollHeight - list.scrollTop - list.clientHeight
+    // Showing the pinned speaker resizes the list. Release the bottom anchor
+    // before ResizeObserver fires, including for keyboard/scrollbar navigation.
+    if (gap < 12) pinned = true
+    else if (gap >= 48) pinned = false
+    el('jump').hidden = pane !== 'log' || gap < 48
   }
   el('jump').onclick = () => { pinned = true; list.scrollTop = list.scrollHeight }
   el('secret-toggle').onclick = () => { secrets = !secrets; lastLog = ''; refresh() }

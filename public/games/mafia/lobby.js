@@ -43,7 +43,7 @@ export function winReason(t) {
   if (!t.result) return ''
   return t.win_reason || ({ good:'全狼出局', wolf:'人数达标' })[t.winner_team] || ''
 }
-export function setup({ status, match, picker, manage, send }) {
+export function setup({ status, match, picker, manage, settled, send }) {
   const modal = byId('new-modal'), body = byId('new-body'), start = byId('btn-start-match')
   const warn = byId('setup-error')
   let count, seed, draft, pending = false, replaced
@@ -69,7 +69,6 @@ export function setup({ status, match, picker, manage, send }) {
 
   function render() {
     if (modal.hidden) return
-    clearLineupUndo()
     const nick = names()
     const keys = seats().map(s => draft[s])
     const local = keys.every(k => k === 'local')
@@ -114,7 +113,10 @@ export function setup({ status, match, picker, manage, send }) {
     const btn = e.target.closest('button')
     if (!btn || pending) return
     const { count: n, preset, pickSeat: s } = btn.dataset
-    if (n) count = Number(n)
+    if (n && Number(n) !== count) {
+      clearLineupUndo()
+      count = Number(n)
+    }
     if (s) {
       const nick = names(), previous = replaced
       return openLineupPicker({
@@ -127,8 +129,13 @@ export function setup({ status, match, picker, manage, send }) {
       })
     }
     if (preset === 'manage') return manage()
-    if (preset === 'seed') seed = roll()
+    if (preset === 'seed') {
+      seed = roll()
+      byId('nm-seed').value = seed
+      return validate()
+    }
     if (preset === 'local' || preset === 'random') {
+      clearLineupUndo()
       const pool = preset === 'local' ? slots.map(() => 'local') : randomLineup(options(), slots.length)
       slots.forEach((s, i) => { draft[s] = pool[i] })
       replaced = []
@@ -136,6 +143,7 @@ export function setup({ status, match, picker, manage, send }) {
     render()
   }
   byId('btn-new').onclick = () => {
+    clearLineupUndo()
     const last = match()?.config?.models || {}
     count = boards[Object.keys(last).length] ? Object.keys(last).length : 6
     seed = roll()
@@ -150,7 +158,8 @@ export function setup({ status, match, picker, manage, send }) {
     body.querySelector('[aria-pressed=true]').focus()
   }
   start.onclick = async () => {
-    if (pending || !validate()) return
+    await settled()
+    if (modal.hidden || pending || !validate()) return
     pending = start.disabled = true
     error('')
     start.textContent = '开局中…'

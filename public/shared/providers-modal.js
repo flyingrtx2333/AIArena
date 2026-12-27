@@ -1,6 +1,7 @@
-import { escHtml, shortModelName, upstreamSource } from './model-text.js'
+import { escHtml, shortModelName, upstreamSource, upstreamVendors } from './model-text.js'
+import { family } from './model-names.js'
 import { confirmRemoveProvider } from './dialog.js'
-import { t } from './locale.js'
+import { english, t } from './locale.js'
 import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
 import { reasoningNote } from './thinking.js'
 import { routingControls, limitButton, editLimits } from './router-settings.js'
@@ -134,28 +135,51 @@ async function postJson(url, body, signal) {
   return data
 }
 
-/**
- * Reusable Provider Settings modal shared by Hub, Tetris, and Tank.
- */
+// Keep keyboard shortcuts and tab navigation in the topmost dialog, including
+// when the picker hands off to provider settings above an open match draft.
+function isolateDialog(root, close) {
+  root.classList.add('mp-overlay')
+  root.addEventListener('cancel', e => { e.preventDefault(); close() })
+  root.addEventListener('keyup', e => e.stopPropagation())
+  root.addEventListener('keydown', e => {
+    e.stopPropagation()
+    if (e.isComposing || e.defaultPrevented) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    } else if (e.key === 'Tab') {
+      const controls = [...root.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]')]
+        .filter(el => el.tabIndex >= 0 && !el.closest('[inert]') && el.getClientRects().length)
+      const first = controls[0], last = controls.at(-1)
+      if (e.target === (e.shiftKey ? first : last)) {
+        e.preventDefault()
+        const next = e.shiftKey ? last : first
+        next.focus()
+      }
+    }
+  })
+}
+
 export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded = false, voicePanel } = {}) {
   const pageSize = 20
   let root = embedded ? document.createElement('section') : document.getElementById('shared-providers-modal')
   if (embedded) root.className = 'pm-embedded'
   if (!root) {
-    root = document.createElement('div')
+    root = document.createElement('dialog')
     root.id = 'shared-providers-modal'
     root.className = 'ar-modal'
     root.hidden = true
-    root.setAttribute('role', 'dialog')
-    root.setAttribute('aria-modal', 'true')
     root.setAttribute('aria-label', '模型中心')
     document.body.appendChild(root)
   }
+  if (!embedded) isolateDialog(root, close)
 
+  let trigger
   let profiles = {}
   let activeVendor = 'flyingrtx'
   let disposeVoice
   const drafts = Object.create(null)
+  const tests = new Map()
   let catalogPrices
 
   function isLanVendor(id) {
@@ -356,6 +380,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
           })
           .join('')
       : `<tr><td colspan="6" style="text-align:center;color:var(--dim);padding:28px 0">${d.catalog.length ? '无匹配模型' : '暂无模型，点击「拉取模型列表」或手动添加模型 ID'}</td></tr>`
+    updateTestButtons(d)
     if (hasCloudPricing(activeVendor)) {
       showModelPrices(tbody, activeVendor === 'openrouter' ? profiles.openrouter?.prices : undefined)
       // One local read on opening the catalog, never on polling or pagination.
@@ -390,6 +415,15 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     save()
   })
 
+  function updateTestButtons(d) {
+    const locked = writes.saving(activeVendor) || !!d.pending
+    for (const button of root.querySelectorAll('[data-pm=test]')) {
+      const pending = tests.get(activeVendor + '|' + button.dataset.model)?.pending
+      button.disabled = locked || !!pending
+      button.textContent = pending ? (english ? 'Testing…' : '测试中…') : t('测试')
+    }
+  }
+
   function updateStatus(d) {
     const status = root.querySelector('.pm-message')
     if (!status) return
@@ -399,7 +433,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (saving || d.pending) status.insertAdjacentHTML('afterbegin', '<i class="ar-spinner" aria-hidden="true"></i>')
     status.classList.toggle('error', !!error || status.textContent.startsWith('错误'))
     root.querySelector('[data-pm=retry]').hidden = !error
-    root.querySelectorAll('[data-pm=test]').forEach(b => b.disabled = saving || !!d.pending)
+    updateTestButtons(d)
     root.querySelector('[data-pm=catalog]').disabled = !!d.pending
     root.querySelector('[data-pm=remove]').disabled = saving || !!d.pending || isLanVendor(activeVendor) || !profiles[activeVendor]?.hint
     root.querySelector('.pm-main').inert = d.pending === 'remove'
@@ -523,6 +557,9 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     renderTableBody()
     updateStatus(d)
     revealVendor()
+    if (!embedded && root.open && !root.contains(document.activeElement)) {
+      root.querySelector('.pm-vendor-btn.active')?.focus({preventScroll:true})
+    }
   }
 
   // Only scroll the provider strip, never the page behind the dialog.
@@ -569,9 +606,10 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     updateStatus(d)
     let refresh = false
     try {
-      const send = () => postJson('/api/providers', payload)
+      const send = () => action === 'test' ? testModel(vendor, model, payload) : postJson('/api/providers', payload)
       const res = await (action === 'remove' ? writes.enqueue(send) : send())
       if (action === 'test') {
+        if (res.error) throw Error(res.error)
         d.message = `模型 ${model} 连通正常`
       } else if (action === 'catalog') {
         const items = res.items || []
@@ -671,9 +709,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     sortEnabledFirst(current)
     current.page = 1
     if (embedded) parent.replaceChildren(root)
+    else if (!root.open) trigger = document.activeElement
     root.hidden = false
     resize.observe(root)
     render()
+    if (!embedded && !root.open) root.showModal()
   }
 
   function close() {
@@ -682,6 +722,16 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     disposeVoice?.()
     disposeVoice = null
     resize.disconnect()
+    if (!embedded) {
+      root.close()
+      // A saved configuration may have replaced the original seat element.
+      const seat = trigger?.dataset.pickSeat || trigger?.dataset.pick
+      if (seat && !trigger.isConnected) {
+        const id = CSS.escape(seat)
+        document.querySelector(`#new-modal [data-pick-seat="${id}"], #new-modal [data-pick="${id}"]`)?.focus({preventScroll:true})
+      }
+      trigger = null
+    }
     root.hidden = true
     root.replaceChildren()
   }
@@ -710,14 +760,28 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     })
   }
 
-  async function testModel(platform, model) {
-    // Omit drafts and credentials. The server applies saved options and routing.
-    await writes.settled()
-    const res = await postJson('/api/providers', {action:'test', platform, model}, AbortSignal.timeout(90000))
-    if (!res.ok) throw Error('模型测试失败')
+  // The editor and character panel share one in-flight request per route.
+  // Only explicit editor tests supply draft settings. Store receipts, never payloads.
+  function testModel(platform, model, payload = {action:'test', platform, model}) {
+    const route = platform + '|' + model
+    const current = tests.get(route)
+    if (current?.pending) return current.pending
+    const start = performance.now()
+    const pending = writes.settled().then(async () => {
+      const res = await postJson('/api/providers', payload, AbortSignal.timeout(90000))
+      if (!res.ok) throw Error('模型测试失败')
+      return { result:`✓ ${((performance.now() - start) / 1000).toFixed(2)} s` }
+    }).catch(err => ({error:err.message || '模型测试失败'})).then(receipt => {
+      tests.set(route, receipt)
+      if (!root.hidden && activeVendor === platform) updateTestButtons(draftFor(platform))
+      return receipt
+    })
+    tests.set(route, {pending})
+    if (!root.hidden && activeVendor === platform) updateTestButtons(draftFor(platform))
+    return pending
   }
 
-  return { open, close, setEnabled, setPriority, testModel, settled: writes.settled, setProfiles(p) {
+  return { open, close, setEnabled, setPriority, testModel, testState: route => tests.get(route), settled: writes.settled, setProfiles(p) {
     profiles = p || {}
     if (p?.openrouter?.prices && Object.keys(p.openrouter.prices).length)
       showModelPrices(root, p.openrouter.prices)
@@ -758,13 +822,13 @@ export function providerIconSvg(id) {
 const namespaces = /^(?:models|openai|anthropic|deepseek|google|xiaomi|tencent|qwen|nvidia|z-ai|moonshotai|minimax|bytedance-seed)\/(?=[^/]+$)/
 const searchKey = value => value.toLowerCase().replace(/[\s._:/-]/g, '')
 
-function pickerChoices(models, profiles, current, localName) {
+function pickerChoices(models, profiles, current, localName, assignments) {
   const choices = new Map()
   const counts = new Map()
   const keys = Object.keys(models).filter(key => key !== 'local')
   if (localName) keys.unshift('local')
   for (const key of keys) {
-    const { provider, model } = describeModel(key, models, profiles)
+    const { provider, providerLabel, source, model } = describeModel(key, models, profiles)
     const local = key === 'local'
     const name = local ? localName : model.replace(namespaces, '')
     const brand = local ? '' : matchModelBrand(name)
@@ -773,16 +837,24 @@ function pickerChoices(models, profiles, current, localName) {
     if (!choices.has(id)) {
       const caption = local ? t(name) : name.split('/').pop() || name
       counts.set(caption, (counts.get(caption) || 0) + 1)
-      choices.set(id, {key, name, caption, brand, label, provider, model, keys:[], search:searchKey([label, brand, name].join(' '))})
+      choices.set(id, {key, name, caption, brand, label, provider, model, keys:[], search:[label, brand, name, t(label)]})
     }
     const item = choices.get(id)
     item.keys.push(key)
+    item.search.push(key, providerLabel, upstreamVendors.get(source)?.[1])
+    if (!local) item.search.push(family(key))
+    for (const seat of assignments) {
+      if (seat.key === key) item.search.push(seat.name, seat.position)
+    }
     // Keep an existing seat on its exact route. New picks follow the server's
     // enabled order, independent of client sorting and the search term.
     if (key === current) Object.assign(item, {key, provider, model})
   }
   // Keep the namespace visible when two distinct choices share a short ID.
-  for (const item of choices.values()) if (counts.get(item.caption) > 1) item.caption = item.name
+  for (const item of choices.values()) {
+    if (counts.get(item.caption) > 1) item.caption = item.name
+    item.search = item.search.filter(Boolean).map(searchKey).join('\n')
+  }
   return [...choices.values()]
 }
 
@@ -795,7 +867,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     root.hidden = true
     document.body.appendChild(root)
   }
-  root.classList.add('mp-overlay')
+  isolateDialog(root, close)
 
   let onPick, onPickAll, seatActions, onManage, items, selectedKey, assignments, routerQuotes, restoreFocus
 
@@ -834,8 +906,9 @@ export function createModelPicker(rootId = 'shared-model-picker') {
   function renderList(query = '') {
     const box = root.querySelector('.mp-list')
     const q = searchKey(query)
-    const visible = items.filter(item => !q || item.search.includes(q) ||
-      item.keys.some(key => searchKey(key).includes(q)))
+    const visible = /^\d+号$/.test(q)
+      ? items.filter(item => assignments.some(s => item.keys.includes(s.key) && searchKey(String(s.position)) === q))
+      : items.filter(item => !q || item.search.includes(q))
     const groups = new Map()
     for (const item of visible) {
       const group = item.brand || item.label
@@ -880,7 +953,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     onManage = nextManage
     assignments = nextAssignments
     routerQuotes = profiles?.openrouter?.prices
-    items = pickerChoices(models, profiles, current, localName)
+    items = pickerChoices(models, profiles, current, localName, assignments)
     selectedKey = items.find(x => x.key === current)?.key || (!current ? items[0]?.key : '')
     root.setAttribute('aria-label', title)
     root.innerHTML = `
@@ -938,22 +1011,9 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     restoreFocus()?.focus({preventScroll:true})
   }
 
-  root.addEventListener('cancel', e => { e.preventDefault(); close() })
   root.addEventListener('keydown', e => {
-    e.stopPropagation()
-    if (e.isComposing) return
-    if (e.key === 'Tab') {
-      const controls = root.querySelectorAll('button:enabled:not([inert] *), input:enabled')
-      const first = controls[0], last = controls[controls.length - 1]
-      if (e.target === (e.shiftKey ? first : last)) {
-        e.preventDefault()
-        const next = e.shiftKey ? last : first
-        next.focus()
-      }
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
-    } else if (e.target.matches('.mp-search')) {
+    if (e.isComposing || e.defaultPrevented) return
+    if (e.target.matches('.mp-search')) {
       if (e.key === 'ArrowDown') root.querySelector('.mp-m-btn')?.focus()
       if (e.key === 'Enter' && root.querySelectorAll('.mp-m-btn').length === 1) {
         e.preventDefault()
@@ -961,7 +1021,6 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       }
     }
   })
-  root.addEventListener('keyup', e => e.stopPropagation())
   root.addEventListener('click', async e => {
     if (e.target === root) return close()
     const btn = e.target.closest('[data-mp]')
