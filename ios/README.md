@@ -56,6 +56,15 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
+## TestFlight 1.0 (9)
+
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 的内部组 `flyingrtx` 分发。归档来自提交 `bca2b9c`，Delivery UUID 为 `354c0f3a-e1ff-487f-b378-6519f21ca0e2`。Apple 确认 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE`、`IN_BETA_TESTING`，中英文测试说明已核对。
+
+- 交付目录为 `build/TestFlight-1.0-9/`。归档前后 161 项发布输入和 9 项测试输入相符。Apple 收到的 IPA 为 28,162,979 字节，与本地签名包的 MD5 和大小一致。核验记录见 `receipt.json`、`verified.json` 和 `testflight.json`。
+- 商店 1.0 草稿已选择构建 9，简体中文描述、关键词、支持网址、隐私网址和 5 张截图已核对。状态仍为 `PREPARE_FOR_SUBMISSION`，未提交审核。
+- 33 项单元测试、29 项界面测试在开发和复测中分批通过，按用例去重。早期大屏测试的切局和换将失败已在修复后通过小屏测试。磁盘空间紧张时停止了大屏追加复测。归档提交的独立副本通过 74 项服务端测试。分批结果见 `test-coverage.json`，截图见 `AIArena-iOS-1.0-9.html`。
+- 房间专项使用独立包名和临时账号。网页 Apple 直登及注销时自动撤销授权暂缓。TestFlight 真机安装、Apple 账号操作、网页唤起与真实直播跟播仍待验收。
+
 ## TestFlight 1.0 (8)
 
 2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发在线集锦与回放双入口更新，构建来源 `319f69e`，交付编号 `9d424af2-5807-408a-ab89-de68b9cff376`。

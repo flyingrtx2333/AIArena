@@ -185,7 +185,7 @@ final class ArcadeTests: XCTestCase {
     app.buttons["搜索"].tap()
     let field = app.textFields["search"]
     field.tap()
-    field.typeText("mafia")
+    field.typeText("mafia #\(id)\n")
     let match = app.buttons["replay-mafia-\(id)"]
     XCTAssertTrue(match.waitForExistence(timeout: 8))
     match.tap()
@@ -291,7 +291,7 @@ final class ArcadeTests: XCTestCase {
     app.buttons["搜索"].tap()
     let field = app.textFields["search"]
     field.tap()
-    field.typeText("junqi")
+    field.typeText("junqi #2\n")
     let game = app.buttons["replay-junqi-2"]
     XCTAssertTrue(game.waitForExistence(timeout: 10))
     game.tap()
@@ -589,5 +589,49 @@ final class ArcadeTests: XCTestCase {
     app.tabBars.buttons["Library"].tap()
     XCTAssertTrue(app.switches["Game sounds"].firstMatch.waitForExistence(timeout: 8))
     capture("EnglishLibrary")
+  }
+
+  @MainActor func testPublicMatchLinksAndGuestClear() throws {
+    let app = openApp("mafia")
+    app.open(
+      try XCTUnwrap(
+        URL(
+          string:
+            "https://arena.flyingrtx.com/games/mafia?match=12&replay&node=77&paused=1")))
+    let position = app.staticTexts["stage-position"]
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "77 / 78", timeout: 35))
+    XCTAssertEqual(app.buttons["stage-play"].label, "播放")
+    capture("SharedCouncil")
+    app.buttons["stage-close"].tap()
+    let featured = app.buttons["featured"]
+    XCTAssertTrue(featured.waitForExistence(timeout: 8))
+    XCTAssertTrue(featured.label.contains("继续观看"))
+    featured.tap()
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "77 / 78", timeout: 24))
+    app.buttons["stage-close"].tap()
+    app.open(
+      try XCTUnwrap(
+        URL(
+          string:
+            "https://arena.flyingrtx.com/en/games/tetris?match=13&replay&turn=47")))
+    XCTAssertTrue(position.wait(for: \.label, toEqual: "47 / 120", timeout: 35))
+    XCTAssertEqual(app.buttons["stage-play"].label, "播放")
+    capture("SharedBlocks")
+    app.buttons["stage-close"].tap()
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["观看记录"].firstMatch.tap()
+    let clear = app.buttons["清空观看记录"].firstMatch
+    XCTAssertTrue(clear.waitForExistence(timeout: 10))
+    clear.tap()
+    XCTAssertTrue(
+      app.staticTexts.matching(
+        NSPredicate(format: "label CONTAINS '仅清空本机'")
+      ).firstMatch.waitForExistence(timeout: 8))
+    capture("GuestClear")
+    app.buttons["取消"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["replay-tetris-13"].firstMatch.exists)
+    clear.tap()
+    app.buttons["清空"].firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["暂无观看记录"].waitForExistence(timeout: 8))
   }
 }
