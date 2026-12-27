@@ -1,5 +1,6 @@
 import { gameReady, gameFailed, waitForFrame, activityLog } from '/shared/game-loading.js'
 import { portraitDialogue } from '/shared/model-names.js'
+import { warmPortraits } from '/shared/portraits.js'
 import { replayId, replayPaused, replayTurn, viewing } from '/shared/replay.js'
 import { english, t } from '/shared/locale.js'
 import { gameSound, turnSounds } from './sound.js'
@@ -951,6 +952,8 @@ async function poll() {
     const prevId = statusData.id
     const prevLatest = currentMatch()?.latest || 0
     statusData = viewing(await apiGet('/api/games/tetris/status'))
+    if (prevId !== statusData.id && Object.keys(currentMatch()?.config.models || {}).length === 2)
+      warmPortraits(currentMatch(), statusData.models)
     // An already running server may not report per-turn timing until its next restart.
     if (!statusData.busy || prevId !== statusData.id || prevLatest !== currentMatch()?.latest) busySince = 0
     if (statusData.busy) {

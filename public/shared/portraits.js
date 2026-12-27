@@ -57,6 +57,19 @@ export const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
 // Opt in per page. Keep the normal renderer and reduced-motion sheets intact.
 const useStage = new URLSearchParams(globalThis.location?.search).get('portraits') === '3d'
+
+// Start only the selected cast while the first frame is in flight. Image
+// requests share the renderer's same-origin URL and the browser's cache.
+export function warmPortraits(match, labels) {
+  if (!match || match.roomSeats || useStage || reduced.matches || navigator.connection?.saveData) return
+  const names = Object.values(match.config.models).map((key, i) => portraitFor(key, labels?.[key], i))
+  for (const name of new Set(names)) {
+    if (!name || needsFallback(name)) continue
+    const image = new Image()
+    image.src = '/games/tetris/actors/' + name + '.webp'
+  }
+}
+
 let stage, surface, requested = false, wake
 function stopStage(error) {
   console.warn('三维角色不可用，恢复原版立绘', error)

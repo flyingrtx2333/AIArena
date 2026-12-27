@@ -19,7 +19,7 @@ from games import gallery
 
 
 class Gallery(unittest.TestCase):
-    def test_cdn_catalog_and_legacy_urls(self):
+    def test_local_catalog_and_same_origin_urls(self):
         with patch.object(gallery, "LOCAL", False):
             films = gallery.published_films()
             by_id = {f["id"]: f for f in films}
@@ -27,11 +27,12 @@ class Gallery(unittest.TestCase):
             self.assertEqual(by_id["tetris-17-21"]["chapters"][-1][1], "最终擂主")
             for film in films:
                 slug = film["id"]
-                self.assertTrue(film["src"].startswith(gallery.CDN + "/"))
-                self.assertTrue(film["cover"].startswith(gallery.CDN + "/"))
-                self.assertEqual(gallery.redirect(f"/media/{slug}.mp4"), film["src"])
-                self.assertEqual(gallery.redirect(f"/highlights/{slug}.webp"), film["cover"])
-            self.assertIsNone(gallery.redirect("/media/other.mp4"))
+                self.assertRegex(film["src"], r"^[a-f0-9]{20}\.mp4$")
+                self.assertRegex(film["cover"], r"^[a-f0-9]{20}\.webp$")
+                self.assertEqual(gallery.asset_path(f"/media/{slug}.mp4"), gallery.ASSETS / film["src"])
+                self.assertEqual(gallery.asset_path(f"/highlights/{slug}.webp"), gallery.ASSETS / film["cover"])
+            for path in ("/media/other.mp4", "/media/../catalog.json", "/highlights/catalog.json"):
+                self.assertIsNone(gallery.asset_path(path))
             with tempfile.TemporaryDirectory() as directory:
                 catalog = Path(directory) / "catalog.json"
                 catalog.write_text(json.dumps([dict(films[0], src="https://other.example/video.mp4")]))
@@ -162,7 +163,7 @@ class Credentials(unittest.TestCase):
 
 
 class ViewerHTTP(unittest.TestCase):
-    def start(self, public="", *, tunnel=False, cdn=False):
+    def start(self, public="", *, tunnel=False, catalog=False):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
@@ -195,12 +196,12 @@ class ViewerHTTP(unittest.TestCase):
             "ORBIT_HIGHLIGHT": str(movie),
             "ORBIT_HIGHLIGHT_2": str(self.second_movie),
         }
-        if cdn:
-            signer = folder / "cdn.key"
-            signer.write_text(secrets.token_hex(16))
-            signer.chmod(0o600)
-            env.update(ORBIT_HIGHLIGHT="", ORBIT_HIGHLIGHT_2="", ORBIT_CDN_KEY_FILE=str(signer))
-            self.signer = signer
+        if catalog:
+            env.update(ORBIT_HIGHLIGHT="", ORBIT_HIGHLIGHT_2="", ORBIT_HIGHLIGHTS_DIR=str(folder))
+            with patch.object(gallery, "LOCAL", False):
+                film = gallery.published_films()[0]
+                for field in ("src", "cover"):
+                    (folder / film[field]).write_bytes(b"1234567890")
         proc = subprocess.Popen(
             [sys.executable, "server.py"], env=env, stdout=subprocess.DEVNULL
         )
@@ -240,8 +241,37 @@ class ViewerHTTP(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_only_public_assets_opt_into_shared_cache(self):
+        self.start("arena.example")
+        for path, seconds in (
+            ("/hub.js", 30),
+            ("/shared/arena.css", 30),
+            ("/games/tetris/actors/cast.json", 30),
+            ("/games/tetris/actors/actor.frag", 30),
+            ("/games/tetris/faces/openai.webp", 3600),
+        ):
+            with self.subTest(path=path):
+                code, headers, body = self.request(path)
+                self.assertEqual(code, 200)
+                self.assertTrue(body)
+                self.assertEqual(headers["X-Arena-Asset"], "1")
+                self.assertIn(f"max-age={seconds}", headers["Cache-Control"])
+                tag = headers["ETag"]
+                code, old, data = self.request(path, headers={"If-None-Match": '"other", ' + tag})
+                self.assertEqual((code, data, old["ETag"]), (304, b"", tag))
+                self.assertEqual(self.request(path, headers={"If-None-Match": '"old"'})[0], 200)
+        for path in ("/", "/history", "/api/hub/summary", "/api/avatars/test.png",
+                     "/games/strike/game.js", "/games/strike/index.html", "/unknown.webp"):
+            code, headers, _ = self.request(path, headers={"If-None-Match": "*"})
+            self.assertNotEqual(code, 304, path)
+            self.assertNotIn("X-Arena-Asset", headers, path)
+
     def test_private_highlights(self):
-        self.start("arena.example", cdn=True)
+        self.start("arena.example", catalog=True)
+        policy = self.request("/")[1]["Content-Security-Policy"]
+        directives = [rule.strip() for rule in policy.split(";")]
+        self.assertIn("img-src 'self' data:", directives)
+        self.assertIn("media-src 'self'", directives)
         films = json.loads(self.request("/api/hub/summary")[2])["films"]
         self.assertTrue(films)
         self.assertEqual(self.request("/highlights/catalog.json")[0], 404)
@@ -255,16 +285,12 @@ class ViewerHTTP(unittest.TestCase):
             cross = dict(headers, **{"Sec-Fetch-Site": "cross-site"})
             self.assertEqual(self.request(path, headers=cross)[0], 403)
             self.assertEqual(self.request(path, headers={**headers, "Origin": "https://other.test"})[0], 403)
-            code, response, _ = self.request(path + "?renew=1", headers=headers)
-            self.assertEqual(code, 307)
-            self.assertEqual(response["Referrer-Policy"], "strict-origin-when-cross-origin")
-            self.assertIn("no-store", response["Cache-Control"])
-            self.assertRegex(response["Location"], r"^https://arena-cdn\.flyingrtx\.com/[^?]+\?sign=[0-9a-f]{64}&t=\d+$")
+            code, response, body = self.request(path, headers={**headers, "Range": "bytes=1-3"})
+            self.assertEqual((code, body), (206, b"234"))
+            self.assertEqual(response["Content-Range"], "bytes 1-3/10")
+            self.assertEqual(response["Content-Type"], "video/mp4" if name == "src" else "image/webp")
+            self.assertNotIn("Location", response)
         self.assertEqual(self.request("/media/other.mp4", headers=headers)[0], 404)
-        self.signer.chmod(0o644)
-        self.assertEqual(self.request(path, headers=headers)[0], 503)
-        self.signer.unlink()
-        self.assertEqual(self.request(path, headers=headers)[0], 503)
 
     def provision(self):
         code, headers, data = self.request("/api/login", self.auth)

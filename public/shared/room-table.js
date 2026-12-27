@@ -2,6 +2,7 @@ import { gameReady } from './game-loading.js'
 import { localPath } from '/shared/locale.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { roomPlayers, logo } from '/shared/room-players.js'
+import { avatarStyle } from '/shared/avatars.js'
 
 const $ = (id) => document.getElementById(id)
 const params = new URLSearchParams(location.search)
@@ -71,7 +72,7 @@ export function createRoomTable({
             : '未准备'
         : p.detail
     const info = `<${tag} class="seat-choice" ${ai ? `data-model="${s}" aria-haspopup="dialog" title="选择${label}模型"` : ''}>
-      <i style="background-image:url('/games/tetris/${p.art}.webp')"></i>
+      <i style="${avatarStyle(p.avatar || p.art)}"></i>
       <span><b>${logo(p)}${esc(p.reserved ? '真人' : p.name)}${ai ? '<em>⌄</em>' : ''}</b>
       <small title="${esc(subtitle)}">${esc(subtitle)}</small></span>
     </${tag}>`
