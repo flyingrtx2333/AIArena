@@ -16,7 +16,7 @@ export function timeline(log, latest, reveal, live = []) {
     if (row.type==='witch') {
       if (!row.target && !heal && !poison) continue
       if (row.target === row.seat) heal = poison = false
-      else if (row.target && row.text.includes('毒杀')) poison = false
+      else if (row.target && row.text?.includes('毒杀')) poison = false
       else if (row.target) heal = false
     }
     turns[row.turn]?.push(row)
@@ -68,7 +68,7 @@ export function replaySteps(steps, after) {
     result.push({...step, rows:[row], entry:entryKey(row), person:row})
   }
   function card(row) {
-    single(row,{kind:'vote',ms:row.type === 'farewell' ? Math.min(8500, 2200 + row.text.length * 80) : 1540,sources:[row.seat],targets:[],
+    single(row,{kind:'vote',ms:row.type === 'farewell' ? Math.min(8500, 2200 + (row.text?.length || 0) * 80) : 1540,sources:[row.seat],targets:[],
       votes:row.target ? {[row.seat]:row.target} : {}, individual:true})
   }
   for (const step of steps) {
@@ -89,4 +89,15 @@ export function replaySteps(steps, after) {
   }
   extra.forEach(card)
   return result
+}
+
+// An independent arena worker can commit new frames to the same match while
+// the local manager is idle. This label never starts or resumes a match.
+export function syncDeadline(previous, next, now, deadline) {
+  if (previous.id !== next.id || previous.running || previous.busy || next.running || next.busy || next.error) return 0
+  const a = previous.matches.find(m => m.id === next.id)
+  const b = next.matches.find(m => m.id === next.id)
+  if (!a || !b || b.result || b.roomSeats || b.latest < a.latest) return 0
+  if (b.latest > a.latest || b.usage?.count > a.usage?.count) return now + 30000
+  return deadline > now ? deadline : 0
 }

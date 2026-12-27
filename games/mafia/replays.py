@@ -47,6 +47,8 @@ def save(db, room, timestamp, seats):
         "names": {s: p["name"] for s, p in seats.items()},
         "config": {
             "dark": bool(st.get("dark")),
+            "rules_version": st.get("rules_version", 1),
+            "pack_vote": bool(st.get("pack_vote")),
             "models": {s: p.get("model", "真人") for s, p in seats.items()},
             "seats": st["seats"], "max_days": st["max_days"], "win_rule": engine.win_rule(st),
             "double_save": st.get("double_save", False),
@@ -157,7 +159,9 @@ def frame(db, participant, mid, turn, *, review=False):
         now_visible = [r for r in view["log"] if r["turn"] == turn]
         for r in now_visible:
             kind, seat, target = r["type"], r["seat"], r["target"]
-            if kind in ("wolf_chat", "hunter", "fool"):
+            if kind == "wolf_chat" and not seat:
+                events.append(dict(type="wolf_result", target=target))
+            elif kind in ("wolf_chat", "hunter", "fool"):
                 events.append(dict(type=kind, seat=seat, target=target))
             elif kind == "seer" and target in players:
                 events.append(dict(type=kind, seat=seat, target=target,

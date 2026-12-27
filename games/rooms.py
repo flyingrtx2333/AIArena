@@ -315,6 +315,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
             )
         if not room["paused"]:
             if game is council and state["phase"] == "day_speech":
+                if council.e.can_withdraw(room["state"], seat):
+                    data["withdrawTicket"] = _hash("withdraw:" + room["ticket"])
                 if council.e.can_explode(room["state"], seat):
                     data["explodeTicket"] = _hash("explode:" + room["ticket"])
                 hand = council.forum.hand(room["state"], seat)
@@ -1087,6 +1089,7 @@ class Rooms:
                 "again",
                 "raise",
                 "explode",
+                "withdraw",
                 "discuss",
                 "discussion",
                 "read",
@@ -1109,7 +1112,7 @@ class Rooms:
                 return status, None
             if not seat and action not in ("read", "join"):
                 raise PermissionError
-            if action in ("again", "raise", "explode", "discuss", "discussion") and (
+            if action in ("again", "raise", "explode", "withdraw", "discuss", "discussion") and (
                     room["phase"] == "lobby"
                     or body.get("match") != _hash(room.get("matchTag", rid))):
                 raise ValueError("对局已变化，请刷新")
@@ -1283,6 +1286,19 @@ class Rooms:
                 if action == "leave":
                     self._save(room)
                     return {"left": True}, None
+            elif action == "withdraw" and room["game"] == "mafia" and room["phase"] == "playing":
+                if (room["paused"] or body.get("ticket") != _hash("withdraw:" + room["ticket"])
+                        or not council.e.can_withdraw(room["state"], seat)):
+                    raise ValueError("当前不能退水")
+                state = room["state"]
+                # A submitted skill and any other withdrawals share a single window.
+                if state["_agency"].get("hear"):
+                    room["answers"][seat] = {"withdraw": True}
+                else:
+                    council.e.withdraw(state, [seat], [])
+                    mafia_replays.checkpoint(room, state)
+                    room.update(answers={}, ticket=_new_ticket())
+                _settle(room)
             elif action == "explode" and room["game"] == "mafia" and room["phase"] == "playing":
                 if (room["paused"] or body.get("ticket") != _hash("explode:" + room["ticket"])
                         or not council.e.can_explode(room["state"], seat)):

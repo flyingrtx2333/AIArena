@@ -30,14 +30,15 @@ export function sequence(before, after, reveal, opening = false) {
     const dead = night.killed || []
     if (reveal) {
       for (const r of log.filter(e => e.type === 'whisper')) {
-        add('whisper', Math.min(after.review ? 7400 : 4200,(after.review ? 2200 : 1300) + r.text.length*64), [], {sources:[r.seat],rows:[r],person:r})
+        add('whisper', Math.min(after.review ? 7400 : 4200,(after.review ? 2200 : 1300) + (r.text?.length || 0)*64), [], {sources:[r.seat],rows:[r],person:r})
       }
       const wolves = events.filter(e => e.type === 'wolf_chat')
       // A suggestion is not a kill. Legacy matches can resolve a split vote differently.
+      const result = events.find(e => e.type === 'wolf_result')
       const victim = after.review ? night.wolf_target
-        : after.dark ? wolves.at(-1)?.target : night.saved || dead[0] || wolves.at(-1)?.target
+        : result ? result.target : after.dark ? wolves.at(-1)?.target : night.saved || dead[0] || wolves.at(-1)?.target
       if (victim) add('wolf', after.review ? 3300 : 2160, ['wolf_chat'], {
-        sources:wolves.map(e => e.seat), targets:[victim],
+        sources:[...new Set(wolves.map(e => e.seat).filter(Boolean))], targets:[victim],
       })
       for (const e of events) {
         const cast = { sources:[e.seat], targets:[e.target] }
@@ -102,7 +103,7 @@ export function roomSequence(before, after) {
       frame.day = night?.day || vote.day
       steps.push(...sequence({phase:'day_vote',election,sheriff},frame,false))
     } else {
-      const dusk = log.find(r => r.type === 'system' && r.phase === 'night' && r.text.includes('降临'))
+      const dusk = log.find(r => r.type === 'system' && r.phase === 'night' && r.text?.includes('降临'))
       if (dusk) {
         steps.push(openingNight(dusk.day))
         continue

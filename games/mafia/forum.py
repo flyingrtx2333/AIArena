@@ -162,10 +162,17 @@ def _hear(state, answers, *, finish=True):
         if face:
             reactions[seat] = face
     if reactions:
+        # A single vote turn can include both the public result and lights out.
+        # Faces belong to the result, never to what happened after eyes closed.
+        if state["phase"] == "night" and event["type"] == "system" and len(state["log"]) > 1:
+            previous = state["log"][-2]
+            if (previous["turn"] == event["turn"] and previous["day"] < event["day"]
+                    and not previous.get("secret")):
+                event = previous
         event.setdefault("reactions", {}).update(reactions)
         if event["type"] == "speech":
             state["last_speeches"][-1]["reactions"] = event["reactions"]
-    if state["phase"] != "day_speech":
+    if state["phase"] != "day_speech" or event["type"] == "farewell":
         return
     f = brain["floor"] = floor(state)
     if not e.free_interruption(state):

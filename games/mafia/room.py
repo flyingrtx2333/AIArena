@@ -8,7 +8,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
 import connections
 
-from games.mafia import ai, forum, identity, player, recovery
+from games.mafia import ai, dialogue, forum, identity, player, recovery
 from games.mafia import engine as e
 
 title = "狼人杀"
@@ -33,7 +33,7 @@ def _night(state, answers):
     """Only wolves' proposals reach their captain. No seer or potion data."""
     wolves = ai.wolf_order(state)
     actions = dict(answers)
-    if wolves and wolves[-1] in answers:
+    if wolves and wolves[-1] in answers and not state.get("pack_vote"):
         actions[wolves[-1]] = dict(answers[wolves[-1]], final=True)
     target = e.choose_wolf_target(state, actions)
     witch = next(iter(e.alive_seats(state, role="witch")), "")
@@ -79,7 +79,7 @@ def pending(state, answers):
     phase = state["phase"]
     if state.get("lost"):
         return {} if "badge" in answers else {"badge": (state["lost"], "badge", {})}
-    if phase in ("farewell", "direction"):
+    if phase in ("farewell", "direction") and not state.get("_agency", {}).get("hear"):
         actor = state["last_words"][0] if phase == "farewell" else state["sheriff"]
         return {} if actor in answers else {actor: (actor, phase, {})}
     if state.get("_agency"):
@@ -89,12 +89,12 @@ def pending(state, answers):
     tasks = {}
     if phase == "night":
         wolves = ai.wolf_order(state)
-        if state.get("_agency"):
+        if state.get("_agency") and not state.get("pack_vote"):
             wolves = wolves[-1:]
-        for seat in wolves[:-1]:
+        for seat in (wolves if state.get("pack_vote") else wolves[:-1]):
             if seat not in answers:
                 tasks[seat] = (seat, phase, {})
-        if wolves and not tasks and wolves[-1] not in answers:
+        if not state.get("pack_vote") and wolves and not tasks and wolves[-1] not in answers:
             extra = {}
             if len(wolves) == 2 and answers[wolves[0]].get("target"):
                 extra["proposal"] = answers[wolves[0]]
@@ -225,7 +225,7 @@ def prompt(state, task):
         choices = options(e.wolf_targets(state))
         if state.get("dark"):
             choices["pass"] = "空刀"
-        return {"title": "决定今晚的目标", "choices": choices,
+        return {"title": "选择刀口 · 狼队同时投票" if state.get("pack_vote") else "决定今晚的目标", "choices": choices,
                 "text": "狼队密语（选填）", "limit": 60}
     if role == "wolf":
         proposals = list(extra.get("proposals", {}).values())
@@ -303,12 +303,48 @@ def missed(kind):
     return {"_missed": True}
 
 
-def collect(tasks, models, decide, acting=None, *, delays=None, current=None, cancelled=None):
+def _wave_delays(tasks, models, delays):
+    """Spread large simultaneous bursts to the shared WorkBuddy gateway.
+
+    Each dispatched seat keeps its whole request clock. Never hold a
+    speaker behind a catch-up listen or delay unrelated providers.
+    """
+    starts = dict(delays or {})
+    shared = [slot for slot, (seat, kind, _) in tasks.items()
+              if kind in ("listen", "day_vote", "signup") and
+              (models.get(seat) or "").startswith("flyingrtx|workbuddy_4080:")]
+    for i, slot in enumerate(shared):
+        starts[slot] = max(starts.get(slot, 0), (i // 3) * 2.5)
+    return starts
+
+
+def optional(state, task):
+    return (task[1] == "listen" and dialogue.enabled(state, "parallel")
+            and not dialogue.skills(state, task[0]))
+
+
+def display_seconds(state):
+    text = state["log"][-1].get("text", "") if state["log"] else ""
+    return min(6, max(3.5, 1.4 + len(text) * .068))
+
+
+def collect(tasks, models, decide, acting=None, *, delays=None, current=None, cancelled=None,
+            window=None, observers=()):
     """One bounded wave. Only the ticket owner can accept a completed answer."""
     started = time.monotonic()
-    delays = delays or {}
-    deadlines = {k: started + delays.get(k, 0) + (LISTEN_SECONDS if t[1] == "listen" else ACTION_SECONDS)
-                 for k, t in tasks.items()}
+    if window is not None:
+        # Spread the shared gateway by public address and seat order only.
+        delays = dict(delays or {})
+        shared = [k for k, (s, _, _) in tasks.items()
+                  if models[s].startswith("flyingrtx|workbuddy_4080:")]
+        for i, k in enumerate(shared):
+            delays[k] = max(delays.get(k, 0), (i // 3) * 1.6)
+    else:
+        delays = _wave_delays(tasks, models, delays)
+    deadlines = {}
+    for k, (_, kind, _) in tasks.items():
+        short = kind == "listen" and (window is None or k in observers)
+        deadlines[k] = started + delays.get(k, 0) + (LISTEN_SECONDS if short else ACTION_SECONDS)
 
     def ask(slot):
         task = tasks[slot]
@@ -333,6 +369,9 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
                 acting(task[0], "")
             pending[pool.submit(ask, slot)] = slot
         while pending:
+            if observers and all(k in observers for k in pending.values()):
+                for k in pending.values():
+                    deadlines[k] = min(deadlines[k], started + window)
             remaining = min(deadlines[k] for k in pending.values()) - time.monotonic()
             ready, _ = wait(pending, timeout=max(0, min(remaining, .3)), return_when=FIRST_COMPLETED)
             now = time.monotonic()
@@ -355,6 +394,11 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
                 try:
                     if not future.done():
                         future.cancel()
+                        if slot in observers:
+                            yield slot, {"_unread": True}, dict(seat=seat, phase=kind, model=models[seat],
+                                thought="", response="", failed="展示结束，保留未读", failure_kind="unread",
+                                seconds=round(now - started, 3))
+                            continue
                         raise TimeoutError
                     move, row = future.result()
                 except Exception as exc:
@@ -395,13 +439,26 @@ def batch(state, tasks, models, available, decide, *, current, acting=None, canc
             return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
         return decide(snapshot, task, routes)
 
-    yield from collect(tasks, routes, request, acting, delays=delays, current=current, cancelled=cancelled)
+    listening = dialogue.enabled(state, "parallel") and all(t[1] == "listen" for t in tasks.values())
+    observers = {k for k, t in tasks.items() if optional(state, t)}
+    if listening:
+        event = state["log"][-1]
+        tasks = dict(sorted(tasks.items(), key=lambda pair: not identity.addressed(event, pair[1][0])))
+    yield from collect(tasks, routes, request, None if listening else acting, delays=delays,
+                       current=current, cancelled=cancelled, observers=observers,
+                       window=display_seconds(state) if listening else None)
 
 
 def accept(state, answers, slot, task, original, move, row):
     """Checkpoint a valid move, or schedule recovery without consuming a turn."""
     seat, kind, extra = task
     brain = state.get("_agency")
+    if optional(state, task) and (move is None or move.get("_unread")):
+        if row:
+            row["failed"] = row.get("failed", "旁听未完成").split("，")[0] + "，保留未读"
+        recovery.complete(state, slot, task, original, None)
+        answers[slot] = {"_unread": True}
+        return
     previous = recovery.record(state, slot, task, original)
     recovery.complete(state, slot, task, original, row)
     if move is not None:
@@ -416,7 +473,9 @@ def accept(state, answers, slot, task, original, move, row):
         return
     if kind == "day_speech" and not previous:
         forum.postpone(state, seat, extra["floor"])
-    elif kind == "listen" and not extra.get("catchup") and forum.next_speaker(state)[0]:
+    elif (kind == "listen" and not extra.get("catchup") and not dialogue.enabled(state, "parallel")
+          and forum.next_speaker(state)[0]
+          and not e.can_explode(state, seat) and not e.can_withdraw(state, seat)):
         answers[slot] = {"_deferred": extra["can_bid"]}
 
 
@@ -447,13 +506,30 @@ def bot(state, task, models, *, can_retry=None):
 
 def resolve(state, answers, *, events_out=None):
     active = state.get("_agency")
-    explosions = [s for s in state["seats"] if answers.get(s, {}).get("explode") and e.can_explode(state, s)]
+    # An overdue skill has priority over an unpublished speech prepared in parallel.
+    caught = active.get("caught", {}) if active else {}
+    explosions = [s for s in state["seats"] if e.can_explode(state, s)
+                  and (answers.get(s, {}).get("explode") or caught.get(s, {}).get("explode"))]
     if explosions:
+        if e.modern(state):
+            import random
+            random.Random(f"skills:{state['seed']}:{state['turn']}").shuffle(explosions)
         events = []
         e.explode(state, explosions[0], events)
         for event in events:
             if event["type"] == "badge_lost" and not state["result"]:
                 state["lost"] = event["seat"]
+        if events_out is not None:
+            events_out.extend(events)
+        return state
+    retiring = [s for s, move in {**caught, **answers}.items()
+                if move.get("withdraw") and e.can_withdraw(state, s)]
+    if retiring:
+        events = []
+        hearing = bool(active and active.get("hear"))
+        if hearing:
+            forum._hear(state, answers, finish=False)
+        e.withdraw(state, retiring, events, after_speech=hearing)
         if events_out is not None:
             events_out.extend(events)
         return state
@@ -483,7 +559,10 @@ def resolve(state, answers, *, events_out=None):
         return state
     phase = state["phase"]
     if phase == "farewell":
-        e.step_words(state, answers[state["last_words"][0]]["speech"])
+        text = answers[state["last_words"][0]]["speech"]
+        e.step_words(state, text)
+        if active and text and dialogue.enabled(state, "light"):
+            active["hear"] = True
         return state
     if phase == "direction":
         direction = answers[state["sheriff"]]["direction"]
@@ -583,6 +662,8 @@ def view(state, seat, *, replay=False):
         label = "竞选发言" if stage == "day_speech" else "警长投票"
     return {
         "dark": bool(state.get("dark")),
+        "rules_version": state.get("rules_version", 1),
+        "pack_vote": bool(state.get("pack_vote")),
         "win_rule": e.win_rule(state),
         "free_interruption": e.free_interruption(state),
         "max_days": state["max_days"],

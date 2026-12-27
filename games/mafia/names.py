@@ -1,7 +1,16 @@
 """Render the human-readable fields of Mafia frames and decisions."""
 import json
 
-from games.model_names import roster, speaker_text
+from games.mafia import identity
+from games.model_names import roster, speaker_text as render_names
+
+
+def speaker_text(models, *, numbered=True):
+    # Old model replies can contain both forms, e.g. 混元四C. Strip the
+    # duplicate before brand expansion. The stored source remains untouched.
+    table = identity.cast(list(models), models)
+    render = render_names(models, numbered=numbered)
+    return lambda text: render(identity.shorten(table, text)) if text else text
 
 
 def view_frame(frame, models):

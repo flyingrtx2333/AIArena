@@ -10,7 +10,7 @@ from pathlib import Path
 
 from games import router_pricing, usage_audit
 from games.match_listing import MatchListing
-from games.mafia import forum, player, recovery, room
+from games.mafia import dialogue, forum, player, recovery, room
 from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
 from games.mafia.names import roster, speaker_text, view_frame, view_response
 from games.mafia.engine import (
@@ -231,7 +231,9 @@ class MafiaManager:
             raise ValueError("胜利条件固定为标准暗牌屠边，按顺序发言")
         state = standard(seed, seats)
         forum.enable(state, models)
-        cfg = {"models": models, "dark": True, "max_days": 0, "seats": seats, "win_rule": state["win_rule"],
+        cfg = {"models": models, "dark": True, "rules_version": state["rules_version"],
+               "dialogue_version": state["dialogue_version"], "pack_vote": state["pack_vote"],
+               "max_days": 0, "seats": seats, "win_rule": state["win_rule"],
                "double_save": state["double_save"], "free_interruption": False}
         now = int(time.time())
         cur = self.db.execute(
@@ -324,7 +326,7 @@ class MafiaManager:
                 "streams": dict(self.status["streams"]),
                 "live_speeches": list(self.status["live_speeches"]),
                 "acting": list(self.status["acting"]),
-                "council_version": 6,
+                "council_version": 7,
                 "recovering": bool(self.status["running"] and self.status.get("recovery")),
                 "recovery": self.status.get("recovery") if self.status["running"] else None,
                 "seat_counts": list(ROLE_ROSTERS),
@@ -490,7 +492,7 @@ class MafiaManager:
     def _clear_work(self, mid):
         self.db.execute("DELETE FROM meta WHERE key=?", (f"work:{mid}",))
 
-    def _advance(self, mid, cur, models, acting, *, available=None, cast_models=None):
+    def _advance(self, mid, cur, models, acting, *, available=None, cast_models=None, on_visible=None):
         """One public frame. Pending simultaneous choices survive pause or restart."""
         turn = cur["turn"]
         with self.lock:
@@ -508,6 +510,8 @@ class MafiaManager:
             state = work["state"]
             if not state["_agency"].get("hear") or state["log"][-1]["type"] != "speech":
                 return
+            if on_visible:
+                on_visible()
             speech = state["last_speeches"][-1]
             reactions = {s: face for s, move in work["answers"].items()
                          if (face := player.acting(move, state["seats"]))}
@@ -550,7 +554,10 @@ class MafiaManager:
             def decide(snapshot, task, routes, active=current):
                 return room.bot(snapshot, task, routes, can_retry=active)
 
-            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=acting):
+            show = acting
+            if dialogue.enabled(st, "parallel") and not speaker:
+                show = None
+            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=show):
                 with self.lock, self.db:
                     if revision != self._model_revision:
                         break
@@ -597,6 +604,8 @@ class MafiaManager:
                     continue
                 self.status.update(busy=True, streams={}, live_speeches=[], acting=[])
 
+            shown_at = None
+
             def on_stream(seat, text):
                 with self.lock:
                     if self.active_id() == mid:
@@ -607,6 +616,11 @@ class MafiaManager:
                             if seat not in self.status["acting"]:
                                 self.status["acting"].append(seat)
                             self.status["streams"][seat] = text
+
+            def visible_since():
+                nonlocal shown_at
+                if shown_at is None:
+                    shown_at = time.monotonic()
 
             def wait_display(seconds):
                 # Wake immediately on pause, and preserve elapsed presentation time on speed changes.
@@ -629,7 +643,7 @@ class MafiaManager:
                 forum.enable(cur, cast_models)
                 if cur.get("_agency"):
                     advanced = self._advance(mid, cur, cfg["models"], on_stream,
-                                             available=MODELS, cast_models=cast_models)
+                                             available=MODELS, cast_models=cast_models, on_visible=visible_since)
                     if not advanced:
                         continue
                     nxt, events = advanced
@@ -689,7 +703,10 @@ class MafiaManager:
                     self.status.update(busy=False, streams={}, live_speeches=[], acting=[], recovery=None)
                     if nxt.get("autonomous") and phase == "day_speech":
                         spoken = nxt.get("last_speeches") or []
-                        wait_display(min(6, 1.4 + len(spoken[-1]["text"]) * .068) if spoken else .5)
+                        duration = min(6, 1.4 + len(spoken[-1]["text"]) * .068) if spoken else .5
+                        if shown_at is not None and dialogue.enabled(nxt, "parallel"):
+                            duration -= (time.monotonic() - shown_at) * self.status["speed"]
+                        wait_display(duration)
                     else:
                         wait_display(3.6 if phase == "day_vote" else 2.1)
             except Exception as exc:  # noqa: BLE001

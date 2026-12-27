@@ -274,6 +274,17 @@ function matchPanel(r, room) {
   const list = $('feed-list')
   const pinned = list.scrollTop + list.clientHeight >= list.scrollHeight - 45
   $('room-role').innerHTML = heading(r)
+  if (r.withdrawTicket) {
+    const withdraw = document.createElement('button')
+    withdraw.type = 'button'
+    withdraw.textContent = '退水'
+    withdraw.onclick = () => {
+      if (confirm('退出警长竞选？退水后不能参加首轮警长投票。')) {
+        room.change('withdraw', { match: r.match, ticket: r.withdrawTicket })
+      }
+    }
+    $('room-role').querySelector('.my-role').append(withdraw)
+  }
   if (r.explodeTicket) {
     const explode = document.createElement('button')
     explode.type = 'button'

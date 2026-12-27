@@ -156,7 +156,7 @@ def standard(seed, seats, *, lineup=None):
     state = new_state(seed, seats, lineup=lineup)
     if state["win_rule"] != DEFAULT_RULE:
         raise ValueError("标准暗牌屠边局至少需要 1 名神职")
-    state.update(dark=True, max_days=0)
+    state.update(dark=True, max_days=0, rules_version=2, dialogue_version=5, pack_vote=True)
     state["log"][0]["text"] = state["log"][0]["text"].replace("狼人杀开启", "标准暗牌狼人杀开启")
     return state
 
@@ -181,7 +181,7 @@ def agent_view(state, seat, *, phase=None):
     role = me["role"]
     view = {key: state[key] for key in (
         "seats", "day", "phase", "turn", "pk", "sheriff", "election", "win_rule", "double_save",
-        "dark", "last_votes", "last_speeches", "_cast") if key in state}
+        "dark", "rules_version", "dialogue_version", "dialogue_off", "pack_vote", "last_votes", "last_speeches", "_cast") if key in state}
     view.update(result="", lineup=public_lineup(p["role"] for p in state["players"].values()),
                 pending_dawn=bool(state.get("pending_dawn")),
                 last_night={"killed": state["last_night"]["killed"]},
@@ -231,8 +231,12 @@ def open_floor(state):
         state["phase"] = "day_speech"
 
 
-def begin_words(state, seats):
-    state.update(phase="farewell", last_words=list(seats))
+def begin_words(state, seats, after="floor"):
+    state.update(phase="farewell", last_words=list(dict.fromkeys(seats)), after_words=after)
+
+
+def modern(state):
+    return state.get("rules_version", 1) >= 2
 
 
 def step_words(state, text):
@@ -244,10 +248,41 @@ def step_words(state, text):
         _append_log(state, "pass", "放弃遗言", seat=speaker)
     if not state["last_words"]:
         del state["last_words"]
-        if state["players"][speaker]["death_cause"] == "放逐":
+        after = state.pop("after_words", None)
+        if after == "dawn":
+            state["phase"] = "dawn"
+        elif after == "night" or (not after and state["players"][speaker]["death_cause"] == "放逐"):
             start_night(state)
         else:
             open_floor(state)
+
+
+def can_withdraw(state, seat):
+    return (modern(state) and state["phase"] == "day_speech" and not state.get("pk")
+            and seat in (state.get("election") or ()) and not state.get("lost"))
+
+
+def withdraw(state, seats, events, *, after_speech=False):
+    """Retiring does not turn a candidate into a first-round voter."""
+    retired = [s for s in state["seats"] if s in seats and can_withdraw(state, s)]
+    if not retired:
+        return
+    if not after_speech:
+        state["turn"] += 1
+    for s in retired:
+        state["election"].remove(s)
+        _append_log(state, "withdraw", f"{s} 号退出竞选。", seat=s)
+    brain = state.get("_agency", {})
+    floor = brain.get("floor")
+    if floor:
+        floor["base"] = [s for s in floor["base"] if s not in retired]
+    if len(state["election"]) <= 1:
+        for key in ("floor", "hear", "due", "caught", "retry"):
+            brain.pop(key, None)
+        _award_badge(state, events, next(iter(state["election"]), ""), "全员退水")
+    elif floor and not floor["base"] and not brain.get("hear"):
+        brain.pop("floor")
+        state["phase"] = "day_vote"
 
 
 def can_explode(state, seat):
@@ -258,7 +293,8 @@ def can_explode(state, seat):
 def explode(state, seat, events):
     if not can_explode(state, seat):
         raise ValueError("当前不能自爆")
-    state["turn"] += 1
+    if not modern(state) or not state.get("_agency", {}).get("hear"):
+        state["turn"] += 1
     _kill_player(state, seat, "自爆")
     state["players"][seat]["revealed"] = True
     state.update(pk=[], last_speeches=[], last_votes={})
@@ -267,12 +303,20 @@ def explode(state, seat, events):
         state.get("_agency", {}).pop(k, None)
     _append_log(state, "death", f"{seat} 号狼人自爆，结束发言。", target=seat)
     events.append({"type": "death", "seat": seat, "cause": "自爆"})
+    state.pop("registered", None)
     if state.pop("election", None):
         # Resolve the already sealed first night before deciding the winner.
-        state.update(phase="dawn", skip_discussion=True)
+        dawn = state["pending_dawn"]
+        already_dead = seat == dawn["poisoned"] or (seat == dawn["wolf_target"] and seat != dawn["saved"])
+        state.update(phase="dawn", skip_discussion=not (modern(state) and already_dead))
         _append_log(state, "system", "警选中止，本局无警长。")
+        if modern(state):
+            begin_words(state, [seat], "dawn")
     elif not _finish(state, events):
-        start_night(state)
+        if modern(state):
+            begin_words(state, [seat], "night")
+        else:
+            start_night(state)
 
 
 def alive_seats(state, team=None, role=None):
@@ -364,6 +408,17 @@ def choose_wolf_target(state, actions):
     if not wolves or not alive_seats(state, team="good"):
         return None
     good_alive = wolf_targets(state)
+    if state.get("pack_vote"):
+        tally = {}
+        for w in wolves:
+            target = ((actions or {}).get(w) or {}).get("target")
+            if target in good_alive or target == "pass":
+                tally[target] = tally.get(target, 0) + 1
+        if not tally:
+            return None
+        leaders = sorted(s for s in tally if tally[s] == max(tally.values()))
+        choice = random.Random(f"pack:{state['seed']}:{state['day']}").choice(leaders)
+        return None if choice == "pass" else choice
     tally = {}
     for w in wolves:
         act = (actions or {}).get(w) or {}
@@ -417,6 +472,8 @@ def step_night(state, actions):
             continue
         target = act.get("target")
         if nxt.get("dark") and target == "pass":
+            if nxt.get("pack_vote"):
+                events.append({"type": "wolf_chat", "seat": w, "target": "", "note": ""})
             _append_log(nxt, "wolf_chat", "选择空刀", seat=w, secret=True)
             continue
         if target not in good_alive:
@@ -436,6 +493,11 @@ def step_night(state, actions):
             events.append({"type": "wolf_chat", "seat": w, "target": target, "note": note})
 
     wolf_target = choose_wolf_target(nxt, actions)
+
+    if nxt.get("pack_vote") and len(wolves) > 1:
+        events.append({"type": "wolf_result", "target": wolf_target or ""})
+        _append_log(nxt, "wolf_chat", f"决定刀 {wolf_target} 号" if wolf_target else "狼队决定空刀",
+                    target=wolf_target or "", secret=True)
 
     # Seer check
     seers = alive_seats(nxt, role="seer")
@@ -562,7 +624,8 @@ def _resolve_night(nxt, events, actions, wolf_target, saved, poisoned):
 
     if not _finish(nxt, events):
         if nxt.get("dark") and nxt["day"] == 1 and killed:
-            begin_words(nxt, killed)
+            shots = [ev["target"] for ev in events if ev["type"] == "hunter"]
+            begin_words(nxt, killed + (shots if modern(nxt) else []))
         else:
             open_floor(nxt)
     return nxt, events
@@ -574,6 +637,7 @@ def _award_badge(nxt, events, seat, reason=""):
     _append_log(nxt, "sheriff", message, target=seat)
     events.append({"type": "sheriff", "target": seat})
     nxt.pop("election", None)
+    nxt.pop("registered", None)
     nxt.update(phase="dawn", pk=[])
 
 
@@ -593,6 +657,8 @@ def step_signup(state, choices):
         _award_badge(nxt, events, "", "全员上警" if candidates else "无人上警")
     else:
         nxt.update(election=candidates, phase="day_speech")
+        if modern(nxt):
+            nxt["registered"] = candidates[:]
     return nxt, events
 
 
@@ -615,6 +681,11 @@ def eligible_seats(state):
 
 def voters(state):
     excluded = state.get("election") or state.get("pk") or []
+    if modern(state):
+        if state.get("pk"):
+            excluded = state["pk"]
+        elif state.get("election"):
+            excluded = state.get("registered", excluded)
     return [s for s in eligible_seats(state) if s not in excluded]
 
 
@@ -764,7 +835,8 @@ def step_day_vote(state, votes, hunter_shot=None):
 
     if not _finish(nxt, events):
         if nxt.get("dark") and exiled and not nxt["players"][exiled]["alive"]:
-            begin_words(nxt, [exiled])
+            shots = [ev["target"] for ev in events if ev["type"] == "hunter"]
+            begin_words(nxt, [exiled] + (shots if modern(nxt) else []), "night")
         else:
             start_night(nxt)
     return nxt, events
