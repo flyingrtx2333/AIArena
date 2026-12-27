@@ -17,8 +17,9 @@ struct Match: Decodable, Identifiable, Hashable {
   var key: String { "\(id)-\(created)" }
   func model(_ seat: String) -> String { config.models[seat] ?? seat }
   func label(_ seat: String) -> String {
-    let raw = model(seat).components(separatedBy: CharacterSet(charactersIn: "|/:")).last ?? seat
+    let raw = Hub.shortName(model(seat))
     if raw == "local" { return tr("本地策略", "Local") }
+    if Hub.isMiMo(raw) { return Hub.label(raw) }
     let words = raw.split(separator: "-").map(String.init)
     guard let brand = words.first else { return seat }
     let names = [

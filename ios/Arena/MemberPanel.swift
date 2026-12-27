@@ -221,7 +221,9 @@ struct MemberPanel: View {
               } label: {
                 PlayerFace(avatar: item, size: 48).padding(3)
                   .overlay(Circle().stroke(avatar == item ? Color.ice : .clear, lineWidth: 2))
-              }.accessibilityLabel(item)
+              }.accessibilityLabel(item == "mimo" ? tr("小米 MiMo", "Xiaomi MiMo") : item)
+                .accessibilityIdentifier("profile-avatar-" + item)
+                .accessibilityAddTraits(avatar == item ? .isSelected : [])
             }
           }
         }

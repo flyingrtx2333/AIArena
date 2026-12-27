@@ -180,8 +180,22 @@ struct Hub: Decodable {
   static func shortName(_ model: String) -> String {
     model.components(separatedBy: CharacterSet(charactersIn: "|/:")).last ?? model
   }
+  static func isMiMo(_ name: String) -> Bool {
+    let key = name.lowercased()
+    if key == "小米" || key == "xiaomi" { return true }
+    guard key.contains("mimo") else { return false }
+    return key.range(
+      of: #"^(?:(?:xiaomi|小米)[-_ ]?)?mimo(?=$|[^a-z0-9]|v?[0-9])"#,
+      options: .regularExpression) != nil
+  }
   static func label(_ model: String) -> String {
     let name = shortName(model)
+    if isMiMo(name) {
+      guard let end = name.range(of: "mimo", options: .caseInsensitive)?.upperBound else {
+        return "MiMo"
+      }
+      return "MiMo" + name[end...]
+    }
     let brand = name.split(separator: "-").first.map(String.init) ?? name
     let brands = [
       "gpt": "GPT", "glm": "GLM", "hy4": "HY4", "kimi": "Kimi", "qwen4": "Qwen4",

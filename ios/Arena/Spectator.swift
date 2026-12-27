@@ -322,6 +322,7 @@ struct CouncilNode {
   }
   func name(_ seat: String) -> String {
     let raw = model(seat)
+    if Hub.isMiMo(Hub.shortName(raw)) { return "MiMo" }
     let labels = [
       "hy4": tr("混元四", "HY4"), "qwen": tr("千问", "Qwen"), "gpt": "GPT", "deepseek": "DeepSeek",
       "gemini": "Gemini",

@@ -6,7 +6,8 @@ struct Chibi: View {
   static let sprites = Field.load("sprites")
   static let cache = NSCache<NSString, UIImage>()
   static func image(_ model: String, _ pose: Int) -> UIImage? {
-    let brand = Cast.types.first { model.lowercased().contains($0.key) }?.value ?? "deepseek"
+    let brand = Cast.brand(model) ?? "deepseek"
+    guard sprites[brand].exists else { return Cast.portrait(brand, pose) }
     let key = "\(brand)-\(pose)" as NSString
     if let image = cache.object(forKey: key) { return image }
     let meta = sprites[brand]
@@ -217,7 +218,7 @@ struct SplashArena: View {
             ctx.draw(Image(systemName: icon), in: rect.insetBy(dx: 4, dy: 4))
           }
         }
-      }
+      }.overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.sand, lineWidth: 5))
       ForEach(Array(state["bombs"].rows.enumerated()), id: \.offset) { _, b in
         Text("\(b["fuse"].int)").mono().frame(width: k * 0.82, height: k * 0.82).background(
           .blue.gradient, in: Circle()
@@ -237,7 +238,6 @@ struct SplashArena: View {
         }
       }
     }.frame(width: w, height: h).background(Color.sand)
-      .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.sand, lineWidth: 5))
       .shadow(color: .white.opacity(0.7), radius: 4)
   }
 }

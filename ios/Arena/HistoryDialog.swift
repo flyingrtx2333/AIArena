@@ -334,12 +334,11 @@ private struct HistoryRow: View {
   }
 }
 
-private struct ModelMark: View {
+struct ModelMark: View {
   let model: String
 
   var body: some View {
-    let name = Hub.shortName(model).lowercased()
-    let key = Cast.types.first { name.contains($0.key) }?.value
+    let key = Cast.brand(model)
     Group {
       if let key {
         Artwork(name: "mark-" + key, ext: "png")

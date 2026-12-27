@@ -3,6 +3,23 @@ import XCTest
 @testable import AIArena
 
 final class CatalogTests: XCTestCase {
+  @MainActor func testMiMoPortraitsAndModelMarks() throws {
+    let model = "flyingrtx|workbuddy_4080:mimo-v2.6-pro"
+    for id in [model, "openai|xiaomi/mimo-v2-flash", "MiMo", "小米", "小米 MiMo", "Xiaomi", "Xiaomi-MiMo-V2"] {
+      XCTAssertEqual(Cast.brand(id), "mimo", id)
+    }
+    XCTAssertEqual(Cast.brand("xiaomi|openai:gpt-5"), "openai")
+    XCTAssertNil(Cast.brand("mimosa"))
+    XCTAssertEqual(Hub.label(model), "MiMo-v2.6-pro")
+    XCTAssertNotNil(UIImage(named: "mark-mimo.png"))
+    for pose in 0..<6 {
+      let portrait = try XCTUnwrap(Cast.portrait(model, pose))
+      XCTAssertEqual(portrait.size, CGSize(width: 402, height: 619))
+      XCTAssertTrue(portrait === Cast.portrait("mimo", pose))
+      XCTAssertTrue(portrait === Chibi.image(model, pose))
+    }
+  }
+
   @MainActor func testPublicCatalogAndArtwork() throws {
     XCTAssertEqual(Game.allCases.count, 9)
     XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .sanguo])

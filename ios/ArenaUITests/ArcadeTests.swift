@@ -634,4 +634,32 @@ final class ArcadeTests: XCTestCase {
     app.buttons["清空"].firstMatch.tap()
     XCTAssertTrue(app.staticTexts["暂无观看记录"].waitForExistence(timeout: 8))
   }
+
+  @MainActor func testMiMoPracticeAndCouncil() throws {
+    let app = openApp("bubble")
+    let play = app.buttons["practice-bubble"]
+    XCTAssertTrue(play.waitForExistence(timeout: 15))
+    play.tap()
+    let actors = app.buttons["splash-actor"]
+    XCTAssertTrue(actors.waitForExistence(timeout: 10))
+    actors.tap()
+    let mimo = app.buttons["MiMo"]
+    XCTAssertTrue(mimo.waitForExistence(timeout: 8))
+    if !mimo.isHittable { app.swipeUp() }
+    mimo.tap()
+    XCTAssertTrue(app.staticTexts["你 · MiMo"].firstMatch.waitForExistence(timeout: 6))
+    capture("MiMoPractice")
+    app.buttons["stage-close"].tap()
+    app.open(try XCTUnwrap(URL(string:
+      "https://arena.flyingrtx.com/games/mafia?match=22&replay&node=1&paused=1")))
+    let seat = app.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'seat-' AND label BEGINSWITH 'MiMo'")
+    ).firstMatch
+    XCTAssertTrue(seat.waitForExistence(timeout: 35))
+    capture("MiMoCouncil")
+    seat.tap()
+    XCTAssertTrue(app.staticTexts["席位详情"].firstMatch.waitForExistence(timeout: 8))
+    XCTAssertTrue(app.staticTexts["MiMo-v2.6-pro"].firstMatch.exists)
+    capture("MiMoSeat")
+  }
 }

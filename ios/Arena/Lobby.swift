@@ -19,20 +19,24 @@ extension View {
 }
 
 enum Cast {
-  static let types = [
+  private static let types = [
     "gpt": "openai", "deepseek": "deepseek", "glm": "zhipu", "gemini": "gemini",
     "doubao": "doubao", "hunyuan": "hunyuan", "nvidia": "nvidia",
     "openai": "openai", "hy4": "hunyuan", "nemotron": "nvidia", "kimi": "kimi", "grok": "grok",
     "claude": "claude", "qwen": "qwen", "minimax": "minimax", "mistral": "mistral",
     "stepfun": "stepfun", "meta": "meta", "cohere": "cohere", "baichuan": "baichuan",
-    "zhipu": "zhipu", "mimo": "mimo", "小米": "mimo", "xiaomi": "mimo",
+    "zhipu": "zhipu",
   ]
   static let cache = NSCache<NSString, UIImage>()
+  static func brand(_ model: String) -> String? {
+    // Provider names can contain a different brand from the selected model.
+    let id = Hub.shortName(model).lowercased()
+    if Hub.isMiMo(id) { return "mimo" }
+    return types[id] ?? types.first(where: { id.contains($0.key) })?.value
+  }
+
   static func portrait(_ model: String, _ pose: Int) -> UIImage? {
-    let id = model.split(separator: "|").last?.lowercased() ?? ""
-    guard let brand = types.first(where: { id.contains($0.key) })?.value else {
-      return nil
-    }
+    guard let brand = brand(model), (0..<6).contains(pose) else { return nil }
     let key = "\(brand)-\(pose)" as NSString
     if let image = cache.object(forKey: key) { return image }
     guard let path = Bundle.main.path(forResource: brand, ofType: "webp"),
@@ -639,6 +643,7 @@ struct Lobby: View {
             HStack(spacing: 9) {
               Text(String(format: "%02d", index + 1)).mono(14).foregroundStyle(
                 index < 3 ? Color.ice : Color.dim)
+              ModelMark(model: row.id)
               Text(Hub.label(row.id)).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(
                 0.65)
               Spacer(minLength: 0)
