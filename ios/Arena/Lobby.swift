@@ -24,7 +24,7 @@ enum Cast {
     "doubao": "doubao", "hunyuan": "hunyuan", "nvidia": "nvidia",
     "openai": "openai", "hy4": "hunyuan", "nemotron": "nvidia", "kimi": "kimi", "grok": "grok",
     "claude": "claude", "qwen": "qwen", "minimax": "minimax", "mistral": "mistral",
-    "stepfun": "stepfun", "meta": "meta", "cohere": "cohere", "baichuan": "baichuan",
+    "stepfun": "stepfun", "meta": "meta", "llama": "meta", "cohere": "cohere", "baichuan": "baichuan",
     "zhipu": "zhipu",
   ]
   static let cache = NSCache<NSString, UIImage>()
@@ -32,6 +32,12 @@ enum Cast {
     // Provider names can contain a different brand from the selected model.
     let id = Hub.shortName(model).lowercased()
     if Hub.isMiMo(id) { return "mimo" }
+    if id.contains("solar"),
+      id.range(of: #"^(?:upstage[-_ ]?)?solar(?:[-_. ]|$)"#, options: .regularExpression) != nil
+    { return "solar" }
+    if id.contains("muse"),
+      id.range(of: #"^(?:meta[-_ ]?)?muse(?:[-_. ]|$)"#, options: .regularExpression) != nil
+    { return "meta" }
     return types[id] ?? types.first(where: { id.contains($0.key) })?.value
   }
 

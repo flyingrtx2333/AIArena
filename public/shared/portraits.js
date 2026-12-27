@@ -17,6 +17,7 @@ function sheet(color, a = 418, b = 836, c = 418, d = 836) {
 const portraits = {
   deepseek: sheet('#70baff', 419, 831, 442, 834),
   claude: sheet('#ffa965', 432, 831, 432, 840),
+  solar: sheet('#d09dfa'),
   mimo: sheet('#ff873e'),
   doubao: sheet('#ff6759', 418, 836, 445),
   qwen: sheet('#a783ff'),

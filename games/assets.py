@@ -96,7 +96,7 @@ _PORTRAITS = {
     "Nemotron": "nvidia", "Llama": "meta", "阶跃": "stepfun", "百川": "baichuan",
     "零一": "yi", "Claude": "claude", "Gemini": "gemini", "Kimi": "kimi",
     "Grok": "grok", "MiniMax": "minimax", "Mistral": "mistral", "Cohere": "cohere",
-    "小米": "mimo",
+    "小米": "mimo", "Muse": "meta", "Solar": "solar",
 }
 
 

@@ -183,7 +183,9 @@ class TestTetrisEngine(unittest.TestCase):
     def test_voices_and_events(self):
         self.assertEqual(banter.voice("p|nvidia:qwen/qwen4"), banter.voice("lan|qwen9b-r036"))
         self.assertNotEqual(banter.voice("p|gpt-6.1-terra"), banter.voice("p|hy4-flash"))
-        self.assertEqual(len({v for _, v in banter.VOICES}), 18)
+        self.assertEqual(len({v for _, v in banter.VOICES}), 19)
+        self.assertEqual(banter.voice("openrouter|upstage/solar-mini-4-5:free"), banter.voice("p|solar-pro"))
+        self.assertNotEqual(banter.voice("p|solar-pro"), banter.voice("p|unknown"))
         state = tetris_engine.new_state(42, seats=["A", "B"])
         state["turn"] = 9
         models = {"A": "p|qwen", "B": "p|hy4"}

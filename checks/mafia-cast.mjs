@@ -3,6 +3,24 @@ import { test } from 'node:test'
 import { family, randomLineup, roster } from '../public/games/mafia/cast.js'
 import { reactionStyles } from '../public/games/mafia/reactions.js'
 
+test('Muse shares Meta art while Solar keeps its own portrait and reactions', async () => {
+  const { matchModelBrand, brandSvg } = await import('../public/logos.js')
+  for (const [id, actor, name, style] of [
+    ['meta/muse-ember-1.1','meta','Muse','Llama'],
+    ['meta-llama/llama-4','meta','Llama','Llama'],
+    ['upstage/solar-mini-4-5','solar','Solar','Solar'],
+  ]) {
+    for (const key of [id, id.split('/')[1], 'openrouter|' + id + ':free', 'fly|proxy:' + id.toUpperCase()]) {
+      assert.equal(matchModelBrand(key), actor)
+      assert.equal(family(key), name)
+      assert.equal(reactionStyles({A:key}).A.family, style)
+      assert.ok(brandSvg(actor))
+    }
+  }
+  assert.equal(matchModelBrand('meta/museum'), '')
+  assert.equal(matchModelBrand('upstage/solaris'), '')
+})
+
 test('MiMo keeps its identity across model gateways and router variants', () => {
   for (const key of ['小米', 'Xiaomi MiMo', 'openrouter|xiaomi/mimo-v2.6-flash:free', 'fly|workbuddy_4080:mimo-v2.6-pro']) {
     assert.equal(family(key), '小米')

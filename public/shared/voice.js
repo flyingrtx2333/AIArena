@@ -28,6 +28,7 @@ export function scriptFor(name, cue) {
   }).filter((s,i,a) => s && s !== a[i-1]).join('，然后')
   const instructions = ('年轻女生，' + style + '。像和朋友打游戏时自然接话。' + delivery).slice(0,100)
   const text = cue.line.text.replace(/DeepSeek/gi,'蓝色大肥鱼').replace(/GLM/gi,'智谱').replace(/HY4/gi,'混元四')
+    .replace(/\b(?:upstage[-_ /]?)?solar\b/gi,'索拉').replace(/\b(?:meta[-_ /]?)?muse\b/gi,'缪斯')
     .replace(/(?:\bxiaomi[-_ /]?|小米 *)?\bmimo\b/gi,'小米')
     .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim()
   const parts = []

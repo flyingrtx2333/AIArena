@@ -178,7 +178,12 @@ struct Hub: Decodable {
     }
   }
   static func shortName(_ model: String) -> String {
-    model.components(separatedBy: CharacterSet(charactersIn: "|/:")).last ?? model
+    let parts = model.components(separatedBy: CharacterSet(charactersIn: "|/:"))
+    let last = parts.last ?? model
+    if model.hasSuffix(":" + last), ["free", "floor", "nitro", "exacto", "online"].contains(last.lowercased()) {
+      return parts.dropLast().last ?? last
+    }
+    return last
   }
   static func isMiMo(_ name: String) -> Bool {
     let key = name.lowercased()

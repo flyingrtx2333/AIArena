@@ -18,7 +18,7 @@ export function mountVoiceProvider(panel, api) {
       <small>服务离线或繁忙时，跳过配音，继续对局。</small>
     </fieldset>
     <div class="ov-sample"><b>音色试听</b>
-      <select class="ar-select" aria-label="试听音色"><option value="vivian">Vivian</option><option value="serena">Serena</option></select>
+      <select class="ar-select" aria-label="试听音色"><option value="vivian">Vivian</option><option value="serena">Serena</option><option value="sohee">Sohee</option></select>
       <button type="button" class="ar-btn" data-play>试听</button>
     </div>
     <footer><span role="status"></span></footer>`

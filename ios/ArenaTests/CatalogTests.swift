@@ -3,6 +3,22 @@ import XCTest
 @testable import AIArena
 
 final class CatalogTests: XCTestCase {
+  @MainActor func testMuseAndSolarPortraits() throws {
+    for (model, brand) in [
+      ("openrouter|meta/muse-ember-1.1", "meta"), ("meta-llama/llama-4", "meta"),
+      ("openrouter|upstage/solar-mini-4-5:free", "solar"), ("Upstage Solar", "solar"),
+    ] {
+      XCTAssertEqual(Cast.brand(model), brand, model)
+      XCTAssertNotNil(UIImage(named: "mark-\(brand).png"))
+      for pose in 0..<6 {
+        let tile = try XCTUnwrap(Cast.portrait(model, pose))
+        XCTAssertTrue(tile === Cast.portrait(brand, pose))
+      }
+    }
+    XCTAssertNil(Cast.brand("meta/museum"))
+    XCTAssertNil(Cast.brand("upstage/solaris"))
+  }
+
   @MainActor func testMiMoPortraitsAndModelMarks() throws {
     let model = "flyingrtx|workbuddy_4080:mimo-v2.6-pro"
     for id in [model, "openai|xiaomi/mimo-v2-flash", "MiMo", "小米", "小米 MiMo", "Xiaomi", "Xiaomi-MiMo-V2"] {

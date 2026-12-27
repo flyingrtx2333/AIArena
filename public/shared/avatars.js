@@ -2,7 +2,7 @@
 export const avatars = [
   'baichuan', 'yi', 'cohere', 'mistral', 'meta', 'stepfun',
   'qwen', 'deepseek', 'gemini', 'openai', 'claude', 'doubao',
-  'minimax', 'grok', 'hunyuan', 'nvidia', 'kimi', 'zhipu', 'mimo',
+  'minimax', 'grok', 'hunyuan', 'nvidia', 'kimi', 'zhipu', 'mimo', 'solar',
 ]
 
 export function customAvatarUrl(id) {

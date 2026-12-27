@@ -39,6 +39,7 @@ AVATARS = (
     "kimi",
     "zhipu",
     "mimo",
+    "solar",
 )
 AVATAR_SIDE = 160
 AVATAR_BYTES = AVATAR_SIDE * AVATAR_SIDE * 4

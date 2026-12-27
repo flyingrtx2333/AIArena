@@ -34,6 +34,15 @@ class ModelNames(unittest.TestCase):
             self.assertEqual(speaker_text({"A": key})(key + "投了A"), "小米投了小米")
         self.assertNotEqual(family("multimodal-v1"), "小米")
 
+    def test_muse_and_solar_keep_their_names_across_routes(self):
+        for model, name in [("meta/muse-ember-1.1", "Muse"), ("upstage/solar-mini-4-5", "Solar")]:
+            for key in (model, "openrouter|" + model + ":free", "fly|proxy:" + model.upper()):
+                self.assertEqual(family(key), name)
+                self.assertEqual(speaker_text({"B": key})(key + "说B"), name + "说" + name)
+        self.assertEqual(family("meta-llama/llama-4"), "Llama")
+        self.assertNotEqual(family("museum"), "Muse")
+        self.assertNotEqual(family("solaris"), "Solar")
+
     def test_duplicate_seats_and_local_actors(self):
         models = {"C": "p|deepseek-v3", "B": "p|deepseek-v4", "A": "p|deepseek-v3"}
         say = speaker_text(models)

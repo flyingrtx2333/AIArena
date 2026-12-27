@@ -462,7 +462,7 @@ async function checkDuel(page) {
     assert.equal(payloads.at(-1).options[mimo].budget, 4096)
     await page.click('.oc-head [data-page=cast]')
     await page.waitForSelector('.mc-grid [data-actor=mimo]')
-    assert.equal(await page.locator('.mc-grid img').count(), 19)
+    assert.equal(await page.locator('.mc-grid img').count(), 20)
     await page.fill('.mc-tools input', '小米')
     assert.equal(await page.locator('.mc-grid button').count(), 1)
     assert.equal(await page.textContent('.mc-models code'), mimo)

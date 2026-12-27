@@ -1,13 +1,15 @@
 import { family } from './cast.js'
 import styles from './reactions.json' with { type: 'json' }
 
+const aliases = { '混元四':'混元', Gemma:'Gemini', Muse:'Llama' }
+
 // Match player.reaction_styles. Assign the whole public cast before play,
 // including eliminated seats, so replays and late joins keep the same faces.
 export function reactionStyles(models) {
   const taken = new Set(), result = {}, extras = []
   for (const seat of Object.keys(models).sort()) {
     const name = family(models[seat] || '')
-    const portrait = name === '混元四' ? '混元' : name === 'Gemma' ? 'Gemini' : name
+    const portrait = aliases[name] || name
     const style = styles.find(s => s.family === portrait)
     if (!style || taken.has(style)) {
       extras.push([seat, style ? styles.indexOf(style) : seat.charCodeAt(0) - 65])

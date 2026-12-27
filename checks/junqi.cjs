@@ -212,13 +212,15 @@ runpy.run_path('server.py',run_name='__main__')
           'other|grok-4',
           'proxy|deepseek-v4',
           'openrouter|xiaomi/mimo-v2.6-flash:free',
+          'openrouter|meta/muse-ember-1.1',
+          'openrouter|upstage/solar-mini-4-5',
           'test|no-match',
         ].map((k) => identity('A', k))
       }),
-      ['openai', 'gemini', 'grok', 'deepseek', 'mimo', ''],
+      ['openai', 'gemini', 'grok', 'deepseek', 'mimo', 'meta', 'solar', ''],
     )
     await desktop.click('#cast-btn')
-    assert.equal(await desktop.locator('#cast-list button').count(), 19)
+    assert.equal(await desktop.locator('#cast-list button').count(), 20)
     await desktop.waitForFunction(() =>
       [...document.querySelectorAll('#cast-list canvas')].every((c) => c.toDataURL().length > 5000),
     )
