@@ -203,10 +203,13 @@ class TankTacticsTests(unittest.TestCase):
         self.assertEqual(chat.call_count, 2)
         first, second = chat.call_args_list
         self.assertEqual(first.args[:3], second.args[:3])
-        self.assertIn(
-            first.kwargs["messages"][1]["content"],
-            second.kwargs["messages"][1]["content"],
-        )
+        original = first.kwargs["messages"]
+        retry = second.kwargs["messages"]
+        self.assertEqual(len(original), 2)
+        self.assertEqual(retry[:2], original)
+        self.assertEqual([m["role"] for m in retry[2:]], ["assistant", "user"])
+        self.assertEqual(retry[2]["content"], "1|153|45|反弹|-")
+        self.assertIn("submit_turn", retry[3]["content"])
         self.assertIsNone(attempts[0]["action"])
         self.assertTrue(attempts[0]["failed"])
         self.assertEqual(sum(a["input_tokens"] for a in attempts), 610)

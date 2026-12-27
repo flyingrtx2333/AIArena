@@ -27,9 +27,18 @@ from games.tank.physics import (
 
 # The model still chooses both movement and fire. A miss is possible: enemies
 # are free to change course, and their new shots are not known at decision time.
-SYSTEM_PROMPT = (
-    "坦克一击淘汰。胜负为预估，抢先命中，留退路。只回一个行号，可加|短调侃。"
+_RULES = (
+    "你操控一辆坦克，被击中一次即淘汰。对局程序每回合发来局面和编号菜单，"
+    "每行是已推演的移动与射击组合。快速比较胜负和风险，抢先命中并保留退路。"
+    "方位和弹道已算好，无需重算。\n"
+    "坐标x向右、y向下为正。角度从右侧0°顺时针增加，下方90°。"
+    "直=直射，反=反弹，预=预判移动。胜、负、同归分别是推演中敌方先中弹、我方先中弹、同时中弹的次数。"
+    "贴脸a/b表示b次推演中有a次下回合近到双方难以躲避，出掩体贴脸指离开掩体后有此风险，越低越好。"
+    "退路窄或被困表示下一步安全出口少。\n"
 )
+SYSTEM_PROMPT = _RULES + "调用一次 submit_turn 提交行号，可附一句公开台词。"
+JSON_SYSTEM_PROMPT = _RULES + "只提交一个 JSON 对象，choice 填行号，可在 radio 附一句公开台词。"
+TEXT_SYSTEM_PROMPT = _RULES + "回复一个行号，可在行号后加 | 和一句中文台词。"
 
 
 @lru_cache(maxsize=1024)
@@ -541,9 +550,8 @@ class Options:
         if fenced:
             line = fenced[1]
         if line.startswith("{"):
-            try:
-                obj = json.loads(line, object_pairs_hook=_unique_fields)
-            except ValueError:
+            obj = load_object(line)
+            if obj is None:
                 return None
             face = expressions.public(obj)
             if set(obj) - {"choice", "radio", "expression", "intensity"} or "choice" not in obj:
@@ -597,6 +605,15 @@ def _unique_fields(pairs):
     if len(fields) != len(pairs):
         raise ValueError("重复字段")
     return fields
+
+
+def load_object(text):
+    """Reject duplicate fields before decoding any turn or tool envelope."""
+    try:
+        obj = json.loads(text, object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) else None
 
 
 def _radio(text, shot):
@@ -691,16 +708,15 @@ def options(st, seat, shell_tracks=None):
     return turn_options(st, shell_tracks)[seat]
 
 
-def build_prompts(st, seat, shell_tracks=None, choices=None):
+def build_prompts(st, seat, shell_tracks=None, choices=None, *, protocol="tool"):
     choices = choices or options(st, seat, shell_tracks)
     me = st["tanks"][seat]
-    enemies = " ".join(
-        f"{s}相对({t['x'] - me['x']:+.1f},{t['y'] - me['y']:+.1f})"
-        for s, t in st["tanks"].items()
-        if s != seat and t["alive"]
-    )
-    lines = [f"右下为正 {enemies}"]
-    contact_risk = False
+    enemies = []
+    for s, tank in st["tanks"].items():
+        if s != seat and tank["alive"]:
+            dx, dy = tank["x"] - me["x"], tank["y"] - me["y"]
+            enemies.append(f"{s}({dx:+.1f},{dy:+.1f})方位{_bearing(dx, dy)}°")
+    lines = [f"【对局程序·第{st['turn'] + 1}回合】敌方相对位置 {' '.join(enemies)}"]
     for number, (key, (move, shot)) in enumerate(choices.menu.items(), 1):
         label = "停" if move.angle is None else f"{_heading(move.angle)}{move.angle}"
         desc = "停火"
@@ -724,7 +740,6 @@ def build_prompts(st, seat, shell_tracks=None, choices=None):
         space = choices.space.get(key)
         threat = choices.counters.get(key) or race
         if threat and (threat.point_blank or threat.shared_exit):
-            contact_risk = True
             if threat.point_blank:
                 tags.append(f"贴脸{threat.point_blank}/{threat.trials}")
             if threat.shared_exit:
@@ -737,7 +752,12 @@ def build_prompts(st, seat, shell_tracks=None, choices=None):
             tags.append("或被困" if space.trapped else "退路窄")
         lines.append(" ".join([str(number), label, desc, *tags]))
     count = len(choices.menu)
-    if contact_risk and count > 1:
-        lines[0] += " 贴脸风险=危险应对数/推演数，越低越好"
-    lines.append(f"选哪行？限1至{count}" if count > 1 else "仅一行，回复1确认")
+    allowed = f"1 至 {count}" if count > 1 else "1"
+    if protocol == "text":
+        lines.append(f"请回复行号 {allowed}。")
+        return TEXT_SYSTEM_PROMPT, "\n".join(lines)
+    if protocol == "json":
+        lines.append(f"请提交 JSON，choice 取 {allowed}。")
+        return JSON_SYSTEM_PROMPT, "\n".join(lines)
+    lines.append(f"请调用 submit_turn，choice 取 {allowed}。")
     return SYSTEM_PROMPT, "\n".join(lines)

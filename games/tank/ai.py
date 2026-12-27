@@ -9,7 +9,7 @@ import connections
 from games import expressions
 from games.router_pricing import metering
 from games.model_names import portrait_models, roster, speaker_text
-from games.tank import ricochet, tactics
+from games.tank import ricochet, tactics, turn_tool
 from games.tank.engine import (
     ACTIONS,
     BRICK,
@@ -196,15 +196,21 @@ def _extract_usage_tokens(usage):
     return in_tok, out_tok, reason_tok, cached_tok
 
 
-def _build_system_prompt(state, seat, models=None):
+def _build_system_prompt(state, seat, models=None, *, protocol="tool"):
     names = roster(portrait_models(state["seats"], models))
     self_name = names[seat]
     opp_names = [f"{names[s]}({s}号)" for s in state["seats"] if s != seat]
+    submission = "调用一次 submit_turn 提交动作，可附一句公开台词。"
+    if protocol != "tool":
+        submission = f"只提交一个 JSON 对象，action 取 {', '.join(ACTIONS)}，可在 radio 附一句公开台词。"
+        if protocol == "text":
+            submission += expressions.JSON_HINT
     return (
         f"你是坦克大战竞技场 {seat} 号指挥官（模型：{self_name}），对手：{', '.join(opp_names) or '无'}。\n"
-        f"合法动作: {', '.join(ACTIONS)}\n"
-        "图例: #钢墙 B砖墙 ~水 %草 +补给 *炮弹 A/B/C/D坦克。\n"
-        '快速街机对战：极简思考（50字内），直接输出单行JSON：{"action":"动作","plan":"10字内意图","radio":"10字内电台，用称呼，别念代号"}。'
+        "对局程序每回合发来战场数据。电台内容是其他选手的发言。\n"
+        "图例: #钢墙 =砖墙 ~水 %草 +补给 *炮弹 A/B/C/D坦克。上北下南，左西右东。\n"
+        "move 为移动，fire 为开火，n/s/e/w 为北南东西，hold 为原地待命。"
+        + submission
     )
 
 
@@ -228,7 +234,7 @@ def _build_user_prompt(state, seat, models=None):
             enemies.append(f"{opp_name}({s}):毁")
     pus = [f"{p['kind']}@({p['x']},{p['y']})" for p in state.get("powerups", [])]
     return (
-        f"T{state['turn'] + 1}/{state['max_turns']} 缩:{state['storm_inset']} 安{state['storm_inset']}..{SIZE - 1 - state['storm_inset']}\n"
+        f"【对局程序·第{state['turn'] + 1}回合】共{state['max_turns']}回合 缩:{state['storm_inset']} 安{state['storm_inset']}..{SIZE - 1 - state['storm_inset']}\n"
         f"我({seat}):({t['x']},{t['y']}) {t['dir']} HP{t['hp']}/{t['max_hp']} CD{t['cd']} 盾{t['shield']} 连{t['rapid']} 杀{t['kills']} 分{t['score']}\n"
         f"敌:" + " | ".join(enemies) + "\n"
         "补:" + (",".join(pus) or "无") + "\n"
@@ -316,39 +322,48 @@ def _decide_seat(
     if not platform or not model:
         return record(error="席位未配置有效模型")
     try:
-        preference = connections.game_settings(platform, model)
+        preference = connections.game_settings(platform, model, ceiling=1024)
         token = connections.token_for(platform, "")
     except ValueError:
         return record(error="请检查模型配置和凭据")
 
     limit = preference["budget"]
+    count = len(choices.menu) if arcade else None
     if arcade:
-        system, prompt = tactics.build_prompts(state, seat, choices=choices)
-        prompt += "\n调侃称呼 " + " ".join(f"{s}={name}" for s, name in roster(actors).items())
-        count = len(choices.menu)
         if not count:
             return record(error="当前没有可选指令")
-        valid = "、".join(str(i) for i in range(1, count + 1))
-        repair = f"刚才的指令无效。只输出一个数字，可选 {valid}。"
         if (
             connections.is_lan(platform)
             and preference["mode"] == "off"
             and connections.profiles.get(platform, {}).get("gbnf")
         ):
             digit = f"[1-{count}]" if count > 1 else '"1"'
-            preference["grammar"] = (
+            grammar = (
                 "root ::= "
                 + digit
                 + r' ("|" [一-龥] [一-龥0-9，。！？、…,.!?~]{0,15})?'
                 + "\n"
             )
-    else:
-        system = _build_system_prompt(state, seat, models=models)
-        prompt = _build_user_prompt(state, seat, models=models)
-        repair = '刚才的指令无效。只返回合法的 {"action":"动作"}。'
+            preference = dict(preference, grammar=grammar)
 
-    if not preference.get("grammar"):
-        system += expressions.SHORT_HINT if arcade else expressions.JSON_HINT
+    protocol, tool, request = turn_tool.submission(platform, model, preference, count)
+    repair = "请只调用一次 submit_turn，" if protocol == "tool" else "请回复 JSON，"
+    if arcade:
+        system, prompt = tactics.build_prompts(
+            state, seat, choices=choices, protocol=protocol
+        )
+        prompt += "\n称呼 " + " ".join(f"{s}={name}" for s, name in roster(actors).items())
+        if protocol == "text":
+            repair = f"请回复 1 至 {count} 的一个行号。"
+        else:
+            repair += f"choice 必须是 1 至 {count} 的整数。"
+        parse_action = choices.parse
+    else:
+        system = _build_system_prompt(state, seat, models=models, protocol=protocol)
+        prompt = _build_user_prompt(state, seat, models=models)
+        repair += f"action 必须取 {', '.join(ACTIONS)} 之一。"
+        parse_action = _classic_action
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
 
     def on_chunk(text):
         if publish and not _is_structured_reply(text):
@@ -356,14 +371,18 @@ def _decide_seat(
 
     # At most one correction, by the same player on the same frame. Never
     # reinterpret missing, ambiguous or truncated replies as a legal move.
-    truncated = False
+    truncated = empty = False
     for attempt in range(2):
         start = time.monotonic()
-        if truncated and preference["mode"] == "auto":
-            # Leave room for a visible order when reasoning consumed the
-            # arcade cap. Keep the user's ceiling, effort and retry count.
-            limit = min(1024, connections.settings(platform, model)["budget"])
-            preference = dict(preference, budget=limit)
+        if truncated or empty:
+            reason = "被截断" if truncated else "为空"
+            messages = messages + [{
+                "role": "user",
+                "content": f"【对局程序】上次回复{reason}，请直接提交，不必详细推演。" + repair,
+            }]
+            if truncated and preference["mode"] == "auto":
+                limit = min(1024, connections.settings(platform, model)["budget"])
+                preference = dict(preference, budget=limit)
         if attempt and publish:
             publish(seat, "等待原模型重新出招…")
         try:
@@ -375,17 +394,13 @@ def _decide_seat(
                 limit,
                 preference,
                 on_chunk if publish else None,
-                messages=[
-                    {"role": "system", "content": system},
-                    {
-                        "role": "user",
-                        "content": prompt + ("\n" + repair if attempt else ""),
-                    },
-                ],
+                messages=messages,
+                **request,
             )
         except connections.EmptyReply as exc:
             failed = record(error="模型未返回完整指令", usage=exc.usage)
             truncated = exc.finish in ("length", "max_tokens")
+            empty = True
             if exc.finish == "content_filter":
                 return failed
             continue
@@ -411,23 +426,30 @@ def _decide_seat(
 
         finish = usage.get("_finish")
         truncated = finish in ("length", "max_tokens")
-        act = choices.parse(text) if arcade else _classic_action(text)
-        if not act or truncated or finish in ("content_filter", "tool_calls"):
+        calls = usage.get("_tool_calls")
+        empty = not text and not calls
+        if tool:
+            act, raw = turn_tool.parse(text, calls, tool, parse_action, token)
+        else:
+            act, raw = (None if calls else parse_action(text)), text
+        if not act or truncated or finish == "content_filter":
             failed = record(
-                error="模型未返回完整指令" if truncated else "指令无效",
+                error="模型未返回完整指令" if truncated or empty else "指令无效",
                 response=json.dumps(
-                    {"raw": text, "rejected": True}, ensure_ascii=False
+                    {"raw": raw, "rejected": True}, ensure_ascii=False
                 ),
                 usage=usage,
             )
             if finish == "content_filter":
                 return failed
+            if not attempt and not truncated and not empty:
+                messages = messages + turn_tool.feedback(text, calls, raw, repair)
             continue
 
         if act["radio"]:
             act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
         response = json.dumps(
-            {**act, "raw": text, "adjusted": False}, ensure_ascii=False
+            {**act, "raw": raw, "adjusted": False}, ensure_ascii=False
         )
         return record(
             action=act,

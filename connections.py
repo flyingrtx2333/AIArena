@@ -650,6 +650,7 @@ def chat(
     response_format=None,
     *,
     router_preview=None,
+    router_auto_efforts=(),
 ):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
@@ -683,6 +684,10 @@ def chat(
         body["max_tokens"] = min(limit, 4096)
     elif p == "openrouter":
         body["provider"] = _router_policy(model, router_preview)
+        # A caller can supply supported efforts for an uncatalogued route.
+        # The live catalog and explicit modes always take precedence.
+        if level == "auto" and mode == "auto" and opts["effort"] in router_auto_efforts:
+            level = opts["effort"]
         if level == "on":
             body["reasoning"] = {"enabled": True}
         elif level != "auto":

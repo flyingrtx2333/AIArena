@@ -78,7 +78,7 @@ class ExpressionTests(unittest.TestCase):
                     patch.object(service, "chat", side_effect=[short, ("2", {})]) as send,
                 ):
                     decision = commander._decide_seat(st, "A", "demo|test")
-                self.assertEqual([call.args[4] for call in send.call_args_list], [256, expected])
+                self.assertEqual([call.args[4] for call in send.call_args_list], [expected, expected])
                 self.assertEqual(opts["budget"], saved)
                 self.assertNotIn("expression", decision["action"])
 
