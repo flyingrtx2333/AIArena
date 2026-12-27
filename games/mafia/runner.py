@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from games import router_pricing, usage_audit
-from games.match_listing import MatchListing
+from games.match_listing import MatchListing, index_usage
 from games.mafia import dialogue, forum, player, recovery, room
 from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
 from games.mafia.names import roster, speaker_text, view_frame, view_response
@@ -97,6 +97,7 @@ class MafiaManager:
             if col not in cols:
                 self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
         self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
+        index_usage(self.db)
         self.db.commit()
         self.status = {
             "running": False,
@@ -129,84 +130,17 @@ class MafiaManager:
         )
         self.db.commit()
 
-    def _usage_map(self):
-        rows = self.db.execute(
-            """
-            SELECT match_id,
-                   COUNT(*),
-                   SUM(CASE WHEN failed!='' THEN 1 ELSE 0 END),
-                   SUM(COALESCE(input_tokens, 0)),
-                   SUM(COALESCE(output_tokens, 0)),
-                   SUM(COALESCE(reasoning_tokens, 0)),
-                   SUM(COALESCE(cached_tokens, 0)),
-                   SUM(CASE WHEN model!='local' AND (input_tokens IS NULL OR output_tokens IS NULL) THEN 1 ELSE 0 END),
-                   SUM(seconds)
-            FROM calls
-            GROUP BY match_id
-            """
-        ).fetchall()
-        out = {}
-        for r in rows:
-            inp = int(r[3] or 0)
-            outp = int(r[4] or 0)
-            out[r[0]] = {
-                "count": int(r[1] or 0),
-                "failed": int(r[2] or 0),
-                "input": inp,
-                "output": outp,
-                "reasoning": int(r[5] or 0),
-                "cached": int(r[6] or 0),
-                "total": inp + outp,
-                "tokens": inp + outp,
-                "missing": int(r[7] or 0),
-                "seconds": round(float(r[8] or 0), 2),
-            }
-        return out
-
     def listing(self):
-        usage_map = self._usage_map()
-        rows = self.db.execute(
-            "SELECT id, seed, config, latest, winner, result, created FROM matches ORDER BY id DESC"
-        ).fetchall()
-        out = []
-        for r in rows:
-            mid, seed, cfg_raw, latest, winner, result, created = r
-            f_row = self.db.execute(
-                "SELECT state FROM frames WHERE match_id=? AND turn=?", (mid, latest)
-            ).fetchone()
-            st = json.loads(f_row[0]) if f_row else None
-            out.append(
-                {
-                    "id": mid,
-                    "seed": seed,
-                    "config": json.loads(cfg_raw),
-                    "latest": latest,
-                    "winner": winner,
-                    "result": result,
-                    "created": created,
-                    "summary": summary(st) if st else {},
-                    "day": st["day"] if st else 1,
-                    "phase": st["phase"] if st else "night",
-                    "winner_team": st.get("winner_team", "") if st else "",
-                    "win_reason": st.get("win_reason", "") if st else "",
-                    "usage": usage_map.get(
-                        mid,
-                        {
-                            "count": 0,
-                            "failed": 0,
-                            "input": 0,
-                            "output": 0,
-                            "reasoning": 0,
-                            "cached": 0,
-                            "total": 0,
-                            "tokens": 0,
-                            "missing": 0,
-                            "seconds": 0.0,
-                        },
-                    ),
-                }
-            )
-        return out
+        def project(state):
+            return {
+                "summary": summary(state) if state else {},
+                "day": state["day"] if state else 1,
+                "phase": state["phase"] if state else "night",
+                "winner_team": state.get("winner_team", "") if state else "",
+                "win_reason": state.get("win_reason", "") if state else "",
+            }
+
+        return self._match_listing.matches(self.db, project, include_total=True)
 
     def match_info(self, mid):
         row = self.db.execute(
@@ -318,6 +252,7 @@ class MafiaManager:
 
     def status_payload(self, include_models=True):
         with self.lock:
+            active, matches = self._match_listing.read(self.db, lambda: (self.active_id(), self.listing()))
             data = {
                 "running": self.status["running"],
                 "busy": self.status["busy"],
@@ -332,8 +267,8 @@ class MafiaManager:
                 "seat_counts": list(ROLE_ROSTERS),
                 "win_rules": {DEFAULT_RULE: WIN_RULES[DEFAULT_RULE]},
                 "default_rule": DEFAULT_RULE,
-                "id": self.active_id(),
-                "matches": self._match_listing.read(self.db, self.listing),
+                "id": active,
+                "matches": matches,
             }
             if include_models:
                 data["models"] = MODELS.copy()

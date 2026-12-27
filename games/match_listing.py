@@ -1,21 +1,84 @@
 """Reuse only the committed match list, never the live or viewer-specific status."""
 
+import hashlib
+import json
 from copy import deepcopy
 
 from games.replay_cache import revision
 
 
 class MatchListing:
-    def __init__(self):
+    def __init__(self, *, read_only=False):
         self._snapshot = None
+        self._frames = {}
+        self.read_only = read_only
 
     def read(self, db, listing):
-        """Called under the same game lock as listing and SQLite writes."""
-        if db.in_transaction:
+        """Call under the writer lock or inside the public WAL read transaction."""
+        if db.in_transaction and not self.read_only:
             return listing()
         version = (db, revision(db))
         if not self._snapshot or self._snapshot[0] != version:
             rows = listing()
             self._snapshot = (version, rows)
+        # Only the public serializer borrows these rows, and never edits them.
+        if self.read_only:
+            return self._snapshot[1]
         # A caller may annotate summaries or append room matches for one viewer.
         return deepcopy(self._snapshot[1])
+
+    def matches(self, db, project, *, include_total=False):
+        """Keep only small projections. The same turn can be rewritten in place."""
+        usage = _usage(db, include_total)
+        frames, rows = {}, []
+        for mid, seed, cfg, latest, winner, result, created, raw in db.execute("""
+            SELECT m.id, m.seed, m.config, m.latest, m.winner, m.result, m.created,
+                   CAST(f.state AS BLOB)
+            FROM matches m
+            LEFT JOIN frames f ON f.match_id = m.id AND f.turn = m.latest
+            ORDER BY m.id DESC
+        """):
+            digest = hashlib.sha256(raw).digest() if raw else None
+            cached = self._frames.get(mid)
+            if cached is None or cached[0] != digest:
+                cached = digest, project(json.loads(raw) if raw else None)
+            frames[mid] = cached
+            totals = usage.get(mid) or _totals(include_total)
+            details = cached[1] if self.read_only else deepcopy(cached[1])
+            rows.append(dict(id=mid, seed=seed, config=json.loads(cfg), latest=latest,
+                             winner=winner, result=result, created=created, **details, usage=totals))
+        self._frames = frames
+        return rows
+
+
+def index_usage(db):
+    # Keep long responses, thoughts and error messages out of the aggregate scan.
+    # seq preserves addition order for per-match elapsed time.
+    db.execute("""
+        CREATE INDEX IF NOT EXISTS calls_match_usage ON calls(
+            match_id, seq, failed != '', input_tokens, output_tokens, reasoning_tokens,
+            cached_tokens, model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL),
+            seconds
+        )
+    """)
+
+
+def _totals(include_total, n=0, failed=0, inp=0, out=0, reasoning=0, cached=0, missing=0, seconds=0):
+    usage = dict(count=n, failed=failed, input=inp, output=out, reasoning=reasoning, cached=cached)
+    if include_total:  # Werewolf also exposes the legacy total field.
+        usage["total"] = inp + out
+        seconds = float(seconds)
+    usage.update(tokens=inp + out, missing=missing, seconds=round(seconds, 2))
+    return usage
+
+
+def _usage(db, include_total):
+    rows = db.execute("""
+        SELECT match_id, COUNT(*), SUM(failed != ''),
+               COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+               COALESCE(SUM(reasoning_tokens), 0), COALESCE(SUM(cached_tokens), 0),
+               SUM(model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL)),
+               COALESCE(SUM(seconds), 0)
+        FROM calls GROUP BY match_id
+    """)
+    return {mid: _totals(include_total, *counts) for mid, *counts in rows}

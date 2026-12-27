@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 from games import router_pricing, usage_audit
-from games.match_listing import MatchListing
+from games.match_listing import MatchListing, index_usage
 from games.tetris import banter
 from games.tetris.ai import FAST_LIMIT, decide_turn
 from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
@@ -92,6 +92,7 @@ class TetrisManager:
         if "retry_limit" not in cols:
             self.db.execute("ALTER TABLE calls ADD COLUMN retry_limit INTEGER")
         self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
+        index_usage(self.db)
         self.db.commit()
         self.status = {
             "running": False,
@@ -122,58 +123,10 @@ class TetrisManager:
         self.db.commit()
 
     def listing(self):
-        usage_rows = self.db.execute(
-            """
-            SELECT match_id,
-                   COUNT(*),
-                   SUM(CASE WHEN failed != '' THEN 1 ELSE 0 END),
-                   COALESCE(SUM(input_tokens), 0),
-                   COALESCE(SUM(output_tokens), 0),
-                   COALESCE(SUM(reasoning_tokens), 0),
-                   COALESCE(SUM(cached_tokens), 0),
-                   SUM(CASE WHEN model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL) THEN 1 ELSE 0 END),
-                   COALESCE(SUM(seconds), 0)
-            FROM calls GROUP BY match_id
-            """
-        ).fetchall()
-        usage_map = {
-            r[0]: {
-                "count": r[1],
-                "failed": r[2] or 0,
-                "input": r[3],
-                "output": r[4],
-                "reasoning": r[5],
-                "cached": r[6],
-                "tokens": r[3] + r[4],
-                "missing": r[7] or 0,
-                "seconds": round(r[8] or 0, 2),
-            }
-            for r in usage_rows
-        }
-        empty_usage = {
-            "count": 0,
-            "failed": 0,
-            "input": 0,
-            "output": 0,
-            "reasoning": 0,
-            "cached": 0,
-            "tokens": 0,
-            "missing": 0,
-            "seconds": 0,
-        }
-        rows = self.db.execute(
-            """
-            SELECT m.id, m.seed, m.config, m.latest, m.winner, m.result, m.created, f.state
-            FROM matches m
-            LEFT JOIN frames f ON f.match_id = m.id AND f.turn = m.latest
-            ORDER BY m.id DESC
-            """
-        ).fetchall()
-        out = []
-        for mid, seed, cfg, latest, winner, result, created, state_json in rows:
+        def project(state):
             summary = {}
-            if state_json:
-                players = json.loads(state_json).get("players") or {}
+            if state:
+                players = state.get("players") or {}
                 for seat, p in players.items():
                     summary[seat] = {
                         "score": p.get("score", 0),
@@ -182,20 +135,9 @@ class TetrisManager:
                         "alive": p.get("alive", True),
                         "ko_turn": p.get("ko_turn"),
                     }
-            out.append(
-                {
-                    "id": mid,
-                    "seed": seed,
-                    "config": json.loads(cfg),
-                    "latest": latest,
-                    "winner": winner,
-                    "result": result,
-                    "created": created,
-                    "summary": summary,
-                    "usage": usage_map.get(mid, empty_usage),
-                }
-            )
-        return out
+            return {"summary": summary}
+
+        return self._match_listing.matches(self.db, project)
 
     def match_info(self, mid):
         row = self.db.execute(
@@ -268,6 +210,7 @@ class TetrisManager:
 
     def status_payload(self, include_models=True):
         with self.lock:
+            active, matches = self._match_listing.read(self.db, lambda: (self.active_id(), self.listing()))
             data = {
                 "running": self.status["running"],
                 "busy": self.status["busy"],
@@ -275,8 +218,8 @@ class TetrisManager:
                 "error": self.status["error"],
                 "speed": self.status["speed"],
                 "streams": dict(self.status["streams"]),
-                "id": self.active_id(),
-                "matches": self._match_listing.read(self.db, self.listing),
+                "id": active,
+                "matches": matches,
             }
             if include_models:
                 data["models"] = MODELS.copy()

@@ -236,7 +236,7 @@ class JunqiManager(ArcadeManager):
     def status_payload(self, include_models=True):
         with self.lock:
             data = super().status_payload(include_models)
-            match = self.match_info(data["id"])
+            match = next(row for row in data["matches"] if row["id"] == data["id"])
             models = match["config"]["models"]
             if not match["latest"]:
                 state = super().frame(data["id"], 0)["state"]

@@ -26,7 +26,7 @@ from founding import roster
 from games import assets, delivery, film_admin, film_social, gallery, rooms, router_pricing, usage_audit, voice
 from games import pages as arena_pages
 from games import live as spectator_live
-from games.lobby import PublicArchive
+from games.lobby import GuestSummaries, PublicArchive
 from games.replay_cache import ReplayCache
 from games.match_listing import MatchListing
 from games.bubble import runner as bubble_runner
@@ -410,21 +410,24 @@ def viewer_status(data, role):
     return data
 
 
-def orbit_status():
-    with lock:
+def orbit_status(reader=None):
+    db = reader.db if reader else archive.db
+    cache = reader.listing if reader else _orbit_listing
+    with reader.snapshot() if reader else lock:
+        active, matches = cache.read(db, lambda: (archive.active_id(reader=db), archive.listing(reader=db)))
         data = dict(
             status,
             ruleset=RULESET,
             decisionRetries=len(connections.DECISION_DELAYS),
-            id=archive.active_id(),
-            matches=_orbit_listing.read(archive.db, archive.listing),
+            id=active,
+            matches=matches,
             models=MODELS.copy(),
         )
         current = next(m for m in data["matches"] if m["id"] == data["id"])
         if not current["latest"] and current["usage"]["count"]:
-            initial = archive.frame(current["id"], 0)["state"]
+            initial = archive.frame(current["id"], 0, reader=db)["state"]
             saved = archive.pending_talk(
-                current["id"], initial, current["config"]
+                current["id"], initial, current["config"], reader=db
             )
             if saved:
                 preview = open_round(initial, saved)[0]
@@ -449,11 +452,12 @@ def orbit_status():
 
 def guest_status(game, can_login):
     """The stream and initial GET use the same projection without a user or room."""
-    raw = orbit_status() if game == "starorbit" else ARENAS[game].manager.status_payload(include_models=True)
+    reader = _public_archives[game]
+    raw = orbit_status(reader) if game == "starorbit" else reader.status(ARENAS[game].manager)
     data = viewer_status(raw, "spectator")
     data["cloudReplay"] = False
     if game in ("junqi", "mafia"):
-        data["matches"].sort(key=lambda m: m["created"], reverse=True)
+        data["matches"] = sorted(data["matches"], key=lambda m: m["created"], reverse=True)
     if game in rooms.GAMES:
         data.update(canCreateRooms=False, joinedRoom=None)
         if game == "junqi":
@@ -521,19 +525,44 @@ _public_archives = {
     game: PublicArchive(game, source.db, lock if source is archive else source.lock)
     for game, source in _sources.items()
 }
+_guest_summaries = GuestSummaries(_public_archives)
 _orbit_listing = MatchListing()
 _leaders = None
 
 
-def lobby_summary(*, overview=False):
+def call_data(game, params, role):
+    orbit = game == "starorbit"
+    reader = _public_archives[game]
+    if params.get("usage") == ["1"]:
+        with reader.snapshot():
+            return usage_rows(reader.db, params, orbit=orbit, owner=role == "owner")
+    mid = int(params["id"][0])
+    after = int(params.get("after", ["0"])[0])
+    if role == "owner":
+        source = _sources[game]
+        with lock if orbit else source.lock:
+            rows = source.calls(mid, after)
+            router_pricing.attach(source.db, rows, owner=True)
+    else:
+        with reader.snapshot():
+            rows = public_calls(reader.db, game, mid, after)
+            router_pricing.attach(reader.db, rows, owner=False)
+    return viewer_calls(rows, role)
+
+
+def lobby_summary(*, overview=False, guest=False):
     """Public data only. Never put room history, identity or provider settings in this cache."""
     global _leaders
     archives, tokens, live = {}, {}, {}
     waiting = 0
     start = time.monotonic()
+    snapshots = _guest_summaries.read() if guest else None
     for game, source in _sources.items():
-        (archives[game], tokens[game], latest), waited = _public_archives[game].summary()
-        waiting += waited
+        if snapshots is None:
+            (archives[game], tokens[game], latest), waited = _public_archives[game].summary()
+            waiting += waited
+        else:
+            archives[game], tokens[game], latest = snapshots[game]
         # These flags change even when SQLite has no new commits. Never reuse
         # an idle flag from a previous request while a game is in progress.
         data = status if source is archive else source.status
@@ -884,7 +913,7 @@ class HTTP(BaseHTTPRequestHandler):
                                       mailReady=bool(self.server.players.mail.config),
                                       catalog=catalog, models=MODELS.copy() if role == "owner" else {},
                                       profiles=connections.public() if role == "owner" else {}), compress=True)
-            archives, live, board, timings = lobby_summary()
+            archives, live, board, timings = lobby_summary(guest=anonymous)
             started = time.monotonic()
             shared = self.lobby_shared(role, live)
             if anonymous:
@@ -938,7 +967,8 @@ class HTTP(BaseHTTPRequestHandler):
                 if self.anonymous(role):
                     data = anonymous_status(parts[2], parts[2] == "junqi" and access.audience(self) == "login")
                     return self.send(data, compress=True, snapshot=True)
-                data = viewer_status(mgr.status_payload(include_models=True), role)
+                raw = mgr.status_payload() if role == "owner" else _public_archives[parts[2]].status(mgr)
+                data = viewer_status(raw, role)
                 if parts[2] in ("junqi", "mafia"):
                     data["matches"] = sorted(
                         data["matches"] + self.room_records(parts[2], role),
@@ -972,25 +1002,15 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({}, 404)
             try:
                 params = parse_qs(url.query)
-                if params.get("usage") == ["1"]:
-                    with mgr.lock:
-                        usage = usage_rows(mgr.db, params, owner=role == "owner")
-                    return self.send(usage, compress=True)
-                mid = int(params["id"][0])
-                after = int(params.get("after", ["0"])[0])
-                if role == "owner":
-                    rows = mgr.calls(mid, after)
-                with mgr.lock:
-                    if role != "owner":
-                        rows = public_calls(mgr.db, parts[2], mid, after)
-                    router_pricing.attach(mgr.db, rows, owner=role == "owner")
-                return self.send(viewer_calls(rows, role), compress=True)
+                data = call_data(parts[2], params, role)
+                return self.send(data, compress=True)
             except (ValueError, KeyError):
                 return self.send({}, 400)
         if name == "api/status":
             if self.anonymous(role):
                 return self.send(anonymous_status("starorbit", False), compress=True, snapshot=True)
-            return self.send(viewer_status(orbit_status(), role))
+            reader = None if role == "owner" else _public_archives["starorbit"]
+            return self.send(viewer_status(orbit_status(reader), role))
         if name == "api/counterplay":
             try:
                 params = parse_qs(url.query)
@@ -1016,18 +1036,7 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({}, 404)
         if name == "api/calls":
             try:
-                with lock:
-                    params = parse_qs(url.query)
-                    if params.get("usage") == ["1"]:
-                        data = usage_rows(archive.db, params, orbit=True, owner=role == "owner")
-                    else:
-                        mid = int(params["id"][0])
-                        after = int(params.get("after", ["0"])[0])
-                        rows = archive.calls(mid, after) if role == "owner" else public_calls(
-                            archive.db, "starorbit", mid, after
-                        )
-                        router_pricing.attach(archive.db, rows, owner=role == "owner")
-                        data = viewer_calls(rows, role)
+                data = call_data("starorbit", parse_qs(url.query), role)
                 return self.send(data, compress=True)
             except (KeyError, ValueError):
                 return self.send({}, 400)
@@ -1077,7 +1086,7 @@ class HTTP(BaseHTTPRequestHandler):
             home = None
             edge_ttl = 0
             if page[1] == "/" and self.anonymous(role) and self.headers.get("Sec-Fetch-Site") != "cross-site":
-                archives, live, board, _ = lobby_summary()
+                archives, live, board, _ = lobby_summary(guest=True)
                 home = self.guest_lobby(archives, board, self.lobby_shared(role, live)).home
                 edge_ttl = 1 if any(s.get("running") or s.get("busy") for s in live.values()) else 5
             elif page[1].startswith("/games/") and page[1][7:] in arena_pages.PUBLIC_GAMES and self.anonymous(role):

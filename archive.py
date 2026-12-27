@@ -144,15 +144,15 @@ def select(mid):
         db.execute("INSERT INTO current VALUES(?)", (mid,))
 
 
-def active_id():
-    row = db.execute("SELECT id FROM current").fetchone()
+def active_id(*, reader=None):
+    row = (reader or db).execute("SELECT id FROM current").fetchone()
     return row[0] if row else None
 
 
-def pending_phase(mid, s, config, phase):
+def pending_phase(mid, s, config, phase, *, reader=None):
     seats = [c for c, n in s["nations"].items() if not n["dead"]]
     replies = {}
-    for c, model, text, inp, out, sec, meta in db.execute(
+    for c, model, text, inp, out, sec, meta in (reader or db).execute(
         "SELECT seat,model,response,input,output,seconds,diagnostics FROM calls WHERE match_id=? AND turn=? AND phase=? AND failed='' ORDER BY seq",
         (mid, s["turn"] + 1, phase),
     ):
@@ -163,8 +163,8 @@ def pending_phase(mid, s, config, phase):
     return {c: replies[c] for c in seats if c in replies}
 
 
-def pending_talk(mid, s, config):
-    replies = pending_phase(mid, s, config, "talk")
+def pending_talk(mid, s, config, *, reader=None):
+    replies = pending_phase(mid, s, config, "talk", reader=reader)
     seats = [c for c, n in s["nations"].items() if not n["dead"]]
     return (
         {c: replies[c] for c in seats}
@@ -173,9 +173,9 @@ def pending_talk(mid, s, config):
     )
 
 
-def listing():
+def listing(*, reader=None):
     seats = {}
-    for mid, c, n, i, o, ca, u, f in db.execute(
+    for mid, c, n, i, o, ca, u, f in (reader or db).execute(
         "SELECT match_id,seat,count(*),sum(input),sum(output),sum(coalesce(cached,0)),sum(input IS NULL OR output IS NULL),sum(failed!='') FROM calls GROUP BY match_id,seat"
     ):
         seats.setdefault(mid, {})[c] = {
@@ -186,12 +186,15 @@ def listing():
             "missing": u,
             "failed": f,
         }
-    totals = {
-        m: {"count": n, "tokens": t, "cached": ca or 0, "missing": u}
-        for m, n, t, ca, u in db.execute(
-            "SELECT match_id,count(*),sum(coalesce(input,0)+coalesce(output,0)),sum(coalesce(cached,0)),sum(input IS NULL OR output IS NULL) FROM calls GROUP BY match_id"
-        )
-    }
+    totals = {}
+    for mid, by_seat in seats.items():
+        rows = by_seat.values()
+        totals[mid] = {
+            "count": sum(r["count"] for r in rows),
+            "tokens": sum((r["input"] or 0) + (r["output"] or 0) for r in rows),
+            "cached": sum(r["cached"] for r in rows),
+            "missing": sum(r["missing"] for r in rows),
+        }
     return [
         {
             "id": i,
@@ -203,14 +206,14 @@ def listing():
             "latest": k,
             "result": json.loads(result),
         }
-        for i, t, conf, seed, k, result in db.execute(
+        for i, t, conf, seed, k, result in (reader or db).execute(
             "SELECT * FROM matches ORDER BY id DESC"
         )
     ]
 
 
-def frame(mid, k):
-    row = db.execute(
+def frame(mid, k, *, reader=None):
+    row = (reader or db).execute(
         "SELECT state,trace,seconds FROM frames WHERE id=? AND turn=?", (mid, k)
     ).fetchone()
     if not row:

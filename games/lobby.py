@@ -3,9 +3,13 @@
 import sqlite3
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import contextmanager
+from copy import copy
 from pathlib import Path
 
 from games import gallery, pages
+from games.match_listing import MatchListing
 
 
 class PublicArchive:
@@ -21,14 +25,41 @@ class PublicArchive:
         if path:
             self.db = sqlite3.connect(Path(path).as_uri() + "?mode=ro", uri=True,
                                       timeout=0.1, check_same_thread=False)
+            # Last frames can exceed 1 MiB. Map clean pages on demand rather
+            # than churn the small per-game page cache on each committed call.
+            self.db.execute("PRAGMA mmap_size=33554432")
             self.db.execute("PRAGMA cache_size=-256")
-            self.lock = threading.Lock()
+            self.lock = threading.RLock()
         else:
             # An isolated :memory: test database cannot be reopened by path.
             self.db, self.lock = writer, guard
+        self.listing = MatchListing(read_only=bool(path))
         self.game = game
         self.stats = gallery.LobbyStats()
         self.entries = {}
+
+    @contextmanager
+    def snapshot(self):
+        # Keep the selected ID, match list and opening frame on one WAL snapshot.
+        # A memory-only database belongs to the caller; never commit its transaction.
+        with self.lock:
+            if not self.listing.read_only:
+                yield
+                return
+            with self.db:
+                self.db.execute("BEGIN")
+                yield
+
+    def status(self, manager):
+        if self.db is manager.db:
+            return manager.status_payload()
+        with self.snapshot():
+            # Reuse each game's read-only status projection (including subclasses'
+            # opening-frame lookups). Never run a manager constructor or scheduler.
+            view = copy(manager)
+            view.db, view.lock, view._match_listing = self.db, self.lock, self.listing
+            view.status = manager.status.copy()
+            return view.status_payload()
 
     def _read(self, key, load):
         now = time.monotonic()
@@ -77,3 +108,35 @@ class PublicArchive:
                 return pages.public_matches(self.game, self.db, mid=mid)
         rows, _ = self._read(limit, lambda: pages.public_matches(self.game, self.db, limit=limit))
         return rows
+
+
+class GuestSummaries:
+    """One revalidation at a time for the entire guest lobby, only on demand."""
+
+    WAIT = .004
+    MAX_AGE = 2
+
+    def __init__(self, archives):
+        self.archives = archives
+        self.lock = threading.Lock()
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="lobby")
+        self.pending = None
+
+    def _refresh(self):
+        return {key: archive.summary()[0] for key, archive in self.archives.items()}
+
+    def read(self):
+        # Reuse only committed public headers. Running flags, accounts and room
+        # history are always assembled by the request handler after this call.
+        now = time.monotonic()
+        entries = {key: archive.entries.get("summary") for key, archive in self.archives.items()}
+        if any(not entry or now - entry[0] >= self.MAX_AGE for entry in entries.values()):
+            return None  # Cold/expired: use the normal per-game reads.
+        if any(now - entry[0] >= PublicArchive.CHECK_INTERVAL for entry in entries.values()):
+            with self.lock:
+                if self.pending is None or self.pending.done():
+                    self.pending = self.worker.submit(self._refresh)
+                pending = self.pending
+            if wait([pending], timeout=self.WAIT).done:
+                return pending.result()
+        return {key: entry[2] for key, entry in entries.items()}

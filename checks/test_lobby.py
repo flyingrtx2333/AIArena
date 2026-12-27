@@ -1,5 +1,6 @@
 """Public listings must not wait for a simulation or expose uncommitted turns."""
 
+import json
 import sqlite3
 import tempfile
 import threading
@@ -9,7 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from games.live import Feed
-from games.lobby import PublicArchive
+from games.lobby import GuestSummaries, PublicArchive
 
 
 class SpectatorBurst(unittest.TestCase):
@@ -78,6 +79,37 @@ class PublicLobby(unittest.TestCase):
             self.writer.execute("DELETE FROM matches")
         self.assertFalse(self.reader.matches(mid=7))
 
+    def test_guest_lobby_shares_slow_refresh_and_bounds_staleness(self):
+        batch = GuestSummaries({"tank": self.reader})
+        self.addCleanup(batch.worker.shutdown)
+        self.assertIsNone(batch.read())
+        old = self.reader.summary()[0]
+        with self.writer:
+            self.writer.execute("UPDATE matches SET latest=9")
+        started, release = threading.Event(), threading.Event()
+        original = self.reader._summary
+
+        def slow():
+            started.set()
+            release.wait(3)
+            return original()
+
+        with patch.object(PublicArchive, "CHECK_INTERVAL", 0), patch.object(
+            self.reader, "_summary", side_effect=slow
+        ) as refresh:
+            try:
+                self.assertIs(batch.read()["tank"], old)
+                self.assertTrue(started.wait(1))
+                for _ in range(4):
+                    self.assertIs(batch.read()["tank"], old)
+                refresh.assert_called_once()
+                with patch.object(batch, "MAX_AGE", 0):
+                    self.assertIsNone(batch.read())
+            finally:
+                release.set()
+            self.assertEqual(batch.pending.result(timeout=2)["tank"][2], 9)
+        self.assertEqual(batch.read()["tank"][2], 9)
+
     def test_one_refresh_serves_concurrent_readers(self):
         started, release = threading.Event(), threading.Event()
         original = self.reader._summary
@@ -103,3 +135,100 @@ class PublicLobby(unittest.TestCase):
             self.assertEqual(update.result(timeout=2)[0][2], 5)
             load.assert_called_once()
         self.assertEqual(self.reader.summary()[0][2], 5)
+
+
+class SpectatorStatus(unittest.TestCase):
+    def setUp(self):
+        from games.arcade import ArcadeManager
+
+        class Game(ArcadeManager):
+            player_key = "players"
+            summary_keys = ("score",)
+
+            def initial_match(self):
+                self.create(1, {"A": "local"})
+
+            def new_state(self, seed, **kwargs):
+                return {"players": {"A": {"score": seed}}}
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.manager = Game(Path(folder.name) / "game.db")
+        self.addCleanup(self.manager.db.close)
+        self.reader = PublicArchive("test", self.manager.db, self.manager.lock)
+        self.addCleanup(self.reader.db.close)
+
+    def test_guest_status_sees_only_commits_while_writer_holds_lock(self):
+        game, reader = self.manager, self.reader
+        with ThreadPoolExecutor(max_workers=1) as pool, game.lock:
+            game.db.execute("UPDATE frames SET state=json_set(state,'$.players.A.score',9)")
+
+            def snapshot():
+                result = pool.submit(reader.status, game).result(timeout=2)
+                return result["matches"][0]["summary"]["A"]["score"]
+
+            self.assertEqual(snapshot(), 1)
+            self.assertEqual(game.status_payload()["matches"][0]["summary"]["A"]["score"], 9)
+            game.db.rollback()
+            self.assertEqual(snapshot(), 1)
+            with game.db:
+                game.db.execute("UPDATE frames SET state=json_set(state,'$.players.A.score',3)")
+            self.assertEqual(snapshot(), 3)
+            self.assertFalse(reader.db.in_transaction)
+        self.assertEqual(game.status_payload()["matches"][0]["summary"]["A"]["score"], 3)
+
+    def test_one_join_for_all_frames_and_refresh_on_change(self):
+        game, reader = self.manager, self.reader
+        for seed in range(2, 9):
+            game.create(seed, {"A": "local"})
+        statements = []
+        reader.db.set_trace_callback(statements.append)
+        data = reader.status(game)
+        self.assertEqual(len(data["matches"]), 8)
+        self.assertEqual(sum("FROM MATCHES" in s.upper() for s in statements), 1)
+        self.assertEqual(sum("FRAMES" in s.upper() for s in statements), 1)
+        game.status["speed"] = 4
+        statements.clear()
+        self.assertEqual(reader.status(game)["speed"], 4)
+        self.assertFalse(any("SELECT" in s.upper() for s in statements))
+        with game.db:
+            game.db.execute("DELETE FROM matches WHERE id=8")
+            game.db.execute("UPDATE meta SET value='7' WHERE key='active'")
+            game.db.execute("DELETE FROM frames WHERE match_id=7")
+        data = reader.status(game)
+        self.assertEqual(data["id"], 7)
+        self.assertEqual(len(data["matches"]), 7)
+        self.assertEqual(data["matches"][0]["summary"], {})
+
+    def test_usage_change_reuses_projection_and_preserves_missing_tokens(self):
+        game, reader = self.manager, self.reader
+        reader.status(game)
+        with game.db:
+            game.db.executemany(
+                """INSERT INTO calls(match_id,turn,seat,model,created,input_tokens,output_tokens,
+                   reasoning_tokens,cached_tokens,failed,seconds) VALUES(1,1,'A',?,42,?,?,1,2,?,0.25)""",
+                [("local", None, None, ""), ("cloud", 6, None, "bad"), ("cloud", 7, 8, "")],
+            )
+        with patch("games.match_listing.json.loads", wraps=json.loads) as decode:
+            usage = reader.status(game)["matches"][0]["usage"]
+            self.assertFalse(any(isinstance(call.args[0], bytes) for call in decode.call_args_list))
+        self.assertEqual(usage, dict(count=3, input=13, output=8, tokens=21, reasoning=3,
+                                     cached=6, missing=1, failed=1, seconds=.75))
+        # Neither a user-specific annotation nor an external writer can poison the snapshot.
+        game.status_payload()["matches"][0]["summary"]["A"]["score"] = 99
+        self.assertEqual(game.status_payload()["matches"][0]["summary"]["A"]["score"], 1)
+        with game.db:
+            game.db.execute("DELETE FROM calls")
+        self.assertEqual(reader.status(game)["matches"][0]["usage"]["tokens"], 0)
+
+    def test_memory_snapshot_does_not_commit_writer(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE t(x)")
+        reader = PublicArchive("test", db, threading.Condition())
+        db.execute("INSERT INTO t VALUES(1)")
+        with reader.snapshot():
+            self.assertEqual(db.execute("SELECT * FROM t").fetchone(), (1,))
+        self.assertTrue(db.in_transaction)
+        db.rollback()
+        self.assertEqual(db.execute("SELECT * FROM t").fetchall(), [])
