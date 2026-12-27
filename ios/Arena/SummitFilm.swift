@@ -106,7 +106,15 @@ struct RealmEffects: View {
         ctx.ray(start, pt, Color.seat(seat).opacity(0.7 * (1 - u)), 2)
         ctx.halo(pt, 19 * sin(u * .pi), .white)
       }
-      for e in events {
+      // Several lines can resolve at the same site. Keep all rays, but show a
+      // single burst and the decisive action for that location.
+      var resolved = Set<String>()
+      let major = ["ascend", "interrupt", "thunder", "betray", "fight", "realm"]
+      let ordered = events.sorted {
+        (major.firstIndex(of: $0["type"].text) ?? major.count)
+          < (major.firstIndex(of: $1["type"].text) ?? major.count)
+      }
+      for e in ordered {
         let kind = e["type"].text
         let seat = e["seat"].text
         let to = e["target"].text.isEmpty ? seat : e["target"].text
@@ -136,6 +144,7 @@ struct RealmEffects: View {
             last = next
           }
         }
+        guard resolved.insert(loc).inserted else { continue }
         let impact = ramp(t, 0.48, 0.93)
         ctx.burst(dest, color, radius: kind == "fight" ? 92 : 49, time: impact)
         if impact > 0 && impact < 1 {
@@ -148,7 +157,7 @@ struct RealmEffects: View {
           if let label {
             ctx.draw(
               Text(gameText(label)).font(.headline.bold()).foregroundColor(.white),
-              at: dest.shifted(0, -22 * impact))
+              at: dest.shifted(0, -38 - 18 * impact))
           }
         }
       }

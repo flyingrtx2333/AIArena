@@ -129,6 +129,7 @@ struct AscensionView: View {
     return CGSize(
       width: x * (1 - u), height: y * (1 - u) - (x != 0 || y != 0 ? 24 : 3) * sin(.pi * u))
   }
+  private func margin(_ visitors: [String]) -> Double { max(0.1, Double(visitors.count) * 0.062) }
   func world(_ w: CGFloat) -> some View {
     let h = w * 0.8
     let background = zoom ? "peaks-above" : "peaks"
@@ -142,7 +143,7 @@ struct AscensionView: View {
         let anchor = Self.scene[background][loc]
         let visitors = s.seats.filter { players[$0]["location"].text == loc }
         VStack(spacing: 0) {
-          HStack(spacing: -12) {
+          HStack(spacing: 1) {
             ForEach(visitors, id: \.self) { seat in
               Button {
                 selected = seat
@@ -152,8 +153,11 @@ struct AscensionView: View {
                   hero(seat)
                     .frame(width: w * 0.118, height: h * 0.215)
                     .offset(flight(seat, anchor: anchor, background: background, w: w, h: h))
-                  Text(s.name(seat)).font(.system(size: 10, weight: .heavy)).padding(2).background(
-                    .black.opacity(0.65))
+                  Text(s.name(seat)).font(.system(size: 10, weight: .heavy))
+                    .lineLimit(1).minimumScaleFactor(0.6).frame(width: w * 0.116).padding(
+                      .vertical, 2
+                    ).background(
+                      .black.opacity(0.65))
                 }
               }
             }
@@ -169,7 +173,9 @@ struct AscensionView: View {
             .font(.caption.bold()).foregroundStyle(Color.sand).padding(4).background(
               .black.opacity(0.76), in: RoundedRectangle(cornerRadius: 5))
           }
-        }.position(x: w * anchor[0].double, y: h * (anchor[1].double - 0.05))
+        }.position(
+          x: min(w * (1 - margin(visitors)), max(w * margin(visitors), w * anchor[0].double)),
+          y: max(h * 0.19, h * (anchor[1].double - 0.05)))
       }
       RealmEffects(s: s, anchors: Self.scene[background])
       if s.directed && s.round.film && !s.round.complete {

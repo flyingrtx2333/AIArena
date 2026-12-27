@@ -16,8 +16,16 @@ struct BlocksView: View {
         HStack {
           Text(Self.title(s.seats.count))
           Spacer()
-          ForEach(0..<3, id: \.self) { i in
-            next(s.state["queue"][s.position + i].text)
+          if s.position == s.last && s.progress >= 0.9 && !s.state["result"].text.isEmpty {
+            Label(s.state["result"].text, systemImage: "trophy.fill")
+              .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.66).foregroundStyle(
+                Color.sand
+              )
+              .accessibilityIdentifier("blocks-result")
+          } else {
+            ForEach(0..<3, id: \.self) { i in
+              next(s.state["queue"][s.position + i].text)
+            }
           }
           Spacer()
           Button {
@@ -38,15 +46,7 @@ struct BlocksView: View {
           }
         }.padding(.horizontal, 9)
           .overlay { if focus.isEmpty && !s.reducedMotion { attack } }
-          .overlay(alignment: .center) {
-            if s.position == s.last && s.progress >= 0.9 && !s.state["result"].text.isEmpty {
-              Label(s.state["result"].text, systemImage: "trophy.fill").font(.headline.bold())
-                .padding(12).background(.black.opacity(0.88), in: Capsule()).foregroundStyle(
-                  Color.sand
-                )
-                .allowsHitTesting(false)
-            }
-          }
+
       }
     }
   }
