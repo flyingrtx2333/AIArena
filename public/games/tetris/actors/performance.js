@@ -1,6 +1,9 @@
 import { delivery, express, expressionFor } from './expressions.js'
 import { gaze } from './gaze.js'
 import { createMotion } from './dynamics.js'
+import { articulation, say } from './articulation.js'
+
+export { say }
 
 // Times are seconds relative to a game event. Dialogue uses public text only.
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v))
@@ -21,52 +24,28 @@ function tone(text) {
 // punctuation adds a closed-mouth rest. Speeding up a replay never queues lines.
 export function dialogue(text = '', budget = 2.8, acting) {
   const words = text.match(/[\da-z]+(?:[-.][\da-z]+)*|[^\s]/gi) || []
-  const beats = []
+  const units = []
   const accents = []
   let span = 0
   for (const word of words) {
     const rest = /^[，,。！？?!；;：:、.…~—“”「」]$/.test(word)
     const length = rest ? 1.25 : 1 + Math.min(word.length - 1, 5) * 0.16
-    if (!rest && (!beats.length || beats.at(-1).rest || span - accents.at(-1) >= 6)) accents.push(span)
-    const seed = word.codePointAt(0)
-    beats.push({ start: span, length, rest, shape: seed % 3, amount: 0.48 + (seed % 7) * 0.055 })
+    if (!rest && (!units.length || units.at(-1).rest || span - accents.at(-1) >= 6)) accents.push(span)
+    units.push({ word, length, rest })
     span += length
   }
   const feeling = text ? tone(text) : 'quiet'
+  const duration = Math.min(budget, 0.16 * span)
   return {
     text,
     tone: feeling,
     expression: text ? expressionFor(text, feeling) : undefined,
     ...delivery(acting),
-    beats,
+    beats: articulation(units, span, duration),
     accents,
     span,
-    duration: Math.min(budget, 0.16 * span),
+    duration,
   }
-}
-
-export function say(line, t) {
-  if (t < 0 || t >= line.duration) return [0, 0, 0]
-  // An offline replay can supply 50 Hz energy from its recorded dialogue.
-  // The live game has no microphone or voice track and uses text beats.
-  if (line.envelope) {
-    const frame = t * 50
-    const k = Math.floor(frame)
-    const level = (line.envelope[k] || 0) * (1 - frame + k) + (line.envelope[k + 1] || 0) * (frame - k)
-    return [level * 0.83, level * (0.3 + 0.28 * Math.sin(t * 26)), level * (0.34 + 0.28 * Math.cos(t * 22))]
-  }
-  const pos = (t * line.span) / line.duration
-  const beat = line.beats.find(b => pos < b.start + b.length)
-  if (!beat || beat.rest) return [0, 0, 0]
-  const u = (pos - beat.start) / beat.length
-  // Merge syllables in a fast replay rather than flickering once per character.
-  const rapid = clamp((line.span / line.duration - 7) / 5)
-  const jaw = (1 - rapid) * Math.sin(Math.PI * u) + rapid * (0.58 - 0.37 * Math.cos(32 * t))
-  return [
-    beat.amount * jaw * ease(t / 0.048) * ease((line.duration - t) / 0.062),
-    beat.shape === 0 ? jaw * 0.58 : 0,
-    beat.shape === 1 ? jaw * 0.7 : 0,
-  ]
 }
 
 export function turnCue(frame, seat, animation, replay) {
@@ -74,7 +53,9 @@ export function turnCue(frame, seat, animation, replay) {
   const events = frame.events ?? state.events ?? []
   const own = type => events.find(e => e.type === type && e.seat === seat)
   const player = state.players[seat]
-  const other = state.players[state.seats.find(s => s !== seat)]
+  const speaker = state.seats.find(s => s !== seat && state.players[s].taunt)
+  const other = state.players[speaker]
+  const target = speaker && events.find(e => e.type === 'clear' && e.seat === speaker)?.target
   const clear = own('clear')
   const incoming = own('garbage_in')
   const won = state.winner === seat
@@ -85,15 +66,17 @@ export function turnCue(frame, seat, animation, replay) {
   const defense = animation?.seats?.[seat]?.canceled > 0
   const effect = incoming ? 'hit' : attack ? 'attack' : defense ? 'block' : clear ? 'clear' : 'lock'
   const budget = replay && !outcome ? 0.63 : 2.8
-  const line = dialogue(player.taunt || '', budget)
-  const reply = dialogue(other?.taunt || '', budget)
+  const line = dialogue(player.taunt || '', budget, player)
+  const reply = dialogue(other?.taunt || '', budget, other)
   const start = animation ? animation.start + 0.56 * animation.dur : null
   return {
     start,
     line,
     reply,
+    addressed: !target || target === seat,
     effect,
     danger,
+    reaction: incoming ? '' : clear?.lines >= 4 ? 'star' : clear?.combo >= 3 ? 'smug' : defense ? 'wink' : '',
     outcome,
     turn: state.turn,
     impact: incoming ? (0.24 * (animation?.dur ?? 0)) / 1000 : 0,
@@ -314,7 +297,9 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     clamp(gy - 0.19 * pitch, -0.82, 0.94),
     shock,
   ]
-  const lip = [Math.max(jaw, 0.61 * shock, 0.42 * laugh), Math.max(round, shock * 0.88), wide, smile]
+  const speaking = line.text && spoken >= 0 && spoken < line.duration + .2
+  const lip = speaking ? [jaw, round, wide, smile]
+    : [Math.max(jaw, 0.61 * shock, 0.42 * laugh), Math.max(round, shock * 0.88), wide, smile]
   const mood = [
     query * 0.85 + 0.93 * shock + 0.3 * voice - 0.47 * bold - 0.21 * focus,
     clamp(laugh + 0.38 * cheer + 0.26 * win),
@@ -334,6 +319,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     mood[1] = 0.58 * hello
   }
   const secondary = motion.sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy)
+  const clocks = { impact, time, spoken, heard, variant, playful, lively, serene, accent, pose, speaking }
+  const face = express(cue, clocks, motion, { eye, lip, mood, nuance })
   return {
     waist,
     root,
@@ -343,8 +330,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     skull,
     shoulders,
     ...secondary,
-    ...express(cue, { impact, time, spoken, heard, variant, playful, lively, pose }, motion, { eye, lip, mood, nuance }),
-    pins: [secondary.swing[0], secondary.swing[1], t + id * 0.47, 0],
+    ...face,
+    pins: [secondary.swing[0], secondary.swing[1], t + id * 0.47, motion.drop(face.cheekFx[2])],
     gesture,
     lip,
     eye,

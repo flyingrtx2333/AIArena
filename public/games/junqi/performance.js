@@ -33,7 +33,11 @@ export function junqiCue(state, seat, start, positions = corners) {
     cue.effect = event.enemy ? 'attack' : 'lock'
     cue.celebrate = event.outcome === '夺旗'
     cue.power = 0.85
-  } else if (defending) cue.effect = 'block'
+    if (event.enemy) cue.reaction = cue.celebrate ? 'star' : 'smug'
+  } else if (defending) {
+    cue.effect = 'block'
+    cue.reaction = 'wink'
+  }
   const target = moving ? event.report?.to || event.enemy : event.seat
   if (target) {
     const [x, y] = positions[seat]
@@ -45,6 +49,7 @@ export function junqiCue(state, seat, start, positions = corners) {
     if (moving && !line.text && line.expression) {
       cue.expression = { name: line.expression, strength: line.intensity }
     }
+    cue.addressed = seat === (event.report.to || event.enemy)
     if (moving) cue.line = line
     else if (player.alive) cue.reply = line
   }

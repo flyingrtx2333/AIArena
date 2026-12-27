@@ -5,15 +5,16 @@ import { portraitFor, reduced, preparePortraits, drawPortrait } from '/shared/po
 // may start a line. Until lock, finish the preceding line without revealing the move.
 export function duelCast(frame, models, labels, previous, { id, animation, replay }) {
   const { seats } = frame.state
-  if (seats.length !== 2) {
+  if (!frame.state.players || seats.length < 2 || seats.length > 4) {
     preparePortraits([], 0, 0, null)
     return []
   }
-  return seats.map((seat, side) => {
+  return seats.map((seat, index) => {
+    const side = index >= seats.length / 2 ? 1 : 0
     const key = models[seat]
-    const name = portraitFor(key, labels[key], side)
+    const name = portraitFor(key, labels[key], index)
     if (!name) return null
-    const prior = previous[side]
+    const prior = previous[index]
     const same = prior && prior.name === name && prior.id === id && prior.seat === seat
     if (same && prior.frame === frame) return prior
     const cue = turnCue(frame, seat, animation, replay)
@@ -33,6 +34,15 @@ export function prepareDuel(cast, now, width, status, invalidate) {
     actor.text = dropping && !previousCue ? '' : actor.current.line.text
   }
   preparePortraits(cast, now, width, invalidate)
+}
+
+// More than two boards leave no wings. Crop the same atlas at the nameplate.
+export function drawSeatFace(canvas, actor) {
+  const ctx = canvas.getContext('2d')
+  const size = canvas.width
+  ctx.clearRect(0, 0, size, size)
+  const width = size * 1.78
+  drawPortrait(ctx, actor, size / 2, -size * .13, width, width * 732 / 540, false)
 }
 
 function speech(ctx, text, cx, bottom, width, available, compact) {

@@ -248,16 +248,19 @@ export function renderActors(cast, now, width) {
       elapsed < 0 ||
       elapsed > 240 ||
       previous.match !== actor.id ||
+      previous.seat !== actor.seat ||
+      previous.motion.name !== actor.name ||
       turn < previous.turn ||
       turn > previous.turn + 1 ||
-      (start == null && turn !== previous.turn)
+      (start == null && (turn !== previous.turn || previous.start != null))
     ) {
-      motions[i] = { motion: createMotion(actor.name), match: actor.id }
+      motions[i] = { motion: createMotion(actor.name), match: actor.id, seat: actor.seat }
     }
     const slot = motions[i]
     slot.motion.advance((now - (slot.at ?? now)) / 1000)
     slot.at = now
     slot.turn = turn
+    slot.start = start
     const pose = perform(actor.current, now, actor.attention, index, i, meta.energy, slot.motion)
     if (uniforms.accessory) {
       uniforms.accessory[2] =

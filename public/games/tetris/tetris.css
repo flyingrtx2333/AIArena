@@ -277,6 +277,15 @@ h1 svg {
 .lane-identity {
   display: contents;
 }
+.lane .seat-face {
+  flex: none;
+  height: calc(100% - 4px);
+  width: auto;
+  max-width: 32cqi;
+  object-fit: contain;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--seat-color) 14%, transparent);
+}
 .lane .seat-logo {
   width: 26px;
   height: 26px;

@@ -554,8 +554,12 @@ export async function setup(plan) {
       )
       const voice = plan.voices.find((v) => v.turn === current.state.turn && v.seat === actor.seat)
       const reply = plan.voices.find((v) => v.turn === current.state.turn && v.seat !== actor.seat)
-      const words = (v) =>
-        v ? { ...dialogue(v.caption), duration: v.duration, envelope: v.envelope } : dialogue('')
+      const words = (v) => {
+        if (!v) return dialogue('')
+        const player = current.state.players[v.seat]
+        const acting = v.expression || player?.taunt !== v.caption ? v : player
+        return { ...dialogue(v.caption, v.duration, acting), duration: v.duration, envelope: v.envelope }
+      }
       cue.line = words(voice)
       cue.reply = words(reply)
       cue.speechStart = voice?.at * 1000 || null

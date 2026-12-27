@@ -1,5 +1,6 @@
 """Build the model's entire observation from a single seat's masked board."""
 
+from games import expressions
 from games.junqi import engine as g
 from games.junqi import orders, table, tools
 from games.junqi.tactics import Position
@@ -293,7 +294,7 @@ def briefing(
             + tools.HELP
         )
         if cue:
-            system += table.HELP
+            system += table.SPEECH + expressions.JSON_HINT
             payload["喊话情境"] = cue
     if view["quiet"] >= 12 or len(pos.loops) >= 3:
         system += (

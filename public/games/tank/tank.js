@@ -52,6 +52,7 @@ const ctx = canvas.getContext('2d')
 let statusData = { id: 0, matches: [], models: {}, profiles: {}, running: false, busy: false, speed: 1, streams: {} }
 let draftCount = 2
 let motionStart = -Infinity
+let destructionTimes = new Map()
 let duration = 650
 let animActive = false
 let animProgress = 1
@@ -306,6 +307,7 @@ function drawStage(now) {
         const cue = cues.shift()
         playCue(cue, st.width)
         if (cue.kind !== 'win') flashes.push({ ...cue, start: now })
+        if (cue.kind === 'destroy') destructionTimes.set(cue.event.seat, now)
         if (cue.kind === 'destroy' && killCam) {
           killCam.impactAt = now
           holdUntil = now + (killCam.holdMs || 680)
@@ -532,7 +534,7 @@ function renderRail() {
   const st = activeFrame?.state
   if (!st) return
   if (st.mode === 'ricochet') {
-    const motion = Number.isFinite(motionStart) ? { start: motionStart, duration, replay: !!replayTimer } : null
+    const motion = Number.isFinite(motionStart) ? { start: motionStart, duration, replay: !!replayTimer, destructionTimes } : null
     renderCommanders(list, st, currentMatch(), statusData, seatModelLabel, latestCallFor, followLive, motion)
     return
   }
@@ -691,6 +693,7 @@ function applyFrame(turn, data, emitFx = false, initialProgress = 0) {
     lastDrawNow = animate ? performance.now() : 0
     holdUntil = 0
     motionStart = animate ? performance.now() : -Infinity
+    destructionTimes = new Map()
     killCam = null
     document.getElementById('kill-banner').hidden = true
     if (!animate) {

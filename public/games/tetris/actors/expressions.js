@@ -55,16 +55,26 @@ const clamp = x => Math.min(1, Math.max(0, x))
 const ramp = x => clamp(x) ** 2 * (3 - 2 * clamp(x))
 const beat = (age, attack, hold, end) => ramp(age / attack) * ramp((end - age) / (end - hold))
 
+const responses = {
+  smug: 'doubt', wink: 'bashful', laugh: 'pout', cackle: 'doubt', star: 'bashful',
+  doubt: 'sweat', fierce: 'fierce', fury: 'startle', startle: 'smug', sigh: 'doubt',
+  sweat: 'smug', squeeze: 'fierce', pout: 'sweat', cry: 'sigh', blank: 'startle',
+  grit: 'fierce', bashful: 'wink', dizzy: 'sweat', love: 'bashful',
+}
+
 // A director may set cue.expression to a preset name or { name, strength }.
 // In the normal game only the current public line and visible cues are used.
-function direct(cue, { impact, time, spoken, heard, variant, playful, lively }) {
+function direct(cue, { impact, time, spoken, heard, variant, playful, lively, pose }) {
   const { line, reply, effect, outcome, power, expression } = cue
-  if (expression) return typeof expression === 'string' ? [expression, 1] : [expression.name, expression.strength ?? 1]
+  if (expression) {
+    if (typeof expression === 'string') return [expression, 1]
+    return [expression.name, expression.strength ?? 1, pose?.age, pose?.span]
+  }
   if (cue.greeting) return ['neutral', 0]
   if (outcome && impact > .2) {
     const age = impact - .2
-    if (outcome === 'loss') return [lively ? 'cry' : playful ? 'pout' : 'sigh', beat(age, .24, .99, 1.67)]
-    return [playful ? 'wink' : lively ? 'laugh' : 'star', beat(age, .17, .74, 1.36)]
+    if (outcome === 'loss') return [lively ? 'cry' : playful ? 'pout' : 'sigh', beat(age, .24, .99, 1.67), age, 1.67]
+    return [playful ? 'wink' : lively ? 'laugh' : 'star', beat(age, .17, .74, 1.36), age, 1.36]
   }
   if (effect === 'hit' && impact >= 0 && impact < .54) {
     const hit = power >= .95 ? 'grit' : power >= .73 ? 'squeeze' : 'startle'
@@ -72,50 +82,152 @@ function direct(cue, { impact, time, spoken, heard, variant, playful, lively }) 
   }
   if (line.text && spoken >= 0 && spoken < line.duration + .2) {
     const name = line.expression
-    const weight = name === 'startle' && line.tone === 'question' ? .68 : 1
-    return [name, weight * beat(spoken, .13, Math.min(1, line.duration * .78), Math.min(1.56, line.duration + .2))]
+    if (name) {
+      const weight = line.intensity ?? (name === 'startle' && line.tone === 'question' ? .68 : 1)
+      const end = line.duration + .2
+      return [name, weight * beat(spoken, .13, end - Math.min(.46, end * .27), end), spoken, end]
+    }
   }
-  if (reply.expression && heard >= .18 && heard < reply.duration + .15) {
-    const response = { smug: 'doubt', wink: 'bashful', laugh: 'pout', cackle: 'doubt', star: 'bashful',
-      doubt: 'sweat', fierce: 'fierce', fury: 'startle', startle: 'smug' }[reply.expression]
-    return [response, .87 * beat(heard - .18, .21, .74, 1.21)]
+  if (cue.reaction && impact >= 0 && impact < 1.1) {
+    return [cue.reaction, (cue.strength ?? .84) * beat(impact, .12, .53, 1.1), impact, 1.1]
+  }
+  // Watch the speaker, but reserve the answering expression for the addressee.
+  const answer = responses[reply.expression]
+  const delay = .14 + .032 * variant
+  if (answer && cue.addressed !== false && heard >= delay && heard < reply.duration + .15) {
+    const response = playful && answer === 'doubt' ? 'smug' : lively && answer === 'doubt' ? 'pout' : answer
+    const weight = lively ? .94 : playful ? .86 : .75
+    const end = Math.min(2.2, reply.duration + .15 - delay)
+    const amount = weight * Math.sqrt(reply.intensity ?? 1)
+    return [response, amount * beat(heard - delay, .17, end * .7, end), heard - delay, end]
   }
   if (cue.celebrate || (effect === 'attack' && power >= .87)) {
-    return [cue.celebrate ? 'star' : playful && variant === 0 ? 'smug' : 'fierce', beat(time, .1, .26, .61)]
+    return [cue.celebrate ? 'star' : playful && variant === 0 ? 'smug' : 'fierce', beat(impact, .1, .31, .71)]
   }
   if (cue.danger) return ['sweat', .74 * beat(time, .25, .97, 1.54)]
   return ['neutral', 0]
 }
 
+// Shape a public performance inside its own time window. The lead is a
+// glance or brow lift, the mouth follows, and the eyes release last.
+// No random numbers, additional phonemes, or changes to manual presets.
+function inflect(name, age, span, clocks, tension, celebrate) {
+  const base = Object.hasOwn(poses, name) ? poses[name] : poses.neutral
+  if (age == null || !span) return base
+  const { variant, lively, serene, playful, accent } = clocks
+  const progress = clamp(age / span)
+  const lead = 1 - ramp((age - .11) / Math.min(.36, span * .42))
+  const finish = ramp((progress - .49) / .31)
+  const emphasis = beat(progress, .34, .51, .81)
+  const glance = beat(progress, .16, .24, .48)
+  const lift = lively ? 1 : playful ? .91 : serene ? .65 : .79
+  const arch = variant % 2 ? 1 : -1
+
+  switch (name) {
+    case 'smug': {
+      // A recent hit turns a boast into a brave face. Keep the smile, but
+      // betray the pressure in the eyebrows and at the temple.
+      const hold = beat(progress - .55, .095, .21, .34)
+      const pleased = lively && span > 1.3 ? hold * (1 - .33 * tension) : 0
+      const sparkle = celebrate ? beat(clocks.impact, .16, .43, .82) : 0
+      const wink = !celebrate && (playful || (lively && variant === 0)) && span <= 1.3
+      return { ...base, star: sparkle, wink: wink ? beat(progress - .29, .1, .21, .36) * 1.25 : 0,
+        brow: -.32 + .95 * lead + .58 * tension, skew: -.66 - .54 * lead,
+        grow: .48 * lead + .68 * sparkle, close: .44 * (1 - lead) * (1 - sparkle) + 1.32 * pleased, joy: 1.2 * pleased,
+        smile: (.93 + .15 * emphasis) * (1 - .93 * lead),
+        smirk: (1 - .82 * lead) * (serene ? .73 : 1), stretch: .24 * emphasis * lift - .15 * lead,
+        flush: .43 + .38 * finish, sweat: tension, blue: .48 * tension,
+        glance: .33 * glance - (serene ? .49 : .19) * finish, down: -.29 * lead + .22 * finish }
+    }
+    case 'doubt':
+    case 'pout': {
+      const scoff = name === 'doubt'
+      return { ...base, grow: .78 * lead, close: (1 - lead) * (scoff ? .63 : .4),
+        blue: scoff ? .54 * emphasis : 0, flush: scoff ? 0 : .7 * emphasis,
+        flat: scoff ? .95 * (1 - lead) : 0, skew: arch * (.48 + .65 * emphasis),
+        brow: base.brow + .75 * lead - .18 * emphasis,
+        stretch: base.stretch - .17 * emphasis, smile: base.smile * (1 - .7 * lead),
+        glance: .24 * lead - (scoff ? 1.33 : .87) * finish, down: (scoff ? -.83 : .56) * finish }
+    }
+    case 'sigh':
+      return { ...base, close: 1.28 * beat(progress, .28, .52, .82) + .28 * finish,
+        down: .68 * finish, glance: -.73 * finish, skew: arch * .65 * lead,
+        brow: .67 * lead + .26, stretch: -.47 + .34 * emphasis, blue: .44 * emphasis }
+    case 'fury':
+    case 'fierce':
+      return { ...base, slant: base.slant * (.66 + .34 * emphasis), brow: base.brow + .54 * lead,
+        grow: (base.grow || 0) + lift * (.43 * lead + .22 * accent),
+        dilate: (base.dilate || 0) - .12 * emphasis, skew: .56 * arch * lead,
+        flush: (name === 'fury' ? .88 : .37) * (1 - .79 * lead), sweat: .65 * tension,
+        stretch: (base.stretch || 0) + .16 * accent - .19 * finish }
+    case 'sweat':
+    case 'bashful':
+      return { ...base, skew: arch * .74 * emphasis, glance: -.86 * emphasis, down: .54 * finish,
+        smile: base.smile * (1 - .9 * lead), flush: (base.flush || 0) * (1 - .65 * lead) }
+    case 'startle':
+      return { ...base, grow: 1 - .67 * finish, dilate: .19 - .48 * lead, brow: .95 - .58 * finish }
+    case 'star':
+    case 'love':
+      return { ...base, grow: base.grow * (1 - .38 * finish), dilate: base.dilate + .09 * emphasis,
+        flush: base.flush * (1 - .74 * lead), brow: base.brow - .32 * finish, smile: base.smile * (1 - lead) }
+    case 'laugh':
+    case 'cackle':
+      return { ...base, flush: base.flush * (1 - .7 * lead), brow: base.brow + .27 * accent,
+        stretch: base.stretch * (1 - .51 * lead) }
+    default:
+      return base
+  }
+}
+
 export function express(cue, clocks, motion, { eye, lip, mood, nuance }) {
-  const [name, strength] = direct(cue, clocks)
-  const pose = Object.hasOwn(poses, name) ? poses[name] : poses.neutral
+  const [name, strength, age, span] = direct(cue, clocks)
   const w = Number.isFinite(strength) ? clamp(strength) : 0
+  // New matches and replay seeks discard motion. Explicit direction never
+  // inherits a preceding turn's emotion or invents a listener's response.
+  const directed = cue.expression || cue.poses || cue.greeting
+  const hurt = cue.effect === 'hit' && clocks.impact >= 0 && clocks.impact < .54
+  const reset = directed || cue.line.expression === 'neutral' || cue.line.intensity === 0
+  const pressure = hurt ? cue.power ?? 1 : cue.danger ? .68 : 0
+  const tension = motion.retain('tension', reset ? null : pressure, 2.4)
+  const pose = inflect(name, age, span, clocks, tension, cue.celebrate && !directed)
+  const smile = w * (pose.smile || 0)
+  const warmth = motion.retain('warmth', reset ? null : Math.max(0, smile), 2.25)
+  const upset = motion.retain('upset', reset ? null : Math.max(0, -smile), 2.65)
+  const linger = 1 - w
+  const feeling = (warmth - upset) * linger
+  lip[3] = Math.min(1, Math.max(-1, lip[3] + .52 * feeling))
+  mood[0] += .24 * feeling
+  eye[0] = Math.max(eye[0], .21 * Math.abs(feeling))
   // Smooth individual controls across turn cuts. The seat motion is discarded
   // on a seek. Never ease the audio envelope or introduce a second jaw clock.
   const channel = (key, tau = .043, weight = w) => motion.follow('face.' + key, (pose[key] || 0) * weight, tau)
-  const mix = (v, key) => {
-    const weight = motion.follow('mix.' + key, key in pose ? w : 0, .043)
-    return v * (1 - weight) + channel(key)
+  const mix = (v, key, tau) => {
+    const weight = motion.follow('mix.' + key, key in pose ? w : 0, tau)
+    return v * (1 - weight) + channel(key, tau)
   }
   const lidFx = [channel('squeeze'), channel('slant'), channel('dilate'), channel('grow')]
   const irisFx = [channel('star'), channel('heart'), channel('spiral'), channel('flat')]
-  const cheekFx = [channel('flush', .067), channel('tears', .075), channel('sweat', .069), channel('blue')]
-  const lipFx = [channel('stretch'), channel('depth'), channel('teeth'), channel('wave') - channel('smirk')]
+  const blush = Math.max(channel('flush', .11), .27 * warmth * linger)
+  const cheekFx = [blush, channel('tears', .075), channel('sweat', .069), channel('blue')]
+  const lipFx = [channel('stretch', .068), channel('depth'), channel('teeth'), channel('wave') - channel('smirk', .081)]
   // Close first so a half-open eye cannot peek through a folding crease.
-  eye[0] = Math.max(eye[0] * (1 - lidFx[3]), clamp(2.15 * lidFx[0]), channel('close'))
+  eye[0] = clamp(Math.max(eye[0] * (1 - lidFx[3]), 2.15 * lidFx[0], channel('close')))
   const shy = channel('shy')
+  const glance = channel('glance', .031)
+  const down = channel('down', .038)
   if (!clocks.pose?.sight) {
     eye[1] += (-.55 - eye[1]) * shy
     eye[2] += (.61 - eye[2]) * shy
+    eye[1] = Math.max(-.8, Math.min(1.1, eye[1] + glance))
+    eye[2] = Math.max(-.82, Math.min(.94, eye[2] + down))
   }
-  mood[0] = mix(mood[0], 'brow')
-  mood[1] = Math.max(mood[1], channel('joy'))
-  mood[3] = mix(mood[3], 'skew')
-  nuance[0] = Math.max(nuance[0], channel('wink'))
-  lip[3] = mix(lip[3], 'smile')
+  mood[0] = mix(mood[0], 'brow', .03)
+  mood[1] = clamp(Math.max(mood[1], channel('joy')))
+  mood[3] = mix(mood[3], 'skew', .036)
+  nuance[0] = clamp(Math.max(nuance[0], channel('wink')))
+  lip[3] = mix(lip[3], 'smile', .079)
   // Do not open the mouth during a pause in the line or on its tail.
-  const speaking = cue.line.text && clocks.spoken >= 0 && clocks.spoken < cue.line.duration + .2
+  const { speaking } = clocks
   const jaw = channel('jaw', .043, speaking ? 0 : w)
   const round = channel('round', .043, speaking ? 0 : w)
   if (!speaking) {

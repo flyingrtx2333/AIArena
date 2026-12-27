@@ -6,7 +6,7 @@ import { english, t } from '/shared/locale.js'
 import { gameSound, turnSounds } from './sound.js'
 import { PIECE_COLORS, PIECE_IDS, MINI_SHAPES, SHAPES, collidesBoard, computePlacement } from './pieces.js'
 import { layoutBoards, tile, drawWell } from './stage.js'
-import { duelCast, drawDuelist, prepareDuel } from './duel.js'
+import { duelCast, drawDuelist, drawSeatFace, prepareDuel } from './duel.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
 import {
   createModelPicker,
@@ -185,6 +185,7 @@ function positionLanes() {
     lane.style.height = `${header + bh + footer}px`
     lane.querySelector('.seat-line').style.height = `${header}px`
     lane.querySelector('.stats').style.height = `${footer}px`
+    boards[i].face = lane.querySelector('.seat-face')
     lane.classList.toggle('has-portrait', !!portrait)
     if (portrait) {
       const label = lane.querySelector('.lane-identity')
@@ -339,8 +340,8 @@ function drawStage(now) {
 
   const st = activeFrame.state
   const seats = st.seats || []
-  if (boards[0].portrait) {
-    const width = boards[0].portrait.width * Math.max(1.7, ctx.getTransform().a)
+  if (boards[0].portrait || (seats.length > 2 && cast.some(Boolean))) {
+    const width = boards[0].portrait ? boards[0].portrait.width * Math.max(1.7, ctx.getTransform().a) : 320
     prepareDuel(cast, now, width, followLive ? statusData : null, () => { dirty = true })
   }
   boardCenters = {}
@@ -503,6 +504,7 @@ function drawStage(now) {
       if (!sa) drawCallout(bx + bw / 2, by + bh * 0.44, `待压 +${p.garbage_pending}`, '#ff918a')
     }
 
+    if (boards[idx].face && cast[idx]) drawSeatFace(boards[idx].face, cast[idx])
     const portrait = boards[idx].portrait && cast[idx] && drawDuelist(ctx, cast[idx], boards[idx].portrait)
     if (p.taunt && !portrait && !sa && p.alive && !st.result && bw >= 140) {
       // Leave room for the punchline on narrow boards.
@@ -636,7 +638,7 @@ function renderLineup(st) {
   const seats = st.seats
   const names = seats.map((seat) => seatModelLabel(seat))
   const lineup = document.getElementById('lineup')
-  const lineupKey = JSON.stringify([statusData.id, seats, names, cast.some(Boolean)])
+  const lineupKey = JSON.stringify([statusData.id, seats, names, cast.map(Boolean)])
   if (lineup.dataset.key !== lineupKey) {
     lineup.dataset.key = lineupKey
     const titles = names.map(shortModelName)
@@ -646,7 +648,9 @@ function renderLineup(st) {
       <section class="lane${seats.length === 2 ? ' duel' : ''}" style="--seat-color:${SEAT_COLORS[seat]}" aria-label="${seat} 号选手">
         <div class="seat-line">
           <span class="lane-identity">
-            <span class="seat-logo">${seatLogoHtml(names[i])}</span>
+            ${seats.length > 2 && cast[i]
+              ? '<canvas class="seat-face" width="180" height="180" aria-hidden="true"></canvas>'
+              : `<span class="seat-logo">${seatLogoHtml(names[i])}</span>`}
             <span class="lane-name${titles[i].length > 22 ? ' long' : ''}" title="${escHtml(names[i])}">${names[i] === '本地启发式' ? '本地<span>启发式</span>' : escHtml(titles[i])}</span>
           </span>
           <strong title="得分"></strong>

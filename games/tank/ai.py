@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
+from games import expressions
 from games.router_pricing import metering
 from games.model_names import portrait_models, roster, speaker_text
 from games.tank import ricochet, tactics
@@ -278,6 +279,7 @@ def _classic_action(text):
         "action": parsed["action"],
         "plan": str(parsed.get("plan") or parsed["action"])[:60],
         "radio": str(parsed.get("radio") or "")[:40],
+        **expressions.public(parsed),
     }
 
 
@@ -345,6 +347,9 @@ def _decide_seat(
         system = _build_system_prompt(state, seat, models=models)
         prompt = _build_user_prompt(state, seat, models=models)
         repair = '刚才的指令无效。只返回合法的 {"action":"动作"}。'
+
+    if not preference.get("grammar"):
+        system += expressions.SHORT_HINT if arcade else expressions.JSON_HINT
 
     def on_chunk(text):
         if publish and not _is_structured_reply(text):

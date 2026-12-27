@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from functools import lru_cache
 
+from games import expressions
 from games.tank import escape, exchange
 from games.tank.physics import (
     HIT_R,
@@ -544,7 +545,8 @@ class Options:
                 obj = json.loads(line, object_pairs_hook=_unique_fields)
             except ValueError:
                 return None
-            if set(obj) - {"choice", "radio"} or "choice" not in obj:
+            face = expressions.public(obj)
+            if set(obj) - {"choice", "radio", "expression", "intensity"} or "choice" not in obj:
                 return None
             if not isinstance(obj["choice"], (int, str)):
                 return None
@@ -552,6 +554,7 @@ class Options:
             if not isinstance(radio, str):
                 return None
         else:
+            line, face = expressions.split(line)
             head, _, radio = line.partition("|")
             # Some models put the optional radio separator on its own line.
             # Strip only around the separator, never merge multiple commands.
@@ -573,7 +576,7 @@ class Options:
             r"^(?:方案|选项|编号)?\s*[0-9一二三四五六]+\s*$", radio
         ):
             return None
-        return _command(*pair, radio)
+        return {**_command(*pair, radio), **face}
 
     def choose(self):
         """For seats explicitly assigned to the local player only."""

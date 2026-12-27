@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { tankCue, councilCue } = require('../public/shared/seat-cues.js')
-const { perform, dialogue } = require('../public/games/tetris/actors/performance.js')
+const { junqiCue } = require('../public/games/junqi/performance.js')
+const { perform, dialogue, turnCue, say } = require('../public/games/tetris/actors/performance.js')
 const { createMotion } = require('../public/games/tetris/actors/dynamics.js')
 const { gaze } = require('../public/games/tetris/actors/gaze.js')
 const cast = require('../public/games/tetris/actors/cast.json')
@@ -70,6 +71,110 @@ test('public lines select distinct manga expressions on all three shader variant
   }
 })
 
+test('a model may override a keyword, soften an expression, or explicitly stay neutral', () => {
+  const text = '哈哈哈，接招！'
+  const render = acting => pose({ start: 0, turn: 1, line: dialogue(text, 2, acting), reply: dialogue(),
+    impact: 0, power: .5, rate: 1 }, 400)
+  assert.equal(render({ expression: 'love', intensity: .4 }).irisFx[1], .4)
+  assert.equal(render({ expression: 'love', intensity: 0 }).irisFx[1], 0)
+  assert.equal(render({ expression: 'neutral' }).cheekFx[1], 0)
+  assert.deepEqual(render({ expression: '__proto__', intensity: .2 }), render())
+  assert.equal(render({ expression: 'love', intensity: 'bad' }).irisFx[1], 1)
+  assert.equal(render().cheekFx[1], 1)
+})
+
+test('four players listen to the actual speaking seat, with the attack aimed at one player', () => {
+  const seats = ['A', 'B', 'C', 'D']
+  const players = Object.fromEntries(seats.map(s => [s, { board: [[0]], alive: true }]))
+  Object.assign(players.D, { taunt: '看好了', expression: 'smug', intensity: .8 })
+  const frame = { state: { turn: 1, seats, players },
+    events: [{ type: 'clear', lines: 4, garbage: 4, seat: 'D', target: 'A' }] }
+  const cue = seat => turnCue(frame, seat, { start: 0, dur: 1000 }, false)
+  assert.equal(cue('A').reply.intensity, .8)
+  assert.equal(cue('D').line.expression, 'smug')
+  assert.equal(cue('A').addressed, true)
+  assert.equal(cue('C').addressed, false)
+  delete players.D.taunt
+  assert.equal(pose(cue('D'), 830).irisFx[0], .84)
+})
+
+test('a slow-motion kill waits for the actual explosion on the board', () => {
+  const state = { turn: 3, seats: ['A', 'B'], tanks: { A: { alive: false }, B: { alive: true } },
+    events: [{ type: 'kill', seat: 'A', owner: 'B', tick: 40 }], motion: [[0, {}], [80, {}]] }
+  const destructionTimes = new Map()
+  const motion = { start: 0, duration: 800, destructionTimes }
+  const victim = tankCue(state, 'A', 0, motion)
+  const shooter = tankCue(state, 'B', 0, motion)
+  const before = pose(victim, 1200)
+  assert.ok(Object.values(before).flat().every(Number.isFinite))
+  assert.equal(before.lidFx[0], 0)
+  assert.equal(pose(shooter, 1200).irisFx[0], 0)
+  destructionTimes.set('A', 1250)
+  assert.equal(pose(victim, 1390).lidFx[0], 1)
+  assert.ok(pose(shooter, 1390).irisFx[0] > .6)
+})
+
+test('only a public Junqi quip and its target can trigger a spoken exchange', () => {
+  const report = { text: '照原计划', quip: '嘿嘿', expression: 'wink', intensity: .6, to: 'B' }
+  const state = { turn: 4, players: { A: { alive: true }, B: { alive: true }, C: { alive: true } },
+    log: [{ seat: 'A', outcome: '行军', report }] }
+  const a = junqiCue(state, 'A', 0)
+  assert.equal(a.line.expression, 'wink')
+  assert.equal(a.line.intensity, .6)
+  assert.equal(junqiCue(state, 'B', 0).addressed, true)
+  assert.equal(junqiCue(state, 'C', 0).addressed, false)
+  assert.equal(junqiCue(state, 'A', null).line.text, '')
+  assert.deepEqual(junqiCue({ ...state, _plans: { A: '笑死' } }, 'A', 0), a)
+})
+
+test('a glance leads the smirk and the speaker keeps the same syllables and pauses', () => {
+  const line = expression => dialogue('赚没赚到你自己心里没数吗？', 2.6, { expression, intensity: .8 })
+  const cue = { start: 0, turn: 2, rate: 1, impact: 0, power: 1, reply: dialogue() }
+  const at = (time, name = 'gemini', expression = 'smug') =>
+    perform({ ...cue, line: line(expression) }, time, 0, 5, 1, 1, createMotion(name))
+  assert.ok(at(150).mood[0] > at(610).mood[0] + .4)
+  assert.ok(at(150).lip[3] < at(610).lip[3] - .4)
+  assert.ok(at(1600).eye[0] > at(1600, 'openai').eye[0] + .4)
+  for (let t = 0; t < 2200; t += 40) {
+    assert.deepEqual(at(t).lip.slice(0, 3), at(t, 'gemini', 'neutral').lip.slice(0, 3))
+  }
+  const speech = dialogue('等下，你们光盯着GPT干嘛？昨晚平安夜，说不定狼人根本没刀，在憋大招呢！', 5.2,
+    { expression: 'fury', intensity: .8 })
+  assert.ok(pose({ ...cue, line: speech }, 3400).lidFx[1] > .4)
+  assert.equal(pose({ ...cue, line: speech }, 5500).lidFx[1], 0)
+})
+
+test('pressure can coexist with a smile, then only a faint feeling survives the turn', () => {
+  const cue = { start: 0, turn: 2, rate: 1, impact: 0, power: 1, reply: dialogue(), effect: 'hit',
+    line: dialogue('赚没赚到你自己心里没数吗？', 2.6, { expression: 'smug', intensity: .8 }) }
+  const idle = { ...cue, turn: 3, start: 1000, line: dialogue(), effect: 'lock' }
+  const frame = (c, time, m = createMotion('gemini')) => perform(c, time, 0, 5, 1, 1, m)
+  function run(fps, next = idle) {
+    const motion = createMotion('gemini')
+    const samples = []
+    let drop = 0
+    for (let i = 0; i <= fps * 6; ++i) {
+      motion.advance(1 / fps)
+      const p = frame(i < fps ? cue : next, i * 1000 / fps, motion)
+      if (p.cheekFx[2] > .02) {
+        assert.ok(p.pins[3] >= drop)
+        drop = p.pins[3]
+      }
+      if (i === fps * .9) assert.ok(p.cheekFx[2] > .55 && p.lip[3] > .6)
+      if (i === fps * 2) assert.ok(p.cheekFx[2] < .001 && p.pins[3] === 0)
+      if (i === fps * 2 || i === fps * 6) samples.push(p.lip[3])
+    }
+    return samples
+  }
+  const [warm, cool] = run(30)
+  const [fastWarm, fastCool] = run(60)
+  assert.ok(Math.abs(warm - fastWarm) < .025 && Math.abs(cool - fastCool) < .025)
+  assert.ok(warm > frame(idle, 2000).lip[3] + .05)
+  assert.ok(Math.abs(cool - frame(idle, 6000).lip[3]) < .02)
+  const neutral = { ...idle, line: dialogue('嗯', 1, { expression: 'neutral' }) }
+  assert.ok(Math.abs(run(30, neutral)[0] - frame(neutral, 2000).lip[3]) < .001)
+})
+
 test('expressions respect impact, turn cuts, replay seeks and seats', () => {
   const cue = { turn: 1, start: 0, line: dialogue(), reply: dialogue(), impact: .3, rate: 1, power: .8, effect: 'hit' }
   assert.equal(pose(cue, 290).lidFx[0], 0)
@@ -101,6 +206,47 @@ test('laughing tears close the eyes, while an angry shout keeps full irises and 
   assert.equal(angry.lipFx[2], 0)
   assert.equal(laugh.lipFx[2], 0)
   assert.equal(pose({ ...cue, expression: 'grit' }, 350).lipFx[2], 1)
+})
+
+test('vowels share a continuous mouth pose while b, p, m and punctuation close it', () => {
+  const line = dialogue('啊你我不怕吗，嗯。')
+  const peak = i => say(line, (i + .47) * .16)
+  assert.ok(peak(0)[0] > peak(1)[0] && peak(1)[2] > .5 && peak(2)[1] > .5)
+  for (const t of [.16, .32]) {
+    const [left, right] = [say(line, t - .0001), say(line, t + .0001)]
+    assert.ok(left[0] > .1)
+    assert.ok(left.every((v, k) => Math.abs(v - right[k]) < .001))
+  }
+  for (const t of [0, .48, .64, .8, 1, 1.1, line.duration]) {
+    assert.ok(say(line, t).every(value => Math.abs(value) < .0001))
+  }
+})
+
+test('compact replays combine syllables without moving a pause or changing duration', () => {
+  const text = '别急着高兴，我还没出手。'
+  const normal = dialogue(text)
+  const fast = dialogue(text, .63)
+  assert.equal(fast.duration, .63)
+  assert.ok(fast.beats.length < normal.beats.length)
+  assert.deepEqual(fast.beats.filter(b => b.rest), normal.beats.filter(b => b.rest))
+  const pause = fast.beats.find(b => b.rest)
+  assert.deepEqual(say(fast, (pause.start + .5) * fast.duration / fast.span), [0, 0, 0])
+  for (const line of [normal, fast, dialogue('GPT-6，等等！'), dialogue('')]) {
+    for (let i = 0; i <= 120; i++) {
+      assert.ok(say(line, line.duration * i / 120).every(v => v >= 0 && v <= 1))
+    }
+  }
+})
+
+test('a laugh does not force open the mouth during recorded silence or a comma', () => {
+  const line = dialogue('哈哈，厉害！')
+  const cue = { start: 0, turn: 1, impact: 0, rate: 1, power: 1, line, reply: dialogue() }
+  assert.deepEqual(pose(cue, 400).lip.slice(0, 3), [0, 0, 0])
+  line.envelope = Array(60).fill(0)
+  line.envelope[10] = 1
+  for (const t of [100, 260, 510]) assert.deepEqual(pose(cue, t).lip.slice(0, 3), [0, 0, 0])
+  assert.equal(pose(cue, 200).lip[0], .83)
+  assert.equal(pose(cue, 210).lip[0], .415)
 })
 
 test('an expression preserves voiced jaw timing through silent gaps and release', () => {

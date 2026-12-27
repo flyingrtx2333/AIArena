@@ -291,62 +291,72 @@ vec3 mouth(vec3 rgb){
  #endif
  vec2 q=p-mid;
  if(abs(q.x)>78.||abs(q.y)>69.)return rgb;
- float jaw=lip.x,rounding=lip.y,wide=lip.z,smile=lip.w;
- float span=halfWidth*(1.+.246*smile+.14*wide-.433*rounding+.117*jaw+.083*eye.w);
+ float jaw=sat(lip.x),rounding=sat(lip.y),wide=sat(lip.z),smile=clamp(lip.w,-1.,1.);
  float depth=lipFx.y,grit=lipFx.z;
  float smirk=max(0.,-lipFx.w),wave=max(0.,lipFx.w);
- span=clamp(span+lipFx.x*30.,10.,70.);
- float ux=(q.x-rounding*1.7)/span;
- float u=clamp(ux,-1.,1.);
- float x=abs(ux);
- float f=max(0.,1.-u*u);
- float lift=3.65+smile*6.61+nuance.z*1.6-3.2*rounding-extra.x*2.;
- float h=jaw*(33.-wide*5.+rounding*3.+eye.w*6.5)*pow(f,.69-rounding*.16);
- float line=slant*u+nuance.x*2.3*u-lift*u*u+.3*sin(3.14159*u);
- float tilt=smirk*(7.*u-2.*u*u);
  float pout=smoothstep(.4,.97,-smile)*smoothstep(.01,.2,length(lipFx));
- line+=tilt+wave*3.4*sin(8.*u+.7)+pout*(6.*u*u+2.8*abs(u)-3.7);
- h=mix(h,jaw*68.*pow(f,.65),depth);
- line=mix(line,slant*u-3.6*u*u*smile,depth);
- float top=line-h*(.239+.135*depth);
- top+=depth*jaw*(1.-f)*(-17.+10.*pout);
- top-=depth*jaw*3.5;
+ // Size the aperture from the character's landmarks. Rounded vowels pull
+ // the corners inward and flatten the smile.
+ float span=halfWidth*(.855+.137*smile+.109*wide-.465*rounding+.104*jaw+.045*eye.w);
+ span+=halfWidth*lipFx.x*mix(.71,.94,jaw);
+ span=clamp(span,10.,61.);
+ float dx=q.x-rounding*1.34;
+ float u=clamp(dx/span,-1.,1.);
+ float x=abs(u), f=max(0.,1.-u*u);
+ float scale=.6+.4*halfWidth/28.;
+ float lift=2.18+smile*5.94+nuance.z*1.45-extra.x*1.51;
+ lift*=1.-.81*rounding;
+ float axis=slant*u*min(1.,span/halfWidth)+nuance.x*1.55*u;
+ float line=axis-lift*u*u*(.76+.24*x);
+ line+=smirk*(3.7*u-1.55*u*u)+wave*2.18*sin(7.8*u+.56);
+ line+=pout*(4.15*u*u+1.63*x-1.7)+.57*sin(4.1*u)*f;
+ // Opening the jaw lowers the bottom lip. The corners and upper lip move
+ // much less. A shout and a smile have different upper arcs.
+ float gap=scale*jaw*mix(31.-wide*5.+rounding*8.+eye.w*4.,58.,depth);
+ float open=smoothstep(0.,14.,gap);
+ float arch=pow(f,.87-.31*rounding-.19*depth);
+ float h=gap*arch;
+ float upper=.19+.21*rounding+.11*depth;
+ line=mix(line,axis-4.*u*u*smile,depth*open);
+ float top=line-upper*h-gap*depth*(.14+.13*x*x);
  float bottom=top+h;
- // Use neighbouring skin to close the original short smile before drawing phonemes.
+ // Erase the baked smile locally using the original skin on both sides.
  vec3 clear=mix(tex(p-vec2(0.,q.y+18.)).rgb,tex(p+vec2(0.,19.-q.y)).rgb,smoothstep(-18.,19.,q.y));
  float clean=fade(halfWidth+3.6,halfWidth+10.,abs(q.x))*fade(10.,17.,abs(q.y));
  rgb=mix(rgb,clear,clean);
  float d=q.y-top,r=q.y-bottom;
- float width=smoothstep(-1.15,.93,(1.-x)*span);
+ float aa=clamp(fwidth(q.y)*.49,.68,2.65);
+ float width=smoothstep(-aa,aa,span-abs(dx));
  float v=sat(d/max(.5,h));
- vec3 throat=mix(vec3(.276,.084,.151),vec3(.675,.28,.31),v);
- float tongue=smoothstep(.52,.668,v-.183*u*u);
- throat=mix(throat,mix(vec3(.906,.414,.473),vec3(1.,.631,.637),v),tongue*(1.-.69*rounding));
- float teeth=(1.-rounding)*smoothstep(.18,.45,jaw)*smoothstep(-.69,.8,4.-d-u*u*2.)*fade(.74,.97,x);
- if(depth>.001){
-   // A rounded tongue and wet lower edge, clipped by the open jaw.
-   float arc=.41+.35*u*u+.127*u+.06*smoothstep(.04,.42,u);
-   vec3 pink=mix(vec3(.91,.39,.45),vec3(1.,.68,.68),v);
-   pink+=.27*bell(vec2((u+.37)*7.,(v-.64)*22.));
-   pink-=.15*bell(vec2(u*20.,(v-.53)*13.));
-   vec3 inner=mix(vec3(.42,.124,.171),vec3(.71,.32,.34),v);
-   inner*=1.-.23*fade(0.,4.,d);
-   inner=mix(inner,pink,smoothstep(arc-.022,arc+.021,v));
-   throat=mix(throat,inner,depth);
- }
- vec3 enamel=mix(vec3(1.,.945,.932),vec3(1.,.966,.931)-vec3(.092,.125,.154)*fade(0.,3.,d),max(grit,depth));
- throat=mix(throat,enamel,teeth);
- throat=mix(throat,enamel-.42*fade(.08,1.45,abs(d-.57*h+1.9*f)),grit);
- float inside=smoothstep(-.96,.86,d)*fade(-.8,.99,r)*width;
+ // The upper lip casts a soft shadow. The tongue stays behind the lower
+ // lip in a small opening, and rises into view on a laugh or a shout.
+ vec3 throat=mix(vec3(.34,.115,.162),vec3(.765,.345,.391),smoothstep(0.,1.,v));
+ throat*=1.-.19*fade(.0,4.3,d)-.1*x*x;
+ float tongue=.62-.16*depth+.28*u*u+.036*u;
+ vec3 pink=mix(vec3(.845,.385,.442),vec3(1.,.652,.656),v);
+ pink+=.14*bell(vec2((u+.32)*7.8,(v-.74)*19.));
+ throat=mix(throat,pink,smoothstep(tongue-.055,tongue+.055,v)*smoothstep(5.,20.,gap));
+ // Only wide, emphatic openings show a soft band of enamel.
+ float teeth=smoothstep(16.,38.,gap)*(.38+.62*max(depth,max(0.,smile)))*(1.-rounding);
+ float rim=min(.19*h,4.8*f);
+ vec3 enamel=vec3(.998,.944,.92)-vec3(.128,.156,.173)*fade(0.,3.4,d);
+ throat=mix(throat,enamel,teeth*fade(rim-aa,rim+aa,d));
+ throat=mix(throat,enamel-.37*fade(.24,1.45,abs(d-.56*h+1.6*f)),grit);
+ // Soft lower-lip shadow and a tapered, broken ink line at rest.
+ float under=bell(vec2((u+.05)*1.94,(r-3.3)/2.6))*width;
+ rgb*=1.-vec3(.012,.064,.059)*under;
+ float inside=smoothstep(-aa,aa,d)*fade(-aa,aa,r)*width*smoothstep(0.,2.,h);
  rgb=mix(rgb,throat,inside);
- float outline=fade(.23,1.68,abs(d))*(.73+.23*abs(u)+.18*jaw);
- outline=max(outline,fade(.08,1.36,abs(r))*(.32+.51*abs(u)));
- float lineWeight=max(depth,max(pout*.75,grit));
- outline=max(outline,lineWeight*fade(.81,2.23,min(abs(d),abs(r))));
- rgb=mix(rgb,edge,outline*width);
- rgb=mix(rgb,edge,.71*bell(vec2((abs(q.x-rounding*1.7)-span+1.2)/1.68,d/1.2)));
- float shine=bell(vec2((q.x+1.7)/2.6,(r-3.98)/.99));
- rgb+=.126*shine;
+ float stroke=.83+.28*depth+.1*pout;
+ float ink=fade(max(.0,stroke-aa),stroke+aa,abs(d));
+ ink*=.87-.26*(1.-open)*bell(vec2((u-.16)*4.6,0.));
+ float lower=fade(.0,.68+aa,abs(r))*(.27+.34*x+.26*depth);
+ float taper=fade(.85,1.1,x);
+ float corner=bell(vec2((abs(dx)-span+1.52)/1.86,d/1.43));
+ float outline=max(max(ink,lower)*width*mix(.57,1.,taper),.78*corner);
+ rgb=mix(rgb,edge,outline);
+ float shine=bell(vec2((q.x+2.3)/4.1,(r-4.6)/1.22));
+ rgb+=.069*shine;
  return rgb;
 }
 // Cheek colour, hatch marks and sweat follow the same near/far projection
@@ -357,12 +367,13 @@ vec3 cheekArt(vec3 rgb,vec2 q,bool far){
  float hatch=fade(.1,.3,abs(fract((q.x-.32*q.y)*3.9)-.5))*fade(.21,.56,abs(q.y));
  rgb=mix(rgb,vec3(1.,.265,.334),flush*(.29+.17*hatch));
  if(!far&&cheekFx.z>.001){
-   vec2 v=(q-vec2(-.59,.91*cheekFx.z-.14))*vec2(4.5,2.5);
+   vec2 v=(q-vec2(-.72,.13+.96*pins.w))*vec2(2.73,1.52);
    float d=length(vec2(v.x*(1.38-.49*v.y),v.y));
-   float alpha=fade(.91,1.15,d)*cheekFx.z;
-   vec3 drop=mix(vec3(.67,.8,.95),vec3(.96,.99,1.),smoothstep(-.5,.8,v.y));
-   rgb=mix(rgb,drop,alpha*.88);
-   rgb+=alpha*(.51*bell((v+vec2(.23,.24))*4.)+.18*bell((v-vec2(.12,.58))*4.));
+   float alpha=fade(.91,1.13,d)*cheekFx.z;
+   vec3 drop=mix(vec3(.43,.69,.93),vec3(.91,.98,1.),smoothstep(-.61,.78,v.y));
+   drop=mix(drop,vec3(.34,.44,.66),.63*smoothstep(.72,1.,d));
+   rgb=mix(rgb,drop,alpha*.91);
+   rgb+=alpha*(.68*bell((v+vec2(.19,.19))*3.9)+.36*bell((v-vec2(.19,.58))*4.));
  }
  return rgb;
 }

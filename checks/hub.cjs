@@ -143,9 +143,27 @@ async function checkDuel(page) {
     page.setDefaultTimeout(6000)
 
     if (process.argv.includes('--duel')) {
+      // The live four-seat stage and the module probe must not replace each
+      // other's WebGL atlas on alternating animation frames.
+      await checkDuel(page)
       await page.goto('http://127.0.0.1:8776/games/tetris/')
       await page.waitForSelector('.lane')
-      await checkDuel(page)
+      for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
+        await page.setViewportSize({ width, height })
+        await page.waitForFunction(() => {
+          const faces = [...document.querySelectorAll('.lane .seat-face')]
+          const field = document.querySelector('#tetris-canvas').getBoundingClientRect()
+          return faces.length === 4 && faces.every(face => {
+            const r = face.getBoundingClientRect()
+            const lane = face.closest('.lane')
+            const score = lane.querySelector('strong').getBoundingClientRect()
+            return r.top >= field.top && r.left >= field.left && r.width > 18 && r.right < score.left &&
+              lane.querySelector('.stats').getBoundingClientRect().bottom <= field.bottom + 1 &&
+              face.getContext('2d').getImageData(90, 90, 1, 1).data[3] > 0
+          })
+        })
+      }
+      await page.setViewportSize({ width: 1440, height: 900 })
       await page.click('#btn-new')
       await page.selectOption('#nm-count', '2')
       await page.fill('#nm-seed', '971588')

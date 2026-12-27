@@ -4,6 +4,7 @@ import json
 import re
 
 import connections
+from games import expressions
 from games.junqi.formations import OPENINGS
 
 
@@ -57,7 +58,7 @@ def format_for(platform, *, count=0, speech=False, correction=False, consult=Tru
                 speech=string,
                 to=string,
                 when=string,
-                expression=string,
+                expression={"type": "string", "enum": list(expressions.NAMES)},
                 intensity={"type": "number"},
             )
     else:
@@ -93,7 +94,7 @@ def format_for(platform, *, count=0, speech=False, correction=False, consult=Tru
     }
 
 
-def choice(text, menu, *, command=None):
+def choice(text, menu, *, command=None, face=None):
     if command is None:
         command = read(text)
     if command is not None:
@@ -113,6 +114,8 @@ def choice(text, menu, *, command=None):
         number = command.get("move")
         if type(number) is not int or not 1 <= number <= len(menu):
             raise ValueError("编号越界")
+        if face is not None:
+            face.update(expressions.public(command))
         return (
             list(menu)[number - 1],
             clean(command.get("tactic"), 64),

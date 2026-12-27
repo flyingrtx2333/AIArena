@@ -3,6 +3,8 @@
 import copy
 import random
 
+from games import expressions
+
 BOARD_W = 10
 BOARD_H = 20
 
@@ -294,6 +296,7 @@ def step_turn(state, actions):
         p = nxt["players"][seat]
         # A player who tops out before placing cannot repeat last turn's speech.
         p["taunt"] = ""
+        expressions.refresh(p, None)
         if not p["alive"]:
             continue
         act = actions.get(seat) or {}
@@ -318,6 +321,8 @@ def step_turn(state, actions):
         }
         p["plan"] = str(act.get("plan") or "")[:60]
         p["taunt"] = str(act.get("taunt") or "")[:40]
+        if p["taunt"]:
+            p.update(expressions.public(act))
 
         if topped:
             p["alive"] = False

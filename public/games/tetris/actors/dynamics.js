@@ -61,13 +61,25 @@ export function createMotion(name) {
   const hem = chain(cuffHz * 0.86, 0.61, 2)
   const fringe = chain(hz * 1.65, 0.54, 1)
   const smooth = {}
-  let dt = 0
+  let dt = 0, dropAge = 0
   return {
     name,
     // Only settle target channels. Never interpolate matrices, which shortens
     // bones, or delay the recorded jaw, blink and projectile clocks.
     advance(seconds) {
       dt = seconds
+    },
+    // A short-lived emotional trace belongs to this seat, just like the hair
+    // springs. Sampling it more frequently must not make it accumulate faster.
+    retain(key, value, tau) {
+      if (value == null) return (smooth[key] = 0)
+      const last = smooth[key] ?? 0
+      return (smooth[key] = Math.max(value, last * Math.exp(-dt / tau)))
+    },
+    // Gravity acts independently of opacity. A fading drop cannot slide up.
+    drop(opacity) {
+      dropAge = opacity < .01 ? 0 : Math.min(1, dropAge + dt / .96)
+      return dropAge * dropAge
     },
     follow(key, value, tau) {
       const last = smooth[key] ?? value

@@ -3,6 +3,8 @@
 import copy
 import random
 
+from games import expressions
+
 SIZE = 13
 
 EMPTY = 0
@@ -267,6 +269,7 @@ def step_turn(state, actions):
     # Movement first so two tanks don't overwrite each other
     for s in order:
         t = nxt["tanks"][s]
+        expressions.refresh(t, actions.get(s) if t["alive"] else None)
         if not t["alive"]:
             continue
         act_obj = actions.get(s) or {}

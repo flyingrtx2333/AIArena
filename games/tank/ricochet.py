@@ -4,6 +4,7 @@ import math
 import random
 from copy import deepcopy
 
+from games import expressions
 from games.tank import tactics
 from games.tank.engine import new_state
 from games.tank.physics import (
@@ -176,6 +177,7 @@ def step(state, actions):
     impacts = st["impacts"] = []
     prev_pos = {s: (t["x"], t["y"]) for s, t in tanks.items() if t["alive"]}
     for s, t in tanks.items():
+        expressions.refresh(t, actions.get(s) if t["alive"] else None)
         if not t["alive"]:
             continue
         act = actions.get(s)

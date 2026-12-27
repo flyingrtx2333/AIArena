@@ -15,14 +15,22 @@ export function tankCue(state, seat, now, motion) {
   const fired = active && (t.fired ?? !!(own('fire') || state.motion?.[0]?.[1]?.[seat]))
   const near = shells.some(b => (b.owner !== seat || b.bounces) && Math.hypot(b.x - t.x, b.y - t.y) < 1.4)
   const partner = state.seats.find(s => s !== seat && (tanks[s].alive || state.motion?.[0]?.[1]?.[s]) && tanks[s].radio)
+  const face = delivery(t)
   const end = state.motion?.at(-1)?.[0] || 1
   const seconds = motion ? motion.duration / 1000 : 0
-  const impact = (seconds * (hit?.tick ?? kill?.tick ?? end)) / end
+  const contact = hit || kill
+  const impact = (seconds * (contact?.tick ?? end)) / end
   const budget = motion?.replay && !state.result ? seconds : 2.8
   return {
     turn,
     start: active && turn ? motion?.start ?? now : null,
-    impact,
+    // Director slow motion and hit-stop change the wall time of a collision.
+    // The board stamps the explosion on the same frame as its sound.
+    get impact() {
+      if (!motion?.destructionTimes || contact?.type !== 'kill') return impact
+      const when = motion.destructionTimes.get(contact.seat)
+      return when == null ? Infinity : (when - motion.start) / 1000
+    },
     rate: seconds ? Math.min(2.5, 0.8 / seconds) : 1,
     effect: hit ? 'hit' : own('shield_hit') ? 'block' : own('pickup') ? 'clear' : fired ? 'attack' : '',
     fire: fired,
@@ -30,8 +38,10 @@ export function tankCue(state, seat, now, motion) {
     power: hit ? 1 : fired ? 0.68 : 0.8,
     danger: t.alive && near,
     outcome: winner === seat ? 'win' : !t.alive || winner ? 'loss' : '',
-    line: active && t.radio ? dialogue(t.radio, budget) : quiet,
-    reply: active && partner ? dialogue(tanks[partner].radio, budget) : quiet,
+    line: active && t.radio ? dialogue(t.radio, budget, t) : quiet,
+    reply: active && partner ? dialogue(tanks[partner].radio, budget, tanks[partner]) : quiet,
+    reaction: (!t.radio && face.expression) || (kill ? 'star' : own('shield_hit') ? 'grit' : own('pickup') ? 'wink' : ''),
+    strength: !t.radio && face.expression ? face.intensity : undefined,
     speechStart: motion?.start ?? now,
     replyStart: motion?.start ?? now,
   }
