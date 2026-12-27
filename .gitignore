@@ -149,6 +149,7 @@
 !/tools/web/compact-art.py
 !/tools/web/guest-maps.conf
 !/tools/web/guest-location.conf
+!/tools/web/check-guest-cache.py
 !/tools/web/media-upstream.conf
 !/tools/web/media-location.conf
 !/tools/web/media-tunnel.py

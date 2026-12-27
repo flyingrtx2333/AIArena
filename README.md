@@ -307,7 +307,9 @@ python3 server.py
 1. 主 FRP 的 HTTP 入口为 `127.0.0.1:18080`。媒体使用独立的 frpc 进程，避免下载视频时阻塞游戏请求。启动前确认 yunyou 的 frps 只绑定私网，且 `proxyBindAddr = "127.0.0.1"`，强制 TLS。不要对公网开放 18080、18081。
 2. Mac mini 的 `com.flyingrtx.arena.frpc-media` 通过 [media-tunnel.py](tools/web/media-tunnel.py) 和[模板](tools/web/media-tunnel.toml)复用原有的单站点 HTTP 配置。启动参数依次为 Python 3.11+、脚本、frpc、主配置的绝对路径。更换隧道密钥后需要同步重启两个客户端。确认 yunyou 的 `127.0.0.1:18081` 已监听，且指向与主通道相同的 Mac mini 受保护入口。
 3. 在 Nginx 的 `http` 中引入 [guest-maps.conf](tools/web/guest-maps.conf) 和 [media-upstream.conf](tools/web/media-upstream.conf)。保留 `arena_files` 缓存区和 `arena_frp` 上游。在站点的 `location /` 内、静态资源规则前引入 [guest-location.conf](tools/web/guest-location.conf) 和 [media-location.conf](tools/web/media-location.conf)，继承原有的 Host、入口密钥和限流设置。先 `nginx -t`，再平滑重载。
-4. 只有源站同时返回允许的 `X-Accel-Expires` 和 `Cache-Control: no-cache` 才能写入游客缓存。两端名单和有效期需要同步更新。不要全站忽略 Cache-Control。媒体入口连接失败时，Nginx 可在发送响应前回退到原 HTTP 通道，仍按每个请求校验发布状态、访问来源和 Range。
+4. 游客缓存独占 `/var/cache/arena-guest`，上限 32 MiB。只有源站同时返回允许的 `X-Accel-Expires`、`Cache-Control: no-cache` 和 `Vary: Accept-Encoding` 才能写入。缓存键按源站的 gzip 协商规则分组，浏览器仍能收到 Vary。改动压缩算法或新增 Vary 维度时，同步更新两端规则和缓存键版本。不要全站忽略 Cache-Control 或 Vary。
+5. 冷缓存由一个请求填充，5 秒未完成时允许另一个请求补位，等待超过 8 秒可独立回源。已有副本过期时，首个请求等待源站更新，只有同时到达的其他游客可以读旧副本。首页和历史页每 30 秒切换一次缓存键，其他游客页面和规则每 100 秒切换一次，限制可沿用的旧副本年龄。切换时即使未到原有效期也需重新填充。
+6. 媒体入口连接失败时，Nginx 可在发送响应前回退到原 HTTP 通道，仍按每个请求校验发布状态、访问来源和 Range。
 
 ### 访问速度排查
 
@@ -322,6 +324,8 @@ curl -fsS --compressed -o /dev/null -w 'TTFB %{time_starttransfer}\n' http://127
 ```
 
 在 yunyou 连续请求同一路径，查看 `X-Arena-Cache`。将 `time_starttransfer` 减去 `time_pretransfer` 可近似得到请求发出后到首字节的等待时间。`HIT` 表示入口直接返回，`REVALIDATED` 表示源站验证后复用。加上 `-H 'Cache-Control: no-cache'` 复测游客页时应看到 `BYPASS`。同时测始终回源的 `/api/hub/navigation`，区分缓存收益和链路延迟。
+
+在仓库根目录运行 `ssh yunyou 'python3 -' < tools/web/check-guest-cache.py`，可从入口本机检查压缩格式、绕过条件和 8 个游客同时访问的结果。正常刷新通常有 1 次 `EXPIRED`、7 次 `UPDATING`。跨过缓存键切换点时通常有 1 次 `MISS`、7 次 `HIT`。如果频繁出现多次回源，检查链路耗时、源站负载和缓存锁等待时间。
 
 用浏览器网络面板核对实际体验。首次访问和再次打开分开测，保留正常缓存策略。检查公开回放时，以指定回合出现为准，确认同一帧只请求一次。
 
