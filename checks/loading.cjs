@@ -98,7 +98,8 @@ module.exports = async function checkLoading(browser, origin) {
     roomGames: ['mafia'], live: { mafia: { matches: 2 } }, catalog: [{ id: 'mafia', title: '暗影议会', route: '/games/mafia' }],
   }
   const shell = hold(), users = hold(), usage = hold(), mail = hold(), navigation = hold(), rooms = hold()
-  const delayed = [shell, users, usage, mail, navigation, rooms]
+  const films = hold(), cover = hold()
+  const delayed = [shell, users, usage, mail, navigation, rooms, films, cover]
   try {
     await page.route('**/api/hub/summary', async route => {
       if (page.url().includes('/rooms')) await navigation.wait
@@ -120,6 +121,18 @@ module.exports = async function checkLoading(browser, origin) {
       await usage.wait
       await route.fulfill({json: { rows: [], fields: [] }})
     })
+    const film = { id: 'sample', title: '最后一瓶毒', game: '狼人杀', episode: '第四期',
+      cover: '1234567890abcdef0123.webp', plays: 100, day: 5 }
+    await page.route('**/api/films/manage', async route => {
+      await films.wait
+      await route.fulfill({ json: { films: [film, { ...film, id: 'hidden', hidden: true }], available: [] } })
+    })
+    const image = { path: require('node:path').join(__dirname, '../public/highlights/tetris-01-05.webp') }
+    await page.route('**/highlights/sample.webp', async route => {
+      await cover.wait
+      await route.fulfill(image)
+    })
+    await page.route('**/api/films/covers/' + film.cover, route => route.fulfill(image))
     await page.route('**/api/rooms', async route => {
       if (summary.account.member) await rooms.wait
       const room = { game: 'mafia', title: '暗影议会', phase: 'lobby', host: true }
@@ -153,6 +166,23 @@ module.exports = async function checkLoading(browser, origin) {
     await page.click('.oc-side [data-page=owner]')
     await page.waitForSelector('#owner-profile')
     assert.deepEqual(await box(), first)
+    await page.click('.oc-side [data-page=films]')
+    await page.waitForSelector('[data-view=films][aria-busy] .ar-rows')
+    films.release()
+    const thumb = page.locator('[data-film=sample] img')
+    await page.waitForSelector('[data-film=sample] .cover-pending')
+    const pendingCover = await thumb.boundingBox()
+    cover.release()
+    await thumb.evaluate(img => img.decode())
+    assert.deepEqual(await thumb.boundingBox(), pendingCover)
+    assert.ok(await page.locator('[data-film=sample]').evaluate(row => row.offsetHeight <= 60))
+    assert.deepEqual(await box(), first)
+    await page.selectOption('.of-tools select', 'hide')
+    await page.click('[data-film=hidden] [data-op=edit]')
+    await page.locator('.of-editor img').evaluate(img => img.decode())
+    assert.equal(await page.locator('.of-editor img').getAttribute('src'), '/api/films/covers/' + film.cover)
+    await page.setViewportSize({ width: 320, height: 640 })
+    assert.ok(await page.locator('.oc-body').evaluate(el => el.scrollWidth <= el.clientWidth))
     await page.click('#login .dismiss')
 
     await page.setViewportSize({ width: 390, height: 844 })

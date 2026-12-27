@@ -1,3 +1,4 @@
+import { confirmAction } from './dialog.js'
 import { createProvidersModal, escHtml as esc } from './providers-modal.js'
 import { english, localPath, t } from './locale.js'
 import { games as gameIcons } from './game-icons.js'
@@ -7,6 +8,7 @@ const pages = {
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
   models: ['模型中心', 'M2 6h5m4 0h11M2 17h11m4 0h5M7 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
   usage: ['AI 用量审计', 'M4 20v-9m5 9V4m6 16v-6m5 6V7'],
+  films: ['精彩集锦', 'M2 4h20v16H2zM10 9l5 3-5 3z'],
   rooms: ['我的房间', 'M3 10l9-7 9 7v11H3zM9 21v-8h6v8'],
   smtp: ['邮件服务', 'M3 5h18v14H3zM3 6l9 7 9-7'],
   owner: ['站长账号设置', 'M12 2l8 4v6q0 6-8 10-8-4-8-10V6zM9 12l2 2 4-5'],
@@ -97,7 +99,9 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
     const question = english
       ? `${t(actions[operation])} · ${user.name}?`
       : operation === 'revoke' ? `让「${user.name}」退出所有登录会话？` : `确定${actions[operation]}「${user.name}」的账号？`
-    if (!confirm(`${question}\n${t(consequence)}`)) return
+    if (!await confirmAction({
+      title: question, message: consequence, action: actions[operation], danger: operation !== 'enable',
+    })) return
     saving = true
     panel.inert = true
     e.target.setAttribute('aria-busy', 'true')
@@ -160,7 +164,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
   async function show(page, state) {
     clear()
     const [title] = pages[page]
-    const refresh = ['home','rooms','users'].includes(page)
+    const refresh = ['home','rooms','users','films'].includes(page)
     content.innerHTML = `<aside class="oc-side">
       <div class="oc-identity">${face(summary.account.avatar)}
         <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
@@ -177,15 +181,20 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     const selected = content.querySelector('[aria-current]')
     selected.scrollIntoView({block:'nearest', inline:'nearest'})
     const panel = content.querySelector('.oc-body')
-    if (['home', 'usage', 'rooms', 'smtp'].includes(page)) {
+    if (['home', 'usage', 'rooms', 'smtp', 'films'].includes(page)) {
       panel.setAttribute('aria-busy', 'true')
       if (page === 'home') panel.innerHTML = loading.overview(summary)
+      else if (page === 'films') panel.innerHTML = `<div class="of-loading" aria-hidden="true">
+        <i class="ar-skeleton"></i><div class="oc-columns"></div>${loading.rows(4)}</div>`
       else if (page === 'smtp') panel.innerHTML = `<div class="smtp-grid" aria-hidden="true">
         <div>${'<i class="ar-skeleton"></i><i class="ar-skeleton"></i>'.repeat(5)}</div>
         <div class="smtp-activity">${loading.rows(4)}</div></div>`
       else panel.innerHTML = loading.rows(5)
     }
-    if (page === 'usage') {
+    if (page === 'films') {
+      const { mountFilms } = await import('./owner-films.js')
+      if (panel.isConnected) await mountFilms(panel, api)
+    } else if (page === 'usage') {
       const [{ mountUsageAudit }] = await Promise.all([import('./usage-audit.js'), loading.stylesheet('usage-audit')])
       if (!panel.isConnected) return
       dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading)

@@ -26,7 +26,7 @@
 .oc-identity { padding: 0 6px 18px; margin-bottom: 16px; border-bottom: 1px solid var(--stroke); }
 .oc-identity .account-face { width: 32px; }
 .oc-identity > div { min-width: 0; }
-.oc-identity b, .oc-user b, .oc-user small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oc-identity b, .oc-user b, .oc-user small, .of-info b, .of-info small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .oc-identity b { font-size: 15px; }
 #login .oc-identity small, #login .oc-body small { color: var(--muted); font-size: 12px; }
 #login .oc-side button {
@@ -116,9 +116,10 @@
   background: var(--stroke);
 }
 #login .oc-settings h3 { font-size: 15px; color: inherit; margin: 0 0 20px; font-weight: 600; }
-#login .oc-settings :is(label,h4) { font-size: 12px; font-weight: 500; color: #bcbdc9; margin: 13px 0 5px; }
+.oc-body { --oc-field: 34px; --oc-row: 58px; }
+#login :is(.oc-settings,.smtp-grid,.of-editor) :is(label,h4) { font-size: 12px; font-weight: 500; color: #bcbdc9; margin: 13px 0 5px; }
 #login .oc-settings h3 + label { margin-top: 0; }
-#login .oc-settings input { height: 34px; padding-inline: 10px; border-radius: 7px; font-size: 13px; }
+#login :is(.oc-settings,.smtp-grid,.oc-filters,.of-editor) :is(input,select) { height: var(--oc-field); padding-inline: 10px; border-radius: 7px; font-size: 13px; }
 #login .oc-settings .password-field input { padding-right: 38px; }
 .oc-settings .password-field button { width: 35px; }
 .oc-settings .password-field svg { width: 16px; }
@@ -157,8 +158,8 @@
 #login #avatar-zoom { display: block; width: 100%; padding: 0; height: 28px; margin: 0; border: 0; background: none; accent-color: var(--oc-accent); cursor: pointer; }
 #login #avatar-zoom:focus-visible { outline: 2px solid var(--oc-accent); outline-offset: 2px; }
 .oc-save { margin-top: auto; padding-top: 20px; color: var(--oc-accent); font-size: 12px; }
-#login .oc-save button {
-  height: 33px;
+#login .oc-save button, #login .of-tools [data-op=new], #login #smtp-settings > button {
+  height: var(--oc-field);
   padding-inline: 17px;
   color: #0a231e;
   background: var(--oc-accent);
@@ -166,7 +167,8 @@
   font-size: 13px;
   font-weight: 600;
 }
-#login .oc-save button:hover { background: #94ecd8; }
+#login #smtp-settings > button { margin-top: 16px; width: auto; }
+#login .oc-save button:hover, #login .of-tools [data-op=new]:hover, #login #smtp-settings > button:hover { background: #94ecd8; }
 #login #owner-credentials .oc-save button { color: #e8e8ef; background: #ffffff0e; border: 1px solid #ffffff26; }
 #login #owner-credentials .oc-save button:hover { background: #ffffff1c; }
 @container owner (max-width: 660px) {
@@ -180,16 +182,16 @@
   #login #owner-credentials .password-field + label, #login #owner-credentials input + label { margin-top: 6px; }
   .oc-settings .avatar-grid { grid-template-columns: repeat(6,minmax(0,46px)); gap: 4px; }
   .avatar-crop { min-height: 142px; grid-template-columns: minmax(0, min(46%, 140px)) minmax(0, 1fr); }
-  #login .oc-settings input, #login .oc-save button { height: 36px; }
+  .oc-body { --oc-field: 36px; }
   .oc-save { padding-top: 9px; }
 }
 .oc-body a, .oc-head a { color: var(--oc-accent); text-decoration: none; }
-.oc-users .ar-rows { --sk-row: 58px; }
+.oc-users .ar-rows, .of-loading .ar-rows { --sk-row: var(--oc-row); }
 .oc-users[aria-busy=true] .oc-user, .oc-pages[inert] { opacity: .55; }
 .oc-body[data-view=rooms] .ar-rows { --sk-row: 52px; }
 .smtp-grid .ar-skeleton:nth-child(odd) { width: 90px; margin-block: 20px 9px; }
 .smtp-grid .ar-skeleton:first-child { margin-top: 4px; }
-.smtp-grid .ar-skeleton:nth-child(even) { height: 44px; border-radius: 10px; }
+.smtp-grid .ar-skeleton:nth-child(even) { height: var(--oc-field); border-radius: 7px; }
 #login .oc-widget h3 { display: flex; margin: 0; padding: 13px 16px; font-weight: 600; font-size: 14px; color: white; }
 .oc-widget h3 a { margin-left: auto; font-size: 12px; font-weight: 400; }
 #login .oc-widget :is(.oc-game,button), .oc-room {
@@ -210,27 +212,27 @@
 .oc-create a { padding: 8px 12px; border: 1px solid var(--stroke); color: white; border-radius: 9px; }
 .oc-create a:hover { background: #ffffff0d; }
 .oc-room { min-height: 52px; padding: 0 8px; border-top: 0; border-bottom: 1px solid var(--stroke); }
-#login .oc-filters :is(input, select) { width: auto; height: 34px; border-radius: 8px; font-size: 13px; }
+#login .oc-filters :is(input, select) { width: auto; }
 #login .oc-filters input { flex: 1; max-width: 320px; }
 .oc-status { color: var(--muted); text-align: center; margin: 28px auto; }
 .oc-status:empty { display: none; }
-.oc-users { margin-top: 15px; }
-.oc-user {
+.oc-users, .of-list { margin-top: 15px; }
+.oc-user, .of-row {
   display: grid;
   grid-template-columns: minmax(0,1fr) 110px 60px 75px 146px;
   gap: 12px;
   align-items: center;
-  min-height: 58px;
+  min-height: var(--oc-row);
   padding: 6px 10px;
   border-bottom: 1px solid var(--stroke);
 }
-.oc-user > div > div { min-width: 0; }
+.oc-user > div > div, .of-info > div { min-width: 0; }
 .oc-user > :last-child { justify-content: end; text-align: right; }
 .oc-user .account-face { width: 32px; }
 .oc-columns { background: #1b1b21; color: var(--muted); font-size: 12px; min-height: 35px; }
 .oc-pages { justify-content: end; margin-top: 12px; font-size: 12px; color: var(--muted); }
-#login :is(.oc-user,.oc-pages) button { padding: 6px 8px; background: #ffffff09; border-radius: 6px; font-size: 12px; }
-#login :is(.oc-user,.oc-pages) button:enabled:hover { background: #ffffff14; }
+#login :is(.oc-user,.oc-pages,.of-actions) button { padding: 6px 8px; background: #ffffff09; border-radius: 6px; font-size: 12px; }
+#login :is(.oc-user,.oc-pages,.of-actions) button:enabled:hover { background: #ffffff14; }
 #login .oc-green { color: var(--oc-accent); }
 #login .oc-red { color: #ffa5a0; }
 .oc-mobile { display: none; }
@@ -263,4 +265,56 @@
   #login .oc-side nav button[data-page] { flex: 1 0 22%; }
   #login .oc-side nav [data-page] { height: 30px; padding: 0 3px; font-size: 12px; }
   .oc-room { flex-wrap: wrap; gap: 6px; padding: 8px 0; }
+}
+
+/* Highlights share the owner list's filters, row height and controls. */
+#login .of-tools [data-op=new] { margin-left: auto; padding-inline: 12px; white-space: nowrap; }
+.of-loading .ar-skeleton { width: min(320px, 60%); height: var(--oc-field); margin-bottom: 15px; }
+.of-loading .ar-rows > i::before { width: 80px; height: 45px; }
+.of-row { grid-template-columns: minmax(0,1fr) 76px 82px 68px 146px; }
+.of-row > span + span, .of-state { text-align: right; }
+.of-metrics { display: contents; text-align: right; }
+.of-info, .of-actions { display: flex; align-items: center; min-width: 0; gap: 10px; }
+.of-info b { font-weight: 600; margin-bottom: 3px; }
+.of-cover { flex: none; border-radius: 5px; object-fit: cover; background-color: #22232a; }
+.of-cover.cover-missing { object-fit: contain; padding: 7px; }
+.of-off { color: var(--muted); }
+.of-actions { justify-content: flex-end; gap: 6px; }
+.of-message:not(:empty) { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.of-editor form {
+  margin-top: 15px;
+  padding: 12px;
+  background: #ffffff06;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  display: grid;
+  grid-template-columns: 144px minmax(0, 3fr) minmax(0, 2fr) auto;
+  align-items: end;
+  gap: 8px 12px;
+}
+.of-editor .of-cover { width: 144px; height: 81px; grid-row: span 2; align-self: center; }
+#login .of-editor label { margin: 0; min-width: 0; }
+#login .of-editor :is(input,select) { margin-top: 4px; }
+.of-source { grid-column: 1 / -1; }
+.of-title { grid-column: 2 / -1; }
+#login .of-editor button { height: var(--oc-field); padding-inline: 12px; font-size: 13px; }
+#login .of-editor button[type=submit] { background: var(--oc-accent); color: #0a231e; --spinner-color: #0a231e; }
+#login .of-editor button[type=submit]:hover { background: #94ecd8; }
+@container owner (max-width: 740px) {
+  .of-row { grid-template-columns: minmax(0,1fr) auto; gap: 4px 8px; padding: 7px 0; }
+  .of-info { grid-column: 1 / -1; padding-right: 52px; grid-row: 1; }
+  .of-info b { white-space: normal; overflow-wrap: anywhere; }
+  .of-state { grid-column: 2; grid-row: 1; font-size: 12px; }
+  .of-metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; font-size: 12px; text-align: left; }
+  .of-metrics span { overflow-wrap: anywhere; }
+  .of-loading .ar-rows { --sk-row: 96px; }
+  .of-editor form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .of-editor .of-cover { grid-row: auto; grid-column: 1 / -1; justify-self: center; }
+  .of-title, .of-editor .of-actions { grid-column: 1 / -1; }
+  #login .of-row button { min-height: 32px; }
+}
+@container owner (max-width: 360px) {
+  .of-tools { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  #login .of-tools input { grid-column: 1 / -1; width: 100%; max-width: none; }
+  .of-loading .ar-skeleton { height: calc(2 * var(--oc-field) + 8px); }
 }

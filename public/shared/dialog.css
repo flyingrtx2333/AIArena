@@ -1,0 +1,115 @@
+dialog.ar-decision {
+  --action: #8ed7ff;
+  --action-ink: #0b2440;
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: min(396px, 100vw - 32px);
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  margin: auto;
+  overflow: auto;
+  border: 1px solid #adccff42;
+  border-radius: 21px;
+  color: #f7f9ff;
+  background: linear-gradient(145deg, #243960, #131f39 75%);
+  box-shadow: 0 24px 90px #03091985, inset 0 1px #ffffff12;
+  font: inherit;
+  text-align: start;
+  text-shadow: none;
+  color-scheme: dark;
+}
+dialog.ar-decision[data-tone=danger] {
+  --action: #ff9386;
+  --action-ink: #411a20;
+}
+dialog.ar-decision::backdrop {
+  background: #040b20a6;
+  backdrop-filter: blur(5px);
+}
+.ar-decision-body {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px 13px;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.ar-decision-body > svg {
+  box-sizing: border-box;
+  padding: 8px;
+  width: 40px;
+  height: 40px;
+  color: var(--action);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ar-decision-body h2, .ar-decision-body p {
+  margin: 0;
+  padding: 0;
+  border: none;
+  font: 720 20px/1.35 var(--font, sans-serif);
+  letter-spacing: normal;
+  color: inherit;
+}
+.ar-decision-body p {
+  grid-column: 2;
+  color: #c2d2ef;
+  font-size: 15px;
+  font-weight: 450;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+.ar-decision-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: end;
+  gap: 10px;
+  margin-top: 14px;
+}
+.ar-decision-actions button:not([hidden]) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  box-sizing: border-box;
+  flex: 1;
+  max-width: 50%;
+  min-width: 0;
+  min-height: 44px;
+  height: auto;
+  padding: 9px;
+  margin: 0;
+  border: 1px solid #bcd6ff42;
+  border-radius: 12px;
+  background: #ffffff0b;
+  color: #eff6ff;
+  cursor: pointer;
+  font: 660 15px/1.35 var(--font, sans-serif);
+  letter-spacing: normal;
+  white-space: normal;
+  text-shadow: none;
+  box-shadow: none;
+}
+.ar-decision-actions button[data-accept] {
+  border-color: transparent;
+  background: var(--action);
+  color: var(--action-ink);
+}
+.ar-decision-actions button:hover { filter: brightness(1.12); }
+.ar-decision-actions button:focus-visible { outline: 2px solid #abdcff; outline-offset: 3px; }
+@media (max-width: 410px) {
+  .ar-decision-body { padding: 18px; }
+  .ar-decision-body p { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  dialog.ar-decision[open] { animation: ar-appear .16s ease-out; }
+}
+@keyframes ar-appear {
+  from { opacity: 0; transform: translateY(5px) scale(.985); }
+}
