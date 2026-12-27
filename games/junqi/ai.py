@@ -6,9 +6,14 @@ import time
 import connections
 from games.junqi import engine as g
 from games.junqi import orders
+from games.junqi.banter import (
+    conversation,
+    public_quip,
+    sample_line,
+)
 from games.junqi.briefing import briefing as prompts
 from games.junqi.dialogue import dialogue
-from games.junqi.tactics import Position, distance
+from games.junqi.tactics import Position, distance, home
 from games.tetris.banter import voice
 
 
@@ -20,61 +25,9 @@ def best_move(state):
     return Position(g.command_view(state, state["active"])).best()
 
 
-def quip_cue(view, speak):
-    """Invite a reaction to an already public event, never predict this move's result."""
-    seat = view["active"]
-    log = view["log"]
-    if view["turn"] < 3 or any(
-        e.get("report", {}).get("quip") and (i < 4 or e["seat"] == seat)
-        for i, e in enumerate(log[:8])
-    ):
-        return ""
-    partner = next(s for s in g.team(seat) if s != seat)
-    if any(seat in e["reveal"] for e in log[:4]):
-        if view["players"][partner]["alive"]:
-            return f"你刚亮旗，赶紧跟{speak(partner)}求救"
-        return "你刚亮旗又孤军奋战，装可怜求放过"
-    for e in log[:4]:
-        if not e["enemy"] or seat not in (e["seat"], e["enemy"]):
-            continue
-        attacking = e["seat"] == seat
-        rival = speak(e["enemy"] if attacking else e["seat"])
-        if e["outcome"] == "同归于尽":
-            return f"刚和{rival}同归于尽，调侃这笔买卖"
-        if e["outcome"] == "夺旗":
-            return f"刚夺了{rival}的旗，假装谦虚一下"
-        won = attacking != (e["outcome"] == "失利")
-        if not won:
-            return f"刚输给{rival}一子，嘴硬找借口或求饶"
-        if not attacking:
-            return f"刚挡下{rival}，激他再撞一次"
-        return f"刚赢了{rival}一仗，得意地逗逗对方"
-    if not any(e.get("report", {}).get("quip") for e in log[:6]):
-        if view["turn"] == 3:
-            return "开局跟对手开个玩笑叫阵"
-        if view["players"][partner]["alive"]:
-            return f"跟{speak(partner)}开个玩笑，催他配合"
-        return "你在孤军奋战，跟对手虚张声势"
-    return ""
-
-
-def public_quip(line, speak, log):
-    # Only accept a short, separate speech field. Keep commands, ranks and
-    # positions out of the bubble even if a model ignores the format.
-    if "|" in line or "｜" in line:
-        return ""
-    line = speak(line.strip(' “”"「」'))
-    if (
-        not 2 <= len(line) <= 18
-        or not re.fullmatch(r"[一-鿿a-zA-Z ，。！？、…～~,.!?]+", line)
-        or not re.search(r"[一-鿿]", line)
-        or re.search(r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列", line)
-        or (re.search("[旗雷]", line) and re.search("[左右东西南北]", line))
-        or any(rank in line for rank in g.ARMY if rank != "旗")
-        or any(line == e.get("report", {}).get("quip") for e in log)
-    ):
-        return ""
-    return line
+def quip_cue(view, speak, moment=None):
+    moment = moment or conversation(view, speak)
+    return moment.cue(view) if moment else ""
 
 
 def effort_for(model, opts=None):
@@ -120,20 +73,53 @@ def public_tactic(comment, dst):
     return comment
 
 
-def describe_move(src, dst, note, view, speak):
+def describe_move(src, dst, note, position, speak):
     """A short board description for local moves, never a fabricated model quote."""
-    target = view["board"][dst]
+    target = position.board[dst]
+    move = src, dst
     if not target:
-        if dst in g.CAMPS:
-            return "先进入行营避战。只要留在营内，对手就不能直接进攻。"
+        if move in position.guards or dst in position.watch:
+            return "留在后方接应，要是有人沿铁路偷家，还能拦一手。"
+        if dst in position.gates:
+            if move in position.backup:
+                return "先抢到大本营门前，后面还有一枚能跟上来。"
+            return "已经贴到大本营了。只要守住这个口，下步就能攻进去。"
+        if move in position.routes:
+            arm = g.NAMES[home(position.routes[move])]
+            return (
+                f"先在行营落脚，下一步就能压到{arm}军大本营前。"
+                if dst in g.CAMPS
+                else f"这条线通到{arm}军大本营门口，趁路还没被堵上先抢位。"
+            )
         if dst >= 120:
             return "抢占中央铁路的交叉点，缩短向两翼调兵的距离。"
-        side = g.NAMES[g.SEATS[dst // 30]]
+        owner = home(dst)
+        side = g.NAMES[owner]
         if dst in g.HQ:
             return f"进入{side}方大本营。落子后不能再移动。"
+        if dst in g.CAMPS:
+            if src in position.danger:
+                return "刚才那格有人盯着，先钻进行营躲一手。"
+            if owner not in position.friends:
+                return f"借{side}军的行营站稳脚跟，等机会再往里走。"
+            return "先进入行营避战，留着这枚棋子接应。"
+        if src in g.CAMPS and g.RAIL[dst]:
+            if owner == position.seat:
+                return "从自家行营出来，守着铁路，方便往两头调兵。"
+            if owner not in position.friends:
+                return f"离开行营抢占{side}军的铁路，得提防对手反扑。"
+            return f"从行营出来，重新接上{side}军这条铁路。"
+        if owner == position.seat:
+            if home(src) != owner:
+                return "先撤回本阵，补上防线的空当。"
+            if g.RAIL[dst] and dst % 30 < 5:
+                return "沿自家前线换个路口，看看哪边先露出空当。"
+            return "在本阵调一下位置，给后面的棋子腾路。"
+        if owner in position.friends:
+            return f"调到{side}军阵地，和队友互相接应。"
         if distance(src, dst) > 2:
-            return f"沿铁路直接调往{side}方阵地，抢在对手封路前推进。"
-        return f"向{side}方阵地推进一步，寻找靠近敌方大本营的路线。"
+            return f"沿铁路直奔{side}军阵地，抢在对手封路前推进。"
+        return f"在{side}军阵地挪一步，找通往大本营的缺口。"
 
     enemy = speak(target[0])
     if note == "争夺军旗":
@@ -144,13 +130,19 @@ def describe_move(src, dst, note, view, speak):
         return f"{enemy}已经逼近后方，先拦住这枚棋子，保护大本营。"
     if note == "救援队友":
         return f"{enemy}正在威胁队友的军旗，赶紧拦截。"
+    if note == "接力抢回旗口":
+        return f"{enemy}刚反吃的子能动，肯定不是雷。趁现在抢回大本营门口。"
+    if move in position.backup and position.board[src][1:] != "炸弹":
+        return f"先碰一下{enemy}的后排，就算被反吃，后面还有子能接上。"
+    if note == "大子冒险探雷":
+        return f"尝试打通{enemy}的后排，这枚暗子没动过，可能有雷。"
     if note == "截击强子":
         return f"{enemy}的这枚棋子刚赢过交锋。争取兑掉它，阻止它继续推进。"
     if note in ("工兵排雷", "突破后防"):
         return f"试着打开{enemy}后排的缺口。这两排能布雷，贸然冲锋有风险。"
     if dst >= 120:
         return f"抢攻{enemy}占据的中央路口，避免它沿铁路转向另一侧。"
-    if src // 30 == dst // 30 == g.SEATS.index(view["active"]):
+    if src // 30 == dst // 30 == g.SEATS.index(position.seat):
         return f"迎击闯入本阵的{enemy}，先阻止它向后排渗透。"
     if distance(src, dst) > 2:
         return f"沿铁路突袭{enemy}，试探这枚暗子的实力。若失手，原来的路口会空出来。"
@@ -205,6 +197,7 @@ def decide_turn(
     usage = {}
     comment = ""
     quip = ""
+    moment = conversation(view, speak, position) if banter and not correction else None
     effort = "local" if model == "local" else "auto"
     if model != "local" and not row["forced"]:
         platform, name = model.split("|", 1)
@@ -225,9 +218,7 @@ def decide_turn(
             budget, opts = request_settings(
                 opts, critical=critical, correction=correction, model=model
             )
-            cue = quip_cue(view, speak) if banter else ""
-            if cue:
-                cue = f"{voice(model)}。{cue}"
+            cue = f"{voice(model)}。{quip_cue(view, speak, moment)}" if moment else ""
 
             def preview(text):
                 # Owner-only streams may contain provider commentary. Withhold
@@ -266,8 +257,14 @@ def decide_turn(
             comment = public_tactic(comment, dst)
             if plan:
                 row["plan"] = plan
-            if cue and line:
-                quip = public_quip(line, speak, view["log"])
+            if moment and line:
+                quip = public_quip(
+                    line,
+                    speak,
+                    view["log"],
+                    guesses=moment.guesses,
+                    earlier=view.get("quips", ()),
+                )
         except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
             usage = getattr(exc, "usage", None) or usage
             row.setdefault("failure_kind", failure_kind(exc))
@@ -277,7 +274,9 @@ def decide_turn(
         row["response"] = str(
             next(i for i, move in enumerate(menu.values(), 1) if move[:2] == (src, dst))
         )
-    summary = speak(comment) or describe_move(src, dst, note, view, speak)
+    if model == "local" and moment:
+        quip = sample_line(moment, view)
+    summary = speak(comment) or describe_move(src, dst, note, position, speak)
     row.update(
         action=[src, dst],
         thought=usage.get("_thought") or summary,
@@ -291,8 +290,12 @@ def decide_turn(
         },
         seconds=round(time.monotonic() - start, 3),
     )
-    if quip:
+    if quip and moment:
         row["broadcast"]["quip"] = quip
+        if moment.target:
+            row["broadcast"]["to"] = moment.target
+        if moment.reply_to:
+            row["broadcast"]["reply_to"] = moment.reply_to
     if on_done:
         on_done(seat, dict(row, thought=summary))
     return {seat: row}

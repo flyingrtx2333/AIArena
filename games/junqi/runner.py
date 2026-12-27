@@ -148,6 +148,9 @@ class JunqiManager(ArcadeManager):
         move, report, plan = actions[seat]
         nxt, events = engine.step(state, {seat: move})
         engine.remember(nxt, seat, plan)
+        if report.get("quip"):
+            # Deduplication across the rolling 16-move log, never added to model input.
+            nxt["_quips"] = [*state.get("_quips", [])[-31:], report["quip"]]
         nxt["players"][seat]["report"] = report
         nxt["log"][0]["report"] = report
         return nxt, events

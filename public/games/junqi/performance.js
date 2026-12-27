@@ -34,7 +34,7 @@ export function junqiCue(state, seat, start, positions = corners) {
     cue.celebrate = event.outcome === '夺旗'
     cue.power = 0.85
   } else if (defending) cue.effect = 'block'
-  const target = moving ? event.enemy : event.seat
+  const target = moving ? event.report?.to || event.enemy : event.seat
   if (target) {
     const [x, y] = positions[seat]
     const [tx, ty] = positions[target]

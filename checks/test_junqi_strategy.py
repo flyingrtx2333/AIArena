@@ -9,6 +9,7 @@ from unittest.mock import patch
 import connections
 from games.junqi import ai, deployment, orders, room
 from games.junqi import engine as g
+from games.junqi.banter import conversation
 from games.junqi.dialogue import dialogue
 from games.junqi.formations import OPENINGS, mirror
 from games.junqi.tactics import Position, possible
@@ -292,6 +293,120 @@ class Strategy(unittest.TestCase):
         self.assertNotIn("军长", row["broadcast"]["text"])
         self.assertEqual(row["plan"], "预备反击")
         self.assertNotIn("mines", deployment._intent('{"mines":"首排三雷"}'))
+
+    def test_mines_reinforcements_and_recapture(self):
+        state = scenario({50: "A工兵", 51: "B地雷", 46: "A司令", 53: "B排长"})
+        state["players"]["B"]["revealed"] = True
+        pos = Position(g.command_view(state, "A"))
+        self.assertEqual(pos.backup[50, 51], (46,))
+        self.assertGreater(pos.scores[50, 51], pos.scores[46, 51])
+        self.assertEqual(pos.best(), (50, 55))  # An open flank beats both risks.
+        self.assertIn("47接力", str(briefing(state)["参谋建议[编号,棋子,意图]"]))
+        cleared, _ = g.step(state, {"A": (50, 51)})
+        retaken, _ = g.step(cleared, {"B": (53, 51)})
+        retaken["active"] = "A"
+        pos = Position(g.command_view(retaken, "A"))
+        self.assertNotIn("地雷", pos.enemy[51])
+        self.assertEqual(pos.best(), (46, 51))
+        self.assertEqual(pos.notes[pos.best()], "接力抢回旗口")
+        self.assertIn("接力抢回旗口", str(briefing(retaken)))
+
+    def test_advice_uses_real_second_moves_and_front_row_history(self):
+        state = scenario({52: "A司令", 57: "B地雷", 30: ""})
+        state["players"]["B"]["revealed"] = True
+        pos = Position(g.command_view(state, "A"))
+        self.assertEqual(pos.routes[52, 46], 51)
+        self.assertNotEqual(pos.best(), (52, 57))
+        for (src, dst), gate in pos.routes.items():
+            shadow = pos.board.copy()
+            shadow[dst], shadow[src] = shadow[src], ""
+            self.assertIn(gate, g.destinations(shadow, dst))
+            self.assertIn(gate, g.ROAD[56])
+        state = scenario({34: "B师长"})
+        state["active"] = "B"
+        moved, _ = g.step(state, {"B": (34, 39)})
+        self.assertNotIn("炸弹", possible(g.command_view(moved, "A"), 39))
+
+    def test_rank_question_and_targeted_reply_use_the_same_call_as_the_move(self):
+        state = scenario({34: "B军长", 0: "A师长", 1: "A排长", 2: "A团长"})
+        state, _ = g.step(state, {"A": (0, 34)})
+        for seat, move in zip("BCD", [(34, 39), (60, 66), (90, 96)]):
+            state, _ = g.step(state, {seat: move})
+        models = {**MODELS, "B": "gemini|models/gemini-3.5-flash-lite"}
+        reply = '{"move":1,"speech":"40？39？","plan":"绝密棋路"}'
+        with patch("connections.chat", return_value=(reply, {})) as chat:
+            row = ai.decide_turn(state, {"models": models}, banter=True)["A"]
+            chat.assert_called_once()
+            self.assertIn("40？39？", chat.call_args.kwargs["messages"][1]["content"])
+        report = row["broadcast"]
+        self.assertEqual((report["quip"], report["to"]), ("40？39？", "B"))
+        state, events = g.step(state, {"A": row["action"]})
+        events[0]["report"] = report
+        g.remember(state, "A", row["plan"])
+        view = g.command_view(dict(state, active="C"), "C")
+        self.assertIsNone(conversation(view, dialogue(models)))
+        with patch(
+            "connections.chat",
+            return_value=('{"move":1,"speech":"你再送一个试试？"}', {}),
+        ) as chat:
+            answer = ai.decide_turn(state, {"models": models}, banter=True)["B"]
+            chat.assert_called_once()
+            messages = chat.call_args.kwargs["messages"]
+            self.assertIn("40？39？", messages[1]["content"])
+            self.assertNotIn("绝密棋路", str(messages))
+        other = answer["broadcast"]
+        self.assertEqual(other["reply_to"], report["turn"])
+        self.assertEqual(other["to"], "A")
+        self.assertEqual(other["quip"], "你再送一个试试？")
+        state, events = g.step(state, {"B": answer["action"]})
+        events[0]["report"] = other
+        view = g.command_view(dict(state, active="A"), "A")
+        self.assertIsNone(conversation(view, dialogue(models)))
+
+    def test_only_contextual_rank_guesses_can_contain_digits(self):
+        speak = dialogue(MODELS)
+        self.assertFalse(ai.public_quip("40？39？", speak, []))
+        for bad in (
+            "我的是40？",
+            "40！",
+            "39号？",
+            "40？38？",
+            "我在39",
+            "39，40？",
+            "旗在四十",
+            "司令？",
+        ):
+            with self.subTest(bad=bad):
+                self.assertFalse(ai.public_quip(bad, speak, [], guesses=("40", "39")))
+        self.assertFalse(
+            ai.public_quip("你再猜猜看！", speak, [], earlier=["你再猜猜看？"])
+        )
+        self.assertEqual(
+            ai.public_quip("40?39?", speak, [], guesses=("40", "39")), "40?39?"
+        )
+
+    def test_local_quips_are_public_only_and_do_not_change_moves(self):
+        state = g.create(6)
+        config = {"models": dict.fromkeys(g.SEATS, "local")}
+        with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
+            from games.junqi.runner import JunqiManager
+
+            manager = JunqiManager()
+        self.addCleanup(manager.db.close)
+        pairs = 0
+        with patch("connections.chat", side_effect=AssertionError):
+            for _ in range(36):
+                s = state["active"]
+                row = manager.decide_turn(state, config)[s]
+                move, report, _ = row["action"]
+                self.assertEqual(tuple(move), ai.best_move(state))
+                if "quip" in report:
+                    self.assertNotIn(report["quip"], state.get("_quips", ()))
+                    pairs += int("reply_to" in report)
+                state, _ = manager.simulate(state, {s: row["action"]})
+        self.assertGreater(pairs, 0)
+        self.assertTrue(state["_quips"])
+        self.assertNotIn("_quips", g.public_state(state))
 
     def test_only_engineer_turns_identify_engineer(self):
         for dst, known in ((124, True), (54, False)):

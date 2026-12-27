@@ -34,7 +34,12 @@ def possible(view, i):
         ranks.remove("司令")
     # Games saved before the tracking ledger was added may be mid-game.
     complete = not view["turn"] or bool(view.get("tracked_from_start"))
-    frontline = complete and home(i) == owner and i % 30 < 5 and not record.get("moved")
+    origin = record.get("origin", i)
+    frontline = complete and home(origin) == owner and origin % 30 < 5
+    # A defending engineer loses to every mobile rank except another engineer,
+    # which would remove both. An engineer may win as the attacker by clearing a mine.
+    if record.get("wins") and not record.get("moved") and "工兵" in ranks:
+        ranks.remove("工兵")
     if not record.get("wins") and not frontline:
         ranks.append("炸弹")
     if home(i) == owner and not record.get("moved"):
@@ -58,18 +63,17 @@ def possible(view, i):
 
 
 @lru_cache(maxsize=2048)
-def combat(rank, candidates):
-    # Weight plausible identities by initial inventory, not by a hidden board.
-    total = sum(g.ARMY[r] for r in candidates)
-    if not total:
-        return 0, 0
-    gain = success = 0
+def combat(rank, candidates, gate=False):
+    # Three mines share only nine legal slots after reserving a flag.
+    # More conservative near HQ. These are priors, never hard exclusions.
+    total = gain = success = 0
     for enemy in candidates:
         outcome = g.duel(rank, enemy)
-        n = g.ARMY[enemy]
+        n = (15 if gate else 8) if enemy == "地雷" else g.ARMY[enemy]
+        total += n
         gain += n * (VALUE[enemy] * (outcome >= 0) - VALUE[rank] * (outcome <= 0))
         success += n * (outcome >= 0)
-    return gain / total, success / total
+    return (gain / total, success / total) if total else (0, 0)
 
 
 class Position:
@@ -143,6 +147,19 @@ class Position:
         self.legal = g.moves(view)
         self.gate = self.flag - 5
         self.raiders = self.uncovered_rail(board)
+        self.watch = g.CAMPS.intersection(g.ROAD[self.gate])
+        self.sentries = {i for i in self.watch if board[i].startswith(seat)}
+        self.gates = {j for i in self.targets for j in g.ROAD[i]}
+        self.routes = {}
+        self.backup = {}
+        self.retake = set()
+        for e in view["log"][:4]:
+            if e["seat"] == seat:
+                break
+            if e["enemy"] and e["enemy"] in self.friends and e["outcome"] == "攻克":
+                dst = e["path"][-1]
+                if dst in self.gates and board[dst].startswith(e["seat"]):
+                    self.retake.add(dst)
         self.guards = set()
         self.opens_rail = set()
         self.notes = {}
@@ -179,19 +196,21 @@ class Position:
                 return ()
         return raiders
 
-    def replies(self, src, dst):
+    def replies(self, src, dst, vacated=None):
         """Reverse the attack after vacating src, including newly open rail lines."""
         if dst in g.CAMPS or dst in g.HQ:
             return ()
         candidates = set(g.ROAD[dst])
         for ray in g.RAYS[dst]:
             for i in ray:
-                if self.board[i] and i != src:
+                if self.board[i] and i != src and i != vacated:
                     candidates.add(i)
                     break
         if self.scouts and g.RAIL[dst]:
             shadow = self.board.copy()
             shadow[src], shadow[dst] = "", self.seat + "工兵"
+            if vacated is not None:
+                shadow[vacated] = ""
             candidates.update(self.scouts.intersection(g.destinations(shadow, dst)))
         return tuple(
             sorted(
@@ -199,9 +218,61 @@ class Position:
                 for i in candidates
                 if i in self.enemy
                 and i != dst
+                and i != src
+                and i != vacated
                 and i not in g.HQ
                 and self.enemy[i] != ("地雷",)
             )
+        )
+
+    def approach(self, src, dst, rank):
+        """Find an actual second move to a flag entrance on the projected board."""
+        if not self.gates or src in self.gates or dst in self.gates:
+            return 0
+        if (
+            rank != "工兵"
+            and not g.RAIL[dst]
+            and not self.gates.intersection(g.ROAD[dst])
+        ):
+            return 0
+        shadow = self.board.copy()
+        shadow[src], shadow[dst] = "", shadow[src]
+        value = 0
+        for gate in sorted(self.gates.intersection(g.destinations(shadow, dst))):
+            ranks = self.enemy.get(gate, ())
+            if not ranks:
+                weight = 30
+            elif "地雷" in ranks:
+                if rank == "工兵":
+                    weight = 32
+                elif (
+                    rank in ("师长", "军长", "司令")
+                    or ranks == ("地雷",)
+                    and rank != "炸弹"
+                ):
+                    continue
+                else:
+                    weight = 14
+            elif rank == "工兵":
+                continue
+            else:
+                weight = 24
+            if self.replies(dst, gate, src):
+                weight *= 0.25
+            if weight > value:
+                self.routes[src, dst] = gate
+                value = weight
+        return value
+
+    def backup_at(self, src, dst, counters):
+        """Can a second piece hit back if an enemy retakes this entrance?"""
+        shadow = self.board.copy()
+        shadow[src] = ""
+        shadow[dst] = self.board[counters[0]][0] + "?"
+        return tuple(
+            i
+            for i, piece in enumerate(shadow)
+            if piece.startswith(self.seat) and dst in g.destinations(shadow, i)
         )
 
     def evaluate(self, src, dst):
@@ -245,29 +316,44 @@ class Position:
         advance = distance(src, goal) - dist
         score = min(5, advance) * 2.6 - 1.35 * dist
         note = "逼近大本营"
-        doorway = any(dst in g.ROAD[i] for i in self.targets)
+        doorway = dst in self.gates
         if doorway:
             score += 60 if not counters else 33
             note = "威胁本部"
+            if counters:
+                backup = self.backup_at(src, dst, counters)
+                if backup:
+                    self.backup[src, dst] = backup
+                    score += 15
         if target:
             candidates = self.enemy[dst]
-            gain, success = combat(rank, candidates)
+            gain, success = combat(rank, candidates, doorway)
             score += gain * 3 + success * 16 + 4
             if self.enemy[dst] == ("工兵",) and success == 1 and rank != "炸弹":
                 score += 18
-            if doorway and success < 0.4:
-                score -= 23
+            if doorway and (rank == "炸弹" or success < 0.35):
+                score -= 26
             if rank != "炸弹" and success > 0.8 and not counters:
                 score += 12
             note = "试探敌阵"
+            if dst in self.retake and success >= 0.8 and rank != "炸弹":
+                score += 35
+                note = "接力抢回旗口"
             if "地雷" in candidates:
                 if rank == "工兵":
-                    score += 44 if doorway or len(candidates) == 1 else 5
+                    # Keep scouts for a real breach. Blindly probing a guarded
+                    # siding can strand the whole army behind intact mines.
+                    score += 28 if doorway or len(candidates) == 1 else -28
+                    if counters:
+                        score -= 30
                     note = "工兵排雷"
-                elif rank in ("军长", "司令"):
-                    score -= 34
+                elif rank in ("师长", "军长", "司令"):
+                    score -= 22
+                    note = "大子冒险探雷"
+                elif doorway and rank != "炸弹":
+                    score += 18
             record = self.view.get("tracks", {}).get(dst, {})
-            if record.get("wins") and rank == "炸弹":
+            if record.get("wins") and rank == "炸弹" and "地雷" not in candidates:
                 score += 42
                 note = "截击强子"
             if candidates and success == 0:
@@ -283,7 +369,7 @@ class Position:
                 score -= 18
             if counters and rank != "炸弹":
                 # Discount an exchange when the surviving attacker can be taken.
-                score -= VALUE[rank] * success * (0.65 if len(counters) > 1 else 0.4)
+                score -= VALUE[rank] * success * (0.9 if len(counters) > 1 else 0.55)
             if rank == "工兵" and "地雷" not in candidates and success < 0.5:
                 score -= 24
         else:
@@ -336,6 +422,16 @@ class Position:
                 score += 12
             if src in g.CAMPS and dst in g.CAMPS and not doorway and advance <= 0:
                 score -= 6
+        if (
+            not counters
+            and not repeated
+            and (not target or any(g.duel(rank, r) > 0 for r in self.enemy[dst]))
+        ):
+            score += self.approach(src, dst, rank)
+        if not self.sentries and dst in self.watch:
+            score += 18 if self.board[self.gate] else 28
+        elif src in self.sentries and len(self.sentries) == 1 and dst != self.gate:
+            score -= 20
         return score, note
 
     def best(self):

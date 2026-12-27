@@ -143,6 +143,10 @@ export function createCast(root, onPick) {
     const facing = Object.fromEntries(people.map(({ s, corner }) => [s, positions[corner || s]]))
     // Hold through the following move so fast playback still leaves time to read.
     const spoken = !human && !setup && st.log.slice(0, 2).find((e) => e.report?.quip)
+    // Restore the original bubble beside its answer, even across other armies' turns.
+    const question = spoken?.report?.reply_to && st.log.find(
+      (e) => e.turn === spoken.report.reply_to && e.seat === spoken.report.to && e.report?.to === spoken.seat,
+    )
     const seats = people.map(({ s, id, editable }, i) => {
       const el = root.children[i],
         p = st.players[s]
@@ -180,7 +184,7 @@ export function createCast(root, onPick) {
       badge.textContent = !p.alive ? '出局' : p.revealed ? '亮旗' : p.flags ? '夺旗 ×' + p.flags : ''
       badge.hidden = !badge.textContent
       const bubble = el.querySelector('.quip')
-      const line = spoken?.seat === s ? spoken.report.quip : ''
+      const line = spoken?.seat === s ? spoken.report.quip : question?.seat === s ? question.report.quip : ''
       if (bubble.textContent !== line) bubble.textContent = line
       bubble.hidden = !line
       return {

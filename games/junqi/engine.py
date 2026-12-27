@@ -217,7 +217,16 @@ def public_state(state):
     return {
         k: v
         for k, v in state.items()
-        if k not in ("_tracks", "_plans", "_campaign", "_orders", "pending", "seed")
+        if k
+        not in (
+            "_tracks",
+            "_plans",
+            "_campaign",
+            "_orders",
+            "_quips",
+            "pending",
+            "seed",
+        )
     }
 
 
@@ -244,6 +253,7 @@ def command_view(state, seat):
     observed = view(state, seat)
     observed["plan"] = state.get("_plans", {}).get(seat, "")
     observed["orders"] = state.get("_orders", {}).get(seat, [])
+    observed["quips"] = state.get("_quips", [])
     observed["campaign"] = state.get("_campaign", {})
     # Old saves can lack part of the move history. An apparently stationary
     # piece on their front row could have arrived there after deployment.
