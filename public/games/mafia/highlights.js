@@ -18,7 +18,7 @@ export function visibleLines(v, secrets) {
 export function reason(row) {
   // Saved notes are part of the decision log, including in older replays.
   if (!row) return ''
-  if (['speech','farewell'].includes(row.type)) return row.text
+  if (['speech','farewell','whisper'].includes(row.type)) return row.text
   const text = row.weight ? row.text.replace(/ · 1\.5 票$/,'') : row.text
   const index = text.indexOf('（')
   if (row.type !== 'wolf_chat' && index !== -1 && text.endsWith('）')) return text.slice(index+1,-1)
@@ -36,15 +36,21 @@ function evidence(rows, seat, target, names) {
 }
 
 const topics = {
-  seer:'预言家查验', wolf:'狼队决策', poison:'女巫用毒', heal:'女巫救人', hunter:'猎人开枪',
+  whisper:'狼队密议', seer:'预言家查验', wolf:'狼队决策', poison:'女巫用毒', heal:'女巫救人', hunter:'猎人开枪',
   hold:'女巫留药', vote:'放逐投票', election_vote:'警长竞选', speech:'发言', farewell:'遗言', badge:'警徽移交',
 }
-const decisions = ['wolf_chat','seer','witch','hunter','vote','election_vote','speech','farewell','badge','fool']
+const decisions = ['whisper','wolf_chat','seer','witch','hunter','vote','election_vote','speech','farewell','badge','fool']
 export const decisionsFor = (rows,seat) => rows.filter(r => r.seat === seat && decisions.includes(r.type))
 
 function actionShot(v, rows) {
   const { action:a, match:{names} } = v
   if (!a.hit || !topics[a.kind]) return
+  if (a.kind === 'whisper') {
+    const row = a.person
+    if (!row || !rows.includes(row)) return
+    return {seat:row.seat,kind:'whisper',topic:'狼队密议',title:'本轮行动讨论',
+      quote:row.text,source:'密议原话',day:row.day,night:true}
+  }
   if (a.individual || a.proposal) {
     if (!rows.includes(a.person)) return
     const shot = manualShot(v,rows,a.person.seat,a.person)
@@ -56,9 +62,9 @@ function actionShot(v, rows) {
   if (a.kind === 'hold') {
     const seat = a.sources[0]
     const quote = reason(resolved.find(r => r.type === 'witch' && r.seat === seat && !r.target))
-    if (!quote) return
+    if (!quote && !v.state.review) return
     const stock = [a.potions.heal && '解药',a.potions.poison && '毒药'].filter(Boolean)
-    return {seat,kind:'hold',topic:'女巫行动',title:'保留药水',quote,source:'决策理由',fact:['剩余',stock.join('、')]}
+    return {seat,kind:'hold',topic:'女巫行动',title:'保留药水',quote:quote || '本局未记录留药理由',source:quote ? '决策理由' : '记录缺失',fact:['剩余',stock.join('、')]}
   }
   if (a.kind === 'vote') {
     if (!target) return
@@ -80,7 +86,19 @@ function actionShot(v, rows) {
   const title = {seer:'查验 ' + to, wolf:'袭击 ' + to, heal:a.self ? '双药自救' : '救下 ' + to,
     poison:'毒杀 ' + to, hunter:'带走 ' + to}[a.kind]
   const verdict = a.kind === 'seer' ? (a.team === 'wolf' ? '狼人' : '好人') : ''
-  const shot = {seat,kind:a.kind,topic:topics[a.kind],title,verdict,quote:reason(row),source:'决策理由'}
+  const quote = reason(row)
+  const shot = {seat,kind:a.kind,topic:topics[a.kind],title,verdict,quote,source:'决策理由'}
+  if (v.state.review && !quote) {
+    const discussion = a.kind === 'wolf' && resolved.filter(r => r.type === 'whisper' && r.turn === row?.turn)
+    const own = discussion && discussion.findLast(r => r.seat === seat)
+    if (own) {
+      shot.quote = own.text
+      shot.source = names[seat] + ' · 密议原话'
+    } else {
+      shot.quote = '本局未记录该行动理由'
+      shot.source = '记录缺失'
+    }
+  }
   if (a.kind === 'heal' || a.kind === 'poison') {
     const stock = v.state.witch_potions
     const left = a.kind === 'heal' ? stock?.poison && '毒药' : stock?.heal && '解药'
@@ -91,6 +109,11 @@ function actionShot(v, rows) {
     if (suggestions.length) shot.fact = ['队友提议',suggestions.map(r => names[r.seat] + ' → ' + names[r.target]).join('、')]
   } else {
     shot.fact = evidence(prior,seat,target,names)
+  }
+  if (v.state.review && a.kind === 'wolf') {
+    const peer = resolved.findLast(r => r.type === 'whisper' && r.turn === row?.turn
+      && r.seat !== seat && r.text.includes('刀'))
+    if (peer) shot.fact = [names[peer.seat] + ' · 密议原话', peer.text]
   }
   return shot
 }
@@ -134,15 +157,17 @@ function manualShot(v,rows,seat,row) {
   if (!row) return {seat,kind:'seat',topic:'选手视角',title:waiting ? '思考中…' : p.alive ? '等待行动' : '已出局',
     fact:[p.alive ? '场上存活' : '出局原因',p.alive ? state.seats.filter(s=>state.players[s].alive).length+' 人' : p.death_cause]}
   const to = names[row.target]
-  const label = row.type === 'wolf_chat' ? '狼队密议' : row.type === 'witch' ? '女巫行动' : row.type === 'fool' ? '放逐投票' : topics[row.type]
-  const title = row.type === 'speech' ? to ? '质疑 ' + to : '议会发言'
+  const label = ['whisper','wolf_chat'].includes(row.type) ? '狼队密议' : row.type === 'witch' ? '女巫行动' : row.type === 'fool' ? '放逐投票' : topics[row.type]
+  const title = row.type === 'whisper' ? '本轮行动讨论' : row.type === 'speech' ? to ? '质疑 ' + to : '议会发言'
     : row.type === 'farewell' ? '出局遗言'
     : row.type === 'fool' ? '愚者翻牌'
     : row.type === 'badge' ? to ? '传徽给' + to : '警徽作废'
     : row.text.split(/[（：]/)[0]
   const fact = evidence(rows.slice(0,rows.lastIndexOf(row)),seat,row.target,names)
-  return {seat,kind:'seat',topic:label, title,quote:reason(row),
-    source:row.type === 'speech' ? '发言原话' : row.type === 'farewell' ? '遗言' : '决策理由',fact,
+  const quote = reason(row)
+  const missing = v.state.review && !quote && ['wolf_chat','witch','seer','hunter','vote','election_vote'].includes(row.type)
+  return {seat,kind:'seat',topic:label, title,quote:missing ? '本局未记录该行动理由' : quote,
+    source:missing ? '记录缺失' : row.type === 'whisper' ? '密议原话' : row.type === 'speech' ? '发言原话' : row.type === 'farewell' ? '遗言' : '决策理由',fact,
     day:row.day, night:row.phase === 'night'}
 }
 

@@ -254,6 +254,21 @@ class PlayersTest(unittest.TestCase):
         self.assertIn('"投向":{"A":"B","B":"A"',prompt)
         self.assertNotIn("遗言来自A",prompt)
 
+    def test_night_decision_note_is_requested_and_persisted_even_for_pass(self):
+        st = game(phase="night")
+        witch = next(s for s in st["seats"] if st["players"][s]["role"] == "witch")
+        target = next(s for s in st["seats"] if s != witch and st["players"][s]["team"] == "good")
+        for seat in st["seats"]:
+            if st["players"][seat]["role"] in ("wolf","seer","witch"):
+                prompt = player.prompt(st, seat, "night", {"wolf_target":target})
+                self.assertIn("顶层note必填一句简短游戏决策依据",prompt)
+        action = accept(st, (witch, "night", {"wolf_target":target}),
+                        {"action":"pass","note":"保留解药，等待更多公开信息"})
+        nxt,_ = engine.step_night(st,{witch:action})
+        record = next(r for r in nxt["log"] if r["type"]=="witch" and r["seat"]==witch)
+        self.assertIn("保留解药，等待更多公开信息",record["text"])
+        self.assertTrue(record["secret"])
+
     def test_no_phantom_night_choices(self):
         st = game(phase="night")
         nxt,events = engine.step_night(st,{})

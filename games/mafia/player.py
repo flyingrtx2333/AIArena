@@ -282,23 +282,27 @@ def prompt(state, seat, phase, extra, models=None):
                      f"本轮为第{extra['round']}轮，共至多3轮，末位{extra['captain']}。")
     elif phase == "day_vote":
         lines.append(("选警长" if state.get("election") else "放逐") + "。密票target从"
-                     + "".join(e.vote_targets(state, seat)) + "中选一个或abstain。reason可选公开理由，farewell可选出局遗言。")
+                     + "".join(e.vote_targets(state, seat)) + "中选一个或abstain。reason填一句简短公开投票理由，farewell可选出局遗言。")
     elif phase == "signup":
         lines.append("是否上警，run填布尔值。")
     elif phase == "badge":
         lines.append("警徽移交target选" + "".join(e.eligible_seats(state)) + "之一或pass撕徽。")
     elif phase == "hunter_shot":
-        lines.append("你已出局。开枪target选" + "".join(alive) + "之一或pass，note可填公开理由。")
+        lines.append("你已出局。开枪target选" + "".join(alive) + "之一或pass，note填一句游戏行动理由（最多60字，不写完整推理过程）。")
     elif phase == "night" and role == "witch":
         opts = ["pass"]
         if e.can_heal(state, seat, extra.get("wolf_target")):
             opts.append("save")
         if state["witch_potions"]["poison"]:
             opts.append("poison")
-        lines.append("用药action选" + "/".join(opts) + "，毒人填target，其余不填。")
+        lines.append("用药action选" + "/".join(opts) + "，毒人填target，其余不填。"
+                     "顶层note必填一句简短游戏决策依据（最多60字），包括为什么救、毒或本轮留药；"
+                     "用当时已知信息，不写完整推理过程。赛后允许回看。")
     elif phase == "night":
         targets = e.alive_seats(state, team="good") if role == "wolf" else e.seer_targets(state, seat)
-        lines.append(("决定狼刀" if role == "wolf" else "查验") + "，target从" + "".join(targets) + "中选一。")
+        lines.append(("决定狼刀" if role == "wolf" else "查验") + "，target从" + "".join(targets) + "中选一。"
+                     "顶层note必填一句简短游戏决策依据（最多60字），明确为何选该目标；"
+                     "只写当时已知的游戏信息，不写完整推理过程。赛后允许回看。")
     if phase in ("listen", "day_speech"):
         if models and seat in models:
             lines.append(_delivery_context(state, seat, phase, reaction_styles(models)[seat]))

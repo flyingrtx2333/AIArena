@@ -7,6 +7,7 @@ import { winReason, winRules } from './lobby.js'
 import { icon } from './icons.js'
 import { voteTotal } from './actions.js'
 import { findings } from './recap.js'
+import { reason } from './highlights.js'
 
 const byId = id => document.getElementById(id)
 
@@ -104,6 +105,20 @@ function timeline({ state, match, people, recorded }, rounds) {
     }
     if (r.shot) details.push('猎人带走 ' + name(r.shot))
     if (r.badge) details.push(esc(r.badge))
+    // Completed participant review only: original in-game statements and
+    // action notes, with an explicit missing marker instead of invented intent.
+    const decisions = state.review && r.night ? state.log.filter(row => row.turn === r.turn
+      && ['whisper','wolf_chat','witch','seer'].includes(row.type)) : []
+    const rationale = decisions.length ? '<details class="report-rationale"'+(r.day === 1 ? ' open' : '')+
+      '><summary>夜间决策依据</summary>'+decisions.map(row => {
+        const label = row.type === 'whisper' ? '狼队密议' : row.type === 'witch' ? '女巫用药' :
+          row.type === 'seer' ? '预言家查验' : '狼刀决策'
+        const quote = reason(row)
+        const key = [row.turn,row.type,row.seat,...(row.type === 'whisper' ? [row.round] : [])].join('/')
+        return '<article><button class="report-decision-jump" data-watch="'+row.turn+'" data-moment="'+esc(key)+'">回看</button><small>'+name(row.seat)+' · '+label+'</small>'+
+          (row.type === 'whisper' ? '' : '<b>'+esc(row.text.split(/[（：]/)[0])+'</b>')+
+          '<p>'+esc(quote || '本局未记录该行动理由')+'</p></article>'
+      }).join('')+'</details>' : ''
     const ballot = [...r.votes].sort((a,b) => total(b[1])-total(a[1])).map(([to,from]) =>
       `<div><b>${to === 'abstain' ? '弃票' : name(to)}</b><span>${from.map(s => name(s) + (s===r.sheriff ? ' ×1.5' : '')).join('、')}</span><strong>${total(from)} 票</strong></div>`
     ).join('')
@@ -111,7 +126,7 @@ function timeline({ state, match, people, recorded }, rounds) {
       ${icon(r.election ? 'crown' : r.night ? 'moon' : 'sun')}
       <div><small>${when}</small><b>${result}</b>
       ${details.length ? '<p>'+details.join('　')+'</p>' : ''}
-      ${ballot ? '<details><summary>查看票型</summary>'+ballot+'</details>' : ''}</div>
+      ${rationale}${ballot ? '<details><summary>查看票型</summary>'+ballot+'</details>' : ''}</div>
       ${people && !recorded ? '' : `<button data-watch="${r.turn}" aria-label="回看${when}">${icon('play')}回看</button>`}
     </article>`
   }).join('')

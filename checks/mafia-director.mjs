@@ -419,3 +419,25 @@ test('completed room review toggles AI secret events without changing the ordina
     last_night:{killed:['C'],wolf_target:null}}
   assert.equal(sequence(before,after,true).some(step=>step.kind==='wolf'),false)
 })
+
+test('participant review shows actual team deliberation and explicitly missing witch rationale',()=>{
+  const whisper = {type:'whisper',seat:'B',turn:4,day:2,phase:'night',round:1,secret:true,text:'先刀可能带节奏的知微'}
+  const final = {type:'wolf_chat',seat:'C',turn:4,day:2,phase:'night',secret:true,target:'A',text:'决定刀知微'}
+  const pass = {type:'witch',seat:'A',turn:4,day:2,phase:'night',secret:true,target:'',text:'未使用药水'}
+  const v = {...scene([whisper],{kind:'whisper',person:whisper,hit:true,sources:['B'],targets:[]}),recorded:true}
+  v.state.review = true
+  assert.equal(automatic(v).quote,whisper.text)
+  assert.equal(automatic(v).source,'密议原话')
+  assert.deepEqual(decisionsFor(v.state.log,'B'),[whisper])
+  assert.equal(automatic(v,false),undefined)
+  v.state.log.push(final)
+  v.action = {kind:'wolf',hit:true,sources:['C'],targets:['A']}
+  assert.deepEqual(automatic(v).fact,['千夜 · 密议原话',whisper.text])
+  assert.equal(automatic(v).quote,'本局未记录该行动理由')
+  v.state.log.push(pass)
+  v.action = {kind:'hold',hit:true,sources:['A'],targets:[],potions:{heal:true,poison:true}}
+  assert.equal(automatic(v).quote,'本局未记录留药理由')
+  pass.text += '（保留解药等待更明确信息）'
+  assert.equal(automatic(v).quote,'保留解药等待更明确信息')
+  assert.equal(automatic(v,false),undefined)
+})

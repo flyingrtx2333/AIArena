@@ -654,3 +654,11 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 @media(max-width:740px) {
   #report .report-foot:has(#report-chat:not([hidden])) #report-replay { grid-column:1/-1; }
 }
+
+#report .report-rationale { margin-top:8px; }
+#report .report-rationale article { padding:9px 10px; margin-top:6px; border-radius:8px; border:1px solid #ffffff12; background:#ffffff05; }
+#report .report-rationale article small { color:var(--gold); font-size:12px; }
+#report .report-rationale article b { display:block; font-size:13px; }
+#report .report-rationale article p { white-space:pre-wrap; line-height:1.55; font-size:13px; margin-top:5px; }
+
+#report .report-decision-jump { float:right; margin:0 0 5px 8px; font-size:11px; padding:4px 7px; }

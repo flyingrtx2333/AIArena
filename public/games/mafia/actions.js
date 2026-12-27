@@ -30,12 +30,12 @@ export function sequence(before, after, reveal, opening = false) {
     const dead = night.killed || []
     if (reveal) {
       for (const r of log.filter(e => e.type === 'whisper')) {
-        add('whisper', Math.min(4200,1300 + r.text.length*64), [], {sources:[r.seat],rows:[r],person:r})
+        add('whisper', Math.min(after.review ? 7400 : 4200,(after.review ? 2200 : 1300) + r.text.length*64), [], {sources:[r.seat],rows:[r],person:r})
       }
       const wolves = events.filter(e => e.type === 'wolf_chat')
       // A suggestion is not a kill. Legacy matches can resolve a split vote differently.
       const victim = after.review ? night.wolf_target : night.saved || dead[0] || wolves.at(-1)?.target
-      if (victim) add('wolf', 2160, ['wolf_chat'], {
+      if (victim) add('wolf', after.review ? 3300 : 2160, ['wolf_chat'], {
         sources:wolves.map(e => e.seat), targets:[victim],
       })
       for (const e of events) {
@@ -47,7 +47,7 @@ export function sequence(before, after, reveal, opening = false) {
       const pass = log.find(e => e.type === 'witch' && !e.target)
       const potions = before.witch_potions
       if (pass && (potions?.heal || potions?.poison)) {
-        add('hold', 1220, ['witch'], { sources:[pass.seat], potions })
+        add('hold', after.review ? 2800 : 1220, ['witch'], { sources:[pass.seat], potions })
       }
     }
     add('dawn', 2600, ['death'], { targets:dead, day:before.day, pending:after.phase === 'signup' })
