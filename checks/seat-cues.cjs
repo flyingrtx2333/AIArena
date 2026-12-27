@@ -191,6 +191,28 @@ test('a slow-motion kill waits for the actual explosion on the board', () => {
   assert.ok(pose(shooter, 1390).irisFx[0] > .6)
 })
 
+test('a near miss cues both silent commanders at the pass and respects model delivery', () => {
+  const a = { alive:true, near_miss:{tick:40, owner:'B', bounces:0} }
+  const state = {turn:5, seats:['A','B'], tanks:{A:a, B:{alive:true}}, motion:[[0,{}],[80,{}]]}
+  const cue = seat => tankCue(state, seat, 0, {start:0, duration:800, replay:true})
+  assert.equal(cue('A').impact, .4)
+  assert.equal(cue('A').reaction, 'startle')
+  assert.equal(cue('A').settled[0], 'relief')
+  assert.equal(cue('B').reaction, 'doubt')
+  assert.equal(cue('B').line.text, '')
+  a.near_miss.bounces = 1
+  assert.equal(cue('A').reaction, 'squeeze')
+  a.near_miss.owner = 'A'
+  const self = cue('A')
+  assert.equal(pose(self, 399).irisFx[2], 0)
+  assert.ok(pose(self, 550).irisFx[2] > .8)
+  assert.equal(self.settled[0], 'sweat')
+  assert.equal(cue('B').reaction, '')
+  a.expression = 'wink'
+  assert.equal(cue('A').reaction, 'wink')
+  assert.equal(cue('A').impact, 0)
+})
+
 test('tank faces survive a replay seek and a silent wait, without carrying into the next turn', () => {
   const a = {alive:true, expression:'star', intensity:.75}
   const state = {turn:4, seats:['A','B'], tanks:{A:a,B:{alive:true}}}

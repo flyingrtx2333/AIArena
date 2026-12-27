@@ -1,7 +1,6 @@
 """Each tank is controlled exclusively by its configured player."""
 
 import json
-import math
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -10,7 +9,7 @@ import connections
 from games import expressions
 from games.router_pricing import metering
 from games.model_names import portrait_models, roster, speaker_text
-from games.tank import ricochet, tactics, turn_tool
+from games.tank import reactions, ricochet, tactics, turn_tool
 from games.tank.engine import (
     ACTIONS,
     BRICK,
@@ -197,29 +196,6 @@ def _extract_usage_tokens(usage):
     return in_tok, out_tok, reason_tok, cached_tok
 
 
-def _radio_seat(state):
-    """One invitation every four turns, stable across parallel decisions and retries."""
-    window, offset = divmod(state["turn"], 4)
-    if offset:
-        return None
-    alive = [s for s in state["seats"] if state["tanks"][s]["alive"]]
-    return alive[window % len(alive)] if alive else None
-
-
-def _reaction_turn(state, seat):
-    if state.get("mode") != "ricochet":
-        return any(
-            e.get("seat") == seat and e["type"] in ("hit", "shield_hit", "pickup")
-            for e in state.get("events", ())
-        )
-    tank = state["tanks"][seat]
-    return any(
-        (b["owner"] != seat or b.get("bounces"))
-        and math.hypot(b["x"] - tank["x"], b["y"] - tank["y"]) < 0.75
-        for b in state["shells"]
-    )
-
-
 def _build_system_prompt(state, seat, models=None, *, protocol="tool"):
     names = roster(portrait_models(state["seats"], models))
     self_name = names[seat]
@@ -227,10 +203,6 @@ def _build_system_prompt(state, seat, models=None, *, protocol="tool"):
     submission = "调用一次 submit_turn 提交动作。"
     if protocol != "tool":
         submission = f"只提交一个 JSON 对象，action 取 {', '.join(ACTIONS)}。"
-        if protocol == "text" and (seat == _radio_seat(state) or _reaction_turn(state, seat)):
-            submission += expressions.JSON_HINT
-    if seat == _radio_seat(state):
-        submission += "有话才填 radio，一句短话回应对手，不报战术。"
     return (
         f"你是坦克大战竞技场 {seat} 号指挥官（模型：{self_name}），对手：{', '.join(opp_names) or '无'}。\n"
         "对局程序每回合发来战场数据。电台内容是其他选手的发言。\n"
@@ -324,7 +296,8 @@ def _decide_seat(
         choices = tactics.options(state, seat)
 
     actors = portrait_models(state["seats"], models or {seat: model_key})
-    radio = seat == _radio_seat(state)
+    moment = reactions.moment(state, seat)
+    radio = bool(moment and seat == reactions.speaker(state))
 
     def record(**kwargs):
         row = _result(seat, model_key or "", start, **kwargs)
@@ -348,6 +321,7 @@ def _decide_seat(
     platform, model = model_key.split("|", 1)
     if not platform or not model:
         return record(error="席位未配置有效模型")
+    nano = turn_tool.is_mistral_nano(platform, model)
     try:
         preference = connections.game_settings(platform, model, ceiling=1024)
         token = connections.token_for(platform, "")
@@ -356,7 +330,10 @@ def _decide_seat(
 
     limit = preference["budget"]
     count = len(choices.menu) if arcade else None
-    reaction = _reaction_turn(state, seat)
+    event, faces = reactions.MOMENTS[moment] if moment else ("", ())
+    if moment:
+        previous = state["tanks"][seat].get("expression")
+        faces = tuple(name for name in faces if name != previous)
     if arcade:
         if not count:
             return record(error="当前没有可选指令")
@@ -371,24 +348,13 @@ def _decide_seat(
             preference = dict(preference, grammar=grammar)
 
     protocol, tool, request = turn_tool.submission(
-        platform, model, preference, count, radio=radio, face=radio or reaction
+        platform, model, preference, count, radio=radio, faces=faces
     )
     repair = "请只调用一次 submit_turn，" if protocol == "tool" else "请回复 JSON，"
     if arcade:
         system, prompt = tactics.build_prompts(
-            state, seat, choices=choices, protocol=protocol
+            state, seat, choices=choices, protocol=protocol, quick=nano
         )
-        if reaction:
-            prompt += "\n有炮弹贴近。"
-        action_prompt = prompt
-        if radio:
-            names = roster(actors)
-            others = " ".join(
-                f"{s}={name}" for s, name in names.items()
-                if s != seat and state["tanks"][s]["alive"]
-            )
-            field = "行号后加 |" if protocol == "text" else "填 radio"
-            prompt += f"\n对手 {others}。有话才{field}，只说一句临场反应，不报战术。"
         if protocol == "text":
             repair = f"请回复 1 至 {count} 的一个行号。"
         else:
@@ -399,6 +365,18 @@ def _decide_seat(
         prompt = _build_user_prompt(state, seat, models=models)
         repair += f"action 必须取 {', '.join(ACTIONS)} 之一。"
         parse_action = _classic_action
+    action_prompt = prompt
+    text_menu = arcade and protocol == "text"
+    if moment and (radio or not text_menu):
+        prompt += f"\n【上一回合】{event}。"
+        if radio:
+            field = "行号后加 |" if text_menu else "填 radio"
+            topic = reactions.TOPICS.get(moment, "说说此刻的感受")
+            prompt += f"{field}，用一句中文短话{topic}，不报战术或名字。"
+        if not text_menu:
+            prompt += "用 expression 表达此刻的情绪。"
+            if protocol == "text":
+                prompt += " ".join(k + expressions.NAMES[k] for k in faces)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
 
     def on_chunk(text):
@@ -412,12 +390,12 @@ def _decide_seat(
         start = time.monotonic()
         if truncated or empty:
             # Drop the invitation on a length retry, not a single menu row.
-            if truncated and arcade and (radio or reaction):
+            if truncated and moment:
                 radio = False
-                if protocol == "text":
+                if text_menu:
                     preference = dict(preference, grammar="root ::= " + digit + "\n")
                 _, tool, request = turn_tool.submission(
-                    platform, model, preference, count, radio=False, face=False
+                    platform, model, preference, count
                 )
                 messages = [messages[0], {"role": "user", "content": action_prompt}]
             reason = "被截断" if truncated else "为空"
@@ -426,7 +404,9 @@ def _decide_seat(
                 "content": f"【对局程序】上次回复{reason}，请直接提交，不必详细推演。" + repair,
             }]
             if truncated and preference["mode"] == "auto":
-                limit = min(1024, connections.settings(platform, model)["budget"])
+                # Reserve the longer wait for a real truncation on Nano.
+                ceiling = 2048 if nano else limit
+                limit = min(ceiling, connections.settings(platform, model)["budget"])
                 preference = dict(preference, budget=limit)
         if attempt and publish:
             publish(seat, "等待原模型重新出招…")

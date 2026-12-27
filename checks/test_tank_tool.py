@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import connections
 from games import expressions
-from games.tank import ai, engine, ricochet, tactics
+from games.tank import ai, engine, reactions, ricochet, tactics
 
 
 def call(arguments, name="submit_turn", cid="c1"):
@@ -40,7 +40,12 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual(len(self.rows), len(self.requests))
         return result
 
+    def graze(self, seat="A", owner="B", bounces=0):
+        self.state["turn"] = 5
+        self.state["tanks"][seat]["near_miss"] = dict(tick=35, shell_id=4, owner=owner, bounces=bounces)
+
     def test_native_choice_and_radio_are_preserved(self):
+        self.graze()
         raw = '{"choice":2,"radio":"接招","expression":"wink","intensity":0.4}'
         result = self.decide(reply(call(raw)))
         self.assertEqual(len(self.requests), 1)
@@ -51,16 +56,61 @@ class TankToolTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(result["response"])["raw"], raw)
 
-    def test_radio_rotates_one_live_seat_every_four_turns(self):
+    def test_no_timed_radio_or_opening_line(self):
         for seats in ("AB", "ABCD"):
             state = ricochet.create(735939, list(seats), 80)
-            invited = [ai._radio_seat(dict(state, turn=i)) for i in range(50)]
-            self.assertEqual([i for i, seat in enumerate(invited) if seat], list(range(0, 50, 4)))
-            self.assertEqual(invited[::4], [seats[i % len(seats)] for i in range(13)])
-            state["tanks"]["B"]["alive"] = False
-            for i in range(0, 20, 4):
-                state["turn"] = i
-                self.assertNotEqual(ai._radio_seat(state), "B")
+            for i in range(50):
+                self.assertIsNone(reactions.speaker(dict(state, turn=i)))
+
+    def test_event_priority_cooldowns_and_no_posthumous_quotes(self):
+        self.graze()
+        self.graze("B", "B", 1)
+        self.assertEqual(reactions.speaker(self.state), "B")
+        b = self.state["tanks"]["B"]
+        b.update(last_radio_turn=4)
+        self.assertIsNone(reactions.speaker(self.state))
+        self.state["turn"] = 6
+        self.assertEqual(reactions.speaker(self.state), "A")
+        self.state["turn"] = 8
+        self.assertEqual(reactions.speaker(self.state), "B")
+        b.update(alive=False)
+        self.assertEqual(reactions.speaker(self.state), "A")
+        self.state.update(result="A 胜出")
+        self.assertIsNone(reactions.speaker(self.state))
+
+    def test_only_crossing_into_close_range_is_an_event(self):
+        a, b = self.state["tanks"].values()
+        self.state.update(turn=6, motion=[[0, {"A": [1, 1], "B": [3.3, 1]}, []]])
+        a.update(x=1, y=1)
+        b.update(x=2.8, y=1)
+        self.assertEqual(reactions.moment(self.state, "B"), "close")
+        self.assertEqual(reactions.speaker(self.state), "A")
+        a.update(last_radio_turn=2)
+        b.update(last_radio_turn=1)
+        self.assertEqual(reactions.speaker(self.state), "B")
+        self.state["motion"][0][1]["B"][0] = 3
+        self.assertIsNone(reactions.speaker(self.state))
+
+    def test_model_can_decline_to_act_without_repeating_a_legal_move(self):
+        self.graze(owner="A", bounces=1)
+        result = self.decide(reply(call('{"choice":2}')))
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(result["action"], self.menu.parse("2"))
+        req = self.requests[0].kwargs
+        self.assertIn("自己的反弹炮弹", req["messages"][1]["content"])
+        self.assertIn("dizzy", req["tools"][0]["function"]["parameters"]["properties"]["expression"]["enum"])
+
+    def test_bank_shot_has_its_own_prompt_and_avoids_repeating_a_face(self):
+        self.graze(bounces=1)
+        self.state["tanks"]["A"]["expression"] = "squeeze"
+        result = self.decide(('{"choice":2,"radio":"角度够刁！","expression":"star"}', {}),
+                             model="openai|gpt-6-luna")
+        req = self.requests[0].kwargs
+        self.assertIn("反弹的角度", req["messages"][1]["content"])
+        schema = req["response_format"]["json_schema"]["schema"]
+        self.assertEqual(schema["properties"]["expression"]["enum"], ["doubt", "star", "wink"])
+        self.assertEqual(result["action"]["expression"], "star")
+        self.assertEqual(self.state["tanks"]["A"]["expression"], "squeeze")
 
     def test_quiet_turn_is_action_only_for_tools_luna_and_grammar(self):
         self.state["turn"] = 1
@@ -93,17 +143,36 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual(set(fields), {"choice", "expression", "intensity"})
         self.assertEqual(result["action"], dict(self.menu.parse("1"), expression="sweat", intensity=.65))
         shell["owner"] = "A"
-        self.assertFalse(ai._reaction_turn(self.state, "A"))
+        self.assertFalse(reactions.moment(self.state, "A"))
         shell["bounces"] = 1
-        self.assertTrue(ai._reaction_turn(self.state, "A"))
+        self.assertEqual(reactions.moment(self.state, "A"), "danger")
+        self.assertIsNone(reactions.speaker(self.state))
 
     def test_classic_radio_is_also_optional_and_a_hit_allows_silent_acting(self):
         state = engine.new_state(8842)
         state.update(turn=2, events=[{"seat": "A", "type": "hit"}])
+        self.assertEqual(reactions.speaker(state), "A")
+        state["tanks"]["B"]["last_radio_turn"] = 2
         result = self.decide(reply(call('{"action":"hold","radio":"接招","expression":"grit"}')), state=state)
         req = self.requests[0].kwargs
         self.assertNotIn("radio", req["tools"][0]["function"]["parameters"]["properties"])
         self.assertEqual(result["action"], dict(action="hold", plan="hold", radio="", expression="grit"))
+
+    def test_classic_kill_beats_pickup_and_storm_damage_is_not_a_shell(self):
+        state = engine.new_state(8842, list("ABC"))
+        state.update(turn=3, events=[{"type": "hit", "cause": "storm", "seat": "A"}])
+        self.assertIsNone(reactions.speaker(state))
+        state["events"].append({"type": "pickup", "seat": "A"})
+        self.assertEqual(reactions.speaker(state), "A")
+        state["tanks"]["C"].update(alive=False)
+        state["events"].append({"type": "kill", "owner": "B", "seat": "C"})
+        self.assertEqual(reactions.speaker(state), "B")
+        after, _ = engine.step_turn(state, {"A": "hold", "B": {"action": "hold", "radio": "拿下！"}})
+        after, _ = engine.step_turn(after, {"A": "hold", "B": "hold"})
+        self.assertEqual(after["tanks"]["B"]["last_radio_turn"], 4)
+        self.assertEqual(after["tanks"]["B"]["radio"], "")
+        after["events"] = [{"type": "shield_hit", "seat": "A"}]
+        self.assertIsNone(reactions.speaker(after))
 
     def test_eliminated_seats_do_not_repeat_radio_or_expression_on_later_frames(self):
         for state, step in (
@@ -118,6 +187,7 @@ class TankToolTests(unittest.TestCase):
             self.assertEqual(state["tanks"]["C"]["radio"], "接招")
 
     def test_overlong_line_or_echoed_schema_never_costs_a_valid_move(self):
+        self.graze()
         raw = '{"choice":2,"radio":"A，预判反弹命中，同时保留退路。","expression":"grit"}'
         result = self.decide(reply(call(raw)))
         self.assertEqual(len(self.requests), 1)
@@ -134,6 +204,7 @@ class TankToolTests(unittest.TestCase):
             self.assertIsNone(self.menu.parse(invalid))
 
     def test_truncation_retries_same_menu_without_acting(self):
+        self.graze()
         for model in ("demo|test", "openai|gpt-6-luna", "lan|test"):
             connections.profiles["lan"] = {"gbnf": True}
             result = self.decide(("", {"_finish": "length"}), ("2", {}), model=model)
@@ -141,7 +212,7 @@ class TankToolTests(unittest.TestCase):
             self.assertEqual(first.args[4], second.args[4])
             self.assertEqual(first.args[5]["mode"], second.args[5]["mode"])
             self.assertEqual(
-                first.kwargs["messages"][1]["content"].split("\n对手 ")[0],
+                first.kwargs["messages"][1]["content"].split("\n【上一回合】")[0],
                 second.kwargs["messages"][1]["content"],
             )
             self.assertNotIn("radio", str(second.kwargs))
@@ -150,24 +221,26 @@ class TankToolTests(unittest.TestCase):
             self.assertEqual(result["action"], self.menu.parse("2"))
 
     def test_schema_tracks_the_menu_and_has_no_duplicate_face_prompt(self):
+        self.graze()
         self.decide(("2", {}))
         request = self.requests[0].kwargs
         self.assertEqual(request["tool_choice"], "auto")
         tool, = request["tools"]
         self.assertEqual(tool["function"]["name"], "submit_turn")
         schema = tool["function"]["parameters"]
-        self.assertEqual(schema["required"], ["choice"])
+        self.assertEqual(schema["required"], ["choice", "radio", "expression"])
         self.assertFalse(schema["additionalProperties"])
         fields = schema["properties"]
         self.assertEqual(fields["choice"]["enum"], list(range(1, len(self.menu.menu) + 1)))
-        self.assertEqual(fields["expression"]["enum"], list(expressions.NAMES))
-        self.assertIn("认真", fields["expression"]["description"])
+        self.assertEqual(fields["expression"]["enum"], list(reactions.MOMENTS["dodge"][1]))
+        self.assertIn("吃惊", fields["expression"]["description"])
         system, prompt = request["messages"]
         self.assertEqual(system["content"], tactics.SYSTEM_PROMPT)
         self.assertNotIn(expressions.MENU, system["content"])
         self.assertIn("顺时针", system["content"])
         self.assertIn("贴脸", system["content"])
-        self.assertIn("【对局程序·第1回合】", prompt["content"])
+        self.assertIn("【对局程序·第6回合】", prompt["content"])
+        self.assertIn("擦身", prompt["content"])
         self.assertIn("B(+9.0,+5.0)方位29°", prompt["content"])
         self.assertNotIn("右下为正", prompt["content"])
 
@@ -245,6 +318,7 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual(board.splitlines()[1 + tank["y"]][3 + tank["x"]], "B")
 
     def test_lan_grammar_keeps_text_protocol_even_on_retry(self):
+        self.graze()
         connections.profiles["lan"] = {"gbnf": True}
         result = self.decide(("找不到", {}), ("2|接招", {}), model="lan|test")
         for req in self.requests:
@@ -310,7 +384,25 @@ class TankToolTests(unittest.TestCase):
             connections._router_models[model] = (True, ("high",))
             self.assertEqual(tank_request(), {"effort": "high"})
 
+    def test_nano_quick_prompt_and_headroom_respect_saved_limits_even_after_truncation(self):
+        model = "openrouter|mistralai/mistral-5-nano"
+        for mode, saved, limits in (("auto", 512, (512, 512)), ("auto", 4096, (1024, 2048)),
+                                    ("off", 4096, (1024, 1024)), ("on", 4096, (4096, 4096))):
+            opts = dict(budget=saved, mode=mode, effort="low")
+            with patch.object(connections, "settings", return_value=opts):
+                self.decide(("", {"_finish": "length"}), ("2", {}), model=model)
+            for req, expected in zip(self.requests, limits, strict=True):
+                self.assertEqual(req.args[4], expected)
+                self.assertEqual(req.args[5], dict(opts, budget=expected))
+                self.assertEqual(req.kwargs["messages"][0]["content"], tactics.QUICK_SYSTEM_PROMPT)
+                self.assertEqual(req.kwargs["messages"][1]["content"],
+                                 tactics.build_prompts(self.state, "A", choices=self.menu)[1])
+        self.assertLess(len(tactics.QUICK_SYSTEM_PROMPT), len(tactics.SYSTEM_PROMPT))
+        self.decide(TimeoutError(), ("2", {}), model=model)
+        self.assertEqual([req.args[4] for req in self.requests], [1024, 1024])
+
     def test_luna_keeps_reasoning_and_uses_the_same_fields_without_function_tools(self):
+        self.graze()
         model = "openai|gpt-6-luna"
         raw = '{"choice":2,"radio":"接招"}'
         response = {"choices": [{"message": {"content": raw}, "finish_reason": "stop"}]}

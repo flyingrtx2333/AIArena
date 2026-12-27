@@ -25,6 +25,8 @@ from games.tank.physics import (
 )
 
 W, H = 12, 8
+# Presentation only. A shell must pass the tank, not just approach it.
+GRAZE_R = HIT_R + .16
 NEW_RULES = {
     "shell_speed": SHELL_SPEED,
     "max_bounces": MAX_BOUNCES,
@@ -169,6 +171,7 @@ def step(state, actions):
     shell_blocked = obstacles(walls, SHELL_R)
     others = {s: [v for key, v in tanks.items() if key != s] for s in tanks}
     events, frames, moves = [], [], {}
+    closest = {}
     speed = shell_speed(state)
     st.update(turn=st["turn"] + 1, events=events, motion=frames)
     if "accelerate_after" in state:
@@ -178,6 +181,7 @@ def step(state, actions):
     prev_pos = {s: (t["x"], t["y"]) for s, t in tanks.items() if t["alive"]}
     for s, t in tanks.items():
         expressions.refresh(t, actions.get(s) if t["alive"] else None)
+        t.pop("near_miss", None)
         if not t["alive"]:
             t["radio"] = ""
             continue
@@ -204,6 +208,8 @@ def step(state, actions):
             radio=act.get("radio", ""),
             last_action=last_action,
         )
+        if t["radio"]:
+            t["last_radio_turn"] = st["turn"]
         if fire:
             vx, vy = vector(t["angle"], speed)
             st["serial"] += 1
@@ -251,7 +257,8 @@ def step(state, actions):
                 for s, t in tanks.items():
                     if not t["alive"] or (b["owner"] == s and not b["bounces"]):
                         continue
-                    if math.hypot(b["x"] - t["x"], b["y"] - t["y"]) < HIT_R:
+                    distance = math.hypot(b["x"] - t["x"], b["y"] - t["y"])
+                    if distance < HIT_R:
                         at = tick
                         if precise:
                             at = contact_time(
@@ -263,6 +270,10 @@ def step(state, actions):
                             )
                         contacts.append((at, s, b))
                         break
+                    if distance < GRAZE_R:
+                        key = s, b["id"]
+                        if key not in closest or distance < closest[key][0]:
+                            closest[key] = distance, tick, b["owner"], b["bounces"]
                 else:
                     survivors.append(b)
             # With two tanks left the first impact ends play. Keep genuinely
@@ -314,6 +325,13 @@ def step(state, actions):
             )
         if len(alive) < 2:
             break
+    # Only an interior minimum establishes a pass. Ignore a shell receding
+    # since the previous turn or still closing at the end of this one.
+    for (s, shell_id), (_, at, owner, bounces) in sorted(closest.items(), key=lambda item: item[1]):
+        if tanks[s]["alive"] and 1 < at < tick:
+            tanks[s].setdefault("near_miss", {
+                "tick": at, "shell_id": shell_id, "owner": owner, "bounces": bounces,
+            })
     for s, (px, py) in prev_pos.items():
         t = tanks[s]
         t["vx"] = round(t["x"] - px, 3)

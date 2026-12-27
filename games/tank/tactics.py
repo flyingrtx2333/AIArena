@@ -39,6 +39,12 @@ _RULES = (
 SYSTEM_PROMPT = _RULES + "调用一次 submit_turn 提交行号。"
 JSON_SYSTEM_PROMPT = _RULES + "只提交一个 JSON 对象，choice 填行号。"
 TEXT_SYSTEM_PROMPT = _RULES + "回复一个行号。"
+QUICK_SYSTEM_PROMPT = (
+    "Real-time tank duel. Make a snap pick and call submit_turn immediately. "
+    "All rows are shortlisted by simulation. Trust the results. No calculations or step-by-step comparison. "
+    "优先胜多、负少、留有退路，接近时任选。右0°下90°顺时针。直射、反弹、预判，刻为飞行时间。"
+    "同归是同时中弹，贴脸是近战风险。"
+)
 
 
 @lru_cache(maxsize=1024)
@@ -711,7 +717,7 @@ def options(st, seat, shell_tracks=None):
     return turn_options(st, shell_tracks)[seat]
 
 
-def build_prompts(st, seat, shell_tracks=None, choices=None, *, protocol="tool"):
+def build_prompts(st, seat, shell_tracks=None, choices=None, *, protocol="tool", quick=False):
     choices = choices or options(st, seat, shell_tracks)
     me = st["tanks"][seat]
     enemies = []
@@ -767,4 +773,4 @@ def build_prompts(st, seat, shell_tracks=None, choices=None, *, protocol="tool")
         lines.append(f"请提交 JSON，choice 取 {allowed}。")
         return JSON_SYSTEM_PROMPT, "\n".join(lines)
     lines.append(f"请调用 submit_turn，choice 取 {allowed}。")
-    return SYSTEM_PROMPT, "\n".join(lines)
+    return QUICK_SYSTEM_PROMPT if quick else SYSTEM_PROMPT, "\n".join(lines)

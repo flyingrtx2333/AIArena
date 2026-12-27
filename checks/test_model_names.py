@@ -61,6 +61,7 @@ class ModelNames(unittest.TestCase):
 
     def test_tank_radio_preserves_move_and_raw_reply(self):
         st = engine.new_state(0, list("ABCD"), 80)
+        st.update(turn=2, events=[{"seat": "A", "type": "shield_hit"}])
         raw = json.dumps({"action": "hold", "plan": "警戒", "radio": "C号选手，拦住D！"}, ensure_ascii=False)
         with (patch.object(ai.connections, "token_for", return_value=""),
               patch.object(ai.connections, "chat", return_value=(raw, {})) as chat):

@@ -4,6 +4,19 @@ import { interlocutor } from '../games/tetris/actors/conversation.js'
 
 const quiet = dialogue()
 
+// A near miss is recorded by the simulation, independently of model acting.
+// React once at the closest pass, then release into a quieter expression.
+function tankPass(tanks, seat) {
+  const miss = tanks[seat].near_miss
+  if (miss) {
+    if (miss.owner === seat) return { tick: miss.tick, reaction: 'dizzy', rest: 'sweat' }
+    if (miss.bounces) return { tick: miss.tick, reaction: 'squeeze', rest: 'wary' }
+    return { tick: miss.tick, reaction: 'startle', rest: 'relief' }
+  }
+  const target = Object.values(tanks).find(t => t.near_miss?.owner === seat)
+  if (target) return { tick: target.near_miss.tick, reaction: 'doubt', rest: 'sigh' }
+}
+
 // Use the same sampled projectile clock as the board and sound. A kill is
 // present in the saved turn before the shell reaches its victim on screen.
 export function tankCue(state, seat, now, motion, names) {
@@ -24,10 +37,11 @@ export function tankCue(state, seat, now, motion, names) {
   const seconds = motion ? motion.duration / 1000 : 0
   const lastKill = winner === seat && events.findLast(e => e.type === 'kill')
   const contact = hit || lastKill || kill
+  const pass = active && !contact && !state.result && !face.expression && tankPass(tanks, seat)
   // A silent face belongs to the decision. Waiting for the end of the shot
   // would skip it entirely when a short replay advances to the next turn.
   const onMove = !contact && !winner && !t.radio && face.expression
-  const impact = onMove ? 0 : (seconds * (contact?.tick ?? end)) / end
+  const impact = onMove ? 0 : (seconds * (contact?.tick ?? pass?.tick ?? end)) / end
   const budget = motion?.replay && !state.result ? seconds : 2.8
   const outcome = winner === seat ? 'win' : !t.alive || winner ? 'loss' : ''
   // Hold the *current* turn's face through a long model wait or a replay seek.
@@ -38,6 +52,7 @@ export function tankCue(state, seat, now, motion, names) {
     : kill ? ['smug', .8]
     : own('shield_hit') ? ['grit', .55]
     : own('pickup') ? ['relief', .75]
+    : pass ? [pass.rest, .76]
     : near ? ['wary', .78] : null
   return {
     turn,
@@ -61,7 +76,8 @@ export function tankCue(state, seat, now, motion, names) {
     reply: active && partner ? dialogue(tanks[partner].radio, budget, tanks[partner], addressed ? names?.[seat] : undefined) : quiet,
     addressed,
     sight: j < 0 ? undefined : [i % 2 === j % 2 ? .1 : .83, (Math.floor(j / 2) - Math.floor(i / 2)) * .48],
-    reaction: (!t.radio && face.expression) || (kill ? 'star' : own('shield_hit') ? 'grit' : own('pickup') ? 'wink' : ''),
+    reaction: (!t.radio && face.expression) || pass?.reaction ||
+      (kill ? 'star' : own('shield_hit') ? 'grit' : own('pickup') ? 'wink' : ''),
     strength: !t.radio && face.expression ? face.intensity : undefined,
     speechStart: motion?.start ?? now,
     replyStart: motion?.start ?? now,
