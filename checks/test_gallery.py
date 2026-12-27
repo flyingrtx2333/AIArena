@@ -356,10 +356,12 @@ class ViewerHTTP(unittest.TestCase):
         for route in [
             "control",
             "providers",
+            "games/strike/plan",
             "games/tetris/control",
             "games/tank/control",
             "games/mafia/control",
             "games/bubble/control",
+            "games/tiandao/control",
         ]:
             self.assertEqual(self.request("/api/" + route, {"action": "new"})[0], 403)
         for route in [
@@ -368,11 +370,13 @@ class ViewerHTTP(unittest.TestCase):
             "games/tetris/status",
             "games/mafia/status",
             "games/bubble/status",
+            "games/tiandao/status",
             "games/tank/status",
         ]:
             data = json.loads(self.request("/api/" + route)[2])
             self.assertTrue(data["spectator"])
             self.assertFalse(data["profiles"])
+        self.assertEqual(self.request("/games/strike/index.html")[0], 303)
         self.assertEqual(self.request("/api/login", {"key": "bad"})[0], 401)
         cookie = self.provision()
         url = "/api/games/tetris/control"

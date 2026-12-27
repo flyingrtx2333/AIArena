@@ -56,7 +56,8 @@ export function createMatchHistory({ game, colors, status, act }) {
   const isMafia = game === 'mafia'
   const tycoon = game === 'tycoon'
   const junqi = game === 'junqi'
-  const metrics = junqi ? ['余子', '夺旗'] : tycoon ? ['地产', '租金收入'] : game === 'bubble' ? ['击倒', '破箱'] : blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
+  const tiandao = game === 'tiandao'
+  const metrics = tiandao ? ['境界', '灵石'] : junqi ? ['余子', '夺旗'] : tycoon ? ['地产', '租金收入'] : game === 'bubble' ? ['击倒', '破箱'] : blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
   let filter = 'all'
   let busy = false
   const label = (key) => (!key || key === 'local' ? '本地启发式' : status().models?.[key] || key.split('|').pop())
@@ -108,7 +109,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     const progress = isMafia ? Math.min(m.day, max) : m.latest
     const result = m.result || (playing ? '进行中' : m.latest ? '已暂停' : '未开始')
     const canReplay = m.latest > 0
-    const locked = (isMafia || game === 'bubble' || tycoon || junqi) && (running || deciding)
+    const locked = (isMafia || game === 'bubble' || tycoon || junqi || tiandao) && (running || deciding)
     const resume = !spectator && !m.result && !playing && !locked
     const primary = resume ? 'resume' : canReplay ? 'replay' : ''
     const button = (action, text) =>
@@ -127,7 +128,7 @@ export function createMatchHistory({ game, colors, status, act }) {
             ? [p.lines, p.garbage_sent]
             : isMafia
               ? [p.role_name || '未知', p.alive ? '存活' : '出局']
-              : junqi ? [p.count, p.flags] : tycoon ? [p.plots, p.income] : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
+              : tiandao ? [escHtml(p.realm), p.stones] : junqi ? [p.count, p.flags] : tycoon ? [p.plots, p.income] : game === 'bubble' ? [p.kills, p.crates] : [p.kills, `${p.hp}/${p.max_hp}`]
         return `<div class="mh-stats ${winner ? 'mh-winner' : ''}">
         <div class="mh-player">
           ${m.names?.[seat] ? '' : `<span class="mh-seat" style="--seat:${colors[seat]}">${escHtml(seat)}</span>`}
@@ -189,7 +190,7 @@ export function createMatchHistory({ game, colors, status, act }) {
             Object.values(m.names || {}).some(name => name.toLowerCase().includes(q)),
         )
     const header = `<div class="mh-heading mh-row">
-      <span>对局</span><div class="mh-stats"><span>选手</span><span>${tycoon ? '总资产' : junqi ? '战果' : '得分'}</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
+      <span>对局</span><div class="mh-stats"><span>选手</span><span>${tiandao ? '修为' : tycoon ? '总资产' : junqi ? '战果' : '得分'}</span><span>${metrics[0]}</span><span>${metrics[1]}</span></div>
       <span>${isMafia ? '天数' : junqi ? '步数' : '回合'}</span><span>${junqi && rows.some((m) => m.roomSeats) ? '结果 / 用量' : 'Token / 预估'}</span><span>操作</span></div>`
     list.innerHTML = !rows.length
       ? `<div class="mh-empty">${q ? '没有匹配的记录' : rank ? '暂无完赛记录' : '暂无对局'}</div>`

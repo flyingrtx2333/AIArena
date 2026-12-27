@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#142f2c">
+  <title>天道争锋 · 智核竞技场</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="modulepreload" href="/three.module.min.js">
+  <link rel="preload" href="/games/tiandao/cast-1.webp" as="image">
+  <link rel="stylesheet" href="/shared/arena.css">
+  <link rel="stylesheet" href="/games/tiandao/scroll.css">
+  <link rel="stylesheet" href="/shared/game-loading.css">
+</head>
+<body>
+  <main id="scroll">
+    <section id="map" aria-label="仙域">
+      <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
+      <canvas id="duel" tabindex="0" aria-label="三维仙域，拖动旋转，滚轮或双指缩放，WASD 改变视角，0 返回全景"></canvas>
+      <video id="betrayal" aria-label="天门背盟" playsinline muted preload="none" hidden></video>
+      <div id="shot-tools">
+        <button id="freeze" aria-pressed="false" hidden>定格</button>
+        <button id="film-view" hidden>看 3D</button>
+        <button id="film-sound" aria-pressed="false" hidden>开启原声</button>
+      </div>
+      <header>
+        <a href="/" class="icon-btn" title="返回大厅" aria-label="返回大厅"><svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg></a>
+        <h1>天道争锋</h1><span class="seal">仙途</span>
+        <nav>
+          <!--locale-->
+          <button id="rules" title="玩法" aria-label="玩法"><svg viewBox="0 0 24 24"><path d="M4 4h6l2 2 2-2h6v15h-6l-2 2-2-2H4zM12 6v15"/></svg><span>玩法</span></button>
+          <button id="btn-matches" title="历史对局" aria-label="历史对局"><svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 4v6h6M12 7v5l4 2"/></svg><span>战绩</span></button>
+          <button id="btn-new" hidden>新建对局</button>
+        </nav>
+      </header>
+      <div id="goal">修为 72 入化神 <span>›</span> 渡劫夺唯一仙位</div>
+      <div id="camera">
+        <button id="wide" title="切换沉浸视图" aria-label="沉浸视图" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
+        <button id="far" aria-label="拉远">−</button>
+        <button id="near" aria-label="拉近">＋</button>
+        <button id="reverse" hidden>正面</button>
+        <button id="overhead" title="俯瞰五处地点">俯瞰</button>
+        <button id="home" title="恢复默认视角，拖动场景自由旋转">全景</button>
+      </div>
+      <span id="compat" hidden>当前设备未启用 WebGL 2，已切换至平面地图</span>
+      <div id="sites"></div>
+      <div id="tokens"></div>
+      <button id="omen" title="查看天象"><span class="seal">天象</span><span><b id="sky"></b><small id="forecast"></small></span></button>
+      <div id="ending" hidden><span id="victor"></span><b id="verdict"></b><button id="book">本局纪事</button></div>
+      <button id="cinema" hidden aria-label="跳过演出">
+        <b></b><span></span>
+      </button>
+    </section>
+    <aside>
+      <section id="ranking">
+        <div class="heading"><h2>境界榜</h2><span id="mode"></span><button id="change" hidden>换一局</button><button id="btn-usage" hidden>用量</button></div>
+        <div id="players"></div>
+      </section>
+      <section id="annals">
+        <div class="heading"><h2>山河纪事</h2><a id="featured" title="演示第 10 回合" hidden>▷ 天门背盟</a><button id="history">全卷 ›</button></div>
+        <div id="news"></div>
+      </section>
+    </aside>
+    <footer>
+      <div class="headline"><b id="turn">启卷</b><span id="story" role="status">正在展开山河图…</span></div>
+      <div id="controls">
+        <button id="prev" aria-label="上一回合"><svg viewBox="0 0 24 24"><path d="M5 5v14m14-14L9 12l10 7z"/></svg></button>
+        <button id="play" aria-label="播放"></button>
+        <button id="next" aria-label="下一回合"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l10 7-10 7z"/></svg></button>
+        <input id="seek" type="range" min="0" max="1" value="0" aria-label="回放进度">
+        <button id="latest" hidden>最新</button>
+        <button id="speed" aria-label="切换播放速度">1×</button>
+        <button id="drama" aria-pressed="true" title="关键事件自动切换镜头">运镜</button>
+        <button id="reprise" title="重看本回合演出" hidden>重看</button>
+        <button id="live" hidden>返回实况</button>
+      </div>
+    </footer>
+  </main>
+  <div id="notice" role="alert" hidden></div>
+  <dialog id="sheet" aria-labelledby="title">
+    <div class="heading"><h2 id="title"></h2><button aria-label="关闭" id="close">×</button></div>
+    <div id="detail"></div>
+  </dialog>
+  <div class="ar-modal" id="new-modal" role="dialog" aria-modal="true" aria-label="新建对局" hidden>
+    <div class="ar-modal-card narrow">
+      <div class="ar-modal-head"><h3>新建对局</h3><button class="ar-modal-close" aria-label="关闭">×</button></div>
+      <div class="ar-modal-body">
+        <div class="setup"><label>种子 <input id="seed" type="number" min="0" max="999999999" required class="ar-input"></label>
+          <select id="limit" class="ar-select" aria-label="回合上限"><option value="20">20 回合</option><option value="40" selected>40 回合</option><option value="80">80 回合</option></select></div>
+        <div id="picks"></div><p id="new-error" role="alert"></p>
+      </div>
+      <div class="ar-modal-foot"><button id="btn-providers" class="ar-btn">模型中心</button><button class="ar-btn primary" id="start">开始对战</button></div>
+    </div>
+  </div>
+  <div class="ar-modal" id="matches-modal" role="dialog" aria-modal="true" aria-label="历史对局" hidden>
+    <div class="ar-modal-card wide">
+      <div class="ar-modal-head"><h3>历史对局</h3><button class="ar-modal-close" aria-label="关闭">×</button></div>
+      <div class="ar-modal-body" id="matches-body"></div>
+    </div>
+  </div>
+  <script type="module" src="/games/tiandao/game.js"></script>
+</body>
+</html>

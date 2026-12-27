@@ -58,8 +58,9 @@ function selectGame(index, animate = true) {
   const live = summary.live[g.id] || {}
   const locked = g.status !== 'live' || !g.route
   const archived = summary.spectator && !live.running && summary.recent?.find(m => m.game === g.id)
-  const demo = g.id === 'bubble' && summary.spectator && !live.running && !live.latest && !archived
+  const demo = ['bubble', 'tiandao'].includes(g.id) && summary.spectator && !live.running && !live.latest && !archived
   const play = g.id === 'tycoon' && !live.running && !archived
+  const unavailable = summary.spectator && g.id === 'strike'
   dock.querySelectorAll('.dock-card').forEach((el, i) => {
     el.classList.toggle('active', i === activeIdx)
     el.setAttribute('aria-pressed', String(i === activeIdx))
@@ -69,14 +70,14 @@ function selectGame(index, animate = true) {
   byId('tele-state').textContent = locked ? '即将推出' : demo ? '本地演示' : play ? '可试玩' : live.running ? '对战进行中'
     : archived ? (archived.id < 0 ? '真人局回放' : `最新完赛 #${archived.id}`) : summary.spectator ? '暂无比赛' : '已就绪'
   byId('tele-players').textContent = g.players
-  byId('tele-matches').textContent = locked || demo ? '' : `${live.matches || 0} 场`
-  byId('btn-hero-lb').hidden = false
-  byId('btn-hero-lb').textContent = '查看战绩'
-  launch.disabled = locked
-  launch.querySelector('span').textContent = locked ? '敬请期待'
+  byId('tele-matches').textContent = locked || unavailable || demo ? '' : g.id === 'strike' ? '本机实时' : `${live.matches || 0} 场`
+  byId('btn-hero-lb').hidden = unavailable
+  byId('btn-hero-lb').textContent = g.id === 'strike' ? '本机回放' : '查看战绩'
+  launch.disabled = locked || unavailable
+  launch.querySelector('span').textContent = locked ? '敬请期待' : unavailable ? '暂无回放'
     : demo || play ? '进入游戏' : archived ? '观看回放' : live.running || summary.spectator ? '进入观战' : '进入游戏'
   launch.dataset.route = archived ? replayLink(g.id, archived.id) : g.route
-  if (summary.preview && !locked) {
+  if (summary.preview && !locked && !unavailable) {
     byId('tele-state').textContent = ''
     byId('tele-matches').textContent = live.matches == null ? '' : `${live.matches} 场`
     launch.querySelector('span').textContent = t('进入游戏')
@@ -104,6 +105,10 @@ function launchActive() {
 launch.onclick = launchActive
 byId('btn-hero-lb').onclick = () => {
   const g = summary.catalog[activeIdx]
+  if (g?.id === 'strike') {
+    location.href = g.route + '?replays'
+    return
+  }
   openLeaderboard(g?.status === 'live' ? g.id : 'all')
 }
 const gallery = byId('gallery')
@@ -186,6 +191,13 @@ async function load() {
     // Reuse the leaderboard label when the running server has an older catalog.
     const blocks = data.catalog.find((game) => game.id === 'tetris')
     if (blocks) blocks.title = LB_TABS.find((tab) => tab.id === blocks.id).label
+    // The real-time client is playable even on servers predating the coach endpoint.
+    if (!data.catalog.some(g => g.id === 'strike')) {
+      data.catalog.splice(data.catalog.findIndex(g => g.id === 'chess'), 0, {
+        id: 'strike', title: '巅峰格斗', genre: '街机格斗 · 单挑与三人接力',
+        status: 'live', route: '/games/strike/index.html', players: '1v1 · 3v3',
+      })
+    }
     localize(data.catalog)
     const selected = summary.catalog[activeIdx]?.id || requestedGame
     summary = data

@@ -23,10 +23,14 @@ from founding import roster
 from games import gallery, media, rooms, usage_audit
 from games import pages as arena_pages
 from games.bubble import runner as bubble_runner
+from games.junqi import practice as junqi_practice
+from games.junqi import runner as junqi_runner
 from games.mafia import runner as mafia_runner
+from games.strike import coach as strike_coach
 from games.tank import runner as tank_runner
 from games.tetris import runner as tetris_runner
-from games.junqi import practice as junqi_practice, runner as junqi_runner
+from games.tiandao import runner as tiandao_runner
+from games.tiandao.ai import exhibition as tiandao_exhibition
 from games.tycoon import runner as tycoon_runner
 from games.tycoon.ai import practice as tycoon_practice
 from provider import MODELS, ROOT, Inference
@@ -42,6 +46,7 @@ ARENAS = {
     "bubble": bubble_runner,
     "tycoon": tycoon_runner,
     "junqi": junqi_runner,
+    "tiandao": tiandao_runner,
 }
 CONTROLS = {f"/api/games/{name}/control": module.manager for name, module in ARENAS.items()}
 lock = threading.Condition()
@@ -519,7 +524,7 @@ class HTTP(BaseHTTPRequestHandler):
                     "latest": next((m["latest"] for m in so_matches if m["id"] == archive.active_id()), 0),
                 }
             archives = {"starorbit": so_matches}
-            live = {"starorbit": so_live}
+            live = {"starorbit": so_live, "strike": {"coach": role == "owner"}}
             tokens = {"starorbit": so_tokens}
             for game, module in ARENAS.items():
                 data = module.manager.status_payload(include_models=False)
@@ -535,6 +540,7 @@ class HTTP(BaseHTTPRequestHandler):
                 so_matches, archives["tetris"], archives["tank"], MODELS,
                 mafia_matches=archives["mafia"], bubble_matches=archives["bubble"],
                 tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
+                tiandao_matches=archives["tiandao"],
                 tokens_by_game=tokens,
             )
             films = gallery.lobby_films()
@@ -568,6 +574,12 @@ class HTTP(BaseHTTPRequestHandler):
                     "leaderboard": board,
                 }
             )
+        if name == "api/games/tiandao/demo":
+            try:
+                seed = int(parse_qs(url.query)["seed"][0])
+                return self.send(tiandao_exhibition(seed))
+            except (ValueError, KeyError):
+                return self.send({"error": "无效的演示种子"}, 400)
         if name == "api/games/junqi/map":
             return self.send(junqi_practice.engine.MAP)
         if name == "api/games/tycoon/practice":
@@ -689,6 +701,12 @@ class HTTP(BaseHTTPRequestHandler):
         path = (root / name).resolve()
         if not path.is_relative_to(root) or not path.is_file() or path == gallery.CATALOG:
             return self.send({}, 404)
+        if role != "owner" and path in (root / "games/strike/index.html", root / "games/strike/game.js"):
+            self.send_response(303)
+            self.send_header("Location", "/en/" if page and page[0] == "en" else "/")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         if page:
             if page[1] == "/history":
                 records = self.junqi_records(role)
@@ -704,6 +722,8 @@ class HTTP(BaseHTTPRequestHandler):
                     mime="text/html; charset=utf-8", cache="private, no-store",
                 )
             return self.send(arena_pages.render(*page, url.query, page_matches), mime="text/html; charset=utf-8")
+        if path.suffix == ".mp4":
+            return gallery.stream_movie(self, raw_path, preview=path)
         self.send(
             path.read_bytes(),
             mime=mimetypes.guess_type(name)[0] or "application/octet-stream",
@@ -724,6 +744,7 @@ class HTTP(BaseHTTPRequestHandler):
         elif self.path not in (
             "/api/control",
             "/api/providers",
+            "/api/games/strike/plan",
             *CONTROLS,
         ) or access.role(self) != "owner":
             return self.send({"error": "请返回大厅登录站主账号"}, 403)
@@ -764,6 +785,9 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"ok": True}, cookie=access.logout(self))
             if self.path == "/api/games/junqi/practice":
                 return self.send(junqi_practice.play(body))
+            if self.path == "/api/games/strike/plan":
+                chat = usage_audit.metered(connections.chat, archive.db, lock, "strike")
+                return self.send(strike_coach.advise(body, chat=chat))
             if self.path in CONTROLS:
                 CONTROLS[self.path].control(body)
                 return self.send({"ok": True})

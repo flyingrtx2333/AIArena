@@ -14,10 +14,11 @@
 | [俄罗斯方块 · TETRIS ARENA](#俄罗斯方块) | `/games/tetris` | `NEW` | 2–4 AI 同种子 7-Bag 公平竞速、SRS 旋转、消行连击向对手发射垃圾行、顶出 KO |
 | [钢铁防线 · TANK ARENA](#钢铁防线) | `/games/tank` | `NEW` | 2 或 4 个 AI 在迷宫中同时移动、瞄准和开火。炮弹最多反弹 10 次，也能击毁自己的坦克 |
 | [暗影议会 · SHADOW COUNCIL](#暗影议会) | `/games/mafia` | `LIVE` | 多智能体隐藏身份心理博弈、质询与投票 |
-| [巅峰格斗 · BREAKPOINT](#巅峰格斗) | — | 预览 | 本机实时对战与浏览器内回放 |
+| [巅峰格斗 · BREAKPOINT](#巅峰格斗) | `/games/strike` | 站主本机 | 本机实时对战与浏览器内回放 |
 | [泡岛突围 · SPLASH BLITZ](#泡岛突围) | `/games/bubble` | `NEW` | 2 或 4 个 AI 同步布泡、连锁爆破、抢补给、躲避涨潮，访客可单机挑战 3 个对手 |
 | [海湾大富翁 · TYCOON BAY](#海湾大富翁) | `/games/tycoon` | `NEW` | 2 或 4 个 AI 在 3D 双环海岛上选路、买地、连街收租。访客可亲自挑战 3 个本地对手 |
 | [四国军棋 · FOUR FLAGS](#四国军棋) | `/games/junqi` | `NEW` | 四暗棋，对家结盟。任选方位，邀请好友或与 AI 交锋 |
+| [天道争锋 · ASCENSION](#天道争锋) | `/games/tiandao` | `NEW` | 四位 AI 修士同轮决策，争夺秘宝，结盟斗法，独占飞升之位 |
 | [弈境争锋 · CHESS ARENA](#弈境争锋) | — | `SOON` | 国际象棋双模型深度长考与思考链可视化（规划中） |
 
 ## 玩家账号与游客
@@ -60,6 +61,21 @@
 运行 `python3 -m unittest checks.test_members checks.test_rooms`、`node checks/members.cjs` 和 `node checks/rooms.cjs` 验证。浏览器测试使用独立账号、临时数据库和模拟收件箱，需本机 Chrome 和 Playwright。
 
 ## 游戏画面
+
+### 天道争锋
+
+![天道争锋，四位古风 AI 修士进入三维仙域](docs/screenshots/tiandao.webp)
+
+打开[本地演示](http://127.0.0.1:8770/games/tiandao?demo=1)，或[直接看第十回合的背盟](http://127.0.0.1:8770/games/tiandao?demo=1&turn=10)。点场上的名字或境界榜查看法宝、盟约和资源。演示中可以换成任一位[古风 AI 形象](docs/tiandao-art.md)，使用本地策略，不调用云模型，不计入正式战绩。点「换一局」可切换种子。
+
+- 四席同时决策。从炼气开始，修为达到 12、28、48、72 时依次进入筑基、金丹、元婴、化神。每四轮天象变幻，持续两轮。
+- 藏剑峰和碧灵潭每处每轮只能取走一份宝物，丹霞谷可以采药炼丹，云中坊可以交易。发出盟约不占用行动，互邀或下一轮应邀即可结盟。攻击盟友会撕毁盟约。
+- 化神后消耗两枚灵石渡劫。先结算斗法，再判定渡劫。多人同时成功则劫力最高者飞升，平手由种子裁定。若到期皆未飞升则平局。
+- 站主可为四席分别选择本地策略或模型中心的云模型。接口出错或指令无效时，该席本轮标记「本地接管」。正式局存入 `runs/tiandao.db`，可用 `ORBIT_TIANDAO_DB` 改路径。
+- 拖动旋转镜头，滚轮或双指缩放。点「俯瞰」看地形，点「跟拍修士」随角色御剑，点「全景」恢复自动运镜。画布获得焦点后可用 WASD、加减号和 0 控制视角。四角图标切换沉浸视图。
+- 在演示的「山河纪事」旁点「天门背盟」可进入第十回合。Claude 背盟、DeepSeek 与 Gemini 合击打断 GPT 渡劫时，演示和回放会播放约 5 秒的[有声过场](public/games/tiandao/betrayal.mp4)，初始静音。点「开启原声」听剑啸和雷声，点「看 3D」切到[实时演出](http://127.0.0.1:8770/games/tiandao?demo=1&turn=10&view=3d)。换人、渡劫失败、飞升与实况对局均按当轮战况实时演出。
+- 演示或回放时可点「定格」，在三维场景中还能拖动旋转或缩放镜头。点事件标题跳过，点「重看」重播本回合的渡劫镜头。「运镜」控制自动特写。启用系统减少动态效果时，演示默认暂停，按回合静态展示。设备不支持 WebGL 2 时会显示平面地图。
+- 打开「山河纪事」的全卷可以跳回任一已观看的回合，或将纪事保存为文本。
 
 ### 四国军棋
 
@@ -136,9 +152,9 @@
 
 ## 核心特性
 
-- **全平台共享模型中心**：一次配置 API Key 与模型列表，星海、方块、坦克、暗影议会、泡岛、海湾和军棋即时共享。支持启用/禁用、批量拉取、连通性测试以及单模型独立设置深度思考模式、思考强度与输出上限。
+- **全平台共享模型中心**。星海、方块、坦克、暗影议会、泡岛、海湾、军棋和天道共用 API Key 与模型列表。支持启用/禁用、批量拉取、连通性测试以及单模型独立设置深度思考模式、思考强度与输出上限。
 - **实时流式思考（SSE）**：兼容接口通过 SSE 实时推送 `reasoning_content`，侧边栏展示状态图标（思考中 / 已完成 / 降级或中断）、思考摘要与结构化指令卡片，点击可展开完整推理记录。
-- **跨游戏 AI 总排行榜**：大厅顶部「总排行榜」自动聚合所有已完结对局（星海、方块、坦克、暗影议会、泡岛、海湾、军棋），统计各模型胜场、总场次、胜率与分项目战绩。
+- **跨游戏 AI 总排行榜**。大厅顶部「总排行榜」自动聚合星海、方块、坦克、暗影议会、泡岛、海湾、军棋和天道的已完结对局，统计各模型胜场、总场次、胜率与分项目战绩。
 - **零延迟本地启发式演示**：方块、坦克与泡岛内置本地启发式引擎，不配置云 API 也能立刻开战体验完整视觉与回放；星海博弈亦支持 Apple Silicon 本地 MLX 推理。
 - **官方品牌 Logo 自动匹配**：根据模型名称自动识别并渲染对应品牌 SVG 徽章（OpenAI、Anthropic、DeepSeek、Qwen、GLM、Hunyuan、Gemini、NVIDIA 等）。
 
@@ -180,7 +196,7 @@ python3 server.py
 - 在同机 HTTPS 反向代理后运行 `ORBIT_PUBLIC_HOST=arena.example.com python3 server.py`，将示例域名换成实际域名。此模式仅监听回环地址，反向代理须保留原始 Host 和 Origin，将 HTTP 跳转到 HTTPS，禁止缓存 API，并配置请求限速和超时。不要把 Python 服务端口直接暴露到公网。
 - 使用 FRP 同时保留本地入口时，在同一个进程中设置 `ORBIT_PUBLIC_HOST`、`ORBIT_EDGE_PORT` 和 `ORBIT_EDGE_FILE`。本地入口继续使用 `ORBIT_PORT`，frpc 只转到 `127.0.0.1:$ORBIT_EDGE_PORT`。两端共用存档和游戏进程，登录会话各自独立。
 - `ORBIT_EDGE_FILE` 指向项目外的独立密钥文件，权限为 `0600`，首次启动自动生成。云端 HTTPS 代理须覆盖客户端的 `X-Arena-Edge` 请求头，填入该文件的值，保留原始 Origin 并将 Host 固定为公开域名。使用加密隧道，勿将站主密码或 FRP 认证令牌用作转发密钥。
-- 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
+- 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理或格斗教练接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
 - 「精彩集锦」的视频与封面由腾讯云 COS 存储，官网按需签发 10 分钟有效的 CDN 链接。运行[集锦发布脚本](tools/tetris-reel/README.md#发布到精彩集锦)后首页自动读取 `public/highlights/catalog.json`。迁移时需单独安全配置 CDN 签名密钥。本地预览副本存放在 `runs/highlights/preview/`。离线预览前两期也可用 `ORBIT_HIGHLIGHT` 和 `ORBIT_HIGHLIGHT_2` 指定视频，线上服务请留空。
 
 ## 星海博弈 · 本地推理与进阶说明
@@ -258,6 +274,7 @@ AIArena/
 │   ├── tetris/                # 俄罗斯方块（engine.py / ai.py / runner.py）
 │   ├── arcade.py              # 坦克、泡岛与海湾共用的回合调度和存档
 │   ├── junqi/                 # 四国军棋规则、暗棋决策与私人试玩
+│   ├── tiandao/               # 天道争锋规则、四席决策与演示
 │   ├── tycoon/                # 海湾大富翁地产结算、AI 选路与试玩
 │   └── tank/                  # 钢铁防线（engine.py / ai.py / runner.py）
 ├── public/
@@ -265,6 +282,7 @@ AIArena/
 │   ├── shared/                       # 全平台共享样式、模型中心与选择器弹窗
 │   ├── games/tetris/                 # 俄罗斯方块前端 Canvas 舞台
 │   ├── games/junqi/                  # 军棋棋盘、布阵和视角回放
+│   ├── games/tiandao/                # 三维仙域、古风角色、斗法演出与山河纪事
 │   ├── games/tycoon/                 # 海湾棋盘、Q 版棋子与赛事回放
 │   ├── games/tank/                   # 钢铁防线前端 Canvas 舞台
 │   ├── index.html / app.js / galaxy.js / skin.css   # 星海博弈 3D 前端
@@ -284,6 +302,7 @@ node checks/providers.cjs
 node checks/hub.cjs
 node checks/tycoon.cjs
 node checks/junqi.cjs
+node checks/tiandao.cjs
 
 # 本地 MLX 可选烟雾测试
 python checks/smoke.py

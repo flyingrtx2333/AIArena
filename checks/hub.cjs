@@ -181,7 +181,7 @@ async function checkDuel(page) {
     await require('./loading.cjs').games(context, origin)
     await page.goto('http://127.0.0.1:8776/')
     await page.waitForSelector('.dock-card[data-game="starorbit"]')
-    assert.equal(await page.locator('.dock-card').count(), 8)
+    assert.equal(await page.locator('.dock-card').count(), 10)
     assert.equal(await page.textContent('#hero-title'), '星海博弈')
 
     // Switch via dock click
@@ -206,7 +206,7 @@ async function checkDuel(page) {
       return Array.from(pixels.filter((_, i) => i % 4 === 1))
     })
     let previous
-    for (const name of ['mafia', 'bubble', 'tycoon', 'junqi', 'chess', 'starorbit', 'tetris', 'tank']) {
+    for (const name of ['mafia', 'strike', 'bubble', 'tycoon', 'junqi', 'tiandao', 'chess', 'starorbit', 'tetris', 'tank']) {
       await page.keyboard.press('ArrowRight')
       assert.equal(await page.getAttribute('.dock-card.active', 'data-game'), name)
       assert.equal(await page.isDisabled('#btn-launch'), name === 'chess')
@@ -218,6 +218,12 @@ async function checkDuel(page) {
       assert.notDeepEqual(await preview(), sample, name + ' frozen')
       previous = sample
     }
+    const fight = await page.context().newPage()
+    fight.on('pageerror', (e) => errors.push(e.message))
+    await fight.goto('http://127.0.0.1:8776/games/strike')
+    await fight.waitForSelector('#start:enabled')
+    assert.equal(await fight.textContent('h1'), '巅峰格斗')
+    await fight.close()
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.keyboard.press('ArrowRight')
     await page.keyboard.press('ArrowLeft')

@@ -57,6 +57,19 @@ CATALOG = [
         "players": "6 / 8 / 12 人 · 真人 VS AI",
     },
     {
+        "id": "strike",
+        "title": "巅峰格斗",
+        "en_title": "BREAKPOINT",
+        "genre": "街机格斗 · 单挑与三人接力",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/strike",
+        "accent": "#ffda60",
+        "cover": "/games/strike/harbor.png",
+        "desc": "十八位 AI 选手登上港湾擂台，攻防择机、浮空追击与超必杀取消。",
+        "players": "1v1 · 3v3",
+    },
+    {
         "id": "bubble",
         "title": "泡岛突围",
         "en_title": "SPLASH BLITZ",
@@ -94,6 +107,19 @@ CATALOG = [
         "cover": "",
         "desc": "四军暗布，对家结盟。工兵转轨排雷，司令阵亡亮旗，合力攻下两座敌营。",
         "players": "4 人 · 真人 VS AI",
+    },
+    {
+        "id": "tiandao",
+        "title": "天道争锋",
+        "en_title": "ASCENSION",
+        "genre": "修仙斗法 · 四席争一仙位",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/tiandao",
+        "accent": "#e4b66d",
+        "cover": "/games/tiandao/world.webp",
+        "desc": "四位修士同入山河，夺秘宝、结道盟、渡天劫。天门一开，唯有一人飞升。",
+        "players": "4 AI",
     },
     {
         "id": "chess",
@@ -172,6 +198,7 @@ def global_leaderboard(
     bubble_matches=None,
     tycoon_matches=None,
     junqi_matches=None,
+    tiandao_matches=None,
 ):
     """Aggregate per-model win/match/token statistics across all live games."""
     labels = labels or {}
@@ -186,6 +213,8 @@ def global_leaderboard(
         game_ids.append("tycoon")
     if junqi_matches is not None:
         game_ids.append("junqi")
+    if tiandao_matches is not None:
+        game_ids.append("tiandao")
 
     def ensure(model_key):
         if model_key not in stats:
@@ -220,6 +249,8 @@ def global_leaderboard(
         sources.append(("tycoon", tycoon_matches, _extract_simple_winners))
     if junqi_matches is not None:
         sources.append(("junqi", junqi_matches, _extract_simple_winners))
+    if tiandao_matches is not None:
+        sources.append(("tiandao", tiandao_matches, _extract_simple_winners))
 
     for game_id, matches, winner_fn in sources:
         for m in matches:

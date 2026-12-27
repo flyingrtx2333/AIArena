@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#08080d" />
+    <link rel="icon" href="/mark.svg" />
+    <link rel="stylesheet" href="/games/strike/strike.css" />
+    <title>巅峰格斗 · AI Arena</title>
+    <link rel="stylesheet" href="/shared/game-loading.css">
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <a href="/"
+          ><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg>大厅</a
+        >
+        <h1><i></i>巅峰格斗</h1>
+      </div>
+      <nav>
+        <!--locale-->
+        <button id="moves">
+          <svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM8 9h8m-8 5h4" /></svg>出招表
+        </button>
+        <button id="history">
+          <svg viewBox="0 0 24 24"><path d="M3 6v5h5M4 10a8 8 0 1 1 1 7M12 7v6l3 2" /></svg>回放
+        </button>
+        <button id="sound" aria-label="音效" aria-pressed="true">
+          <svg viewBox="0 0 24 24"><path d="M12 3 6 9H2v6h4l6 5zM16 8q4 4 0 8m3-11q7 7 0 14" /></svg>
+        </button>
+        <button id="full" aria-label="全屏">
+          <svg viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" /></svg>
+        </button>
+      </nav>
+    </header>
+    <main>
+      <div id="scene">
+        <div id="game-loading" role="status"><span>加载中</span><a href="">重新加载</a></div>
+        <canvas width="1680" height="945" id="ring" aria-label="巅峰格斗 · 对战场地"></canvas>
+        <button id="pause" hidden aria-label="暂停比赛">Ⅱ</button>
+        <div id="overlay" hidden>
+          <strong id="headline"></strong><span id="detail"></span>
+          <div><button id="again" class="primary">继续</button><button id="leave">返回选人</button></div>
+        </div>
+        <div id="lab" hidden>
+          <button id="dummy">木桩</button><button id="slow">1×</button
+          ><button id="boxes" aria-pressed="false">判定</button><button id="reset">复位</button>
+        </div>
+      </div>
+      <div class="touch" hidden>
+        <div id="stick"><b></b></div>
+        <div id="pads">
+          <button data-mask="64">重拳</button><button data-mask="128">重脚</button
+          ><button data-mask="512">超杀</button><button data-mask="16">轻拳</button
+          ><button data-mask="32">轻脚</button><button data-mask="256">闪避</button>
+        </div>
+      </div>
+      <div id="dock">
+        <div id="modes">
+          <button data-mode="watch">AI 对战</button><button data-mode="solo">玩家挑战</button
+          ><button data-mode="versus">双人对战</button><button data-mode="lab">训练场</button>
+        </div>
+        <span id="info"></span>
+        <div class="actions">
+          <button id="config">
+            <svg viewBox="0 0 24 24">
+              <path d="M3 21v-2a7 7 0 0 1 14 0v2m1-11 4 4m0-4-4 4" />
+              <circle cx="10" cy="6" r="4" /></svg
+            >阵容与赛制</button
+          ><button id="start" class="primary">开始对战</button>
+        </div>
+      </div>
+      <div id="tips"></div>
+    </main>
+    <dialog id="sheet">
+      <div class="dialog-head">
+        <h2></h2>
+        <button id="close" aria-label="关闭">×</button>
+      </div>
+      <section></section>
+      <footer></footer>
+    </dialog>
+    <script type="module" src="/games/strike/game.js"></script>
+  </body>
+</html>

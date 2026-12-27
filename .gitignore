@@ -63,8 +63,12 @@
 !/games/bubble/*.py
 !/games/junqi/
 !/games/junqi/*.py
+!/games/tiandao/
+!/games/tiandao/*.py
 !/games/tycoon/
 !/games/tycoon/*.py
+!/games/strike/
+!/games/strike/*.py
 !/games/tank/
 !/games/tank/*.py
 !/games/mafia/
@@ -78,7 +82,10 @@
 !/checks/members.cjs
 !/checks/bubble.cjs
 !/checks/junqi.cjs
+!/checks/tiandao.cjs
 !/checks/tycoon.cjs
+!/checks/strike.mjs
+!/checks/strike-browser.cjs
 !/checks/smoke.py
 !/checks/limits.cjs
 !/checks/pricing.cjs
@@ -90,6 +97,7 @@
 !/LICENSE
 !/preview.png
 !/docs/
+!/docs/tiandao-art.md
 !/docs/screenshots/
 !/docs/screenshots/*.webp
 !/requirements-mlx.txt

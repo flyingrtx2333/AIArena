@@ -32,6 +32,7 @@ export const LB_TABS = [
   { id: 'bubble', label: '泡岛突围' },
   { id: 'tycoon', label: '海湾大富翁' },
   { id: 'junqi', label: '四国军棋' },
+  { id: 'tiandao', label: '天道争锋' },
 ]
 let activeLbTab = 'all'
 
@@ -145,6 +146,7 @@ function renderLeaderboard(tab = activeLbTab) {
                     <span class="lb-pill">狼人杀 ${b.mafia || 0}</span>
                     <span class="lb-pill">泡岛 ${b.bubble || 0}</span>
                     <span class="lb-pill">军棋 ${b.junqi || 0}</span>
+                    <span class="lb-pill">天道 ${b.tiandao || 0}</span>
                     <span class="lb-pill">海湾 ${b.tycoon || 0}</span>
                   </td>`
                       : ''
