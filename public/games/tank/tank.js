@@ -1311,6 +1311,7 @@ document.addEventListener('click', e => {
   if (!e.target.closest('.tank-menu summary')) menu.open = false
 })
 document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
   if (e.key === 'Escape') {
     menu.open = false
     closeCutIn()

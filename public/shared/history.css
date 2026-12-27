@@ -373,3 +373,7 @@ h1 { font: 650 23px/1.3 var(--font); margin: 0; white-space: nowrap; }
   .lineup { margin: 4px 0; }
   .turns { align-self: center; }
 }
+@media (max-width: 369px) {
+  .refine { gap: 4px; }
+  .refine summary { padding-inline: 3px; }
+}

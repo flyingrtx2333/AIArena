@@ -17,6 +17,14 @@ export function family(key) {
   return families.find(([, re]) => re.test(id))?.[0] || id.match(/^[a-zA-Z\u4e00-\u9fff]{2,12}/)?.[0].toLowerCase() || '玩家'
 }
 
+export function modelSearchTerms(key) {
+  const id = modelId(key || 'local')
+  const actor = family(id)
+  const aliases = Object.hasOwn(cast.searchAliases, actor) ? cast.searchAliases[actor].split(' ') : []
+  const variants = Object.hasOwn(cast.variants, actor) ? cast.variants[actor] : []
+  return [id, actor, ...aliases, ...variants]
+}
+
 export function roster(models) {
   const taken = new Set()
   return Object.fromEntries(Object.entries(models).sort().map(([seat, key]) => {

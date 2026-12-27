@@ -89,6 +89,8 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 #win-odds b { font-size:15px; }
 #win-odds small { font-size:11px; color:#c7c7d5; font-weight:500; }
 #win-odds:not([data-draw]) small:before { content:'预估'; }
+#win-odds:lang(en) { width:238px; }
+#win-odds:lang(en):not([data-draw]) small:before { content:none; }
 .odds-good { color:#8bdcff; }
 .odds-wolf { color:#ff9a8c; }
 .odds-track { position:absolute; inset:auto 0 0; height:5px; border-radius:3px; overflow:hidden; background:#adadbb; box-shadow:0 1px 5px #02030d; }
@@ -99,6 +101,10 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 #council-stage[data-inspect] #win-odds,#win-odds[data-pending] { visibility:hidden; }
 @container (width < 560px) or (height < 390px) {
   #win-odds { width:144px; font-size:11px; padding-bottom:6px; }
+  #win-odds[data-draw] { width:156px; }
+  #win-odds:lang(en) { width:164px; }
+  #win-odds:lang(en):not([data-draw]) small { display:none; }
+  #win-odds:lang(en)[data-draw] { width:216px; }
   #win-odds:not([data-draw]) small:before { content:none; }
   #win-odds b { font-size:12px; }
   #win-odds span { gap:3px; }
@@ -113,6 +119,8 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 }
 @container (width < 375px) {
   #win-odds { width:132px; }
+  #win-odds:lang(en) { width:156px; }
+  #win-odds:lang(en)[data-draw] { width:202px; font-size:10px; }
   #win-odds b { font-size:11px; }
   .stage-head:has(#win-odds:not([hidden])) :is(#phase-pill,#core-stats) { font-size:11px; white-space:nowrap; }
   .stage-head:has(#win-odds:not([hidden])) :is(#phase-pill,#core-stats) .glyph { display:none; }
@@ -339,6 +347,9 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
   #fee { display:none; }
   #expand { margin:0; }
 }
+@media(max-width:800px) {
+  .top:lang(en) :is(.home span, #btn-godview span, #btn-new .glyph) { display:none; }
+}
 @media(max-width:650px) {
   .home span,#match-id,.top h1 .glyph,#btn-godview span,#btn-new .glyph { display:none; }
   .top { padding:0 8px; gap:4px; }
@@ -371,6 +382,7 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 }
 @media(max-width:369px) {
   .top nav button { padding:0 3px; }
+  .top:lang(en) { padding-inline:4px; }
   .top h1 { font-size:14px; }
   #btn-first,#btn-live { min-width:21px; }
   .transport { left:49%; }

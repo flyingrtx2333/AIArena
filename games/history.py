@@ -12,24 +12,12 @@ from pathlib import Path
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from .model_names import CAST, family
+
 PAGE_SIZE = 15
 CATEGORIES = json.loads((Path(__file__).resolve().parents[1] / "public/shared/game-categories.json").read_text())
 STATES = {"live": ("进行中", "Live"), "paused": ("已暂停", "Paused"), "finished": ("已完赛", "Finished")}
 PERIODS = {"24h": 1, "7d": 7, "30d": 30}
-ALIASES = {
-    "gpt": "openai chatgpt",
-    "gemini": "google 谷歌 双子座",
-    "glm": "智谱 zhipu",
-    "qwen": "通义千问 阿里",
-    "hunyuan": "混元 腾讯",
-    "hy": "混元 腾讯 hunyuan",
-    "deepseek": "深度求索",
-    "claude": "anthropic",
-    "local": "本地引擎 localai",
-    "kimi": "月之暗面 moonshot",
-    "doubao": "豆包",
-    "nemotron": "nvidia",
-}
 
 
 def normalize(text):
@@ -40,8 +28,9 @@ def normalize(text):
 
 @lru_cache(maxsize=2048)
 def model_terms(name):
-    key = normalize(name)
-    return key + " " + " ".join(v for k, v in ALIASES.items() if key.startswith(k))
+    actor = family(name)
+    return " ".join((normalize(name), normalize(actor), CAST["searchAliases"].get(actor, ""),
+                     *CAST["variants"].get(actor, ())))
 
 
 def _dates(params):

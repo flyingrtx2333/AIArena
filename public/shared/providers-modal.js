@@ -1,6 +1,6 @@
 import { escHtml, shortModelName, upstreamSource, upstreamVendors } from './model-text.js'
 import { family } from './model-names.js'
-import { confirmRemoveProvider } from './dialog.js'
+import { bindDialogKeys, confirmRemoveProvider } from './dialog.js'
 import { english, t } from './locale.js'
 import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
 import { reasoningNote } from './thinking.js'
@@ -140,24 +140,7 @@ async function postJson(url, body, signal) {
 function isolateDialog(root, close) {
   root.classList.add('mp-overlay')
   root.addEventListener('cancel', e => { e.preventDefault(); close() })
-  root.addEventListener('keyup', e => e.stopPropagation())
-  root.addEventListener('keydown', e => {
-    e.stopPropagation()
-    if (e.isComposing || e.defaultPrevented) return
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      close()
-    } else if (e.key === 'Tab') {
-      const controls = [...root.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href]')]
-        .filter(el => el.tabIndex >= 0 && !el.closest('[inert]') && el.getClientRects().length)
-      const first = controls[0], last = controls.at(-1)
-      if (e.target === (e.shiftKey ? first : last)) {
-        e.preventDefault()
-        const next = e.shiftKey ? last : first
-        next.focus()
-      }
-    }
-  })
+  bindDialogKeys(root, close)
 }
 
 export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded = false, voicePanel } = {}) {

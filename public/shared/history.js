@@ -68,13 +68,17 @@ function setupModelSearch(picker) {
   const norm = s => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
   input.oninput = () => {
     const q = norm(input.value)
-    for (const item of options) item.hidden = !norm(item.dataset.terms + item.textContent).includes(q)
+    for (const item of options) item.hidden = !item.dataset.terms.split(' ').some(term => norm(term).includes(q)) &&
+      !norm(item.textContent).includes(q)
     picker.querySelector('.no-model').hidden = options.some(item => !item.hidden)
   }
   input.onkeydown = e => {
-    if (e.isComposing || !input.value.trim() || e.key !== 'Enter') return
+    if (e.isComposing || !input.value.trim() || !['Enter', 'ArrowDown'].includes(e.key)) return
     e.preventDefault()
-    options.find(item => !item.hidden)?.click()
+    e.stopPropagation()
+    const first = options.find(item => !item.hidden)
+    if (e.key === 'Enter') first?.click()
+    else first?.focus()
   }
   picker.ontoggle = () => {
     if (!picker.open) {

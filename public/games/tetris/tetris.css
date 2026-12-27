@@ -303,6 +303,12 @@ h1 svg {
   white-space: normal;
   word-break: break-word;
 }
+.lane:not(.duel) .lane-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
 .pilot {
   flex: 1;
   min-width: 0;
@@ -429,6 +435,9 @@ h1 svg {
   color: var(--seat-color);
 }
 @container (max-width: 204px) {
+  .lane .seat-face {
+    max-height: 26px;
+  }
   .stats {
     font-size: 11px;
   }

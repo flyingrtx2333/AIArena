@@ -1,5 +1,57 @@
 import { english, t } from './locale.js'
 
+// Keep game shortcuts and Tab navigation inside the topmost panel. Recheck
+// controls on each Tab as model selection and history filtering rebuild them.
+export function bindDialogKeys(root, close) {
+  root.addEventListener('keyup', e => e.stopPropagation())
+  root.addEventListener('keydown', e => {
+    e.stopPropagation()
+    if (e.isComposing || e.defaultPrevented) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      close()
+    } else if (e.key === 'Tab') {
+      const controls = [...root.querySelectorAll('button:enabled, input:enabled, select:enabled, textarea:enabled, a[href], summary, [tabindex]')]
+        .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && !el.closest('[inert]') && el.getClientRects().length)
+      const first = controls[0], last = controls.at(-1)
+      if (e.target === root || e.target === (e.shiftKey ? first : last)) {
+        e.preventDefault()
+        const next = e.shiftKey ? last : first
+        next?.focus()
+      }
+    }
+  })
+}
+
+// The original game panels toggle hidden instead of using showModal().
+export function bindGameDialogs() {
+  const panels = document.querySelectorAll('body > .ar-modal:is(#matches-modal, #new-modal, #rules-modal, #thought-modal)')
+  for (const panel of panels) {
+    const close = panel.querySelector('.ar-modal-close')
+    if (!close) continue
+    if (!close.hasAttribute('aria-label')) close.setAttribute('aria-label', t('关闭'))
+    panel.tabIndex = -1
+    bindDialogKeys(panel, () => close.click())
+    let opener, background
+    new MutationObserver(() => {
+      if (panel.hidden) {
+        if (!background) return
+        for (const node of background) node.inert = false
+        background = null
+        if (panel.contains(document.activeElement) || document.activeElement === document.body)
+          opener?.focus({ preventScroll: true })
+        return
+      }
+      if (background) return
+      const focus = document.activeElement
+      opener = document.getElementById('btn-' + panel.id.replace('-modal', '')) || focus
+      background = document.querySelectorAll('body > :is(#shell, header, main, footer):not([inert])')
+      for (const node of background) node.inert = true
+      if (!panel.contains(focus)) close.focus({ preventScroll: true })
+    }).observe(panel, { attributes: true, attributeFilter: ['hidden'] })
+  }
+}
+
 const symbols = {
   stop: 'M5 21V4m0 1c5-5 9 4 15-1v10c-6 5-10-4-15 1',
   warning: 'M12 8v5m0 3v.1 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',

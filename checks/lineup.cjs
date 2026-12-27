@@ -134,6 +134,36 @@ async function checkSeed(page, game) {
   await page.unroute(url, intercept)
 }
 
+async function checkPanels(page, game) {
+  const names = ['matches', 'new']
+  if (game === 'tetris') names.push('rules')
+  if (game === 'tank') names.push('thought')
+  for (const name of names) {
+    const trigger = name === 'thought' ? page.locator('.pilot-title button').first() : page.locator('#btn-' + name)
+    const panel = page.locator('#' + name + '-modal')
+    await trigger.click()
+    await panel.waitFor()
+    const inside = () => panel.evaluate(node => node.contains(document.activeElement))
+    assert(await inside(), game + ' opens ' + name)
+    if (game === 'tank') {
+      const toggles = () => page.locator('#btn-director, #btn-trails').evaluateAll(
+        buttons => buttons.map(button => button.getAttribute('aria-pressed')))
+      const before = await toggles()
+      for (const key of ['ArrowRight', 'd', 't']) await page.keyboard.press(key)
+      assert.deepEqual(await toggles(), before)
+    }
+    await panel.locator('button:visible:enabled').first().focus()
+    await page.keyboard.press('Shift+Tab')
+    assert(await inside(), game + ' reverse Tab in ' + name)
+    await page.keyboard.press('Tab')
+    await page.locator('#btn-step, #next').first().evaluate(el => el.focus())
+    assert(await inside(), game + ' inactive background in ' + name)
+    await page.keyboard.press('Escape')
+    await panel.waitFor({state:'hidden'})
+    assert(await trigger.evaluate(el => el === document.activeElement), game + ' restores ' + name)
+  }
+}
+
 async function check(page, game) {
   const mafia = game === 'mafia'
   const seats = page.locator(game === 'junqi' ? '#picks [data-pick]' : '#new-body [data-pick-seat]')
@@ -143,6 +173,7 @@ async function check(page, game) {
   const search = picker.locator('.mp-search')
   const apply = picker.locator('[data-mp=applyAll]')
   await page.goto('/games/' + game + '/')
+  await checkPanels(page, game)
   await page.click('#btn-new')
   if (mafia) {
     await page.click('[data-count="12"]')

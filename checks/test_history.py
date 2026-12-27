@@ -6,7 +6,7 @@ from datetime import datetime
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from games import history_store, pages
+from games import history, history_store, pages
 
 
 class History(unittest.TestCase):
@@ -87,6 +87,24 @@ class History(unittest.TestCase):
         self.assertIn("Ended", en)
         self.assertIn("Finished", en)
         self.assertNotIn("开局", en)
+
+    def test_model_search_uses_shared_character_names_and_brands(self):
+        models = {
+            "deepseek-v4-1-flash": ("蓝色大肥鱼", "蓝色小肥鱼", "深度求索"),
+            "hy4-flash": ("混元四", "腾讯"),
+            "mimo-v2.6-pro": ("小米", "Xiaomi"),
+            "muse-ember-1.1": ("Meta",),
+            "solar-mini-4-5": ("Upstage",),
+            "local": ("本地模拟", "本地电脑"),
+        }
+        rows = [dict(game="tank", id=i, created=i, players=[name])
+                for i, name in enumerate(models, 1)]
+        for model, aliases in models.items():
+            for alias in aliases:
+                with self.subTest(alias=alias):
+                    hits = history.search(rows, alias, {"tank": "坦克大战"})
+                    self.assertEqual([m["players"] for m in hits], [[model]])
+                    self.assertIn(history.normalize(alias), history.model_terms(model))
 
     def test_public_and_room_model_filters_use_public_ids(self):
         self.db.execute("""UPDATE matches SET config='{"models":{

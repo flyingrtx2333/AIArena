@@ -1,10 +1,13 @@
-import { confirmAction, showError } from './dialog.js'
+import { bindGameDialogs, confirmAction, showError } from './dialog.js'
 import { avatars, avatarStyle, customAvatarUrl } from './avatars.js'
 import { english } from './locale.js'
 import { replayLink } from './replay.js'
 import { roomPlayers } from './room-players.js'
 import { escHtml, modelLogoSvg, shortModelName } from './providers-modal.js'
 import { fillHistoryCosts } from './history-costs.js'
+import { modelSearchTerms } from './model-names.js'
+
+const normalize = text => text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 
 const paths = {
   trophy: 'M7 3h10v6a5 5 0 0 1-10 0zM7 5H3v2a5 5 0 0 0 5 5M17 5h4v2a5 5 0 0 1-5 5M12 14v5m-4 2h8',
@@ -53,6 +56,7 @@ function standings(matches) {
 }
 
 export function createMatchHistory({ game, colors, status, act }) {
+  bindGameDialogs()
   const modal = document.getElementById('matches-modal')
   const head = modal.querySelector('.ar-modal-head')
   const body = document.getElementById('matches-body')
@@ -243,17 +247,26 @@ export function createMatchHistory({ game, colors, status, act }) {
     }
     search.placeholder = rank ? '搜索模型' : '搜索模型、局号或种子'
     search.setAttribute('aria-label', search.placeholder)
-    const q = search.value.trim().toLowerCase()
-    const matches = (key) => label(key).toLowerCase().includes(q)
+    const q = search.value.trim().normalize('NFKC').toLowerCase()
+    const byId = /^#\d+$/.test(q)
+    const term = normalize(q)
+    const hits = new Map()
+    const matches = key => {
+      if (!hits.has(key)) {
+        const hit = label(key).toLowerCase().includes(q) ||
+          (term && modelSearchTerms(key).some(word => normalize(word).includes(term)))
+        hits.set(key, hit)
+      }
+      return hits.get(key)
+    }
     const rows = rank
       ? standings(done.filter((m) => !m.roomSeats)).filter((r) => matches(r.key))
-      : groups[filter].filter(
-          (m) =>
-            (m.roomSeats ? `真人局 ${Math.abs(m.id)}` : String(m.seed)).includes(q) ||
-            `#${Math.abs(m.id)}`.includes(q) ||
+      : groups[filter].filter(m => {
+          if (byId) return `#${Math.abs(m.id)}` === q
+          return (m.roomSeats ? `真人局 ${Math.abs(m.id)}` : String(m.seed)).includes(q) ||
             Object.values(m.config.models).some(matches) ||
-            Object.values(m.names || {}).some(name => name.toLowerCase().includes(q)),
-        )
+            Object.values(m.names || {}).some(name => name.toLowerCase().includes(q))
+        })
     list.innerHTML = !rows.length
       ? `<div class="mh-empty">${q ? '没有匹配的记录' : rank ? '暂无完赛记录' : '暂无对局'}</div>`
       : rank
@@ -341,16 +354,9 @@ export function createMatchHistory({ game, colors, status, act }) {
   }
   function hide() {
     modal.hidden = true
-    document.getElementById('btn-matches')?.focus()
   }
   modal.addEventListener('click', (e) => {
     if (e.target === modal) hide()
-  })
-  modal.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      hide()
-    }
   })
   close.addEventListener('click', hide)
   return () => {

@@ -19,7 +19,8 @@ export function layoutBoards(w, h, count, portraits) {
   const stacked = portraits && count === 2 && !sides && slotH >= 395
   let header = slotH < 240 ? 29 : tight ? 36 : 48
   let footer = slotH < 240 ? 22 : tight ? 30 : 44
-  if (portraits && count > 2) header = Math.max(header, Math.min(88, Math.floor(slotH * .13)))
+  // Multiplayer captions can wrap to three lines at phone widths.
+  if (count > 2) header = portraits ? Math.max(52, Math.min(88, Math.floor(slotH * .13))) : 52
   if (stacked) {
     header = slotH < 550 ? 32 : 36
     footer = slotH < 550 ? 30 : 36
