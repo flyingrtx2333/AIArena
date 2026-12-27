@@ -12,6 +12,7 @@ const styles = {
   qwen:     style(.14, .94, .46, 'smug'),
   gemini:   style(.15, 1.12, .42, 'smug'),
   doubao:   style(.13, 1.06, .76, 'squeeze'),
+  mimo:     style(.17, .97, .38, 'wink'),
   kimi:     style(.25, .7, .68, 'sigh'),
   grok:     style(.09, 1.08, .17, 'wink'),
   nvidia:   style(.12, .96, .32, 'fierce'),

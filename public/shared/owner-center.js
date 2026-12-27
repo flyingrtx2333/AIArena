@@ -9,6 +9,7 @@ const pages = {
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
   models: ['模型中心', 'M2 6h5m4 0h11M2 17h11m4 0h5M7 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
+  cast: ['模型形象', 'M3 8V4h4M17 4h4v4M3 16v4h4M17 20h4v-4M8 18a4 4 0 0 1 8 0M9 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
   usage: ['AI 用量审计', 'M4 20v-9m5 9V4m6 16v-6m5 6V7'],
   films: ['精彩集锦', 'M2 4h20v16H2zM10 9l5 3-5 3z'],
   rooms: ['我的房间', 'M3 10l9-7 9 7v11H3zM9 21v-8h6v8'],
@@ -154,7 +155,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     embedded: true,
     voicePanel: panel => mountVoiceProvider(panel, api),
     onUpdate(models, profiles) {
-      Object.assign(summary, { models, profiles })
+      Object.assign(summary, { models, profiles, modelCount: Object.keys(models).filter(k => k.includes('|')).length })
       dialog.dispatchEvent(new Event('models-updated'))
     },
   })
@@ -190,6 +191,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     </aside>
     <section class="oc-pane" aria-label="${title}">
       <header class="oc-head"><h2>${title}</h2>
+        ${page === 'models' ? '<button class="oc-cast-link" data-page="cast">模型形象 ↗</button>' : ''}
         ${refresh?`<button data-page="${page}" aria-label="刷新" title="刷新">${icon('M20 5v6h-6M4 19v-6h6M4 9a8 8 0 0 1 15.8 1M20 15A8 8 0 0 1 4 14')}</button>`:''}
       </header>
       <section class="oc-body" data-view="${page}"></section>
@@ -217,8 +219,16 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       const [{ mountUsageAudit }] = await Promise.all([import('./usage-audit.js'), loading.stylesheet('usage-audit')])
       if (controller.signal.aborted || !panel.isConnected) return
       dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading, usage, { controller, first })
+    } else if (page === 'cast') {
+      panel.innerHTML = loading.rows(6)
+      const [{ mountCast }] = await Promise.all([import('./owner-cast.js'), loading.stylesheet('owner-cast')])
+      if (!panel.isConnected) return
+      dispose = mountCast(panel, summary, dialog, providers.setEnabled)
     } else if (page === 'models') {
-      providers.open(summary.profiles, undefined, panel)
+      await providers.settled()
+      if (!panel.isConnected) return
+      const [vendor, model] = state?.split('|') || []
+      providers.open(summary.profiles, vendor, panel, model)
       dispose = providers.close
     } else if (page === 'users') {
       dispose = userManager(panel, api, face, loading, state)

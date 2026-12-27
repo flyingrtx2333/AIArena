@@ -29,7 +29,7 @@ export function mountVoiceProvider(panel, api) {
   const read = () => ({enabled:toggle.checked, games:checks.filter(c => c.checked).map(c => c.value)})
   const request = (action, fields) => api('providers', {platform, action, ...fields})
   const stop = new AbortController()
-  let ctx, source, pending, saved
+  let saved
   function show(data) {
     toggle.checked = data.enabled
     for (const c of checks) {
@@ -87,27 +87,37 @@ export function mountVoiceProvider(panel, api) {
     })
     voiceWrites = write
   }
+  const select = get('select')
+  const dispose = mountSample(play, info, () => ({voice:select.value}), {select})
+  check('status')
+  return () => { stop.abort(); dispose() }
+}
+
+export function mountSample(play, info, fields, {select, onStart, onStop} = {}) {
+  let ctx, source, pending
   function reset() {
     pending?.abort()
     pending = null
     if (source) { source.onended = null; source.stop(); source = null }
     play.textContent = '试听'
-    get('select').disabled = false
+    if (select) select.disabled = false
+    onStop?.()
   }
   play.onclick = async () => {
     if (source || pending) return reset()
     const abort = pending = new AbortController()
     play.textContent = '取消'
     info.textContent = ''
-    get('select').disabled = true
+    if (select) select.disabled = true
     try {
       ctx ??= new AudioContext()
       await ctx.resume()
       const response = await fetch('/api/providers', {method:'POST',headers:{'Content-Type':'application/json'},
         signal:AbortSignal.any([abort.signal, AbortSignal.timeout(10000)]),
-        body:JSON.stringify({platform,action:'preview',voice:get('select').value})})
+        body:JSON.stringify({platform,action:'preview',...fields()})})
       if (!response.ok) throw Error(response.status === 429 ? '设备繁忙，请稍后试听' :
         response.status === 403 ? '请重新登录站长账号' : '配音服务不可用')
+      if (response.headers.get('content-type') !== 'application/octet-stream') throw Error('配音服务不可用')
       const samples = new Int16Array(await response.arrayBuffer())
       if (abort.signal.aborted) return
       const buffer = ctx.createBuffer(1, samples.length, 24000)
@@ -117,6 +127,7 @@ export function mountVoiceProvider(panel, api) {
       source.connect(ctx.destination)
       source.onended = () => { source = null; reset() }
       source.start()
+      onStart?.(ctx, buffer, abort.signal)
       play.textContent = '停止'
     } catch (error) {
       if (abort.signal.aborted) return
@@ -124,6 +135,5 @@ export function mountVoiceProvider(panel, api) {
       reset()
     }
   }
-  check('status')
-  return () => { stop.abort(); reset(); ctx?.close() }
+  return () => { play.onclick = null; reset(); ctx?.close() }
 }

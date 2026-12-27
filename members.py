@@ -38,6 +38,7 @@ AVATARS = (
     "nvidia",
     "kimi",
     "zhipu",
+    "mimo",
 )
 AVATAR_SIDE = 160
 AVATAR_BYTES = AVATAR_SIDE * AVATAR_SIDE * 4

@@ -165,7 +165,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const feel = type => acting * motion.follow('tone.' + type, tone === type ? 1 : 0, .062)
   // Differentiate reactions even when several seats win a vote together.
   const serene = ['openai', 'hunyuan', 'baichuan', 'kimi', 'zhipu'].includes(motion.name)
-  const playful = ['qwen', 'grok', 'mistral', 'stepfun'].includes(motion.name)
+  const playful = ['qwen', 'grok', 'mistral', 'stepfun', 'mimo'].includes(motion.name)
   const lively = ['gemini', 'deepseek', 'meta', 'nvidia', 'minimax'].includes(motion.name)
   const finish = impact - 0.034 * (id % 6)
   const salute = serene ? win * pulse(finish, 0.31, 0.66, 1.28) : 0

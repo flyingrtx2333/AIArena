@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1] / "public"
 CODE = {".js", ".css", ".vert", ".frag"}
 MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
 MANIFESTS = {ROOT / "games/tetris/actors/cast.json", ROOT / "games/mafia/reactions.json",
-             ROOT / "shared/model-names.json", ROOT / "shared/openrouter-rates.json"}
+             ROOT / "shared/model-names.json", ROOT / "shared/voice-presets.json",
+             ROOT / "shared/openrouter-rates.json"}
 
 
 @lru_cache(maxsize=96)
@@ -72,6 +73,8 @@ def preload_modules(template):
         links.append('<link rel="modulepreload" as="json" href="/games/mafia/reactions.json">')
     if "/shared/pricing.js" in scanned:
         links.append('<link rel="modulepreload" as="json" href="/shared/openrouter-rates.json">')
+    if "/shared/voice.js" in scanned:
+        links.append('<link rel="modulepreload" as="json" href="/shared/voice-presets.json">')
     if "/shared/model-names.js" in scanned:
         links.append('<link rel="modulepreload" as="json" href="/shared/model-names.json">')
     if "/games/tetris/actors/renderer.js" in scanned:
@@ -93,6 +96,7 @@ _PORTRAITS = {
     "Nemotron": "nvidia", "Llama": "meta", "阶跃": "stepfun", "百川": "baichuan",
     "零一": "yi", "Claude": "claude", "Gemini": "gemini", "Kimi": "kimi",
     "Grok": "grok", "MiniMax": "minimax", "Mistral": "mistral", "Cohere": "cohere",
+    "小米": "mimo",
 }
 
 

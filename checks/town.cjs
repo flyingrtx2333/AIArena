@@ -180,7 +180,7 @@ async function browserCheck() {
       await page.waitForFunction(() =>
         [...document.querySelectorAll('.casting img')].every((img) => img.naturalWidth > 0),
       )
-      assert.equal(await page.locator('[data-cast]').count(), 18)
+      assert.equal(await page.locator('[data-cast]').count(), atlas.length)
       await shot('选角')
       await page.click('[data-cast="deepseek"]')
       assert(await page.locator('#begin').isDisabled())
@@ -190,12 +190,13 @@ async function browserCheck() {
       assert.equal((await saved()).residents.at(-1).key, 'grok')
       await page.locator('#roster img[src$="/grok.webp"]').waitFor()
       if (width === 1440) {
-        // Exercise the roster selector and render the other 12 resident profiles.
+        // Exercise the roster selector and render all remaining resident profiles.
         const initial = (await import('../games/town/web/life.js')).firstCast
         const rest = atlas.filter(({ key }) => !initial.includes(key))
-        assert.equal(rest.length, 12)
+        assert.equal(rest.length, atlas.length - initial.length)
         for (let i = 0; i < rest.length; i += 6) {
-          const cast = rest.slice(i, i + 6).map(({ key, name }) => ({ key, name }))
+          // Top up the last table with original residents if the roster doesn't divide by six.
+          const cast = [...rest.slice(i, i + 6), ...atlas.filter(a => initial.includes(a.key))].slice(0, 6)
           await page.click('#settings')
           await page.click('#newTown')
           for (const { key } of (await saved()).residents) await page.click('[data-cast="' + key + '"]')
@@ -210,7 +211,7 @@ async function browserCheck() {
           await wait(800)
           assert.equal(await page.textContent('.bio h2'), cast[0].name)
         }
-        console.log('Rendered 18 resident profiles')
+        console.log('Rendered', atlas.length, 'resident profiles')
       }
       await page.close()
       console.log('Browser passed:', width, height)

@@ -211,13 +211,14 @@ runpy.run_path('server.py',run_name='__main__')
           'google|gemini-3.5-flash-lite',
           'other|grok-4',
           'proxy|deepseek-v4',
+          'openrouter|xiaomi/mimo-v2.6-flash:free',
           'test|no-match',
         ].map((k) => identity('A', k))
       }),
-      ['openai', 'gemini', 'grok', 'deepseek', ''],
+      ['openai', 'gemini', 'grok', 'deepseek', 'mimo', ''],
     )
     await desktop.click('#cast-btn')
-    assert.equal(await desktop.locator('#cast-list button').count(), 18)
+    assert.equal(await desktop.locator('#cast-list button').count(), 19)
     await desktop.waitForFunction(() =>
       [...document.querySelectorAll('#cast-list canvas')].every((c) => c.toDataURL().length > 5000),
     )
@@ -341,13 +342,11 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(await desktop.evaluate(() => document.documentElement.scrollWidth), 390)
     await desktop.setViewportSize({ width: 1440, height: 900 })
     await desktop.click('#rail-list [data-side="C"] .swap')
-    await desktop.click('[data-mp="provider"][data-id="flyingrtx"]')
     await desktop.click('[data-mp="pick"][data-key="flyingrtx|gpt-6-luna"]')
     await desktop.waitForFunction(
       () => document.querySelector('#rail-list [data-side="C"] strong').textContent === 'gpt-6-luna',
     )
     await desktop.click('#rail-list [data-side="C"] .swap')
-    await desktop.click('[data-mp="provider"][data-id="local"]')
     await desktop.click('[data-mp="pick"][data-key="local"]')
     await desktop.waitForFunction(
       () => document.querySelector('#rail-list [data-side="C"] strong').textContent === 'GPT',
@@ -567,7 +566,6 @@ runpy.run_path('server.py',run_name='__main__')
     await desktop.click('#btn-new')
     for (const [i, side] of [...'ABCD'].entries()) {
       await desktop.click('[data-pick=' + side + ']')
-      await desktop.click('[data-mp="provider"][data-id="flyingrtx"]')
       await desktop.click('[data-mp="pick"][data-key="flyingrtx|' + models[i] + '"]')
     }
     await control({ action: 'speed', speed: 1 })

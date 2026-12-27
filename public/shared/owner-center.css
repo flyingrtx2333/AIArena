@@ -52,6 +52,7 @@
 #login .oc-side button:hover, #login .oc-side #logout:hover, #login.owner-center button.dismiss:hover,
 #login .oc-head button:hover, #login .oc-widget :is(a,button):hover, .oc-room:hover { background: #ffffff09; }
 #login .oc-side button[aria-current=page] { color: var(--oc-accent); background: #72dec517; font-weight: 600; }
+#login .oc-head .oc-cast-link { width: auto; padding: 0 10px; color: var(--oc-accent); background: #72dec510; }
 .oc-body[data-view=models] { flex: 1; padding: 0; }
 .pm-embedded {
   --accent: var(--oc-accent);
@@ -262,7 +263,7 @@
 }
 @media (max-width: 590px) {
   .oc-side nav { display: flex; flex-wrap: wrap; gap: 0 3px; }
-  #login .oc-side nav button[data-page] { flex: 1 0 22%; }
+  #login .oc-side nav button[data-page] { flex: 1 0 18%; }
   #login .oc-side nav [data-page] { height: 30px; padding: 0 3px; font-size: 12px; }
   .oc-room { flex-wrap: wrap; gap: 6px; padding: 8px 0; }
 }

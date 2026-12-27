@@ -49,11 +49,10 @@ const { chromium } = require('playwright'),
     assert.equal(await page.inputValue('#secret'), '')
     const status = await (await page.request.get('http://127.0.0.1:8774/api/status')).text()
     assert(!status.includes('test-only-abcdef'))
-    const pickModel = async (seat, provider, key) => {
+    const pickModel = async (seat, key) => {
       await page.click(`.model-trigger[data-key="${seat}"]`)
       await page.waitForSelector('#model-modal:not([hidden])')
-      await page.click(`#model-modal [data-act="pickerProvider"][data-key="${provider}"]`)
-      await page.click(`#model-modal [data-act="pickerSelect"][data-key="${key}"]`)
+      await page.click(`#model-modal [data-mp="pick"][data-key="${key}"]`)
       assert.equal(await page.inputValue(`#model${seat}`), key)
     }
     // Opened via ?providers= directly (not from New Game): show close button instead of "back to new game"
@@ -64,8 +63,8 @@ const { chromium } = require('playwright'),
     await page.click('#fresh')
     await page.waitForSelector('#count')
     assert(!(await page.textContent('#body')).includes('选用云模型会向对应服务发送本国情报'))
-    await pickModel('A', 'tencent', 'tencent|model-1')
-    await pickModel('B', 'tencent', 'tencent|model-2')
+    await pickModel('A', 'tencent|model-1')
+    await pickModel('B', 'tencent|model-2')
     await page.click('[data-act=providers]')
     await page.waitForSelector('#providers-modal:not([hidden])')
     await page.click('#providers-modal [data-act="pmVendor"][data-key="tencent"]')
@@ -94,13 +93,12 @@ const { chromium } = require('playwright'),
     await page.selectOption('#parallel', '3')
     await page.selectOption('#count', '7')
     await page.selectOption('#width', '14')
-    await pickModel('G', 'flyingrtx', 'flyingrtx|flight-2')
+    await pickModel('G', 'flyingrtx|flight-2')
     // flight-3 was disabled so it should not appear in model picker
     await page.click('.model-trigger[data-key="A"]')
     await page.waitForSelector('#model-modal:not([hidden])')
-    await page.click('#model-modal [data-act="pickerProvider"][data-key="flyingrtx"]')
-    assert.equal(await page.locator('#model-modal [data-act="pickerSelect"][data-key="flyingrtx|flight-3"]').count(), 0)
-    await page.click('#model-modal [data-act="closeModelPicker"]')
+    assert.equal(await page.locator('#model-modal [data-mp="pick"][data-key="flyingrtx|flight-3"]').count(), 0)
+    await page.click('#model-modal [data-mp="close"]')
     await page.click('#body [data-act=providers]')
     await page.waitForSelector('#providers-modal:not([hidden])')
     assert.equal(await page.locator('#providers-modal .pm-vendor.active').getAttribute('data-key'), 'flyingrtx')
@@ -192,9 +190,9 @@ const { chromium } = require('playwright'),
     assert.equal(await page.getAttribute('#drawer', 'data-panel'), 'new')
     await page.click('.model-trigger[data-key="A"]')
     await page.waitForSelector('#model-modal:not([hidden])')
-    const mmBg = await page.evaluate(() => getComputedStyle(document.querySelector('#model-modal .modal-card')).backgroundColor)
+    const mmBg = await page.evaluate(() => getComputedStyle(document.querySelector('#model-modal .mp-card')).backgroundColor)
     assert(!mmBg.endsWith(', 0)') && mmBg !== 'transparent', `modal-card background should be opaque/translucent, got ${mmBg}`)
-    await page.click('#model-modal [data-act="closeModelPicker"]')
+    await page.click('#model-modal [data-mp="close"]')
     await page.click('#close')
     await page.setViewportSize({ width: 390, height: 844 })
 
@@ -214,8 +212,7 @@ const { chromium } = require('playwright'),
     await page.waitForSelector('#drawer [data-act="switchSeatModel"]')
     await page.click('#drawer [data-act="switchSeatModel"]')
     await page.waitForSelector('#model-modal:not([hidden])')
-    await page.click('#model-modal [data-act="pickerProvider"][data-key="flyingrtx"]')
-    await page.click('#model-modal [data-act="pickerSelect"][data-key="flyingrtx|flight-2"]')
+    await page.click('#model-modal [data-mp="pick"][data-key="flyingrtx|flight-2"]')
     await page.waitForSelector('#model-modal', { state: 'hidden' })
     assert.equal(
       await page.textContent('#nations .empire-card[data-seat="B"] .identityName small'),
@@ -224,7 +221,7 @@ const { chromium } = require('playwright'),
     )
     await page.click('#close')
 
-    // ---- P0-5: colliding model names show distinguishing source badge ----
+    // One pick per version. The server order decides the route, the seat retains its exact key.
     await page.click('header [data-act="providers"]')
     await page.waitForSelector('#providers-modal:not([hidden])')
     await page.click('#providers-modal [data-act="pmVendor"][data-key="flyingrtx"]')
@@ -234,9 +231,16 @@ const { chromium } = require('playwright'),
     await page.click('#providers-modal [data-act="closeProvidersModal"]')
     await page.click('#fresh')
     await page.waitForSelector('#count')
-    await pickModel('A', 'flyingrtx', 'flyingrtx|dashscope:dup-model')
-    await pickModel('B', 'flyingrtx', 'flyingrtx|flight-1')
-    assert.equal(await page.textContent('.model-trigger[data-key="A"] .mt-src'), 'dashscope')
+    const defaults = JSON.parse(fs.readFileSync(file)).flyingrtx.models.filter(id => id.endsWith(':dup-model'))
+    assert.equal(defaults.length, 2)
+    await page.click('.model-trigger[data-key="A"]')
+    assert.equal(await page.locator('#model-modal [data-mp=provider]').count(), 0)
+    await page.fill('#model-modal .mp-search', 'dup-model')
+    assert.equal(await page.locator('#model-modal [data-mp=pick]').count(), 1)
+    await page.click('#model-modal [data-mp=pick]')
+    assert.equal(await page.inputValue('#modelA'), 'flyingrtx|' + defaults[0])
+    await pickModel('B', 'flyingrtx|flight-1')
+    assert.equal(await page.textContent('.model-trigger[data-key="A"] .mt-src'), defaults[0].split(':')[0])
     assert.equal(await page.locator('.model-trigger[data-key="B"] .mt-src').count(), 0)
 
     // ---- P0-3: persistent fault banner survives >6.5s and offers recovery actions (mocked status, no cloud calls) ----

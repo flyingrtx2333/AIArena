@@ -37,7 +37,6 @@ const api = (p, data, url = '/api/rooms') => p.request.post(base + url, { data, 
 
 async function pick(p, seat, provider, model) {
   await p.click(`#room-panel [data-model="${seat}"]`)
-  await p.click(`[data-mp="provider"][data-id="${provider}"]`)
   await p.click(`[data-mp="pick"][data-key="${provider}|${model}"]`)
   await p
     .locator(`#room-panel [data-model="${seat}"]`)
@@ -47,7 +46,6 @@ async function pick(p, seat, provider, model) {
 
 async function localOnly(p, id) {
   await p.click('#room-panel button[data-model=C]')
-  await p.click('[data-mp=provider][data-id=local]')
   await p.click('[data-mp=pick][data-key=local]')
   await p.locator('#room-panel button[data-model=C]').filter({ hasText: '本地模拟' }).waitFor()
   await p.click('#room-panel button[data-model=C]')
@@ -122,12 +120,13 @@ async function junqi(host, guest, browser, errors) {
   await host.getByText('南风', { exact: true }).first().waitFor()
   await host.click('#roster [data-side=B] button')
   await host.waitForSelector('#shared-model-picker:visible')
-  await host.click('[data-mp=provider][data-id=flyingrtx]')
+  assert.equal(await host.locator('[data-mp=provider]').count(), 0)
+  assert.equal(await host.locator('[data-mp=pick][data-key="gemini|gemini-3.5-flash-lite"]').count(), 1)
+  assert.equal(await host.locator('[data-mp=pick][data-key="openai|gpt-6-luna"]').count(), 1)
   await shot(host, 'junqi-picker')
   await host.click('[data-mp=pick][data-key="flyingrtx|dashscope:qwen3-35b-a3b"]')
   await host.waitForSelector('#room-panel [data-model=B] i[style*=qwen]')
   await host.click('#room-panel [data-model=D]')
-  await host.click('[data-mp=provider][data-id=gemini]')
   await host.click('[data-mp=pick][data-key="gemini|gemini-3.5-flash-lite"]')
   await host.waitForSelector('#room-panel [data-model=D] i[style*=gemini]')
   await shot(host, 'junqi-create')
@@ -680,15 +679,15 @@ async function run() {
         const { seats } = await (await api(host, { action: 'read', id })).json()
         await host.click('#room-panel [data-model=L]')
         await host.fill('.mp-search', 'qwen')
-        assert.equal(await host.locator('.mp-m-btn').count(), 2)
+        // Two enabled routes for the same version use one button with both seats.
+        assert.equal(await host.locator('.mp-m-btn').count(), 1)
         assert.equal(await host.locator('.mp-m-btn.in-use').count(), 1)
         const badges = host.locator('.mp-m-btn.active .mp-seat')
         assert.deepEqual(await badges.evaluateAll(els => els.map(el => el.textContent.replace('✓', '').trim())),
           ['C', 'L'].map(s => seats[s].position + ' ' + seats[s].name))
         assert.equal(await host.innerText('.mp-seat[aria-current] b'), '12 号')
         await host.fill('.mp-search', '')
-        await host.click('[data-mp=provider][data-id=local]')
-        assert.equal(await host.locator('.mp-seat').count(), 9)
+        assert.equal(await host.locator('[data-mp=pick][data-key=local] .mp-seat').count(), 9)
         await host.click('[data-mp=close]')
       }
     }
@@ -696,7 +695,6 @@ async function run() {
     await host.click('#table-seats [data-seat=C]')
     await host.waitForSelector('#shared-model-picker:visible')
     assert.equal(await host.locator('.mp-m-btn.active .mp-seat').count(), 1)
-    await host.click('[data-mp=provider][data-id=openai]')
     await shot(host, 'mafia-picker')
     await host.click('[data-mp=pick][data-key="openai|gpt-6-luna"]')
     await host.waitForSelector('#room-panel [data-model=C] i[style*=openai]')
@@ -710,8 +708,7 @@ async function run() {
     await host.click('[data-side=B] [data-room=reserve]')
     await host.waitForSelector('[data-side=B] [data-room=copy]')
     await host.click('#room-panel [data-model=D]')
-    await host.click('[data-mp=provider][data-id=local]')
-    assert.equal(await host.locator('.mp-seat').count(), 0)
+    assert.equal(await host.locator('[data-mp=pick][data-key=local] .mp-seat').count(), 0)
     await host.click('[data-mp=close]')
     assert.ok(await host.isDisabled('#room-go'))
     await host.waitForTimeout(900)

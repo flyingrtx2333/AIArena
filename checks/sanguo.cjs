@@ -155,7 +155,6 @@ async function run() {
     await host.fill('#seed','208')
     await host.click('[data-pick=B]')
     await host.waitForSelector('#shared-model-picker:visible')
-    await host.click('[data-mp=provider][data-id=local]')
     await host.click('[data-mp=pick][data-key=local]')
     await host.click('#btn-start-match')
     await host.waitForSelector('#transport:visible')

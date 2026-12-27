@@ -1229,20 +1229,23 @@ class HTTP(BaseHTTPRequestHandler):
                         **({"router_preview": preview} if preview else {}),
                     )
                     return self.send({"ok": True})
-                if action not in ("save", "remove"):
+                if action not in ("save", "remove", "set-enabled"):
                     raise ValueError("无效操作")
                 with lock:
                     if status["busy"] or status["running"]:
                         raise ValueError("请先暂停并等待当日结算")
                     old = connections.labels()
-                    connections.save(
-                        p,
-                        key,
-                        body.get("models"),
-                        action == "remove",
-                        body.get("options"),
-                        routing=body.get("routing"),
-                    )
+                    if action == "set-enabled":
+                        connections.set_enabled(p, body["model"], body["enabled"])
+                    else:
+                        connections.save(
+                            p,
+                            key,
+                            body.get("models"),
+                            action == "remove",
+                            body.get("options"),
+                            routing=body.get("routing"),
+                        )
                     for k in old:
                         MODELS.pop(k, None)
                     MODELS.update(connections.labels())

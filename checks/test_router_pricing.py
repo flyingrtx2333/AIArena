@@ -12,6 +12,27 @@ from games import router_pricing as rates, usage_audit
 
 
 class RouterPricing(unittest.TestCase):
+    def test_set_enabled_changes_only_the_saved_route(self):
+        model = "deepseek/deepseek-v4.1-flash:free"
+        opts = {"mode": "on", "effort": "high", "budget": 2048, "max_price": {"prompt": 0.05}}
+        with (tempfile.TemporaryDirectory() as folder,
+              patch.object(connections, "FILE", Path(folder) / "profiles.json"),
+              patch.dict(connections.profiles, clear=True)):
+            connections.save("openrouter", "mock-only-token", ["other", model],
+                             preferences={model: opts, "inactive": opts}, routing="latency")
+            before = json.loads(connections.FILE.read_text())
+            connections.set_enabled("openrouter", model, False)
+            connections.set_enabled("openrouter", model, False)
+            self.assertEqual(connections.profiles["openrouter"], {**before["openrouter"], "models":["other"]})
+            for key, enabled in [("unknown", True), (model, 1), (None, False)]:
+                with self.assertRaises(ValueError):
+                    connections.set_enabled("openrouter", key, enabled)
+            connections.set_enabled("openrouter", model, True)
+            self.assertEqual(json.loads(connections.FILE.read_text()), before)
+            connections.profiles["openrouter"].pop("options")
+            connections.set_enabled("openrouter", "other", False)
+            self.assertIn("other", connections.public()["openrouter"]["options"])
+
     def test_save_key_and_disabled_preferences_independently(self):
         model = "xiaomi/mimo-v2.6-pro"
         opts = {"mode": "on", "effort": "high", "budget": 2048, "max_price": {"prompt": 0.05}}

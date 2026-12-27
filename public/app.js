@@ -1,3 +1,4 @@
+import { createModelPicker, describeModel, shortModelName } from './shared/providers-modal.js'
 import { openingGet } from '/shared/opening.js'
 import { providerSync, cachedModels, cacheModels } from './shared/provider-sync.js'
 import { confirmAction, confirmRemoveProvider } from './shared/dialog.js'
@@ -452,15 +453,7 @@ async function control(actionName, more = {}) {
     return false
   }
 }
-const cleanModel = (s) => {
-  const last = (s || '').split('/').pop()
-  const i = last.indexOf(':')
-  if (i > 0) {
-    const after = last.slice(i + 1)
-    if (after && !/^\d/.test(after)) return after
-  }
-  return last
-}
+const cleanModel = value => value ? shortModelName(value) : ''
 const seatModelName = (c) => {
   const key = match()?.config?.models?.[c] || nations()[c]?.prefix || ''
   if (key === 'local') return 'Qwen3 1.7B'
@@ -1085,7 +1078,7 @@ async function go(turn, animate = false) {
 function close() {
   galaxy.previewRoute()
   if ($('secret')) $('secret').value = ''
-  closeModelPicker()
+  modelPicker.close()
   if (panel === 'star') {
     follow(false)
     galaxy.leave()
@@ -2692,47 +2685,7 @@ function parseModelKey(key) {
       source: '',
     }
   }
-  const idx = key.indexOf('|')
-  const provider = idx >= 0 ? key.slice(0, idx) : key
-  const rawModel = idx >= 0 ? key.slice(idx + 1) : key
-  const providerLabel = status.profiles?.[provider]?.label || provider
-  const sep = rawModel.indexOf(':')
-  if (sep > 0) {
-    return {
-      provider,
-      providerLabel,
-      source: rawModel.slice(0, sep),
-      model: rawModel.slice(sep + 1),
-    }
-  }
-  return { provider, providerLabel, source: '', model: rawModel }
-}
-function groupedModels() {
-  const keys = Object.keys(status.models || {})
-  const groups = new Map()
-  const add = (pid, k) => {
-    if (!groups.has(pid)) {
-      groups.set(pid, {
-        id: pid,
-        label: pid === 'local' ? '本地 MLX' : status.profiles?.[pid]?.label || pid,
-        items: [],
-      })
-    }
-    groups.get(pid).items.push({ key: k, ...parseModelKey(k) })
-  }
-  if (status.models?.local) add('local', 'local')
-  const order = Object.keys(status.profiles || {})
-  for (const pid of order) {
-    for (const k of keys) {
-      if (k !== 'local' && k.startsWith(pid + '|')) add(pid, k)
-    }
-  }
-  for (const k of keys) {
-    if (k === 'local') continue
-    const pid = parseModelKey(k).provider
-    if (!order.includes(pid)) add(pid, k)
-  }
-  return [...groups.values()]
+  return describeModel(key, status.models, status.profiles)
 }
 function hasModelCollision(key) {
   const p = parseModelKey(key)
@@ -2766,113 +2719,25 @@ function updateEmpireTrigger(c, key) {
   const btn = document.querySelector(`.model-trigger[data-key="${c}"]`)
   if (btn) btn.innerHTML = empireTriggerHTML(key)
 }
-let pickerSeat = '',
-  pickerMode = 'new',
-  pickerProvider = '',
-  pickerQuery = ''
+const modelPicker = createModelPicker('model-modal')
 function openModelPicker(seat, mode = 'new') {
-  const groups = groupedModels()
-  if (!groups.length) return open('providers', lastProvider)
-  pickerSeat = seat
-  pickerMode = mode
-  pickerQuery = ''
-  const curKey =
-    mode === 'seat' ? match().config.models[seat] || '' : $('model' + seat)?.value || ''
-  const cur = parseModelKey(curKey).provider
-  pickerProvider = groups.some((g) => g.id === cur) ? cur : groups[0].id
-  renderModelPicker()
-  $('model-modal').hidden = false
-}
-function closeModelPicker() {
-  const el = $('model-modal')
-  if (el) el.hidden = true
-  pickerSeat = ''
-  pickerMode = 'new'
-}
-function renderModelPickerList() {
-  const box = document.querySelector('#model-modal .modal-list')
-  if (!box) return
-  const group = groupedModels().find((g) => g.id === pickerProvider)
-  const current =
-    pickerMode === 'seat'
-      ? match().config.models[pickerSeat] || ''
-      : $('model' + pickerSeat)?.value || ''
-  const q = pickerQuery.trim().toLowerCase()
-  const items = (group?.items || []).filter(
-    (x) => !q || `${x.source}:${x.model}`.toLowerCase().includes(q) || x.providerLabel.toLowerCase().includes(q),
-  )
-  box.innerHTML = items.length
-    ? items
-        .map(
-          (x) =>
-            '<button type="button" class="modal-m-btn' +
-            (x.key === current ? ' active' : '') +
-            '" data-act="pickerSelect" data-key="' +
-            esc(x.key) +
-            '"><span class="modal-m-main">' +
-            modelLogo(x.key, x.provider) +
-            '<span class="modal-m-name" title="' +
-            esc((x.source ? x.source + ':' : '') + x.model) +
-            '">' +
-            esc(x.model) +
-            '</span>' +
-            (x.source ? '<span class="modal-source">' + esc(x.source) + '</span>' : '') +
-            '</span>' +
-            (x.key === current ? '<span class="modal-check" aria-hidden="true">✓</span>' : '') +
-            '</button>',
-        )
-        .join('')
-    : '<div class="modal-empty">无匹配模型</div>'
-}
-function renderModelPicker() {
-  const el = $('model-modal')
-  if (!el) return
-  const groups = groupedModels()
-  el.innerHTML =
-    '<div class="modal-card" role="document">' +
-    '<div class="modal-head"><h3>' +
-    esc(
-      pickerMode === 'seat'
-        ? '切换模型 · ' + empireName(pickerSeat)
-        : '选择模型 · 帝国 ' + (pickerSeat.charCodeAt(0)-64),
-    ) +
-    '</h3><button type="button" class="modal-close" data-act="closeModelPicker" title="关闭">' +
-    icon('close') +
-    '</button></div>' +
-    '<div class="modal-grid">' +
-    '<div class="modal-providers">' +
-    groups
-      .map(
-        (g) =>
-          '<button type="button" class="modal-p-btn' +
-          (g.id === pickerProvider ? ' active' : '') +
-          '" data-act="pickerProvider" data-key="' +
-          esc(g.id) +
-          '">' +
-          providerLogo(g.id) +
-          '<span class="modal-p-name">' +
-          esc(g.label) +
-          '</span><span class="modal-p-count">' +
-          g.items.length +
-          '</span></button>',
-      )
-      .join('') +
-    '</div>' +
-    '<div class="modal-models">' +
-    '<input id="pickerSearch" type="search" placeholder="筛选模型…" value="' +
-    esc(pickerQuery) +
-    '" autocomplete="off">' +
-    '<div class="modal-list"></div>' +
-    '</div>' +
-    '</div>' +
-    '<div class="modal-foot">' +
-    '<button type="button" class="modal-link" data-act="pickerManage">模型设置 · 添加更多 ›</button>' +
-    (pickerMode === 'new'
-      ? '<button type="button" data-act="pickerApplyAll">应用到全部帝国</button>'
-      : '') +
-    '</div>' +
-    '</div>'
-  renderModelPickerList()
+  if (!Object.keys(status.models || {}).length) return open('providers', lastProvider)
+  const live = mode === 'seat'
+  const current = live ? match().config.models[seat] : $('model' + seat)?.value
+  modelPicker.open({
+    title: live ? '切换模型 · ' + empireName(seat) : '选择模型 · 帝国 ' + (seat.charCodeAt(0)-64),
+    current, models: status.models, profiles: status.profiles,
+    localName: status.models.local || null,
+    async pick(key) {
+      if (!live) return updateEmpireTrigger(seat, key)
+      if (!await control('seat_model', { seat, model: key })) return false
+      render(false)
+      error(`已将 ${empireName(seat)} 切换为 ${parseModelKey(key).model}`)
+    },
+    pickAll: live ? null : key => seats.forEach(c => updateEmpireTrigger(c, key)),
+    applyAllLabel: '应用到全部帝国',
+    onManage: () => openProvidersModal(current && current !== 'local' ? parseModelKey(current).provider : lastProvider),
+  })
 }
 function mapOptions(count, width) {
   return Array.from({ length: 13 }, (_, j) => {
@@ -3271,10 +3136,6 @@ $('close').onclick = () => {
   else close()
 }
 document.addEventListener('input', (e) => {
-  if (e.target.id === 'pickerSearch') {
-    pickerQuery = e.target.value
-    renderModelPickerList()
-  }
   if (e.target.id === 'pmFilter') {
     pmFilter = e.target.value
     renderProviderRows()
@@ -3329,10 +3190,6 @@ document.addEventListener('click', async (e) => {
       saveProvider()
     })
   }
-  if (e.target.id === 'model-modal') {
-    closeModelPicker()
-    return
-  }
   if (e.target.id === 'providers-modal') {
     closeProvidersModal()
     return
@@ -3342,10 +3199,6 @@ document.addEventListener('click', async (e) => {
   const act0 = el.dataset.act
   if (act0 === 'closeProvidersModal') {
     closeProvidersModal()
-    return
-  }
-  if (act0 === 'closeModelPicker') {
-    closeModelPicker()
     return
   }
   if (!frames.length) return
@@ -3394,48 +3247,6 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'openModelPicker') {
     openModelPicker(key, 'new')
-    return
-  }
-  if (act === 'closeModelPicker') {
-    closeModelPicker()
-    return
-  }
-  if (act === 'pickerProvider') {
-    pickerProvider = key
-    pickerQuery = ''
-    renderModelPicker()
-    return
-  }
-  if (act === 'pickerSelect') {
-    if (pickerMode === 'seat') {
-      const targetSeat = pickerSeat
-      const ok = await control('seat_model', { seat: targetSeat, model: key })
-      if (ok) {
-        closeModelPicker()
-        render(false)
-        error(`已将 ${empireName(targetSeat)} 切换为 ${parseModelKey(key).model}`)
-      }
-    } else {
-      updateEmpireTrigger(pickerSeat, key)
-      closeModelPicker()
-    }
-    return
-  }
-  if (act === 'pickerApplyAll') {
-    const cur = $('model' + pickerSeat)?.value || ''
-    const group = groupedModels().find((g) => g.id === pickerProvider)
-    const target =
-      cur && parseModelKey(cur).provider === pickerProvider
-        ? cur
-        : group?.items[0]?.key || cur
-    if (target) seats.forEach((c) => updateEmpireTrigger(c, target))
-    closeModelPicker()
-    return
-  }
-  if (act === 'pickerManage') {
-    const target = pickerProvider && pickerProvider !== 'local' ? pickerProvider : lastProvider
-    closeModelPicker()
-    openProvidersModal(target)
     return
   }
   if (act === 'providers') {
@@ -3669,7 +3480,7 @@ window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       e.preventDefault()
       if (pmOpen) closeProvidersModal()
-      else closeModelPicker()
+      else modelPicker.close()
     }
     return
   }

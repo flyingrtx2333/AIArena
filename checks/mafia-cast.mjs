@@ -3,6 +3,13 @@ import { test } from 'node:test'
 import { family, randomLineup, roster } from '../public/games/mafia/cast.js'
 import { reactionStyles } from '../public/games/mafia/reactions.js'
 
+test('MiMo keeps its identity across model gateways and router variants', () => {
+  for (const key of ['小米', 'Xiaomi MiMo', 'openrouter|xiaomi/mimo-v2.6-flash:free', 'fly|workbuddy_4080:mimo-v2.6-pro']) {
+    assert.equal(family(key), '小米')
+    assert.equal(reactionStyles({A:key}).A.family, '小米')
+  }
+})
+
 test('portrait copies get distinct styles without taking another original on the table', () => {
   const models = Object.fromEntries([...'ABCDEF'].map((s, i) => [s, i%2 ? 'gemini|models/gemini-3.5-flash-lite' : 'openai|gpt-6-luna']))
   const styles = reactionStyles(models)

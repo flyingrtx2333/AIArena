@@ -1,4 +1,5 @@
 // Public dialogue only. Keep audio out of the simulation and its stored frames.
+import voices from './voice-presets.json' with { type: 'json' }
 import { articulation } from '../games/tetris/actors/articulation.js'
 import { fastReplay, measure } from '../games/tetris/actors/pacing.js'
 
@@ -10,18 +11,15 @@ const styles = {
   dizzy:'迷惑地说', love:'开心地赞叹', ponder:'边想边说', wary:'警觉地试探', hesitate:'犹豫着说',
   annoyed:'不耐烦地反问', relief:'松了口气', smile:'微笑着说',
 }
-const voices = {
-  openai: ['serena','冷静干练'], gemini: ['vivian','轻快灵动'], deepseek: ['vivian','活泼，语速稍快'],
-  hunyuan: ['serena','温柔从容'], claude: ['serena','温柔细腻'], grok: ['vivian','带一点坏笑'],
-  qwen: ['vivian','自信俏皮'], kimi: ['serena','慵懒放松'], doubao: ['vivian','朝气十足'],
-  zhipu: ['serena','理性利落'], baichuan: ['serena','沉着稳重'], stepfun: ['vivian','果断清脆'],
-  mistral: ['vivian','语气洒脱'], cohere: ['serena','亲切自然'], nvidia: ['vivian','充满干劲'],
-  yi: ['serena','柔和清晰'], meta: ['vivian','开朗直爽'], minimax: ['vivian','灵巧机敏'],
+export function voicePreset(name) {
+  const [voice, style] = Object.hasOwn(voices, name) ? voices[name] : voices.openai
+  return { voice, style }
 }
+
 const rate = 24000, frameSize = rate / 50
 
 export function scriptFor(name, cue) {
-  const [voice, style] = Object.hasOwn(voices, name) ? voices[name] : voices.openai
+  const { voice, style } = voicePreset(name)
   const direction = cue.poses || [cue.line, ...(cue.line.changes || [])]
   const delivery = direction.map(p => {
     const mood = p.intensity === 0 ? 'neutral' : p.expression
@@ -30,6 +28,7 @@ export function scriptFor(name, cue) {
   }).filter((s,i,a) => s && s !== a[i-1]).join('，然后')
   const instructions = ('年轻女生，' + style + '。像和朋友打游戏时自然接话。' + delivery).slice(0,100)
   const text = cue.line.text.replace(/DeepSeek/gi,'蓝色大肥鱼').replace(/GLM/gi,'智谱').replace(/HY4/gi,'混元四')
+    .replace(/(?:\bxiaomi[-_ /]?|小米 *)?\bmimo\b/gi,'小米')
     .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu,'').trim()
   const parts = []
   let part = ''

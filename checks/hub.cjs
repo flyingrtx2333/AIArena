@@ -404,6 +404,17 @@ async function checkDuel(page) {
         if (body.action === 'save') voice = { enabled: body.enabled, games: body.games }
         return route.fulfill({ json: { ...voice, model: 'demo', node: 'mock' } })
       }
+      if (body.action === 'set-enabled') {
+        payloads.push(body)
+        if (failSave) {
+          failSave = false
+          return route.fulfill({ status:400, json:{error:'写入失败'} })
+        }
+        const profile = stored.profiles[body.platform]
+        profile.models = profile.models.filter(id => id !== body.model)
+        if (body.enabled) profile.models.push(body.model)
+        return route.fulfill({ json: { models: stored.models, profiles: stored.profiles } })
+      }
       if (body.action === 'save') {
         if (failSave) {
           failSave = false
@@ -449,6 +460,32 @@ async function checkDuel(page) {
     await page.waitForFunction(() => document.querySelector('.pm-message')?.textContent.includes('连通正常'))
     assert.equal(payloads.at(-1).action, 'test')
     assert.equal(payloads.at(-1).options[mimo].budget, 4096)
+    await page.click('.oc-head [data-page=cast]')
+    await page.waitForSelector('.mc-grid [data-actor=mimo]')
+    assert.equal(await page.locator('.mc-grid img').count(), 19)
+    await page.fill('.mc-tools input', '小米')
+    assert.equal(await page.locator('.mc-grid button').count(), 1)
+    assert.equal(await page.textContent('.mc-models code'), mimo)
+    assert.match(await page.textContent('.mc-sample'), /Vivian/)
+    const toggle = page.locator('.mc-models [role=switch]')
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+    failSave = true
+    await toggle.click()
+    await page.waitForSelector('.mc-models [role=alert]:not(:empty)')
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true')
+    await toggle.click()
+    await page.waitForSelector('.mc-models [aria-checked=false]:enabled')
+    assert.deepEqual(payloads.at(-1), {action:'set-enabled', platform:'openai', model:mimo, enabled:false})
+    assert.match(await page.textContent('.mc-subhead'), /0 \/ 1/)
+    await page.fill('.mc-tools input', 'test-custom')
+    assert.equal(await page.locator('.mc-sample').count(), 0)
+    assert.equal(await page.textContent('.mc-models code'), 'test-custom')
+    await page.fill('.mc-tools input', 'mimo')
+    await page.click('.mc-models [data-page=models]')
+    assert.equal(await page.inputValue('#sp-filter'), mimo)
+    assert.equal(await page.locator('.pm-toggle.off').count(), 1)
+    assert.equal(await page.inputValue(`[data-pm-budget="${mimo}"]`), '4096')
+    assert.equal(await page.getAttribute('.pm-vendor-btn.active', 'data-key'), 'openai')
     await page.click('[data-key=openrouter]')
     assert.equal(await page.inputValue('[data-router-strategy]'), 'price')
     await page.selectOption('[data-router-strategy]', 'latency')

@@ -52,6 +52,20 @@ class LocalVoice(unittest.TestCase):
             with self.assertRaises(ValueError):
                 voice.payload(dict(self.body, **extra))
 
+    @patch.object(voice, "speech")
+    def test_actor_preview_uses_game_preset_and_fixed_public_line(self, speech):
+        voice.manage(self.request, dict(action="preview", actor="mimo", voice="serena",
+                                         instructions="override", text="private"))
+        body = speech.call_args.args[1]
+        self.assertTrue(speech.call_args.kwargs["preview"])
+        self.assertEqual(body["voice"], "vivian")
+        self.assertIn("清亮爽朗", body["instructions"])
+        self.assertNotIn("private", body["text"])
+        with self.assertRaises(ValueError):
+            voice.manage(self.request, dict(action="preview", actor="unknown"))
+        voice.manage(self.request, dict(action="preview", voice="serena"))
+        self.assertEqual(speech.call_args.args[1]["voice"], "serena")
+
     @patch.object(voice, "HTTPConnection")
     def test_stream_then_replay_exact_pcm(self, connection):
         upstream = connection.return_value

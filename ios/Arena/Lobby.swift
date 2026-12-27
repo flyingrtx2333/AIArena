@@ -25,11 +25,12 @@ enum Cast {
     "openai": "openai", "hy4": "hunyuan", "nemotron": "nvidia", "kimi": "kimi", "grok": "grok",
     "claude": "claude", "qwen": "qwen", "minimax": "minimax", "mistral": "mistral",
     "stepfun": "stepfun", "meta": "meta", "cohere": "cohere", "baichuan": "baichuan",
-    "zhipu": "zhipu",
+    "zhipu": "zhipu", "mimo": "mimo", "小米": "mimo", "xiaomi": "mimo",
   ]
   static let cache = NSCache<NSString, UIImage>()
   static func portrait(_ model: String, _ pose: Int) -> UIImage? {
-    guard let brand = types.first(where: { model.lowercased().contains($0.key) })?.value else {
+    let id = model.split(separator: "|").last?.lowercased() ?? ""
+    guard let brand = types.first(where: { id.contains($0.key) })?.value else {
       return nil
     }
     let key = "\(brand)-\(pose)" as NSString

@@ -27,6 +27,13 @@ class ModelNames(unittest.TestCase):
         self.assertEqual(family("hunyuan-4-flash"), "混元四")
         self.assertEqual(family("hy40"), "混元")
 
+    def test_mimo_aliases_and_provider_routes(self):
+        for key in ["小米", "Xiaomi MiMo", "mimo-v2.6-flash", "xiaomi/mimo-v2.6-pro",
+                    "fly|workbuddy_4080:mimo-v2.6-pro", "openrouter|xiaomi/mimo-v2.6-flash:free"]:
+            self.assertEqual(family(key), "小米")
+            self.assertEqual(speaker_text({"A": key})(key + "投了A"), "小米投了小米")
+        self.assertNotEqual(family("multimodal-v1"), "小米")
+
     def test_duplicate_seats_and_local_actors(self):
         models = {"C": "p|deepseek-v3", "B": "p|deepseek-v4", "A": "p|deepseek-v3"}
         say = speaker_text(models)

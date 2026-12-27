@@ -2,6 +2,7 @@
 from collections import OrderedDict
 from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException
+from pathlib import Path
 import json
 import os
 import socket
@@ -14,6 +15,7 @@ import connections
 
 MODEL = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
 GAMES = ("tetris", "tank", "junqi", "mafia")
+_PRESETS = json.loads((Path(__file__).resolve().parents[1] / "public/shared/voice-presets.json").read_text(encoding="utf-8"))
 _SETTINGS = connections.FILE.with_name(connections.FILE.name + ".tts.json")
 _MIME = "application/octet-stream"
 _MAX_BYTES = 48_000 * 55
@@ -124,9 +126,15 @@ def manage(request, body):
             json.dump(config, f)
         os.replace(f.name, _SETTINGS)
     elif action == "preview":
+        voice, direction = body.get("voice"), "轻松俏皮，带着笑意挑战对手。"
+        if "actor" in body:
+            actor = body["actor"]
+            if not isinstance(actor, str) or actor not in _PRESETS:
+                raise ValueError("未知角色")
+            voice, style = _PRESETS[actor]
+            direction = f"年轻女生，{style}。像和朋友打游戏时自然接话。带着笑意挑衅"
         return speech(request, dict(text="等一下，这一步我可不让你。轮到你啦！",
-                                    voice=body.get("voice"), instructions="轻松俏皮，带着笑意挑战对手。"),
-                      preview=True)
+                                    voice=voice, instructions=direction), preview=True)
     elif action not in ("status", "test"):
         raise ValueError("无效操作")
     result = dict(**config, model=MODEL, node="本机转发" if os.getenv("ORBIT_VOICE_PORT") else "3070ti · SSH")

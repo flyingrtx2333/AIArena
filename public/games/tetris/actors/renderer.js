@@ -1,20 +1,7 @@
 import { createMotion } from './dynamics.js'
 import { perform } from './performance.js'
 
-// One offscreen context, one mesh and one viewport per seat. Seats using the
-// same model share a texture, but have independent timing and expressions.
-const surface = document.createElement('canvas')
 const assets = name => new URL(name, import.meta.url).href
-const textures = new Map()
-const motions = []
-let pipeline,
-  manifest,
-  unavailable = false,
-  lost = false
-let revision = 0,
-  active = '',
-  last = -Infinity,
-  refresh
 
 async function read(name) {
   const res = await fetch(assets(name))
@@ -66,7 +53,7 @@ function program(gl, vertex, fragment, variant) {
 // Facial detail is sampled per fragment. A grid just needs to resolve the neck,
 // sleeve and free hair weights at the size of an in-game portrait.
 const subdivisions = 72
-function init() {
+function init(surface) {
   const gl = surface.getContext('webgl2', {
     alpha: true,
     premultipliedAlpha: true,
@@ -157,190 +144,211 @@ async function fullTexture(name) {
   return image
 }
 
-async function loadActor(name, version) {
-  const [[entries, vertex, fragment], image] = await Promise.all([manifest, actorTexture(name)])
-  if (version !== revision || lost) return
-  const index = entries.findIndex(a => a.key === name)
-  const meta = entries[index]
-  if (!meta) throw new Error('Invalid atlas ' + name)
-  const { gl, programs } = pipeline
-  const variant = name === 'openai' ? 'GPT' : name === 'hunyuan' ? '' : 'CAST'
-  if (!programs.has(variant)) programs.set(variant, program(gl, vertex, fragment, variant))
-  const texture = gl.createTexture()
-  const target = gl.TEXTURE_2D
-  gl.bindTexture(target, texture)
-  gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
-  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-  gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-  gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-  textures.set(name, { meta, index, texture, uniforms: binding(meta, index), draw: programs.get(variant),
-    canPromote: image.naturalWidth === 960 })
-}
+// A preview opened over a running match must not replace its textures or motion clocks.
+export function createActorRenderer() {
+  // One offscreen context, one mesh and one viewport per seat. Seats using the
+  // same model share a texture, but have independent timing and expressions.
+  const surface = document.createElement('canvas')
+  const textures = new Map()
+  const motions = []
+  let pipeline,
+    manifest,
+    unavailable = false,
+    lost = false
+  let revision = 0,
+    active = '',
+    last = -Infinity,
+    refresh
 
-// Warm small portraits first. Promote just the actors used at large pixel sizes,
-// retaining a working compact texture if the optional full-size request fails.
-async function promote(name, entry) {
-  entry.canPromote = false
-  try {
-    const image = await fullTexture(name)
-    if (lost || textures.get(name) !== entry) return
-    const { gl } = pipeline
-    gl.bindTexture(gl.TEXTURE_2D, entry.texture)
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+  async function loadActor(name, version) {
+    const [[entries, vertex, fragment], image] = await Promise.all([manifest, actorTexture(name)])
+    if (version !== revision || lost) return
+    const index = entries.findIndex(a => a.key === name)
+    const meta = entries[index]
+    if (!meta) throw new Error('Invalid atlas ' + name)
+    const { gl, programs } = pipeline
+    const variant = name === 'openai' ? 'GPT' : name === 'hunyuan' ? '' : 'CAST'
+    if (!programs.has(variant)) programs.set(variant, program(gl, vertex, fragment, variant))
+    const texture = gl.createTexture()
+    const target = gl.TEXTURE_2D
+    gl.bindTexture(target, texture)
+    gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    textures.set(name, { meta, index, texture, uniforms: binding(meta, index), draw: programs.get(variant),
+      canPromote: image.naturalWidth === 960 })
+  }
+
+  // Warm small portraits first. Promote just the actors used at large pixel sizes,
+  // retaining a working compact texture if the optional full-size request fails.
+  async function promote(name, entry) {
+    entry.canPromote = false
+    try {
+      const image = await fullTexture(name)
+      if (lost || textures.get(name) !== entry) return
+      const { gl } = pipeline
+      gl.bindTexture(gl.TEXTURE_2D, entry.texture)
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      last = -Infinity
+      refresh?.(name)
+    } catch (error) {
+      console.warn('高清立绘加载失败，保留当前立绘', name, error)
+    }
+  }
+
+  function prepareActors(names, invalidate) {
+    refresh = invalidate
+    const key = names.join('/')
+    if (key === active || lost || unavailable) return
+    active = key
+    motions.length = 0
+    const version = ++revision
     last = -Infinity
-    refresh?.(name)
-  } catch (error) {
-    console.warn('高清立绘加载失败，保留当前立绘', name, error)
-  }
-}
-
-export function prepareActors(names, invalidate) {
-  refresh = invalidate
-  const key = names.join('/')
-  if (key === active || lost || unavailable) return
-  active = key
-  motions.length = 0
-  const version = ++revision
-  last = -Infinity
-  if (!pipeline && names.some(Boolean)) {
-    pipeline = init()
-    if (!pipeline) {
-      unavailable = true
-      return
+    if (!pipeline && names.some(Boolean)) {
+      pipeline = init(surface)
+      if (!pipeline) {
+        unavailable = true
+        return
+      }
+      manifest = Promise.all([read('cast.json').then(JSON.parse), read('actor.vert'), read('actor.frag')])
     }
-    manifest = Promise.all([read('cast.json').then(JSON.parse), read('actor.vert'), read('actor.frag')])
-  }
-  for (const [name, entry] of textures) {
-    if (!names.includes(name)) {
-      if (entry.texture) pipeline.gl.deleteTexture(entry.texture)
-      textures.delete(name)
+    for (const [name, entry] of textures) {
+      if (!names.includes(name)) {
+        if (entry.texture) pipeline.gl.deleteTexture(entry.texture)
+        textures.delete(name)
+      }
+    }
+    for (const name of new Set(names.filter(Boolean))) {
+      if (textures.has(name)) continue
+      loadActor(name, version)
+        .catch(err => {
+          if (version !== revision || lost) return
+          console.warn('角色加载失败，使用备用立绘', name, err)
+          textures.set(name, { failed: true })
+        })
+        .finally(() => {
+          if (version !== revision) return
+          last = -Infinity
+          refresh?.()
+        })
     }
   }
-  for (const name of new Set(names.filter(Boolean))) {
-    if (textures.has(name)) continue
-    loadActor(name, version)
-      .catch(err => {
-        if (version !== revision || lost) return
-        console.warn('角色加载失败，使用备用立绘', name, err)
-        textures.set(name, { failed: true })
-      })
-      .finally(() => {
-        if (version !== revision) return
-        last = -Infinity
-        refresh?.()
-      })
-  }
-}
 
-surface.addEventListener('webglcontextlost', event => {
-  event.preventDefault()
-  lost = true
-  revision++
-  textures.clear()
-  refresh?.()
-})
-surface.addEventListener('webglcontextrestored', () => {
-  lost = false
-  active = ''
-  pipeline = null
-  refresh?.()
-})
-
-export function needsFallback(name) {
-  return unavailable || lost || textures.get(name)?.failed
-}
-
-// Give close-ups their own viewport without making every other seat render
-// at broadcast resolution. Pack by size but keep the original motion slots.
-function layout(cast, width) {
-  const standard = Math.min(1024, Math.ceil(width / 16) * 16)
-  const tiles = cast.map((a, i) => ({ i, w: a?.renderWidth || standard })).sort((a, b) => b.w - a.w)
-  const area = tiles.reduce((sum, t) => sum + t.w * t.w, 0)
-  const row = Math.max(Math.ceil(Math.sqrt(area)), tiles[0].w + (tiles[1]?.w || 0))
-  const rects = []
-  let x = 0, y = 0, right = 0, bottom = 0
-  for (const { i, w } of tiles) {
-    const h = Math.round(w * 732 / 540)
-    if (x + w > row) {
-      x = 0
-      y = bottom
-    }
-    rects[i] = [x, y, w, h]
-    x += w
-    right = Math.max(right, x)
-    bottom = Math.max(bottom, y + h)
-  }
-  return { rects, right, bottom }
-}
-
-export function renderActors(cast, now, width) {
-  if (!pipeline || lost || unavailable || !cast.length) return
-  const { gl } = pipeline
-  const { rects, right, bottom } = layout(cast, width)
-  if (surface.width !== right || surface.height !== bottom) {
-    surface.width = right
-    surface.height = bottom
-    last = -Infinity
-  }
-  if (
-    now >= last &&
-    now - last < 1000 / 30 - 1 &&
-    cast.every((a, i) => !a || a.viewport?.[2] === rects[i][2] || !textures.get(a.name)?.texture)
-  )
-    return
-  last = now
-  gl.clear(gl.COLOR_BUFFER_BIT)
-  cast.forEach((actor, i) => {
-    if (!actor) return
-    const entry = textures.get(actor.name)
-    if (!entry?.texture) return
-    const { meta, index, uniforms, texture, draw } = entry
-    // Keep inertia across turns, including when two seats share a texture.
-    // Scrubbing, tab suspension and switching matches start from rest.
-    const { turn, start } = actor.current
-    const previous = motions[i]
-    const elapsed = now - previous?.at
-    if (
-      !previous ||
-      elapsed < 0 ||
-      elapsed > 240 ||
-      previous.match !== actor.id ||
-      previous.seat !== actor.seat ||
-      previous.motion.name !== actor.name ||
-      turn < previous.turn ||
-      turn > previous.turn + 1 ||
-      (start == null && (turn !== previous.turn || previous.start != null))
-    ) {
-      motions[i] = { motion: createMotion(actor.name), match: actor.id, seat: actor.seat }
-    }
-    const slot = motions[i]
-    slot.motion.advance((now - (slot.at ?? now)) / 1000)
-    slot.at = now
-    slot.turn = turn
-    slot.start = start
-    const pose = perform(actor.current, now, actor.attention, index, i, meta.energy, slot.motion)
-    if (uniforms.accessory) {
-      uniforms.accessory[2] =
-        0.116 * pose.eye[3] - 0.084 * pose.mood[1] + 0.076 * pose.nuance[0] - 0.07 * pose.mood[2]
-    }
-    const [x, y, w, h] = rects[i]
-    if (entry.canPromote && (w > 448 || !compact.matches)) promote(actor.name, entry)
-    actor.viewport = rects[i]
-    gl.viewport(x, surface.height - y - h, w, h)
-    gl.bindTexture(gl.TEXTURE_2D, texture)
-    draw(
-      { ...uniforms, ...pose, camera: [270, 318 + (meta.lift || 0), meta.zoom || 1, actor.side ? -1 : 1] },
-      meta.noBack,
-    )
+  surface.addEventListener('webglcontextlost', event => {
+    event.preventDefault()
+    lost = true
+    revision++
+    textures.clear()
+    refresh?.()
   })
+  surface.addEventListener('webglcontextrestored', () => {
+    lost = false
+    active = ''
+    pipeline = null
+    refresh?.()
+  })
+
+  function needsFallback(name) {
+    return unavailable || lost || textures.get(name)?.failed
+  }
+
+  // Give close-ups their own viewport without making every other seat render
+  // at broadcast resolution. Pack by size but keep the original motion slots.
+  function layout(cast, width) {
+    const standard = Math.min(1024, Math.ceil(width / 16) * 16)
+    const tiles = cast.map((a, i) => ({ i, w: a?.renderWidth || standard })).sort((a, b) => b.w - a.w)
+    const area = tiles.reduce((sum, t) => sum + t.w * t.w, 0)
+    const row = Math.max(Math.ceil(Math.sqrt(area)), tiles[0].w + (tiles[1]?.w || 0))
+    const rects = []
+    let x = 0, y = 0, right = 0, bottom = 0
+    for (const { i, w } of tiles) {
+      const h = Math.round(w * 732 / 540)
+      if (x + w > row) {
+        x = 0
+        y = bottom
+      }
+      rects[i] = [x, y, w, h]
+      x += w
+      right = Math.max(right, x)
+      bottom = Math.max(bottom, y + h)
+    }
+    return { rects, right, bottom }
+  }
+
+  function renderActors(cast, now, width) {
+    if (!pipeline || lost || unavailable || !cast.length) return
+    const { gl } = pipeline
+    const { rects, right, bottom } = layout(cast, width)
+    if (surface.width !== right || surface.height !== bottom) {
+      surface.width = right
+      surface.height = bottom
+      last = -Infinity
+    }
+    if (
+      now >= last &&
+      now - last < 1000 / 30 - 1 &&
+      cast.every((a, i) => !a || a.viewport?.[2] === rects[i][2] || !textures.get(a.name)?.texture)
+    )
+      return
+    last = now
+    gl.clear(gl.COLOR_BUFFER_BIT)
+    cast.forEach((actor, i) => {
+      if (!actor) return
+      const entry = textures.get(actor.name)
+      if (!entry?.texture) return
+      const { meta, index, uniforms, texture, draw } = entry
+      // Keep inertia across turns, including when two seats share a texture.
+      // Scrubbing, tab suspension and switching matches start from rest.
+      const { turn, start } = actor.current
+      const previous = motions[i]
+      const elapsed = now - previous?.at
+      if (
+        !previous ||
+        elapsed < 0 ||
+        elapsed > 240 ||
+        previous.match !== actor.id ||
+        previous.seat !== actor.seat ||
+        previous.motion.name !== actor.name ||
+        turn < previous.turn ||
+        turn > previous.turn + 1 ||
+        (start == null && (turn !== previous.turn || previous.start != null))
+      ) {
+        motions[i] = { motion: createMotion(actor.name), match: actor.id, seat: actor.seat }
+      }
+      const slot = motions[i]
+      slot.motion.advance((now - (slot.at ?? now)) / 1000)
+      slot.at = now
+      slot.turn = turn
+      slot.start = start
+      const pose = perform(actor.current, now, actor.attention, index, i, meta.energy, slot.motion)
+      if (uniforms.accessory) {
+        uniforms.accessory[2] =
+          0.116 * pose.eye[3] - 0.084 * pose.mood[1] + 0.076 * pose.nuance[0] - 0.07 * pose.mood[2]
+      }
+      const [x, y, w, h] = rects[i]
+      if (entry.canPromote && (w > 448 || !compact.matches)) promote(actor.name, entry)
+      actor.viewport = rects[i]
+      gl.viewport(x, surface.height - y - h, w, h)
+      gl.bindTexture(gl.TEXTURE_2D, texture)
+      draw(
+        { ...uniforms, ...pose, camera: [270, 318 + (meta.lift || 0), meta.zoom || 1, actor.side ? -1 : 1] },
+        meta.noBack,
+      )
+    })
+  }
+
+  function drawActor(ctx, actor, x, y, width, height) {
+    if (!actor.viewport || !textures.get(actor.name)?.texture || lost) return false
+    // Canvas interpolation may otherwise sample a neighbouring seat at the seam.
+    const [sx, sy, w, h] = actor.viewport
+    if (width === w && height === h) ctx.drawImage(surface, sx, sy, w, h, x, y, width, height)
+    else ctx.drawImage(surface, sx + 1, sy + 1, w - 2, h - 2, x, y, width, height)
+    return true
+  }
+
+  return { prepareActors, renderActors, needsFallback, drawActor }
 }
 
-export function drawActor(ctx, actor, x, y, width, height) {
-  if (!actor.viewport || !textures.get(actor.name)?.texture || lost) return false
-  // Canvas interpolation may otherwise sample a neighbouring seat at the seam.
-  const [sx, sy, w, h] = actor.viewport
-  if (width === w && height === h) ctx.drawImage(surface, sx, sy, w, h, x, y, width, height)
-  else ctx.drawImage(surface, sx + 1, sy + 1, w - 2, h - 2, x, y, width, height)
-  return true
-}
+export const { prepareActors, renderActors, needsFallback, drawActor } = createActorRenderer()

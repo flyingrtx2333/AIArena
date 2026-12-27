@@ -76,6 +76,7 @@ class Hints(unittest.TestCase):
         html = self.render(active=active)
         self.assertNotIn("danger", assets.portrait_hints(['../../danger"']))
         self.assertEqual(assets.portrait_hints(["gpt-6", "gpt-6"]).count("/actors/openai.webp"), 1)
+        self.assertIn("/actors/compact/mimo.webp", assets.portrait_hints(["fly|workbuddy_4080:mimo-v2.6-pro"]))
         self.assertNotIn("/actors/openai.webp", self.render(active=lambda game: ["gpt-6"] * 8))
         self.assertEqual(html.count("/actors/openai.webp"), 1)
         self.assertIn("/actors/deepseek.webp", html)
@@ -175,6 +176,7 @@ class Packed(unittest.TestCase):
     def test_media_and_lazy_imports(self):
         html, hints = self.bundle.prepare("/games/mafia")
         self.assertIn(assets.ROOT / "games/mafia/reactions.json", self.bundle.current.inputs)
+        self.assertIn(assets.ROOT / "shared/voice-presets.json", self.bundle.current.inputs)
         self.assertNotIn("sigils.webp", html)
         self.assertIn("actor.frag", hints)
         css = self.bundle.lookup(delivery.STYLE.findall(html)[0])

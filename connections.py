@@ -245,6 +245,26 @@ def _router_policy(model, preview=None):
     return policy
 
 
+def set_enabled(p, model, enabled):
+    """Change one saved route under the provider write lock, never a browser snapshot."""
+    item = profiles.get(p, {})
+    models = list(item.get("models", []))
+    preferences = item.get("options", {}).copy()
+    if not isinstance(model, str) or (model not in models and model not in preferences):
+        raise ValueError("模型配置已变更，请刷新后重试")
+    if not isinstance(enabled, bool):
+        raise ValueError("无效的启用状态")
+    if enabled == (model in models):
+        return
+    if enabled:
+        models.append(model)
+    else:
+        models.remove(model)
+        # Older profiles may only contain an enabled ID. Keep it discoverable.
+        preferences.setdefault(model, settings(p, model))
+    save(p, "", models, preferences=preferences)
+
+
 def save(p, key, models, remove=False, preferences=None, *, routing=None):
     if p not in PRESETS:
         raise ValueError("未知平台")

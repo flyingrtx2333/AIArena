@@ -924,13 +924,6 @@ h1 svg {
   }
 }
 @media (max-width: 640px) {
-  .mp-grid {
-    grid-template-rows: auto minmax(0, 1fr);
-    min-height: min(230px, 60dvh);
-  }
-  .mp-providers {
-    align-items: center;
-  }
   .pm-models-table th {
     white-space: nowrap;
     padding: 8px 4px;
@@ -1052,11 +1045,9 @@ h1 svg {
     --tools-h: 36px;
     --foot-h: 51px;
   }
-  .mp-card,
   #shared-providers-modal .ar-modal-card {
     overflow: auto;
   }
-  .mp-grid,
   .pm-shell {
     flex: none;
   }

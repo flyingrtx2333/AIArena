@@ -1,6 +1,6 @@
-import { escHtml, shortModelName } from './model-text.js'
+import { escHtml, shortModelName, upstreamSource } from './model-text.js'
 import { confirmRemoveProvider } from './dialog.js'
-import { brandSvg, matchModelBrand } from '/logos.js'
+import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
 import { reasoningNote } from './thinking.js'
 import { routingControls, limitButton, editLimits } from './router-settings.js'
 import { providerSync, cachedModels, cacheModels } from './provider-sync.js'
@@ -47,10 +47,10 @@ async function showRouterPrices(root, quotes) {
   }
 }
 
-function modelCaption(provider, model, cls, title = model) {
+function modelCaption(provider, model, cls, title = model, priceId = model) {
   const name = `<span class="${cls}" title="${escHtml(title)}">${escHtml(model)}</span>`
   if (provider !== 'openrouter') return name
-  return `<span class="router-caption">${name}<small data-router-price="${escHtml(model)}">单价加载中…</small></span>`
+  return `<span class="router-caption">${name}<small data-router-price="${escHtml(priceId)}">单价加载中…</small></span>`
 }
 
 export { escHtml, shortModelName }
@@ -75,9 +75,8 @@ export function describeModel(key, models = {}, profiles = {}) {
   const bar = key.indexOf('|')
   const provider = bar > 0 ? key.slice(0, bar) : 'other'
   const rawModel = bar > 0 ? key.slice(bar + 1) : key
-  const sep = provider === 'flyingrtx' ? rawModel.indexOf(':') : -1
-  const source = sep > 0 ? rawModel.slice(0, sep) : ''
-  const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
+  const source = provider === 'flyingrtx' ? upstreamSource(rawModel) : ''
+  const model = source ? rawModel.slice(source.length + 1) : rawModel
   const providerLabel =
     profiles?.[provider]?.label ||
     (String(fullLabel || '').includes(' / ') ? String(fullLabel).split(' / ')[0] : provider)
@@ -91,9 +90,10 @@ export function describeModel(key, models = {}, profiles = {}) {
   }
 }
 
-async function postJson(url, body) {
+async function postJson(url, body, signal) {
   const res = await fetch(url, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
@@ -612,10 +612,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     }
   })
 
-  function open(nextProfiles, vendor, parent) {
+  function open(nextProfiles, vendor, parent, model) {
     catalogPrices = null
     if (nextProfiles) profiles = nextProfiles
     if (vendor) activeVendor = vendor
+    if (model) Object.assign(draftFor(activeVendor), {filter:model, enabledOnly:false, page:1})
     if (embedded) parent.replaceChildren(root)
     root.hidden = false
     resize.observe(root)
@@ -632,7 +633,21 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     root.replaceChildren()
   }
 
-  return { open, close, setProfiles(p) {
+  // Use the same queue as the provider editor. Its cached draft can survive
+  // switching between tabs, so refresh the saved fields before opening it again.
+  function setEnabled(platform, model, enabled) {
+    return writes.enqueue(async () => {
+      const res = await postJson('/api/providers', { action:'set-enabled', platform, model, enabled }, AbortSignal.timeout(15000))
+      const saved = res.profiles?.[platform]
+      if (!res.models || !saved || saved.models.includes(model) !== enabled) throw Error('未能确认配置已保存')
+      profiles = res.profiles
+      delete drafts[platform]
+      writes.clearError(platform)
+      onUpdate?.(res.models, profiles)
+    })
+  }
+
+  return { open, close, setEnabled, settled: writes.settled, setProfiles(p) {
     profiles = p || {}
     if (p?.openrouter?.prices && Object.keys(p.openrouter.prices).length)
       showRouterPrices(root, p.openrouter.prices)
@@ -640,6 +655,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
 }
 
 export function providerIconSvg(id) {
+  if (id === 'workbuddy') return '<img class="model-logo" src="/logos/workbuddy.svg" alt="">'
   const icons = {
     'qwen-tts': '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#72dec5" stroke-linecap="round" stroke-width="1.6" aria-hidden="true"><path d="M2 6v4m3-7v10M8 1v14m3-11v8m3-6v4"/></svg>',
     local:
@@ -667,164 +683,100 @@ export function providerIconSvg(id) {
   return '<svg class="model-logo" viewBox="0 0 16 16" fill="none" stroke="#9aa6b8" stroke-width="1.35" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.6 1.6 2.4 3.5 2.4 5.6S9.6 12 8 13.6C6.4 12 5.6 10.1 5.6 8S6.4 4 8 2.4Z"/></svg>'
 }
 
-function groupModels(models, profiles) {
-  const groups = [
-    {
-      id: 'local',
-      label: '本地启发式',
-      items: [
-        {
-          key: 'local',
-          model: '本地启发式引擎',
-          source: '',
-          provider: 'local',
-          providerLabel: '本地启发式',
-        },
-      ],
-    },
-  ]
-  const byId = new Map([['local', groups[0]]])
-  for (const [key, fullLabel] of Object.entries(models || {})) {
-    if (key === 'local') continue
-    const bar = key.indexOf('|')
-    const provider = bar > 0 ? key.slice(0, bar) : 'other'
-    const rawModel = bar > 0 ? key.slice(bar + 1) : key
-    const sep = provider === 'flyingrtx' ? rawModel.indexOf(':') : -1
-    const source = sep > 0 ? rawModel.slice(0, sep) : ''
-    const model = sep > 0 ? rawModel.slice(sep + 1) : rawModel
-    const providerLabel =
-      profiles?.[provider]?.label ||
-      (String(fullLabel || '').includes(' / ') ? String(fullLabel).split(' / ')[0] : provider)
-    if (!byId.has(provider)) {
-      const g = { id: provider, label: providerLabel, items: [] }
-      byId.set(provider, g)
-      groups.push(g)
+// Only strip known catalog namespaces. Versions, :free, quantization and
+// arbitrary organization names are part of the model's identity.
+const namespaces = /^(?:models|openai|anthropic|deepseek|google|xiaomi|tencent|qwen|nvidia|z-ai|moonshotai|minimax|bytedance-seed)\/(?=[^/]+$)/
+const searchKey = value => value.toLowerCase().replace(/[\s._:/-]/g, '')
+
+function pickerChoices(models, profiles, current, localName) {
+  const choices = new Map()
+  const keys = Object.keys(models).filter(key => key !== 'local')
+  if (localName) keys.unshift('local')
+  for (const key of keys) {
+    const { provider, model } = describeModel(key, models, profiles)
+    const local = key === 'local'
+    const name = local ? localName : model.replace(namespaces, '')
+    const brand = local ? '' : matchModelBrand(name)
+    const label = local ? '本地' : brand === 'mimo' ? '小米 MiMo' : BRAND_META[brand]?.label || '其他'
+    const id = local ? key : 'model:' + name
+    if (!choices.has(id)) {
+      choices.set(id, {key, name, brand, label, provider, model, keys:[], search:searchKey([label, brand, name].join(' '))})
     }
-    byId.get(provider).items.push({ key, model, source, provider, providerLabel })
+    const item = choices.get(id)
+    item.keys.push(key)
+    // Keep an existing seat on its exact route. New picks follow the server's
+    // enabled order, independent of client sorting and the search term.
+    if (key === current) Object.assign(item, {key, provider, model})
   }
-  return groups
+  return [...choices.values()]
 }
 
-/**
- * Unified two-column Model Picker modal matching StarOrbit's design.
- */
-export function createModelPicker() {
-  let root = document.getElementById('shared-model-picker')
+export function createModelPicker(rootId = 'shared-model-picker') {
+  let root = document.getElementById(rootId)
   if (!root) {
     root = document.createElement('div')
-    root.id = 'shared-model-picker'
+    root.id = rootId
     root.className = 'ar-modal'
     root.hidden = true
     root.setAttribute('role', 'dialog')
     root.setAttribute('aria-modal', 'true')
-    root.setAttribute('aria-label', '选择模型')
     document.body.appendChild(root)
   }
 
-  let onPick = null
-  let onPickAll = null
-  let seatActions = []
-  let onManage = null
-  let groups = []
-  let routerQuotes
-  let activeProvider = 'local'
-  let query = ''
-  let selectedKey = ''
-  let assignments = []
-  let applyAllLabel = '应用到全部席位'
-  let modalTitle = '选择模型'
+  let onPick, onPickAll, seatActions, onManage, items, selectedKey, assignments, routerQuotes, trigger
 
-  function filteredItems() {
-    const group = groups.find((g) => g.id === activeProvider) || groups[0]
-    const q = query.trim().toLowerCase()
-    return (group?.items || []).filter(
-      (x) =>
-        !q ||
-        `${x.source}:${x.model}`.toLowerCase().includes(q) ||
-        x.providerLabel.toLowerCase().includes(q),
-    )
+  function option(x) {
+    const active = x.key === selectedKey
+    const seats = assignments.filter(({key}) => x.keys.includes(key))
+    const check = '<span class="mp-check" aria-hidden="true">✓</span>'
+    return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
+        data-mp="pick" data-key="${escHtml(x.key)}" aria-pressed="${active}">
+      <span class="mp-m-main">
+        ${modelCaption(x.provider, x.name, 'mp-m-name', x.key, x.model)}
+        ${active && !seats.some(s => s.current) ? check : ''}
+      </span>
+      ${seats.length ? `<span class="mp-seats">${seats.map(({ position, name, current }) =>
+        `<span class="mp-seat"${current ? ' aria-current="true"' : ''}>
+          ${current ? check : ''}<b>${escHtml(position)}</b> ${escHtml(name)}
+        </span>`
+      ).join('')}</span>` : ''}
+    </button>`
   }
 
-  function renderList() {
-    const box = root.querySelector('.mp-list')
-    if (!box) return
-    const items = filteredItems()
-    box.innerHTML = items.length
-      ? items
-          .map((x) => {
-            const full = (x.source ? `${x.source}:` : '') + x.model
-            const active = x.key === selectedKey
-            const seats = assignments.filter(({ key }) => key === x.key)
-            const check = '<span class="mp-check" aria-hidden="true">✓</span>'
-            return `
-              <button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}" data-mp="pick" data-key="${escHtml(x.key)}">
-                <span class="mp-m-main">
-                  ${x.provider === 'local' ? providerIconSvg('local') : modelLogoSvg(x.model)}
-                  ${modelCaption(x.provider, x.model, 'mp-m-name', full)}
-                  ${x.source ? `<span class="mp-source">${escHtml(x.source)}</span>` : ''}
-                </span>
-                ${seats.length ? `<span class="mp-seats">${seats.map(({ position, name, current }) =>
-                  `<span class="mp-seat"${current ? ' aria-current="true"' : ''}>
-                    ${current ? check : ''}<b>${escHtml(position)}</b> ${escHtml(name)}
-                  </span>`
-                ).join('')}</span>` : active ? check : ''}
-              </button>`
-          })
-          .join('')
-      : '<div class="mp-empty">无匹配模型</div>'
-    if (activeProvider === 'openrouter') showRouterPrices(box, routerQuotes)
-  }
-
-  function render() {
-    if (!groups.some((g) => g.id === activeProvider)) {
-      activeProvider = groups[0]?.id || 'local'
-    }
-    root.innerHTML = `
-      <div class="ar-modal-card mp-card" role="document">
-        <div class="ar-modal-head">
-          <h3>${escHtml(modalTitle)}</h3>
-          <button type="button" class="ar-modal-close" data-mp="close" aria-label="关闭">×</button>
-        </div>
-        ${seatActions.length ? `<div class="mp-seat-actions">${seatActions.map(({ label }, i) =>
-          `<button type="button" class="ar-btn" data-mp="seat" data-index="${i}">${escHtml(label)}</button>`
-        ).join('')}</div>` : ''}
-        <div class="mp-grid">
-          <div class="mp-providers">
-            ${groups
-              .map(
-                (g) => `
-                <button type="button" class="mp-p-btn ${g.id === activeProvider ? 'active' : ''}" data-mp="provider" data-id="${escHtml(g.id)}">
-                  ${providerIconSvg(g.id)}
-                  <span class="mp-p-name">${escHtml(g.label)}</span>
-                  <span class="mp-p-count">${g.items.length}</span>
-                </button>`,
-              )
-              .join('')}
-          </div>
-          <div class="mp-models">
-            <input class="ar-input mp-search" type="search" placeholder="筛选模型…" value="${escHtml(query)}" autocomplete="off" />
-            <div class="mp-list"></div>
-          </div>
-        </div>
-        ${
-          onManage || onPickAll
-            ? `
-          <div class="mp-foot">
-            <div>${onManage ? '<button type="button" class="mp-link" data-mp="manage">模型设置 · 添加更多 ›</button>' : ''}</div>
-            <div>${onPickAll ? `<button type="button" class="ar-btn" data-mp="applyAll">${escHtml(applyAllLabel)}</button>` : ''}</div>
-          </div>`
-            : ''
-        }
+  function series(group) {
+    const {brand, label, provider} = group[0]
+    const icon = brand ? brandSvg(brand, 'model-logo') : providerIconSvg(provider)
+    return `<section class="mp-series" aria-label="${escHtml(label)}">
+      <div class="mp-identity">
+        <span class="mp-face">${brand ? `<img alt="" src="/games/tetris/faces/${brand}.webp">` : icon}</span>
+        <strong>${brand ? icon : ''}${escHtml(label)}</strong>
       </div>
-    `
-    const input = root.querySelector('.mp-search')
-    if (input) {
-      input.oninput = (e) => {
-        query = e.target.value
-        renderList()
-      }
+      <div class="mp-versions">${group.map(option).join('')}</div>
+    </section>`
+  }
+
+  function renderList(query = '') {
+    const box = root.querySelector('.mp-list')
+    const q = searchKey(query)
+    const visible = items.filter(item => !q || item.search.includes(q) ||
+      item.keys.some(key => searchKey(key).includes(q)))
+    const groups = new Map()
+    for (const item of visible) {
+      const group = item.brand || item.label
+      if (!groups.has(group)) groups.set(group, [])
+      groups.get(group).push(item)
     }
-    renderList()
+    root.querySelector('.mp-count').textContent = q ? visible.length + ' / ' + items.length : items.length
+    box.innerHTML = visible.length ? [...groups.values()].map(series).join('') : '<div class="mp-empty">无匹配模型</div>'
+    const applyAll = root.querySelector('[data-mp=applyAll]')
+    if (applyAll) {
+      // Never apply an invisible seat's old choice after a search.
+      const target = visible.length === 1 ? visible[0] : visible.find(item => item.key === selectedKey)
+      applyAll.disabled = !target
+      applyAll.dataset.choice = target?.key || ''
+    }
+    box.scrollTop = 0
+    if (visible.some(x => x.provider === 'openrouter')) showRouterPrices(box, routerQuotes)
   }
 
   function open({
@@ -832,72 +784,97 @@ export function createModelPicker() {
     models = {},
     profiles = {},
     current = '',
+    localName = '本地启发式引擎',
     assignments: nextAssignments = [],
     pick,
     pickAll = null,
-    applyAllLabel: nextApplyLabel = '应用到全部席位',
+    applyAllLabel = '应用到全部席位',
     onManage: nextManage = null,
     seatActions: actions = [],
   }) {
-    modalTitle = title
+    trigger = document.activeElement
     onPick = pick
     onPickAll = pickAll
     seatActions = actions
     onManage = nextManage
-    applyAllLabel = nextApplyLabel
-    selectedKey = current || 'local'
     assignments = nextAssignments
-    query = ''
-    routerQuotes = profiles.openrouter?.prices
-    groups = groupModels(models, profiles)
-    const found = groups.find((g) => g.items.some((x) => x.key === selectedKey))
-    activeProvider = found ? found.id : groups[0]?.id || 'local'
-    render()
+    routerQuotes = profiles?.openrouter?.prices
+    items = pickerChoices(models, profiles, current, localName)
+    selectedKey = items.find(x => x.key === current)?.key || (!current ? items[0]?.key : '')
+    root.setAttribute('aria-label', title)
+    root.innerHTML = `
+      <div class="ar-modal-card mp-card" role="document">
+        <div class="ar-modal-head">
+          <h3>${escHtml(title)}</h3>
+          <button type="button" class="ar-modal-close" data-mp="close" aria-label="关闭">×</button>
+        </div>
+        ${seatActions.length ? `<div class="mp-seat-actions">${seatActions.map(({ label }, i) =>
+          `<button type="button" class="ar-btn" data-mp="seat" data-index="${i}">${escHtml(label)}</button>`
+        ).join('')}</div>` : ''}
+        <div class="mp-models">
+          <label class="mp-filter">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+            <input class="mp-search" type="search" placeholder="搜索形象或模型" aria-label="搜索形象或模型" autocomplete="off">
+            <span class="mp-count" aria-live="polite"></span>
+          </label>
+          <div class="mp-list"></div>
+        </div>
+        ${onManage || onPickAll ? `<div class="mp-foot">
+          ${onManage ? '<button type="button" class="mp-link" data-mp="manage">模型设置 ›</button>' : ''}
+          ${onPickAll ? `<button type="button" class="ar-btn" data-mp="applyAll">${escHtml(applyAllLabel)}</button>` : ''}
+        </div>` : ''}
+      </div>`
+    const input = root.querySelector('.mp-search')
+    input.oninput = () => renderList(input.value)
+    renderList()
     root.hidden = false
-    // Keep the current provider and model visible even in a horizontal mobile strip.
-    root.querySelectorAll('.mp-p-btn.active, .mp-m-btn.active').forEach((item) => {
-      item.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    })
+    const list = root.querySelector('.mp-list')
+    list.style.height = list.scrollHeight + 'px'
+    const selected = root.querySelector('.mp-m-btn.active')
+    selected?.scrollIntoView({block:'nearest'})
+    if (matchMedia('(pointer:fine)').matches) input.focus({preventScroll:true})
+    else selected?.focus({preventScroll:true})
   }
 
   function close() {
+    if (root.hidden) return
     root.hidden = true
+    trigger?.focus?.({preventScroll:true})
   }
 
-  root.addEventListener('click', (e) => {
+  root.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !e.isComposing) {
+      e.preventDefault()
+      e.stopPropagation()
+      close()
+    } else if (e.target.matches('.mp-search') && !e.isComposing) {
+      if (e.key === 'ArrowDown') root.querySelector('.mp-m-btn')?.focus()
+      if (e.key === 'Enter' && root.querySelectorAll('.mp-m-btn').length === 1) {
+        e.preventDefault()
+        root.querySelector('.mp-m-btn').click()
+      }
+    }
+  })
+  root.addEventListener('click', async e => {
     if (e.target === root) return close()
     const btn = e.target.closest('[data-mp]')
     if (!btn) return
-    const act = btn.dataset.mp
-    if (act === 'close') return close()
-    if (act === 'seat') {
-      close()
-      return seatActions[Number(btn.dataset.index)]?.run()
-    }
-    if (act === 'provider') {
-      activeProvider = btn.dataset.id
-      root.querySelectorAll('.mp-p-btn').forEach((b) => {
-        b.classList.toggle('active', b.dataset.id === activeProvider)
-      })
-      renderList()
+    if (btn.dataset.mp === 'pick') {
+      const list = btn.closest('.mp-list')
+      list.inert = true
+      try {
+        const result = await onPick?.(btn.dataset.key)
+        if (list.isConnected && result !== false) close()
+      } finally {
+        list.inert = false
+      }
       return
     }
-    if (act === 'pick') {
-      const key = btn.dataset.key
-      selectedKey = key
-      close()
-      if (onPick) onPick(key)
-      return
-    }
-    if (act === 'manage') {
-      close()
-      if (onManage) onManage()
-      return
-    }
-    if (act === 'applyAll') {
-      const key = selectedKey || filteredItems()[0]?.key || 'local'
-      close()
-      if (onPickAll) onPickAll(key)
+    close()
+    switch (btn.dataset.mp) {
+      case 'seat': return seatActions[Number(btn.dataset.index)]?.run()
+      case 'manage': return onManage?.()
+      case 'applyAll': return onPickAll?.(btn.dataset.choice)
     }
   })
 

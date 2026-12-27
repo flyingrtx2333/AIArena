@@ -539,7 +539,7 @@ test('council styles preserve silence, speech articulation, authored beats and e
     assert.equal(play(cue('A'), 2480).irisFx[1], 1)
     assert.deepEqual(play(cue('B'), 4200), pose(cue('B'), 4200))
   }
-  assert.equal(faces.size, 18)
+  assert.equal(faces.size, styles.length)
 })
 
 test('identical sighs release at different times, and a long surprise closes the jaw', () => {

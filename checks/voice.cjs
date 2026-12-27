@@ -5,6 +5,16 @@ const { dialogue, perform, say } = require('../public/games/tetris/actors/perfor
 const { councilCue } = require('../public/shared/seat-cues.js')
 const { junqiCue } = require('../public/games/junqi/performance.js')
 
+test('each portrait has an explicit game voice, including MiMo', () => {
+  const cast = require('../public/games/tetris/actors/cast.json')
+  const presets = require('../public/shared/voice-presets.json')
+  assert.deepEqual(Object.keys(presets).sort(), cast.map(a => a.key).sort())
+  const [sample] = scriptFor('mimo', {line:dialogue('MiMo，轮到你！')})
+  assert.equal(sample.voice, 'vivian')
+  assert.match(sample.instructions, /清亮爽朗/)
+  assert.equal(sample.text, '小米，轮到你！')
+})
+
 test('only public words and validated directions are sent for synthesis', () => {
   const player = {alive:true}, state = {players:{A:player}, seats:['A'], turn:1}
   const hidden = councilCue(state,'A',0,{seat:'A',text:'身份',secret:true})

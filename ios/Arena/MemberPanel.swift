@@ -74,7 +74,7 @@ struct MemberPanel: View {
   @State private var authorizedAt = Date.distantPast
   private let avatars = [
     "deepseek", "qwen", "kimi", "zhipu", "gemini", "doubao", "openai", "claude",
-    "minimax", "grok", "hunyuan", "nvidia", "baichuan", "cohere", "mistral", "meta", "stepfun",
+    "minimax", "grok", "hunyuan", "nvidia", "baichuan", "cohere", "mistral", "meta", "stepfun", "mimo",
     "yi",
   ]
   private func work(_ operation: @escaping () async throws -> Void) {
