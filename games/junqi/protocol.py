@@ -9,7 +9,6 @@ SCHEMA = {
     "type": "object",
     "properties": {
         "move": {"type": "integer", "minimum": 1},
-        "plan": {"type": "string", "maxLength": 50},
         "mind": {
             "type": "array",
             "items": {"type": "string", "maxLength": 32},
@@ -65,9 +64,8 @@ def unpack(text, calls, count):
         raise ValueError("move必须为整数")
     if not 1 <= command["move"] <= count:
         raise ValueError("编号越界")
-    for key, clean in (("plan", orders.private_text), ("tactic", orders.clean)):
-        if key in command:
-            command[key] = clean(command[key], fields[key]["maxLength"])
+    if "tactic" in command:
+        command["tactic"] = orders.clean(command["tactic"], fields["tactic"]["maxLength"])
     if "mind" in command:
         mind = command["mind"]
         if isinstance(mind, str):

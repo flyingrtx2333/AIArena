@@ -263,7 +263,6 @@ def decide_turn(
         "failure_kind": "",
         "forced": len(moves) == 1,
         "audit": {},
-        "plan": "",
         "mind": [],
         "requests": [],
     }
@@ -299,9 +298,7 @@ def decide_turn(
                 row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
             src, dst = Position(view).best()
         else:
-            # unpack already cleaned plan and tactic. Each optional annotation
-            # can fail independently without vetoing the accepted order.
-            row["plan"] = command.get("plan", "")
+            # Optional annotations never veto an accepted move.
             try:
                 row["mind"] = memory.notes(command.get("mind"))
             except Exception as exc:

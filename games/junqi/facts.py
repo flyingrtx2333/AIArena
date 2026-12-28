@@ -16,7 +16,7 @@ SYSTEM = (
     "图下我上对家。数字为格号，仅数字为空，·无格，军衔前无方位是我子，方位表示所属军。已动敌子列现格，无炸表示已排除炸弹。"
     "行动顺序从本步起列出存活军，敌方当前一步可攻按当前占位列出敌子可攻击的本军棋子和对家旗位（含候选），暗子按普通走法，仅已证工兵可转弯。"
     "合法行动按己子起点分组，号为编号，到为终点。攻表示战果未定，营为入行营，本为入本部，其余为确定战果。"
-    '只提交一次JSON对象，必填move为合法行动中的整数编号。可选plan私有计划≤50字，mind私有增量≤3条各≤32字，如["标 35 司/军","记 左路空虚"]，tactic公开短评≤24字可空，勿泄露军衔和坐标。'
+    '只提交一次JSON对象，必填move为合法行动中的整数编号。可选mind私有增量≤3条各≤32字，如["标 35 司/军","记 左路空虚"]，tactic公开短评≤24字可空，勿泄露军衔和坐标。'
 )
 
 SYMBOL = {rank: letter for letter, rank in g.SYMBOLS.items()}
@@ -222,12 +222,6 @@ def factual_messages(pos, menu, *, correction=False):
     ally = next(s for s in pos.friends if s != pos.seat)
     live = {s for s, p in view["players"].items() if p["alive"]}
     sites = flag_sites(pos, live)
-    notes = view["notes"].copy()
-    notes.pop("性格", None)
-    if view["turn"] >= 24:
-        notes.pop("承诺", None)
-    if notes.get("events"):
-        notes["events"] = notes["events"][-4:]
     evidence, moved = hidden(view)
     data = {
         "步": view["turn"] + 1,
@@ -252,8 +246,6 @@ def factual_messages(pos, menu, *, correction=False):
         "战报": recent(view),
         "暗子": evidence,
         "已动敌子": moved,
-        "上轮私有计划": view.get("plan", "")[:50],
-        "私人笔记": notes,
         "疑标": {
             i + 1: symbols(mark["ranks"])
             for i, mark in view["marks"].items()

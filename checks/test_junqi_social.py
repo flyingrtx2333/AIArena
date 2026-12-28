@@ -417,7 +417,7 @@ class Reactions(unittest.TestCase):
         p = Position(memory.project(st, "A", LINEUP["A"]))
         n = [x[:2] for x in p.menu().values()].index((51, 56)) + 1
         self.chat.side_effect = [
-            reply(move=n, plan="私下换线"),
+            reply(move=n, mind=["记 私下换线"]),
             reply(
                 speech="居然猜错了？", to="Gemini", expression="blank", mood="不敢信"
             ),

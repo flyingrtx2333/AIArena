@@ -77,7 +77,7 @@ class Continuity(unittest.TestCase):
         st = front()
         st["phase"] = "play"
         self.chat.return_value = (
-            '{"move":2,"plan":"保留后手","mind":["记 左路空虚"],"tactic":"先等等。"}',
+            '{"move":2,"mind":["记 左路空虚"],"tactic":"先等等。"}',
             {},
         )
         with (
@@ -92,11 +92,10 @@ class Continuity(unittest.TestCase):
         nxt, _ = g.step(st, {"D": row["action"]})
         memory.settle(nxt, "D", memory.order(row), row["broadcast"])
         view = memory.project(nxt, "D", LUNA)
-        self.assertEqual(view["plan"], "保留后手")
+        self.assertEqual(view["plan"], "")
         self.assertEqual(view["notes"]["events"][-1], [nxt["turn"], "左路空虚"])
-        for text in ("保留后手", "左路空虚"):
-            self.assertNotIn(text, str(row["broadcast"]))
-            self.assertNotIn(text, str(g.public_state(nxt)))
+        self.assertNotIn("左路空虚", str(row["broadcast"]))
+        self.assertNotIn("左路空虚", str(g.public_state(nxt)))
 
     def test_public_tactic_checks_the_full_rendered_line(self):
         st = g.create(0)
