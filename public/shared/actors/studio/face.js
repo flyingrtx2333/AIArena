@@ -1,4 +1,4 @@
-import * as T from '../../../../three.module.min.js'
+import * as T from '../../../three.module.min.js'
 import { Part, ink, clamp, sin, PI } from './mesh.js'
 
 const css = (c) => '#' + c.toString(16).padStart(6, '0')

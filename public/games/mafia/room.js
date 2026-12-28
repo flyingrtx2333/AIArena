@@ -1,6 +1,6 @@
 import { confirmAction } from '/shared/dialog.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
-import { councilSeconds } from '../tetris/actors/pacing.js'
+import { councilSeconds } from '../../shared/actors/pacing.js'
 import { reduced } from '/shared/portraits.js'
 import { t } from '/shared/locale.js'
 import { mountRoom } from '/shared/room-table.js'

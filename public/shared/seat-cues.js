@@ -1,6 +1,6 @@
-import { dialogue } from '../games/tetris/actors/performance.js'
-import { delivery } from '../games/tetris/actors/expressions.js'
-import { interlocutor } from '../games/tetris/actors/conversation.js'
+import { dialogue } from './actors/performance.js'
+import { delivery } from './actors/expressions.js'
+import { interlocutor } from './actors/conversation.js'
 
 const quiet = dialogue()
 

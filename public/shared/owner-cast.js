@@ -1,6 +1,6 @@
 import { BRAND_COLORS, BRAND_META, brandSvg } from '/logos.js'
-import { createActorRenderer } from '/games/tetris/actors/renderer.js'
-import { dialogue } from '/games/tetris/actors/performance.js'
+import { createActorRenderer } from '/shared/actors/renderer.js'
+import { dialogue } from '/shared/actors/performance.js'
 import { avatars } from './avatars.js'
 import { upstreamVendors } from './model-text.js'
 import { family } from './model-names.js'
@@ -104,7 +104,7 @@ function mountPreview(panel, key) {
 function heading({key, name, voice, style}) {
   return key ? `<div class="mc-preview">
     <div class="mc-stage" style="--tint:${BRAND_COLORS[key]}">
-      <img alt="" src="/games/tetris/faces/${key}.webp">
+      <img alt="" src="/shared/actors/faces/${key}.webp">
       <canvas hidden width="544" height="737" aria-hidden="true"></canvas>
       <strong translate="no">${brandSvg(key,'mc-logo')}${esc(name)}</strong>
       <button class="mc-expand" aria-expanded="false" aria-label="${english ? 'Character preview' : '形象预览'}">
@@ -132,7 +132,7 @@ function tile({ key, name, models, primary }) {
     : `<span class="mc-inactive">${status}</span>`
   return `<button data-actor="${key}" style="--tint:${BRAND_COLORS[key] || '#ffbe86'}"
       ${route ? `title="${esc(route.label + ' · ' + route.id)}"` : ''}>
-    ${key ? `<img src="/games/tetris/faces/${key}.webp" alt="">` : '<b aria-hidden="true">?</b>'}
+    ${key ? `<img src="/shared/actors/faces/${key}.webp" alt="">` : '<b aria-hidden="true">?</b>'}
     <span class="mc-info"><strong translate="no">${esc(name)}</strong>${info}</span></button>`
 }
 

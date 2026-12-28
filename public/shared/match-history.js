@@ -110,7 +110,7 @@ export function createMatchHistory({ game, colors, status, act }) {
         const photo = customAvatarUrl(person.avatar)
         const fallback = avatars.includes(person.avatar) ? person.avatar : person.art || avatars[0]
         glyph = photo
-          ? `<img class="mh-avatar" src="${photo}" alt="" data-fallback="/games/tetris/faces/${fallback}.webp">`
+          ? `<img class="mh-avatar" src="${photo}" alt="" data-fallback="/shared/actors/faces/${fallback}.webp">`
           : `<i class="mh-avatar" aria-hidden="true" style="${avatarStyle(fallback)}"></i>`
       } else {
         glyph = icon('person')

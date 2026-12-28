@@ -24,7 +24,7 @@
 
 ## 角色和推理
 
-- 角色表和头像来自 [方块角色库](../public/games/tetris/actors/cast.json) 和 [faces](../public/games/tetris/faces)。[小镇的三维人物](../games/town/web/actors.js) 沿用 [studio](../public/games/tetris/actors/studio) 的角色配色、头饰和手臂骨架。小镇单独构建[脸型、表情与光照](../games/town/web/atelier.js)、[发型](../games/town/web/hairstyle.js)和[服装、腿脚](../games/town/web/tailor.js)。站姿随角色变化，走动和交谈时会切换动作。
+- 角色表和头像来自 [共享角色库](../public/shared/actors/cast.json) 和 [faces](../public/shared/actors/faces)。[小镇的三维人物](../games/town/web/actors.js) 沿用 [studio](../public/shared/actors/studio) 的角色配色、头饰和手臂骨架。小镇单独构建[脸型、表情与光照](../games/town/web/atelier.js)、[发型](../games/town/web/hairstyle.js)和[服装、腿脚](../games/town/web/tailor.js)。站姿随角色变化，走动和交谈时会切换动作。
 - [生活模拟](../games/town/web/life.js) 为每人维护饱腹、精力、社交、金币、职业愿望、单向好感和最近 12 条记忆。行动由地点、需求、邻居和约定筛选，模型只能从当下可执行的选项中选择。行动改变世界，台词不会直接改动金币或关系。日记保留最近 160 条事件。
 - [预览服务](../games/town/__main__.py) 通过 MLX 读取仓库 `model/` 中的 Qwen3 1.7B。每个角色独立提供上下文，共用一份权重。人物名称表示扮演的角色，实际决策来源显示在居民档案中。首次加载可能要等待约半分钟。没有权重、推理失败或使用 12× 时采用本地规则。
 - 本版聚焦街区互动。工作、吃饭和休息在各地点的室外区域表现。没有室内装修、多人同步或云模型调用。

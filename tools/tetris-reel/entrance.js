@@ -34,7 +34,7 @@ export async function prepareEntrance(cast) {
     const arm = arms[actor.name]
     if (!arm) continue
     const image = new Image()
-    image.src = '/games/tetris/' + actor.name + '.webp'
+    image.src = '/shared/actors/poses/' + actor.name + '.webp'
     await image.decode()
     const part = (path) => {
       const buffer = document.createElement('canvas')

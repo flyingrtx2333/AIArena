@@ -38,11 +38,11 @@ async function pack(browser) {
     return layer.toDataURL('image/webp',.96)
   }))
   const keys = await page.evaluate(async()=>{
-    const cast=await (await fetch('/games/tetris/actors/cast.json')).json()
-    const {createActorRenderer}=await import('/games/tetris/actors/renderer.js')
+    const cast=await (await fetch('/shared/actors/cast.json')).json()
+    const {createActorRenderer}=await import('/shared/actors/renderer.js')
     const renderer=createActorRenderer()
-    const {dialogue}=await import('/games/tetris/actors/performance.js')
-    const {gaze}=await import('/games/tetris/actors/gaze.js')
+    const {dialogue}=await import('/shared/actors/performance.js')
+    const {gaze}=await import('/shared/actors/gaze.js')
     window.sheet=async name=>{
       const w=272,h=Math.round(w*732/540)
       const canvas=document.createElement('canvas')

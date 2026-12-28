@@ -25,5 +25,5 @@ if __name__ == "__main__":
     for name in ("materials", "grove", "cast-1", "cast-2", "cast-3"):
         size = (768, 512) if name.startswith("cast-") else (896, 896)
         encode(games / f"tiandao/{name}.webp", games / f"tiandao/compact/{name}.webp", size, 86)
-    for source in sorted((games / "tetris/actors").glob("*.webp")):
+    for source in sorted((games.parent / "shared/actors").glob("*.webp")):
         encode(source, source.parent / "compact" / source.name, (960, 640), 87)

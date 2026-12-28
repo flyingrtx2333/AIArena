@@ -1,12 +1,12 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { VoicePlayer, scriptFor, envelope } = require('../public/shared/voice.js')
-const { dialogue, perform, say } = require('../public/games/tetris/actors/performance.js')
+const { dialogue, perform, say } = require('../public/shared/actors/performance.js')
 const { councilCue } = require('../public/shared/seat-cues.js')
 const { junqiCue } = require('../public/games/junqi/performance.js')
 
 test('each portrait has an explicit game voice, including MiMo', () => {
-  const cast = require('../public/games/tetris/actors/cast.json')
+  const cast = require('../public/shared/actors/cast.json')
   const presets = require('../public/shared/voice-presets.json')
   assert.deepEqual(Object.keys(presets).sort(), cast.map(a => a.key).sort())
   const [sample] = scriptFor('mimo', {line:dialogue('MiMo，轮到你！')})

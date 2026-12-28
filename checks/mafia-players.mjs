@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { councilCue } from '../public/shared/seat-cues.js'
-import { perform, poseAt } from '../public/games/tetris/actors/performance.js'
+import { perform, poseAt } from '../public/shared/actors/performance.js'
 import { sequence, caption } from '../public/games/mafia/actions.js'
 import { visibleLines } from '../public/games/mafia/highlights.js'
 import { replaySteps, timeline } from '../public/games/mafia/timeline.js'

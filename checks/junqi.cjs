@@ -134,7 +134,7 @@ runpy.run_path('server.py',run_name='__main__')
     const images = new Promise((resolve) => {
       release = resolve
     })
-    const actorImages = '**/tetris/actors/**/*.webp'
+    const actorImages = '**/shared/actors/**/*.webp'
     await desktop.route(actorImages, async (r) => {
       await images
       await r.continue()
@@ -299,7 +299,7 @@ runpy.run_path('server.py',run_name='__main__')
       await phone.evaluate(() =>
         performance
           .getEntriesByType('resource')
-          .some((e) => e.name.includes('/games/tetris/actors/') && e.name.endsWith('.webp')),
+          .some((e) => e.name.includes('/shared/actors/') && e.name.endsWith('.webp')),
       ),
       false,
     )

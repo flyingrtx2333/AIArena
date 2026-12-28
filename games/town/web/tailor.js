@@ -1,5 +1,5 @@
-import { Part, blend, joint, v, clamp, sin, cos, PI, mix } from '/games/tetris/actors/studio/mesh.js'
-import { white, gold, jewel, bow } from '/games/tetris/actors/studio/designs.js'
+import { Part, blend, joint, v, clamp, sin, cos, PI, mix } from '/shared/actors/studio/mesh.js'
+import { white, gold, jewel, bow } from '/shared/actors/studio/designs.js'
 
 // Each outfit specifies a cut, two fabric colours, hem, sweep and pleats.
 const looks = {

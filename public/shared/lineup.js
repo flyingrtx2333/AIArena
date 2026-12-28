@@ -16,7 +16,7 @@ export function seatModel(key, status, index) {
   const name = info.isLocal ? t('本地电脑') : shortModelName(info.model)
   const effort = seatEffort(key, status.profiles)
   const actor = portraitFor(key, info.model, index)
-  const face = actor ? `<img class="lineup-face" alt="" src="/games/tetris/faces/${actor}.webp">` : info.icon
+  const face = actor ? `<img class="lineup-face" alt="" src="/shared/actors/faces/${actor}.webp">` : info.icon
   const title = info.isLocal ? t('本地启发式引擎') : key
   return { name: esc(name), effort: esc(effort), title: esc(title), face }
 }

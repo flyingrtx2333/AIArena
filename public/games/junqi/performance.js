@@ -1,4 +1,4 @@
-import { dialogue } from '../tetris/actors/performance.js'
+import { dialogue } from '../../shared/actors/performance.js'
 
 export const defaults = { A: 'deepseek', B: 'grok', C: 'openai', D: 'gemini' }
 const quiet = dialogue()

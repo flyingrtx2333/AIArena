@@ -2,7 +2,7 @@ import { pose, joint } from './pose.js'
 import { clamp } from './engine.js'
 
 const loaded = new Map()
-const base = '/games/tetris/actors/'
+const base = '/shared/actors/'
 // The costume sheet follows the roster art order. Equipment styles are indexed
 // independently so gloves and boots can pick up different colors in the outfit.
 const kit = {

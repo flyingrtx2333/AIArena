@@ -1,5 +1,5 @@
 import * as T from '/three.module.min.js'
-import { Part, clamp, blend, sin, cos, PI, v } from '/games/tetris/actors/studio/mesh.js'
+import { Part, clamp, blend, sin, cos, PI, v } from '/shared/actors/studio/mesh.js'
 
 // Studio palettes and the painted face are in display space. Use the same world
 // key as the street even when the observer turns the camera around the cast.

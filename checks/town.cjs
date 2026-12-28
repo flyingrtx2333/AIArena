@@ -5,7 +5,7 @@ const net = require('node:net')
 const path = require('node:path')
 const { setTimeout: wait } = require('node:timers/promises')
 const { chromium } = require('playwright')
-const atlas = require('../public/games/tetris/actors/cast.json')
+const atlas = require('../public/shared/actors/cast.json')
 
 async function simulation() {
   const { createTown, firstCast, decide, act, intervene, minute, events, day } = await import(

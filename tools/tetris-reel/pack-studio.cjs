@@ -3,7 +3,7 @@
 const fs = require('node:fs'),
   path = require('node:path')
 const root = path.resolve('public')
-const folder = path.join(root, 'games/tetris/actors/studio')
+const folder = path.join(root, 'shared/actors/studio')
 const imports = {}
 function include(file) {
   const name = 'arena/' + path.relative(root, file)

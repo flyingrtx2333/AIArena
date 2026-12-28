@@ -344,14 +344,28 @@ class ViewerHTTP(unittest.TestCase):
                 plan = db.execute("EXPLAIN QUERY PLAN " + queries[0]).fetchall()
                 self.assertTrue(any("COVERING INDEX calls_model_tokens" in row[3] for row in plan), plan)
 
+    def test_legacy_art_and_scene_urls(self):
+        self.start("arena.example")
+        for old, new in (
+            ("/app.js", "/games/starorbit/app.js"),
+            ("/planets/sky.webp", "/games/starorbit/planets/sky.webp"),
+            ("/games/tetris/actors/cast.json", "/shared/actors/cast.json"),
+            ("/games/tetris/faces/openai.webp", "/shared/actors/faces/openai.webp"),
+            ("/games/tetris/openai.webp", "/shared/actors/poses/openai.webp"),
+        ):
+            with self.subTest(old=old):
+                code, headers, data = self.request(old)
+                self.assertEqual(code, 200)
+                self.assertEqual(self.request(new)[2], data)
+
     def test_only_public_assets_opt_into_shared_cache(self):
         self.start("arena.example")
         for path, seconds in (
             ("/hub.js", 30),
             ("/shared/arena.css", 30),
-            ("/games/tetris/actors/cast.json", 30),
-            ("/games/tetris/actors/actor.frag", 30),
-            ("/games/tetris/faces/openai.webp", 3600),
+            ("/shared/actors/cast.json", 30),
+            ("/shared/actors/actor.frag", 30),
+            ("/shared/actors/faces/openai.webp", 3600),
         ):
             with self.subTest(path=path):
                 code, headers, body = self.request(path)

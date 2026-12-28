@@ -25,7 +25,7 @@ def inputs(plan, assets):
     # Only the public artwork, selected WAVs and renderer travel with the edit.
     files = [PUBLIC / "mark.svg", *sorted((PUBLIC / "logos").glob("*.svg"))]
     files.extend(GAME / f for f in ("sound.js", "pieces.js", "stage.js"))
-    actors = GAME / "actors"
+    actors = PUBLIC / "shared/actors"
     files.extend(
         actors / f
         for f in (
@@ -37,10 +37,13 @@ def inputs(plan, assets):
             "expressions.js",
             "dynamics.js",
             "gaze.js",
+            "conversation.js",
+            "articulation.js",
+            "pacing.js",
         )
     )
     files.extend(sorted(actors.glob("*.webp")))
-    files.extend(GAME / f for f in ("openai.webp", "gemini.webp"))
+    files.extend(actors / "poses" / f for f in ("openai.webp", "gemini.webp"))
     files.extend(
         HERE / f
         for f in (

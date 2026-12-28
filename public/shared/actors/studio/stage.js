@@ -1,4 +1,4 @@
-import * as T from '../../../../three.module.min.js'
+import * as T from '../../../three.module.min.js'
 import { joint, ink, clamp } from './mesh.js'
 import { design } from './designs.js'
 import { arm } from './arms.js'

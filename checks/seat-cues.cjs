@@ -2,14 +2,14 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { tankCue, councilCue } = require('../public/shared/seat-cues.js')
 const { junqiCue } = require('../public/games/junqi/performance.js')
-const { perform, dialogue, turnCue, say } = require('../public/games/tetris/actors/performance.js')
-const { createMotion } = require('../public/games/tetris/actors/dynamics.js')
-const { gaze } = require('../public/games/tetris/actors/gaze.js')
-const cast = require('../public/games/tetris/actors/cast.json')
+const { perform, dialogue, turnCue, say } = require('../public/shared/actors/performance.js')
+const { createMotion } = require('../public/shared/actors/dynamics.js')
+const { gaze } = require('../public/shared/actors/gaze.js')
+const cast = require('../public/shared/actors/cast.json')
 
 test('studio arms keep rigid link lengths on both sides, including folded and unreachable targets', () => {
-  const { solve, upperLength, foreLength } = require('../public/games/tetris/actors/studio/arms.js')
-  const { v } = require('../public/games/tetris/actors/studio/mesh.js')
+  const { solve, upperLength, foreLength } = require('../public/shared/actors/studio/arms.js')
+  const { v } = require('../public/shared/actors/studio/mesh.js')
   for (const side of [-1, 1]) {
     const shoulder = v(side * 1.093, -1.875, 0.044)
     for (const target of [shoulder, v(9, 2, 0), shoulder.clone().add(v(0.53 * side, -1, -0.34)),
@@ -25,8 +25,8 @@ test('studio arms keep rigid link lengths on both sides, including folded and un
 })
 
 test('all studio profiles support the same face and hand controls without pixel landmarks', () => {
-  const { design } = require('../public/games/tetris/actors/studio/designs.js')
-  const { sample } = require('../public/games/tetris/actors/studio/show.js')
+  const { design } = require('../public/shared/actors/studio/designs.js')
+  const { sample } = require('../public/shared/actors/studio/show.js')
   for (const { key } of cast) {
     const profile = design(key)
     assert.ok([profile.hair, profile.iris, profile.coat].every(Number.isFinite))
@@ -560,7 +560,7 @@ test('autonomous beats follow the chosen face and gaze, never the keywords or an
 })
 
 test('council timing extends public speech only and skips fast or reduced playback', () => {
-  const { councilSeconds } = require('../public/games/tetris/actors/pacing.js')
+  const { councilSeconds } = require('../public/shared/actors/pacing.js')
   const speech = {text:'你别急，我还有话要说。'.repeat(12), beats:[{at:.6}]}
   assert.ok(councilSeconds(speech, 1) > 5.2 && councilSeconds(speech, 1) <= 9)
   assert.equal(councilSeconds({...speech,secret:true}, 1), councilSeconds(null, 1))

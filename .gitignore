@@ -33,6 +33,7 @@
 !/public/logos/*.svg
 !/public/shared/
 !/public/shared/*
+!/public/shared/actors/**/*
 !/public/games/
 !/public/games/**/*
 !/public/three.LICENSE

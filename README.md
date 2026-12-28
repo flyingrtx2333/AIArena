@@ -326,7 +326,7 @@ python3 server.py
 - 静态缓存只收录源站标记 `X-Arena-Asset: 1` 的公开文件。带 Cookie 的请求可以读取已缓存的公开文件，但响应不写入共享缓存。查询参数、Authorization、Range 和强制刷新会绕过缓存。
 - yunyou 还会短暂复用源站明确许可的游客响应。首页空闲时缓存 5 秒，有游戏运行或计算时新响应缓存 1 秒。历史首页缓存 5 秒，游戏页面框架 15 秒，房间大厅框架 20 秒，四国军棋地图、三国烽火和剧本杀规则 60 秒。浏览器仍需重新验证。该策略限无 Cookie 的普通 GET，跨站跳转、查询参数、省流模式、局部搜索和强制刷新均绕过。账号、实际房间、实时状态、回放、头像、集锦和用量接口始终回源。
 - 游客直接访问首页时，HTML 已带公开对局、游戏状态、排行榜和集锦列表。带有登录或房间 Cookie，或浏览器标记为跨站跳转时，页面会另行请求 `/api/hub/summary` 校验身份并加载个人数据。排查重复请求时请区分这两种路径。
-- 账号、房间和战报的小头像位于 `public/games/tetris/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/games/tetris/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
+- 账号、房间和战报的小头像位于 `public/shared/actors/faces/`。更新 1254 × 1254 的六格立绘后，在 `public/shared/actors/` 运行 `cwebp -crop 12 0 380 380 -resize 192 192 -q 90 -m 6 -sharp_yuv poses/openai.webp -o faces/openai.webp`，将示例文件名换成对应角色。动画仍使用原图。
 
 ### yunyou 回源配置
 
@@ -446,6 +446,8 @@ AIArena/
 ├── public/
 │   ├── hub.html / hub.css / hub.js   # 育碧风全屏游戏大厅与动态背景
 │   ├── shared/                       # 全平台共享样式、模型中心与选择器弹窗
+│   ├── shared/actors/                # 公共立绘、头像、动作、表情及口型
+│   ├── games/starorbit/              # 星海博弈 3D 前端与星球纹理
 │   ├── games/tetris/                 # 俄罗斯方块前端 Canvas 舞台
 │   ├── games/bubble/                 # 泡岛突围画面、单机试玩与赛事回放
 │   ├── games/junqi/                  # 军棋棋盘、布阵和视角回放
@@ -453,7 +455,6 @@ AIArena/
 │   ├── games/sanguo/                 # 三国烽火选将、牌桌与回放
 │   ├── games/tycoon/                 # 海湾棋盘、Q 版棋子与赛事回放
 │   ├── games/tank/                   # 坦克大战前端 Canvas 舞台
-│   ├── index.html / app.js / galaxy.js / skin.css   # 星海博弈 3D 前端
 │   └── logos/ / logos.js             # 官方模型品牌 SVG 徽章库
 └── checks/                    # 单元测试与 Playwright E2E 测试
 ```

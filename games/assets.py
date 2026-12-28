@@ -12,7 +12,7 @@ from games import model_names
 ROOT = Path(__file__).resolve().parents[1] / "public"
 CODE = {".js", ".css", ".vert", ".frag"}
 MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
-MANIFESTS = {ROOT / "games/tetris/actors/cast.json", ROOT / "games/mafia/reactions.json",
+MANIFESTS = {ROOT / "shared/actors/cast.json", ROOT / "games/mafia/reactions.json",
              ROOT / "games/mafia/rules.json",
              ROOT / "shared/model-names.json", ROOT / "shared/voice-presets.json",
              ROOT / "shared/openrouter-rates.json"}
@@ -32,6 +32,14 @@ reports.js routes.js shipyard.js system.js command.css skin.css thoughts.css sys
 def static_name(name):
     if name in _ORBIT or name.startswith("planets/"):
         return "games/starorbit/" + name
+    if name.startswith("games/tetris/"):
+        relative = name.removeprefix("games/tetris/")
+        if relative.startswith("actors/"):
+            return "shared/" + relative
+        if relative.startswith("faces/"):
+            return "shared/actors/" + relative
+        if "/" not in relative and relative.endswith(".webp"):
+            return "shared/actors/poses/" + relative
     return name
 
 
@@ -91,7 +99,7 @@ def preload_modules(template):
         links.append('<link rel="modulepreload" as="json" href="/shared/voice-presets.json">')
     if "/shared/model-names.js" in scanned:
         links.append('<link rel="modulepreload" as="json" href="/shared/model-names.json">')
-    if "/games/tetris/actors/renderer.js" in scanned:
+    if "/shared/actors/renderer.js" in scanned:
         links.append(actor_hints())
     return "".join(links)
 
@@ -99,7 +107,7 @@ def preload_modules(template):
 def actor_hints():
     return "".join(
         f'<link rel="preload" as="fetch" crossorigin media="(prefers-reduced-motion: no-preference)" '
-        f'href="/games/tetris/actors/{name}">'
+        f'href="/shared/actors/{name}">'
         for name in ("cast.json", "actor.vert", "actor.frag")
     )
 
@@ -124,7 +132,7 @@ def portrait_hints(players):
     return "".join(
         f'<link rel="preload" as="image" fetchpriority="low" '
         f'media="(prefers-reduced-motion: no-preference) and ({condition})" '
-        f'href="/games/tetris/actors/{prefix}{name}.webp">'
+        f'href="/shared/actors/{prefix}{name}.webp">'
         for name in selected
         for prefix, condition in (("compact/", "width < 1800px"), ("", "width >= 1800px"))
     )

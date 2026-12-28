@@ -23,7 +23,7 @@ function setup(build) {
       return { path: 'data:image/svg+xml;base64,' + fs.readFileSync(file, 'base64'), external: true }
     }
     if (args.kind === 'url-token' || name === '/three.module.min.js' ||
-        (args.kind === 'dynamic-import' && !name.startsWith('/shared/'))) {
+        (args.kind === 'dynamic-import' && (!name.startsWith('/shared/') || name.startsWith('/shared/actors/studio/')))) {
       return { path: name, external: true }
     }
     if (!fs.realpathSync(file).startsWith(root + path.sep) || name.startsWith('/games/strike/') ||
@@ -62,7 +62,7 @@ async function pack() {
         info.imports.length === 1 && dep.kind === 'import-statement' && !dep.external
       entries[name] = asset(wrapper ? dep.path : file)
     }
-    if (info.inputs['games/tetris/actors/renderer.js']) renderers.push(asset(file))
+    if (info.inputs['shared/actors/renderer.js']) renderers.push(asset(file))
     imports[asset(file)] = info.imports.filter(i => i.kind === 'import-statement')
       .map(i => i.external ? i.path : asset(i.path))
   }

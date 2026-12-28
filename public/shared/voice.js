@@ -1,7 +1,7 @@
 // Public dialogue only. Keep audio out of the simulation and its stored frames.
 import voices from './voice-presets.json' with { type: 'json' }
-import { articulation } from '../games/tetris/actors/articulation.js'
-import { fastReplay, measure } from '../games/tetris/actors/pacing.js'
+import { articulation } from './actors/articulation.js'
+import { fastReplay, measure } from './actors/pacing.js'
 
 const styles = {
   neutral:'自然平静', fierce:'认真地强调', doubt:'带怀疑地反问', smug:'带着笑意挑衅', wink:'俏皮地打趣',

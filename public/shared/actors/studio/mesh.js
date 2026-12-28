@@ -1,4 +1,4 @@
-import * as T from '../../../../three.module.min.js'
+import * as T from '../../../three.module.min.js'
 export const { PI, sin, cos } = Math
 export const tau = 2 * PI
 export const v = (...a) => new T.Vector3(...a)

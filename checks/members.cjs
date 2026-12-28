@@ -72,7 +72,7 @@ async function testAvatar(admin, guest) {
   const faces = await admin.locator('.avatar-grid [data-face]').evaluateAll(buttons => buttons.map(b => b.dataset.face))
   assert.equal(new Set(faces).size, 21)
   for (const face of faces)
-    assert.ok((await admin.request.get(base + '/games/tetris/faces/' + face + '.webp')).ok(), face)
+    assert.ok((await admin.request.get(base + '/shared/actors/faces/' + face + '.webp')).ok(), face)
   await file.setInputFiles({ name: 'wrong.png', mimeType: 'image/png', buffer: Buffer.from('<svg/>') })
   await admin.waitForSelector('#account-error:visible')
   const source = path.resolve('public/games/tycoon/bay.webp')

@@ -736,8 +736,8 @@ const standard = (c) => `<span class="standard" aria-hidden="true">${crest(c)}</
 function leaderFace(c, portrait = false) {
   const actor = portraitFor(match().config.models[c], seatModelName(c), ids.indexOf(c))
   if (!actor) return crest(c)
-  if (portrait) return `<span class="leader-portrait" aria-hidden="true" style="background-image:url('/games/tetris/${actor}.webp')"></span>`
-  return `<img class="leader-face" src="/games/tetris/faces/${actor}.webp" alt="">`
+  if (portrait) return `<span class="leader-portrait" aria-hidden="true" style="background-image:url('/shared/actors/poses/${actor}.webp')"></span>`
+  return `<img class="leader-face" src="/shared/actors/faces/${actor}.webp" alt="">`
 }
 function contactsFor(c) {
   return c === fog ? encounters : firstContacts(frames, at, c)

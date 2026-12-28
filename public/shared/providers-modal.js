@@ -891,7 +891,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     const icon = brand ? brandSvg(brand, 'model-logo') : providerIconSvg(provider)
     return `<section class="mp-series" aria-label="${escHtml(label)}">
       <div class="mp-identity">
-        <span class="mp-face">${brand ? `<img alt="" src="/games/tetris/faces/${brand}.webp">` : icon}</span>
+        <span class="mp-face">${brand ? `<img alt="" src="/shared/actors/faces/${brand}.webp">` : icon}</span>
         <strong>${brand ? icon : ''}${escHtml(label)}</strong>
       </div>
       <div class="mp-versions">${group.map(option).join('')}</div>

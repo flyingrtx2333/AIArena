@@ -32,7 +32,7 @@
 
 ## 做下一局
 
-1. 复制 `10.json`，填写双人完赛存档的 `match`、`seed`、完整型号、`actors` 和场次。角色键见 `public/games/tetris/actors/cast.json`。
+1. 复制 `10.json`，填写双人完赛存档的 `match`、`seed`、完整型号、`actors` 和场次。角色键见 `public/shared/actors/cast.json`。
 2. 将每条对白和解说单独保存为 48 kHz PCM16 WAV。默认音轨目录为 `evidence/reels/voices`，可用 `--assets` 指定本期目录。换录音时使用新文件名。
 3. `segments` 每行依次是首手、末手、片内起始秒、每手动画秒数。按顺序覆盖全局，动画的 56% 处落地。说话时机在本手落地之后、下手落地之前。可延后下一段起点为对白留空。
 4. `voices` 的 `at` 为片内起点，`track` 是 WAV 文件名去掉扩展名，`cut` 是录音起止秒。角色填 `turn`、`seat`，节选加 `excerpt`。解说填 `caption`。同步改 `poster`、`proofs`、`outro` 和整数秒 `duration`。

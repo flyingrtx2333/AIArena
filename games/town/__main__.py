@@ -16,16 +16,16 @@ FILES = {"/" + p.name: p for p in WEB.iterdir() if p.suffix in (".js", ".css", "
 FILES["/"] = FILES["/index.html"]
 for name in ("three.module.min.js", "three.core.min.js"):
     FILES["/" + name] = ROOT / "public" / name
-TETRIS = ROOT / "public/games/tetris"
+ACTORS = ROOT / "public/shared/actors"
 for path in [
-    *TETRIS.glob("faces/*.webp"),
-    TETRIS / "actors/cast.json",
+    *ACTORS.glob("faces/*.webp"),
+    ACTORS / "cast.json",
     *(
-        TETRIS / "actors/studio" / f"{key}.js"
+        ACTORS / "studio" / f"{key}.js"
         for key in ("mesh", "designs", "arms", "hair", "face", "wardrobe")
     ),
 ]:
-    FILES["/games/tetris/" + path.relative_to(TETRIS).as_posix()] = path
+    FILES["/shared/actors/" + path.relative_to(ACTORS).as_posix()] = path
 MIME = {
     ".html": "text/html",
     ".js": "text/javascript",

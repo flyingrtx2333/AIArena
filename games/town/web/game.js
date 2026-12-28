@@ -52,7 +52,7 @@ for (const el of document.querySelectorAll('[data-icon]'))
 
 const storage = 'arena.town.v1'
 const dialog = $('modal')
-const portrait = (a) => '<img alt="" draggable="false" src="/games/tetris/faces/' + a.key + '.webp">'
+const portrait = (a) => '<img alt="" draggable="false" src="/shared/actors/faces/' + a.key + '.webp">'
 let town,
   cast,
   stage,
@@ -426,7 +426,7 @@ function frame(now) {
 }
 async function start() {
   const [atlas, mind] = await Promise.all(
-    ['/games/tetris/actors/cast.json', '/api/mind'].map((path) => fetch(path).then((r) => r.json())),
+    ['/shared/actors/cast.json', '/api/mind'].map((path) => fetch(path).then((r) => r.json())),
   )
   cast = atlas.map(({ key, name }) => ({ key, name }))
   model = mind.model

@@ -1,4 +1,4 @@
-import { turnCue } from './actors/performance.js'
+import { turnCue } from '../../shared/actors/performance.js'
 import { portraitModels, roster } from '/shared/model-names.js'
 import { portraitFor, reduced, preparePortraits, drawPortrait } from '/shared/portraits.js'
 

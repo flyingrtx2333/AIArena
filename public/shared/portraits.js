@@ -1,6 +1,6 @@
 import { localCast } from './model-names.js'
 import { matchModelBrand } from '/logos.js'
-import { actorURL, prepareActors, renderActors, drawActor, needsFallback } from '/games/tetris/actors/renderer.js'
+import { actorURL, prepareActors, renderActors, drawActor, needsFallback } from '/shared/actors/renderer.js'
 
 // Portrait sheets in reading order: idle, thinking, cheering, attacking, hit, defeated.
 // Boundaries between columns on the 1254px sheets vary with hair and gestures.
@@ -87,7 +87,7 @@ export function preparePortraits(cast, now, width, invalidate) {
     wake = invalidate
     if (!requested && !reducedMotion && cast.some(Boolean)) {
       requested = true
-      import('../games/tetris/actors/studio/stage.js').then(({ createStage }) => {
+      import('./actors/studio/stage.js').then(({ createStage }) => {
         surface = document.createElement('canvas')
         stage = createStage(surface)
         surface.addEventListener('webglcontextlost', stopStage, { once: true })
@@ -122,7 +122,7 @@ export function preparePortraits(cast, now, width, invalidate) {
     if (actor.fallback && !portraits[name].image) {
       const image = new Image()
       image.onload = invalidate
-      image.src = '/games/tetris/' + name + '.webp'
+      image.src = '/shared/actors/poses/' + name + '.webp'
       portraits[name].image = image
     }
   }

@@ -1,6 +1,6 @@
-import { Part, joint, blend, clamp, sin, cos, PI, v } from '/games/tetris/actors/studio/mesh.js'
-import { ornament } from '/games/tetris/actors/studio/hair.js'
-import { gold, white, jewel, bow } from '/games/tetris/actors/studio/designs.js'
+import { Part, joint, blend, clamp, sin, cos, PI, v } from '/shared/actors/studio/mesh.js'
+import { ornament } from '/shared/actors/studio/hair.js'
+import { gold, white, jewel, bow } from '/shared/actors/studio/designs.js'
 
 // Keep the studio's ornaments and palette IDs. The cuts control the parting,
 // forehead, curl, volume, back length and lower gradient separately.

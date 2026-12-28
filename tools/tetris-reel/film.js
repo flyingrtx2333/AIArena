@@ -1,6 +1,6 @@
 import { greeting, prepareEntrance, showEntrance } from './entrance.js'
-import { prepareActors, needsFallback, renderActors, drawActor } from '/games/tetris/actors/renderer.js'
-import { turnCue, dialogue } from '/games/tetris/actors/performance.js'
+import { prepareActors, needsFallback, renderActors, drawActor } from '/shared/actors/renderer.js'
+import { turnCue, dialogue } from '/shared/actors/performance.js'
 import { computePlacement, PIECE_COLORS } from '/games/tetris/pieces.js'
 import { tile, drawWell } from '/games/tetris/stage.js'
 

@@ -74,9 +74,10 @@ async function checkLeaderboard(browser, origin) {
   ]
   try {
     let requests = 0
-    await page.route('**/api/hub/leaderboard', route => {
+    await page.route('**/api/hub/leaderboard', async route => {
       requests++
-      return route.fulfill({ json: { leaderboard } })
+      const response = await route.fetch()
+      return route.fulfill({ json: { ...await response.json(), leaderboard } })
     })
     await page.goto(origin + '/history')
     await page.click('#btn-leaderboard')
@@ -256,7 +257,7 @@ async function checkDuel(page) {
   // Exercise the same modules the stage uses, without advancing another game.
   const duel = await page.evaluate(async () => {
     const { duelCast, prepareDuel, drawDuelist } = await import('/games/tetris/duel.js')
-    const { perform, dialogue, say } = await import('/games/tetris/actors/performance.js')
+    const { perform, dialogue, say } = await import('/shared/actors/performance.js')
     const { layoutBoards } = await import('/games/tetris/stage.js')
     const player = { board: [[0]], alive: true }
     const state = { seats: ['A', 'B'], turn: 1, players: {
