@@ -3,14 +3,14 @@
 import unittest
 from copy import deepcopy
 
-import agent
-import brain
-import cabinet
-import campaign
-import frontier
-import strategy
-from engine import resolve
-from world import record_contacts, start
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.simulation import campaign
+from games.starorbit.simulation import frontier
+from games.starorbit.ai import strategy
+from games.starorbit.simulation.engine import resolve
+from games.starorbit.simulation.world import record_contacts, start
 
 
 class Commerce(unittest.TestCase):
@@ -175,7 +175,7 @@ class Commerce(unittest.TestCase):
 
     def test_only_confirmed_interception_and_exact_movement(self):
         self.s["ruleset"] = 16  # Archived campaign rules.
-        from world import observe
+        from games.starorbit.simulation.world import observe
 
         s = self.s
         for i in (2, 7):

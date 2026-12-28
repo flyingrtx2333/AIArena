@@ -4,12 +4,19 @@ import re
 from collections import deque
 from copy import deepcopy
 
-import campaign
-import frontier
-import incidents
-from engine import visible
-from orders import diplomacy, issue
-from world import TREATIES, Invalid, alliance, fleet, order_limit, owned, pact, stardate
+from games.starorbit.simulation import campaign, frontier, incidents
+from games.starorbit.simulation.engine import visible
+from games.starorbit.simulation.orders import diplomacy, issue
+from games.starorbit.simulation.world import (
+    TREATIES,
+    Invalid,
+    alliance,
+    fleet,
+    order_limit,
+    owned,
+    pact,
+    stardate,
+)
 
 HELP = """可选预令：每行用明日或后日加一条军令，连续排期，每日不超当日上限，仅进造建研探编调科治待。例：明日 造 1 1。预令日免议，来信、交战、失地、失效等重议。可加一行 重议 矿<20 或 重议 敌到 5。"""
 

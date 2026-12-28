@@ -46,7 +46,7 @@ class IdentityTest(unittest.TestCase):
         jobs = {"F": room.pending(st, {})["F"]}
         for _ in range(2):
             room.accept(st, {}, "F", jobs["F"], GEMINI, None, {"failed": "upstream"})
-        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.side_effect = [("{}", {}), ('{"request":true}', {})]
             [(_, move, row)] = room.batch(st, jobs, MODELS, {GPT, GEMINI}, room.bot, current=lambda: True)
             self.assertTrue(move["request"])
@@ -165,7 +165,7 @@ class IdentityTest(unittest.TestCase):
 
     def test_legacy_wire_also_has_public_labels(self):
         st = engine.new_state(4041)
-        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = ('{"target":"Gemini"}', {})
             move, _ = ai._call_model(copy.deepcopy(st), "E", GPT, "day_vote", MODELS)
             user = chat.call_args.kwargs["messages"][1]["content"]

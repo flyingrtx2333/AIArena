@@ -6,7 +6,7 @@ import secrets
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
-import connections
+from aiarena.models import connections
 
 from games.mafia import ai, dialogue, forum, identity, player, recovery
 from games.mafia import engine as e

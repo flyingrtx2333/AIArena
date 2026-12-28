@@ -1,20 +1,9 @@
 """AI matches use their own archive. Browser practice never writes to it."""
 
-import os
-from pathlib import Path
 
+from aiarena.paths import database_path
 from games.arcade import ArcadeManager
 from games.bubble import ai, engine
-from provider import ROOT
-
-
-def _db_path():
-    if os.getenv("ORBIT_BUBBLE_DB"):
-        return Path(os.environ["ORBIT_BUBBLE_DB"])
-    main = os.getenv("ORBIT_DB")
-    if main == ":memory:":
-        return Path(main)
-    return (Path(main).parent if main else ROOT / "runs") / "bubble.db"
 
 
 class BubbleManager(ArcadeManager):
@@ -27,7 +16,7 @@ class BubbleManager(ArcadeManager):
     decide_turn = staticmethod(ai.decide_turn)
 
     def __init__(self):
-        super().__init__(_db_path())
+        super().__init__(database_path("bubble"))
 
     @staticmethod
     def default_models(count):
@@ -39,4 +28,5 @@ class BubbleManager(ArcadeManager):
         )
 
 
-manager = BubbleManager()
+def create_manager():
+    return BubbleManager()

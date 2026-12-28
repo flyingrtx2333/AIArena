@@ -4,14 +4,14 @@ import unittest
 from copy import deepcopy
 from unittest.mock import Mock
 
-import brain
-import cabinet
-import campaign
-import frontier
-import strategy
-from engine import resolve
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.simulation import campaign
+from games.starorbit.simulation import frontier
+from games.starorbit.ai import strategy
+from games.starorbit.simulation.engine import resolve
 from checks.test_first_contact import introduce
-from world import fleet, observe, owned, start
+from games.starorbit.simulation.world import fleet, observe, owned, start
 
 
 class Frontier(unittest.TestCase):
@@ -179,7 +179,7 @@ class Frontier(unittest.TestCase):
         self.assertEqual(s["nations"]["B"]["branches"], ["导弹", "航母"])
 
     def test_routed_turn_is_one_tool_with_unambiguous_fields(self):
-        import agent
+        from games.starorbit.ai import agent
 
         req = cabinet.request(self.s, "D")
         self.assertEqual(len(req["tools"]), 1)
@@ -247,7 +247,7 @@ class Frontier(unittest.TestCase):
         self.assertIn("5空◆", request["messages"][1]["content"])
 
     def test_named_construction_alias_preserves_communications(self):
-        import agent
+        from games.starorbit.ai import agent
 
         args = {
             "orders": [

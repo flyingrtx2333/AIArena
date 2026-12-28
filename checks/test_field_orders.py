@@ -8,12 +8,12 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-import agent
-import brain
-import cabinet
-import provider
-import strategy
-from world import fleet, observe, start
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.ai import inference as provider
+from games.starorbit.ai import strategy
+from games.starorbit.simulation.world import fleet, observe, start
 
 
 class FieldOrders(unittest.TestCase):
@@ -124,9 +124,9 @@ class FieldOrders(unittest.TestCase):
         key = self.cfg["models"]["A"]
         self.assertEqual(ai.request_budget(key, prompt), 1024)
         with (
-            patch("connections.token_for", return_value=""),
+            patch("aiarena.models.connections.token_for", return_value=""),
             patch(
-                "connections.chat",
+                "aiarena.models.connections.chat",
                 return_value=(
                     "选 1\n说明 先夺隘口",
                     {"prompt_tokens": 130, "completion_tokens": 9},
@@ -144,7 +144,9 @@ class FieldOrders(unittest.TestCase):
                 sys.executable,
                 "-c",
                 """
-import archive,server
+from games.starorbit.runner import create_manager
+server = create_manager()
+archive = server.archive
 models=dict.fromkeys("AB","openai|gpt-6-luna")
 cfg=dict(models=models,style="quality",limit=256,targetTokens=100000)
 mid=archive.create(6,cfg)

@@ -1,27 +1,16 @@
 """Archived AI games. Human games never enter the scheduler."""
 
 import json
-import os
 import time
 from collections import OrderedDict
-from pathlib import Path
 
+from aiarena.paths import database_path
 from games import expressions
 from games.arcade import ArcadeManager, TurnPaused
 from games.junqi import ai, deployment, engine, marks, memory, social, table
 from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
 from games.replay_cache import revision
-from provider import ROOT
-
-
-def _db_path():
-    if os.getenv("ORBIT_JUNQI_DB"):
-        return Path(os.environ["ORBIT_JUNQI_DB"])
-    main = os.getenv("ORBIT_DB")
-    if main == ":memory:":
-        return Path(main)
-    return (Path(main).parent if main else ROOT / "runs") / "junqi.db"
 
 
 class JunqiManager(ArcadeManager):
@@ -418,7 +407,7 @@ class JunqiManager(ArcadeManager):
         self._mark_version = None
         self._checkpoints = OrderedDict()
         self._briefing = None
-        super().__init__(_db_path())
+        super().__init__(database_path("junqi"))
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS junqi_requests (seq INTEGER PRIMARY KEY, attempts TEXT NOT NULL);
             CREATE TRIGGER IF NOT EXISTS junqi_requests_delete AFTER DELETE ON calls
@@ -448,4 +437,5 @@ class JunqiManager(ArcadeManager):
         )
 
 
-manager = JunqiManager()
+def create_manager():
+    return JunqiManager()

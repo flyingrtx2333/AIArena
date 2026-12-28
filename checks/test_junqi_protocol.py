@@ -5,7 +5,7 @@ from itertools import pairwise
 from unittest import TestCase
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from games.junqi import (
     ai,
     analysis,
@@ -55,9 +55,9 @@ class Menu(TestCase):
     def setUp(self):
         self.st = g.create(0)
         self.settings = self.enterContext(
-            patch("connections.settings", return_value=connections.options())
+            patch("aiarena.models.connections.settings", return_value=connections.options())
         )
-        self.enterContext(patch("connections.token_for", return_value=""))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
 
     def decide(self, model=KIMI, **kwargs):
         return ai.decide_turn(self.st, {"models": dict(MODELS, A=model)}, **kwargs)["A"]
@@ -113,7 +113,7 @@ class Menu(TestCase):
         first["extra_content"] = {"google": {"thought_signature": "opaque"}}
         second = tool("compare_moves", "c2", moves=[1, 2])
         with patch(
-            "connections.chat",
+            "aiarena.models.connections.chat",
             side_effect=[
                 answer(first, second),
                 answer(tool("submit_move", move=1, plan="调整", mind=[])),
@@ -144,7 +144,7 @@ class Menu(TestCase):
         for model in (LUNA, HY, GEMINI):
             st = g.create(0)
             self.st = st
-            with patch("connections.chat", return_value=('{"move":1}', {})) as chat:
+            with patch("aiarena.models.connections.chat", return_value=('{"move":1}', {})) as chat:
                 self.decide(model)
                 first = chat.call_args_list[0].kwargs
                 chat.reset_mock()
@@ -192,7 +192,7 @@ class Menu(TestCase):
             bad = tool("submit_move")
             bad["function"]["arguments"] = val
             bad["extra_content"] = {"google": {"thought_signature": "opaque"}}
-            with patch("connections.chat", return_value=answer(bad)):
+            with patch("aiarena.models.connections.chat", return_value=answer(bad)):
                 row = self.decide(HY)
             self.assertEqual(row["failure_kind"], "invalid")
             req = row["requests"][0]
@@ -349,7 +349,7 @@ class Menu(TestCase):
 
     def test_deep_simulation_is_not_lost_after_three_real_queries(self):
         with patch(
-            "connections.chat",
+            "aiarena.models.connections.chat",
             side_effect=[
                 answer(
                     tool("inspect_piece", cell=35),
@@ -574,7 +574,7 @@ class Menu(TestCase):
 
     def test_single_note_does_not_invalidate_a_legal_submission(self):
         with patch(
-            "connections.chat",
+            "aiarena.models.connections.chat",
             return_value=answer(tool("submit_move", move=1, mind="记 留意对方连胜子")),
         ) as chat:
             row = self.decide(HY)
@@ -601,7 +601,7 @@ class Menu(TestCase):
                 protocol.unpack("", {"_tool_calls": calls}, final)
         for usage in ({"_finish": "length"}, {"_finish": "tool_calls"}):
             with patch(
-                "connections.chat",
+                "aiarena.models.connections.chat",
                 return_value=(
                     "",
                     dict(usage, _tool_calls=[tool("submit_move", move=999)]),
@@ -619,7 +619,7 @@ class Menu(TestCase):
                 else [rejected, raw('{"ask":["比较 1 2"]}')]
             )
             with patch(
-                "connections.call", side_effect=[*results, raw('{"move":1}')]
+                "aiarena.models.connections.call", side_effect=[*results, raw('{"move":1}')]
             ) as send:
                 row = self.decide(GEMINI)
             self.assertFalse(row["failed"])
@@ -636,7 +636,7 @@ class Menu(TestCase):
 
     def test_luna_only_enumerates_ids_during_last_resort_correction(self):
         for repair in (False, True):
-            with patch("connections.chat", return_value=('{"move":1}', {})) as chat:
+            with patch("aiarena.models.connections.chat", return_value=('{"move":1}', {})) as chat:
                 row = self.decide(LUNA, correction=repair)
             self.assertFalse(row["failed"])
             self.assertNotIn("tools", chat.call_args.kwargs)

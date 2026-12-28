@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from games import router_pricing as rates, usage_audit
 
 
@@ -206,7 +206,7 @@ class RouterPricing(unittest.TestCase):
         self.assertNotIn("OMIT", str(calls))
 
     def test_chat_billing_isolated_from_prompts(self):
-        import provider
+        from games.starorbit.ai import inference as provider
         with patch.object(connections, "token_for", return_value="test-credential"), patch.object(
             connections,"chat",return_value=("ok",{"cost":.001,"_thought":"PRIVATE",
               "prompt_tokens":4,"completion_tokens":1,"prompt_tokens_details":{"cache_write_tokens":2}})):

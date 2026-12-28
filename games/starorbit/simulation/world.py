@@ -2,8 +2,8 @@
 
 from collections import Counter
 
-from founding import prepare, roster
-from sectors import layout
+from games.starorbit.simulation.founding import prepare, roster
+from games.starorbit.simulation.sectors import layout
 
 IDS = roster(4)
 RULESET = 20
@@ -103,7 +103,7 @@ def start(seed, config=None):
             "since": {},
             "ready": [],
         }
-    from frontier import seed_frontiers
+    from games.starorbit.simulation.frontier import seed_frontiers
 
     seed_frontiers(s, width)
     observe(s)

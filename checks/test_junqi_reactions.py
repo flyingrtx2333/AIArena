@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
 from games.junqi import ai, engine, memory, practice, room, table
 from games.junqi.tactics import Position
@@ -26,7 +26,7 @@ class HumanTable(unittest.TestCase):
 
     def test_guest_public_lines_survive_log_rollover_and_resume(self):
         reports = {}
-        with patch("connections.chat") as chat:
+        with patch("aiarena.models.connections.chat") as chat:
             for _ in range(6):
                 st = self.state()
                 frames = self.play(
@@ -68,11 +68,11 @@ class HumanTable(unittest.TestCase):
     def test_room_model_cannot_publish_a_premove_emotion(self):
         st = self.state()
         self.enterContext(
-            patch("connections.settings", return_value=connections.options())
+            patch("aiarena.models.connections.settings", return_value=connections.options())
         )
-        self.enterContext(patch("connections.token_for", return_value=""))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
         reply = '{"move":1,"expression":"wink","intensity":0.82,"speech":"","plan":"私下部署"}'
-        with patch("connections.chat", return_value=(reply, {})) as chat:
+        with patch("aiarena.models.connections.chat", return_value=(reply, {})) as chat:
             answer, _ = room.bot(st, ("A", "move", {}), {"A": "openai|gpt-6-luna"})
             chat.assert_called_once()
             schema = chat.call_args.kwargs["response_format"]["json_schema"]["schema"]
@@ -89,10 +89,10 @@ class Headquarters(unittest.TestCase):
 
     def test_probe_model_sees_only_result_after_sealed_decision(self):
         self.enterContext(
-            patch("connections.settings", return_value=connections.options())
+            patch("aiarena.models.connections.settings", return_value=connections.options())
         )
-        self.enterContext(patch("connections.token_for", return_value=""))
-        chat = self.enterContext(patch("connections.chat"))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
+        chat = self.enterContext(patch("aiarena.models.connections.chat"))
         prompts = []
         for target in ("旗", "排长", "营长", "师长"):
             hit = target == "旗"

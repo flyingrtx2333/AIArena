@@ -59,8 +59,8 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(room.view(state, "C")["label"], "当面对质")
         answer = room.human(state, task, "", "F，你再说一遍。")
         self.assertEqual(room.resolve(state, {"A": answer})["phase"], "day_vote")
-        with patch("connections.token_for", return_value=""), patch(
-            "connections.chat", return_value=('{"speech":"我不信F。","suspect":"F","vote":{"target":"F"}}', {})
+        with patch("aiarena.models.connections.token_for", return_value=""), patch(
+            "aiarena.models.connections.chat", return_value=('{"speech":"我不信F。","suspect":"F","vote":{"target":"F"}}', {})
         ) as chat:
             _, records = ai.decide_day_speech(state, {"models":{"A":"openai|test"}}, allow_reply=True)
         chat.assert_called_once()

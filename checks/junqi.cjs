@@ -27,7 +27,8 @@ async function run() {
   }
   fs.writeFileSync(path.join(tmp, 'profiles'), JSON.stringify({ flyingrtx: fixtures }))
   const isolated = `
-import connections, json, runpy, threading, time
+import json, runpy, threading, time
+from aiarena.models import connections
 barrier = threading.Barrier(4, timeout=5)
 complete = set()
 rejected = {}

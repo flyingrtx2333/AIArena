@@ -13,6 +13,7 @@ const { chromium } = require('playwright'),
       ORBIT_PORT: '8775',
       ORBIT_DB: path.join(tmp, 'db'),
       ORBIT_PROFILES: path.join(tmp, 'empty'),
+      ORBIT_SHARE: '0',
     },
     stdio: 'inherit',
   })
@@ -24,6 +25,11 @@ const { chromium } = require('playwright'),
   try {
     const p = await browser.newPage({ viewport: { width: 1536, height: 900 } })
     const origin = 'http://127.0.0.1:8775'
+    for (let attempt = 0; attempt < 100; attempt++) {
+      assert.equal(server.exitCode, null, 'isolated server stopped during startup')
+      if (await fetch(origin + '/api/status').then(r => r.ok, () => false)) break
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
     await p.goto(origin)
     await require('./owner.cjs')(p, path.join(tmp, 'owner.key'))
     const errors = []

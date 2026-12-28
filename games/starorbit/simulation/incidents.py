@@ -2,8 +2,7 @@
 
 import random
 
-from world import emit, fleet, owned, pact
-
+from games.starorbit.simulation.world import emit, fleet, owned, pact
 
 # Conditions in priority order. The final alternative always applies.
 STORIES = {

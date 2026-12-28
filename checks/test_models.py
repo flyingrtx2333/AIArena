@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import brain
-import provider
-import world
+from games.starorbit.ai import brain
+from games.starorbit.ai import inference as provider
+from games.starorbit.simulation import world
 from checks.test_first_contact import introduce
 
 

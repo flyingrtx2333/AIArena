@@ -63,7 +63,7 @@ class PlayersTest(unittest.TestCase):
         st = game(8, free_interruption=False)
         task = ("A", "day_speech", {"floor": "base"})
         text = "我验的你啊。"
-        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = (json.dumps({"intent": "PRIVATE", "speech": text, "reply_to": "B"}), {})
             move, rec = room.bot(st, task, {"A": "openai|gpt-6-luna"})
             self.assertEqual(chat.call_count, 1)
@@ -219,7 +219,7 @@ class PlayersTest(unittest.TestCase):
         st = settle(st, {"B": {"speech": "刚才那句算我多嘴。"}})
         # A different provider temporarily acts for this seat.
         task = room.pending(st, {})["A"]
-        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = ('{"request":false,"mind":{"voice":"改个口气","emotion":"不爽"}}', {})
             move, rec = room.bot(st, task, {"A":"gemini|test"})
             self.assertFalse(rec["failed"])
@@ -311,8 +311,8 @@ class PlayersTest(unittest.TestCase):
         key = "flyingrtx|workbuddy_4080:hy4.1-flash"
         task = room.pending(st, {})["B"]
         for mode, effort in (("auto","none"), ("on","low")):
-            with patch("connections.token_for",return_value=""), patch("connections.call") as call, \
-                    patch("connections.settings",return_value={"mode":mode,"effort":"low","budget":4096}):
+            with patch("aiarena.models.connections.token_for",return_value=""), patch("aiarena.models.connections.call") as call, \
+                    patch("aiarena.models.connections.settings",return_value={"mode":mode,"effort":"low","budget":4096}):
                 call.return_value = {"choices":[{"finish_reason":"stop","message":{"content":'{"speech":"我来。"}'}}]}
                 move, rec = room.bot(st,task,{"B":key})
                 self.assertFalse(rec["failed"])
@@ -340,8 +340,8 @@ class PlayersTest(unittest.TestCase):
         key = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
         answers = {}
         opts = {"mode": "auto", "effort": "low", "budget": 4096}
-        with patch("connections.token_for", return_value=""), patch("connections.call") as call, \
-                patch("connections.settings", return_value=opts):
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.call") as call, \
+                patch("aiarena.models.connections.settings", return_value=opts):
             call.return_value = {"choices": [{"finish_reason": "stop", "message": {"content": '{"target":"B"}'}}]}
 
             def decide(effort):
@@ -621,7 +621,7 @@ class PlayersTest(unittest.TestCase):
         st = game()
         model = {"A":"openai|test"}
         calls = []
-        with patch("connections.token_for",return_value=""), patch("connections.chat") as chat, \
+        with patch("aiarena.models.connections.token_for",return_value=""), patch("aiarena.models.connections.chat") as chat, \
                 patch.object(ai,"choose_heuristic",side_effect=AssertionError):
             chat.return_value = ('{"speech":"暂无发言","mind":{"emotion":"PRIVATE"}}', {"_thought":"secret"})
             move, row = ai._call_model(st,"A",model["A"],"day_speech",model,
@@ -790,9 +790,9 @@ class PlayersTest(unittest.TestCase):
                 ("day_speech", {"floor": "base"}, {"speech": "我想听听A的解释。"}),
                 ("day_vote", {}, {"target": "A"}),
             ):
-                with self.subTest(mode=mode, phase=phase), patch("connections.token_for", return_value=""), \
-                        patch("connections.settings", return_value=dict(mode=mode, budget=512, effort="low")), \
-                        patch("connections.call") as send:
+                with self.subTest(mode=mode, phase=phase), patch("aiarena.models.connections.token_for", return_value=""), \
+                        patch("aiarena.models.connections.settings", return_value=dict(mode=mode, budget=512, effort="low")), \
+                        patch("aiarena.models.connections.call") as send:
                     reply = json.dumps(dict(action, mind={"plan": "PRIVATE"}))
                     send.return_value = {"choices":[{"finish_reason":"stop","message":{"content":reply}}]}
                     move, row = room.bot(game(phase=phase), ("C", phase, extra), model)
@@ -817,9 +817,9 @@ class PlayersTest(unittest.TestCase):
     def assert_listener_mode(self, key):
         model = {"C": key}
         for mode, expected in (("auto", ["none", "low"]), ("on", ["low", "low"])):
-            with self.subTest(mode=mode), patch("connections.token_for", return_value=""), \
-                    patch("connections.settings", return_value=dict(mode=mode, budget=4096, effort="low")), \
-                    patch("connections.call") as send:
+            with self.subTest(mode=mode), patch("aiarena.models.connections.token_for", return_value=""), \
+                    patch("aiarena.models.connections.settings", return_value=dict(mode=mode, budget=4096, effort="low")), \
+                    patch("aiarena.models.connections.call") as send:
                 send.side_effect = [
                     {"choices":[{"finish_reason":"stop", "message":{"content":reply}}]}
                     for reply in ('{"request":false}', '{"target":"A"}')
@@ -836,8 +836,8 @@ class PlayersTest(unittest.TestCase):
     def test_listener_json_envelope_still_checks_the_decision(self):
         for key in ("openai|gpt-6-luna", "gemini|models/gemini-3.5-flash-lite",
                     "openrouter|tencent/hy4.1-flash", "flyingrtx|dashscope:qwen4-35b-a3b"):
-            with self.subTest(model=key), patch("connections.token_for", return_value=""), \
-                    patch("connections.call") as send:
+            with self.subTest(model=key), patch("aiarena.models.connections.token_for", return_value=""), \
+                    patch("aiarena.models.connections.call") as send:
                 send.return_value = {"choices":[{"finish_reason":"stop","message":{"content":'{"request":"false"}'}}]}
                 move, row = room.bot(game(), ("C","listen",{"can_bid":True}), {"C": key}, can_retry=lambda: False)
                 send.assert_called_once()
@@ -852,9 +852,9 @@ class PlayersTest(unittest.TestCase):
         task = ("C","listen",{"can_bid":True})
         model = {"C":"flyingrtx|volcengine_ark:unknown"}
         for mode in ("auto", "on"):
-            with self.subTest(mode=mode), patch("connections.token_for",return_value=""), \
-                    patch("connections.settings",return_value={"mode":mode,"budget":4096,"effort":"low"}), \
-                    patch("connections.chat") as chat:
+            with self.subTest(mode=mode), patch("aiarena.models.connections.token_for",return_value=""), \
+                    patch("aiarena.models.connections.settings",return_value={"mode":mode,"budget":4096,"effort":"low"}), \
+                    patch("aiarena.models.connections.chat") as chat:
                 limit = 1024 if mode == "auto" else 4096
                 chat.side_effect = [
                     ("", {"_finish":"length", "completion_tokens":limit,
@@ -886,9 +886,9 @@ class PlayersTest(unittest.TestCase):
         for st in (game(), engine.new_state(4041)):
             st["phase"] = "day_speech"
             task = ("D", "day_speech", {"floor":"base"})
-            with self.subTest(autonomous=bool(st.get("_agency"))), patch("connections.token_for",return_value=""), \
-                    patch("connections.settings",return_value=dict(mode="auto", budget=4096, effort="low")), \
-                    patch("connections.call") as send:
+            with self.subTest(autonomous=bool(st.get("_agency"))), patch("aiarena.models.connections.token_for",return_value=""), \
+                    patch("aiarena.models.connections.settings",return_value=dict(mode="auto", budget=4096, effort="low")), \
+                    patch("aiarena.models.connections.call") as send:
                 cut = {"choices":[{"finish_reason":"length","message":{"content":'{"speech":"PRIVATE'}}],
                        "usage":{"completion_tokens":1024}}
                 ok = {"choices":[{"finish_reason":"stop","message":{"content":'{"speech":"等等，谁能证明？"}'}}]}
@@ -911,7 +911,7 @@ class PlayersTest(unittest.TestCase):
             answers = {}
             jobs = room.pending(st, answers)
             with patch.object(ai,"choose_heuristic",side_effect=AssertionError), \
-                    patch("connections.chat",side_effect=AssertionError):
+                    patch("aiarena.models.connections.chat",side_effect=AssertionError):
                 for k, move, row in room.batch(st, jobs, models, {}, None, current=lambda:True):
                     room.accept(st, answers, k, jobs[k], models[k], move, row)
             self.assertFalse(answers)

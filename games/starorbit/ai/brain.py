@@ -4,17 +4,27 @@ import re
 from collections import Counter
 from copy import deepcopy
 
-import agent
-import cabinet
-import campaign
-import frontier
-import incidents
-import strategy
-from world import VICTORY, can_address, contact_brief, diplomatic_peers, federation_rules
-from engine import resolve, visible
-from founding import adopt, opening
-from grammar import spec
-from world import TREATIES, active, alliance, alliance_brief, emit, fleet, order_limit, owned, stardate
+from games.starorbit.ai import agent, cabinet, strategy
+from games.starorbit.ai.grammar import spec
+from games.starorbit.simulation import campaign, frontier, incidents
+from games.starorbit.simulation.engine import resolve, visible
+from games.starorbit.simulation.founding import adopt, opening
+from games.starorbit.simulation.world import (
+    TREATIES,
+    VICTORY,
+    active,
+    alliance,
+    alliance_brief,
+    can_address,
+    contact_brief,
+    diplomatic_peers,
+    emit,
+    federation_rules,
+    fleet,
+    order_limit,
+    owned,
+    stardate,
+)
 
 PHASES = {
     "战役决策": "command",

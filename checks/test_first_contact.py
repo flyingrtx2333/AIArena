@@ -4,13 +4,13 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-import agent
-import brain
-import cabinet
-import engine
-import grammar
-import strategy
-import world
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.simulation import engine
+from games.starorbit.ai import grammar
+from games.starorbit.ai import strategy
+from games.starorbit.simulation import world
 
 
 def introduce(s, seats):
@@ -148,7 +148,7 @@ class FirstContact(unittest.TestCase):
         self.assertIn("已接触国（C）", brain.talk_prompt(self.s, "A"))
         self.assertIn("已接触国（C）", cabinet.packet(self.s, "A"))
 
-    @patch("world.RULESET", 19)
+    @patch("games.starorbit.simulation.world.RULESET", 19)
     def test_old_save_still_allows_immediate_diplomacy(self):
         old = world.start(42)
         self.assertNotIn("first_contacts", old["nations"]["A"])

@@ -2,42 +2,41 @@
 
 import json
 import logging
-import os
 import secrets
 import sqlite3
 import threading
 import time
-from pathlib import Path
 
+from aiarena.models.catalog import MODELS
+from aiarena.paths import database_path
+from aiarena.supervisor import Supervisor
 from games import router_pricing, usage_audit
-from games.match_listing import MatchListing, index_usage
 from games.mafia import dialogue, forum, player, recovery, room
-from games.mafia.ai import decide_badge, decide_dawn, decide_day_speech, decide_day_vote, decide_night, decide_signup
-from games.mafia.names import roster, speaker_text, view_frame, view_response
+from games.mafia.ai import (
+    decide_badge,
+    decide_dawn,
+    decide_day_speech,
+    decide_day_vote,
+    decide_night,
+    decide_signup,
+)
 from games.mafia.engine import (
     DEFAULT_RULE,
     ROLE_ROSTERS,
     WIN_RULES,
     default_seats,
-    free_interruption as interruption_enabled,
     standard,
+    step_dawn,
     step_day_speech,
     step_day_vote,
     step_night,
     step_signup,
-    step_dawn,
     summary,
     transfer_badge,
 )
-from provider import MODELS, ROOT
-
-
-def _db_path():
-    if os.environ.get("ORBIT_MAFIA_DB"):
-        return Path(os.environ["ORBIT_MAFIA_DB"])
-    if os.environ.get("ORBIT_DB"):
-        return Path(os.environ["ORBIT_DB"]).parent / "mafia.db"
-    return ROOT / "runs" / "mafia.db"
+from games.mafia.engine import free_interruption as interruption_enabled
+from games.mafia.names import roster, speaker_text, view_frame, view_response
+from games.match_listing import MatchListing, index_usage
 
 
 def _default_models(count=6):
@@ -52,11 +51,11 @@ def check_models(models):
         raise ValueError("、".join(names[s] for s in missing) + " 的模型不可用，请重新选择")
 
 
-class MafiaManager:
+class MafiaManager(Supervisor):
     def __init__(self):
         self.lock = threading.Condition()
         self._match_listing = MatchListing()
-        path = _db_path()
+        path = database_path("mafia")
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -112,15 +111,9 @@ class MafiaManager:
             "live_speeches": [],
             "acting": [],
         }
-        self._started = False
         self._model_revision = 0
         if not self.active_id():
             self.create(4041, _default_models(6), max_days=8)
-
-    def start(self):
-        if not self._started:
-            self._started = True
-            threading.Thread(target=self._loop, daemon=True).start()
 
     def active_id(self):
         row = self.db.execute("SELECT value FROM meta WHERE key='active'").fetchone()
@@ -528,6 +521,8 @@ class MafiaManager:
         read_errors = 0
         while True:
             with self.lock:
+                if self._closing:
+                    return
                 if not self.status["running"]:
                     self.lock.wait(timeout=30)
                     continue
@@ -683,4 +678,5 @@ class MafiaManager:
                     )
 
 
-manager = MafiaManager()
+def create_manager():
+    return MafiaManager()

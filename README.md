@@ -413,20 +413,28 @@ python server.py
 - 对局评测脚本：
 
 ```sh
-python arena.py --audit runs/matches.sqlite3
-python arena.py --models local 'lan|qwen9b-r036' --seeds 7291 7292 --turns 10 --budget 256
+python -m games.starorbit.tools.arena --audit runs/matches.sqlite3
+python -m games.starorbit.tools.arena --models local 'lan|qwen9b-r036' --seeds 7291 7292 --turns 10 --budget 256
 ```
 
 ## 目录结构
 
 ```text
 AIArena/
-├── server.py                  # 统一 HTTP 服务、大厅聚合与各游戏 API 路由
-├── connections.py             # 多平台 LLM 适配与 SSE 思考流解析
-├── provider.py / agent.py     # 星海博弈模型调度与 JSON Tool-Calling 决策
-├── brain.py / engine.py ...   # 星海博弈核心模拟引擎、归档与规则
+├── server.py                  # 兼容启动入口
+├── aiarena/
+│   ├── main.py                # 进程启动与 HTTP 监听器
+│   ├── application.py         # 游戏实例、观战快照与大厅聚合
+│   ├── http.py                # HTTP 路由、权限和缓存
+│   ├── models/                # 模型目录、提供商连接与流式响应
+│   ├── paths.py               # 资源、权重和各游戏数据库路径
+│   └── supervisor.py          # 对局线程的启动和关闭
 ├── games/
 │   ├── __init__.py            # 游戏目录 CATALOG 与跨游戏总排行榜聚合
+│   ├── starorbit/             # 星海博弈，对局调度、存档和离线工具
+│   │   ├── simulation/        # 星系、经济、外交、指令与战斗
+│   │   ├── ai/                # 帝国决策、模型协议和本地推理
+│   │   └── tools/             # 离线试跑、系列赛和推演
 │   ├── tetris/                # 俄罗斯方块（engine.py / ai.py / runner.py）
 │   ├── arcade.py              # 坦克、泡岛与海湾共用的回合调度和存档
 │   ├── junqi/                 # 四国军棋规则、暗棋决策与私人试玩

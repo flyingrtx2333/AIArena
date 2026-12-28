@@ -1,6 +1,6 @@
 """Choose effort for the actual decision, keeping explicit provider choices intact."""
 
-import connections
+from aiarena.models import connections
 
 
 def family(model):

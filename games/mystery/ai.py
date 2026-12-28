@@ -6,7 +6,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-import connections
+from aiarena.models import connections
 from games import prompt_guard
 from games.mystery import dialogue, engine, scripts
 from games.router_pricing import metering

@@ -8,7 +8,7 @@ from copy import deepcopy
 from itertools import pairwise
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
 from games.arcade import TurnPaused
 from games.junqi import ai, memory, room, tools
@@ -35,10 +35,10 @@ def packet(**kwargs):
 class IndependentCommand(unittest.TestCase):
     def setUp(self):
         self.enterContext(
-            patch("connections.settings", return_value=connections.options())
+            patch("aiarena.models.connections.settings", return_value=connections.options())
         )
-        self.enterContext(patch("connections.token_for", return_value=""))
-        self.chat = self.enterContext(patch("connections.chat"))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
+        self.chat = self.enterContext(patch("aiarena.models.connections.chat"))
         with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
             from games.junqi.runner import JunqiManager
 

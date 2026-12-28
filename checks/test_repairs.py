@@ -8,12 +8,12 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import arena
-import brain
-import connections
-import provider
-import strategy
-import world
+from games.starorbit.tools import arena
+from games.starorbit.ai import brain
+from aiarena.models import connections
+from games.starorbit.ai import inference as provider
+from games.starorbit.ai import strategy
+from games.starorbit.simulation import world
 from checks.test_first_contact import introduce
 
 
@@ -83,7 +83,7 @@ class Repairs(unittest.TestCase):
         self.assertEqual(world.fleet(free, "B", 7), [])
         self.assertEqual(len(world.fleet(self.s, "B", 7)), 5)
         spec = brain.spec(free, "B", "orders")
-        from grammar import lan_orders
+        from games.starorbit.ai.grammar import lan_orders
 
         self.assertNotIn(
             "进 7 ", lan_orders(dict(spec, repairs=1), False).split("command ::=")[0]
@@ -122,7 +122,7 @@ class Repairs(unittest.TestCase):
             "http://x", 400, "private-example", {}, io.BytesIO(b"private-example")
         )
         with (
-            patch("connections.token_for", return_value="private-example"),
+            patch("aiarena.models.connections.token_for", return_value="private-example"),
             patch("urllib.request.build_opener") as opener,
         ):
             opener.return_value.open.side_effect = err

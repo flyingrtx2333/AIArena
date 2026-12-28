@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import NamedTuple
 
-import connections
+from aiarena.models import connections
 from games import expressions
 from games.model_names import portrait_models, roster, speaker_text
 from games.router_pricing import metering

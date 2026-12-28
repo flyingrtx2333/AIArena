@@ -8,10 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import agent
-import connections
-import provider
-from world import start
+from games.starorbit.ai import agent
+from aiarena.models import connections
+from games.starorbit.ai import inference as provider
+from games.starorbit.simulation.world import start
 from checks.test_first_contact import introduce
 
 
@@ -23,7 +23,7 @@ class AgentTools(unittest.TestCase):
         self.assertFalse(agent.use_tools("local"))
 
     def test_grammar_handles_missing_marks(self):
-        from grammar import Grammar, lan_talk, spec
+        from games.starorbit.ai.grammar import Grammar, lan_talk, spec
 
         cfg_brand = {"models": {c: "lan|qwen3-8b" for c in "ABC"}, "limit": 72}
         sb = start(5, cfg_brand)

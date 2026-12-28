@@ -7,14 +7,14 @@ from copy import deepcopy
 from math import dist
 from unittest.mock import patch
 
-import brain
-import cabinet
-import connections
-import counterplay
-import provider
-import strategy
-from engine import resolve
-from world import fleet, observe, start
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from aiarena.models import connections
+from games.starorbit.tools import counterplay
+from games.starorbit.ai import inference as provider
+from games.starorbit.ai import strategy
+from games.starorbit.simulation.engine import resolve
+from games.starorbit.simulation.world import fleet, observe, start
 
 
 def contact():
@@ -252,8 +252,8 @@ class CommandBudget(unittest.TestCase):
         ai.compact_campaign = True
         opts = {"mode": "auto", "budget": 4096, "effort": "low"}
         with (
-            patch("connections.settings", return_value=opts),
-            patch("provider.remote", return_value={"text": "待"}) as run,
+            patch("aiarena.models.connections.settings", return_value=opts),
+            patch("games.starorbit.ai.inference.remote", return_value={"text": "待"}) as run,
         ):
             for model in ("openai|gpt-6-luna", "gemini|models/gemini-3.5-flash-lite"):
                 for ai.phase, cap in [

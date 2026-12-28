@@ -2,7 +2,18 @@
 
 import re
 
-from world import active, can_address, emit, owned, pact, pair, require, site, target, war
+from games.starorbit.simulation.world import (
+    active,
+    can_address,
+    emit,
+    owned,
+    pact,
+    pair,
+    require,
+    site,
+    target,
+    war,
+)
 
 DEADLINE = 36
 SCIENCE = "六项科技、连通至少三星且其中至少两座晶脉运转"
@@ -278,7 +289,7 @@ def subscribe(s, c, d, give, take, oid):
 
 def deliveries(s, record_exchange):
     """After combat and production, both legs settle or neither does. No cross-funding."""
-    from world import RES
+    from games.starorbit.simulation.world import RES
 
     balances = {c: n["bank"][:] for c, n in s["nations"].items()}
     for key, deal in list(s.get("contracts", {}).items()):

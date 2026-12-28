@@ -9,14 +9,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import connections
-import provider
-from brain import open_round, talk_prompt
+from aiarena.models import connections
+from games.starorbit.ai import inference as provider
+from games.starorbit.ai.brain import open_round, talk_prompt
 from checks.test_first_contact import introduce
-from engine import finish, resolve
-from founding import INSIGNIA, PAINT, roster
-from grammar import Grammar, spec
-from world import Invalid, fleet, owned, reach, site, start
+from games.starorbit.simulation.engine import finish, resolve
+from games.starorbit.simulation.founding import INSIGNIA, PAINT, roster
+from games.starorbit.ai.grammar import Grammar, spec
+from games.starorbit.simulation.world import Invalid, fleet, owned, reach, site, start
 
 
 def game(count, width):
@@ -144,7 +144,7 @@ class Expansion(unittest.TestCase):
         self.assertIn(114, owned(nxt, "H"))
         self.assertIn("128", nxt["nations"]["H"]["known"])
 
-    @patch("world.RULESET", 16)
+    @patch("games.starorbit.simulation.world.RULESET", 16)
     def test_victory(self):
         for n in range(2, 9):
             s = game(n, 8)

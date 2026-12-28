@@ -1,32 +1,24 @@
 """SQLite-backed supervisor and live stream manager for AI Tetris Arena."""
 
 import json
-import os
 import sqlite3
 import threading
 import time
-from pathlib import Path
 
+from aiarena.models.catalog import MODELS
+from aiarena.paths import database_path
+from aiarena.supervisor import Supervisor
 from games import router_pricing, usage_audit
 from games.match_listing import MatchListing, index_usage
 from games.tetris import banter
 from games.tetris.ai import FAST_LIMIT, decide_turn
 from games.tetris.engine import SEAT_IDS, board_metrics, new_state, step_turn
-from provider import MODELS, ROOT
 
 RETRY_DELAYS = (1, 2)
 
 
 class TurnPaused(Exception):
     pass
-
-
-def _db_path():
-    if os.environ.get("ORBIT_TETRIS_DB"):
-        return Path(os.environ["ORBIT_TETRIS_DB"])
-    if os.environ.get("ORBIT_DB"):
-        return Path(os.environ["ORBIT_DB"]).parent / "tetris.db"
-    return ROOT / "runs" / "tetris.db"
 
 
 def _default_models(count=4):
@@ -40,11 +32,11 @@ def _default_models(count=4):
     return {SEAT_IDS[i]: chosen[i] for i in range(count)}
 
 
-class TetrisManager:
+class TetrisManager(Supervisor):
     def __init__(self):
         self.lock = threading.Condition()
         self._match_listing = MatchListing()
-        path = _db_path()
+        path = database_path("tetris")
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.execute("PRAGMA journal_mode=WAL")
@@ -102,14 +94,8 @@ class TetrisManager:
             "speed": 1,
             "streams": {},
         }
-        self._started = False
         if not self.active_id():
             self.create(202601, _default_models(4), max_turns=120)
-
-    def start(self):
-        if not self._started:
-            self._started = True
-            threading.Thread(target=self._loop, daemon=True).start()
 
     def active_id(self):
         row = self.db.execute("SELECT value FROM meta WHERE key='active'").fetchone()
@@ -401,6 +387,8 @@ class TetrisManager:
     def _loop(self):
         while True:
             with self.lock:
+                if self._closing:
+                    return
                 if not self.status["running"]:
                     self.lock.wait(timeout=30)
                     continue
@@ -473,4 +461,5 @@ class TetrisManager:
                     )
 
 
-manager = TetrisManager()
+def create_manager():
+    return TetrisManager()

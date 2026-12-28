@@ -3,7 +3,7 @@
 import json
 import time
 
-import connections
+from aiarena.models import connections
 from games.router_pricing import metering
 from games.sanguo import engine
 

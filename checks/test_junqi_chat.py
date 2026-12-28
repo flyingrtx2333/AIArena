@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from games.junqi import ai, banter
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
@@ -76,12 +76,12 @@ class TableTalk(unittest.TestCase):
         ]
         config = {"models": {**LOCAL, "A": "openai|gpt-6-luna"}}
         self.enterContext(
-            patch("connections.settings", return_value=connections.options())
+            patch("aiarena.models.connections.settings", return_value=connections.options())
         )
-        self.enterContext(patch("connections.token_for", return_value=""))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
         chat = self.enterContext(
             patch(
-                "connections.chat",
+                "aiarena.models.connections.chat",
                 return_value=('{"move":1,"speech":"对家你先把手稳住。"}', {}),
             )
         )

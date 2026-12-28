@@ -2,12 +2,12 @@
 
 import unittest
 
-import agent
-import brain
-import cabinet
-import campaign
-import engine
-import world
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.simulation import campaign
+from games.starorbit.simulation import engine
+from games.starorbit.simulation import world
 from checks.test_first_contact import introduce
 
 

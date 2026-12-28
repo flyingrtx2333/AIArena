@@ -6,7 +6,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from checks.test_junqi_strategy import MODELS, scenario
 from games.junqi import ai, marks, memory, room, tools
 from games.junqi import engine as g
@@ -108,10 +108,10 @@ class PieceMarks(unittest.TestCase):
         state = dict(g.create(0), phase="play")
         model = MODELS["A"]
         with (
-            patch("connections.settings", return_value=connections.options()),
-            patch("connections.token_for", return_value=""),
+            patch("aiarena.models.connections.settings", return_value=connections.options()),
+            patch("aiarena.models.connections.token_for", return_value=""),
             patch(
-                "connections.chat",
+                "aiarena.models.connections.chat",
                 return_value=(
                     '{"move":1,"mind":["标 59 军长/司令","标 35 错误","标 2 排长","标 999 地雷"]}',
                     {},

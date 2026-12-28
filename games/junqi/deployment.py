@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from random import Random
 from unicodedata import normalize
 
-import connections
+from aiarena.models import connections
 from games.junqi import ai, memory, orders, table
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue

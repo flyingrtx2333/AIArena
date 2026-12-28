@@ -4,9 +4,8 @@ import math
 import random
 from copy import deepcopy
 
-import campaign
-import frontier
-from world import (
+from games.starorbit.simulation import campaign, frontier
+from games.starorbit.simulation.world import (
     RES,
     TREATIES,
     Invalid,

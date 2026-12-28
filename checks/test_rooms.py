@@ -709,10 +709,10 @@ class Table(unittest.TestCase):
 
         with (
             patch.dict(rooms.MODELS, {"fixture|mock": "Test / Mock"}),
-            patch("connections.settings", return_value={"mode": "off", "budget": 256}),
-            patch("connections.token_for", return_value="fixture"),
+            patch("aiarena.models.connections.settings", return_value={"mode": "off", "budget": 256}),
+            patch("aiarena.models.connections.token_for", return_value="fixture"),
             patch(
-                "connections.chat",
+                "aiarena.models.connections.chat",
                 side_effect=[
                     ("1 1-27", usage),
                     ("阵号 2 换位 29-1", usage),
@@ -778,11 +778,11 @@ class Table(unittest.TestCase):
 
         model = "fixture|mock"
         self.enterContext(patch.dict(rooms.MODELS, {model: "Mock"}))
-        self.enterContext(patch("connections.token_for", return_value="fixture"))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value="fixture"))
         self.enterContext(
-            patch("connections.settings", return_value={"mode": "auto", "budget": 4096})
+            patch("aiarena.models.connections.settings", return_value={"mode": "auto", "budget": 4096})
         )
-        self.chat = self.enterContext(patch("connections.chat", side_effect=replies))
+        self.chat = self.enterContext(patch("aiarena.models.connections.chat", side_effect=replies))
         self.metered = []
         self.api.meter = lambda game, key, row: self.metered.append(
             (bool(row["failed"]), row["output_tokens"])
@@ -826,8 +826,8 @@ class Table(unittest.TestCase):
             self.api._save(table)
         with (
             patch.dict(rooms.MODELS, {model: "GPT"}),
-            patch("connections.token_for", return_value=""),
-            patch("connections.chat", return_value=(
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.chat", return_value=(
                 '{"speech":"我刚放那儿的啊","expression":"cry","to":"A"}',
                 {"completion_tokens": 41},
             )) as chat,
@@ -903,7 +903,7 @@ class Table(unittest.TestCase):
         self.assertEqual(view["state"]["turn"], 32)
 
     def test_junqi_timeout_assists_but_auth_pauses_without_retry(self):
-        from connections import PlatformError
+        from aiarena.models.connections import PlatformError
 
         self._junqi_midgame([TimeoutError(), PlatformError("http", "secret", 401)])
         view = self._junqi_wait()
@@ -946,8 +946,8 @@ class Table(unittest.TestCase):
             self.fail("room did not settle")
 
         # The host's configured fallback routes must not affect this single-model repair case.
-        with patch.dict(rooms.MODELS, {key: "test"}, clear=True), patch("connections.token_for", return_value=""), \
-                patch("connections.call") as send, patch.object(council.ai, "choose_heuristic", side_effect=AssertionError):
+        with patch.dict(rooms.MODELS, {key: "test"}, clear=True), patch("aiarena.models.connections.token_for", return_value=""), \
+                patch("aiarena.models.connections.call") as send, patch.object(council.ai, "choose_heuristic", side_effect=AssertionError):
             self.create("mafia", 6)
             self.join()
             room = self.api._load(self.rid)
@@ -1002,8 +1002,8 @@ class Table(unittest.TestCase):
             started.set()
             release.wait(3)
             return '{"speech":"等等","mind":{"remember":"PRIVATE"}}', {}
-        with patch.dict(rooms.MODELS,{key:"test"}), patch("connections.token_for",return_value=""), \
-                patch("connections.chat",side_effect=reply) as send:
+        with patch.dict(rooms.MODELS,{key:"test"}), patch("aiarena.models.connections.token_for",return_value=""), \
+                patch("aiarena.models.connections.chat",side_effect=reply) as send:
             try:
                 self.assertFalse(self.send(self.host)["paused"])
                 self.assertTrue(started.wait(1))
@@ -1048,8 +1048,8 @@ class Table(unittest.TestCase):
         self.api.workers.add(self.rid)
         self.api._save(room)
         self.api.workers.discard(self.rid)
-        with patch.dict(rooms.MODELS,{key:"test"}), patch("connections.token_for",return_value=""), \
-                patch("connections.chat",return_value=('{"target":"B"}',{})) as send:
+        with patch.dict(rooms.MODELS,{key:"test"}), patch("aiarena.models.connections.token_for",return_value=""), \
+                patch("aiarena.models.connections.chat",return_value=('{"target":"B"}',{})) as send:
             self.api = rooms.Rooms(self.path,pace=0)
             self.addCleanup(self.close_rooms,self.api)
             self.assertFalse(self.api.workers)
@@ -1086,8 +1086,8 @@ class Table(unittest.TestCase):
         ]:
             def response(content, reason):
                 return {"choices": [{"finish_reason": reason, "message": {"content": content}}]}
-            with self.subTest(text=text, finish=finish), patch("connections.token_for", return_value=""), \
-                    patch("connections.call", side_effect=[response(text, finish), response(ok, "stop")]) as send:
+            with self.subTest(text=text, finish=finish), patch("aiarena.models.connections.token_for", return_value=""), \
+                    patch("aiarena.models.connections.call", side_effect=[response(text, finish), response(ok, "stop")]) as send:
                 move, row = council.bot(state, ("C", "day_speech", {}), {"C": key}, can_retry=lambda: active)
                 self.assertEqual(send.call_count, expected)
                 self.assertEqual(not row["failed"], success)
@@ -1105,8 +1105,8 @@ class Table(unittest.TestCase):
             limit = body["max_tokens"]
             return {"choices":[{"finish_reason":"length","message":{"content":"","reasoning_content":"PRIVATE"}}],
                     "usage":{"completion_tokens":limit,"completion_tokens_details":{"reasoning_tokens":limit}}}
-        with patch.dict(rooms.MODELS,{key:"test"}), patch("connections.call",side_effect=truncated), \
-                patch("connections.token_for",return_value=""):
+        with patch.dict(rooms.MODELS,{key:"test"}), patch("aiarena.models.connections.call",side_effect=truncated), \
+                patch("aiarena.models.connections.token_for",return_value=""):
             self.create("mafia",6)
             self.join()
             room = self.api._load(self.rid)

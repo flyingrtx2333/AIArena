@@ -8,7 +8,7 @@ import json
 import re
 import time
 
-import connections
+from aiarena.models import connections
 from games import expressions
 from games.junqi import ai, analysis, orders, persona, table
 from games.junqi import engine as g

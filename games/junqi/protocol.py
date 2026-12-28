@@ -2,7 +2,7 @@
 
 import json
 
-import connections
+from aiarena.models import connections
 from games.junqi import atlas, orders
 
 VERSION = 3

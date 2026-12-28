@@ -2,15 +2,13 @@
 from collections import Counter
 from random import Random
 
-import archive
-import campaign
-import incidents
-from engine import resolve
-from founding import adopt
-from world import fleet, owned, start
+from games.starorbit.simulation import campaign, incidents
+from games.starorbit.simulation.engine import resolve
+from games.starorbit.simulation.founding import adopt
+from games.starorbit.simulation.world import fleet, owned, start
 
 
-def create(seed):
+def create(archive, seed):
     if not 0 < seed < 2**31:
         raise ValueError("星图种子无效")
     config = {"demo": True, "width": 4, "limit": 72,

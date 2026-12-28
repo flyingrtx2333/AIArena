@@ -1,9 +1,9 @@
 import unittest
 from unittest.mock import patch
 
-from engine import resolve
-from skirmish import step
-from world import start
+from games.starorbit.simulation.engine import resolve
+from games.starorbit.tools.skirmish import step
+from games.starorbit.simulation.world import start
 
 
 class TerritoryVictoryTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class TerritoryVictoryTests(unittest.TestCase):
         self.assertNotIn("core", s)
         self.assertFalse(any(e["kind"] == "core" for e in s["events"]))
 
-    @patch("world.RULESET", 16)
+    @patch("games.starorbit.simulation.world.RULESET", 16)
     def test_territory_streak_still_wins(self):
         s = start(6)
         for x in s["stars"]:

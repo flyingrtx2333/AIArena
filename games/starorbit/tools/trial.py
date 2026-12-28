@@ -4,17 +4,19 @@ import json
 import sys
 import time
 
-from brain import turn
-from provider import ROOT, Inference
-from world import IDS, start
+from aiarena.paths import RUNS
+from games.starorbit.ai.brain import turn
+from games.starorbit.ai.inference import Inference
+from games.starorbit.simulation.world import IDS, start
 
 
 def trial(seed, limit=72):
     config = {"limit": limit, "models": {c: "local" for c in IDS}}
     s = start(seed)
+    RUNS.mkdir(exist_ok=True)
     ai = Inference()
     try:
-        with (ROOT / "runs" / f"{seed}.jsonl").open("x") as stream:
+        with (RUNS / f"{seed}.jsonl").open("x") as stream:
             print(
                 json.dumps(
                     {"state": s, "trace": {}, "config": config}, ensure_ascii=False

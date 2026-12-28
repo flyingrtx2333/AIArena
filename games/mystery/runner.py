@@ -1,11 +1,9 @@
 """Persistent AI tables. Public playback follows the information at each turn."""
 
-import os
-from pathlib import Path
 
+from aiarena.paths import database_path
 from games.arcade import ArcadeManager
 from games.mystery import ai, engine, scripts
-from provider import ROOT
 
 
 class MysteryManager(ArcadeManager):
@@ -53,6 +51,5 @@ class MysteryManager(ArcadeManager):
         return frame
 
 
-main = os.getenv("ORBIT_DB")
-folder = Path(main).parent if main else ROOT / "runs"
-manager = MysteryManager(Path(os.getenv("ORBIT_MYSTERY_DB") or (main if main == ":memory:" else folder / "mystery.db")))
+def create_manager():
+    return MysteryManager(database_path("mystery"))

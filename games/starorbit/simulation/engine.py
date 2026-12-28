@@ -6,12 +6,9 @@ from collections import Counter
 from copy import deepcopy
 from itertools import combinations
 
-import campaign
-import frontier
-import incidents
-import tactical
-from orders import diplomacy, issue
-from world import (
+from games.starorbit.simulation import campaign, frontier, incidents, tactical
+from games.starorbit.simulation.orders import diplomacy, issue
+from games.starorbit.simulation.world import (
     Invalid,
     active,
     alliance,

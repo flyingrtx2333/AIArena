@@ -3,8 +3,8 @@
 from collections import Counter, defaultdict
 from math import atan2, ceil, cos, dist, hypot, pi, sin
 
-from incidents import fields
-from world import emit, fleet, pact
+from games.starorbit.simulation.incidents import fields
+from games.starorbit.simulation.world import emit, fleet, pact
 
 STEPS = 64
 PORT = (-1.2, 0.61, 11.52)

@@ -5,7 +5,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from checks.test_tank_duel import replay
 from games.tank import ai, radar, ricochet, tactics
 

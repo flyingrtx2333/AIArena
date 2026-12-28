@@ -5,23 +5,19 @@ import re
 from collections import Counter
 from math import ceil
 
-import campaign
-import frontier
-import incidents
-import operations
-import strategy
-import tactical
-from engine import visible
-from world import (
+from games.starorbit.ai import operations, strategy
+from games.starorbit.simulation import campaign, frontier, incidents, tactical
+from games.starorbit.simulation.engine import visible
+from games.starorbit.simulation.world import (
     BASE,
     TREATIES,
     VICTORY,
-    can_address,
-    contact_brief,
-    federation_rules,
     active,
     alliance,
     alliance_brief,
+    can_address,
+    contact_brief,
+    federation_rules,
     fleet,
     order_limit,
     owned,

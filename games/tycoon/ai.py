@@ -2,7 +2,7 @@
 
 import time
 
-import connections
+from aiarena.models import connections
 from games.router_pricing import metering
 from games.tycoon import engine
 

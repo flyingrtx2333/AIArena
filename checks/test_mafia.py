@@ -301,7 +301,7 @@ class TestMafiaEngine(unittest.TestCase):
                               "completion_tokens_details": {"reasoning_tokens": 15},
                               "prompt_tokens_details": {"cached_tokens": 768}}}
 
-        with patch("connections.call", side_effect=transport), patch("connections.token_for", return_value=""):
+        with patch("aiarena.models.connections.call", side_effect=transport), patch("aiarena.models.connections.token_for", return_value=""):
             result, rec = mafia_ai._call_model(st, "A", "openai|test", "day_speech", {},
                                                 on_stream=lambda seat, text: snapshots.append(text))
         self.assertEqual(result["speech"], "发言")
@@ -331,11 +331,11 @@ class TestMafiaEngine(unittest.TestCase):
             seen.append(body.get("max_tokens",body.get("max_completion_tokens")))
             return {"choices":[{"message":{"content":'{"speech":"测试","target":"B","action":"pass"}'}}]}
 
-        with patch("connections.call", side_effect=transport), patch("connections.token_for",return_value=""):
+        with patch("aiarena.models.connections.call", side_effect=transport), patch("aiarena.models.connections.token_for",return_value=""):
             for provider in ("openai|test","flyingrtx|zhipu:glm-4.7-flash"):
                 for phase in ("night","day_vote","day_speech","day_speech","hunter_shot"):
                     mafia_ai._call_model(st, "A", provider, phase, {}, extra={"final_ballot":len(seen)%5==3})
-            with patch("connections.settings",return_value={"budget":2048,"mode":"on","effort":"low"}):
+            with patch("aiarena.models.connections.settings",return_value={"budget":2048,"mode":"on","effort":"low"}):
                 mafia_ai._call_model(st,"A","openai|test","night",{})
         self.assertEqual(seen,[96,112,192,256,96,256,256,512,512,256,2048])
 
@@ -347,7 +347,7 @@ class TestMafiaEngine(unittest.TestCase):
         second = {"choices":[{"finish_reason":"stop","message":{"content":'{"target":"E"}'}}],
                   "usage":{"prompt_tokens":109, "completion_tokens":12}}
         key = "openrouter|z-ai/glm-5.3-flash"
-        with patch("connections.call",side_effect=[first,second]) as call, patch("connections.token_for",return_value=""):
+        with patch("aiarena.models.connections.call",side_effect=[first,second]) as call, patch("aiarena.models.connections.token_for",return_value=""):
             move, rec = mafia_ai._call_model(st,"D",key,"night",{})
         bodies = [c.args[2] for c in call.call_args_list]
         self.assertEqual([b["max_tokens"] for b in bodies],[256,512])
@@ -417,12 +417,12 @@ class TestMafiaEngine(unittest.TestCase):
         ]:
             with self.subTest(finish=finish,content=content,active=active):
                 reply = {"choices":[{"finish_reason":finish,"message":{"content":content}}]}
-                with patch("connections.call",return_value=reply) as call, patch("connections.token_for",return_value=""):
+                with patch("aiarena.models.connections.call",return_value=reply) as call, patch("aiarena.models.connections.token_for",return_value=""):
                     mafia_ai._call_model(st,"D","openai|test","night",{},can_retry=lambda:active)
                 self.assertEqual(call.call_count,count)
-        with patch("connections.settings",return_value={"budget":256,"mode":"on","effort":"low"}), \
-                patch("connections.token_for",return_value=""), \
-                patch("connections.call",return_value={"choices":[{"finish_reason":"length","message":{}}]}) as call:
+        with patch("aiarena.models.connections.settings",return_value={"budget":256,"mode":"on","effort":"low"}), \
+                patch("aiarena.models.connections.token_for",return_value=""), \
+                patch("aiarena.models.connections.call",return_value={"choices":[{"finish_reason":"length","message":{}}]}) as call:
             _,rec = mafia_ai._call_model(st,"D","openai|test","night",{})
         self.assertEqual(call.call_count,1)
         self.assertEqual(rec["failure_kind"],"limit")
@@ -440,20 +440,20 @@ class TestMafiaEngine(unittest.TestCase):
             publish(raw)
             return {"choices":[{"message":{"content":raw,"reasoning_content":"SEALED"}}]}
 
-        with patch("connections.call", side_effect=transport), patch("connections.token_for",return_value=""):
+        with patch("aiarena.models.connections.call", side_effect=transport), patch("aiarena.models.connections.token_for",return_value=""):
             speeches, calls = mafia_ai.decide_day_speech(st,cfg,
                 on_speech=talks.append, on_stream=lambda s,t: streams.append(t))
         st, events = mafia_engine.step_day_speech(st,speeches)
         rec = calls[-1]
         self.assertNotIn("SEALED",json.dumps([st,events,talks,streams,rec["response"],rec["thought"]]))
         sealed = {"seat":"F","model":"openai|test","turn":st["turn"],"vote":rec["sealed_vote"]}
-        with patch("connections.call",side_effect=AssertionError("duplicate vote")):
+        with patch("aiarena.models.connections.call",side_effect=AssertionError("duplicate vote")):
             votes, _, records = mafia_ai.decide_day_vote(st,cfg,sealed=sealed)
         self.assertEqual(votes["F"]["target"],"D")
         self.assertEqual(len(records),5)
         self.assertEqual(st["last_speeches"][-1]["suspect"],"B")
         for stale in (dict(sealed,turn=0),dict(sealed,model="old"),dict(sealed,vote={"target":"F"})):
-            with patch("connections.chat",return_value=('{"target":"E"}',{})) as send, patch("connections.token_for",return_value=""):
+            with patch("aiarena.models.connections.chat",return_value=('{"target":"E"}',{})) as send, patch("aiarena.models.connections.token_for",return_value=""):
                 votes, _, _ = mafia_ai.decide_day_vote(st,cfg,sealed=stale)
                 self.assertEqual(votes["F"]["target"],"E")
                 send.assert_called_once()

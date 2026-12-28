@@ -5,16 +5,17 @@ import sqlite3
 import threading
 import time
 
+from aiarena.models.catalog import MODELS
+from aiarena.supervisor import Supervisor
 from games import router_pricing, usage_audit
 from games.match_listing import MatchListing, index_usage
-from provider import MODELS
 
 
 class TurnPaused(Exception):
     """A recoverable interruption with an operator-facing message."""
 
 
-class ArcadeManager:
+class ArcadeManager(Supervisor):
     default_turns = 80
     turn_limit = 200
 
@@ -78,7 +79,6 @@ class ArcadeManager:
             "speed": 1,
             "streams": {},
         }
-        self._started = False
         if not self.active_id():
             self.initial_match()
 
@@ -96,11 +96,6 @@ class ArcadeManager:
 
     def available(self, key):
         return key == "local" or key in MODELS
-
-    def start(self):
-        if not self._started:
-            self._started = True
-            threading.Thread(target=self._loop, daemon=True).start()
 
     def active_id(self):
         row = self.db.execute("SELECT value FROM meta WHERE key='active'").fetchone()
@@ -355,6 +350,8 @@ class ArcadeManager:
     def _loop(self):
         while True:
             with self.lock:
+                if self._closing:
+                    return
                 if not self.status["running"]:
                     self.lock.wait(timeout=30)
                     continue

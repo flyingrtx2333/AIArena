@@ -10,8 +10,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import provider
-import connections
+from games.starorbit.ai import inference as provider
+from aiarena.models import connections
 
 
 class Parallel(unittest.TestCase):
@@ -125,11 +125,15 @@ class Parallel(unittest.TestCase):
 import json, threading, time
 from collections import Counter
 from unittest.mock import patch
-import archive, connections, server
+from aiarena.models import connections
+from aiarena.models.catalog import MODELS
+from games.starorbit.runner import create_manager
+server = create_manager()
+archive = server.archive
 
 connections.DECISION_DELAYS = (0, 0)
 key = "openai|mock"
-server.MODELS[key] = "mock"
+MODELS[key] = "mock"
 cfg = {"models": dict.fromkeys("ABC", key), "limit": 72, "style": "eco", "parallel": 3}
 mid = archive.create(123, cfg)
 archive.select(mid)
@@ -152,9 +156,9 @@ def step():
                 return
         time.sleep(.01)
     raise AssertionError("supervisor stalled")
-with patch("connections.token_for", return_value="fake"), patch("connections.chat", side_effect=respond), \\
-     patch.object(server.ai, "run_local") as local, patch("skirmish.step") as demo:
-    threading.Thread(target=server.loop,daemon=True).start()
+with patch("aiarena.models.connections.token_for", return_value="fake"), patch("aiarena.models.connections.chat", side_effect=respond), \\
+     patch.object(server.ai, "run_local") as local, patch("games.starorbit.tools.skirmish.step") as demo:
+    server.start()
     step()
     assert counts == {"A":1,"B":3,"C":1}, counts
     assert "3 次" in server.status["error"], server.status

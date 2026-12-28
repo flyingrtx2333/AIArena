@@ -4,7 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import pairwise
 
-import connections
+from aiarena.models import connections
 from games.router_pricing import metering
 from games.bubble import engine as game
 from games.bubble.tactics import analyze, shortlist

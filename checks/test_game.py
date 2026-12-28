@@ -6,17 +6,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from copy import deepcopy
 
-from brain import military, open_round, parse, talk_prompt
+from games.starorbit.ai.brain import military, open_round, parse, talk_prompt
 from checks.test_first_contact import introduce
-from engine import finish, resolve, upkeep
-from grammar import spec
-from orders import diplomacy
-from world import IDS, fleet, owned, reach, start
+from games.starorbit.simulation.engine import finish, resolve, upkeep
+from games.starorbit.ai.grammar import spec
+from games.starorbit.simulation.orders import diplomacy
+from games.starorbit.simulation.world import IDS, fleet, owned, reach, start
 
 
 class EngineTests(unittest.TestCase):
     def test_stardate(self):
-        from world import stardate
+        from games.starorbit.simulation.world import stardate
 
         self.assertEqual(
             [stardate(x) for x in (0, 29, 30, 359, 360)],
@@ -157,10 +157,10 @@ class EngineTests(unittest.TestCase):
         self.assertIn("AB", s["wars"])
         self.assertNotIn("AB", resolve(s, {"A": ["和 B"], "B": ["和 A"]})["wars"])
 
-    @patch("world.RULESET", 16)
+    @patch("games.starorbit.simulation.world.RULESET", 16)
     def test_alliance_clock_and_territory_are_separate(self):
-        import cabinet
-        from world import alliance_brief
+        from games.starorbit.ai import cabinet
+        from games.starorbit.simulation.world import alliance_brief
 
         s = start(42, {"models": dict.fromkeys("ABC", "local"), "width": 7})
         self.assertEqual((len(s["stars"]), s["target"], s["joint"]["target"]), (22, 15, 18))
@@ -194,7 +194,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(day(), 0)
         self.assertEqual(s["joint"]["since"], {"BC": s["turn"]})
 
-    @patch("world.RULESET", 16)
+    @patch("games.starorbit.simulation.world.RULESET", 16)
     def test_alliance_membership_resets_clock(self):
         s = start(42)
         s["allies"] = ["AB"]
@@ -209,7 +209,7 @@ class EngineTests(unittest.TestCase):
         finish(s)
         self.assertEqual(s["joint"]["since"], {"AB": 8})
 
-    @patch("world.RULESET", 16)
+    @patch("games.starorbit.simulation.world.RULESET", 16)
     def test_legacy_victory(self):
         s = start(42)
         s["ruleset"] = 15

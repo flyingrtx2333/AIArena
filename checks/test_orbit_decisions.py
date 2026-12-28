@@ -5,12 +5,12 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-import agent
-import brain
-import cabinet
-import connections
-import provider
-from world import record_contacts, start
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from aiarena.models import connections
+from games.starorbit.ai import inference as provider
+from games.starorbit.simulation.world import record_contacts, start
 
 
 def submit(order):

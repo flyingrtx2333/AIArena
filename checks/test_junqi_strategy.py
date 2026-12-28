@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from games.junqi import ai, deployment, orders, room, tools
 from games.junqi import engine as g
 from games.junqi.banter import conversation
@@ -50,9 +50,9 @@ def briefing(state):
 class Strategy(unittest.TestCase):
     def setUp(self):
         self.enterContext(
-            patch("connections.settings", return_value=connections.options())
+            patch("aiarena.models.connections.settings", return_value=connections.options())
         )
-        self.enterContext(patch("connections.token_for", return_value=""))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
 
     def test_full_menu_and_last_json_order(self):
         state = g.create(4)
@@ -79,7 +79,7 @@ class Strategy(unittest.TestCase):
             {"move": len(moves), "plan": "试探后沿侧翼进攻", "tactic": "我先控制要道。"}
         )
         with patch(
-            "connections.call",
+            "aiarena.models.connections.call",
             return_value={"choices": [{"message": {"content": response}}]},
         ) as send:
             row = ai.decide_turn(state, {"models": MODELS})["A"]
@@ -99,7 +99,7 @@ class Strategy(unittest.TestCase):
     def test_schema_gateway_fallback_keeps_complete_prompt(self):
         state = g.create(0)
         with patch(
-            "connections.call",
+            "aiarena.models.connections.call",
             side_effect=[
                 connections.PlatformError("http", "unsupported", 400),
                 {"choices": [{"message": {"content": '{"move":12}'}}]},
@@ -133,7 +133,7 @@ class Strategy(unittest.TestCase):
         self.assertEqual(orders.choice('```json\n{"move":12}\n```', menu)[0], "12")
         self.assertEqual(orders.choice("2｜掩护侧翼", menu)[0], "B")
         with patch(
-            "connections.chat", return_value=('{"move":2}', {"_finish": "length"})
+            "aiarena.models.connections.chat", return_value=('{"move":2}', {"_finish": "length"})
         ):
             row = ai.decide_turn(g.create(0), {"models": MODELS})["A"]
         self.assertTrue(row["failed"])
@@ -175,7 +175,7 @@ class Strategy(unittest.TestCase):
                 "force": "掩护先头部队",
             }
         )
-        with patch("connections.chat", return_value=(reply, {})):
+        with patch("aiarena.models.connections.chat", return_value=(reply, {})):
             answers = {
                 s: room.bot(state, task, MODELS)[0]
                 for s, task in room.pending(state, {}).items()
@@ -184,7 +184,7 @@ class Strategy(unittest.TestCase):
         self.assertEqual(briefing(state)["上轮私有计划"], private)
         self.assertNotIn(private, str(room.view(state, "A")))
         with patch(
-            "connections.chat", return_value=('{"move":3,"plan":"改攻铁路"}', {})
+            "aiarena.models.connections.chat", return_value=('{"move":3,"plan":"改攻铁路"}', {})
         ):
             action, _ = room.bot(state, room.pending(state, {})["A"], MODELS)
         state = room.resolve(state, {"A": action})
@@ -210,7 +210,7 @@ class Strategy(unittest.TestCase):
             }
 
         messages = []
-        with patch("connections.chat", side_effect=reply):
+        with patch("aiarena.models.connections.chat", side_effect=reply):
             rows = manager.decide_turn(
                 state, {"models": MODELS}, publish=lambda _, s: messages.append(s)
             )
@@ -416,7 +416,7 @@ class Strategy(unittest.TestCase):
     def test_unsafe_commentary_does_not_change_the_order(self):
         state = g.create(0)
         reply = '{"move":1,"tactic":"我的军长到达旗位","plan":"预备反击"}'
-        with patch("connections.chat", return_value=(reply, {})):
+        with patch("aiarena.models.connections.chat", return_value=(reply, {})):
             row = ai.decide_turn(state, {"models": MODELS})["A"]
         self.assertFalse(row["failed"])
         self.assertEqual(row["broadcast"]["source"], "board")
@@ -466,7 +466,7 @@ class Strategy(unittest.TestCase):
         # Move 1 exposes the platoon to the known stronger piece on 40 and
         # would trigger a tactical review unrelated to this conversation.
         reply = '{"move":2,"speech":"40？39？","plan":"绝密棋路"}'
-        with patch("connections.chat", return_value=(reply, {})) as chat:
+        with patch("aiarena.models.connections.chat", return_value=(reply, {})) as chat:
             row = ai.decide_turn(state, {"models": models}, banter=True)["A"]
             chat.assert_called_once()
             self.assertIn("40？39？", chat.call_args.kwargs["messages"][1]["content"])
@@ -478,7 +478,7 @@ class Strategy(unittest.TestCase):
         view = g.command_view(dict(state, active="C"), "C")
         self.assertIsNone(conversation(view, dialogue(models)))
         with patch(
-            "connections.chat",
+            "aiarena.models.connections.chat",
             return_value=('{"move":1,"speech":"你再送一个试试？"}', {}),
         ) as chat:
             answer = ai.decide_turn(state, {"models": models}, banter=True)["B"]
@@ -526,7 +526,7 @@ class Strategy(unittest.TestCase):
             manager = JunqiManager()
         self.addCleanup(manager.db.close)
         pairs = 0
-        with patch("connections.chat", side_effect=AssertionError):
+        with patch("aiarena.models.connections.chat", side_effect=AssertionError):
             for _ in range(36):
                 s = state["active"]
                 row = manager.decide_turn(state, config)[s]

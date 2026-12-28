@@ -4,9 +4,21 @@ import random
 from collections import Counter
 from math import ceil
 
-import frontier
-from world import active, cost, emit, fleet, numbers, owned, pact, require, site
-from world import can_address, federation_rules, research_levels
+from games.starorbit.simulation import frontier
+from games.starorbit.simulation.world import (
+    active,
+    can_address,
+    cost,
+    emit,
+    federation_rules,
+    fleet,
+    numbers,
+    owned,
+    pact,
+    require,
+    research_levels,
+    site,
+)
 
 BRANCHES = {
     "激光": "",

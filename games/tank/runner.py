@@ -1,22 +1,13 @@
 """SQLite-backed supervisor and live stream manager for AI Tank Arena."""
 
 import json
-import os
-from pathlib import Path
 
+from aiarena.models.catalog import MODELS
+from aiarena.paths import database_path
 from games.arcade import ArcadeManager, TurnPaused
 from games.tank import ricochet
 from games.tank.ai import TurnResume, decide_turn
 from games.tank.engine import ACTIONS, SEAT_IDS, step_turn
-from provider import MODELS, ROOT
-
-
-def _db_path():
-    if os.environ.get("ORBIT_TANK_DB"):
-        return Path(os.environ["ORBIT_TANK_DB"])
-    if os.environ.get("ORBIT_DB"):
-        return Path(os.environ["ORBIT_DB"]).parent / "tank.db"
-    return ROOT / "runs" / "tank.db"
 
 
 def _default_models(count=4):
@@ -37,7 +28,7 @@ class TankManager(ArcadeManager):
     decide_turn = staticmethod(decide_turn)
 
     def __init__(self):
-        super().__init__(_db_path())
+        super().__init__(database_path("tank"))
         self._upgrade_unplayed_legacy()
 
     def status_payload(self, include_models=True):
@@ -183,4 +174,5 @@ class TankManager(ArcadeManager):
         self.db.commit()
 
 
-manager = TankManager()
+def create_manager():
+    return TankManager()

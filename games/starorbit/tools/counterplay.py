@@ -4,12 +4,10 @@ import re
 from collections import Counter
 from copy import deepcopy
 
-import brain
-import cabinet
-import campaign
-import engine
-from orders import diplomacy, issue
-from world import Invalid, fleet
+from games.starorbit.ai import brain, cabinet
+from games.starorbit.simulation import campaign, engine
+from games.starorbit.simulation.orders import diplomacy, issue
+from games.starorbit.simulation.world import Invalid, fleet
 
 
 def _outcome(s, c, destination):

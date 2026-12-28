@@ -7,7 +7,7 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from checks.test_mafia_dark import seats, table
 from games.mafia import ai, engine as e, forum, player, protocol, recovery, room
 
@@ -29,14 +29,14 @@ class ProtocolTest(unittest.TestCase):
         self.models = {self.me: LUNA, self.wolf: GEMINI}
         forum.enable(self.st, self.models)
         self.opts = dict(mode="auto", effort="low", budget=4096)
-        for item in (patch("connections.settings", return_value=self.opts),
-                     patch("connections.token_for", return_value="")):
+        for item in (patch("aiarena.models.connections.settings", return_value=self.opts),
+                     patch("aiarena.models.connections.token_for", return_value="")):
             item.start()
             self.addCleanup(item.stop)
 
     def act(self, phase, responses, seat=None, extra=None):
         seat = seat or self.me
-        with patch("connections.call", side_effect=responses) as send:
+        with patch("aiarena.models.connections.call", side_effect=responses) as send:
             move, row = ai._call_model(self.st, seat, LUNA, phase, self.models, extra=extra or {})
         return move, row, [args.args[2] for args in send.call_args_list]
 
@@ -277,7 +277,7 @@ class ProtocolTest(unittest.TestCase):
         tasks = {s: (s, "day_speech", {"floor": "base"})}
         answers = {}
         def batch(responses):
-            with patch("connections.call", side_effect=responses):
+            with patch("aiarena.models.connections.call", side_effect=responses):
                 [(key, move, row)] = room.batch(st, tasks, self.models, [LUNA], room.bot, current=lambda: True)
             room.accept(st, answers, key, tasks[key], LUNA, move, row)
             return row

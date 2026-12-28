@@ -1,17 +1,9 @@
 """Public AI-only matches and replay archive."""
 
-import os
-from pathlib import Path
 
+from aiarena.paths import database_path
 from games.arcade import ArcadeManager
 from games.sanguo import ai, engine
-from provider import ROOT
-
-
-def _db_path():
-    main = os.getenv("ORBIT_DB")
-    default = Path(main).parent if main else ROOT / "runs"
-    return Path(os.getenv("ORBIT_SANGUO_DB") or (main if main == ":memory:" else default / "sanguo-identity.db"))
 
 
 class SanguoManager(ArcadeManager):
@@ -25,7 +17,7 @@ class SanguoManager(ArcadeManager):
     decide_turn = staticmethod(ai.decide_turn)
 
     def __init__(self):
-        super().__init__(_db_path())
+        super().__init__(database_path("sanguo", "sanguo-identity.db"))
 
     @staticmethod
     def default_models(count):
@@ -52,4 +44,5 @@ class SanguoManager(ArcadeManager):
         return frame
 
 
-manager = SanguoManager()
+def create_manager():
+    return SanguoManager()

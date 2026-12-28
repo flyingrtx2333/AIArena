@@ -4,16 +4,16 @@ import unittest
 from copy import deepcopy
 from unittest.mock import Mock
 
-import agent
-import brain
-import cabinet
-import campaign
-import counterplay
-import frontier
-import strategy
-from engine import resolve
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.simulation import campaign
+from games.starorbit.tools import counterplay
+from games.starorbit.simulation import frontier
+from games.starorbit.ai import strategy
+from games.starorbit.simulation.engine import resolve
 from checks.test_first_contact import introduce
-from world import emit, fleet, observe, start
+from games.starorbit.simulation.world import emit, fleet, observe, start
 
 
 class Planning(unittest.TestCase):

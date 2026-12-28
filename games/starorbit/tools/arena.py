@@ -6,11 +6,11 @@ import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
 
-import brain
-import strategy
-from founding import roster
-from provider import MODELS, Inference
-from world import owned, start
+from aiarena.models.catalog import MODELS
+from games.starorbit.ai import brain, strategy
+from games.starorbit.ai.inference import Inference
+from games.starorbit.simulation.founding import roster
+from games.starorbit.simulation.world import owned, start
 
 
 def schedule(models, seeds):

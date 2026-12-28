@@ -1,20 +1,9 @@
 """Four-seat official matches share the arcade scheduler and replay format."""
 
-import os
-from pathlib import Path
 
+from aiarena.paths import database_path
 from games.arcade import ArcadeManager
 from games.tiandao import ai, engine
-from provider import ROOT
-
-
-def _db_path():
-    main = os.getenv("ORBIT_DB")
-    if path := os.getenv("ORBIT_TIANDAO_DB"):
-        return Path(path)
-    if main == ":memory:":
-        return Path(main)
-    return (Path(main).parent if main else ROOT / "runs") / "tiandao.db"
 
 
 class TiandaoManager(ArcadeManager):
@@ -26,7 +15,7 @@ class TiandaoManager(ArcadeManager):
     decide_turn = staticmethod(ai.decide_turn)
 
     def __init__(self):
-        super().__init__(_db_path())
+        super().__init__(database_path("tiandao"))
 
     def initial_match(self):
         self.create(7291, self.default_models(4), max_turns=40)
@@ -46,4 +35,5 @@ class TiandaoManager(ArcadeManager):
         )
 
 
-manager = TiandaoManager()
+def create_manager():
+    return TiandaoManager()

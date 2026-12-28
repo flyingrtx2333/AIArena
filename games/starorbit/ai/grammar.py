@@ -7,9 +7,9 @@ from copy import deepcopy
 from functools import lru_cache
 from itertools import combinations
 
-import campaign
-from orders import Invalid, issue
-from world import diplomatic_peers, order_limit
+from games.starorbit.simulation import campaign
+from games.starorbit.simulation.orders import Invalid, issue
+from games.starorbit.simulation.world import diplomatic_peers, order_limit
 
 
 @lru_cache(maxsize=1)
@@ -71,7 +71,8 @@ def spec(s, c, phase, offers=None):
 class Grammar:
     """Token trie with free-text fields for diplomacy, plans and invention names."""
 
-    def __init__(self, tok, data):
+    def __init__(self, tok, data, *, max_tokens=None):
+        self.max_tokens = max_tokens
         data = deepcopy(data)
         self.tok = tok
         self.previous = []
@@ -282,6 +283,24 @@ class Grammar:
         return []
 
     def allowed(self):
+        choices = self._next_tokens()
+        if self.max_tokens is None:
+            return choices
+        remaining = self.max_tokens - len(self.tokens)
+        # Leave room for a multi-field command (e.g. research or construction).
+        # A valid target such as 1 may still be a prefix of 10. Wait for a newline.
+        if remaining <= 22 and self.tokens and self.tokens[-1] == self.nl and self.eos in choices:
+            return {self.eos}
+        if remaining <= 5 and choices is None:
+            line = self.tok.decode(self.tokens).rsplit("\n", 1)[-1]
+            if line.startswith(("计划 ", "信 ")) and not line.endswith("\ufffd"):
+                fields = line.split(maxsplit=2)
+                required = 2 if line.startswith("计划 ") else 3
+                if len(fields) >= required:
+                    return {self.eos}
+        return choices
+
+    def _next_tokens(self):
         text = self.tok.decode(self.tokens)
         *prev, last = text.split("\n")
         d = self.d

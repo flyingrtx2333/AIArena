@@ -471,7 +471,17 @@ async function checkNavigation(host, guest) {
     const original = await layout(p)
     await p.click('.history-link')
     await p.waitForSelector('#account:visible')
-    assert.deepEqual(await layout(p), original)
+    // History has its own compact 50px header. Keep every control visible,
+    // centred and ordered, with the same outer margins as the lobby.
+    const compact = await layout(p)
+    assert.deepEqual(compact.map(r => r[3]), original.map(r => r[3]))
+    assert.equal(compact[0][0], original[0][0])
+    const right = row => row[0] + row[2]
+    assert.equal(right(compact.at(-1)), right(original.at(-1)))
+    compact.forEach(([x, y, width, height], i) => {
+      assert.ok(width > 0 && y >= 0 && y + height / 2 === 25)
+      if (i) assert.ok(x >= right(compact[i - 1]))
+    })
     await p.fill('#search', 'hello')
     await p.waitForURL('**/history?q=hello')
     await p.click('[data-filter=junqi]')

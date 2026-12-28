@@ -11,28 +11,12 @@ from itertools import islice
 from pathlib import Path
 from threading import Event
 
-import agent
-import brain
-import connections
+from aiarena.models import connections
+from aiarena.models.catalog import MODELS, REMOTE
+from aiarena.paths import MODEL_PATH, ROOT
 from games.router_pricing import metering
-from grammar import lan_orders, lan_talk
-
-ROOT = Path(__file__).resolve().parent
-MODEL_PATH = Path(os.environ.get("ORBIT_MODEL_PATH", ROOT / "model"))
-MODELS = {"local": "Qwen3 1.7B · MLX"} if (MODEL_PATH / "config.json").is_file() else {}
-REMOTE = {}
-for key, env, url in [
-    ("GPT", "OPENAI", "https://api.openai.com/v1/chat/completions"),
-    ("Claude", "ANTHROPIC", "https://api.anthropic.com/v1/messages"),
-    ("API", "ORBIT", ""),
-]:
-    url = os.getenv(env + "_URL", url)
-    if os.getenv(env + "_API_KEY") and os.getenv(env + "_MODEL") and url:
-        MODELS[key] = os.environ[env + "_MODEL"]
-        REMOTE[key] = (url, env)
-
-
-MODELS.update(connections.labels())
+from games.starorbit.ai import agent, brain
+from games.starorbit.ai.grammar import lan_orders, lan_talk
 
 
 def phase_options(opts, style, phase):
@@ -657,7 +641,8 @@ class Inference:
         if local:
             if not self.worker or self.worker.poll() is not None:
                 self.worker = subprocess.Popen(
-                    [sys.executable, "-u", str(ROOT / "worker.py")],
+                    [sys.executable, "-u", "-m", "games.starorbit.ai.worker"],
+                    cwd=ROOT,
                     text=True,
                     stdin=-1,
                     stdout=-1,

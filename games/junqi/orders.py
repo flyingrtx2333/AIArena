@@ -3,7 +3,7 @@
 import json
 import re
 
-import connections
+from aiarena.models import connections
 from games import expressions
 from games.junqi.formations import OPENINGS
 

@@ -3,12 +3,23 @@
 from functools import lru_cache
 from math import ceil
 
-import campaign
-import frontier
-import strategy
-from engine import visible
-from world import VICTORY, can_address, federation_rules
-from world import BASE, active, alliance, alliance_brief, fleet, order_limit, owned, pact, pair
+from games.starorbit.ai import strategy
+from games.starorbit.simulation import campaign, frontier
+from games.starorbit.simulation.engine import visible
+from games.starorbit.simulation.world import (
+    BASE,
+    VICTORY,
+    active,
+    alliance,
+    alliance_brief,
+    can_address,
+    federation_rules,
+    fleet,
+    order_limit,
+    owned,
+    pact,
+    pair,
+)
 
 
 def decisive(s):

@@ -124,11 +124,11 @@ class Rules(unittest.TestCase):
         }
         with (
             patch(
-                "connections.settings", return_value={"budget": 1024, "mode": "auto"}
+                "aiarena.models.connections.settings", return_value={"budget": 1024, "mode": "auto"}
             ),
-            patch("connections.token_for", return_value=""),
+            patch("aiarena.models.connections.token_for", return_value=""),
             patch(
-                "connections.chat", side_effect=[("R! 突围", usage), ("L", usage)]
+                "aiarena.models.connections.chat", side_effect=[("R! 突围", usage), ("L", usage)]
             ) as chat,
         ):
             done = []
@@ -174,7 +174,7 @@ class Rules(unittest.TestCase):
         st["players"]["D"]["pos"] = 119
         st["bombs"] = [bomb(106, "D", 2)]
         self.assertEqual(list(ai.choices(st, "D")), ["D"])
-        with patch("connections.chat") as chat, patch("connections.token_for") as token:
+        with patch("aiarena.models.connections.chat") as chat, patch("aiarena.models.connections.token_for") as token:
             forced = ai.decide(st, "D", "test|cloud")
         token.assert_not_called()
         chat.assert_not_called()
@@ -185,9 +185,9 @@ class Rules(unittest.TestCase):
         # A real choice must still go to the provider. Reject an unsafe reply.
         st = g.create(274201, "ABCD")
         with (
-            patch("connections.chat", return_value=("D!", {})),
-            patch("connections.token_for", return_value=""),
-            patch("connections.settings", return_value={"mode": "auto", "budget": 256}),
+            patch("aiarena.models.connections.chat", return_value=("D!", {})),
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.settings", return_value={"mode": "auto", "budget": 256}),
         ):
             rejected = ai.decide(st, "C", "test|cloud")
         self.assertEqual(rejected["response"], "D!")
@@ -202,9 +202,9 @@ class Rules(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, ORBIT_BUBBLE_DB=str(Path(tmp) / "bubble.db")),
-            patch("connections.chat", side_effect=reply) as chat,
-            patch("connections.token_for", return_value=""),
-            patch("connections.settings", return_value={"mode": "off", "budget": 256}),
+            patch("aiarena.models.connections.chat", side_effect=reply) as chat,
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.settings", return_value={"mode": "off", "budget": 256}),
         ):
             from games.bubble.runner import BubbleManager
 

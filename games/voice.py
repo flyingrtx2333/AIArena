@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-import connections
+from aiarena.models import connections
 
 MODEL = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
 GAMES = ("tetris", "tank", "junqi", "mafia")

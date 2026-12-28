@@ -70,7 +70,7 @@ class DarkRules(unittest.TestCase):
         st["_agency"]["history"][wolfs[1]] = [{"changes": {"intent": "PRIVATE_HISTORY"}}]
         st["_agency"]["minds"][me] = {"plan": "OWN_MEMORY"}
         models = dict.fromkeys(st["seats"], "openai|test")
-        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = ('{"speech":"今天想听听你。"}', {})
             move, row = room.bot(st, (me, "day_speech", {"floor":"base"}), models)
             self.assertTrue(move, row)
@@ -438,7 +438,7 @@ class PersonalDialogue(unittest.TestCase):
         st, me = self.st, self.me
         key = "openai|gpt-6-luna"
         line = "我昨天明明投了你，你怎么又说我没投？"
-        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = (player.compact({"speech": line, "mind": {"pending": None},
                                                  "reply_to": self.author, "gesture": "shake"}), {})
             move, rec = ai._call_model(st, me, key, "day_speech", {me: key}, extra={"floor": "base"})
@@ -509,7 +509,7 @@ class PersonalDialogue(unittest.TestCase):
         too_long = "太" * (player.SPEECH_LIMIT + 1)
         answer = "等下，你昨天投的谁啊？"
         for phase in ("day_speech", "farewell"):
-            with self.subTest(phase=phase), patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+            with self.subTest(phase=phase), patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
                 chat.side_effect = [(player.compact({"speech": line}), {}) for line in (too_long, answer)]
                 move, rec = ai._call_model(self.st, self.me, key, phase, {self.me: key}, extra={"floor": "base"})
                 self.assertFalse(rec["failed"])
@@ -632,8 +632,8 @@ class PersonalDialogue(unittest.TestCase):
         opts = {"mode": "auto", "effort": "low", "budget": 4096}
         wolf = self.author
         self.st.update(phase="night")
-        with patch("connections.token_for", return_value=""), patch("connections.call") as call, \
-                patch("connections.settings", return_value=opts):
+        with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.call") as call, \
+                patch("aiarena.models.connections.settings", return_value=opts):
             call.return_value = {"choices": [{"message": {"content": '{"pass":true}'}}]}
             for mode, effort in (("auto", "none"), ("on", "low")):
                 opts["mode"] = mode

@@ -13,19 +13,19 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.cookies import CookieError, SimpleCookie
-from pathlib import Path
 
-from games import model_names, room_social, prompt_guard
-from games.replay_cache import revision
+from aiarena.models.catalog import MODELS
+from aiarena.paths import database_path
+from games import model_names, prompt_guard, room_social
 from games.junqi import deployment, marks, replays
 from games.junqi import room as junqi
 from games.mafia import debrief, recovery
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 from games.mystery import room as mystery
+from games.replay_cache import revision
 from games.sanguo import room as sanguo
 from games.tycoon import room as bay
-from provider import MODELS, ROOT
 
 GAMES = {"mafia": council, "mystery": mystery, "tycoon": bay, "junqi": junqi, "sanguo": sanguo}
 TTL = 24 * 3600
@@ -42,10 +42,7 @@ def game_options():
 
 
 def path():
-    main = os.environ.get("ORBIT_DB")
-    if main == ":memory:":
-        return main
-    return (Path(main).parent if main else ROOT / "runs") / "rooms.sqlite3"
+    return database_path("rooms", "rooms.sqlite3")
 
 
 def _name(body):
@@ -416,6 +413,8 @@ class Rooms:
         self.meter = meter
         self.pace = pace
         self.workers = set()
+        self._threads = set()
+        self._closing = False
         self._polls = {}
         self._poll_revision = None
         self.discussing = {}
@@ -522,6 +521,30 @@ class Rooms:
                 replays.prune(self.db)
         self._wake(room)
 
+    def _spawn(self, target, *args):
+        """Called under the room lock. Keep SQLite open until the last reply."""
+        if self._closing:
+            return
+
+        def run():
+            try:
+                target(*args)
+            finally:
+                with self.lock:
+                    self._threads.discard(threading.current_thread())
+
+        thread = threading.Thread(target=run, daemon=True)
+        self._threads.add(thread)
+        thread.start()
+
+    def close(self):
+        with self.lock:
+            self._closing = True
+            pending = list(self._threads)
+        for thread in pending:
+            thread.join()
+        self.db.close()
+
     def _wake(self, room):
         rid = room["id"]
         if (
@@ -530,7 +553,7 @@ class Rooms:
             and (room.get("junqi_reaction") or room.get("listen_until") or any(t[0] not in room["members"] for t in _tasks(room).values()))
         ):
             self.workers.add(rid)
-            threading.Thread(target=self._run, args=(rid,), daemon=True).start()
+            self._spawn(self._run, rid)
 
     def _bot(self, room, task, models, **options):
         model = models[task[0]]
@@ -645,7 +668,7 @@ class Rooms:
                     messages.append(record)
             elif selected:
                 self.discussing[mid] = selected
-                threading.Thread(target=self._reply, args=(room, selected, messages), daemon=True).start()
+                self._spawn(self._reply, room, selected, messages)
         pending = self.discussing.get(mid, [])
         return {"messages": messages, "pending": pending[0] if pending else None,
                 "pending_seats": pending, "remaining": max(0, debrief.MAX_REPLIES - used)}
@@ -805,6 +828,9 @@ class Rooms:
         try:
             while True:
                 with self.lock:
+                    if self._closing:
+                        self.workers.discard(rid)
+                        return
                     room = self._load(rid)
                     jobs = _tasks(room) if room and not room["paused"] else {}
                     job = next(

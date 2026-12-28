@@ -6,7 +6,7 @@ import sqlite3
 import unittest
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
 from games.junqi import ai, engine, memory, orders, replays, room, table, tools
 from games.junqi.dialogue import dialogue
@@ -34,10 +34,10 @@ def listen(state, seat, *lines):
 class Exchange(unittest.TestCase):
     def setUp(self):
         self.enterContext(
-            patch("connections.settings", return_value=connections.options())
+            patch("aiarena.models.connections.settings", return_value=connections.options())
         )
-        self.enterContext(patch("connections.token_for", return_value=""))
-        self.chat = self.enterContext(patch("connections.chat"))
+        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
+        self.chat = self.enterContext(patch("aiarena.models.connections.chat"))
 
     def test_gate_reaction_hears_the_intruder_not_the_old_chat(self):
         st = scenario({110: "A工兵", 111: "D地雷"})
@@ -782,7 +782,7 @@ class Exchange(unittest.TestCase):
             ("on", "low", "on"),
         ]:
             with patch(
-                "connections.settings",
+                "aiarena.models.connections.settings",
                 return_value={"mode": mode, "effort": effort, "budget": 8192},
             ):
                 ai.decide_turn(st, cfg)

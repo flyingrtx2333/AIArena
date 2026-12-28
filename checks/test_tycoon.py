@@ -197,9 +197,9 @@ class Economy(unittest.TestCase):
 
 
 class Decisions(unittest.TestCase):
-    @patch("connections.settings", return_value={"budget": 4096, "mode": "auto"})
-    @patch("connections.token_for", return_value="")
-    @patch("connections.chat")
+    @patch("aiarena.models.connections.settings", return_value={"budget": 4096, "mode": "auto"})
+    @patch("aiarena.models.connections.token_for", return_value="")
+    @patch("aiarena.models.connections.chat")
     def test_only_active_seat_calls_and_metered_fallback(self, chat, token, settings):
         st = g.create(1, "ABCD")
         config = {"models": {"B": "test|model"}}

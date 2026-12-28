@@ -5,9 +5,9 @@ from pathlib import Path
 from unittest.mock import Mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import brain
-import strategy
-import world
+from games.starorbit.ai import brain
+from games.starorbit.ai import strategy
+from games.starorbit.simulation import world
 from checks.test_first_contact import introduce
 
 
@@ -74,7 +74,7 @@ class Plans(unittest.TestCase):
     def test_no_automatic_downgrade(self):
         from unittest.mock import patch
 
-        import provider
+        from games.starorbit.ai import inference as provider
 
         client = provider.Inference()
         client.phase = "action"
@@ -85,10 +85,10 @@ class Plans(unittest.TestCase):
         for mode in ("auto", "on"):
             with (
                 patch(
-                    "connections.settings",
+                    "aiarena.models.connections.settings",
                     return_value={"budget": 2048, "mode": mode, "effort": "high"},
                 ),
-                patch("provider.remote", return_value={"text": "待"}) as call,
+                patch("games.starorbit.ai.inference.remote", return_value={"text": "待"}) as call,
             ):
                 client.batch({"A": "待"}, {"A": key}, 64, {})
                 self.assertEqual(call.call_args.args[3]["mode"], mode)

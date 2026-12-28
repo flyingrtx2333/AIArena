@@ -12,16 +12,19 @@ class Economy(unittest.TestCase):
         script = r"""
 import json,threading,time
 from unittest.mock import patch
-import server as s
-import archive,connections
+from aiarena.models import connections
+from aiarena.models.catalog import MODELS
+from games.starorbit.runner import create_manager
+s = create_manager()
+archive = s.archive
 
 name="dashscope:deepseek-v4.1-flash-1017"
 key="flyingrtx|"+name
-s.MODELS[key]=name
+MODELS[key]=name
 connections.profiles["flyingrtx"]={"token":"fake-secret-123","models":[name],"options":{name:{"budget":16384}}}
 config={"models":{c:key for c in "ABC"},"style":"eco","limit":72,"credit":0}
 from checks.test_first_contact import introduce
-from world import start
+from games.starorbit.simulation.world import start
 mid=archive.create(123,config,initial=introduce(start(123,config), "AB"))
 archive.select(mid)
 def step():
@@ -51,8 +54,8 @@ def reply(p,token,body,publish=None):
                 {"id":"c4","type":"function","function":{"name":"propose_alliance","arguments":json.dumps({"target":"B"})}},
             ])
     return {"choices":[{"finish_reason":"tool_calls","message":{"content":"","tool_calls":calls}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}
-with patch("connections.call",side_effect=reply) as api:
-    threading.Thread(target=s.loop,daemon=True).start()
+with patch("aiarena.models.connections.call",side_effect=reply) as api:
+    s.start()
     step()
     assert api.call_count==4 and not s.status["error"],s.status
     state=archive.frame(mid,1)["state"]
@@ -72,7 +75,7 @@ with patch("connections.call",side_effect=reply) as api:
     # Switching an empire's model while paused updates config and versions and clears errors.
     alt_name="dashscope:qwen3-max"
     alt_key="bailian|"+alt_name
-    s.MODELS[alt_key]=alt_name
+    MODELS[alt_key]=alt_name
     s.status["error"]="previous failure"
     with s.lock:
         s.control({"action":"seat_model","id":mid,"seat":"A","model":alt_key})

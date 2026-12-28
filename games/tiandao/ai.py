@@ -4,7 +4,7 @@ import random
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-import connections
+from aiarena.models import connections
 from games.router_pricing import metering
 from games.tiandao import engine as g
 

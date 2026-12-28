@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-import connections
+from aiarena.models import connections
 from games.junqi import (
     analysis,
     memory,

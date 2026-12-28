@@ -4,12 +4,21 @@ import json
 import re
 from collections import Counter
 
-import campaign
-import frontier
-import incidents
-import strategy
-from world import VICTORY, contact_brief, diplomatic_peers, federation_rules
-from world import TREATIES, alliance, alliance_brief, fleet, order_limit, owned, stardate
+from games.starorbit.ai import strategy
+from games.starorbit.simulation import campaign, frontier, incidents
+from games.starorbit.simulation.world import (
+    TREATIES,
+    VICTORY,
+    alliance,
+    alliance_brief,
+    contact_brief,
+    diplomatic_peers,
+    federation_rules,
+    fleet,
+    order_limit,
+    owned,
+    stardate,
+)
 
 QUERY_TOOLS = {"inspect_star", "find_route", "preview_orders"}
 MAX_QUERY_ROUNDS = 2

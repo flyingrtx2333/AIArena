@@ -197,9 +197,9 @@ class Deployment(unittest.TestCase):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
             with (
                 self.subTest(mode=mode, effort=effort),
-                patch("connections.settings", return_value=opts),
-                patch("connections.token_for", return_value=""),
-                patch("connections.call", return_value=answer) as send,
+                patch("aiarena.models.connections.settings", return_value=opts),
+                patch("aiarena.models.connections.token_for", return_value=""),
+                patch("aiarena.models.connections.call", return_value=answer) as send,
             ):
                 models = dict.fromkeys(g.SEATS, "local")
                 models["C"] = model
@@ -233,9 +233,9 @@ class Deployment(unittest.TestCase):
         fixed = {"choices": [{"finish_reason": "stop", "message": {"content": "2"}}]}
         failures = []
         with (
-            patch("connections.settings", return_value=ai.connections.options()),
-            patch("connections.token_for", return_value=""),
-            patch("connections.call", side_effect=[exhausted, fixed]) as send,
+            patch("aiarena.models.connections.settings", return_value=ai.connections.options()),
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.call", side_effect=[exhausted, fixed]) as send,
         ):
             rows = deployment.decide(
                 state, {"models": models}, on_retry=lambda s, r: failures.append(r) or True
@@ -291,9 +291,9 @@ class Deployment(unittest.TestCase):
 
         st = g.create(0, deploying=True)
         with (
-            patch("connections.settings", return_value=settings),
-            patch("connections.token_for", return_value=""),
-            patch("connections.call", side_effect=send) as call,
+            patch("aiarena.models.connections.settings", return_value=settings),
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.call", side_effect=send) as call,
         ):
             rows = deployment.decide(
                 st, {"models": models},
@@ -328,7 +328,7 @@ class Deployment(unittest.TestCase):
                     "model": models[s], "thought": "", "seconds": 1, "response": text,
                     "failed": ("ValueError" if text else "EmptyReply") + " · 布阵未完成",
                 })
-        with patch("connections.settings", return_value={"mode": "auto"}):
+        with patch("aiarena.models.connections.settings", return_value={"mode": "auto"}):
             info = manager.status_payload()["deployment"]
         self.assertEqual(info, {"ready": list("ABC"), "failed": ["D"]})
         self.assertNotIn("pending", manager.frame(mid, 0)["state"])
@@ -443,9 +443,9 @@ class Dialogue(unittest.TestCase):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
             with (
                 self.subTest(mode=mode, effort=effort),
-                patch("connections.settings", return_value=opts),
-                patch("connections.token_for", return_value=""),
-                patch("connections.call", return_value={
+                patch("aiarena.models.connections.settings", return_value=opts),
+                patch("aiarena.models.connections.token_for", return_value=""),
+                patch("aiarena.models.connections.call", return_value={
                     "choices": [{"finish_reason": "stop", "message": {"content": '{"move":1}'}}]
                 }) as send,
             ):

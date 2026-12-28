@@ -7,7 +7,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import connections
+from aiarena.models import connections
 from games import expressions, prompt_guard
 from games.router_pricing import metering
 from games.mafia import debrief, dialogue, engine, exchange, identity, knowledge, player, protocol, recovery

@@ -33,7 +33,7 @@ class RecoveryTest(unittest.TestCase):
         reject(st,"A")
         restored = json.loads(json.dumps(st))
         answers = {"B":{"target":"D","reason":"SEALED"}}
-        with patch("connections.token_for",return_value=""), patch("connections.call") as send:
+        with patch("aiarena.models.connections.token_for",return_value=""), patch("aiarena.models.connections.call") as send:
             send.return_value = {"choices":[{"finish_reason":"stop","message":{
                 "content":'{"target":"B","mind":{"plan":"NEXT"}}'}}]}
             [(k, move, row)] = room.batch(restored,jobs,models,available,room.bot,current=lambda:True)

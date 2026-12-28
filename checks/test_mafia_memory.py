@@ -48,8 +48,8 @@ class MemoryTests(unittest.TestCase):
         self.say(4, "D", "E，第一天你怎么说的？")
         self.assertIn("谁第一个着急", self.prompt("E"))
         self.assertNotIn("谁第一个着急", self.prompt("F"))
-        with patch("connections.token_for", return_value=""), patch(
-            "connections.chat", return_value=('{"speech":"我记得。","suspect":""}', {})
+        with patch("aiarena.models.connections.token_for", return_value=""), patch(
+            "aiarena.models.connections.chat", return_value=('{"speech":"我记得。","suspect":""}', {})
         ) as call:
             move, _ = room.bot(self.state, ("E", "day_speech", {}), {"E": "openai|test"})
         call.assert_called_once()

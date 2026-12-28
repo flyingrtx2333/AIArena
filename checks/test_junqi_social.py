@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-import connections
+from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
 from games.junqi import ai, analysis, memory, room, social, tools
 from games.junqi import engine as g

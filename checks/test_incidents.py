@@ -4,15 +4,15 @@ import json
 import unittest
 from copy import deepcopy
 
-import agent
-import brain
-import cabinet
-import engine
-import incidents
-import skirmish
-import strategy
-import tactical
-import world
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.simulation import engine
+from games.starorbit.simulation import incidents
+from games.starorbit.tools import skirmish
+from games.starorbit.ai import strategy
+from games.starorbit.simulation import tactical
+from games.starorbit.simulation import world
 
 
 def game(seed=17):

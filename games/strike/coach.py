@@ -3,7 +3,7 @@
 import json
 import re
 
-import connections
+from aiarena.models import connections
 
 STYLES = ("nova", "rush", "fang", "veil", "arc", "frost")
 TACTICS = ("balanced", "press", "zone", "counter")

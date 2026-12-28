@@ -4,15 +4,15 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-import agent
-import brain
-import cabinet
-import campaign
-import engine
-import operations
-import provider
-import strategy
-from world import fleet, new_ship, observe, start
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.ai import cabinet
+from games.starorbit.simulation import campaign
+from games.starorbit.simulation import engine
+from games.starorbit.ai import operations
+from games.starorbit.ai import inference as provider
+from games.starorbit.ai import strategy
+from games.starorbit.simulation.world import fleet, new_ship, observe, start
 
 
 class Plans(unittest.TestCase):
@@ -219,7 +219,7 @@ class Plans(unittest.TestCase):
         saved["command"]["B"]["text"] = "信 A 当日尚未送达"
         full = {"A": {"text": "计划 控制晶脉\n进 1 5 2 集火\n信 B 会合", "input": 90, "output": 20}}
         phases = []
-        with patch("provider.Inference.batch", return_value=full) as batch:
+        with patch("games.starorbit.ai.inference.Inference.batch", return_value=full) as batch:
             ai = provider.Inference()
             after, trace = brain.turn(s, self.cfg, ai, phases.append, saved=saved)
             batch.assert_called_once()
@@ -492,9 +492,9 @@ class Plans(unittest.TestCase):
         prompt = cabinet.dispatch(self.s, "A")
         key = self.cfg["models"]["A"]
         with (
-            patch("connections.token_for", return_value=""),
+            patch("aiarena.models.connections.token_for", return_value=""),
             patch(
-                "connections.chat",
+                "aiarena.models.connections.chat",
                 return_value=(
                     "选1\n说明 保卫补给线",
                     {"prompt_tokens": 252, "completion_tokens": 11},

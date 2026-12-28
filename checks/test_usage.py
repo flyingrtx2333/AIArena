@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class Calls(unittest.TestCase):
     def test_orbit_metering_and_resume_ignore_historical_partial_decisions(self):
         code = """
-import archive, threading
+import threading
+from games.starorbit.archive import Archive
+archive = Archive()
 from games import usage_audit
 key="openai|test"
 config={"models":dict.fromkeys("AB", key)}
@@ -37,11 +39,13 @@ assert [r[page["fields"].index("reasoning")] for r in page["rows"]] == [0,30]
 
     def test_calls(self):
         code = """
-import archive,threading
+import threading
+from games.starorbit.archive import Archive
+archive = Archive()
 log_lock=threading.Lock()
 from unittest.mock import patch
-from provider import Inference
-from world import start
+from games.starorbit.ai.inference import Inference
+from games.starorbit.simulation.world import start
 config={"models":{"A":"API","B":"API"}}
 mid=archive.create(123,config)
 s=start(123,config)
@@ -53,7 +57,7 @@ def record(c,model,result,error):
     with log_lock,archive.db:
         archive.record(mid,2,c,'talk',model,result,error)
 ai.log=record
-with patch("provider.remote",side_effect=[reply,ValueError("do not save this")]):
+with patch("games.starorbit.ai.inference.remote",side_effect=[reply,ValueError("do not save this")]):
     try:
         ai.batch({"A":"one","B":"two"},config["models"],64,{})
     except ValueError:
@@ -70,8 +74,8 @@ with archive.db:
             env = {**os.environ, "ORBIT_PROFILES": d + "/empty", "ORBIT_DB": d + "/db"}
             for script in (
                 code,
-                "import archive; assert len(archive.calls(1))==5",
-                "import archive; assert len(archive.calls(1))==5",
+                "from games.starorbit.archive import Archive; assert len(Archive().calls(1))==5",
+                "from games.starorbit.archive import Archive; assert len(Archive().calls(1))==5",
             ):
                 subprocess.run(
                     [sys.executable, "-c", script], cwd=ROOT, env=env, check=True

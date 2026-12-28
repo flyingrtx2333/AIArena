@@ -5,16 +5,16 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-import agent
-import brain
-import campaign
-import connections
-import grammar
-import provider
-import strategy
-from engine import resolve, visible
+from games.starorbit.ai import agent
+from games.starorbit.ai import brain
+from games.starorbit.simulation import campaign
+from aiarena.models import connections
+from games.starorbit.ai import grammar
+from games.starorbit.ai import inference as provider
+from games.starorbit.ai import strategy
+from games.starorbit.simulation.engine import resolve, visible
 from checks.test_first_contact import introduce
-from world import fleet, order_limit, start
+from games.starorbit.simulation.world import fleet, order_limit, start
 
 
 class CampaignTests(unittest.TestCase):
