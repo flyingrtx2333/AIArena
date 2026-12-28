@@ -139,10 +139,60 @@ def rebound_risk(st, seat, move, aim):
     )
 
 
+def _covers_drive(start, others, speed, pts):
+    """A sufficient bound, including staying still, without ranking moves.
+
+    At tick i the hull centre cannot have moved farther than i drive steps.
+    Keep the review if another hull could intercept the round, or if a new
+    shot could reach another tank first. Never infer this from 360 angles
+    alone: those exclude holding and ignore interceptions.
+    """
+    for i, (x, y, _) in enumerate(pts[1:], 1):
+        reach = MOVE_DIST * i / STEPS
+        if reach >= HIT_R:
+            break
+        for t in others:
+            other = t["x"], t["y"]
+            if (math.dist(other, (x, y)) <= HIT_R + reach
+                    or math.dist(other, start) <= HIT_R + reach + speed * i / STEPS):
+                return None
+        if math.dist(start, (x, y)) + reach < HIT_R - 1e-9:
+            return i
+    return None
+
+
+def forced_enemy_hit(st, seat, *, shell_id=None, after=None):
+    """Check this frame or the end of one submitted drive if play continues.
+
+    A stationary opponent may die in the preview but move in the actual
+    frame, so extrapolate public tracks independently of that early win.
+    """
+    if after is not None and st["turn"] + 1 >= st["max_turns"]:
+        return None
+    me = st["tanks"][seat]
+    start = me["x"], me["y"]
+    others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
+    offset = 0
+    if after is not None:
+        offset = STEPS
+        start = escape.path(start, after["move"], obstacles(st["walls"], TANK_R), others)[-1]
+    wall = obstacles(st["walls"], SHELL_R)
+    speed = shell_speed(st, ahead=int(after is not None))
+    for b in st["shells"]:
+        if b["owner"] == seat or (shell_id is not None and b["id"] != shell_id):
+            continue
+        pts = track(b, wall, offset + STEPS, st.get("max_bounces"))[offset:]
+        tick = _covers_drive(start, others, speed, pts)
+        if tick:
+            return b["id"], tick
+    return None
+
+
 def observe(st, seat):
     """Coarse reachable disc first, then test actual wall slides for this turn."""
     me = st["tanks"][seat]
     start = me["x"], me["y"]
+    others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
     blocked = obstacles(st["walls"], SHELL_R)
     now, later, threats = [], [], []
     distant_own = distant_enemy = 0
@@ -182,6 +232,8 @@ def observe(st, seat):
         gap, tick, x, y = min(p for p in eligible if p[1] <= STEPS)
         hit = next((i for d, i, *_ in eligible if i <= STEPS and d < HIT_R), None)
         hold = f"原地{hit}/{STEPS}步中弹" if hit else "原地不相交"
+        if hit and not own and _covers_drive(start, others, shell_speed(st), pts):
+            hold += "，本回合所有走位均与此弹相交"
         crossing = "己弹回飞" if own else "敌弹来向"
         dx, dy = pts[reach - 1][0] - start[0], pts[reach - 1][1] - start[1]
         bearing = round(math.degrees(math.atan2(dy, dx))) % 360
@@ -191,7 +243,6 @@ def observe(st, seat):
                 f"{label} {crossing}{bearing}° {hold}，{tick}步最近({x:.2f},{y:.2f})距{gap:.2f}",
             )
         )
-    others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
     return Scan(
         tuple(line for _, line in sorted(now)),
         tuple(line for _, line in sorted(later)),

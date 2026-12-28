@@ -238,6 +238,13 @@ class TankToolTests(unittest.TestCase):
         shell = {"id": 1, "owner": "B", "x": t["x"] + .5, "y": t["y"], "bounces": 0, "vx": -2, "vy": 0}
         self.state["shells"] = [shell]
         answer = reply(call('{"move":37,"aim":91,"fire":true,"expression":"sweat","intensity":0.65}'))
+        # A direct close hit covers even a full sideways drive. Keep the face
+        # and the submitted order without asking the model to repeat itself.
+        result = self.decide(answer)
+        self.assertEqual(len(self.requests), 1)
+        self.assertIn("所有走位均与此弹相交", self.requests[0].kwargs["messages"][1]["content"])
+        self.assertEqual(result["action"], dict(self.action, expression="sweat", intensity=.65))
+        shell["y"] += .1  # Still close, but a lateral escape is now possible.
         result = self.decide(answer, answer)
         self.assertIn("敌弹预警", self.requests[1].kwargs["messages"][-1]["content"])
         fields = self.requests[0].kwargs["tools"][0]["function"]["parameters"]["properties"]

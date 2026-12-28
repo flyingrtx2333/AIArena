@@ -42,6 +42,21 @@ def match_30_before_rebound():
     )
 
 
+def match_31_before_turn_19():
+    return replay(
+        [
+            (None, 29, 180, 209), (32, 32, None, 212), (None, 27, 270, None),
+            (90, 21, 210, 206), (200, 19, 90, 200), (None, 23, None, 203),
+            (None, 23, 0, 203), (45, 21, 45, 201), (150, 23, 135, 201),
+            (None, 328, 170, 202), (250, 40, 120, 180), (30, 30, 270, 240),
+            (None, 22, 45, 207), (240, 28, 250, 208), (None, 27, 260, None),
+            (None, 22, 270, None), (None, 15, 180, 197), (None, 18, None, 198),
+        ],
+        seed=442194,
+        legacy=False,
+    )
+
+
 def action(move, aim):
     return tactics.direct_action({"move": move, "aim": aim, "fire": True})
 
@@ -210,6 +225,75 @@ class TankRadarTests(unittest.TestCase):
         st["max_bounces"] = 0
         self.assertEqual(radar.return_moves(st, "A", 9), (frozenset(), False))
         self.assertFalse(ricochet.action_warning(st, "A", action(-1, 9)))
+
+    def test_match_31_warn_before_the_last_chance_even_if_static_preview_ends(self):
+        st = match_31_before_turn_19()
+        original = deepcopy(st)
+        risky = action(347, 18)
+        preview, _ = ricochet.step(st, {"A": risky, "B": {"fire": False}})
+        self.assertEqual(preview["winner"], "A")
+        # No B order is available to the player or to the prediction.
+        answers = [('{"move":347,"aim":18,"fire":true}', {}),
+                   ('{"move":355,"aim":18,"fire":true}', {})]
+        with patch.object(connections, "chat", side_effect=answers) as chat:
+            result = ai._decide_seat(st, "A", "demo|test")
+        self.assertEqual(chat.call_count, 2)
+        note = chat.call_args.kwargs["messages"][-1]["content"]
+        for fact in ("下回合敌弹预警", "对局继续", "33号敌弹未被拦截", "第5步以内"):
+            self.assertIn(fact, note)
+        self.assertEqual(result["action"], action(355, 18))
+        revised, _ = ricochet.step(st, {"A": result["action"], "B": action(120, 198)})
+        self.assertLess(len(radar.observe(revised, "A").danger), 360)
+        self.assertEqual(st, original)
+        st["max_turns"] = st["turn"] + 1
+        self.assertFalse(ricochet.action_warning(st, "A", risky))
+
+    def test_match_31_unavoidable_hit_still_takes_the_models_first_order(self):
+        st, _ = ricochet.step(match_31_before_turn_19(),
+                              {"A": action(347, 18), "B": action(120, 198)})
+        self.assertEqual(radar.forced_enemy_hit(st, "A"), (33, 5))
+        for move in range(-1, 360):
+            drive = tactics.direct_action(dict(move=move, aim=29, fire=False))
+            _, hits = ricochet.step(st, {"A": drive, "B": dict(move=300, fire=False)})
+            self.assertEqual((hits[0]["seat"], hits[0]["shell_id"]), ("A", 33))
+            self.assertLessEqual(hits[0]["tick"], 5)
+        first = '{"move":105,"aim":29,"fire":true}'
+        with patch.object(connections, "chat", return_value=(first, {})) as chat:
+            result = ai._decide_seat(st, "A", "demo|test")
+        chat.assert_called_once()
+        self.assertEqual(result["action"], action(105, 29))
+        self.assertFalse(json.loads(result["response"])["adjusted"])
+
+    def test_keep_review_for_interception_counterfire_and_returning_own_round(self):
+        st = before(1)
+        st.update(walls=[], serial=1)
+        st["shells"] = [dict(id=1, owner="B", x=2, y=1.5, vx=-2, vy=0, bounces=1)]
+        self.assertEqual(radar.forced_enemy_hit(st, "A"), (1, 17))
+        for x in (2.03, .75):
+            st["tanks"]["B"]["x"] = x
+            st["tanks"]["B"]["y"] = 1.5
+            self.assertIsNone(radar.forced_enemy_hit(st, "A"))
+        st["tanks"]["B"]["x"] = 9
+        st["shells"][0]["owner"] = "A"
+        self.assertIsNone(radar.forced_enemy_hit(st, "A"))
+        self.assertIn("自伤预警", ricochet.action_warning(st, "A", action(-1, 0)))
+
+    def test_airborne_budget_is_public_even_without_an_immediate_threat(self):
+        st = before(2)
+        self.assertTrue(st["shells"])
+        raw = '{"move":-1,"aim":0,"fire":false}'
+        for seat, model in (("A", "demo|glm"), ("B", "demo|kimi")):
+            self.assertFalse(radar.observe(st, seat).urgent)
+            for mode, saved, expected in (("auto", 4096, 2048), ("auto", 700, 700),
+                                          ("off", 4096, 1024), ("on", 4096, 4096)):
+                opts = dict(mode=mode, budget=saved, effort="low")
+                with patch.object(connections, "settings", return_value=opts), patch.object(
+                    connections, "chat", return_value=(raw, {})
+                ) as chat:
+                    ai._decide_seat(st, seat, model)
+                chat.assert_called_once()
+                self.assertEqual(chat.call_args.args[4], expected)
+                self.assertEqual(chat.call_args.args[5], dict(opts, budget=expected))
 
     def test_two_reviews_and_one_technical_retry_have_independent_limits(self):
         st = match_30_before_rebound()

@@ -340,7 +340,7 @@ def _review_order(state, seat, act, previous, reviews):
             move, aim = previous
             shot = "停火" if aim is None else f"aim={aim}°开火"
             prior = f"上次已预警move={-1 if move is None else move}、{shot}。"
-        warning = f"最后一次复核。{prior}改招后预计会中弹。{warning}"
+        warning = f"最后一次复核。{prior}{warning}"
     return warning, proposal
 
 
@@ -436,7 +436,11 @@ def _decide_seat(
             messages[1]["content"] += f"\n【对局程序】{warning}上次回复{reason}，直接提交动作即可。"
         limit = saved["budget"]
         if saved["mode"] != "on":
-            extra = saved["mode"] == "auto" and (truncated or interruption or (scan and scan.urgent))
+            # Airborne shells are public to every seat. A round can need
+            # two-turn planning even when this particular tank is safe now.
+            extra = saved["mode"] == "auto" and (
+                truncated or interruption or (arcade and state["shells"])
+            )
             limit = min(limit, 2048 if extra else 1024)
         preference = dict(preference, budget=limit)
         if technical_retry and publish:
