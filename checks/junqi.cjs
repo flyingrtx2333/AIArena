@@ -66,7 +66,8 @@ def fake_call(provider, token, payload, publish):
             yield b"data: " + json.dumps({"choices":[{"delta":{"content":f"{i+1}|{plans[i]}"},"finish_reason":"stop"}]}).encode()
             return
         if "speech" in payload["messages"][0]["content"]:
-            assert "刚刚" in payload["messages"][-1]["content"]
+            reaction = json.loads(payload["messages"][-1]["content"])
+            assert "本步结果" in reaction or "刚刚" in reaction
             assert model.startswith(("deepseek", "gpt"))
             # Both parties to the first trade are invited. One stays silent.
             command = (dict(expression="sweat", intensity=0.76, speech="C，给条活路呗！")

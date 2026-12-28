@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
-from games.junqi import ai, memory, room, social
+from games.junqi import ai, chat, memory, room, social
 from games.junqi import engine as g
 from games.junqi.runner import JunqiManager
 from games.junqi.tactics import Position
@@ -58,6 +58,90 @@ class Reactions(unittest.TestCase):
         )
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.chat = self.enterContext(patch.object(connections, "chat"))
+
+    def test_unanswered_mention_survives_noise_and_gets_one_quiet_move_reply(self):
+        st = scenario({})
+        st["turn"] = 10
+        chat.append(st, {"seat": "D", "to": "C", "quip": "黑子说话"})
+        for _ in range(7):
+            chat.append(st, {"seat": "B", "to": "A", "quip": "别替我答"})
+        for text in ("看戏", "有瓜", "来了", "坐等"):
+            chat.append(st, {"seat": "B", "quip": text})
+        st, _ = g.step(st, {"A": (0, 6)})
+        models = {**LINEUP, "A": "玩家", "D": "玩家"}
+        data, parent, _ = social.context(st, "C", models, [], g.NAMES)
+        self.assertEqual(parent["id"], "t1")
+        self.assertEqual(data["刚才点名对你说"], ["东", "黑子说话"])
+        self.assertEqual(data["最近桌聊"], [["西", "来了"], ["西", "坐等"]])
+        self.assertNotIn("别替我答", str(data))
+        self.assertFalse({"当面说给你", "口气", "接话", "此刻"} & data.keys())
+        self.chat.return_value = reply(speech="你先别跑。", to="")
+        scene, costs = social.perform(st, models)
+        self.assertEqual([s for s, _ in costs], ["C"])
+        self.assertEqual(
+            scene["lines"],
+            [{"seat": "C", "turn": 11, "to": "D", "reply_to": 10, "quip": "你先别跑"}],
+        )
+        memory.attach_scene(st, st["log"][0], models, scene)
+        self.assertIsNone(social.context(st, "C", models, [], g.NAMES)[1])
+        self.assertFalse(social.candidates(st, models)[0])
+
+    def test_mention_window_and_same_turn_reply_order(self):
+        st, _ = g.step(scenario({}), {"A": (0, 6)})
+        memory.settle(st, "A", None, {"quip": "谁怕谁", "to": "B"})
+        chat.append(st, {"seat": "B", "to": "A", "quip": "还嘴硬吗"})
+        for age in (2, 3):
+            later = dict(st, turn=1 + age, log=[dict(st["log"][0], turn=1 + age)])
+            data, parent, _ = social.context(later, "A", LINEUP, [], g.NAMES)
+            self.assertEqual(bool(parent), age == 2)
+            self.assertIn("还嘴硬吗", str(data))
+        chat.append(
+            st,
+            {"seat": "A", "to": "B", "quote": "t1", "quip": "", "expression": "wink"},
+        )
+        self.assertIsNone(social.context(st, "A", LINEUP, [], g.NAMES)[1])
+        self.assertFalse(social.candidates(st, LINEUP)[0])
+
+    def test_face_only_response_does_not_trigger_another_paid_reply(self):
+        st = scenario({})
+        chat.append(st, {"seat": "B", "to": "C", "quip": "你又躲啦"})
+        st, _ = g.step(st, {"A": (0, 6)})
+        self.chat.return_value = reply(expression="wink")
+        scene, _ = social.perform(st, LINEUP)
+        memory.attach_scene(st, st["log"][0], LINEUP, scene)
+        st, _ = g.step(st, {"B": (30, 36)})
+        self.assertIsNone(social.context(st, "C", LINEUP, [], g.NAMES)[1])
+        self.assertFalse(social.perform(st, LINEUP)[1])
+        self.chat.assert_called_once()
+
+    def test_two_recent_lines_cool_ordinary_combat_but_not_flags_or_mentions(self):
+        for pieces, move, expected in (
+            ({1: "B排长"}, (0, 1), []),
+            ({51: "A连长"}, (51, 56), ["A", "B"]),
+            ({0: "A司令", 1: "B司令"}, (0, 1), ["A", "B"]),
+        ):
+            st = scenario(pieces)
+            st["turn"] = 4
+            st["_journal"] = [[1, "C", 60, 61, "", "行军", "来了", None]]
+            chat.append(st, {"seat": "A", "quip": "别急"})
+            after, _ = g.step(st, {"A": move})
+            self.assertEqual(social.candidates(after, LINEUP)[0], expected)
+            if not expected:
+                chat.append(st, {"seat": "B", "to": "C", "quip": "看啥呢"})
+                after, _ = g.step(st, {"A": move})
+                self.assertEqual(social.candidates(after, LINEUP)[0], ["C"])
+
+    def test_cliches_keep_the_face_and_openings_need_no_comma(self):
+        for start in ("这手", "这回", "这下", "这波", "这把", "算我"):
+            self.assertTrue(social.stale(start + "没看懂", [], [start + "又来了"]))
+        for text in ("先记你一笔", "扳回来了", "算我打脸", "吃得我都服了", "该我得意"):
+            self.assertTrue(social.stale(text, []))
+        st, _ = g.step(scenario({1: "B排长"}), {"A": (0, 1)})
+        self.chat.return_value = reply(speech="先记你一笔。", expression="wink")
+        scene, _ = social.perform(st, {**LINEUP, "B": "玩家"})
+        self.assertEqual(
+            scene["lines"], [{"seat": "A", "turn": 1, "expression": "wink"}]
+        )
 
     def test_chat_has_its_own_low_limits(self):
         self.chat.return_value = reply(speech="", expression="neutral")
@@ -145,10 +229,10 @@ class Reactions(unittest.TestCase):
         st["_journal"] = [[1, "A", 2, 31, "B", "失利"], [2, "B", 31, 34, "", "行军"]]
         st["turn"] = 2
         st, _ = g.step(st, {"A": [0, 34]})
-        for s, fact in (("A", "你赢了"), ("B", "你输了")):
+        for s, fact in (("A", "你吃掉了西"), ("B", "南吃掉了你")):
             data, _, _ = social.context(st, s, LINEUP, [], g.NAMES)
             self.assertIn("这颗被反吃", data["旧账"])
-            self.assertIn(fact, data["你这一步的实际结果，以此为准"])
+            self.assertEqual(data["本步结果"], fact)
         self.assertIsNone(social.previous_capture(st["_journal"], "B", 34, "A"))
 
     def test_expired_impression_and_uninvolved_seat_do_not_direct_the_reply(self):
@@ -218,7 +302,7 @@ class Reactions(unittest.TestCase):
         st["active"] = "A"
         st, _ = g.step(st, {"A": [22, 21]})
         data, _, _ = social.context(st, "A", LINEUP, [], g.NAMES)
-        self.assertIn("亲手", data["你刚经历"])
+        self.assertIn("亲手", data["转折"])
         self.assertIn("差点就吃了", str(data))
         theirs, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
         self.assertNotIn("差点就吃了", str(theirs))

@@ -45,7 +45,7 @@ class Conversation(unittest.TestCase):
             [-1, "B", 5, 6, "C", "失利"],
         ]
         data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
-        self.assertIn("你没动也没损失", data["你这一步的实际结果，以此为准"])
+        self.assertEqual(data["本步结果"], "南撞你送了")
         self.assertNotIn("近几轮你损失了几枚", data)
 
     def test_missing_the_flag_overrides_ordinary_win_or_loss(self):
@@ -53,7 +53,7 @@ class Conversation(unittest.TestCase):
         st, _ = g.step(st, {"A": (51, 56)})
         for side, note in (("A", "扑空"), ("B", "保住")):
             context, _, _ = social.context(st, side, LINEUP, [], g.NAMES)
-            self.assertIn(note, context["你这一步的实际结果，以此为准"])
+            self.assertIn(note, context["本步结果"])
             self.assertNotIn("你赢了这次", str(context))
 
     def test_first_speaker_can_redirect_reply_to_teammate(self):
@@ -66,7 +66,7 @@ class Conversation(unittest.TestCase):
             scene, costs = social.perform(st, LINEUP)
         self.assertEqual([s for s, _ in costs], ["A", "C"])
         self.assertEqual(scene["lines"][1]["reply_to"], 1)
-        self.assertEqual(request.call_args.args[1]["刚才桌上"][-1], "你那边咋样了")
+        self.assertEqual(request.call_args.args[1]["刚才点名对你说"][-1], "你那边咋样了")
 
     def test_partner_first_response_survives_journal_and_replay(self):
         st, _ = g.step(scenario({1: "B旅长"}), {"A": (0, 1)})
@@ -102,7 +102,7 @@ class Conversation(unittest.TestCase):
         self.assertEqual(data["没死的这颗"]["你自己在它身上折了几颗"], 2)
         self.assertNotIn("师长", str(data))
         other, _, _ = social.context(st, "D", LINEUP, [], g.NAMES)
-        self.assertIn("白掉一颗", other["你旁观了队友这次交手"])
+        self.assertEqual(other["本步结果"], "南吃掉了西")
         self.assertNotIn("没死的这颗", other)
         self.assertTrue(social.stale("手确实挺快。", [], ["行，手是真快。"]))
 

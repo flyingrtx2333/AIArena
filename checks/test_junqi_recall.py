@@ -23,6 +23,30 @@ def prompt(st, question, seat="C"):
 
 
 class Recall(unittest.TestCase):
+    def test_direct_reply_trims_only_a_single_sentence_and_keeps_the_quote(self):
+        st = g.create(0)
+        question = message(st, "你倒是说话呀。")
+        for raw, expected in (
+            ("我在憋大招。", "我在憋大招"),
+            ("你猜。再猜。", "你猜。再猜。"),
+            ("真急了？逗你的。", "真急了？逗你的。"),
+            ("先记你一笔。", ""),
+            ("我这里是军长。", ""),
+        ):
+            with (
+                self.subTest(raw=raw),
+                patch.object(
+                    social,
+                    "request",
+                    return_value=({"speech": raw, "expression": "wink"}, {}),
+                ),
+            ):
+                line, _ = chat._answer(st, MODELS, "C", question)
+                self.assertEqual(line["quip"], expected)
+                self.assertEqual(line["quote"], question["id"])
+                self.assertEqual(line["expression"], "wink")
+        self.assertEqual(question["quip"], "你倒是说话呀。")
+
     def test_teammate_intel_reaches_beyond_log_and_avoids_stale_chatter(self):
         st = scenario({19: "D旅长"})
         st.update(

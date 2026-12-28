@@ -102,9 +102,9 @@ class Menu(TestCase):
         utterance = {"seat": "A", "turn": 1, "to": "C", "quip": "快看我这边"}
         data, parent, _ = social.context(after, "B", MODELS, [utterance], NAMES)
         self.assertIsNone(parent)
-        self.assertIn("旁听", data)
+        self.assertNotIn("刚才点名对你说", data)
         self.assertNotIn(utterance["quip"], str(data))
-        self.assertEqual(data["这一步亮旗的人"], ["Kimi", "Gemini"])
+        self.assertEqual(data["本步结果"], "Kimi和你互换")
         self.assertNotIn("交换中的未知", data)
         self.assertNotIn("接话", data)
         self.assertEqual(data["刚刚"]["司令阵亡亮旗"], ["Kimi", "Gemini"])
@@ -206,8 +206,8 @@ class Menu(TestCase):
         }
         book = {}
         persona.update(book, now, "A", NAMES, MODELS)
-        self.assertIn("主动撞输", book["encounters"][0]["result"])
-        self.assertIn("我没动", persona.role(now, "B", NAMES))
+        self.assertEqual(book["encounters"][0]["result"], "你撞Gemini送了")
+        self.assertEqual(persona.role(now, "B", NAMES), "Kimi撞你送了")
         later = dict(now, turn=14, outcome="攻克")
         for models, parent, remember in (
             (MODELS, None, True),
@@ -216,7 +216,7 @@ class Menu(TestCase):
         ):
             data = {}
             persona.focus(data, later, "A", NAMES, models, book, parent)
-            self.assertIn("主动吃", data["刚刚"])
+            self.assertEqual(data["本步结果"], "你吃掉了Gemini")
             self.assertEqual("记忆中的交锋（非当前）" in data, remember)
         for i in range(10):
             persona.update(book, dict(now, turn=8 + i), "A", NAMES, MODELS)

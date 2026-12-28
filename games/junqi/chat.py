@@ -8,8 +8,8 @@ from aiarena.cast import expressions
 from aiarena.models import prompt_guard
 from aiarena.rooms.state import _desk, _hash, _models
 from games.junqi import engine as g
-from games.junqi import marks, orders, social, table
-from games.junqi.dialogue import dialogue, spoken
+from games.junqi import marks, social, table
+from games.junqi.dialogue import dialogue
 from games.junqi.recall import key
 
 MERGE_SECONDS = 1.5
@@ -131,13 +131,13 @@ def _answer(st, models, target, question):
         line["intensity"] = 1
     if line.get("expression") == "neutral":
         line.clear()
-    text = spoken(orders.clean(cmd.get("speech"), 48), speak)
-    text = social.public_quip(
-        text,
-        str,
-        st["log"],
-        guesses=("39", "40"),
-        earlier=[r["quip"] for r in recent[-8:] if r.get("quip")],
+    text = social.public_speech(
+        cmd,
+        speak,
+        st,
+        target,
+        ("39", "40"),
+        [r["quip"] for r in recent[-8:] if r.get("quip")],
     )
     if text or line:
         line.update(seat=target, to=sender, quote=key(question), quip=text)
@@ -171,6 +171,7 @@ def _reply(target, model, when, service, room):
             )
             models = {s: _desk(live).get(s, "玩家") for s in g.SEATS}
         from games.junqi import room_usage
+
         with room_usage.scope(service, live, target, "回复", st["turn"]):
             line, cost = _answer(st, models, target, question)
         if service.meter:

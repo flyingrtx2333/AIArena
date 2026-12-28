@@ -127,7 +127,9 @@ class Continuity(unittest.TestCase):
         data, parent, _ = social.context(st, "D", LINEUP, [], g.NAMES)
         self.assertEqual(parent["quip"], "你先过我这关")
         self.assertIn("一对一", data["局面"])
-        self.assertIn("还没结束", data["此刻"])
+        self.assertNotIn("终局", data)
+        self.assertNotIn("此刻", data)
+        self.assertEqual(data["本步结果"], "你夺了北的旗")
         self.chat.return_value = (
             '{"speech":"这下收工了，辛苦。","expression":"smug"}',
             {},
