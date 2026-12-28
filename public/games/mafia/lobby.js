@@ -1,7 +1,7 @@
 import { escHtml as esc } from '/shared/model-text.js'
 import { clearLineupUndo, openLineupPicker, seatModel } from '/shared/lineup.js'
 import { estimate, costLabel } from '/shared/pricing.js'
-import { randomLineup, roster } from './cast.js'
+import { portraitSlots, randomLineup, roster } from './cast.js'
 import { icon } from './icons.js'
 
 const byId = id => document.getElementById(id)
@@ -70,6 +70,7 @@ export function setup({ status, match, picker, manage, settled, send }) {
   function render() {
     if (modal.hidden) return
     const nick = names()
+    const slots = portraitSlots(Object.fromEntries(seats().map(s => [s, draft[s]])))
     const keys = seats().map(s => draft[s])
     const local = keys.every(k => k === 'local')
     body.innerHTML = `
@@ -84,7 +85,7 @@ export function setup({ status, match, picker, manage, settled, send }) {
       <div class="lineup"><b>参赛阵容</b><button data-preset="local">${icon('bolt')}全员本地</button>
         <button data-preset="random" ${options().length ? '' : 'disabled'}>${icon('shuffle')}随机模型</button></div>
       <div class="assign" data-size="${count}">${seats().map((s,i) => {
-        const k = draft[s], m = seatModel(k, status(), i)
+        const k = draft[s], m = seatModel(k, status(), slots[s] ?? i)
         return `<button data-pick-seat="${s}" title="${m.title}" aria-haspopup="dialog" class="${valid(k) ? '' : 'invalid'}">
           ${m.face}
           <span><b>${esc(nick[s])}</b>${k !== 'local' && valid(k) ? `<em>${m.effort}</em>` : ''}

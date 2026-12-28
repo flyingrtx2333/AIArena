@@ -4,6 +4,7 @@ import random
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.models.router_pricing import metering
 from games.tiandao import engine as g
@@ -118,7 +119,7 @@ def decide(state, seat, model, publish):
             " 盟" + action["invite"] if action["invite"] else ""
         )
     else:
-        platform, name = model.split("|", 1)
+        platform, name = route_key(model).split("|", 1)
         try:
             opts = connections.game_settings(platform, name)
             budget = opts["budget"]

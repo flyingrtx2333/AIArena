@@ -1,3 +1,5 @@
+import { portraitSlots } from './cast.js'
+import { routeKey } from '../../shared/model-names.js'
 import { voice } from '../../shared/voice.js'
 import { escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
 import { logo as playerLogo } from '/shared/room-players.js'
@@ -202,7 +204,8 @@ function stage(v,feature) {
     : '身份隐藏')
 
   const playersKey = JSON.stringify(v.people || match.config.models)
-  const portrait = (s,i) => v.people?.[s].art || portraitFor(match.config.models[s],seatName(v,s),i)
+  const slots = portraitSlots(match.config.models)
+  const portrait = (s,i) => v.people?.[s].art || portraitFor(match.config.models[s],seatName(v,s),slots[s] ?? i)
   const positions = Object.fromEntries(seats.map((s,i) => [s,pos(i,seats.length)]))
   showBubble(v,positions)
   if (layout !== playersKey) {
@@ -216,7 +219,7 @@ function stage(v,feature) {
       const photo = v.people?.[s].photo
       const face = photo ? `<img class="profile-photo" src="${photo}" alt="">`
         : art ? '<canvas width="240" height="325" aria-hidden="true"></canvas>' : modelLogoSvg(key)
-      return `<button class="seat-node" data-seat="${s}" style="--x:${x}%;--y:${y}%;--ink:${colors[s]}" aria-label="${esc(name)} · ${esc(key === 'local' ? '本地模拟' : key)}">
+      return `<button class="seat-node" data-seat="${s}" style="--x:${x}%;--y:${y}%;--ink:${colors[s]}" aria-label="${esc(name)} · ${esc(key === 'local' ? '本地模拟' : routeKey(key))}">
         <span class="seat-art">${face}</span>
         <span class="stamp"></span><span class="badge" title="警长 · 放逐票计 1.5 票" hidden>${icon('crown')}</span>
         <span class="seat-model">${identity(v,s)}</span>
@@ -263,7 +266,7 @@ function stage(v,feature) {
       else if (p.role) tag.className = 'role-badge '+p.role
     }
     const model = match.config.models[s]
-    const label = v.people ? v.people[s].position : model === 'local' ? '本地模拟' : model
+    const label = v.people ? v.people[s].position : model === 'local' ? '本地模拟' : routeKey(model)
     const repair = data.recovery?.seat === s && (v.people ? v.owner : v.live && !data.spectator && data.recovery.ticket)
     node.toggleAttribute('data-replace', !!repair)
     node.setAttribute('aria-label',seatName(v,s)+' · '+label+(repair ? ' · 换模型' : thinking ? ' · 思考中' : ''))
@@ -547,12 +550,12 @@ export function council(getView, swap, report, refresh) {
     const streaming = acting && v.data.streams[s]
     const progress = streaming && !streaming.trimStart().startsWith('{') ? esc(streaming) : '正在决策…'
     el('thought-title').textContent = seatName(v,s) + ' · ' + role(v,s)
-    const content = `<div class="seat-detail"><span>${esc(key === 'local' ? '本地模拟' : key)}</span>
+    const content = `<div class="seat-detail"><span>${esc(key === 'local' ? '本地模拟' : routeKey(key))}</span>
       ${allow ? '<button class="ar-btn" data-switch="' + s + '">换模型</button>' : ''}
       ${mark ? '<button class="ar-btn" data-guess="' + s + '">' + (guesses.has(s) ? '取消标记' : '猜为狼人') + '</button>' : ''}</div>
       ${acting ? '<p>' + progress + '</p>' : ''}
       ${history.map(r => `<section class="record"><small>阶段 ${r.turn}${Number.isFinite(r.seconds) ? ' · ' + r.seconds.toFixed(2) + 's' : ''}</small>
-        ${r.model && r.model !== key && !r.failed ? '<small>本次使用 ' + esc(r.model) + '</small>' : ''}
+        ${r.model && r.model !== routeKey(key) && !r.failed ? '<small>本次使用 ' + esc(r.model) + '</small>' : ''}
         ${r.failed ? '<p class="warning">请求失败 · ' + esc(r.failed) + '</p>' : ''}
         <p>${esc(decision(v,r,p))}</p>
         ${r.thought && key !== 'local' && r.thought !== r.response ? '<details><summary>思考记录</summary><p>' + esc(r.thought) + '</p></details>' : ''}</section>`).join('') ||

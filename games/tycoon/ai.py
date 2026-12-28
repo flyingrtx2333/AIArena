@@ -2,6 +2,7 @@
 
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.models.router_pricing import metering
 from games.tycoon import engine
@@ -114,7 +115,7 @@ def decide_turn(state, config, publish=None, on_done=None):
     row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
     if model != "local" and not row["forced"]:
-        platform, name = model.split("|", 1)
+        platform, name = route_key(model).split("|", 1)
         try:
             opts = connections.game_settings(platform, name)
             budget = opts["budget"]

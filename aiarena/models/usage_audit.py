@@ -5,6 +5,7 @@ import sqlite3
 import time
 
 from aiarena.models import router_pricing
+from aiarena.models.model_names import route_key
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +146,7 @@ def initialize_usage_extra(db):
 
 def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None):
     """Store metering only for operations without a match ledger."""
+    model = route_key(model)
     usage = usage if isinstance(usage, dict) else {}
     cached = _tokens(usage.get("prompt_tokens_details"), "cached_tokens")
     if cached is None:

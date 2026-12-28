@@ -3,7 +3,7 @@ import { openingGet } from '/shared/opening.js'
 import { providerSync, cachedModels, cacheModels } from '../../shared/provider-sync.js'
 import { confirmAction, confirmRemoveProvider } from '../../shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
-import { roster, speakerText } from '../../shared/model-names.js'
+import { roster, speakerText, standIn, family } from '../../shared/model-names.js'
 import { portraitFor } from '../../shared/portraits.js'
 import { reasoningNote } from '../../shared/thinking.js'
 import { routingControls, limitButton, editLimits } from '../../shared/router-settings.js'
@@ -101,7 +101,7 @@ const crest = (c) => {
   if (!identified(c)) return '<span class="seal" aria-hidden="true">?</span>'
   const n = nations()[c] || {}
   const key = match()?.config?.models?.[c] || n.prefix || ''
-  const slug = matchModelBrand(key) || (n.brand && BRAND_SVGS[n.brand] ? n.brand : '')
+  const slug = standIn(key) || matchModelBrand(key) || (n.brand && BRAND_SVGS[n.brand] ? n.brand : '')
   if (slug && BRAND_SVGS[slug]) return brandSvg(slug, 'seal')
   return (
     '<svg class="seal" viewBox="0 0 40 40" aria-hidden="true"><path fill-rule="evenodd" d="' +
@@ -2751,7 +2751,7 @@ async function manage(act, targetModel) {
 const seats = [...'ABCDEFGH']
 const newIds = () => seats.slice(0, +$('count').value)
 function modelLogo(key, providerId) {
-  const slug = matchModelBrand(key)
+  const slug = standIn(key) || matchModelBrand(key)
   if (slug && BRAND_SVGS[slug]) return brandSvg(slug, `m-logo mark-${slug}`)
   return providerLogo(providerId)
 }
@@ -2811,7 +2811,7 @@ function empireTriggerHTML(key) {
     '<span class="mt-text" title="' +
     esc((info.providerLabel ? info.providerLabel + ' / ' : '') + (info.source ? info.source + ':' : '') + info.model) +
     '"><span class="mt-model">' +
-    esc(info.model) +
+    esc(standIn(key) ? family(key) + ' · ' + info.model : info.model) +
     '</span>' +
     sourceTagHTML(key) +
     '</span><span class="mt-chev" aria-hidden="true">›</span>'

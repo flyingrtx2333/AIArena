@@ -1,3 +1,4 @@
+import { cloudModelCount } from './model-text.js'
 import { mountVoiceProvider } from './owner-voice.js'
 import { confirmAction } from './dialog.js'
 import { createProvidersModal, escHtml as esc } from './providers-modal.js'
@@ -121,7 +122,7 @@ function userManager(panel, api, face, { rows, stats }, initialState = 'all') {
 function overview(summary, users, rooms) {
   const games = summary.catalog.filter(g => Number.isInteger(summary.live[g.id]?.matches))
   const total = games.reduce((n, g) => n + summary.live[g.id].matches, 0)
-  const models = summary.modelCount ?? Object.keys(summary.models).filter(k => k.includes('|')).length
+  const models = summary.modelCount ?? cloudModelCount(summary.models)
   return `<div class="oc-stats">${stat('注册用户', users.total)}${stat('已登录用户', users.signedIn)}
       ${stat('历史对局', total)}${stat('已启用模型', models)}</div>
     <div class="oc-split">
@@ -155,7 +156,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
     embedded: true,
     voicePanel: panel => mountVoiceProvider(panel, api),
     onUpdate(models, profiles) {
-      Object.assign(summary, { models, profiles, modelCount: Object.keys(models).filter(k => k.includes('|')).length })
+      Object.assign(summary, { models, profiles, modelCount: cloudModelCount(models) })
       dialog.dispatchEvent(new Event('models-updated'))
     },
   })

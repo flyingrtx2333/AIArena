@@ -15,7 +15,7 @@ const count = (n, zh, en) => english ? n + ' ' + en + (n === 1 ? '' : 's') : n +
 
 // Collect saved IDs, including disabled ones with persisted options. A downloaded
 // vendor catalog is not a binding. Never collapse distinct providers or ID suffixes.
-function catalog({ profiles, models }, order) {
+function catalog({ profiles, models }, order, bindings) {
   // Resolve the primary in game order before applying either display filter.
   const rank = new Map(Object.keys(models).map((key, i) => [key, i]))
   const rows = new Map(avatars.map(key => [key, {
@@ -37,6 +37,13 @@ function catalog({ profiles, models }, order) {
         row.primary = route
       }
     }
+  }
+  const enabled = new Map([...rows.values(), missing].flatMap(row =>
+    row.models.filter(m => m.enabled && rank.has(m.full)).map(m => [m.full, m])))
+  for (const row of rows.values()) {
+    row.binding = bindings[row.key] || ''
+    row.standin = enabled.get(row.binding)
+    row.options = [...enabled.values()].filter(m => !row.models.includes(m))
   }
   const all = [...rows.values()].sort((a,b) => b.models.length - a.models.length)
   if (missing.models.length) all.push(missing)
@@ -132,8 +139,8 @@ function heading({key, name, voice, style}) {
     </div>` : `<strong>${name}</strong>`
 }
 
-function tile({ key, name, models, primary }) {
-  const route = !key && models.length === 1 && models[0].enabled ? models[0] : primary
+function tile({ key, name, models, primary, standin, binding }) {
+  const route = !key && models.length === 1 && models[0].enabled ? models[0] : standin || primary
   const status = !key && models.length > 1 ? count(models.length, '个模型配置', 'configuration')
     : models.length ? '未启用' : '未配置'
   const info = route ? `<span class="mc-provider">
@@ -146,16 +153,57 @@ function tile({ key, name, models, primary }) {
   return `<button data-actor="${key}" style="--tint:${BRAND_COLORS[key] || '#ffbe86'}"
       ${route ? `title="${esc(route.label + ' · ' + route.id)}"` : ''}>
     ${key ? `<img src="/shared/actors/faces/${key}.webp" alt="">` : '<b aria-hidden="true">?</b>'}
-    <span class="mc-info"><strong translate="no">${esc(name)}</strong>${info}</span></button>`
+    <span class="mc-info"><strong translate="no">${esc(name)}${binding ? `<small class="mc-badge">${standin
+      ? (english ? 'Via' : '代演') : (english ? 'Offline' : '代演已停用')}</small>` : ''}</strong>${info}</span></button>`
 }
 
-function routes({ key, models, all, primary }) {
+function standinPicker({ key, binding, standin, options }) {
+  if (!key) return ''
+  const caption = m => esc(m.label + ' · ' + m.id)
+  const groups = new Map()
+  for (const m of options) {
+    if (!groups.has(m.provider)) groups.set(m.provider, [])
+    groups.get(m.provider).push(m)
+  }
+  const none = english ? 'None' : '不使用代演'
+  const offline = (english ? 'Disabled' : '已停用') + ' · ' + esc(binding)
+  return `<div class="mc-standin">
+    <label for="mc-standin">${english ? 'Stand-in' : '代演'}</label>
+    <div class="mc-picker">
+      <div aria-hidden="true" translate="no">${standin ? `
+        <span class="mc-source">${providerIconSvg(standin.provider)}${esc(standin.label)}
+          ${standin.name ? `<span>${providerIconSvg(standin.logo)}${esc(standin.name)}</span>` : ''}
+        </span>
+        <code>${esc(standin.model)}</code>` : binding ? `<code class="mc-offline">${offline}</code>` : none}
+      </div>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <select id="mc-standin" data-actor-key="${key}" translate="no">
+        <option value="">${none}</option>
+        ${binding && !standin ? `<option selected disabled value="${esc(binding)}">${offline}</option>` : ''}
+        ${[...groups.values()].map(group => `<optgroup label="${esc(group[0].label)}">
+          ${group.map(m => `<option value="${esc(m.full)}" ${m === standin ? 'selected' : ''}>${esc(m.id)}</option>`).join('')}
+        </optgroup>`).join('')}
+      </select>
+    </div>
+    ${standin ? `<div class="mc-rate">
+      <small data-model-price="${esc(binding)}"></small><output></output>
+      <button data-test-model="${esc(binding)}" aria-label="${english ? 'Test' : '测试'} ${caption(standin)}">测试</button>
+    </div>` : ''}
+    <div role="alert"></div>
+  </div>`
+}
+
+function routes(row) {
+  const { key, models, all, primary } = row
   const enabled = all.filter(m => m.enabled).length
   const sortable = key && models.filter(m => m.enabled).length > 1
   const hiddenPrimary = primary && !models.includes(primary)
   const hint = english ? 'Drag or use ↑ ↓ to reorder' : '拖动或按 ↑ ↓ 调整优先级'
   return `<div class="mc-models">
-    <div class="mc-subhead"><b>模型与提供商</b><span>${enabled} / ${all.length} ${english ? 'enabled' : '已启用'}</span></div>
+    ${standinPicker(row)}
+    <div class="mc-subhead"><b>${row.standin ? (english ? 'Native models' : '原生模型') : '模型与提供商'}</b><span>${enabled} / ${all.length} ${english ? 'enabled' : '已启用'}</span></div>
     ${models.length < all.length ? `<div class="mc-filtered">
       <span>${english ? 'Matches' : '匹配'} ${models.length}${hiddenPrimary ? (english ? ' · Primary hidden' : ' · 首选已隐藏') : ''}</span>
       <button data-clear-filters>${english ? 'Show all' : '查看全部'}</button></div>` : ''}
@@ -261,6 +309,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
   const get = selector => panel.querySelector(selector)
   const input = get('input'), provider = get('select'), grid = get('.mc-grid'), detail = get('.mc-detail')
   const order = new Map()
+  const bindings = traits.standins || {}
   input.value = view.search || ''
   let rows, visible, selected, stop, saving = null
   const edits = view.edits ??= new Map()
@@ -343,7 +392,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
       if (row?.key) editCharacter(row.key)
       detail.scrollTop = 0
     }
-    if (saving) lockControls()
+    lockControls()
     for (const button of detail.querySelectorAll('[data-test-model]')) showTest(button)
     showModelPrices(detail, summary.profiles.openrouter?.prices, '暂无单价')
   }
@@ -361,7 +410,10 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
       const parent = matches(row.key, row.name, row.voice, row.style, BRAND_META[row.key]?.label, row.key && family(row.key))
       const models = row.models.filter(m => (!provider.value || provider.value === m.provider) &&
         (parent || matches(m.id, m.alias, m.label, m.provider, m.name)))
-      if (models.length || (row.key && !provider.value && parent)) visible.push({...row, all:row.models, models})
+      const sub = row.standin
+      const via = sub && (!provider.value || provider.value === sub.provider) &&
+        (parent || matches(sub.id, sub.label, sub.provider, sub.name, sub.alias, english ? 'stand-in' : '代演'))
+      if (models.length || via || (row.key && !provider.value && parent)) visible.push({...row, all:row.models, models})
     }
     const num = visible.filter(row => row.key).length
     const missing = visible.find(row => !row.key)?.models.length || 0
@@ -376,7 +428,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
   }
   function update() {
     const current = rows ? provider.value : view.provider
-    rows = catalog(summary, order)
+    rows = catalog(summary, order, bindings)
     const vendors = new Map(rows.flatMap(row => row.models.map(m => [m.provider, m.label])))
     provider.innerHTML = '<option value="">全部提供商</option>' + [...vendors].map(([id, name]) =>
       `<option value="${esc(id)}">${esc(name)}</option>`).join('')
@@ -404,10 +456,33 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
     state.pending?.then(() => { if (button.isConnected) showTest(button) })
   }
   function lockControls() {
+    const select = detail.querySelector('#mc-standin')
+    if (select) select.disabled = !!saving || select.options.length === 1
     for (const button of detail.querySelectorAll('[data-route],[data-grip]')) {
       button.disabled = !!saving
       if (button.dataset.route === saving || button.dataset.grip === saving) button.setAttribute('aria-busy','true')
       else button.removeAttribute('aria-busy')
+    }
+  }
+  detail.onchange = async e => {
+    const select = e.target
+    if (select.id !== 'mc-standin' || saving) return
+    const actor = select.dataset.actorKey
+    const before = bindings[actor] || ''
+    saving = actor
+    lockControls()
+    try {
+      await providers.setStandin(actor, select.value, before, bindings)
+    } catch (err) {
+      const current = detail.querySelector('#mc-standin')
+      if (current?.dataset.actorKey === actor) {
+        current.value = before
+        current.closest('.mc-standin').querySelector('[role=alert]').textContent = err.message || '保存失败，请重试'
+      }
+    } finally {
+      saving = null
+      lockControls()
+      if (actor === selected && document.activeElement === document.body) detail.querySelector('#mc-standin')?.focus({preventScroll:true})
     }
   }
   async function save(button, write) {

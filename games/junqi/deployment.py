@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from random import Random
 from unicodedata import normalize
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from games.junqi import ai, memory, orders, table
 from games.junqi import engine as g
@@ -126,7 +127,7 @@ def prompts(seat, models, first, *, correction=False):
     ally = next(s for s in g.team(seat) if s != seat)
     lineup = "，".join(f"{g.NAMES[s]}军是{speak(s)}" for s in g.SEATS)
     idx = g.SEATS.index(seat)
-    platform = models.get(seat, "").partition("|")[0]
+    platform = route_key(models.get(seat, "")).partition("|")[0]
     names_only = connections.is_lan(platform) or platform == "gemini"
     formation = "只填方案名，不抄棋子编码" if names_only else "写方案名或完整六排编码"
     system = (
@@ -195,10 +196,11 @@ def submit(
         pieces = local
         g.validate(pieces)
     else:
-        platform, name = model.split("|", 1)
+        actual = route_key(model)
+        platform, name = actual.split("|", 1)
         try:
-            opts = ai.settings_for(model, correction=correction)
-            effort = ai.effort_for(model, opts)
+            opts = ai.settings_for(actual, correction=correction)
+            effort = ai.effort_for(actual, opts)
             budget = opts["budget"]
             text, usage = connections.chat(
                 platform,
@@ -283,7 +285,7 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
             and row.get("failure_kind") == "service"
             and not row.get("input_tokens")
             and not row.get("output_tokens")
-            and models[seat].startswith("flyingrtx|workbuddy_")
+            and route_key(models[seat]).startswith("flyingrtx|workbuddy_")
             and on_retry(seat, row)
         ):
             # Reuse all sealed formations when just one worker is busy.

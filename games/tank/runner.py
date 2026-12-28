@@ -41,7 +41,7 @@ class TankManager(ArcadeManager):
         # its original player, even across pause, restart or a model switch.
         with self.lock:
             rows = self.db.execute(
-                "SELECT seat,model,response,thought,seconds,reasoning_tokens "
+                "SELECT seat,COALESCE(cast_model,model),response,thought,seconds,reasoning_tokens "
                 "FROM calls WHERE match_id=? AND turn=? AND failed='' ORDER BY seq",
                 (mid, turn),
             ).fetchall()
@@ -68,7 +68,7 @@ class TankManager(ArcadeManager):
         # Only the same model resuming this exact decision inherits its notice.
         with self.lock:
             rows = self.db.execute(
-                "SELECT seat,model,failed,response FROM calls "
+                "SELECT seat,COALESCE(cast_model,model),failed,response FROM calls "
                 "WHERE match_id=? AND turn=? ORDER BY seq", (mid, turn),
             ).fetchall()
         notices = {}

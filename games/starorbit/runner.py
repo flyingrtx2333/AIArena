@@ -3,6 +3,7 @@
 import threading
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.matches.match_listing import MatchListing
 from aiarena.models import connections
 from aiarena.models.catalog import MODELS
@@ -161,7 +162,7 @@ class StarOrbitManager(Supervisor):
                 if not 0 < int(body["seed"]) < 2**31:
                     raise ValueError("种子范围为 1 至 2147483647")
                 if data.get("targetTokens") is not None and any(
-                    "|" in key and not connections.is_lan(key.partition("|")[0])
+                    "|" in key and not connections.is_lan(route_key(key).partition("|")[0])
                     for key in conf["models"].values()
                 ):
                     conf["targetTokens"] = budget(data["targetTokens"])

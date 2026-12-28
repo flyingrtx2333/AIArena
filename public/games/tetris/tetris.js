@@ -693,7 +693,7 @@ function renderRail() {
     const player = st.players[seat]
     const waiting = followLive && !statusData.busy && player.alive && !statusData.spectator
       ? callRows.findLast(r => r.turn === viewTurn + 1 && r.seat === seat &&
-          r.model === currentMatch()?.config.models[seat])
+          (r.cast_model || r.model) === currentMatch()?.config.models[seat])
       : null
     const pending = followLive && statusData.busy && player.alive
     const stream = pending ? statusData.streams?.[seat] : null

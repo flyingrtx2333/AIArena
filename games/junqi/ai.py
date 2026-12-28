@@ -4,6 +4,7 @@ import json
 import re
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.models.router_pricing import metering
 from games.junqi import (
@@ -415,13 +416,14 @@ def decide_turn(
 ):
     start = time.monotonic()
     seat = state["active"]
-    model = config["models"][seat]
+    assignment = config["models"][seat]
+    model = route_key(assignment)
     speak = dialogue(config["models"])
-    view = memory.project(state, seat, model)
+    view = memory.project(state, seat, assignment)
     clock = config.get("interactive") and model.startswith("flyingrtx|workbuddy_")
     view["live_clock"] = bool(clock and thinking.family(model).startswith(("minimax-m3.1-flash", "glm-5.3-flash")))
     view["names"] = {s: speak(s) for s in g.SEATS}
-    view["voice"] = table.voice(model)
+    view["voice"] = table.voice(assignment)
     platform = model.partition("|")[0]
     view["schema"] = platform in ("openai", "gemini") or connections.is_lan(platform)
     view["coded"] = model.startswith("openrouter|bytedance-seed/seed-2.0-mini")
@@ -440,7 +442,7 @@ def decide_turn(
     view["routes"] = [orders.binding(position.board, m) for m in menu.values()]
     view["route_only"] = platform == "gemini" and not correction and not view["atlas"]
     src, dst, note = next(iter(menu.values()))
-    row = {"model": model, "response": "", "failed": "", "forced": len(menu) == 1}
+    row = {"model": assignment, "response": "", "failed": "", "forced": len(menu) == 1}
     usage = {}
     reaction = {}
     comment = ""
@@ -762,7 +764,7 @@ def decide_turn(
         thought=usage.get("_thought") or summary,
         broadcast={
             "seat": seat,
-            "model": model,
+            "model": assignment,
             "turn": state["turn"] + 1,
             "effort": "forced"
             if row["forced"]

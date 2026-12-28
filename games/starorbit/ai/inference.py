@@ -11,6 +11,7 @@ from itertools import islice
 from pathlib import Path
 from threading import Event
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.models.catalog import MODELS, REMOTE
 from aiarena.models.router_pricing import metering
@@ -331,6 +332,7 @@ class Inference:
 
     def constrained_lan(self, key):
         """Honour a host's explicit GBNF setting on two-phase non-thinking turns."""
+        key = route_key(key)
         platform = key.partition("|")[0]
         return bool(self.style == "quality" and self.publish
                     and connections.is_lan(platform)
@@ -382,6 +384,7 @@ class Inference:
         return cap
 
     def batch(self, requests, models, limit, spec):
+        models = {seat: route_key(key) for seat, key in models.items()}
         local = [c for c in requests if models[c] == "local"]
         cloud = [c for c in requests if models[c] != "local"]
         if not cloud:

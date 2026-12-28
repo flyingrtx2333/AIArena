@@ -35,12 +35,13 @@ def usage(request, role, url):
 def providers(request, body):
     action = body["action"]
     if action == "characters":
-        return request.send({"overrides": characters.overrides(), "limits": characters.LIMITS})
+        return request.send({"overrides": characters.overrides(), "limits": characters.LIMITS,
+                             "standins": catalog.standins()})
     if action == "set-character":
         with request.app.model_lock:
             value = characters.save(body.get("actor"), body.get("profile"), body.get("before"))
         return request.send({"profile": value})
-    p = body["platform"] if action != "set-priority" else None
+    p = body["platform"] if action not in ("set-priority", "set-standin") else None
     if p == "qwen-tts":
         return voice.manage(request, body)
     key = body.get("key", "")
@@ -71,7 +72,7 @@ def providers(request, body):
             **({"router_preview": preview} if preview else {}),
         )
         return request.send({"ok": True})
-    if action not in ("save", "remove", "set-enabled", "set-priority"):
+    if action not in ("save", "remove", "set-enabled", "set-priority", "set-standin"):
         raise ValueError("无效操作")
     with request.app.model_lock:
         if any(
@@ -80,7 +81,9 @@ def providers(request, body):
         ):
             raise ValueError("请先暂停并等待当日结算")
         old = connections.labels()
-        if action == "set-priority":
+        if action == "set-standin":
+            catalog.set_standin(body.get("actor"), body.get("route"), body.get("before"))
+        elif action == "set-priority":
             connections.set_priority(body["before"], body["ordered"])
         elif action == "set-enabled":
             connections.set_enabled(p, body["model"], body["enabled"])

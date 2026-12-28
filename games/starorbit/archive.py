@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.models import router_pricing
 from aiarena.paths import RUNS, database_path
 from games.starorbit.ai.inference import INCOMPLETE
@@ -142,7 +143,7 @@ class Archive:
             "SELECT phase,seat,model,diagnostics FROM calls WHERE match_id=? AND turn=? ORDER BY seq",
             (mid, s["turn"] + 1),
         ):
-            if model == config["models"].get(seat):
+            if model == route_key(config["models"].get(seat)):
                 last[phase, seat] = json.loads(meta).get("finish")
         return {key for key, finish in last.items() if finish in ("length", "max_tokens")}
 
@@ -153,7 +154,7 @@ class Archive:
             "SELECT seat,model,response,input,output,seconds,diagnostics FROM calls WHERE match_id=? AND turn=? AND phase=? AND failed='' ORDER BY seq",
             (mid, s["turn"] + 1, phase),
         ):
-            if model != "local" and model == config["models"].get(c) and text:
+            if model != "local" and model == route_key(config["models"].get(c)) and text:
                 diagnostics = json.loads(meta)
                 if diagnostics.get("finish") in INCOMPLETE:
                     continue

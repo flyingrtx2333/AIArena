@@ -1,4 +1,5 @@
 import { account } from './account.js'
+import { cloudModelCount } from './model-text.js'
 import { t } from './locale.js'
 
 const byId = id => document.getElementById(id)
@@ -50,7 +51,7 @@ export async function loadSummary(section = 'summary') {
 byId('login').addEventListener('models-updated', updateModelPill)
 
 function updateModelPill() {
-  const count = Object.keys(summary.models).filter((k) => k.includes('|')).length
+  const count = cloudModelCount(summary.models)
   const pill = byId('model-count-pill')
   pill.hidden = summary.spectator
   pill.textContent = count ? `${count} 个云模型` : '本地模式'

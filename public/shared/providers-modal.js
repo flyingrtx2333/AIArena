@@ -1,5 +1,5 @@
 import { escHtml, shortModelName, upstreamSource, upstreamVendors } from './model-text.js'
-import { family } from './model-names.js'
+import { family, routeKey, standIn } from './model-names.js'
 import { bindDialogKeys, confirmRemoveProvider } from './dialog.js'
 import { english, t } from './locale.js'
 import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
@@ -105,6 +105,7 @@ export function describeModel(key, models = {}, profiles = {}) {
     }
   }
   const fullLabel = models?.[key] || key
+  key = routeKey(key)
   const bar = key.indexOf('|')
   const provider = bar > 0 ? key.slice(0, bar) : 'other'
   const rawModel = bar > 0 ? key.slice(bar + 1) : key
@@ -743,6 +744,18 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     })
   }
 
+  function setStandin(actor, route, before, bindings) {
+    return writes.enqueue(async () => {
+      const res = await postJson('/api/providers', {action:'set-standin', actor, route, before}, AbortSignal.timeout(15000))
+      if (!res.profiles || !res.models || (route && !Object.hasOwn(res.models, actor + '@' + route))) {
+        throw Error('未能确认配置已保存')
+      }
+      bindings[actor] = route
+      profiles = res.profiles
+      onUpdate?.(res.models, profiles)
+    })
+  }
+
   // The editor and character panel share one in-flight request per route.
   // Only explicit editor tests supply draft settings. Store receipts, never payloads.
   function testModel(platform, model, payload = {action:'test', platform, model}) {
@@ -764,7 +777,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     return pending
   }
 
-  return { open, close, setEnabled, setPriority, testModel, testState: route => tests.get(route), settled: writes.settled, setProfiles(p) {
+  return { open, close, setEnabled, setPriority, setStandin, testModel, testState: route => tests.get(route), settled: writes.settled, setProfiles(p) {
     profiles = p || {}
     if (p?.openrouter?.prices && Object.keys(p.openrouter.prices).length)
       showModelPrices(root, p.openrouter.prices)
@@ -815,17 +828,18 @@ function pickerChoices(models, profiles, current, localName, assignments) {
     const route = { key, provider, providerLabel, source, model }
     const local = key === 'local'
     const name = local ? localName : model.replace(namespaces, '')
-    const brand = local ? '' : matchModelBrand(name)
+    const actor = standIn(key)
+    const brand = local ? '' : actor || matchModelBrand(name)
     const label = local ? '本地' : brand === 'mimo' ? '小米 MiMo' : BRAND_META[brand]?.label || '其他'
-    const id = local ? key : 'model:' + name
+    const id = local || actor ? key : 'model:' + name
     if (!choices.has(id)) {
       const caption = local ? t(name) : name.split('/').pop() || name
-      counts.set(caption, (counts.get(caption) || 0) + 1)
+      if (!actor) counts.set(caption, (counts.get(caption) || 0) + 1)
       choices.set(id, {...route, name, caption, brand, label, keys:[], search:[label, brand, name, t(label)]})
     }
     const item = choices.get(id)
     item.keys.push(key)
-    item.search.push(key, providerLabel, upstreamVendors.get(source)?.[1])
+    item.search.push(key, providerLabel, upstreamVendors.get(source)?.[1], actor && (english ? 'stand-in' : '代演'))
     if (!local) item.search.push(family(key))
     for (const seat of assignments) {
       if (seat.key === key) item.search.push(seat.name, seat.position)
@@ -871,11 +885,12 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     const check = '<span class="mp-check" aria-hidden="true">✓</span>'
     const bar = x.key.indexOf('|')
     const priceId = bar > 0 ? x.key.slice(bar + 1) : x.model
+    const caption = standIn(x.key) ? (english ? 'Via ' : '代演 · ') + x.caption : x.caption
     return `<button type="button" class="mp-m-btn${active ? ' active' : ''}${seats.length ? ' in-use' : ''}"
         data-mp="pick" data-key="${escHtml(x.key)}" aria-pressed="${active}">
       <span class="mp-m-main">
         ${pickerProvider(x)}
-        ${modelCaption(x.provider, x.caption, 'mp-m-name', x.key, priceId)}
+        ${modelCaption(x.provider, caption, 'mp-m-name', routeKey(x.key), priceId)}
         ${active && !seats.some(s => s.current) ? check : ''}
       </span>
       ${seats.length ? `<span class="mp-seats">${seats.map(({ position, name = '', current }) =>
@@ -908,7 +923,8 @@ export function createModelPicker(rootId = 'shared-model-picker') {
     for (const item of visible) {
       const group = item.brand || item.label
       if (!groups.has(group)) groups.set(group, [])
-      groups.get(group).push(item)
+      if (standIn(item.key)) groups.get(group).unshift(item)
+      else groups.get(group).push(item)
     }
     root.querySelector('.mp-count').textContent = q ? visible.length + ' / ' + items.length : items.length
     box.innerHTML = visible.length ? [...groups.values()].map(series).join('') : '<div class="mp-empty">无匹配模型</div>'

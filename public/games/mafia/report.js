@@ -1,3 +1,5 @@
+import { portraitSlots } from './cast.js'
+import { routeKey } from '../../shared/model-names.js'
 import { archivedDiscussion } from './room-play.js'
 import { notebooks } from './notebooks.js'
 import { traceBrowser } from './traces.js'
@@ -50,8 +52,9 @@ function history(state) {
 }
 
 function reportFaces({ state, match, people }) {
+  const slots = portraitSlots(match.config.models)
   return Object.fromEntries(state.seats.map((s,i) => {
-    const art = people?.[s].avatar || people?.[s].art || portraitFor(match.config.models[s],match.names[s],i)
+    const art = people?.[s].avatar || people?.[s].art || portraitFor(match.config.models[s],match.names[s],slots[s] ?? i)
     return [s, `<span class="report-face" aria-hidden="true" ${art ? 'style="' + avatarStyle(art) + '"' : ''}>${art ? '' : icon('people')}</span>`]
   }))
 }
@@ -70,7 +73,7 @@ function roles({ state, match }, guesses, rounds, faces) {
         const when = '第 ' + p.death_day + (nights.has(p.death_turn) ? ' 夜' : ' 天')
         return `<div class="report-player">
           ${faces[s]}
-          <b title="${esc(model === 'local' ? name : model)}">${esc(name)}${guesses.has(s) ? '<em>猜狼</em>' : ''}${state.sheriff === s ? '<em>警长</em>':''}</b>
+          <b title="${esc(model === 'local' ? name : routeKey(model))}">${esc(name)}${guesses.has(s) ? '<em>猜狼</em>' : ''}${state.sheriff === s ? '<em>警长</em>':''}</b>
           <span class="${p.role}">${esc(p.role_name)}</span>
           ${p.alive ? '<small class="survivor">存活</small>' : '<small>'+when+' · '+esc(out)+'</small>'}
         </div>`

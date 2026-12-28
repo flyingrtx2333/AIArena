@@ -1,6 +1,8 @@
 """Retry a decision under its original seat. Never use another seat's context."""
 import time
 
+from aiarena.models.model_names import route_key
+
 # Only these six routes may cover a failed cloud action. A route is a fresh,
 # stateless request with the affected player's prompt, never a second player.
 POOL = (
@@ -57,7 +59,7 @@ def record(state, slot, task, model):
         return {}
     # Old servers retried these primaries indefinitely. Start the first backup
     # sweep at its beginning, without carrying over a long outage delay.
-    if model not in POOL and "cause" not in item and item.get("failures", 0) >= 2:
+    if route_key(model) not in POOL and "cause" not in item and item.get("failures", 0) >= 2:
         return dict(item, failures=2, after=0)
     return item
 
@@ -65,11 +67,12 @@ def record(state, slot, task, model):
 def route(model, item, available):
     if "|" not in model:
         return model
-    choices = [k for k in POOL if k != model and k in available]
+    actual = route_key(model)
+    choices = [k for k in POOL if k != actual and k in available]
     if not choices:
         return model
     # Try an independent service first. After one sweep probe the primary again.
-    choices.sort(key=lambda k: k.split("|")[0] == model.split("|")[0])
+    choices.sort(key=lambda k: k.split("|")[0] == actual.split("|")[0])
     n = item.get("failures", 0)
     if model not in available:
         return choices[n % len(choices)]

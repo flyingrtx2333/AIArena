@@ -1,3 +1,4 @@
+import { routeKey } from './model-names.js'
 import { english, t } from './locale.js'
 import { portraitFor } from './portraits.js'
 import { describeModel, escHtml as esc, shortModelName } from './providers-modal.js'
@@ -17,7 +18,7 @@ export function seatModel(key, status, index) {
   const effort = seatEffort(key, status.profiles)
   const actor = portraitFor(key, info.model, index)
   const face = actor ? `<img class="lineup-face" alt="" src="/shared/actors/faces/${actor}.webp">` : info.icon
-  const title = info.isLocal ? t('本地启发式引擎') : key
+  const title = info.isLocal ? t('本地启发式引擎') : routeKey(key)
   return { name: esc(name), effort: esc(effort), title: esc(title), face }
 }
 

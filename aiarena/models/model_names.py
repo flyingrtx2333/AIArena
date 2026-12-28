@@ -8,6 +8,19 @@ FAMILIES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CAST
 CHARACTERS = {name: actor for actor, row in CAST["characters"].items() for name in row["families"]}
 
 
+def stand_in(key):
+    """An optional actor@ prefix belongs to the seat, never to an API ID."""
+    if isinstance(key, str):
+        actor, sep, provider = key.partition("|")[0].partition("@")
+        if sep and provider and "|" in key and actor in CAST["characters"]:
+            return actor
+    return ""
+
+
+def route_key(key):
+    return key.partition("@")[2] if stand_in(key) else key
+
+
 def model_id(key):
     key = re.sub(r":(?:free|floor|nitro|exacto|online|tee|batch)$", "", key, flags=re.IGNORECASE)
     key = re.sub(r":(?:latest|\d+(?:\.\d+)?[bm]\b.*)$", "", key, flags=re.IGNORECASE)
@@ -15,6 +28,8 @@ def model_id(key):
 
 
 def family(key):
+    if actor := stand_in(key):
+        return family(actor)
     name = model_id(key)
     for nickname, pattern in FAMILIES:
         if pattern.search(name):
@@ -25,6 +40,8 @@ def family(key):
 
 def character(key):
     """A provider route and an explicit portrait ID resolve to the same actor."""
+    if actor := stand_in(key):
+        return actor
     slug = (key or "").split("|")[-1].strip().lower()
     return slug if slug in CAST["characters"] else CHARACTERS.get(family(slug), "")
 
@@ -77,7 +94,7 @@ def speaker_text(models, *, numbered=True):
     ids = {}
     for seat in names:
         key = models[seat]
-        if key and key != "local":
+        if key and key != "local" and not stand_in(key):
             # An ambiguous bare ID should never silently pick the last seat.
             ids.setdefault(model_id(key).lower(), names[seat])
     for old, current in CAST["legacy"].items():

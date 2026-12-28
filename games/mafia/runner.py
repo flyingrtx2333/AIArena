@@ -7,6 +7,7 @@ import sqlite3
 import threading
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from aiarena.supervisor import Supervisor
@@ -404,6 +405,7 @@ class MafiaManager(Supervisor):
             ca_tok = usage.get("cached") if isinstance(usage, dict) and isinstance(usage.get("cached"), int) else None
             # Do not include these operational fields in calls() or frames.
             # In particular, the action phase can identify a private skill.
+            actual = route_key(rec.get("model", "local"))
             details = {k: rec[k] for k in ("phase", "protocol", "limit", "effort", "action_id",
                                            "backup", "optional", "elapsed_ms", "failure_kind", "issue") if k in rec}
             cursor = self.db.execute(
@@ -417,7 +419,7 @@ class MafiaManager(Supervisor):
                     mid,
                     turn_no,
                     rec.get("seat", ""),
-                    rec.get("model", "local"),
+                    actual,
                     rec.get("thought", ""),
                     rec.get("response", ""),
                     rec.get("failed", ""),
@@ -430,7 +432,7 @@ class MafiaManager(Supervisor):
                     json.dumps(details, separators=(",", ":")) if details else None,
                 ),
             )
-            router_pricing.save(self.db, cursor.lastrowid, rec.get("model"), usage)
+            router_pricing.save(self.db, cursor.lastrowid, actual, usage)
 
     def _clear_work(self, mid):
         self.db.execute("DELETE FROM meta WHERE key=?", (f"work:{mid}",))

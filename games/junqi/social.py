@@ -9,6 +9,7 @@ import re
 import time
 
 from aiarena.cast import expressions
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from games.junqi import ai, analysis, orders, persona, table
 from games.junqi import engine as g
@@ -638,9 +639,11 @@ def schema(platform, names):
 
 
 def request(model, data, names):
+    assignment = model
+    model = route_key(assignment)
     platform, name = model.split("|", 1)
     start = time.monotonic()
-    row = {"model": model, "thought": CALL, "response": "", "failed": ""}
+    row = {"model": assignment, "thought": CALL, "response": "", "failed": ""}
     cmd = {}
     received = False
     try:
