@@ -179,6 +179,14 @@ class Intelligence(unittest.TestCase):
         self.assertNotIn("audit", v["notes"])
         self.assertNotIn("_books", g.view(st, "A"))
 
+    def test_front_row_bomb_exclusion_outlasts_the_battle_log(self):
+        pos = Board(masked(self.frames[21]))
+        data = json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
+        # 3 -> 7 on ply 5 is gone from the log. 18 -> 13 could still be a bomb.
+        self.assertFalse(any(7 in row[2:4] for row in data["战报"]))
+        self.assertIn("7无炸", data["已动敌子"])
+        self.assertIn(13, data["已动敌子"])
+
     def test_complete_menu_and_masked_evidence_through_three_match_histories(self):
         # The compact menu must cover even long engineer routes and the last few pieces.
         for history, tenth in ((SIX, False), (THROUGH_RACE, False), (TEN_SCOUTS, True)):
@@ -196,13 +204,20 @@ class Intelligence(unittest.TestCase):
                     self.assertEqual(group, state["board"][src][1:] + str(src + 1))
                     for item in moves.split():
                         match = re.fullmatch(
-                            r"(\d+)=(\d+)(?:\((必胜|必败|同灭|夺旗)\))?", item
+                            r"(\d+)=(\d+)(?:\((必胜|必败|同灭|夺旗|攻|营|本)\))?", item
                         )
                         self.assertIsNotNone(match)
                         n, dst = int(match[1]), int(match[2]) - 1
                         self.assertNotIn(n, menu)
                         menu[n] = (src, dst)
-                        if outcome := match[3]:
+                        outcome = match[3]
+                        if dst in g.CAMPS:
+                            self.assertEqual(outcome, "营")
+                        elif not state["board"][dst]:
+                            self.assertEqual(outcome, "本" if dst in g.HQ else None)
+                        elif outcome == "攻":
+                            self.assertGreater(len(pos.enemy[dst]), 1)
+                        else:
                             actual = state["board"][dst][1:]
                             self.assertEqual(
                                 outcome,

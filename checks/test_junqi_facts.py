@@ -228,21 +228,61 @@ class Facts(unittest.TestCase):
         room.bot(st, ("C", "move", {}), MODELS)
         self.assertEqual(self.chat.call_args.kwargs, first)
 
-    def test_compact_menu_reveals_only_certain_combat_outcomes(self):
-        st = scenario({0: "A炸弹", 34: "B军长", 51: "A工兵", 53: "A排长", 52: "B地雷"})
+    def test_menu_labels_terrain_and_attacks_without_guessing_outcomes(self):
+        st = scenario(
+            {
+                0: "A炸弹",
+                23: "A旅长",
+                28: "",
+                34: "B军长",
+                51: "A工兵",
+                53: "A排长",
+                52: "B地雷",
+            }
+        )
         pos = Board(memory.project(st, "A", GLM))
         pos.enemy[52] = ("地雷",)
         groups = facts.actions(pos, pos.menu())
         self.assertIn("=35(同灭)", groups["炸弹1"])
         self.assertIn("=53(必胜)", groups["工兵52"])
         self.assertIn("=53(必败)", groups["排长54"])
-        self.assertNotIn("=57(", groups["工兵52"])
+        self.assertIn("=31(攻)", groups["工兵52"])
+        self.assertIn("=57(攻)", groups["工兵52"])
+        self.assertIn("=19(营)", groups["旅长24"])
+        self.assertIn("=29(本)", groups["旅长24"])
         st["players"]["B"]["revealed"] = True
         _, params = self.request(st)
         data = json.loads(params["messages"][1]["content"])
         self.assertEqual(data["确定敌旗"], [57])
         self.assertIn("=57(夺旗)", data["合法行动"]["工兵52"])
         self.assertIn("57西旗", data["棋盘"])
+
+    def test_only_routine_enemy_moves_go_in_the_short_list(self):
+        st = scenario({31: "B工兵", 32: "B团长", 33: "B连长", 50: "B地雷"})
+        view = memory.project(st, "A", GLM)
+        for i in (30, 31, 32, 33, 60):
+            view["tracks"][i] = {"moved": True, "wins": 0, "origin": i, "defeated": []}
+        view["tracks"][31]["engineer"] = True
+        view["ranks"] = {32: g.RANKS[:5], 33: g.RANKS[:6], 50: ("地雷",)}
+        pos = Board(view)
+        data = json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
+        self.assertEqual(data["已动敌子"], ["31无炸", "34无炸"])
+        self.assertEqual(data["暗子"], {"32": "工", "33": "工排连营团", "51": "雷"})
+
+    def test_move_notes_keep_opening_commitment_through_ply_24_only(self):
+        state = g.create(0)
+        memory.store(state, "A", GLM, "", [("性格", "嘴硬"), ("承诺", "接应对家")])
+        pos = Board(memory.project(state, "A", GLM))
+        for ply in (1, 24, 25, 100):
+            pos.view["turn"] = ply - 1
+            messages = facts.factual_messages(pos, pos.menu())
+            data = json.loads(messages[1]["content"])
+            self.assertEqual(data["步"], ply)
+            if ply <= 24:
+                self.assertEqual(data["私人笔记"], {"承诺": "接应对家"})
+            else:
+                self.assertNotIn("私人笔记", data)
+        self.assertEqual(pos.view["notes"], {"性格": "嘴硬", "承诺": "接应对家"})
 
     def test_long_game_keeps_only_last_ten_results_and_own_losses(self):
         state = g.create(4)
