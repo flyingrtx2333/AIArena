@@ -6,12 +6,13 @@ import random
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 
 from aiarena.models import connections
 from aiarena.cast import expressions
 from aiarena.models import prompt_guard
 from aiarena.models.router_pricing import metering
-from games.mafia import debrief, dialogue, engine, exchange, identity, knowledge, player, protocol, recovery
+from games.mafia import debrief, dialogue, engine, exchange, identity, knowledge, player, protocol, recovery, traces
 from games.mafia.memory import TableMemory, assertions
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, public_lineup, seer_targets,
@@ -1112,10 +1113,10 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             # The provider validates budget as a preset. The shorter per-call
             # token limit is independent, including when a route needs reasoning.
             opts = dict(connections.settings(provider, model_id), mode="off")
-            cap = min(opts["budget"], 1024)
-            opts["budget"] = cap
+            cap = min(opts["budget"], 4096)
+            opts["budget"] = min(cap, 1024)
             direct = connections.reasoning_level(provider, model_id, opts) == "off"
-            limit = min(cap, 384) if direct else cap
+            limit = min(cap, 384) if direct else opts["budget"]
         elif repair_invalid:
             opts = connections.settings(provider, model_id)
             cap = opts["budget"]
@@ -1179,7 +1180,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         if phase == "listen" and dialogue.enabled(state, "parallel") and not dialogue.skills(state, seat):
             repair_invalid = False
             can_retry = lambda: False
-        for attempt in range(1 if phase == "debrief" else 2):
+        for attempt in range(2):
             empty = False
             transient = False
             diagnostics = (dict(protocol="tool" if use_tools else "json", limit=limit,
@@ -1196,10 +1197,11 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                     delivery = dict(tools=[{"type": "function", "function": function}],
                                     tool_choice={"type": "function", "function": {"name": function["name"]}},
                                     tool_fallback=fallback)
-                text, usage = connections.chat(
-                    provider, token, model_id, "", limit, opts,
-                    publish=preview if stream_text else None, messages=transcript, **delivery,
-                )
+                with traces.attempt(state, seat, phase, provider, token, attempt + 1):
+                    text, usage = connections.chat(
+                        provider, token, model_id, "", limit, opts,
+                        publish=preview if stream_text else None, messages=transcript, **delivery,
+                    )
                 finish = usage.get("_finish")
                 if structured:
                     parsed, wire, issue = protocol.submission(text, usage, function)
@@ -1222,7 +1224,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                     break
                 result = (player.validate(state, seat, phase, parsed, extra, _validate) if autonomous
                           else _validate(state, seat, phase, parsed, extra=extra))
-                if structured and _truncated(finish, usage, limit):
+                if (structured or phase == "debrief") and _truncated(finish, usage, limit):
                     result = None
                 if result is not None:
                     break
@@ -1263,7 +1265,9 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             deadline = connections.request_deadline.get()
             if phase != "debrief" and transient and (not can_retry or can_retry()):
                 time.sleep(.8 if kind == "rate" else .25)
-            if (phase == "debrief" or attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
+            if phase == "debrief" and (kind != "limit" or cap <= limit):
+                retry = False
+            if (attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
                     or (can_retry and not can_retry())):
                 failed, failure_kind = reason, kind
                 break
@@ -1358,7 +1362,7 @@ def _hunter_view(state, hunter, *, poisoned=None, ballots=None, actions=None):
 def decide_signup(state, config, on_stream=None):
     models = config.get("models") or {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        calls = {s: pool.submit(_call_model, state, s, models.get(s,"local"), "signup", models, on_stream)
+        calls = {s: pool.submit(copy_context().run, _call_model, state, s, models.get(s,"local"), "signup", models, on_stream)
                  for s in alive_seats(state)}
         results = {s: task.result() for s, task in calls.items()}
     return {s: pair[0] for s, pair in results.items()}, [pair[1] for pair in results.values()]
@@ -1401,7 +1405,7 @@ def decide_night(state, config, on_stream=None):
     proposing = wolves[:-1] if len(wolves) > 1 else wolves
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {
-            s: pool.submit(_call_model, state, s, models.get(s, "local"), "night", models, on_stream)
+            s: pool.submit(copy_context().run, _call_model, state, s, models.get(s, "local"), "night", models, on_stream)
             for s in proposing + seers
         }
         for s in wolves + seers:
@@ -1571,7 +1575,7 @@ def decide_day_vote(state, config, on_stream=None, sealed=None):
     if alive:
         with ThreadPoolExecutor(max_workers=max(1, len(alive))) as pool:
             futs = {
-                s: pool.submit(_call_model, state, s, models.get(s, "local"), "day_vote", models, on_stream)
+                s: pool.submit(copy_context().run, _call_model, state, s, models.get(s, "local"), "day_vote", models, on_stream)
                 for s in alive
             }
             for s, fut in futs.items():

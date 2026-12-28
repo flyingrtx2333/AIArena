@@ -4,16 +4,30 @@ import json
 import zlib
 
 from aiarena.models import model_names
-from games.mafia import debrief, engine, identity, player
+from games.mafia import debrief, engine, forum, identity, player, traces
 from games.mafia import room as council
 
 
 def initialize(db):
     debrief.initialize(db)
+    traces.initialize(db)
     db.execute("""CREATE TABLE IF NOT EXISTS mafia_replays (
         id INTEGER PRIMARY KEY, capture TEXT UNIQUE NOT NULL, audience TEXT NOT NULL,
         header TEXT NOT NULL, journal BLOB NOT NULL
     )""")
+    if "trace_key" not in {r[1] for r in db.execute("PRAGMA table_info(mafia_replays)")}:
+        db.execute("ALTER TABLE mafia_replays ADD COLUMN trace_key TEXT")
+    db.execute("CREATE INDEX IF NOT EXISTS mafia_replay_trace ON mafia_replays(trace_key)")
+
+
+def prune(db):
+    # Keep in-progress matches through restarts, but not abandoned private prompts.
+    live = [traces.room_key({"matchTag": tag}) for tag, in db.execute(
+        """SELECT json_extract(data,'$.matchTag') FROM rooms
+           WHERE json_extract(data,'$.game')='mafia' AND json_extract(data,'$.phase')='playing'"""
+    ) if tag]
+    db.execute("""DELETE FROM mafia_traces WHERE game_key NOT IN (SELECT value FROM json_each(?))
+                  AND NOT EXISTS (SELECT 1 FROM mafia_replays WHERE trace_key=game_key)""", (json.dumps(live),))
 
 
 def checkpoint(room, state):
@@ -63,9 +77,9 @@ def save(db, room, timestamp, seats):
     journal.update(turns=room.get("council_turns", {}), notebooks=player.archive(st),
                    autonomous=bool(st.get("_agency")), activity=room.get("council_activity", []))
     db.execute(
-        "INSERT OR IGNORE INTO mafia_replays(capture,audience,header,journal) VALUES (?,?,?,?)",
+        "INSERT OR IGNORE INTO mafia_replays(capture,audience,header,journal,trace_key) VALUES (?,?,?,?,?)",
         (capture, json.dumps(audience), json.dumps(header, ensure_ascii=False),
-         zlib.compress(json.dumps(journal, ensure_ascii=False).encode(), 3)),
+         zlib.compress(json.dumps(journal, ensure_ascii=False).encode(), 3), traces.room_key(room)),
     )
     room["replay_id"] = -db.execute(
         "SELECT id FROM mafia_replays WHERE capture=?", (capture,)

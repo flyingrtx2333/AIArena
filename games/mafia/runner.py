@@ -11,7 +11,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from aiarena.supervisor import Supervisor
 from aiarena.models import router_pricing, usage_audit
-from games.mafia import dialogue, forum, player, recovery, room
+from games.mafia import dialogue, forum, player, recovery, room, traces
 from games.mafia.ai import (
     decide_badge,
     decide_dawn,
@@ -99,6 +99,7 @@ class MafiaManager(Supervisor):
         if "diagnostics" not in cols:
             self.db.execute("ALTER TABLE calls ADD COLUMN diagnostics TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
+        traces.initialize(self.db)
         index_usage(self.db)
         self.db.commit()
         self.status = {
@@ -300,6 +301,7 @@ class MafiaManager(Supervisor):
                 self.match_info(target)
                 self.db.execute("DELETE FROM frames WHERE match_id=?", (target,))
                 usage_audit.delete_match_calls(self.db, target)
+                self.db.execute("DELETE FROM mafia_traces WHERE game_key=?", (str(target),))
                 self._clear_ballot(target)
                 self._clear_work(target)
                 self.db.execute("DELETE FROM matches WHERE id=?", (target,))
@@ -492,7 +494,8 @@ class MafiaManager(Supervisor):
             # Dispatch identical snapshots. Persist each completed reply without
             # waiting for the slowest seat. Only the floor decides who speaks.
             def decide(snapshot, task, routes, active=current):
-                return room.bot(snapshot, task, routes, can_retry=active)
+                with traces.scope(self, str(mid)):
+                    return room.bot(snapshot, task, routes, can_retry=active)
 
             for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=acting):
                 with self.lock, self.db:
@@ -590,6 +593,7 @@ class MafiaManager(Supervisor):
                         wait_display(min(5.2, 1.4 + len(spoken["text"]) * 0.068))
                         return self.status["running"]
 
+            binding = traces.destination.set((self, str(mid)))
             try:
                 phase = cur.get("phase")
                 forum.enable(cur, cast_models)
@@ -675,6 +679,8 @@ class MafiaManager(Supervisor):
                         recovery=None,
                         error="推理暂停，请重试或切换对局",
                     )
+            finally:
+                traces.destination.reset(binding)
 
 
 def create_manager():

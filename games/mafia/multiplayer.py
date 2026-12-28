@@ -17,7 +17,7 @@ from aiarena.rooms.state import (
     _settle,
     _tasks,
 )
-from games.mafia import debrief, recovery
+from games.mafia import debrief, recovery, traces
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 
@@ -84,7 +84,8 @@ def bot(service, room, task, models):
                         and _same_assignment(room, current, task[0]))
 
     options = {"can_retry": still_current} if models[task[0]] != "local" else {}
-    return council.bot(room["state"], task, models, **options)
+    with traces.scope(service, traces.room_key(room)):
+        return council.bot(room["state"], task, models, **options)
 
 
 def _floor_id(state):

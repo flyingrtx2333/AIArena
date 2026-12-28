@@ -631,7 +631,8 @@ async function run() {
       } else if (st.turn === last) {
         Object.assign(st,{phase:'done',result:'好人阵营胜',winner_team:'good',finish_phase:'day_vote',
           notebooks:Object.fromEntries(st.seats.map(s=>[s,[{day:1,turn:2,phase:'listen',
-            changes:{voice:'短句 <em>'+s+'</em>',emotion:'情绪 '+s,beliefs:{A:'<em>未确认</em>'}}}]]))})
+            changes:{voice:'短句 <em>'+s+'</em>',emotion:'情绪 '+s,beliefs:{A:'<em>未确认</em>'},
+              plan:'投票刀D，AI 看四号',relations:{H:'队友'},focus:[3,5]}}]]))})
       }
       await route.fulfill({json})
     })
@@ -675,15 +676,23 @@ async function run() {
     await p.click('#report[open] [data-report-tab=minds]')
     const books = p.locator('#report-minds [data-player]')
     assert.equal(await books.count(),8)
+    const names = await books.allTextContents()
+    assert.ok(names.every(name => name && !/^[A-L] · /.test(name)))
+    assert.equal(await books.locator('.report-face').count(),8)
     await books.nth(2).click()
-    assert.match(await p.innerText('#report-minds'),/情绪 C/)
-    assert.match(await p.innerText('#report-minds'),/说话习惯\s+短句 <em>C<\/em>/)
+    const profile = await p.innerText('#report-minds .note-profile')
+    assert.ok(profile.includes('情绪 '+names[2]))
+    assert.ok(profile.includes('短句 <em>'+names[2]+'</em>'))
+    assert.ok(profile.includes('投票刀'+names[3]+'，AI 看'+names[3]))
+    assert.ok(profile.includes('#3 · #5'))
+    assert.equal(await p.locator('.note-profile .note-relation .note-player').last().textContent(),names[7])
     assert.equal(await p.locator('#report-minds em').count(),0)
     await p.setViewportSize({width:390,height:844})
     await books.last().click()
-    assert.match(await p.innerText('#report-minds'),/情绪 H/)
-    assert.match(await p.innerText('#report-minds'),/短句 <em>H<\/em>/)
-    assert.doesNotMatch(await p.innerText('#report-minds'),/短句 <em>C<\/em>/)
+    const changed = await p.innerText('#report-minds')
+    assert.ok(changed.includes('情绪 '+names[7]))
+    assert.ok(changed.includes('短句 <em>'+names[7]+'</em>'))
+    assert.ok(!changed.includes('短句 <em>'+names[2]+'</em>'))
     assert.ok(await p.locator('#report-minds').evaluate(el=>el.scrollWidth <= el.clientWidth+1))
     await checkRoom(p, origin)
     assert.deepEqual(errors,[])

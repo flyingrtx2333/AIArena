@@ -46,6 +46,22 @@ export function roster(models) {
 const brand = new RegExp(cast.brand, 'gi')
 const seatToken = new RegExp(cast.seat, 'g')
 
+// Already named rosters (including human rooms) need no model or brand lookup.
+export function seatText(names, { numbered = true, preserve } = {}) {
+  function expand(raw, letters, index, offset, text) {
+    let seats = letters || index.toUpperCase()
+    const number = Number(index) || cast.numbers.indexOf(index) + 1
+    if (number) {
+      if (!numbered) return raw
+      seats = String.fromCharCode(64 + number)
+    }
+    if (raw === seats && preserve?.(seats, text.slice(0, offset), text.slice(offset + raw.length))) return raw
+    if (![...seats].every(s => names[s])) return raw
+    return [...seats].map(s => names[s]).join('、')
+  }
+  return text => text && text.replace(seatToken, expand)
+}
+
 // Apply only to human-facing text. Some games also use letters for directions,
 // map tiles or menu choices, so they can reserve ambiguous tokens in context.
 export function speakerText(models, { numbered = true, preserve, human } = {}) {
@@ -63,24 +79,11 @@ export function speakerText(models, { numbered = true, preserve, human } = {}) {
     if (values.includes(current) && !values.includes(old)) ids.set(old, current)
   }
 
-  function expand(raw, letters, index, offset, text) {
-    let seats = letters || index.toUpperCase()
-    const number = Number(index) || cast.numbers.indexOf(index) + 1
-    if (number) {
-      if (!numbered) return raw
-      seats = String.fromCharCode(64 + number)
-    }
-    if (raw === seats && preserve?.(seats, text.slice(0, offset), text.slice(offset + raw.length))) return raw
-    if (![...seats].every(s => names[s])) return raw
-    return [...seats].map(s => names[s]).join('、')
-  }
-
-  return text => text && text
-    .replace(brand, raw => {
-      const key = raw.includes('|') ? modelId(raw) : raw
-      return ids.get(key.toLowerCase()) || family(key)
-    })
-    .replace(seatToken, expand)
+  const expand = seatText(names, { numbered, preserve })
+  return text => text && expand(text.replace(brand, raw => {
+    const key = raw.includes('|') ? modelId(raw) : raw
+    return ids.get(key.toLowerCase()) || family(key)
+  }))
     .replace(/(?<=[\u4e00-\u9fff]) +(?=[a-zA-Z\u4e00-\u9fff])|(?<=[a-zA-Z]) +(?=[\u4e00-\u9fff])/g, '')
 }
 

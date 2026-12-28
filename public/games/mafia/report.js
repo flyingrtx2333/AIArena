@@ -1,5 +1,6 @@
 import { archivedDiscussion } from './room-play.js'
 import { notebooks } from './notebooks.js'
+import { traceBrowser } from './traces.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { portraitFor } from '/shared/portraits.js'
 import { avatarStyle } from '/shared/avatars.js'
@@ -48,7 +49,14 @@ function history(state) {
   return [...turns.values()]
 }
 
-function roles({ state, match, people }, guesses, rounds) {
+function reportFaces({ state, match, people }) {
+  return Object.fromEntries(state.seats.map((s,i) => {
+    const art = people?.[s].avatar || people?.[s].art || portraitFor(match.config.models[s],match.names[s],i)
+    return [s, `<span class="report-face" aria-hidden="true" ${art ? 'style="' + avatarStyle(art) + '"' : ''}>${art ? '' : icon('people')}</span>`]
+  }))
+}
+
+function roles({ state, match }, guesses, rounds, faces) {
   const nights = new Set(rounds.filter(r => r.night).map(r => r.turn))
   return ['wolf','good'].map(team => {
     const seats = state.seats.filter(s => state.players[s].team === team)
@@ -58,11 +66,10 @@ function roles({ state, match, people }, guesses, rounds) {
       ${won ? icon('crown') : ''}<small>存活 ${alive} / ${seats.length}</small></div>` +
       seats.map(s => {
         const p = state.players[s], name = match.names[s], model = match.config.models[s]
-        const art = people?.[s].avatar || people?.[s].art || portraitFor(model,name,state.seats.indexOf(s))
         const out = p.death_cause === '猎人带走' ? '枪杀' : p.death_cause
         const when = '第 ' + p.death_day + (nights.has(p.death_turn) ? ' 夜' : ' 天')
         return `<div class="report-player">
-          <span class="report-face" ${art ? 'style="' + avatarStyle(art) + '"' : ''}>${art ? '' : icon('people')}</span>
+          ${faces[s]}
           <b title="${esc(model === 'local' ? name : model)}">${esc(name)}${guesses.has(s) ? '<em>猜狼</em>' : ''}${state.sheriff === s ? '<em>警长</em>':''}</b>
           <span class="${p.role}">${esc(p.role_name)}</span>
           ${p.alive ? '<small class="survivor">存活</small>' : '<small>'+when+' · '+esc(out)+'</small>'}
@@ -143,12 +150,14 @@ export function createReport({ replay, watch, returnToEnd }) {
   const mobile = matchMedia('(max-width:740px)')
   const mindsPane = byId('report-minds')
   const syncTabs = () => {
-    for (const button of tabs) button.disabled = !mobile.matches && !panel.classList.contains('has-minds')
+    for (const button of tabs) button.disabled = !mobile.matches && !panel.matches('.has-minds,.has-traces')
   }
+  const traces = traceBrowser(panel,syncTabs)
   mobile.addEventListener('change',syncTabs)
   syncTabs()
   function choose(tab) {
     panel.dataset.tab = tab
+    if (tab === 'traces') traces.open()
     for (const button of tabs) button.setAttribute('aria-pressed',String(button.dataset.reportTab === tab))
   }
   function show() {
@@ -169,11 +178,13 @@ export function createReport({ replay, watch, returnToEnd }) {
     const wolves = state.seats.filter(s => state.players[s].team === 'wolf').length
     byId('report-stats').textContent = guesses.size ? '猜中狼人 ' + hits + ' / ' + wolves
       : rounds.filter(r => r.votes.size).length + ' 轮投票 · ' + state.seats.filter(s => !state.players[s].alive).length + ' 人出局'
-    const available = notebooks(mindsPane,state,match.names)
+    const faces = reportFaces(view)
+    traces.prepare(view,faces)
+    const available = notebooks(mindsPane,state,match.names,faces)
     panel.classList.toggle('has-minds',available)
     panel.querySelector('[data-report-tab=minds]').hidden = !available
     syncTabs()
-    rolesPane.innerHTML = roles(view,guesses,rounds)
+    rolesPane.innerHTML = roles(view,guesses,rounds,faces)
     timelinePane.innerHTML = timeline(view,rounds)
     if (view.people && !view.recorded) {
       // Keep the live room open when expanding a quote.

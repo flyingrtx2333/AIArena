@@ -125,6 +125,25 @@ def replay(request, role, game, mgr, spec, action, url):
 def get(request, role, game, action, url):
     spec = REGISTRY[game]
     mgr = request.app.sources[game]
+    if game == "mafia" and action == "traces":
+        params = parse_qs(url.query)
+        if params == {"access": ["1"]}:
+            return request.send({"available": role == "owner"}, cache="private, no-store")
+        if role != "owner":
+            return request.send({}, 403, cache="private, no-store")
+        try:
+            mid = int(params["id"][0])
+            seq = int(params["seq"][0]) if "seq" in params else None
+            store = request.app.private_rooms if mid < 0 else mgr
+
+            def participant(audience):
+                identity = store._identity(request, audience, role)
+                return rooms._seat(audience, identity)
+
+            data = spec.module("traces").read(store, mid, seq, participant=participant)
+        except (KeyError, ValueError, OverflowError):
+            return request.send({}, 404, cache="private, no-store")
+        return request.send(data, compress=True, cache="private, no-store")
     if action == "counterplay" and spec.counterplay:
         try:
             params = parse_qs(url.query)

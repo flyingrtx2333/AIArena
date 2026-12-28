@@ -481,6 +481,7 @@ def read_stream(response, token, publish):
 # A game's turn clock also covers retries performed inside chat(). Never
 # change the process-wide socket timeout or the settings of other games.
 request_deadline = ContextVar("request_deadline", default=None)
+request_observer = ContextVar("request_observer", default=None)
 
 
 def call(p, token, body=None, publish=None):
@@ -727,13 +728,18 @@ def chat(
                 body["enable_thinking"] = True
         body["reasoning_effort"] = level
 
+    def perform(payload):
+        if publish:
+            return call(p, token, payload, publish)
+        return call(p, token, payload)
+
     def send(payload):
         if publish:
             payload = dict(
                 payload, stream=True, stream_options={"include_usage": True}
             )
-            return call(p, token, payload, publish)
-        return call(p, token, payload)
+        observe = request_observer.get()
+        return observe(perform, payload) if observe else perform(payload)
 
     used_fallback = False
     try:

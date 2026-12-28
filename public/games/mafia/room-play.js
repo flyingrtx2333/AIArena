@@ -68,7 +68,7 @@ function thread(rows, { seats, state, me }, archived = false) {
     const person = seats[row.seat], mine = row.seat === me
     if (row.error) {
       const refill = !archived && row.to === me && question != null && rows[question].seat === me
-      return `<li class="chat-failure"><span><b translate="no">${name(row.seat)}</b> ${t(unavailable[row.cause] || '未能回复')} · ${t('未扣次数')}</span>
+      return `<li class="chat-failure">${person ? portrait(person) : ''}<span><b translate="no">${name(row.seat)}</b> ${t(unavailable[row.cause] || '未能回复')} · ${t('未扣次数')}</span>
         ${refill ? '<button type="button" data-refill="'+question+'" data-chat-target="'+row.seat+'">填回问题</button>' : ''}</li>`
     }
     if (person?.human) question = index
@@ -82,7 +82,7 @@ function thread(rows, { seats, state, me }, archived = false) {
       <div class="chat-content"><div class="chat-meta"><strong translate="no">${author}</strong>
         ${player?.role_name ? '<span class="chat-role '+player.role+'">'+esc(t(player.role_name))+'</span>' : ''}
         ${person?.human && !mine ? '<em>真人</em>' : ''}
-        ${directed.length ? '<small translate="no">→ '+directed.map(name).join('、')+'</small>' : ''}
+        ${directed.length ? '<small translate="no">→ '+directed.map(s => (seats[s] ? portrait(seats[s]) : '') + name(s)).join('、')+'</small>' : ''}
         ${row.local ? '<em>本地记录</em>' : row.assisted ? '<em>备用模型</em>' : ''}</div>
         <div class="chat-text" translate="no">${esc(row.text)}</div></div></li>`
   }).join('')
@@ -153,12 +153,17 @@ function discuss(r, room, target = '') {
     if (!status && pending.length) status = pending.map(s => names[s]).join('、') + ' ' + t('正在回答…')
     if (!status && p) {
       const votes = r.state.log.filter(row => row.seat === to.value && row.type === 'vote' && !row.secret)
-        .map(row => 'D' + row.day + ' → ' + (names[row.target] || t('弃票')))
+        .map(row => '第' + row.day + '天' + ' → ' + (names[row.target] || t('弃票')))
       status = [t(r.state.players[to.value].role_name), ...votes].join(' · ')
     }
     label.classList.toggle('quiet', !status)
     const info = status || t('同桌可见，随私人回放保存')
-    if (label.textContent !== info) label.textContent = info
+    const faces = error || fetchError ? [] : pending.length ? pending : p ? [to.value] : []
+    const markup = faces.map(s => r.seats[s] ? portrait(r.seats[s]) : '').join('') + esc(info)
+    if (label.dataset.markup !== markup) {
+      label.dataset.markup = markup
+      label.innerHTML = markup
+    }
     for (const retry of list.querySelectorAll('[data-refill]')) retry.disabled = !!text.value || sending
   }
   form.oninput = () => { save(); error = ''; paint() }
