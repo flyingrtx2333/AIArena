@@ -76,7 +76,7 @@ def prompts(st, seat):
     return tactics.build_prompts(st, seat)
 
 
-def action_warning(state, seat, action):
+def action_warning(state, seat, action, *, check_stall=True):
     """Review exactly one proposed order. No opponent orders or candidate search."""
     if not action["fire"] and not state["shells"] and action["move"] is None:
         return ""
@@ -93,16 +93,14 @@ def action_warning(state, seat, action):
         where = f"在({bounce['x']:.2f},{bounce['y']:.2f})反弹后" if bounce else ""
         move = -1 if action["move"] is None else action["move"]
         if fresh:
-            arcs = radar.return_arcs(state, seat, action["move"])
-            reason = (f"按刚才move={move}开火，aim={arcs}°都可能反弹自伤，"
-                      "小幅改角仍有风险。换走位后范围会变。")
+            reason = radar.rebound_risk(state, seat, action["move"], action["aim"])
         else:
             reason = f"旧弹已在飞行，保持move={move}仍在弹道上，改aim无效。"
         label = "自伤" if own else "敌弹"
         return (f"{label}预警，{prefix}{source}{where}"
                 f"会在本回合第{hit['tick']}/{STEPS}步击中自己。{reason}")
     # An early win ends the simulated drive, and a useful slide is not a stall.
-    if action["move"] is not None and not preview.get("result"):
+    if check_stall and action["move"] is not None and not preview.get("result"):
         t = preview["tanks"][seat]
         distance = math.hypot(t["vx"], t["vy"])
         if distance < MOVE_DIST * .1:

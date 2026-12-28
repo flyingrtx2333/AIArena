@@ -4,6 +4,7 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import NamedTuple
 
 import connections
 from games import expressions
@@ -317,6 +318,32 @@ def _event_note(moment, radio, grammar, faces):
     return note
 
 
+MAX_REVIEWS = 2
+
+
+class TurnResume(NamedTuple):
+    warning: str = ""
+    interruption: str = ""
+    reviews: int = 0
+    previous: tuple = ()
+
+
+def _review_order(state, seat, act, previous, reviews):
+    # A new line, expression or idle barrel angle does not change the trajectory.
+    proposal = (act["move"], act["aim"] if act["fire"] else None)
+    if proposal == previous:
+        return "", proposal
+    warning = ricochet.action_warning(state, seat, act, check_stall=not reviews)
+    if warning and reviews:
+        prior = ""
+        if previous:
+            move, aim = previous
+            shot = "停火" if aim is None else f"aim={aim}°开火"
+            prior = f"上次已预警move={-1 if move is None else move}、{shot}。"
+        warning = f"最后一次复核。{prior}改招后预计会中弹。{warning}"
+    return warning, proposal
+
+
 def _decide_seat(
     state, seat, model_key, publish=None, models=None, local_options=None, on_attempt=None,
     *, resumed=None,
@@ -387,17 +414,17 @@ def _decide_seat(
         if publish and not _is_structured_reply(text):
             publish(seat, text)
 
-    # One repair for a technical failure and one voluntary review of a valid
-    # proposal. A paused seat never recovers the unconfirmed proposal as a move.
-    warning, interruption = resumed or ("", "")
+    # A technical repair is independent of reviewing a valid proposal.
+    # Resuming must not replenish reviews or execute a pending warning.
+    resume = TurnResume(*(resumed or ()))
+    warning, interruption, reviews, previous = resume
     action_only = bool(warning or interruption)
     messages, tool, request, preference = frame(action_only)
     if action_only:
         messages[1]["content"] += f"\n【对局程序】继续同一回合。{warning}{interruption}只提交最终动作。"
     truncated = empty = False
-    reviewed_here = False
-    for attempt in range(3):
-        technical_retry = attempt - int(reviewed_here)
+    for attempt in range(2 + MAX_REVIEWS):
+        technical_retry = attempt - (reviews - resume.reviews)
         if technical_retry > 1:
             break
         if truncated or empty:
@@ -483,26 +510,30 @@ def _decide_seat(
                 messages = _with_feedback(messages, text, calls, raw, repair)
             continue
 
-        if arcade and not warning:
-            warning = ricochet.action_warning(state, seat, act)
+        if arcade and reviews < MAX_REVIEWS:
+            # Repeating the order confirms it. Only a changed, lethal order
+            # can prompt a second review, never another blocked drive alone.
+            warning, previous = _review_order(state, seat, act, previous, reviews)
             if warning:
+                reviews += 1
+                if reviews == MAX_REVIEWS:
+                    # Keep only the current tool exchange. The earlier warning
+                    # may have different conditional angles or the same call ID.
+                    messages, tool, request, preference = frame(action_only)
                 # This was a well-formed proposal, not a failed provider call.
                 # Mark it uncommitted so a pause cannot turn it into an order.
                 record(
                     thought=(usage.get("_thought") or "").strip() or act["plan"],
                     response=json.dumps(
-                        {"raw": raw, "rejected": True, "action_warning": warning},
+                        {"raw": raw, "rejected": True, "action_warning": warning,
+                         "reviewed_order": previous},
                         ensure_ascii=False,
                     ),
                     usage=usage,
                 )
-                reviewed_here = True
                 if publish:
                     publish(seat, warning + "等待原模型重新决定…")
-                hint = warning
-                if scan.danger:
-                    hint += scan.motion_risk() + "。"
-                hint += "自行权衡，可改也可坚持。只提交一次最终指令。"
+                hint = warning + "由你决定，重复原动作即确认。只提交一次指令。"
                 messages = _with_feedback(messages, text, calls, raw, hint, warning=True)
                 continue
 

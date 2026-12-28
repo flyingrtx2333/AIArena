@@ -6,7 +6,7 @@ from pathlib import Path
 
 from games.arcade import ArcadeManager, TurnPaused
 from games.tank import ricochet
-from games.tank.ai import decide_turn
+from games.tank.ai import TurnResume, decide_turn
 from games.tank.engine import ACTIONS, SEAT_IDS, step_turn
 from provider import MODELS, ROOT
 
@@ -84,17 +84,18 @@ class TankManager(ArcadeManager):
         for seat, model, failed, response in rows:
             if model != models.get(seat):
                 continue
-            warning, interruption = notices.get(seat, ("", ""))
+            notice = notices.get(seat, TurnResume())
             if "截断" in failed:
-                interruption = "上次回复被截断。"
+                notices[seat] = notice._replace(interruption="上次回复被截断。")
             elif not failed and response:
                 record = json.loads(response)
                 if record.get("rejected"):
                     warning = record.get("action_warning") or record.get("self_hit_warning", "")
                     if warning:
-                        interruption = ""
-            if warning or interruption:
-                notices[seat] = (warning, interruption)
+                        notices[seat] = TurnResume(
+                            warning=warning, reviews=notice.reviews + 1,
+                            previous=tuple(record.get("reviewed_order", ())),
+                        )
         return notices
 
     def _collect_turn(self, mid, state, config):
