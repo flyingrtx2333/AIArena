@@ -1,3 +1,4 @@
+import { setupResults } from "./history-results.js"
 import { games } from './game-icons.js'
 import { brandSvg, matchModelBrand } from '/logos.js'
 
@@ -57,6 +58,7 @@ function decorate(results) {
   const picker = results.querySelector('[data-key=model]')
   if (picker) setupModelSearch(picker)
   formatTimes(results)
+  setupResults(results, modelIcons)
   const tabs = results.querySelector('.filters')
   const current = tabs.querySelector('[aria-current]')
   tabs.scrollLeft = current.offsetLeft - (tabs.clientWidth - current.offsetWidth) / 2

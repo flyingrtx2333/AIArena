@@ -42,6 +42,7 @@ final class CatalogTests: XCTestCase {
 
   @MainActor func testPublicCatalogAndArtwork() throws {
     XCTAssertEqual(Game.allCases.count, 10)
+    XCTAssertEqual(Game.mafia.title, tr("狼人杀", "Werewolf"))
     XCTAssertEqual(Game.allCases.filter(\.practice), [.junqi, .bubble, .tycoon, .sanguo])
     for g in Game.allCases {
       XCTAssertEqual(Game.from(g.url()), g)
@@ -57,6 +58,18 @@ final class CatalogTests: XCTestCase {
       XCTAssertNil(Game.from(try XCTUnwrap(URL(string: path))))
     }
   }
+  func testHistoryMetadataAndGenres() throws {
+    let data = Data(#"{"game":"mafia","id":6,"created":1700000000,"finished":true,"ended":1700000300,"estimated":true}"#.utf8)
+    let row = try JSONDecoder().decode(HistoryMetadata.self, from: data)
+    XCTAssertEqual(row.key, "mafia-6-1700000000")
+    XCTAssertEqual(row.state, "finished")
+    XCTAssertEqual(row.ended, 1700000300)
+    XCTAssertTrue(row.estimated == true)
+    XCTAssertTrue(ReplayGenre.deduction.contains(.mafia))
+    XCTAssertTrue(ReplayGenre.casual.contains(.bubble))
+    XCTAssertFalse(ReplayGenre.strategy.contains(.mafia))
+  }
+
   @MainActor func testDistinctProgressAndBookmarks() throws {
     let name = UUID().uuidString
     let d = try XCTUnwrap(UserDefaults(suiteName: name))

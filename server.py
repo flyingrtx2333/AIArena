@@ -907,6 +907,14 @@ class HTTP(BaseHTTPRequestHandler):
                 fresh = self.headers.get("If-None-Match") == tag
                 return self.send(b"" if fresh else body, 304 if fresh else 200, etag=tag, compress=True)
             return self.send(data, compress=snapshot)
+        if name == "api/hub/history":
+            # The same public match headers and finish timestamps as the website.
+            rows = []
+            for game in arena_pages.PUBLIC_GAMES:
+                flags = status if game == "starorbit" else _sources[game].status
+                rows.extend(dict(row, finished=bool(row.get("finished")))
+                            for row in _public_archives[game].history(flags))
+            return self.send({"matches": rows}, compress=True, cache="no-store")
         if name == "api/hub/leaderboard":
             _, _, board, timings = lobby_summary()
             return self.send({"leaderboard": board}, timing=timings, compress=True)

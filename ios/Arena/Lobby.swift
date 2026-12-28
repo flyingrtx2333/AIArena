@@ -352,7 +352,19 @@ struct ParticipantFace: View {
   }
 }
 
+private enum ResultMode: String, CaseIterable {
+  case automatic, all, hidden
+  var title: String {
+    switch self {
+    case .automatic: tr("仅已看完", "Watched only")
+    case .all: tr("全部显示", "Show all")
+    case .hidden: tr("全部隐藏", "Hide all")
+    }
+  }
+}
+
 private struct ReplayLineup: View {
+  var result: HistoryEntry?
   let players: [String]
   @Environment(\.dynamicTypeSize) private var typeSize
   var body: some View {
@@ -362,15 +374,30 @@ private struct ReplayLineup: View {
         GridRow {
           ForEach(start..<min(start + count, players.count), id: \.self) { i in
             let model = players[i]
+            let seat = result?.players[i]
             HStack(spacing: 6) {
+              Group {
               if model == "local", RoomFaces.local.indices.contains(i) {
                 PlayerFace(avatar: RoomFaces.local[i], size: 33).accessibilityHidden(true)
               } else {
                 ParticipantFace(model: model, size: 33)
               }
-              Text(Hub.label(model)).font(.caption.weight(.medium))
+              }.opacity(seat?.eliminated == true ? 0.55 : 1)
+              VStack(alignment: .leading, spacing: 3) {
+                Text(Hub.label(model)).font(.caption.weight(.medium))
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.83)
                 .fixedSize(horizontal: false, vertical: true)
+                if let seat {
+                  HStack(spacing: 4) {
+                    if seat.won {
+                      Image(systemName: "trophy.fill").foregroundStyle(Color.sand)
+                        .accessibilityLabel(tr("获胜", "Winner"))
+                    }
+                    Text(seat.metrics).foregroundStyle(seat.won ? Color.sand : Color.dim)
+                      .fixedSize(horizontal: false, vertical: true)
+                  }.font(.caption2)
+                }
+              }
             }.frame(maxWidth: .infinity, alignment: .leading)
           }
         }
@@ -382,6 +409,17 @@ private struct ReplayLineup: View {
 struct ReplayList: View {
   let library: Library
   let rows: [Replay]
+  var showHistoryDetails = false
+  @AppStorage("historyResults") private var mode = ResultMode.automatic
+
+  private func result(for row: Replay) -> HistoryEntry? {
+    guard showHistoryDetails, mode == .all || (mode == .automatic && library.completed(row)),
+      let entry = library.historyEntries[row.key], entry.finished, !entry.live,
+      entry.replay == row, entry.players.count == row.players.count,
+      (library.historyMetadata[row.key]?.state ?? "finished") == "finished"
+    else { return nil }
+    return entry
+  }
   var body: some View {
     LazyVStack(spacing: 0) {
       ForEach(rows, id: \.key) { row in
@@ -403,20 +441,43 @@ struct ReplayList: View {
                   Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(Color.ice)
                 }
                 Spacer(minLength: 0)
-                if game == .tank && library.liveID == row.id {
+                if !showHistoryDetails && game == .tank && library.liveID == row.id {
                   Text(tr("直播", "Live")).foregroundStyle(.green)
                 } else {
                   if !row.players.isEmpty {
                     Label(String(row.players.count), systemImage: "person.2").foregroundStyle(Color.dim)
                   }
                   Text("\(row.turns) \(game.unit)").foregroundStyle(Color.dim)
-                  Text(Date(timeIntervalSince1970: TimeInterval(row.created)),
-                    format: .dateTime.month(.twoDigits).day(.twoDigits)).foregroundStyle(Color.dim)
+                  if !showHistoryDetails {
+                    Text(Date(timeIntervalSince1970: TimeInterval(row.created)),
+                      format: .dateTime.month(.twoDigits).day(.twoDigits)).foregroundStyle(Color.dim)
+                  }
                 }
                 Image(systemName: "play.fill").foregroundStyle(Color.ice)
               }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
                 .frame(minHeight: 44).padding(.trailing, 43)
-              if !row.players.isEmpty { ReplayLineup(players: row.players) }
+              if showHistoryDetails {
+                let entry = library.historyEntries[row.key]
+                let info = library.historyMetadata[row.key]
+                let state = info?.state ?? (entry?.live == true ? "live" : entry?.finished == false ? "paused" : "finished")
+                HStack(spacing: 12) {
+                  Label(state == "live" ? tr("进行中", "Live") : state == "paused" ? tr("已暂停", "Paused") : tr("已完赛", "Finished"),
+                        systemImage: state == "live" ? "dot.radiowaves.left.and.right" : state == "paused" ? "pause.circle" : "checkmark.circle")
+                    .foregroundStyle(state == "live" ? Color.green : Color.dim)
+                  Text(tr("开局", "Started") + " " + Date(timeIntervalSince1970: TimeInterval(row.created)).formatted(date: .abbreviated, time: .shortened))
+                    .foregroundStyle(Color.dim)
+                }.font(.caption).fixedSize(horizontal: false, vertical: true)
+                if let end = info?.ended, end > 0 {
+                  Text(tr("结束", "Ended") + " " + (info?.estimated == true ? "≈ " : "") + Date(timeIntervalSince1970: TimeInterval(end)).formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption).foregroundStyle(Color.dim)
+                }
+              }
+              let outcome = result(for: row)
+              if let outcome {
+                Text(outcome.outcome).font(.caption.bold()).foregroundStyle(Color.sand)
+                  .padding(.vertical, 3)
+              }
+              if !row.players.isEmpty { ReplayLineup(result: outcome, players: row.players) }
             }.contentShape(Rectangle())
           }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
             .overlay(alignment: .topTrailing) {
@@ -438,8 +499,11 @@ struct ReplayList: View {
 struct Lobby: View {
   @Bindable var library: Library
   @State private var query = ""
+  @AppStorage("historyResults") private var resultMode = ResultMode.automatic
   @State private var showingHighlights = false
   @State private var filter: Game?
+  @State private var options = ReplayOptions()
+  @State private var filtersOpen = false
   @State private var ranking: Game?
   @State private var panel: PlayerPanel?
   @State private var savedOnly = true
@@ -482,6 +546,7 @@ struct Lobby: View {
       Button {
         query = ""
         filter = nil
+        options = ReplayOptions()
         showingHighlights = false
         library.screen = 1
         searching = true
@@ -542,6 +607,7 @@ struct Lobby: View {
       }
       Button {
         filter = nil
+        options = ReplayOptions()
         query = ""
         showingHighlights = false
         library.screen = 1
@@ -557,12 +623,25 @@ struct Lobby: View {
 
   private var replays: some View {
     page {
-      title(tr("回放", "Replays"))
-      HStack(spacing: 5) {
-        replaySection(
-          tr("历史记录", "Match history"), highlights: false, icon: "clock.arrow.circlepath")
-        replaySection(tr("精彩集锦", "Highlights"), highlights: true, icon: "film")
-      }.padding(4).plate(14)
+      HStack(spacing: 15) {
+        replaySection(tr("历史对局", "Matches"), highlights: false)
+        replaySection(tr("精彩集锦", "Highlights"), highlights: true)
+        Spacer(minLength: 0)
+        if !showingHighlights && library.loadingHistory {
+          ProgressView().controlSize(.small)
+        }
+        if !showingHighlights {
+          Menu {
+            Picker(tr("显示赛果", "Results"), selection: $resultMode) {
+              ForEach(ResultMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
+            }
+          } label: {
+            Label(tr("赛果", "Results"), systemImage: resultMode == .hidden ? "eye.slash" : "trophy")
+              .font(.subheadline.weight(.medium)).foregroundStyle(resultMode == .all ? Color.sand : Color.dim)
+              .frame(minHeight: 44)
+          }.accessibilityIdentifier("results-mode").accessibilityValue(resultMode.title)
+        }
+      }.lineLimit(1).minimumScaleFactor(0.75)
       if showingHighlights {
         highlightsContent
       } else {
@@ -571,17 +650,18 @@ struct Lobby: View {
     }
   }
 
-  private func replaySection(_ label: String, highlights: Bool, icon: String) -> some View {
+  private func replaySection(_ label: String, highlights: Bool) -> some View {
     let selected = showingHighlights == highlights
     return Button {
       searching = false
       showingHighlights = highlights
     } label: {
-      Label(label, systemImage: icon)
-        .font(.system(size: 14, weight: .semibold))
-        .frame(maxWidth: .infinity, minHeight: 40)
-        .foregroundStyle(selected ? Color.black : Color.dim)
-        .background(selected ? Color.ice : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+      Text(label)
+        .font(.title3.bold()).foregroundStyle(selected ? Color.white : .dim)
+        .frame(minHeight: 46)
+        .overlay(alignment: .bottomLeading) {
+          if selected { Capsule().fill(Color.ice).frame(width: 28, height: 3) }
+        }
     }.buttonStyle(.plain)
       .accessibilityIdentifier(highlights ? "replay-highlights" : "replay-history")
       .accessibilityAddTraits(selected ? .isSelected : [])
@@ -618,49 +698,76 @@ struct Lobby: View {
   }
 
   @ViewBuilder private var historyContent: some View {
-    HStack {
-      Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
-      TextField(tr("搜索游戏、模型或局号", "Game, model or match"), text: $query)
-        .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
-        .accessibilityIdentifier("search")
-      if !query.isEmpty {
-        Button {
-          query = ""
-        } label: {
-          Image(systemName: "xmark.circle.fill")
+    HStack(spacing: 10) {
+      HStack {
+        Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
+        TextField(tr("搜索游戏、模型或局号", "Game, model or match"), text: $query)
+          .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
+          .accessibilityIdentifier("search")
+        if !query.isEmpty {
+          Button {
+            query = ""
+          } label: {
+            Image(systemName: "xmark.circle.fill")
+          }
+          .accessibilityLabel(tr("清空", "Clear"))
         }
-        .accessibilityLabel(tr("清空", "Clear"))
-      }
-    }.padding(14).plate(13)
-    GameDock(games: library.hub.games, selected: filter) { filter = $0 }
+      }.font(.subheadline).padding(.horizontal, 12).frame(height: 44).plate(12)
+      Button {
+        searching = false
+        filtersOpen = true
+      } label: {
+        Image(systemName: "slider.horizontal.3").font(.headline)
+          .foregroundStyle(hasFilters ? Color.black : Color.ice)
+          .frame(width: 44, height: 44)
+          .background(hasFilters ? Color.ice : Color.ice.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+      }.buttonStyle(.plain).accessibilityLabel(tr("筛选", "Filter")).accessibilityIdentifier("filters")
+    }.sheet(isPresented: $filtersOpen) {
+      ReplayFilterSheet(games: library.hub.games, rows: library.replayIndex,
+        draft: options, game: filter) { next, selected in
+          options = next
+          filter = selected
+        }
+    }
       .task(id: "\(filter?.id ?? "*")/\(library.screen)/\(retryIndex)/\(library.hub.games.count)") {
         if library.screen == 1 { await library.loadHistory(filter) }
       }
-    let rows = library.replayIndex.filter {
-      (filter == nil || $0.kind == filter) && $0.contains(query)
+    let rows = options.results(library, game: filter, query: query)
+    if hasFilters {
+      HStack {
+        Button { filtersOpen = true } label: {
+          Text(([filter?.title].compactMap { $0 } + options.labels).joined(separator: " · "))
+            .multilineTextAlignment(.leading).foregroundStyle(Color.ice)
+        }
+        Spacer()
+        Button(tr("重置", "Reset")) { filter = nil; options = ReplayOptions() }
+          .foregroundStyle(Color.dim)
+      }.font(.subheadline).buttonStyle(.plain)
     }
-    if library.loadingHistory {
-      ProgressView().controlSize(.small).frame(maxWidth: .infinity)
-    } else if library.incompleteHistory || ((filter == nil || filter == .tank) && library.offline) {
+    if !library.loadingHistory && (library.incompleteHistory || ((filter == nil || filter == .tank) && library.offline)) {
       Button(tr("部分历史未加载，点此重试", "Some matches unavailable. Retry")) {
         retryIndex += 1
         if library.offline { Task { await library.refreshTank() } }
       }.font(.callout)
     }
     if rows.isEmpty && !library.loadingHistory && !library.incompleteHistory {
-      if let game = filter, query.isEmpty {
+      if let game = filter, query.isEmpty, options.labels.isEmpty {
         ContentUnavailableView {
           Label(tr("暂无完赛回放", "No replays yet"), systemImage: "play.rectangle")
         } actions: {
           Button(tr("进入游戏", "Open game")) { library.launch(game, practice: game.practice) }
         }
-      } else {
+      } else if !query.isEmpty {
         ContentUnavailableView.search(text: query)
+      } else {
+        ContentUnavailableView(tr("没有符合条件的对局", "No matches found"), systemImage: "line.3.horizontal.decrease.circle")
       }
     } else {
-      ReplayList(library: library, rows: rows)
+      ReplayList(library: library, rows: rows, showHistoryDetails: true)
     }
   }
+
+  private var hasFilters: Bool { filter != nil || !options.labels.isEmpty }
 
   private var standings: some View {
     page {
@@ -687,6 +794,7 @@ struct Lobby: View {
           Button {
             query = Hub.shortName(row.id)
             filter = ranking
+            options = ReplayOptions()
             showingHighlights = false
             library.screen = 1
           } label: {
@@ -818,7 +926,7 @@ struct Lobby: View {
                   VStack(spacing: 6) {
                     Artwork(name: "stage-" + game.id).aspectRatio(540 / 268, contentMode: .fit)
                     HStack(spacing: 5) {
-                      Text(game == .mafia ? tr("暗影议会 · 狼人杀", "Shadow Council") : game.title)
+                      Text(game.title)
                         .font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.74)
                       if library.selection == game {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ice).font(
@@ -854,5 +962,104 @@ struct Lobby: View {
     ) { route in
       Theater(route: route, library: library).id(route.id)
     }
+  }
+}
+
+private struct ReplayOptions {
+  var status = ""
+  var period = 0
+  var model = ""
+  var genre: ReplayGenre?
+  var start = Calendar.current.date(byAdding: .day, value: -6, to: Date()) ?? Date()
+  var end = Date()
+
+  var labels: [String] {
+    var values: [String] = []
+    if !status.isEmpty {
+      values.append(status == "live" ? tr("进行中", "Live") : status == "paused" ? tr("已暂停", "Paused") : tr("已完赛", "Finished"))
+    }
+    if period == -1 {
+      values.append(start.formatted(date: .numeric, time: .omitted) + " – " + end.formatted(date: .numeric, time: .omitted))
+    } else if period > 0 {
+      values.append(period == 1 ? tr("近 24 小时", "24 hours") : tr("近 \(period) 天", "\(period) days"))
+    }
+    if !model.isEmpty { values.append(Hub.label(model)) }
+    if let genre { values.append(genre.title) }
+    return values
+  }
+
+  @MainActor func results(_ library: Library, game: Game?, query: String) -> [Replay] {
+    let calendar = Calendar.current
+    let lower = period == -1 ? calendar.startOfDay(for: start) : Date().addingTimeInterval(-Double(period) * 86400)
+    let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? .distantFuture
+    return library.replayIndex.filter { row in
+      let entry = library.historyEntries[row.key]
+      let state = library.historyMetadata[row.key]?.state ?? (entry?.live == true ? "live" : entry?.finished == false ? "paused" : "finished")
+      let created = Date(timeIntervalSince1970: TimeInterval(row.created))
+      return (game == nil || row.kind == game) && row.contains(query)
+        && (status.isEmpty || state == status)
+        && (model.isEmpty || row.players.contains(model))
+        && (genre?.contains(row.kind) ?? true)
+        && (period == 0 || (created >= lower && (period != -1 || created < upper)))
+    }
+  }
+}
+
+private struct ReplayFilterSheet: View {
+  let games: [Game]
+  let rows: [Replay]
+  @State var draft: ReplayOptions
+  @State var game: Game?
+  let apply: (ReplayOptions, Game?) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          Picker(tr("游戏", "Game"), selection: $game) {
+            Text(tr("全部游戏", "All games")).tag(nil as Game?)
+            ForEach(games) { item in Text(item.title).tag(Optional(item)) }
+          }
+          Picker(tr("类型", "Genre"), selection: $draft.genre) {
+            Text(tr("全部类型", "All genres")).tag(nil as ReplayGenre?)
+            ForEach(ReplayGenre.allCases, id: \.self) { item in Text(item.title).tag(Optional(item)) }
+          }
+          Picker(tr("参赛模型", "Model"), selection: $draft.model) {
+            Text(tr("全部模型", "All models")).tag("")
+            ForEach(Set(rows.flatMap(\.players)).union([draft.model]).subtracting([""]).sorted(), id: \.self) { model in
+              Text(Hub.label(model)).tag(model)
+            }
+          }.pickerStyle(.navigationLink)
+        }
+        Section {
+          Picker(tr("状态", "Status"), selection: $draft.status) {
+            Text(tr("全部状态", "All statuses")).tag("")
+            Text(tr("进行中", "Live")).tag("live")
+            Text(tr("已暂停", "Paused")).tag("paused")
+            Text(tr("已完赛", "Finished")).tag("finished")
+          }.accessibilityIdentifier("filter-status")
+          Picker(tr("开局时间", "Started"), selection: $draft.period) {
+            Text(tr("全部时间", "All time")).tag(0)
+            Text(tr("近 24 小时", "Past 24 hours")).tag(1)
+            Text(tr("近 7 天", "Past 7 days")).tag(7)
+            Text(tr("近 30 天", "Past 30 days")).tag(30)
+            Text(tr("自选日期", "Custom dates")).tag(-1)
+          }.accessibilityIdentifier("filter-time")
+          if draft.period == -1 {
+            DatePicker(tr("起始日期", "From"), selection: $draft.start, in: ...draft.end, displayedComponents: .date)
+            DatePicker(tr("截止日期", "To"), selection: $draft.end, in: draft.start..., displayedComponents: .date)
+          }
+        }
+      }.navigationTitle(tr("筛选对局", "Filter matches")).navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            Button(tr("重置", "Reset")) { draft = ReplayOptions(); game = nil }
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            Button(tr("应用", "Apply")) { apply(draft, game); dismiss() }.accessibilityIdentifier("apply-filters")
+          }
+        }
+    }.presentationDetents([.fraction(0.65), .large]).presentationDragIndicator(.visible)
   }
 }

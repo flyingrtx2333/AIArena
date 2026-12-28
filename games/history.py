@@ -162,7 +162,7 @@ def _row(row, title, prefix, english):
     link = f"{prefix}/games/{game}"
     if status != "live":
         link += f"?match={mid}&amp;replay"
-    return f"""<a class="record" href="{link}">
+    return f"""<a class="record" href="{link}" data-created="{row["created"]}" data-turns="{turns}">
       <span class="game"><i data-icon="{game}"></i>{escape(title)} <small>{badge}</small></span>
       <span class="lineup" translate="no">{lineup}</span>
       <span class="turns">{turns} {suffix}</span>

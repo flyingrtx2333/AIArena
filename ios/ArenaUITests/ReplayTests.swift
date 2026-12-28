@@ -1,6 +1,62 @@
 import XCTest
 
 final class ReplayTests: XCTestCase {
+  @MainActor func testResults() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launch()
+    let tab = app.tabBars.buttons["回放"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12))
+    tab.tap()
+    let menu = app.buttons["results-mode"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 8))
+    menu.tap()
+    app.buttons["全部显示"].tap()
+    let winners = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'replay-' AND label CONTAINS '获胜'"))
+    XCTAssertTrue(winners.firstMatch.waitForExistence(timeout: 35))
+    capture("Results")
+    menu.tap()
+    app.buttons["全部隐藏"].tap()
+    XCTAssertFalse(winners.firstMatch.exists)
+    capture("Hidden")
+    menu.tap()
+    app.buttons["仅已看完"].tap()
+  }
+
+  @MainActor func testHistoryFilters() throws {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments += ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+    app.launch()
+    let tab = app.tabBars.buttons["回放"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12), app.debugDescription)
+    tab.tap()
+    let filters = app.buttons["filters"]
+    XCTAssertTrue(filters.waitForExistence(timeout: 10))
+    capture("History")
+    filters.tap()
+    let status = app.buttons["filter-status"]
+    XCTAssertTrue(status.waitForExistence(timeout: 12), app.debugDescription)
+    XCTAssertTrue(app.buttons["filter-time"].exists)
+    status.tap()
+    XCTAssertTrue(app.buttons["已完赛"].waitForExistence(timeout: 5))
+    app.buttons["已完赛"].tap()
+
+    app.buttons["filter-time"].tap()
+    XCTAssertTrue(app.buttons["近 7 天"].waitForExistence(timeout: 5))
+    app.buttons["近 7 天"].tap()
+    capture("Filters")
+    app.buttons["apply-filters"].tap()
+    let reset = app.buttons["重置"]
+    XCTAssertTrue(reset.waitForExistence(timeout: 4))
+    XCTAssertTrue(app.buttons["已完赛 · 近 7 天"].waitForExistence(timeout: 4))
+    capture("Filtered")
+    reset.tap()
+    XCTAssertFalse(reset.exists)
+  }
+
   @MainActor func testReplaySpeedMenu() throws {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait

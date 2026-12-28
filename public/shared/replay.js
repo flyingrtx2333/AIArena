@@ -185,6 +185,22 @@ export function createReplayTimer() {
   return { schedule, cancel, rescale }
 }
 
+let trackingEnd = false
+function trackEnd(match) {
+  const game = location.pathname.split('/').filter(Boolean).at(-1)
+  const bar = document.getElementById('scrub') || document.getElementById('seek')
+  if (!bar || trackingEnd) return
+  trackingEnd = true
+  const check = () => {
+    if (!(Number(bar.max) > 0 && Number(bar.value) === Number(bar.max))) return
+    try { localStorage.setItem('arena.finished.' + [game, match.id, match.created, match.latest].join('.'), '1') } catch {}
+    clearInterval(timer)
+    window.removeEventListener('pagehide', check)
+  }
+  const timer = setInterval(check, 1000)
+  window.addEventListener('pagehide', check)
+}
+
 export function viewing(data) {
   if (replayId !== null) {
     const match = data.matches.find(m => m.id === replayId && m.latest > 0)
@@ -194,6 +210,7 @@ export function viewing(data) {
       throw Error('回放不可用')
     }
     finishedReplay = replayId > 0 && !!match.result && match.result !== 'null' && !match.config?.demo
+    if (finishedReplay && !match.roomSeats) trackEnd(match)
     if (data.cloudReplay !== false && replayId > 0) {
       import('./member-cloud.js').then(({ watchCloud }) => watchCloud(match)).catch(() => {})
     }

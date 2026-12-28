@@ -489,13 +489,15 @@ actor ArenaAPI {
     }
   }
   private var archives: [Game: [Replay]] = [:]
+  var historyEntries: [String: HistoryEntry] = [:]
+  var historyMetadata: [String: HistoryMetadata] = [:]
   private var indexTask = UUID()
   var loadingHistory = false
   var incompleteHistory = false
 
   var replayIndex: [Replay] {
     var seen = Set<String>()
-    let rows = allReplays + hub.games.flatMap { archives[$0] ?? [] }
+    let rows = hub.games.flatMap { archives[$0] ?? [] } + allReplays
     return rows.filter { seen.insert($0.key).inserted }.sorted { $0.created > $1.created }
   }
   func loadHistory(_ filter: Game?) async {
@@ -503,20 +505,25 @@ actor ArenaAPI {
     indexTask = token
     loadingHistory = true
     incompleteHistory = false
-    let games = hub.games.filter { $0 != .tank && (filter == nil || filter == $0) }
+    let games = hub.games.filter { filter == nil || filter == $0 }
+    if let metadata = try? await HistoryMetadata.load(), token == indexTask { historyMetadata = metadata }
     defer { if indexTask == token { loadingHistory = false } }
     for start in stride(from: 0, to: games.count, by: 3) {
       guard !Task.isCancelled, token == indexTask else { return }
-      await withTaskGroup(of: (Game, [Replay]?).self) { group in
+      await withTaskGroup(of: (Game, [HistoryEntry]?).self) { group in
         for game in games.dropFirst(start).prefix(3) {
           group.addTask {
-            let result = try? await HistoryEntry.publicReplays(game)
+            let result = try? await HistoryEntry.entries(game, status: MatchService.shared.read(game, "status"))
             return (game, result)
           }
         }
         for await (game, rows) in group {
           guard !Task.isCancelled, token == indexTask else { return }
-          if let rows { archives[game] = rows } else { incompleteHistory = true }
+          if let rows {
+            historyEntries = historyEntries.filter { $0.value.replay.kind != game }
+            for row in rows { historyEntries[row.id] = row }
+            archives[game] = rows.filter { $0.replay.turns > 0 || $0.live }.map(\.replay)
+          } else { incompleteHistory = true }
         }
       }
     }

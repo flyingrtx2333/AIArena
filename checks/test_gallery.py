@@ -438,6 +438,18 @@ class ViewerHTTP(unittest.TestCase):
         owner = json.loads(self.request(path, cookie=self.provision())[2])
         self.assertEqual(owner["rows"][0]["thought"], "private thought")
 
+    def test_public_history_api(self):
+        self.start("arena.example")
+        code, headers, body = self.request("/api/hub/history")
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        rows = json.loads(body)["matches"]
+        self.assertIsInstance(rows, list)
+        for row in rows:
+            self.assertIsInstance(row["finished"], bool)
+            self.assertNotIn("config", row)
+            self.assertNotIn("private|", json.dumps(row))
+
     def test_code_compression_and_summary_timing(self):
         self.start("arena.example")
         for path in ("/hub.js", "/shared/arena.css", "/three.core.min.js"):

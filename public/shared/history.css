@@ -377,3 +377,31 @@ h1 { font: 650 23px/1.3 var(--font); margin: 0; white-space: nowrap; }
   .refine { gap: 4px; }
   .refine summary { padding-inline: 3px; }
 }
+
+.columns { position: relative; }
+.columns > .result-mode {
+  display: block;
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 52%;
+  font: inherit;
+  color: #ffd485;
+  color-scheme: dark;
+  border: 0;
+  background: transparent;
+  padding-block: 6px;
+}
+.lineup.revealed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 9px; }
+.result-title { grid-column: 1/-1; color: #ffd485; overflow-wrap: anywhere; }
+.revealed .competitor { display: grid; grid-template-columns: 16px 1fr; gap: 3px 6px; }
+.revealed .competitor small { grid-column: 2; color: #acacb8; }
+.revealed .won small { color: #ffd485; }
+.eliminated .mark { opacity: .55; }
+@media (min-width: 1021px) {
+  .columns > .result-mode {
+    grid-column: 2 / 3;
+    max-width: calc(100% - 65px);
+  }
+}

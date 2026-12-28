@@ -6,7 +6,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
   var id: String { rawValue }
   var title: String {
     switch self {
-    case .mafia: tr("暗影议会", "Shadow Council")
+    case .mafia: tr("狼人杀", "Werewolf")
     case .junqi: tr("四国军棋", "Four Flags")
     case .tank: tr("钢铁防线", "Tank Arena")
     case .starorbit: tr("星海博弈", "Star Orbit")

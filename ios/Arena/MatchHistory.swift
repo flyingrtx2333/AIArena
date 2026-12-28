@@ -1,5 +1,47 @@
 import Foundation
 
+struct HistoryMetadata: Decodable {
+  let game: String
+  let id, created: Int
+  let status: String?
+  let finished: Bool?
+  let ended: Int?
+  let estimated: Bool?
+  var key: String { (game == "tank" ? "" : game + "-") + "\(id)-\(created)" }
+  var state: String { status ?? (finished == true ? "finished" : "paused") }
+
+  static func load() async throws -> [String: Self] {
+    struct Response: Decodable { let matches: [HistoryMetadata] }
+    let url = Hub.origin.appending(path: "/api/hub/history")
+    let (data, response) = try await URLSession.shared.data(from: url)
+    guard (response as? HTTPURLResponse)?.statusCode == 200,
+      response.url?.host == Hub.origin.host, data.count < 16_000_000 else { throw ArenaError.invalid }
+    let rows = try JSONDecoder().decode(Response.self, from: data).matches
+    return Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
+  }
+}
+
+enum ReplayGenre: String, CaseIterable {
+  case strategy, action, casual, deduction
+  var title: String {
+    switch self {
+    case .strategy: tr("策略", "Strategy")
+    case .action: tr("动作", "Action")
+    case .casual: tr("休闲", "Casual")
+    case .deduction: tr("推理", "Deduction")
+    }
+  }
+  func contains(_ game: Game?) -> Bool {
+    guard let game else { return false }
+    switch self {
+    case .strategy: return [.starorbit, .junqi, .tiandao, .sanguo].contains(game)
+    case .action: return [.tank, .bubble].contains(game)
+    case .casual: return [.tetris, .bubble, .tycoon].contains(game)
+    case .deduction: return [.mafia, .mystery, .sanguo].contains(game)
+    }
+  }
+}
+
 // Public status contains the full index. Hub.recent is only a short list of
 // finished games. Do not fetch private calls or entire replay frames here.
 struct HistoryEntry: Identifiable {
@@ -10,6 +52,7 @@ struct HistoryEntry: Identifiable {
     let won: Bool
     let score: Int?
     let metrics: String
+    let eliminated: Bool
     var label: String { nickname.isEmpty ? Hub.label(model) : nickname }
     func matches(_ query: String) -> Bool {
       [model, label, Hub.label(model)].contains { $0.localizedCaseInsensitiveContains(query) }
@@ -33,7 +76,12 @@ struct HistoryEntry: Identifiable {
   let tokens: Int?
   let failed, missing: Int
   var id: String { replay.key }
-  var finished: Bool { !result.isEmpty }
+  var finished: Bool { !result.isEmpty && result != "null" }
+  var outcome: String {
+    if let kind = replay.kind, [Game.mafia, .sanguo, .junqi, .mystery].contains(kind) { return gameText(result) }
+    let names = players.filter(\.won).map(\.label).joined(separator: " / ")
+    return names.isEmpty ? gameText(result) : tr("\(names) 获胜", "\(names) won")
+  }
 
   func matches(_ query: String) -> Bool {
     if query.hasPrefix("#") { return query == "#\(replay.id)" || query == "#" }
@@ -81,11 +129,20 @@ struct HistoryEntry: Identifiable {
     let now = days ? row["day"].int : replay.turns
     let unit = days ? tr("天", "days") : game?.unit ?? ""
     progress = (maximum > 0 ? "\(now) / \(maximum)" : "\(now)") + " " + unit
+    let ranked = game == .tetris ? seats.sorted { a, b in
+      let x = row["summary"][a], y = row["summary"][b]
+      if winners.contains(a) != winners.contains(b) { return winners.contains(a) }
+      if x["alive"].flag != y["alive"].flag { return x["alive"].flag }
+      if x["score"].int != y["score"].int { return x["score"].int > y["score"].int }
+      if x["lines"].int != y["lines"].int { return x["lines"].int > y["lines"].int }
+      return a < b
+    } : []
     players = replay.players.enumerated().map { i, name in
       let seat = seats.indices.contains(i) ? seats[i] : String(UnicodeScalar(65 + i) ?? "?")
       let p = row["summary"][seat]
       let raw = models[seat].text
       let metrics: String
+    let eliminated: Bool
       if game == .starorbit, row["seats"][seat].exists {
         let activity = row["seats"][seat]
         metrics = tr(
@@ -113,15 +170,19 @@ struct HistoryEntry: Identifiable {
             "Plots \(p["plots"].int)   Rent \(p["income"].int)")
         case .tiandao:
           metrics = gameText(p["realm"].text) + tr("   灵石 ", "   Stones ") + String(p["stones"].int)
-        case .mystery: metrics = p["name"].text + " · " + p["job"].text
+        case .mystery:
+          let culprit = winners.count == 1 ? winners.contains(seat) : !winners.contains(seat)
+          let role = culprit ? tr("真凶", "Culprit") : tr("调查者", "Investigator")
+          metrics = p["name"].text + " · " + (row["result"].text.isEmpty || winners.isEmpty ? p["job"].text : role)
         case .sanguo:
           metrics =
             gameText(p["name"].text) + " · " + gameText(p["role"].text) + tr(" · 体力 ", " · HP ")
             + "\(p["hp"].int)/\(p["max_hp"].int)"
         case .tetris:
+          let rank = (ranked.firstIndex(of: seat) ?? i) + 1
           metrics = tr(
-            "消行 \(p["lines"].int)   攻击 \(p["garbage_sent"].int)",
-            "Lines \(p["lines"].int)   Attack \(p["garbage_sent"].int)")
+            "#\(rank) · \(p["score"].int) 分 · \(p["lines"].int) 行",
+            "#\(rank) · \(p["score"].int) pts · \(p["lines"].int) lines")
         case .tank:
           metrics = tr("击杀 ", "Kills ") + "\(p["kills"].int)   HP \(p["hp"].int)/\(p["max_hp"].int)"
         default: metrics = ""
@@ -130,7 +191,7 @@ struct HistoryEntry: Identifiable {
       return Player(
         id: seat, model: raw.isEmpty ? name : raw, nickname: row["names"][seat].text,
         won: winners.contains(seat), score: p["score"].exists ? p["score"].int : nil,
-        metrics: metrics)
+        metrics: metrics, eliminated: p["alive"].exists && !p["alive"].flag)
     }
   }
 

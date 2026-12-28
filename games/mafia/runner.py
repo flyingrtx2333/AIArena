@@ -210,6 +210,10 @@ class MafiaManager:
             if not row:
                 raise ValueError("找不到帧")
             frame = {"turn": turn, "state": json.loads(row[0]), "events": json.loads(row[1])}
+            # Normalize the original system announcement in older archived matches.
+            for entry in frame["state"].get("log", []):
+                if entry.get("type") == "system" and entry.get("text", "").startswith("暗影议会开启"):
+                    entry["text"] = entry["text"].replace("暗影议会", "狼人杀", 1)
             frame["state"].pop("pending_dawn", None)
             notebooks = player.archive(frame["state"])
             frame["state"].pop("_agency", None)

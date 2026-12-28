@@ -1,0 +1,126 @@
+import { modelSearchTerms } from './model-names.js'
+import { t, english } from './locale.js'
+
+const tr = (zh, en) => english ? en : zh
+let mode = 'auto'
+try { mode = localStorage.getItem('arena.results') || mode } catch {}
+window.addEventListener('pageshow', event => {
+  if (event.persisted) document.querySelector('.result-mode')?.dispatchEvent(new Event('change'))
+})
+const originals = new WeakMap()
+const pending = new Map()
+
+function matches(game) {
+  if (!pending.has(game)) {
+    const path = game === 'starorbit' ? '/api/status' : '/api/games/' + game + '/status'
+    const request = fetch(path, { credentials: 'omit' }).then(async response => {
+      if (!response.ok) throw Error('Status unavailable')
+      return (await response.json()).matches
+    }).finally(() => pending.delete(game))
+    pending.set(game, request)
+  }
+  return pending.get(game)
+}
+
+function stats(game, p, rank, culprit) {
+  switch (game) {
+    case 'mafia': return [t(p.role_name), p.alive ? tr('存活', 'Alive') : tr('出局', 'Out')]
+    case 'tank': return [tr('击杀 ', 'KOs ') + p.kills, 'HP ' + p.hp + '/' + p.max_hp]
+    case 'tetris': return ['#' + rank, p.score + tr(' 分', ' pts'), p.lines + tr(' 行', ' lines')]
+    case 'junqi': return [tr('夺旗 ', 'Flags ') + p.flags, tr('余子 ', 'Pieces ') + p.count]
+    case 'sanguo': return [p.name, t(p.role), 'HP ' + p.hp + '/' + p.max_hp]
+    case 'mystery': return [p.name, culprit ? tr('真凶', 'Culprit') : tr('调查者', 'Investigator')]
+    case 'bubble': return [tr('击倒 ', 'KOs ') + p.kills, tr('破箱 ', 'Crates ') + p.crates]
+    case 'tycoon': return [tr('地产 ', 'Plots ') + p.plots, tr('租金 ', 'Rent ') + p.income]
+    case 'tiandao': return [t(p.realm), tr('灵石 ', 'Stones ') + p.stones]
+    default: return []
+  }
+}
+
+function reveal(lineup, game, match) {
+  const models = match.config.models
+  const seats = match.config.seats || Object.keys(models)
+  const winners = new Set(game === 'starorbit' ? match.result.winners : (match.winner || '').split(',').filter(Boolean))
+  const summary = match.summary || {}
+  const ranked = game === 'tetris' ? [...seats].sort((a, b) => {
+    const x = summary[a], y = summary[b]
+    return winners.has(b) - winners.has(a) || y.alive - x.alive || y.score - x.score || y.lines - x.lines || a.localeCompare(b)
+  }) : []
+  const box = document.createDocumentFragment()
+  const title = document.createElement('strong')
+  title.className = 'result-title'
+  box.append(title)
+  const names = []
+  for (const seat of seats) {
+    const model = modelSearchTerms(models[seat])[0]
+    const node = document.createElement('span')
+    node.className = 'competitor'
+    node.dataset.model = model
+    const name = document.createElement('bdi')
+    name.textContent = [...lineup.querySelectorAll('[data-model]')].find(el => el.dataset.model === model)?.querySelector('bdi')?.textContent || model
+    node.append(name)
+    if (winners.has(seat)) {
+      names.push(name.textContent)
+      node.classList.add('won')
+      name.prepend('🏆 ')
+    }
+    const p = summary[seat]
+    if (p) {
+      const detail = document.createElement('small')
+      detail.textContent = stats(game, p, ranked.indexOf(seat) + 1, winners.size === 1 ? winners.has(seat) : !winners.has(seat)).join(' · ')
+      node.append(detail)
+      if (p.alive === false) node.classList.add('eliminated')
+    }
+    box.append(node)
+  }
+  title.textContent = names.length && !['mafia','junqi','sanguo','mystery'].includes(game)
+    ? names.join(' / ') + tr(' 获胜', ' won') : t(match.result.reason || match.result)
+  lineup.replaceChildren(box)
+  lineup.classList.add('revealed')
+}
+
+export function setupResults(root, modelIcons) {
+  const columns = root.querySelector('.columns')
+  if (!columns) return
+  const picker = document.createElement('select')
+  picker.className = 'result-mode'
+  picker.setAttribute('aria-label', tr('显示赛果', 'Results'))
+  picker.add(new Option(tr('赛果 · 仅已看完', 'Results · Watched'), 'auto'))
+  picker.add(new Option(tr('赛果 · 全部显示', 'Results · All'), 'all'))
+  picker.add(new Option(tr('赛果 · 全部隐藏', 'Results · Hidden'), 'hidden'))
+  picker.value = mode
+  columns.append(picker)
+  let revision = 0
+  function refresh() {
+    const token = ++revision
+    for (const badge of root.querySelectorAll('[data-status="finished"][data-match]')) {
+      const row = badge.closest('.record')
+      const [game, id] = badge.dataset.match.split('-')
+      if (!(Number(id) > 0) || !row.dataset.created) continue
+      const lineup = row.querySelector('.lineup')
+      if (!originals.has(row)) originals.set(row, lineup.cloneNode(true))
+      if (lineup.classList.contains('revealed')) lineup.replaceWith(originals.get(row).cloneNode(true))
+      const key = [game, id, row.dataset.created, row.dataset.turns].join('.')
+      if (mode !== 'all') {
+        if (mode !== 'auto') continue
+        try { if (!localStorage.getItem('arena.finished.' + key)) continue } catch { continue }
+      }
+      matches(game).then(rows => {
+        if (revision !== token || !row.isConnected) return
+        const m = rows.find(m => m.id === +id && m.created === +row.dataset.created && m.latest === +row.dataset.turns)
+        if (!m?.result || m.result === 'null' || m.roomSeats || m.config.demo) return
+        const current = row.querySelector('.lineup')
+        reveal(current, game, m)
+        modelIcons(current)
+      }).catch(() => {
+        if (revision === token) picker.title = tr('赛果加载失败，请重新选择', 'Results unavailable. Select again.')
+      })
+    }
+  }
+  picker.onchange = () => {
+    mode = picker.value
+    try { localStorage.setItem('arena.results', mode) } catch {}
+    refresh()
+  }
+  refresh()
+}

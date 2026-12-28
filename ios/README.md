@@ -10,7 +10,7 @@
 - [通用弹窗](Arena/ArenaDialog.swift)用于历史、战绩榜、游戏目录、席位、视角、角色、倍速、确认及加载错误。打开观赛弹窗时暂停，正常关闭时恢复此前的播放状态。狼人杀公开视角和军棋单军视角下，当前局的胜负和席位统计不会在弹窗中提前显示，战绩榜也排除该局。费用估算和站主管理操作未接入。使用 `node ios/Tools/render_lobby.cjs --logos-only` 可从仓库内的网页标志生成原生图标。
 - [游戏目录](Arena/Catalog.swift)和[观赛控制](Arena/Theater.swift)只路由到本机 Swift 视图。官网 HTTPS 链接用于分享与接收系统跳转。运行时不加载 HTML、不执行脚本，也没有浏览器兜底。站主专用的巅峰格斗和未上线的国际象棋未纳入游客目录。
 - [对局接口](Arena/Spectator.swift)读取公开 JSON，按游戏、局号、开局时间和回合缓存。集锦通过 [FilmStream](Arena/FilmStream.swift) 分段读取 MP4，交给系统播放器。短期媒体地址和军棋会话只在内存里使用。收藏和续看沿用前两版的本机键。
-- [暗影议会](Arena/Council.swift)按完整时间线保存进度与末节点。已看完的对局可重新观看。第 6 局含开局共 58 个节点。[回放时序](Arena/CouncilDirector.swift)把一个节点内的多个事件依次播放，例如先计票、再放逐、最后才轮到遗言。行动前使用上阶段的座次和状态，生死、验人结果与实录在相应事件生效时更新。公开视角剔除秘密行动。
+- [狼人杀](Arena/Council.swift)按完整时间线保存进度与末节点。已看完的对局可重新观看。第 6 局含开局共 58 个节点。[回放时序](Arena/CouncilDirector.swift)把一个节点内的多个事件依次播放，例如先计票、再放逐、最后才轮到遗言。行动前使用上阶段的座次和状态，生死、验人结果与实录在相应事件生效时更新。公开视角剔除秘密行动。
 - [圆桌镜头](Arena/CouncilStage.swift)与[技能动画](Arena/CouncilEffects.swift)共用坐标，先交代行动人和目标，再对关键动作推近、拉回。自动运镜覆盖首轮密议、发言、关键技能与遗言。点摄像机可固定全景，系统“减弱动态效果”会关闭推镜。点下方回转箭头重播当前节点，点人物可暂停查看历史。拖动进度条后显示动作结果，点播放从本段开头开始。播放中暂停则保留当前画面。“下一步”只播放一个完整节点，续看自动从保存的节点开始。
 - [昼夜转场](Arena/CouncilSky.swift)跟随回放时间线。[声音](Arena/CouncilAudio.swift)使用本地配乐、环境声与动作音效。中文界面在入夜、天亮播放主持人口令，转场最高以 2 倍速推进。口令由项目既有 VoxCPM2 主持人声线录制，其余配乐和环境声复用仓库中的狼人杀音频。音效开关同时控制以上声音。
 - 最近对局、回放、收藏和观看记录以两列展示参赛头像、标志和型号。真人房间优先显示玩家选择的头像或自定义照片。未设头像的玩家和本地模拟席位按座次分配不同角色，预留座位使用系统图标。
@@ -86,7 +86,7 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 2026-12-28 已分发至 [TestFlight 内部组 flyingrtx](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios)。归档来自提交 `d2391df`，Delivery UUID 为 `d27ff1dd-6878-4b1e-93fd-ee71d0acf1a1`。Apple 确认 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE` 和 `IN_BETA_TESTING`。已回读中英文测试说明与内测组关联。
 
-- 最近对局和回放列表补齐逐席头像、模型标志与名称，真人房间显示玩家头像。暗影议会新增昼夜动画和中文主持人口令，补齐配乐、动作音效、密议与发言特写。下一步播放整个节点，公开视角过滤秘密行动。
+- 最近对局和回放列表补齐逐席头像、模型标志与名称，真人房间显示玩家头像。狼人杀新增昼夜动画和中文主持人口令，补齐配乐、动作音效、密议与发言特写。下一步播放整个节点，公开视角过滤秘密行动。
 - 交付目录为 `build/TestFlight-1.0-11/`。已核对 177 项发布输入、9 项测试输入和 11 个狼人杀音频文件。Apple 接收的 IPA 与本地签名包 MD5 和大小一致，共 30,629,043 字节。核验结果见 `receipt.json` 和 `verified.json`。
 - iPhone 17 模拟器通过 38 项单元测试和 8 项专项界面测试。单步与静音用例首次在首页搜索按钮处点击失败，同一编译包单独复测通过。iPhone SE（第三代）模拟器使用独立包名和临时账号通过 2 项阵容及房间测试。结果、截图和口令试听见 `test-coverage.json` 和 `Council-1.0-11.html`。
 - App Store 1.0 草稿仍关联构建 9，未提交审核。真机安装与外放效果未验证。
@@ -95,7 +95,7 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 2026-12-27 已分发至 [TestFlight 内部组 flyingrtx](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios)。归档来自提交 `1cb4feb`，Delivery UUID 为 `93104f95-ed49-41c7-bf73-3e34f8be5daa`。Apple 已确认 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE` 和 `IN_BETA_TESTING`，中英文测试说明均已核对。
 
-- 小米 MiMo 现可设为个人头像，也可在泡岛突围试玩中选用。第 22 局暗影议会回放和席位详情展示 MiMo 角色，历史对局与战绩榜使用小米标志。修正了泡岛棋盘上沿遮住角色的问题。
+- 小米 MiMo 现可设为个人头像，也可在泡岛突围试玩中选用。第 22 局狼人杀回放和席位详情展示 MiMo 角色，历史对局与战绩榜使用小米标志。修正了泡岛棋盘上沿遮住角色的问题。
 - 交付目录为 `build/TestFlight-1.0-10/`。已核对 163 项发布输入和 9 项测试输入。Apple 接收的 IPA 与本地签名包的 MD5 和大小一致，共 28,521,038 字节。核验结果见 `receipt.json` 和 `verified.json`。
 - iPhone 17 模拟器通过 34 项单元测试、4 项界面测试，另用独立包名通过 3 项专项测试。临时账号更换头像后重启，选中状态和资料页头像均保留。服务端通过 74 项测试。结果和截图见 `test-coverage.json` 和 `MiMo-1.0-10.html`。
 - App Store 1.0 草稿仍关联构建 9，未提交审核。真机安装未验证。
@@ -144,7 +144,7 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 ## TestFlight 1.0 (4)
 
-2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发暗影议会回放更新。交付编号 `d9a3ab00-2fdc-4c9c-93c7-2d1f43414593`，Apple 回读 `BUILD-STATUS: VALID`、`IN_BETA_TESTING` 和 `INTERNAL_ONLY`。测试组和中英文说明已核对。
+2026-12-27 已向 [TestFlight](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios) 内部组 `flyingrtx` 分发狼人杀回放更新。交付编号 `d9a3ab00-2fdc-4c9c-93c7-2d1f43414593`，Apple 回读 `BUILD-STATUS: VALID`、`IN_BETA_TESTING` 和 `INTERNAL_ONLY`。测试组和中英文说明已核对。
 
 - 交付目录为 `build/TestFlight-1.0-4/`。Apple 收到 25,513,948 字节，大小及校验值与本地签名包一致。归档前后 118 个文件的校验值一致。详见 `receipt.json`、`testflight.json`、`source-sha256.json` 和 `native-audit.json`。
 - iOS 26.5 的 iPhone 17 模拟器通过 15 项单元测试与 16 项界面测试，iPhone SE 第三代模拟器另通过 4 项狼人杀专项测试。详见 `phone-tests.json`、`compact-tests.json` 和 `screenshots/`。第 6 局静音录屏见 `Council-Replay.mp4`、`Council-Voting.mp4`。
