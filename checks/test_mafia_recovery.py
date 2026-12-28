@@ -245,7 +245,8 @@ class RecoveryTest(unittest.TestCase):
                 m.db.close()
 
     def test_private_room_reopens_an_old_missing_ballot_then_saves_only_the_live_reply(self):
-        from games import rooms
+        from games.mafia import multiplayer as council_table
+        from aiarena.rooms import service as rooms
         app = rooms.Rooms(":memory:", pace=0)
         self.addCleanup(app.db.close)
         st = game(phase="day_vote")
@@ -267,7 +268,7 @@ class RecoveryTest(unittest.TestCase):
         with patch.dict(rooms.MODELS,{PRIMARY:"a",BACKUP:"b"},clear=True), patch.object(room,"bot",side_effect=ask):
             for _ in range(3):
                 table = app._load("table")
-                app._council_batch(table,rooms._tasks(table),rooms._desk(table))
+                council_table._council_batch(app, table,rooms._tasks(table),rooms._desk(table))
                 saved = app._load("table")
                 self.assertFalse(saved["paused"])
                 self.assertEqual(saved["ticket"], "one")
@@ -284,7 +285,8 @@ class RecoveryTest(unittest.TestCase):
             self.assertEqual(list(rooms._tasks(saved)),["A"])
 
     def test_reset_during_recovery_cannot_write_a_stale_move(self):
-        from games import rooms
+        from games.mafia import multiplayer as council_table
+        from aiarena.rooms import service as rooms
         app = rooms.Rooms(":memory:",pace=0)
         self.addCleanup(app.db.close)
         table = dict(id="old",ticket="old",phase="playing",game="mafia",
@@ -299,7 +301,7 @@ class RecoveryTest(unittest.TestCase):
                 app._save(new)
             return {"speech":"LATE"},None
         with patch.dict(rooms.MODELS,{PRIMARY:"test"}), patch.object(room,"bot",side_effect=reset):
-            app._council_batch(table,rooms._tasks(table),rooms._desk(table))
+            council_table._council_batch(app, table,rooms._tasks(table),rooms._desk(table))
         latest = app._load("old")
         self.assertEqual(latest["ticket"],"new")
         self.assertEqual(latest["answers"],{})

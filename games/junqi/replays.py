@@ -159,7 +159,7 @@ def _chat(db, capture, turn):
     ]
 
 
-def frame(db, participant, mid, turn):
+def frame(db, participant, mid, turn, *, review=False):
     row = db.execute(
         """SELECT audience,frame,capture FROM junqi_replays JOIN junqi_frames USING(capture)
            WHERE id=? AND turn=?""",
@@ -185,3 +185,7 @@ def frame(db, participant, mid, turn):
         "marks": annotations,
         "chat": _chat(db, row[2], turn),
     }
+
+
+def should_save(room):
+    return (room.get("state") or {}).get("phase") == "play"

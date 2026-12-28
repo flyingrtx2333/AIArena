@@ -10,6 +10,8 @@
 !/server.py
 !/aiarena/
 !/aiarena/*.py
+!/aiarena/rooms/
+!/aiarena/rooms/*.py
 !/aiarena/models/
 !/aiarena/models/*.py
 !/games/starorbit/

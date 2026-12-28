@@ -11,7 +11,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from games import rooms
+from games.mafia import multiplayer as council_table
+from aiarena.rooms import service as rooms
 from games.mafia import engine
 from games.mafia import room as council
 from games.tycoon import room as bay
@@ -70,14 +71,14 @@ class Table(unittest.TestCase):
         self.api.workers.add(self.rid)
         self.addCleanup(self.api.workers.discard,self.rid)
         lite = "flyingrtx|volcengine_ark:doubao-seed-2-1-lite-260915"
-        other = rooms.recovery.POOL[0]
+        other = council_table.recovery.POOL[0]
         table = self.api._load(self.rid)
         st = game()
         st.pop("_cast")
         st["_agency"].update(humans=["A","B"],minds={"F":{"plan":"SAVED"}})
         st["_agency"]["floor"] = dict(council.forum.floor(st),base=[],queue=[["F","interrupt"]])
         table.update(phase="playing",state=st,answers={},models=dict.fromkeys("ABCDEF",lite))
-        rooms._bind_council(table,st)
+        council_table.on_load(table,st)
         task = rooms._tasks(table)["F"]
         council.accept(st,{},"F",task,lite,None,{"failed":"service","failure_kind":"timeout"})
         self.api._save(table)
@@ -107,7 +108,7 @@ class Table(unittest.TestCase):
                     self.send(self.host,"model",**dict(args,**change))
             def wave():
                 current = self.api._load(self.rid)
-                self.api._council_batch(current,rooms._tasks(current),rooms._desk(current))
+                council_table._council_batch(self.api, current,rooms._tasks(current),rooms._desk(current))
             worker = threading.Thread(target=wave)
             worker.start()
             try:
@@ -136,13 +137,13 @@ class Table(unittest.TestCase):
         self.join()
         self.api.workers.add(self.rid)
         self.addCleanup(self.api.workers.discard,self.rid)
-        first, second = rooms.recovery.POOL[:2]
+        first, second = council_table.recovery.POOL[:2]
         table = self.api._load(self.rid)
         st = game(phase="day_vote")
         st["_agency"]["humans"] = ["A","B"]
         table.update(phase="playing",state=st,answers={"E":{"target":"A"}},models=dict.fromkeys("ABCDEF",first))
         job = rooms._tasks(table)["D"]
-        rooms.recovery.complete(st,"D",job,first,{"failed":"error","failure_kind":"timeout"})
+        council_table.recovery.complete(st,"D",job,first,{"failed":"error","failure_kind":"timeout"})
         self.api._save(table)
         with patch.dict(rooms.MODELS,{first:"one",second:"two"},clear=True):
             before = self.send(self.host)
@@ -427,7 +428,7 @@ class Table(unittest.TestCase):
     def test_expiration(self):
         self.create()
         self.join()
-        with patch("games.rooms.time.time", return_value=time.time() + rooms.TTL + 1):
+        with patch("aiarena.rooms.service.time.time", return_value=time.time() + rooms.TTL + 1):
             with self.assertRaises(PermissionError):
                 self.send(self.guest)
             self.assertEqual(self.send(self.host, "index")["rooms"], [])
@@ -1044,7 +1045,7 @@ class Table(unittest.TestCase):
         state.update(phase="day_vote",turn=7)
         room.update(phase="playing",state=state,paused=False,answers={"B":{"target":"C","reason":"SEALED"}})
         room["models"].update(B=key,C=key)
-        rooms._enable_council(room,state)
+        council_table._enable_council(room,state)
         self.api.workers.add(self.rid)
         self.api._save(room)
         self.api.workers.discard(self.rid)

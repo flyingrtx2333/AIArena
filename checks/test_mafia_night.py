@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from checks.test_mafia_dark import seats, table
 from checks.test_mafia_knowledge import PRIVATE, PUBLIC, request, section
-from games import rooms
+from aiarena.rooms import service as rooms
 from games.mafia import ai, engine as e, identity, replays, room
 
 

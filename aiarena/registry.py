@@ -25,11 +25,13 @@ class Game:
     schema: Schema = STANDARD
     local: bool = False
     rooms: bool = False
+    room_hooks: bool = False
     room_history: bool = False
     rail: bool = False
     voice: int = 0
     timeline: str = ""
     counterplay: bool = False
+    stable_profiles: bool = False
     practice: str = ""
     info: str = ""
 
@@ -66,6 +68,7 @@ _GAMES = [
         schema=ORBIT,
         timeline="match",
         counterplay=True,
+        stable_profiles=True,
     ),
     Game(
         {
@@ -116,6 +119,7 @@ _GAMES = [
             "players": "6 / 8 / 12 人 · 真人 VS AI",
         },
         rooms=True,
+        room_hooks=True,
         room_history=True,
         timeline="turn",
         voice=4,
@@ -135,6 +139,7 @@ _GAMES = [
             "players": "6 人 · 真人 VS AI",
         },
         rooms=True,
+        room_hooks=True,
         practice="POST",
         info="rules",
     ),
@@ -201,6 +206,7 @@ _GAMES = [
             "players": "4 人 · 真人 VS AI",
         },
         rooms=True,
+        room_hooks=True,
         room_history=True,
         practice="POST",
         info="map",

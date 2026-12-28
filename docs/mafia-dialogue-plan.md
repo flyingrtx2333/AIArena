@@ -203,7 +203,7 @@
 | 批次 | 代码入口和交付物 | 合并前必须看到 |
 | --- | --- | --- |
 | 0　基线 | [runner.py](../games/mafia/runner.py)、[room.py](../games/mafia/room.py) 记录阶段、调用用量、等待和故障类型 | 不含原始私聊或模型内部推理的统计，旧局可重放 |
-| 1　规则 | [engine.py](../games/mafia/engine.py)、[forum.py](../games/mafia/forum.py)、[房间服务](../games/rooms.py) 与[真人控件](../public/games/mafia/room.js) | R1–R5 先有失败用例，再全通过。冻结新基线 A |
+| 1　规则 | [engine.py](../games/mafia/engine.py)、[forum.py](../games/mafia/forum.py)、[房间服务](../aiarena/rooms/service.py) 与[真人控件](../public/games/mafia/room.js) | R1–R5 先有失败用例，再全通过。冻结新基线 A |
 | 2　提示 | [player.py](../games/mafia/player.py)、[ai.py](../games/mafia/ai.py)、[debrief.py](../games/mafia/debrief.py) | 各阶段脱敏的正常与重试请求快照，B、C 用量及错误对照 |
 | 3　调度 | [forum.py](../games/mafia/forum.py)、[room.py](../games/mafia/room.py)、[recovery.py](../games/mafia/recovery.py)、[直播](../games/mafia/runner.py) | D 的慢请求、并发技能、重启恢复、换模测试 |
 | 4　记忆 | [identity.py](../games/mafia/identity.py)、[player.py](../games/mafia/player.py)、[replays.py](../games/mafia/replays.py) | E 的延续与撤销对照、按席位隐私检查、盲评记录 |

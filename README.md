@@ -79,7 +79,7 @@
 
 ### 接入其他游戏
 
-[房间服务](games/rooms.py)统一处理邀请、身份、准备、AI 席位、存档和行动校验。新游戏在 `GAMES` 注册适配器，声明标题、人数和需控制展示节奏的行动类型。参考[狼人杀](games/mafia/room.py)的同时决策或[大富翁](games/tycoon/room.py)的顺序决策。[四国军棋](games/junqi/room.py)用 `positions` 声明固定方位，房间服务按席位生成和核销邀请。
+[房间服务](aiarena/rooms/service.py)统一处理邀请、身份、准备、AI 席位、存档和行动校验。新游戏在 [注册表](aiarena/registry.py) 启用 `rooms` 并实现游戏目录下的 `room.py`，声明标题、人数和需控制展示节奏的行动类型。参考[狼人杀](games/mafia/room.py)的同时决策或[大富翁](games/tycoon/room.py)的顺序决策。[四国军棋](games/junqi/room.py)用 `positions` 声明固定方位，房间服务按席位生成和核销邀请。
 
 1. `begin` 创建服务端状态。`pending` 从状态和已收到的决定中返回仍需行动的席位与任务，允许一次等待多人。每个任务在同一阶段内使用唯一键。
 2. `prompt` 只提供该席位可用的选项和文本限制。`human` 将已验证的选择转为游戏指令，`bot` 使用同一规则下的 AI 决策。服务端按会话识别席位，每个行动凭据仅可提交一次。
@@ -417,6 +417,13 @@ python -m games.starorbit.tools.arena --audit runs/matches.sqlite3
 python -m games.starorbit.tools.arena --models local 'lan|qwen9b-r036' --seeds 7291 7292 --turns 10 --budget 256
 ```
 
+## 游戏注册和存储
+
+- [注册表](aiarena/registry.py)声明公开对局、房间、语音、回放和试玩能力。启动时由 `games/<id>/runner.py` 的 `create_manager()` 创建公开对局实例。仅本地格斗和预告游戏不创建实例。设置 `ORBIT_DISABLED_GAMES=starorbit` 可在不加载星海引擎的情况下启动其他游戏，多个 ID 用逗号分隔。
+- 星海网页使用 `/api/games/starorbit/` 下的 `status`、`frame`、`timeline`、`calls`、`counterplay` 和 `control`。已安装客户端仍可请求原 `/api/` 下的同名接口。两套路径共用会话、权限、数据和控制器。
+- 公开对局调用仍保存在各游戏库。房间、格斗和模型测试的额外用量写入 `runs/usage.sqlite3`，可用 `ORBIT_USAGE_DB` 覆盖。首次启动从 `ORBIT_DB` 指定的旧星海库只读导入，也可用 `ORBIT_LEGACY_USAGE_DB` 单独指定旧库。每次启动补齐旧记录，按原序号和价格凭据校验，内容冲突时取消迁移。内存模式不迁移磁盘数据。
+- 回退到仍写入旧库的版本前，先停服并备份两个数据库，再用相同的环境变量执行 `python -m aiarena.models.usage --restore-legacy`。仅在命令成功后启动旧版。禁止同时运行新旧写入进程。
+
 ## 目录结构
 
 ```text
@@ -424,13 +431,15 @@ AIArena/
 ├── server.py                  # 兼容启动入口
 ├── aiarena/
 │   ├── main.py                # 进程启动与 HTTP 监听器
+│   ├── registry.py            # 游戏清单、启用范围、存档结构与能力
+│   ├── rooms/                 # 房间身份、席位、权限、存取和调度
 │   ├── application.py         # 游戏实例、观战快照与大厅聚合
 │   ├── http.py                # HTTP 路由、权限和缓存
 │   ├── models/                # 模型目录、提供商连接与流式响应
 │   ├── paths.py               # 资源、权重和各游戏数据库路径
 │   └── supervisor.py          # 对局线程的启动和关闭
 ├── games/
-│   ├── __init__.py            # 游戏目录 CATALOG 与跨游戏总排行榜聚合
+│   ├── __init__.py            # 跨游戏榜单与目录兼容导出
 │   ├── starorbit/             # 星海博弈，对局调度、存档和离线工具
 │   │   ├── simulation/        # 星系、经济、外交、指令与战斗
 │   │   ├── ai/                # 帝国决策、模型协议和本地推理

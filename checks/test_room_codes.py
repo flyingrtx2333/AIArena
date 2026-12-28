@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from games import rooms
+from aiarena.rooms import service as rooms
 
 
 def client(ip="127.0.0.1"):
@@ -35,7 +35,7 @@ class RoomCodes(unittest.TestCase):
         return self.send(self.host, "reserve", id=room["id"], ticket=room["ticket"], seat=seat, byCode=by_code)
 
     def test_codes_are_unique_stable_and_allow_leading_zeroes(self):
-        with patch("games.rooms.secrets.randbelow", side_effect=[7, 7, 12]):
+        with patch("aiarena.rooms.service.secrets.randbelow", side_effect=[7, 7, 12]):
             first, second = [self.send(self.host, "create", game="mafia", size=6, name="南风") for _ in range(2)]
         self.assertEqual((first["code"], second["code"]), ("000007", "000012"))
         self.api.db.close()

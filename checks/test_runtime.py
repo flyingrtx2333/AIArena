@@ -34,7 +34,7 @@ from unittest.mock import patch
 
 with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a database")), \
      patch.object(threading.Thread, "start", side_effect=AssertionError("started a thread")):
-    import games.arcade, games.mafia.runner, games.rooms
+    import games.arcade, games.mafia.runner, aiarena.rooms.service
     assert not any(name.startswith("games.starorbit") for name in sys.modules)
     import server, games.starorbit.ai.worker
     assert not list(Path.cwd().glob("*.db*"))

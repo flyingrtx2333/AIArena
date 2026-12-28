@@ -4,7 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from games import rooms
+from aiarena.rooms import service as rooms
 from games.mafia import ai, engine as e, forum, player, replays, room
 
 

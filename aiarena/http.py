@@ -18,13 +18,13 @@ from aiarena.models import catalog, connections
 from aiarena.models.catalog import MODELS
 from aiarena.paths import ROOT
 from aiarena.registry import DISABLED, PRACTICE_POST, REGISTRY, ROOM_GAMES
+from aiarena.rooms import service as rooms
 from games import (
     assets,
     film_admin,
     film_social,
     gallery,
     history_store,
-    rooms,
     router_pricing,
     usage_audit,
     voice,
@@ -195,7 +195,8 @@ class HTTP(BaseHTTPRequestHandler):
         )
 
     def lobby_shared(self, role, live):
-        live["strike"] = {"coach": role == "owner"}
+        if "strike" in REGISTRY:
+            live["strike"] = {"coach": role == "owner"}
         return dict(
             films=gallery.lobby_films(),
             can_login=self.server.access.audience(self) == "login",
@@ -858,13 +859,14 @@ class HTTP(BaseHTTPRequestHandler):
             if self.path in PRACTICE_POST:
                 spec = PRACTICE_POST[self.path]
                 return self.send(spec.module("practice").play(body), compress=spec.key == "mystery")
-            if self.path == "/api/games/strike/plan":
+            if self.path == "/api/games/strike/plan" and "strike" in REGISTRY:
                 chat = usage_audit.metered(
                     connections.chat, self.app.usage.db, self.app.usage.lock, "strike"
                 )
                 return self.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))
             if control in self.app.controls:
-                self.app.controls[control].control(body)
+                with self.app.model_lock:
+                    self.app.controls[control].control(body)
                 return self.send({"ok": True})
             if self.path == "/api/providers":
                 action = body["action"]
@@ -904,8 +906,11 @@ class HTTP(BaseHTTPRequestHandler):
                 if action not in ("save", "remove", "set-enabled", "set-priority"):
                     raise ValueError("无效操作")
                 with self.app.model_lock:
-                    if any(m.status["busy"] or m.status["running"] for m in self.app.sources.values()):
-                        raise ValueError("请先暂停运行中的对局并等待结算")
+                    if any(
+                        REGISTRY[key].stable_profiles and (m.status["busy"] or m.status["running"])
+                        for key, m in self.app.sources.items()
+                    ):
+                        raise ValueError("请先暂停并等待当日结算")
                     old = connections.labels()
                     if action == "set-priority":
                         connections.set_priority(body["before"], body["ordered"])

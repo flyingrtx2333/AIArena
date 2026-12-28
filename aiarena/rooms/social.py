@@ -3,7 +3,6 @@ import secrets
 import time
 
 from games import model_names
-from games.mafia import identity
 
 
 class Visitors:
@@ -83,7 +82,7 @@ def public_table(room, game, models):
             if not state.get("result"):
                 label = f'第 {state["day"]} 天 · ' + game.e.PHASE_LABELS[state["phase"]]
             rows = [r for r in state["log"] if not r.get("secret", True)]
-            for r in identity.display_log(rows[-100:], names, room["members"]):
+            for r in game.identity.display_log(rows[-100:], names, room["members"]):
                 events.append({"who": names.get(r.get("seat"), ""), "text": r["text"]})
         else:
             # These games keep their public log in reverse chronological order.

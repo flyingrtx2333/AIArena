@@ -4,7 +4,8 @@ import json
 import unittest
 from unittest.mock import patch
 
-from games import rooms
+from games.mafia import multiplayer as council_table
+from aiarena.rooms import service as rooms
 from games.mafia import ai, engine, forum, identity, player, recovery, room
 from games.mafia.memory import TableMemory
 
@@ -19,7 +20,7 @@ def table():
     desk = dict(id="fixture", game="mafia", phase="playing", ticket="first", paused=False,
                 members={"A": {"id": "owner", "name": "小舟", "ready": True}},
                 models={"A": "local", **MODELS}, state=state, answers={})
-    rooms._enable_council(desk, state)
+    council_table._enable_council(desk, state)
     return desk
 
 

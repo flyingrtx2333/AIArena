@@ -10,7 +10,8 @@ from aiarena.models import connections
 from aiarena.models.catalog import MODELS
 from aiarena.models.usage import UsageStore
 from aiarena.registry import PUBLIC_GAMES, REGISTRY, schema
-from games import history_store, rooms, router_pricing, usage_audit
+from aiarena.rooms import service as rooms
+from games import history_store, router_pricing, usage_audit
 from games import live as spectator_live
 from games import pages as arena_pages
 from games.lobby import GuestSummaries, PublicArchive

@@ -198,3 +198,7 @@ def frame(db, participant, mid, turn, *, review=False):
     if over:
         view["discussion"] = debrief.read(db, mid)
     return {"state": view, "events": events}
+
+
+def should_save(room):
+    return room["phase"] == "finished" and (room.get("state") or {}).get("result") and not room.get("replay_id")

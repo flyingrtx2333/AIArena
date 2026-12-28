@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import members
 import owner
-from games import rooms
+from aiarena.rooms import service as rooms
 
 EMAIL = "summer@example.test"
 PASS = "Royal sand and clouds 123"

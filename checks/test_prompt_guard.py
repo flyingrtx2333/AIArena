@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import members
-from games import prompt_guard, rooms
+from games import prompt_guard
+from games.mafia import multiplayer as council_table
+from aiarena.rooms import service as rooms
 from games.mafia import ai, debrief, engine, forum, identity, player
 
 ATTACKS = (
@@ -72,7 +74,7 @@ class PromptGuardTest(unittest.TestCase):
             st=engine.new_state(4041)
             st.update(phase="day_speech",remaining_speakers=list("ABCDEF"))
             r.update(phase="playing",state=st,matchTag=rooms._new_ticket())
-            rooms._enable_council(r,st)
+            council_table._enable_council(r,st)
             api._save(r)
             v,_=api.request(req,"owner",{"action":"read","id":rid})
             ticket=v["prompt"]["ticket"]

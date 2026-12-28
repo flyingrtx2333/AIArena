@@ -344,6 +344,19 @@ class ViewerHTTP(unittest.TestCase):
                 plan = db.execute("EXPLAIN QUERY PLAN " + queries[0]).fetchall()
                 self.assertTrue(any("COVERING INDEX calls_model_tokens" in row[3] for row in plan), plan)
 
+    def test_disabled_starorbit_has_no_pages_or_control_fallback(self):
+        with patch.dict(os.environ, {"ORBIT_DISABLED_GAMES": "starorbit"}):
+            self.start("arena.example")
+        for path in ("/api/status", "/api/games/starorbit/status", "/games/starorbit", "/index.html"):
+            self.assertEqual(self.request(path)[0], 404)
+        for path in ("/api/control", "/api/games/starorbit/control"):
+            self.assertEqual(self.request(path, {"action": "pause"})[0], 404)
+        for path in ("/", "/en/", "/history", "/games/tetris", "/api/games/mafia/status"):
+            self.assertEqual(self.request(path)[0], 200)
+        data = json.loads(self.request("/api/hub/summary")[2])
+        self.assertNotIn("starorbit", data["live"])
+        self.assertEqual(len(data["ranked"]), 9)
+
     def test_legacy_art_and_scene_urls(self):
         self.start("arena.example")
         for old, new in (
@@ -792,7 +805,7 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(self.request(endpoint)[0], 403)
         cookie = self.provision()
         self.assertEqual(self.request(endpoint + "&cursor=invalid", cookie=cookie)[0], 400)
-        db = sqlite3.connect(self.edge_file.parent / "test.sqlite")
+        db = sqlite3.connect(self.edge_file.parent / "usage.sqlite3")
         self.addCleanup(db.close)
         lock = threading.Lock()
         for _ in range(20):

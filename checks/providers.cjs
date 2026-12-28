@@ -114,7 +114,7 @@ const { chromium } = require('playwright'),
     // ---- P0-1: keyboard isolation while modals are open ----
     let controlPosts = 0
     page.on('request', (r) => {
-      if (r.method() === 'POST' && r.url().includes('/api/control')) controlPosts++
+      if (r.method() === 'POST' && r.url().endsWith('/control')) controlPosts++
     })
     const turnBefore = await page.inputValue('#scrub')
     await page.evaluate(() => document.getElementById('close')?.click()) // close New Game drawer first

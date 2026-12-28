@@ -4,7 +4,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from games import rooms
+from aiarena.rooms import service as rooms
 from games.mafia import engine, replays
 
 

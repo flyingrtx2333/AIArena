@@ -1,0 +1,81 @@
+"""Shared seat identity, action tickets and simultaneous decision boundaries."""
+
+import hashlib
+import secrets
+
+from aiarena.models.catalog import MODELS
+from aiarena.registry import REGISTRY, ROOM_GAMES
+
+GAMES = {key: REGISTRY[key].module("room") for key in ROOM_GAMES}
+
+
+def hooks(room):
+    spec = REGISTRY[room["game"]]
+    return spec.module("multiplayer") if spec.room_hooks else None
+
+
+class _RoomPause(ValueError):
+    """A fixed message safe for the host. Never wrap a provider exception."""
+
+
+def _host(room):
+    return room.get("manager", "owner")
+
+
+def _models(room):
+    if _host(room) != "owner" or room.get("creator", "owner") != "owner":
+        return {"local": "本地策略"}
+    return {"local": "本地策略", **{k: v for k, v in MODELS.copy().items() if "|" in k}}
+
+
+def _hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _desk(room):
+    return {
+        s: model
+        for s, model in room["models"].items()
+        if s not in room["members"] and s not in room.get("invites", {})
+    }
+
+
+def _seat(room, identity):
+    return next((s for s, m in room["members"].items() if m["id"] == identity), None)
+
+
+def _same_assignment(before, after, seat):
+    return before.get("model_changes", {}).get(seat) == after.get("model_changes", {}).get(seat)
+
+
+def _new_ticket():
+    return secrets.token_urlsafe(12)
+
+
+def _tasks(room):
+    if room["phase"] != "playing":
+        return {}
+    game = GAMES[room["game"]]
+    if hasattr(game, "reopen"):
+        game.reopen(room["state"], room["answers"])
+    return game.pending(room["state"], room["answers"])
+
+
+def _settle(room, *, performance=None):
+    """Commit a complete wave. Never synthesize missing human choices."""
+    game = GAMES[room["game"]]
+    adapter = hooks(room)
+    while room["phase"] == "playing" and not _tasks(room):
+        if hasattr(adapter, "resolve_wave"):
+            state = adapter.resolve_wave(room, performance)
+            if state is None:  # Wait for the game's post-move performance.
+                return
+        else:
+            state = game.resolve(room["state"], room["answers"])
+        room.update(state=state, answers={}, ticket=_new_ticket())
+        room.pop("deployments", None)
+        room.pop("listen_until", None)
+        if state["result"]:
+            room["phase"] = "finished"
+        elif hasattr(adapter, "after_wave"):
+            adapter.after_wave(room, state)

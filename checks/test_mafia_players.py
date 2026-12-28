@@ -751,7 +751,8 @@ class PlayersTest(unittest.TestCase):
         self.assertTrue({"signup","whisper","day_speech","listen","day_vote","hunter_shot","badge"} <= phases, phases)
 
     def test_room_batch_retains_accepted_replies_and_human_bid_on_failure(self):
-        from games import rooms
+        from games.mafia import multiplayer as council_table
+        from aiarena.rooms import service as rooms
         app = rooms.Rooms(":memory:", pace=0)
         self.addCleanup(app.db.close)
         models = dict.fromkeys("ABCDEF","openai|test")
@@ -772,7 +773,7 @@ class PlayersTest(unittest.TestCase):
             return accept(state,task,{"request":False,"mind":{"remember":"PRIVATE"}}),None
 
         with patch.object(app,"_bot",side_effect=respond), patch.dict(rooms.MODELS, {"openai|test":"test"}):
-            app._council_batch(table,jobs,desk)
+            council_table._council_batch(app, table,jobs,desk)
         latest = app._load("tmp")
         self.assertFalse(latest["paused"])
         self.assertEqual(latest["answers"], {})

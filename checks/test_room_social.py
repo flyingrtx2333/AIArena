@@ -6,7 +6,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from games import rooms
+from games.mafia import multiplayer as council_table
+from aiarena.rooms import service as rooms
 from games.mafia import ai, debrief, engine, forum, identity, recovery
 from games.mafia import room as council
 
@@ -136,7 +137,7 @@ class Social(unittest.TestCase):
             d.update(phase="playing", matchTag=rooms._new_ticket(), state=engine.new_state(4041, free_interruption=True))
             d["state"].update(phase="day_speech", remaining_speakers=list("BCDEFA"))
             d["models"]["C"] = recovery.POOL[1] if remote else "local"
-            rooms._enable_council(d, d["state"])
+            council_table._enable_council(d, d["state"])
             self.api._save(d)
             v = self.send(self.host)
             self.assertEqual(v["state"]["speaker"], "B")
@@ -201,7 +202,7 @@ class Social(unittest.TestCase):
         room["models"].update(C=recovery.POOL[0], D=recovery.POOL[1])
         st = engine.new_state(4041)
         room.update(phase="playing", state=st, matchTag=rooms._new_ticket())
-        rooms._enable_council(room, st)
+        council_table._enable_council(room, st)
         st.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
         room.update(phase="finished")
         self.api._save(room)
@@ -248,7 +249,7 @@ class Social(unittest.TestCase):
         d["models"].update(C=recovery.POOL[0], D=recovery.POOL[1], E=recovery.POOL[2])
         st = engine.new_state(4041)
         d.update(phase="playing", state=st, matchTag=rooms._new_ticket())
-        rooms._enable_council(d, st)
+        council_table._enable_council(d, st)
         for seat in ("C", "D"):
             engine._append_log(st, "wolf_chat", "首夜提出袭击A", seat=seat, target="A", secret=True)
         engine._append_log(st, "speech", "OTHER_SECRET", seat="E", secret=True)
@@ -290,7 +291,7 @@ class Social(unittest.TestCase):
         d["models"]["C"] = recovery.POOL[0]
         s = engine.new_state(4041)
         d.update(phase="playing", state=s, matchTag=rooms._new_ticket())
-        rooms._enable_council(d,s)
+        council_table._enable_council(d,s)
         s.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
         s["_agency"]["minds"] = {"D":{"plan":"OTHER"}, "C":{"persona":"SELF"}}
         d.update(phase="finished")
