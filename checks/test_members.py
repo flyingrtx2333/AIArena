@@ -93,6 +93,47 @@ class MembersTest(unittest.TestCase):
     def me(self, req=None):
         return self.api.profile(self.access, req or self.req)
 
+    def test_email_login_creates_only_after_proof_and_allows_setting_password(self):
+        code = self.code("login")
+        with self.assertRaisesRegex(ValueError, "验证码"):
+            self.action("login", email=EMAIL, code="wrong")
+        with self.assertRaisesRegex(ValueError, "验证码"):
+            self.action("reset", email=EMAIL, code=code, new_password=PASS)
+        self.assertEqual(self.api.db.execute("SELECT count(*) FROM players").fetchone()[0], 0)
+        self.apply("login", email=EMAIL.upper(), code=code)
+        me = self.me()
+        self.assertFalse(me["hasPassword"])
+        self.assertEqual(self.access.role(self.req), "spectator")
+        self.assertEqual(self.action("login", self.client(), email=EMAIL, password="")[0], 401)
+        with self.assertRaisesRegex(ValueError, "验证码"):
+            self.action("login", self.client(), email=EMAIL, code=code)
+        with self.assertRaisesRegex(ValueError, "验证码"):
+            self.action("password", new_password=PASS, code=code)
+        self.assertEqual(self.action("code", purpose="password", email="other@example.test")[0], 403)
+        self.api.db.execute("UPDATE events SET ts=ts-61")
+        self.apply("password", new_password=PASS, code=self.code("password"))
+        self.assertTrue(self.me()["hasPassword"])
+        self.assertEqual(self.action("code", purpose="password", email=EMAIL)[0], 403)
+        other = self.client()
+        self.apply("login", other, email=EMAIL, password=PASS)
+        self.assertEqual(self.me(other)["id"], me["id"])
+
+    def test_email_login_preserves_existing_account_and_respects_suspension(self):
+        first = self.register()
+        other = self.client()
+        self.api.db.execute("UPDATE events SET ts=ts-61")
+        code = self.code("login", req=other)
+        self.apply("login", other, email=EMAIL, code=code)
+        self.assertEqual(self.me(other), dict(first, devices=2))
+        self.assertEqual(self.api.db.execute("SELECT count(*) FROM players").fetchone()[0], 1)
+        self.apply("login", self.client(), email=EMAIL, password=PASS)
+        self.api._manage_users({"operation": "suspend", "id": first["id"]})
+        self.api.db.execute("UPDATE events SET ts=ts-61")
+        code = self.code("login", req=other)
+        with self.assertRaisesRegex(ValueError, "停用"):
+            self.action("login", other, email=EMAIL, code=code)
+        self.assertIsNone(self.me(other))
+
     def test_registration_session_storage_and_scope(self):
         profile = self.register()
         self.assertEqual(profile["email"], EMAIL)

@@ -101,24 +101,120 @@
 #login form > button:enabled:hover {
   background: white;
 }
-#login .forgot {
-  text-align: right;
-  margin-top: 6px;
-  font-size: 13px;
+#login:has(.sign-in) {
+  --link: #7fe2ff;
+  --field: #1b1d25;
+  --line: #ffffff29;
+  background: #101116;
+  border-color: #ffffff30;
+  box-shadow: 0 24px 80px #0009;
+  padding: 18px clamp(18px, 5.5vw, 28px) 26px;
 }
-#login .forgot button {
-  min-height: 30px;
+#login:has(.sign-in) .section-heading {
+  margin-bottom: 20px;
 }
-#login .forgot + button {
-  margin-top: 12px;
+#login:has(.sign-in) .dismiss {
+  font-size: 24px;
+  border-radius: 50%;
 }
-.account-other {
-  text-align: center;
+#login:has(.sign-in) .dismiss:hover {
+  background: #ffffff0d;
+}
+#login .sign-in label {
+  margin: 16px 0 8px;
+  font-size: 14px;
+}
+#login .sign-in :is(input, .verify-row) {
+  height: 48px;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  transition: border-color .15s, box-shadow .15s;
+}
+#login .sign-in input {
+  font-size: 16px;
+  padding-inline: 14px;
+}
+#login .sign-in .password-field input {
+  padding-right: 46px;
+}
+#login .sign-in .verify-row {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+#login .sign-in :is(input:focus, .verify-row:focus-within) {
+  border-color: var(--link);
+  box-shadow: 0 0 0 3px #7fe2ff12;
+}
+#login .sign-in #mail-code {
+  height: 100%;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+#login .sign-in #mail-code:not(:placeholder-shown) {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .16em;
+}
+#login .sign-in #send-code {
+  flex: none;
+  min-width: 100px;
+  padding: 0 12px;
+  height: 100%;
+  background: transparent;
+  position: relative;
+  font-weight: 500;
+}
+#login .sign-in #send-code::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 12px;
+  bottom: 12px;
+  border-left: 1px solid var(--line);
+}
+#login .sign-in #send-code:enabled:hover {
+  color: white;
+}
+.sign-in-options {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
   color: var(--muted);
-  margin: 18px 0 -4px;
+  font-size: 13px;
+  margin: 4px 0 10px;
 }
-.account-other button {
-  min-height: 32px;
+.sign-in-options button {
+  min-height: 40px;
+}
+.sign-in-options button:last-child {
+  margin-left: auto;
+}
+#login .sign-in > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  height: 46px;
+  border-radius: 12px;
+  font-size: 16px;
+  background: var(--link);
+  color: #071721;
+}
+#login .sign-in > button:enabled:hover {
+  background: #a2ebff;
+}
+.sign-in > button svg {
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .password-field {
   position: relative;
@@ -481,7 +577,7 @@
   color: #82eaff;
   background: #ffffff0e;
 }
-#login .member-cloud > button { margin-top: 10px; width: 100%; }
+#login .member-cloud > button { width: 100%; }
 #login .member-cloud button[aria-pressed] { flex: 1; color: inherit; }
 #login .member-cloud button[aria-pressed=true] { background: #56d8ff24; color: #90efff; }
 #login .member-cloud article { margin-top: 10px; max-height: 225px; overflow: auto; }
@@ -489,4 +585,3 @@
 #login .member-cloud article div button { color: #ffd487; font-size: 18px; }
 #login .member-cloud a { min-width: 0; color: inherit; text-decoration: none; }
 #login .member-cloud small { display: block; font-size: 12px; color: #acacb9; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-#login .member-cloud input { min-width: 0; }

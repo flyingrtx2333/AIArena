@@ -77,8 +77,6 @@ struct MemberPanel: View {
   @State private var password = ""
   @State private var name = ""
   @State private var avatar = ""
-  @State private var code = ""
-  @State private var expires = Date.distantPast
   @State private var error = ""
   @State private var info = ""
   @State private var flow = Field()
@@ -120,7 +118,6 @@ struct MemberPanel: View {
     password = ""
     purpose = ""
     flow = Field()
-    code = ""
   }
 
   @ViewBuilder private func appleButton(_ action: String) -> some View {
@@ -261,32 +258,6 @@ struct MemberPanel: View {
         appleButton("link")
       }
       VStack(spacing: 14) {
-        Button {
-          work {
-            let result = try await account.post("member/pass-create")
-            code = result["pass"].text
-            expires = Date().addingTimeInterval(120)
-          }
-        } label: {
-          Label(tr("获取网页登录码", "Get web sign-in code"), systemImage: "desktopcomputer").frame(
-            maxWidth: .infinity)
-        }
-        if !code.isEmpty {
-          Text(code).mono(22).textSelection(.enabled)
-          Text(
-            tr(
-              "2 分钟内有效，仅在 arena.flyingrtx.com 登录时输入，切勿转发。",
-              "Use within 2 minutes at arena.flyingrtx.com only. Never share this code.")
-          )
-          .font(.footnote).foregroundStyle(.orange)
-          .task(id: code) {
-            do { try await Task.sleep(for: .seconds(max(0, expires.timeIntervalSinceNow))) } catch {
-              return
-            }
-            code = ""
-          }
-        }
-        Divider()
         Button {
           work { try await refresh() }
         } label: {

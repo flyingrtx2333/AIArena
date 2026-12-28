@@ -205,7 +205,7 @@ def start(store, body, me):
         raise ValueError("登录状态已变化，请重试")
     client = config().get("service") if body.get("web") else APP
     if not client:
-        raise ValueError("请使用 App 登录码")
+        raise ValueError("Apple 登录暂不可用，请使用邮箱登录")
     ticket, state, nonce = (secrets.token_urlsafe(32) for _ in range(3))
     now = int(time.time())
     with store.lock, store.db:
@@ -276,20 +276,7 @@ def complete(store, access, req, body, me):
                         {"error": "该邮箱已有账号，请先用密码登录，再绑定 Apple"},
                         None,
                     )
-                player = secrets.token_urlsafe(18)
-                # No password exists until the user sets one via verified email.
-                db.execute(
-                    "INSERT INTO players VALUES(?,?,?,?,?,?,?)",
-                    (
-                        player,
-                        email,
-                        "玩家" + secrets.token_hex(3),
-                        "deepseek",
-                        secrets.token_bytes(16),
-                        b"",
-                        int(time.time()),
-                    ),
-                )
+                player = store._create_passwordless(db, email)
             if db.execute(
                 "SELECT 1 FROM apple_accounts WHERE player=?", (player,)
             ).fetchone():

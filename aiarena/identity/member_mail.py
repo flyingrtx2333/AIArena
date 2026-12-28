@@ -14,7 +14,14 @@ from aiarena.identity.owner import text
 from aiarena.paths import ROOT
 
 MARK_CID = "mark@arena.flyingrtx.com"
-MAIL_LABELS = {"register": "注册账号", "reset": "重置密码", "email": "更换邮箱", "test": "发信测试"}
+MAIL_LABELS = {
+    "login": "登录",
+    "register": "注册账号",
+    "password": "设置密码",
+    "reset": "重置密码",
+    "email": "更换邮箱",
+    "test": "发信测试",
+}
 
 
 def verification_html(purpose, code):
