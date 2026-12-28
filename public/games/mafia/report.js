@@ -10,7 +10,7 @@ import { winReason, winRules } from './lobby.js'
 import { icon } from './icons.js'
 import { voteTotal } from './actions.js'
 import { findings } from './recap.js'
-import { reason } from './highlights.js'
+import { missingReason, reason } from './highlights.js'
 
 const byId = id => document.getElementById(id)
 
@@ -130,7 +130,7 @@ function timeline({ state, match, people, recorded }, rounds) {
         const key = [row.turn,row.type,row.seat,...(row.type === 'whisper' ? [row.round] : [])].join('/')
         return '<article><button class="report-decision-jump" data-watch="'+row.turn+'" data-moment="'+esc(key)+'">回看</button><small>'+name(row.seat)+' · '+label+'</small>'+
           (row.type === 'whisper' ? '' : '<b>'+esc(row.text.split(/[（：]/)[0])+'</b>')+
-          '<p>'+esc(quote || '本局未记录该行动理由')+'</p></article>'
+          '<p>'+esc(quote || missingReason(people?.[row.seat]).quote)+'</p></article>'
       }).join('')+'</details>' : ''
     const ballot = [...r.votes].sort((a,b) => total(b[1])-total(a[1])).map(([to,from]) =>
       `<div><b>${to === 'abstain' ? '弃票' : name(to)}</b><span>${from.map(s => name(s) + (s===r.sheriff ? ' ×1.5' : '')).join('、')}</span><strong>${total(from)} 票</strong></div>`

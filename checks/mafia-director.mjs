@@ -486,13 +486,30 @@ test('participant review shows actual team deliberation and explicitly missing w
   v.state.log.push(final)
   v.action = {kind:'wolf',hit:true,sources:['C'],targets:['A']}
   assert.deepEqual(automatic(v).fact,['千夜 · 密议原话',whisper.text])
-  assert.equal(automatic(v).quote,'本局未记录该行动理由')
+  assert.equal(automatic(v).quote,'本次行动未提供理由。')
   v.state.log.push(pass)
   v.action = {kind:'hold',hit:true,sources:['A'],targets:[],potions:{heal:true,poison:true}}
-  assert.equal(automatic(v).quote,'本局未记录留药理由')
+  assert.equal(automatic(v).quote,'本次行动未提供理由。')
+  v.people = {A:{human:true}}
+  assert.equal(automatic(v).quote,'系统无从得知真人玩家的行动理由。')
   pass.text += '（保留解药等待更明确信息）'
   assert.equal(automatic(v).quote,'保留解药等待更明确信息')
   assert.equal(automatic(v,false),undefined)
+})
+
+test('human replay actions distinguish an unknown motive from a missing AI note',()=>{
+  const row = {...check,text:'查验千夜 → 狼人'}
+  const ballot = {...vote,seat:'A'}
+  const v = scene([row],{kind:'seer',hit:true,sources:['A'],targets:['B'],team:'wolf'})
+  v.people = {A:{human:true}, B:{human:false}}
+  v.state.review = v.recorded = true
+  for (const shot of [automatic(v), chooseShot(v,[ballot],'A',true,ballot)]) {
+    assert.equal(shot.quote,'系统无从得知真人玩家的行动理由。')
+    assert.equal(shot.source,'真人操作')
+  }
+  assert.equal(chooseShot(v,[vote],'B',true,vote).quote,'本次行动未提供理由。')
+  v.state.review = false
+  assert.equal(automatic(v).quote,'')
 })
 
 test('only verified progress on a shared match marks the idle spectator feed as syncing',()=>{

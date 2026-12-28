@@ -25,6 +25,12 @@ export function reason(row) {
   return text.split('：').slice(1).join('：')
 }
 
+export function missingReason(person) {
+  return person?.human
+    ? {quote:'系统无从得知真人玩家的行动理由。',source:'真人操作'}
+    : {quote:'本次行动未提供理由。',source:'行动记录'}
+}
+
 function evidence(rows, seat, target, names) {
   const vote = rows.findLast(r => r.type === 'vote' && r.seat === target && r.target)
   const check = rows.findLast(r => r.type === 'seer' && r.seat === seat)
@@ -64,7 +70,8 @@ function actionShot(v, rows) {
     const quote = reason(resolved.find(r => r.type === 'witch' && r.seat === seat && !r.target))
     if (!quote && !v.state.review) return
     const stock = [a.potions.heal && '解药',a.potions.poison && '毒药'].filter(Boolean)
-    return {seat,kind:'hold',topic:'女巫行动',title:'保留药水',quote:quote || '本局未记录留药理由',source:quote ? '决策理由' : '记录缺失',fact:['剩余',stock.join('、')]}
+    const detail = quote ? {quote,source:'决策理由'} : missingReason(v.people?.[seat])
+    return {seat,kind:'hold',topic:'女巫行动',title:'保留药水',...detail,fact:['剩余',stock.join('、')]}
   }
   if (a.kind === 'vote') {
     if (!target) return
@@ -95,8 +102,7 @@ function actionShot(v, rows) {
       shot.quote = own.text
       shot.source = names[seat] + ' · 密议原话'
     } else {
-      shot.quote = '本局未记录该行动理由'
-      shot.source = '记录缺失'
+      Object.assign(shot,missingReason(v.people?.[seat]))
     }
   }
   if (a.kind === 'heal' || a.kind === 'poison') {
@@ -166,8 +172,9 @@ function manualShot(v,rows,seat,row) {
   const fact = evidence(rows.slice(0,rows.lastIndexOf(row)),seat,row.target,names)
   const quote = reason(row)
   const missing = v.state.review && !quote && ['wolf_chat','witch','seer','hunter','vote','election_vote'].includes(row.type)
-  return {seat,kind:'seat',topic:label, title,quote:missing ? '本局未记录该行动理由' : quote,
-    source:missing ? '记录缺失' : row.type === 'whisper' ? '密议原话' : row.type === 'speech' ? '发言原话' : row.type === 'farewell' ? '遗言' : '决策理由',fact,
+  const source = row.type === 'whisper' ? '密议原话' : row.type === 'speech' ? '发言原话' : row.type === 'farewell' ? '遗言' : '决策理由'
+  const detail = missing ? missingReason(v.people?.[seat]) : {quote,source}
+  return {seat,kind:'seat',topic:label,title,...detail,fact,
     day:row.day, night:row.phase === 'night'}
 }
 
