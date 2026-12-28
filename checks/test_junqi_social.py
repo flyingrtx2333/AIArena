@@ -252,17 +252,57 @@ class Reactions(unittest.TestCase):
         self.assertIsNone(social.context(st, "A", LINEUP, [], g.NAMES)[1])
         self.assertFalse(social.candidates(st, LINEUP)[0])
 
+    def test_turn_77_attacker_loses_its_own_piece_and_memory_stays_public(self):
+        st = scenario({1: "B排长"})
+        st.update(active="B", turn=76)
+        st, _ = g.step(st, {"B": (1, 0)})
+        names = dict(g.NAMES, B="MiniMax", A="玩家")
+        private = "仅你知道的本步损失，禁止明说"
+        for seat in ("B", "A", "C"):
+            data, _, _ = social.context(st, seat, LINEUP, [], names)
+            battle = data["本步结果"]
+            self.assertEqual(battle["步"], 77)
+            self.assertEqual(battle["进攻方"], "MiniMax")
+            self.assertEqual(battle["防守方"], "玩家")
+            self.assertEqual(battle["败方"], "MiniMax")
+            self.assertEqual(battle["胜方"], "玩家")
+            self.assertEqual(battle["进攻棋子"], "阵亡")
+            self.assertEqual(battle["防守棋子"], "存活")
+            if seat == "B":
+                self.assertEqual(battle["你的结果"], "战败，损失一枚棋子")
+                self.assertEqual(data[private], "排长")
+            else:
+                self.assertNotIn(private, data)
+                self.assertNotIn("排长", str(data))
+            book = {}
+            social.persona.update(book, st["log"][0], seat, names, LINEUP)
+            if seat == "C":
+                self.assertNotIn("你的结果", battle)
+                self.assertFalse(book)
+            else:
+                self.assertEqual(book["encounters"][0]["result"], battle)
+                self.assertNotIn("排长", str(book))
+                self.assertNotIn("旅长", str(book))
+
+    def test_bomb_capture_does_not_assume_a_surviving_attacker(self):
+        st, _ = g.step(scenario({51: "A炸弹"}), {"A": (51, 56)})
+        data, _, _ = social.context(st, "A", LINEUP, [], g.NAMES)
+        self.assertEqual(data["本步结果"]["被夺旗方"], "西")
+        self.assertNotIn("进攻棋子", data["本步结果"])
+        self.assertEqual(data["仅你知道的本步损失，禁止明说"], "炸弹")
+        other, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
+        self.assertNotIn("炸弹", str(other))
+
     def test_named_observer_keeps_public_outcome_without_role_label(self):
         st = scenario({1: "B排长"})
         chat.append(st, {"seat": "B", "to": "C", "quip": "看到了吗"})
         st, _ = g.step(st, {"A": (0, 1)})
-        data, _, _ = social.context(st, "C", LINEUP, [], g.NAMES)
-        self.assertEqual(data["本步结果"], "南吃掉了西")
+        data, parent, _ = social.context(st, "C", LINEUP, [], g.NAMES)
+        self.assertEqual(data["本步结果"]["胜方"], "南")
+        self.assertEqual(data["本步结果"]["败方"], "西")
+        self.assertNotIn("你的身份", data["本步结果"])
         self.assertNotIn("刚刚", data)
-        with patch.object(social.persona, "role", return_value=""):
-            data, parent, _ = social.context(st, "C", LINEUP, [], g.NAMES)
         self.assertEqual(parent["quip"], "看到了吗")
-        self.assertEqual(data["刚刚"], social.fact(st["log"][0], g.NAMES))
         self.assertNotIn("排长", str(data))
 
     def test_textless_responses_do_not_trigger_another_paid_reply(self):
@@ -415,10 +455,11 @@ class Reactions(unittest.TestCase):
         st["_journal"] = [[1, "A", 2, 31, "B", "失利"], [2, "B", 31, 34, "", "行军"]]
         st["turn"] = 2
         st, _ = g.step(st, {"A": [0, 34]})
-        for s, fact in (("A", "你吃掉了西"), ("B", "南吃掉了你")):
+        for s, role in (("A", "进攻方"), ("B", "防守方")):
             data, _, _ = social.context(st, s, LINEUP, [], g.NAMES)
             self.assertIn("这颗被反吃", data["旧账"])
-            self.assertEqual(data["本步结果"], fact)
+            self.assertEqual(data["本步结果"]["你的身份"], role)
+            self.assertEqual(data["本步结果"]["胜方"], "南")
         self.assertIsNone(social.previous_capture(st["_journal"], "B", 34, "A"))
 
     def test_expired_impression_and_uninvolved_seat_do_not_direct_the_reply(self):

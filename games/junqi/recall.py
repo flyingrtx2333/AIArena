@@ -4,7 +4,7 @@ import re
 
 from aiarena.cast import expressions
 from games.junqi import engine as g
-from games.junqi import memory, table
+from games.junqi import memory, persona, table
 
 HELP = re.compile(r"求救|救|支援|帮|接应|配合|掩护|撑不住|顶不住|快来|回防|联手|夹击")
 PLAN = re.compile(
@@ -278,7 +278,8 @@ def direct(state, seat, models, names, question, history):
     if not (intel or link or PIECE.search(topic) or FOLLOW.search(topic)):
         e = recent_encounter(state, seat, sender, models)
         if e and e["turn"] < state["turn"]:
-            data["此前交锋"] = [e["turn"], e["result"]]
+            if result := persona.past_result(e, seat, names, state.get("_journal", ())):
+                data["此前交锋"] = result
         return data
 
     view = memory.project(state, seat, models[seat])

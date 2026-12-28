@@ -114,8 +114,41 @@ class Recall(unittest.TestCase):
         src, moves = next(iter(g.moves(st).items()))
         st, _ = g.step(st, {st["active"]: [src, next(iter(moves))]})
         data = prompt(st, q)
-        self.assertEqual(data["提问时那手"]["出手"], "玩家")
-        self.assertEqual(data["当前最新一手"]["出手"], "敌甲")
+        self.assertEqual(data["提问时那手"]["进攻方"], "玩家")
+        latest = data["当前最新一手"]
+        self.assertEqual(latest.get("进攻方", latest.get("出手")), "敌甲")
+
+    def test_legacy_encounters_recover_public_roles_for_chat_and_reactions(self):
+        st = scenario({})
+        entry = {
+            "turn": 77, "other": "B", "model": MODELS["B"],
+            "result": "你撞敌甲送了", "won": False,
+        }
+        book = {"encounters": [entry]}
+        st.update(
+            turn=82,
+            _journal=[[77, "C", 61, 60, "B", "失利"]],
+            _books={"C": {"owner": MODELS["C"], "social": book}},
+        )
+        q = message(st, "还敢嘴吗", seat="B")
+        prior = prompt(st, q)["此前交锋"]
+        self.assertEqual(prior["步"], 77)
+        self.assertEqual(prior["进攻方"], "队友")
+        self.assertEqual(prior["胜方"], "敌甲")
+        self.assertNotIn("送了", str(prior))
+        now = dict(turn=82, seat="B", enemy="C", outcome="失利", reveal=[], out={})
+        data = {}
+        social.persona.focus(data, now, "C", NAMES, MODELS, book, None, st["_journal"])
+        self.assertEqual(data["记忆中的交锋（非当前）"], prior)
+        self.assertIsInstance(entry["result"], str)
+        social.persona.update(book, now, "C", NAMES, MODELS, st["_journal"])
+        self.assertEqual(book["encounters"][0]["result"], prior)
+        self.assertEqual(book["encounters"][1]["result"]["胜方"], "队友")
+        self.assertNotIn("送了", str(book))
+        # If the journal was trimmed, never guess who attacked.
+        partial = social.persona.past_result(entry, "C", NAMES, [])
+        self.assertEqual(partial, {"步": 77, "胜方": "敌甲", "败方": "队友"})
+        self.assertIsNone(social.persona.past_result(dict(entry, won=None), "C", NAMES, []))
 
     def test_private_facts_stay_private_and_replacement_gets_no_book(self):
         st = scenario({19: "D旅长", 14: "C师长"})

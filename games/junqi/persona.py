@@ -1,34 +1,65 @@
 """Bounded social recall. Only settled public outcomes can become shared memories."""
 
+from games.junqi import engine as g
+
 
 def role(now, seat, names):
     a, b = now["seat"], now["enemy"]
     if not b:
         return None
-    attacker = "你" if a == seat else names[a]
-    defender = "你" if b == seat else names[b]
+    result = {"步": now["turn"], "进攻方": names[a], "防守方": names[b]}
+    involved = seat in (a, b)
+    if involved:
+        result["你的身份"] = "进攻方" if seat == a else "防守方"
+    outcome = now["outcome"]
+    if outcome == "夺旗":
+        # A bomb can take the flag too. The public outcome alone doesn't
+        # establish whether the attacker survived.
+        result.update(夺旗方=names[a], 被夺旗方=names[b])
+        if involved:
+            result["你的结果"] = "夺旗成功" if seat == a else "军旗被夺，出局"
+    elif outcome == "同归于尽":
+        result.update(进攻棋子="阵亡", 防守棋子="阵亡")
+        if involved:
+            result["你的结果"] = "双方各损失一枚棋子"
+    else:
+        winner, loser = (a, b) if outcome == "攻克" else (b, a)
+        result.update(
+            胜方=names[winner],
+            败方=names[loser],
+            进攻棋子="存活" if winner == a else "阵亡",
+            防守棋子="存活" if winner == b else "阵亡",
+        )
+        if involved:
+            result["你的结果"] = "获胜，棋子存活" if seat == winner else "战败，损失一枚棋子"
     if now.get("hq") == "miss":
-        if seat == b:
-            return "你保住了旗，真旗位置暴露"
-        return attacker + "试旗扑空"
-    if now["outcome"] == "夺旗":
-        return f"{attacker}夺了{defender}的旗"
-    if now["outcome"] == "同归于尽":
-        return f"{attacker}和{defender}互换"
-    if now["outcome"] == "攻克":
-        return f"{attacker}吃掉了{defender}"
-    return f"{attacker}撞{defender}送了"
+        result["试旗结果"] = "进攻方扑空，防守方保住军旗，真旗位置暴露"
+    return result
 
 
-def focus(data, now, seat, names, models, memory, parent):
+def past_result(entry, seat, names, journal):
+    """Recover old saves from the public journal, never parse free-form banter."""
+    if isinstance(entry["result"], dict):
+        return entry["result"]
+    other = entry["other"]
+    for turn, a, _, dst, b, outcome, *_ in reversed(journal):
+        if turn == entry["turn"] and {a, b} == {seat, other}:
+            event = dict(turn=turn, seat=a, enemy=b, outcome=outcome)
+            if dst in g.HQ and g.SEATS[dst // 30] == b and outcome != "夺旗":
+                event["hq"] = "miss"
+            return role(event, seat, names)
+    if entry.get("won") is not None:
+        winner, loser = (seat, other) if entry["won"] else (other, seat)
+        return {"步": entry["turn"], "胜方": names[winner], "败方": names[loser]}
+    return None
+
+
+def focus(data, now, seat, names, models, memory, parent, journal=()):
     """Pick at most one earlier encounter. A direct question takes precedence."""
-    outcome = role(now, seat, names)
-    if outcome:
-        data["本步结果"] = outcome
     if now["reveal"] or now["out"] or now.get("hq") or data.get("终局"):
         data.pop("上一刻心情", None)
         return
-    if not outcome or seat not in (now["seat"], now["enemy"]):
+    if not now["enemy"] or seat not in (now["seat"], now["enemy"]):
         return
     other = now["enemy"] if now["seat"] == seat else now["seat"]
     lost = data.get("仅你知道的本步损失，禁止明说")
@@ -76,17 +107,22 @@ def focus(data, now, seat, names, models, memory, parent):
             and now["outcome"] in ("攻克", "失利")
             and e["won"] != ((seat == now["seat"]) == (now["outcome"] == "攻克"))
         ):
-            data["记忆中的交锋（非当前）"] = e["result"]
+            if result := past_result(e, seat, names, journal):
+                data["记忆中的交锋（非当前）"] = result
         break
 
 
-def update(memory, now, seat, names, models):
+def update(memory, now, seat, names, models, journal=()):
     if not now["enemy"] or seat not in (now["seat"], now["enemy"]):
         return
     other = now["enemy"] if now["seat"] == seat else now["seat"]
     recent = [e for e in memory.get("encounters", ()) if e["turn"] < now["turn"]]
+    history = []
+    for e in recent[-5:]:
+        if result := past_result(e, seat, names, journal):
+            history.append(dict(e, result=result))
     memory["encounters"] = [
-        *recent[-5:],
+        *history,
         {
             "turn": now["turn"],
             "other": other,

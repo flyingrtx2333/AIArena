@@ -173,7 +173,9 @@ class Continuity(unittest.TestCase):
         self.assertIn("一对一", data["局面"])
         self.assertNotIn("终局", data)
         self.assertNotIn("此刻", data)
-        self.assertEqual(data["本步结果"], "你夺了北的旗")
+        self.assertEqual(data["本步结果"]["夺旗方"], "东")
+        self.assertEqual(data["本步结果"]["被夺旗方"], "北")
+        self.assertEqual(data["本步结果"]["出局"]["北"], "军旗被夺")
         self.chat.return_value = (
             '{"speech":"这下收工了，辛苦。","expression":"smug"}',
             {},
