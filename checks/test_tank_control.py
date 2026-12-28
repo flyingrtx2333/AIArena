@@ -170,6 +170,36 @@ class TankControlTests(unittest.TestCase):
         self.assertEqual(resumed.frame(mid, 1)["state"]["serial"], 0)
         self.local.assert_not_called()
 
+    def test_restarting_between_reviews_keeps_the_limit_and_other_players_orders(self):
+        models = {s: "demo|" + s for s in "ABCD"}
+        mid = self.manager.create(563546, models)
+        risky = [('{"move":%d,"aim":153,"fire":true}' % m, {}) for m in (68, 69, 70)]
+        cut = ("", {"_finish": "length"})
+        replies = iter([risky[0], cut, cut, risky[1], cut, cut, risky[2]])
+
+        def propose(platform, token, model, *args, **kwargs):
+            return next(replies) if model == "A" else (self.second, {})
+
+        self.chat.side_effect = propose
+        mgr = self.manager
+        for i in (1, 2):
+            self.step(mgr)
+            self.assertEqual(mgr.match_info(mid)["latest"], 0)
+            mgr = type(mgr)()
+            self.addCleanup(mgr.db.close)
+            self.assertEqual(set(mgr._pending(mid, 1, models)), set("BCD"))
+            notice = mgr._interrupted(mid, 1, models)["A"]
+            self.assertEqual(notice.reviews, i)
+            self.assertEqual(notice.previous, (67 + i, 153))
+            self.assertIn("截断", notice.interruption)
+            self.assertNotIn("A", mgr._interrupted(mid, 1, dict(models, A="demo|new")))
+        self.step(mgr)
+        self.assertEqual(mgr.match_info(mid)["latest"], 1)
+        self.assertEqual(self.chat.call_count, 10)  # Seven for A, one each for B/C/D.
+        self.assertIn("最后一次复核", self.chat.call_args.kwargs["messages"][-1]["content"])
+        self.assertEqual(mgr._pending(mid, 1, models)["A"]["action"]["move"], 70)
+        self.local.assert_not_called()
+
     def test_repeat_truncation_survives_pause_but_never_increases_another_players_cap(self):
         def answer(platform, token, model, prompt, limit, preference, *args, **kwargs):
             if model == "red":
