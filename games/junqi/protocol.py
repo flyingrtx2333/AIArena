@@ -5,12 +5,16 @@ import json
 import connections
 from games.junqi import atlas, orders
 
-VERSION = 2
+VERSION = 3
 SUBMIT = "submit_move"
 # Wire names and arguments are a fixed vocabulary. No caller-provided seat, path
 # or board is ever used to execute a query.
 READS = {
-    "compare_moves": ("比较", "比较反击、接应及落点风险", ("moves",)),
+    "compare_moves": (
+        "比较",
+        "仅补查未在重点对照列出的走法，比较反击与接应。对照内编号已有完整结果，不会再算",
+        ("moves",),
+    ),
     "inspect_piece": ("棋子", "查该子战史、身份可能性及疑标", ("cell",)),
     "find_route": ("路线", "查己子到目标的路线", ("start", "goal")),
     "threats": ("威胁", "查能攻到该格的子", ("cell",)),
@@ -33,19 +37,28 @@ def enabled(model):
 def start(messages, view):
     prompt = (
         atlas.instructions(view)
-        + "已有证据足够，直接调用submit_move。仅缺会改变选择的信息时查一轮。收到复核或结果后只调用submit_move定案。"
+        + "你可直接submit_move，或主动查一轮需要的新证据。重点对照等同已查compare_moves，补查只填新编号。争旗、兑子或拆雷拿不准时可用simulate_moves深入推演。收到结果或复核后只调用submit_move定案。"
     )
-    return [dict(messages[0], content=prompt), messages[1]]
+    return [dict(messages[0], content=prompt), *messages[1:]]
 
 
 def request(platform, view, messages, wire, *, final, correction, speech, probe):
     """Use the same legal menu and full evidence in either transport."""
     size = len(view["routes"])
     if wire:
+        # Keep the definitions byte-identical across both passes. Gateways
+        # rejecting named choice fall back to the corresponding JSON transcript.
+        choice = (
+            {"type": "function", "function": {"name": SUBMIT}}
+            if final
+            else "auto"
+            if platform == "openai"
+            else "required"
+        )
         return {
             "messages": wire,
-            "tools": functions(size, final=final, compared=view.get("compared", ())),
-            "tool_choice": "auto" if platform == "openai" else "required",
+            "tools": functions(),
+            "tool_choice": choice,
             "tool_fallback": messages,
         }
     return dict(
@@ -60,7 +73,8 @@ def request(platform, view, messages, wire, *, final, correction, speech, probe)
             ],
             probe=probe,
             correction=correction,
-            consult=not final,
+            consult=view["atlas"] or not final,
+            stable=view["atlas"] and not correction,
         ),
     )
 
@@ -81,7 +95,7 @@ def function(name, description, fields):
     }
 
 
-def functions(size, final=False, compared=()):
+def functions():
     text = {"type": "string"}
     integer = {"type": "integer"}
     result = [
@@ -89,30 +103,25 @@ def functions(size, final=False, compared=()):
             SUBMIT,
             "提交唯一走法。move 是菜单整数编号",
             {
-                "move": {**integer, "enum": list(range(1, size + 1))},
+                "move": {**integer, "minimum": 1},
                 "plan": text,
                 "mind": {"type": "array", "items": text},
                 "tactic": text,
             },
         )
     ]
-    if not final:
-        for name, (_, description, keys) in READS.items():
-            fields = {
-                k: (
-                    {"type": "array", "items": integer, "minItems": 1, "maxItems": 4}
-                    if k == "moves"
-                    else {"type": "boolean"}
-                    if k == "deep"
-                    else integer
-                )
-                for k in keys
-            }
-            if name == "compare_moves" and compared:
-                description = "只查重点对照以外的备选。已查：" + ",".join(
-                    map(str, compared)
-                )
-            result.append(function(name, description, fields))
+    for name, (_, description, keys) in READS.items():
+        fields = {
+            k: (
+                {"type": "array", "items": integer, "minItems": 1, "maxItems": 4}
+                if k == "moves"
+                else {"type": "boolean"}
+                if k == "deep"
+                else integer
+            )
+            for k in keys
+        }
+        result.append(function(name, description, fields))
     return result
 
 
@@ -130,15 +139,17 @@ def unpack(text, usage, final):
     questions, ids, safe = [], set(), []
     for c in calls:
         if not isinstance(c, dict) or c.get("type", "function") != "function":
-            raise TypeError("工具类型无效")
+            raise ValueError("工具类型无效")
         ident = c.get("id")
         if not isinstance(ident, str) or not 1 <= len(ident) <= 256 or ident in ids:
             raise ValueError("无效或重复的工具编号")
         ids.add(ident)
-        f = c["function"]
+        f = c.get("function")
         if not isinstance(f, dict) or not isinstance(f.get("arguments"), str):
             raise TypeError("工具参数必须为JSON")
         name = f.get("name")
+        if not isinstance(name, str):
+            raise TypeError("工具名称无效")
         args = orders.read(f["arguments"])
         if not isinstance(args, dict):
             raise TypeError("工具参数无效")
@@ -155,18 +166,22 @@ def unpack(text, usage, final):
             # stays strict, and memory.notes still validates every patch.
             if isinstance(args.get("mind"), str):
                 args["mind"] = [args["mind"]] if args["mind"] else []
+            if len(calls) != 1:
+                raise ValueError("须单独提交唯一编号")
+            if type(args.get("move")) is not int:
+                raise ValueError("move必须为整数")
             if (
-                len(calls) != 1
-                or set(args) - {"move", "plan", "mind", "tactic"}
-                or type(args.get("move")) is not int
+                set(args) - {"move", "plan", "mind", "tactic"}
                 or args["move"] < 1
                 or not all(isinstance(args.get(k, ""), str) for k in ("plan", "tactic"))
                 or not isinstance(args.get("mind", []), list)
                 or not all(isinstance(v, str) for v in args.get("mind", []))
             ):
-                raise ValueError("须单独提交唯一编号")
+                raise ValueError("提交字段无效")
             return args, safe
-        if final or name not in READS:
+        if final and name in READS:
+            raise ValueError("超过查询轮数")
+        if name not in READS:
             raise ValueError("不可用的军棋查询")
         label, _, keys = READS[name]
         if set(args) - set(keys) or type(args.get("deep", False)) is not bool:
@@ -191,7 +206,7 @@ def deep_requested(calls):
     )
 
 
-def followup(original, calls, review, replies):
+def followup(original, calls, review, replies, context=None):
     """Each tool result references its real request. No invented assistant turns."""
     messages = [*original, {"role": "assistant", "content": "", "tool_calls": calls}]
     for i, c in enumerate(calls):
@@ -199,8 +214,11 @@ def followup(original, calls, review, replies):
             value = {"已落子": False, "待核对": review}
         else:
             value = {"查询": replies[i][0], "结果": replies[i][1]}
-            if c["function"]["name"] == "simulate_moves":
-                value["列"] = "编号,样本,当场败,一轮后仍在,灭敌,己方出局,轮数"
+        if i == len(calls) - 1:
+            value.update(context or {})
+            value["定案"] = (
+                "查询已结束。根据已有证据自主选棋，只调用一次submit_move提交，不能再查。"
+            )
         messages.append(
             {
                 "role": "tool",
@@ -209,3 +227,71 @@ def followup(original, calls, review, replies):
             }
         )
     return messages
+
+
+# Only these local validation errors can be returned to the model. Provider
+# exceptions, opaque signatures, plans, and free-form arguments never enter logs.
+_ERRORS = {
+    "须单独提交唯一编号",
+    "move必须为整数",
+    "编号越界",
+    "提交字段无效",
+    "未知决策字段",
+    "工具调用数量无效",
+    "工具名称无效",
+    "工具类型无效",
+    "工具参数必须为JSON",
+    "工具参数无效",
+    "无效或重复的工具编号",
+    "不可用的军棋查询",
+    "不支持的查询参数",
+    "无效的编号或格号",
+    "超过查询轮数",
+    "棋子与行动不符",
+    "无效查询",
+    "无效选项",
+    "本轮未启用工具",
+    "重复指令字段",
+    "回复截断",
+}
+
+
+def reason(exc):
+    return str(exc) if str(exc) in _ERRORS else "决策格式无效"
+
+
+def diagnostics(calls):
+    """Retain the shape of rejected arguments, never raw model-generated text."""
+    if not isinstance(calls, list):
+        return []
+    result = []
+    for c in calls[:4]:
+        f = c.get("function") if isinstance(c, dict) else None
+        if not isinstance(f, dict):
+            result.append({"name": "invalid"})
+            continue
+        name = f.get("name")
+        known = isinstance(name, str) and (name == SUBMIT or name in READS)
+        item = {"name": name if known else "unknown"}
+        result.append(item)
+        args = f.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = orders.read(args)
+            except ValueError:
+                args = None
+        if not isinstance(args, dict):
+            item["invalid_args"] = True
+            continue
+        allowed = (
+            {"move", "mind", "tactic", "plan"}
+            if name == SUBMIT
+            else set(READS[name][2])
+            if known
+            else set()
+        )
+        item["types"] = {k: type(v).__name__ for k, v in args.items() if k in allowed}
+        item["extra"] = len(args) - len(item["types"])
+        if type(args.get("move")) is int:
+            item["move"] = args["move"]
+    return result

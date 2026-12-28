@@ -215,6 +215,18 @@ def describe_move(src, dst, note, position, speak):
     return f"试探{enemy}的暗子。若对手守住这个位置，下次交锋就要格外小心。"
 
 
+def cached_tokens(usage):
+    details = usage.get("prompt_tokens_details") or {}
+    for n in (
+        details.get("cached_tokens"),
+        usage.get("prompt_cache_hit_tokens"),
+        usage.get("cached_tokens"),
+    ):
+        if type(n) is int and n >= 0:
+            return n
+    return None
+
+
 def record_usage(row, usage):
     row.update(
         **metering(usage),
@@ -223,9 +235,7 @@ def record_usage(row, usage):
         reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(
             "reasoning_tokens"
         ),
-        cached_tokens=(usage.get("prompt_tokens_details") or {}).get(
-            "cached_tokens", usage.get("prompt_cache_hit_tokens")
-        ),
+        cached_tokens=cached_tokens(usage),
     )
 
 
@@ -401,6 +411,7 @@ def decide_turn(
     correction=False,
     on_effort=None,
     native=True,
+    repair=None,
 ):
     start = time.monotonic()
     seat = state["active"]
@@ -472,7 +483,20 @@ def decide_turn(
                 grouped=True,
             )
             token = connections.token_for(platform, "")
-            attempts = []
+            attempts = row["requests"] = []
+            if repair and not correction:
+                notice = {
+                    "来源": "对局程序·上次未落子",
+                    "原因": repair["reason"],
+                    "重交": f"自主选择1至{len(menu)}的整数编号，保留plan、mind和tactic，勿再查询。",
+                }
+                if repair.get("evidence"):
+                    notice["上次核对结果"] = repair["evidence"]
+                messages.append(
+                    {"role": "user", "content": json.dumps(notice, ensure_ascii=False)}
+                )
+                if repair.get("json"):
+                    native = False
             wire = protocol.start(messages, view) if native else None
             json_only = view["json_only"]
             for attempt in range(2):
@@ -487,54 +511,76 @@ def decide_turn(
                     view,
                     messages,
                     wire if native else None,
-                    final=bool(attempt),
+                    final=bool(attempt or repair),
                     correction=correction,
                     speech=bool(context),
                     probe=bool(probes),
                 )
                 sent = time.monotonic()
                 budget = opts["budget"]
-                text, usage = connections.chat(
-                    platform,
-                    token,
-                    name,
-                    "",
-                    budget,
-                    transport_options(model, opts),
-                    preview if publish else None,
-                    **params,
-                )
+                request = {
+                    "phase": phase,
+                    "effort": effort,
+                    "limit": budget,
+                    "method": "native" if params.get("tools") else "json",
+                    "repair": "number"
+                    if correction
+                    else "resubmit"
+                    if repair
+                    else None,
+                }
+                attempts.append(request)
+                try:
+                    text, usage = connections.chat(
+                        platform,
+                        token,
+                        name,
+                        "",
+                        budget,
+                        transport_options(model, opts),
+                        preview if publish else None,
+                        **params,
+                    )
+                except (
+                    ValueError,
+                    OSError,
+                    LookupError,
+                    TypeError,
+                    AttributeError,
+                ) as exc:
+                    usage = getattr(exc, "usage", None) or {}
+                    request["error"] = failure_kind(exc)
+                    raise
+                finally:
+                    request.update(
+                        seconds=round(time.monotonic() - sent, 3),
+                        input=usage.get("prompt_tokens"),
+                        output=usage.get("completion_tokens"),
+                        cached=cached_tokens(usage),
+                        reasoning=(usage.get("completion_tokens_details") or {}).get(
+                            "reasoning_tokens"
+                        ),
+                        finish=usage.get("_finish"),
+                    )
                 if usage.get("_tool_fallback"):
                     json_only = True
                     native = False
+                    request["method"] = "fallback"
+                elif not usage.get("_tool_calls"):
+                    request["method"] = "json"
                 accumulate(row, usage)
-                attempts.append(
-                    {
-                        "effort": effort,
-                        "phase": phase,
-                        "limit": budget,
-                        "method": "native"
-                        if usage.get("_tool_calls")
-                        else "fallback"
-                        if usage.get("_tool_fallback")
-                        else "json",
-                        "input": usage.get("prompt_tokens"),
-                        "output": usage.get("completion_tokens"),
-                        "reasoning": (usage.get("completion_tokens_details") or {}).get(
-                            "reasoning_tokens"
-                        ),
-                        "seconds": round(time.monotonic() - sent, 2),
-                    }
-                )
                 text = text if isinstance(text, str) else ""
                 row["response"] = text
                 if usage.get("_finish") in ("length", "max_tokens"):
+                    request["error"] = "回复截断"
                     row["failure_kind"] = "empty"
                     raise ValueError("回复截断")
                 try:
                     if not native and usage.get("_tool_calls"):
                         raise ValueError("本轮未启用工具")
-                    command, calls = protocol.unpack(text, usage, final=bool(attempt))
+                    command, calls = protocol.unpack(
+                        text, usage, final=bool(attempt or repair)
+                    )
                     if calls:
                         text = json.dumps(command, ensure_ascii=False)
                         row["response"] = text
@@ -559,15 +605,34 @@ def decide_turn(
                         if view["coded"]:
                             orders.normalize_speech(command, view["routes"])
                         tools.discard_tool_echoes(command, view["routes"])
-                    if command and command.get("ask") and (attempt or correction):
+                    if (
+                        command
+                        and command.get("ask")
+                        and (attempt or correction or repair)
+                    ):
                         raise ValueError("超过查询轮数")
-                    if command and not attempt and not correction:
+                    if (
+                        command
+                        and not attempt
+                        and not correction
+                        and not (repair and repair.get("evidence"))
+                    ):
                         deep = protocol.deep_requested(calls)
                         evidence = consult(position, menu, command, row, deep=deep)
                         if evidence:
                             replies, review, proposal = evidence
+                            sampled = tools.simulation_context(position, menu, replies)
+                            row["checked"] = {
+                                "复核": review,
+                                "查询结果": replies,
+                                **sampled,
+                            }
+                            if view.get("compared"):
+                                request["previews"] = list(view["compared"])
                             if native:
-                                wire = protocol.followup(wire, calls, review, replies)
+                                wire = protocol.followup(
+                                    wire, calls, review, replies, sampled
+                                )
                             # Keep a separate, plain transcript for a gateway
                             # that rejects the follow-up tool declaration.
                             messages = tools.finish(
@@ -576,6 +641,7 @@ def decide_turn(
                                 review,
                                 coded=view["coded"],
                                 proposal=proposal,
+                                context=sampled,
                             )
                             if "深算" in row.get("tools", ()) or deep:
                                 phase = "study"
@@ -619,7 +685,10 @@ def decide_turn(
                         else effort,
                         "budget": budget,
                     }
-                except ValueError:
+                except (ValueError, TypeError) as exc:
+                    request["error"] = protocol.reason(exc)
+                    if usage.get("_tool_calls"):
+                        request["rejected"] = protocol.diagnostics(usage["_tool_calls"])
                     row["failure_kind"] = (
                         "invalid"
                         if text.strip() or usage.get("_tool_calls")

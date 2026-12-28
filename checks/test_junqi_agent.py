@@ -109,9 +109,11 @@ class IndependentCommand(unittest.TestCase):
         self.assertAlmostEqual(row["billing"]["usd"], 0.03)
         self.assertEqual(row["billing"]["write"], 9)
         first, final = [c.kwargs for c in self.chat.call_args_list]
-        for request, asked in ((first, True), (final, False)):
+        self.assertEqual(first["response_format"], final["response_format"])
+        self.assertEqual(first["messages"], final["messages"][:2])
+        for request in (first, final):
             schema = request["response_format"]["json_schema"]["schema"]
-            self.assertEqual("ask" in schema["properties"], asked)
+            self.assertIn("ask", schema["properties"])
             self.assertEqual(set(schema["required"]), set(schema["properties"]))
         self.assertIn("分支", final["messages"][-1]["content"])
         self.assertNotIn("假消息", str(final))
@@ -237,6 +239,65 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(self.runner.match_info(mid)["latest"], 0)
         self.assertEqual(self.runner.calls(mid)[0]["input_tokens"], 26)
         self.assertNotIn("不能落地", str(st))
+
+    def test_bounded_repair_retains_memory_and_meters_each_rejected_attempt_privately(
+        self,
+    ):
+        st = g.create(0)
+        runner = self.runner
+        mid = runner.create(0, MODELS)
+        runner.status["running"] = True
+        self.chat.side_effect = [
+            (
+                packet(move=9999, plan="不存入记忆"),
+                {"prompt_tokens": 220, "prompt_tokens_details": {"cached_tokens": 128}},
+            ),
+            (
+                packet(move=1, plan="留意退路", mind=["记 前沿有威胁"]),
+                {"prompt_tokens": 240},
+            ),
+        ]
+        result = runner.decide_turn(st, CFG)["A"]
+        self.assertFalse(result["failed"])
+        self.assertEqual(self.chat.call_count, 2)
+        self.assertIn("编号越界", self.chat.call_args.kwargs["messages"][-1]["content"])
+        self.assertEqual(result["plan"], "留意退路")
+        self.assertEqual(result["mind"], [("记", "前沿有威胁")])
+        with runner.db:
+            runner._record_call(mid, 1, "A", result)
+        ledger = runner.db.execute(
+            "SELECT attempts FROM junqi_requests JOIN calls USING(seq) WHERE match_id=? ORDER BY seq",
+            (mid,),
+        ).fetchall()
+        first, second = [json.loads(row[0])[0] for row in ledger]
+        self.assertEqual(first["error"], "编号越界")
+        self.assertEqual(first["cached"], 128)
+        self.assertEqual(second["repair"], "resubmit")
+        self.assertIsNone(second["cached"])
+        self.assertNotIn("不存入记忆", str(ledger))
+        with runner.db:
+            runner.db.execute("DELETE FROM calls WHERE match_id=?", (mid,))
+        self.assertEqual(
+            runner.db.execute("SELECT count(*) FROM junqi_requests").fetchone()[0], 0
+        )
+
+    def test_numeric_repair_is_last_resort_and_failure_pauses_without_substitution(
+        self,
+    ):
+        self.runner.status["running"] = True
+        mid = self.runner.create(0, MODELS)
+        self.chat.return_value = (packet(move=9999), {})
+        with self.assertRaises(TurnPaused):
+            self.runner._collect_turn(mid, g.create(0), CFG)
+        self.assertEqual(self.chat.call_count, 3)
+        self.assertEqual(self.runner.match_info(mid)["latest"], 0)
+        fields = [
+            set(c.kwargs["response_format"]["json_schema"]["schema"]["properties"])
+            for c in self.chat.call_args_list
+        ]
+        self.assertEqual(fields[0], fields[1])
+        self.assertEqual(fields[2], {"move"})
+        self.assertEqual(len(self.runner.calls(mid)), 3)
 
     def test_failed_second_call_preserves_metering_without_draft(self):
         self.chat.side_effect = [

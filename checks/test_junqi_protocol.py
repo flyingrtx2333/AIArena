@@ -1,6 +1,7 @@
 """The active seat sees a masked board, an actionable menu and its own history."""
 
 import json
+from itertools import pairwise
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -122,15 +123,12 @@ class Menu(TestCase):
         self.assertFalse(row["failed"])
         a, b = [call.kwargs for call in chat.call_args_list]
         self.assertEqual(len(a["tools"]), 8)
-        self.assertEqual(len(b["tools"]), 1)
+        self.assertEqual(a["tools"], b["tools"])
+        self.assertEqual(a["messages"], b["messages"][:2])
+        self.assertEqual(b["tool_choice"]["function"]["name"], "submit_move")
         params = b["tools"][0]["function"]["parameters"]["properties"]
         self.assertEqual(set(params), {"move", "mind", "tactic", "plan"})
-        self.assertEqual(
-            params["move"]["enum"],
-            list(
-                range(1, len(Position(memory.project(self.st, "A", GEMINI)).menu()) + 1)
-            ),
-        )
+        self.assertEqual(params["move"], {"type": "integer", "minimum": 1})
         m = b["messages"]
         self.assertEqual(
             [x["role"] for x in m], ["system", "user", "assistant", "tool", "tool"]
@@ -141,6 +139,213 @@ class Menu(TestCase):
         self.assertEqual(row["action"], [0, 6])
         self.assertEqual(row["tools"], ["棋子", "比较"])
         self.assertNotIn("quip", row["broadcast"])
+
+    def test_stable_prefix_does_not_hard_code_a_turn_or_hide_legal_moves(self):
+        for model in (LUNA, HY, GEMINI):
+            st = g.create(0)
+            self.st = st
+            with patch("connections.chat", return_value=('{"move":1}', {})) as chat:
+                self.decide(model)
+                first = chat.call_args_list[0].kwargs
+                chat.reset_mock()
+                st["quiet"] = 12
+                st["board"][0] = ""
+                st["players"]["C"]["alive"] = False
+                self.decide(model)
+                second = chat.call_args_list[0].kwargs
+            self.assertEqual(first["messages"][0], second["messages"][0])
+            self.assertEqual(first.get("tools"), second.get("tools"))
+            self.assertEqual(
+                first.get("response_format"), second.get("response_format")
+            )
+            data = json.loads(second["messages"][1]["content"])
+            self.assertIn("一打二", data["局势"])
+            self.assertNotIn("工兵核算（编号）", data)
+            self.assertNotIn("已折返的同一子", data)
+            self.assertNotIn("残局行动顺序，从我开始", data)
+            self.assertNotIn("收束", data)
+            for a, b in g.MAP["curves"]:
+                self.assertIn(f"{a + 1}-{b + 1}", data["弯道"])
+            for h in g.HQ:
+                self.assertEqual(
+                    data["本部相邻格"][str(h + 1)], sorted(j + 1 for j in g.ROAD[h])
+                )
+            self.assertNotEqual(
+                data["合法编号范围"],
+                json.loads(first["messages"][1]["content"])["合法编号范围"],
+            )
+
+    def test_compare_only_computes_new_evidence_and_preserves_the_chosen_id(self):
+        p = Position(memory.project(self.st, "A", KIMI))
+        menu = p.menu()
+        p.view["compared"] = (1, 3)
+        with patch.object(tools, "preview", wraps=tools.preview) as preview:
+            _, facts = tools.query(p, menu, ["比较 1 2 2 3"])[0]
+        preview.assert_called_once_with(p, *list(menu.values())[1][:2])
+        self.assertEqual(set(facts), {1, 2, 3})
+        self.assertIn("重点对照", facts[1])
+        self.assertIn("分支", facts[2])
+        self.assertIn("重点对照", facts[3])
+
+    def test_rejected_arguments_are_useful_but_do_not_save_raw_provider_data(self):
+        for val in ['{"move":"1","plan":"private"}', {"move": 1}, "not JSON"]:
+            bad = tool("submit_move")
+            bad["function"]["arguments"] = val
+            bad["extra_content"] = {"google": {"thought_signature": "opaque"}}
+            with patch("connections.chat", return_value=answer(bad)):
+                row = self.decide(HY)
+            self.assertEqual(row["failure_kind"], "invalid")
+            req = row["requests"][0]
+            self.assertTrue(req["error"])
+            self.assertEqual(req["rejected"][0]["name"], "submit_move")
+            self.assertNotIn("opaque", str(row))
+            self.assertNotIn("private", str(row))
+        self.assertIsNone(ai.cached_tokens({}))
+        self.assertEqual(ai.cached_tokens({"cached_tokens": 0}), 0)
+        self.assertEqual(ai.cached_tokens({"prompt_cache_hit_tokens": 128}), 128)
+
+    def test_partner_loss_does_not_expose_a_hidden_ally_or_recommend_a_blind_recapture(
+        self,
+    ):
+        from checks.test_junqi_strategy import scenario
+
+        windows = []
+        for rank in ("排长", "旅长"):
+            st = scenario({0: "A旅长", 2: "B司令", 4: "C" + rank, 21: "A连长"})
+            st["active"] = "C"
+            st, _ = g.step(st, {"C": (4, 2)})
+            st["active"] = "A"
+            p = Position(memory.project(st, "A", KIMI))
+            menu = p.menu()
+            n = next(k for k, m in menu.items() if m[:2] == (0, 2))
+            self.assertTrue(analysis.partner_loss(p, 2))
+            self.assertIn("追撞强子", str(tools.risk_check(p, menu, n)))
+            windows.append(atlas.partner_window(p, menu))
+            self.assertIn("队友军衔未知", str(windows[-1]))
+            p.view["log"].insert(0, {"seat": "B", "path": [2, 3], "outcome": "行军"})
+            self.assertFalse(analysis.partner_loss(p, 2))
+        self.assertEqual(*windows)
+
+    def test_common_warnings_never_hide_a_move_specific_risk(self):
+        same = "敌人已经离开这个位置，空走不能吃子，新落点可能受到反击"
+        d = atlas.action_groups(
+            {"工兵2": [(1, 35, [same, "受攻1"])], "师长3": [(2, 35, [same, "疑炸"])]}
+        )
+        self.assertEqual(d["格注（同一终点共有风险）"][35], same)
+        self.assertIn("受攻1", d["全部合法行动"]["工兵2"])
+        self.assertNotIn("疑炸", d["全部合法行动"]["工兵2"])
+        self.assertIn("疑炸", d["全部合法行动"]["师长3"])
+        self.assertEqual(str(d).count(same), 1)
+
+    def test_mine_bound_keeps_casualties_and_tempo_respects_a_supported_breach(self):
+        from checks.test_junqi_strategy import scenario
+
+        state = scenario(
+            {
+                6: "A炸弹",
+                51: "B地雷",
+                50: "A团长",
+                30: "",
+                90: "",
+                55: "B地雷",
+                57: "B地雷",
+                38: "B师长",
+            }
+        )
+        v = g.command_view(state, "A")
+        ranks = {i: ("地雷", "团长") for i in [51, 55, 57, 58]}
+        ranks[56] = ("旗",)
+        domains = dict(ranks)
+        v.update(
+            ranks=ranks, quiet=18, constraints=({i: i for i in ranks}, domains, [])
+        )
+        p = Position(v)
+        lines = analysis.mine_blockade(p)[57]
+        self.assertEqual(lines["至少雷数"], 2)
+        self.assertEqual(lines["本部外已排除雷的敌子"], [39])
+        # One further mine could have been a removed piece.
+        domains[54] = ("地雷", "工兵")
+        self.assertFalse(analysis.mine_blockade(p))
+        m = p.menu()
+        ids = {mv[:2]: i for i, mv in enumerate(m.values(), 1)}
+        n, _, hits, relay, _ = analysis.bomb_routes(p, ids, 51)[analysis.BOMB_LINES][0]
+        self.assertEqual((hits, relay), ([], [51]))
+        with patch.object(
+            analysis,
+            "attack_options",
+            return_value=[[1, "团长", [51, 52], "接战", 52, [], []]],
+        ):
+            self.assertIsNone(tools.risk_check(p, m, list(m)[n - 1]))
+
+    def test_bomb_opens_a_gate_but_it_takes_another_piece_to_follow(self):
+        from checks.test_junqi_strategy import scenario
+
+        for src in (46, 6):
+            state = scenario({src: "A炸弹", 51: "B地雷", 50: "A团长", 52: "B军长"})
+            v = g.command_view(state, "A")
+            v["ranks"] = {51: ("地雷", "营长")}
+            p = Position(v)
+            m = p.menu()
+            board = list(p.board)
+            _, info = tools.query(p, m, ["拆雷 52"])[0]
+            choices = next(rows for k, rows in info.items() if k.startswith("炸弹同灭"))
+            self.assertTrue(choices)
+            for number, route, risks, relay, blocked in choices:
+                self.assertEqual(list(m.values())[number - 1][:2], (src, route[1] - 1))
+                self.assertEqual(
+                    (route[0], route[-1], relay, blocked), (src + 1, 52, [51], [53])
+                )
+                shadow = board.copy()
+                for a, b in pairwise(route):
+                    self.assertIn(b - 1, g.destinations(shadow, a - 1))
+                    if b != 52:
+                        self.assertFalse(shadow[b - 1])
+                    shadow[b - 1], shadow[a - 1] = shadow[a - 1], ""
+                self.assertTrue(all(square in route[1:-1] for square, _ in risks))
+            self.assertEqual(p.board, board)
+            self.assertEqual(p.enemy[51], ("地雷", "营长"))
+
+    def test_unprotected_step_into_a_known_capture_is_distinct_from_a_possible_trade(
+        self,
+    ):
+        from checks.test_junqi_strategy import scenario
+
+        st = scenario({0: "A连长", 2: "B旅长", 21: "A工兵"})
+        view = g.command_view(st, "A")
+        view["ranks"] = {2: ("旅长", "师长")}
+        risk = "下家3能吃，本军无法立即换回"
+        self.assertIn(risk, analysis.alerts(Position(view), 0, 1))
+        view["board"][4] = "A军长"
+        self.assertNotIn(risk, analysis.alerts(Position(view), 0, 1))
+        view["board"][4] = ""
+        view["ranks"] = {2: ("排长", "旅长")}
+        self.assertNotIn(risk, analysis.alerts(Position(view), 0, 1))
+
+    def test_query_after_the_final_result_reports_the_limit(self):
+        with self.assertRaisesRegex(ValueError, "超过查询轮数"):
+            protocol.unpack(
+                *answer(tool("simulate_moves", moves=[5], deep=True)), final=True
+            )
+
+    def test_next_player_only_and_engineer_reach_is_not_a_capture(self):
+        from checks.test_junqi_strategy import scenario
+
+        st = scenario({0: "A工兵", 2: "B旅长", 4: "A军长", 21: "A连长"})
+        view = g.command_view(st, "A")
+        view["ranks"] = {2: ("旅长", "团长")}
+        p = Position(view)
+        self.assertIn([1, "工兵", 3, [5]], analysis.immediate_losses(p))
+        line = tools.preview(p, 0, 1)
+        self.assertNotIn("下手可进攻", line)
+        self.assertNotIn(3, line["若存活下手可试雷旗"])
+        self.assertNotIn(3, line.get("下手至多同灭", []))
+        view["ranks"] = {2: ("工兵", "旅长")}
+        self.assertFalse(
+            any(x[0] == 1 for x in analysis.immediate_losses(Position(view)))
+        )
+        view["players"]["B"]["alive"] = False
+        view["ranks"] = {2: ("旅长",)}
+        self.assertFalse(analysis.immediate_losses(Position(view)))
 
     def test_deep_simulation_is_not_lost_after_three_real_queries(self):
         with patch(
@@ -164,7 +369,9 @@ class Menu(TestCase):
             3,
         )
 
-        result = json.loads(chat.call_args.kwargs["messages"][-1]["content"])["结果"]
+        evidence = json.loads(chat.call_args.kwargs["messages"][-1]["content"])
+        self.assertEqual(set(evidence["试算走法[子,起,终,条件]"]), {"1", "2"})
+        result = evidence["结果"]
         self.assertEqual([(row[1], row[-1]) for row in result], [(24, 2), (24, 2)])
 
     def test_blind_defusal_distinguishes_a_real_relay_from_a_possible_bend(self):
@@ -427,7 +634,7 @@ class Menu(TestCase):
             self.assertIn("查询结果", json.loads(final["messages"][-1]["content"]))
             self.assertNotIn("tool_calls", final["messages"][-2])
 
-    def test_luna_reasoning_and_correction_use_a_single_move_enum(self):
+    def test_luna_only_enumerates_ids_during_last_resort_correction(self):
         for repair in (False, True):
             with patch("connections.chat", return_value=('{"move":1}', {})) as chat:
                 row = self.decide(LUNA, correction=repair)
@@ -437,10 +644,11 @@ class Menu(TestCase):
                 "properties"
             ]
             self.assertNotIn("route", props)
-            self.assertEqual(props["move"]["enum"][0], 1)
             if repair:
+                self.assertEqual(props["move"]["enum"][0], 1)
                 self.assertEqual(list(props), ["move"])
             else:
+                self.assertEqual(props["move"], {"type": "integer", "minimum": 1})
                 self.assertIn("ask", props)
                 self.assertEqual(row["audit"]["effort"], "low")
 

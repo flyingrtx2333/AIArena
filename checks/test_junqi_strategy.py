@@ -90,8 +90,8 @@ class Strategy(unittest.TestCase):
         schema = body["response_format"]["json_schema"]
         self.assertTrue(schema["strict"])
         self.assertEqual(
-            schema["schema"]["properties"]["move"]["enum"],
-            list(range(1, len(moves) + 1)),
+            schema["schema"]["properties"]["move"],
+            {"type": "integer", "minimum": 1},
         )
         self.assertEqual(body["max_completion_tokens"], 4096)
         self.assertEqual(body["reasoning_effort"], "low")
@@ -463,7 +463,9 @@ class Strategy(unittest.TestCase):
         for seat, move in zip("BCD", [(34, 39), (60, 66), (90, 96)]):
             state, _ = g.step(state, {seat: move})
         models = {**MODELS, "B": "gemini|models/gemini-3.5-flash-lite"}
-        reply = '{"move":1,"speech":"40？39？","plan":"绝密棋路"}'
+        # Move 1 exposes the platoon to the known stronger piece on 40 and
+        # would trigger a tactical review unrelated to this conversation.
+        reply = '{"move":2,"speech":"40？39？","plan":"绝密棋路"}'
         with patch("connections.chat", return_value=(reply, {})) as chat:
             row = ai.decide_turn(state, {"models": models}, banter=True)["A"]
             chat.assert_called_once()

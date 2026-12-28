@@ -131,17 +131,32 @@ class JunqiManager(ArcadeManager):
             # A busy gateway rejected the stream before any tokens arrived.
             # Yield outside the scheduler lock and recheck pause before retry.
             time.sleep(row["backoff"])
+        # Transport outages repeat the original call once. A bad decision
+        # gets one informed resubmission, then a last-resort number-only order.
         if failure in ("empty", "invalid", "service") and self._retry(
             seat, row, state["turn"] + 1
         ):
+            repair = None
+            if failure != "service":
+                last = (row.get("requests") or [{}])[-1]
+                repair = {
+                    "reason": last.get("error", "没有可用指令"),
+                    "evidence": row.get("checked"),
+                    "json": last.get("method") != "native",
+                }
             decisions = ai.decide_turn(
-                state,
-                config,
-                banter=False,
-                correction=failure != "service",
-                **callbacks,
+                state, config, banter=False, repair=repair, **callbacks
             )
             row = decisions[seat]
+            if (
+                repair
+                and row.get("failure_kind") in ("invalid", "empty")
+                and self._retry(seat, row, state["turn"] + 1)
+            ):
+                decisions = ai.decide_turn(
+                    state, config, banter=False, correction=True, **callbacks
+                )
+                row = decisions[seat]
         if done:
             done(seat, dict(row, thought=row["broadcast"]["text"]))
         order = memory.order(row)
@@ -186,6 +201,12 @@ class JunqiManager(ArcadeManager):
     def _record_call(self, mid, turn, s, d):
         if not d.get("only_social"):
             super()._record_call(mid, turn, s, d)
+            if d.get("requests"):
+                # The parent writes a single calls row in this same transaction.
+                self.db.execute(
+                    "INSERT INTO junqi_requests(seq, attempts) SELECT max(seq), ? FROM calls",
+                    (json.dumps(d["requests"], ensure_ascii=False),),
+                )
         for speaker, call in d.get("social_calls", ()):
             super()._record_call(mid, turn, speaker, call)
 
@@ -398,6 +419,11 @@ class JunqiManager(ArcadeManager):
         self._checkpoints = OrderedDict()
         self._briefing = None
         super().__init__(_db_path())
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS junqi_requests (seq INTEGER PRIMARY KEY, attempts TEXT NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS junqi_requests_delete AFTER DELETE ON calls
+            BEGIN DELETE FROM junqi_requests WHERE seq=OLD.seq; END;
+        """)
 
     def validate_models(self, models):
         if not isinstance(models, dict) or list(models) != list(engine.SEATS):

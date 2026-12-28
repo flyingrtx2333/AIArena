@@ -1,6 +1,7 @@
 """Counterfactual advice for a single seat. Never submits a move."""
 
 from collections import Counter, deque
+from heapq import heappop, heappush
 from itertools import pairwise
 
 from games.junqi import engine as g
@@ -247,6 +248,75 @@ def bad_opening_trade(pos, rank, dst):
     return bool(sample and not sample[0] and sample[2] > sample[1])
 
 
+def next_army(pos):
+    order = g.SEATS.index(pos.seat)
+    return next(
+        (
+            s
+            for s in g.SEATS[order + 1 :] + g.SEATS[:order]
+            if pos.view["players"][s]["alive"]
+        ),
+        None,
+    )
+
+
+def sure_capture(pos, src, rank, nxt):
+    """A definite mobile attacker can win with every remaining identity."""
+    options = pos.enemy[src]
+    return bool(
+        nxt
+        and pos.board[src][0] == nxt
+        and options
+        and all(r in g.RANKS and g.duel(r, rank) > 0 for r in options)
+    )
+
+
+def immediate_losses(pos):
+    """Certain capture *if attacked*, with the next player's current lines only."""
+    nxt = next_army(pos)
+    if not nxt or nxt in pos.friends:
+        return []
+    facts = []
+    for dst, attackers in pos.danger.items():
+        if dst not in pos.legal:
+            continue
+        rank = pos.board[dst][1:]
+        for src in attackers:
+            if not sure_capture(pos, src, rank, nxt):
+                continue
+            options = pos.enemy[src]
+            # The attacker vacates its old square. Re-evaluate the line to
+            # the new square, including any newly unblocked friendly rail.
+            shadow = pos.board.copy()
+            shadow[src], shadow[dst] = "", shadow[src]
+            cover = [
+                i + 1
+                for i, piece in enumerate(shadow)
+                if piece.startswith(pos.seat)
+                and dst in g.destinations(shadow, i)
+                and any(g.duel(piece[1:], r) >= 0 for r in options)
+            ]
+            facts.append([dst + 1, rank, src + 1, cover])
+    return facts
+
+
+def partner_loss(pos, dst):
+    """True only while the defender from the ally's last failed attack is still here."""
+    if dst not in pos.enemy:
+        return False
+    for event in pos.view.get("log", ())[:4]:
+        if event["seat"] in pos.friends:
+            return (
+                event["seat"] != pos.seat
+                and event["outcome"] == "失利"
+                and event["path"][-1] == dst
+                and event["enemy"] == pos.board[dst][0]
+            )
+        if dst in (event["path"][0], event["path"][-1]):
+            return False
+    return False
+
+
 def thin_attack(pos, rank, dst):
     """A weak attack on a piece with wins needs a concrete tactical payoff."""
     if (
@@ -266,7 +336,8 @@ def thin_attack(pos, rank, dst):
     # Public victories matter even if we never saw the lost ally's rank.
     wins = pos.view.get("tracks", {}).get(dst, {}).get("wins", 0)
     return (
-        wins >= 3
+        (wins and partner_loss(pos, dst) and rank != "师长")
+        or wins >= 3
         or wins >= 2
         and rank in ("排长", "连长", "营长", "团长")
         or bool(wins and combat(rank, ranks)[1] < 0.55)
@@ -898,6 +969,17 @@ def alerts(pos, src, dst):
                         f"{dst + 1}已空，原敌子第{event['turn']}步走向{event['path'][-1] + 1}。本手无交战，落点受攻"
                     )
                 break
+        if pos.counters[src, dst] and (src, dst) not in pos.guards:
+            nxt = next_army(pos)
+            for foe in pos.counters[src, dst]:
+                if not sure_capture(pos, foe, own, nxt):
+                    continue
+                cover = pos.backup_at(src, dst, [foe])
+                if not any(
+                    g.duel(board[i][1:], r) >= 0 for i in cover for r in pos.enemy[foe]
+                ):
+                    reasons.append(f"下家{foe + 1}能吃，本军无法立即换回")
+                    break
         if (
             own == "工兵"
             and pos.counters[src, dst]
@@ -1227,6 +1309,75 @@ def clearance(pos, ids, target=None, *, shelter=False):
     ]
 
 
+BOMB_LINES = "炸弹同灭开路[首手,逐手格,途中受攻格及敌源,炸后我可接应起点,敌可回堵起点]"
+
+
+def bomb_routes(pos, ids, target=None):
+    """A bomb removes the blocker but never occupies the gate. Rebuild both lines."""
+    goals = {
+        i
+        for i in (pos.gates if target is None else {target})
+        if i not in g.HQ and "地雷" in pos.enemy.get(i, ())
+    }
+    if not goals or not pos.field["炸弹"]:
+        return {}
+    plans = []
+    for src in pos.legal:
+        if pos.board[src][1:] != "炸弹":
+            continue
+        board = pos.board.copy()
+        bomb, board[src] = board[src], ""
+        # Compare a fast route and one that minimizes exposed stops. Use the
+        # vacated origin to account for newly open rail lines along the path.
+        threats = {}
+        for protected in (True, False):
+            seen = set()
+            queue = [(0, 0, (src,))]
+            while queue and not goals.issubset(seen):
+                risk, steps, path = heappop(queue)
+                at = path[-1]
+                if at in seen:
+                    continue
+                seen.add(at)
+                if at in goals:
+                    # Both the bomb and the defender disappear before reinforcement.
+                    board[at] = ""
+                    follow = [
+                        i + 1
+                        for i, unit in enumerate(board)
+                        if unit.startswith(pos.seat) and at in g.destinations(board, i)
+                    ]
+                    board[at] = pos.board[at]
+                    hits = [[i + 1, threats[i]] for i in path[1:-1] if threats[i]]
+                    row = [
+                        ids[src, path[1]],
+                        [i + 1 for i in path],
+                        hits,
+                        follow,
+                        threats[at],
+                    ]
+                    if row not in plans:
+                        plans.append(row)
+                    continue
+                board[at] = bomb
+                moves = g.destinations(board, at)
+                board[at] = ""
+                for dst in moves:
+                    if dst in seen or dst in g.HQ or (board[dst] and dst not in goals):
+                        continue
+                    if dst not in threats:
+                        threats[dst] = [j + 1 for j in pos.replies(src, dst)]
+                    exposed = protected and dst not in goals and bool(threats[dst])
+                    heappush(queue, (risk + exposed, steps + 1, (*path, dst)))
+    if not plans:
+        return {}
+    plans.sort(key=lambda row: (not row[3], len(row[2]), len(row[1]), row[0]))
+    return {
+        BOMB_LINES: plans[:4],
+        "炸路假设": "其余棋不动，受攻含可能活动的暗子。炸后入口空，仍要另派一子接力。未证工兵转弯另计，每手重查。",
+    }
+
+
 def race_clock(pos, ids, paths):
     """Ply deadlines with the current seating. All lines are conditional."""
     start = g.SEATS.index(pos.seat)
@@ -1335,6 +1486,44 @@ def reply(view):
     return max(
         ((a, b) for a, paths in g.moves(view).items() for b in paths), key=weight
     )
+
+
+def mine_blockade(pos):
+    """Pigeonhole bound, counting enemy casualties as possible mine locations too."""
+    if "constraints" not in pos.view or pos.field["工兵"]:
+        return {}
+    at, domains, _ = pos.view["constraints"]
+    result = {}
+    for flag in sorted(pos.confirmed):
+        gates = g.ROAD[flag]
+        if not all("地雷" in pos.enemy.get(i, ()) for i in gates):
+            continue
+        side = pos.board[flag][0]
+        origins = {at[i] for i in gates}
+        elsewhere = sum(
+            1
+            for i, ranks in domains.items()
+            if i not in origins and home(i) == side and "地雷" in ranks
+        )
+        minimum = g.ARMY["地雷"] - elsewhere
+        if minimum < 2:
+            continue
+        mobile = [
+            i + 1
+            for i, ranks in pos.enemy.items()
+            if pos.board[i][0] == side and i not in g.HQ and "地雷" not in ranks
+        ]
+        result[flag + 1] = {
+            "旗口": sorted(i + 1 for i in gates),
+            "至少雷数": minimum,
+            "本部外已排除雷的敌子": mobile,
+            "取舍": (
+                "最后一炸若拿去兑子，就失去主动清雷能力。比较炸后接力与兑子收益。"
+                if pos.field["炸弹"] == 1
+                else "比较封堵活动子、断退路与赌旗口。敌军无合法棋可走也出局。"
+            ),
+        }
+    return result
 
 
 def mine_evidence(pos):
@@ -1718,6 +1907,8 @@ def advice(pos, ids, paths=()):
         for tr in [pos.view.get("tracks", {}).get(i, {})]
         if tr or any(i in path for path in pos.legal.values())
     ]
+    if blocked := mine_blockade(pos):
+        info["按库存核算的旗口下界，未定位到单格"] = blocked
     if mines := mine_evidence(pos):
         info["按初始身份核算[未定位雷数,可能原位数含阵亡,在场已证雷格]"] = mines
         info["试雷代价"] = (
@@ -1725,6 +1916,8 @@ def advice(pos, ids, paths=()):
             "先找工兵、炸弹和绕行，也比较原路撤回保存兵力。试错不等于确认是雷。"
         )
     clear = clearance(pos, ids)
+    if not clear:
+        info.update(bomb_routes(pos, ids))
     info["抢旗时间表"] = race_clock(pos, ids, clear)
     info["工兵通路[首手,工兵逐手格,需先让路时注明]"] = clear
     risks = {}
@@ -1869,6 +2062,10 @@ def advice(pos, ids, paths=()):
             attacks.add(a)
         if len(choices) >= 4:
             break
+    if lines := info.get(BOMB_LINES):
+        n, path, hits, relay, _ = lines[0]
+        if relay and not hits:
+            choices[n] = path[0] - 1, path[1] - 1
     for move, n in ids.items():
         if clear and clear[0][0] == n:
             choices[n] = move

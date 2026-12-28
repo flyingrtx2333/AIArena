@@ -340,8 +340,8 @@ class Reactions(unittest.TestCase):
         self.chat.return_value = reply(move=1)
         ai.decide_turn(st, {"models": LINEUP}, banter=False)
         first = self.chat.call_args_list[0].kwargs["messages"]
-        self.assertIn("一打二", first[0]["content"])
-        self.assertIn("残局行动顺序", first[1]["content"])
+        self.assertIn("一打二", first[1]["content"])
+        self.assertIn("本轮行动顺序", first[1]["content"])
 
     def test_last_scout_is_warned_before_and_after_the_only_exit_is_blocked(self):
         for trapped in (False, True):

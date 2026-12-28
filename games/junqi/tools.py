@@ -15,7 +15,7 @@ HELP = (
 
 
 MENU_HELP = (
-    "已有对照足够就填ask=[]。只为改变选择的新信息查一次，ask至多三个字符串，名称与参数空格分隔。"
+    "重点对照已执行比较，比较只查未列编号。能决定就填ask=[]。只为改变选择的新信息查一次，ask至多三个字符串，名称与参数空格分隔。"
     "比较或试算 后接1到4个编号，棋子、威胁、拆雷 后接格号，路线 起格 目标格，回忆 起始步。必要时可请求深算。"
 )
 
@@ -281,6 +281,15 @@ def risk_check(pos, menu, chosen):
         and pos.view["quiet"] >= 7
     ):
         ids = {m[:2]: i for i, m in enumerate(menu.values(), 1)}
+        # A staged breach need not threaten a mobile enemy on the very next
+        # move. Keep independent safety and flag checks above in force.
+        if pos.board[src].endswith("炸弹") and any(
+            n == ids[src, dst] and not hits and relay
+            for n, _, hits, relay, _ in analysis.bomb_routes(pos, ids).get(
+                analysis.BOMB_LINES, ()
+            )
+        ):
+            return None
         lines = analysis.attack_options(pos, ids)
         if lines and not any(
             path[:2] == [src + 1, dst + 1] for _, _, path, *_ in lines
@@ -326,7 +335,7 @@ def risk_check(pos, menu, chosen):
         unit = pos.board[src][1:]
         price = ("最后一枚" if pos.field[unit] == 1 else "") + unit
         ids = {m[:2]: i for i, m in enumerate(menu.values(), 1)}
-        paths = analysis.clearance(pos, ids, dst)
+        paths = analysis.clearance(pos, ids, dst) or analysis.bomb_routes(pos, ids, dst)
         mine = {
             "试雷代价": (
                 f"{dst + 1}未排除地雷。若是雷，{price}阵亡，雷仍在，通道没开。"
@@ -335,6 +344,11 @@ def risk_check(pos, menu, chosen):
                 + ("阵亡会公开军旗。" if unit == "司令" else "")
             ),
             "本手能占格的条件": analysis.entry_condition(pos, src, dst),
+            **(
+                {"旗口雷数下界": bounds}
+                if (bounds := analysis.mine_blockade(pos))
+                else {}
+            ),
             "该处拆雷": paths
             or "目前没有畅通的短工兵路线。比较先让路、牵制或改攻另一处。",
         }
@@ -343,9 +357,14 @@ def risk_check(pos, menu, chosen):
             "重新比较不撞疑雷的走法。如果只有立即强攻才来得及救旗或抢先结束比赛，"
             "自己决定是否下注，并说明等一手会错过什么。"
         )
+    elif any(x.startswith("工兵落点受攻") for x in alerts):
+        review = (
+            "空走不会侦察出身份。若对方先吃，原定拆雷就无法执行。"
+            "比较能否先消除反击源或安全接近；若要牺牲，确认换来的抢旗、救旗或接力机会。"
+        )
     elif any(x.startswith("追撞强子") for x in alerts):
         review = (
-            "连胜是强度线索，不能断言军衔。队友的暗子大小未知，不能认定比你的弱。"
+            "之前赢过是线索，不能断言军衔。队友的暗子大小未知，不能认定比你的弱。"
             "比较换更有把握的子、调炸弹、绕开打另一家。若只是再试一次且没有后续战果，优先换手。"
         )
     elif any(x.startswith("工兵盲拆") for x in alerts):
@@ -398,16 +417,51 @@ def risk_check(pos, menu, chosen):
     }
 
 
-def finish(messages, replies=None, review=None, *, coded=False, proposal=None):
+def simulation_context(pos, menu, replies):
+    """Interpret only the moves actually sampled, using the same masked view."""
+    numbers = {
+        line[0]
+        for q, answer in replies
+        if q.startswith("试算") and isinstance(answer, list)
+        for line in answer
+    }
+    if not numbers:
+        return {}
+    rows = {}
+    for n, (src, dst, _) in enumerate(menu.values(), 1):
+        if n not in numbers:
+            continue
+        rank = pos.board[src][1:]
+        facts = analysis.alerts(pos, src, dst)
+        if rank == "工兵" and "地雷" in pos.enemy.get(dst, ()):
+            facts.append(
+                "必为雷"
+                if pos.enemy[dst] == ("地雷",)
+                else "仅真雷能占格，若猜错原路可能仍堵"
+            )
+        if pos.counters[src, dst] and (
+            not pos.board[dst] or any(g.duel(rank, r) > 0 for r in pos.enemy[dst])
+        ):
+            facts.append(
+                "存活受攻于" + "/".join(str(i + 1) for i in pos.counters[src, dst])
+            )
+        rows[n] = [rank, src + 1, dst + 1, *facts]
+    return {
+        "试算列": "编号,样本,当场失利,一轮后同格同级己子仍在,灭敌军次,我队出局次,轮数",
+        "试算走法[子,起,终,条件]": rows,
+        "注意": "样本不代表胜率。比较先手收益与失败后谁接应。可另选菜单中未试算的走法。",
+    }
+
+
+def finish(
+    messages, replies=None, review=None, *, coded=False, proposal=None, context=None
+):
     """The second pass is a final order only. Never resubmit the provisional move."""
-    system, data = messages
-    final = dict(
-        system,
-        content=system["content"].replace(HELP, "").replace(MENU_HELP, "")
-        + "现在只提交最终决策，不要再提问。",
-    )
     draft = dict(proposal or {})
-    evidence = {"来源": "对局程序·工具结果和复核，仍由你本人落子"}
+    evidence = {
+        "来源": "对局程序·工具结果和复核，仍由你本人落子",
+        "定案": "现在只提交最终决策，不要再提问，ask填空数组。",
+    }
     if review:
         if "route" not in draft or "move" in draft:
             draft["move"] = review["暂选"][0]
@@ -417,9 +471,9 @@ def finish(messages, replies=None, review=None, *, coded=False, proposal=None):
     if replies:
         draft["ask"] = [q for q, _ in replies]
         evidence["查询结果"] = replies
+        evidence.update(context or {})
     return [
-        final,
-        data,
+        *messages,
         {
             "role": "assistant",
             "content": json.dumps(draft, ensure_ascii=False),
@@ -649,9 +703,23 @@ def preview(pos, src, dst):
             result["可能炸掉进攻子且无从反吃"] = [i + 1 for i in bombs]
     if exposed := pos.unsupported.get((src, dst)):
         result["若为大子本军可能无法换回"] = [i + 1 for i in exposed]
-    result["下手可进攻"] = [
-        i + 1 for i in g.destinations(board, dst) if i in pos.enemy and i != dst
-    ]
+    targets = [i for i in g.destinations(board, dst) if i in pos.enemy and i != dst]
+    if rank == "工兵":
+        # Reach does not mean a scout can win. Keep risky clearing moves
+        # distinct from stepping onto a flag or trading with another scout.
+        result["若存活下手可试雷旗"] = [
+            i + 1 for i in targets if {"地雷", "旗"}.intersection(pos.enemy[i])
+        ]
+        trades = [
+            i + 1
+            for i in targets
+            if not {"地雷", "旗"}.intersection(pos.enemy[i])
+            and {"工兵", "炸弹"}.intersection(pos.enemy[i])
+        ]
+        if trades:
+            result["下手至多同灭"] = trades
+    else:
+        result["下手可进攻"] = [i + 1 for i in targets]
     if (src, dst) in pos.guards:
         result["守旗"] = "封路或有机会反吃旗前来敌"
     if (src, dst) in pos.opens_rail:
@@ -683,7 +751,13 @@ def query(pos, menu, calls, *, deep=False):
                 and len(values) <= 4
                 and all(1 <= i <= len(moves) for i in values)
             ):
-                response = {i: preview(pos, *moves[i - 1][:2]) for i in values}
+                ready = set(pos.view.get("compared", ()))
+                response = {
+                    i: "见重点对照同编号，反击和接应无变化"
+                    if i in ready
+                    else preview(pos, *moves[i - 1][:2])
+                    for i in dict.fromkeys(values)
+                }
             elif (
                 name == "试算"
                 and len(values) <= 4
@@ -696,10 +770,10 @@ def query(pos, menu, calls, *, deep=False):
                     or "没有可靠样本"
                 )
             elif name == "拆雷" and len(values) == 1 and 1 <= values[0] <= 120:
+                ids = {m[:2]: i for i, m in enumerate(moves, 1)}
                 response = (
-                    analysis.clearance(
-                        pos, {m[:2]: i for i, m in enumerate(moves, 1)}, values[0] - 1
-                    )
+                    analysis.clearance(pos, ids, values[0] - 1)
+                    or analysis.bomb_routes(pos, ids, values[0] - 1)
                     or "未找到短通路"
                 )
             elif (

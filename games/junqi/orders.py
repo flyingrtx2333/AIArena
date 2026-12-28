@@ -92,6 +92,7 @@ def format_for(
     speech=False,
     correction=False,
     consult=True,
+    stable=False,
     probe=False,
     recipients=(),
 ):
@@ -104,7 +105,11 @@ def format_for(
     string = {"type": "string"}
     if count:
         props = {
-            "move": {"type": "integer", "enum": list(range(1, count + 1))},
+            "move": (
+                {"type": "integer", "minimum": 1}
+                if stable
+                else {"type": "integer", "enum": list(range(1, count + 1))}
+            ),
             **({"route": {"type": "string", "enum": routes}} if routes else {}),
             "tactic": string,
             "plan": string,
