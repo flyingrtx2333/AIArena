@@ -87,6 +87,8 @@ def action_warning(state, seat, action, *, check_stall=True):
     prefix = f"{action['plan']}尚未执行。按其他车辆静止且不开火估算，"
     if hit:
         own = hit["owner"] == seat
+        if not own and radar.forced_enemy_hit(state, seat, shell_id=hit["shell_id"]):
+            return ""
         fresh = hit["shell_id"] > state["serial"]
         source = "本次新发射的炮弹" if fresh else f"{hit['owner']}此前发射的{hit['shell_id']}号炮弹"
         bounce = next((p for p in reversed(preview["impacts"]) if p["id"] == hit["shell_id"]), None)
@@ -99,6 +101,14 @@ def action_warning(state, seat, action, *, check_stall=True):
         label = "自伤" if own else "敌弹"
         return (f"{label}预警，{prefix}{source}{where}"
                 f"会在本回合第{hit['tick']}/{STEPS}步击中自己。{reason}")
+    # Warn while the model can still change this drive. Only extrapolate
+    # rounds already in flight, never the opponent's pending order.
+    trap = radar.forced_enemy_hit(state, seat, after=action)
+    if trap:
+        shell_id, tick = trap
+        return (f"下回合敌弹预警，{action['plan']}尚未执行。若按此走位到达终点、对局继续且"
+                f"{shell_id}号敌弹未被拦截，下一回合第{tick}步以内所有走位（含原地）"
+                "都会与它相交。本回合仍可改招。")
     # An early win ends the simulated drive, and a useful slide is not a stall.
     if check_stall and action["move"] is not None and not preview.get("result"):
         t = preview["tanks"][seat]
