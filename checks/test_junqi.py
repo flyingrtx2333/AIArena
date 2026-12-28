@@ -182,6 +182,7 @@ class Rules(unittest.TestCase):
 
 
 class Deployment(unittest.TestCase):
+    @patch.object(ai.connections, "game_options", lambda: {}, create=True)
     def test_deployment_preserves_plans_and_uses_provider_default(self):
         model = "flyingrtx|workbuddy_4080:hy4.1-flash"
         opening = {
@@ -263,6 +264,7 @@ class Deployment(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 deployment.parse(invalid)
 
+    @patch.object(ai.connections, "game_options", lambda: {}, create=True)
     def test_only_exhausted_seat_retries_with_openrouter_controls(self):
         models = dict.fromkeys(g.SEATS, "local")
         models.update(C="flyingrtx|dashscope:qwen4-35b-a3b", D="openrouter|deepseek/deepseek-v4.1-flash-1214")
@@ -427,6 +429,7 @@ class Deployment(unittest.TestCase):
 
 
 class Dialogue(unittest.TestCase):
+    @patch.object(ai.connections, "game_options", lambda: {}, create=True)
     def test_moves_and_retries_use_provider_default(self):
         model = "flyingrtx|workbuddy_4080:hy4.1-flash"
         st = g.create(2)
@@ -526,6 +529,7 @@ class Dialogue(unittest.TestCase):
 
 
 class Privacy(unittest.TestCase):
+    @patch.object(ai.connections, "game_options", lambda: {}, create=True)
     def test_schema_retry_keeps_configured_ceiling_and_provider_default(self):
         opts = {"mode": "auto", "budget": 8192, "effort": "low"}
         answer = {"choices": [{"message": {"content": '{"move":1,"tactic":"沿铁路试探。"}'}}]}
@@ -558,6 +562,7 @@ class Privacy(unittest.TestCase):
             self.assertEqual(opts["mode"], "auto")
             self.assertEqual(opts["budget"], 8192)
 
+    @patch.object(ai.connections, "game_options", lambda: {}, create=True)
     def test_stream_and_public_comment_are_separate(self):
         st = g.create(0)
         config = {"models": {"A": "test|mock"}}

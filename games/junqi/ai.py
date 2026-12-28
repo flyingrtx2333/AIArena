@@ -5,8 +5,9 @@ import logging
 import re
 import time
 import traceback
+import unicodedata
 
-from aiarena.models import connections
+from aiarena.models import connections, usage_audit
 from aiarena.models.model_names import route_key
 from aiarena.models.router_pricing import metering
 from games.junqi import engine as g
@@ -50,40 +51,38 @@ def effort_for(model, opts=None):
     return connections.reasoning_level(provider, name, opts)
 
 
-def public_tactic(comment, dst):
+def public_tactic(comment, dst, *, speak=str):
+    # The wire limit applies before rendering seat nicknames. Check the entire
+    # rendered line, including anything introduced by name expansion.
     if not comment or len(comment) > 24:
         return ""
-    if any(rank in comment for rank in (*g.RANKS, "炸弹", "地雷")):
+    comment = speak(comment)
+    compact = re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", comment))
+    if not compact or any(rank in compact for rank in g.RANKS):
         return ""
-    if re.search(r"坐标|编号|旗位|旗在|雷在|\d", comment) or numbered_square(comment):
+    if re.search(r"坐标|编号|旗位|旗在|雷|炸|\d", compact) or numbered_square(compact):
         return ""
-    if dst not in g.CAMPS and re.search(r"入行?营|占领?行营|进驻行营", comment):
+    if "旗" in compact and re.search(r"[左右东西南北]|这边|那边|这里|那里|本部|大本营", compact):
+        return ""
+    if dst not in g.CAMPS and re.search(r"入行?营|占领?行营|进驻行营", compact):
         return ""
     return comment
 
 
 def cached_tokens(usage):
-    details = usage.get("prompt_tokens_details") or {}
-    for n in (
-        details.get("cached_tokens"),
-        usage.get("prompt_cache_hit_tokens"),
-        usage.get("cached_tokens"),
-    ):
-        if type(n) is int and n >= 0:
-            return n
-    return None
+    return usage_audit.token_counts(usage)["cached"]
 
 
 def record_usage(row, usage):
+    counts = usage_audit.token_counts(usage)
     row.update(
         **metering(usage),
-        input_tokens=usage.get("prompt_tokens"),
-        output_tokens=usage.get("completion_tokens"),
-        reasoning_tokens=(usage.get("completion_tokens_details") or {}).get(
-            "reasoning_tokens"
-        ),
-        cached_tokens=cached_tokens(usage),
+        input_tokens=counts["input"],
+        output_tokens=counts["output"],
+        reasoning_tokens=counts["reasoning"],
+        cached_tokens=counts["cached"],
     )
+    return counts
 
 
 def temporary_outage(exc):
@@ -183,14 +182,12 @@ def _submit(row, position, menu, *, native, correction, publish, on_effort):
         request["error"] = failure_kind(exc)
         raise
     finally:
-        record_usage(row, usage)
+        if not isinstance(usage, dict):
+            usage = {}
         request.update(
             seconds=round(time.monotonic() - sent, 3),
-            input=row["input_tokens"],
-            output=row["output_tokens"],
-            cached=row["cached_tokens"],
-            reasoning=row["reasoning_tokens"],
             finish=usage.get("_finish"),
+            **record_usage(row, usage),
         )
     calls = usage.get("_tool_calls")
     row["response"] = text if isinstance(text, str) else ""
@@ -220,6 +217,18 @@ def _submit(row, position, menu, *, native, correction, publish, on_effort):
     if calls:
         row["response"] = json.dumps(command, ensure_ascii=False)
     return command
+
+
+def _log_error(stage, state, exc):
+    # Exception messages can contain private plans or model responses.
+    logging.getLogger(__name__).error(
+        "Junqi %s turn=%d seat=%s (%s)\n%s",
+        stage,
+        state["turn"] + 1,
+        state["active"],
+        type(exc).__name__,
+        "".join(traceback.format_tb(exc.__traceback__)),
+    )
 
 
 def decide_turn(
@@ -274,31 +283,31 @@ def decide_turn(
                 on_effort=on_effort,
             )
             chosen = command["move"]
-            # Annotation failures cannot veto an accepted order.
-            dst = moves[chosen - 1][1]
-            tactic = orders.clean(command.get("tactic"), 24)
-            comment = public_tactic(dialogue(config["models"])(tactic), dst)
-            row["plan"] = orders.private_text(command.get("plan"), 50)
-            row["mind"] = memory.notes(command.get("mind"))
-        except (ValueError, OSError, LookupError, TypeError, AttributeError) as exc:
-            if chosen or isinstance(exc, (LookupError, TypeError, AttributeError)):
-                logging.getLogger(__name__).error(
-                    "Junqi %s turn=%d seat=%s (%s)\n%s",
-                    "annotation" if chosen else "decision",
-                    state["turn"] + 1,
-                    seat,
-                    type(exc).__name__,
-                    "".join(traceback.format_tb(exc.__traceback__)),
-                )
-                if not chosen:
-                    raise RuntimeError("军棋决策处理异常") from None
+        except (LookupError, TypeError, AttributeError) as exc:
+            _log_error("decision", state, exc)
+            raise RuntimeError("军棋决策处理异常") from None
+        except (ValueError, OSError) as exc:
+            row["failure_kind"] = row["failure_kind"] or failure_kind(exc)
+            if temporary_outage(exc):
+                row.update(backoff=2, failed="模型通道暂不可用")
             else:
-                row["failure_kind"] = row["failure_kind"] or failure_kind(exc)
-                if temporary_outage(exc):
-                    row.update(backoff=2, failed="模型通道暂不可用")
-                else:
-                    row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
-                src, dst = Position(view).best()
+                row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
+            src, dst = Position(view).best()
+        else:
+            # unpack already cleaned plan and tactic. Each optional annotation
+            # can fail independently without vetoing the accepted order.
+            row["plan"] = command.get("plan", "")
+            try:
+                row["mind"] = memory.notes(command.get("mind"))
+            except Exception as exc:
+                _log_error("mind", state, exc)
+            if tactic := command.get("tactic"):
+                try:
+                    comment = public_tactic(
+                        tactic, moves[chosen - 1][1], speak=dialogue(config["models"])
+                    )
+                except Exception as exc:
+                    _log_error("tactic", state, exc)
 
     effort = "forced" if row["forced"] else "local" if model == "local" else "auto"
     if row["requests"]:

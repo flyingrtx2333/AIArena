@@ -424,7 +424,7 @@ class PlatformError(ValueError):
         super().__init__(message)
         self.category = category
         self.status = status
-        self.usage = usage or {}
+        self.usage = usage if isinstance(usage, dict) else {}
 
 
 def tool_signature(call):
@@ -882,7 +882,11 @@ def chat(
         message = choice["message"]
         text = message.get("content")
         tool_calls = message.get("tool_calls") or []
-        usage = dict(data.get("usage") or {})
+        usage = data.get("usage")
+        usage = usage.copy() if isinstance(usage, dict) else {}
+        # Empty replies and Gemini's inferred reasoning count both read this field.
+        if not isinstance(usage.get("completion_tokens_details"), dict):
+            usage.pop("completion_tokens_details", None)
         if is_gemini:
             out_details = usage.get("completion_tokens_details") or {}
             if not isinstance(out_details.get("reasoning_tokens"), int):

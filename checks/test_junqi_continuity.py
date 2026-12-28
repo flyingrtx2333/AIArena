@@ -73,6 +73,50 @@ class Continuity(unittest.TestCase):
         ):
             ai.decide_turn(st, cfg)
 
+    def test_tactic_error_preserves_private_memory_and_accepted_move(self):
+        st = front()
+        st["phase"] = "play"
+        self.chat.return_value = (
+            '{"move":2,"plan":"保留后手","mind":["记 左路空虚"],"tactic":"先等等。"}',
+            {},
+        )
+        with (
+            self.assertLogs(ai.__name__, level="ERROR") as logs,
+            patch.object(ai, "dialogue", side_effect=RuntimeError("private value")),
+        ):
+            row = ai.decide_turn(st, {"models": LINEUP})["D"]
+        self.assertNotIn("private value", str(logs.output))
+        self.assertEqual(row["audit"]["chosen"], 2)
+        self.assertFalse(row["failed"])
+        self.assertEqual(row["broadcast"]["source"], "board")
+        nxt, _ = g.step(st, {"D": row["action"]})
+        memory.settle(nxt, "D", memory.order(row), row["broadcast"])
+        view = memory.project(nxt, "D", LUNA)
+        self.assertEqual(view["plan"], "保留后手")
+        self.assertEqual(view["notes"]["events"][-1], [nxt["turn"], "左路空虚"])
+        for text in ("保留后手", "左路空虚"):
+            self.assertNotIn(text, str(row["broadcast"]))
+            self.assertNotIn(text, str(g.public_state(nxt)))
+
+    def test_public_tactic_checks_the_full_rendered_line(self):
+        st = g.create(0)
+        cfg = {"models": dict(LINEUP, A=LUNA, B="gemini|gemini-3.5-flash")}
+        line = "B，先帮我看住左边那条路，等我回来再行动。"
+        for text in (
+            "司 令", "司\t令", "司\u200b令", "军\ufeff长", "工\u2060兵",
+            "军旗就在左边", "右边是旗", "用炸换他", "左边埋了雷", "盯住㉗",
+            line + "司令",
+        ):
+            with self.subTest(text=text):
+                self.chat.return_value = (json.dumps({"move": 1, "tactic": text}), {})
+                row = ai.decide_turn(st, cfg)["A"]
+                self.assertEqual(row["audit"]["chosen"], 1)
+                self.assertEqual(row["broadcast"]["source"], "board")
+        self.chat.return_value = (json.dumps({"move": 1, "tactic": line}), {})
+        row = ai.decide_turn(st, cfg)["A"]
+        self.assertEqual(row["broadcast"]["text"], line.replace("B", "Gemini"))
+        self.assertEqual(ai.public_tactic("我先回防护旗。", 0), "我先回防护旗。")
+
     def test_assisted_room_move_supersedes_the_last_audit(self):
         st = front()
         st["phase"] = "play"

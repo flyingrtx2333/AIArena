@@ -215,6 +215,7 @@ class Exchange(unittest.TestCase):
         self.assertNotIn("没接应", str(memory.project(state, "C", MODELS["C"])))
         self.assertNotIn("有点破防", str(engine.public_state(state)))
 
+    @patch.object(connections, "game_options", lambda: {}, create=True)
     def test_decision_only_reads_configured_budget(self):
         st = engine.create(0)
         cfg = {"models": dict(MODELS, A="flyingrtx|dashscope:deepseek-v4.1-flash-1214")}

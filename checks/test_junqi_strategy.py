@@ -57,6 +57,7 @@ class Strategy(unittest.TestCase):
             patch("aiarena.models.connections.token_for", return_value="")
         )
 
+    @patch.object(connections, "game_options", lambda: {}, create=True)
     def test_default_move_uses_one_plain_json_request_with_provider_defaults(self):
         state = g.create(0)
         with patch(
@@ -74,6 +75,7 @@ class Strategy(unittest.TestCase):
         )
         self.assertFalse(row["failed"])
 
+    @patch.object(connections, "game_options", lambda: {}, create=True)
     def test_room_first_move_and_repair_omit_all_reasoning_controls(self):
         for model in (
             "openai|gpt-6-luna", "openrouter|tencent/hy4.1-flash",

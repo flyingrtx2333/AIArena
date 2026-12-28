@@ -24,7 +24,9 @@ class RoomUsage(unittest.TestCase):
         thought = "思考" * 5000
         reply = {"choices": [{"finish_reason": "stop", "message": {
             "content": "决策", "reasoning_content": thought, "thought_signature": "opaque"}}],
-            "usage": {"prompt_tokens": 50, "completion_tokens": 12}}
+            "usage": {"prompt_tokens": 50, "completion_tokens": 12,
+                      "prompt_tokens_details": ["bad"], "cached_tokens": 0,
+                      "completion_tokens_details": "bad"}}
         error = connections.PlatformError("busy", "test-secret", 503)
         with patch.object(connections, "call", side_effect=[error, reply]), patch.object(connections.time, "sleep"):
             with room_usage.scope(self.api, self.room, "B", "行军", 1):
@@ -34,6 +36,9 @@ class RoomUsage(unittest.TestCase):
         ok, failed = result["calls"]
         self.assertEqual(failed["error"], "HTTP 503")
         self.assertEqual(ok["input"], 50)
+        self.assertEqual(ok["output"], 12)
+        self.assertEqual(ok["cached"], 0)
+        self.assertIsNone(ok["reasoning"])
         self.assertEqual(ok["platform"], "openai")
         self.assertGreater(ok["created"], 0)
         self.assertNotIn("战局", json.dumps(result, ensure_ascii=False))

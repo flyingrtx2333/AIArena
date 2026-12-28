@@ -93,6 +93,40 @@ class Menu(TestCase):
         self.assertEqual(ai.cached_tokens({"cached_tokens": 0}), 0)
         self.assertEqual(ai.cached_tokens({"prompt_cache_hit_tokens": 128}), 128)
 
+    def test_bad_metering_cannot_cancel_an_order(self):
+        reply = raw('{"move":2,"plan":"继续推进"}')
+        usage = {
+            "prompt_tokens": 37, "completion_tokens": 9, "total_tokens": 50,
+            "prompt_tokens_details": ["bad"], "prompt_cache_hit_tokens": 0,
+            "completion_tokens_details": "bad", "cost": 0.125,
+        }
+        for model, reasoning in ((KIMI, None), (GEMINI, 4)):
+            with self.subTest(model=model), patch.object(
+                connections, "call", return_value=dict(reply, usage=usage)
+            ) as send:
+                row = self.decide(model)
+                send.assert_called_once()
+                self.assertEqual(row["audit"]["chosen"], 2)
+                self.assertEqual(row["plan"], "继续推进")
+                self.assertEqual(row["billing"]["usd"], 0.125)
+                self.assertEqual(row["input_tokens"], 37)
+                self.assertEqual(row["output_tokens"], 9)
+                self.assertEqual(row["reasoning_tokens"], reasoning)
+                self.assertEqual(row["cached_tokens"], 0)
+                self.assertEqual(row["requests"][0]["cached"], 0)
+                self.assertEqual(row["requests"][0]["finish"], "stop")
+        with patch.object(connections, "call", return_value=dict(reply, usage=["bad"])):
+            row = self.decide()
+            self.assertEqual(row["audit"]["chosen"], 2)
+            self.assertIsNone(row["input_tokens"])
+        with patch.object(connections, "chat", side_effect=connections.PlatformError(
+            "http", "mock", 429, usage={**usage, "prompt_tokens": -1}
+        )):
+            row = self.decide()
+            self.assertEqual(row["failure_kind"], "rate")
+            self.assertIsNone(row["input_tokens"])
+            self.assertEqual(row["requests"][0]["output"], 9)
+
     def test_both_flags_revealed_does_not_invent_a_bomb_or_answer_the_wrong_player(
         self,
     ):

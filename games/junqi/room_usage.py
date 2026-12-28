@@ -6,7 +6,7 @@ import zlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from aiarena.models import connections, router_pricing
+from aiarena.models import connections, router_pricing, usage_audit
 
 _target = ContextVar("junqi_usage", default=None)
 
@@ -72,10 +72,7 @@ def chat(platform, token, model, *args, **kwargs):
                 usage = (response or {}).get("usage") or {}
                 meta = dict(seat=seat, phase=phase, turn=turn, model=model, platform=platform,
                             seconds=round(time.monotonic() - clock, 2), error=error,
-                            input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
-                            cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens",
-                                usage.get("prompt_cache_hit_tokens", usage.get("cached_tokens"))),
-                            reasoning=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"))
+                            **usage_audit.token_counts(usage))
                 if platform == "openrouter":
                     meta.update(router_pricing.metering(usage))
                 detail = _clean(dict(request=payload, response=response), token)

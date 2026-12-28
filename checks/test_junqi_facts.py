@@ -120,6 +120,7 @@ class Facts(unittest.TestCase):
             self.assertIn(f"{base + 1}邻{adjacent}", facts.SYSTEM)
         self.assertIn("/".join(str(i + 1) for i in sorted(g.CAMP)), facts.SYSTEM)
 
+    @patch.object(connections, "game_options", lambda: {}, create=True)
     def test_same_prompt_schema_and_budget_even_during_a_flag_attack(self):
         models = (
             "openrouter|bytedance-seed/seed-2.0-mini",

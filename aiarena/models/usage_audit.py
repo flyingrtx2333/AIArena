@@ -144,9 +144,8 @@ def initialize_usage_extra(db):
             reasoning INTEGER, total INTEGER)""")
 
 
-def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None):
-    """Store metering only for operations without a match ledger."""
-    model = route_key(model)
+def token_counts(usage):
+    """Read independent counters without trusting optional provider detail objects."""
     usage = usage if isinstance(usage, dict) else {}
     cached = _tokens(usage.get("prompt_tokens_details"), "cached_tokens")
     if cached is None:
@@ -154,6 +153,18 @@ def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None)
     reasoning = _tokens(usage.get("completion_tokens_details"), "reasoning_tokens")
     if reasoning is None:
         reasoning = _tokens(usage, "reasoning_tokens")
+    return {
+        "input": _tokens(usage, "prompt_tokens", "input_tokens"),
+        "output": _tokens(usage, "completion_tokens", "output_tokens"),
+        "cached": cached,
+        "reasoning": reasoning,
+    }
+
+
+def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None):
+    """Store metering only for operations without a match ledger."""
+    model = route_key(model)
+    counts = token_counts(usage)
     with lock, db:
         initialize_usage_extra(db)
         cursor = db.execute(
@@ -165,10 +176,10 @@ def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None)
                 int(time.time()),
                 seconds,
                 int(failed),
-                _tokens(usage, "prompt_tokens", "input_tokens"),
-                _tokens(usage, "completion_tokens", "output_tokens"),
-                cached,
-                reasoning,
+                counts["input"],
+                counts["output"],
+                counts["cached"],
+                counts["reasoning"],
                 _tokens(usage, "total_tokens"),
             ),
         )
