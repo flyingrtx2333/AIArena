@@ -10,6 +10,7 @@ from aiarena.models import connections
 
 from games.mafia import forum, identity, player, protocol, recovery
 from games.mafia import engine as e
+from games.mafia.ai import bot as bot  # Public entry point required by RoomGame.
 
 title = "狼人杀"
 sizes = (6, 8, 12)

@@ -8,7 +8,7 @@ from unittest.mock import patch
 from aiarena.models import characters, connections
 from aiarena.models import model_names
 from games.junqi import table
-from games.mafia import ai, engine, forum
+from games.mafia import engine, forum, room
 from checks.mafia_fixtures import POOL, discussion, request
 from games.tetris import banter
 
@@ -85,7 +85,7 @@ class Characters(unittest.TestCase):
         self.assertNotIn("E", st["_cast"]["actors"])
         with patch.object(connections, "token_for", return_value=""), \
                 patch.object(connections, "chat", return_value=('{"speech":"等等。"}', {})) as chat:
-            move, _ = ai.bot(st, ("A", "day_speech", {"floor": "base"}), dict(models, A=models["B"]))
+            move, _ = room.bot(st, ("A", "day_speech", {"floor": "base"}), dict(models, A=models["B"]))
             self.assertEqual(move["speech"], "等等。")
             sent = chat.call_args.kwargs["messages"][1]["content"]
             self.assertNotIn(custom, sent)

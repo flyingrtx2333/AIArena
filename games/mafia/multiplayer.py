@@ -18,7 +18,7 @@ from aiarena.rooms.state import (
     _settle,
     _tasks,
 )
-from games.mafia import ai, debrief, recovery, traces
+from games.mafia import debrief, recovery, traces
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 
@@ -57,7 +57,7 @@ def bot(service, room, task, models):
                         and _same_assignment(room, current, task[0]))
 
     with traces.scope(service, traces.room_key(room)):
-        return ai.bot(room["state"], task, models, can_retry=still_current)
+        return council.bot(room["state"], task, models, can_retry=still_current)
 
 
 def _repair_ticket(room):

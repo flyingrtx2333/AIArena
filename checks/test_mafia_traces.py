@@ -70,6 +70,24 @@ class TraceTest(unittest.TestCase):
             self.assertNotIn("PRIVATE", str(data))
         self.assertEqual(data["response"]["choices"][0]["finish_reason"],"stop")
 
+    def test_rejected_actions_and_legacy_retries(self):
+        invalid = reply("vote", {"target": "BAD_DRAFT"})
+        valid = reply("vote", {"target": self.wolf})
+        limited = {"choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                   "usage": {"completion_tokens": 4096, "completion_tokens_details": {"reasoning_tokens": 4096}}}
+        with traces.scope(self.store, "2"), patch.object(
+            connections, "call", side_effect=[invalid, valid, limited, limited, valid]
+        ):
+            for _ in range(3):
+                ai._call_model(self.st, self.me, GEMINI, "day_vote", self.models)
+        calls = traces.read(self.store, 2)["calls"]
+        self.assertEqual([r["accepted"] for r in calls], [False, True, False, False, True])
+        self.assertEqual([r["error"] for r in calls], ["目标无效", None, "输出未完成", "输出未完成", None])
+        self.assertNotIn("BAD_DRAFT", str(calls))
+        self.store.db.execute("UPDATE mafia_traces SET meta=json_set(json_remove(meta,'$.accepted'),'$.error',NULL)")
+        legacy = traces.read(self.store, 2)["calls"]
+        self.assertEqual([r["error"] for r in legacy], ["回复无效", None, "输出未完成", "输出未完成", None])
+
     def test_live_room_scope_usage_and_legacy_receipts(self):
         self.assertTrue(self.get("access=1")[1]["rooms"])
         self.assertFalse(self.get("access=1", "spectator")[1]["rooms"])
@@ -146,11 +164,16 @@ class TraceTest(unittest.TestCase):
         model = "flyingrtx|workbuddy_4080:minimax-m3.1-flash"
         def response(reason):
             return {"choices":[{"message":{"content":'{"speech":"我投错了。"}'}, "finish_reason":reason}]}
-        with patch.object(connections, "call", side_effect=[response("length"), response("stop")]) as send:
+        with traces.scope(self.store, "2"), patch.object(
+            connections, "call", side_effect=[response("length"), response("stop")]
+        ) as send:
             move, record = ai._call_model(self.st, self.me, model, "debrief", {self.me:model},
                                          extra={"thread":[{"seat":self.wolf,"text":"你好菜啊"}]})
         self.assertEqual(move["speech"], "我投错了。")
         self.assertFalse(record["failed"])
+        call, = traces.read(self.store, 2)["calls"]
+        self.assertTrue(call["accepted"])
+        self.assertIsNone(call["error"])
         self.assertEqual([r.args[2]["max_tokens"] for r in send.call_args_list], [4096])
         self.assertIn("你好菜啊", send.call_args.args[2]["messages"][1]["content"])
 

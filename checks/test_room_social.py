@@ -9,6 +9,7 @@ from games.mafia import multiplayer as council_table
 from aiarena.rooms import service as rooms
 from games.mafia import ai, debrief, engine, identity
 from checks.mafia_fixtures import POOL, discussion
+from games.mafia import room as council
 
 
 def client():
@@ -160,7 +161,7 @@ class Social(unittest.TestCase):
             with self.subTest(model=model), patch.object(ai.connections, "settings", return_value=opts), \
                  patch.object(ai.connections, "token_for", return_value="fixture"), \
                  patch.object(ai.connections, "call", return_value=answer) as transport:
-                move, record = ai.bot(state, ("B", "debrief", {"thread": [{"seat": "A", "text": "hi"}]}),
+                move, record = council.bot(state, ("B", "debrief", {"thread": [{"seat": "A", "text": "hi"}]}),
                                            {"B": model})
                 self.assertFalse(record["failed"])
                 self.assertEqual(move["speech"], "晚上好。")

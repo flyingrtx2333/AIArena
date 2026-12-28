@@ -12,7 +12,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from aiarena.supervisor import Supervisor
 from aiarena.models import router_pricing, usage_audit
-from games.mafia import ai, forum, recovery, room, traces
+from games.mafia import forum, recovery, room, traces
 from games.mafia.engine import DEFAULT_RULE, ROLE_ROSTERS, WIN_RULES, default_seats, require_dark, standard, summary
 from games.mafia.names import speaker_text, view_frame, view_response
 from aiarena.matches.match_listing import MatchListing, index_usage
@@ -444,7 +444,7 @@ class MafiaManager(Supervisor):
             # waiting for the slowest seat. Only the floor decides who speaks.
             def decide(snapshot, task, routes, active=current):
                 with traces.scope(self, str(mid)):
-                    return ai.bot(snapshot, task, routes, can_retry=active)
+                    return room.bot(snapshot, task, routes, can_retry=active)
 
             for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=acting):
                 with self.lock, self.db:

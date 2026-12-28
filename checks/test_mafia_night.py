@@ -6,7 +6,7 @@ from unittest.mock import patch
 from checks.test_mafia_dark import seats, table
 from checks.mafia_fixtures import request
 from aiarena.rooms import service as rooms
-from games.mafia import ai, engine as e, identity, replays, room
+from games.mafia import engine as e, identity, replays, room
 
 
 def votes(st, target):
@@ -111,7 +111,7 @@ class NightInformation(unittest.TestCase):
                 self.assertNotIn(dead, human["prompt"]["choices"])
             with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
                 chat.return_value = ('{"target":"pass"}', {})
-                move, rec = ai.bot(st, task, {hunter: "openai|test"})
+                move, rec = room.bot(st, task, {hunter: "openai|test"})
                 self.assertFalse(rec["failed"])
                 self.assertEqual(move["target"], "")
                 sent = chat.call_args.kwargs

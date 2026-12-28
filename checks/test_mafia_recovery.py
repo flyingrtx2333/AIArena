@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from checks.mafia_fixtures import POOL
 from checks.test_mafia_players import game
-from games.mafia import ai, engine, forum, room
+from games.mafia import engine, forum, room
 
 PRIMARY, BACKUP, THIRD, *_ = POOL
 FAILED = {"failed": "service", "failure_kind": "timeout"}
@@ -39,7 +39,7 @@ class RecoveryTest(unittest.TestCase):
             patch("aiarena.models.connections.chat", return_value=("invalid", {"_finish": "stop"})) as chat,
         ):
             [(slot, move, row)] = room.batch(
-                st, jobs, models, set(models.values()), ai.bot, current=lambda: True
+                st, jobs, models, set(models.values()), room.bot, current=lambda: True
             )
             self.assertTrue(chat.called)
         self.assertIsNone(move)
@@ -84,7 +84,7 @@ class RecoveryTest(unittest.TestCase):
                     return {"speech": "LATE"}, None
                 return {"speech": "NEW"}, None
 
-            with patch.object(ai, "bot", side_effect=ask):
+            with patch.object(room, "bot", side_effect=ask):
                 nxt, _ = m._advance(mid, st, models, lambda *a: None, available=runner.MODELS)
             self.assertTrue(m.status["running"])
             self.assertFalse(m.status.get("recovery"))
@@ -123,7 +123,7 @@ class RecoveryTest(unittest.TestCase):
                 app._save(new)
             return {"speech": "LATE"}, None
 
-        with patch.dict(rooms.MODELS, {PRIMARY: "test"}), patch.object(ai, "bot", side_effect=reset):
+        with patch.dict(rooms.MODELS, {PRIMARY: "test"}), patch.object(room, "bot", side_effect=reset):
             council_table._council_batch(app, table, rooms._tasks(table), rooms._desk(table))
         latest = app._load("old")
         self.assertEqual(latest["ticket"], "new")

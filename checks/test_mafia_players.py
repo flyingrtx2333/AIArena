@@ -11,7 +11,7 @@ from unittest.mock import patch
 from aiarena.models import connections
 from checks.mafia_fixtures import POOL, request, validate
 from checks.test_mafia_protocol import reply
-from games.mafia import ai, engine, forum, room
+from games.mafia import engine, forum, room
 
 
 def game(size=6, phase="day_speech"):
@@ -43,7 +43,7 @@ class PlayersTest(unittest.TestCase):
             for index, current in enumerate(st["seats"]):
                 jobs = room.pending(st, {})
                 self.assertEqual(jobs, {current: (current, "day_speech", {})})
-                move, rec = ai.bot(st, jobs[current], models)
+                move, rec = room.bot(st, jobs[current], models)
                 self.assertFalse(rec["failed"])
                 self.assertEqual(send.call_count, index + 1)
                 body = send.call_args.args[2]
@@ -189,7 +189,7 @@ class PlayersTest(unittest.TestCase):
                 return {"target": "A", "memo": "PRIVATE"}, None
 
             m.status.update(running=True)
-            with patch.object(ai, "bot", side_effect=ask):
+            with patch.object(room, "bot", side_effect=ask):
                 self.assertIsNone(m._advance(mid, copy.deepcopy(st), models, lambda *a: None))
             self.assertFalse(m.status["running"])
             self.assertNotIn("PRIVATE", str(m.frame(mid, 0)))
@@ -202,7 +202,7 @@ class PlayersTest(unittest.TestCase):
                 self.assertEqual(task[0], "A")
                 return {"target": "B"}, None
 
-            with patch.object(ai, "bot", side_effect=finish):
+            with patch.object(room, "bot", side_effect=finish):
                 final, _ = new._advance(mid, st, models, lambda *a: None)
             self.assertFalse(final["players"]["A"]["alive"])
             self.assertEqual(final["_agency"]["memos"]["F"], "PRIVATE")

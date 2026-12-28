@@ -15,7 +15,7 @@ from games.junqi import room as junqi_room
 from games.mafia import multiplayer as council_table
 from aiarena.rooms import service as rooms
 from checks.mafia_fixtures import POOL, messages
-from games.mafia import ai as mafia_ai, engine
+from games.mafia import engine
 from games.mafia import room as council
 from games.tycoon import room as bay
 
@@ -96,7 +96,7 @@ class Table(unittest.TestCase):
             self.assertEqual(snapshot["_agency"]["memos"]["F"],"SAVED")
             return {"speech":"NEW"},None
 
-        with patch.dict(rooms.MODELS,{lite:"original",other:"new"},clear=True), patch.object(mafia_ai,"bot",side_effect=ask):
+        with patch.dict(rooms.MODELS,{lite:"original",other:"new"},clear=True), patch.object(council,"bot",side_effect=ask):
             guest = self.send(self.guest)
             self.assertNotIn("models",guest)
             self.assertNotIn("options",guest)
@@ -1206,7 +1206,7 @@ class Table(unittest.TestCase):
                 return {"choices": [{"finish_reason": reason, "message": {"content": content}}]}
             with self.subTest(text=text, finish=finish), patch("aiarena.models.connections.token_for", return_value=""), \
                     patch("aiarena.models.connections.call", side_effect=[response(text, finish), response(ok, "stop")]) as send:
-                move, row = mafia_ai.bot(state, ("C", "day_speech", {}), {"C": key}, can_retry=lambda: active)
+                move, row = council.bot(state, ("C", "day_speech", {}), {"C": key}, can_retry=lambda: active)
                 self.assertEqual(send.call_count, expected)
                 self.assertEqual(not row["failed"], speech is not None)
                 self.assertEqual(move.get("speech"), speech)

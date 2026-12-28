@@ -399,7 +399,7 @@ class ProtocolTest(unittest.TestCase):
 
         def batch(responses):
             with patch("aiarena.models.connections.call", side_effect=responses):
-                [(key, move, row)] = room.batch(st, tasks, {s: GEMINI}, [GEMINI], ai.bot, current=lambda: True)
+                [(key, move, row)] = room.batch(st, tasks, {s: GEMINI}, [GEMINI], room.bot, current=lambda: True)
             room.accept(st, answers, key, tasks[key], GEMINI, move, row)
             return row
 

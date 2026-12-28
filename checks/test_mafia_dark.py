@@ -68,7 +68,7 @@ class DarkRules(unittest.TestCase):
         models = dict.fromkeys(st["seats"], "openai|test")
         with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = ('{"speech":"今天想听听你。"}', {})
-            move, row = ai.bot(st, (me, "day_speech", {"floor":"base"}), models)
+            move, row = room.bot(st, (me, "day_speech", {"floor":"base"}), models)
             self.assertTrue(move, row)
             messages = str(chat.call_args.kwargs["messages"])
         self.assertIn("OWN_MEMORY", messages)
@@ -105,7 +105,7 @@ class DarkRules(unittest.TestCase):
         ) as prompt:
             for seat, kind, extra in [(who, "night", {"wolf_target":"A"}), (hunter,"hunter_shot",{"view":hidden})]:
                 with self.assertRaisesRegex(RuntimeError, "captured"):
-                    ai.bot(st, (seat,kind,extra), {seat:"openai|test"})
+                    room.bot(st, (seat,kind,extra), {seat:"openai|test"})
                 self.assertNotIn("wolf_target", prompt.call_args.args[3])
                 self.assertNotIn("view", prompt.call_args.args[3])
             self.assertEqual(prompt.call_args.args[0]["players"][who]["role"], "unknown")
