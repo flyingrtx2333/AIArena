@@ -237,17 +237,11 @@ class ProtocolTest(unittest.TestCase):
             decision = {k: k == "withdraw" for k in keys}
             self.assertTrue(player.validate(st, s, "listen", decision, {}, ai._validate)["withdraw"])
 
-    def test_reasoning_headroom_is_route_local_and_bounded(self):
-        st = self.st
-        recovery.observe_usage(st, self.me, {"attempts": [{"model": LUNA, "issue": "limit", "limit": 1024,
-                                                             "usage": {"reasoning": 970}}]})
-        self.assertEqual(st["_agency"]["output_floor"], {self.me: {LUNA: 2048}})
-        for limit, expected in [(4096, 2048), (512, 512)]:
+    def test_farewell_uses_the_configured_budget_on_the_first_attempt(self):
+        for limit in (4096, 512, 8192):
             self.opts["budget"] = limit
             _, _, sent = self.act("farewell", [reply("farewell", {"pass": True})])
-            self.assertEqual(sent[0]["max_completion_tokens"], expected)
-        recovery.reset_seat(st, self.me)
-        self.assertNotIn(self.me, st["_agency"]["output_floor"])
+            self.assertEqual(sent[0]["max_completion_tokens"], limit)
 
     def test_farewell_cannot_submit_only_a_notebook_or_pass_silently(self):
         st = self.st

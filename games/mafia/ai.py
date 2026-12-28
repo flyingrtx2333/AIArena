@@ -9,7 +9,6 @@ import time
 from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.models import prompt_guard
-from aiarena.models.router_pricing import metering
 from games.mafia import debrief, dialogue, engine, identity, knowledge, player, protocol, recovery, traces
 from games.mafia.engine import alive_seats, can_heal, eligible_seats, seer_targets, vote_targets, voters
 
@@ -71,19 +70,10 @@ def _validate(state, seat, phase, parsed, extra=None):
     return None
 
 
-def _tokens(usage):
-    return {
-        **metering(usage),
-        "input": usage.get("prompt_tokens"), "output": usage.get("completion_tokens"),
-        "reasoning": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
-        "cached": (usage.get("prompt_tokens_details") or {}).get("cached_tokens", usage.get("prompt_cache_hit_tokens")),
-    }
-
-
 def _truncated(finish, usage, limit):
     if finish in ("length", "max_tokens"):
         return True
-    counts = _tokens(usage)
+    counts = traces.tokens(usage)
     return (finish in (None, "unknown", "stop") and isinstance(counts["output"], int)
             and counts["output"] >= limit and counts["reasoning"] == counts["output"])
 
@@ -107,7 +97,7 @@ def _compact_action(phase):
         "farewell": "只填speech遗言或pass为true。",
         "direction": "只填direction为cw或ccw。",
         "listen": "只填布尔值 request。",
-        "day_speech": "只填 speech 一句不超过45字的公开发言，或 pass 为 true。",
+        "day_speech": f"只填 speech 公开发言（最多{player.SPEECH_LIMIT}字），或 pass 为 true。",
         "whisper": "只填 speech 一句狼队密语，或 pass 为 true。",
         "signup": "只填布尔值 run。",
         "night": "狼或预言家只填 target，女巫只填 action，毒人时加 target。",
@@ -196,17 +186,9 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     if on_stream:
         on_stream(seat, "")
     try:
-        if phase == "debrief":
-            # The provider validates budget as a preset. The shorter per-call
-            # token limit is independent, including when a route needs reasoning.
-            opts = dict(connections.settings(provider, model_id), mode="off")
-            cap = min(opts["budget"], 4096)
-            opts["budget"] = min(cap, 1024)
-            direct = connections.reasoning_level(provider, model_id, opts) == "off"
-            limit = min(cap, 384) if direct else opts["budget"]
-        else:
-            opts = connections.settings(provider, model_id)
-            cap = opts["budget"]
+        opts = dict(connections.settings(provider, model_id))
+        limit = opts["budget"]
+        if phase != "debrief":
             effort = connections.reasoning_level(provider, model_id, opts)
             # Luna rejects a forced function alongside low effort. Respect a
             # manual reasoning setting by using the JSON path in that case.
@@ -217,20 +199,6 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                     opts, effort = fast, "off"
             if luna and effort != "off":
                 use_tools = False
-            # Reasoning and JSON consume the same budget. Some providers force high effort.
-            ceiling = {"off": player.LIMITS.get(phase, 512), "auto": 1024,
-                       "minimal": 1024, "low": 2048}.get(effort, cap)
-            # Even routes accepting "none" can bill hundreds of reasoning
-            # tokens before returning a decision. Respect the configured cap.
-            if structured:
-                observed = state["_agency"].get("output_floor", {}).get(seat, {})
-                ceiling = max(ceiling, observed.get(model_key, 0))
-                if phase in ("whisper", "night"):
-                    ceiling = max(ceiling, 1024)
-                if phase == "farewell":
-                    ceiling = max(ceiling, 2048)
-            limit = cap if opts["mode"] == "on" else min(cap, ceiling)
-            opts = dict(opts, budget=limit)
             if use_tools:
                 opts["preserve_effort_on_busy"] = True
         token = connections.token_for(provider, "")
@@ -325,20 +293,17 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             deadline = connections.request_deadline.get()
             if phase != "debrief" and transient and (not can_retry or can_retry()):
                 time.sleep(.8 if kind == "rate" else .25)
-            if phase == "debrief" and (kind != "limit" or cap <= limit):
+            if phase == "debrief" and kind != "limit":
                 retry = False
             if (single_shot or attempt or not retry or (deadline is not None and time.monotonic() >= deadline)
                     or (can_retry and not can_retry())):
                 failed, failure_kind = reason, kind
                 break
-            if kind == "limit":
-                limit, opts = cap, dict(opts, budget=cap)
-                # Automatic reasoning can consume the entire reply even at the higher limit.
-                if opts["mode"] == "auto":
-                    fast = dict(opts, mode="off")
-                    if connections.reasoning_level(provider, model_id, fast) == "off":
-                        opts = fast
-                        direct_retry = True
+            if kind == "limit" and opts["mode"] == "auto":
+                fast = dict(opts, mode="off")
+                if connections.reasoning_level(provider, model_id, fast) == "off":
+                    opts = fast
+                    direct_retry = True
             if structured and not transient:
                 # Diagnose only the rejected field. Do not replay a draft as
                 # an assistant message, even if it looked like valid JSON.
@@ -365,7 +330,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 messages = [messages[0], dict(user, content=user["content"] + "\n" + instruction)]
             now = time.monotonic()
             attempts.append(dict(seat=seat, model=model_key, phase=phase, thought="", response="",
-                                 failed=reason + "，已重试", seconds=round(now - t0, 3), usage=_tokens(usage),
+                                 failed=reason + "，已重试", seconds=round(now - t0, 3), usage=traces.tokens(usage),
                                  **diagnostics))
             t0, usage = now, None
             if on_stream:
@@ -393,7 +358,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         "thought": "",
         "response": json.dumps(response, ensure_ascii=False),
         "failed": failed, "seconds": round(time.monotonic() - t0, 3),
-        "usage": _tokens(usage),
+        "usage": traces.tokens(usage),
         **({"attempts": attempts} if attempts else {}),
         **({"failure_kind": failure_kind} if failure_kind else {}),
     }

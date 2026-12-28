@@ -121,6 +121,30 @@ async function checkRoom(p, origin) {
   await p.reload()
   await p.waitForSelector('#council-stage[data-phase=day_vote]')
   assert.equal(await p.locator('#seat-turn').count(),0)
+  const traces = origin+'/api/games/mafia/traces?room='+room.id+'&match=test-match'
+  const call = {seq:22,day:1,turn:2,seat:'B',phase:'day_speech',provider:'openai',model:'gpt-5',
+    started:1700000000,seconds:2,attempt:1,send:1,usage:{input:1300,output:47,cached:120}}
+  await p.route(traces+'*',route=>{
+    const seq = new URL(route.request().url()).searchParams.get('seq')
+    return route.fulfill({json:seq ? {
+      request:{messages:[{role:'system',content:'原始规则'},{role:'user',content:'发言记录 '+seq}]},
+      response:{choices:[{message:{tool_calls:[{function:{name:'speak',arguments:'{"speech":"再说一次"}'}}]}}]},
+    } : {calls:[call,{...call,seq:23,attempt:2}]}})
+  })
+  await p.click('#room-usage')
+  const audit = p.locator('#room-traces')
+  await audit.getByText('发言记录 22').waitFor()
+  assert.match(await audit.locator('.trace-total').innerText(),/输入 2,600.*输出 94.*缓存命中 240/)
+  await audit.locator('.trace-list button').last().click()
+  await audit.getByText('发言记录 23').waitFor()
+  await audit.getByText('返回结果').click()
+  assert.match(await audit.locator('.trace-body').innerText(),/工具调用 · speak.*?\n[^]*再说一次/)
+  await audit.locator('select').first().selectOption('B')
+  await audit.getByText('刷新').click()
+  await audit.getByText('发言记录 22').waitFor()
+  assert.equal(await audit.locator('select').first().inputValue(),'B')
+  await audit.locator('.ar-modal-close').click()
+  await audit.locator('.trace-body').waitFor({state:'detached'})
   const last_votes = {A:'C',B:'C',C:'B',D:'C',E:'C',F:'abstain'}
   const log = Object.entries(last_votes).map(([seat,to])=>({
     day:1,turn:3,phase:'day_vote',type:'vote',seat,target:to==='abstain'?'':to,

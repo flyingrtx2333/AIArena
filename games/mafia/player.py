@@ -17,7 +17,6 @@ SPEECH_LIMIT = 260
 FIELDS = ("voice", "emotion", "plan", "self", "intent")
 MAPS = ("beliefs", "relations")
 GESTURES = ("nod", "shake", "lean", "back", "lower")
-LIMITS = {"listen": 1024, "day_speech": 1024, "whisper": 512}
 GOAL = "狼杀光村民或神职胜，同数继续"
 RULES = {
     "seer": "只能在夜里验一人阵营，不能验自己或重复查验。",
@@ -118,7 +117,7 @@ def _acting_hint(recent):
             "beats至多3项，含表演字段和at（句中进度0至1）。表情可用：" + menu + "。")
 
 
-def visible(state, seat):
+def visible(state, seat, *, include_turn=False):
     """Do not expose global event offsets, hidden tasks, ballots, or queued bids."""
     rows = []
     for r in state["log"]:
@@ -127,12 +126,14 @@ def visible(state, seat):
         row = {k: r[k] for k in ("day", "phase", "type", "seat", "text", "target", "dawn", "reply_to", "round",
                                   "refs", "mentions", "campaign", "defense", "interrupt", "resume", "expression", "intensity",
                                   "look_at", "gesture", "beats", "reactions") if r.get(k) not in (None, "", {}, [])}
+        if include_turn and "turn" in r:
+            row["turn"] = r["turn"]
         rows.append(row)
     return rows
 
 
 def public_record(state):
-    """Compact published facts remain available after the verbatim window moves on."""
+    """Group published votes by ballot alongside the chronological transcript."""
     ballots, farewells = {}, {}
     for row in state["log"]:
         if row.get("secret"):
@@ -261,31 +262,16 @@ def _speaking_window(state, rows, seat, phase, names):
     return lines
 
 
-def _table_record(rows, seen, seat, phase, names, humans, day):
+def _table_record(rows, seen, seat, phase, names, humans):
     """One chronological transcript, with pointers attached to the original line.
 
     Indices are local to this player's projection. Never use the global log
     or expose where someone else's hidden action occurred.
     """
-    keep = set(range(max(0, seen - 5), len(rows)))
     marks = {}
     if rows and phase in ("listen", "day_speech", "whisper", "day_vote", "hunter_shot"):
         kind = "whisper" if phase == "whisper" else "speech"
         spoken = [i for i, r in enumerate(rows) if r["type"] == kind]
-        keep.update(spoken[-4:])
-        if phase in ("day_speech", "day_vote", "hunter_shot"):
-            # A tally alone loses why someone voted or abstained. Preserve
-            # the last published ballot block, never pending choices.
-            ballots = ("vote", "election_vote")
-            end = next((i for i in reversed(range(len(rows))) if rows[i]["type"] in ballots), -1)
-            for i in range(end, -1, -1):
-                if rows[i]["type"] != rows[end]["type"] or rows[i]["day"] != rows[end]["day"]:
-                    break
-                keep.add(i)
-        if phase in ("day_speech", "day_vote"):
-            # A later speaker's paraphrase can invert an earlier claim. Give
-            # everyone the same two days of verbatim testimony at the table.
-            keep.update(i for i in spoken if rows[i]["day"] >= day - 1)
         own = next((i for i in reversed(spoken) if rows[i]["seat"] == seat), -1)
         if own >= 0:
             marks[own] = "你上次说"
@@ -305,28 +291,19 @@ def _table_record(rows, seen, seat, phase, names, humans, day):
                     break
     prior, fresh = [], []
     speaking = phase in ("day_speech", "whisper", "day_vote")
-    for i in sorted(keep | marks.keys()):
-        r = rows[i]
+    for i, r in enumerate(rows):
         item = dict(r)
         item.pop("phase", None)
         # A speech target is the speaker's declared suspect. It is not
         # necessarily the person they claim to have checked at night.
         if r["type"] == "speech" and "target" in item:
             item["公开怀疑"] = item.pop("target")
-        # Listeners saw the full performance. Leave yesterday's audience
-        # animation out of the speaking copy, not out of catch-up or replay.
-        if speaking and i < seen and r["day"] < day:
-            item.pop("reactions", None)
-        elif (speaking or i < seen - 1) and r.get("reactions"):
-            item["reactions"] = {s: _past_reaction(face) for s, face in r["reactions"].items()}
         if i in marks:
             item["定位"] = marks[i]
         if r["type"] in ("speech", "whisper", "farewell"):
             if speaking:
                 if face := _past_reaction(r):
                     item["神态"] = face
-                for field in ("expression", "intensity", "gesture", "look_at", "beats"):
-                    item.pop(field, None)
                 item = {key: value for key, value in item.items() if value is not False}
             # Keep the author adjacent to their words, including in long logs.
             item["发言人"] = names.get(r["seat"], r["seat"])
@@ -350,7 +327,7 @@ def _table_record(rows, seen, seat, phase, names, humans, day):
                 "你亲耳听到的，按时间顺序", *transcript, "新事件 " + compact(fresh)]
     if speaking and prior:
         return ["按先后核对，一行一条，text是当时的原话。", *map(compact, prior), "新事件 " + compact(fresh)]
-    return ["近期记录 " + compact(prior), "新事件 " + compact(fresh)]
+    return ["已读记录 " + compact(prior), "新事件 " + compact(fresh)]
 
 
 def _spoken_cue(state, phase):
@@ -383,7 +360,7 @@ def prompt(state, seat, phase, extra, models=None):
     names = {s: prompt_guard.safe_name(n, s) for s, n in state.get("_cast", {}).get("names", {}).items()}
     seats = state["seats"]
     pos = seats.index(seat)
-    # Include every unseen event plus recent context, with private per-seat offsets.
+    # Use the read position only to label new events.
     seen = min(len(rows), mem.get("seen", 0))
     facts = {"第几天": state["day"], "存活": "".join(alive),
              "固定座次（首尾相邻）": "".join(seats),
@@ -472,7 +449,7 @@ def prompt(state, seat, phase, extra, models=None):
     if phase in ("listen", "day_speech"):
         lines.append(_delivery_context(state, seat, phase))
     window_notes = _speaking_window(state, rows, seat, phase, names)
-    lines.extend(_table_record(rows, seen, seat, phase, names, brain.get("humans", ()), state["day"]))
+    lines.extend(_table_record(rows, seen, seat, phase, names, brain.get("humans", ())))
     if phase in ("day_speech", "day_vote", "listen"):
         lines.append("发言人旁的text才是他亲口说的。转述核对原话。座位、箭头和记录字段都不用念出来。")
     if mem.get("emotion"):
@@ -512,8 +489,8 @@ def prompt(state, seat, phase, extra, models=None):
     return "\n".join(lines)
 
 
-def _string(v, n=120):
-    return v.strip()[:n] if isinstance(v, str) else ""
+def _string(v):
+    return v.strip() if isinstance(v, str) else ""
 
 
 def _patch(raw, seats):
@@ -522,7 +499,7 @@ def _patch(raw, seats):
     result = {k: _string(raw[k]) for k in (*FIELDS, "remember") if isinstance(raw.get(k), str)}
     for k in MAPS:
         if isinstance(raw.get(k), dict):
-            result[k] = {s: _string(t, 80) for s, t in raw[k].items() if s in seats and isinstance(t, str)}
+            result[k] = {s: _string(t) for s, t in raw[k].items() if s in seats and isinstance(t, str)}
     return result
 
 
@@ -572,8 +549,8 @@ def validate(state, seat, phase, data, extra, validate_rule):
     if "_cast" in state:
         data = identity.normalize(state["_cast"], data)
     if phase == "debrief":
-        speech = _string(data.get("speech"), 261)
-        return {"speech": speech} if speech and len(speech) <= 260 else None
+        speech = _string(data.get("speech"))
+        return {"speech": speech} if speech and len(speech) <= SPEECH_LIMIT else None
     if phase == "day_vote" and "target" not in data:
         vote = data.get("vote")
         if isinstance(vote, dict) and "target" in vote:
@@ -629,7 +606,7 @@ def validate(state, seat, phase, data, extra, validate_rule):
             return
         move = {"request": False, **face}
     elif phase in ("day_speech", "whisper", "farewell"):
-        speech = _string(data.get("speech"), SPEECH_LIMIT + 1)
+        speech = _string(data.get("speech"))
         if data.get("pass") is True:
             if speech and dialogue.optimized(state):
                 return
@@ -641,7 +618,7 @@ def validate(state, seat, phase, data, extra, validate_rule):
         if phase == "day_speech":
             move.update(acting(data, others, line=speech))
             for key in ("reply_to", "suspect"):
-                s = _string(data.get(key), 10).upper().removesuffix("号")
+                s = _string(data.get(key)).upper().removesuffix("号")
                 if s in others:
                     move[key] = s
             if not light and _string(data.get("intent")):
@@ -654,6 +631,9 @@ def validate(state, seat, phase, data, extra, validate_rule):
                             move["action"] != _string(data.get("action")).lower()):
             return
     if light:
+        # Only a submitted public line can update the seat's own public stance.
+        if not (phase == "day_speech" and move.get("speech")):
+            patch.pop("self", None)
         move["_basis"] = state["_agency"]["minds"].get(seat, {}).get("revision", 0)
     return dict(move, _mind=patch, _seen=count)
 
@@ -683,7 +663,7 @@ def remember(state, seat, move, phase):
         if patch.get(k):
             mem.setdefault(k, {}).update(patch[k])
     if patch.get("remember"):
-        mem["events"] = (mem.get("events", []) + [dict(day=state["day"], note=patch["remember"])])[-16:]
+        mem.setdefault("events", []).append(dict(day=state["day"], note=patch["remember"]))
     if patch:
         brain["history"].setdefault(seat, []).append({
             "day": state["day"], "phase": phase, "turn": state["turn"] + (phase not in ("listen", "badge")),

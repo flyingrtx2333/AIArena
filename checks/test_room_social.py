@@ -146,16 +146,16 @@ class Social(unittest.TestCase):
             self.send(self.host, "raise", match=view["match"], floor="stale")
         self.assertEqual(self.api._load(self.id)["ticket"], d["ticket"])
 
-    def test_debrief_real_transport_options_and_short_limits(self):
+    def test_debrief_real_transport_uses_configured_budget(self):
         state = engine.standard(4)
         state.update(result="平局", win_reason="测试")
         answer = {"choices": [{"message": {"content": '{"speech":"晚上好。"}'}, "finish_reason": "stop"}]}
         # Stub the wire only. Mocking chat itself skips provider preset validation.
-        for model, budget, limit in [
-            ("gemini|models/gemini-3.5-flash-lite", 4096, 384),
-            ("flyingrtx|workbuddy_4080:hy4.1-flash", 4096, 384),
-            ("openai|gpt-6-luna", 256, 256),
-            ("flyingrtx|kimi-k3", 4096, 1024),
+        for model, budget in [
+            ("gemini|models/gemini-3.5-flash-lite", 4096),
+            ("flyingrtx|workbuddy_4080:hy4.1-flash", 4096),
+            ("openai|gpt-6-luna", 256),
+            ("flyingrtx|kimi-k3", 4096),
         ]:
             opts = ai.connections.options({"budget": budget})
             with self.subTest(model=model), patch.object(ai.connections, "settings", return_value=opts), \
@@ -167,17 +167,17 @@ class Social(unittest.TestCase):
                 self.assertEqual(move["speech"], "晚上好。")
                 transport.assert_called_once()
                 payload = transport.call_args.args[2]
-                self.assertEqual(payload.get("max_tokens", payload.get("max_completion_tokens")), limit)
+                self.assertEqual(payload.get("max_tokens", payload.get("max_completion_tokens")), budget)
                 self.assertEqual(opts["budget"], budget)
 
-    def test_debrief_short_model_call_does_not_retry(self):
+    def test_debrief_malformed_reply_does_not_retry(self):
         state = engine.standard(4)
         state.update(result="平局", win_reason="测试")
         models = {"B": "openai|fixture"}
         state["_cast"] = identity.cast(state["seats"], models)
         def malformed(*args, **kwargs):
-            self.assertEqual(args[4], 384)
-            self.assertEqual(args[5]["mode"], "off")
+            self.assertEqual(args[4], 8192)
+            self.assertEqual(args[5]["mode"], "on")
             return "malformed", {"_finish": "stop"}
         with patch.object(ai.connections, "settings", return_value={"budget": 8192, "mode": "on", "effort": "high"}), \
              patch.object(ai.connections, "token_for", return_value="fixture"), \
@@ -254,7 +254,6 @@ class Social(unittest.TestCase):
             context = debrief.prompt(room["state"], task[0], task[2]["thread"])
             self.assertNotIn("OTHER_SECRET", context)
             self.assertIn("首夜提出袭击A", context)
-            self.assertLess(len(context), 7500)
             return {"speech": "首夜我确实提议过袭击你。"}, {}
         with patch.dict(rooms.MODELS, {k: "test" for k in recovery.POOL[:3]}), patch.object(self.api, "_bot", side_effect=reply):
             req = dict(match=match, text="开局为什么要打我？", request_id="smart-wave-1")

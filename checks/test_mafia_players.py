@@ -148,17 +148,17 @@ class PlayersTest(unittest.TestCase):
             self.assertIn('"发言人":"GPT","text":"我没说他是狼。"', prompt)
             self.assertIn('"发言人":"Gemini","text":"GPT昨天说他是狼。"', prompt)
             self.assertIn('"神态":"angry"', prompt)
-            self.assertNotIn('"D":"shake/看C"', prompt)
-            self.assertIn('"E":"nod/看B"', prompt)
+            self.assertIn('"D":{"gesture":"shake","look_at":"C"}', prompt)
+            self.assertIn('"E":{"gesture":"nod","look_at":"B"}', prompt)
             if phase == "day_speech":
                 spoken = next(line for line in prompt.splitlines() if "GPT昨天说他是狼。" in line)
                 self.assertNotIn("reactions", spoken)
-                self.assertLess(prompt.index('"E":"nod/看B"'), prompt.index("我没说他是狼。"))
+                self.assertLess(prompt.index('"E":{"gesture":"nod","look_at":"B"}'), prompt.index("我没说他是狼。"))
             self.assertFalse(any("GPT昨天" in line and "我没说" in line for line in prompt.splitlines()))
-            self.assertNotIn('"at":0.6', prompt)
+            self.assertIn('"at":0.6', prompt)
         self.assertEqual(st, before)
         st["_agency"]["minds"]["A"]["seen"] = 0
-        self.assertIn('"D":"shake/看C"', player.prompt(st, "A", "day_speech", {"floor": "base"}))
+        self.assertIn('"D":{"gesture":"shake","look_at":"C"}', player.prompt(st, "A", "day_speech", {"floor": "base"}))
 
     def test_an_unsaid_thought_is_momentary_but_beliefs_and_voice_persist(self):
         st = game()
@@ -799,7 +799,7 @@ class PlayersTest(unittest.TestCase):
                                   for body in bodies], expected)
                 listener = bodies[0]
                 self.assertEqual(listener.get("max_tokens", listener.get("max_completion_tokens")),
-                                 1024 if mode == "auto" else 4096)
+                                 4096)
 
     def test_listener_json_envelope_still_checks_the_decision(self):
         for key in ("openai|gpt-6-luna", "gemini|models/gemini-3.5-flash-lite",
@@ -823,7 +823,7 @@ class PlayersTest(unittest.TestCase):
             with self.subTest(mode=mode), patch("aiarena.models.connections.token_for",return_value=""), \
                     patch("aiarena.models.connections.settings",return_value={"mode":mode,"budget":4096,"effort":"low"}), \
                     patch("aiarena.models.connections.chat") as chat:
-                limit = 1024 if mode == "auto" else 4096
+                limit = 4096
                 chat.side_effect = [
                     ("", {"_finish":"length", "completion_tokens":limit,
                           "completion_tokens_details":{"reasoning_tokens":limit}}),
@@ -833,7 +833,7 @@ class PlayersTest(unittest.TestCase):
                 if mode == "auto":
                     self.assertEqual(chat.call_args.args[5]["mode"], "off")
                     self.assertFalse(move["request"])
-                    self.assertEqual(record["attempts"][0]["usage"]["reasoning"],1024)
+                    self.assertEqual(record["attempts"][0]["usage"]["reasoning"],limit)
                     player.remember(st,"C",move,"listen")
                     self.assertNotIn("flyingrtx",player.prompt(st,"C","listen",task[2]))
                     chat.side_effect = [('{"request":false}',{"_finish":"stop"})]
@@ -849,7 +849,7 @@ class PlayersTest(unittest.TestCase):
                     self.assertIn("省略 mind",chat.call_args.kwargs["messages"][-1]["content"])
                     self.assertFalse(move["request"])
 
-    def test_hy_legacy_auto_limits_and_transient_repair(self):
+    def test_hy_full_budget_and_transient_repair(self):
         key = "openrouter|tencent/hy4.1-flash"
         for st in (game(), engine.standard(4041)):
             st["phase"] = "day_speech"
@@ -864,7 +864,7 @@ class PlayersTest(unittest.TestCase):
                 move,row = room.bot(st,task,{"D":key})
                 self.assertEqual(move["speech"],"等等，谁能证明？")
                 payloads = [a.args[2] for a in send.call_args_list]
-                self.assertEqual([b["max_tokens"] for b in payloads],[1024,4096])
+                self.assertEqual([b["max_tokens"] for b in payloads],[4096,4096])
                 self.assertTrue(all(b["reasoning"]=={"effort":"none"} for b in payloads))
                 self.assertNotIn("PRIVATE",str(payloads)+str(row))
                 send.side_effect = [TimeoutError(),ok]

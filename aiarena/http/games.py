@@ -128,19 +128,22 @@ def get(request, role, game, action, url):
     if game == "mafia" and action == "traces":
         params = parse_qs(url.query)
         if params == {"access": ["1"]}:
-            return request.send({"available": role == "owner"}, cache="private, no-store")
+            return request.send({"available": role == "owner", "rooms": role == "owner"}, cache="private, no-store")
         if role != "owner":
             return request.send({}, 403, cache="private, no-store")
         try:
-            mid = int(params["id"][0])
+            room_id = params["room"][0] if "room" in params else None
+            match = params["match"][0] if room_id else None
+            mid = None if room_id else int(params["id"][0])
             seq = int(params["seq"][0]) if "seq" in params else None
-            store = request.app.private_rooms if mid < 0 else mgr
+            store = request.app.private_rooms if room_id or mid < 0 else mgr
 
             def participant(audience):
                 identity = store._identity(request, audience, role)
                 return rooms._seat(audience, identity)
 
-            data = spec.module("traces").read(store, mid, seq, participant=participant)
+            data = spec.module("traces").read(store, mid, seq, participant=participant,
+                                              room_id=room_id, match=match)
         except (KeyError, ValueError, OverflowError):
             return request.send({}, 404, cache="private, no-store")
         return request.send(data, compress=True, cache="private, no-store")

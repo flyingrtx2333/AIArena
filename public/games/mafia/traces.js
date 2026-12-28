@@ -1,5 +1,6 @@
 // Separate, uncached owner route. No prompt or raw response travels with the replay.
 import { escHtml as esc } from '/shared/providers-modal.js'
+import { charge, emptyCost, addCost, costLabel, billingSource } from '/shared/pricing.js'
 import { phases } from './notebooks.js'
 
 const endpoint = '/api/games/mafia/traces?'
@@ -11,6 +12,23 @@ async function get(query, signal) {
   const res = await fetch(endpoint + query,{cache:'no-store', signal})
   if (!res.ok) throw new Error(res.status === 403 ? '仅站长可查看' : '读取调用记录失败')
   return res.json()
+}
+
+function usageLabel(rows) {
+  const cost = emptyCost()
+  for (const r of rows) {
+    addCost(cost, charge({...r.usage, model:r.provider+'|'+r.model, created:r.started}).cost)
+  }
+  const parts = []
+  for (const [key,label] of [['input','输入'],['output','输出'],['cached','缓存命中'],['reasoning','推理']]) {
+    const counts = rows.map(r=>r.usage?.[key]).filter(Number.isFinite)
+    if (counts.length) parts.push(label+' '+counts.reduce((a,b)=>a+b,0).toLocaleString('zh-CN'))
+  }
+  const missing = rows.filter(r=>r.usage?.input == null || r.usage?.output == null).length
+  if (missing) parts.push(missing+' 次用量不全')
+  if (cost.priced) parts.push((billingSource(cost) || '预估')+' '+costLabel(cost))
+  if (cost.unpriced) parts.push(cost.unpriced+' 次缺单价')
+  return parts.join(' · ')
 }
 
 function content({request, response}, tab, row) {
@@ -30,18 +48,25 @@ function content({request, response}, tab, row) {
     return [['模型返回的推理'+(tokens != null ? ' · '+tokens+' tokens' : ''),
       text ? typeof text === 'string' ? text : json(text) : '本次接口未返回可读的推理内容']]
   }
-  return [['返回结果',json(response)]]
+  const calls = response.choices?.[0]?.message?.tool_calls || []
+  const sections = calls.map(({function:fn}) => {
+    let args = fn?.arguments
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args) } catch { /* Preserve malformed output for debugging. */ }
+    }
+    return ['工具调用 · '+fn?.name, typeof args === 'string' ? args : json(args)]
+  })
+  return [...sections, ['完整回复',json(response)]]
 }
 
 export function traceBrowser(panel, syncTabs) {
   const tab = panel.querySelector('[data-report-tab=traces]')
   const pane = panel.querySelector('#report-traces')
-  let session, listing, detail, match
+  const viewer = traceViewer(pane)
+  let session, match
   function clear() {
     session?.abort()
-    listing?.abort()
-    detail?.abort()
-    pane.replaceChildren()
+    viewer.clear()
     tab.hidden = true
     panel.classList.remove('has-traces')
     match = null
@@ -57,19 +82,63 @@ export function traceBrowser(panel, syncTabs) {
     const {signal} = session
     try {
       if (!(await get('access=1',signal)).available || signal.aborted) return
-      match = {id, faces, names:view.match.names}
+      match = {query:'id='+id, faces, names:view.match.names}
       tab.hidden = false
       panel.classList.add('has-traces')
       syncTabs()
     } catch { /* Do not expose a diagnostic tab without server confirmation. */ }
   }
-  async function open() {
-    if (!match) return
-    const {id, faces, names} = match
+  return {prepare, open:()=>match && viewer.open(match)}
+}
+
+export function roomTraces() {
+  const panel = document.getElementById('room-traces')
+  const viewer = traceViewer(panel.querySelector('.trace-pane'))
+  const button = document.createElement('button')
+  button.id = 'room-usage'
+  button.textContent = 'AI 用量'
+  button.title = '查看完整请求，包含隐藏身份与夜间行动'
+  button.hidden = true
+  button.setAttribute('aria-haspopup','dialog')
+  panel.querySelector('button').onclick = () => panel.close()
+  panel.onclose = viewer.clear
+  window.addEventListener('pagehide', () => { panel.close(); viewer.clear() })
+  let current
+  return room => {
+    if (current !== room.match) {
+      panel.close()
+      current = room.match
+      button.hidden = true
+      if (current) get('access=1').then(({rooms})=>{
+        if (current === room.match) button.hidden = !rooms
+      }).catch(()=>{})
+    }
+    if (!room.state || !current) return
+    document.querySelector('#room-role .my-role').append(button)
+    button.onclick = () => {
+      panel.showModal()
+      viewer.open({
+        query:new URLSearchParams({room:room.id,match:room.match}).toString(),
+        names:Object.fromEntries(Object.entries(room.seats).map(([s,p])=>[s,p.name])),
+        faces:{},
+      })
+    }
+  }
+}
+
+function traceViewer(pane) {
+  let listing, detail
+  function clear() {
+    listing?.abort()
+    detail?.abort()
+    pane.replaceChildren()
+  }
+  async function open(match) {
+    const {query, faces, names} = match
+    const previous = [...pane.querySelectorAll('select')].map(el=>el.value)
     listing?.abort()
     listing = new AbortController()
     const {signal} = listing
-    const query = 'id='+id
     detail?.abort()
     pane.textContent = '读取中…'
     let calls
@@ -81,7 +150,8 @@ export function traceBrowser(panel, syncTabs) {
     }
     if (signal.aborted) return
     if (!calls.length) {
-      pane.textContent = '本局没有保存 API 调用详情'
+      pane.innerHTML = '<div>暂无已完成的请求 <button>刷新</button></div>'
+      pane.querySelector('button').onclick = () => open(match)
       return
     }
     const options = (field, name) => [...new Set(calls.map(c => c[field]))].map(key =>
@@ -89,13 +159,14 @@ export function traceBrowser(panel, syncTabs) {
     pane.innerHTML = `<div class="trace-filter">
       <select aria-label="按玩家筛选"><option value="">全部玩家</option>${options('seat',s=>names[s])}</select>
       <select aria-label="按阶段筛选"><option value="">全部阶段</option>${options('phase',phaseName)}</select>
-      <small></small><button>刷新</button></div>
+      <small></small><button>刷新</button><div class="trace-total"></div></div>
       <div class="trace-list"></div>
       <div class="trace-view">
         <nav>${Object.entries(views).map(([key,t])=>'<button data-view="'+key+'">'+t+'</button>').join('')}</nav>
         <div class="trace-body" translate="no"></div>
       </div>`
     const [player, phase] = pane.querySelectorAll('select')
+    if (previous.length) [player.value, phase.value] = previous
     const list = pane.querySelector('.trace-list'), body = pane.querySelector('.trace-body')
     const buttons = [...pane.querySelectorAll('nav button')]
     let active = 'prompt', selected, data
@@ -104,8 +175,9 @@ export function traceBrowser(panel, syncTabs) {
       if (!data) return
       body.replaceChildren()
       const info = document.createElement('small')
-      info.textContent = [names[selected.seat],selected.provider,selected.model,
-        new Date(selected.started*1000).toLocaleTimeString('zh-CN'),selected.seconds+' 秒'].join(' · ')
+      info.textContent = ['#'+selected.seq, names[selected.seat],selected.provider,selected.model,
+        new Date(selected.started*1000).toLocaleTimeString('zh-CN'),selected.seconds+' 秒',
+        '第 '+selected.attempt+' 次尝试 / 第 '+selected.send+' 次发送',usageLabel([selected])].join(' · ')
       body.append(info)
       for (const [label,text] of content(data, active, selected)) {
         const title = document.createElement('h4'), pre = document.createElement('pre')
@@ -136,12 +208,13 @@ export function traceBrowser(panel, syncTabs) {
     function filter() {
       const filtered = calls.filter(c => (!player.value || player.value === c.seat) && (!phase.value || phase.value === c.phase))
       pane.querySelector('.trace-filter small').textContent = filtered.length+' 次'
+      pane.querySelector('.trace-total').textContent = usageLabel(filtered)
       list.replaceChildren()
       for (const c of filtered) {
         const button = document.createElement('button')
-        button.innerHTML = faces[c.seat] + '<span>'+esc(names[c.seat])+' · '+esc(phaseName(c.phase))+'</span><small></small>'
+        button.innerHTML = (faces[c.seat] || '') + '<span>'+esc(names[c.seat] || c.seat)+' · '+esc(phaseName(c.phase))+'</span><small></small>'
         const note = c.error || c.seconds+'s'
-        button.querySelector('small').textContent = '第 '+c.day+' 天 · 回合 '+c.turn+
+        button.querySelector('small').textContent = '#'+c.seq+' · 第 '+c.day+' 天 · 回合 '+c.turn+
           (c.attempt>1 || c.send>1 ? ' · 重试' : '')+' · '+note
         if (c.error) button.className = 'trace-error'
         button.onclick = () => select(c,button)
@@ -151,8 +224,8 @@ export function traceBrowser(panel, syncTabs) {
       select(filtered[0],list.firstElementChild)
     }
     player.onchange = phase.onchange = filter
-    pane.querySelector('.trace-filter button').onclick = open
+    pane.querySelector('.trace-filter button').onclick = () => open(match)
     filter()
   }
-  return {prepare,open}
+  return {clear,open}
 }

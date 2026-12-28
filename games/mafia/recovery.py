@@ -116,31 +116,6 @@ def reset_seat(state, seat):
     if not store.get("retry"):
         store.pop("retry", None)
     store.get("direct_listeners", {}).pop(seat, None)
-    store.get("output_floor", {}).pop(seat, None)
-
-
-def observe_usage(state, seat, row):
-    """Reserve headroom only for the route that actually consumed it.
-
-    A gateway may report reasoning after accepting a direct-response request.
-    Learn from the failed first attempt too, not only the successful repair.
-    """
-    brain = state.get("_agency")
-    if not brain or not row:
-        return
-    for attempt in (*row.get("attempts", ()), row):
-        model, limit = attempt.get("model"), attempt.get("limit")
-        if not model or type(limit) is not int or limit <= 0:
-            continue
-        tokens = (attempt.get("usage") or {}).get("reasoning") or 0
-        if type(tokens) is not int:
-            tokens = 0
-        if attempt.get("issue") != "limit" and tokens < 256:
-            continue
-        needed = max(tokens + 512, limit * 2 if attempt.get("issue") == "limit" else 0)
-        floor = min(4096, 1 << (needed - 1).bit_length())
-        observed = brain.setdefault("output_floor", {}).setdefault(seat, {})
-        observed[model] = max(observed.get(model, 0), floor)
 
 
 def complete(state, slot, task, original, row):

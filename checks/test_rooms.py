@@ -1233,7 +1233,7 @@ class Table(unittest.TestCase):
             owner = self.send(self.host)
             self.assertFalse(owner["paused"])
             self.assertIn("prompt", owner)
-            self.assertEqual(metered,[2048,4096,11])
+            self.assertEqual(metered,[4096,4096,11])
             self.assertNotIn("PRIVATE",json.dumps(owner))
             self.assertNotIn("SEALED",json.dumps(owner))
             guest = self.send(self.guest)
@@ -1253,7 +1253,7 @@ class Table(unittest.TestCase):
             final = self.api._load(self.rid)
             self.assertFalse(final["paused"])
             self.assertEqual(final["state"]["seer_checks"][0]["target"], "E")
-            self.assertEqual(metered,[2048,4096,11])
+            self.assertEqual(metered,[4096,4096,11])
 
     def test_night_progress_is_shared_by_phase_only(self):
         self.create("mafia", 6)

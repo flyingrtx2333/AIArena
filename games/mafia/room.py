@@ -373,8 +373,6 @@ def accept(state, answers, slot, task, original, move, row):
     """Checkpoint a valid move, or schedule recovery without consuming a turn."""
     seat, kind, extra = task
     brain = state["_agency"]
-    if dialogue.optimized(state):
-        recovery.observe_usage(state, seat, row)
     if dialogue.optional_listener(state, seat, kind) and (move is None or move.get("_unread")):
         if row:
             row["failed"] = row.get("failed", "旁听未完成").split("，")[0] + "，保留未读"

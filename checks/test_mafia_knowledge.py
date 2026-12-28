@@ -95,6 +95,108 @@ class Evidence(unittest.TestCase):
         self.seer = seats(self.st, "seer")[0]
         self.witch = seats(self.st, "witch")[0]
 
+    def test_plans_passes_and_private_messages_do_not_create_public_speech(self):
+        st, wolf = self.st, self.wolf
+        names = st["_cast"]["names"]
+        e._append_log(st, "whisper", "今晚刀他", seat=self.ally, secret=True)
+        st["phase"] = "day_speech"
+        e._append_log(st, "speech", "我先说", seat=self.me)
+        e._append_log(st, "pass", "过麦", seat=self.target)
+        st["_agency"]["minds"][wolf] = dict(self="提前记下的发言", plan="准备诈他")
+        for phase in ("listen", "day_speech"):
+            msg = request(st, wolf, phase)
+            silent = section(msg, PUBLIC)["本局至今没公开说过话"]
+            self.assertNotIn(names[self.me], silent)
+            for s in (self.ally, self.target, wolf):
+                self.assertIn(names[s], silent)
+            self.assertNotIn("提前记下的发言", msg)
+            self.assertIn("准备诈他", msg)
+        move = player.validate(st, wolf, "listen", {"explode":False,"mind":{"self":"假记录","plan":"诈他"}}, {}, None)
+        self.assertEqual(move["_mind"], {"plan":"诈他"})
+        move = player.validate(st, wolf, "day_speech", {"speech":"他刚才说过了", "mind":{"self":"公开诈人"}}, {}, None)
+        self.assertEqual(move["_mind"]["self"], "公开诈人")
+        self.assertEqual(move["speech"], "他刚才说过了")
+
+    def test_late_speaker_and_voter_can_check_yesterdays_claims(self):
+        st = self.st
+        names = st["_cast"]["names"]
+        e._append_log(st, "whisper", "私下商量的计划", seat=self.wolf, secret=True)
+        st["phase"] = "day_speech"
+        e._append_log(st, "speech", "昨天第一句", seat=self.target)
+        e._append_log(st, "speech", "我验了站长是好人", seat=self.seer)
+        e._append_log(st, "speech", "我还不信", seat=self.wolf)
+        for seat in (self.seer, self.target):
+            e._append_log(st, "vote", "投给同一人", seat=seat, target=self.ally)
+        e._append_log(st, "farewell", "这是遗言", seat=self.ally)
+        st["day"] = 2
+        for i, seat in enumerate((self.other, self.witch, self.target, self.me)):
+            e._append_log(st, "speech", f"今天第{i+1}句", seat=seat)
+        st["_agency"]["minds"][self.me] = {"seen":len(player.visible(st, self.me)), "focus":[1]}
+        for phase in ("day_speech", "day_vote", "farewell"):
+            msg = request(st, self.me, phase)
+            self.assertNotIn("私下商量的计划", msg)
+            lines = [json.loads(line.lstrip("★")) for line in msg.splitlines() if line.lstrip("★").startswith("[")]
+            self.assertEqual([(r[1],r[2],r[5]) for r in lines if r[3]=="玩家说法"][:4],
+                             [(1,"发言","昨天第一句"), (1,"发言","我验了站长是好人"),
+                              (1,"发言","我还不信"), (1,"遗言","这是遗言")])
+            self.assertEqual(msg.count("我验了站长是好人"), 1)
+            self.assertEqual(len(section(msg, PUBLIC)["已公布票型"][0]["投票人→要放逐的人"]), 2)
+        silent = section(request(st, self.me, "day_speech"), PUBLIC)["今天还没公开说过话"]
+        self.assertIn(names[self.wolf], silent)
+        self.assertNotIn(names[self.target], silent)
+        self.assertIn("我验了站长是好人", request(st, self.me, "listen"))
+
+    def test_every_phase_receives_the_whole_visible_log_after_reading_it(self):
+        st = self.st
+        e._append_log(st, "whisper", "仅狼队可见", seat=self.ally, secret=True)
+        e._append_log(st, "seer", "仅预言家可见", seat=self.seer, secret=True)
+        for day in range(1, 7):
+            st.update(day=day, turn=day)
+            for i in range(8):
+                e._append_log(st, "speech", f"第{day}天原话{i}。" + "好" * 210 + "结尾", seat=self.other)
+            e._append_log(st, "vote", f"第{day}天投票", seat=self.target, target=self.wolf)
+        for me in (self.me, self.wolf, self.seer):
+            rows = player.visible(st, me)
+            st["_agency"]["minds"][me] = {"seen":len(rows), "focus":[1], "beliefs":{self.ally:"早先的判断"}}
+            for phase in ("listen", "whisper", "night", "day_speech", "day_vote", "farewell",
+                          "signup", "direction", "badge", "hunter_shot"):
+                with self.subTest(phase=phase, me=me):
+                    msg = request(st, me, phase, round=1)
+                    events = [json.loads(line.lstrip("★")) for line in msg.splitlines()
+                              if line.lstrip("★").startswith("[")]
+                    self.assertEqual([r[0] for r in events], list(range(1, len(rows)+1)))
+                    self.assertEqual([r[5] for r in events if r[2] == "发言"],
+                                     [r["text"] for r in rows if r["type"] == "speech"])
+                    self.assertEqual("仅狼队可见" in msg, me == self.wolf)
+                    self.assertEqual("仅预言家可见" in msg, me == self.seer)
+                    if me == self.me:
+                        self.assertIn("早先的判断", msg)
+
+    def test_debrief_preserves_long_entries_notes_and_all_discussion(self):
+        st = self.st
+        long = "这句很长" * 60 + "末尾"
+        for i in range(30):
+            e._append_log(st, "speech", long + str(i), seat=self.other)
+        e._append_log(st, "whisper", "绝密对话", seat=self.wolf, secret=True)
+        brain = st["_agency"]
+        for i in range(10):
+            move = player.validate(st, self.me, "listen", {
+                "mind":{"plan":long + str(i), "beliefs":{self.other:long}}
+            }, {}, None)
+            player.remember(st, self.me, move, "listen")
+        brain["minds"][self.wolf] = {"plan":"他人笔记"}
+        thread = [{"seat":self.target, "text":long + str(i)} for i in range(12)]
+        st.update(result="终局", win_reason="测试")
+        msg = debrief.prompt(st, self.me, thread)
+        rows = section(msg, "当时记录（玩家说法可能有假）")
+        self.assertEqual([r["text"] for r in rows if r["type"]=="speech"], [long+str(i) for i in range(30)])
+        self.assertEqual(section(msg, "此前讨论 "), thread[:-1])
+        self.assertEqual(section(msg, "现在的问题 "), thread[-1])
+        self.assertEqual(section(msg, "当时的个人判断 "), brain["history"][self.me])
+        self.assertEqual(section(msg, "个人笔记（含推测，可能记错）")["beliefs"][self.other], long)
+        self.assertNotIn("他人笔记", msg)
+        self.assertNotIn("绝密对话", msg)
+
     def test_saved_wolf_and_empty_attack_are_identical_to_villagers(self):
         saved = calm(self.st, self.wolf, self.wolf)
         empty = calm(self.st, inspected=self.target)

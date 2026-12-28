@@ -76,7 +76,8 @@ def action(view, seat, phase, extra, *, compact=False):
                 props["gesture"] = _enum(player.GESTURES)
                 if others:
                     props["look_at"] = _enum(others)
-                props["beats"] = {"type": "array", "items": {"type": "object"}, "maxItems": 3}
+                props["beats"] = {"type": "array", "items": {"type": "object"}, "maxItems": 3,
+                                  "description": "只填表情动作变化，发言写在顶层speech"}
     else:
         raise ValueError("未知的狼人杀行动")
     if not compact:
@@ -159,8 +160,8 @@ def correction(function, code):
         return f"{code}缺失或不合法，只能选" + "、".join(props[code]["enum"]) + "。"
     if code in ("speech_length", "missing_speech"):
         cause = "发言过长" if code == "speech_length" else "缺少发言"
-        return (f"{cause}。speech上限{player.SPEECH_LIMIT}字。只留最想让对方听见的一句话，"
-                "用几十字说完。主动过麦才填pass=true并留空speech。")
+        return (f"{cause}。原话写在顶层speech，上限{player.SPEECH_LIMIT}字，几个字也行。"
+                "主动过麦才填pass=true并留空speech。")
     return {"tool_count": "一次只能提交一个行动。", "tool_name": "请使用本次指定的工具。",
             "ambiguous_speech": "不能同时发言和过麦。请只交speech或pass=true。",
             "limit": "上次输出被截断。", "json": "上次参数不是完整的JSON对象。",

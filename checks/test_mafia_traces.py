@@ -1,4 +1,4 @@
-"""Only a site owner reviewing an accessible finished match can inspect real exchanges."""
+"""Private traces require the site owner and access to this particular game."""
 import json
 import sqlite3
 import threading
@@ -69,6 +69,44 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(data["response"]["choices"][0]["message"]["reasoning_content"],"PRIVATE [已隐藏]")
         self.assertIn("BAD_DRAFT", str(self.get("id=1&seq=2")))
 
+    def test_live_room_scope_usage_and_legacy_receipts(self):
+        self.assertTrue(self.get("access=1")[1]["rooms"])
+        self.assertFalse(self.get("access=1", "spectator")[1]["rooms"])
+        api = self.req.app.private_rooms = Rooms(":memory:")
+        self.addCleanup(api.close)
+        # This test drives the bot itself. Saving the live room must not start a second writer.
+        wake = patch.object(api, "_wake")
+        wake.start()
+        self.addCleanup(wake.stop)
+        room = api._create({"game":"mafia","size":8,"name":"北风"}, "owner", None)
+        room.update(state=self.st, phase="playing", matchTag="only-this-hand")
+        api._save(room)
+        query = f"room={room['id']}&match={traces.room_key(room)}"
+        response = reply("vote", {"target":self.wolf}, prompt_tokens=123, completion_tokens=46,
+                         prompt_cache_hit_tokens=7, completion_tokens_details={"reasoning_tokens":22})
+        with patch.object(connections, "call", return_value=response):
+            multiplayer.bot(api, room, (self.me,"day_vote",{}), self.models)
+        for legacy in (False, True):
+            if legacy:
+                api.db.execute("UPDATE mafia_traces SET meta=json_remove(meta,'$.usage')")
+            code, data, opts = self.get(query)
+            self.assertEqual(code,200)
+            self.assertIn("no-store",opts["cache"])
+            self.assertNotIn("messages", str(data))
+            self.assertEqual(data["calls"][0]["usage"], dict(input=123,output=46,cached=7,reasoning=22))
+        detail = query + "&seq=1"
+        self.assertIn("messages", self.get(detail)[1]["request"])
+        for q in (query,detail):
+            self.assertEqual(self.get(q, "spectator")[0],403)
+            self.assertEqual(self.get(q.replace("match=", "match=stale"))[0],404)
+        room.update(creator="other")
+        api._save(room)
+        self.assertEqual(self.get(detail)[0],404)
+        room.update(creator="owner", matchTag="another-hand")
+        api._save(room)
+        self.assertEqual(self.get(query)[0],404)
+        self.assertEqual(self.get(f"room={room['id']}&match={traces.room_key(room)}&seq=1")[0],404)
+
     def test_room_archive_independent_of_ticket_and_access(self):
         api = self.req.app.private_rooms = Rooms(":memory:")
         self.addCleanup(api.db.close)
@@ -102,7 +140,7 @@ class TraceTest(unittest.TestCase):
                                          extra={"thread":[{"seat":self.wolf,"text":"你好菜啊"}]})
         self.assertEqual(move["speech"], "我投错了。")
         self.assertFalse(record["failed"])
-        self.assertEqual([r.args[2]["max_tokens"] for r in send.call_args_list], [384,4096])
+        self.assertEqual([r.args[2]["max_tokens"] for r in send.call_args_list], [4096,4096])
 
     def test_timeout_and_unrelated_requests(self):
         provider, model = LUNA.split("|")

@@ -602,7 +602,7 @@ class PersonalDialogue(unittest.TestCase):
         e._append_log(st, "wolf_chat", "SECRET", seat=b, secret=True)
         self.assertEqual(before, request())
 
-    def test_full_floor_on_decision_but_listen_only_gets_fresh_records(self):
+    def test_full_floor_on_decision_and_listen(self):
         st, me = self.st, self.me
         speaker = next(s for s in st["seats"] if s not in (me, self.author))
         e._append_log(st, "speech", "昨晚查了第一位", seat=speaker)
@@ -611,7 +611,7 @@ class PersonalDialogue(unittest.TestCase):
         player.remember(st, me, self.listen(me, {}), "listen")
         e._append_log(st, "speech", "刚刚开口", seat=self.author)
         hearing = player.prompt(st, me, "listen", {})
-        self.assertNotIn("昨晚查了第一位", hearing)
+        self.assertEqual(hearing.count("昨晚查了第一位"), 1)
         self.assertIn("刚刚开口", hearing)
         for phase in ("day_speech", "day_vote"):
             request = player.prompt(st, me, phase, {})

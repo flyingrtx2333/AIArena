@@ -59,7 +59,7 @@ def pending(state, answers):
             direct = identity.addressed(event, s) or s == event.get("look_at")
             skills_only = False
             if dialogue.optimized(state):
-                # Everyone gets the verbatim unread events at their next
+                # Everyone gets their full visible transcript at their next
                 # decision. Only a live mention or the player's own attention
                 # needs a separate request now. Never advance seen here.
                 watch = brain["minds"].get(s, {}).get("watch")

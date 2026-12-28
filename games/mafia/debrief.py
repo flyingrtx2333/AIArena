@@ -102,10 +102,6 @@ def respondents(state, row, models, history):
 def prompt(state, seat, thread):
     brain = state.get("_agency", {})
     question = thread[-1]
-    author = question["seat"]
-    opening = bool(re.search(r"开局|首[夜轮日]|第一[天夜轮]|一开始", question["text"]))
-    day = re.search(r"第\s*(\d+)\s*[天夜轮]", question["text"])
-    wanted_day = 1 if opening else int(day[1]) if day else None
     names = {s: prompt_guard.safe_name(n, s) for s, n in state["_cast"]["names"].items()}
     me = state["players"][seat]
     known = {"我": names[seat], "开局身份": me["role_name"]}
@@ -114,47 +110,34 @@ def prompt(state, seat, thread):
                                 if s != seat and p["role"] == "wolf"]
     facts = {"胜负": state["result"], "原因": state["win_reason"],
              "亮牌": {s: p["role_name"] for s, p in state["players"].items()}}
-    # Keep the most relevant evidence, including opening records even in long
-    # games. Never pass another player's private notes or night deliberations.
-    def priority(r):
-        return (int(wanted_day is not None and r.get("day") == wanted_day),
-                int(r.get("seat") == seat or r.get("target") == author),
-                int(r["type"] in ("vote", "wolf_chat", "death", "seer", "witch", "hunter")),
-                r.get("turn", 0))
-    records = [r for r in state["log"] if not r.get("secret") or r.get("seat") == seat]
+    # The end screen reveals roles, not additional private conversations.
     rows = []
-    for r in sorted(records, key=priority, reverse=True)[:18]:
+    for r in player.visible(state, seat, include_turn=True):
         text, note = knowledge.evidence(r)
-        item = {**{k: r[k] for k in ("day", "turn", "type", "seat", "target") if k in r},
-                "来源": knowledge.source(r["type"]), **note,
-                "text": prompt_guard.clean_text(text)[:180]}
-        if len(player.compact([*rows, item])) <= 3300:
-            rows.append(item)
-    rows.sort(key=lambda r: (r.get("turn", 0), r.get("day", 0)))
-    memory = {k: v for k, v in brain.get("minds", {}).get(seat, {}).items() if k not in ("seen", "revision", "intent", "focus", "voice")}
+        r.pop("text", None)
+        rows.append({**r, "来源": knowledge.source(r["type"]), **note, "text": text})
+    memory = {k: v for k, v in brain.get("minds", {}).get(seat, {}).items() if k not in ("seen", "revision")}
     if "persona" in memory:
         memory["当局自我描述"] = memory.pop("persona")
-    notes = [r for r in brain.get("history", {}).get(seat, [])
-             if r.get("phase") != "listen" and (wanted_day is None or r.get("day") == wanted_day)]
+    notes = brain.get("history", {}).get(seat, [])
     # Remove client request identifiers and routing bookkeeping from the prompt.
     def chat(r):
         return {k: r[k] for k in ("seat", "to", "text") if k in r}
-    # Compact bounded excerpts, not ever-growing full match or chat history.
-    recent = [chat(r) for r in thread[:-1] if not r.get("error")][-4:]
+    discussion = [chat(r) for r in thread[:-1] if not r.get("error")]
     standard = knowledge.standard(state)
     context = [identity.describe(state, seat, aliases=not standard)]
     if standard:
         context.append(knowledge.public_rules(state))
         aliases = identity.mentioned_aliases(state["_cast"], "\n".join(
-            r.get("text", "") for r in [*rows, *recent, question]))
+            r.get("text", "") for r in [*rows, *discussion, question]))
         if aliases:
             context.append("别称 " + player.compact(aliases))
     return "\n".join((*context, "开局已知 " + player.compact(known),
                       "终局信息 " + player.compact(facts),
                       "当时记录（玩家说法可能有假）" + player.compact(rows),
-                      "个人笔记（含推测，可能记错）" + player.compact(memory)[:700],
-                      "当时的个人判断 " + player.compact(notes[-4:])[:650],
-                      "最近讨论 " + player.compact(recent)[:900],
+                      "个人笔记（含推测，可能记错）" + player.compact(memory),
+                      "当时的个人判断 " + player.compact(notes),
+                      "此前讨论 " + player.compact(discussion),
                       "现在的问题 " + player.compact(chat(question)),
                       "按真实票型核对问题。区别当时所知和赛后亮牌，记录不足就说明。"
                       "只输出一个 JSON 对象，speech 填对提问者当面说的话。叫昵称，不附座位号。问哪件事就聊哪件，别写赛后报告。"))
