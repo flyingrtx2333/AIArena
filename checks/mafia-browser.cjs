@@ -114,7 +114,7 @@ async function checkRoom(p, origin) {
   let prompt, recovery
   await p.route(origin+'/api/rooms',route=>{
     const body = route.request().postDataJSON()
-    const stamp = [state.turn,desk.nightStage,prompt?.ticket].join('/')
+    const stamp = [state.turn,desk.nightStage,prompt?.ticket,state.speaker,desk.thinking].join('/')
     const unchanged = body.seen === stamp
     return route.fulfill({json:unchanged ? {unchanged} : {...desk,stamp,phase:'playing',state,prompt,recovery,recovering:!!recovery}})
   })
@@ -311,10 +311,27 @@ async function checkRoom(p, origin) {
   assert.equal(submitted.text,'我想问 @Gemini 你怎么看？')
 
   prompt = undefined
+  state.speaker = ''
+  state.speech_order = ['A','F','B','D','E']
+  state.log.push({turn:++state.turn,day:2,phase:'day_speech',seat:'A',type:'speech',text:'过。'})
+  await p.waitForSelector('.seat-node.on-deck[data-seat=F]')
+  assert.equal(await p.innerText('.on-deck .stamp'),'待发言')
+  assert.equal(await p.locator('.seat-node.thinking').count(),0)
+  assert.match(await p.innerText('#room-actions'),/AI 正在思考.*下一位 Gemini/)
+  await p.waitForSelector('#speech-bubble',{state:'hidden'})
+  await p.waitForSelector('#night-elapsed:visible')
+  assert.equal(await p.innerText('#core-potions'),'等待交麦')
+  assert.equal(await p.locator('.seat-node.on-deck').count(),1)
+  desk.thinking = state.speaker = 'F'
+  await p.waitForSelector('.seat-node.thinking[data-seat=F]')
+  assert.equal(await p.innerText('.thinking .stamp'),'思考中')
+  assert.match(await p.innerText('#room-actions'),/Gemini 正在思考/)
+  assert.equal(await p.innerText('#core-potions'),'组织发言中')
+  assert.equal(await p.locator('.on-deck').count(),0)
+  assert.ok(await p.isVisible('#night-elapsed'))
   desk.ticket = 'repair'
   desk.options = {'openai|first':'first','openai|second':'second'}
   desk.models.F = 'openai|first'
-  desk.thinking = state.speaker = 'F'
   recovery = {seat:'F',cause:'timeout',backup:true}
   state.turn++
   await p.waitForSelector('.seat-node[data-seat=F][data-replace]')

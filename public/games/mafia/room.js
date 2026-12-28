@@ -189,9 +189,26 @@ function recoveryControls(r) {
   actions.prepend(bar)
 }
 
-function waiting({ state: st, seats, thinking, recovering, me }) {
+// Only the published order is safe to show. A private reaction may still
+// interrupt the round before the next player gets the microphone.
+function speechWait(room, state, people) {
+  if (state.phase !== 'day_speech' || state.result || room.paused || room.prompt) return
+  const order = state.speech_order || []
+  if (!order.length && !state.speaker) return
+  const last = state.log.at(-1)
+  const previous = last?.phase === 'day_speech' && !last.secret && ['speech','pass'].includes(last.type)
+  const seat = state.speaker || (previous ? order[order.indexOf(last.seat) + 1] : order[0])
+  if (state.speaker && people[seat]?.human) return
+  const queued = !room.thinking && seat && !people[seat].human ? seat : null
+  const label = room.thinking ? people[room.thinking].name + ' 正在思考'
+    : state.speaker ? people[seat].name + ' 准备发言'
+    : 'AI 正在思考' + (seat ? ' · ' + (seat === room.me ? '下一个是你' : '下一位 ' + people[seat].name) : '')
+  return {queued, label}
+}
+
+function waiting({ state: st, seats, progress, recovering, me }) {
   if (recovering) return '模型正在重试，已保留行动'
-  if (thinking) return seats[thinking].name + ' 正在思考'
+  if (progress) return progress.label
   if (st.phase === 'farewell' && st.speaker) return seats[st.speaker].name + ' 正在留遗言'
   if (st.phase === 'direction') return '等待警长选择发言方向'
   if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')
@@ -416,6 +433,7 @@ export function joinCouncil({ show, ...options }) {
           }
         : { ...next.state, seats, win_reason: next.state.reason }
       state.lineup = deck
+      const progress = speechWait(next, state, people)
       const last = state.log.at(-1)
       const speech =
         state.phase === 'day_speech' && last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking &&
@@ -457,11 +475,11 @@ export function joinCouncil({ show, ...options }) {
         turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt,
         nightStage: next.nightStage, promptTitle: next.prompt?.title,
         playing: !lobby && !next.paused && !state.result,
-        data: { spectator:true, thinking:next.thinking, recovery:next.recovery }, calls: [],
+        data: { spectator:true, thinking:next.thinking, recovery:next.recovery, progress }, calls: [],
         reveal: !!state.result,
       }, () => {
         if (lobby) return traces(next)
-        const view = { ...next, seats: people, choose: table.choose }
+        const view = { ...next, seats: people, choose: table.choose, progress }
         matchPanel(view, room)
         privateControls(view, room)
         traces(view)

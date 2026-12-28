@@ -347,6 +347,8 @@ export function createRoomTable({
   function pollDelay(active = 650) {
     if (!id || data?.invited) return 0
     if (data?.phase === 'finished') return game === 'mafia' ? 2000 : 8000
+    if (game === 'mafia' && data?.state?.phase === 'day_speech' && !data.paused && !data.prompt &&
+        !data.thinking && !data.seats[data.state.speaker]?.human) return Math.min(active, 300)
     // A host with an all-AI roster is the only possible source of seat changes.
     // Reserving a seat immediately restores the multiplayer cadence.
     if (data?.phase === 'lobby' && data.owner &&

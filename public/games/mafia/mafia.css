@@ -169,6 +169,9 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 .seat-model { font-size:clamp(11px,2cqmin,16px); font-weight:650; line-height:1.2; color:#fff5e5; padding:4px 9px; border:1px solid #c8af8147; background:#10121cef; border-radius:6px; margin-top:-2.8cqmin; white-space:nowrap; position:relative; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
 .model-logo { width:1.1em; height:1.1em; vertical-align:-.17em; margin-right:5px; }
 .speaking .seat-model,.winner .seat-model { color:var(--gold); border-color:var(--gold); }
+.on-deck .seat-art { filter:drop-shadow(0 0 8px #ffca797d) }
+.on-deck .seat-model { border-color:var(--gold); box-shadow:0 0 10px #ffbf5566 }
+.seat-node.on-deck .stamp { background:var(--gold); color:#231609 }
 .thinking { z-index:2 }
 .thinking .seat-art { filter:drop-shadow(0 0 2px #dcfcff) drop-shadow(0 0 8px #53d9ffb3) }
 .thinking .seat-art:before {

@@ -201,6 +201,7 @@ function stage(v,feature) {
   el('core-potions').textContent = night ? night.detail || '' : winReason(t) || (speech?.reply_to ? (speech.autonomous ? '回应' : speech.challenge) + ' · ' + seatName(v,speech.reply_to)
     : pendingReply ? seatName(v,pendingReply.seat) + ' 回应 ' + seatName(v,pendingReply.source)
     : speech?.suspect ? '怀疑 ' + seatName(v,speech.suspect)
+    : !speech && !action && data.progress ? (data.thinking ? '组织发言中' : '等待交麦')
     : t.election ? t.election.length + ' 人上警 · ' + (alive.length-t.election.length) + ' 人投票'
     : pk.length ? pk.map(s => seatName(v,s)).join(' · ') + ' 平票'
     : reveal && t.win_rule === 'edge' ? `${wolf} 狼 · ${alive.length-wolf-villagers} 神 · ${villagers} 民`
@@ -252,10 +253,11 @@ function stage(v,feature) {
     const thinking = p.alive && !talking && !action && (v.people
       ? v.playing && t.phase === 'day_speech' && t.speaker === s && !v.people[s].human && data.thinking === s
       : reveal && v.live && data.acting?.includes(s))
+    const queued = p.alive && !talking && !action && data.progress?.queued === s
     const win = t.winner_team && t.winner_team === p.team
     const guess = !v.people && !reveal && guesses.has(s)
     const tag = node.querySelector('.role-badge')
-    node.className = ['seat-node',talking && 'speaking',thinking && 'thinking',accused && 'accused',!p.alive && 'dead',win && 'winner',
+    node.className = ['seat-node',talking && 'speaking',thinking && 'thinking',queued && 'on-deck',accused && 'accused',!p.alive && 'dead',win && 'winner',
       !speech && !action && positions[voting] && !thinking && !t.election?.includes(s) && 'voted',
       casting(s) && 'casting',struck(s) && 'struck'].filter(Boolean).join(' ')
     node.querySelector('.badge').hidden = t.sheriff !== s
@@ -273,9 +275,10 @@ function stage(v,feature) {
     const label = v.people ? v.people[s].position : modelLabel(model)
     const repair = data.recovery?.seat === s && (v.people ? v.owner : v.live && !data.spectator && data.recovery.ticket)
     node.toggleAttribute('data-replace', !!repair)
-    node.setAttribute('aria-label',seatName(v,s)+' · '+label+(repair ? ' · 换模型' : thinking ? ' · 思考中' : ''))
-    node.querySelector('.stamp').textContent = repair ? '换模型' : !p.alive ? cause(v,p) : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : thinking ? '思考中' : accused ? '被怀疑'
-      : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : ''
+    const status = repair ? '换模型' : thinking ? '思考中' : queued ? '待发言' : ''
+    node.setAttribute('aria-label',seatName(v,s)+' · '+label+(status ? ' · '+status : ''))
+    node.querySelector('.stamp').textContent = status || (!p.alive ? cause(v,p) : talking ? (speech.interrupt ? '插话中' : speech.resume ? '继续发言' : speech.reply_to ? '回应中' : '发言中') : accused ? '被怀疑'
+      : t.election?.includes(s) ? '上警' : voting ? voting === 'abstain' ? '弃票' : '投 ' + seatName(v,voting) : guess ? '猜狼' : win ? '胜' : '')
     const name = portrait(s,i)
     if (talking && name && !v.people?.[s].photo) canvas.hidden = false
     const featured = feature?.seat === s

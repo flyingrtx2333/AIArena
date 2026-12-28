@@ -10,7 +10,7 @@ export function nightStatus(view) {
 }
 
 // Measure only this viewer's wait. No server timestamps or private deadlines.
-function createNightTimer() {
+function createWaitTimer() {
   const elapsed = document.getElementById('night-elapsed')
   let key, start, timer
   function tick() {
@@ -19,11 +19,12 @@ function createNightTimer() {
   }
   return view => {
     const next = document.getElementById('council-stage').hasAttribute('data-night-wait')
-      ? [view.match.id, view.state.day, view.nightStage].join('/') : null
+      ? [view.match.id, view.state.day, view.nightStage].join('/')
+      : view.data.progress && !view.action ? [view.match.id, 'speech', view.state.turn].join('/') : null
+    elapsed.hidden = !next || !!view.speech
     if (key === next) return
     key = next
     clearInterval(timer)
-    elapsed.hidden = !key
     if (!key) return
     start = performance.now()
     tick()
@@ -163,9 +164,9 @@ export function createTableStatus() {
     view => lineupCard(view, winRules[view.state.win_rule] || winRules.parity))
   const updateOrder = createOrder()
   const updateTurn = createTurnMarker()
-  const updateNight = createNightTimer()
+  const updateWait = createWaitTimer()
   return view => {
-    updateNight(view)
+    updateWait(view)
     updateOrder(view)
     const { state, lobby, people } = view
     const rule = winRules[state.win_rule] || winRules.parity
