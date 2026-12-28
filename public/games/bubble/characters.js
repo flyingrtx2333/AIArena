@@ -1,3 +1,4 @@
+import { standIn } from '../../shared/model-names.js'
 import { matchModelBrand } from '../../logos.js'
 import { sprite } from './art.js'
 import { cast } from './cast/frames.js'
@@ -7,6 +8,8 @@ export const defaults = { A: 'deepseek', B: 'grok', C: 'openai', D: 'gemini' }
 
 // Check the concrete model before the gateway or hosting provider.
 export function characterFor(key, label = '') {
+  const actor = standIn(key)
+  if (actor && Object.hasOwn(cast, actor)) return actor
   const route = String(key || '').split('|').pop()
   for (const part of [route.split(':').pop(), route, label]) {
     const raw = String(part || '').toLowerCase().trim()

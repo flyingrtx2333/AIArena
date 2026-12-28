@@ -6,6 +6,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections, prompt_guard
 from aiarena.models.router_pricing import metering
 from games.mystery import dialogue, engine, scripts
@@ -131,7 +132,7 @@ def decide(st, seat, model, publish=None):
     if model != "local":
         usage = {}
         try:
-            platform, name = model.split("|", 1)
+            platform, name = route_key(model).split("|", 1)
             opts = connections.game_settings(platform, name, ceiling=640)
             context = messages(st, seat)
             reply, usage = connections.chat(

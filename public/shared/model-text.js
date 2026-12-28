@@ -7,6 +7,11 @@ export function escHtml(str) {
     .replaceAll('"', '&quot;')
 }
 
+// Count provider endpoints once even when several actors use the same one.
+export function cloudModelCount(models) {
+  return Object.keys(models).filter(key => /^[^@|]+[|]/.test(key)).length
+}
+
 const MODEL_TAG_RE = /^(?:\d[\w.-]*|q\d[\w.-]*|fp\d+|bf\d+|int\d+|latest|free|beta|alpha|nitro|online|exacto|thinking|extended|floor|tee|batch|instruct|chat|base|it)$/i
 const UPSTREAM_PREFIX_RE = /^[a-z]+(?:_[a-z0-9]+)*$/
 

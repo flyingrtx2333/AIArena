@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.matches.match_listing import MatchListing, index_usage
 from aiarena.models import router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
@@ -83,6 +84,8 @@ class TetrisManager(Supervisor):
             self.db.execute("ALTER TABLE calls ADD COLUMN action_json TEXT")
         if "retry_limit" not in cols:
             self.db.execute("ALTER TABLE calls ADD COLUMN retry_limit INTEGER")
+        if "cast_model" not in cols:
+            self.db.execute("ALTER TABLE calls ADD COLUMN cast_model TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
         index_usage(self.db)
         self.db.commit()
@@ -172,7 +175,7 @@ class TetrisManager(Supervisor):
     def calls(self, mid, after=0):
         with self.lock:
             rows = self.db.execute(
-                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
+                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens,cast_model FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
                 (mid, after),
             ).fetchall()
             return [
@@ -190,6 +193,7 @@ class TetrisManager(Supervisor):
                     "output_tokens": r[10],
                     "reasoning_tokens": r[11],
                     "cached_tokens": r[12],
+                    **({"cast_model": r[13]} if r[13] else {}),
                 }
                 for r in rows
             ]
@@ -307,7 +311,7 @@ class TetrisManager(Supervisor):
         previous = {}
         # A turn can have multiple attempts. Only the final one counts for dialogue.
         for seat, model, seconds, failed, output, reasoning in self.db.execute(
-            """SELECT seat,model,seconds,failed,output_tokens,reasoning_tokens
+            """SELECT seat,COALESCE(cast_model,model),seconds,failed,output_tokens,reasoning_tokens
                FROM calls WHERE match_id=? AND turn=? ORDER BY seq""",
             (mid, turn),
         ):
@@ -334,7 +338,7 @@ class TetrisManager(Supervisor):
         context = {s: dict(info) for s, info in previous.items()}
         with self.lock:
             rows = self.db.execute(
-                """SELECT seat,model,action_json,thought,seconds,retry_limit FROM calls
+                """SELECT seat,COALESCE(cast_model,model),action_json,thought,seconds,retry_limit FROM calls
                    WHERE match_id=? AND turn=? ORDER BY seq""", (mid, turn)
             ).fetchall()
         for seat, model, action, thought, seconds, limit in rows:
@@ -349,18 +353,20 @@ class TetrisManager(Supervisor):
         def record(seat, d):
             # Store every attempt, including billed empty replies, before any
             # frame is committed. Never send another player's choice to a model.
+            actual = route_key(d["model"])
             action = None if d["failed"] else d["action"]
             with self.lock, self.db:
                 cursor = self.db.execute(
                     """INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,
-                       created,input_tokens,output_tokens,reasoning_tokens,cached_tokens,action_json,retry_limit)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (mid, turn, seat, d["model"], d["thought"], d["response"], d["failed"],
+                       created,input_tokens,output_tokens,reasoning_tokens,cached_tokens,action_json,retry_limit,cast_model)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (mid, turn, seat, actual, d["thought"], d["response"], d["failed"],
                      d["seconds"], int(time.time()), d.get("input_tokens"), d.get("output_tokens"),
                      d.get("reasoning_tokens"), d.get("cached_tokens"),
-                     json.dumps(action, ensure_ascii=False) if action else None, d.get("retry_limit")),
+                     json.dumps(action, ensure_ascii=False) if action else None, d.get("retry_limit"),
+                     d["model"] if actual != d["model"] else None),
                 )
-                router_pricing.save(self.db, cursor.lastrowid, d["model"], d)
+                router_pricing.save(self.db, cursor.lastrowid, actual, d)
             if action:
                 actions[seat] = action
                 publish(seat, d["thought"], ready=True, seconds=d["seconds"])

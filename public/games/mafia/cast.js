@@ -1,6 +1,24 @@
-import { family } from '../../shared/model-names.js'
+import { character, family, localCast, standIn } from '../../shared/model-names.js'
 
 export { family, roster } from '../../shared/model-names.js'
+
+// Reserve the chosen faces before filling local seats. Keep legacy tables unchanged.
+export function portraitSlots(models) {
+  const keys = Object.values(models)
+  if (!keys.some(standIn)) return {}
+  const used = new Set(keys.map(character))
+  const free = localCast.map((_, i) => i).filter(i => !used.has(localCast[i]))
+  const slots = {}
+  for (const [i, seat] of Object.keys(models).sort().entries()) {
+    if (models[seat] !== 'local') continue
+    const own = free.indexOf(i)
+    if (own >= 0) slots[seat] = free.splice(own, 1)[0]
+  }
+  for (const seat of Object.keys(models).sort()) {
+    if (models[seat] === 'local' && slots[seat] == null) slots[seat] = free.shift()
+  }
+  return slots
+}
 
 function shuffle(items) {
   for (let i = items.length - 1; i > 0; i--) {

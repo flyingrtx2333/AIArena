@@ -5,6 +5,7 @@ import sqlite3
 import threading
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.matches.match_listing import MatchListing, index_usage
 from aiarena.models import router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
@@ -68,6 +69,8 @@ class ArcadeManager(Supervisor):
         ):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
+        if "cast_model" not in cols:
+            self.db.execute("ALTER TABLE calls ADD COLUMN cast_model TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
         index_usage(self.db)
         self.db.commit()
@@ -175,7 +178,7 @@ class ArcadeManager(Supervisor):
     def calls(self, mid, after=0):
         with self.lock:
             rows = self.db.execute(
-                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
+                "SELECT seq,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens,cast_model FROM calls WHERE match_id=? AND seq>? ORDER BY seq ASC",
                 (mid, after),
             ).fetchall()
             return [
@@ -193,6 +196,7 @@ class ArcadeManager(Supervisor):
                     "output_tokens": r[10],
                     "reasoning_tokens": r[11],
                     "cached_tokens": r[12],
+                    **({"cast_model": r[13]} if r[13] else {}),
                 }
                 for r in rows
             ]
@@ -324,13 +328,14 @@ class ArcadeManager(Supervisor):
         return {s: d["action"] for s, d in decisions.items()}, decisions
 
     def _record_call(self, mid, turn, s, d):
+        actual = route_key(d["model"])
         cursor = self.db.execute(
-            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO calls(match_id,turn,seat,model,thought,response,failed,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens,cast_model) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 mid,
                 turn,
                 s,
-                d["model"],
+                actual,
                 d["thought"],
                 d["response"],
                 d["failed"],
@@ -340,9 +345,10 @@ class ArcadeManager(Supervisor):
                 d.get("output_tokens"),
                 d.get("reasoning_tokens"),
                 d.get("cached_tokens"),
+                d["model"] if actual != d["model"] else None,
             ),
         )
-        router_pricing.save(self.db, cursor.lastrowid, d["model"], d)
+        router_pricing.save(self.db, cursor.lastrowid, actual, d)
 
     def acting_seats(self, state):
         return [s for s in state["seats"] if state[self.player_key][s]["alive"]]

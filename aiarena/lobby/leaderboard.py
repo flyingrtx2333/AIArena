@@ -3,6 +3,7 @@
 import sqlite3
 from pathlib import Path
 
+from aiarena.models.model_names import route_key
 from aiarena.registry import schema
 
 
@@ -122,7 +123,7 @@ def leaderboard(archives, labels=None, tokens_by_game=None):
             for seat, model_key in models.items():
                 if not model_key:
                     continue
-                row = ensure(model_key)
+                row = ensure(route_key(model_key))
                 row["matches"] += 1
                 row["matches_breakdown"][game_id] += 1
                 if seat in winners:

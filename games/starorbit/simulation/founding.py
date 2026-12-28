@@ -4,6 +4,8 @@ import random
 import re
 from collections import Counter
 
+from aiarena.models.model_names import family, stand_in
+
 SLOTS = "ABCDEFGH"
 PAINT = {
     "天青": "#54defe",
@@ -106,7 +108,8 @@ def prepare(s, config):
         name = names[c]
         ordinal[name] += 1
         prefix = name + (f"-{ordinal[name]}" if count[name] > 1 else "")
-        brand = brand_for(name)
+        actor = stand_in(config["models"][c])
+        brand = (actor, family(actor)) if actor else brand_for(name)
         if brand:
             slug, label = brand
             menu = {"colors": paints[i::k]}

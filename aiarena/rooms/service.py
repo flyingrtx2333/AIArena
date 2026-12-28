@@ -162,6 +162,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 "human": False,
                 "model": model_names.model_id(models[s]),
             }
+            if actor := model_names.stand_in(models[s]):
+                seats[s]["avatar"] = actor
         seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
         if m and m["id"] == _host(room):
             seats[s]["host"] = True

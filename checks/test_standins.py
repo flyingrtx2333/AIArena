@@ -1,0 +1,109 @@
+"""A casting choice changes the performer, never the provider or billing identity."""
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from aiarena.lobby.leaderboard import leaderboard
+from aiarena.models import catalog, characters, connections, model_names, usage_audit
+from aiarena.rooms import service as rooms
+from checks.test_mafia_dark import seats, table
+from checks.test_mafia_protocol import LUNA, reply
+from games.mafia import ai, forum, identity, recovery, runner
+from games.tank import runner as tank
+
+CLAUDE = "claude@" + LUNA
+
+
+class Standins(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for ctx in (patch.object(connections, "FILE", self.root / "profiles"),
+                    patch.dict(connections.profiles, clear=True), patch.dict(catalog.MODELS, clear=True)):
+            ctx.start()
+            self.addCleanup(ctx.stop)
+        connections.save("openai", "test-token", ["gpt-6-luna"])
+        catalog.set_standin("claude", LUNA, "")
+        catalog.refresh(())
+
+    def test_routes_are_independent_and_only_enabled_choices_are_listed(self):
+        catalog.set_standin("gemini", LUNA, "")
+        catalog.refresh(connections.labels())
+        self.assertEqual(list(catalog.MODELS), [LUNA, CLAUDE, "gemini@" + LUNA])
+        self.assertEqual(list(connections.labels()), [LUNA])
+        self.assertNotIn("test-token", catalog._path().read_text())
+        for actor, key, before in [
+            ("claude", "", ""), ("unknown", LUNA, ""), ("openai", LUNA, ""),
+            ("gemini", CLAUDE, LUNA), ("gemini", "local", LUNA), ("gemini", [], LUNA),
+        ]:
+            with self.assertRaises(ValueError):
+                catalog.set_standin(actor, key, before)
+        connections.set_enabled("openai", "gpt-6-luna", False)
+        catalog.refresh([LUNA])
+        self.assertFalse(catalog.MODELS)
+        with self.assertRaises(ValueError):
+            catalog.set_standin("kimi", LUNA, "")
+        catalog.set_standin("claude", "", LUNA)
+        connections.set_enabled("openai", "gpt-6-luna", True)
+        catalog.refresh(())
+        self.assertEqual(list(catalog.MODELS), [LUNA, "gemini@" + LUNA])
+        self.assertEqual(model_names.character(CLAUDE), "claude")
+        self.assertEqual(model_names.route_key("openrouter|org/a@v2"), "openrouter|org/a@v2")
+
+    def test_mafia_prompt_transport_and_billing(self):
+        state = table()
+        me, other = seats(state, "villager")[:2]
+        wolf, ally = seats(state, "wolf")[:2]
+        state.update(phase="day_vote", pk=[wolf, ally])
+        models = {me: CLAUDE, other: LUNA}
+        forum.enable(state, models)
+        self.assertEqual(state["_cast"]["names"][me], "Claude")
+        self.assertEqual(state["_cast"]["names"][other], "GPT")
+        self.assertEqual(identity.profile(state, me)["personality"], characters.DEFAULTS["claude"])
+        self.assertEqual(recovery.route(CLAUDE, {"failures": 2}, catalog.MODELS), CLAUDE)
+        answer = reply("vote", {"target": wolf}, prompt_tokens=120, completion_tokens=15)
+        with patch.object(connections, "call", return_value=answer) as send:
+            move, row = ai._call_model(state, me, CLAUDE, "day_vote", models)
+        self.assertEqual(move["target"], wolf)
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[0], "openai")
+        self.assertEqual(send.call_args.args[2]["model"], "gpt-6-luna")
+        self.assertNotIn(CLAUDE, str(send.call_args.args[2]))
+        with patch.object(runner, "database_path", return_value=self.root / "mafia.db"):
+            game = runner.MafiaManager()
+        self.addCleanup(game.db.close)
+        mid = game.create(42, {s: models.get(s, "local") for s in state["seats"]})
+        game._record_calls(mid, 1, [row])
+        self.assertEqual(game.match_info(mid)["config"]["models"][me], CLAUDE)
+        self.assertEqual(game.db.execute("SELECT model FROM calls WHERE match_id=?", (mid,)).fetchall(), [(LUNA,)])
+
+    def test_guest_receives_actor_without_private_route(self):
+        api = rooms.Rooms(":memory:")
+        self.addCleanup(api.db.close)
+        room = api._create({"game": "mafia", "size": 6, "name": "北风"}, "owner", None)
+        room["models"].update(B=CLAUDE, C=LUNA)
+        guest = rooms._view(room, "D")
+        self.assertNotIn(LUNA, str(guest))
+        self.assertEqual(guest["seats"]["B"]["avatar"], "claude")
+        self.assertEqual(guest["seats"]["B"]["name"], "Claude")
+        self.assertEqual(guest["seats"]["C"]["name"], "GPT")
+        usage_audit.record_extra(api.db, api.lock, "mafia", CLAUDE, {}, 1, False)
+        self.assertEqual(api.db.execute("SELECT model FROM usage_extra").fetchone(), (LUNA,))
+
+    def test_paused_turn_and_rankings(self):
+        with patch.object(tank, "database_path", return_value=self.root / "tank.db"):
+            game = tank.TankManager()
+        self.addCleanup(game.db.close)
+        lineup = {"A": LUNA, "B": CLAUDE}
+        mid = game.create(28, lineup)
+        game._record_call(mid, 1, "B", dict(model=CLAUDE, thought="", response="{}", failed="", seconds=1))
+        call = game.calls(mid)[0]
+        self.assertEqual((call["model"], call["cast_model"]), (LUNA, CLAUDE))
+        self.assertEqual(game._pending(mid, 1, lineup)["B"]["model"], CLAUDE)
+        self.assertFalse(game._pending(mid, 1, {"B": LUNA}))
+        match = dict(config={"models": lineup}, winner="B")
+        rows = leaderboard({"tank": [match]}, catalog.MODELS, {"tank": {LUNA: 135}})
+        self.assertEqual([(r["model_key"], r["matches"], r["wins"], r["tokens"]) for r in rows],
+                         [(LUNA, 2, 1, 135)])

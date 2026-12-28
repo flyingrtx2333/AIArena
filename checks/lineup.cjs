@@ -113,6 +113,47 @@ async function checkCast(page) {
   }
 }
 
+async function checkStandin(page) {
+  const route = 'openai|gpt-6-luna'
+  const alias = 'claude@' + route
+  await page.setViewportSize({width:1440,height:900})
+  const tile = page.locator('.mc-grid [data-actor=claude]')
+  await tile.click()
+  await page.selectOption('#mc-standin', route)
+  await tile.locator('.mc-badge').waitFor()
+  assert.match(await tile.innerText(), /OpenAI/)
+  assert.equal(await page.locator('.mc-standin [data-test-model]').getAttribute('data-test-model'), route)
+  await page.reload()
+  await page.click('#account')
+  await page.click('.oc-side [data-page=cast]')
+  await tile.click()
+  assert.equal(await page.inputValue('#mc-standin'), route)
+  await page.goto('/games/mafia/')
+  await page.click('#btn-new')
+  await page.click('[data-preset=local]')
+  for (const [seat, key, actor] of [['A',route,'openai'], ['B',alias,'claude']]) {
+    const button = page.locator(`[data-pick-seat="${seat}"]`)
+    await button.click()
+    const pick = page.locator(`[data-mp=pick][data-key="${key}"]`)
+    assert.equal(await pick.locator('[data-model-price]').getAttribute('data-model-price'), route)
+    if (key === alias) assert.match(await pick.innerText(), /代演/)
+    await pick.click()
+    assert.equal(await button.locator('img').getAttribute('src'), '/shared/actors/faces/' + actor + '.webp')
+    assert.equal(await button.getAttribute('title'), route)
+  }
+  const faces = await page.locator('[data-pick-seat] img').evaluateAll(images => images.map(img => img.src))
+  assert.equal(new Set(faces).size, 6)
+  assert.match(await page.innerText('[data-pick-seat=B]'), /Claude/)
+  assert.match(await page.innerText('[data-pick-seat=A]'), /GPT/)
+  await page.goto('/')
+  await page.click('#account')
+  await page.click('.oc-side [data-page=cast]')
+  await tile.click()
+  await page.selectOption('#mc-standin', '')
+  await tile.locator('.mc-badge').waitFor({state:'detached'})
+  console.log('PASS GPT and Claude share one OpenAI route, independent portraits, reload and reset')
+}
+
 async function checkSettings(page, seats, game) {
   const editor = page.locator('#shared-providers-modal')
   const start = page.locator('#btn-start-match, #launch')
@@ -315,6 +356,7 @@ async function run() {
     ORBIT_PROFILES: path.join(tmp, 'profiles'), ORBIT_OWNER_FILE: path.join(tmp, 'owner'),
   })
   fs.writeFileSync(env.ORBIT_PROFILES, JSON.stringify({
+    openai: {token:'lineup-fixture', models:['gpt-6-luna']},
     flyingrtx: {token:'lineup-fixture', models:['volcengine_ark:hy4-flash']},
     openrouter: {token:'lineup-fixture', options:{'deepseek/deepseek-v3.2':{budget:1024}}, models:[
       'deepseek/deepseek-v4.1-flash-1214', 'openai/gpt-6-luna', 'google/gemini-3.5-flash-lite',
@@ -342,6 +384,7 @@ async function run() {
     if (env.ORBIT_PACK === '1') await page.waitForSelector('script[src^="/_assets/"]', {state:'attached'})
     await require('./owner.cjs')(page, env.ORBIT_OWNER_FILE)
     await checkCast(page)
+    await checkStandin(page)
     for (const game of ['tetris', 'tank', 'mafia', 'junqi']) {
       await page.setViewportSize({width:1440, height:900})
       await check(page, game)

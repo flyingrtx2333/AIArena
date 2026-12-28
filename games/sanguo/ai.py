@@ -3,6 +3,7 @@
 import json
 import time
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.models.router_pricing import metering
 from games.sanguo import engine
@@ -99,7 +100,7 @@ def decide_turn(state, config, publish=None, on_done=None):
     row = dict(model=model, failed="", response="", forced=len(menu) == 1)
     if model != "local" and not row["forced"]:
         try:
-            platform, name = model.split("|", 1)
+            platform, name = route_key(model).split("|", 1)
             opts = connections.game_settings(platform, name)
             reply, usage = connections.chat(
                 platform, connections.token_for(platform, ""), name, "", opts["budget"], opts,

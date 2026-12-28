@@ -533,7 +533,7 @@ function latestCallFor(seat) {
     if (row.seat !== seat) continue
     if (row.turn <= viewTurn) return row
     if (followLive && !statusData.running && !statusData.busy && row.turn === viewTurn + 1 &&
-      row.model === currentMatch()?.config.models[seat]) return row
+      (row.cast_model || row.model) === currentMatch()?.config.models[seat]) return row
   }
   return null
 }

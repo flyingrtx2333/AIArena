@@ -29,7 +29,7 @@ export function identity(seat, model, label = '') {
   if (!model) return skins[seat]
   if (model === 'local') return defaults[seat]
   const route = model.split('|').at(-1)
-  const brand = portraitFor(route.split(':').at(-1), route) || (label && portraitFor(label))
+  const brand = portraitFor(model, route.split(':').at(-1)) || (label && portraitFor(label))
   if (brand) return brand
   const text = route + ' ' + label
   if (/深度求索/.test(text)) return 'deepseek'

@@ -6,6 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import NamedTuple
 
+from aiarena.models.model_names import route_key
 from aiarena.cast import expressions
 from aiarena.models import connections
 from aiarena.models.model_names import portrait_models, roster, speaker_text
@@ -374,7 +375,7 @@ def _decide_seat(
 
     if not isinstance(model_key, str) or "|" not in model_key:
         return record(error="席位未配置有效模型")
-    platform, model = model_key.split("|", 1)
+    platform, model = route_key(model_key).split("|", 1)
     if not platform or not model:
         return record(error="席位未配置有效模型")
     scan = radar.observe(state, seat) if arcade else None

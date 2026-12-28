@@ -5,7 +5,7 @@ from functools import cached_property
 
 from aiarena.lobby import pages as arena_pages
 from aiarena.media import gallery
-from aiarena.models import connections
+from aiarena.models import connections, model_names
 from aiarena.models.catalog import MODELS
 from aiarena.registry import CATALOG, REGISTRY, ROOM_GAMES
 from aiarena.rooms import service as rooms
@@ -103,7 +103,7 @@ def get(request, role, name):
             dict(
                 live=request.app.lobby_summary(overview=True),
                 spectator=False,
-                modelCount=sum("|" in key for key in MODELS.copy()),
+                modelCount=sum("|" in key and not model_names.stand_in(key) for key in MODELS.copy()),
                 mailReady=bool(request.server.players.mail.config),
             ),
             compress=True,

@@ -5,6 +5,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.cast import expressions
 from aiarena.models.router_pricing import metering
@@ -323,7 +324,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
     previous = previous or {}
     recent = banter.history(state, previous)
     speaker, cue = banter.opportunity(state, models, previous, recent)
-    platform, model = model_key.split("|", 1)
+    platform, model = route_key(model_key).split("|", 1)
     direction = ""
     if speaker == seat:
         speak = speaker_text(portrait_models(state["seats"], models), numbered=False)

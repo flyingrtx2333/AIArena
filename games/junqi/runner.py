@@ -39,7 +39,7 @@ class JunqiManager(ArcadeManager):
                 continue
             last = self.db.execute(
                 "SELECT failed,response FROM calls WHERE match_id=? AND turn=0 "
-                "AND seat=? AND model=? ORDER BY seq DESC LIMIT 1",
+                "AND seat=? AND COALESCE(cast_model,model)=? ORDER BY seq DESC LIMIT 1",
                 (match["id"], seat, row["model"]),
             ).fetchone()
             if last and last[0] == "ValueError · 布阵未完成" and last[1]:
@@ -387,7 +387,7 @@ class JunqiManager(ArcadeManager):
             # A seat may change models while paused. Resolve references at the
             # recorded turn, including when the client requests incremental rows.
             history = self.db.execute(
-                "SELECT seq,seat,model FROM calls WHERE match_id=? ORDER BY seq", (mid,)
+                "SELECT seq,seat,COALESCE(cast_model,model) FROM calls WHERE match_id=? ORDER BY seq", (mid,)
             ).fetchall()
         for _, seat, model in reversed(history):
             models[seat] = model

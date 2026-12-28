@@ -3,7 +3,8 @@
 import json
 import re
 
-from aiarena.models import connections
+from aiarena.models.model_names import route_key
+from aiarena.models import connections, catalog
 
 STYLES = ("nova", "rush", "fang", "veil", "arc", "frost")
 TACTICS = ("balanced", "press", "zone", "counter")
@@ -17,7 +18,10 @@ PROMPT = (
 
 def advise(request, *, chat=None):
     key = request["model"]
-    if not isinstance(key, str) or key not in connections.labels():
+    if not isinstance(key, str) or (key != route_key(key) and key not in catalog.MODELS):
+        raise ValueError("请在模型中心启用所选模型")
+    key = route_key(key)
+    if key not in connections.labels():
         raise ValueError("请在模型中心启用所选模型")
     platform, model = key.split("|", 1)
     info = {}

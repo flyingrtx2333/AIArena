@@ -4,6 +4,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from itertools import pairwise
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.models.router_pricing import metering
 from games.bubble import engine as game
@@ -101,7 +102,7 @@ def decide(state, seat, model, publish=None):
         # A provider cannot change the result. Don't fabricate a response or usage.
         row.update(forced=True, response="", thought="唯一候选 · " + options[best].goal)
     elif model != "local":
-        platform, name = model.split("|", 1)
+        platform, name = route_key(model).split("|", 1)
         usage = {}
         try:
             opts = connections.game_settings(platform, name)

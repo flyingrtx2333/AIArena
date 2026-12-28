@@ -1,3 +1,4 @@
+import { routeKey } from './model-names.js'
 const labels = {
   off: '关', auto: '自动', on: '开启', minimal: '最低', low: '低',
   medium: '中', high: '高', xhigh: '极高', max: '最高',
@@ -14,7 +15,7 @@ export function reasoningNote(profile, model, mode, effort) {
 }
 
 export function thinkingLabel(key, profiles, recorded) {
-  const [vendor, model] = key.split('|')
+  const [vendor, model] = routeKey(key).split('|')
   const profile = profiles?.[vendor]
   const cfg = profile?.options?.[model]
   const level = recorded || profile?.reasoning?.[model] || (cfg?.mode === 'on' ? cfg.effort : cfg?.mode)
@@ -23,7 +24,7 @@ export function thinkingLabel(key, profiles, recorded) {
 
 export function thinkingBadge(key, profiles, tokens) {
   const label = thinkingLabel(key, profiles)
-  const [vendor, model] = key.split('|')
+  const [vendor, model] = routeKey(key).split('|')
   const cfg = profiles?.[vendor]?.options?.[model]
   const measured = Number.isFinite(tokens) && tokens >= 0
   const active = tokens > 0 || (label && label !== labels.off)

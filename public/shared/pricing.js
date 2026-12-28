@@ -1,3 +1,4 @@
+import { routeKey } from './model-names.js'
 import routerSeed from './openrouter-rates.json' with { type: 'json' }
 
 // Standard online text inference only. Never price a model by its display name.
@@ -107,6 +108,7 @@ function routerRate(model, time, input, quote) {
 }
 
 export function rateFor(key, time, input, quote) {
+  key = routeKey(key)
   if (typeof key === 'string' && key.startsWith('openrouter|')) {
     return routerRate(key.slice(11), time, input, quote)
   }
@@ -172,7 +174,7 @@ export function charge(call) {
   const input = call.input_tokens ?? call.input
   const output = call.output_tokens ?? call.output
   const cached = call.cached_tokens ?? call.cached
-  const router = call.model?.startsWith('openrouter|')
+  const router = routeKey(call.model)?.startsWith('openrouter|')
   const billing = router ? call.billing : null
   const stamp = call.created ?? call.stamp
   const rate = rateFor(call.model, stamp, input, billing?.quote)

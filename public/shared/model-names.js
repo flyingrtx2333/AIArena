@@ -4,7 +4,20 @@ export const localCast = cast.portraits
 export const characters = cast.characters
 const actors = new Map(Object.entries(characters).flatMap(([key, row]) => row.families.map(name => [name, key])))
 
+// Only the provider segment can carry the actor. Model IDs may contain @.
+export function standIn(key) {
+  if (typeof key !== 'string' || !key.includes('|')) return ''
+  const actor = key.slice(0, key.indexOf('|')).split('@')
+  return actor[1] && Object.hasOwn(characters, actor[0]) ? actor[0] : ''
+}
+
+export function routeKey(key) {
+  return standIn(key) ? key.slice(key.indexOf('@') + 1) : key
+}
+
 export function character(key) {
+  const assigned = standIn(key)
+  if (assigned) return assigned
   const slug = (key || '').split('|').pop().trim().toLowerCase()
   return Object.hasOwn(characters, slug) ? slug : actors.get(family(slug)) || ''
 }
@@ -20,7 +33,7 @@ function modelId(key) {
 }
 
 export function family(key) {
-  const id = modelId(key)
+  const id = modelId(standIn(key) || key)
   return families.find(([, re]) => re.test(id))?.[0] || id.match(/^[a-zA-Z\u4e00-\u9fff]{2,12}/)?.[0].toLowerCase() || '玩家'
 }
 
@@ -70,7 +83,7 @@ export function speakerText(models, { numbered = true, preserve, human } = {}) {
   const ids = new Map()
   for (const seat of Object.keys(names)) {
     const key = models[seat]
-    if (!key || key === 'local') continue
+    if (!key || key === 'local' || standIn(key)) continue
     const id = modelId(key).toLowerCase()
     if (!ids.has(id)) ids.set(id, names[seat])
   }
@@ -93,7 +106,7 @@ export function portraitDialogue(match, calls, turn) {
   // A paused game can change models. Read the actual lineup for historical quotes.
   if (calls && turn < match?.latest) {
     for (const row of calls) {
-      if (row.turn === turn && row.model) models[row.seat] = row.model
+      if (row.turn === turn && row.model) models[row.seat] = row.cast_model || row.model
     }
   }
   const seats = match?.config?.seats || Object.keys(models)

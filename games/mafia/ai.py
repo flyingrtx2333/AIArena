@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
+from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from aiarena.cast import expressions
 from aiarena.models import prompt_guard
@@ -1006,6 +1007,8 @@ def _compact_action(phase):
 
 def _prefer_direct(state, seat, model_key, phase, effort):
     """Choose the automatic reasoning mode without changing any game decisions."""
+    assignment = model_key
+    model_key = route_key(assignment)
     if dialogue.enabled(state, "light"):
         if phase == "listen" and model_key.startswith("flyingrtx|workbuddy_4080:"):
             return True
@@ -1027,7 +1030,7 @@ def _prefer_direct(state, seat, model_key, phase, effort):
     # These simultaneous actions are keyed by seat. Only the specific
     # timed-out action is retried directly, never a later turn or teammate.
     if phase in ("day_vote", "whisper", "night") and model_key.startswith("flyingrtx|workbuddy_4080:"):
-        ticket = recovery.record(state, seat, (seat, phase, {}), model_key)
+        ticket = recovery.record(state, seat, (seat, phase, {}), assignment)
         return ticket.get("cause") in ("timeout", "limit")
     if phase != "listen":
         return False
@@ -1035,7 +1038,7 @@ def _prefer_direct(state, seat, model_key, phase, effort):
     # keep provider defaults until a previous request has shown a timing issue.
     if effort in ("minimal", "low", "medium"):
         return True
-    return state.get("_agency", {}).get("direct_listeners", {}).get(seat) == model_key
+    return state.get("_agency", {}).get("direct_listeners", {}).get(seat) == assignment
 
 
 def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=None,
@@ -1079,7 +1082,8 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         extra = extra or {}
         if phase == "day_speech" and "floor" not in extra:
             extra = dict(extra, floor="base")
-    provider, model_id = model_key.split("|", 1)
+    actual = route_key(model_key)
+    provider, model_id = actual.split("|", 1)
     structured = autonomous and phase != "debrief" and dialogue.optimized(state)
     use_tools = structured and provider in ("openai", "gemini", "openrouter", "flyingrtx")
     latest = ""
@@ -1125,7 +1129,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             effort = connections.reasoning_level(provider, model_id, opts)
             # Luna rejects a forced function alongside low effort. Respect a
             # manual reasoning setting by using the JSON path in that case.
-            luna = use_tools and model_key == "openai|gpt-6-luna"
+            luna = use_tools and actual == "openai|gpt-6-luna"
             if opts["mode"] == "auto" and (luna or _prefer_direct(state, seat, model_key, phase, effort)):
                 fast = dict(opts, mode="off")
                 if connections.reasoning_level(provider, model_id, fast) == "off":
