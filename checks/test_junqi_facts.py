@@ -1,6 +1,7 @@
 """One static rule prefix, a bounded seat view and one uncensored choice."""
 
 import json
+import re
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
@@ -108,6 +109,67 @@ class Facts(unittest.TestCase):
         data = json.loads(request["messages"][1]["content"])
         self.assertEqual(data["距无交战和棋"], 0)
         self.assertNotIn("战报", data)
+
+    def test_capture_names_the_defender_and_elimination_overrides_reveal(self):
+        state = scenario({51: "C团长"})
+        state.update(active="C", turn=138, _campaign={"B": {"reveal": 41}})
+        state["players"]["B"]["revealed"] = True
+        state["players"]["A"]["revealed"] = True
+        state, _ = g.step(state, {"C": [51, 56]})
+        for legacy in (False, True):
+            if legacy:
+                del state["_journal"]
+            _, request = self.request(state)
+            data = json.loads(request["messages"][1]["content"])
+            self.assertEqual(data["四军"]["西"], "已出局(第139步)")
+            self.assertEqual(data["四军"]["南"], "余3子，已亮旗")
+            self.assertEqual(data["四军"]["东"], "余3子")
+            self.assertEqual(data["战报"], [[139, "北", 52, 57, "夺西军旗"]])
+        self.assertNotIn("四军为[", facts.SYSTEM)
+        self.assertIn("炸弹碰雷同灭", facts.SYSTEM)
+        self.assertEqual(g.duel("炸弹", "地雷"), 0)
+
+    def test_flag_routes_use_legal_turns_not_track_segments_or_hidden_ranks(self):
+        state = scenario(
+            {
+                60: "",
+                70: "C师长",
+                78: "C工兵",
+                79: "C连长",
+                111: "D旅长",
+                115: "D营长",
+                117: "D排长",
+                119: "D地雷",
+                122: "C炸弹",
+            }
+        )
+        state["active"] = "C"
+        pos = Board(memory.project(state, "C", GLM))
+        before = pos.board.copy()
+        menu = pos.menu()
+        data = json.loads(facts.factual_messages(pos, menu)[1]["content"])
+        self.assertEqual(pos.board, before)
+        self.assertEqual(data["敌旗候选格的相邻格"]["119"], [114, 118, 120])
+        routes = data["攻旗路线"]
+        for rank, src in (("师", 71), ("炸", 123)):
+            n = number(pos, src, 115)
+            self.assertIn(f"{rank}{src}→115→114→119(首步编号{n})", routes)
+        for line in routes:
+            *cells, n = map(int, re.findall(r"\d+", line))
+            self.assertLessEqual(len(cells) - 1, facts.ROUTE_LIMIT)
+            self.assertEqual(n, number(pos, *cells[:2]))
+            self.assertIn(cells[-1], data["敌旗可能格"])
+            self.assertNotEqual(cells[-1], 117)  # All three entrances occupied.
+            board = before.copy()
+            path = [i - 1 for i in cells]
+            for src, dst in zip(path, path[1:]):
+                self.assertIn(dst, g.destinations(board, src))
+                if dst != path[-1]:
+                    self.assertFalse(board[dst])
+                board[src], board[dst] = "", board[src]
+        state["board"][116], state["board"][118] = "D营长", "D旗"
+        other = Board(memory.project(state, "C", GLM))
+        self.assertEqual(facts.flag_routes(other, other.menu()), routes)
 
     def test_static_topology_matches_referee(self):
         for key in ("rails", "curves"):
