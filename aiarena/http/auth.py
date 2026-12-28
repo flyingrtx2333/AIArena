@@ -21,6 +21,7 @@ def authorize(request, control, session):
             return False
     elif request.path in (
         *PRACTICE_POST,
+        "/api/games/junqi/formations",
         "/api/rooms",
         "/api/films/play",
         "/api/films/discussion",

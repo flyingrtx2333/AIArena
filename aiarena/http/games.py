@@ -192,6 +192,15 @@ def get(request, role, game, action, url):
 
 
 def post(request, control, body):
+    if request.path == "/api/games/junqi/formations":
+        access = request.server.access
+        store = request.server.players
+        owner = access.role(request) == "owner"
+        with store.lock:
+            member = None if owner else store.profile(access, request)
+            actor = "owner" if owner else member["id"] if member else None
+            data = REGISTRY["junqi"].module("saved_formations").handle(store, actor, body)
+        return request.send(data, cache="private, no-store")
     if request.path in PRACTICE_POST:
         spec = PRACTICE_POST[request.path]
         return request.send(spec.module("practice").play(body), compress=spec.key == "mystery")

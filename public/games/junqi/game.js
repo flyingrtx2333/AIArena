@@ -1,6 +1,7 @@
 import { voice } from '../../shared/voice.js'
 import { confirmAction, confirmReset } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
+import { formationLibrary } from './formation-library.js'
 import { createChat, messageKey } from './chat.js'
 import { createTable, orient, waitingBoard } from './room.js'
 import { avatarStyle } from '/shared/avatars.js'
@@ -66,7 +67,6 @@ let following = true,
   busy = false
 const frameTimer = createReplayTimer()
 const cacheKey = 'junqi.session'
-const formationKey = 'junqi.formation'
 function notice(text) {
   clearTimeout(noticeTimer)
   $('notice').textContent = text
@@ -433,6 +433,7 @@ function render(speak = false) {
     rail.render(topic ? opening : st, status, current, following && !topic, replayOpening ? null : opening)
   $('playback').hidden = human
   $('setup').hidden = $('formation').hidden = !setup
+  if (!setup) $('formation-library').close()
   $('dispatch').hidden = setup || (!human && (panel !== 'moves' || !!topic))
   $('fast').textContent = speed + '×'
   $('play').hidden = !human || setup
@@ -786,26 +787,21 @@ $('shuffle').onclick = () =>
     render()
     notice(title)
   })
-$('save').onclick = () =>
-  guard(() => {
-    localStorage.setItem(formationKey, JSON.stringify(pieces()))
-    notice('阵型已保存到本机')
-  })
-$('restore').onclick = () =>
-  guard(() => {
-    const saved = JSON.parse(localStorage.getItem(formationKey) || 'null')
-    if (
-      !Array.isArray(saved) ||
-      saved.length !== 25 ||
-      saved.slice().sort().join() !== pieces().sort().join() ||
-      saved.some((p, j) => valid(map.slots[j], me + p))
-    )
-      return notice('本机暂无可用阵型')
+const formations = formationLibrary({
+  api, notice, pieces,
+  valid: (saved) => Array.isArray(saved) && saved.length === 25 &&
+    saved.every((rank, j) => typeof rank === 'string' && !valid(map.slots[j], me + rank)) &&
+    saved.slice().sort().join() === pieces().sort().join(),
+  apply(saved) {
+    if (!setup) throw Error('布阵已结束')
     map.slots.forEach((i, j) => (st.board[i] = me + saved[j]))
     sound.cue('place', 0.75)
     selected = null
     render()
-  })
+  },
+})
+$('save').onclick = () => formations(true)
+$('restore').onclick = () => formations(false)
 function trace(event) {
   if (!event) return
   selected = null

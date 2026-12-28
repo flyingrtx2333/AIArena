@@ -235,6 +235,18 @@
         <button id="latest" title="跳至最新一步">最新</button>
       </div>
     </footer>
+    <dialog id="formation-library" aria-labelledby="formation-title">
+      <div class="line">
+        <h2 id="formation-title"></h2><span id="formation-scope"></span>
+        <button type="button" id="formation-close" aria-label="关闭">×</button>
+      </div>
+      <form id="formation-new">
+        <input id="formation-name" maxlength="24" required placeholder="阵型名称" aria-label="阵型名称" autocomplete="off">
+        <button type="submit">保存</button>
+      </form>
+      <p id="formation-info" role="status"></p>
+      <div id="formation-list"></div>
+    </dialog>
     <dialog id="room-error"><p></p><a href="/games/junqi">返回观战</a></dialog>
     <dialog id="notes" aria-labelledby="notes-title">
       <div class="line">

@@ -3841,3 +3841,50 @@ header {
 @media(max-width:400px) {
   header:has(#room-reset:not([hidden])) .seal {display:none;}
 }
+
+#formation-library {
+  width: min(92vw, 428px);
+  padding: 18px;
+  background: linear-gradient(145deg, #213f86, #101f51 74%);
+  border: 1px solid #92b1f580;
+  color: white;
+  box-shadow: 0 20px 70px #030d3080;
+}
+#formation-library h2 { margin: 0; color: white; font-size: 19px; }
+#formation-scope { color: #c4d7ff; font-size: 13px; }
+#formation-library button {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: #ffffff14;
+}
+#formation-library button:hover { background: #ffffff28; }
+#formation-library #formation-close { color: white; margin-left: auto; font-size: 22px; }
+#formation-new:not([hidden]), #formation-list div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+#formation-new { margin-top: 14px; }
+#formation-name, #formation-list span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#formation-name {
+  background: #091c49;
+  color: white;
+  border: 1px solid #7498ec;
+  border-radius: 10px;
+  font: inherit;
+  padding: 10px;
+}
+#formation-name::placeholder { color: #b4c8ee; }
+#formation-new button { background: linear-gradient(#ffe8ad, #ffca65); color: #502f0f; min-height: 42px; }
+#formation-info { margin: 12px 0; color: #ffe197; }
+#formation-info:empty { display: none; }
+#formation-list { max-height: 48svh; overflow: auto; margin-top: 10px; }
+#formation-list div { padding: 9px 0; border-top: 1px solid #ffffff26; font-size: 15px; }
+#formation-list button { color: #ffda80; }
+#formation-list .remove { color: #ffbec5; background: transparent; padding: 0 4px; }
+#formation-list summary { cursor: pointer; color: #c4d7ff; padding-block: 10px; }

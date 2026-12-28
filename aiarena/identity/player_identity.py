@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS player_library (
  position INTEGER NOT NULL DEFAULT 0, watched_at INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(player,item)
 );
+CREATE TABLE IF NOT EXISTS junqi_formations (
+ player TEXT NOT NULL, name TEXT NOT NULL, pieces TEXT NOT NULL, revision TEXT NOT NULL,
+ PRIMARY KEY(player,name)
+);
+CREATE TRIGGER IF NOT EXISTS junqi_cleanup AFTER DELETE ON players BEGIN
+ DELETE FROM junqi_formations WHERE player=OLD.id;
+END;
 CREATE TABLE IF NOT EXISTS player_clears (
  player TEXT PRIMARY KEY, cleared INTEGER NOT NULL
 );
