@@ -160,13 +160,33 @@ function tile({ key, name, models, primary, standin, binding }) {
 function standinPicker({ key, binding, standin, options }) {
   if (!key) return ''
   const caption = m => esc(m.label + ' · ' + m.id)
+  const groups = new Map()
+  for (const m of options) {
+    if (!groups.has(m.provider)) groups.set(m.provider, [])
+    groups.get(m.provider).push(m)
+  }
+  const none = english ? 'None' : '不使用代演'
+  const offline = (english ? 'Disabled' : '已停用') + ' · ' + esc(binding)
   return `<div class="mc-standin">
-    <label for="mc-standin">${english ? 'Stand-in' : '代演模型'}</label>
-    <select id="mc-standin" data-actor-key="${key}" translate="no">
-      <option value="">${english ? 'None' : '不使用代演'}</option>
-      ${binding && !standin ? `<option selected disabled value="${esc(binding)}">${english ? 'Disabled' : '已停用'} · ${esc(binding)}</option>` : ''}
-      ${options.map(m => `<option value="${esc(m.full)}" ${m === standin ? 'selected' : ''}>${caption(m)}</option>`).join('')}
-    </select>
+    <label for="mc-standin">${english ? 'Stand-in' : '代演'}</label>
+    <div class="mc-picker">
+      <div aria-hidden="true" translate="no">${standin ? `
+        <span class="mc-source">${providerIconSvg(standin.provider)}${esc(standin.label)}
+          ${standin.name ? `<span>${providerIconSvg(standin.logo)}${esc(standin.name)}</span>` : ''}
+        </span>
+        <code>${esc(standin.model)}</code>` : binding ? `<code class="mc-offline">${offline}</code>` : none}
+      </div>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <path d="m4 6 4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <select id="mc-standin" data-actor-key="${key}" translate="no">
+        <option value="">${none}</option>
+        ${binding && !standin ? `<option selected disabled value="${esc(binding)}">${offline}</option>` : ''}
+        ${[...groups.values()].map(group => `<optgroup label="${esc(group[0].label)}">
+          ${group.map(m => `<option value="${esc(m.full)}" ${m === standin ? 'selected' : ''}>${esc(m.id)}</option>`).join('')}
+        </optgroup>`).join('')}
+      </select>
+    </div>
     ${standin ? `<div class="mc-rate">
       <small data-model-price="${esc(binding)}"></small><output></output>
       <button data-test-model="${esc(binding)}" aria-label="${english ? 'Test' : '测试'} ${caption(standin)}">测试</button>
@@ -457,7 +477,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
       const current = detail.querySelector('#mc-standin')
       if (current?.dataset.actorKey === actor) {
         current.value = before
-        current.parentElement.querySelector('[role=alert]').textContent = err.message || '保存失败，请重试'
+        current.closest('.mc-standin').querySelector('[role=alert]').textContent = err.message || '保存失败，请重试'
       }
     } finally {
       saving = null
