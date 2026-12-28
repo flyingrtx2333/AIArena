@@ -44,7 +44,7 @@ export function createSeatLens(stage,aside,focus) {
   const layer = document.createElement('div')
   layer.className = 'lens-scene'
   layer.setAttribute('aria-hidden','true')
-  let view, current, openTimer, closeTimer, touch, pinned, lastBody, lastScene, selected
+  let view, current, lastBody, lastScene, selected
   const nodes = () => stage.querySelectorAll('.seat-node,[data-lens-seat]')
   let previous
   function animateTable({id,state,rows}) {
@@ -75,11 +75,8 @@ export function createSeatLens(stage,aside,focus) {
     })
   }
   function close() {
-    clearTimeout(openTimer)
-    clearTimeout(closeTimer)
     if (!current) return
     current = lastBody = lastScene = selected = null
-    pinned = false
     panel.hidden = true
     body.replaceChildren()
     layer.remove()
@@ -87,15 +84,10 @@ export function createSeatLens(stage,aside,focus) {
     stage.style.removeProperty('--lens')
     for (const node of nodes()) delete node.dataset.lens
   }
-  function show(seat,lock=false,refresh=false) {
-    if (!refresh) {
-      clearTimeout(openTimer)
-      clearTimeout(closeTimer)
-    }
+  function show(seat) {
     if (!view?.state.players[seat] || !stage.querySelector('.seat-node,[data-lens-seat]')) return
     const changed = current !== seat
     current = seat
-    pinned = lock
     const p = perspective(view,seat)
     const tone = colors[p.role] || '#f3ce93'
     stage.dataset.inspect = seat
@@ -144,46 +136,17 @@ export function createSeatLens(stage,aside,focus) {
     if (!li || li.getAttribute('aria-current') === 'true') return
     pointTo(selected.notes[li.dataset.note].link)
   }
-  body.addEventListener('pointerover',review)
   body.addEventListener('click',review)
   body.addEventListener('focusin',review)
-  function preview(e) {
-    const node = seatOf(e.target)
-    if (!node || !view || node.hasAttribute('data-replace') || e.pointerType === 'touch' || pinned || (e.type === 'focusin' && !node.matches(':focus-visible'))) return
-    if (node.contains(e.relatedTarget)) return
-    clearTimeout(closeTimer)
-    clearTimeout(openTimer)
-    openTimer = setTimeout(()=>{ if (node.isConnected) show(idOf(node)) },current ? 90 : 230)
-  }
-  function leave(e) {
-    if (pinned || seatOf(e.target)?.contains(e.relatedTarget)) return
-    clearTimeout(openTimer)
-    if (panel.contains(e.relatedTarget)) return
-    clearTimeout(closeTimer)
-    closeTimer = setTimeout(close,350)
-  }
-  stage.addEventListener('pointerover',preview)
-  stage.addEventListener('pointerout',leave)
-  stage.addEventListener('focusin',preview)
-  stage.addEventListener('focusout',leave)
-  stage.addEventListener('pointerdown',e=>{ touch = e.pointerType === 'touch' })
   stage.addEventListener('click',e=>{
     const node = seatOf(e.target)
     if (!node || !view) return
     if (node.hasAttribute('data-replace')) { close(); return }
-    if (focus && !view.me && !touch) { close(); return }
     e.stopPropagation()
     const seat = idOf(node)
-    if (pinned && seat === current) close()
-    else show(seat,true)
+    if (seat === current) close()
+    else show(seat)
   },true)
-  stage.addEventListener('wheel',e=>{
-    if (!current || !seatOf(e.target) || e.ctrlKey || e.metaKey) return
-    body.scrollTop += e.deltaY
-    e.preventDefault()
-  },{passive:false})
-  panel.addEventListener('pointerenter',()=>clearTimeout(closeTimer))
-  panel.addEventListener('pointerleave',leave)
   panel.querySelector('.lens-close').onclick = close
   if (focus) panel.querySelector('.lens-shot').onclick = () => { const seat = current; close(); focus(seat) }
   document.addEventListener('pointerdown',e=>{
@@ -200,7 +163,7 @@ export function createSeatLens(stage,aside,focus) {
       view = next
       if (focus) panel.querySelector('.lens-shot').hidden = !!next?.blockFocus
       if (next) animateTable(next)
-      if (current) show(current,pinned,true)
+      if (current) show(current)
     },
   }
 }

@@ -135,6 +135,8 @@ def issue(function, data):
             return "missing_speech"
         if len(data["speech"].strip()) > player.SPEECH_LIMIT:
             return "speech_length"
+        if function["name"] == "speak" and player.placeholder_speech(data["speech"].strip()):
+            return "placeholder_speech"
     for key in schema["required"]:
         if key not in data:
             return "missing_" + key
@@ -162,6 +164,7 @@ def correction(function, code):
         return (f"{cause}。speech上限{player.SPEECH_LIMIT}字。只留最想让对方听见的一句话，"
                 "用几十字说完。主动过麦才填pass=true并留空speech。")
     return {"tool_count": "一次只能提交一个行动。", "tool_name": "请使用本次指定的工具。",
+            "placeholder_speech": "不要照抄记录或提交占位语。请用自己的话发言，主动过麦则填pass=true并留空speech。",
             "ambiguous_speech": "不能同时发言和过麦。请只交speech或pass=true。",
             "limit": "上次输出被截断。", "json": "上次参数不是完整的JSON对象。",
             "empty": "上次没有收到行动。"}.get(code, "上次行动字段无效。")

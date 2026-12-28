@@ -70,7 +70,7 @@ function trace(v, positions) {
   const key = JSON.stringify([v.state.seats,v.action?.kind,ballots,pairs])
   if (svg.dataset.lines === key) return
   svg.dataset.lines = key
-  svg.innerHTML = relationMarkup(positions,pairs,ballots ? colors : null,!!v.action)
+  svg.innerHTML = relationMarkup(positions,pairs,ballots ? colors : null,!!v.action,!!v.speech)
 }
 
 function createOddsMeter(node) {
@@ -123,6 +123,30 @@ function createOddsMeter(node) {
     if (worker) worker.postMessage(key)
     else fallback()
   }
+}
+
+function showBubble(v, positions) {
+  const { speech, state, match } = v
+  const bubble = el('speech-bubble')
+  const seat = speech?.seat
+  bubble.hidden = !speech?.text || speech.secret || !positions[seat] || !!v.action ||
+    !!state.result || !['day_speech', 'day_vote'].includes(state.phase)
+  if (bubble.hidden) {
+    bubble.lastElementChild.textContent = ''
+    return
+  }
+  // Point inward from the same oval coordinates used by the portraits.
+  const { x, y } = positions[seat]
+  const vertical = y < 25 || y > 75
+  const other = speech.reply_to || speech.suspect
+  const dx = x - 50, dy = y - 50
+  bubble.dataset.side = vertical ? (dy < 0 ? 'top' : 'bottom') : dx < 0 ? 'left' : 'right'
+  bubble.style.left = (50 + dx * (other ? .09 : .13)) + '%'
+  bubble.style.top = (51 + dy * (other ? .04 : .08)) + '%'
+  bubble.style.setProperty('--tail', (50 + (vertical ? dx : dy) * 1.25) + '%')
+  bubble.firstElementChild.innerHTML = icon('speech') + esc(match.names[seat]) +
+    (other && match.names[other] ? ' <span>→ ' + esc(match.names[other]) + '</span>' : '')
+  bubble.lastElementChild.textContent = speech.text
 }
 
 function stage(v,feature) {
@@ -180,6 +204,7 @@ function stage(v,feature) {
   const playersKey = JSON.stringify(v.people || match.config.models)
   const portrait = (s,i) => v.people?.[s].art || portraitFor(match.config.models[s],seatName(v,s),i)
   const positions = Object.fromEntries(seats.map((s,i) => [s,pos(i,seats.length)]))
+  showBubble(v,positions)
   if (layout !== playersKey) {
     layout = playersKey
     table.dataset.size = seats.length

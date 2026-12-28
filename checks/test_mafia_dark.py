@@ -179,10 +179,12 @@ class DarkRules(unittest.TestCase):
         st = room.resolve(st, {victim:{"speech":""}})
         self.assertEqual(st["phase"], "direction")
         self.assertEqual(list(room.pending(st, {})), [chief])
+        self.assertEqual(room.view(st, me)["speech_order"], [])
         orders = []
         for direction in ("cw","ccw"):
             current = room.resolve(deepcopy(st), {chief:{"direction":direction}})
             order = ai.speech_order(current)
+            self.assertEqual(room.view(current, me)["speech_order"], order)
             self.assertEqual(order[-1], chief)
             self.assertNotIn(victim, order)
             orders.append(order[:-1])
@@ -280,10 +282,12 @@ class StandardWindows(unittest.TestCase):
 
     def test_withdraw_and_runoff_are_different_windows(self):
         st = self.campaign()
+        self.assertCountEqual(room.view(st, "B")["speech_order"], "ADF")
         self.assertEqual(forum.floor(st), forum.floor(deepcopy(st)))
         self.assertCountEqual(forum.floor(st)["base"], "ADF")
         st["_agency"]["floor"] = forum.floor(st)
         room.resolve(st, {"F": {"withdraw": True}})
+        self.assertCountEqual(room.view(st, "B")["speech_order"], "AD")
         self.assertNotIn("F", forum.floor(st)["base"])
         self.assertNotIn("F", e.voters(st))
         self.assertFalse(e.can_withdraw(st, "F"))
@@ -296,6 +300,24 @@ class StandardWindows(unittest.TestCase):
         st["phase"] = "day_vote"
         st, _ = e.step_day_vote(st, votes)
         self.assertEqual((st["phase"], st["sheriff"]), ("dawn", ""))
+
+    def test_public_queue_survives_pass_and_resets_at_runoff(self):
+        st = table()
+        self.assertEqual(forum.public_order(st), [])
+        st["phase"] = "day_speech"
+        order = ai.speech_order(st)
+        for i, seat in enumerate(order):
+            view = room.view(st, "A")
+            self.assertEqual(view["speaker"], seat)
+            self.assertEqual(view["speech_order"], order)
+            st = room.resolve(st, {seat: {"speech": "" if i else "先听一轮。"}})
+            if st["_agency"].get("hear"):
+                self.assertEqual(forum.public_order(st), order)
+                st = room.resolve(st, {s: {"request": False} for s in room.pending(st, {})})
+        self.assertEqual(st["phase"], "day_vote")
+        st, _ = e.step_day_vote(st, {"C": {"target": "A"}, "D": {"target": "B"}})
+        self.assertCountEqual(forum.public_order(st), "AB")
+        self.assertEqual(forum.public_order(st)[0], forum.next_speaker(st)[0])
 
     def test_retire_together_and_live_withdrawal(self):
         for retired, winner in (("AD", "F"), ("ADF", "")):

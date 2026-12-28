@@ -686,9 +686,11 @@ async function run() {
     if (process.env.ROOMS_JUNQI_ONLY) return
     await host.click('[data-game=tank]')
     assert.ok(await host.isVisible('#btn-rooms span'))
+    await host.route('**/api/voice?game=mafia', route => route.fulfill({ json: {enabled:true, online:true} }))
     await host.click('[data-game=mafia]')
     await host.click('#btn-launch')
     await host.waitForSelector('#btn-rooms')
+    await host.waitForSelector('footer #btn-voice')
     await widths(host, 'mafia', 'entry')
     const board = await host.locator('#council-table').elementHandle()
     const profile = await api(host, {
@@ -698,6 +700,8 @@ async function run() {
     const photo = '/api/avatars/' + (await profile.json()).avatar + '.png'
     await host.click('#btn-rooms')
     await host.waitForSelector('#room-panel [data-model=B]')
+    await host.waitForSelector('nav #btn-voice')
+    assert.equal(await host.locator('#btn-voice').count(), 1)
     const id = new URL(host.url()).searchParams.get('room')
     assert.ok(id)
     assert.equal(new URL(host.url()).pathname, '/games/mafia')
@@ -878,6 +882,8 @@ async function run() {
     await host.click('#my-notes header button')
     await host.reload()
     await host.click('.my-role button')
+    assert.equal(await host.textContent('[data-mark-seat=C]'), '疑')
+    assert.equal(await guest.textContent('[data-mark-seat=C]'), '?')
     assert.equal(await host.inputValue('#my-notes [data-player=C] input'), '留意今天的发言')
     assert.equal(await host.inputValue('#my-notes [data-player=C] select'), '可疑')
     await host.click('#my-notes header button')
@@ -899,22 +905,25 @@ async function run() {
         await p.waitForFunction(ticket => document.querySelector('#room-actions:not([inert]) #move')?.dataset.ticket === ticket, view.prompt.ticket)
         assert.equal(await p.innerText('.seat-node.mine #seat-turn'), '轮到你')
         const choice = Object.keys(view.prompt.choices)[0] || ''
-        const text = view.prompt.required ? '我先听听后面的发言，今天别急着跟票。' : ''
+        const text = view.state.phase === 'day_speech' && view.prompt.text ? '我先听听后面的发言，\n今天别急着跟票。' : ''
         if (text) {
-          await p.fill('#move input[name=text]', text)
+          await p.fill('#move [name=text]', text)
           if (!speech) {
             await p.reload()
-            await p.waitForSelector('#move input[name=text]')
-            assert.equal(await p.inputValue('#move input[name=text]'), text)
+            await p.waitForSelector('#move [name=text]')
+            assert.equal(await p.inputValue('#move [name=text]'), text)
             await p.click('#table-seats [data-seat=C]')
             await p.click('.lens-actions button:last-child')
-            assert.match(await p.inputValue('#move input[name=text]'), /@/)
+            assert.match(await p.inputValue('#move [name=text]'), /@/)
             await shot(p, 'speech')
           }
           speech = true
         }
         await noSeatCodes(p)
-        if (choice) {
+        const automatic = p.locator('#move input[type=hidden][name=choice]')
+        if (await automatic.count()) {
+          assert.equal(await automatic.inputValue(), choice)
+        } else if (choice) {
           await p.locator('#move label').first().click()
           if (view.state.phase === 'day_vote') await shot(p, 'vote-' + seat)
         }
@@ -945,11 +954,16 @@ async function run() {
     await noSeatCodes(guest)
     await shot(host, 'finished')
     console.log('mafia complete', actions)
+    // HTTP over LAN lacks randomUUID, unlike the localhost test origin.
+    await host.evaluate(() => Object.defineProperty(crypto, 'randomUUID', {value: undefined, configurable: true}))
     await host.click('#room-discuss')
     assert.ok(await host.isDisabled('#council-chat form button'))
     await host.selectOption('#council-chat select','C')
     await host.fill('#council-chat input', '第一天你投了谁？')
+    const question = host.waitForRequest(req => req.url() === base + '/api/rooms' && req.postDataJSON().action === 'discuss')
     await host.click('#council-chat form button')
+    assert.match((await question).postDataJSON().request_id, /^[a-zA-Z0-9_-]{8,64}$/)
+    await host.evaluate(() => { delete crypto.randomUUID })
     await host.waitForSelector('#council-chat li em:text("本地记录")')
     await guest.waitForSelector('#room-discuss.unread')
     await guest.click('#room-discuss')
@@ -1003,7 +1017,7 @@ async function run() {
     await guest.waitForSelector('#council-chat li:has-text("我也想复盘")')
     assert.equal(await guest.locator('#council-chat input').count(), 0)
     assert.equal(await guest.locator('#council-chat .chat-mention').count(), 0)
-    assert.equal(await guest.locator('#council-chat .portrait').count(), 4)
+    assert.equal(await guest.locator('#council-chat .chat-message > .portrait').count(), 4)
     await guest.goto(base)
     await host.goto(base + '/games/tycoon')
     await host.waitForSelector('#roll')

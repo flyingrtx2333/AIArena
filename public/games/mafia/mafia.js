@@ -339,11 +339,12 @@ function showRoom(next, panel) {
     $('room-role').replaceChildren()
   } else if (opening) {
     privateView = next
-    panel()
   }
   $('room-actions').inert = true
   playScene(steps,next.state,'live',commit)
   render()
+  // First-night controls need the same rendered seats as later turns.
+  if (opening) panel()
 }
 function catchUpSpeech() {
   const count = data.live_speeches?.length || 0

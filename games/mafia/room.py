@@ -721,6 +721,7 @@ def view(state, seat, *, replay=False):
         "winner_team": state["winner_team"],
         "finish_phase": state.get("finish_phase"),
         "speaker": current if not state.get("lost") else "",
+        "speech_order": state.get("speech_order", []) if replay else forum.public_order(state),
         "autonomous": bool(brain),
         "notebooks": player.archive(state),
         "log": [r for r in state["log"] if e.can_read(state, seat, r)],

@@ -212,6 +212,7 @@ class MafiaManager(Supervisor):
                 if entry.get("type") == "system" and entry.get("text", "").startswith("暗影议会开启"):
                     entry["text"] = entry["text"].replace("暗影议会", "狼人杀", 1)
             frame["state"].pop("pending_dawn", None)
+            frame["state"]["speech_order"] = forum.public_order(frame["state"])
             notebooks = player.archive(frame["state"])
             frame["state"].pop("_agency", None)
             frame["state"].pop("_cast", None)

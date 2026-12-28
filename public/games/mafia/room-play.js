@@ -3,7 +3,7 @@ import { localPath, t } from '/shared/locale.js'
 import { portrait } from '/shared/room-players.js'
 import { replayLink } from '/shared/replay.js'
 import { icon } from './icons.js'
-import { specialNames } from './lobby.js'
+import { defaultLineup, specialNames } from './lobby.js'
 
 const $ = id => document.getElementById(id)
 const store = (key, value) => {
@@ -34,10 +34,136 @@ function dialog(id, title, html, meta = '') {
   return el
 }
 
+function guesses(r) {
+  const deck = r.lineup || defaultLineup(Object.keys(r.seats).length)
+  return ['未判断','可信','可疑','狼人','村民',...deck.specials.map(s => specialNames[s])]
+}
+const markKey = r => prefix(r) + 'notes'
+const marks = r => store(markKey(r)) || {}
+
+function updateNote(r, seat, patch) {
+  const data = marks(r)
+  data[seat] = { ...data[seat], ...patch }
+  store(markKey(r), data)
+  const button = document.querySelector(`#table-seats [data-mark-seat="${seat}"]`)
+  if (button) paintMark(button, r, data[seat])
+}
+
+function paintMark(button, r, { guess = '未判断', note } = {}) {
+  const seat = button.dataset.markSeat
+  const label = r.seats[seat].name + ' · ' + t('身份猜测') + ' · ' + t(guess)
+  button.setAttribute('aria-label', label)
+  button.title = label
+  button.dataset.markValue = guess
+  button.toggleAttribute('data-written', !!note?.trim())
+  button.textContent = ({未判断:'?',可信:'信',可疑:'疑',女巫:'巫',村民:'民'})[guess] || guess[0]
+}
+
+let closeMark
+function quickNote(r, button) {
+  if (button.getAttribute('aria-expanded') === 'true') return closeMark()
+  closeMark?.()
+  const seat = button.dataset.markSeat
+  const { guess = '未判断', note = '' } = marks(r)[seat] || {}
+  const menu = document.createElement('section')
+  menu.id = 'quick-note'
+  menu.setAttribute('role','dialog')
+  menu.setAttribute('aria-labelledby','mark-name')
+  menu.setAttribute('popover','manual')
+  menu.innerHTML = `<header><b translate="no" id="mark-name">${esc(r.seats[seat].name)}</b>
+    <small>仅自己可见</small><button aria-label="关闭">×</button></header>
+    <div>${guesses(r).map(o => `<button data-mark="${o}" aria-pressed="${o === guess}">${o === '未判断' && o !== guess ? '清除标记' : o}</button>`).join('')}</div>
+    <input maxlength="160" aria-label="笔记" placeholder="记下发言或票型">`
+  const listeners = new AbortController()
+  const { signal } = listeners
+  function close() {
+    listeners.abort()
+    menu.remove()
+    button.setAttribute('aria-expanded','false')
+    closeMark = null
+  }
+  closeMark = close
+  function place() {
+    const box = button.getBoundingClientRect()
+    if (!box.width) return close()
+    const { offsetLeft:left, offsetTop:top, width, height } = window.visualViewport
+    const w = menu.offsetWidth, h = menu.offsetHeight
+    const x = box.left < left + width/2 ? box.right + 6 : box.left - w - 6
+    const y = box.top + (box.height - h)/2
+    const px = Math.max(left+6, Math.min(x, left+width-w-6))
+    let py = Math.max(top+6, Math.min(y, top+height-h-6))
+    // Keep the current line readable while noting what a speaker said.
+    const bubble = $('speech-bubble')?.getBoundingClientRect()
+    if (bubble?.width && px < bubble.right && px+w > bubble.left && py < bubble.bottom && py+h > bubble.top) {
+      const above = Math.min(bubble.top,box.top) - h - 6
+      const below = Math.max(bubble.bottom,box.bottom) + 6
+      if (above >= top+6 && (box.top < bubble.top || below+h > top+height-6)) py = above
+      else if (below+h <= top+height-6) py = below
+    }
+    menu.style.left = px+'px'
+    menu.style.top = py+'px'
+  }
+  const input = menu.querySelector('input')
+  input.value = note
+  input.oninput = () => updateNote(r, seat, { note:input.value })
+  menu.onclick = e => {
+    const item = e.target.closest('button')
+    if (!item) return
+    if (item.dataset.mark) updateNote(r, seat, { guess:item.dataset.mark })
+    close()
+    button.focus({preventScroll:true})
+  }
+  menu.onkeydown = e => {
+    e.stopPropagation()
+    if (e.key === 'Escape' || (e.key === 'Enter' && e.target === input && !e.isComposing)) {
+      e.preventDefault()
+      close()
+      button.focus({preventScroll:true})
+    }
+  }
+  document.addEventListener('pointerdown', e => {
+    if (!menu.contains(e.target) && !button.contains(e.target)) close()
+  }, {signal, capture:true})
+  menu.onfocusout = e => { if (e.relatedTarget && e.relatedTarget !== button && !menu.contains(e.relatedTarget)) close() }
+  window.visualViewport.addEventListener('resize',place,{signal})
+  window.visualViewport.addEventListener('scroll',place,{signal})
+  button.setAttribute('aria-expanded','true')
+  document.body.append(menu)
+  menu.showPopover?.()
+  place()
+  menu.querySelector('[aria-pressed=true]').focus({preventScroll:true})
+}
+
+// Separate buttons keep marking independent of seat inspection and model repair.
+function seatMarks(r) {
+  const table = $('table-seats')
+  const layer = $('private-marks')
+  if (r?.state && !r.state.result && layer?.dataset.key === markKey(r)) return
+  closeMark?.()
+  layer?.remove()
+  if (!table || !r?.state || r.state.result) return
+  const group = document.createElement('div')
+  group.id = 'private-marks'
+  group.dataset.key = markKey(r)
+  const data = marks(r)
+  for (const node of table.querySelectorAll('.seat-node:not(.mine)')) {
+    const seat = node.dataset.seat
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.markSeat = seat
+    button.setAttribute('aria-haspopup','dialog')
+    button.setAttribute('aria-expanded','false')
+    for (const axis of ['--x','--y']) button.style.setProperty(axis,node.style.getPropertyValue(axis))
+    paintMark(button, r, data[seat])
+    button.onclick = () => quickNote(r, button)
+    group.append(button)
+  }
+  table.append(group)
+}
+
 function notes(r, seat) {
-  const key = prefix(r) + 'notes'
-  const data = store(key) || {}
-  const options = ['未判断','可信','可疑','狼人','村民',...r.lineup.specials.map(s => specialNames[s])]
+  const data = marks(r)
+  const options = guesses(r)
   const panel = dialog('my-notes', '我的笔记', `<div class="notes-list">${others(r).map(s => {
     const p = r.seats[s]
     return `<label data-player="${s}">${portrait(p)}<b translate="no">${esc(p.name)}</b>
@@ -48,8 +174,7 @@ function notes(r, seat) {
   panel.oninput = event => {
     const row = event.target.closest('[data-player]')
     if (!row) return
-    data[row.dataset.player] = { guess: row.querySelector('select').value, note: row.querySelector('input').value }
-    store(key, data)
+    updateNote(r, row.dataset.player, { guess: row.querySelector('select').value, note: row.querySelector('input').value })
   }
   if (seat) panel.querySelector('[data-player="'+seat+'"] input')?.focus()
 }
@@ -107,11 +232,13 @@ function discuss(r, room, target = '') {
   const budget = panel.querySelector('.chat-budget')
   const names = Object.fromEntries(Object.entries(r.seats).map(([s,p]) => [s,p.name]))
   const draft = prefix(r) + 'discussion'
-  const save = () => store(draft, { to: to.value, text: text.value })
+  const save = () => store(draft, { to: to.value, text: text.value,
+    requestId: requestKey === to.value + '\n' + text.value ? requestId : '' })
   const saved = store(draft)
   to.value = target || saved?.to || ''
   text.value = saved?.text || ''
-  let timer, seq = 0, pending = [], error = '', fetchError = '', messages, sending = false, requestId = '', requestKey = ''
+  let timer, seq = 0, pending = [], error = '', fetchError = '', messages, sending = false
+  let requestId = saved?.requestId || '', requestKey = requestId ? saved.to + '\n' + saved.text : ''
   let follow = true, width, height
   list.onscroll = () => {
     // Resizing or wrapping text can move the scroll offset before the observer runs.
@@ -145,7 +272,7 @@ function discuss(r, room, target = '') {
   })
   function paint() {
     const p = r.seats[to.value]
-    button.textContent = t(!p || p.human ? '发送' : p.model === 'local' ? '查记录' : '提问')
+    button.textContent = sending ? t('发送中…') : t(!p || p.human ? '发送' : p.model === 'local' ? '查记录' : '提问')
     button.disabled = sending || pending.length > 0 || !text.value.trim()
     panel.classList.toggle('chat-waiting', pending.length > 0)
     let status = error || fetchError
@@ -181,16 +308,20 @@ function discuss(r, room, target = '') {
     clearTimeout(timer)
     const n = ++seq
     const value = text.value, selected = to.value
-    if (post) {
-      const key = selected + '\n' + value
-      if (key !== requestKey || !requestId) {
-        requestKey = key
-        requestId = crypto.randomUUID()
-      }
-      sending = true
-      paint()
-    }
     try {
+      if (post) {
+        const key = selected + '\n' + value
+        if (key !== requestKey || !requestId) {
+          // LAN HTTP has getRandomValues but no randomUUID. Reuse the ID on uncertain delivery.
+          const bytes = crypto.getRandomValues(new Uint8Array(16))
+          requestId = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+          requestKey = key
+          save()
+        }
+        sending = true
+        error = fetchError = ''
+        paint()
+      }
       const result = await room.query(post ? 'discuss' : 'discussion', { match: r.match,
         ...(post ? { to: selected, text: value, request_id: requestId } : {}) })
       if (n !== seq || !panel.open) return
@@ -204,17 +335,18 @@ function discuss(r, room, target = '') {
       markDiscussion(0)
       pending = result.pending_seats || (result.pending ? [result.pending] : [])
       budget.textContent = t('AI 回复剩余 {n} 次').replace('{n}', result.remaining)
-      if (post) {
+      // A response can be lost after the server stored the question.
+      if (post || (requestId && messages.some(row => row.seat === r.me && row.request_id === requestId))) {
         follow = true
+        if (requestKey === to.value + '\n' + text.value) text.value = ''
         requestId = requestKey = ''
-        if (text.value === value && to.value === selected) text.value = ''
         error = ''
         save()
-        text.focus()
+        if (post) text.focus()
       }
     } catch (e) {
       if (n !== seq) return
-      if (post) error = t(e.message)
+      if (post) error = t(e.message || '发送失败，请重试')
       else fetchError = t(e.message)
     } finally {
       if (n === seq && panel.open) {
@@ -301,6 +433,7 @@ function restore(form, r) {
 }
 
 export function privateControls(r, room) {
+  seatMarks(r)
   if (!r?.state) {
     alerts?.abort()
     markDiscussion(0)

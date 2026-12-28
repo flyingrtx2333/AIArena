@@ -100,7 +100,7 @@ EVIDENCE = re.compile(
     r"我(?:才?是|跳|这张|就一)?真?(?:预言|女巫|猎人|愚者|平民|村民)|"
     r"(?:我|昨[晚夜]|首夜|[一二三四五六七八1-8]夜)(?:我|就|真|才)?(?:查验|验|查|摸|救|毒|捞)了?的?[A-L]|"
     r"[A-L]号?(?:是我验的|是|给我)?(?:查杀|金水|银水)|"
-    r"(?:^|[，,：:])(?:[验查]了?的?[A-L]|(?:查杀|金水|银水|我救的|我毒的)是?[A-L])"
+    r"(?:^|[，,：:。！？；!?;…])\s*(?:[验查]了?的?[A-L]|(?:查杀|金水|银水|我救的|我毒的)是?[A-L])"
 )
 
 
@@ -177,7 +177,7 @@ def _old_claim(text):
     """Retain the evidence-bearing clauses, not a fresh copy of the whole speech."""
     parts = []
     end = 0
-    for sentence in re.finditer(r"[^。！；!?？;]+[。！；!?？;]?", text):
+    for sentence in re.finditer(r"[^。！；!?？;]+[。！；!?？;]*", text):
         if EVIDENCE.search(re.sub("“[^”]*”|「[^」]*」", "", sentence[0])):
             if sentence.start() > end:
                 parts.append("…")
@@ -824,7 +824,7 @@ def _seat_label(value):
 
 
 def _spoken_line(seat, text):
-    """Remove transcript framing only. Leave wording and tone to the speaker."""
+    """Strip framing and reject non-speech without rewriting a player's words."""
     if len(re.findall(r"(?:^|[，,。；;\n])\s*(?:玩家)?[A-L]号?\s*[：:]", text)) >= 2:
         return ""  # An invented transcript must not be attributed to a player.
     text = re.sub(rf"^(?:玩家\s*)?{seat}\s*(?:号)?(?:玩家)?\s*[：:]\s*", "", text)
@@ -834,6 +834,8 @@ def _spoken_line(seat, text):
     if not text:
         return ""
     if any(cue in text for cue in ("不逐个点评", "中文台词", "点人用字母", "怀疑席位或空串")):
+        return ""
+    if player.placeholder_speech(text):
         return ""
     return text
 

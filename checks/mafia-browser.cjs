@@ -94,6 +94,7 @@ async function checkRoom(p, origin) {
   const room = await post('/api/rooms',{action:'create',game:'mafia',size:6,name:'房主'})
   await p.goto(origin+'/games/mafia?room='+room.id)
   await p.waitForSelector('.seat-node.mine canvas')
+  assert.equal(await p.locator('#private-marks').count(),0)
   const {avatar} = await post('/api/member/owner-profile',{
     name:'一帆',avatar:'custom',pixels:Buffer.alloc(160*160*4,255).toString('base64'),
   })
@@ -106,6 +107,7 @@ async function checkRoom(p, origin) {
   // Hold the second night open with the same public projection on every poll,
   // including on a fresh entry that never saw the vote animation.
   const desk = await post('/api/rooms',{action:'read',id:room.id})
+  desk.match = 'test-match'
   const players = Object.fromEntries(Object.keys(desk.seats).map(s=>[s,{alive:true}]))
   players.A = {alive:true,role:'villager',role_name:'村民',team:'good'}
   const state = {day:1,turn:2,phase:'day_vote',win_rule:'edge',players,log:[]}
@@ -139,6 +141,8 @@ async function checkRoom(p, origin) {
     await p.setViewportSize({width,height:width===390?844:900})
     await p.waitForSelector('#council-table:not([data-action]) #core-day:text("NIGHT 02")')
     await p.waitForSelector('[data-night-wait] #core-phase:text("等待狼人行动")')
+    assert.ok(await p.isHidden('#floor-toggle'))
+    assert.ok(await p.isHidden('#speech-bubble'))
     assert.ok(await p.isVisible('#night-elapsed'))
     assert.equal(await p.locator('#seat-turn').count(),0)
     assert.ok(await p.locator('#core-phase').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
@@ -179,6 +183,31 @@ async function checkRoom(p, origin) {
   await p.waitForSelector('[data-night-wait] #core-phase:text("等待天亮")')
   assert.equal(await p.locator('#seat-turn').count(),0)
   await p.setViewportSize({width:1440,height:900})
+  await p.hover('.seat-node.mine')
+  await p.waitForTimeout(350)
+  assert.ok(await p.isHidden('.seat-journal'))
+  assert.equal(await p.locator('#private-marks button').count(),5)
+  assert.equal(await p.locator('[data-mark-seat=A]').count(),0)
+  for (const seat of 'BCDE') {
+    await p.click('[data-mark-seat='+seat+']')
+    if (seat === 'B') await p.fill('#quick-note input','留意票型')
+    await p.click('#quick-note [data-mark=可疑]')
+    assert.equal(await p.innerText('[data-mark-seat='+seat+']'),'疑')
+    assert.ok(await p.isHidden('.seat-journal'))
+  }
+  await p.click('.my-role button:text("笔记")')
+  assert.equal(await p.inputValue('#my-notes [data-player=B] input'),'留意票型')
+  assert.equal(await p.inputValue('#my-notes [data-player=B] select'),'可疑')
+  await p.selectOption('#my-notes [data-player=B] select','狼人')
+  await p.click('#my-notes header button')
+  assert.equal(await p.innerText('[data-mark-seat=B]'),'狼')
+  await p.click('[data-mark-seat=B]')
+  await p.click('#quick-note [data-mark=未判断]')
+  assert.equal(await p.innerText('[data-mark-seat=B]'),'?')
+  await p.click('[data-mark-seat=B]')
+  assert.equal(await p.inputValue('#quick-note input'),'留意票型')
+  await p.click('[data-mark-seat=B]')
+  assert.ok(await p.isHidden('#quick-note'))
   await p.click('.seat-node.mine')
   await p.waitForSelector('.seat-journal:visible')
   assert.equal(await p.locator('.lens-scene .seat-route').count(),0)
@@ -193,6 +222,7 @@ async function checkRoom(p, origin) {
   desk.seats.F.name = 'Gemini'
   state.last_votes = {}
   state.phase = 'day_speech'
+  state.speech_order = ['F','A','B','D','E']
   state.turn = 4
   state.log.push({turn:4,day:2,phase:'day_speech',seat:'F',type:'speech',text:'你怎么看？',mentions:['A']})
   prompt = {ticket:'listen',listenMs:9000,choices:{skip:'旁听',bid:'申请发言'}}
@@ -202,6 +232,13 @@ async function checkRoom(p, origin) {
   assert.ok(await p.isHidden('#night-elapsed'))
   const clock = p.locator('.seat-node.mine [role=timer]')
   assert.equal(await clock.innerText(),'9 秒')
+  assert.equal(await p.innerText('#speech-bubble p'),'你怎么看？')
+  assert.equal(await p.innerText('#floor-toggle b'),'1/5')
+  await p.hover('#floor-toggle')
+  assert.match(await p.innerText('#floor-order li[aria-current]'),/Gemini/)
+  assert.match(await p.innerText('#floor-order li:nth-child(2)'),/（我）.*下一位/s)
+  await p.keyboard.press('Escape')
+  assert.ok(await p.isHidden('#floor-order'))
   await p.waitForSelector('#seat-turn:text("8 秒")')
   assert.equal(await p.locator('.seat-node:not(.mine) #seat-turn').count(),0)
   assert.match(await p.innerText('.listen-window h3'),/Gemini/)
@@ -213,28 +250,51 @@ async function checkRoom(p, origin) {
   }
   assert.equal((await submit('.listen-window [value=bid]')).choice,'bid')
   state.turn++
-  prompt = {ticket:'speak',title:'轮到你接话',choices:{done:'说完了',more:'还想继续'},text:'公开发言，留空放弃',limit:260}
-  const input = p.locator('#move input[name=text]')
+  state.speaker = 'A'
+  prompt = {ticket:'speak',title:'轮到你发言',choices:{done:'说完了'},text:'公开发言，留空放弃',limit:260}
+  const input = p.locator('#move textarea[name=text]')
   await input.waitFor()
+  assert.ok(await p.isHidden('#move .choices'))
+  assert.equal(await p.innerText('#move button[type=submit]'),'过麦')
+  assert.equal(await p.innerText('.speech-count'),'0 / 260')
+  await input.fill('我觉得@MiniMax @GPT 很可疑')
+  await input.press('Shift+Enter')
+  assert.ok((await input.inputValue()).endsWith('\n'))
+  assert.equal(await p.innerText('.speech-count'),(await input.inputValue()).length+' / 260')
+  assert.equal(await p.innerText('#move button[type=submit]'),'发言')
   assert.equal(await clock.count(),0)
   assert.equal(await p.innerText('.seat-node.mine #seat-turn'),'轮到你')
+  assert.ok(await p.isHidden('#speech-bubble'))
+  assert.equal(await p.innerText('#floor-toggle b'),'2/5')
   for (const width of [320,390,1440]) {
     await p.setViewportSize({width,height:width<400 ? 780 : 900})
+    await p.click('#floor-toggle')
+    assert.match(await p.innerText('#floor-order li[aria-current]'),/（我）/)
+    assert.ok(await p.locator('.stage-head').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+    await p.click('#floor-toggle')
     await input.fill('我想问')
     await p.click('.mention-toggle')
     await p.waitForSelector('[data-mention=F]')
     assert.ok(await p.locator('#room-actions').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
-    assert.equal((await input.boundingBox()).y, (await p.locator('#move button[type=submit]').boundingBox()).y)
+    const field = await input.boundingBox()
+    const send = await p.locator('#move button[type=submit]').boundingBox()
+    assert.ok(field.height >= 70 && field.width >= 220 && field.x+field.width <= send.x)
+    assert.ok(Math.abs(field.y+field.height-send.y-send.height) < 1)
     await p.click('[data-mention=F]')
     assert.equal(await input.inputValue(),'我想问@Gemini ')
   }
-  await input.fill('我想问@gEm')
+  await input.fill('我想问\n@gEm')
   assert.equal(await p.locator('[data-mention]').count(),1)
   await p.click('[data-mention=F]')
   await input.pressSequentially('你怎么看？')
   const submitted = await submit('#move button[type=submit]')
   assert.equal(submitted.choice,'done')
-  assert.equal(submitted.text,'我想问@Gemini 你怎么看？')
+  assert.equal(submitted.text,'我想问 @Gemini 你怎么看？')
+  prompt = {...prompt,ticket:'speak-more',choices:{done:'说完了',more:'还想继续'}}
+  state.turn++
+  await p.click('#move label:has([value=more])')
+  await input.fill('我还有话要说')
+  assert.equal((await submit('#move button[type=submit]')).choice,'more')
   prompt = {ticket:'short',listenMs:1800,choices:{skip:'旁听',bid:'申请发言'}}
   state.turn++
   await p.waitForSelector('#seat-turn.urgent')
@@ -503,14 +563,21 @@ async function run() {
     await p.keyboard.press('Escape')
     await p.click('#btn-first')
     await p.hover('.seat-node[data-seat=A]')
+    await p.waitForTimeout(350)
+    assert.ok(await p.isHidden('.seat-journal'))
+    await p.click('.seat-node[data-seat=A]')
     await p.waitForSelector('#council-stage[data-inspect=A]')
     assert.match(await p.innerText('.seat-journal'),/公开视角/)
     assert.doesNotMatch(await p.innerText('.seat-journal'),/狼人|女巫|预言家|猎人|村民/)
     await p.hover('.seat-node[data-seat=B]')
+    await p.waitForTimeout(350)
+    assert.equal(await p.getAttribute('#council-stage','data-inspect'),'A')
+    await p.click('.seat-node[data-seat=B]')
     await p.waitForSelector('#council-stage[data-inspect=B]')
     await p.keyboard.press('Escape')
     assert.equal(await p.isVisible('.seat-journal'),false)
     await p.click('.seat-node[data-seat=A]')
+    await p.click('.lens-shot')
     await p.waitForSelector('#focus-shot[data-seat=A]')
     assert.equal(await p.textContent('#focus-role'),'')
     await p.click('#focus-next')

@@ -129,6 +129,22 @@ class ProtocolTest(unittest.TestCase):
                 self.assertIn("260", sent[0]["messages"][-1]["content"])
                 self.assertEqual(sent[0]["tools"][0]["function"]["parameters"]["properties"]["speech"]["maxLength"], 260)
 
+    def test_placeholder_speech_retries_without_writing_a_line_or_memory(self):
+        self.st["phase"] = "day_speech"
+        for line in ("B疑C", "B号 怀疑 C号，D疑E。", "暂无发言", "A号！"):
+            with self.subTest(line=line):
+                original = "B疑C，可他那票投给谁了？"
+                move, row, sent = self.act("day_speech", [
+                    reply("speak", {"speech": line, "mind": {"emotion": "BAD_DRAFT"}}),
+                    reply("speak", {"speech": original})])
+                self.assertEqual(move["speech"], original)
+                self.assertEqual(row["attempts"][0]["issue"], "placeholder_speech")
+                self.assertIn("过麦", sent[1]["messages"][-1]["content"])
+                self.assertNotIn("BAD_DRAFT", str([move, row, sent[1]]))
+        move, _, sent = self.act("day_speech", [reply("speak", {"pass": True, "speech": ""})])
+        self.assertEqual(move["speech"], "")
+        self.assertEqual(len(sent), 1)
+
     def test_public_rules_can_be_quoted_but_not_private_instructions(self):
         self.st["phase"] = "day_speech"
         system = player.system(e.agent_view(self.st, self.me), self.me, "day_speech")

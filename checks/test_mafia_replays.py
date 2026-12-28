@@ -63,7 +63,7 @@ class CouncilReplays(unittest.TestCase):
             for turn, st in enumerate(self.states):
                 expected = rooms._view(dict(self.room, state=st), s)["state"]
                 view = self.history(actor, mid, turn)["state"]
-                for key in ("phase", "day", "players", "log", "potions", "result", "notebooks"):
+                for key in ("phase", "day", "players", "log", "potions", "result", "notebooks", "speech_order"):
                     self.assertEqual(view[key], expected[key], (s, turn, key))
                 for field in ("ticket", "_agency", "seer_checks", "seed", "answers", "members"):
                     self.assertNotIn(field, view)

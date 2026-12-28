@@ -70,9 +70,7 @@ function lineupCard({ state, match, people, me }, rule) {
     }).join('')}</ol>`
 }
 
-export function createTableStatus() {
-  const button = document.getElementById('core-stats')
-  const card = document.getElementById('table-lineup')
+function tablePopup(button, card, markup) {
   let current, content, hideTimer, pinned = false
   function close() {
     clearTimeout(hideTimer)
@@ -81,13 +79,16 @@ export function createTableStatus() {
     button.setAttribute('aria-expanded', 'false')
   }
   function refreshCard() {
-    const html = lineupCard(current, winRules[current.state.win_rule] || winRules.parity)
+    const html = markup(current)
     if (html !== content) {
       card.innerHTML = content = html
     }
   }
   function open() {
     if (!current || button.hidden) return
+    for (const other of document.querySelectorAll('.stage-head [aria-expanded=true]')) {
+      if (other !== button) other.dispatchEvent(new Event('dismiss'))
+    }
     clearTimeout(hideTimer)
     refreshCard()
     card.hidden = false
@@ -99,6 +100,7 @@ export function createTableStatus() {
       if (!pinned && e.pointerType === 'mouse') hideTimer = setTimeout(close, 180)
     }
   }
+  button.addEventListener('dismiss', close)
   button.onclick = () => {
     if (pinned) return close()
     pinned = true
@@ -116,12 +118,64 @@ export function createTableStatus() {
     close()
   })
 
+  return view => {
+    if (current?.match.id !== view.match.id || button.hidden) close()
+    current = view
+    if (!card.hidden) refreshCard()
+  }
+}
+
+const orderTitle = english ? 'Speaking order' : '发言顺序'
+
+function orderCard({ state, match, me, index }) {
+  const order = state.speech_order
+  return `<header><strong>${orderTitle}</strong><b>${index+1} / ${order.length}</b></header>
+    <ol>${order.map((s,i) => {
+      const label = i === index ? (english ? 'Now' : '当前') : i === index + 1 ? (english ? 'Next' : '下一位') : ''
+      return `<li${i === index ? ' aria-current="step"' : i < index ? ' class="past"' : ''}>
+        <b>${i+1}</b><span translate="no">${esc(match.names[s])}${s === me ? (english ? ' (you)' : '（我）') : ''}</span>
+        <small>${i < index ? '✓' : label}</small></li>`
+    }).join('')}</ol>`
+}
+
+function createOrder() {
+  const button = document.getElementById('floor-toggle')
+  const popup = tablePopup(button, document.getElementById('floor-order'), orderCard)
+  return view => {
+    const { state, speech, match, action } = view
+    const order = state.speech_order || []
+    let index = order.indexOf(speech?.seat || state.speaker)
+    // The room may still be listening after a short bubble has faded. Use
+    // only this frame's public cursor, never future speeches from the replay.
+    if (!speech && !state.speaker && order.length && state.phase === 'day_speech') {
+      const last = state.log.at(-1)
+      index = last?.phase === 'day_speech' && last.type === 'speech' ? order.indexOf(last.seat)
+        : last?.phase === 'day_speech' && last.type === 'pass' ? order.indexOf(last.seat) + 1 : 0
+    }
+    button.hidden = !order[index] || !!action || !!state.result || !!speech?.secret ||
+      (state.phase !== 'day_speech' && !(speech && state.phase === 'day_vote'))
+    if (!button.hidden) {
+      const next = order[index+1]
+      const hint = next && next === view.me ? (english ? 'You’re next' : '下一个是你')
+        : next ? (english ? 'Next · ' : '下一位 · ') + match.names[next] : (english ? 'Last' : '末位')
+      button.innerHTML = icon('speech') + '<span>' + orderTitle + '</span><b>' + (index+1) + '/' + order.length +
+        '</b><small translate="no">' + esc(hint) + '</small>'
+      button.setAttribute('aria-label', [orderTitle, (index+1) + '/' + order.length, match.names[order[index]], hint].join(' · '))
+    }
+    popup({...view, index})
+  }
+}
+
+export function createTableStatus() {
+  const button = document.getElementById('core-stats')
+  const updateLineup = tablePopup(button, document.getElementById('table-lineup'),
+    view => lineupCard(view, winRules[view.state.win_rule] || winRules.parity))
+  const updateOrder = createOrder()
   const updateTurn = createTurnMarker()
   const updateNight = createNightTimer()
   return view => {
     updateNight(view)
-    if (current?.match.id !== view.match.id || button.hidden) close()
-    current = view
+    updateOrder(view)
     const { state, lobby, people } = view
     const rule = winRules[state.win_rule] || winRules.parity
     const count = lobby
@@ -129,7 +183,7 @@ export function createTableStatus() {
       : state.seats.filter(s => state.players[s].alive).length + ' / ' + state.seats.length
     button.innerHTML = (lobby ? '' : '<span>' + rule.name + ' ·</span>') + icon('people') + count
     button.setAttribute('aria-label', t('本局阵容') + ' · ' + t(rule.name) + ' · ' + count)
-    if (!card.hidden) refreshCard()
+    updateLineup(view)
     updateTurn(view)
   }
 }

@@ -35,6 +35,8 @@ def checkpoint(room, state):
     # distinguished from the text log. Keep their resolved boundaries only.
     keys = ("phase", "day", "pk", "election", "sheriff", "witch_potions", "lost", "duel")
     boundary = {k: state[k] for k in keys if k in state}
+    if order := forum.public_order(state):
+        boundary["speech_order"] = order
     if state.get("last_words"):
         boundary["last_words"] = state["last_words"][:]
     room.setdefault("council_turns", {})[str(state["turn"])] = boundary

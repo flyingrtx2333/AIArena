@@ -537,6 +537,12 @@ def _string(v, n=120):
     return v.strip()[:n] if isinstance(v, str) else ""
 
 
+def placeholder_speech(text):
+    """Reject only whole log entries or status labels, never a clause in a real reply."""
+    return bool(re.fullmatch(r"(?:[A-L]号?\s*(?:怀疑|疑)\s*[A-L]号?[，,、。；; ]*)+", text)
+                or re.fullmatch(r"(?:[A-L]号?|确认存活[，, ]*无异常|局势尚不明朗|暂无异常|暂无发言)[。！]?", text))
+
+
 def _patch(raw, seats):
     if not isinstance(raw, dict):
         return {}
@@ -658,6 +664,8 @@ def validate(state, seat, phase, data, extra, validate_rule):
                 return
             speech = ""
         elif not speech or len(speech) > SPEECH_LIMIT:
+            return
+        elif phase == "day_speech" and placeholder_speech(speech):
             return
         move = {"speech": speech, "more": bool(speech) and data.get("more") is True
                 and (phase == "whisper" or e.free_interruption(state))}

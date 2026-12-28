@@ -192,13 +192,37 @@ body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line
 #move input:is(:checked,:focus-visible)+span { color:var(--gold); border-color:var(--gold); background:#ecbf7222 }
 #move input[type=text] { border:1px solid #ffffff24; color:white; border-radius:8px; background:#ffffff08; min-width:0; padding:6px 8px; font-size:16px }
 #move button { min-height:36px; border-radius:8px }
-#move:has(button.mention-toggle) { grid-template-columns:36px minmax(0,1fr) auto }
+#move:has(> button.mention-toggle) { grid-template-columns:36px minmax(0,1fr) auto }
 #move .mention-toggle { color:var(--gold); border:1px solid #e9be7940; font-size:18px }
 #move .mention-toggle[aria-expanded=true] { background:#e9be7922 }
 #move .mention-choices { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:4px; overflow:auto; max-height:100px; --face:20px }
 #move .mention-choices[hidden] { display:none }
 #move .mention-choices button { display:flex; align-items:center; gap:5px; padding:4px 8px; background:#ffffff0c; color:var(--ink); font-size:13px; overflow-wrap:anywhere }
 #move .mention-choices button:is(:hover,:focus-visible) { background:#e9be7922; color:var(--gold) }
+#room-actions:has(.speech-form) { padding:8px 11px }
+#move.speech-form { gap:5px; grid-template-columns:minmax(0,1fr) }
+#move.speech-form h3 {
+  display:flex; align-items:center; justify-content:space-between; gap:6px;
+  font-size:13px; line-height:18px; font-weight:600;
+}
+.speech-count { flex:none; color:var(--muted); font-size:11px; font-weight:400; font-variant-numeric:tabular-nums }
+#move .speech-editor {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:1fr 1fr; gap:5px 7px;
+}
+.speech-editor textarea {
+  grid-row:span 2; resize:none; min-width:0; width:100%; padding:6px 9px;
+  field-sizing:content; min-height:74px; max-height:114px; scrollbar-width:thin;
+  color:#f4f5fb; background:#ffffff08; border:1px solid #ffffff29; border-radius:9px;
+  font:14px/20px var(--font);
+}
+.speech-editor textarea:focus { outline:0; border-color:var(--gold); box-shadow:0 0 0 1px #efce9638 }
+#move .speech-editor button { height:auto; min-height:32px; padding:0 9px; font-size:13px }
+#move .speech-editor .mention-toggle { font-size:12px; background:#efce960a }
+#move .speech-editor .mention-toggle:is(:hover,[aria-expanded=true]) { background:#efce961a; border-color:#efce9680 }
+@media(pointer:coarse) {
+  .speech-editor textarea { font-size:16px }
+  #move .speech-editor button { min-height:36px }
+}
 #move.listen-window { grid-template-columns:1fr 1fr }
 #move.listen-window::after {
   content:""; grid-column:1/-1; height:2px; background:var(--gold); transform-origin:left;
@@ -373,3 +397,42 @@ body[data-room] .lens-bar b { font-size:12px }
   #council-chat header { padding-block:2px }
   #council-chat form { padding-block:6px }
 }
+
+/* Private annotations sit clear of the public role and action labels. */
+#private-marks button {
+  --mark:#f2d7a8;
+  position:absolute; z-index:3; translate:-50% -50%;
+  left:calc(var(--x) - min(7.4cqw,9.2cqh)); top:calc(var(--y) - 1.5cqh);
+  width:clamp(21px,3.7cqmin,30px); aspect-ratio:1; border-radius:50%;
+  background:#141522ed; color:var(--mark); border:1px solid color-mix(in srgb,var(--mark) 68%,transparent);
+  font:650 clamp(12px,1.95cqmin,16px)/1 var(--font); box-shadow:0 2px 6px #070711a8;
+}
+#private-marks button::before { content:''; position:absolute; inset:-5px; border-radius:50%; }
+#private-marks [data-written]::after {
+  content:''; position:absolute; right:-1px; top:-1px; width:6px; height:6px;
+  border-radius:50%; background:#ffdc80; box-shadow:0 0 0 1.5px #161620;
+}
+[data-size="12"] #private-marks button { left:calc(var(--x) - min(5.3cqw,7.2cqh)); top:calc(var(--y) - 3.5cqh); }
+#private-marks button:not([data-mark-value="未判断"]) { background:var(--mark); color:#101420; border-color:#fff6; --mark:#b8ccff; }
+#private-marks button:is([data-mark-value="可信"],[data-mark-value="村民"]) { --mark:#92e1c3; }
+#private-marks button[data-mark-value="可疑"] { --mark:#ffc46e; }
+#private-marks button[data-mark-value="狼人"] { --mark:#ff928e; }
+#private-marks button:is(:hover,:focus-visible,[aria-expanded=true]) { box-shadow:0 0 0 2px #151321,0 0 0 3px var(--mark); }
+#council-table[data-action] #private-marks { display:none; }
+#quick-note {
+  position:fixed; inset:auto; z-index:10; margin:0; padding:11px;
+  width:min(254px,100vw - 12px); max-height:calc(100dvh - 12px); overflow:auto;
+  border-radius:13px; border:1px solid #efce966e; color:#f4eee5; background:#11131efa;
+  box-shadow:0 10px 36px #05060fb3; font:14px/1.4 var(--font);
+}
+#quick-note header { display:flex; align-items:center; gap:6px; margin-bottom:8px; }
+#quick-note b { color:var(--gold); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+#quick-note small { flex:none; margin-left:auto; color:var(--muted); }
+#quick-note header button { font-size:20px; flex:none; width:26px; line-height:26px; }
+#quick-note > div { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
+#quick-note div button { min-height:35px; background:#ffffff09; border:1px solid #ffffff1a; border-radius:7px; }
+#quick-note [data-mark="狼人"] { color:#ffa4a2; }
+#quick-note [data-mark="可信"] { color:#98e7c0; }
+#quick-note [data-mark="可疑"] { color:#ffc46e; }
+#quick-note div button:is(:hover,[aria-pressed=true]) { border-color:var(--gold); background:#f9c7771c; }
+#quick-note input { width:100%; margin-top:9px; padding:8px; font-size:16px; color:inherit; background:#090d17; border:1px solid #ffffff28; border-radius:7px; }

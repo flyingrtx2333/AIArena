@@ -221,9 +221,12 @@ function mentionPicker(form, r) {
   const toggle = form.querySelector('.mention-toggle')
   const list = form.querySelector('.mention-choices')
   const submit = form.querySelector('.gold')
+  const count = form.querySelector('.speech-count')
   const others = Object.entries(r.seats).filter(([s]) => s !== r.me)
   const updateLabel = () => {
+    if (count) count.textContent = input.value.length + ' / ' + input.maxLength
     if (r.state.phase === 'day_speech') submit.textContent = input.value.trim() || input.required ? '发言' : '过麦'
+    if (r.state.phase === 'farewell') submit.textContent = input.value.trim() ? '留遗言' : '跳过'
   }
   let start, end
   function close() {
@@ -253,7 +256,13 @@ function mentionPicker(form, r) {
   }
   input.onclick = close
   form.addEventListener('keydown', e => {
+    if (e.isComposing || e.keyCode === 229) return
     if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); close(); input.focus() }
+    if (e.target === input && input.matches('textarea') && e.key === 'Enter' && !e.shiftKey &&
+        (e.metaKey || e.ctrlKey || matchMedia('(pointer:fine)').matches)) {
+      e.preventDefault()
+      if (!e.repeat && input.value.trim()) form.requestSubmit(submit)
+    }
   })
   list.onclick = e => {
     const item = e.target.closest('[data-mention]')
@@ -351,30 +360,31 @@ function matchPanel(r, room) {
     if ($('move')?.dataset.ticket === prompt.ticket && prompt.ticket) return
     const choices = Object.entries(prompt.choices)
     const canMention = prompt.text && (st.phase === 'day_speech' || prompt.limit === 260)
-    $('room-actions').innerHTML = `<form id="move">
-      <h3>${esc(prompt.title)}</h3>
+    const speaking = canMention && (st.phase === 'day_speech' || st.phase === 'farewell')
+    const autoDone = speaking && choices.length === 1 && choices[0][0] === 'done'
+    const textAttrs = prompt.text ? `name="text" placeholder="${esc(prompt.text)}" aria-label="${esc(prompt.text)}"
+      autocomplete="off" maxlength="${prompt.limit}" ${prompt.required ? 'required' : ''}` : ''
+    const mentionButton = canMention ? `<button type="button" class="mention-toggle" aria-label="点名玩家" aria-controls="mention-choices" aria-expanded="false">@${speaking ? ' 点名' : ''}</button>` : ''
+    const submitButton = `<button class="gold" type="submit">${prompt.required ? '发言' : '确认行动'}</button>`
+    $('room-actions').innerHTML = `<form id="move" class="${speaking ? 'speech-form' : ''}">
+      <h3>${esc(prompt.title)}${speaking ? '<span class="speech-count"></span>' : ''}</h3>
       ${prompt.hint ? `<small>${esc(prompt.hint)}</small>` : ''}
-      ${
+      ${autoDone ? '<input type="hidden" name="choice" value="done">' :
         choices.length
           ? `<div class="choices">${choices
               .map(([key, label]) => choice(key, label, target(r, key)))
               .join('')}</div>`
           : ''
       }
-      ${canMention ? `<div class="mention-choices" id="mention-choices" hidden></div>
-        <button type="button" class="mention-toggle" aria-label="点名玩家" aria-controls="mention-choices" aria-expanded="false">@</button>` : ''}
-      ${
-        prompt.text
-          ? `<input type="text" name="text" placeholder="${esc(prompt.text)}" aria-label="${esc(prompt.text)}"
-        autocomplete="off" maxlength="${prompt.limit}" ${prompt.required ? 'required' : ''}>`
-          : ''
-      }
-      <button class="gold" type="submit">${prompt.required ? '发言' : '确认行动'}</button>
+      ${canMention ? '<div class="mention-choices" id="mention-choices" hidden></div>' : ''}
+      ${speaking
+        ? `<div class="speech-editor"><textarea rows="3" ${textAttrs}></textarea>${mentionButton}${submitButton}</div>`
+        : `${mentionButton}${prompt.text ? `<input type="text" ${textAttrs}>` : ''}${submitButton}`}
     </form>`
     const form = $('move')
     form.dataset.ticket = prompt.ticket
     if (canMention) {
-      const done = form.querySelector('input[value="done"]')
+      const done = form.querySelector('input[type=radio][value="done"]')
       if (done) done.checked = true
       mentionPicker(form, r)
     }
@@ -423,7 +433,8 @@ export function joinCouncil({ show, ...options }) {
       state.lineup = deck
       const last = state.log.at(-1)
       const speech =
-        state.phase !== 'night' && last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking
+        state.phase === 'day_speech' && last?.type === 'speech' && !last.secret && !next.paused && !state.result && !next.thinking &&
+          !(next.prompt && state.speaker === next.me)
           ? { ...last, suspect: last.target, personal:named(last,next.me), look_at:last.look_at || (named(last,next.me) ? next.me : undefined) }
           : null
       const match = { id: next.match || table.id, names: map((p) => p.name), config: { models: map((p) => p.model || 'human'), free_interruption: state.free_interruption } }
@@ -443,6 +454,8 @@ export function joinCouncil({ show, ...options }) {
           true
       if (!$('btn-sound').closest('nav')) {
         $('rules').before($('btn-director'), $('btn-sound'), $('mixer'))
+        // Voice may have installed before the room hid the spectator footer.
+        if ($('btn-voice')) $('btn-sound').before($('btn-voice'))
       }
       $('btn-director').hidden = lobby
       show({
@@ -498,7 +511,10 @@ export function joinCouncil({ show, ...options }) {
       buttons.forEach(button => button.disabled = false)
       return room.refresh()
     }
-    await room.act(e.submitter?.value || fields.get('choice') || '', fields.get('text') || '')
+    // The room accepts printable speech only. Preserve word boundaries on paste and Shift+Enter.
+    const text = fields.get('text') || ''
+    const message = form.classList.contains('speech-form') ? text.replace(/[\r\n\t]+/g,' ') : text
+    await room.act(e.submitter?.value || fields.get('choice') || '', message)
     buttons.forEach(button => button.disabled = false)
   }
   return room

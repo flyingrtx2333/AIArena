@@ -220,6 +220,17 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertEqual(mafia_ai._old_claim("我是预言家。昨晚验F是狼。"), "我是预言家。昨晚验F是狼。")
         self.assertEqual(mafia_ai._old_claim("我是预言家。先听听。昨晚验F是狼。"), "我是预言家。…昨晚验F是狼。")
 
+    def test_old_claim_keeps_late_results_and_repeated_punctuation(self):
+        opening = "我是预言家，" + "一段铺垫" * 18
+        for mark in "。！？；!?;…":
+            with self.subTest(mark=mark):
+                text = opening + "。先说一句" + mark + "查杀C，今天必须出他。"
+                quote = mafia_ai._old_claim(text)
+                self.assertLessEqual(len(quote), 42)
+                self.assertTrue(quote.endswith("查杀C，今天必须出他。"), quote)
+        for text in ("B查杀！！", "我是预言家？！金水C！！", "B查杀!?；"):
+            self.assertEqual(mafia_ai._old_claim(text), text)
+
     def test_short_history_distinguishes_checks_from_reactions(self):
         st = mafia_engine.new_state(4041)
         st["phase"] = "day_speech"
@@ -682,14 +693,17 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertIn("B", mafia_ai._speech_cue(st, "A"))
         st["log"].append(dict(type="speech", day=1, turn=1, seat="C", text="秘密",target="A",secret=True))
         self.assertNotIn("C", mafia_ai._speech_cue(st, "A"))
-        value = mafia_ai._validate(st, "A", "day_speech", {"speech":"B怀疑A", "suspect":"D号"})
+        value = mafia_ai._validate(st, "A", "day_speech", {"speech":"B怀疑A，我倒想投D。", "suspect":"D号"})
         self.assertEqual(value["suspect"], "D")
-        self.assertEqual(value["speech"], "B怀疑A")
+        self.assertEqual(value["speech"], "B怀疑A，我倒想投D。")
+        for line in ("B疑C", "B怀疑A", "B号 怀疑 C号，D疑E。", "A：「B」",
+                     "确认存活，无异常。", "局势尚不明朗", "暂无异常！", "暂无发言"):
+            self.assertIsNone(mafia_ai._validate(st, "A", "day_speech", {"speech": line}), line)
         self.assertIsNone(mafia_ai._validate(st, "A", "day_speech", {"speech":"我过，B：跟票，C：我也是。"}))
         self.assertIsNone(mafia_ai._validate(st, "A", "day_speech", {"speech":"中文台词，点人用字母"}))
         for line in ("综合以上分析，D是我验的金水。", "我报验D为狼，昨夜查验所得。",
                      "昨夜验D为狼，今天建议先投D。", "请说明验人依据。", "我是A号预言家。",
-                     "A昨晚验了D。", "暂无发言"):
+                     "A昨晚验了D。", "暂无发言？刚才是谁在说话？"):
             self.assertEqual(mafia_ai._validate(st, "A", "day_speech", {"speech": line})["speech"], line)
         st["pk"] = ["A","F"]
         self.assertIn("自辩", mafia_ai._speech_cue(st, "A"))

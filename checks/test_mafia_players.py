@@ -613,10 +613,10 @@ class PlayersTest(unittest.TestCase):
         calls = []
         with patch("aiarena.models.connections.token_for",return_value=""), patch("aiarena.models.connections.chat") as chat, \
                 patch.object(ai,"choose_heuristic",side_effect=AssertionError):
-            chat.return_value = ('{"speech":"暂无发言","mind":{"emotion":"PRIVATE"}}', {"_thought":"secret"})
+            chat.return_value = ('{"speech":"我先过。","mind":{"emotion":"PRIVATE"}}', {"_thought":"secret"})
             move, row = ai._call_model(st,"A",model["A"],"day_speech",model,
                                        lambda *a: calls.append(a), {"floor":"base"})
-            self.assertEqual(move["speech"],"暂无发言")
+            self.assertEqual(move["speech"],"我先过。")
             self.assertNotIn("PRIVATE",str(row)+str(calls))
             self.assertNotIn("secret",str(row))
             self.assertNotIn("心软",str(chat.call_args))

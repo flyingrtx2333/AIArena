@@ -43,6 +43,8 @@
         <div class="sky"></div><div id="dust" aria-hidden="true"></div>
         <div class="stage-head">
           <span id="phase-pill">连接中</span>
+          <button id="floor-toggle" type="button" aria-controls="floor-order" aria-expanded="false" hidden></button>
+          <section id="floor-order" aria-label="发言顺序" tabindex="0" hidden></section>
           <button id="report-open" data-icon="crown" hidden><span>终局复盘</span></button>
           <button id="core-stats" type="button" aria-controls="table-lineup" aria-expanded="false"></button>
           <section id="table-lineup" aria-label="本局阵容" tabindex="0" hidden></section>
@@ -62,6 +64,7 @@
             <div id="night-elapsed" role="timer" aria-live="off" hidden></div>
           </div>
           <div id="table-seats"></div>
+          <div id="speech-bubble" hidden aria-hidden="true"><strong></strong><p translate="no"></p></div>
           <canvas id="spell" aria-hidden="true" hidden></canvas>
           <div id="action-caption" role="status" hidden><strong></strong><span></span></div>
         </div>

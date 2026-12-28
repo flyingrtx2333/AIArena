@@ -24,6 +24,23 @@ def floor(state):
     return {"base": order, "queue": [], "remaining": len(order) if e.free_interruption(state) else 0, "used": {}, "audience": list(audience)}
 
 
+def public_order(state):
+    """Announced seats only. Never publish bids or pending night actions."""
+    if (state["phase"] not in ("day_speech", "day_vote") or state.get("lost")
+            or state.get("result") or e.free_interruption(state)):
+        return []
+    spoken = []
+    for row in reversed(state["log"]):
+        if row.get("day") != state["day"] or row.get("phase") != "day_speech":
+            break  # A ballot separates the first round from a tie-break.
+        if row["type"] in ("speech", "pass") and not row.get("secret"):
+            spoken.append(row["seat"])
+    remaining = []
+    if state["phase"] == "day_speech":
+        remaining = floor(state)["base"] if state.get("_agency") else ai.speech_order(state)
+    return list(dict.fromkeys([*reversed(spoken), *remaining]))
+
+
 def hand(state, seat):
     """One guaranteed extra turn per human and floor. Never steal the current turn."""
     if not e.free_interruption(state) or state["phase"] != "day_speech" or state.get("lost") or state.get("duel"):

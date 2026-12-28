@@ -56,7 +56,7 @@ function arrows(curves) {
 
 // Stay between the caption and the portraits. Longer routes take the inside
 // lane, leaving the outside clear for the two neighbours of a popular target.
-export function routes(positions, pairs, action=false) {
+export function routes(positions, pairs, action=false, speech=false) {
   const seats = Object.keys(positions).length
   const large = seats === 12
   const rx = large ? 340 : 319, ry = large ? 227 : 182
@@ -82,7 +82,8 @@ export function routes(positions, pairs, action=false) {
     const [tx,ty] = point(end,multi ? 1.01 : 1.04)
     const mid = start+sweep/2
     const span = Math.abs(sweep)/PI
-    const lane = multi ? .98-.39*span + (reverse && from > to ? .12 : 0) : .8-.24*span
+    // A public reply needs the outer lane to clear the speech bubble.
+    const lane = multi ? .98-.39*span + (reverse && from > to ? .12 : 0) : speech ? 1.02 : .8-.24*span
     // Set the cubic's midpoint explicitly so even a diametric vote goes
     // around the title. Each endpoint keeps a tangent towards its portrait.
     const bend = (lane-.73*cos(sweep/2)) * 4/3
@@ -100,8 +101,8 @@ export function routes(positions, pairs, action=false) {
   return arrows(curves)
 }
 
-export function relationMarkup(positions,pairs,colors,action=false) {
-  const links = routes(positions,pairs,action)
+export function relationMarkup(positions,pairs,colors,action=false,speech=false) {
+  const links = routes(positions,pairs,action,speech)
   const color = seat => colors?.[seat] || 'inherit'
   const lines = links.map(({from,d}) =>
     `<g class="seat-route" style="color:${color(from)}">
