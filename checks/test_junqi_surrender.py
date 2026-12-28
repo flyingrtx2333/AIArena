@@ -104,7 +104,10 @@ class Surrender(unittest.TestCase):
             self.assertNotEqual(seat, "A")
             view = memory.project(game, seat, "local")
             self.assertIn("constraints", view)
-            self.assertEqual(facts.recent(view)[0], [1, "南", None, None, "投降"])
+            self.assertEqual(
+                facts.recent(view)[0],
+                {"步": 1, "行动军": "南", "起": None, "终": None, "攻方结果": "投降"},
+            )
             answer, _ = room.bot(
                 game, (seat, "move", {}), dict.fromkeys("BCD", "local")
             )

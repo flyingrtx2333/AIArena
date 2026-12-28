@@ -228,7 +228,8 @@ class Strategy(unittest.TestCase):
         defense = scenario({21: "B司令", 22: "A炸弹", 20: "A连长", 3: "A师长"})
         self.assertEqual(ai.best_move(defense), (22, 21))
         data = briefing(defense)
-        self.assertIn("=22(同灭)", data["合法行动"]["炸弹23"])
+        actions = data["合法行动"]["炸弹23"]
+        self.assertIn((22, "同灭"), [(m["到"], m.get("注")) for m in actions])
         partner = scenario({81: "D军长", 82: "A炸弹", 15: "A师长"})
         partner["players"]["C"]["revealed"] = True
         self.assertEqual(ai.best_move(partner), (82, 81))
@@ -260,7 +261,7 @@ class Strategy(unittest.TestCase):
         self.assertIn((12, 16), pos.guards)
         self.assertNotIn((12, 6), pos.guards)
         data = briefing(state)
-        self.assertIn("=17", data["合法行动"]["师长13"])
+        self.assertIn(17, [m["到"] for m in data["合法行动"]["师长13"]])
         defended, _ = g.step(state, {"A": [12, 16]})
         defended["active"] = "D"
         breached, _ = g.step(defended, {"D": [90, 21]})
@@ -494,8 +495,10 @@ class Strategy(unittest.TestCase):
         self.assertEqual(possible(view, 34), ("军长", "司令"))
         self.assertIn("排长", possible(g.command_view(state, "C"), 34))
         seen = briefing(state)
-        self.assertEqual([r[0] for r in seen["战报"]], list(range(12, 22)))
-        self.assertEqual(seen["暗子"]["35"], ["军司", 35, 1, "师"])
+        self.assertEqual([r["步"] for r in seen["战报"]], list(range(12, 22)))
+        self.assertEqual(
+            seen["暗子"]["35"], {"候选": "军司", "原格": 35, "胜数": 1, "吃我": "师"}
+        )
         self.assertEqual(seen["上轮私有计划"], "改令19")
         self.assertNotIn("目标甲", str(seen))
         self.assertIn((1, 6), Position(view).loops)
@@ -536,7 +539,7 @@ class Strategy(unittest.TestCase):
         pos = Position(view)
         self.assertEqual(pos.best(), (51, 56))
         self.assertIn((51, 50), pos.loops)
-        self.assertIn("=51", briefing(state)["合法行动"]["旅长52"])
+        self.assertIn(51, [m["到"] for m in briefing(state)["合法行动"]["旅长52"]])
 
     def test_correction_numbers_use_the_menu_the_model_saw(self):
         for number, (code, _) in enumerate(OPENINGS.values(), 1):

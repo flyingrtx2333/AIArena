@@ -183,7 +183,7 @@ class Intelligence(unittest.TestCase):
         pos = Board(masked(self.frames[21]))
         data = json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
         # 3 -> 7 on ply 5 is gone from the log. 18 -> 13 could still be a bomb.
-        self.assertFalse(any(7 in row[2:4] for row in data["战报"]))
+        self.assertFalse(any(7 in (row["起"], row["终"]) for row in data["战报"]))
         self.assertIn("7无炸", data["已动敌子"])
         self.assertIn(13, data["已动敌子"])
 
@@ -202,15 +202,12 @@ class Intelligence(unittest.TestCase):
                 for group, moves in data["合法行动"].items():
                     src = int(re.search(r"\d+$", group)[0]) - 1
                     self.assertEqual(group, state["board"][src][1:] + str(src + 1))
-                    for item in moves.split():
-                        match = re.fullmatch(
-                            r"(\d+)=(\d+)(?:\((必胜|必败|同灭|夺旗|攻|营|本)\))?", item
-                        )
-                        self.assertIsNotNone(match)
-                        n, dst = int(match[1]), int(match[2]) - 1
+                    for item in moves:
+                        self.assertFalse(item.keys() - {"号", "到", "注"})
+                        n, dst = item["号"], item["到"] - 1
                         self.assertNotIn(n, menu)
                         menu[n] = (src, dst)
-                        outcome = match[3]
+                        outcome = item.get("注")
                         if dst in g.CAMPS:
                             self.assertEqual(outcome, "营")
                         elif not state["board"][dst]:
@@ -234,7 +231,22 @@ class Intelligence(unittest.TestCase):
                 for cell, evidence in data.get("暗子", {}).items():
                     i = int(cell) - 1
                     self.assertTrue(pos.board[i].endswith("?"))
-                    ranks = evidence[0] if isinstance(evidence, list) else evidence
+                    ranks = evidence["候选"]
                     self.assertIn(facts.SYMBOL[state["board"][i][1:]], ranks)
-                for cell in data.get("确定敌旗", ()):
-                    self.assertEqual(state["board"][cell - 1][1:], "旗")
+                flags = set()
+                for row in data["军旗"]:
+                    i = row.get("位置", row.get("候选位置")) - 1
+                    self.assertEqual(row["相邻格"], sorted(j + 1 for j in g.ROAD[i]))
+                    self.assertEqual(row["军"], g.NAMES[pos.board[i][0]])
+                    self.assertIn("旗", possible(pos.view, i))
+                    if "位置" in row:
+                        self.assertEqual(state["board"][i][1:], "旗")
+                        self.assertEqual(possible(pos.view, i), ("旗",))
+                    flags.add(i)
+                self.assertTrue(
+                    all(
+                        i in flags
+                        for i, x in enumerate(state["board"])
+                        if x.endswith("旗")
+                    )
+                )
