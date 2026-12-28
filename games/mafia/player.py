@@ -10,6 +10,7 @@ from copy import deepcopy
 from aiarena.cast import expressions
 from aiarena.models import prompt_guard
 from games.mafia import dialogue, engine as e, identity
+from games.mafia.transcript import Transcript
 
 SPEECH_LIMIT = 260
 
@@ -71,8 +72,7 @@ def system(state, seat, phase=None):
     # never grants access to the actual seer's private check history.
     info = ""
     if role == "wolf":
-        info = "可自刀、刀队友或空刀。同伴为" + ("".join(s for s, p in state["players"].items()
-                                             if s != seat and p["role"] == role) or "无") + "。"
+        info = "可自刀、刀队友或空刀。"
     if role == "witch":
         info += "仅首夜可用双药自救。" if state.get("double_save") else "不能自救。"
     powers = "".join(e.ROLE_META[r]["name"] + RULES[r] for r in deck["specials"])
@@ -84,9 +84,9 @@ def system(state, seat, phase=None):
         f"狼人杀。{deck['wolves']}狼，{deck['villagers']}村民。{powers}"
         f"{GOAL}，狼全灭则好人优先胜。{disclosure}{election}"
         "闭眼后看不到别人。表情只能来自白天公开互动、投票结果公布时或天亮睁眼后。"
-        f"你是{seat}号{me['role_name']}。{info}你独立行动，争取本阵营胜利。\n"
+        f"{info}根据当前局面中的身份独立行动，争取本阵营胜利。\n"
         "你自己决定信任、情绪、记住什么、如何行动和表达。可改变主意。内心与外表可以不同。"
-        "座位昵称表覆盖全桌，包括出局者。昵称、别称不分大小写，refs标明原话中的对应座位，mentions仅表示提及。"
+        "座位昵称表覆盖全桌，包括出局者。昵称、别称不分大小写，原文称呼对应席位仅表示提及。"
         "指向已明确时不再问名字指谁。可以质疑证据，区分被提及、被质疑和被支持。"
         "你坐在桌边，只说自己嘴里会冒出来的话。需要叫人时叫桌上昵称，别念席位字母。"
         "发言人、被提到的人和说话对象可能不同。公开怀疑谁、想投谁和声称验了谁也可能不同，报验以本人原话为准。"
@@ -120,10 +120,13 @@ def _acting_hint(recent):
 def visible(state, seat, *, include_turn=False):
     """Do not expose global event offsets, hidden tasks, ballots, or queued bids."""
     rows = []
+    humans = state.get("_agency", {}).get("humans", ())
     for r in state["log"]:
         if not e.can_read(state, seat, r):
             continue
+        r = identity.attributed(r, humans)
         row = {k: r[k] for k in ("day", "phase", "type", "seat", "text", "target", "dawn", "reply_to", "round",
+                                  "weight", "inspection", "potion", "exile_votes", "candidates", "runoff", "direction",
                                   "refs", "mentions", "campaign", "defense", "interrupt", "resume", "expression", "intensity",
                                   "look_at", "gesture", "beats", "reactions") if r.get(k) not in (None, "", {}, [])}
         if include_turn and "turn" in r:
@@ -160,6 +163,7 @@ def exchange_history(state, seat, phase):
         if listening:
             listening = False
             continue
+        row = identity.attributed(row, state["_agency"].get("humans", ()))
         own = row["seat"] == seat
         face = row if own else row.get("reactions", {}).get(seat, {})
         sequence = []
@@ -185,13 +189,11 @@ def _delivery_context(state, seat, phase):
     past, recent = exchange_history(state, seat, phase)
     lines = [_acting_hint(recent)]
     if recent:
-        lines.append("刚才的神态：" + "、".join(recent) + "。情绪没变可只给视线。")
-    if past:
-        lines.append("刚才的公开互动" + compact(past))
+        lines.append("情绪没变可只给视线。")
     if phase == "day_speech":
         lines.append("说话时可以沿用刚才的神态，变化时再给beats。")
     elif state["log"] and state["log"][-1]["type"] == "speech" and not state["log"][-1].get("secret"):
-        current = state["log"][-1]
+        current = identity.attributed(state["log"][-1], state["_agency"].get("humans", ()))
         if current.get("target") == seat:
             lines.append("本句明确怀疑你。" if not past or past[-1].get("怀疑") != seat else "上一句也怀疑你，留意这次有无新依据。")
         elif current.get("reply_to") == seat:
@@ -201,29 +203,17 @@ def _delivery_context(state, seat, phase):
         lines.append("只回应最新一句与前文的变化。先听再反应，不要在开头就演出听到后半句的表情。")
     else:
         lines.append("只对刚公布的结果作反应。")
-        return "".join(lines)
+        return {"说明": "".join(lines), "刚才的公开互动": past, "刚才的神态": recent}
     lines.append('关键变化优先用beats里的on代替at，摘本句唯一的2至16字原文，说到或听到那里才切换。'
                  '如{"beats":[{"on":"原话片段","expression":"表情英文名","intensity":0.75}]}。')
-    return "".join(lines)
-
-
-def _past_reaction(face):
-    """Keep visible gestures and gaze, omit replay timing on older lines."""
-    sequence = []
-    for part in (face, *face.get("beats", [])):
-        expression = part.get("expression") if part.get("intensity") != 0 else None
-        gaze = "看" + part["look_at"] if part.get("look_at") else None
-        action = "/".join(filter(None, (expression, part.get("gesture"), gaze)))
-        if action:
-            sequence.append(action)
-    return "→".join(sequence)
+    return {"说明": "".join(lines), "刚才的公开互动": past, "刚才的神态": recent}
 
 
 def _speaking_window(state, rows, seat, phase, names):
     """Annotate this viewer's copy only. Never infer who owes an answer."""
     if (phase not in ("day_speech", "day_vote", "listen") or
             state["phase"] not in ("day_speech", "day_vote")):
-        return []
+        return {}
     # A ballot, runoff announcement or new dawn starts a different floor.
     turns = []
     for row in reversed(rows):
@@ -237,13 +227,13 @@ def _speaking_window(state, rows, seat, phase, names):
             row["此话之前就已闭麦，无法回这句"] = [names.get(s, s) for s in late]
             mentioned_after.update(late)
         closed.append(row["seat"])
+    window = {}
     lines = []
     if closed:
-        lines.append("发言先后（说完即闭麦） " + compact([names.get(s, s) for s in closed]))
+        window["发言先后（说完即闭麦）"] = [names.get(s, s) for s in closed]
     if mentioned_after:
-        people = [names.get(s, s) for s in closed if s in mentioned_after]
-        lines.append(compact(people) + "都只开口过一次，之后别人再提他们，他们只能听。"
-                     "评价他们当时说的那一句即可。后面的追问再多，也没有第二次回答或躲闪。")
+        window["闭麦后被提及"] = [names.get(s, s) for s in closed if s in mentioned_after]
+        lines.append("闭麦后被提及的人只能听。评价他们当时说的那一句即可。")
     if phase == "day_vote" or state["phase"] == "day_vote":
         lines.append("本轮已结束。不能用他没回答后来的问题作证据。")
     else:
@@ -256,13 +246,14 @@ def _speaking_window(state, rows, seat, phase, names):
             if (phase == "day_speech" and not closed and state["day"] == 1 and
                     not state.get("pk") and not state.get("election") and not state.get("pending_dawn")):
                 lines.append("你开场，天亮的结果全桌都知道了。")
-            lines.append("剩余发言顺序 " + compact([names.get(s, s) for s in remaining]))
+            window["剩余发言顺序"] = [names.get(s, s) for s in remaining]
         else:
             lines.append("本轮发言已结束。")
-    return lines
+    window["说明"] = lines
+    return window
 
 
-def _table_record(rows, seen, seat, phase, names, humans):
+def _table_record(rows, seen, seat, phase, table):
     """One chronological transcript, with pointers attached to the original line.
 
     Indices are local to this player's projection. Never use the global log
@@ -286,48 +277,16 @@ def _table_record(rows, seen, seat, phase, names, humans):
                 if latest:
                     marks[i] = "最近提到你"
                     latest = False
-                if row["seat"] in humans:
+                if row["seat"] in table.humans:
                     marks[i] = marks.get(i, "也提到你") + "，轮到你时可以直接回他"
                     break
-    prior, fresh = [], []
-    speaking = phase in ("day_speech", "whisper", "day_vote")
-    for i, r in enumerate(rows):
-        item = dict(r)
-        item.pop("phase", None)
-        # A speech target is the speaker's declared suspect. It is not
-        # necessarily the person they claim to have checked at night.
-        if r["type"] == "speech" and "target" in item:
-            item["公开怀疑"] = item.pop("target")
+    events, ballots = table.records(rows)
+    for i, event in enumerate(events):
         if i in marks:
-            item["定位"] = marks[i]
-        if r["type"] in ("speech", "whisper", "farewell"):
-            if speaking:
-                if face := _past_reaction(r):
-                    item["神态"] = face
-                item = {key: value for key, value in item.items() if value is not False}
-            # Keep the author adjacent to their words, including in long logs.
-            item["发言人"] = names.get(r["seat"], r["seat"])
-            item["text"] = item.pop("text")
-        elif r.get("seat") in names:
-            item["玩家"] = names[r["seat"]]
-        (fresh if i >= seen else prior).append(item)
-    if phase == "day_speech" and prior:
-        # Keep stage directions and reactions out of the conversation itself.
-        # The row number is within this view, never a hidden event index.
-        actions, transcript = [], []
-        for n, item in enumerate(prior, 1):
-            if item["type"] in ("speech", "whisper", "farewell"):
-                spoken = {k: item.pop(k) for k in ("day", "type", "seat", "发言人", "text")}
-                transcript.append(compact({"序": n, **spoken}))
-                if item:
-                    actions.append({"序": n, **item})
-            else:
-                transcript.append(compact({"序": n, **item}))
-        return ["动作与指向（序号对应下文） " + compact(actions),
-                "你亲耳听到的，按时间顺序", *transcript, "新事件 " + compact(fresh)]
-    if speaking and prior:
-        return ["按先后核对，一行一条，text是当时的原话。", *map(compact, prior), "新事件 " + compact(fresh)]
-    return ["已读记录 " + compact(prior), "新事件 " + compact(fresh)]
+            event["定位"] = marks[i]
+        if closed := rows[i].get("此话之前就已闭麦，无法回这句"):
+            event["此话之前就已闭麦，无法回这句"] = closed
+    return {"已读记录": events[:seen], "新事件": events[seen:], "已公布票型": ballots}
 
 
 def _spoken_cue(state, phase):
@@ -356,19 +315,23 @@ def prompt(state, seat, phase, extra, models=None):
     mem = brain["minds"].get(seat, {})
     role = state["players"][seat]["role"]
     alive = e.alive_seats(state)
-    rows = visible(state, seat)
-    names = {s: prompt_guard.safe_name(n, s) for s, n in state.get("_cast", {}).get("names", {}).items()}
+    rows = visible(state, seat, include_turn=True)
+    data = identity.description(state, seat)
+    names = data["座位昵称"]
+    table = Transcript(names, brain.get("humans", ()))
     seats = state["seats"]
     pos = seats.index(seat)
     # Use the read position only to label new events.
     seen = min(len(rows), mem.get("seen", 0))
-    facts = {"第几天": state["day"], "存活": "".join(alive),
-             "固定座次（首尾相邻）": "".join(seats),
+    facts = {"第几天": state["day"], "存活": alive,
+             "固定座次（首尾相邻）": list(seats),
              "紧挨你的两座": {s: names.get(s, s) for s in (seats[pos - 1], seats[(pos + 1) % len(seats)])},
              "翻牌": {s: p["role_name"] for s, p in state["players"].items()
                      if e.public_role(state, s)},
              "警长": state.get("sheriff"), "上警": state.get("election"), "平票": state.get("pk"),
-             **public_record(state)}
+             "你的身份": state["players"][seat]["role_name"]}
+    if role == "wolf":
+        facts["狼队友"] = table.people(s for s, p in state["players"].items() if s != seat and p["role"] == "wolf")
     if state.get("pending_dawn") and phase != "hunter_shot":
         facts["首夜死讯"] = "尚未公布"
     if role == "seer":
@@ -384,8 +347,10 @@ def prompt(state, seat, phase, extra, models=None):
     # Intent describes a moment in the replay, not a standing instruction.
     # Keep the player's strategic plan and beliefs separate from their delivery.
     notes = {k: v for k, v in mem.items() if k not in ("seen", "intent", "voice", "emotion", "persona")}
-    lines = [identity.describe(state, seat), compact({k: v for k, v in facts.items() if v}),
-             "你心里的旧判断，可能记错 " + compact(notes)]
+    data["当前局面"] = facts
+    data["你心里的旧判断，可能记错"] = table.notebook(notes)
+    lines = []
+    task = {"阶段": phase, "说明": lines}
     if state["day"] == 1 and phase in ("night", "whisper") and not any(r["type"] == "speech" for r in rows):
         lines.append("尚无公开发言或票型。")
     if not mem.get("voice") and not any(identity.profile(state, seat).values()):
@@ -402,19 +367,19 @@ def prompt(state, seat, phase, extra, models=None):
                      "emotion记你听到这里的感受。只有事关自己时才需要记intent，留一个具体的点，不写发言稿。"
                      "区分别人说的和你自己信的。"
                      "遇到报验，分开记谁声称哪晚验了谁、结果如何，以及想投谁。"
-                     "只记这次的新变化，不复述已有档案，整份回复尽量控制在200字内。")
+                     "只记这次的新变化，不复述已有档案。")
     elif phase == "day_speech":
         lines.append("轮到你自由发言。speech填你要说的话，或pass为true放弃。"
                      "心里怀疑放在mind.beliefs里。reply_to仅在接某人原话时填。"
                      "suspect会在全桌画出指向那人的箭头，只有你当众点名怀疑他时才填。两项都可省略，填其他存活席位字母。"
                      "本局按顺序发言，more填false。平铺直叙时可省略表演。")
     elif phase == "whisper":
-        lines.append("狼队私聊，仅狼队可见。speech填你的密语，或pass为true沉默。"
-                     "如需再谈一轮more填true。末位狼在讨论后决定刀口。"
-                     f"本轮为第{extra['round']}轮，共至多3轮，末位{extra['captain']}。")
+        task.update(密议轮次=extra["round"], 最多轮次=3, 定刀队长=table.person(extra["captain"]))
+        lines.append("狼队私聊，仅狼队可见。speech填你的密语，或pass为true沉默。如需再谈一轮more填true。")
     elif phase == "day_vote":
-        lines.append(("选警长" if state.get("election") else "放逐") + "。密票target从"
-                     + "".join(e.vote_targets(state, seat)) + "中选一个或abstain。")
+        task.update(投票类型="选警长" if state.get("election") else "放逐",
+                    可选目标=table.people(e.vote_targets(state, seat)), 其他选项=["abstain"])
+        lines.append("密票target填席位或abstain。")
     elif phase == "direction":
         lines.append("你是警长，选择从你身边顺时针cw或逆时针ccw发言，自己最后发言。")
     elif phase == "farewell":
@@ -422,13 +387,15 @@ def prompt(state, seat, phase, extra, models=None):
     elif phase == "signup":
         lines.append("是否上警，run填布尔值。")
     elif phase == "badge":
-        lines.append("警徽移交target选" + "".join(e.eligible_seats(state)) + "之一或pass撕徽。")
+        task.update(可选目标=table.people(e.eligible_seats(state)), 其他选项=["pass"])
+        lines.append("警徽移交target填席位或pass撕徽。")
     elif phase == "hunter_shot":
         # Only the hunter's own cause may accompany the public announcement.
         cause = state["players"][seat].get("death_cause")
         when = {"狼刀": f"你在第{state['day']}夜被狼人杀死",
                 "放逐": f"你在第{state['day']}天被投票放逐"}.get(cause, "你已出局")
-        lines.append(when + "，现在决定是否开枪。target选" + "".join(alive) +
+        task.update(本人出局原因=cause, 可选目标=table.people(alive), 其他选项=["pass"])
+        lines.append(when + "，现在决定是否开枪。target选存活席位" +
                      "之一或pass。note是当众说的最后一句，讲清这枪的理由，最多60字，不写完整推理过程。")
     elif phase == "night" and role == "witch":
         opts = ["pass"]
@@ -436,32 +403,34 @@ def prompt(state, seat, phase, extra, models=None):
             opts.append("save")
         if state["witch_potions"]["poison"]:
             opts.append("poison")
-        lines.append("用药action选" + "/".join(opts) + "，毒人填target，其余不填。"
+        task["用药选项"] = opts
+        lines.append("action填可用选项，毒人填target，其余不填。"
                      "顶层note必填一句简短游戏决策依据（最多60字），包括为什么救、毒或本轮留药；"
                      "用当时已知信息，不写完整推理过程。赛后允许回看。")
     elif phase == "night":
         targets = e.wolf_targets(state) if role == "wolf" else e.seer_targets(state, seat)
         if role == "wolf":
             lines.append("允许自刀或刀队友。空刀填target为pass。")
-        lines.append(("决定狼刀" if role == "wolf" else "查验") + "，target从" + "".join(targets) + "中选一。"
+        task.update(可选目标=table.people(targets), 其他选项=["pass"] if role == "wolf" else [])
+        lines.append(("决定狼刀" if role == "wolf" else "查验") + "，target选择目标席位。"
                      "顶层note必填一句简短游戏决策依据（最多60字），明确为何选该目标；"
                      "只写当时已知的游戏信息，不写完整推理过程。赛后允许回看。")
     if phase in ("listen", "day_speech"):
-        lines.append(_delivery_context(state, seat, phase))
+        data["表演提示"] = _delivery_context(state, seat, phase)
     window_notes = _speaking_window(state, rows, seat, phase, names)
-    lines.extend(_table_record(rows, seen, seat, phase, names, brain.get("humans", ())))
+    data.update(_table_record(rows, seen, seat, phase, table))
     if phase in ("day_speech", "day_vote", "listen"):
-        lines.append("发言人旁的text才是他亲口说的。转述核对原话。座位、箭头和记录字段都不用念出来。")
+        lines.append("每条记录的发言人和原话相对应，提及或回应对象不能当作发言人。转述核对原话。座位、箭头和记录字段都不用念出来。")
     if mem.get("emotion"):
-        lines.append("你刚才的心情 " + compact(mem["emotion"]))
+        data["你刚才的心情"] = mem["emotion"]
     history = brain["history"].get(seat, ())
     if phase == "day_speech" and history:
         last = history[-1]
         if (last["phase"] == "listen" and last["day"] == state["day"] and last["turn"] == state["turn"]
                 and (thought := last["changes"].get("intent"))):
-            lines.append("刚才在意的事，可改主意 " + compact(thought))
+            data["刚才在意的事，可改主意"] = thought
     if mem.get("voice") and not any(identity.profile(state, seat).values()):
-        lines.append("你的说话习惯（偶尔流露，别把上回的开头当口头禅） " + compact(mem["voice"]))
+        data["你的说话习惯（偶尔流露，别把上回的开头当口头禅）"] = mem["voice"]
     action = {
         "listen": "request（布尔值，不加引号）",
         "day_speech": "intent（仅自己可见的发言目的，赛后可复盘，不写推理过程），再写speech（字符串）或pass（布尔值）",
@@ -481,12 +450,14 @@ def prompt(state, seat, phase, extra, models=None):
     if facts["翻牌"]:
         confirmed = [{"席位": s, "昵称": names.get(s, s), "身份": role_name}
                      for s, role_name in facts["翻牌"].items()]
-        lines.append("全桌亲眼看过的明牌 " + compact(confirmed) +
-                     "。明牌是定局，和旧印象或他人口述冲突时以此为准。无需复述。")
-    lines.extend(window_notes)
+        data["全桌亲眼看过的明牌"] = confirmed
+        lines.append("明牌是定局，和旧印象或他人口述冲突时以此为准。无需复述。")
+    if window_notes:
+        data["发言顺序"] = window_notes
     if cue := _spoken_cue(state, phase):
         lines.append(cue)
-    return "\n".join(lines)
+    data["本次任务"] = task
+    return compact(data)
 
 
 def _string(v):

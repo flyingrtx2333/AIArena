@@ -45,9 +45,9 @@ class PlayersTest(unittest.TestCase):
         st["players"]["B"]["alive"] = False
         for seat, adjacent in (("A", "HB"), ("D", "CE"), ("H", "GA")):
             prompt = player.prompt(st, seat, "day_speech", {"floor": "base"})
-            facts = json.loads(prompt.splitlines()[1])
+            facts = json.loads(prompt)["当前局面"]
             self.assertEqual(facts["紧挨你的两座"], {s: st["_cast"]["names"][s] for s in adjacent})
-            self.assertEqual(facts["固定座次（首尾相邻）"], "ABCDEFGH")
+            self.assertEqual(facts["固定座次（首尾相邻）"], list("ABCDEFGH"))
 
     def test_listeners_react_to_the_ballot_before_lights_out(self):
         st = game(8, phase="day_vote")
@@ -106,7 +106,7 @@ class PlayersTest(unittest.TestCase):
         forum.enable(st, {"A": "openai|gpt-6-luna", "B": "gemini|gemini-3.5-flash-lite"})
         self.assertNotIn("floor", st["_agency"])
         opening = player.prompt(st, "A", "day_speech", {"floor": "base"})
-        self.assertIn('剩余发言顺序 ["GPT","Gemini",', opening)
+        self.assertIn('剩余发言顺序":["GPT","Gemini",', opening)
         self.assertEqual(opening.count('["GPT","Gemini",'), 1)
         self.assertNotIn("floor", st["_agency"])
         engine._append_log(st, "speech", "你怎么看，Gemini？", seat="A")
@@ -114,20 +114,20 @@ class PlayersTest(unittest.TestCase):
         field = "此话之前就已闭麦，无法回这句"
         for phase, extra in (("listen", {"can_bid": False}), ("day_speech", {"floor": "base"})):
             message = player.prompt(st, "C", phase, extra)
-            events = json.loads(next(line[4:] for line in message.splitlines() if line.startswith("新事件 ")))
+            events = json.loads(message)["新事件"]
             self.assertNotIn(field, events[-2])
             self.assertEqual(events[-1][field], ["GPT"])
         self.assertNotIn(field, str(st["log"]))
         st["phase"] = "day_vote"
         prompt = player.prompt(st, "D", "day_vote", {})
-        self.assertIn('发言先后（说完即闭麦） ["GPT","Gemini"]', prompt)
+        self.assertIn('发言先后（说完即闭麦）":["GPT","Gemini"]', prompt)
         self.assertIn(field, prompt)
         engine._append_log(st, "vote", "投给B", seat="A", target="B")
         st.update(phase="day_speech", pk=["A", "B"], remaining_speakers=["A", "B"])
         runoff = player.prompt(st, "A", "day_speech", {"floor": "base"})
         self.assertNotIn(field, runoff)
         self.assertNotIn("你开场", runoff)
-        self.assertIn('剩余发言顺序 ["GPT","Gemini"]', runoff)
+        self.assertIn('剩余发言顺序":["GPT","Gemini"]', runoff)
 
     def test_speaker_keeps_the_original_claim_when_a_later_player_misquotes_it(self):
         st = game(8)
@@ -145,17 +145,13 @@ class PlayersTest(unittest.TestCase):
         for phase, extra in (("day_speech", {"floor": "base"}), ("day_vote", {})):
             prompt = player.prompt(st, "A", phase, extra)
             self.assertEqual(prompt.count("我没说他是狼。"), 1)
-            self.assertIn('"发言人":"GPT","text":"我没说他是狼。"', prompt)
-            self.assertIn('"发言人":"Gemini","text":"GPT昨天说他是狼。"', prompt)
-            self.assertIn('"神态":"angry"', prompt)
-            self.assertIn('"D":{"gesture":"shake","look_at":"C"}', prompt)
-            self.assertIn('"E":{"gesture":"nod","look_at":"B"}', prompt)
-            if phase == "day_speech":
-                spoken = next(line for line in prompt.splitlines() if "GPT昨天说他是狼。" in line)
-                self.assertNotIn("reactions", spoken)
-                self.assertLess(prompt.index('"E":{"gesture":"nod","look_at":"B"}'), prompt.index("我没说他是狼。"))
-            self.assertFalse(any("GPT昨天" in line and "我没说" in line for line in prompt.splitlines()))
-            self.assertIn('"at":0.6', prompt)
+            events = json.loads(prompt)["已读记录"]
+            original, quoted = [r for r in events if "原话" in r and "过。" != r["原话"]]
+            self.assertEqual((original["发言人"]["昵称"], original["原话"]), ("GPT", "我没说他是狼。"))
+            self.assertEqual((quoted["发言人"]["昵称"], quoted["原话"]), ("Gemini", "GPT昨天说他是狼。"))
+            self.assertEqual(original["beats"], [{"expression":"angry", "at":0.6}])
+            self.assertEqual(original["reactions"]["D"], {"gesture":"shake", "look_at":"C"})
+            self.assertEqual(quoted["reactions"]["E"], {"gesture":"nod", "look_at":"B"})
         self.assertEqual(st, before)
         st["_agency"]["minds"]["A"]["seen"] = 0
         self.assertIn('"D":{"gesture":"shake","look_at":"C"}', player.prompt(st, "A", "day_speech", {"floor": "base"}))
@@ -195,9 +191,9 @@ class PlayersTest(unittest.TestCase):
         st["log"][-1]["reply_to"] = "F"
         for phase, extra in (("listen", {"can_bid": False}), ("day_speech", {"floor": "base"}), ("day_vote", {})):
             message = player.prompt(st, "A", phase, extra)
-            fresh = json.loads(next(line.removeprefix("新事件 ") for line in message.splitlines() if line.startswith("新事件 ")))
+            fresh = json.loads(message)["新事件"]
             row = fresh[-1]
-            self.assertEqual((row["text"], row["公开怀疑"], row["reply_to"]), (claim, "F", "F"))
+            self.assertEqual((row["原话"], row["公开怀疑"]["席位"], row["回应对象"]["席位"]), (claim, "F", "F"))
             self.assertNotIn("target", row)
         self.assertEqual(st["log"][-1]["target"], "F")
 
@@ -257,8 +253,8 @@ class PlayersTest(unittest.TestCase):
         message = player.prompt(st,"L","day_speech",{"floor":"base"})
         for line in (text, "我昨天真保了你。", "双子，你怎么看？", "我先过。"):
             self.assertEqual(message.count(line), 1)
-        self.assertIn('"发言人":"小舟"', message)
-        self.assertIn('"refs":{"gemini":"L"}', message)
+        self.assertIn('"发言人":{"席位":"A","昵称":"小舟"}', message)
+        self.assertIn('"原文称呼对应席位":{"gemini":"L"}', message)
         self.assertIn("你是本轮最后一位", message)
         earlier = copy.deepcopy(st)
         earlier["_agency"]["floor"]["base"] = ["L", "A"]
@@ -278,7 +274,7 @@ class PlayersTest(unittest.TestCase):
         st.update(day=2, seer_checks=[{"day":1,"target":first,"team":"wolf"},
                                       {"day":2,"target":second,"team":"good"}])
         for s in st["seats"]:
-            facts = json.loads(player.prompt(st,s,"day_speech",{"floor":"base"}).splitlines()[1])
+            facts = json.loads(player.prompt(st,s,"day_speech",{"floor":"base"}))["当前局面"]
             if s != seer:
                 self.assertNotIn("你的查验", facts)
                 continue
@@ -298,7 +294,7 @@ class PlayersTest(unittest.TestCase):
         for kind, extra in (("day_speech", {"floor":"base"}), ("day_vote", {})):
             prompt = player.prompt(st, "C", kind, extra)
             self.assertNotIn(reason, prompt)
-            self.assertIn('"投向":{"A":"弃"',prompt)
+            self.assertTrue(json.loads(prompt)["已公布票型"][0]["选票"][0]["弃票"])
 
     def test_gateway_bursts_spread_only_parallel_workbuddy_tasks(self):
         models = dict.fromkeys("ABCDEFG", "flyingrtx|workbuddy_4080:hy4.1-flash")
@@ -436,9 +432,9 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(previous, [{"发言":"A","你":"ponder/lean→wary","怀疑":"C"}])
         self.assertEqual(recent, ["ponder","wary"])
         hint = player._delivery_context(st, "C", "listen")
-        self.assertIn("上一句也怀疑你", hint)
-        self.assertNotIn("wary警觉", hint)
-        self.assertIn("agree会心认同", hint)
+        self.assertIn("上一句也怀疑你", hint["说明"])
+        self.assertNotIn("wary警觉", hint["说明"])
+        self.assertIn("agree会心认同", hint["说明"])
         # A secret between public rows cannot change the prompt supplement.
         st["log"].insert(-1, dict(st["log"][-1], secret=True, text="秘密", target="B"))
         self.assertEqual(player._delivery_context(st, "C", "listen"), hint)
@@ -519,7 +515,7 @@ class PlayersTest(unittest.TestCase):
         st = room.resolve(st,answers)
         self.assertEqual(st["last_night"]["saved"],"E")
         self.assertEqual([w["seat"] for w in st["wolf_history"]],["B", "C"])
-        self.assertNotIn("刀口",player.prompt(st,"B","listen",{"can_bid":True}))
+        self.assertNotIn("刀口", json.loads(player.prompt(st,"B","listen",{"can_bid":True}))["当前局面"])
         self.assertNotIn("密谋",player.prompt(st,"C","listen",{"can_bid":True}))
 
     def test_public_record_keeps_actual_speaker_and_published_votes_across_days(self):
@@ -533,8 +529,11 @@ class PlayersTest(unittest.TestCase):
             engine._append_log(st,"speech","我的记忆也许不准",seat="D")
         st["_agency"]["minds"]["D"]={"seen":len(player.visible(st,"D"))}
         prompt = player.prompt(st,"D","listen",{"can_bid":False})
-        self.assertIn('"已发表遗言":{"B":"遗言来自B"}',prompt)
-        self.assertIn('"投向":{"A":"B","B":"A"',prompt)
+        context = json.loads(prompt)
+        line, = [r for r in context["已读记录"] if r["事件类型"] == "遗言"]
+        self.assertEqual((line["发言人"]["席位"], line["原话"]), ("B", "遗言来自B"))
+        votes = context["已公布票型"][0]["选票"]
+        self.assertEqual([(r["投票人"]["席位"], r["投给"]["席位"]) for r in votes[:2]], [("A", "B"), ("B", "A")])
         self.assertNotIn("遗言来自A",prompt)
 
     def test_night_decision_note_is_requested_and_persisted_even_for_pass(self):
@@ -662,7 +661,7 @@ class PlayersTest(unittest.TestCase):
                     self.assertEqual(line["reactions"]["B"], {"expression":"laugh"})
                     self.assertNotIn("request", str(snapshot))
                     self.assertNotIn("PRIVATE", str(snapshot))
-                    self.assertNotIn("laugh", player.prompt(st, seat, kind, task[2]).split("本次无台词")[0])
+                    self.assertNotIn("laugh", str(json.loads(player.prompt(st, seat, kind, task[2]))["新事件"]))
                 return accept(st, task, {"request":seat=="B","expression":"laugh",
                                          "mind":{"emotion":"PRIVATE"}}), None
 
@@ -693,6 +692,7 @@ class PlayersTest(unittest.TestCase):
                         phases.add(kind)
                         view = extra.get("view", st)
                         msg = player.prompt(view,s,kind,extra)
+                        self.assertEqual(json.loads(msg)["本次任务"]["阶段"], kind)
                         self.assertNotIn("_agency",msg)
                         opts = list(room.prompt(st,task)["choices"]) if kind != "listen" else []
                         if kind=="day_speech":

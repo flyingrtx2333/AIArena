@@ -482,6 +482,7 @@ def resolve(state, answers, *, events_out=None):
         direction = answers[state["sheriff"]]["direction"]
         state.update(direction=direction, phase="day_speech", turn=state["turn"] + 1)
         e._append_log(state, "system", "警长选择" + ("顺时针" if direction == "cw" else "逆时针") + "发言。")
+        state["log"][-1]["direction"] = direction
         return state
     if phase in ("night", "dawn"):
         actions = _night(state, answers) if phase == "night" else {}

@@ -2,8 +2,9 @@
 import json
 import re
 
-from games.mafia import identity, knowledge, player
 from aiarena.models import prompt_guard
+from games.mafia import identity, knowledge, player
+from games.mafia.transcript import Transcript
 
 
 def initialize(db):
@@ -102,45 +103,40 @@ def respondents(state, row, models, history):
 def prompt(state, seat, thread):
     brain = state.get("_agency", {})
     question = thread[-1]
-    names = {s: prompt_guard.safe_name(n, s) for s, n in state["_cast"]["names"].items()}
-    me = state["players"][seat]
-    known = {"我": names[seat], "开局身份": me["role_name"]}
-    if me["role"] == "wolf":
-        known["首夜已知队友"] = [names[s] for s, p in state["players"].items()
-                                if s != seat and p["role"] == "wolf"]
-    facts = {"胜负": state["result"], "原因": state["win_reason"],
-             "亮牌": {s: p["role_name"] for s, p in state["players"].items()}}
-    # The end screen reveals roles, not additional private conversations.
-    rows = []
-    for r in player.visible(state, seat, include_turn=True):
-        text, note = knowledge.evidence(r)
-        r.pop("text", None)
-        rows.append({**r, "来源": knowledge.source(r["type"]), **note, "text": text})
-    memory = {k: v for k, v in brain.get("minds", {}).get(seat, {}).items() if k not in ("seen", "revision")}
-    if "persona" in memory:
-        memory["当局自我描述"] = memory.pop("persona")
-    notes = brain.get("history", {}).get(seat, [])
-    # Remove client request identifiers and routing bookkeeping from the prompt.
-    def chat(r):
-        return {k: r[k] for k in ("seat", "to", "text") if k in r}
-    discussion = [chat(r) for r in thread[:-1] if not r.get("error")]
     standard = knowledge.standard(state)
-    context = [identity.describe(state, seat, aliases=not standard)]
+    data = identity.description(state, seat, aliases=not standard)
+    table = Transcript(data["座位昵称"], brain.get("humans", ()))
+    me = state["players"][seat]
+    known = {"我": table.person(seat), "开局身份": me["role_name"]}
+    if me["role"] == "wolf":
+        known["首夜已知队友"] = table.people(s for s, p in state["players"].items()
+                                            if s != seat and p["role"] == "wolf")
+    # Reveal the final roles without ever adding another seat's private log.
+    rows = player.visible(state, seat, include_turn=True)
+    events, ballots = table.records(rows, postgame=True)
+    discussion = [table.speech(r) for r in thread[:-1] if not r.get("error")]
     if standard:
-        context.append(knowledge.public_rules(state))
+        data["公共规则"] = knowledge.public_rules(state)
+    if standard and "_cast" in state:
         aliases = identity.mentioned_aliases(state["_cast"], "\n".join(
-            r.get("text", "") for r in [*rows, *discussion, question]))
+            r.get("text", "") for r in [*rows, *thread] if not r.get("error")))
         if aliases:
-            context.append("别称 " + player.compact(aliases))
-    return "\n".join((*context, "开局已知 " + player.compact(known),
-                      "终局信息 " + player.compact(facts),
-                      "当时记录（玩家说法可能有假）" + player.compact(rows),
-                      "个人笔记（含推测，可能记错）" + player.compact(memory),
-                      "当时的个人判断 " + player.compact(notes),
-                      "此前讨论 " + player.compact(discussion),
-                      "现在的问题 " + player.compact(chat(question)),
-                      "按真实票型核对问题。区别当时所知和赛后亮牌，记录不足就说明。"
-                      "只输出一个 JSON 对象，speech 填对提问者当面说的话。叫昵称，不附座位号。问哪件事就聊哪件，别写赛后报告。"))
+            data["别称"] = aliases
+    data["开局已知"] = known
+    data["终局信息"] = {"胜负": state["result"], "原因": state["win_reason"],
+                      "亮牌": {s: p["role_name"] for s, p in state["players"].items()}}
+    data["完整可见记录"] = events
+    data["已公布票型"] = ballots
+    data["个人笔记（含推测，可能记错）"] = table.notebook(brain.get("minds", {}).get(seat, {}))
+    data["当时的个人判断"] = [dict(note, changes=table.notebook(note["changes"])) if "changes" in note else note
+                            for note in brain.get("history", {}).get(seat, [])]
+    data["此前讨论"] = discussion
+    data["现在的问题"] = table.speech(question)
+    data["本次任务"] = {"阶段": "debrief", "必填字段": ["speech"], "发言字数上限": player.SPEECH_LIMIT,
+                       "说明": "按真实票型核对问题。区别当时所知和赛后亮牌，记录不足就说明。"
+                               "只输出一个 JSON 对象，speech 填对提问者当面说的话。叫昵称，不附座位号。"
+                               "问哪件事就聊哪件，别写赛后报告。"}
+    return player.compact(data)
 
 
 SYSTEM = ("真人狼人杀赛后圆桌，游戏已结束。你是被问到的参赛者，延续自己的语气和立场。"

@@ -141,6 +141,10 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(move["speech"], "我投错了。")
         self.assertFalse(record["failed"])
         self.assertEqual([r.args[2]["max_tokens"] for r in send.call_args_list], [4096,4096])
+        original, retry = [r.args[2]["messages"] for r in send.call_args_list]
+        self.assertEqual(json.loads(original[1]["content"])["现在的问题"]["发言人"]["席位"], self.wolf)
+        self.assertEqual(retry[:-1], original)
+        self.assertEqual(json.loads(retry[-1]["content"])["修正行动"], "debrief")
 
     def test_timeout_and_unrelated_requests(self):
         provider, model = LUNA.split("|")

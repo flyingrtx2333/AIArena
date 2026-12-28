@@ -4,7 +4,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from checks.test_mafia_dark import seats, table
-from checks.test_mafia_knowledge import PRIVATE, PUBLIC, request, section
+from checks.test_mafia_knowledge import PRIVATE, PUBLIC, person, request, section
 from aiarena.rooms import service as rooms
 from games.mafia import ai, engine as e, identity, replays, room
 
@@ -54,8 +54,8 @@ class NightInformation(unittest.TestCase):
                     sights = [r for r in visible if r["type"] == "witch_sight"]
                     self.assertEqual(len(sights), int(seat == witch))
                 self.assertIn(notice, rooms._view(dict(desk, state=nxt, answers={}), witch)["state"]["log"])
-                self.assertIn([2, "无" if empty else witch],
-                              section(request(nxt, witch, "listen"), PRIVATE)["你见过的刀口（夜、席位）"])
+                self.assertIn({"第几夜": 2, "刀口": None if empty else person(st, witch)},
+                              section(request(nxt, witch, "listen"), PRIVATE)["你见过的刀口"])
 
     def test_witch_can_see_before_using_heal_but_never_after(self):
         st = table()
@@ -119,7 +119,7 @@ class NightInformation(unittest.TestCase):
                 self.assertNotIn("ONLY_", str(sent))
                 self.assertNotIn("毒杀", prompt)
                 for dead in (hunter, poison):
-                    self.assertIn(st["_cast"]["names"][dead], section(prompt, PUBLIC)["昨晚"])
+                    self.assertIn(person(st, dead), section(prompt, PUBLIC)["昨晚"]["出局者"])
                 self.assertEqual(set(sent["tools"][0]["function"]["parameters"]["properties"]["target"]["enum"]),
                                  set(human["prompt"]["choices"]))
             self.assertEqual(st, original)
@@ -167,11 +167,12 @@ class NightInformation(unittest.TestCase):
             report = section(request(st, ally, "day_speech"), PUBLIC)
             if case == "other":
                 self.assertEqual(st["last_words"], [other])
-                self.assertIn(st["_cast"]["names"][other], report["昨晚"])
+                self.assertIn(person(st, other), report["昨晚"]["出局者"])
             elif case in ("empty", "saved"):
                 self.assertTrue(any("平安夜" in r["text"] for r in st["log"]))
             else:
-                self.assertEqual(report["昨晚"], "昨夜没有其他玩家出局")
+                self.assertTrue(report["昨晚"]["无其他人出局"])
+                self.assertFalse(report["昨晚"]["平安夜"])
                 self.assertNotIn("平安夜", str(st["log"]))
                 self.assertFalse(st["last_night"]["killed"])
 

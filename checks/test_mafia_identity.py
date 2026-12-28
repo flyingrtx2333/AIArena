@@ -29,6 +29,41 @@ def speak(st, text):
 
 
 class IdentityTest(unittest.TestCase):
+    def test_human_at_is_only_a_mention_through_the_room_action(self):
+        api = rooms.Rooms(":memory:")
+        self.addCleanup(api.close)
+        for prefix in ("@", "＠", ""):
+            desk = table()
+            text = prefix + "GPT 我想问 @Gemini，这句话谁说的？"
+            api._act(desk, "A", dict(ticket="firstA", choice="done", text=text))
+            st = desk["state"]
+            row = st["log"][-1]
+            self.assertEqual(row["mentions"], ["E", "F"])
+            self.assertFalse(row.get("target"))
+            self.assertNotIn("reply_to", row)
+            self.assertNotIn("look_at", row)
+            prompt = player.prompt(engine.agent_view(st, "B"), "B", "listen", {})
+            line = json.loads(prompt)["完整可见记录"][-1]
+            self.assertEqual(line["发言人"], {"席位":"A", "昵称":"小舟"})
+            self.assertEqual(line["原话"], text)
+            self.assertEqual([p["昵称"] for p in line["提及"]], ["GPT", "Gemini"])
+            self.assertNotIn("回应对象", line)
+            self.assertNotIn("看向", line)
+
+    def test_old_human_tags_are_ignored_in_replays_without_changing_the_journal(self):
+        st = table()["state"]
+        speak(st, "@GPT 你听到的是谁？")
+        row = st["log"][-1]
+        row.update(reply_to="E", look_at="E")
+        ai_row = dict(row, seat="B")
+        human, bot = identity.display_log([row, ai_row], st["_cast"]["names"], ["A"])
+        self.assertEqual(human["mentions"], ["E"])
+        self.assertNotIn("reply_to", human)
+        self.assertNotIn("look_at", human)
+        self.assertEqual(bot["reply_to"], "E")
+        self.assertEqual(bot["look_at"], "E")
+        self.assertEqual(row["reply_to"], "E")
+
     def test_labels_are_the_actual_table_and_not_the_backup(self):
         desk = table()
         st = desk["state"]
@@ -38,7 +73,7 @@ class IdentityTest(unittest.TestCase):
         st["_agency"]["minds"]["E"] = {"plan": "PRIVATE"}
         for phase in ("listen", "day_speech", "day_vote", "night", "whisper", "hunter_shot", "signup", "badge"):
             prompt = player.prompt(st, "F", phase, dict(can_bid=True, floor="base", round=1, captain="C"))
-            self.assertEqual(json.loads(prompt.splitlines()[0])["座位昵称"], names)
+            self.assertEqual(json.loads(prompt)["座位昵称"], names)
             self.assertNotIn("PRIVATE", prompt)
             self.assertNotIn("openrouter|", prompt)
 
@@ -55,11 +90,11 @@ class IdentityTest(unittest.TestCase):
             self.assertEqual(chat.call_count, 2)
             for call in chat.call_args_list:
                 user = call.kwargs["messages"][1]["content"]
-                info = json.loads(user.splitlines()[0])
+                info = json.loads(user)
                 self.assertEqual(info["你"], "F")
                 self.assertEqual(info["座位昵称"], names)
                 self.assertIn("最近提到你", user)
-                self.assertIn('"refs":{"gemini":"F"}', user)
+                self.assertIn('"原文称呼对应席位":{"gemini":"F"}', user)
                 self.assertNotIn("PRIVATE", user)
 
     def test_human_mentions_do_not_assign_suspects_or_force_a_reply(self):
@@ -148,5 +183,5 @@ class IdentityTest(unittest.TestCase):
             chat.return_value = ('{"target":"Gemini"}', {})
             move, _ = ai._call_model(copy.deepcopy(st), "E", GPT, "day_vote", MODELS)
             user = chat.call_args.kwargs["messages"][1]["content"]
-        self.assertEqual(json.loads(user.splitlines()[0])["座位昵称"]["F"], "Gemini")
+        self.assertEqual(json.loads(user)["座位昵称"]["F"], "Gemini")
         self.assertEqual(move["target"], "F")

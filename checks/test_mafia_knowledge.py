@@ -18,7 +18,11 @@ def request(st, me, phase="day_vote", **extra):
 
 
 def section(msg, prefix):
-    return json.loads(next(line[len(prefix):] for line in msg.splitlines() if line.startswith(prefix)))
+    return json.loads(msg)[prefix]
+
+
+def person(st, seat):
+    return {"席位": seat, "昵称": st["_cast"]["names"][seat]}
 
 
 PUBLIC = "当前桌面（公开事实）"
@@ -106,9 +110,9 @@ class Evidence(unittest.TestCase):
         for phase in ("listen", "day_speech"):
             msg = request(st, wolf, phase)
             silent = section(msg, PUBLIC)["本局至今没公开说过话"]
-            self.assertNotIn(names[self.me], silent)
+            self.assertNotIn(person(st, self.me), silent)
             for s in (self.ally, self.target, wolf):
-                self.assertIn(names[s], silent)
+                self.assertIn(person(st, s), silent)
             self.assertNotIn("提前记下的发言", msg)
             self.assertIn("准备诈他", msg)
         move = player.validate(st, wolf, "listen", {"explode":False,"mind":{"self":"假记录","plan":"诈他"}}, {}, None)
@@ -116,6 +120,59 @@ class Evidence(unittest.TestCase):
         move = player.validate(st, wolf, "day_speech", {"speech":"他刚才说过了", "mind":{"self":"公开诈人"}}, {}, None)
         self.assertEqual(move["_mind"]["self"], "公开诈人")
         self.assertEqual(move["speech"], "他刚才说过了")
+
+    def test_leading_mentions_are_not_the_speaker(self):
+        st = self.st
+        author, addressed = self.other, self.target
+        st.update(day=2, phase="day_speech")
+        st["_cast"]["names"].update({author:"站长", addressed:"MiniMax", self.ally:"小米"})
+        st["_agency"]["humans"] = [author]
+        e._append_log(st, "speech", "小米是假预言家。", seat=addressed)
+        e._append_log(st, "whisper", "私聊", seat=self.ally, secret=True)
+        text = "@MiniMax 我觉得@小米 是真预言家，@MiniMax 有嫌疑。"
+        e._append_log(st, "speech", text, seat=author)
+        st["log"][-1].update(reply_to=addressed, look_at=addressed)
+        before = deepcopy(st)
+        for phase in ("listen", "day_speech", "day_vote", "night"):
+            msg = request(st, self.me, phase)
+            rows = section(msg, "完整可见记录")
+            self.assertEqual(rows[-2]["发言人"], person(st, addressed))
+            self.assertEqual(rows[-1]["发言人"], person(st, author))
+            self.assertEqual(rows[-1]["原话"], text)
+            self.assertNotIn("回应对象", rows[-1])
+            self.assertEqual(rows[-1]["提及"], [person(st, s) for s in (addressed, self.ally)])
+            self.assertNotIn("看向", rows[-1])
+            self.assertEqual(msg.count(text), 1)
+            if phase in ("listen", "day_speech"):
+                self.assertEqual(section(msg, PUBLIC)["刚才的发言"],
+                                 {"记录编号":len(rows), "发言人":person(st, author)})
+        self.assertEqual(st, before)
+
+    def test_explicit_reply_suspicion_and_two_public_ballots_are_distinct(self):
+        st = self.st
+        st.update(phase="day_speech", sheriff=self.wolf)
+        e._append_log(st, "speech", "我怀疑他。", seat=self.wolf, target=self.ally)
+        st["log"][-1].update(reply_to=self.me, look_at=self.other)
+        st["phase"] = "day_vote"
+        st, _ = e.step_day_vote(st, {self.me: {"target": self.other}, self.other: {"target": self.me}})
+        st["phase"] = "day_vote"
+        st, _ = e.step_day_vote(st, {self.wolf: {"target": self.other}})
+        payload = json.loads(request(st, self.me))
+        speech = next(x for x in payload["完整可见记录"] if x["事件类型"] == "发言")
+        self.assertEqual(speech["回应对象"], person(st, self.me))
+        self.assertEqual(speech["看向"], person(st, self.other))
+        self.assertEqual(speech["公开怀疑"], person(st, self.ally))
+        self.assertNotIn("投给", speech)
+        first, second = payload[PUBLIC]["已公布票型"]
+        self.assertEqual([first["轮次"], second["轮次"]], [1, 2])
+        def sheriff(ballot):
+            return next(v for v in ballot["选票"] if v["投票人"]["席位"] == self.wolf)
+        self.assertTrue(sheriff(first)["弃票"])
+        self.assertIsNone(sheriff(first)["投给"])
+        self.assertEqual(sheriff(second), {"投票人": person(st, self.wolf), "投给": person(st, self.other),
+                                           "弃票": False, "票数": 1.5})
+        death = next(x for x in payload["完整可见记录"] if x["事件类型"] == "death")
+        self.assertEqual(death["放逐得票"], 1.5)
 
     def test_late_speaker_and_voter_can_check_yesterdays_claims(self):
         st = self.st
@@ -135,15 +192,15 @@ class Evidence(unittest.TestCase):
         for phase in ("day_speech", "day_vote", "farewell"):
             msg = request(st, self.me, phase)
             self.assertNotIn("私下商量的计划", msg)
-            lines = [json.loads(line.lstrip("★")) for line in msg.splitlines() if line.lstrip("★").startswith("[")]
-            self.assertEqual([(r[1],r[2],r[5]) for r in lines if r[3]=="玩家说法"][:4],
+            lines = section(msg, "完整可见记录")
+            self.assertEqual([(r["日"],r["事件类型"],r["原话"]) for r in lines if r["来源"]=="玩家说法"][:4],
                              [(1,"发言","昨天第一句"), (1,"发言","我验了站长是好人"),
                               (1,"发言","我还不信"), (1,"遗言","这是遗言")])
             self.assertEqual(msg.count("我验了站长是好人"), 1)
-            self.assertEqual(len(section(msg, PUBLIC)["已公布票型"][0]["投票人→要放逐的人"]), 2)
+            self.assertEqual(len(section(msg, PUBLIC)["已公布票型"][0]["选票"]), 2)
         silent = section(request(st, self.me, "day_speech"), PUBLIC)["今天还没公开说过话"]
-        self.assertIn(names[self.wolf], silent)
-        self.assertNotIn(names[self.target], silent)
+        self.assertIn(person(st, self.wolf), silent)
+        self.assertNotIn(person(st, self.target), silent)
         self.assertIn("我验了站长是好人", request(st, self.me, "listen"))
 
     def test_every_phase_receives_the_whole_visible_log_after_reading_it(self):
@@ -162,10 +219,9 @@ class Evidence(unittest.TestCase):
                           "signup", "direction", "badge", "hunter_shot"):
                 with self.subTest(phase=phase, me=me):
                     msg = request(st, me, phase, round=1)
-                    events = [json.loads(line.lstrip("★")) for line in msg.splitlines()
-                              if line.lstrip("★").startswith("[")]
-                    self.assertEqual([r[0] for r in events], list(range(1, len(rows)+1)))
-                    self.assertEqual([r[5] for r in events if r[2] == "发言"],
+                    events = section(msg, "完整可见记录")
+                    self.assertEqual([r["记录编号"] for r in events], list(range(1, len(rows)+1)))
+                    self.assertEqual([r["原话"] for r in events if r["事件类型"] == "发言"],
                                      [r["text"] for r in rows if r["type"] == "speech"])
                     self.assertEqual("仅狼队可见" in msg, me == self.wolf)
                     self.assertEqual("仅预言家可见" in msg, me == self.seer)
@@ -188,12 +244,14 @@ class Evidence(unittest.TestCase):
         thread = [{"seat":self.target, "text":long + str(i)} for i in range(12)]
         st.update(result="终局", win_reason="测试")
         msg = debrief.prompt(st, self.me, thread)
-        rows = section(msg, "当时记录（玩家说法可能有假）")
-        self.assertEqual([r["text"] for r in rows if r["type"]=="speech"], [long+str(i) for i in range(30)])
-        self.assertEqual(section(msg, "此前讨论 "), thread[:-1])
-        self.assertEqual(section(msg, "现在的问题 "), thread[-1])
-        self.assertEqual(section(msg, "当时的个人判断 "), brain["history"][self.me])
-        self.assertEqual(section(msg, "个人笔记（含推测，可能记错）")["beliefs"][self.other], long)
+        rows = section(msg, "完整可见记录")
+        self.assertEqual([r["原话"] for r in rows if r["事件类型"]=="发言"], [long+str(i) for i in range(30)])
+        chat = section(msg, "此前讨论") + [section(msg, "现在的问题")]
+        self.assertEqual(chat, [{"发言人":person(st, r["seat"]), "原话":r["text"]} for r in thread])
+        self.assertEqual([n["changes"]["计划"] for n in section(msg, "当时的个人判断")],
+                         [long+str(i) for i in range(10)])
+        self.assertEqual(section(msg, "个人笔记（含推测，可能记错）")["身份猜测"],
+                         [{"关于":person(st, self.other), "判断":long}])
         self.assertNotIn("他人笔记", msg)
         self.assertNotIn("绝密对话", msg)
 
@@ -206,13 +264,13 @@ class Evidence(unittest.TestCase):
         for phase in ("listen", "day_speech", "day_vote", "night", "farewell"):
             msg = request(saved, self.me, phase)
             self.assertEqual(msg, request(empty, self.me, phase))
-            self.assertEqual(section(msg, PUBLIC)["昨晚"], "平安夜，无人出局，原因未公布")
-            self.assertEqual(section(msg, PRIVATE), {"你的昵称": self.st["_cast"]["names"][self.me], "你的身份": "村民"})
+            self.assertTrue(section(msg, PUBLIC)["昨晚"]["平安夜"])
+            self.assertEqual(section(msg, PRIVATE)["你的身份"], "村民")
         potion = section(request(saved, self.witch), PRIVATE)
-        self.assertEqual(potion["你救过"], self.wolf)
+        self.assertEqual(potion["你救过"], person(saved, self.wolf))
         self.assertNotIn("你救过", section(request(empty, self.witch), PRIVATE))
         self.assertEqual(section(request(saved, self.witch), PUBLIC)["明牌"], {})
-        self.assertEqual(section(request(saved, self.seer), PRIVATE)["你的查验"][0][-1], "狼")
+        self.assertEqual(section(request(saved, self.seer), PRIVATE)["你的查验"][0]["查验结果"], "狼")
 
     def test_spent_poison_is_not_a_poisoning_when_the_witch_saved_herself(self):
         st = table(6)
@@ -228,7 +286,7 @@ class Evidence(unittest.TestCase):
         outcome = section(request(saved, witch), PRIVATE)
         self.assertIn("自救耗尽，未毒人", outcome["你实际用药"]["毒药"])
         self.assertNotIn("你下毒的目标", outcome)
-        self.assertEqual(section(request(poisoned, witch), PRIVATE)["你下毒的目标"], target)
+        self.assertEqual(section(request(poisoned, witch), PRIVATE)["你下毒的目标"], person(st, target))
 
     def test_true_and_false_checks_and_repeated_claims_cannot_certify_a_role(self):
         st = calm(self.st, inspected=self.wolf)
@@ -242,14 +300,16 @@ class Evidence(unittest.TestCase):
         before = deepcopy(st)
         for phase in ("listen", "day_speech", "day_vote", "night"):
             msg = request(st, self.me, phase)
-            quotes = [json.loads(line) for line in msg.splitlines() if line.startswith("[")]
-            self.assertEqual([r[5] for r in quotes if r[3] == "玩家说法"], [line for _, line in claims])
+            quotes = section(msg, "完整可见记录")
+            self.assertEqual([r["原话"] for r in quotes if r["来源"] == "玩家说法"], [line for _, line in claims])
             self.assertEqual(section(msg, PUBLIC)["明牌"], {})
-            self.assertEqual(section(msg, PRIVATE), {"你的昵称": names[self.me], "你的身份": "村民"})
+            private = section(msg, PRIVATE)
+            private.pop("上次已读到的记录编号", None)
+            self.assertEqual(private, {"你的昵称": names[self.me], "你的身份": "村民"})
             if phase != "listen":
-                self.assertIn("法官认证预言家", section(msg, "个人笔记（含推测，可能记错）")["beliefs"].values())
+                self.assertEqual(section(msg, "个人笔记（含推测，可能记错）")["身份猜测"][0]["判断"], "法官认证预言家")
             truth = section(request(st, self.seer, phase), PRIVATE)
-            self.assertEqual(truth["你的查验"], [[1, self.wolf, names[self.wolf], "狼"]])
+            self.assertEqual(truth["你的查验"], [{"第几夜":1, "查验对象":person(st, self.wolf), "查验结果":"狼"}])
         self.assertEqual(before, st)
         # Claims do not force a vote or even eliminate the option of abstaining.
         st["phase"] = "day_vote"
@@ -262,9 +322,9 @@ class Evidence(unittest.TestCase):
         e._append_log(st, "whisper", "我白天跳猎人", seat=self.ally, secret=True)
         st["_agency"]["minds"][self.wolf] = {"beliefs": {self.ally: "确定猎人"}}
         msg = request(st, self.wolf, "whisper", round=2)
-        self.assertIn('"密议","私聊说法"', msg)
+        self.assertIn('"密议","来源":"私聊说法"', msg)
         self.assertNotIn("确定猎人", msg)
-        self.assertEqual(section(msg, PRIVATE)["狼队友"], [self.ally])
+        self.assertEqual(section(msg, PRIVATE)["狼队友"], [person(st, self.ally)])
         self.assertNotIn("我白天跳猎人", request(st, self.me))
         moves = {s: dict(target=self.wolf, note="我白天跳女巫") for s in (self.wolf, self.ally)}
         st, _ = e.step_night(st, moves)
@@ -280,9 +340,9 @@ class Evidence(unittest.TestCase):
         st["_agency"]["minds"][self.me] = {"seen": len(player.visible(st, self.me))}
         msg = request(st, self.me)
         self.assertEqual(section(msg, PUBLIC)["明牌"], {hunter: "猎人"})
-        self.assertIn('"hunter","公开事实"', msg)
+        self.assertIn('"hunter","来源":"公开事实"', msg)
         self.assertIn('"玩家说法":"他肯定是狼"', msg)
-        self.assertIn('"遗言","玩家说法"', msg)
+        self.assertIn('"遗言","来源":"玩家说法"', msg)
         self.assertIn("我才是女巫", msg)
         self.assertNotIn("狼刀", msg)
         self.assertNotIn("毒杀", msg)
@@ -305,10 +365,10 @@ class Evidence(unittest.TestCase):
         e._append_log(st, "speech", "我是预言家", seat=self.wolf)
         st.update(result="好人阵营胜", win_reason="全狼出局")
         msg = debrief.prompt(st, self.me, [{"seat": self.ally, "text": "谁先跳的？"}])
-        self.assertIn(knowledge.public_rules(st), msg)
-        self.assertIn('"来源":"玩家说法","text":"我是预言家"', msg)
-        self.assertNotIn('"type":"seer"', msg)
-        self.assertEqual(section(msg, "终局信息 ")["亮牌"][self.wolf], "狼人")
+        self.assertEqual(section(msg, "公共规则"), knowledge.public_rules(st))
+        self.assertEqual(section(msg, "完整可见记录")[-1]["原话"], "我是预言家")
+        self.assertNotIn('"事件类型":"seer"', msg)
+        self.assertEqual(section(msg, "终局信息")["亮牌"][self.wolf], "狼人")
 
     def test_stalemate_reminder_counts_completed_days_and_never_forces_action(self):
         st = self.st
