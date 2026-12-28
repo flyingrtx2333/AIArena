@@ -32,24 +32,12 @@ export async function mountCloud({ page, content, api, reload, run }) {
     button.onclick = () => run(button, task)
     return button
   }
-  if (page === 'login') {
-    content.append(panel)
-    const row = element('div', '', panel)
-    const input = element('input', '', row)
-    input.placeholder = 'App 个人中心的登录码'
-    input.setAttribute('aria-label', 'App 登录码')
-    input.autocomplete = 'one-time-code'
-    input.maxLength = 16
-    const redeem = action('登录', async () => {
-      await api('member/pass-login', { pass: input.value })
-      input.value = ''
-      reload(true)
-    }, row)
-    input.onkeydown = event => {
-      if (event.key === 'Enter') { event.preventDefault(); redeem.click() }
-    }
+  if (page === 'login' || page === 'password-login') {
+    const form = content.querySelector('form')
     const { web } = await api('member/me')
-    if (web && panel.isConnected) action('使用 Apple 账户继续', async () => {
+    if (!web || !form?.isConnected) return
+    content.append(panel)
+    action('使用 Apple 账户继续', async () => {
       const flow = await api('member/apple-start', { web: true })
       sessionStorage.setItem(ticketKey, flow.ticket)
       location.assign('https://appleid.apple.com/auth/authorize?' + new URLSearchParams({

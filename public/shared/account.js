@@ -8,8 +8,8 @@ const face = (id) => `<i class="account-face" aria-hidden="true" style="${avatar
 const facePicker = (selected = avatars[0]) =>
   `<div class="avatar-grid" role="group" aria-label="头像">${avatars.map((id, i) => `<button aria-label="头像 ${i + 1}" type="button" data-face="${id}" aria-pressed="${id === selected}">${face(id)}</button>`).join('')}</div>`
 const titles = {
-  login: '登录',
-  register: '注册',
+  login: '登录 / 注册',
+  'password-login': '密码登录',
   reset: '找回密码',
   home: '个人中心',
   profile: '编辑资料',
@@ -138,6 +138,8 @@ export function account(summary) {
     dialog = $('login'),
     content = $('account-content')
   const profile = summary.account
+  const firstPassword = profile?.hasPassword === false
+  const passwordTitle = firstPassword ? '设置密码' : titles.password
   const admin = profile && !profile.member
   const ownerView = admin && !profile.setup && summary.spectator === false
   let center, crop
@@ -195,15 +197,23 @@ export function account(summary) {
       <button id="send-code" type="button">发送验证码</button></div>
       ${summary.mailReady ? '' : '<div class="mail-unavailable">邮件服务尚未配置，请联系站主。</div>'}`
   }
+  const signInButton = `<button type="submit">登录<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>`
   function forms() {
     if (page === 'login')
-      return `<form>${input('login-name', '邮箱或站主账号', 'required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com"', currentMail)}
-      ${passField('login-password', '密码')}<div class="forgot">${go('reset', '忘记密码？')}</div>
-      ${primary('登录')}</form><div class="account-other">还没有账号？ ${go('register', '注册账号')}</div>`
-    if (page === 'register' || page === 'reset' || page === 'email')
+      return `<form class="sign-in">${emailField(currentMail)}${verification()}
+      <div class="sign-in-options"><span>首次登录自动注册</span>${go('password-login')}</div>
+      ${signInButton}</form>`
+    if (page === 'password-login')
+      return `<form class="sign-in">${input('login-name', '邮箱或站主账号', 'required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com"', currentMail)}
+      ${passField('login-password', '密码')}
+      <div class="sign-in-options">${go('reset', '忘记密码？')}${go('login', '验证码登录')}</div>
+      ${signInButton}</form>`
+    if (page === 'reset' || page === 'email')
       return `<form>${emailField(page === 'email' ? '' : currentMail, page === 'email' ? '新邮箱' : '邮箱')}${verification()}
-      ${page === 'register' ? nickField('') : ''}${page === 'email' ? current() : pair()}
-      ${primary({ register: '注册并登录', reset: '重置密码', email: '确认更换' }[page])}</form>`
+      ${page === 'email' ? current() : pair()}
+      ${primary(page === 'email' ? '确认更换' : '重置密码')}</form>`
+    if (page === 'password' && firstPassword)
+      return `<form>${emailField(profile.email)}${verification()}${pair()}${primary('保存新密码')}</form>`
     if (page === 'password') return `<form>${current()}${pair()}${primary('保存新密码')}</form>`
     if (page === 'profile')
       return `<form>${facePicker(profile.avatar)}${nickField(profile.name)}${primary('保存资料')}</form>`
@@ -239,7 +249,7 @@ export function account(summary) {
       ${go('profile', '编辑')}</div>
       <div class="account-info">加入于 ${new Date(profile.created * 1000).toLocaleDateString('zh-CN')}<span>${profile.devices} 个登录会话</span></div>
       <section id="my-rooms"><h3>我的房间</h3><div aria-busy="true">${rows(3)}</div></section>
-      <div class="account-menu">${go('password')}${go('email')}<button type="button" id="logout-all">退出所有设备</button></div>
+      <div class="account-menu">${go('password', passwordTitle)}${firstPassword ? '' : go('email')}<button type="button" id="logout-all">退出所有设备</button></div>
       <button type="button" id="logout">退出登录</button>`
     return ''
   }
@@ -288,17 +298,18 @@ export function account(summary) {
       }
       return
     }
-    $('login-title').textContent = titles[page]
+    $('login-title').textContent = page === 'password' ? passwordTitle : titles[page]
     const back =
-      page === 'home' || page === 'login' || page === 'setup'
+      page === 'home' || page === 'login' || page === 'password-login' || page === 'setup'
         ? ''
-        : go(profile ? 'home' : 'login', '‹ 返回' + (profile ? '个人中心' : '登录'))
+        : go(profile ? 'home' : 'password-login', '‹ 返回' + (profile ? '个人中心' : '登录'))
     content.innerHTML = back + forms()
     mountCloud({ page, content, api, reload, run }).catch(e => {
       if (token === version) message(e.message)
     })
     dialog.scrollTop = 0
     if ($('send-code')) {
+      if (page === 'password') $('email').readOnly = true
       if (!summary.mailReady) content.querySelector('[type=submit]').disabled = true
       $('email').oninput = updateTimer
       updateTimer()
@@ -416,6 +427,10 @@ export function account(summary) {
       email = val('email').trim()
     if (new_password !== val('confirm-password')) throw Error('两次输入的新密码不一致')
     if (page === 'login') {
+      await api('member/login', { email, code })
+      return reload()
+    }
+    if (page === 'password-login') {
       const user = val('login-name').trim()
       const data = user.includes('@')
         ? await api('member/login', { email: user, password })
@@ -462,10 +477,10 @@ export function account(summary) {
         sessionStorage.removeItem(key)
       } catch {}
       currentMail = email
-      await render('login')
+      await render('password-login')
       return message('密码已重置，请用新密码登录。', true)
     }
-    reload(page !== 'register')
+    reload(true)
   }
   content.addEventListener('input', (e) => {
     if (e.target.form?.id === 'owner-profile') e.target.form.querySelector('[role=status]').textContent = ''
@@ -484,7 +499,7 @@ export function account(summary) {
     const b = e.target.closest('button')
     if (!b || busy) return
     if (b.dataset.page) {
-      if (page === 'login') currentMail = val('login-name').includes('@') ? val('login-name') : ''
+      if (page === 'password-login') currentMail = val('login-name').includes('@') ? val('login-name') : ''
       else if (!profile) currentMail = val('email')
       return render(b.dataset.page, b.dataset.state)
     }
@@ -523,9 +538,10 @@ export function account(summary) {
   }
   button.onclick = () => {
     if (busy) return
-    const resume = !profile && cooldown.until > Date.now() && ['register', 'reset'].includes(cooldown.purpose)
+    const resume = !profile && cooldown.until > Date.now() && ['login', 'reset'].includes(cooldown.purpose)
     if (resume) currentMail = cooldown.email
-    render(profile ? (profile.setup ? 'setup' : 'home') : resume ? cooldown.purpose : 'login')
+    const signIn = resume ? cooldown.purpose : summary.mailReady ? 'login' : 'password-login'
+    render(profile ? (profile.setup ? 'setup' : 'home') : signIn)
     dialog.showModal()
     content.querySelector('input')?.focus({ preventScroll: true })
   }

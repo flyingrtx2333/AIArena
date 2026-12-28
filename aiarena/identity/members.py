@@ -214,14 +214,14 @@ class Members:
             return None
         with self.lock:
             row = self.db.execute(
-                """SELECT p.id,p.email,p.name,p.avatar,p.created,
+                """SELECT p.id,p.email,p.name,p.avatar,p.created,length(p.digest)>0 AS hasPassword,
                 (SELECT count(*) FROM sessions WHERE player=p.id AND expires>?) AS devices
                 FROM sessions s JOIN players p ON s.player=p.id
                 WHERE token=? AND scope=? AND expires>?
                 AND NOT EXISTS (SELECT 1 FROM suspended_players WHERE player=p.id)""",
                 (time.time(), self.tag("session", token), scope, time.time()),
             ).fetchone()
-        return dict(row) if row else None
+        return dict(row, hasPassword=bool(row["hasPassword"])) if row else None
 
     def logout(self, access, req):
         scope, token = access.session_id(req)
@@ -233,6 +233,23 @@ class Members:
                 "DELETE FROM sessions WHERE token=? AND scope=?",
                 (self.tag("session", token), scope),
             )
+
+    @staticmethod
+    def _create_passwordless(db, email):
+        player = secrets.token_urlsafe(18)
+        db.execute(
+            "INSERT INTO players VALUES(?,?,?,?,?,?,?)",
+            (
+                player,
+                email,
+                "玩家" + secrets.token_hex(3),
+                "deepseek",
+                secrets.token_bytes(16),
+                b"",
+                int(time.time()),
+            ),
+        )
+        return player
 
     def _issue(self, db, access, player):
         if db.execute(
@@ -458,18 +475,16 @@ class Members:
             return player_identity.request(self, access, req, action, body, ip, me)
         if action == "code":
             purpose = body.get("purpose")
-            if purpose not in ("register", "reset", "email"):
+            if purpose not in ("login", "register", "reset", "email", "password"):
                 raise ValueError("验证码用途无效")
-            if (purpose == "email") != bool(me):
+            if (purpose in ("email", "password")) != bool(me):
                 return 403, {}, None
-            if me and me["email"] == address(body.get("email")):
+            email = address(body.get("email"))
+            if purpose == "password" and (me["hasPassword"] or me["email"] != email):
+                return 403, {}, None
+            if purpose == "email" and me["email"] == email:
                 raise ValueError("请输入新邮箱")
-            return self.deliver(
-                ip,
-                address(body.get("email")),
-                purpose,
-                me["id"] if purpose == "email" else "",
-            )
+            return self.deliver(ip, email, purpose, me["id"] if me else "")
         if action not in (
             "register",
             "login",
@@ -511,8 +526,16 @@ class Members:
                     (nickname(body.get("name")), avatar(body.get("avatar")), player),
                 )
             return 200, {"ok": True}, None
+        if action == "login" and "code" in body:
+            with self.lock:
+                self._consume(email, "login", "", body["code"])
+                with db:
+                    row = db.execute("SELECT id FROM players WHERE email=?", (email,)).fetchone()
+                    player = row["id"] if row else self._create_passwordless(db, email)
+                    return 200, {"ok": True}, self._issue(db, access, player)
         password = owner.text(body.get("password"))
-        if action in ("login", "password", "email"):
+        first_password = action == "password" and not me["hasPassword"]
+        if action in ("login", "password", "email") and not first_password:
             attempt = self._budget("auth", ip, email)
             with self.lock:
                 row = db.execute(
@@ -546,6 +569,8 @@ class Members:
             if action == "password" and next_password == password:
                 raise ValueError("请使用不同的新密码")
             owner.validate_password(email.split("@")[0], next_password)
+            if first_password:
+                self._consume(email, "password", player, body.get("code"))
             if action in ("register", "reset"):
                 if action == "register":
                     name = nickname(body.get("name"))
