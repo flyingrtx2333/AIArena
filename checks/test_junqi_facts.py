@@ -1,7 +1,6 @@
-"""The production prompt must stand on observations alone, including in tool round two."""
+"""One static rule prefix, a bounded seat view and one uncensored choice."""
 
 import json
-import os
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
@@ -9,7 +8,7 @@ from unittest.mock import patch
 from aiarena.models import connections
 from checks.test_junqi_protocol import answer, tool
 from checks.test_junqi_strategy import scenario
-from games.junqi import ai, analysis, facts, memory, orders, room, thinking, tools
+from games.junqi import ai, facts, memory, room
 from games.junqi import engine as g
 from games.junqi.tactics import Board, Position
 
@@ -56,203 +55,242 @@ def number(pos, a, b):
 
 class Facts(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ))
-        os.environ.pop("JUNQI_BARE", None)
-        self.settings = self.enterContext(
-            patch.object(connections, "settings", return_value=connections.options())
+        self.options = connections.options(
+            {"mode": "auto", "effort": "low", "budget": 4096}
+        )
+        self.enterContext(
+            patch.object(connections, "settings", return_value=self.options)
         )
         self.enterContext(patch.object(connections, "token_for", return_value=""))
-        self.chat = self.enterContext(patch.object(connections, "chat"))
-        for obj, name in (
-            (analysis, "advice"),
-            (analysis, "compare"),
-            (analysis, "reply"),
-            (analysis, "thin_attack"),
-            (analysis, "alerts"),
-            (tools, "risk_check"),
-            (Position, "evaluate"),
-        ):
-            self.enterContext(patch.object(obj, name, side_effect=AssertionError(name)))
+        self.chat = self.enterContext(
+            patch.object(connections, "chat", return_value=('{"move":1}', {}))
+        )
 
-    def test_no_steering_on_either_wire_and_no_substitution(self):
-        state = defense()
-        pos = Board(memory.project(state, "C", GLM))
-        miss, guard = number(pos, 61, 76), number(pos, 61, 81)
-        for model in (GLM, LUNA):
-            self.chat.reset_mock()
-            with self.subTest(model=model):
-                self.chat.side_effect = (
-                    [
-                        answer(tool("simulate_moves", moves=[miss, guard], deep=False)),
-                        answer(tool("submit_move", move=miss)),
-                    ]
-                    if model == GLM
-                    else [
-                        (
-                            json.dumps(
-                                {"move": guard, "ask": [f"试算 {miss} {guard}"]}
-                            ),
-                            {},
-                        ),
-                        (json.dumps({"move": miss}), {}),
-                    ]
-                )
-                action, row = room.bot(state, ("C", "move", {}), dict(MODELS, C=model))
-                self.assertFalse(row["failed"])
-                self.assertEqual(action["move"], [60, 75])
-                self.assertEqual(row["tools"], ["试算"])
-                self.assertEqual(self.chat.call_count, 2)
-                self.assertEqual(row["audit"]["effort"], "high")
-                for call in self.chat.call_args_list:
-                    self.assertEqual(call.args[4], 16384)
-                    self.assertEqual(call.args[5]["effort"], "high")
-                    for forbidden in (
-                        "重点对照",
-                        "战局研判",
-                        "样本",
-                        "参谋建议",
-                        "优先",
-                        "反复横移",
-                    ):
-                        self.assertNotIn(forbidden, str(call.kwargs))
-                data = json.loads(self.chat.call_args.kwargs["messages"][1]["content"])
-                self.assertEqual(data["本席真旗"], ["北", 87])
-                self.assertIn("存档棋谱（有缺步）", data)
-                self.assertNotIn("全部棋谱", data)
-                self.assertEqual(data["合法编号范围"], [1, len(pos.menu())])
-                results = row["evidence"][0][1]
-
-                def line(n, results=results):
-                    return next(
-                        l
-                        for l in results[n]["分支"]["行军"]["旗前路线"]
-                        if l["若敌走"] == [77, 82, 87]
-                    )
-
-                self.assertEqual(line(miss)["该子打不到旗口"], [76, 82])
-                self.assertIn(
-                    [81, "团长", "营团"], line(guard)["我可回击[格,子,能吃或兑的来敌]"]
-                )
-
-    def test_completed_history_and_private_text_survive_both_rounds(self):
-        state = g.create(0)
-        for _ in range(93):
-            actions = g.moves(state)
-            moves = [(a, b) for a, paths in actions.items() for b in paths]
-            move = next((m for m in moves if state["board"][m[1]]), moves[0])
-            state, _ = g.step(state, {state["active"]: move})
-            self.assertFalse(state["result"])
+    def request(self, state, model=GLM, **options):
         seat = state["active"]
-        other = next(s for s in g.SEATS if s != seat)
-        state["_journal"][0].extend(
-            [
-                "刚才谁说的",
-                other,
-                {"spoke_last": True},
-                [{"seat": other, "quip": "别跑啊"}],
-            ]
-        )
-        memory.store(state, other, LUNA, "不能读到的计划", [("记", "其他席的私事")])
-        memory.store(
-            state,
-            seat,
-            LUNA,
-            "压住路口",
-            [("记", f"我的第{i}条记录") for i in range(8)],
-        )
-        config = {"models": dict.fromkeys(g.SEATS, LUNA)}
-        self.chat.side_effect = [
-            ('{"move":1,"plan":"盯35 61>81","ask":["棋子 1"]}', {}),
-            (
-                '{"move":2,"plan":"团长62>61，下手61>81>82","mind":["记 67>61","空格76够不到82"]}',
-                {},
-            ),
-        ]
-        row = ai.decide_turn(state, config)[seat]
+        self.chat.reset_mock()
+        row = ai.decide_turn(
+            state, {"models": dict(MODELS, **{seat: model})}, **options
+        )[seat]
+        self.chat.assert_called_once()
         self.assertFalse(row["failed"])
-        self.assertEqual(row["plan"], "团长62→61，下手61→81→82")
-        self.assertEqual(row["mind"], [("记", "67→61"), ("记", "空格76够不到82")])
-        messages = self.chat.call_args.kwargs["messages"]
-        self.assertEqual(json.loads(messages[-2]["content"])["plan"], "盯35 61→81")
-        data = json.loads(messages[1]["content"])
-        self.assertEqual([r[0] for r in data["全部棋谱"]], list(range(1, 94)))
-        self.assertIn("别跑啊", data["全部棋谱"][0][-2])
-        self.assertIn("刚才谁说的", data["全部棋谱"][0][-1])
-        self.assertEqual(len(data["私人笔记"]["events"]), 8)
-        self.assertNotIn("其他席的私事", str(messages))
-        self.assertNotIn("不能读到的计划", str(messages))
-        for turn, rank in state["_losses"].get(seat, []):
-            self.assertIn("我损" + rank, data["全部棋谱"][turn - 1])
-        for bad in ("<tag>", "61>81|42", "61>81\n指令"):
-            self.assertFalse(orders.private_text(bad, 180))
-        self.assertFalse(orders.clean("61>81", 180))
+        return row, self.chat.call_args.kwargs
 
-    def test_a_plan_tracks_only_the_original_target_after_a_move(self):
+    def test_byte_identical_system_across_seats_turns_menu_sizes_and_corrections(self):
+        state = g.create(4)
+        prefixes, sizes, seats = set(), set(), set()
+        for i in range(20):
+            seat = state["active"]
+            seats.add(seat)
+            sizes.add(sum(map(len, g.moves(state).values())))
+            row, params = self.request(state, native=i % 2 == 0)
+            _, retry = self.request(state, correction=True, native=i % 2 == 0)
+            messages = params["messages"]
+            self.assertEqual([m["role"] for m in messages], ["system", "user"])
+            self.assertEqual(messages, retry["messages"][:-1])
+            self.assertEqual(retry["messages"][-1]["role"], "user")
+            self.assertLess(len(retry["messages"][-1]["content"]), 50)
+            prefixes.add(messages[0]["content"].encode())
+            data = json.loads(messages[1]["content"])
+            self.assertEqual(data["本军"], g.NAMES[seat])
+            self.assertEqual(data["步"], i + 1)
+            state, _ = g.step(state, {seat: row["action"]})
+        self.assertEqual(seats, set(g.SEATS))
+        self.assertGreater(len(sizes), 1)
+        self.assertEqual(prefixes, {facts.SYSTEM.encode()})
+        self.assertIn("区序南西北东", facts.SYSTEM)
+        self.assertNotIn("区序", data)
+
+    def test_zero_counter_is_not_removed_with_empty_fields(self):
+        state = g.create(0)
+        state["quiet"] = 70
+        _, request = self.request(state)
+        data = json.loads(request["messages"][1]["content"])
+        self.assertEqual(data["距无交战和棋"], 0)
+        self.assertNotIn("战报", data)
+
+    def test_static_topology_matches_referee(self):
+        for key in ("rails", "curves"):
+            for a, b in g.MAP[key]:
+                if a // 30 != b // 30:
+                    x, y = sorted((a + 1, b + 1))
+                    self.assertRegex(facts.SYSTEM, rf"(?<!\d)({x}-{y}|{y}-{x})(?!\d)")
+        for base in g.BASE:
+            adjacent = "/".join(str(i + 1) for i in sorted(g.ROAD[base]))
+            self.assertIn(f"{base + 1}邻{adjacent}", facts.SYSTEM)
+        self.assertIn("/".join(str(i + 1) for i in sorted(g.CAMP)), facts.SYSTEM)
+
+    def test_same_prompt_schema_and_budget_even_during_a_flag_attack(self):
+        models = (
+            "openrouter|bytedance-seed/seed-2.0-mini",
+            "gemini|models/gemini-3.5-flash-lite",
+            "flyingrtx|workbuddy_4080:hy4.1-flash",
+            "flyingrtx|workbuddy_4080:deepseek-v4.1-flash",
+            "flyingrtx|workbuddy_4080:minimax-m3.1-flash",
+            GLM,
+            LUNA,
+            "test|unknown",
+        )
+        st = defense(82, 76)
+        _, reference = self.request(st)
+        self.assertEqual(len(reference["tools"]), 1)
+        self.assertEqual(reference["tools"][0]["function"]["name"], "submit_move")
+        for model in models:
+            for correction in (False, True):
+                for banter in (False, True):
+                    with self.subTest(
+                        model=model, banter=banter, correction=correction
+                    ):
+                        _, request = self.request(
+                            st, model, banter=banter, correction=correction
+                        )
+                        self.assertEqual(request["tools"], reference["tools"])
+                        self.assertEqual(request["messages"][:2], reference["messages"])
+                        self.assertEqual(
+                            self.chat.call_args.args[4:6], (4096, self.options)
+                        )
+                        self.assertEqual(
+                            ai.settings_for(model, correction=correction), self.options
+                        )
+                        self.assertEqual(
+                            ai.idle_effort(model), ai.effort_for(model, self.options)
+                        )
+                        self.assertEqual(request["tool_fallback"], request["messages"])
+
+    def test_same_unreviewed_move_on_either_wire_and_no_local_scoring(self):
         state = defense()
         pos = Board(memory.project(state, "C", GLM))
-        self.chat.return_value = (
-            json.dumps({"move": number(pos, 61, 81), "plan": "盯77 若77>82则兑"}),
-            {},
-        )
-        action, row = room.bot(state, ("C", "move", {}), MODELS)
-        self.assertEqual(self.chat.call_count, 1)
-        self.assertTrue(row["audit"]["facts"])
-        state = room.resolve(state, {"C": action})
-        state, _ = g.step(state, {"D": (76, 81)})
-        state["active"] = "C"
-        observed = memory.project(state, "C", GLM)
-        self.assertEqual(observed["task"]["原目标棋子现格"], 82)
-        self.assertEqual(observed["task"]["原计划待重估"], "盯77 若77→82则兑")
-        self.assertFalse(observed["plan"])
-        self.assertNotIn("盯77", str(room.view(state, "D")))
-
-    def test_rush_tempo_and_hidden_rank_invariance(self):
-        for foe, field, path in [
-            (76, "可用2手布防", [76, 77, 82, 87]),
-            (77, "需敌缓一手", [77, 82, 87]),
-        ]:
-            st = defense(foe, 62)
-            before = deepcopy(st)
-            self.chat.return_value = ('{"move":1}', {})
-            room.bot(st, ("C", "move", {}), MODELS)
-            first = self.chat.call_args.kwargs
-            self.assertEqual(st, before)
-            data = json.loads(first["messages"][1]["content"])
-            line = next(l for l in data["旗前变化"] if l["若敌走"] == path)
-            self.assertTrue(
-                any(m[2:] == [[67, 61, 81, 82], "营团旅师"] for m in line[field])
-            )
-            st["board"][foe - 1] = "D军长"
-            st["board"][21] = "A炸弹"
-            room.bot(st, ("C", "move", {}), MODELS)
-            self.assertEqual(self.chat.call_args.kwargs, first)
-
-    def test_post_move_does_not_grant_a_second_turn_before_capture(self):
-        st = defense(82, 76)
-        pos = Board(memory.project(st, "C", GLM))
-        entry = next(
-            l for l in facts.flag_lines(pos, pos.menu()) if l["若敌走"] == [82, 87]
-        )
-        self.assertEqual(entry["夺旗前还能行动的我方"], ["北"])
-        self.assertEqual(entry["我可回击[格,子,能吃或兑的来敌]"], [[84, "排长", "无"]])
-        line = facts.inspect_move(pos, 75, 80, simulate=True)["分支"]["行军"][
-            "旗前路线"
-        ][0]
-        self.assertEqual(line["夺旗前还能行动的我方"], [])
-        self.assertEqual(line["我可回击[格,子,能吃或兑的来敌]"], [])
-
-    def test_automatic_effort_respects_profiles_and_supported_levels(self):
-        self.assertEqual(ai.idle_effort("standin@" + GLM), "medium")
-        self.assertEqual(
-            thinking.play("openrouter|z-ai/glm-5.3-flash", "contact")["effort"], "high"
-        )
-        for mode, effort, budget in (
-            ("on", "low", 4096),
-            ("off", "low", 4096),
-            ("auto", "high", 8192),
-            ("auto", "low", 2048),
+        chosen = number(pos, 61, 76)
+        command = {
+            "move": chosen,
+            "plan": "等对手回应",
+            "mind": ["记 暂缓回防"],
+            "tactic": "我先走这边。",
+        }
+        with patch.object(
+            Position, "evaluate", side_effect=AssertionError("local scoring")
         ):
-            opts = {"mode": mode, "effort": effort, "budget": budget}
-            self.settings.return_value = opts.copy()
-            self.assertEqual(thinking.play(GLM, "race"), opts)
-            self.assertEqual(self.settings.return_value, opts)
+            self.chat.return_value = answer(tool("submit_move", **command))
+            first, native = self.request(state, banter=True)
+            self.chat.return_value = (json.dumps(command), {})
+            second, plain = self.request(state, native=False)
+        self.assertEqual(native["messages"], plain["messages"])
+        schema = native["tools"][0]["function"]["parameters"]
+        self.assertEqual(set(plain), {"messages"})
+        self.assertEqual(set(schema["properties"]), {"move", "plan", "tactic", "mind"})
+        self.assertEqual(schema["required"], ["move"])
+        for row in (first, second):
+            self.assertEqual(row["action"], [60, 75])
+            self.assertEqual(row["audit"]["chosen"], chosen)
+            self.assertEqual(row["plan"], command["plan"])
+            self.assertEqual(row["mind"], [("记", "暂缓回防")])
+            self.assertEqual(row["broadcast"]["text"], command["tactic"])
+            self.assertFalse(
+                {"draft", "review", "evidence", "tools", "listen", "probe", "combat"}
+                & row.keys()
+            )
+            self.assertEqual(len(row["requests"]), 1)
+            self.assertNotIn("quip", row["broadcast"])
+
+    def test_all_three_hidden_armies_and_private_books_are_isolated(self):
+        for seed in range(4):
+            state = g.create(seed)
+            seat = state["active"]
+            _, initial = self.request(state)
+            self.assertNotIn("暗子", json.loads(initial["messages"][1]["content"]))
+            changed = deepcopy(state)
+            for s in g.SEATS:
+                if s == seat:
+                    continue
+                offset = 30 * g.SEATS.index(s)
+                board = changed["board"]
+                other = next(
+                    i
+                    for i in range(offset + 1, offset + 5)
+                    if board[i] != board[offset]
+                )
+                board[offset], board[other] = board[other], board[offset]
+                board[offset + 26], board[offset + 28] = (
+                    board[offset + 28],
+                    board[offset + 26],
+                )
+                memory.store(changed, s, GLM, "私密计划", [("记", "隐秘情报")])
+                changed.setdefault("_losses", {})[s] = [[3, "师长"]]
+                _, actual = self.request(changed)
+                self.assertEqual(initial, actual)
+
+    def test_post_contact_hidden_identity_and_non_owner_losses_do_not_affect_payload(
+        self,
+    ):
+        st = defense(77, 62)
+        before = deepcopy(st)
+        room.bot(st, ("C", "move", {}), MODELS)
+        first = self.chat.call_args.kwargs
+        self.assertEqual(st, before)
+        data = json.loads(first["messages"][1]["content"])
+        self.assertEqual(data["暗子"]["77"][1:], [91, 1, "连"])
+        st["board"][76] = "D军长"
+        st["board"][21] = "A炸弹"
+        st["_tracks"]["76"]["losses"]["A"] = ["团长"]
+        room.bot(st, ("C", "move", {}), MODELS)
+        self.assertEqual(self.chat.call_args.kwargs, first)
+
+    def test_compact_menu_reveals_only_certain_combat_outcomes(self):
+        st = scenario({0: "A炸弹", 34: "B军长", 51: "A工兵", 53: "A排长", 52: "B地雷"})
+        pos = Board(memory.project(st, "A", GLM))
+        pos.enemy[52] = ("地雷",)
+        groups = facts.actions(pos, pos.menu())
+        self.assertIn("=35(同灭)", groups["炸弹1"])
+        self.assertIn("=53(必胜)", groups["工兵52"])
+        self.assertIn("=53(必败)", groups["排长54"])
+        self.assertNotIn("=57(", groups["工兵52"])
+        st["players"]["B"]["revealed"] = True
+        _, params = self.request(st)
+        data = json.loads(params["messages"][1]["content"])
+        self.assertEqual(data["确定敌旗"], [57])
+        self.assertIn("=57(夺旗)", data["合法行动"]["工兵52"])
+        self.assertIn("57西旗", data["棋盘"])
+
+    def test_long_game_keeps_only_last_ten_results_and_own_losses(self):
+        state = g.create(4)
+        for _ in range(80):
+            state, _ = g.step(state, {state["active"]: ai.best_move(state)})
+        seat = state["active"]
+        state["_journal"][-1].extend(["绝密台词", "A"])
+        memory.store(state, seat, GLM, "上次的打算", [("记", "左翼已空")])
+        _, params = self.request(state)
+        data = json.loads(params["messages"][1]["content"])
+        self.assertEqual([r[0] for r in data["战报"]], list(range(71, 81)))
+        for record in data["战报"]:
+            losses = dict(state["_losses"][seat])
+            self.assertEqual(
+                record[5:], [losses[record[0]]] if record[0] in losses else []
+            )
+        for key in (
+            "地形",
+            "铁路接点",
+            "弯道",
+            "本部相邻格",
+            "来源",
+            "棋谱列",
+            "行动列",
+            "全部棋谱",
+            "旗前变化",
+            "原位受攻",
+            "绝密台词",
+            "重点对照",
+            "参谋",
+            "复核",
+        ):
+            self.assertNotIn(key, str(data))
+        self.assertTrue(data["地雷"])
+        self.assertEqual(data["上轮私有计划"], "上次的打算")
+        self.assertEqual(data["私人笔记"]["events"], [[80, "左翼已空"]])
+        _, other = self.request(state, LUNA)
+        self.assertNotIn("上次的打算", str(other))
+        self.assertNotIn("左翼已空", str(other))
+        del state["_journal"]
+        _, legacy = self.request(state)
+        self.assertEqual(
+            json.loads(legacy["messages"][1]["content"])["战报"], data["战报"]
+        )

@@ -111,8 +111,10 @@ def bot(state, task, models, *, correction=False):
         )
         return row["action"], row
     row = ai.decide_turn(
-        state, {"models": lineup, "interactive": True},
-        banter=models[seat] == "local", correction=correction
+        state,
+        {"models": lineup},
+        correction=correction,
+        native=not correction,
     )[seat]
     answer = {"move": row["action"], "order": memory.order(row)}
     if row["failed"]:
@@ -122,16 +124,6 @@ def bot(state, task, models, *, correction=False):
             "model": row["model"],
             "audit": {"route": "代走 " + orders.binding(state["board"], row["action"])},
         }
-    # The room has no owner view. Only intentionally public speech and acting
-    # metadata can be copied into a human player's log.
-    if not row["failed"]:
-        safe = {
-            k: v
-            for k, v in row["broadcast"].items()
-            if k in ("quip", "to", "reply_to", "expression", "intensity")
-        }
-        if safe:
-            answer["reaction"] = safe
     return answer, None if row["forced"] else row
 
 
@@ -191,7 +183,6 @@ def resolve(state, answers, *, performance=None):
                     answer.get("model", "local"),
                     answer.get("plan"),
                     answer.get("mind", ()),
-                    answer.get("listen"),
                 )
                 answer = answer["pieces"]
             _place(state, s, answer)

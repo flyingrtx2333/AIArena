@@ -7,7 +7,7 @@ from unittest.mock import patch
 from aiarena.models import connections
 from aiarena.rooms.state import _hash, _tasks
 from checks import test_junqi_replays
-from games.junqi import engine, memory, practice, room, room_usage, social, tools
+from games.junqi import engine, facts, memory, practice, room, room_usage, social
 
 
 class Surrender(unittest.TestCase):
@@ -104,7 +104,7 @@ class Surrender(unittest.TestCase):
             self.assertNotEqual(seat, "A")
             view = memory.project(game, seat, "local")
             self.assertIn("constraints", view)
-            self.assertEqual(tools._record(view, view["journal"][0]), [1, "南", "投降"])
+            self.assertEqual(facts.recent(view)[0], [1, "南", None, None, "投降"])
             answer, _ = room.bot(
                 game, (seat, "move", {}), dict.fromkeys("BCD", "local")
             )

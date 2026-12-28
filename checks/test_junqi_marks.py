@@ -8,9 +8,8 @@ from unittest.mock import patch
 
 from aiarena.models import connections
 from checks.test_junqi_strategy import MODELS, scenario
-from games.junqi import ai, marks, memory, room, tools
+from games.junqi import ai, facts, marks, memory, room
 from games.junqi import engine as g
-from games.junqi.dialogue import dialogue
 
 
 class PieceMarks(unittest.TestCase):
@@ -104,16 +103,19 @@ class PieceMarks(unittest.TestCase):
         after, _ = g.step(state, {"A": [55, 56]})
         self.assertEqual(room.view(after, "C")["marks"], {})
 
-    def test_ai_final_order_recall_tools_and_player_change(self):
+    def test_ai_final_order_marks_and_player_change(self):
         state = dict(g.create(0), phase="play")
         model = MODELS["A"]
         with (
-            patch("aiarena.models.connections.settings", return_value=connections.options()),
+            patch(
+                "aiarena.models.connections.settings",
+                return_value=connections.options(),
+            ),
             patch("aiarena.models.connections.token_for", return_value=""),
             patch(
                 "aiarena.models.connections.chat",
                 return_value=(
-                    '{"move":1,"mind":["标 59 军长/司令","标 35 错误","标 2 排长","标 999 地雷"]}',
+                    '{"move":1,"mind":["标 59 军/司","标 35 错误","标 2 排长"]}',
                     {},
                 ),
             ),
@@ -126,9 +128,10 @@ class PieceMarks(unittest.TestCase):
         view = memory.project(state, "A", model)
         self.assertEqual(view["marks"], {58: {"ranks": ["军长", "司令"]}})
         self.assertNotIn("标", view["notes"])
-        self.assertEqual(tools.inspect(view, 58)["本席疑标"], ["军长", "司令"])
-        packet = ai.prompts(view, ai.menu_for(view), dialogue(MODELS))
-        self.assertIn('"59":"军长/司令"', packet[1]["content"])
+        from games.junqi.tactics import Board
+
+        packet = facts.factual_messages(Board(view), ai.menu_for(view))
+        self.assertEqual(json.loads(packet[1]["content"])["疑标"], {"59": "军司"})
         self.assertEqual(memory.project(state, "B", model)["marks"], {})
         self.assertEqual(memory.project(state, "A", "new")["marks"], {})
         marks.apply_orders(state, "A", [("标", "59 清除")])

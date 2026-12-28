@@ -62,7 +62,6 @@ class Recall(unittest.TestCase):
         q = message(st, "然后呢", quote="t2")
         d = prompt(st, q)
         self.assertIn("后排右侧", d["指的那一枚"])
-        self.assertIn("格25", str(recall.coordination(st, "C", for_move=True)))
         self.assertNotIn("格25", str(recall.coordination(st, "C")))
         self.assertIn("走动过", d["指的那一枚"])
         self.assertIn("这枚怎么样", str(d))
@@ -71,7 +70,7 @@ class Recall(unittest.TestCase):
         )
         st["turn"] = 3
         self.assertIn("已离场", prompt(st, q)["指的那一枚"])
-        self.assertFalse(recall.coordination(st, "C", for_move=True))
+        self.assertFalse(recall.coordination(st, "C"))
 
     def test_public_threat_comes_before_remote_victories(self):
         st = scenario({21: "D旅长", 24: "B军长", 15: "B营长", 14: "D营长"})
@@ -132,7 +131,7 @@ class Recall(unittest.TestCase):
         self.assertLess(len(str(data)), 450)
         self.assertNotIn("我来帮你", str(prompt(st, message(st, "哈哈", seat="B"))))
 
-    def test_chess_receives_only_recent_typed_signals(self):
+    def test_only_social_receives_typed_signals(self):
         st = g.create(2)
         message(st, "快来帮我打啊")
         message(st, "我来救你", seat="C", to="A")
@@ -149,7 +148,7 @@ class Recall(unittest.TestCase):
         ):
             ai.decide_turn(st, {"models": MODELS, "interactive": True})
         data = json.loads(call.call_args_list[0].kwargs["messages"][1]["content"])
-        self.assertIn("队友谈到支援配合", str(data))
+        self.assertNotIn("队友谈到支援配合", str(data))
         self.assertNotIn("快来帮我打啊", str(data))
         self.assertNotIn("敌人来支援", str(data))
         st["turn"] = 9

@@ -261,8 +261,6 @@ def command_view(state, seat):
     # journal entry, but no origin, destination or battle.
     observed["log"] = [e for e in observed["log"] if e.get("outcome") != "投降"]
     observed["plan"] = state.get("_plans", {}).get(seat, "")
-    observed["orders"] = state.get("_orders", {}).get(seat, [])
-    observed["quips"] = state.get("_quips", [])
     observed["campaign"] = state.get("_campaign", {})
     # Old saves can lack part of the move history. An apparently stationary
     # piece on their front row could have arrived there after deployment.
@@ -375,12 +373,6 @@ def _track_survivor(before, after, event):
 
 def remember(state, seat, plan):
     if plan:
-        orders = state.get("_orders", {})
-        prior = orders.get(seat, [])
-        if not prior or prior[-1][1] != plan:
-            # Preserve the original objective and the two most recent revisions.
-            trail = [*prior, [state["turn"], plan]]
-            state["_orders"] = {**orders, seat: trail[:1] + trail[1:][-2:]}
         state["_plans"] = {**state.get("_plans", {}), seat: plan}
 
 

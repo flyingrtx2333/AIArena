@@ -1,6 +1,5 @@
 """End-to-end isolation, cost and timing contracts for the live Junqi table."""
 
-import itertools
 import json
 import os
 import unittest
@@ -8,7 +7,7 @@ from unittest.mock import patch
 
 from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
-from games.junqi import ai, analysis, memory, room, social, tools
+from games.junqi import ai, memory, room, social
 from games.junqi import engine as g
 from games.junqi.runner import JunqiManager
 from games.junqi.tactics import Position
@@ -60,6 +59,19 @@ class Reactions(unittest.TestCase):
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.chat = self.enterContext(patch.object(connections, "chat"))
 
+    def test_chat_has_its_own_low_limits(self):
+        self.chat.return_value = reply(speech="", expression="neutral")
+        for mode in ("auto", "off", "on"):
+            opts = {"mode": mode, "effort": "high", "budget": 2048}
+            with patch.object(connections, "settings", return_value=opts):
+                for model in LINEUP.values():
+                    for direct in (False, True):
+                        _, row = social.request(model, {}, {}, direct=direct)
+                        self.assertFalse(row["failed"])
+                        cap, sent = self.chat.call_args.args[4:6]
+                        self.assertEqual(cap, 128 if direct else 384)
+                        self.assertEqual((sent["mode"], sent["effort"]), ("off", "low"))
+
     def test_match_charges_real_speakers_and_replays_without_calls(self):
         with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
             m = JunqiManager()
@@ -70,7 +82,7 @@ class Reactions(unittest.TestCase):
         p = Position(memory.project(st, "A", LINEUP["A"]))
         n = [x[:2] for x in p.menu().values()].index((51, 56)) + 1
         self.chat.side_effect = [
-            reply(move=n, plan="私下换线", speech="不应预演"),
+            reply(move=n, plan="私下换线"),
             reply(
                 speech="居然猜错了？", to="Gemini", expression="blank", mood="不敢信"
             ),
@@ -299,106 +311,3 @@ class Reactions(unittest.TestCase):
             [("A", "C"), ("C", "A")],
         )
         self.assertEqual(after["log"][0]["replies"][0]["reply_to"], 1)
-
-    def test_one_round_deepening_is_authorized_by_the_player(self):
-        st = g.create(0)
-        st["active"] = "C"
-        self.chat.side_effect = [reply(move=1, ask=["深算"]), reply(move=1)]
-        row = ai.decide_turn(st, {"models": LINEUP})["C"]
-        self.assertFalse(row["failed"])
-        self.assertEqual(row["tools"][0], "深算")
-        self.assertEqual(self.chat.call_count, 2)
-        self.assertEqual(row["audit"]["attempts"][-1]["effort"], "high")
-
-    def test_no_imaginary_block_when_every_defender_is_out_of_reach(self):
-        for defense in ("", "A师长"):
-            st = scenario(
-                {0: "", 10: "A旅长", 21: "B师长", 22: defense, 30: "", 90: ""}
-            )
-            p = Position(memory.project(st, "A", "local"))
-            self.assertEqual(p.intruders, {21})
-            self.assertEqual(analysis.no_interception(p), not defense)
-            self.assertEqual(ai.critical(p), bool(defense))
-
-    def test_endgame_skips_the_eliminated_seat_and_routes_stop_at_contact(self):
-        st = scenario({0: "", 5: "A旅长", 20: "A团长", 60: "", 86: ""})
-        st["players"]["C"]["alive"] = False
-        st["quiet"] = 17
-        p = Position(memory.project(st, "A", LINEUP["A"]))
-        ids = {m[:2]: n for n, m in enumerate(p.menu().values(), 1)}
-        lines = analysis.approach(p, ids)
-        self.assertTrue(lines)
-        for number, _, path, *_ in lines:
-            cells = [i - 1 for i in path]
-            self.assertEqual(number, ids[tuple(cells[:2])])
-            board = p.board.copy()
-            for a, b in itertools.pairwise(cells):
-                self.assertIn(b, g.destinations(board, a))
-                if b != cells[-1]:
-                    self.assertFalse(board[b])
-                board[a], board[b] = "", board[a]
-        self.chat.return_value = reply(move=1)
-        ai.decide_turn(st, {"models": LINEUP}, banter=False)
-        first = self.chat.call_args_list[0].kwargs["messages"]
-        self.assertIn("一打二", first[1]["content"])
-        self.assertIn("本轮行动顺序", first[1]["content"])
-
-    def test_last_scout_is_warned_before_and_after_the_only_exit_is_blocked(self):
-        for trapped in (False, True):
-            st = scenario(
-                {
-                    60: "",
-                    86: "",
-                    30: "",
-                    90: "",
-                    80: "" if trapped else "D师长",
-                    82: "D师长" if trapped else "A工兵",
-                    87: "A工兵" if trapped else "",
-                }
-            )
-            st["players"]["C"]["alive"] = False
-            p = Position(memory.project(st, "A", "local"))
-            m = p.menu()
-            path = (87, 86) if trapped else (82, 87)
-            choice = next(n for n, move in m.items() if move[:2] == path)
-            r = tools.risk_check(p, m, choice)
-            if trapped:
-                self.assertIn("先不动", str(r))
-                self.assertIn("其他棋子", r["复核"])
-            else:
-                self.assertIn("原路退出", str(r))
-                self.assertIn("进营避险", str(r))
-                self.assertFalse(analysis.scout_trap(p, 82, 76))
-
-    def test_contested_rail_requires_an_actual_second_piece(self):
-        for backup in ("A团长", "A工兵", ""):
-            st = scenario({5: backup, 34: "B连长"})
-            p = Position(memory.project(st, "A", "local"))
-            ids = {m[:2]: n for n, m in enumerate(p.menu().values(), 1)}
-            routes = analysis.supported_push(p, ids)
-            if backup == "A团长":
-                self.assertTrue(routes)
-                for n, _, a, b, attacks, risk, cover in routes:
-                    self.assertEqual(ids[a - 1, b - 1], n)
-                    self.assertEqual(cover, [6])
-                    self.assertIn(31, risk)
-                    self.assertIn(31, attacks)
-            else:
-                self.assertEqual(routes, [])
-
-    def test_no_spurious_engineer_capture_and_personal_path(self):
-        st = scenario({0: "A工兵", 15: "A工兵", 34: "B连长"})
-        st.update(
-            turn=4,
-            _journal=[
-                [1, "A", 6, 0, "", "行军"],
-                [2, "B", 31, 30, "", "行军"],
-                [3, "C", 61, 60, "", "行军"],
-                [4, "D", 91, 90, "", "行军"],
-            ],
-        )
-        p = Position(memory.project(st, "A", LINEUP["A"]))
-        self.assertIn((0, 6), p.loops)
-        self.assertIn("必损工兵", tools.preview(p, 0, 34)["确定"])
-        key = next(k for k, m in p.menu().items() if m[:2] == (0, 34))
-        self.assertIn("不能占格", tools.risk_check(p, p.menu(), key)["确定代价"])

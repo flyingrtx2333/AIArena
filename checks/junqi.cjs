@@ -118,8 +118,9 @@ runpy.run_path('server.py',run_name='__main__')
         await page.screenshot({ path: path.join(process.env.JUNQI_SHOTS, name + '.png'), fullPage: true })
       }
     }
-    for (let i = 0; i < 50; i++) {
-      if (await get('status').catch(() => null)) break
+    const deadline = Date.now() + 20000
+    while (!await get('status').catch(() => null)) {
+      if (server.exitCode !== null || Date.now() > deadline) throw Error(errors.join('\n') || 'Junqi server unavailable')
       await desktop.waitForTimeout(100)
     }
     await desktop.goto(url)
@@ -274,23 +275,18 @@ runpy.run_path('server.py',run_name='__main__')
     await shot(desktop, 'selected')
     await camp.click()
     await desktop.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('4 /'))
-    await desktop.waitForSelector('.player .quip:visible')
-    const line = (await desktop.locator('.player .quip:visible').allInnerTexts()).find(
-      (text) => text && text.trim(),
-    )
-    assert.ok(line && (await desktop.innerText('#log')).includes(line))
-    assert.equal(await desktop.getAttribute('#room-chat', 'aria-pressed'), 'true')
-    await desktop.waitForSelector('#log .chat-avatar')
-    await shot(desktop, 'practice-chat')
-    await desktop.waitForSelector('#log .table-line em')
-    await desktop.click('#room-moves')
+    assert.equal(await desktop.locator('.player .quip:visible').count(), 0)
+    assert.ok(await desktop.isHidden('#room-history'))
+    assert.equal(await desktop.locator('#log .chat-entry').count(), 0)
     assert.match(await camp.getAttribute('aria-label'), /行营内，受保护/)
     assert.equal(await camp.evaluate((el) => getComputedStyle(el, '::before').content), '"营"')
     await desktop.click('#log [data-turn="2"]')
     await desktop.waitForSelector('#log .traced')
     await desktop.reload()
     await desktop.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('4 /'))
-    assert.ok((await desktop.innerText('#log')).includes(line))
+    assert.ok(await desktop.isHidden('#room-history'))
+    assert.equal(await desktop.locator('#log [data-turn]').count(), 4)
+    assert.equal(await desktop.locator('.player .quip:visible').count(), 0)
     await shot(desktop, 'play')
     await phone.goto(url + '/games/junqi')
     await phone.waitForFunction(() =>

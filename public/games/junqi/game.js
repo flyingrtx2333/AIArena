@@ -495,7 +495,7 @@ function render(speak = false) {
   document.body.dataset.mode = setup ? 'setup' : human ? 'play' : 'watch'
 
   $('log-heading').textContent = last ? '行军记录' : '棋盘图例'
-  const privateHistory = !!((last || st.phase === 'play') && (human || replayPlayers))
+  const privateHistory = !!((last || st.phase === 'play') && ((human && table.data) || replayPlayers))
   const lines = human ? st.chat || [] : chatRows
   $('log-heading').hidden = privateHistory
   $('room-history').hidden = !privateHistory

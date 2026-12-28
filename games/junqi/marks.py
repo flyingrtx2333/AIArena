@@ -55,6 +55,7 @@ def apply_orders(state, seat, patch):
             if match[2] == "清除"
             else re.split(r"[/、]", match[2].replace("军旗", "旗"))
         )
+        ranks = [g.SYMBOLS.get(rank, rank) for rank in ranks]
         if _valid(ranks):
             book[key] = ranks  # Empty suppresses automatic suggestions for this piece.
     state["_marks"] = {**state.get("_marks", {}), seat: book}

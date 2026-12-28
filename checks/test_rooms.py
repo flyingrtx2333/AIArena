@@ -628,16 +628,10 @@ class Table(unittest.TestCase):
         turn(self.host, 4)
         state = self.send(self.host)["state"]
         self.assertEqual([e["seat"] for e in state["log"]], list("DCBA"))
-        self.assertTrue(state["chat"])
+        self.assertEqual(state["chat"], [])
         self.assertEqual(state["chat"], self.send(self.guest)["state"]["chat"])
         for event in state["log"]:
-            if event["seat"] in "AC":
-                self.assertNotIn("report", event)
-            else:
-                self.assertLessEqual(
-                    set(event.get("report", {})),
-                    {"quip", "to", "reply_to", "expression", "intensity"},
-                )
+            self.assertNotIn("report", event)
 
     def test_junqi_simultaneous_deployment_progress_and_partial_resume(self):
         together = threading.Barrier(3, timeout=3)
@@ -752,7 +746,7 @@ class Table(unittest.TestCase):
                     ("1 1-27", usage),
                     ("阵号 2 换位 29-1", usage),
                     ("2|保密阵型|封路", usage),
-                    ("1|私人决策", usage),
+                    ('{"move":1,"plan":"私人决策"}', usage),
                 ],
             ) as chat,
         ):
@@ -967,7 +961,7 @@ class Table(unittest.TestCase):
         state = self._junqi_midgame(
             [
                 ("9999|私有原文", {"completion_tokens": 70}),
-                ("编号：2。", {"completion_tokens": 3}),
+                ('{"move":2}', {"completion_tokens": 3}),
             ]
         )
         view = self._junqi_wait()
@@ -981,14 +975,16 @@ class Table(unittest.TestCase):
         )
         self.assertEqual(self.metered, [(True, 70), (False, 3)])
         retry = self.chat.call_args.kwargs["messages"]
-        self.assertIn("只输出一个合法编号", retry[0]["content"])
+        self.assertEqual(retry[:-1], self.chat.call_args_list[0].kwargs["messages"])
+        self.assertEqual(retry[-1]["role"], "user")
+        self.assertIn("重交", retry[-1]["content"])
         self.assertNotIn("私有原文", str(retry) + str(view))
 
     def test_junqi_assistance_lasts_one_move_and_resets_streak(self):
         from games.junqi import ai
 
         invalid = ("1或2", {"completion_tokens": 5})
-        state = self._junqi_midgame([invalid, ("", {}), ("1", {}), invalid, invalid])
+        state = self._junqi_midgame([invalid, ("", {}), ('{"move":1}', {}), invalid, invalid])
         view = self._junqi_wait()
         move = view["state"]["log"][-1]
         self.assertTrue(move["assisted"])
@@ -1003,7 +999,7 @@ class Table(unittest.TestCase):
 
     def test_junqi_persistent_failures_pause_before_third_substitution(self):
         bad = ("0|错误", {})
-        self._junqi_midgame([bad] * 6 + [("1", {})])
+        self._junqi_midgame([bad] * 6 + [('{"move":1}', {})])
         view = self._junqi_wait()
         view = self._junqi_advance(view)
         view = self._junqi_advance(view)

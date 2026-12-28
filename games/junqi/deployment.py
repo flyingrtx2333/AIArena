@@ -32,7 +32,6 @@ FAILURES = {
 def _layout(command):
     if command.keys() - {
         "formation",
-        "listen",
         "mirror",
         "swaps",
         "mines",
@@ -127,19 +126,13 @@ def prompts(seat, models, first, *, correction=False):
     ally = next(s for s in g.team(seat) if s != seat)
     lineup = "，".join(f"{g.NAMES[s]}军是{speak(s)}" for s in g.SEATS)
     idx = g.SEATS.index(seat)
-    platform = route_key(models.get(seat, "")).partition("|")[0]
-    names_only = connections.is_lan(platform) or platform == "gemini"
-    formation = "只填方案名，不抄棋子编码" if names_only else "写方案名或完整六排编码"
     system = (
         "你指挥四国暗棋一军，和对家协同淘汰左右两敌。四军同时秘密布阵，无法看到他人阵型。"
-        "候选原阵和镜像均已校验，无需逐格复算。按先后手判断哪翼先受压，选好接应与反击路线即可。"
+        "候选原阵和镜像均已校验。"
         "从己方视角，首排左右角能与相邻敌军直接交锋，首排中点通往中央铁路，工兵能沿铁路转弯。"
-        "司令阵亡会亮旗，军长次强，炸弹同灭，工兵能排雷。部署时检查第一轮若一翼失守谁能反击，"
-        "主力背后安排炸弹或接应，留出行营调度点和工兵出口。避免大子、工兵、炸弹困在大本营。"
-        "军旗左右和正前都可能遇袭，兼顾真假旗、雷阵与机动防守，防敌工兵一线拆雷。"
-        f"只输出一个 JSON 对象。formation {formation}，mirror 为是否左右镜像的布尔值，"
-        "镜像由裁判自动完成，切勿手工重复镜像。swaps 默认填 []，仅有明确战术目的才填镜像后的局部交换格号对，"
-        "每对都必须避开行营7、9、13、17、19。不要随意调动旗或地雷。"
+        "司令阵亡会亮旗，军长次强，炸弹同灭，工兵能排雷。"
+        "只输出一个 JSON 对象。formation 写方案名或完整六排编码，mirror 为是否左右镜像的布尔值，"
+        "镜像由裁判自动完成。swaps 填镜像后的局部交换格号对，无交换填 []，每对都必须避开行营7、9、13、17、19。"
         "必填plan，私下写首手、接应和变招条件，最多180字。必填mines和force，分别公开概述布雷意图、主力配合，各不超32字，不报格号和旗位。"
         'mind 是私有数组，严格按["性格 本局棋风","承诺 自定开局配合"]填写，保留性格、承诺两键和空格，替换其余文字。'
     )
@@ -208,10 +201,10 @@ def submit(
                 name,
                 "",
                 budget,
-                opts,
+                ai.transport_options(actual, opts),
                 preview if publish else None,
                 messages=messages,
-                **orders.format_for(platform, correction=correction),
+                **orders.format_for(correction=correction),
             )
             row["response"] = text.strip() if isinstance(text, str) else ""
             if not row["response"] or usage.get("_finish") in ("length", "max_tokens"):
@@ -285,7 +278,6 @@ def decide(state, config, publish=None, on_done=None, on_retry=None):
             and row.get("failure_kind") == "service"
             and not row.get("input_tokens")
             and not row.get("output_tokens")
-            and route_key(models[seat]).startswith("flyingrtx|workbuddy_")
             and on_retry(seat, row)
         ):
             # Reuse all sealed formations when just one worker is busy.
@@ -361,7 +353,6 @@ def settle(state, actions):
             row["model"],
             row.get("plan"),
             row.get("mind", ()),
-            row.get("listen"),
         )
         for i, rank in zip(g.SLOTS, row["pieces"]):
             nxt["board"][30 * j + i] = s + rank

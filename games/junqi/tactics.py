@@ -1,4 +1,4 @@
-"""One masked position, shared by the model briefing and offline opponent."""
+"""One masked position, shared by the referee and offline opponent."""
 
 from collections import Counter, defaultdict
 from functools import lru_cache
@@ -95,13 +95,6 @@ class Board:
         # empty string is a substring of both "AC" and "BD".
         self.friends = tuple(g.team(seat))
         self.flag = board.index(seat + "旗")
-        # An officer temporarily boxed in can still be freed. One that took
-        # an HQ (including a captured flag) is permanently out of action.
-        self.field = Counter(
-            p[1:]
-            for i, p in enumerate(board)
-            if i not in g.HQ and p.startswith(seat) and p[1:] != "地雷"
-        )
         self.enemy = {
             i: possible(view, i)
             for i, p in enumerate(board)
@@ -114,24 +107,29 @@ class Board:
             if board[i].endswith("旗") or 54 + (i // 30) * 60 - i not in self.targets
         }
         self.legal = g.moves(view)
-        self.notes = {}
 
     def menu(self):
-        # Geographical order is independent of the local policy. Old letter
-        # replies refer to the first ten indices only.
+        # Keep the public mapping shape. Only one-based indices go on the wire.
         moves = sorted((a, b) for a, paths in self.legal.items() for b in paths)
         return {
-            chr(65 + n) if n < 10 else str(n + 1): (a, b, self.notes.get((a, b), ""))
+            chr(65 + n) if n < 10 else str(n + 1): (a, b, "")
             for n, (a, b) in enumerate(moves)
         }
 
 
 class Position(Board):
-    """Offline policy and optional legacy advisor."""
+    """Local practice and fallback policy. Never used to review a model choice."""
 
     def __init__(self, view):
         super().__init__(view)
         board, seat = self.board, self.seat
+        # An officer temporarily boxed in can still be freed. One that took
+        # an HQ (including a captured flag) is permanently out of action.
+        self.field = Counter(
+            p[1:]
+            for i, p in enumerate(board)
+            if i not in g.HQ and p.startswith(seat) and p[1:] != "地雷"
+        )
         self.danger = defaultdict(list)
         self.support = defaultdict(list)
         for i, p in enumerate(board):
@@ -170,7 +168,6 @@ class Position(Board):
                     self.trails[b] = (*trace[-5:], a) if result == "行军" else ()
         self.counters = {}
         self.loops = set()
-        self.withdrawals = set()
         self.scouts = {
             i for i, ranks in self.enemy.items() if ranks == ("工兵",) and i not in g.HQ
         }
@@ -199,15 +196,6 @@ class Position(Board):
             and board[flag].endswith("旗")
             for src in self.danger.get(flag, ())
         }
-        # A legal strike which necessarily leaves the intruder standing
-        # cannot rescue a teammate, even when it is the only legal strike.
-        self.ally_intercepts = {
-            (src, dst)
-            for src, paths in self.legal.items()
-            for dst in paths
-            if (dst in self.ally_gates or dst in self.ally_intruders)
-            and any(g.duel(board[src][1:], r) >= 0 for r in self.enemy[dst])
-        }
         self.gate = self.flag - 5
         self.raiders = self.uncovered_rail(board)
         self.direct_raiders = set(self.raiders).intersection(
@@ -230,12 +218,11 @@ class Position(Board):
         self.guards = set()
         self.guard_risks = {}
         self.opens_rail = set()
-        self.scores = {}
-        for src, paths in self.legal.items():
-            for dst in paths:
-                score, note = self.evaluate(src, dst)
-                self.scores[src, dst] = score
-                self.notes[src, dst] = note
+        self.scores = {
+            (src, dst): self.evaluate(src, dst)
+            for src, paths in self.legal.items()
+            for dst in paths
+        }
         self.reserves = {
             i: n
             for i, n in view.get("inactive", {}).items()
@@ -244,24 +231,6 @@ class Position(Board):
         self.redeploy = {}
         for src, idle in self.reserves.items():
             self.develop(src, idle)
-        # Two officers each have a safe move that frees the other. Distinguish
-        # an actual mutual obstruction from two useful sentries on one rail.
-        clears = {src: freed for (src, _), (_, _, freed) in self.redeploy.items()}
-        self.blocked_pairs = [
-            (a, b)
-            for a, freed in clears.items()
-            for b in freed
-            if a < b and a in clears.get(b, ())
-        ]
-
-    def can_redeploy(self):
-        return bool(self.redeploy) and not (
-            self.raiders
-            or self.intruders
-            or self.ally_intruders
-            or self.retake
-            or any(dst in self.targets for _, dst in self.scores)
-        )
 
     def uncovered_rail(self, board):
         """Reverse each route on the projected board. Ordinary pieces can also
@@ -485,15 +454,6 @@ class Position(Board):
         """A recapture by a bomb leaves nothing for our support to take."""
         return tuple(i for i in self.counters[src, dst] if "炸弹" in self.enemy[i])
 
-    def surviving_replies(self, src, dst):
-        """Only a stronger mobile rank can remain on the square for a trade."""
-        rank = self.board[src][1:]
-        return tuple(
-            i
-            for i in self.counters[src, dst]
-            if any(r in g.RANKS and g.duel(r, rank) > 0 for r in self.enemy[i])
-        )
-
     def unsupported_replies(self, src, dst, counters):
         """Can a stronger survivor take this officer without an equal trade?
 
@@ -531,31 +491,29 @@ class Position(Board):
         )
         if repeated:
             self.loops.add((src, dst))
-            if src in self.danger and not counters:
-                self.withdrawals.add((src, dst))
         # Terminal objectives outweigh material. A bomb can also take a flag.
         if dst in self.confirmed:
-            return 10000, "争夺军旗"
+            return 10000
         if (
             target
             and self.enemy[dst]
             and all(g.duel(rank, x) < 0 for x in self.enemy[dst])
         ):
-            return -1000, "交战必败"
+            return -1000
         if dst in self.intruders:
             gain, success = combat(rank, self.enemy[dst])
-            return 5000 + 1000 * success + gain, "回防军旗"
+            return 5000 + 1000 * success + gain
         if dst in self.ally_intruders:
             gain, success = combat(rank, self.enemy[dst])
-            return 3000 + 1000 * success + gain, "救援队友"
+            return 3000 + 1000 * success + gain
         if dst in self.ally_gates:
             gain, success = combat(rank, self.enemy[dst])
             if success >= 0.6:
-                return 120 + 60 * success + gain, "掩护队友本部"
+                return 120 + 60 * success + gain
         if dst in self.targets:
-            return 2000 - VALUE[rank], "争夺军旗"
+            return 2000 - VALUE[rank]
         if dst in g.HQ:
-            return -500, "驻守本部"
+            return -500
         goal = min(
             self.targets,
             key=lambda i: (
@@ -568,15 +526,9 @@ class Position(Board):
         dist = distance(dst, goal)
         advance = distance(src, goal) - dist
         score = min(5, advance) * 2.6 - 1.35 * dist
-        note = (
-            "逼近大本营"
-            if advance > 0 and home(dst) not in self.friends
-            else "调整阵位"
-        )
         doorway = dst in self.gates
         if doorway:
             score += 60 if not counters else 33
-            note = "威胁本部"
             # Only reward a genuine path through the gate. A trade by itself
             # does not let the attacking piece capture the flag next turn.
             if not counters and (
@@ -598,10 +550,8 @@ class Position(Board):
                 score -= 26
             if rank != "炸弹" and success > 0.8 and not counters:
                 score += 12
-            note = "试探敌阵"
             if dst in self.retake and success >= 0.8 and rank != "炸弹":
                 score += 35
-                note = "接力抢回旗口"
             if "地雷" in candidates:
                 if rank == "工兵":
                     # Keep scouts for a real breach. Blindly probing a guarded
@@ -609,12 +559,8 @@ class Position(Board):
                     score += 28 if doorway or len(candidates) == 1 else -28
                     if counters:
                         score -= 30
-                    note = (
-                        "工兵排雷" if len(candidates) == 1 else "工兵试疑雷，非雷必损"
-                    )
                 elif rank in ("旅长", "师长", "军长", "司令"):
                     score -= 55
-                    note = "大子冒险探雷"
                 elif doorway and rank != "炸弹":
                     score += 18
                 elif rank == "炸弹" and doorway and (src, dst) in self.backup:
@@ -628,14 +574,12 @@ class Position(Board):
                 score -= 50
             if record.get("wins") and rank == "炸弹" and "地雷" not in candidates:
                 score += 42
-                note = "截击强子"
             if candidates and success == 0:
                 score -= 100
             if success < 0.35 and rank not in ("排长", "连长"):
                 score -= 16
             if distance(dst, self.flag) <= 3:
                 score += success * 48
-                note = "回防军旗"
             elif home(dst) in self.friends:
                 score += 8 * success
             if rank == "炸弹" and "工兵" in candidates and not record and dist > 2:
@@ -683,7 +627,6 @@ class Position(Board):
                     )
             if dst in g.CAMPS:
                 score += 6
-                note = "进入行营"
                 if (
                     home(dst) == self.seat
                     and src not in self.danger
@@ -746,7 +689,7 @@ class Position(Board):
             score += 18 if self.board[self.gate] else 28
         elif src in self.sentries and len(self.sentries) == 1 and dst != self.gate:
             score -= 20
-        return score, note
+        return score
 
     def best(self):
         return max(self.scores, key=self.scores.get)

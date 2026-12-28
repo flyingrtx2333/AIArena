@@ -1,7 +1,6 @@
 """Per-seat constraint propagation. Only public moves, own casualties and masked cells."""
 
 from functools import lru_cache
-from random import Random
 
 from games.junqi import engine as g
 
@@ -9,6 +8,20 @@ COPIES = tuple(g.ARMY.elements())
 ALL = frozenset(g.ARMY)
 MOBILE = ALL - {"旗", "地雷"}
 SIDES = [[base + i for i in g.SLOTS] for base in range(0, 120, 30)]
+
+
+# Immutable deployment bounds also identify which observations narrow a piece.
+INITIAL = {
+    i: frozenset(
+        r
+        for r in ALL
+        if (r != "旗" or i in g.HQ)
+        and (r != "地雷" or i % 30 >= 20)
+        and (r != "炸弹" or i % 30 >= 5)
+    )
+    for ids in SIDES
+    for i in ids
+}
 
 
 @lru_cache(4096)
@@ -54,17 +67,8 @@ def permits(rank, other, result):
 
 def reconstruct(view, journal, losses, observer):
     """Replay public origins, including dead pieces. No access to initial formations."""
-    at = {i: i for ids in SIDES for i in ids}
-    domains = {
-        i: frozenset(
-            r
-            for r in ALL
-            if (r != "旗" or i in g.HQ)
-            and (r != "地雷" or i % 30 >= 20)
-            and (r != "炸弹" or i % 30 >= 5)
-        )
-        for i in at
-    }
+    at = {i: i for i in INITIAL}
+    domains = INITIAL.copy()
     battles = []
     for n, row in enumerate(journal, 1):
         turn, side, src, dst, other, result = row[:6]
@@ -184,81 +188,3 @@ def attach(view, journal, losses, observer):
     view["ranks"] = {
         i: tuple(r for r in g.ARMY if r in domains[k]) for i, k in at.items()
     }
-
-
-def worlds(view, count=8):
-    """Bounded, reproducible legal completions. Not a calibrated probability model."""
-    if "constraints" not in view:
-        return
-    at, domains, pairs = view["constraints"]
-    rng = Random(321 + view["turn"])
-    links = {i: [] for i in domains}
-    for a, b, valid in pairs:
-        links[a].append((b, valid))
-        links[b].append((a, tuple((y, x) for x, y in valid)))
-    # Resolve constrained encounters before assigning the free pieces. Otherwise
-    # the last few ranks can strand a full search branch behind arbitrary fillers.
-    singles = {i: next(iter(d)) for i, d in domains.items() if len(d) == 1}
-    uncertain = [i for i in domains if i not in singles]
-    neighbors = {
-        i: [
-            (j, {x: frozenset(y for r, y in valid if r == x) for x in domains[i]})
-            for j, valid in links[i]
-        ]
-        for i in uncertain
-    }
-
-    def draw():
-        chosen = singles.copy()
-        stock = [g.ARMY.copy() for _ in SIDES]
-        for i, r in chosen.items():
-            stock[i // 30][r] -= 1
-        budget = 350
-
-        def fill(todo):
-            nonlocal budget
-            if not todo:
-                return True
-            if budget <= 0:
-                return False
-            budget -= 1
-
-            def available(i):
-                return [
-                    r
-                    for r in g.ARMY
-                    if r in domains[i]
-                    and stock[i // 30][r]
-                    and all(
-                        chosen[j] in allowed[r]
-                        for j, allowed in neighbors[i]
-                        if j in chosen
-                    )
-                ]
-
-            options = {i: available(i) for i in todo}
-            i = min(todo, key=lambda k: (len(options[k]), -len(links[k])))
-            choices = [r for r in options[i] for _ in range(stock[i // 30][r])]
-            rng.shuffle(choices)
-            for r in dict.fromkeys(choices):
-                if any(
-                    j in options and allowed[r].isdisjoint(options[j])
-                    for j, allowed in neighbors[i]
-                ):
-                    continue
-                stock[i // 30][r] -= 1
-                chosen[i] = r
-                if fill([j for j in todo if j != i]):
-                    return True
-                del chosen[i]
-                stock[i // 30][r] += 1
-            return False
-
-        return chosen if fill(uncertain) else None
-
-    for _ in range(count):
-        if chosen := draw():
-            board = view["board"].copy()
-            for i, k in at.items():
-                board[i] = board[i][0] + chosen[k]
-            yield board

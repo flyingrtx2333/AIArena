@@ -1,11 +1,10 @@
 """A performance is part of an accepted move, never an alternative move."""
 
-import json
 import unittest
 from unittest.mock import patch
 
 from aiarena.cast import expressions
-from games.junqi import orders
+from games.junqi import orders, protocol, social
 from games.mafia import ai as council, engine as mafia
 from games.tank import ai as commander, engine as classic, ricochet, tactics
 from games.tetris import ai as duelist, engine as tetris
@@ -100,17 +99,11 @@ class ExpressionTests(unittest.TestCase):
             self.assertNotIn("vote", entry)
 
     def test_junqi_schema_only_requests_faces_for_public_speech(self):
-        for platform in ("openai", "gemini"):
-            for count, speech in [(0, False), (3, False), (3, True)]:
-                fmt = orders.format_for(platform, count=count, speech=speech)
-                schema = fmt["response_format"]["json_schema"]["schema"]
-                for key in ("expression", "intensity"):
-                    self.assertEqual(key in schema["properties"], speech)
-                    self.assertEqual(key in schema["required"], speech)
-        face = {}
-        command = dict(move=1, speech="承让", expression="bashful", intensity=.9, plan="保密")
-        move = orders.choice(json.dumps(command), {"A": 0}, face=face)
-        self.assertEqual(move, ("A", "", "承让", "保密"))
-        self.assertEqual(face, {"expression": "bashful", "intensity": .9})
+        move = {"response_format": {"json_schema": {"schema": protocol.SCHEMA}}}
+        for fmt, speech in ((orders.format_for(), False), (move, False), (social.schema({}), True)):
+            schema = fmt["response_format"]["json_schema"]["schema"]
+            for key in ("expression", "intensity"):
+                self.assertEqual(key in schema["properties"], speech)
+                self.assertEqual(key in schema["required"], speech)
         with self.assertRaises(ValueError):
-            orders.choice('{"move":2,"expression":"star"}', {"A": 0})
+            protocol.unpack('{"move":1,"expression":"star"}', [], 1)

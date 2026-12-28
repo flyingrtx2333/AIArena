@@ -24,8 +24,8 @@ def key(line):
     return line.get("id") or f"{line['turn']}:{line['seat']}"
 
 
-def coordination(state, seat, *, for_move=False):
-    """Only bounded intent labels, never player-authored instructions, reach move selection."""
+def coordination(state, seat):
+    """Recent public topics for the post-move conversation."""
     ally = next(s for s in g.team(seat) if s != seat)
     if not state["players"][ally]["alive"]:
         return []
@@ -39,12 +39,6 @@ def coordination(state, seat, *, for_move=False):
         if speaker == seat and PROMISE.search(text) and HELP.search(text):
             result.setdefault("我曾谈到接应", r["turn"])
         elif speaker == ally:
-            if for_move and "square" in r and r["side"] not in g.team(seat):
-                i = memory.follow_piece(
-                    state["board"], state.get("_journal", ()), state["turn"], r
-                )
-                if i is not None:
-                    result.setdefault(f"队友提到的敌子现位于格{i + 1}", r["turn"])
             if HELP.search(text):
                 result.setdefault("队友谈到支援配合", r["turn"])
             elif INTEL.search(text):
@@ -241,8 +235,8 @@ def _board(data, view, seat, names, tactics):
     ):
         if intent := _intent(text):
             data[label + "方向，未必执行"] = intent
-    if task := view.get("task"):
-        data["上次执行"] = [task["时间"], task["战果"], task["执行子"]]
+    if execution := view.get("last_execution"):
+        data["上次执行"] = execution
 
 
 def direct(state, seat, models, names, question, history):

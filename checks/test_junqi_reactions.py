@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
-from games.junqi import ai, engine, memory, practice, room, table
+from games.junqi import ai, engine, practice, room, social
 from games.junqi.tactics import Position
 
 
@@ -24,8 +24,7 @@ class HumanTable(unittest.TestCase):
     def play(self, action, **fields):
         return practice.play(dict(action=action, token=self.token, **fields))
 
-    def test_guest_public_lines_survive_log_rollover_and_resume(self):
-        reports = {}
+    def test_guest_bots_remain_silent_across_log_rollover_and_resume(self):
         with patch("aiarena.models.connections.chat") as chat:
             for _ in range(6):
                 st = self.state()
@@ -34,27 +33,12 @@ class HumanTable(unittest.TestCase):
                 )["frames"]
                 for frame in frames:
                     self.assertNotIn("_journal", frame)
-                    event = frame["log"][0]
-                    if report := event.get("report"):
-                        self.assertLessEqual(
-                            set(report),
-                            {"quip", "to", "reply_to", "expression", "intensity"},
-                        )
-                        self.assertNotEqual(event["seat"], "A")
-                        reports[event["turn"]] = report
+                    self.assertNotIn("report", frame["log"][0])
+                    self.assertEqual(frame["chat"], [])
             chat.assert_not_called()
-        self.assertTrue(reports[4]["expression"])
-        self.assertEqual(reports[7]["reply_to"], 4)
         resumed = self.play("resume")["frames"][0]
         self.assertGreater(resumed["log"][-1]["turn"], 4)
-        self.assertEqual(resumed["chat"], frames[-1]["chat"])
-        self.assertEqual([r["turn"] for r in resumed["chat"]], list(reports))
-        for r in resumed["chat"]:
-            self.assertLessEqual(
-                set(r), {"turn", "seat", "quip", "to", "expression", "intensity"}
-            )
-            self.assertEqual(r["quip"], reports[r["turn"]]["quip"])
-            self.assertEqual(r.get("expression"), reports[r["turn"]].get("expression"))
+        self.assertEqual(resumed["chat"], [])
 
     def test_guest_cannot_supply_bot_metadata(self):
         forged = {
@@ -68,14 +52,19 @@ class HumanTable(unittest.TestCase):
     def test_room_model_cannot_publish_a_premove_emotion(self):
         st = self.state()
         self.enterContext(
-            patch("aiarena.models.connections.settings", return_value=connections.options())
+            patch(
+                "aiarena.models.connections.settings",
+                return_value=connections.options(),
+            )
         )
-        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
+        self.enterContext(
+            patch("aiarena.models.connections.token_for", return_value="")
+        )
         reply = '{"move":1,"expression":"wink","intensity":0.82,"speech":"","plan":"私下部署"}'
         with patch("aiarena.models.connections.chat", return_value=(reply, {})) as chat:
             answer, _ = room.bot(st, ("A", "move", {}), {"A": "openai|gpt-6-luna"})
             chat.assert_called_once()
-            schema = chat.call_args.kwargs["response_format"]["json_schema"]["schema"]
+            schema = chat.call_args.kwargs["tools"][0]["function"]["parameters"]
             self.assertNotIn("miss", schema["properties"])
             self.assertNotIn("hit", schema["properties"])
         visible = room.view(room.resolve(st, {"A": answer}), "B")
@@ -89,9 +78,14 @@ class Headquarters(unittest.TestCase):
 
     def test_probe_model_sees_only_result_after_sealed_decision(self):
         self.enterContext(
-            patch("aiarena.models.connections.settings", return_value=connections.options())
+            patch(
+                "aiarena.models.connections.settings",
+                return_value=connections.options(),
+            )
         )
-        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
+        self.enterContext(
+            patch("aiarena.models.connections.token_for", return_value="")
+        )
         chat = self.enterContext(patch("aiarena.models.connections.chat"))
         prompts = []
         for target in ("旗", "排长", "营长", "师长"):
@@ -102,33 +96,23 @@ class Headquarters(unittest.TestCase):
             st["phase"] = "play"
             menu = Position(engine.command_view(st, "A")).menu()
             move = next(i for i, m in enumerate(menu.values(), 1) if m[:2] == (51, 56))
-            chat.return_value = (
-                json.dumps(
-                    {
-                        "move": move,
-                        "speech": "我先把门堵上。",
-                        "hit": {
-                            "speech": "还真被我猜到了！",
-                            "expression": "star",
-                            "intensity": 1,
-                        },
-                        "miss": {
-                            "speech": "这里居然不是军旗！",
-                            "expression": "startle",
-                            "intensity": 0.9,
-                        },
-                    }
-                ),
-                {},
-            )
+            chat.return_value = (json.dumps({"move": move}), {})
             chat.reset_mock()
             answer, _ = room.bot(st, ("A", "move", {}), {"A": "openai|gpt-6-luna"})
             chat.assert_called_once()
             options = chat.call_args.kwargs
             prompts.append(options["messages"])
-            schema = options["response_format"]["json_schema"]["schema"]
+            schema = options["tools"][0]["function"]["parameters"]
             self.assertFalse({"hit", "miss"} & set(schema["required"]))
-            line = json.loads(chat.return_value[0])["hit" if hit else "miss"]
+            line = (
+                {"speech": "还真被我猜到了！", "expression": "star", "intensity": 1}
+                if hit
+                else {
+                    "speech": "这里居然不是军旗！",
+                    "expression": "startle",
+                    "intensity": 0.9,
+                }
+            )
             chat.return_value = (json.dumps(dict(line, to="B")), {})
             scene, _ = room.reactions(
                 st, {"A": answer}, {"A": "openai|gpt-6-luna"}, lambda: True
@@ -171,21 +155,18 @@ class Headquarters(unittest.TestCase):
             st, _ = engine.step(st, {"A": [100, 110]})
             self.assertEqual(st["log"][0]["hq"], "near")
             st["active"] = "D"
-            context = table.context(memory.project(st, "D", "local"))[0]
-            self.assertIn("摸到后排", context)
-            self.assertNotIn("看戏", context)
+            context = social.context(st, "D", self.local, [], engine.NAMES)[0]
+            self.assertNotIn("看戏", str(context))
             st["active"] = "A"
             st, _ = engine.step(st, {"A": [110, 111]})
             self.assertEqual(st["log"][0]["hq"], "gate")
             st["active"] = "D"
-            cue, messages, rival, _ = table.context(memory.project(st, "D", "local"))
-            self.assertIn("来不及救", cue)
-            self.assertEqual((messages, rival), ([], "A"))
+            context = social.context(st, "D", self.local, [], engine.NAMES)[0]
+            self.assertIn("本部", str(context))
             answer, _ = room.bot(st, ("D", "move", {}), self.local)
-            self.assertEqual(answer["reaction"]["expression"], "sweat")
-            self.assertEqual(answer["reaction"]["to"], "A")
+            self.assertNotIn("reaction", answer)
 
-    def test_local_attacker_and_defender_exchange_on_decoy(self):
+    def test_local_attacker_and_defender_stay_silent_on_decoy(self):
         st = scenario({51: "A营长", 56: "B排长", 58: "B旗"})
         st["phase"] = "play"
         for seat in "AB":
@@ -193,10 +174,9 @@ class Headquarters(unittest.TestCase):
             st = room.resolve(st, {seat: answer})
         reply, probe = st["log"]
         self.assertEqual(probe["outcome"], "攻克")
-        self.assertEqual(probe["report"]["expression"], "blank")
-        self.assertEqual(reply["report"]["reply_to"], probe["turn"])
-        self.assertEqual(reply["report"]["expression"], "sigh")
-        self.assertEqual(len(room.view(st, "C")["chat"]), 2)
+        self.assertNotIn("report", probe)
+        self.assertNotIn("report", reply)
+        self.assertEqual(room.view(st, "C")["chat"], [])
 
     def test_known_decoy_and_failed_entry_do_not_trigger_a_flag_alarm(self):
         st = scenario({50: "A排长", 51: "B军长", 56: "B营长", 58: "B旗"})

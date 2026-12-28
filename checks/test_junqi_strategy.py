@@ -7,12 +7,11 @@ import unittest
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games.junqi import ai, deployment, orders, room, tools
+from games.junqi import ai, deployment, facts, memory, protocol, room
 from games.junqi import engine as g
-from games.junqi.banter import conversation
 from games.junqi.dialogue import dialogue
 from games.junqi.formations import OPENINGS, mirror
-from games.junqi.tactics import Position, possible
+from games.junqi.tactics import Board, Position, possible
 
 MODELS = dict.fromkeys(g.SEATS, "local")
 MODELS["A"] = "openai|gpt-6-luna"
@@ -41,75 +40,33 @@ def scenario(extra):
 
 
 def briefing(state):
-    view = g.command_view(state, state["active"])
-    return json.loads(
-        ai.prompts(view, ai.menu_for(view), dialogue(MODELS))[1]["content"]
-    )
+    seat = state["active"]
+    pos = Board(memory.project(state, seat, MODELS[seat]))
+    return json.loads(facts.factual_messages(pos, pos.menu())[1]["content"])
 
 
 class Strategy(unittest.TestCase):
     def setUp(self):
         self.enterContext(
-            patch("aiarena.models.connections.settings", return_value=connections.options())
-        )
-        self.enterContext(patch("aiarena.models.connections.token_for", return_value=""))
-
-    def test_full_menu_and_last_json_order(self):
-        state = g.create(4)
-        data = briefing(state)
-        moves = data["全部合法行动"]
-        legal = {(a, b) for a, paths in g.moves(state).items() for b in paths}
-        self.assertEqual(legal, {(a - 1, b - 1) for _, a, b, *_ in moves})
-        self.assertEqual(len(moves), len(legal))
-        self.assertGreater(len(moves), 10)
-        self.assertEqual(
-            data["地形"]["中央连接"],
-            [[a + 1, b + 1] for a, b in g.MAP["rails"] if (a < 120) != (b < 120)],
-        )
-        self.assertEqual(len(data["地形"]["中央连接"]), 12)
-        self.assertEqual(len(data["四军"]["南"]["位置和身份"]), 25)
-        for side in "东西北":
-            self.assertEqual(data["四军"][side]["位置和身份"], [])
-            owner = next(s for s in g.SEATS if g.NAMES[s] == side)
-            self.assertEqual(
-                data["四军"][side]["暗子格"],
-                [i + 1 for i, p in enumerate(state["board"]) if p.startswith(owner)],
+            patch(
+                "aiarena.models.connections.settings",
+                return_value=connections.options(),
             )
-        response = json.dumps(
-            {"move": len(moves), "plan": "试探后沿侧翼进攻", "tactic": "我先控制要道。"}
         )
-        with patch(
-            "aiarena.models.connections.call",
-            return_value={"choices": [{"message": {"content": response}}]},
-        ) as send:
-            row = ai.decide_turn(state, {"models": MODELS})["A"]
-        self.assertFalse(row["failed"])
-        self.assertEqual(row["action"], [v - 1 for v in moves[-1][1:3]])
-        self.assertEqual(row["plan"], "试探后沿侧翼进攻")
-        body = send.call_args.args[2]
-        schema = body["response_format"]["json_schema"]
-        self.assertTrue(schema["strict"])
-        self.assertEqual(
-            schema["schema"]["properties"]["move"],
-            {"type": "integer", "minimum": 1},
+        self.enterContext(
+            patch("aiarena.models.connections.token_for", return_value="")
         )
-        self.assertEqual(body["max_completion_tokens"], 16384)
-        self.assertEqual(body["reasoning_effort"], "medium")
 
-    def test_schema_gateway_fallback_keeps_complete_prompt(self):
+    def test_json_only_needs_no_gateway_schema_support(self):
         state = g.create(0)
         with patch(
             "aiarena.models.connections.call",
-            side_effect=[
-                connections.PlatformError("http", "unsupported", 400),
-                {"choices": [{"message": {"content": '{"move":12}'}}]},
-            ],
+            return_value={"choices": [{"message": {"content": '{"move":12}'}}]},
         ) as send:
-            row = ai.decide_turn(state, {"models": MODELS})["A"]
-        first, second = [c.args[2] for c in send.call_args_list]
-        self.assertIn("response_format", first)
-        self.assertNotIn("response_format", second)
-        self.assertEqual(first["messages"], second["messages"])
+            row = ai.decide_turn(state, {"models": MODELS}, native=False)["A"]
+        send.assert_called_once()
+        payload = send.call_args.args[2]
+        self.assertFalse({"response_format", "tools", "tool_choice"} & payload.keys())
         self.assertEqual(
             tuple(row["action"]), ai.menu_for(g.view(state, "A"))["12"][:2]
         )
@@ -129,11 +86,11 @@ class Strategy(unittest.TestCase):
             "1 或 2",
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                orders.choice(bad, menu)
-        self.assertEqual(orders.choice('```json\n{"move":12}\n```', menu)[0], "12")
-        self.assertEqual(orders.choice("2｜掩护侧翼", menu)[0], "B")
+                protocol.unpack(bad, [], len(menu))
+        self.assertEqual(protocol.unpack('{"move":12}', [], len(menu)), {"move": 12})
         with patch(
-            "aiarena.models.connections.chat", return_value=('{"move":2}', {"_finish": "length"})
+            "aiarena.models.connections.chat",
+            return_value=('{"move":2}', {"_finish": "length"}),
         ):
             row = ai.decide_turn(g.create(0), {"models": MODELS})["A"]
         self.assertTrue(row["failed"])
@@ -184,7 +141,8 @@ class Strategy(unittest.TestCase):
         self.assertEqual(briefing(state)["上轮私有计划"], private)
         self.assertNotIn(private, str(room.view(state, "A")))
         with patch(
-            "aiarena.models.connections.chat", return_value=('{"move":3,"plan":"改攻铁路"}', {})
+            "aiarena.models.connections.chat",
+            return_value=('{"move":3,"plan":"改攻铁路"}', {}),
         ):
             action, _ = room.bot(state, room.pending(state, {})["A"], MODELS)
         state = room.resolve(state, {"A": action})
@@ -243,8 +201,7 @@ class Strategy(unittest.TestCase):
         defense = scenario({21: "B司令", 22: "A炸弹", 20: "A连长", 3: "A师长"})
         self.assertEqual(ai.best_move(defense), (22, 21))
         data = briefing(defense)
-        ids = data["无论暗子军衔都能清除旗旁威胁的编号"]
-        self.assertEqual([data["全部合法行动"][i - 1][1:3] for i in ids], [[23, 22]])
+        self.assertIn("=22(同灭)", data["合法行动"]["炸弹23"])
         partner = scenario({81: "D军长", 82: "A炸弹", 15: "A师长"})
         partner["players"]["C"]["revealed"] = True
         self.assertEqual(ai.best_move(partner), (82, 81))
@@ -276,8 +233,7 @@ class Strategy(unittest.TestCase):
         self.assertIn((12, 16), pos.guards)
         self.assertNotIn((12, 6), pos.guards)
         data = briefing(state)
-        recommended = data["铁路预警"]["可防住该路线的调兵编号"]
-        self.assertIn([13, 17], [data["全部合法行动"][i - 1][1:3] for i in recommended])
+        self.assertIn("=17", data["合法行动"]["师长13"])
         defended, _ = g.step(state, {"A": [12, 16]})
         defended["active"] = "D"
         breached, _ = g.step(defended, {"D": [90, 21]})
@@ -312,11 +268,6 @@ class Strategy(unittest.TestCase):
         self.assertIn("连长", pos.guard_risks[19, 24])
         self.assertNotIn("连长", pos.guard_risks[17, 16])
         self.assertIn("旅长", pos.guard_risks[17, 16])
-        self.assertEqual(briefing(state)["铁路预警"]["无需猜工兵即可突入"], [21])
-        menu = pos.menu()
-        for move in [(8, 4), (19, 24)]:
-            key = next(k for k, m in menu.items() if m[:2] == move)
-            self.assertIsNotNone(tools.risk_check(pos, menu, key))
         defended, _ = g.step(state, {"A": [17, 16]})
         breached, _ = g.step(defended, {"B": [20, 21]})
         breached["active"] = "A"
@@ -335,7 +286,6 @@ class Strategy(unittest.TestCase):
         self.assertFalse(pos.raiders)
         self.assertIn((24, 4), pos.opens_rail)
         self.assertNotIn((24, 23), pos.opens_rail)
-        self.assertIn("风险", tools.preview(pos, 24, 4))
         # A guard standing behind the invader can follow it onto the gate.
         state = scenario({0: "", 22: "B排长", 23: "A旅长"})
         pos = Position(g.command_view(state, "A"))
@@ -348,9 +298,6 @@ class Strategy(unittest.TestCase):
         pos = Position(g.command_view(state, "A"))
         self.assertEqual(pos.reserves, {16: 8, 123: 8, 124: 8})
         self.assertNotIn("inactive", g.public_state(state))
-        self.assertTrue(pos.can_redeploy())
-        self.assertEqual(pos.blocked_pairs, [(123, 124)])
-        self.assertEqual(briefing(state)["主力互堵[格,格]"], [[124, 125]])
         self.assertEqual({a for a, _ in pos.redeploy}, {123, 124})
         for (a, b), (reach, _, freed) in pos.redeploy.items():
             self.assertFalse(pos.counters[a, b])
@@ -375,44 +322,8 @@ class Strategy(unittest.TestCase):
             self.assertEqual((0, 34) in pos.unsupported, support == "排长")
             if support == "排长":
                 self.assertIn(39, pos.unsupported[0, 34])
-                self.assertIn("可能无法换回", str(tools.preview(pos, 0, 34)))
         self.assertGreater(scores["炸弹"], scores["排长"])
         self.assertGreater(scores["司令"], scores["排长"])
-
-    def test_only_suggest_a_cheaper_probe_on_the_same_headquarters(self):
-        for other, review in ((55, True), (59, False)):
-            state = scenario({51: "A师长", other: "A排长"})
-            pos = Position(g.command_view(state, "A"))
-            menu = pos.menu()
-            key = next(k for k, m in menu.items() if m[:2] == (51, 56))
-            self.assertEqual(bool(tools.risk_check(pos, menu, key)), review)
-            self.assertIn("永久", tools.preview(pos, 51, 56)["试旗代价"])
-            self.assertEqual(pos.best(), (55, 56) if review else (59, 58))
-
-    @patch.dict(os.environ, JUNQI_BARE="0")
-    def test_auto_effort_for_blocked_rail_keeps_manual_and_urgent_settings(self):
-        model = "flyingrtx|volcengine_ark:deepseek-v4-1-flash-261017"
-        state = scenario({0: "", 123: "A司令", 124: "A师长", 16: "A军长", 21: "A地雷"})
-        state["_journal"] = [[n, "A", 3, 2, "", "行军"] for n in range(8)]
-        for mode, urgent, expected in (
-            ("auto", False, "medium"),
-            ("on", False, "low"),
-            ("auto", True, "low"),  # This intruder cannot be intercepted.
-        ):
-            opts = connections.options({"mode": mode})
-            if urgent:
-                state["board"][25] = "B排长"
-            with (
-                patch.object(connections, "settings", return_value=opts),
-                patch.object(
-                    connections,
-                    "call",
-                    return_value={"choices": [{"message": {"content": "1"}}]},
-                ) as send,
-            ):
-                ai.decide_turn(state, {"models": dict(MODELS, A=model)})
-            self.assertEqual(send.call_args.args[2]["reasoning_effort"], expected)
-            self.assertEqual(opts["mode"], mode)
 
     def test_unsafe_commentary_does_not_change_the_order(self):
         state = g.create(0)
@@ -432,15 +343,13 @@ class Strategy(unittest.TestCase):
         self.assertEqual(pos.backup[50, 51], (46,))
         self.assertGreater(pos.scores[50, 51], pos.scores[46, 51])
         self.assertEqual(pos.best(), (50, 55))  # An open flank beats both risks.
-        self.assertIn("47接力", str(briefing(state)["参谋建议[编号,棋子,意图]"]))
         cleared, _ = g.step(state, {"A": (50, 51)})
         retaken, _ = g.step(cleared, {"B": (53, 51)})
         retaken["active"] = "A"
         pos = Position(g.command_view(retaken, "A"))
         self.assertNotIn("地雷", pos.enemy[51])
         self.assertEqual(pos.best(), (46, 51))
-        self.assertEqual(pos.notes[pos.best()], "接力抢回旗口")
-        self.assertIn("接力抢回旗口", str(briefing(retaken)))
+        self.assertIn(51, pos.retake)
 
     def test_advice_uses_real_second_moves_and_front_row_history(self):
         state = scenario({52: "A司令", 57: "B地雷", 30: ""})
@@ -457,44 +366,6 @@ class Strategy(unittest.TestCase):
         state["active"] = "B"
         moved, _ = g.step(state, {"B": (34, 39)})
         self.assertNotIn("炸弹", possible(g.command_view(moved, "A"), 39))
-
-    def test_rank_question_and_targeted_reply_use_the_same_call_as_the_move(self):
-        state = scenario({34: "B军长", 0: "A师长", 1: "A排长", 2: "A团长"})
-        state, _ = g.step(state, {"A": (0, 34)})
-        for seat, move in zip("BCD", [(34, 39), (60, 66), (90, 96)]):
-            state, _ = g.step(state, {seat: move})
-        models = {**MODELS, "B": "gemini|models/gemini-3.5-flash-lite"}
-        # Move 1 exposes the platoon to the known stronger piece on 40 and
-        # would trigger a tactical review unrelated to this conversation.
-        reply = '{"move":2,"speech":"40？39？","plan":"绝密棋路"}'
-        with patch("aiarena.models.connections.chat", return_value=(reply, {})) as chat:
-            row = ai.decide_turn(state, {"models": models}, banter=True)["A"]
-            chat.assert_called_once()
-            self.assertIn("40？39？", chat.call_args.kwargs["messages"][1]["content"])
-        report = row["broadcast"]
-        self.assertEqual((report["quip"], report["to"]), ("40？39？", "B"))
-        state, events = g.step(state, {"A": row["action"]})
-        events[0]["report"] = report
-        g.remember(state, "A", row["plan"])
-        view = g.command_view(dict(state, active="C"), "C")
-        self.assertIsNone(conversation(view, dialogue(models)))
-        with patch(
-            "aiarena.models.connections.chat",
-            return_value=('{"move":1,"speech":"你再送一个试试？"}', {}),
-        ) as chat:
-            answer = ai.decide_turn(state, {"models": models}, banter=True)["B"]
-            chat.assert_called_once()
-            messages = chat.call_args.kwargs["messages"]
-            self.assertIn("40？39？", messages[1]["content"])
-            self.assertNotIn("绝密棋路", str(messages))
-        other = answer["broadcast"]
-        self.assertEqual(other["reply_to"], report["turn"])
-        self.assertEqual(other["to"], "A")
-        self.assertEqual(other["quip"], "你再送一个试试？")
-        state, events = g.step(state, {"B": answer["action"]})
-        events[0]["report"] = other
-        view = g.command_view(dict(state, active="A"), "A")
-        self.assertIsNone(conversation(view, dialogue(models)))
 
     def test_only_contextual_rank_guesses_can_contain_digits(self):
         speak = dialogue(MODELS)
@@ -518,7 +389,7 @@ class Strategy(unittest.TestCase):
             ai.public_quip("40?39?", speak, [], guesses=("40", "39")), "40?39?"
         )
 
-    def test_local_quips_are_public_only_and_do_not_change_moves(self):
+    def test_local_seats_play_silently_without_changing_moves(self):
         state = g.create(6)
         config = {"models": dict.fromkeys(g.SEATS, "local")}
         with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
@@ -526,19 +397,17 @@ class Strategy(unittest.TestCase):
 
             manager = JunqiManager()
         self.addCleanup(manager.db.close)
-        pairs = 0
         with patch("aiarena.models.connections.chat", side_effect=AssertionError):
             for _ in range(36):
                 s = state["active"]
                 row = manager.decide_turn(state, config)[s]
                 move, report, _ = row["action"]
                 self.assertEqual(tuple(move), ai.best_move(state))
-                if "quip" in report:
-                    self.assertNotIn(report["quip"], state.get("_quips", ()))
-                    pairs += int("reply_to" in report)
-                state, _ = manager.simulate(state, {s: row["action"]})
-        self.assertGreater(pairs, 0)
-        self.assertTrue(state["_quips"])
+                self.assertNotIn("quip", report)
+                state, events = manager.simulate(state, {s: row["action"]})
+                self.assertNotIn("quip", events[0]["report"])
+                self.assertFalse(events[0].get("replies"))
+        self.assertFalse(state.get("_quips"))
         self.assertNotIn("_quips", g.public_state(state))
 
     def test_only_engineer_turns_identify_engineer(self):
@@ -560,14 +429,20 @@ class Strategy(unittest.TestCase):
             for mode in ("auto", "on", "off"):
                 configured = connections.options({"mode": mode, "effort": "high"})
                 reply = {"choices": [{"message": {"content": "1"}}]}
-                with self.subTest(model=model, mode=mode), patch.object(
-                    connections, "call", return_value=reply
-                ) as send:
+                with (
+                    self.subTest(model=model, mode=mode),
+                    patch.object(connections, "call", return_value=reply) as send,
+                ):
                     connections.chat(provider, "", name, "", 4096, configured)
                     body = send.call_args.args[2]
-                    level = body.get("reasoning", {}).get("effort", body.get("reasoning_effort"))
+                    level = body.get("reasoning", {}).get(
+                        "effort", body.get("reasoning_effort")
+                    )
                     self.assertEqual(level, "none" if mode == "off" else "high")
-                    self.assertEqual(ai.effort_for(model, configured), "off" if mode == "off" else "high")
+                    self.assertEqual(
+                        ai.effort_for(model, configured),
+                        "off" if mode == "off" else "high",
+                    )
                     self.assertEqual(configured["mode"], mode)
 
     def test_campaign_survives_log_eviction_and_roundtrip(self):
@@ -585,19 +460,17 @@ class Strategy(unittest.TestCase):
         state = json.loads(json.dumps(state))
         self.assertEqual(len(state["log"]), 16)
         view = g.command_view(state, "A")
-        self.assertEqual(
-            view["orders"], [[0, "目标甲"], [20, "改令18"], [21, "改令19"]]
-        )
+        self.assertNotIn("orders", view)
         self.assertEqual(view["plan"], "改令19")
         self.assertNotIn("目标乙", str(view))
         self.assertEqual(view["campaign"]["A"]["contacts"], 1)
         self.assertEqual(possible(view, 34), ("军长", "司令"))
         self.assertIn("排长", possible(g.command_view(state, "C"), 34))
-        seen = briefing(state)["全局"]
-        self.assertEqual(len(seen["本席近八步"]), 8)
-        self.assertEqual(
-            seen["更早的最后交战[步,格,对手,结果]"]["南"], [1, 35, "西", "失利"]
-        )
+        seen = briefing(state)
+        self.assertEqual([r[0] for r in seen["战报"]], list(range(12, 22)))
+        self.assertEqual(seen["暗子"]["35"], ["军司", 35, 1, "师"])
+        self.assertEqual(seen["上轮私有计划"], "改令19")
+        self.assertNotIn("目标甲", str(seen))
         self.assertIn((1, 6), Position(view).loops)
         for key in ("_campaign", "_orders", "_tracks", "_plans"):
             self.assertNotIn(key, g.public_state(state))
@@ -636,15 +509,7 @@ class Strategy(unittest.TestCase):
         pos = Position(view)
         self.assertEqual(pos.best(), (51, 56))
         self.assertIn((51, 50), pos.loops)
-        messages = ai.prompts(view, pos.menu(), dialogue(MODELS))
-        self.assertIn("试夺暗旗", messages[0]["content"])
-        data = json.loads(messages[1]["content"])
-        moves = data["全部合法行动"]
-        self.assertTrue(any(m[1:3] == [52, 51] for m in moves))
-        self.assertNotIn(
-            [52, 51],
-            [moves[n - 1][1:3] for n, _, _ in data["参谋建议[编号,棋子,意图]"]],
-        )
+        self.assertIn("=51", briefing(state)["合法行动"]["旅长52"])
 
     def test_correction_numbers_use_the_menu_the_model_saw(self):
         for number, (code, _) in enumerate(OPENINGS.values(), 1):

@@ -11,7 +11,7 @@ import time
 from aiarena.cast import expressions
 from aiarena.models import connections
 from aiarena.models.model_names import route_key
-from games.junqi import ai, analysis, orders, persona, recall, room_usage, table
+from games.junqi import ai, orders, persona, recall, room_usage, table
 from games.junqi import engine as g
 from games.junqi.banter import public_quip, repeated_hook
 from games.junqi.dialogue import dialogue, spoken
@@ -238,6 +238,23 @@ def remember(state, seat, models):
     return book
 
 
+def cleared_by_partner(log, seat, at):
+    """Return the ally who traded on a square, until it is reoccupied."""
+    for event in log:
+        if not event["path"] or event["path"][-1] != at:
+            continue
+        if event["outcome"] == "同归于尽":
+            return next(
+                (
+                    s
+                    for s in (event["seat"], event["enemy"])
+                    if s and s != seat and s in g.team(seat)
+                ),
+                None,
+            )
+        break
+
+
 def context(state, seat, models, lines, names):
     """Bounded recall: one live exchange and at most one relevant older encounter."""
     now = state["log"][0]
@@ -308,7 +325,7 @@ def context(state, seat, models, lines, names):
                     if e["seat"] == actor and e.get("hq") == "gate":
                         history = history[i + 1 :]
                     break
-        if clearing := analysis.cleared_by_partner(history, actor, entry):
+        if clearing := cleared_by_partner(history, actor, entry):
             data["旗口接力"] = (
                 f"{names[clearing]}刚在这里和对手拼掉，{names[actor]}接着利用了这个空位。"
             )
@@ -638,11 +655,7 @@ def context(state, seat, models, lines, names):
     return data, parent, guesses
 
 
-def schema(platform, names, *, direct=False):
-    if platform in ("flyingrtx", "openrouter"):
-        return {"response_format": {"type": "json_object"}}
-    if platform not in ("openai", "gemini") and not connections.is_lan(platform):
-        return {}
+def schema(names, *, direct=False):
     string = {"type": "string"}
     fields = {
         "speech": string,
@@ -700,12 +713,10 @@ def request(model, data, names, *, direct=False):
     cmd = {}
     received = False
     try:
-        opts = connections.settings(platform, name)
-        if opts["mode"] == "auto":
-            opts = dict(opts, mode="off", effort="low")
-        limit = 384 if ai.effort_for(model, opts) == "off" else 1024
-        if direct and limit == 384:
-            limit = 128
+        opts = connections.options({"mode": "off", "effort": "low", "budget": 1024})
+        limit = 128 if direct else 384
+        if ai.effort_for(model, opts) != "off":
+            limit = 1024
         text, usage = room_usage.chat(
             platform,
             connections.token_for(platform, ""),
@@ -715,7 +726,7 @@ def request(model, data, names, *, direct=False):
             ai.transport_options(model, opts),
             lambda _: None,
             messages=orders.messages(DIRECT_STYLE if direct else STYLE, data),
-            **schema(platform, names, direct=direct),
+            **schema(names, direct=direct),
         )
         received = True
         ai.record_usage(row, usage)

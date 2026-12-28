@@ -9,7 +9,6 @@ from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.matches.replay_cache import revision
 from aiarena.paths import database_path
 from games.junqi import ai, deployment, engine, marks, memory, social, table
-from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
 
 
@@ -109,9 +108,7 @@ class JunqiManager(ArcadeManager):
         seat = state["active"]
         done = callbacks.pop("on_done", None)
         callbacks["on_effort"] = self._on_effort
-        decisions = ai.decide_turn(
-            state, config, banter=config["models"][seat] == "local", **callbacks
-        )
+        decisions = ai.decide_turn(state, config, **callbacks)
         row = decisions[seat]
         failure = row.get("failure_kind")
         # A failed transport is not a bad move. Allow one full retry with
@@ -120,32 +117,13 @@ class JunqiManager(ArcadeManager):
             # A busy gateway rejected the stream before any tokens arrived.
             # Yield outside the scheduler lock and recheck pause before retry.
             time.sleep(row["backoff"])
-        # Transport outages repeat the original call once. A bad decision
-        # gets one informed resubmission, then a last-resort number-only order.
+        # One retry. Invalid submissions get a short correction on the same board.
         if failure in ("empty", "invalid", "service") and self._retry(
             seat, row, state["turn"] + 1
         ):
-            repair = None
-            if failure != "service":
-                last = (row.get("requests") or [{}])[-1]
-                repair = {
-                    "reason": last.get("error", "没有可用指令"),
-                    "evidence": row.get("checked"),
-                    "json": last.get("method") != "native",
-                }
-            decisions = ai.decide_turn(
-                state, config, banter=False, repair=repair, **callbacks
-            )
+            callbacks.update(correction=failure != "service", native=False)
+            decisions = ai.decide_turn(state, config, **callbacks)
             row = decisions[seat]
-            if (
-                repair
-                and row.get("failure_kind") in ("invalid", "empty")
-                and self._retry(seat, row, state["turn"] + 1)
-            ):
-                decisions = ai.decide_turn(
-                    state, config, banter=False, correction=True, **callbacks
-                )
-                row = decisions[seat]
         if done:
             done(seat, dict(row, thought=row["broadcast"]["text"]))
         order = memory.order(row)
@@ -223,10 +201,6 @@ class JunqiManager(ArcadeManager):
         seat = state["active"]
         move, report, plan = actions[seat]
         nxt, events = engine.step(state, {seat: move})
-        if nxt["result"] and report.get("model") == "local":
-            report = dict(report, quip=closing_line(nxt, seat))
-            report.pop("to", None)
-            report.pop("reply_to", None)
         lineup = plan.get("lineup") if isinstance(plan, dict) else None
         report = memory.settle(nxt, seat, plan, report, lineup)
         for reply in events[0].get("replies", ()):

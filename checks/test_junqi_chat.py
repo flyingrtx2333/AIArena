@@ -6,10 +6,9 @@ import unittest
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games.junqi import ai, banter
+from games.junqi import ai, banter, memory
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
-from games.junqi.heckles import CALLBACKS, EXCHANGES
 
 LOCAL = dict.fromkeys(g.SEATS, "local")
 
@@ -42,34 +41,31 @@ class TableTalk(unittest.TestCase):
         self.state = g.create(0)
         self.state.update(active="A", turn=12)
 
-    def opportunity(self, *log, seat="A"):
-        self.state.update(active=seat, log=list(log))
-        return banter.conversation(g.command_view(self.state, seat), self.speak)
+    def test_local_seat_never_answers_or_starts_a_conversation(self):
+        for turn, log in (
+            (3, []),
+            (12, [event(12, "B", "你敢再来吗？", "A")]),
+            (12, [event(12, "A", enemy="B", outcome="攻克")]),
+        ):
+            self.state.update(turn=turn, log=log)
+            row = ai.decide_turn(self.state, {"models": LOCAL}, banter=True)["A"]
+            self.assertNotIn("quip", row["broadcast"])
+            self.assertNotIn("probe", row)
+            self.assertNotIn("listen", row)
 
-    def test_chain_uses_actual_quotes_and_four_distinct_players(self):
-        lines = EXCHANGES["ping"][0]
-        opening = event(10, "A", lines[0], "C")
-        self.assertIsNone(self.opportunity(opening, seat="B"))
-        answer = self.opportunity(opening, seat="C")
-        self.assertEqual(answer.lines(), (lines[1],))
-        second = event(11, "C", lines[1], "A", 10)
-        third = self.opportunity(second, opening, seat="D")
-        self.assertEqual((third.target, third.reply_to), ("C", 11))
-        self.assertEqual(third.lines(), (lines[2],))
-        last = event(12, "D", lines[2], "C", 11)
-        punch = self.opportunity(last, second, opening, seat="B")
-        self.assertEqual(punch.lines(), (lines[3],))
-        self.assertNotIn("私有测试标记", punch.context)
-        for line in lines[:3]:
-            self.assertIn(line, punch.context)
-        self.assertIsNone(self.opportunity(last, second, opening, seat="C"))
-        self.assertIsNone(self.opportunity(last, second, seat="B"))
-        end = event(13, "B", lines[3], "D", 12)
-        self.assertIsNone(self.opportunity(end, last, second, opening))
-        second["report"]["quip"] = "对家我真没掉线。"
-        self.assertIsNone(self.opportunity(second, opening, seat="D"))
+    def test_pending_local_lines_cannot_enter_a_mixed_room(self):
+        st, _ = g.step(self.state, {"A": ai.best_move(self.state)})
+        lineup = {**LOCAL, "C": "玩家", "D": "openai|test"}
+        scene = {"updates": {}, "lines": [
+            {"seat": side, "quip": side + "发言"} for side in "ABCD"
+        ]}
+        memory.attach_scene(st, st["log"][0], lineup, scene)
+        event = st["log"][0]
+        self.assertNotIn("report", event)
+        self.assertEqual([r["seat"] for r in event["replies"]], ["C", "D"])
+        self.assertEqual(set(st["_quips"]), {"C发言", "D发言"})
 
-    def test_cloud_heckle_uses_same_move_call_and_never_fills_in_speech(self):
+    def test_public_chatter_does_not_enter_move_call(self):
         self.state["log"] = [
             event(12, "C", "你敢再来吗？", "B", 11),
             event(11, "B", "敢不敢单挑？", "C"),
@@ -88,43 +84,15 @@ class TableTalk(unittest.TestCase):
         report = ai.decide_turn(self.state, config, banter=True)["A"]["broadcast"]
         chat.assert_called_once()
         payload = json.loads(chat.call_args.kwargs["messages"][1]["content"])
-        cue = payload["喊话情境"]
-        self.assertIn("你敢再来吗？", cue)
-        self.assertIn("敢不敢单挑？", cue)
-        self.assertNotIn("私有测试标记", cue)
-        self.assertEqual((report["reply_to"], report["to"]), (12, "C"))
-        self.assertEqual(report["quip"], "对家你先把手稳住。")
+        self.assertNotIn("喊话情境", payload)
+        self.assertNotIn("你敢再来吗？", str(payload))
+        self.assertNotIn("私有测试标记", str(payload))
+        self.assertNotIn("quip", report)
         chat.return_value = ('{"move":1}', {})
         report = ai.decide_turn(self.state, config, banter=True)["A"]["broadcast"]
         self.assertNotIn("quip", report)
 
-    def test_real_reversal_outranks_ordinary_reply(self):
-        boast = event(11, "B", "就这？有本事再来。", "A")
-        attack = event(12, "A", enemy="B", outcome="攻克")
-        moment = self.opportunity(attack, boast)
-        self.assertEqual(moment.kind, "payback")
-        self.assertIn("有本事再来", moment.context)
-        attack["outcome"] = "失利"
-        self.assertIsNone(self.opportunity(attack, boast))
-        attack.update(enemy="D", outcome="攻克")
-        self.assertIsNone(self.opportunity(attack, boast))
-        attack["out"] = {"C": "军旗被夺"}
-        self.assertEqual(self.opportunity(attack, boast).kind, "alone")
-
-    def test_specific_taunt_is_only_cashed_in_once(self):
-        boast = event(4, "B", "哥们，送子还包邮啊？", "A")
-        attack = event(8, "A", enemy="B", outcome="攻克")
-        moment = self.opportunity(attack, boast)
-        self.assertEqual(moment.lines(), (CALLBACKS["包邮"][0],))
-        comeback = event(9, "A", moment.lines()[0], "B")
-        again = event(12, "A", enemy="B", outcome="攻克")
-        self.assertIsNone(self.opportunity(again, comeback, attack, boast))
-
-    def test_all_exchange_lines_are_speakable_and_no_repeat_after_32(self):
-        for group in (*EXCHANGES.values(), CALLBACKS.values()):
-            for sequence in group:
-                for line in sequence:
-                    self.assertEqual(banter.public_quip(line, self.speak, []), line)
+    def test_public_lines_reject_repeats_and_invalid_content(self):
         earlier = ["敢不敢来？"] + ["哎呀"] * 32
         self.assertFalse(
             banter.public_quip(earlier[0], self.speak, [], earlier=earlier)
@@ -164,7 +132,7 @@ class TableTalk(unittest.TestCase):
         self.assertNotIn("私有测试标记", str(frame["chat"]))
         self.assertEqual(manager.frame(mid, 0)["chat"], [])
 
-    def test_result_replaces_only_local_unsettled_joke(self):
+    def test_result_discards_pending_local_lines_and_preserves_model_speech(self):
         manager = self.manager()
         self.state.update(max_turns=13)
         move = ai.best_move(self.state)
@@ -174,7 +142,8 @@ class TableTalk(unittest.TestCase):
             self.assertIn("和棋", end["result"])
             actual = events[0]["report"]
             if model == "local":
-                self.assertNotEqual(actual["quip"], report["quip"])
+                self.assertNotIn("quip", actual)
+                self.assertFalse(end.get("_quips"))
                 self.assertNotIn("reply_to", actual)
                 self.assertNotIn("to", actual)
             else:
