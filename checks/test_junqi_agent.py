@@ -139,7 +139,7 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(self.chat.call_count, 2)
         first, retry = [c.kwargs for c in self.chat.call_args_list]
         self.assertEqual(first["messages"], retry["messages"][:-1])
-        self.assertIn("tools", first)
+        self.assertEqual(set(first), {"messages"})
         self.assertEqual(set(retry), {"messages"})
         self.assertEqual(retry["messages"][-1]["role"], "user")
         self.assertIn("重交", retry["messages"][-1]["content"])

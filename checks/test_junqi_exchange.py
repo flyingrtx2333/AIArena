@@ -62,8 +62,8 @@ class Exchange(unittest.TestCase):
             answer, _ = room.bot(st, ("A", "move", {}), MODELS)
             self.chat.assert_called_once()
             prompts.append(self.chat.call_args.kwargs["messages"])
-            schema = self.chat.call_args.kwargs["tools"][0]["function"]["parameters"]
-            self.assertFalse({"react", "listen"} & set(schema["required"]))
+            self.assertEqual(set(self.chat.call_args.kwargs), {"messages"})
+            self.assertNotRegex(str(prompts[-1]), "react|listen")
             self.chat.return_value = (
                 json.dumps({"speech": spoken, "expression": face, "to": "B"}),
                 {},
@@ -215,18 +215,14 @@ class Exchange(unittest.TestCase):
         self.assertNotIn("没接应", str(memory.project(state, "C", MODELS["C"])))
         self.assertNotIn("有点破防", str(engine.public_state(state)))
 
-    def test_decision_preserves_configured_reasoning_mode(self):
+    def test_decision_only_reads_configured_budget(self):
         st = engine.create(0)
         cfg = {"models": dict(MODELS, A="flyingrtx|dashscope:deepseek-v4.1-flash-1214")}
         self.chat.return_value = ('{"move":1}', {})
-        for mode, effort, expected in [
-            ("auto", "low", "auto"),
-            ("auto", "high", "auto"),
-            ("on", "low", "on"),
-        ]:
+        for mode, effort in [("auto", "low"), ("auto", "high"), ("on", "low")]:
             with patch(
                 "aiarena.models.connections.settings",
                 return_value={"mode": mode, "effort": effort, "budget": 8192},
             ):
                 ai.decide_turn(st, cfg)
-            self.assertEqual(self.chat.call_args.args[5]["mode"], expected)
+            self.assertEqual(self.chat.call_args.args[5], {"budget": 8192, "provider_default_reasoning": True})

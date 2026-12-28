@@ -64,9 +64,8 @@ class HumanTable(unittest.TestCase):
         with patch("aiarena.models.connections.chat", return_value=(reply, {})) as chat:
             answer, _ = room.bot(st, ("A", "move", {}), {"A": "openai|gpt-6-luna"})
             chat.assert_called_once()
-            schema = chat.call_args.kwargs["tools"][0]["function"]["parameters"]
-            self.assertNotIn("miss", schema["properties"])
-            self.assertNotIn("hit", schema["properties"])
+            self.assertEqual(set(chat.call_args.kwargs), {"messages"})
+            self.assertNotRegex(str(chat.call_args.kwargs["messages"]), "hit|miss")
         visible = room.view(room.resolve(st, {"A": answer}), "B")
         self.assertNotIn("report", visible["log"][0])
         self.assertEqual(visible["chat"], [])
@@ -102,8 +101,8 @@ class Headquarters(unittest.TestCase):
             chat.assert_called_once()
             options = chat.call_args.kwargs
             prompts.append(options["messages"])
-            schema = options["tools"][0]["function"]["parameters"]
-            self.assertFalse({"hit", "miss"} & set(schema["required"]))
+            self.assertEqual(set(options), {"messages"})
+            self.assertNotRegex(str(prompts[-1]), "hit|miss")
             line = (
                 {"speech": "还真被我猜到了！", "expression": "star", "intensity": 1}
                 if hit

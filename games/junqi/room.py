@@ -110,12 +110,7 @@ def bot(state, task, models, *, correction=False):
             lineup=lineup,
         )
         return row["action"], row
-    row = ai.decide_turn(
-        state,
-        {"models": lineup},
-        correction=correction,
-        native=not correction,
-    )[seat]
+    row = ai.decide_turn(state, {"models": lineup}, correction=correction)[seat]
     answer = {"move": row["action"], "order": memory.order(row)}
     if row["failed"]:
         # Only written if the room actually settles an assisted move. Do

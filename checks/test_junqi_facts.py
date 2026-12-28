@@ -133,8 +133,7 @@ class Facts(unittest.TestCase):
         )
         st = defense(82, 76)
         _, reference = self.request(st)
-        self.assertEqual(len(reference["tools"]), 1)
-        self.assertEqual(reference["tools"][0]["function"]["name"], "submit_move")
+        self.assertEqual(set(reference), {"messages"})
         for model in models:
             for correction in (False, True):
                 for banter in (False, True):
@@ -144,18 +143,12 @@ class Facts(unittest.TestCase):
                         _, request = self.request(
                             st, model, banter=banter, correction=correction
                         )
-                        self.assertEqual(request["tools"], reference["tools"])
+                        self.assertEqual(set(request), {"messages"})
                         self.assertEqual(request["messages"][:2], reference["messages"])
-                        self.assertEqual(
-                            self.chat.call_args.args[4:6], (4096, self.options)
-                        )
-                        self.assertEqual(
-                            ai.settings_for(model, correction=correction), self.options
-                        )
-                        self.assertEqual(
-                            ai.idle_effort(model), ai.effort_for(model, self.options)
-                        )
-                        self.assertEqual(request["tool_fallback"], request["messages"])
+                        opts = ai.settings_for(model, correction=correction)
+                        self.assertEqual(self.chat.call_args.args[4:6], (4096, opts))
+                        self.assertEqual(ai.idle_effort(model), "auto")
+                        self.assertEqual(ai.effort_for(model, opts), "auto")
 
     def test_same_unreviewed_move_on_either_wire_and_no_local_scoring(self):
         state = defense()
@@ -171,7 +164,7 @@ class Facts(unittest.TestCase):
             Position, "evaluate", side_effect=AssertionError("local scoring")
         ):
             self.chat.return_value = answer(tool("submit_move", **command))
-            first, native = self.request(state, banter=True)
+            first, native = self.request(state, banter=True, native=True)
             self.chat.return_value = (json.dumps(command), {})
             second, plain = self.request(state, native=False)
         self.assertEqual(native["messages"], plain["messages"])

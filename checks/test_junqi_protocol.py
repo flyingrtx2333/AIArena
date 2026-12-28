@@ -83,7 +83,7 @@ class Menu(TestCase):
             bad["function"]["arguments"] = val
             bad["extra_content"] = {"google": {"thought_signature": "opaque"}}
             with patch("aiarena.models.connections.chat", return_value=answer(bad)):
-                row = self.decide(HY)
+                row = self.decide(HY, native=True)
             self.assertEqual(row["failure_kind"], "invalid")
             req = row["requests"][0]
             self.assertTrue(req["error"])
@@ -315,7 +315,7 @@ class Menu(TestCase):
                 raw('{"move":2}'),
             ],
         ) as call:
-            row = self.decide(LUNA)
+            row = self.decide(LUNA, native=True)
         first, second = [c.args[2] for c in call.call_args_list]
         self.assertEqual(first["messages"], second["messages"])
         self.assertEqual(

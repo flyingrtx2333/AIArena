@@ -57,20 +57,45 @@ class Strategy(unittest.TestCase):
             patch("aiarena.models.connections.token_for", return_value="")
         )
 
-    def test_json_only_needs_no_gateway_schema_support(self):
+    def test_default_move_uses_one_plain_json_request_with_provider_defaults(self):
         state = g.create(0)
         with patch(
             "aiarena.models.connections.call",
             return_value={"choices": [{"message": {"content": '{"move":12}'}}]},
         ) as send:
-            row = ai.decide_turn(state, {"models": MODELS}, native=False)["A"]
+            row = ai.decide_turn(state, {"models": MODELS})["A"]
         send.assert_called_once()
         payload = send.call_args.args[2]
-        self.assertFalse({"response_format", "tools", "tool_choice"} & payload.keys())
+        self.assertEqual(set(payload), {"model", "messages", "max_completion_tokens"})
+        self.assertEqual(row["requests"][0]["method"], "json")
+        self.assertEqual(row["requests"][0]["effort"], "auto")
         self.assertEqual(
             tuple(row["action"]), ai.menu_for(g.view(state, "A"))["12"][:2]
         )
         self.assertFalse(row["failed"])
+
+    def test_room_first_move_and_repair_omit_all_reasoning_controls(self):
+        for model in (
+            "openai|gpt-6-luna", "openrouter|tencent/hy4.1-flash",
+            "deepseek|deepseek-v4-flash", "bailian|qwen4", "lan|local-test",
+        ):
+            with (
+                self.subTest(model=model),
+                patch.object(connections, "settings", return_value=connections.options(
+                    {"mode": "on", "effort": "high", "budget": 2048}
+                )),
+                patch.object(connections, "call", return_value={
+                    "choices": [{"message": {"content": '{"move":1}'}}]
+                }) as send,
+            ):
+                for correction in (False, True):
+                    _, row = room.bot(g.create(0), ("A", "move", {}), {"A": model}, correction=correction)
+                    self.assertFalse(row["failed"])
+                    body = send.call_args.args[2]
+                    limit = "max_completion_tokens" if model.startswith("openai|") else "max_tokens"
+                    self.assertEqual(body[limit], 2048)
+                    self.assertFalse(set(body) - {"model", "messages", limit, "provider"})
+                self.assertEqual(send.call_count, 2)
 
     def test_orders_are_unambiguous(self):
         menu = ai.menu_for(g.view(g.create(0), "A"))

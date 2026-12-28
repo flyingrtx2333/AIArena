@@ -639,12 +639,7 @@ runpy.run_path('server.py',run_name='__main__')
     const south = '#rail-list [data-side="A"] .read p'
     await desktop.waitForFunction((q) => document.querySelector(q).textContent === '我先抢铁路口，', south)
     assert.deepEqual(await desktop.locator('#rail-list strong').allTextContents(), models)
-    assert.deepEqual(await desktop.locator('.seat-meta span').allTextContents(), [
-      '思考 · 高',
-      '思考 · 中',
-      '思考 · 低',
-      '思考 · 最高',
-    ])
+    assert.deepEqual(await desktop.locator('.seat-meta span').allTextContents(), models.map(() => '思考 · 自动'))
     assert.deepEqual((await get('status')).streams, {})
     await desktop.waitForFunction(
       (q) => document.querySelector(q).textContent.includes('我先抢铁路口，逼Gemini回防。混元四就能'),
@@ -669,7 +664,7 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(frame.state._books, undefined)
     assert.equal(frame.state._marks, undefined)
     assert.equal(frame.state.plans, undefined)
-    assert.equal(frame.state.players.A.report.effort, 'high')
+    assert.equal(frame.state.players.A.report.effort, 'auto')
     assert.equal(frame.state.players.A.report.source, 'model')
     assert.equal(frame.state.players.A.report.text, '沿铁路试探，防止Gemini反扑。')
     assert.equal(frame.state.players.D.report.text, '沿铁路试探，防止混元四反扑。')

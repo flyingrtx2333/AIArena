@@ -25,7 +25,8 @@ def best_move(state):
 
 
 def settings_for(model, *, correction=False):
-    return connections.settings(*route_key(model).split("|", 1))
+    saved = connections.settings(*route_key(model).split("|", 1))
+    return {"budget": saved["budget"], "provider_default_reasoning": True}
 
 
 def idle_effort(model, *, deploying=False, retrying=False):
@@ -34,7 +35,7 @@ def idle_effort(model, *, deploying=False, retrying=False):
 
 def transport_options(model, opts):
     # A busy gateway must not change an explicitly disabled reasoning mode.
-    if opts["mode"] == "off":
+    if opts.get("mode") == "off":
         return dict(opts, preserve_effort_on_busy=True)
     return opts
 
@@ -43,8 +44,9 @@ def effort_for(model, opts=None):
     model = route_key(model)
     if model == "local":
         return "local"
+    if opts is None or opts.get("provider_default_reasoning"):
+        return "auto"
     provider, name = model.split("|", 1)
-    opts = opts or settings_for(model)
     return connections.reasoning_level(provider, name, opts)
 
 
@@ -229,7 +231,7 @@ def decide_turn(
     banter=False,
     correction=False,
     on_effort=None,
-    native=True,
+    native=False,
 ):
     """Banter is settled separately. Only the caller may retry a failed request."""
     start = time.monotonic()

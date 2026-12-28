@@ -182,7 +182,7 @@ class Rules(unittest.TestCase):
 
 
 class Deployment(unittest.TestCase):
-    def test_workbuddy_preserves_plans_and_manual_effort(self):
+    def test_deployment_preserves_plans_and_uses_provider_default(self):
         model = "flyingrtx|workbuddy_4080:hy4.1-flash"
         opening = {
             "formation": "左翼接力", "mirror": True, "swaps": [],
@@ -190,10 +190,7 @@ class Deployment(unittest.TestCase):
             "mind": ["性格 谨慎", "承诺 支援队友"],
         }
         answer = {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(opening)}}]}
-        for mode, effort, expected in (
-            ("auto", "low", "low"), ("auto", "high", "high"),
-            ("on", "low", "low"), ("off", "low", "none"),
-        ):
+        for mode, effort in (("auto", "low"), ("auto", "high"), ("on", "low"), ("off", "low")):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
             with (
                 self.subTest(mode=mode, effort=effort),
@@ -206,10 +203,10 @@ class Deployment(unittest.TestCase):
                 rows = deployment.decide(g.create(1, deploying=True), {"models": models})
                 send.assert_called_once()
                 body = send.call_args.args[2]
-                self.assertEqual(body["reasoning_effort"], expected)
+                self.assertNotIn("reasoning_effort", body)
                 self.assertEqual(body["max_tokens"], 4096)
                 self.assertEqual(opts["mode"], mode)
-                self.assertEqual(ai.effort_for(model), "off" if expected == "none" else expected)
+                self.assertEqual(rows["C"]["action"]["effort"], "auto")
                 row = rows["C"]["action"]
                 self.assertEqual(row["plan"], opening["plan"])
                 self.assertEqual(len(row["intent"]), 2)
@@ -242,8 +239,8 @@ class Deployment(unittest.TestCase):
             )
         self.assertEqual(list(rows), ["C"])
         first, retry = [c.args[2] for c in send.call_args_list]
-        self.assertEqual(first["reasoning_effort"], "low")
-        self.assertEqual(retry["reasoning_effort"], "low")
+        self.assertNotIn("reasoning_effort", first)
+        self.assertNotIn("reasoning_effort", retry)
         self.assertEqual(first["model"], retry["model"])
         self.assertIn("思考耗尽", failures[0]["failed"])
         self.assertEqual(failures[0]["failure_kind"], "budget")
@@ -277,7 +274,7 @@ class Deployment(unittest.TestCase):
                 text = "阵号 3 可选换位|守住侧翼|司令接应"
             else:
                 self.assertEqual(provider, "openrouter")
-                self.assertEqual(body["reasoning"], {"effort": "low"})
+                self.assertNotIn("reasoning", body)
                 self.assertNotIn("thinking", body)
                 attempts.append(body["max_tokens"])
                 if len(attempts) == 1:
@@ -430,16 +427,13 @@ class Deployment(unittest.TestCase):
 
 
 class Dialogue(unittest.TestCase):
-    def test_workbuddy_auto_moves_and_retries_use_bounded_effort(self):
+    def test_moves_and_retries_use_provider_default(self):
         model = "flyingrtx|workbuddy_4080:hy4.1-flash"
         st = g.create(2)
         seat = st["active"]
         models = dict.fromkeys(g.SEATS, "local")
         models[seat] = model
-        for mode, effort, expected in (
-            ("auto", "low", "low"), ("auto", "high", "high"),
-            ("on", "low", "low"), ("off", "low", "none"),
-        ):
+        for mode, effort in (("auto", "low"), ("auto", "high"), ("on", "low"), ("off", "low")):
             opts = {"mode": mode, "effort": effort, "budget": 4096}
             with (
                 self.subTest(mode=mode, effort=effort),
@@ -453,10 +447,10 @@ class Dialogue(unittest.TestCase):
                     row = ai.decide_turn(st, {"models": models}, banter=True, correction=retry)[seat]
                     self.assertFalse(row["failed"])
                     self.assertFalse(row["forced"])
-                    self.assertEqual(row["broadcast"]["effort"], ai.effort_for(model, ai.settings_for(model, correction=retry)))
+                    self.assertEqual(row["broadcast"]["effort"], "auto")
                 self.assertGreaterEqual(send.call_count, 2)
                 for call in send.call_args_list:
-                    self.assertEqual(call.args[2]["reasoning_effort"], expected)
+                    self.assertNotIn("reasoning_effort", call.args[2])
                     self.assertEqual(call.args[2]["max_tokens"], 4096)
                 self.assertEqual(opts["mode"], mode)
 
@@ -532,7 +526,7 @@ class Dialogue(unittest.TestCase):
 
 
 class Privacy(unittest.TestCase):
-    def test_schema_retry_keeps_configured_ceiling_and_effort(self):
+    def test_schema_retry_keeps_configured_ceiling_and_provider_default(self):
         opts = {"mode": "auto", "budget": 8192, "effort": "low"}
         answer = {"choices": [{"message": {"content": '{"move":1,"tactic":"沿铁路试探。"}'}}]}
         with (
@@ -540,30 +534,26 @@ class Privacy(unittest.TestCase):
             patch.object(ai.connections, "settings", return_value=opts),
             patch.object(ai.connections, "call", return_value=answer) as call,
         ):
-            for name, effort, cap in (
-                ("tencent_tokenhub:hy4-flash", "low", 8192),
-                ("dashscope:qwen4-35b-a3b", "low", 8192),
-                ("tencent_tokenhub:glm-5.4", "low", 8192),
-            ):
+            for name in ("tencent_tokenhub:hy4-flash", "dashscope:qwen4-35b-a3b", "tencent_tokenhub:glm-5.4"):
                 config = {"models": {"A": "flyingrtx|" + name}}
                 row = ai.decide_turn(g.create(0), config)["A"]
                 self.assertFalse(row["failed"])
                 payload = call.call_args.args[2]
-                self.assertEqual(payload["reasoning_effort"], effort)
-                self.assertEqual(payload["max_tokens"], cap)
+                self.assertNotIn("reasoning_effort", payload)
+                self.assertEqual(payload["max_tokens"], 8192)
             model = "flyingrtx|dashscope:qwen4-35b-a3b"
             call.return_value = {"choices": [{"message": {"content": "1"}}]}
             self.assertFalse(deployment.submit("A", model, [])["failed"])
             self.assertEqual(call.call_args.args[2]["max_tokens"], 8192)
-            self.assertEqual(call.call_args.args[2]["reasoning_effort"], "low")
+            self.assertNotIn("reasoning_effort", call.call_args.args[2])
             call.side_effect = [
                 ai.connections.PlatformError("http", "mock", 400),
                 answer,
             ]
-            row = ai.decide_turn(g.create(0), {"models": {"A": model}})["A"]
+            row = ai.decide_turn(g.create(0), {"models": {"A": model}}, native=True)["A"]
             self.assertFalse(row["failed"])
             payload = call.call_args.args[2]
-            self.assertEqual(payload["reasoning_effort"], "low")
+            self.assertNotIn("reasoning_effort", payload)
             self.assertEqual(payload["max_tokens"], 8192)
             self.assertEqual(opts["mode"], "auto")
             self.assertEqual(opts["budget"], 8192)
@@ -586,7 +576,7 @@ class Privacy(unittest.TestCase):
                 expected=opts,
                 **kwargs,
             ):
-                self.assertEqual(settings, ai.transport_options(config["models"]["A"], expected))
+                self.assertEqual(settings, {"budget": expected["budget"], "provider_default_reasoning": True})
                 self.assertEqual(budget, 1024)
                 publish("第一段")
                 publish("第一段，第二段")
@@ -603,7 +593,7 @@ class Privacy(unittest.TestCase):
             self.assertEqual(chunks[-2:], [("A", "第一段"), ("A", "第一段，第二段")])
             self.assertEqual(row["thought"], "仅站主可读")
             report = row["broadcast"]
-            self.assertEqual(report["effort"], "high" if mode == "on" else mode)
+            self.assertEqual(report["effort"], "auto")
             self.assertEqual(report["text"], "先封住铁路。")
             self.assertEqual(report["source"], "model")
             self.assertNotIn("仅站主可读", json.dumps(report, ensure_ascii=False))

@@ -749,7 +749,10 @@ def chat(
     dash = p.startswith("bailian") or model.startswith("dashscope:")
     deep = name.startswith("deepseek-v4")
     is_gemini = p == "gemini" or name.startswith("gemini-")
-    level = reasoning_level(p, model, opts)
+    # "auto" normally resolves to a model-specific level. Some callers need
+    # the provider's actual default, with no reasoning controls on the wire.
+    use_default = preference and preference.get("provider_default_reasoning")
+    level = "auto" if use_default else reasoning_level(p, model, opts)
     if is_lan(p):
         if not tools and preference and preference.get("grammar"):
             body["grammar"] = preference["grammar"]
@@ -760,7 +763,7 @@ def chat(
         body["provider"] = _router_policy(model, router_preview)
         # A caller can supply supported efforts for an uncatalogued route.
         # The live catalog and explicit modes always take precedence.
-        if level == "auto" and mode == "auto" and opts["effort"] in router_auto_efforts:
+        if not use_default and level == "auto" and mode == "auto" and opts["effort"] in router_auto_efforts:
             level = opts["effort"]
         if level == "on":
             body["reasoning"] = {"enabled": True}
