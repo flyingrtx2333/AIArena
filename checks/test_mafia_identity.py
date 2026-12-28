@@ -7,7 +7,6 @@ from unittest.mock import patch
 from games.mafia import multiplayer as council_table
 from aiarena.rooms import service as rooms
 from games.mafia import ai, engine, forum, identity, player, recovery, room
-from games.mafia.memory import TableMemory
 
 
 GPT, GEMINI, HY, FISH, DOUBAO, QWEN = recovery.POOL
@@ -15,12 +14,12 @@ MODELS = dict(B="openrouter|zhipu/glm-5.4", C=FISH, D=HY, E=GPT, F=GEMINI)
 
 
 def table():
-    state = engine.new_state(4041, free_interruption=True)
-    state["phase"] = "day_speech"
+    state = engine.standard(4041)
+    state.update(phase="day_speech", remaining_speakers=list("ABCDEF"))
     desk = dict(id="fixture", game="mafia", phase="playing", ticket="first", paused=False,
                 members={"A": {"id": "owner", "name": "小舟", "ready": True}},
                 models={"A": "local", **MODELS}, state=state, answers={})
-    council_table._enable_council(desk, state)
+    council_table.begin(desk)
     return desk
 
 
@@ -43,6 +42,7 @@ class IdentityTest(unittest.TestCase):
             self.assertNotIn("PRIVATE", prompt)
             self.assertNotIn("openrouter|", prompt)
 
+        st["dialogue_version"] = 1
         speak(st, "我觉得gemini很可疑")
         jobs = {"F": room.pending(st, {})["F"]}
         for _ in range(2):
@@ -50,7 +50,7 @@ class IdentityTest(unittest.TestCase):
         with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.side_effect = [("{}", {}), ('{"request":true}', {})]
             [(_, move, row)] = room.batch(st, jobs, MODELS, {GPT, GEMINI}, room.bot, current=lambda: True)
-            self.assertTrue(move["request"])
+            self.assertFalse(move["request"])
             self.assertEqual(row["model"], GPT)
             self.assertEqual(chat.call_count, 2)
             for call in chat.call_args_list:
@@ -77,29 +77,6 @@ class IdentityTest(unittest.TestCase):
         room.resolve(st, {s: {"request":False} for s in "BCDF"})
         self.assertEqual(forum.next_speaker(st), ("B", "base"))
 
-    def test_competing_requests_and_last_speech(self):
-        st = table()["state"]
-        speak(st, "我觉得gemini很可疑")
-        room.resolve(st, {s: {"request":s in "BF"} for s in "BCDEF"})
-        self.assertEqual(tuple(forum.next_speaker(st)), ("F", "interrupt"))
-        self.assertEqual(forum.floor(st)["base"], list("BCDEF"))
-
-        st = table()["state"]
-        f = st["_agency"]["floor"] = forum.floor(st)
-        f.update(base=["A"], remaining=0)
-        speak(st, "双子座，你说呢？")
-        jobs = room.pending(st, {})
-        self.assertEqual([s for s, t in jobs.items() if t[2]["can_bid"]], ["F"])
-        room.resolve(st, {s: {"request": s == "F"} for s in jobs})
-        self.assertEqual(tuple(forum.next_speaker(st)), ("F", "interrupt"))
-        room.resolve(st, {"F": {"speech":"小舟，我不同意。", "reply_to":"A"}})
-        self.assertTrue(room.pending(st, {})["A"][2]["can_bid"])
-        room.resolve(st, {s: {"request":s == "A"} for s in room.pending(st, {})})
-        speak(st, "再问一次 Gemini")
-        self.assertFalse(room.pending(st, {})["F"][2]["can_bid"])
-        room.resolve(st, {s: {"request":False} for s in room.pending(st, {})})
-        self.assertEqual(st["phase"], "day_vote")
-
     def test_structured_actions_and_authored_notes(self):
         st = table()["state"]
         data = {"speech":"我投DeepSeek", "reply_to":"小舟", "look_at":"GLM", "suspect":"大肥鱼",
@@ -114,10 +91,10 @@ class IdentityTest(unittest.TestCase):
             vote = player.validate(st, "F", "day_vote", {"vote":{"target":target}}, {}, ai._validate)
             self.assertEqual(vote["target"], "C")
         self.assertIsNone(player.validate(st, "F", "day_vote", {"target":"双子"}, {}, ai._validate))
-        self.assertIsNone(player.validate(st, "B", "night", {"target":"肥鱼"}, {}, ai._validate))
+        self.assertEqual(player.validate(st, "B", "night", {"target":"肥鱼"}, {}, ai._validate)["target"], "C")
         speak(st, "我投DeepSeek")
         engine._append_log(st, "vote", "投给 D 号", seat="A", target="D")
-        self.assertIn("却投了D", str(TableMemory(st).events))
+        self.assertEqual(st["log"][-1]["target"], "D")
 
     def test_longest_name_exact_name_and_ambiguous_family(self):
         models = dict(B=GEMINI, C=GEMINI, D=FISH, E=FISH, F=GPT)
@@ -151,7 +128,8 @@ class IdentityTest(unittest.TestCase):
         self.assertEqual(st["log"][-1]["text"], text)
 
     def test_whisper_reaches_only_the_named_wolf(self):
-        st = engine.new_state(4041)
+        st = engine.standard(4041)
+        st["dialogue_version"] = 1
         forum.enable(st, dict(MODELS, A=DOUBAO), {"B":{"name":"小舟"}})
         room.resolve(st, {"B":{"speech":"肥鱼，我们留着Gemini吧"}, "C":{"speech":""}})
         self.assertEqual(list(room.pending(st, {})), ["C"])
@@ -164,8 +142,8 @@ class IdentityTest(unittest.TestCase):
         room.resolve(st, {"C":{"speech":""}})
         self.assertTrue(st["_agency"]["agreed"])
 
-    def test_legacy_wire_also_has_public_labels(self):
-        st = engine.new_state(4041)
+    def test_dark_wire_has_public_labels(self):
+        st = engine.standard(4041)
         with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = ('{"target":"Gemini"}', {})
             move, _ = ai._call_model(copy.deepcopy(st), "E", GPT, "day_vote", MODELS)

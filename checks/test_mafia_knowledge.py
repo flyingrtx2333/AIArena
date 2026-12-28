@@ -7,6 +7,7 @@ from copy import deepcopy
 from itertools import combinations
 from pathlib import Path
 
+from checks.mafia_fixtures import pass_floor
 from checks.test_mafia_dark import seats, table
 from games.mafia import debrief, engine as e, knowledge, player, protocol
 
@@ -212,7 +213,7 @@ class Evidence(unittest.TestCase):
         key = "此前连续无出局或翻牌的完整天数"
         for n in range(1, 4):
             st = calm(st)
-            st, _ = e.step_day_speech(st, [])
+            pass_floor(st)
             st, _ = e.step_day_vote(st, {s: {"target": "abstain"} for s in st["seats"]})
             self.assertEqual(st["phase"], "night")
             public = section(request(st, self.wolf, "night"), PUBLIC)

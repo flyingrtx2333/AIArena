@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from checks.test_mafia_players import game, hear, settle
-from games.mafia import forum, player, recovery, room
+from games.mafia import engine, forum, player, recovery, room
 
 PRIMARY, BACKUP, THIRD, *_ = recovery.POOL
 FAILED = {"failed": "service", "failure_kind": "timeout"}
@@ -22,6 +22,30 @@ def reject(st, slot, answers=None):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_failed_wolf_vote_preserves_other_choices_and_delays_witch(self):
+        st = engine.standard(4041, engine.default_seats(12))
+        models = dict.fromkeys(st["seats"], "openai|test")
+        forum.enable(st, models)
+        st["_agency"]["agreed"] = True
+        wolves = engine.alive_seats(st, role="wolf")
+        self.assertEqual(len(wolves), 4)
+        seer, = engine.alive_seats(st, role="seer")
+        answers = {seat: {"target": "pass"} for seat in wolves[1:]}
+        answers[seer] = {"target": wolves[0]}
+        sealed = copy.deepcopy(answers)
+        jobs = room.pending(st, answers)
+        self.assertEqual(set(jobs), {wolves[0]})
+        with patch("aiarena.models.connections.token_for", return_value=""), \
+             patch("aiarena.models.connections.chat", return_value=("invalid", {"_finish": "stop"})) as chat:
+            [(slot, move, row)] = room.batch(st, jobs, models, set(models.values()), room.bot, current=lambda: True)
+            self.assertTrue(chat.called)
+        self.assertIsNone(move)
+        room.accept(st, answers, slot, jobs[slot], models[slot], move, row)
+        self.assertEqual(answers, sealed)
+        self.assertEqual(room.pending(st, answers), jobs)
+        room.accept(st, answers, slot, jobs[slot], models[slot], {"target": "pass"}, {})
+        self.assertEqual(set(room.pending(st, answers)), set(engine.alive_seats(st, role="witch")))
+
     def test_fresh_request_for_same_seat_and_authorized_routes_only(self):
         st = game(phase="day_vote")
         st["_agency"]["minds"] = {"A":{"plan":"MINE"}, "B":{"plan":"OTHER"}}
@@ -96,30 +120,15 @@ class RecoveryTest(unittest.TestCase):
             self.assertEqual(answers[slot],{"target":"C"})
             self.assertNotIn("retry",st["_agency"])
 
-    def test_floor_postponed_once_and_granted_interrupt_protected(self):
+    def test_failed_speech_keeps_the_same_turn(self):
         st = game()
-        before = copy.deepcopy(st["log"])
-        reject(st,"A")
-        self.assertEqual(st["log"],before)
-        self.assertEqual(forum.next_speaker(st),("B","base"))
-        self.assertEqual(forum.floor(st)["base"][-1],"A")
-        st = hear(settle(st,{"B":{"speech":"等等"}}),D={"request":True})
-        self.assertEqual(tuple(forum.next_speaker(st)),("D","interrupt"))
-        remaining = forum.floor(st)["remaining"]
-        reject(st,"D")
-        self.assertEqual(forum.next_speaker(st),("C","base"))
-        st = hear(settle(st,{"C":{"speech":"我想听D说"}}),E={"request":True})
-        self.assertEqual(forum.floor(st)["remaining"], remaining)
-        self.assertEqual(tuple(forum.next_speaker(st)),("D","interrupt"))
-        task = room.pending(st,{})["D"]
-        answers = {}
-        room.accept(st,answers,"D",task,PRIMARY,{"speech":"确实如此"},None)
-        room.resolve(st,answers)
-        self.assertEqual(forum.floor(st)["remaining"],remaining-1)
-        self.assertEqual(st["log"][-1]["text"],"确实如此")
-        self.assertTrue(st["log"][-1]["interrupt"])
+        for _ in range(3):
+            reject(st, "A")
+            self.assertEqual(forum.next_speaker(st), ("A", "base"))
+        st = settle(st, {"A": {"pass": True}})
+        self.assertEqual(forum.next_speaker(st), ("B", "base"))
 
-    def test_new_speech_and_catchup_run_together_and_preserve_bid_and_memory(self):
+    def test_new_speech_and_catchup_run_together_and_preserve_memory(self):
         st = settle(game(),{"A":{"speech":"你怎么看"}})
         answers = {s:{"request":False} for s in "BCEF"}
         reject(st,"D",answers)
@@ -139,7 +148,7 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(st["log"][-1]["seat"],"B")
         self.assertEqual(st["_agency"]["minds"]["D"]["events"][0]["note"],"PRIVATE")
         self.assertNotIn("PRIVATE",str(room.view(st,"A")))
-        self.assertEqual(tuple(forum.next_speaker(st)),("D","interrupt"))
+        self.assertEqual(forum.next_speaker(st),("C","base"))
         self.assertNotIn("retry",st["_agency"])
 
     def test_speaker_never_waits_for_hung_background_and_unread_events_merge(self):
@@ -167,7 +176,7 @@ class RecoveryTest(unittest.TestCase):
         prompt = player.prompt(st,"D","listen",room.pending(st,{})["D"][2])
         self.assertIn("上一句",prompt)
         self.assertIn("下一句",prompt)
-        self.assertFalse(forum.floor(st)["queue"])
+        self.assertEqual(forum.next_speaker(st), ("C", "base"))
 
     def test_site_owner_replaces_live_speaker_and_late_reply_is_discarded(self):
         from games.mafia import runner

@@ -133,15 +133,6 @@ def addressed(row, seat):
     return seat in row.get("mentions", ()) or seat in (row.get("reply_to"), row.get("target"))
 
 
-def compact_text(row):
-    """A separate seat-letter copy for the offline rules-based memory parser."""
-    refs = row.get("refs")
-    if not refs:
-        return row["text"]
-    _, pattern = _index((), tuple(refs.items()))
-    return pattern.sub(lambda m: refs[m[0]], fold(row["text"])).replace("@", "")
-
-
 @lru_cache(maxsize=128)
 def _double_labels(names, aliases):
     # Models sometimes echo both identifiers, e.g. A小舟 or F号（双子座）.

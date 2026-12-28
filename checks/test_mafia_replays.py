@@ -5,7 +5,8 @@ import unittest
 from types import SimpleNamespace
 
 from aiarena.rooms import service as rooms
-from games.mafia import engine, replays
+from games.mafia import engine, replays, room
+from copy import deepcopy
 
 
 class CouncilReplays(unittest.TestCase):
@@ -16,7 +17,7 @@ class CouncilReplays(unittest.TestCase):
             server=SimpleNamespace(access=SimpleNamespace(cookie="arena")), headers={}
         )
         self.room = self.api._create({"game": "mafia", "size": 6, "name": "北风"}, "host", None)
-        state = engine.new_state(9, max_days=1)
+        state = engine.standard(9, lineup={"wolves": 2, "villagers": 1, "specials": ["seer", "witch", "hunter"]})
         for s in state["seats"][1:]:
             self.room["members"][s] = {"id": "player:" + s, "name": "玩家" + s, "ready": True}
         self.room["members"]["F"]["id"] = rooms._hash("g" * 43)
@@ -31,7 +32,10 @@ class CouncilReplays(unittest.TestCase):
         actions[witch] = {"action": "save"}
         state, _ = engine.step_night(state, actions)
         self.states.append(state)
-        state, _ = engine.step_day_speech(state, [{"seat": victim, "speech": "请解释刚才的投票"}])
+        state = deepcopy(state)
+        state["_agency"]["floor"] = {"base": [victim]}
+        room.resolve(state, {victim: {"speech": "请解释刚才的投票"}})
+        room.resolve(state, {})
         self.states.append(state)
         state, _ = engine.step_day_vote(state, {s: {"target": victim} for s in state["seats"]})
         self.states.append(state)

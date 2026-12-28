@@ -74,7 +74,7 @@ class Standins(unittest.TestCase):
         with patch.object(runner, "database_path", return_value=self.root / "mafia.db"):
             game = runner.MafiaManager()
         self.addCleanup(game.db.close)
-        mid = game.create(42, {s: models.get(s, "local") for s in state["seats"]})
+        mid = game.create(42, {s: models.get(s, LUNA) for s in state["seats"]})
         game._record_calls(mid, 1, [row])
         self.assertEqual(game.match_info(mid)["config"]["models"][me], CLAUDE)
         self.assertEqual(game.db.execute("SELECT model FROM calls WHERE match_id=?", (mid,)).fetchall(), [(LUNA,)])

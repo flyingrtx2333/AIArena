@@ -159,7 +159,7 @@ function recoveryControls(r) {
   $('room-recovery')?.remove()
   if (!r.recovery || r.paused || r.state.result) return
   const actions = $('room-actions')
-  if (!r.requested) actions.querySelector('.waiting')?.remove()
+  actions.querySelector('.waiting')?.remove()
   const bar = document.createElement('div')
   bar.id = 'room-recovery'
   bar.className = 'recover'
@@ -188,13 +188,11 @@ function recoveryControls(r) {
   actions.prepend(bar)
 }
 
-function waiting({ state: st, seats, thinking, recovering, requested, me }) {
-  if (requested) return '已申请接话'
+function waiting({ state: st, seats, thinking, recovering, me }) {
   if (recovering) return '模型正在重试，已保留行动'
   if (thinking) return seats[thinking].name + ' 正在思考'
   if (st.phase === 'farewell' && st.speaker) return seats[st.speaker].name + ' 正在留遗言'
   if (st.phase === 'direction') return '等待警长选择发言方向'
-  if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
   if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')
   if (st.phase === 'night') {
     const sight = st.log.findLast(row => row.type === 'witch_sight' && row.seat === me && row.day === st.day)
@@ -318,6 +316,11 @@ function matchPanel(r, room) {
   if (pinned) list.scrollTop = list.scrollHeight
   if (r.paused) {
     const actions = $('room-actions')
+    if (!st.dark) {
+      $('room-resume').hidden = true
+      actions.textContent = r.pause_reason || '旧版狼人杀对局仅供回看'
+      return
+    }
     if (!r.owner) {
       actions.innerHTML = '<p>对局暂停，等待房主恢复。</p>'
       return
@@ -343,18 +346,6 @@ function matchPanel(r, room) {
     finished(r, room)
   } else if (!prompt) {
     $('room-actions').innerHTML = `<div class="waiting" role="status">${esc(waiting(r))}</div>`
-  } else if (prompt.listenMs != null) {
-    const last = st.log.at(-1)
-    const called = named(last, r.me)
-    $('room-actions').innerHTML = `<form id="move" class="listen-window">
-      ${called ? `<h3 role="status">${esc(r.seats[last.seat].name)} 提到了你</h3>` : ''}
-      <button value="skip">继续旁听</button><button class="gold" value="bid">${called ? '我要回应' : '申请接话'}</button></form>`
-    const form = $('move')
-    const remaining = Math.max(0, r.listenUntil - performance.now())
-    form.style.setProperty('--window', remaining + 'ms')
-    setTimeout(() => {
-      if (form.isConnected) form.replaceWith('正在旁听')
-    }, remaining)
   } else {
     // An unrelated poll (e.g. a profile photo refresh) must not erase a draft.
     if ($('move')?.dataset.ticket === prompt.ticket && prompt.ticket) return
@@ -394,18 +385,10 @@ function matchPanel(r, room) {
 // Only the server's projection is passed into the same stage used by spectators.
 // Lobby chairs have no assigned roles yet.
 export function joinCouncil({ show, ...options }) {
-  let previousDeadline
   const room = mountRoom({
     ...options,
     game: 'mafia',
     update(next, old, table) {
-      // The action bar and seat share one deadline, including time spent in a transition.
-      const ms = next.prompt?.listenMs
-      let listenUntil = ms == null ? null : performance.now() + ms
-      if (listenUntil != null && previousDeadline != null && old?.prompt?.ticket === next.prompt.ticket) {
-        listenUntil = Math.min(listenUntil, previousDeadline)
-      }
-      previousDeadline = listenUntil
       if (next.match !== old?.match || !next.state) privateControls(null)
       if (next.match !== old?.match && old?.state) $('room-actions').replaceChildren()
       const seats = Object.keys(table.people)
@@ -469,14 +452,14 @@ export function joinCouncil({ show, ...options }) {
         replayId: next.replay_id,
         choose: table.choose,
         duration: councilSeconds(speech, 1, reduced.matches),
-        turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt, listenUntil,
+        turn: state.turn, speed: 1, paused: next.paused, prompt: !!next.prompt,
         nightStage: next.nightStage, promptTitle: next.prompt?.title,
         playing: !lobby && !next.paused && !state.result,
         data: { spectator:true, thinking:next.thinking, recovery:next.recovery }, calls: [],
         reveal: !!state.result,
       }, () => {
         if (lobby) return
-        const view = { ...next, seats: people, choose: table.choose, listenUntil }
+        const view = { ...next, seats: people, choose: table.choose }
         matchPanel(view, room)
         privateControls(view, room)
         recoveryControls(view)
@@ -502,11 +485,6 @@ export function joinCouncil({ show, ...options }) {
     if (buttons[0].disabled) return
     buttons.forEach(button => button.disabled = true)
     const fields = new FormData(form)
-    if (e.submitter?.value === 'bid' && room.data.floor) {
-      await room.change('raise', { floor:room.data.floor })
-      buttons.forEach(button => button.disabled = false)
-      return
-    }
     if (form.dataset.ticket && room.data.prompt?.ticket !== form.dataset.ticket) {
       buttons.forEach(button => button.disabled = false)
       return room.refresh()

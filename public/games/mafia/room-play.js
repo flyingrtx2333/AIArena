@@ -422,10 +422,6 @@ function restore(form, r) {
     if (input) input.value = draft.text
     const option = [...form.querySelectorAll('input[type=radio]')].find(o => o.value === draft.choice)
     if (option) option.checked = true
-  } else if (input && speech(r)) {
-    const queued = store(prefix(r) + 'question')
-    if (queued?.day === r.state.day) input.value = queued.text
-    store(prefix(r) + 'question', null)
   }
   form.addEventListener('input', () => store(key, { ticket:r.prompt.ticket,
     choice:form.elements.choice?.value, text:input?.value || '' }))
@@ -445,12 +441,11 @@ export function privateControls(r, room) {
   const stage = $('council-stage')
   const alive = r.state.players[r.me].alive
   const writing = speech(r)
-  const available = r.state.phase === 'day_speech' && alive && (r.floor || writing || r.requested)
+  const available = r.state.phase === 'day_speech' && alive && writing
   const action = $('room-actions')
   const form = $('move')
   if (form?.dataset.ticket) restore(form, r)
   else store(prefix(r) + 'move', null)
-  if (r.state.phase !== 'day_speech') store(prefix(r) + 'question', null)
   function ask(seat) {
     bar?.querySelector('.lens-close').click()
     if (r.state.result) return discuss(r, room, seat)
@@ -468,10 +463,6 @@ export function privateControls(r, room) {
       }
       input.dispatchEvent(new Event('input', { bubbles:true }))
       input.focus()
-    } else {
-      const key = prefix(r) + 'question'
-      store(key, { day:r.state.day, text:name })
-      if (!r.requested) room.change('raise', { match:r.match, floor:r.floor })
     }
   }
   const me = $('room-role').querySelector('.my-role')
@@ -494,11 +485,5 @@ export function privateControls(r, room) {
   if (!r.state.result && !r.paused && !r.prompt && !alive) {
     action.innerHTML = '<div class="after-death"><span>已出局 · 继续观战</span><button>返回大厅</button></div>'
     action.querySelector('button').onclick = () => location.assign(localPath('/rooms#lobby'))
-  } else if (available && !writing && !r.requested) {
-    const button = document.createElement('button')
-    button.id = 'raise-hand'
-    button.textContent = t('举手发言')
-    button.onclick = () => room.change('raise', { match:r.match, floor:r.floor })
-    action.append(button)
   }
 }

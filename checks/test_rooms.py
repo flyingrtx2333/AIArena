@@ -77,7 +77,7 @@ class Table(unittest.TestCase):
         st = game()
         st.pop("_cast")
         st["_agency"].update(humans=["A","B"],minds={"F":{"plan":"SAVED"}})
-        st["_agency"]["floor"] = dict(council.forum.floor(st),base=[],queue=[["F","interrupt"]])
+        st["_agency"]["floor"] = dict(council.forum.floor(st),base=["F","A"])
         table.update(phase="playing",state=st,answers={},models=dict.fromkeys("ABCDEF",lite))
         council_table.on_load(table,st)
         task = rooms._tasks(table)["F"]
@@ -129,7 +129,7 @@ class Table(unittest.TestCase):
             saved = self.api._load(self.rid)
             self.assertEqual(saved["models"]["F"],other)
             self.assertEqual(saved["state"]["log"][-1]["text"],"NEW")
-            self.assertTrue(saved["state"]["log"][-1]["interrupt"])
+            self.assertNotIn("interrupt", saved["state"]["log"][-1])
             self.assertEqual(saved["state"]["turn"],st["turn"]+1)
 
     def test_repair_during_ballot_keeps_human_ticket_and_sealed_answers(self):
@@ -291,8 +291,8 @@ class Table(unittest.TestCase):
         self.api.workers.add(self.rid)
         self.addCleanup(self.api.workers.discard, self.rid)
         self.assertEqual(room["lineup"], council.lineup(8))
-        default = engine.new_state(1, engine.default_seats(8))
-        self.assertIn("2狼预巫猎3民", council.ai._build_system_prompt(default, "A", {}))
+        default = engine.standard(1, engine.default_seats(8))
+        self.assertIn("2狼、3村民、预言家、女巫、猎人", council.player.system(default, "A"))
         invite = self.reserve("B")
         config = {"wolves": 3, "villagers": 3, "specials": ["hunter", "fool"]}
         self.send(self.host, "lineup", ticket=self.send(self.host)["ticket"], lineup=config)
@@ -317,7 +317,7 @@ class Table(unittest.TestCase):
         state = self.api._load(self.rid)["state"]
         actual = state["players"]
         self.assertEqual(engine.public_lineup(p["role"] for p in actual.values()), updated)
-        self.assertIn("3狼猎4民", council.ai._build_system_prompt(state, "A", {}))
+        self.assertIn("3狼、4村民、猎人", council.player.system(state, "A"))
         with self.assertRaises(ValueError):
             self.send(self.host, "lineup", ticket=edited["ticket"], lineup=config)
         reset = self.send(self.host, "reset")
@@ -1017,7 +1017,7 @@ class Table(unittest.TestCase):
             self.create("mafia", 6)
             self.join()
             room = self.api._load(self.rid)
-            state = engine.new_state(4041)
+            state = engine.standard(4041)
             state.update(phase="day_speech", remaining_speakers=["C", "A"])
             room.update(phase="playing", state=state, paused=True)
             room["models"] = dict.fromkeys("ABCDEF", key)
@@ -1037,10 +1037,10 @@ class Table(unittest.TestCase):
             self.assertEqual(first["model"], second["model"])
             self.assertEqual(first["reasoning"], second["reasoning"])
             self.assertEqual(first["max_tokens"], second["max_tokens"])
-            self.assertIn("刚才发言格式无效", second["messages"][-1]["content"])
+            self.assertIn("缺少发言", second["messages"][-1]["content"])
             self.assertNotIn("PRIVATE", str(second) + str(recovered) + str(self.send(self.guest)))
             self.api._save(room)
-            send.side_effect = [bad, reply('{"发言":"你说都睡了，是怎么知道的？","怀疑":"B"}', 29)]
+            send.side_effect = [bad, reply('{"speech":"你说都睡了，是怎么知道的？","suspect":"B"}', 29)]
             self.send(self.host, "resume")
             view = wait()
             self.assertFalse(view["paused"])
@@ -1053,11 +1053,10 @@ class Table(unittest.TestCase):
             self.assertEqual(metered[3:], [(key, True, 22), (key, False, 29)])
             self.assertEqual(send.call_count, 5)
 
-    def test_mafia_host_return_resumes_legacy_speaker_and_only_public_thinking_is_visible(self):
+    def test_mafia_host_return_resumes_dark_speaker_and_only_public_thinking_is_visible(self):
         self.create("mafia",6)
         room = self.api._load(self.rid)
-        state = engine.new_state(4041)
-        state.pop("free_interruption")  # a saved game from before the new rule
+        state = engine.standard(4041)
         state.update(phase="day_speech",remaining_speakers=["D","A"], turn=4)
         key = "openrouter|tencent/hy4.1-flash"
         room["models"] = dict.fromkeys("ABCDEF", key)
@@ -1088,17 +1087,8 @@ class Table(unittest.TestCase):
                 if view.get("prompt"): break
                 time.sleep(.01)
             self.assertNotIn("thinking",view)
-            self.assertIn("listenMs",view["prompt"])
             self.assertNotIn("PRIVATE",str(view))
             self.assertEqual(view["state"]["turn"],5)
-            with self.api.lock:
-                saved = self.api._load(self.rid)
-                saved["listen_until"] = time.time() - .01
-                self.api._save(saved)
-            for _ in range(100):
-                if not self.api.workers: break
-                time.sleep(.01)
-            view=self.send(self.host)
             self.assertNotIn("listenMs",view["prompt"])
             self.assertEqual(view["state"]["speaker"],"A")
             self.assertFalse(view["paused"])
@@ -1108,12 +1098,12 @@ class Table(unittest.TestCase):
         self.create("mafia",6)
         room = self.api._load(self.rid)
         key = "openrouter|tencent/hy4.1-flash"
-        state = engine.new_state(4041)
+        state = engine.standard(4041)
         state.update(phase="day_vote",turn=7)
         room.update(phase="playing",state=state,paused=False,answers={"B":{"target":"C","reason":"SEALED"}})
         room["models"] = dict.fromkeys("ABCDEF", key)
         room["answers"].update({s:{"target":"B"} for s in "DEF"})
-        council_table._enable_council(room,state)
+        council_table.begin(room)
         self.api.workers.add(self.rid)
         self.api._save(room)
         self.api.workers.discard(self.rid)
@@ -1137,21 +1127,22 @@ class Table(unittest.TestCase):
 
 
     def test_mafia_repair_boundaries(self):
-        state = engine.new_state(4041)
+        state = engine.standard(4041)
         state["phase"] = "day_speech"
         key = "openrouter|deepseek/deepseek-v4.1-flash-1214"
-        ok = '{"speech":"我再听一轮。"}'
-        for finish, text, active, expected, success in [
-            ("stop", '{"say":"我再听一轮。",}', True, 1, True),
-            ("stop", '[{"公开发言":"我再听一轮。"}]', True, 1, True),
-            ("stop", '{"speech":"…"}', True, 2, True),
-            ("stop", '{"speech":"甲","say":"乙"}', True, 2, True),
-            ("stop", "PRIVATE", True, 2, True),
-            ("stop", "", True, 2, True),
-            ("stop", "{}", False, 1, False),
-            ("content_filter", "", True, 1, False),
-            ("content_filter", "{}", True, 1, False),
-            ("length", '{"speech":', False, 1, False),
+        corrected = "我再听一轮。"
+        ok = json.dumps({"speech": corrected})
+        for finish, text, active, expected, speech in [
+            ("stop", '{"say":"我再听一轮。",}', True, 2, corrected),
+            ("stop", '[{"公开发言":"我再听一轮。"}]', True, 2, corrected),
+            ("stop", '{"speech":"暂无发言"}', True, 1, "暂无发言"),
+            ("stop", '{"speech":"甲"} {"speech":"乙"}', True, 2, corrected),
+            ("stop", "PRIVATE", True, 2, corrected),
+            ("stop", "", True, 2, corrected),
+            ("stop", "{}", False, 1, None),
+            ("content_filter", "", True, 1, None),
+            ("content_filter", "{}", True, 1, None),
+            ("length", '{"speech":', False, 1, None),
         ]:
             def response(content, reason):
                 return {"choices": [{"finish_reason": reason, "message": {"content": content}}]}
@@ -1159,8 +1150,8 @@ class Table(unittest.TestCase):
                     patch("aiarena.models.connections.call", side_effect=[response(text, finish), response(ok, "stop")]) as send:
                 move, row = council.bot(state, ("C", "day_speech", {}), {"C": key}, can_retry=lambda: active)
                 self.assertEqual(send.call_count, expected)
-                self.assertEqual(not row["failed"], success)
-                self.assertEqual(move.get("speech"), "我再听一轮。" if success else None)
+                self.assertEqual(not row["failed"], speech is not None)
+                self.assertEqual(move.get("speech"), speech)
                 self.assertNotIn("PRIVATE", str(row))
 
     def test_mafia_exhausted_seer_never_peeks_or_repeats_a_sealed_choice(self):
@@ -1179,9 +1170,10 @@ class Table(unittest.TestCase):
             self.create("mafia",6)
             self.join()
             room = self.api._load(self.rid)
-            room.update(phase="playing",state=engine.new_state(4041),answers={"B":{"target":"E","note":"SEALED"}})
+            room.update(phase="playing",state=engine.standard(4041),answers={"B":{"target":"E","note":"SEALED"}})
             room["models"] = dict.fromkeys("ABCDEF", key)
-            room["answers"]["C"] = {"target":"E", "final":True}
+            room["state"]["_agency"]["agreed"] = True
+            room["answers"]["C"] = {"target":"E"}
             with self.api.lock:
                 self.api._save(room)
             for _ in range(200):
@@ -1206,7 +1198,8 @@ class Table(unittest.TestCase):
                 self.send(self.guest,"model",seat="D",model="local")
             with self.assertRaises(ValueError):
                 self.send(self.host,"model",seat="D",model="local")
-            self.send(self.host,"act",ticket=owner["prompt"]["ticket"],choice="pass")
+            with patch.object(self.api, "_wake"):
+                self.send(self.host,"act",ticket=owner["prompt"]["ticket"],choice="pass")
             final = self.api._load(self.rid)
             self.assertFalse(final["paused"])
             self.assertEqual(final["state"]["seer_checks"][0]["target"], "E")
@@ -1217,7 +1210,7 @@ class Table(unittest.TestCase):
         self.join()
         room = self.api._load(self.rid)
         # A is a villager, B the seer, C/D wolves, F the witch.
-        state = engine.new_state(0)
+        state = engine.standard(0)
         council.forum.enable(state, {"C": "openai|test"}, room["members"])
         room.update(state=state, phase="playing", answers={})
         brain = state["_agency"]
@@ -1225,53 +1218,48 @@ class Table(unittest.TestCase):
         self.assertEqual(rooms._view(room, "A")["nightStage"], "dusk")
         del brain["hear"]
         villager = rooms._view(room, "A")
-        self.assertEqual(villager["nightStage"], "wolf")
+        self.assertEqual(villager["nightStage"], "dusk")
         self.assertNotIn("prompt", villager)
-        self.assertNotIn("nightStage", rooms._view(room, "C"))
-        brain.update(round=2, private_replies=["C"])
-        self.assertEqual(rooms._view(room, "A", villager["stamp"]), {"unchanged": True})
         brain["agreed"] = True
         self.assertEqual(rooms._view(room, "A"), villager)
         seer = rooms._view(room, "B")
         self.assertIn("prompt", seer)
-        self.assertNotIn("nightStage", seer)
-        room["answers"]["D"] = {"target": "E", "note": "PRIVATE"}
-        self.assertEqual(rooms._view(room, "B"), seer)
-        self.assertEqual(rooms._view(room, "A")["nightStage"], "seer")
+        for wolf in ("C", "D"):
+            room["answers"][wolf] = {"target": "E", "note": "PRIVATE"}
+            self.assertEqual(rooms._view(room, "B"), seer)
         room["answers"]["B"] = {"target": "D"}
-        witch_phase = rooms._view(room, "A")
-        self.assertEqual(witch_phase["nightStage"], "witch")
-        self.assertNotIn("PRIVATE", str(witch_phase))
+        self.assertEqual(rooms._view(room, "A"), villager)
         self.assertIn("prompt", rooms._view(room, "F"))
-        room["answers"]["D"]["target"] = "A"
-        self.assertEqual(rooms._view(room, "A"), witch_phase)
-        room["answers"]["F"] = {"action": "save"}
-        self.assertEqual(rooms._view(room, "A"), witch_phase)
-        self.assertEqual(rooms._view(room, "F")["nightStage"], "dawn")
+        self.assertNotIn("PRIVATE", str(villager))
         room.update(paused=True)
         self.assertNotIn("nightStage", rooms._view(room, "A"))
 
-    def test_night_stage_does_not_reveal_medicine_or_hunter(self):
-        self.create("mafia", 8)
-        room = self.api._load(self.rid)
-        state = engine.new_state(2, engine.default_seats(8))
-        room.update(state=state, phase="playing", answers={
-            "D": {"target": "C"}, "H": {"target": "C"}, "E": {"target": "A"},
-        })
-        public = rooms._view(room, "A")
-        self.assertEqual(public["nightStage"], "witch")
-        self.assertIn("prompt", rooms._view(room, "B"))
-        state["witch_potions"].update(heal=False, poison=False)
-        self.assertEqual(set(rooms._tasks(room)), {"shot"})
-        self.assertIn("prompt", rooms._view(room, "C"))
-        self.assertEqual(rooms._view(room, "A"), public)
-        self.assertEqual(rooms._view(room, "B")["nightStage"], "dawn")
+    def test_old_rooms_cannot_restart_either_retired_mode(self):
+        self.create("mafia", 6)
+        for autonomous in (True, False):
+            room = self.api._load(self.rid)
+            state = engine.standard(2)
+            state.pop("dark")
+            if not autonomous:
+                state.pop("_agency")
+            room.update(state=state, phase="playing", paused=True)
+            self.api._save(room)
+            with patch.object(self.api, "_bot") as bot:
+                view = self.send(self.host)
+                self.assertTrue(view["paused"])
+                self.assertNotIn("prompt", view)
+                self.assertNotIn("canManageModels", view)
+                with self.assertRaisesRegex(ValueError, "仅供回看"):
+                    self.send(self.host, "model", seat="C", model="openai|test", ticket=room["ticket"])
+                with self.assertRaisesRegex(ValueError, "仅供回看"):
+                    self.send(self.host, "resume")
+                bot.assert_not_called()
 
     def test_same_prompt_hidden_ballots(self):
         self.create("mafia", 6)
         self.join()
         room = self.api._load(self.rid)
-        state = engine.new_state(123)
+        state = engine.standard(123)
         state.update(phase="day_vote")
         room.update(state=state, phase="playing")
         owner = rooms._view(room, "A")
@@ -1280,7 +1268,7 @@ class Table(unittest.TestCase):
         self.api._act(
             room,
             "B",
-            {"choice": "A", "ticket": guest["prompt"]["ticket"], "text": "这是密票"},
+            {"choice": "A", "ticket": guest["prompt"]["ticket"]},
         )
         self.assertEqual(rooms._view(room, "A", owner["stamp"]), {"unchanged": True})
         self.assertEqual(rooms._view(room, "A"), owner)
@@ -1326,7 +1314,7 @@ class Table(unittest.TestCase):
             self.assertEqual(len({p["name"] for p in picked["seats"].values()}), 6)
 
             room = self.api._load(self.rid)
-            state = engine.new_state(123)
+            state = engine.standard(123)
             state["phase"] = "day_vote"
             text = "A号跟B，C、D 号里有狼。AI、GPT、PK"
             state["log"].append(
@@ -1359,7 +1347,8 @@ class Table(unittest.TestCase):
         self.assertEqual(result["winner"], "B")
 
     def test_private_roles_and_night_decisions(self):
-        state = engine.new_state(6)
+        state = engine.standard(6)
+        state["_agency"]["agreed"] = True
         wolves = engine.alive_seats(state, team="wolf")
         seer = engine.alive_seats(state, role="seer")[0]
         villager = engine.alive_seats(state, role="villager")[0]
@@ -1370,7 +1359,7 @@ class Table(unittest.TestCase):
         }
         plan = council.pending(state, choices)
         self.assertEqual(set(plan), {wolves[1]})
-        self.assertIn("先刀他", council.prompt(state, plan[wolves[1]])["hint"])
+        self.assertNotIn("先刀他", str(council.prompt(state, plan[wolves[1]])))
         choices[wolves[1]] = {"target": villager}
         self.assertIn(
             "save",
@@ -1397,7 +1386,7 @@ class Table(unittest.TestCase):
                 if s in wolves
                 else {"seer"}
                 if s == seer
-                else {"witch"}
+                else {"witch", "witch_sight"}
                 if s == witch
                 else set()
             )

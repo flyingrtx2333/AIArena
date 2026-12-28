@@ -28,6 +28,8 @@ class Social(unittest.TestCase):
         first = self.send(self.host, "create", game="mafia", size=6, name="晚风")
         self.id = first["id"]
         self.first = first
+        self.enterContext(patch.dict(rooms.MODELS, {key: key for key in recovery.POOL}))
+        self.edit("model", seat="B", model=recovery.POOL[-1], all=True)
 
     def send(self, actor, action="read", **fields):
         result, cookie = self.api.request(
@@ -71,6 +73,7 @@ class Social(unittest.TestCase):
 
     def test_saved_setup_and_closed_or_reset_requires_current_match(self):
         self.edit("size", size=8)
+        self.edit("model", seat="B", model=recovery.POOL[-1], all=True)
         self.edit("swap", seat="C")
         started = self.edit("start")
         reset = self.send(self.host, "reset", closeVersion=started["closeVersion"])
@@ -97,7 +100,7 @@ class Social(unittest.TestCase):
                 self.send(self.host, "start", ticket=v["ticket"])
             manager = self.send(self.guest)
             self.assertTrue(manager["owner"])
-            self.assertEqual(manager["options"], {"local": "本地策略"})
+            self.assertEqual(manager["options"], {})
             self.assertFalse(manager["canManageModels"])
             self.assertEqual(self.send(self.host, "index")["rooms"][0]["hostName"], "小舟")
             self.send(self.host, "leave", ticket=manager["ticket"])
@@ -131,32 +134,20 @@ class Social(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.send(self.third, "watch", **token)
 
-    def test_raise_during_ai_action_leaves_base_order(self):
-        for remote in (True, False):
-            d = self.api._load(self.id)
-            d.update(phase="playing", matchTag=rooms._new_ticket(), state=engine.new_state(4041, free_interruption=True))
-            d["state"].update(phase="day_speech", remaining_speakers=list("BCDEFA"))
-            d["models"]["C"] = recovery.POOL[1] if remote else "local"
-            council_table._enable_council(d, d["state"])
-            self.api._save(d)
-            v = self.send(self.host)
-            self.assertEqual(v["state"]["speaker"], "B")
-            asked = self.send(self.host, "raise", match=v["match"], floor=v["floor"])
-            self.assertTrue(asked["requested"])
-            latest = self.api._load(self.id)
-            self.assertEqual(latest["ticket"], d["ticket"])
-            st = council.resolve(latest["state"], {"B": {"speech": "请大家说说"}})
-            if remote:
-                council.resolve(st, {})
-                self.assertEqual(forum.next_speaker(st)[0], "A")
-                self.assertIn("A", forum.floor(st)["base"])
-            else:
-                self.assertEqual(st["remaining_speakers"], list("ACDEFA"))
-            self.assertEqual(council.view(st, "A")["speaker"], "A")
-            self.send(self.host, "reset", closeVersion=v["closeVersion"])
+    def test_no_out_of_turn_raise(self):
+        d = self.api._load(self.id)
+        d.update(phase="playing", matchTag=rooms._new_ticket(), state=engine.standard(4041))
+        d["state"].update(phase="day_speech", remaining_speakers=list("BCDEFA"))
+        council_table.begin(d)
+        self.api._save(d)
+        view = self.send(self.host)
+        self.assertNotIn("floor", view)
+        with self.assertRaises(ValueError):
+            self.send(self.host, "raise", match=view["match"], floor="stale")
+        self.assertEqual(self.api._load(self.id)["ticket"], d["ticket"])
 
     def test_debrief_real_transport_options_and_short_limits(self):
-        state = engine.new_state(4)
+        state = engine.standard(4)
         state.update(result="平局", win_reason="测试")
         answer = {"choices": [{"message": {"content": '{"speech":"晚上好。"}'}, "finish_reason": "stop"}]}
         # Stub the wire only. Mocking chat itself skips provider preset validation.
@@ -180,7 +171,7 @@ class Social(unittest.TestCase):
                 self.assertEqual(opts["budget"], budget)
 
     def test_debrief_short_model_call_does_not_retry(self):
-        state = engine.new_state(4)
+        state = engine.standard(4)
         state.update(result="平局", win_reason="测试")
         models = {"B": "openai|fixture"}
         state["_cast"] = identity.cast(state["seats"], models)
@@ -200,9 +191,9 @@ class Social(unittest.TestCase):
         self.join()
         room = self.api._load(self.id)
         room["models"].update(C=recovery.POOL[0], D=recovery.POOL[1])
-        st = engine.new_state(4041)
+        st = engine.standard(4041)
         room.update(phase="playing", state=st, matchTag=rooms._new_ticket())
-        council_table._enable_council(room, st)
+        council_table.begin(room)
         st.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
         room.update(phase="finished")
         self.api._save(room)
@@ -237,19 +228,18 @@ class Social(unittest.TestCase):
             self.assertEqual(bot.call_count, 2)
             self.assertEqual(result["remaining"], 11)
             self.assertNotIn("暂时无法回答", debrief.prompt(st, "C", result["messages"] + [{"seat":"A","text":"你好"}]))
-        # Legacy failures and local quotes are free, even after reopening the room.
+        # Failed replies remain free after reopening the room.
         with self.api.lock:
             debrief.append(self.api.db, mid, {"seat":"A", "text":"hi", "responders":["C"]})
             debrief.append(self.api.db, mid, {"seat":"C", "to":"A", "error":True, "text":"暂时无法回答"})
-        self.send(self.host, "discuss", match=match, text="第一天投给谁", to="F")
         self.assertEqual(self.send(self.host, "discussion", match=match)["remaining"], 11)
 
     def test_debrief_smart_reply_is_bounded_and_idempotent(self):
         d = self.api._load(self.id)
         d["models"].update(C=recovery.POOL[0], D=recovery.POOL[1], E=recovery.POOL[2])
-        st = engine.new_state(4041)
+        st = engine.standard(4041)
         d.update(phase="playing", state=st, matchTag=rooms._new_ticket())
-        council_table._enable_council(d, st)
+        council_table.begin(d)
         for seat in ("C", "D"):
             engine._append_log(st, "wolf_chat", "首夜提出袭击A", seat=seat, target="A", secret=True)
         engine._append_log(st, "speech", "OTHER_SECRET", seat="E", secret=True)
@@ -289,9 +279,9 @@ class Social(unittest.TestCase):
         self.join()
         d = self.api._load(self.id)
         d["models"]["C"] = recovery.POOL[0]
-        s = engine.new_state(4041)
+        s = engine.standard(4041)
         d.update(phase="playing", state=s, matchTag=rooms._new_ticket())
-        council_table._enable_council(d,s)
+        council_table.begin(d)
         s.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
         s["_agency"]["minds"] = {
             "D": {"plan": "OTHER", "persona": "PRIVATE_TRAIT"},

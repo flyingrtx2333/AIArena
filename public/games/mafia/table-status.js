@@ -3,19 +3,10 @@ import { escHtml as esc } from '/shared/providers-modal.js'
 import { icon } from './icons.js'
 import { boardName, defaultLineup, specialNames, winRules } from './lobby.js'
 
-const nightTitles = english ? {
-  dusk: 'Night falls', wolf: 'Waiting for wolves', seer: 'Waiting for seer',
-  witch: 'Witch phase', dawn: 'Waiting for dawn',
-} : {
-  dusk: '天黑请闭眼', wolf: '等待狼人行动', seer: '等待预言家行动',
-  witch: '女巫行动阶段', dawn: '等待天亮',
-}
-
 export function nightStatus(view) {
   if (!view.me || !view.playing || view.recorded || view.action || view.state.phase !== 'night') return null
   if (view.prompt) return { title: english ? 'Your turn' : '轮到你行动', detail: view.promptTitle }
-  if (view.state.dark) return { title: english ? 'Waiting for night actions' : '等待夜间行动' }
-  return { title: nightTitles[view.nightStage] || (english ? 'Night in progress' : '等待夜间行动') }
+  return { title: english ? 'Waiting for night actions' : '等待夜间行动' }
 }
 
 // Measure only this viewer's wait. No server timestamps or private deadlines.
@@ -192,19 +183,9 @@ export function createTableStatus() {
 function createTurnMarker() {
   const marker = document.createElement('span')
   marker.id = 'seat-turn'
-  let tick
   function clear() {
-    clearTimeout(tick)
     marker.parentElement?.removeAttribute('aria-describedby')
     marker.remove()
-  }
-  function count(until) {
-    const ms = until - performance.now()
-    if (ms <= 0) return clear()
-    const seconds = Math.ceil(ms / 1000)
-    marker.classList.toggle('urgent', seconds <= 3)
-    marker.innerHTML = icon('clock') + seconds + (english ? 's' : ' 秒')
-    tick = setTimeout(() => count(until), ms - (seconds - 1) * 1000)
   }
   return view => {
     if (!view.prompt || !view.playing || view.recorded) return clear()
@@ -214,14 +195,7 @@ function createTurnMarker() {
       clear()
       seat.append(marker)
       seat.setAttribute('aria-describedby', marker.id)
-    } else clearTimeout(tick)
-    if (view.listenUntil == null) {
-      marker.removeAttribute('role')
-      marker.classList.remove('urgent')
-      marker.textContent = english ? 'Your turn' : '轮到你'
-      return
     }
-    marker.setAttribute('role', 'timer')
-    count(view.listenUntil)
+    marker.textContent = english ? 'Your turn' : '轮到你'
   }
 }

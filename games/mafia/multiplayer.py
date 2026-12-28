@@ -25,8 +25,7 @@ from games.mafia import room as council
 log = logging.getLogger(__name__)
 
 
-wave_fields = ("listen_until",)
-match_fields = (*wave_fields, "council_turns", "council_activity")
+match_fields = ("listen_until", "council_turns", "council_activity")
 live_models = True
 continue_on_meter_error = True
 
@@ -46,33 +45,6 @@ def public_events(room, names, label):
     return label, [{"who": names.get(r.get("seat"), ""), "text": r["text"]} for r in public]
 
 
-def countdown(room, data):
-    if room.get("listen_until") and data.get("prompt"):
-        data["prompt"]["listenMs"] = max(0, int(1000 * (room["listen_until"] - time.time())))
-
-
-def pending_work(room):
-    return bool(room.get("listen_until"))
-
-
-def run_pending(service, room):
-    if time.time() < room["listen_until"]:
-        time.sleep(.1)
-        return
-    with service.lock:
-        latest = service._load(room["id"])
-        if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
-            return
-        if not pending_work(latest) or time.time() < latest["listen_until"]:
-            return
-        latest.pop("listen_until")
-        for key, (actor, kind, _) in _tasks(latest).items():
-            if kind == "listen" and actor in latest["members"]:
-                latest["answers"][key] = council.missed(kind)
-        _settle(latest)
-        service._save(latest)
-
-
 def disabled(room, task):
     return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
 
@@ -88,16 +60,19 @@ def bot(service, room, task, models):
         return council.bot(room["state"], task, models, can_retry=still_current)
 
 
-def _floor_id(state):
-    return _hash(json.dumps([state["day"], state.get("pk"), state.get("election")]))
-
-
 def _repair_ticket(room):
     # A model change invalidates other pickers, never a human's open action.
     return _hash(room["ticket"] + json.dumps(room.get("model_changes", {}), sort_keys=True))
 
 
+def validate_resume(room):
+    council.e.require_dark(room["state"])
+
+
 def on_load(room, state):
+    if not state.get("dark"):
+        room.update(paused=True, pause_reason="旧版狼人杀对局仅供回看，请重置房间后重新开局")
+        return
     if "_cast" in state and "actors" not in state["_cast"]:
         state["_cast"]["actors"] = {s: model_names.character(key) for s, key in _desk(room).items()}
     if "_cast" not in state:
@@ -108,35 +83,18 @@ def on_load(room, state):
             if row["type"] in ("speech", "whisper", "farewell"):
                 council.identity.annotate(state, row)
 
-
-def _enable_council(room, state):
-    if not room.get("models"):
-        return
-    on_load(room, state)
-    if state.get("_agency") or state.get("duel") or state["result"]:
-        return
-    council.forum.enable(state, _desk(room), room["members"])
+    if "_agency" not in state or "humans" not in state["_agency"]:
+        council.forum.enable(state, _desk(room), room["members"])
 
 
 def resolve_wave(room, performance):
     state = council.resolve(room["state"], room["answers"])
-    _enable_council(room, state)
     mafia_replays.checkpoint(room, state)
     return state
 
 
-def after_wave(room, state):
-    if any(t[1] == "listen" and t[0] in room["members"] for t in _tasks(room).values()):
-        # Listening is optional. A human's actual speech, vote or role action never expires.
-        called = state["log"][-1]
-        personal = called["type"] == "speech" and any(
-            s != called["seat"] and council.identity.addressed(called, s) for s in room["members"]
-        )
-        room["listen_until"] = time.time() + (9 if personal else 6)
-
-
 def begin(room):
-    _enable_council(room, room["state"])
+    council.forum.enable(room["state"], _desk(room), room["members"])
 
 
 def settings(room):
@@ -154,6 +112,7 @@ def lineup(room, body):
 
 
 def model(room, seat, body):
+    council.e.require_dark(room["state"])
     target, model = body.get("seat"), body.get("model")
     ticket = room["ticket"] if room["paused"] else _repair_ticket(room)
     if body.get("ticket") != ticket:
@@ -213,21 +172,13 @@ def explode(room, seat, body):
     mafia_replays.checkpoint(room, state)
     # Invalidate both sealed replies and requests still in flight.
     room.update(state=state, answers={}, ticket=_new_ticket())
-    room.pop("listen_until", None)
     if state["result"]:
         room["phase"] = "finished"
     _settle(room)
 
 
-def raise_hand(room, seat, body):
-    if body.get("floor") != _floor_id(room["state"]):
-        raise ValueError("发言环节已变化")
-    council.forum.raise_hand(room["state"], seat)
-    _settle(room)
-
-
 lobby_actions = {"lineup": lineup}
-play_actions = {"withdraw": withdraw, "explode": explode, "raise": raise_hand, "model": model}
+play_actions = {"withdraw": withdraw, "explode": explode, "model": model}
 
 
 def annotate(room, slot, task, seat, text):
@@ -253,27 +204,22 @@ def options(room, data):
 
 def seat_controls(room, data, seat, tasks, models, thinking):
     state = data["state"]
+    if not state["dark"]:
+        return
     if not room["paused"]:
         if state["phase"] == "day_speech":
             if council.e.can_withdraw(room["state"], seat):
                 data["withdrawTicket"] = _hash("withdraw:" + room["ticket"])
             if council.e.can_explode(room["state"], seat):
                 data["explodeTicket"] = _hash("explode:" + room["ticket"])
-            hand = council.forum.hand(room["state"], seat)
-            if hand == "open":
-                data["floor"] = _floor_id(room["state"])
-            elif hand == "queued":
-                data["requested"] = True
-        if room["answers"].get(seat, {}).get("request"):
-            data["requested"] = True
-        if room["state"].get("_agency", room["state"]).get("retry"):
+        if room["state"]["_agency"].get("retry"):
             info = recovery.status(room["state"], tasks, models, _models(room), state["speaker"])
             if info:
                 data.update(recovering=True, recovery=info)
         if thinking and thinking == (room["ticket"], state["speaker"]):
             data["thinking"] = state["speaker"]
         if room["phase"] == "playing" and state["phase"] == "night" and "prompt" not in data:
-            data["nightStage"] = council.night_stage(room["state"], tasks, seat)
+            data["nightStage"] = "dusk"
     if data["owner"] and room["phase"] == "playing" and (room["paused"] or data.get("recovering")):
         data.update(
             ticket=room["ticket"] if room["paused"] else _repair_ticket(room),
@@ -459,6 +405,8 @@ def message_count(db, mid):
 
 
 def on_return(service, room, identity):
+    if not room["state"].get("dark"):
+        return
     rid = room["id"]
     if (
         room["paused"]
@@ -470,8 +418,6 @@ def on_return(service, room, identity):
         # Old versions stored adapter failures as a room-wide pause.
         room["paused"] = False
         room.pop("pause_reason")
-        if not room["answers"]:
-            _enable_council(room, room["state"])
         service._save(room)
     elif not room["paused"] and rid not in service.workers:
         if not _tasks(room):

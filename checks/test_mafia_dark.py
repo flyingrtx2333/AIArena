@@ -102,7 +102,7 @@ class DarkRules(unittest.TestCase):
         who = seats(st, "witch")[0]
         st["witch_potions"]["heal"] = False
         hunter = seats(st, "hunter")[0]
-        hidden = ai._hunter_view(st, hunter)
+        hidden = ai._hunter_view(st, hunter, actions={s: {"target": hunter} for s in seats(st, "wolf")})
         with patch.object(ai.connections, "token_for", return_value=""), patch.object(
             player, "prompt", side_effect=RuntimeError("captured")
         ) as prompt:

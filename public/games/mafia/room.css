@@ -223,13 +223,6 @@ body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line
   .speech-editor textarea { font-size:16px }
   #move .speech-editor button { min-height:36px }
 }
-#move.listen-window { grid-template-columns:1fr 1fr }
-#move.listen-window::after {
-  content:""; grid-column:1/-1; height:2px; background:var(--gold); transform-origin:left;
-  animation:listen-countdown var(--window) linear forwards;
-}
-@keyframes listen-countdown { to { transform:scaleX(0) } }
-@media(prefers-reduced-motion:reduce) { #move.listen-window::after { animation-timing-function:steps(6) } }
 #move small { overflow-wrap:anywhere }
 @media(max-width:1030px) {
   .top nav button#btn-rooms span { display:inline; white-space:nowrap }
@@ -269,13 +262,11 @@ body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line
 
 body[data-room] .seat-node.addressed .seat-art { filter:drop-shadow(0 0 5px #ffefc9) drop-shadow(0 0 17px #ffd273c9) }
 body[data-room] .seat-node.addressed .seat-model { box-shadow:0 0 0 2px var(--gold),0 0 22px #ffc45e80 }
-.my-role > button, #raise-hand, .after-death button, .room-finished button:not(.gold) {
+.my-role > button, .after-death button, .room-finished button:not(.gold) {
   flex:none; color:var(--gold); border:1px solid #ecc48347; background:#e4bc7810;
   padding:6px 10px; font-size:13px; border-radius:8px
 }
 .my-role > button { margin-left:auto }
-#raise-hand { width:100%; margin-top:7px; min-height:36px }
-.listen-window + #raise-hand { display:none }
 .after-death, .lens-actions { display:flex; gap:6px; align-items:center; justify-content:space-between; font-size:13px }
 body[data-room] .lens-bar { flex-wrap:wrap; gap:5px; padding:5px 10px }
 body[data-room] .lens-bar .lens-actions button { padding:0 6px; color:var(--gold) }
