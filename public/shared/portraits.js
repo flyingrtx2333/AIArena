@@ -1,5 +1,4 @@
-import { localCast } from './model-names.js'
-import { matchModelBrand } from '/logos.js'
+import { character, localCast } from './model-names.js'
 import { actorURL, prepareActors, renderActors, drawActor, needsFallback } from '/shared/actors/renderer.js'
 
 // Portrait sheets in reading order: idle, thinking, cheering, attacking, hit, defeated.
@@ -39,20 +38,9 @@ const portraits = {
   cohere: { ...sheet('#65e3c7', 418, 836, 418), elbow: true },
 }
 
-function portraitName(key) {
-  const id = String(key || '')
-    .split('|')
-    .pop()
-    .trim()
-    .toLowerCase()
-  if (Object.hasOwn(portraits, id)) return id
-  if (/^(gpt|chatgpt)\b/.test(id)) return 'openai'
-  return matchModelBrand(id)
-}
-
 export function portraitFor(key, label, index) {
   if (!key || key === 'local') return localCast[index]
-  const name = portraitName(key) || portraitName(label)
+  const name = character(key) || character(label)
   return Object.hasOwn(portraits, name) ? name : ''
 }
 

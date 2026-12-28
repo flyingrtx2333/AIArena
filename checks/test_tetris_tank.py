@@ -183,7 +183,7 @@ class TestTetrisEngine(unittest.TestCase):
     def test_voices_and_events(self):
         self.assertEqual(banter.voice("p|nvidia:qwen/qwen4"), banter.voice("lan|qwen9b-r036"))
         self.assertNotEqual(banter.voice("p|gpt-6.1-terra"), banter.voice("p|hy4-flash"))
-        self.assertEqual(len({v for _, v in banter.VOICES}), 20)
+        self.assertEqual(len(set(banter.DEFAULTS.values())), 21)
         self.assertEqual(banter.voice("openrouter|thinkingmachines/inkling-2-mini"), banter.voice("p|inkling"))
         self.assertNotEqual(banter.voice("p|inkling"), banter.voice("p|unknown"))
         self.assertEqual(banter.voice("openrouter|upstage/solar-mini-4-5:free"), banter.voice("p|solar-pro"))

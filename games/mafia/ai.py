@@ -18,13 +18,6 @@ from games.mafia.engine import (
 )
 
 
-STYLES = (
-    "嘴快，有疑问当场打断", "惜字，记仇记票", "揪半句原话反问", "笑着套话",
-    "慢热，记得谁改过口", "敢押人，错了也认", "损友，逮着口误就乐", "护短，看不惯围攻",
-    "直球，有话当面问", "冷幽默，一句戳破", "心软，容易被说动", "爱打赌，敢唱反调",
-)
-
-
 def _extract_json(text):
     text = (text or "").strip()
     if not text:
@@ -388,7 +381,6 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
     elif phase == "badge":
         lines.append("移交警徽target选" + "".join(eligible_seats(state)) + "之一或pass撕徽")
     elif phase == "day_speech":
-        style = STYLES[(state["seats"].index(seat) + state["seed"]) % len(STYLES)]
         if not state.get("pending_dawn"):
             killed = state["last_night"]["killed"]
             if killed:
@@ -406,8 +398,7 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
         duel = state.get("duel")
         if duel:
             cue = f"对质：正面回{duel['source']}的{duel['reason']}，接住原话，别重述首麦"
-        mood = exchange.delivery(state, seat)
-        lines.append(f"你{seat}，{mood or style}。{cue}。")
+        lines.append(f"你{seat}，{cue}。")
         spec = '当面接话≤40字，不复读不编造。填{"speech":"…","suspect":"","expression":"…","intensity":0.7}，怀疑谁填其字母，勿自投。'
         if extra.get("final_ballot") and not state.get("pk"):
             spec = "speech当面接话≤40字，不复读不编造；suspect疑谁或空串，勿自投。"
@@ -1085,7 +1076,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         }
 
     if "_cast" not in state:
-        state = dict(state, _cast=identity.cast(state["seats"], models))
+        state = dict(state, _cast=identity.cast(state["seats"], {seat: model_key, **models}))
     if state.get("dark") and phase != "debrief" and "_agency" not in state:
         # Direct adapter calls use the same privacy boundary as a room.
         state = dict(state, _agency={"minds": {}, "history": {}})

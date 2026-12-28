@@ -1,6 +1,13 @@
 import cast from './model-names.json' with { type: 'json' }
 
 export const localCast = cast.portraits
+export const characters = cast.characters
+const actors = new Map(Object.entries(characters).flatMap(([key, row]) => row.families.map(name => [name, key])))
+
+export function character(key) {
+  const slug = (key || '').split('|').pop().trim().toLowerCase()
+  return Object.hasOwn(characters, slug) ? slug : actors.get(family(slug)) || ''
+}
 
 export function portraitModels(seats, models) {
   return Object.fromEntries(seats.map((s, i) => [s, models?.[s] && models[s] !== 'local' ? models[s] : localCast[i]]))

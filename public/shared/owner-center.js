@@ -221,9 +221,11 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       dispose = mountUsageAudit(summary.catalog, panel.parentElement, loading, usage, { controller, first })
     } else if (page === 'cast') {
       panel.innerHTML = loading.rows(6)
-      const [{ mountCast }] = await Promise.all([import('./owner-cast.js'), loading.stylesheet('owner-cast')])
+      const [{ mountCast }, traits] = await Promise.all([
+        import('./owner-cast.js'), api('providers', {action:'characters'}), loading.stylesheet('owner-cast'),
+      ])
       if (!panel.isConnected) return
-      dispose = mountCast(panel, summary, dialog, providers, castView)
+      dispose = mountCast(panel, summary, dialog, providers, castView, traits, api)
     } else if (page === 'models') {
       await providers.settled()
       if (!panel.isConnected) return

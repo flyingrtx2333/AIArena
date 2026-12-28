@@ -465,6 +465,21 @@ class ViewerHTTP(unittest.TestCase):
         owner = json.loads(self.request(path, cookie=self.provision())[2])
         self.assertEqual(owner["rows"][0]["thought"], "private thought")
 
+    def test_only_owner_can_read_or_change_character_settings(self):
+        self.start()
+        path = "/api/providers"
+        read = {"action": "characters"}
+        preset = json.loads(Path("public/shared/model-names.json").read_text())["characters"]["openai"]["personality"]
+        write = {"action": "set-character", "actor": "openai",
+                 "profile": {"personality": "慢热，惜字", "setting": "开旧书店"},
+                 "before": {"personality": preset, "setting": ""}}
+        for body in (read, write):
+            self.assertEqual(self.request(path, body)[0], 403)
+        cookie = self.provision()
+        self.assertEqual(self.request(path, write, cookie=cookie)[0], 200)
+        self.assertEqual(json.loads(self.request(path, read, cookie=cookie)[2])["overrides"], {"openai": write["profile"]})
+        self.assertEqual(self.request(path, write, cookie=cookie)[0], 400)
+
     def test_public_history_api(self):
         self.start("arena.example")
         code, headers, body = self.request("/api/hub/history")

@@ -140,7 +140,7 @@ def prompts(seat, models, first, *, correction=False):
         "镜像由裁判自动完成，切勿手工重复镜像。swaps 默认填 []，仅有明确战术目的才填镜像后的局部交换格号对，"
         "每对都必须避开行营7、9、13、17、19。不要随意调动旗或地雷。"
         "必填plan，私下写首手、接应和变招条件，最多180字。必填mines和force，分别公开概述布雷意图、主力配合，各不超32字，不报格号和旗位。"
-        'mind 是私有数组，严格按["性格 自定棋风和说话习惯","承诺 自定开局配合"]填写，保留性格、承诺两键和空格，替换其余文字。'
+        'mind 是私有数组，严格按["性格 本局棋风","承诺 自定开局配合"]填写，保留性格、承诺两键和空格，替换其余文字。'
     )
     return orders.messages(
         system + "JSON键依次为formation,mirror,swaps,plan,mines,force,mind。",

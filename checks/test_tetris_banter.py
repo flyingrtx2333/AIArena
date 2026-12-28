@@ -172,7 +172,7 @@ class RingsideTest(unittest.TestCase):
     def test_silence_over_role_notes_markers_and_echoes(self):
         self.assertEqual(banter.accept("才刚开局别急", [], turn=1), "才刚开局别急")
         self.assertFalse(banter.accept("才刚开局别急", [], turn=118))
-        for _, style in banter.VOICES:
+        for style in banter.DEFAULTS.values():
             self.assertFalse(banter.accept(style, []))
         for text in ("J→TZL，你还手啊", "我靠", "滚", "作为 AI 我建议", "打工狐又要加班了"):
             self.assertFalse(banter.accept(text, []))

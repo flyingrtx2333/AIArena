@@ -34,6 +34,8 @@ def _repair_ticket(room):
 
 
 def on_load(room, state):
+    if "_cast" in state and "actors" not in state["_cast"]:
+        state["_cast"]["actors"] = {s: model_names.character(key) for s, key in _desk(room).items()}
     if "_cast" not in state:
         humans = {s: p["name"] for s, p in room["members"].items()}
         state["_cast"] = council.identity.cast(state["seats"], _desk(room), humans)

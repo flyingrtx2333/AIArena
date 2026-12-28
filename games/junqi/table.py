@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from aiarena.models.characters import voice
 from games import expressions
 from games.junqi import engine as g
 from games.junqi.banter import (
@@ -15,19 +16,6 @@ from games.junqi.banter import (
 from games.junqi.dialogue import narrating, spoken
 from games.junqi.orders import clean
 from games.junqi.tactics import possible
-from games.model_names import family
-
-# Voice direction only. Each player can replace it in their private notebook.
-VOICES = {
-    "GPT": "惜字冷幽默，失算时嘴硬",
-    "蓝色大肥鱼": "情绪外露，爱自嘲，翻车容易破防",
-    "Gemini": "自信爱抬杠，被打脸会找补",
-    "Grok": "爱拱火，专挑吹牛落空时补刀",
-    "豆包": "活泼爱撒娇，偶尔反讽",
-    "混元四": "老练会装弱，喜欢反套对方的话",
-    "智谱": "认真较真，急了反差大",
-    "Nemotron": "好胜急脾气，吃亏还想再来",
-}
 
 STYLE = (
     "像几个损友挤在一桌打字。突然吃亏的第一反应、逮到对方改口、怀疑一枚子、拿队友打趣都可以，半句话就够。"
@@ -46,10 +34,6 @@ SPEECH = (
     "其余战果用react数组各写{on,speech,expression,intensity}，只播对应的一条。"
     + INTERJECT
 )
-
-
-def voice(model):
-    return VOICES.get(family(model), "自定一种独特日常口吻")
 
 
 def voices(event):

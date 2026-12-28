@@ -404,7 +404,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             "x": chosen["x"],
             "plan": (plan or f"落点 {choice}")[:60],
             "taunt": banter.accept(
-                taunt, banter.transcript(state, previous), cue, turn=turn_idx, gap=banter.score_gap(state, seat)
+                taunt, banter.transcript(state, previous), cue, turn=turn_idx, gap=banter.score_gap(state, seat),
+                model=models[seat],
             ) if direction else "",
         }
         if act["taunt"]:

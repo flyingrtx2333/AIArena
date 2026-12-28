@@ -103,6 +103,26 @@
 #login .mc-sample [data-play] { border-radius: 8px; color: var(--oc-accent); background: #72dec51a; padding: 7px 16px; flex: none; }
 #login .mc-sample [data-play]:hover { background: #72dec52b; }
 .mc-detail [role=status]:not(:empty) { color: #ffac9e; padding-top: 10px; }
+#login .mc-trait {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center; gap: 5px; padding: 7px 0; border-bottom: 1px solid var(--stroke);
+}
+#login .mc-trait label { margin: 0 4px 0 0; color: var(--muted); font-size: 12px; }
+#login .mc-trait input { min-width: 0; height: 32px; padding: 0 8px; border-radius: 7px; font-size: 13px; }
+#login .mc-trait textarea {
+  field-sizing: content; width: 100%; min-width: 0; box-sizing: border-box;
+  min-height: 50px; max-height: 132px; resize: vertical; padding: 6px 8px;
+  border: 1px solid #ffffff29; border-radius: 7px; background: #1c1d23;
+  color: white; font: inherit; font-size: 13px; line-height: 18px;
+}
+#login .mc-trait textarea:focus { outline: none; border-color: var(--link); }
+#login .mc-trait textarea::placeholder { color: #91929e; }
+#login .mc-trait [data-reset] { grid-column: 3; grid-row: 1; }
+#login .mc-trait button { display: grid; place-items: center; height: 32px; padding: 0 6px; font-size: 12px; color: var(--muted); }
+#login .mc-trait [data-save-trait] { color: var(--oc-accent); background: #72dec51a; border-radius: 7px; min-width: 46px; }
+#login .mc-trait button:disabled { opacity: .52; }
+.mc-trait [role=alert] { grid-column: 1 / -1; color: #ffac9e; font-size: 12px; }
+.mc-trait [role=alert]:empty { display: none; }
 .mc-subhead b { color: #ededf3; font-size: 13px; }
 .mc-filtered { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 12px; }
 #login .mc-filtered button { color: var(--oc-accent); padding: 5px 0 6px 8px; }
@@ -258,7 +278,13 @@
 }
 @media (max-height: 650px) and (max-width: 690px) {
   .mc-library { padding-block: 7px; }
-  .mc-summary { min-height: 30px; }
+  .mc-summary { min-height: 26px; }
+  .mc-grid { max-height: max(50px, 40dvh - 181px); margin-top: 2px; }
+  #login .mc-grid button { min-height: 48px; }
+  .mc-grid .mc-model, .mc-summary { display: none; }
+  .mc-subhead { min-height: 26px; }
+  #login .mc-trait { padding: 4px 0; }
+  #login .mc-trait:not(:focus-within) textarea { height: 32px; min-height: 32px; }
   .mc-stage { height: 151px; }
   .mc-sample { padding: 8px 0; }
 }

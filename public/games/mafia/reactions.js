@@ -5,7 +5,7 @@ const aliases = { '混元四':'混元', Gemma:'Gemini', Muse:'Llama' }
 // Visit every offset once, even when the cast size is a multiple of seven.
 const offsets = styles.map((_, i) => i).sort((a, b) => a % 7 - b % 7)
 
-// Match player.reaction_styles. Assign the whole public cast before play,
+// Assign the whole public cast before play,
 // including eliminated seats, so replays and late joins keep the same faces.
 export function reactionStyles(models) {
   const taken = new Set(), result = {}, extras = []

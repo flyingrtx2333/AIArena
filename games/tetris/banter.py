@@ -5,36 +5,8 @@ import random
 import re
 from difflib import SequenceMatcher
 
+from aiarena.models.characters import DEFAULTS, profile, voice
 from games.tetris.engine import board_metrics, legal_placements
-
-# Game adaptations, not official personas. Community motifs and author branches:
-# https://github.com/HABAI182/ai-girls-atlas/blob/main/encyclopedia/personas/community-impressions.md
-# https://github.com/HABAI182/ai-girls-atlas/blob/main/encyclopedia/personas/README.md
-# Match public/logos.js in order (including routed IDs like nvidia:qwen/...).
-# Where no clear community voice exists, use our own characterization.
-VOICES = (
-    ("deepseek", "随意，爱反问"),
-    ("qwen|qwq|qvq", "好胜，嘴硬"),
-    ("glm|zhipu", "语气软，专挑人话里的漏洞"),
-    (r"hunyuan|\bhy[0-9]|hy-", "爱张罗，好面子"),
-    ("nvidia|nemotron", "话少，爱较真"),
-    (r"\bgpt-|chatgpt|\bo[134](?:-|\b)|openai", "淡定，冷幽默"),
-    ("claude|anthropic", "客气，损人不带脏字"),
-    ("gemini|gemma", "嘴快，不肯服软"),
-    ("kimi|moonshot", "慢半拍，记仇"),
-    ("minimax|abab", "爱起哄，能自圆其说"),
-    ("grok|xai", "损友，敢说敢认"),
-    (r"(?:^|[|/:])(?:thinking[-_ ]?machines[-_ ]?)?inkling(?=$|[-_. :])", "眼尖嘴快，喜欢笑着追问一个容易漏掉的小细节"),
-    (r"(?:^|[|/:])(?:upstage[-_ ]?)?solar(?=$|[-_. :])", "先听后说，喜欢笑着点破对方的算盘"),
-    (r"llama|(?:^|[|/:])(?:meta[-_ ]?)?muse(?=$|[-_. :])", "慢悠悠，容易说漏嘴"),
-    ("mistral|mixtral|codestral|devstral", "直截了当，输得起"),
-    ("doubao|seed-", "笑着说大实话"),
-    (r"stepfun|\bstep-", "耐心，爱指点人"),
-    ("baichuan", "豪爽，不服就约再打"),
-    (r"\byi-", "惜字如金，爱反问"),
-    ("cohere|command-", "较真，爱拆台"),
-)
-
 
 # Select one situation per exchange. Only the model's own output can reach the HUD.
 PREDICT = "只问他几手能赢我，问完就停"
@@ -81,11 +53,6 @@ EXAMPLES = {
     "直接答，半句也行": "那当然/没有啊",
     "别解释，直接否认或干脆承认": "谁慌了/还真有点",
 }
-
-
-def voice(key):
-    model = key.split("|", 1)[-1].lower()
-    return next((style for pattern, style in VOICES if re.search(pattern, model)), "随性，输得起")
 
 
 def transcript(state, previous):
@@ -357,7 +324,7 @@ def direction(key, cue, state, seat, names, recent, *, examples=False):
     players = state["players"]
     gap = score_gap(state, seat)
     replying = is_reply(state, seat, recent)
-    lines = ["对白口吻：" + voice(key)]
+    lines = ["对白口吻：" + style] if (style := voice(key)) else []
     if state["turn"] and gap and not replying and cue != OVERTAKE:
         lines.append("我领先" if gap > 0 else "我落后")
 
@@ -436,7 +403,7 @@ def _opening_question(text):
     return text
 
 
-def accept(text, recent, cue="", *, turn=0, gap=None):
+def accept(text, recent, cue="", *, turn=0, gap=None, model=None):
     """Silence beats placeholders, copied lines and repetitive near-duplicates."""
     text = text.strip(' "“”')
     text = re.sub(r"^(?:哼+|嘿嘿+|哈哈+|哎呀|哎哟喂?)[，,！!。\s]*", "", text)
@@ -470,8 +437,13 @@ def accept(text, recent, cue="", *, turn=0, gap=None):
         norm,
     ):
         return ""
-    if any(_words(style) in norm for _, style in VOICES):
+    if any(_words(style) in norm for style in DEFAULTS.values()):
         return ""
+    if model:
+        for value in profile(model).values():
+            trait = _words(value)
+            if trait and (norm == trait or len(trait) >= 4 and trait in norm):
+                return ""
     if cue == PREDICT and not re.search(r"几[手轮]|多少[手轮]|多久|[？?]", text):
         return ""
     if turn >= 10 and re.search(r"才刚?开局|刚开局|刚开场|才第一手", norm):

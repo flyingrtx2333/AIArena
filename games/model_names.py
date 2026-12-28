@@ -5,6 +5,7 @@ from pathlib import Path
 
 CAST = json.loads((Path(__file__).resolve().parents[1] / "public/shared/model-names.json").read_text(encoding="utf-8"))
 FAMILIES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in CAST["families"].items()]
+CHARACTERS = {name: actor for actor, row in CAST["characters"].items() for name in row["families"]}
 
 
 def model_id(key):
@@ -20,6 +21,12 @@ def family(key):
             return nickname
     word = re.match(r"[a-zA-Z\u4e00-\u9fff]{2,12}", name)
     return word[0].lower() if word else "玩家"
+
+
+def character(key):
+    """A provider route and an explicit portrait ID resolve to the same actor."""
+    slug = (key or "").split("|")[-1].strip().lower()
+    return slug if slug in CAST["characters"] else CHARACTERS.get(family(slug), "")
 
 
 def portrait_models(seats, models):

@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import games
 import members
 from aiarena.application import viewer_status
-from aiarena.models import catalog, connections
+from aiarena.models import catalog, characters, connections
 from aiarena.models.catalog import MODELS
 from aiarena.paths import ROOT
 from aiarena.registry import DISABLED, PRACTICE_POST, REGISTRY, ROOM_GAMES
@@ -870,6 +870,12 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send({"ok": True})
             if self.path == "/api/providers":
                 action = body["action"]
+                if action == "characters":
+                    return self.send({"overrides": characters.overrides(), "limits": characters.LIMITS})
+                if action == "set-character":
+                    with self.app.model_lock:
+                        value = characters.save(body.get("actor"), body.get("profile"), body.get("before"))
+                    return self.send({"profile": value})
                 p = body["platform"] if action != "set-priority" else None
                 if p == "qwen-tts":
                     return voice.manage(self, body)
