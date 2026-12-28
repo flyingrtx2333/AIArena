@@ -2376,6 +2376,31 @@ select.ar-input {
 .um-table :is(th,td):first-child { padding-left: 0; text-align: left; }
 .um-table :is(th,td):last-child { padding-right: 0; }
 .um-table th { height: 34px; font-weight: 450; font-size: 12px; color: var(--um-quiet); }
+#shared-usage-modal [data-sort] {
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  text-align: inherit;
+  white-space: nowrap;
+}
+.um-table [data-sort] i {
+  display: inline-grid;
+  vertical-align: middle;
+  gap: 2px;
+  margin-left: 4px;
+}
+.um-table [data-sort] i::before,.um-table [data-sort] i::after {
+  content: '';
+  border-inline: 3px solid transparent;
+  opacity: .45;
+}
+.um-table [data-sort] i::before { border-bottom: 4px solid; }
+.um-table [data-sort] i::after { border-top: 4px solid; }
+#shared-usage-modal .um-table th:not([aria-sort=none]) button { color: var(--um-mint); }
+.um-table [aria-sort=ascending] i::before,.um-table [aria-sort=descending] i::after { opacity: 1; }
+.um-table [aria-sort=ascending] i::after,.um-table [aria-sort=descending] i::before { opacity: .14; }
+.um-table .um-failed { color: var(--um-quiet); }
+.um-table .um-failed em { font-weight: 600; }
 .um-table td { height: var(--um-row); }
 .um-table .um-price { font-weight: 550; }
 .um-table small,.um-identity span { font-size: 12px; color: var(--um-quiet); }
@@ -2482,14 +2507,15 @@ select.ar-input {
   .um-heading { margin-bottom: 6px; }
   .um-split li { min-height: 20px; }
 }
+@media (max-width: 1024px) {
+  .um-usage .um-meter { display: none; }
+}
 @media (max-width: 960px) {
   #shared-usage-modal { --um-pad: 18px; padding: 10px; }
   .um-metrics > div + div { padding-left: 20px; }
   .um-charts { gap: 2%; grid-template-columns: minmax(0,1.35fr) minmax(294px,1fr); }
   .um-identity .um-icon { display: none; }
   .um-table :is(th,td) { padding-inline: 6px; }
-  .um-meter { width: 44px; }
-  .um-usage .um-meter { margin-left: 0; }
   .um-split { gap: 5%; }
   .um-cache small { display: none; }
 }
@@ -2564,6 +2590,8 @@ select.ar-input {
   .um-heading { gap: 8px; }
   .um-column .um-tip { min-width: 111px; padding: 8px; }
   .um-table :is(th,td) { padding-inline: 3px; }
+  .um-table [data-sort] i { margin-left: 2px; }
+  #shared-usage-modal .um-table:not(.um-diagnostics) .um-identity { max-width: 23vw; }
 }
 @media (prefers-reduced-motion: reduce) {
   #shared-usage-modal * { transition: none !important; }

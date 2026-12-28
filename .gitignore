@@ -67,6 +67,7 @@
 !/checks/providers.cjs
 !/checks/lineup.cjs
 !/checks/hub.cjs
+!/checks/usage-modal.cjs
 !/checks/loading.cjs
 !/checks/owner.cjs
 !/checks/members.cjs

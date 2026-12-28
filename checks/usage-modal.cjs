@@ -1,0 +1,57 @@
+// Run against local modules without a game server or provider credentials.
+const assert = require('node:assert/strict')
+const path = require('node:path')
+const { test } = require('node:test')
+const { chromium } = require('playwright')
+
+test('usage colors, missing values, price navigation and historical failures', async t => {
+  const browser = await chromium.launch({channel:'chrome'})
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/') return route.fulfill({contentType:'text/html',body:'<body></body>'})
+    if (!/^\/(shared\/[\w-]+\.(js|json)|logos\.js)$/.test(url.pathname)) return route.abort()
+    return route.fulfill({path:path.join(__dirname,'../public',url.pathname)})
+  })
+  await page.goto('http://localhost/')
+  await page.evaluate(async () => {
+    const {createUsageModal} = await import('/shared/usage-modal.js')
+    const modal = createUsageModal({game:'tetris',seatColors:{B:'#123456'}})
+    const calls = [0,20,null].map((input_tokens,i) => ({
+      seq:i+1, turn:1, seat:i===1?'B':'A', model:'openai|gpt-4o',
+      input_tokens, output_tokens:5, seconds:1, failed:i===2?'timeout':null,
+    }))
+    const match = {id:1,latest:1,names:{},usage:{count:3,failed:1,input:20,output:15}}
+    modal.open({match,matches:[match],calls,models:{},diagnostics:true})
+  })
+  const click = key => page.locator(`[data-um="${key}"]`).click()
+  const colors = () => page.locator('.um-meter i').evaluateAll(nodes => nodes.map(n => n.style.background))
+  const inputs = () => page.locator('.um-item .um-extra:nth-child(4)').allTextContents()
+  const [a,b] = await colors()
+  assert.equal(b,'rgb(18, 52, 86)')
+  assert.ok(a && a !== b)
+  await click('tab-calls')
+  assert.deepEqual(await colors(),[a,b,a])
+  await click('sort-input')
+  assert.deepEqual(await colors(),[b,a,a])
+  await click('sort-input')
+  assert.deepEqual(await inputs(),['0','20','—'])
+  await click('row-2')
+  assert.match(await page.locator('.um-expanded').innerText(),/输入 — · 输出 5/)
+  await click('rates')
+  await click('sort-name')
+  assert.equal(await page.locator('.um-prices tbody tr').count(),1)
+  await click('rates')
+  assert.deepEqual(await inputs(),['0','20','—'])
+  await click('tab-errors')
+  assert.deepEqual(await colors(),[a])
+  await click('scope-all')
+  await click('row-0')
+  assert.doesNotMatch(await page.locator('.um-expanded').innerText(),/undefined|Invalid Date/)
+  await click('scope-current')
+  assert.deepEqual(await colors(),[a,b])
+  assert.deepEqual(errors,[])
+})

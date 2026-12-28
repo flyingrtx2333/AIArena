@@ -37,7 +37,6 @@ function modelLabel(models, key) {
 }
 
 function providerLabel(models, key) {
-  if (!key || key === 'local') return ''
   const raw = String(key)
   const bar = raw.indexOf('|')
   if (bar <= 0) return ''
@@ -52,18 +51,50 @@ function providerLabel(models, key) {
   return base
 }
 
-function priceList(models, calls) {
+const collator = new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'})
+
+const knownUsage = (r,value) => r.missing && !value ? null : value
+const usageLabel = value => value == null ? '—' : fmtNum(value)
+
+function sortRows(rows, sort) {
+  if (!sort) return
+  const { key, asc } = sort
+  const value = {
+    cost: r => r.cost && (yuan(r.cost) || !costNote(r.cost)) ? yuan(r.cost) : null,
+    tokens: r => knownUsage(r,tokens(r)),
+    input: r => knownUsage(r,r.input),
+    output: r => knownUsage(r,r.output),
+    cached: r => r.cacheReported ? r.cached : null,
+    average: r => r.count ? r.seconds / r.count : null,
+    status: r => r.failed * 2 + Number(r.retry),
+  }[key] || (r => r[key])
+  rows.sort((a,b) => {
+    const x = value(a), y = value(b)
+    // Keep unreported values after real zeroes in either direction.
+    if (x == null || y == null) return Number(x == null) - Number(y == null)
+    return (asc ? 1 : -1) * (typeof x === 'string' ? collator.compare(x,y) : x-y)
+  })
+}
+
+function heading(sort, key, label, cls = '') {
+  const direction = sort?.key === key ? (sort.asc ? 'ascending' : 'descending') : 'none'
+  return `<th scope="col" class="${cls}" aria-sort="${direction}"><button type="button"
+    data-um="sort-${key}" data-sort="${key}">${label}<i aria-hidden="true"></i></button></th>`
+}
+
+function priceList(models, calls, sort) {
   const rows = new Map()
   const used = new Set()
   function add(key, time, input, billing) {
     const rate = rateFor(key, time, input, billing?.quote)
     const id = key + '|' + JSON.stringify(rate)
     if (rows.has(id)) return
-    const name = escHtml(shortModelName(modelLabel(models, key)))
+    const name = shortModelName(modelLabel(models, key))
     const provider = providerLabel(models, key)
-    const label = `<td title="${escHtml(key)}">${name}${provider ? `<small class="um-provider">${escHtml(provider)}</small>` : ''}</td>`
+    const label = `<td title="${escHtml(key)}">${escHtml(name)}${provider ? `<small class="um-provider">${escHtml(provider)}</small>` : ''}</td>`
     if (!rate) {
-      rows.set(id, `<tr>${label}<td colspan="5">${key.startsWith('openrouter|') ? '按回执计费' : '暂无单价'}</td></tr>`)
+      const source = key.startsWith('openrouter|') ? '按回执计费' : '暂无单价'
+      rows.set(id, { name, source, html:`<tr>${label}<td colspan="5">${source}</td></tr>` })
       return
     }
     const source = rate.url ? `<a href="${rate.url}" target="_blank" rel="noreferrer">${rate.name} ↗</a>` : rate.name
@@ -71,8 +102,11 @@ function priceList(models, calls) {
     const stamp = rate.asOf ? ' · ' + new Date(rate.asOf * 1000).toISOString().slice(0,10) : ''
     const flat = rate.request ? ' + $' + rate.request + '/次' : ''
     const write = rate.write == null ? '—' : unit + rate.write + (rate.hour == null ? '' : ' / ' + unit + rate.hour + ' (1h)')
-    rows.set(id, `<tr>${label}<td>${source}${stamp}${rate.tier ? ' · ' + rate.tier : ''}${flat}</td>
-      ${rate.rates.map(n => `<td class="num">${unit}${n}</td>`).join('')}<td class="num">${write}</td></tr>`)
+    const factor = rate.currency === 'CNY' ? 1 : usdCny
+    const [read, hit, completion] = rate.rates.map(n => n * factor)
+    rows.set(id, { name, source:rate.name, read, hit, completion, cacheWrite:rate.write == null ? null : rate.write * factor,
+      html:`<tr>${label}<td>${source}${stamp}${rate.tier ? ' · ' + rate.tier : ''}${flat}</td>
+      ${rate.rates.map(n => `<td class="num">${unit}${n}</td>`).join('')}<td class="num">${write}</td></tr>` })
   }
   for (const r of calls) {
     used.add(r.model)
@@ -83,11 +117,15 @@ function priceList(models, calls) {
   for (const key of Object.keys(models)) {
     if (!used.has(key) && key !== 'local' && !key.startsWith('lan')) add(key, Date.now() / 1000, 0)
   }
+  const list = [...rows.values()]
+  sortRows(list, sort)
   return `<div class="um-prices">
     <div class="um-section-title">每百万文本 Token · 汇率 ${reviewed} · <a href="${fxSource}" target="_blank" rel="noreferrer">1 美元 ≈ ${usdCny} 元 ↗</a></div>
     <div class="um-table-wrap"><table class="um-table">
-      <thead><tr><th>模型</th><th>价格来源</th><th class="num">普通输入</th><th class="num">缓存命中</th><th class="num">输出</th><th class="num">缓存写入</th></tr></thead>
-      <tbody>${[...rows.values()].join('') || '<tr><td colspan="6">暂无模型</td></tr>'}</tbody>
+      <thead><tr>${heading(sort,'name','模型')}${heading(sort,'source','价格来源')}
+        ${heading(sort,'read','普通输入','num')}${heading(sort,'hit','缓存命中','num')}
+        ${heading(sort,'completion','输出','num')}${heading(sort,'cacheWrite','缓存写入','num')}</tr></thead>
+      <tbody>${list.map(r=>r.html).join('') || '<tr><td colspan="6">暂无模型</td></tr>'}</tbody>
     </table></div>
     <details><summary>计费说明</summary><div>按本局记录时间选价，其他启用模型显示当前价。FlyingRTX 按上游计，NVIDIA 按开发试用，本地仅计 API 费用。</div>
     <div>OpenRouter 优先使用平台回执。缺回执时按调用时的价格快照估算，早于首次快照的记录按最早已知价格补算。缓存未报按普通输入计，未单列推理价格时不重复计费。</div></details>
@@ -107,7 +145,7 @@ const glyphs = {
 }
 const icon = name => `<svg aria-hidden="true" class="um-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphs[name]}"/></svg>`
 const percent = n => (n * 100).toFixed(1).replace(/\.0$/,'') + '%'
-const tokenLabel = r => r.missing && !tokens(r) ? '—' : fmtNum(tokens(r))
+const tokenLabel = r => usageLabel(knownUsage(r,tokens(r)))
 const hitRate = r => r.input && r.cacheReported ? percent(r.cached / r.input) : '—'
 const avg = r => r.count ? fmtSec(r.seconds/r.count) : '—'
 
@@ -123,7 +161,7 @@ function headline(stats) {
 function breakdown(s) {
   const cost = s.cost
   const parts = [
-    ['累计耗时',fmtSec(s.seconds)], ['缓存命中',s.cacheReported ? fmtNum(s.cached) + ' (' + hitRate(s) + ')' : '—'],
+    ['失败',fmtNum(s.failed)], ['累计耗时',fmtSec(s.seconds)], ['缓存命中',s.cacheReported ? fmtNum(s.cached) + ' (' + hitRate(s) + ')' : '—'],
     ['思考 Token',fmtNum(s.reasoning)], ['可计价',cost ? fmtNum(cost.priced) + ' 次' : '…'],
     ['缓存未报',cost ? fmtNum(cost.noCacheInfo) + ' 次' : '…'],
   ]
@@ -216,15 +254,16 @@ function bindWheel(root,order) {
   }
 }
 
-function table(rows,{ history, calls, active, failure, unit, expanded, diagnostics }) {
+function table(rows,{ history, calls, active, failure, unit, expanded, diagnostics, sort }) {
   const max = rows.reduce((n,r) => Math.max(n,tokens(r)),1)
   return `<table class="um-table${diagnostics ? ' um-diagnostics' : ''}">
     <thead><tr>
-      <th>${history ? '对局' : calls ? unit + ' / 模型' : '模型'}</th>
-      <th>费用</th><th class="um-usage">总 Token</th>
-      <th class="um-extra">输入</th><th class="um-extra">输出</th>
-      <th class="um-cache">缓存命中</th><th>${calls ? '状态' : '调用'}</th>
-      <th class="um-time">${history ? '总耗时' : calls ? '耗时' : '均耗时'}</th>
+      ${history ? heading(sort,'turn','对局') : calls ? heading(sort,'turn',unit + ' / 模型') : heading(sort,'name','模型')}
+      ${heading(sort,'cost','费用')}${heading(sort,'tokens','总 Token','um-usage')}
+      ${heading(sort,'input','输入','um-extra')}${heading(sort,'output','输出','um-extra')}
+      ${heading(sort,'cached','缓存命中','um-cache')}
+      ${calls ? heading(sort,'status','状态') : heading(sort,'count','调用') + heading(sort,'failed','失败')}
+      ${heading(sort,history || calls ? 'seconds' : 'average',history ? '总耗时' : calls ? '耗时' : '均耗时','um-time')}
     </tr></thead>
     <tbody>${rows.map((r,i) => {
       const details = expanded != null && expanded === (calls ? r.seq : r.turn)
@@ -237,12 +276,15 @@ function table(rows,{ history, calls, active, failure, unit, expanded, diagnosti
             ${r.provider ? `<small class="um-provider">${escHtml(r.provider)}</small>` : ''}
             ${diagnostics && calls ? `<small>#${escHtml(r.seq)} · 第 ${escHtml(r.day)} 天 · ${escHtml(r.phase)}${r.retry ? ' · 重试' : ''}</small>` : ''}
           </span>`
-      let status = calls ? (r.failed ? `<em>${r.retry ? '重试失败' : failure}</em>` : r.retry ? '重试成功' : '成功')
-        : fmtNum(r.count) + (r.failed ? ` <em title="${failure} ${r.failed} 次">(${r.failed} 异常)</em>` : '')
-      if (diagnostics && r.failed) {
-        status = calls ? `<em>${escHtml(r.error)}</em>`
-          : `${fmtNum(r.count)} 次 · <em>${r.failed} 失败</em><small>失败累计 ${r.failedSeconds.toFixed(2)}s</small>`
-      }
+      const outcome = calls
+        ? `<td>${r.failed
+          ? `<em>${diagnostics && r.error ? escHtml(r.error) : r.retry ? '重试失败' : failure}</em>`
+          : r.retry ? '重试成功' : '成功'}</td>`
+        : `<td>${fmtNum(r.count)}</td><td class="um-failed">${r.failed ? `<em>${fmtNum(r.failed)}</em>` : '0'}
+          ${diagnostics && r.failed ? `<small>失败累计 ${r.failedSeconds.toFixed(2)}s</small>` : ''}</td>`
+      const input = usageLabel(knownUsage(r,r.input))
+      const output = usageLabel(knownUsage(r,r.output))
+      const source = billingSource(r.cost)
       const note = r.cost && [costNote(r.cost), billingNote(r.cost)].filter(Boolean).join(' · ')
       const title = [r.cost?.USD ? money(r.cost.USD,'$',6) : '',note].filter(Boolean).join(' · ')
       return `<tr class="um-item" data-row="${i}">
@@ -250,17 +292,17 @@ function table(rows,{ history, calls, active, failure, unit, expanded, diagnosti
           ${calls || history ? `aria-expanded="${details}"` : `aria-label="查看${escHtml(r.name)}的调用明细"`}>
           ${id}${icon(details ? 'down' : 'next')}
         </button></td>
-        <td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}${billingSource(r.cost) ? '<small>' + billingSource(r.cost) + '</small>' : ''}</td>
+        <td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}${source ? '<small>' + source + '</small>' : ''}</td>
         <td class="um-usage"><div><span class="um-meter"><i style="width:${tokens(r)/max*100}%;background:${escHtml(r.color)}"></i></span>${tokenLabel(r)}</div></td>
-        <td class="um-extra">${!r.input && r.missing ? '—' : fmtNum(r.input)}</td>
-        <td class="um-extra">${!r.output && r.missing ? '—' : fmtNum(r.output)}</td>
+        <td class="um-extra">${input}</td>
+        <td class="um-extra">${output}</td>
         <td class="um-cache">${r.cacheReported ? fmtNum(r.cached) : '—'}${r.cached ? ` <small>${hitRate(r)}</small>` : ''}</td>
-        <td>${status}</td><td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}
+        ${outcome}<td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}
           ${diagnostics && !calls ? `<small>最长 ${fmtSec(r.longest)}</small>` : ''}</td></tr>
-        ${details ? `<tr><td class="um-expanded" colspan="8">
+        ${details ? `<tr><td class="um-expanded" colspan="${calls ? 8 : 9}">
           ${diagnostics ? `#${escHtml(r.seq)} · ${new Date(r.created*1000).toLocaleTimeString('zh-CN')} · 第 ${escHtml(r.attempt)} 次尝试 · 第 ${escHtml(r.send)} 次发送 · ` : ''}
           ${history ? '#' + r.turn + ' · ' + r.latest + ' ' + unit : (r.phase ? escHtml(r.phase) + ' · ' : '') + escHtml(r.model)}
-          · 输入 ${r.missing && !r.input ? '—' : fmtNum(r.input)} · 输出 ${r.missing && !r.output ? '—' : fmtNum(r.output)} · 思考 ${fmtNum(r.reasoning)}
+          · 输入 ${input} · 输出 ${output} · 思考 ${fmtNum(r.reasoning)}
           · 缓存 ${r.cacheReported ? fmtNum(r.cached) : '未报告'} · ${fmtSec(r.seconds)}
           ${r.missing ? ' · 用量不全' : ''} ${escHtml(note)}
           ${r.error ? `<em>${escHtml(r.error)}</em>` : ''}</td></tr>` : ''}`
@@ -347,19 +389,23 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   const failure = ['tank','tetris','mafia'].includes(game) ? '失败' : '失败 / 降级'
   let ctx = { match:null, matches:[], calls:[], models:{} }
   let scope = 'current', tab = 'models', metric, filter, expanded
-  let seat = '', phase = '', slowest = false
+  let seat = '', phase = '', sorts = {}
   let prices = false, details = false, limit = 40
   let lastView, costs, revision = 0, opener, exchange
   const query = selector => root.querySelector(selector)
   function selectTab(key,selection = null) {
     if (key === 'models' || selection) {
       seat = phase = ''
-      slowest = false
     }
     tab = key
     filter = selection
     expanded = null
     limit = 40
+  }
+  function resetView() {
+    prices = details = false
+    metric = null
+    selectTab('models')
   }
   function close() {
     root.hidden = true
@@ -376,78 +422,15 @@ export function createUsageModal({game,seatColors = {}} = {}) {
 
   function draw(resetScroll = false) {
     exchange?.abort()
-    const { match, matches, models, calls, diagnostics } = ctx
+    const { match, matches, models, calls } = ctx
     const all = scope === 'all'
     const body = query('.ar-modal-body')
     const scroll = !resetScroll && body?.scrollTop
     const priceX = query('.um-table-wrap')?.scrollLeft
     const active = root.contains(document.activeElement) ? document.activeElement : null
     const focus = active?.dataset.um
-    const data = all ? historyUsage(matches,costs) : currentUsage(calls)
-    const { total } = data
-    function identify(r,i) {
-      r.name = all ? '#' + r.turn : match?.names?.[r.seat] || r.seat
-      r.full = all ? r.name : modelLabel(models,r.model)
-      r.provider = all ? '' : providerLabel(models,r.model)
-      if (r.name === r.seat) {
-        const brand = BRAND_META[matchModelBrand(r.full)]?.label
-        r.legend = r.name + ' · ' + (brand || (r.model === 'local' ? '本地' : shortModelName(r.full)))
-      }
-      r.color = seatColors[r.seat] || palette[i % palette.length]
-    }
-    data.models.forEach(identify)
-    if (diagnostics) {
-      for (const r of data.models) {
-        const brand = BRAND_META[matchModelBrand(r.full)]?.label || shortModelName(r.full)
-        if (brand && brand !== r.name) r.wheelName = r.legend = r.name+' · '+brand
-      }
-    }
-    const mode = metric || (yuan(total.cost) ? 'cost' : tokens(total) ? 'tokens' : 'count')
-    const order = shares(data.models,mode)
-    if (all) {
-      const colors = new Map()
-      order.forEach((part,i) => {
-        if (part.turn == null) return
-        part.color = palette[i]
-        colors.set(part.turn,part.color)
-      })
-      for (const r of data.models) r.color = colors.get(r.turn) || '#8190a8'
-    }
-    const showCalls = !all && tab !== 'models'
-    if (showCalls && game === 'tetris') {
-      const attempts = new Set()
-      // Calls are newest first. Count attempts before filtering or pagination.
-      for (let i = data.calls.length - 1; i >= 0; i--) {
-        const r = data.calls[i]
-        const key = [r.turn, r.seat, r.model].join(':')
-        r.retry = attempts.has(key)
-        attempts.add(key)
-      }
-    }
-    let rows = showCalls ? data.calls : data.models
-    if (diagnostics && !showCalls) rows.sort((a,b)=>b.failedSeconds-a.failedSeconds || b.longest-a.longest)
-    if (tab === 'errors') rows = rows.filter(r => r.failed)
-    if (filter?.ids) rows = rows.filter(r => filter.ids.includes(r.turn))
-    if (filter?.model) rows = rows.filter(r => r.seat === filter.seat && r.model === filter.model)
-    let controls = ''
-    if (diagnostics && showCalls) {
-      if (seat) rows = rows.filter(r=>r.seat === seat)
-      if (phase) rows = rows.filter(r=>r.phase === phase)
-      if (slowest) rows.sort((a,b)=>b.seconds-a.seconds)
-      const options = (key,value,label) => [...new Set(calls.map(c=>c[key]))].map(k =>
-        `<option value="${escHtml(k)}" ${k===value?'selected':''}>${escHtml(label(k))}</option>`).join('')
-      controls = `<div class="um-filters">
-        ${filter?.model ? '' : `<select data-um="seat" aria-label="按玩家筛选"><option value="">全部玩家</option>${options('seat',seat,s=>match.names[s] || s)}</select>`}
-        <select data-um="phase" aria-label="按阶段筛选"><option value="">全部阶段</option>${options('phase',phase,p=>p)}</select>
-        <button data-um="slowest" aria-pressed="${slowest}">最慢优先</button><small>${rows.length} 次</small></div>`
-    }
-    const visible = rows.slice(0,limit)
-    if (showCalls) visible.forEach(identify)
-
-    const tabs = [[ 'models', all ? '对局统计' : '模型统计' ]]
-    if (!all) tabs.push(['calls','调用明细',total.count])
-    if (total.failed || tab === 'errors') tabs.push(['errors',all ? '异常对局' : '异常',all ? data.models.filter(r => r.failed).length : total.failed])
-    const warnings = [total.cost && costNote(total.cost),total.missing && fmtNum(total.missing) + ' 次用量不全'].filter(Boolean)
+    const tableKey = prices ? 'prices' : all ? 'history' : tab
+    const sort = sorts[tableKey]
     const scopeButton = (key,text) => `<button data-um="scope-${key}" data-um-scope="${key}" aria-pressed="${!prices && scope === key}">${text}</button>`
     root.innerHTML = `
       <div class="ar-modal-card">
@@ -464,28 +447,12 @@ export function createUsageModal({game,seatColors = {}} = {}) {
           </button>
           <button class="ar-modal-close" data-um="close" aria-label="关闭">${icon('close')}</button>
         </div>
-        <div class="ar-modal-body">
-          ${prices ? priceList(models || {},calls) : `
-            ${headline(total)}
-            ${total.count ? `<div class="um-charts">${histogram(data,all ? '对局' : unit,filter)}${distribution(order,mode)}</div>` : ''}
-            <div class="um-tools">
-              <div class="um-tabs" role="group" aria-label="用量明细">
-                ${tabs.map(([key,text,count]) => `<button data-um="tab-${key}" aria-pressed="${tab===key}">${text}${count != null ? ' <span>'+fmtNum(count)+'</span>' : ''}</button>`).join('')}
-              </div>
-              <button data-um="details" aria-expanded="${details}" aria-label="统计详情" title="统计详情">
-                ${warnings.length ? `<em>${escHtml(warnings[0])}</em>` : '<span>统计详情</span>'}${icon('info')}
-              </button>
-            </div>
-            ${details ? breakdown(total) + (warnings.length ? `<div class="um-warning">${escHtml(warnings.join(' · '))}</div>` : '') : ''}
-            ${filter ? `<button data-um="clear">${escHtml(filter.label)} · ${rows.length} ${all ? '局' : '次调用'} ${icon('close')}</button>` : ''}
-            ${controls}
-            ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure,unit,expanded,diagnostics })
-              : `<div class="um-empty">${tab === 'errors' ? '暂无异常' : '暂无调用记录'}</div>`}
-            ${rows.length > limit ? `<button data-um="more">加载更多 · ${limit} / ${fmtNum(rows.length)} ${icon('down')}</button>` : ''}
-          `}
-        </div>
+        <div class="ar-modal-body"></div>
       </div>`
-    query('.ar-modal-body').scrollTop = scroll || 0
+    const content = query('.ar-modal-body')
+    if (prices) content.innerHTML = priceList(models || {},calls,sort)
+    else drawOverview(content,all,tableKey,sort)
+    content.scrollTop = scroll || 0
     if (priceX) query('.um-table-wrap')?.scrollTo(priceX,0)
     if (focus) query(`[data-um="${focus}"]`)?.focus({preventScroll:true})
     else if (active?.dataset.bin) query(`[data-bin="${active.dataset.bin}"]`)?.focus({preventScroll:true})
@@ -510,18 +477,121 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     query('[data-um="rates"]').onclick = () => { prices = !prices; draw(true) }
     root.querySelectorAll('[data-um-scope]').forEach(btn => btn.onclick = () => {
       scope = btn.dataset.umScope
-      prices = details = false
-      metric = null
-      selectTab('models')
+      resetView()
       render(true)
     })
-    if (prices) return
+    for (const button of root.querySelectorAll('[data-sort]')) {
+      button.onclick = () => {
+        const key = button.dataset.sort
+        const asc = sort?.key === key ? !sort.asc : key === 'name' || key === 'source'
+        sorts[tableKey] = { key, asc }
+        draw()
+      }
+    }
+  }
+
+  function drawOverview(content,all,tableKey,sort) {
+    const { match, matches, models, calls } = ctx
+    const diagnostics = !all && ctx.diagnostics
+    const data = all ? historyUsage(matches,costs) : currentUsage(calls)
+    const { total } = data
+    const showCalls = !all && tab !== 'models'
+    const identities = new Map()
+    const modelKey = r => r.seat + '|' + r.model
+    data.models.forEach((r,i) => {
+      if (all) {
+        r.name = '#' + r.turn
+        return
+      }
+      r.name = match?.names?.[r.seat] || r.seat
+      r.full = modelLabel(models,r.model)
+      r.provider = providerLabel(models,r.model)
+      r.color = seatColors[r.seat] || palette[i % palette.length]
+      if (showCalls) identities.set(modelKey(r),r)
+      if (r.name === r.seat || diagnostics) {
+        const brand = BRAND_META[matchModelBrand(r.full)]?.label
+        if (r.name === r.seat) r.legend = r.name + ' · ' + (brand || (r.model === 'local' ? '本地' : shortModelName(r.full)))
+        const label = diagnostics && (brand || shortModelName(r.full))
+        if (label && label !== r.name) r.wheelName = r.legend = r.name+' · '+label
+      }
+    })
+    const mode = metric || (yuan(total.cost) ? 'cost' : tokens(total) ? 'tokens' : 'count')
+    const order = shares(data.models,mode)
+    if (all) {
+      const colors = new Map()
+      order.forEach((part,i) => {
+        if (part.turn == null) return
+        part.color = palette[i]
+        colors.set(part.turn,part.color)
+      })
+      for (const r of data.models) r.color = colors.get(r.turn) || '#8190a8'
+    }
+    if (showCalls && game === 'tetris') {
+      const attempts = new Set()
+      // Calls are newest first. Count attempts before filtering or pagination.
+      for (let i = data.calls.length - 1; i >= 0; i--) {
+        const r = data.calls[i]
+        const key = [r.turn, r.seat, r.model].join(':')
+        r.retry = attempts.has(key)
+        attempts.add(key)
+      }
+    }
+    let rows = showCalls ? data.calls : data.models
+    if (diagnostics && !showCalls && !sort) rows.sort((a,b)=>b.failedSeconds-a.failedSeconds || b.longest-a.longest)
+    if (tab === 'errors') rows = rows.filter(r => r.failed)
+    if (filter?.ids) rows = rows.filter(r => filter.ids.includes(r.turn))
+    if (filter?.model) rows = rows.filter(r => r.seat === filter.seat && r.model === filter.model)
+    let controls = ''
+    if (diagnostics && showCalls) {
+      if (seat) rows = rows.filter(r=>r.seat === seat)
+      if (phase) rows = rows.filter(r=>r.phase === phase)
+      const slowest = sort?.key === 'seconds' && !sort.asc
+      const options = (key,value,label) => [...new Set(calls.map(c=>c[key]))].map(k =>
+        `<option value="${escHtml(k)}" ${k===value?'selected':''}>${escHtml(label(k))}</option>`).join('')
+      controls = `<div class="um-filters">
+        ${filter?.model ? '' : `<select data-um="seat" aria-label="按玩家筛选"><option value="">全部玩家</option>${options('seat',seat,s=>match.names[s] || s)}</select>`}
+        <select data-um="phase" aria-label="按阶段筛选"><option value="">全部阶段</option>${options('phase',phase,p=>p)}</select>
+        <button data-um="slowest" aria-pressed="${slowest}">最慢优先</button><small>${rows.length} 次</small></div>`
+    }
+    sortRows(rows, sort)
+    const visible = rows.slice(0,limit)
+    if (showCalls) {
+      for (const r of visible) {
+        const { name, full, provider, color } = identities.get(modelKey(r))
+        Object.assign(r,{ name, full, provider, color })
+      }
+    }
+
+    const tabs = [[ 'models', all ? '对局统计' : '模型统计' ]]
+    if (!all) tabs.push(['calls','调用明细',total.count])
+    if (total.failed || tab === 'errors') tabs.push(['errors',all ? '异常对局' : '异常',all ? data.models.filter(r => r.failed).length : total.failed])
+    const warnings = [total.cost && costNote(total.cost),total.missing && fmtNum(total.missing) + ' 次用量不全'].filter(Boolean)
+    content.innerHTML = `
+      ${headline(total)}
+      ${total.count ? `<div class="um-charts">${histogram(data,all ? '对局' : unit,filter)}${distribution(order,mode)}</div>` : ''}
+      <div class="um-tools">
+        <div class="um-tabs" role="group" aria-label="用量明细">
+          ${tabs.map(([key,text,count]) => `<button data-um="tab-${key}" aria-pressed="${tab===key}">${text}${count != null ? ' <span>'+fmtNum(count)+'</span>' : ''}</button>`).join('')}
+        </div>
+        <button data-um="details" aria-expanded="${details}" aria-label="统计详情" title="统计详情">
+          ${warnings.length ? `<em>${escHtml(warnings[0])}</em>` : '<span>统计详情</span>'}${icon('info')}
+        </button>
+      </div>
+      ${details ? breakdown(total) + (warnings.length ? `<div class="um-warning">${escHtml(warnings.join(' · '))}</div>` : '') : ''}
+      ${filter ? `<button data-um="clear">${escHtml(filter.label)} · ${rows.length} ${all ? '局' : '次调用'} ${icon('close')}</button>` : ''}
+      ${controls}
+      ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure,unit,expanded,diagnostics,sort })
+        : `<div class="um-empty">${tab === 'errors' ? '暂无异常' : '暂无调用记录'}</div>`}
+      ${rows.length > limit ? `<button data-um="more">加载更多 · ${limit} / ${fmtNum(rows.length)} ${icon('down')}</button>` : ''}`
     if (controls) {
       const apply = () => { expanded = null; limit = 40; draw() }
       const player = query('[data-um=seat]')
       if (player) player.onchange = () => { seat = player.value; apply() }
       query('[data-um=phase]').onchange = e => { phase = e.target.value; apply() }
-      query('[data-um=slowest]').onclick = () => { slowest = !slowest; apply() }
+      query('[data-um=slowest]').onclick = () => {
+        sorts[tableKey] = sort?.key === 'seconds' && !sort.asc ? null : { key:'seconds', asc:false }
+        apply()
+      }
     }
     const cell = query('.um-expanded')
     if (cell && showCalls && ctx.loadDetail) {
@@ -605,9 +675,8 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       opener = document.activeElement
       ctx = next || ctx
       if (ctx.currentOnly) scope = 'current'
-      prices = details = false
-      metric = null
-      selectTab('models')
+      sorts = {}
+      resetView()
       root.hidden = false
       render(true)
     },
