@@ -11,8 +11,64 @@ export function countryTitle(bloc, name) {
   return (stems[0] === stems[1] ? members.join('·') : stems.join('')) + '联邦'
 }
 
+// Only the displayed frame can declare a winner. The archive's match summary
+// already knows the outcome while a spectator is still replaying earlier days.
+export function finalOutcome(s, name, english = false) {
+  if (!s.result) return null
+  const { winners, reason } = s.result
+  const winner = s.ruleset >= 17 ? countryTitle(winners, name) : [...winners].map(c => name(c)).join(' × ')
+  const title = winner ? winner + (english ? ' wins' : ' 获胜') : (english ? 'Draw' : '平局')
+  const day = english ? 'Day ' + s.turn : '第 ' + s.turn + ' 日'
+  const why = reason === '平局'
+    ? (english ? 'No victory condition met' : '无人达成胜利条件')
+    : reason
+  return { title, detail: day + ' · ' + why }
+}
+
 export function territoryTarget(s, group) {
   return group.length > 1 && s.joint ? s.joint.target : s.target || 17
+}
+
+// Derive each observer's first sighting from the fields shared by live and
+// compact replay frames. A scan need not have alerted the other empire.
+export function firstContacts(frames, day, seat) {
+  const current = frames[day].state
+  const records = current.nations[seat]?.first_contacts
+  if (current.ruleset >= 20 && records) {
+    return new Map(Object.entries(records)
+      .filter(([, record]) => record.turn <= current.turn)
+      .sort(([, a], [, b]) => a.turn - b.turn)
+      .map(([other, record]) => [other, { seat, other, ...record }]))
+  }
+  const found = new Map()
+  for (let i = 0; i <= day; i++) {
+    const s = frames[i].state
+    const known = s.nations[seat]?.known
+    if (!known) continue
+    const meet = (other, via, at = null) => {
+      if (!other || other === seat || !s.nations[other] || found.has(other)) return
+      found.set(other, { seat, other, turn: s.turn, via, at })
+    }
+    for (const [id, k] of Object.entries(known)) {
+      if (k.turn === s.turn) meet(k.owner, '星系侦察', +id)
+    }
+    for (const e of s.events) {
+      if (e.private && !e.private.includes(seat)) continue
+      const inSight = e.at != null && known[e.at]?.turn === s.turn
+      if (e.kind === 'battle' && (inSight || e.participants?.includes(seat))) {
+        for (const c of e.participants || []) meet(c, '舰队交战', e.at)
+      } else if (e.kind === 'move' && inSight) meet(e.c, '发现舰队', e.at)
+      else if (e.kind === 'claim' && (e.old === seat || e.c === seat)) {
+        meet(e.c === seat ? e.old : e.c, '星系易主', e.at)
+      } else if (e.kind === 'broadcast' && e.to?.includes(seat)) meet(e.c, '收到广播')
+      else if (['war', 'mail', 'offer', 'trade', 'pact', 'tribute', 'cede'].includes(e.kind)) {
+        const peer = e.other || e.to
+        if (peer === seat || e.c === seat) meet(peer === seat ? e.c : peer, '外交通讯')
+      }
+    }
+    if (found.size === Object.keys(s.nations).length - 1) break
+  }
+  return found
 }
 
 export function campaignAt(frames, day, visible, fog) {

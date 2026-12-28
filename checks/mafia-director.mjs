@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { chooseShot, decisionsFor, visibleLines } from '../public/games/mafia/highlights.js'
 import { perspective } from '../public/games/mafia/perspective.js'
 import { timeline, replaySteps, discussion, syncDeadline } from '../public/games/mafia/timeline.js'
-import { sequence, roomSequence, openingNight } from '../public/games/mafia/actions.js'
+import { caption, sequence, roomSequence, openingNight } from '../public/games/mafia/actions.js'
 import { routes, tableLinks, tableVotes } from '../public/games/mafia/relations.js'
 import { tablePosition } from '../public/shared/seat-cues.js'
 import { estimate, outcome, position } from '../public/games/mafia/odds.js'
@@ -60,6 +60,59 @@ function tableState(roles) {
   const players = Object.fromEntries(seats.map(s=>[s,{role:roles[s],alive:true}]))
   return {seats,players,turn:2,day:1,phase:'day_vote',win_rule:'edge',max_days:1,pk:[]}
 }
+
+test('separate room polls and one replay frame show the same dawn before a shot',()=>{
+  for (const phase of ['night','dawn']) {
+    const before = {turn:2,phase,log:[]}
+    const notice = {turn:3,day:1,phase,type:'death',target:'A,C'}
+    const shot = {turn:3,day:1,phase,type:'hunter',seat:'A',target:'B'}
+    const mid = {turn:3,phase:'dawn',log:[notice]}
+    const end = {turn:3,phase:'farewell',log:[notice,shot]}
+    const cues = roomSequence(before,end)
+    assert.deepEqual(cues.map(c=>c.kind),[phase === 'night' ? 'dawn' : 'announce','hunter'])
+    assert.deepEqual(cues[0].targets,['A','C'])
+    assert.deepEqual([...roomSequence(before,mid),...roomSequence(mid,end)],cues)
+    assert.deepEqual(roomSequence(mid,mid),[])
+    assert.deepEqual(roomSequence(mid,{...end,log:[notice]}),[])
+  }
+})
+
+test('a campaign explosion does not announce a second death or a false peaceful night',()=>{
+  const start = {turn:2}
+  const log = [
+    {type:'death',turn:3,phase:'day_speech',day:1,target:'A'},
+    {type:'system',turn:3,phase:'dawn',day:1,text:'警选中止，本局无警长。'},
+    {type:'farewell',turn:4,phase:'farewell',day:1,seat:'A'},
+    {type:'system',turn:5,phase:'dawn',day:1,dawn:'no_others',text:'昨夜没有其他玩家出局。'},
+  ]
+  assert.deepEqual(roomSequence(start,{turn:4,log}),[])
+  const steps = roomSequence(start,{turn:5,log})
+  assert.equal(steps.length,1)
+  assert.deepEqual(caption({...steps[0],hit:true},names),['昨夜结果','没有其他玩家出局'])
+  assert.deepEqual(caption({...steps[0],hit:true,noOthers:false},names),['平安夜','无人出局'])
+})
+
+test('empty wolf votes keep their own notes, without an invented attack or target',()=>{
+  const choice = {turn:1,day:1,phase:'night',secret:true,type:'wolf_chat',seat:'A',target:'',text:'选择空刀：我要留他一晚'}
+  const pack = {...choice,seat:'',text:'狼队决定空刀'}
+  const after = {turn:1,dark:true,log:[choice,pack],events:[choice,{type:'wolf_result',target:''}],last_night:{killed:[]}}
+  const before = {turn:0,phase:'night',day:1}
+  assert.deepEqual(sequence(before,after,false).map(step=>step.kind),['dawn'])
+  const [personal,final] = replaySteps(sequence(before,after,true),after)
+  assert.deepEqual(caption(personal,names),['狼队提议','知微 · 空刀'])
+  assert.deepEqual(caption(final,names),['狼队决定','狼群 · 空刀'])
+  assert.deepEqual(personal.targets,[])
+  assert.deepEqual(tableLinks({action:{...personal,hit:true},reveal:true}),[])
+  const state = tableState({A:'wolf',B:'wolf',C:'witch'})
+  const rows = [...after.log,{type:'witch_sight',turn:1,day:1,seat:'C',text:'今晚没有刀口',secret:true}]
+  const journal = seat => perspective({state,names,rows,privateFor:seat},seat).notes
+  for (const s of ['A','B']) {
+    assert.equal(journal(s)[0].label,'狼队决定空刀')
+    assert.equal(journal(s)[1].body,'我要留他一晚')
+    assert.equal(journal(s).length,2)
+  }
+  assert.deepEqual(journal('C').map(n=>n.body),['今晚没有刀口'])
+})
 
 test('odds use the selected victory rule after the full death chain',()=>{
   assert.equal(outcome('edge',1,2,0),'wolf')

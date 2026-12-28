@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1] / "public"
 CODE = {".js", ".css", ".vert", ".frag"}
 MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
 MANIFESTS = {ROOT / "games/tetris/actors/cast.json", ROOT / "games/mafia/reactions.json",
+             ROOT / "games/mafia/rules.json",
              ROOT / "shared/model-names.json", ROOT / "shared/voice-presets.json",
              ROOT / "shared/openrouter-rates.json"}
 
@@ -71,6 +72,8 @@ def preload_modules(template):
             pending.append(posixpath.normpath(posixpath.join(posixpath.dirname(url), specifier)))
     if "/games/mafia/reactions.js" in scanned:
         links.append('<link rel="modulepreload" as="json" href="/games/mafia/reactions.json">')
+    if "/games/mafia/rules.js" in scanned:
+        links.append('<link rel="modulepreload" as="json" href="/games/mafia/rules.json">')
     if "/shared/pricing.js" in scanned:
         links.append('<link rel="modulepreload" as="json" href="/shared/openrouter-rates.json">')
     if "/shared/voice.js" in scanned:

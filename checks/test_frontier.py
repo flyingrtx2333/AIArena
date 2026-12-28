@@ -10,6 +10,7 @@ import campaign
 import frontier
 import strategy
 from engine import resolve
+from checks.test_first_contact import introduce
 from world import fleet, observe, owned, start
 
 
@@ -85,7 +86,7 @@ class Frontier(unittest.TestCase):
         self.assertEqual(resolve(s, {"B": ["战 A"]})["wars"], ["AB"])
 
     def test_conditional_peace_is_atomic(self):
-        s = self.s
+        s = introduce(self.s, "AB")
         s["wars"] = ["AB"]
         s["stars"][8]["owner"] = "B"
 
@@ -140,6 +141,7 @@ class Frontier(unittest.TestCase):
         self.assertEqual(owned(s, "A"), [1])
 
     def test_command_review_repairs_and_cached_replay(self):
+        introduce(self.s, "AB")
         commands = {c: {"text": "计划 守备\n说明 邻国扩张\n待"} for c in "ABCD"}
         commands["A"]["text"] = "计划 抢占晶脉\n造 1 12\n进 1 5 3\n盟 B\n信 B 私下协商"
         ai = Mock()

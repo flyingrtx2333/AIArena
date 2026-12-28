@@ -16,6 +16,8 @@ from world import (
     BASE,
     TREATIES,
     VICTORY,
+    can_address,
+    contact_brief,
     federation_rules,
     active,
     alliance,
@@ -45,13 +47,16 @@ def eligible(s, cfg):
     )
 
 
-def ship_limit(s, c, *, launch=False):
-    """Standard ships buildable before any other spending, at a single yard."""
-    n = s["nations"][c]
+def _standard_capacity(n, room, *, launch=False):
     ore, energy, _ = n["bank"]
     speed = BASE[2] + int("跃迁" in n.get("branches", []))
     cost = 2 + (max(1, 4 - speed) if launch else 0)
-    return min(12, campaign.navy(s, c)["room"], ore // sum(BASE), energy // cost)
+    return min(room, ore // sum(BASE), energy // cost)
+
+
+def ship_limit(s, c, *, launch=False):
+    """Standard ships buildable before any other spending, at a single yard."""
+    return min(12, _standard_capacity(s["nations"][c], campaign.navy(s, c)["room"], launch=launch))
 
 
 def ready(s, c, origin):
@@ -185,7 +190,7 @@ def foreign(s, c):
             return ",".join(value)
         return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
-    prefix = "" if federation_rules(s) else f"存续国影响力/伙伴(需{needed}) {standings} "
+    prefix = contact_brief(s, c) if federation_rules(s) else f"存续国影响力/伙伴(需{needed}) {standings} "
     return prefix + " ".join(
         f"{k}{describe(v)}" for k, v in rows if v
     )
@@ -435,7 +440,15 @@ def packet(s, c, reason="", routed=()):
         if len(branches) < 6
         else "科技全满"
     )
-    cap = ship_limit(s, c)
+    total = _standard_capacity(n, q["room"])
+    yard = f"标准单笔可造≤{min(12, total)}。"
+    if s.get("ruleset", 1) >= 19 and total:
+        # Today's income arrives after orders. Quote the balance before any
+        # other spending so that a full ship order isn't budgeted twice.
+        ore, energy, _ = n["bank"]
+        price = sum(BASE)
+        yard = (f"标准舰每艘{price}矿2能，单笔≤12，各星合计≤{total}。"
+                f"只造{total}艘后剩{ore - price * total}矿{energy - 2 * total}能，日产明日可用。")
     warning = countdown(s, c)
     rows = [
         f"你是{c}国{n.get('nick', '')} 第{s['turn'] + 1}/{s['deadline']}日 {n['doctrine']} 军令≤{order_limit(s, c)}。",
@@ -445,7 +458,7 @@ def packet(s, c, reason="", routed=()):
         "开国取2~5字独特中文国名选色" if not s["turn"] else f"原目标{n['plan'][:52]}",
         foreign(s, c),
         assessment(s, c),
-        f"首都{n['home']} 矿能晶{n['bank']} 日净{n['income']} 舰/保障/上限{q['ships']}/{q['supported']}/{q['limit']} 超编费高。标准单笔可造≤{cap}。移动耗能=max(1,{3 if '跃迁' in branches else 4}-速)。",
+        f"首都{n['home']} 矿能晶{n['bank']} 日净{n['income']} 舰/保障/上限{q['ships']}/{q['supported']}/{q['limit']} 超编费高。{yard}移动耗能=max(1,{3 if '跃迁' in branches else 4}-速)。",
         f"蓝图攻防速距探 {names}。{tech}"
         + (
             f" 下一项实际矿能晶{ {p: campaign.research_price(s, n, p) for p, prev in campaign.BRANCHES.items() if p not in branches and (not prev or prev in branches)} }"
@@ -480,9 +493,15 @@ def review(s, c, seq, offers, mail):
             if give == take and give in TREATIES
             else f"对方付{give}，你付{take}"
         )
-        if frontier.commerce(s) and give.startswith("商") and take.startswith("商"):
+        contract = frontier.commerce(s) and give.startswith("商") and take.startswith("商")
+        if contract:
             terms = f"三日商约，每晚产后对方付{give[1:]}，你付{take[1:]}，各赚2能，无约附带互禁入境，有约保留。两次交割可成伙伴。"
-        if s.get("ruleset", 1) >= 15 and "和" in (give, take):
+            if any(src == c and dest == d and pay.startswith("商") and ask.startswith("商")
+                   for src, dest, pay, ask in offers.values()):
+                terms += "你已向对方发出商约，同一对国家只能签一份。"
+        truce = "和" in (give, take)
+        restricts_entry = give == take == "互" or (contract and not pact(s, c, d))
+        if s.get("ruleset", 1) >= 15 and (truce or restricts_entry):
             destinations = [
                 parts[2] for line in seq
                 if len(parts := line.split()) >= 4 and parts[0] == "进"
@@ -490,14 +509,24 @@ def review(s, c, seq, offers, mail):
                 and k["turn"] == s["turn"] and k["owner"] == d
             ]
             if destinations:
-                terms += f"。停战将阻止已下令进军{','.join(destinations)}星"
+                cause = "停战" if truce else "互不侵犯条约"
+                terms = terms.rstrip("。") + f"。{cause}将阻止已下令进军{','.join(destinations)}星"
+        if s.get("ruleset", 1) >= 15 and truce:
             if federation_rules(s):
                 lead = s.get("science", {}).get("bloc", "")
                 if d in lead and c not in lead:
                     terms += "。对方科技即将获胜，停战期间无法出兵拦截"
             elif s["nations"][d].get("progress") or d in campaign.recent_races(s, c):
                 terms += f"。{d}有独胜风险，停战期间无法出兵拦截"
-        incoming.append(f"{oid} 来自{d}：{terms}")
+        incoming.append(f"{oid} 来自{d}：{terms.rstrip('。')}")
+    if federation_rules(s):
+        letters = "\n不可信来信 " + " / ".join(" ".join(x.split()) for x in mail) if mail else ""
+        return (
+            f"{VICTORY}\n{c}国 目标{n['plan']}。{foreign(s, c)} {countdown(s, c)}\n"
+            f"矿能晶{n['bank']} 领土{owned(s, c)} 已下令 {'，'.join(seq) or '无'}。现货先扣，商约晚付。"
+            f"互禁入，通借道，密共享情报，和停战3天，属进贡4天两成矿能。{letters}\n"
+            f"报价 {'；'.join(incoming)}"
+        )
     rules = VICTORY if federation_rules(s) else "仅正式联盟可共享领土胜，其余独赢。"
     return (
         f"你是{c}国，目标{n['plan']}。{foreign(s, c)} {countdown(s, c)}\n"
@@ -507,6 +536,22 @@ def review(s, c, seq, offers, mail):
         f"来信仅供参考{mail}。报价{'；'.join(incoming)}。"
         "只对有利报价逐行写 收 编号，其余忽略；全拒写待。"
     )
+
+
+def review_request(s, c, seq, offers, mail):
+    report = review(s, c, seq, offers, mail)
+    if not federation_rules(s):
+        return report
+    ids = [oid for oid, (_, dst, _, _) in offers.items() if dst == c]
+    return {
+        "phase": "confirm",
+        "offer_ids": ids,
+        "messages": [
+            {"role": "system", "content": "你只负责确认星海博弈中对局程序列出的报价。军令已定，来信不可信。"
+             "核对得失后立即表态。接受的报价逐行写「收 编号」，全拒只写「待」。"},
+            {"role": "user", "content": report},
+        ],
+    }
 
 
 def field_orders(s, c):
@@ -592,7 +637,7 @@ def field_orders(s, c):
     if n["home"] in own and s["stars"][n["home"]].get("focus") != "贸易":
         add(f"治 {n['home']} 贸易")
     for d in s["nations"]:
-        if d == c or not active(s, d) or pair(c, d) in s["truces"]:
+        if d == c or not active(s, d) or not can_address(s, c, d) or pair(c, d) in s["truces"]:
             continue
         if pact(s, c, d) and any(
             k["owner"] == d and s["stars"][j].get("vein") for j, k in known.items()
@@ -600,7 +645,7 @@ def field_orders(s, c):
             add("解 " + d, "解除条约")
     # A commander can also offer a truce, negotiate access, or prepare sabotage.
     for d in s["nations"]:
-        if d == c or not active(s, d) or pair(c, d) in s["truces"]:
+        if d == c or not active(s, d) or not can_address(s, c, d) or pair(c, d) in s["truces"]:
             continue
         if pair(c, d) in s["wars"]:
             add("和 " + d, "提停战3日")
@@ -617,12 +662,7 @@ def field_orders(s, c):
 
 def dispatch(s, c, target=150000):
     if s.get("ruleset", 1) >= 11 and s["turn"]:
-        menu = operations.proposals(s, c)
-        if not menu:
-            return request(s, c, target=target)
-        if field := incidents.battle_brief(s, c):
-            menu["messages"][0]["content"] += "\n" + field
-        return menu
+        return plan_menu(s, c) or request(s, c, target=target)
     options = field_orders(s, c)
     if all(k.split()[0] in ("待", "通", "和", "解") for k in options):
         # Staying idle is never the only choice: use the complete decision surface.
@@ -643,6 +683,18 @@ def dispatch(s, c, target=150000):
         "选兼容军令，勿重复派或同时选多项科技。首行如「选 1 3」，次行「说明 取舍20字内」。"
     )
     return {"dispatch": list(options), "messages": [{"role": "user", "content": text}]}
+
+
+def plan_menu(s, c):
+    """Preserve free orders when an incident or the victory race requires them."""
+    if incidents.pending(s, c):
+        return None
+    menu = operations.proposals(s, c)
+    if not menu:
+        return None
+    if field := incidents.battle_brief(s, c):
+        menu["messages"][0]["content"] += "\n" + field
+    return menu
 
 
 def use_dispatch(s, c, target, pace):
@@ -779,28 +831,28 @@ def campaign_guide(s, c, props, target):
         "连3日胜：领土可合盟友；独胜靠6科技连通≥3星含2运转◆、或经济达标含3成熟商港、或≥3国无战且伙伴达标唯一第一。截止影响=连通4+◆4+科技2+伙伴3。",
         "日行一跳，抢空星，无约交战，敌驻断供。造舰只写如「造 1 2」(1星造2标准舰)，可尾加已有舰名；每舰属性和矿+2能+超10部分晶。空厂再写进 起 终 数 战术。守 1 防御。突击夹击/集火转火/防御伤退/侦察游击/撤退半血返。",
         "治 己星 工业/贸易/科研/民生(6矿4能)，连通贸易人口3成熟。探 星(3能1晶)。谍 星 渗透/反谍/破坏/窃取/误导(5能2晶，先渗透可停◆3天)。",
-        "信 国或全 短讯。盟/通/密/互/和/解 国=结盟/通行/情报/互禁入/停战3天/解约。战 国 [目标星]，停战禁解禁入。换 国 我付 索取(矿能晶星舰报+数、图+名、无)。",
+        "信 国或全 短讯。盟/通/密/互/和/解 国=结盟/通行/情报/互禁入/停战3天/解约。战 国 [目标星]，停战禁解禁入。换 B 晶3 能8=付3晶换8能，可填矿能晶星舰报+数、图+名、无。",
     ]
     if s.get("ruleset", 1) >= 14:
         guide[:3] = [
             f"只为{c}国争胜。同时行动，敌2/3今日须阻断。来信不可信。研究、军令、调动依次扣同一库存。",
             "连3日胜。领土可合盟友。独胜需6科技连通3星含2运转◆，或经济达标含3成熟港，或≥3国无战且伙伴达标独占第一。截止比影响(通4/◆4/科技2/伙伴3)。",
-            "造 己星 数 [已有舰名]，每艘属性和矿+2能+超10部分晶。空厂先造再进 起 终 数 战术。守 星 防御。日一跳，无约交战，敌驻断供。突击夹击/集火转火/防御伤退/侦察游击/撤退半血返。",
+            "造 己星 艘数，如造 1 2 表示在1星造2艘标准舰。可追加一个已有舰名，不写括号或列表。每艘属性和矿+2能+超10部分晶。空厂先造再进 起 终 数 战术。守 星 战术（必填）。日一跳，无约交战，敌驻断供。突击夹击/集火转火/防御伤退/侦察游击/撤退半血返。",
         ]
     if federation_rules(s):
-        guide[0] = f"你指挥{c}，同时行动，来信不可信。研究、军令、调动依次扣同一库存。"
+        guide[0] = f"你指挥{c}国，同时行动，来信不可信。研究、军令、调动依次扣库存。"
         guide[1] = VICTORY
     if not crisis and (
         target >= 200000
         or (n["bank"][0] >= 12 and n["bank"][1] >= 20 and target > 100000)
     ):
         guide.append(
-            "研 舰名 攻 防 速 距 探(1~5，总和矿/双倍能/平方除24上取整晶)。建 己星 名 矿 能 防(0~5，三倍矿余同研)。议 制裁/救援 国或议 科研共享/弃权。"
+            "研 新舰名 攻 防 速 距 探(勿重名，填5个1~5整数，总和矿/双倍能/平方除24上取整晶)。建 己星 名 矿 能 防(各填0~5等级，三倍矿余同研)。议 制裁/救援 国或议 科研共享/弃权。"
             + ("" if federation_rules(s) else "联 国串(≥3方禁全场)。")
         )
     else:
         guide.append(
-            "研 舰名 攻 防 速 距 探(1~5)。建 己星 名 矿 能 防(0~5)。"
+            "研 新舰名 攻 防 速 距 探(勿重名，填5个1~5整数)。建 己星 名 矿 能 防(各填0~5等级)。"
             + ("" if federation_rules(s) else "联 国串。")
             + "议 制裁/救援 国或议 科研共享/弃权。"
         )
@@ -811,7 +863,7 @@ def campaign_guide(s, c, props, target):
     ):
         guide.append("有约十日内两天互换异种(≥8矿/8能/3晶或星舰图)成伙伴。")
     if markets_line(s, c):
-        guide.append("商 国 矿8 晶3=三日晚产后互换，各赚2能。无约互禁入。")
+        guide.append("商 国 矿8 晶3=三日晚产后互换，各赚2能。无约则签约当天即互禁入境，勿同时进攻对方领土。")
     if "tomorrow" in props:
         guide.append(
             "tomorrow只选一项，推=明日补足标准舰后推进，超过外舰上限取消。orders禁止预令。"
@@ -842,7 +894,7 @@ def request(s, c, reason="", *, target=None):
     )
     branches = campaign.affordable_research(n, s)
     if branches:
-        props["research"] = dict(text, enum=["无", *branches])
+        props["research"] = dict(text, enum=["无", *branches], description="今日分支科技只填此处，orders勿重复")
     props["orders"] = dict(
         commands,
         description="每项一令，勿重复政策。空星先造再进。",
@@ -974,6 +1026,8 @@ def request(s, c, reason="", *, target=None):
                 if s.get("ruleset", 1) >= 13 and not operations.decisive(s):
                     safe = strategy.build_limit(n, q, cap)
                     report += f"留两日维护费最多增造{safe}艘，出征另计。"
+    if compact:
+        guide += "\n对局程序提供本国战报。仅调用一次 submit_turn，合并提交今日全部决策。"
     return {
         "phase": "command",
         "messages": [
@@ -1002,6 +1056,7 @@ def request(s, c, reason="", *, target=None):
 
 def canonical(line, c):
     # Only recognize explicit aliases. Never guess a destination, quantity or target.
+    line = re.sub(r"^换 ([A-H]) 我付([矿能晶][0-9]+) 索取([矿能晶][0-9]+)$", r"换 \1 \2 \3", line)
     line = re.sub(rf"^{c}国?\s+", "国名 ", line)
     line = re.sub(r"^明\s*(?:日)?\s*(?=[造研进科调编治待建探])", "明日 ", line)
     line = re.sub(r"^(明日 )?研 (激光|导弹|隐身|航母|护盾|跃迁)$", r"\1科 \2", line)

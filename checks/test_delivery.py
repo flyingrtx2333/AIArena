@@ -181,6 +181,7 @@ class Packed(unittest.TestCase):
     def test_media_and_lazy_imports(self):
         html, hints = self.bundle.prepare("/games/mafia")
         self.assertIn(assets.ROOT / "games/mafia/reactions.json", self.bundle.current.inputs)
+        self.assertIn(assets.ROOT / "games/mafia/rules.json", self.bundle.current.inputs)
         self.assertIn(assets.ROOT / "shared/voice-presets.json", self.bundle.current.inputs)
         self.assertNotIn("sigils.webp", html)
         self.assertIn("actor.frag", hints)

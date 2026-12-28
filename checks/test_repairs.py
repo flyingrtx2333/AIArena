@@ -14,6 +14,7 @@ import connections
 import provider
 import strategy
 import world
+from checks.test_first_contact import introduce
 
 
 class Repairs(unittest.TestCase):
@@ -28,6 +29,7 @@ class Repairs(unittest.TestCase):
         self.actions = {c: {"text": "待"} for c in "ABC"}
 
     def test_repair_and_resume(self):
+        introduce(self.s, "AB")
         self.actions["A"]["text"] = "信 B 留守\n造 1 1 [未知]\n造 1 1\n明日 待"
         ai = Mock()
         fixed = {"A": {"text": "造 1 2"}}
@@ -96,6 +98,7 @@ class Repairs(unittest.TestCase):
         self.assertEqual(ai.batch.call_count, 1)
 
     def test_private_history(self):
+        introduce(self.s, "AB")
         self.talk["A"]["text"] = "换 B 矿1 晶1"
         self.actions["B"]["text"] = "收 A1"
         s, _ = brain.turn(

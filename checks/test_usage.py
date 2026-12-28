@@ -11,6 +11,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class Calls(unittest.TestCase):
+    def test_orbit_metering_and_resume_ignore_historical_partial_decisions(self):
+        code = """
+import archive, threading
+from games import usage_audit
+key="openai|test"
+config={"models":dict.fromkeys("AB", key)}
+mid=archive.create(121,config)
+state=archive.frame(mid,0)["state"]
+with archive.db:
+    for seat,finish,reasoning in (("A","length",30),("B","tool_calls",0)):
+        archive.record(mid, 1, seat, "command", key, dict(text="造 1 1",input=60,output=40,
+                       reasoning_tokens=reasoning, diagnostics={"finish":finish,"attempt":1}))
+assert list(archive.pending_phase(mid, state, config, "command")) == ["B"]
+assert archive.truncated_seats(mid, state, config) == {("command", "A")}
+assert not archive.truncated_seats(mid, state, {"models":{"A":"openai|other"}})
+assert [r["reasoning_tokens"] for r in archive.calls(mid)] == [0,30]
+assert archive.listing()[0]["usage"]["tokens"] == 200
+page=usage_audit.batch({"starorbit":(archive.db,threading.Lock())})
+assert [r[page["fields"].index("reasoning")] for r in page["rows"]] == [0,30]
+"""
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "ORBIT_PROFILES": d + "/empty", "ORBIT_DB": d + "/db"}
+            subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=env, check=True)
+
     def test_calls(self):
         code = """
 import archive,threading

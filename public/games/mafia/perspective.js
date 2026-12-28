@@ -2,7 +2,7 @@
 // Never infer a check from the target's actual role, or use future frame data.
 import { reason } from './highlights.js'
 
-const confidential = new Set(['seer','wolf_chat','whisper','witch'])
+const confidential = new Set(['seer','wolf_chat','whisper','witch','witch_sight'])
 // Display the public performance, not an inference about the player's motive.
 const expressions = {
   agree:'认同',ponder:'沉思',wary:'警觉',hesitate:'迟疑',annoyed:'不耐',relief:'松口气',
@@ -83,8 +83,14 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
       const {voters,note} = ballots.get(key)
       voters.push(name(from) + (row.weight === 1.5 ? ' ×1.5' : ''))
       note.body = voters.join('、')
+    } else if (type === 'witch_sight' && own) {
+      add('刀口',text)
     } else if (type === 'whisper' && pack) {
       add(name(from) + ' · 狼队密议',text)
+    } else if (pack && !from) {
+      add(target ? '狼队决定袭击 ' + name(target) : '狼队决定空刀')
+    } else if (pack && !target) {
+      add((own ? '' : name(from) + ' ') + '选择空刀',reason(row))
     } else if (pack && !own) {
       add(name(from) + (text.startsWith('决定') ? ' 决定袭击 ' : ' 提议袭击 ') + name(target),reason(row))
     } else if (own && moves[type]) {

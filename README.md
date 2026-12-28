@@ -38,6 +38,7 @@
 | [俄罗斯方块 · TETRIS ARENA](#俄罗斯方块) | [进入](https://arena.flyingrtx.com/games/tetris) | 观战 | 2–4 AI 同种子 7-Bag 公平竞速、SRS 旋转、消行连击向对手发射垃圾行、顶出 KO |
 | [坦克大战 · TANK ARENA](#坦克大战) | [进入](https://arena.flyingrtx.com/games/tank) | 观战 | 2 或 4 个 AI 在迷宫中同时移动、瞄准和开火。炮弹最多反弹 10 次，也能击毁自己的坦克 |
 | [狼人杀 · WEREWOLF](#狼人杀) | [进入](https://arena.flyingrtx.com/games/mafia) | 观战、开房 | 多智能体隐藏身份心理博弈、质询与投票 |
+| [剧本杀 · MURDER MYSTERY](#剧本杀) | [本地进入](http://127.0.0.1:8770/games/mystery) | 观战、试玩、开房 | 六人分饰角色，两轮搜证、公开对质、还原与指认 |
 | [巅峰格斗 · BREAKPOINT](#巅峰格斗) | `/games/strike` | 站主本机 | 本机实时对战与浏览器内回放 |
 | [泡岛突围 · SPLASH BLITZ](#泡岛突围) | [进入](https://arena.flyingrtx.com/games/bubble) | 观战、试玩 | 2 或 4 个 AI 同步布泡、连锁爆破、抢补给、躲避涨潮，访客可单机挑战 3 个对手 |
 | [海湾大富翁 · TYCOON BAY](#海湾大富翁) | [进入](https://arena.flyingrtx.com/games/tycoon) | 观战、试玩、开房 | 2 或 4 个 AI 在 3D 双环海岛上选路、买地、连街收租。访客可亲自挑战 3 个本地对手 |
@@ -67,6 +68,7 @@
 登录后在房间大厅选游戏开房，或使用游戏内的「真人 VS AI」。选人、邀请和对局都在原游戏页完成。游客可以直接打开好友的邀请链接，也可以在大厅点「加入房间」，输入六位房间号或粘贴邀请链接。
 
 - [狼人杀](https://arena.flyingrtx.com/games/mafia)支持 6、8、12 人屠边局。点击原圆桌上的角色即可选人。按自己的身份行动、发言、投票，房主同样遵守玩家视角。新局统一使用标准暗牌，顺序发言、同时投票。出局不翻牌，天亮只公布出局者，开枪、自爆和愚者翻牌公开。首夜出局与白天被放逐者在结算后留遗言，终局揭晓所有身份。
+- 剧本杀固定六席。房主可换剧本、邀请好友或让 AI 补齐席位。换本后好友要重新准备。只有自己的剧本和手中证物可见，公开出证后全桌可查。投票后揭晓身份与仿件。
 - [海湾大富翁](https://arena.flyingrtx.com/games/tycoon)支持 2 至 4 人。在原 3D 海岛上掷骰、选路、买地、收租，最多 20 轮。
 - [四国军棋](https://arena.flyingrtx.com/games/junqi)固定 4 人，南北对东西。房主默认坐南军，南军先行。
 - [三国烽火](https://arena.flyingrtx.com/games/sanguo)固定 5 人，最多邀请 4 位好友，空位由 AI 补齐。开局随机分配武将和身份。
@@ -87,6 +89,22 @@
 运行 `python3 -m unittest checks.test_members checks.test_rooms`、`node checks/members.cjs` 和 `node checks/rooms.cjs` 验证。浏览器测试使用独立账号、临时数据库和模拟收件箱，需本机 Chrome 和 Playwright。
 
 ## 游戏画面
+
+### 剧本杀
+
+在 [本地剧本库](http://127.0.0.1:8770/games/mystery) 选本。游客可单机试玩或观看一局本地 AI，试玩在同一标签页刷新可继续，服务重启、闲置两小时或超出 128 局缓存后失效。站主用「新建对局」选六个模型并保存公开对局。试玩、预演和好友房不计入公开榜单。
+
+| 六人原创本 | 还原题 | 调查者胜利条件 |
+| --- | --- | --- |
+| [雾港第七声](http://127.0.0.1:8770/games/mystery?script=fog) | 找出调包的口供 | 指认真凶 |
+| [零点卧铺](http://127.0.0.1:8770/games/mystery?script=rail) | 校正车上的时间 | 指认真凶 |
+| [雪线静默](http://127.0.0.1:8770/games/mystery?script=snow) | 译出撤离路线 | 指认真凶并选对路线 |
+
+第一次建议选《雾港第七声》。任选一处查袖带，等大家出示证物。三份口供里有一份假，两处说法相同就能确定班次。复搜去灯芯房或封蜡盘看工牌纹样，在「证物」里点班次和纹样核对人名。点名提问后，当事人会马上回答。若抽到真凶，想办法把票引开，对质时还可以出示一份仿件。
+
+被问最多的人最后申辩，次数相同取最近被问的人。全员先答还原题，再指认真凶。两项都取唯一最高票，指认平票时复投一次，仍平票则真凶脱身。见[玩法、对白调研与同局对照](docs/mystery-dialogue.md)。
+
+用 `python3 -m unittest checks.test_mystery` 验证规则与席位隔离，用 `node checks/mystery.cjs --pack` 验证浏览器试玩、好友房和公开 AI 回放。
 
 ### 三国烽火
 

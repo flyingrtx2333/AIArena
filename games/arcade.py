@@ -141,12 +141,15 @@ class ArcadeManager:
             "created": row[6],
         }
 
-    def create(self, seed, models, max_turns=None):
+    def new_options(self, body):
+        return {}
+
+    def create(self, seed, models, max_turns=None, **options):
         if max_turns is None:
             max_turns = self.default_turns
         seats = list(models.keys())
-        cfg = {"models": models, "max_turns": max_turns, "seats": seats}
-        state = self.new_state(seed, seats=seats, max_turns=max_turns)
+        cfg = {"models": models, "max_turns": max_turns, "seats": seats, **options}
+        state = self.new_state(seed, seats=seats, max_turns=max_turns, **options)
         now = int(time.time())
         cur = self.db.execute(
             "INSERT INTO matches(seed,config,latest,winner,result,created) VALUES(?,?,0,'','',?)",
@@ -281,7 +284,7 @@ class ArcadeManager:
                         raise ValueError("种子超出范围")
                     requested = int(body.get("max_turns", self.default_turns))
                     max_turns = max(20, min(self.turn_limit, requested))
-                    mid = self.create(seed, raw_models, max_turns=max_turns)
+                    mid = self.create(seed, raw_models, max_turns=max_turns, **self.new_options(body))
                 elif action == "resume":
                     mid = int(body["target"])
                     self.match_info(mid)

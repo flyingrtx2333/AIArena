@@ -144,7 +144,7 @@ struct CouncilBeat {
             || (!text.hasPrefix("决定")
               && sameTurn.contains { $0 > i && log[$0]["type"].text == "wolf_chat" })
           if proposal {
-            add(.proposal, "狼队提议", "提议目标", night: true)
+            add(.proposal, "狼队提议", targets.isEmpty ? "空刀" : "提议目标", night: true)
             // Early matches logged only the proposals. Use the resolved
             // wolf victim or save, never a guess based on proposal order.
             let wolves = sameTurn.filter { log[$0]["type"].text == "wolf_chat" }
@@ -221,7 +221,9 @@ struct CouncilBeat {
           .tally, "竞选结果", sheriff.isEmpty ? "警徽流失" : "当选警长", subject: "",
           to: sheriff.isEmpty ? [] : [sheriff])
       } else if type == "system" {
-        if isNight && text.contains("平安夜") {
+        if isNight && row["dawn"].text == "no_others" {
+          add(.dawn, dawnTitle, "昨夜没有其他玩家出局")
+        } else if isNight && text.contains("平安夜") {
           add(.dawn, dawnTitle, "平安夜")
         } else if phase == "night" && state["phase"].text == "signup" {
           add(.dawn, dawnTitle, "竞选警长")

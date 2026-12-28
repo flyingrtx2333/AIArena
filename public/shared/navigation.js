@@ -69,6 +69,7 @@ export async function openLeaderboard(tab = 'all') {
   leaderboard.hidden = false
   lbSearch.value = ''
   lbSearch.disabled = true
+  leaderboard.querySelector('.lb-mode').hidden = true
   lbBody.setAttribute('aria-busy', 'true')
   lbBody.innerHTML = '<div class="ar-rows" aria-hidden="true">' + '<i></i>'.repeat(10) + '</div>'
   try {
@@ -80,7 +81,7 @@ export async function openLeaderboard(tab = 'all') {
     ])
     if (opening !== request) return
     summary.leaderboard = rows
-    mountLeaderboard(lbBody, lbSearch, rows, tab)
+    mountLeaderboard(lbBody, lbSearch, rows, tab, () => loadSummary('model-value'))
     lbSearch.disabled = false
   } catch {
     if (opening !== request) return

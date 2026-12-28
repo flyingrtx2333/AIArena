@@ -122,7 +122,7 @@ class FieldOrders(unittest.TestCase):
         prompt = cabinet.dispatch(self.s, "A")
         ai = provider.Inference()
         key = self.cfg["models"]["A"]
-        self.assertEqual(ai.request_budget(key, prompt), 160)
+        self.assertEqual(ai.request_budget(key, prompt), 1024)
         with (
             patch("connections.token_for", return_value=""),
             patch(
@@ -133,7 +133,7 @@ class FieldOrders(unittest.TestCase):
                 ),
             ),
         ):
-            answer = provider.remote(key, prompt, 160)
+            answer = provider.remote(key, prompt, ai.request_budget(key, prompt))
         self.assertEqual(answer["input"], 130)
         self.assertEqual(answer["text"].splitlines()[0], prompt["dispatch"][0])
         self.assertEqual(answer["output"], 9)

@@ -7,7 +7,7 @@ import campaign
 import frontier
 import strategy
 from engine import visible
-from world import VICTORY, federation_rules
+from world import VICTORY, can_address, federation_rules
 from world import BASE, active, alliance, alliance_brief, fleet, order_limit, owned, pact, pair
 
 
@@ -724,6 +724,7 @@ def proposals(s, c):
         if (
             d == c
             or not active(s, d)
+            or not can_address(s, c, d)
             or pair(c, d) in s["truces"]
             or (d not in contenders and not frontier.contacted(s, c, d))
         ):

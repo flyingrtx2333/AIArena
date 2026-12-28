@@ -226,3 +226,55 @@ test('OpenRouter handles cache writes, time windows, context boundaries and part
   near(cost.USD,.0301)
   assert.deepEqual([cost.actual,cost.snapshot,cost.priced],[1,1,1])
 })
+
+test('value comparison charges failed attempts, avoids double-counting reasoning, and separates routes', () => {
+  const { valueRows } = require('../public/shared/value-data.js')
+  const entry = { model: terra, game: 'tank', matches: 2, calls: 100, ok: 98, metered: 100, meteredOk: 98,
+    input: 8000, output: 1800, cached: 2000, reasoning: 900 }
+  const rows = [entry, { ...entry, model: 'openrouter|org/test' }, { ...entry, model: 'unrated|gpt-6.1-terra' },
+    { ...entry, model: 'flyingrtx|zhipu:glm-4.7-flash' }, { ...entry, model: hy, metered: 95, meteredOk: 94 }]
+  const data = { rows, asOf: 1798392000,
+    quotes: { 'openrouter|org/test': { at: 1, prices: { in: 1, out: 2, reason: 3, request: .001 } } } }
+  const map = new Map(valueRows(data, 'tank').map(row => [row.model, row]))
+  assert.equal(map.get(terra).tokens, 100)
+  near(map.get(terra).price, (6000 + 2000 * .05 + 1800 * 5) * usdCny / 1e6 * 100 / 98)
+  near(map.get('openrouter|org/test').price, (.1 + (8000+900*5)/1e6) * usdCny * 100 / 98)
+  assert.equal(map.get('unrated|gpt-6.1-terra').price, null)
+  assert.equal(map.get('flyingrtx|zhipu:glm-4.7-flash').reason, 'free')
+  assert.equal(map.get(hy).reason, 'missing')
+  assert.ok(map.get(terra).value > 0)
+  assert.equal(valueRows(data, 'tank', 99).find(r => r.model === terra).reason, 'rate')
+  assert.equal(valueRows(data).find(r => r.model === terra).reason, 'oneGame')
+})
+
+test('value explains single-game participation separately from missing comparisons', () => {
+  const { valueRows } = require('../public/shared/value-data.js')
+  const entry = { model: terra, game: 'tank', matches: 2, calls: 60, ok: 60, metered: 60, meteredOk: 60,
+    input: 6000, output: 600, cached: 0, reasoning: 0 }
+  const rows = [entry, { ...entry, game: 'mafia' }]
+  assert.equal(valueRows({ rows }, 'tank')[0].reason, 'peers')
+  assert.equal(valueRows({ rows })[0].reason, 'peers')
+  rows.push({ ...entry, model: 'openai|gpt-6-luna' })
+  assert.equal(valueRows({ rows }).find(r => r.model === terra).reason, 'oneComparable')
+  assert.ok(valueRows({ rows }, 'tank').every(r => r.value > 0))
+  const sparse = rows.slice(0, 2).map(r => ({ ...r, calls: 25, ok: 25, metered: 25, meteredOk: 25 }))
+  assert.equal(valueRows({ rows: sparse })[0].reason, 'small')
+})
+
+test('value uses same-game baselines, independent of match wins and prompt scale', () => {
+  const { valueRows } = require('../public/shared/value-data.js')
+  const rows = ['tank', 'mafia'].flatMap((game, i) => [terra, 'openai|gpt-6-luna'].map(model => ({
+    game, model, matches: 3, calls: 60, metered: 60, ok: 60, meteredOk: 60,
+    input: 5000 * (i ? 100 : 1), output: 2000 * (i ? 100 : 1), cached: 0, reasoning: 0,
+    wins: model === terra ? 3 : 0,
+  })))
+  const [first, second] = valueRows({ rows })
+  assert.equal(first.model, 'openai|gpt-6-luna')
+  assert.equal(second.model, terra)
+  assert.equal(first.matches, 6)
+  near(first.value, valueRows({ rows }, 'tank')[0].value)
+  const failed = valueRows({ rows: [{ ...rows[0], ok: 0, meteredOk: 0 }] })[0]
+  assert.equal(failed.reason, 'failed')
+  assert.equal(failed.price, null)
+  assert.equal(failed.tokens, null)
+})

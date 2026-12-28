@@ -184,6 +184,17 @@ import XCTest
     XCTAssertTrue(speech.director.beat.focus)
   }
 
+  func testDawnAfterCampaignExplosion() {
+    let table = stage([
+      ["type": "system", "phase": "dawn", "text": "昨夜没有其他玩家出局。", "dawn": "no_others"]
+    ], phase: "dawn", reveal: false)
+    XCTAssertEqual(table.director.beat.kind, .dawn)
+    _ = table.director.advance(seconds: 3)
+    let scene = CouncilScene(table)
+    XCTAssertEqual(scene.result, "昨夜没有其他玩家出局")
+    XCTAssertEqual(CouncilRound.history(scene, table.nodes).first?.headline, scene.result)
+  }
+
   func testDayAndNightTransitions() {
     let opening = stage([], index: 0).director
     XCTAssertTrue(opening.beat.transition)

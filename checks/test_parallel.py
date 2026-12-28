@@ -90,7 +90,10 @@ class Parallel(unittest.TestCase):
             result = self.ai.batch({c: c for c in "ABC"}, dict.fromkeys("ABC", "API"), 72, {})
         local.assert_not_called()
         self.assertEqual(list(result), list("ABC"))
-        self.assertEqual([r.args[1] for r in remote.call_args_list], list("ABBBC"))
+        prompts = [r.args[1] for r in remote.call_args_list]
+        self.assertEqual([p.splitlines()[0] for p in prompts], list("ABBBC"))
+        self.assertEqual(prompts[1], prompts[2])  # Network retry.
+        self.assertIn("格式无效", prompts[3])
         self.assertEqual([list(r.args[0]) for r in self.ai.preflight.call_args_list],
                          [list("ABC"), list("BC"), list("BC")])
         log = self.ai.log.call_args_list

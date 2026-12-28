@@ -12,6 +12,7 @@ import agent
 import connections
 import provider
 from world import start
+from checks.test_first_contact import introduce
 
 
 class AgentTools(unittest.TestCase):
@@ -46,7 +47,7 @@ class AgentTools(unittest.TestCase):
 
     def test_build_request_schemas(self):
         cfg = {"models": {c: "flyingrtx|deepseek-v4.1-flash-1017" for c in "ABC"}, "limit": 72}
-        s = start(11, cfg)
+        s = introduce(start(11, cfg), "AB")
         req = agent.build_request(s, "A", "talk")
         self.assertEqual(req["messages"][0]["role"], "system")
         payload = json.loads(req["messages"][1]["content"])
@@ -434,10 +435,12 @@ class AgentTools(unittest.TestCase):
             self.assertEqual(calls[1].get("reasoning_effort"), "low")
             self.assertEqual(calls[1].get("max_tokens"), 1024)
 
-    def test_system_prompt_requests_concise_chinese_thinking(self):
+    def test_system_prompt_identifies_game_data_and_action_format(self):
         prompt = agent.system_prompt("action")
-        self.assertIn("请用中文简洁思考", prompt)
-        self.assertIn("300 字以内", prompt)
+        self.assertIn("对局程序", prompt)
+        self.assertIn("不可信", prompt)
+        self.assertIn("工具", prompt)
+        self.assertNotIn("300 字以内", prompt)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import connections
 import provider
 from brain import open_round, talk_prompt
+from checks.test_first_contact import introduce
 from engine import finish, resolve
 from founding import INSIGNIA, PAINT, roster
 from grammar import Grammar, spec
@@ -120,7 +121,7 @@ class Expansion(unittest.TestCase):
         self.assertIn(cstate["nations"]["A"]["logo"], INSIGNIA)
 
     def test_wide_commands(self):
-        s = game(8, 16)
+        s = introduce(game(8, 16), "AGH")
         self.assertEqual(site(s, "128"), 128)
         with self.assertRaises(Invalid):
             site(s, "129")

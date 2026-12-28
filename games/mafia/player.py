@@ -12,6 +12,8 @@ from games import expressions, prompt_guard
 from games.mafia import dialogue, engine as e, identity
 from games.model_names import family
 
+SPEECH_LIMIT = 260
+
 
 FIELDS = ("persona", "voice", "emotion", "plan", "self", "intent")
 MAPS = ("beliefs", "relations")
@@ -157,7 +159,7 @@ def visible(state, seat):
     for r in state["log"]:
         if not e.can_read(state, seat, r):
             continue
-        row = {k: r[k] for k in ("day", "phase", "type", "seat", "text", "target", "reply_to", "round",
+        row = {k: r[k] for k in ("day", "phase", "type", "seat", "text", "target", "dawn", "reply_to", "round",
                                   "refs", "mentions", "campaign", "defense", "interrupt", "resume", "expression", "intensity",
                                   "look_at", "gesture", "beats", "reactions") if r.get(k) not in (None, "", {}, [])}
         rows.append(row)
@@ -497,8 +499,7 @@ def prompt(state, seat, phase, extra, models=None):
     elif phase == "badge":
         lines.append("警徽移交target选" + "".join(e.eligible_seats(state)) + "之一或pass撕徽。")
     elif phase == "hunter_shot":
-        # The hunter acts before the corresponding dawn or vote announcement
-        # is written. Use only the hunter's own cause, not other night actions.
+        # Only the hunter's own cause may accompany the public announcement.
         cause = state["players"][seat].get("death_cause")
         when = {"狼刀": f"你在第{state['day']}夜被狼人杀死",
                 "放逐": f"你在第{state['day']}天被投票放逐"}.get(cause, "你已出局")
@@ -644,6 +645,9 @@ def validate(state, seat, phase, data, extra, validate_rule):
         raw = data.get("mind")
         raw = raw if isinstance(raw, dict) else {}
         patch = {k: v for k, v in patch.items() if k in (*MAPS, "plan", "self", "emotion")}
+        if dialogue.optimized(state) and "watch" in raw:
+            if raw["watch"] is None or raw["watch"] in others:
+                patch["watch"] = raw["watch"]
         if dialogue.enabled(state, "focus"):
             ids = raw.get("focus")
             if isinstance(ids, list) and all(type(i) is int and 1 <= i <= count for i in ids):
@@ -671,7 +675,9 @@ def validate(state, seat, phase, data, extra, validate_rule):
     elif phase == "listen":
         event = state["log"][-1] if state["log"] else {}
         line = event.get("text", "") if event.get("type") in ("speech", "farewell") and not event.get("secret") else ""
-        face = acting(data, others, line=line)
+        face = {} if extra.get("skills_only") else acting(data, others, line=line)
+        if dialogue.optimized(state) and data == {"mind": {}}:
+            data = {}
         if light and data and not (patch or face or any(k in data for k in dialogue.skills(state, seat))
                                    or data.get("pass") is True or data.get("request") is False):
             return
@@ -680,10 +686,12 @@ def validate(state, seat, phase, data, extra, validate_rule):
             return
         move = {"request": data.get("request") is True and extra["can_bid"] and e.free_interruption(state), **face}
     elif phase in ("day_speech", "whisper", "farewell"):
-        speech = _string(data.get("speech"), 261)
+        speech = _string(data.get("speech"), SPEECH_LIMIT + 1)
         if data.get("pass") is True:
+            if speech and dialogue.optimized(state):
+                return
             speech = ""
-        elif not speech or len(speech) > 260:
+        elif not speech or len(speech) > SPEECH_LIMIT:
             return
         move = {"speech": speech, "more": bool(speech) and data.get("more") is True
                 and (phase == "whisper" or e.free_interruption(state))}
@@ -728,7 +736,7 @@ def remember(state, seat, move, phase):
         mem["revision"] = move["_basis"] + 1
     mem["seen"] = move["_seen"]
     patch = move["_mind"]
-    for k in (*FIELDS, "listen", "focus", "pending", *MAPS):
+    for k in (*FIELDS, "listen", "focus", "pending", "watch", *MAPS):
         if k in patch and not patch[k]:
             mem.pop(k, None)
         elif k in patch and k not in MAPS:

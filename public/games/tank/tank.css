@@ -133,6 +133,12 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+#btn-matches,
+#btn-usage {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
 .foot-btn svg {
   width: 20px;
   height: 20px;
@@ -586,7 +592,7 @@ body:has(.arena-shell.mini) {
   }
 }
 @media (max-width: 620px) {
-  .mini .game-brand span {
+  .game-brand span {
     display: none;
   }
   .mini #btn-new {
@@ -605,6 +611,9 @@ body:has(.arena-shell.mini) {
   .mini .arena-foot {
     padding-inline: 6px;
     gap: 5px;
+  }
+  .bar-right {
+    gap: 4px;
   }
   .mini .bar-right {
     gap: 1px;

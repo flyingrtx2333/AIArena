@@ -325,3 +325,146 @@ td.lb-tokens { color: var(--lb-muted); font-size: 12px; }
   :lang(en) .lb-matches { width: 57px; }
   :lang(en) .lb-rate { width: 55px; }
 }
+
+/* Two views of the same game rail and model search. */
+.lb-mode:not([hidden]) {
+  display: flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: #ffffff09;
+  gap: 2px;
+  margin-right: auto;
+}
+.lb-mode button {
+  border: 0;
+  background: transparent;
+  color: var(--lb-muted);
+  font: 550 12px/26px var(--font);
+  border-radius: 6px;
+  padding: 0 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.lb-mode [aria-pressed=true] { background: #323239; color: white; }
+.lb-mode button:hover { color: white; }
+.lv-info, #lv-rules { color: var(--lb-muted); font-size: 12px; }
+.lv-info {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 7px 16px;
+}
+.lv-info span { color: #ececf2; margin-right: auto; }
+.lv-info label { display: flex; align-items: center; gap: 7px; }
+.lv-info select {
+  font: inherit;
+  color: #ececf2;
+  padding: 4px 2px 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--lb-line);
+  background: #1b1c21;
+  cursor: pointer;
+}
+#lb-body .lv-info button { color: var(--lb-accent); font-weight: 500; padding-block: 6px; }
+.lv-info button::after {
+  display: inline-block;
+  content: "";
+  margin: 0 2px 3px 8px;
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+}
+.lv-info [aria-expanded=true]::after { transform: rotate(225deg); margin-bottom: 0; }
+#lv-rules { line-height: 1.75; padding: 0 16px 12px; margin: 0; }
+#lb-body .lv-table th button { padding-right: 2px; }
+.lv-table .lv-name { text-align: left; padding-left: 16px; }
+.lv-table .lv-calls { padding-right: 16px; width: 116px; }
+.lv-value { width: 150px; }
+.lv-tokens { width: 104px; }
+.lv-price { width: 108px; }
+.lv-rate { width: 100px; }
+.lv-row { height: 56px; color: #d7d8df; }
+.lv-row:hover { background: #ffffff06; }
+.lv-row small { color: var(--lb-muted); font-size: 11.5px; }
+.lv-name > div, .lv-value div { display: flex; gap: 9px; align-items: center; }
+.lv-name svg { width: 18px; height: 18px; flex: none; }
+.lv-name div div { min-width: 0; }
+.lv-name bdi, .lv-name div small { display: block; overflow: hidden; text-overflow: ellipsis; }
+.lv-name bdi { font-weight: 550; color: #f2f3f6; }
+.lv-name small { margin-top: 2px; }
+.lv-row .lv-value, .lv-row .lv-calls { color: var(--lb-muted); font-size: 12px; }
+.lv-value b { min-width: 43px; color: #74e3c4; font-size: 13px; }
+.lv-value span, .lv-name .lv-mobile span, .lv-rate span {
+  display: block;
+  border-radius: 3px;
+  background: #ffffff12;
+  height: 8px;
+  flex: 1;
+  overflow: hidden;
+}
+.lv-rate strong { font-weight: 550; }
+.lv-rate span { height: 3px; max-width: 66px; margin: 4px 0 0 auto; }
+.lv-row td i { display: block; background: #70cce7; height: 100%; border-radius: inherit; }
+.lv-row .lv-value i, .lv-row .lv-name i { background: #74e3c4; }
+.lv-ranked { background: #63d9c006; }
+.lv-mobile { display: none; }
+@media (max-width: 1020px) {
+  .lv-value { width: 122px; }
+  .lv-rate, .lv-tokens { width: 90px; }
+  .lv-price { width: 96px; }
+  .lv-table .lv-calls { width: 104px; padding-right: 10px; }
+  .lv-table th i { display: none; }
+  .lv-table th[aria-sort] i { display: inline-block; }
+}
+@media (max-width: 760px) {
+  .lv-table .lv-calls, .lv-rate span { display: none; }
+  .lv-table .lv-price { padding-right: 12px; }
+  .lv-rate .lv-mobile { display: block; }
+}
+@media (max-width: 620px) {
+  #lb-modal .ar-modal-head { flex-wrap: wrap; gap: 6px; }
+  #lb-title { margin-right: auto; }
+  .lb-mode:not([hidden]) { margin: 0; }
+  .lb-mode button { padding: 0 10px; }
+  .lb-find { order: 4; width: 100%; }
+  .lv-info { font-size: 11.5px; padding: 6px 10px; gap: 10px; }
+  .lv-table .lv-name { padding-left: 10px; }
+  .lv-table .lv-price { padding-right: 8px; }
+  .lv-value { display: none; }
+  .lv-name .lv-mobile { display: flex; margin-left: 21px; gap: 7px; align-items: center; }
+  .lv-name .lv-mobile span { max-width: 68px; height: 5px; }
+  .lv-ranked .lv-name b { color: #74e3c4; font-weight: 600; }
+  .lv-name > div { gap: 6px; }
+  .lv-name svg { width: 15px; height: 15px; }
+  .lv-name bdi, .lv-name div small { white-space: normal; overflow-wrap: anywhere; }
+  .lv-row td { padding-block: 7px; }
+  .lv-table { font-size: 12px; }
+  .lv-table th { font-size: 11px; white-space: normal; line-height: 1.2; }
+  .lv-table th button { text-align: right; max-width: 100%; }
+  .lv-table .lv-name button { text-align: left; }
+  .lv-rate { width: 78px; }
+  .lv-tokens, .lv-price { width: 74px; }
+  .lv-row small { font-size: 11px; }
+}
+@media (max-width: 410px) {
+  .lv-rate { width: 66px; }
+  .lv-tokens { width: 54px; }
+  .lv-price { width: 66px; }
+  .lv-info { gap: 7px; padding: 5px 7px; }
+  .lv-info label { gap: 3px; }
+  .lv-info select { padding-left: 3px; }
+  .lv-table th button { overflow-wrap: normal; }
+  .lv-table th { word-break: keep-all; }
+  .lv-table .lv-name { padding-left: 7px; }
+  .lv-rate .lv-mobile { font-size: 10px; white-space: normal; }
+}
+
+@media (max-width: 365px) {
+  .lv-name svg { display: none; }
+  .lv-name .lv-mobile { margin-left: 0; }
+  .lv-info label { font-size: 0; }
+  .lv-info select { font-size: 11.5px; }
+  .lv-info span { white-space: nowrap; }
+}

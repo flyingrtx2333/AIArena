@@ -57,6 +57,19 @@ CATALOG = [
         "players": "6 / 8 / 12 人 · 真人 VS AI",
     },
     {
+        "id": "mystery",
+        "title": "剧本杀",
+        "en_title": "MURDER MYSTERY",
+        "genre": "搜证还原 · 圆桌推理",
+        "badge": "NEW",
+        "status": "live",
+        "route": "/games/mystery",
+        "accent": "#edc187",
+        "cover": "/game-previews/mystery.webp",
+        "desc": "六人读本、搜证与对质。在雾港、卧铺和雪线电台找出真凶。",
+        "players": "6 人 · 真人 VS AI",
+    },
+    {
         "id": "strike",
         "title": "巅峰格斗",
         "en_title": "BREAKPOINT",
@@ -218,6 +231,7 @@ def global_leaderboard(
     junqi_matches=None,
     tiandao_matches=None,
     sanguo_matches=None,
+    mystery_matches=None,
 ):
     """Aggregate per-model win/match/token statistics across all live games."""
     labels = labels or {}
@@ -236,6 +250,8 @@ def global_leaderboard(
         game_ids.append("tiandao")
     if sanguo_matches is not None:
         game_ids.append("sanguo")
+    if mystery_matches is not None:
+        game_ids.append("mystery")
 
     def ensure(model_key):
         if model_key not in stats:
@@ -274,6 +290,8 @@ def global_leaderboard(
         sources.append(("tiandao", tiandao_matches, _extract_simple_winners))
     if sanguo_matches is not None:
         sources.append(("sanguo", sanguo_matches, _extract_simple_winners))
+    if mystery_matches is not None:
+        sources.append(("mystery", mystery_matches, _extract_simple_winners))
 
     for game_id, matches, winner_fn in sources:
         for m in matches:

@@ -1,6 +1,7 @@
 """SQLite-backed supervisor and live stream manager for Shadow Council (Werewolf)."""
 
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -96,6 +97,8 @@ class MafiaManager:
         for col in ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens"):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
+        if "diagnostics" not in cols:
+            self.db.execute("ALTER TABLE calls ADD COLUMN diagnostics TEXT")
         self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
         index_usage(self.db)
         self.db.commit()
@@ -403,12 +406,16 @@ class MafiaManager:
             out_tok = usage.get("output") if isinstance(usage, dict) and isinstance(usage.get("output"), int) else None
             rea_tok = usage.get("reasoning") if isinstance(usage, dict) and isinstance(usage.get("reasoning"), int) else None
             ca_tok = usage.get("cached") if isinstance(usage, dict) and isinstance(usage.get("cached"), int) else None
+            # Do not include these operational fields in calls() or frames.
+            # In particular, the action phase can identify a private skill.
+            details = {k: rec[k] for k in ("phase", "protocol", "limit", "effort", "action_id",
+                                           "backup", "optional", "elapsed_ms", "failure_kind", "issue") if k in rec}
             cursor = self.db.execute(
                 """
                 INSERT INTO calls(
                     match_id,turn,seat,model,thought,response,failed,seconds,created,
-                    input_tokens,output_tokens,reasoning_tokens,cached_tokens
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    input_tokens,output_tokens,reasoning_tokens,cached_tokens,diagnostics
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     mid,
@@ -424,6 +431,7 @@ class MafiaManager:
                     out_tok,
                     rea_tok,
                     ca_tok,
+                    json.dumps(details, separators=(",", ":")) if details else None,
                 ),
             )
             router_pricing.save(self.db, cursor.lastrowid, rec.get("model"), usage)
@@ -517,6 +525,7 @@ class MafiaManager:
         return None
 
     def _loop(self):
+        read_errors = 0
         while True:
             with self.lock:
                 if not self.status["running"]:
@@ -538,8 +547,20 @@ class MafiaManager:
                     cfg = m["config"]
                     cast_models = cfg.get("cast_models", cfg["models"])
                     render = speaker_text(cast_models)
-                except (sqlite3.Error, ValueError, KeyError, TypeError):
+                    read_errors = 0
+                except (sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+                    # A transient read must not discard a ticket or stop the
+                    # table. Re-enter through running/active_id after waiting.
+                    read_errors += 1
+                    error = getattr(exc, "sqlite_errorname", type(exc).__name__)
+                    if read_errors in (1, 4):
+                        logging.getLogger(__name__).warning("Council snapshot read failed (%s, line %d)",
+                                                            error, exc.__traceback__.tb_lineno)
+                    if read_errors <= 3 or error.startswith(("SQLITE_BUSY", "SQLITE_LOCKED")):
+                        self.lock.wait(timeout=min(2, .15 * 2 ** min(read_errors - 1, 4)))
+                        continue
                     self.status.update(running=False, busy=False, error="读取存档失败，已暂停，请重试或切换对局")
+                    read_errors = 0
                     continue
                 self.status.update(busy=True, streams={}, live_speeches=[], acting=[])
 

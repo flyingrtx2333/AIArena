@@ -12,6 +12,7 @@ import counterplay
 import frontier
 import strategy
 from engine import resolve
+from checks.test_first_contact import introduce
 from world import emit, fleet, observe, start
 
 
@@ -51,7 +52,7 @@ class Planning(unittest.TestCase):
         self.assertEqual(list(old["nations"]["A"]["tech"]), ["标准"])
 
     def test_new_design_in_battle_and_trade(self):
-        s = self.s
+        s = introduce(self.s, "BC")
         for i, c in [(5, "A"), (24, "D")]:
             s["stars"][i].update(owner=c, linked=True)
         observe(s)
@@ -128,6 +129,7 @@ class Planning(unittest.TestCase):
         self.assertEqual(cabinet.ship_limit(self.s, "A", launch=True), 1)
 
     def test_preorders_uninterrupted_by_remote_war(self):
+        introduce(self.s, "BC")
         answer = agent.tool_calls_to_dsl(
             [
                 {

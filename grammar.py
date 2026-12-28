@@ -9,7 +9,7 @@ from itertools import combinations
 
 import campaign
 from orders import Invalid, issue
-from world import order_limit
+from world import diplomatic_peers, order_limit
 
 
 @lru_cache(maxsize=1)
@@ -45,7 +45,7 @@ def spec(s, c, phase, offers=None):
         "land": [x["id"] for x in s["stars"] if x["owner"] == c],
         "links": [x["links"] for x in s["stars"]],
         "units": [f for f in s["ships"] if f["of"] == c],
-        "parties": [d for d, v in s["nations"].items() if d != c and not v["dead"]],
+        "parties": diplomatic_peers(s, c),
         "wars": [k.replace(c, "") for k in s["wars"] if c in k],
         "allies": [k.replace(c, "") for k in s["allies"] if c in k],
         "bank": n["bank"],
@@ -300,7 +300,7 @@ class Grammar:
             elif not any(l.startswith("计划") for l in prev):
                 ops = ["计划"]
             else:
-                ops = ["信", "换", "盟", "和", "待"]
+                ops = ["信", "换", "盟", "和", "待"] if self.roster else ["信", "待"]
                 if d.get("modern") and self.roster:
                     ops.extend(["互", "通", "密"])
         else:
@@ -447,6 +447,8 @@ def lan_talk(data):
             + mark_rule
             + r' "\n" '
         )
+    if not data["parties"]:
+        return 'root ::= ' + first + r'"计划 " [^\n\r]{1,90} ("\n信 全 " [^\n\r]{1,100}){0,8}' + "\n"
     return (
         "\n".join(
             [
@@ -523,7 +525,9 @@ def lan_orders(data, quality):
         if quality:
             root += rf' (("\n明日 " future){{1,{limit}}} ("\n后日 " future){{0,{limit}}} ("\n重议 " condition)?)?'
     command = r'order | ("战 " | "盟 " | "和 " | "解 " | "互 " | "通 " | "密 ") party | "信 " (party | "全") " " [^\n\r]{1,90}'
-    if data.get("frontier"):
+    if not data["parties"]:
+        command = r'order | "信 全 " [^\n\r]{1,90}'
+    elif data.get("frontier"):
         command += ' | "战 " party " " star'
     if len(data["parties"]) >= 3:
         command += ' | "联 " party party+'
@@ -538,7 +542,7 @@ def lan_orders(data, quality):
                 "star ::= " + stars,
                 "land ::= " + land,
                 "tech ::= " + tech,
-                "party ::= " + party,
+                *(["party ::= " + party] if data["parties"] else []),
                 r"name ::= [一-龥]{1,8}",
                 r'condition ::= [矿能晶] [<>] [0-9]{1,5} | "敌到 " star',
                 # Future fleets can have moved and new systems may be controlled.

@@ -10,7 +10,7 @@ import campaign
 import frontier
 import strategy
 from engine import resolve
-from world import start
+from world import record_contacts, start
 
 
 class Commerce(unittest.TestCase):
@@ -26,6 +26,7 @@ class Commerce(unittest.TestCase):
             self.s["nations"]["A"]["known"][i] = deepcopy(
                 self.s["nations"][d]["known"][i]
             )
+        record_contacts(self.s, "A", self.s["nations"]["A"])
         self.offers = {"A1": ["A", "B", "商矿8", "商晶3"]}
         self.accept = {"B": ["收 A1"]}
 

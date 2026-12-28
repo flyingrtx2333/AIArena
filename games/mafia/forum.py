@@ -1,5 +1,5 @@
 """Turn-taking for model tables. Selection depends on seats and bids only."""
-from games.mafia import ai, engine as e, identity, player
+from games.mafia import ai, dialogue, engine as e, identity, player
 
 
 def enable(state, models, members=None):
@@ -95,6 +95,18 @@ def pending(state, answers):
             if (event["type"] == "speech" and s == event["seat"]) or s in answers:
                 continue
             direct = identity.addressed(event, s) or s == event.get("look_at")
+            skills_only = False
+            if dialogue.optimized(state) and not e.free_interruption(state):
+                # Everyone gets the verbatim unread events at their next
+                # decision. Only a live mention or the player's own attention
+                # needs a separate request now. Never advance seen here.
+                watch = brain["minds"].get(s, {}).get("watch")
+                if event["type"] not in ("speech", "farewell") or not (direct or watch and watch == event["seat"]):
+                    if not dialogue.skills(state, s):
+                        continue
+                    # A hidden skill alone must not make a seat visibly react
+                    # where a player without that skill had no such chance.
+                    skills_only = True
             listen = brain["minds"].get(s, {}).get("listen", "all")
             if (e.free_interruption(state) and event["type"] == "speech" and s not in brain.get("due", {})
                     and not _called(brain, event, s)
@@ -103,7 +115,10 @@ def pending(state, answers):
             can_bid = _can_bid(state, brain, event, f, s)
             if s in brain.get("humans", []) and (not can_bid or s in state.get("_hands", ())):
                 continue
-            tasks[s] = (s, "listen", {"can_bid": can_bid})
+            extra = {"can_bid": can_bid}
+            if skills_only:
+                extra["skills_only"] = True
+            tasks[s] = (s, "listen", extra)
         return tasks
     if state["phase"] == "day_speech":
         seat, kind = next_speaker(state)

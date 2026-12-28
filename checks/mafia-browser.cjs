@@ -288,6 +288,31 @@ async function checkRoom(p, origin) {
   recovery = undefined
   state.turn++
   await p.waitForSelector('#room-recovery',{state:'detached'})
+
+  // A sealed knife can be visible even when there is nothing to click.
+  state.dark = true
+  players.A = {alive:true,role:'witch',role_name:'女巫',team:'good'}
+  state.potions = {heal:true,poison:false}
+  state.log.push({turn:++state.turn,day:state.day,phase:'night',type:'witch_sight',seat:'A',
+    secret:true,target:'A',text:'今晚你被刀，你不能自救'})
+  await p.waitForSelector('#room-actions .waiting:text("不能自救")')
+  assert.equal(await p.locator('#move').count(),0)
+  assert.equal(await p.locator('.entry.witch_sight.secret').count(),1)
+
+  // Refresh on a sealed dawn. The names remain readable above the choices.
+  delete state.potions
+  state.phase = 'dawn'
+  players.A = {alive:false,role:'hunter',role_name:'猎人',team:'good',cause:'夜间出局'}
+  players.B = {alive:false,cause:'夜间出局'}
+  const hint = '第 1 天黎明：昨晚 ' + desk.seats.A.name + '、' + desk.seats.B.name + ' 倒下了。'
+  state.log = [{turn:++state.turn,day:1,phase:'dawn',type:'death',target:'A,B',text:hint}]
+  prompt = {ticket:'shot',title:'你已出局，是否开枪？',hint,choices:{D:'四号',E:'五号',F:'六号',pass:'不开枪'}}
+  await p.reload()
+  await p.waitForSelector('#move small')
+  assert.equal(await p.innerText('#move small'),hint)
+  assert.equal(await p.locator('.entry.death').count(),1)
+  assert.equal(await p.locator('[data-night-wait],#move input[value=A],#move input[value=B]').count(),0)
+  assert.ok(await p.locator('#room-actions').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
 }
 
 async function checkCompactLog(p) {
@@ -463,6 +488,9 @@ async function run() {
     await p.click('#rules')
     assert.match(await p.innerText('#thought-body'),/神职或村民任一方全出局/)
     assert.match(await p.innerText('#thought-body'),/不能自救/)
+    assert.match(await p.innerText('#thought-body'),/解药用完后看不到刀口/)
+    assert.match(await p.innerText('#thought-body'),/平安夜可能是空刀/)
+    assert.doesNotMatch(await p.innerText('#thought-body'),/上警|愚者/)
     await p.keyboard.press('Escape')
     await p.click('#btn-new')
     assert.equal(await p.locator('[data-rule],[data-interruption]').count(), 0)

@@ -1,5 +1,5 @@
 import { estimate, charge, costLabel, costNote, usdCny, reviewed } from './shared/pricing.js'
-import { territoryTarget, countryTitle } from './director.js'
+import { territoryTarget, finalOutcome } from './director.js'
 
 function diagnostic(r, info) {
   const d = r.diagnostics
@@ -229,14 +229,12 @@ function victoryReason(s, winners) {
 }
 
 // Use the final frame's rules and the recorded owners, never a spectator's last scouting report.
-export function settlement({ frames, stats, color, crest, empireName, modelName, stardate, esc }) {
+export function settlement({ frames, stats, color, crest, empireName, modelName, stardate, esc, english }) {
   const s = frames.at(-1).state
   if (!s.result) return ''
   const winners = [...s.result.winners]
   const name = (c) => esc(empireName(c))
-  const title = s.ruleset >= 17 && winners.length > 1
-    ? esc(countryTitle(s.result.winners, empireName))
-    : winners.map(name).join(' × ') || (s.ruleset >= 17 ? '未决出胜负' : '平局')
+  const title = esc(finalOutcome(s, empireName, english).title)
   const territory = ['联合称霸', '独立称霸'].includes(s.result.reason)
   const totalHeld = s.stars.filter((x) => winners.includes(x.owner)).length
   const target = territoryTarget(s, winners)
@@ -269,7 +267,7 @@ export function settlement({ frames, stats, color, crest, empireName, modelName,
       <time>${stardate(e.day).slice(5)}</time><span>${esc(s.stars[e.at].name)}</span>
       <small>损失 ${e.loss} 艘</small><b>▶</b></button>`).join('')
   return `<div class="settlement">
-    <div class="score-outcome">${territory ? `<b>${totalHeld} <span>/ ${s.stars.length} 星系</span></b>` : ''}<small>${esc(s.result.reason)}</small>
+    <div class="score-outcome">${territory ? `<b>${totalHeld} <span>/ ${s.stars.length} 星系</span></b>` : ''}<small>${esc(s.result.reason === '平局' ? '终局' : s.result.reason)}</small>
       <strong>${title}</strong><p>${esc(victoryReason(s, winners))}</p></div>
     ${daily ? `<h3>达标记录<small>门槛 ${target} 星系</small></h3>${daily}` : ''}
     <h3 class="score-columns">各国贡献<small>星系</small><small>净增</small><small>损舰</small></h3>

@@ -75,8 +75,8 @@ export function replaySteps(steps, after) {
     if (step.kind === 'dusk') extra.splice(0).forEach(card)
     if (step.kind === 'wolf' && step.rows.length) {
       for (const row of step.rows) {
-        const proposal = step.rows.length>1 && !row.text.startsWith('决定')
-        single(row,{...step,ms:proposal ? 1580 : step.ms,sources:[row.seat],targets:[row.target],proposal})
+        const proposal = !!row.seat && step.rows.length>1 && !row.text.startsWith('决定')
+        single(row,{...step,ms:proposal ? 1580 : step.ms,sources:row.seat ? [row.seat] : [],targets:row.target ? [row.target] : [],proposal})
       }
     } else if (step.kind === 'vote') {
       const ballots = step.rows.filter(r=>['vote','election_vote'].includes(r.type))

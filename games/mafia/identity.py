@@ -85,6 +85,15 @@ def index(table):
     return _index(tuple(table["names"].items()), tuple(table["aliases"].items()))
 
 
+def mentioned_aliases(table, text):
+    """Use the same longest-match rules as annotate, including numbered seats."""
+    lookup, pattern = index(table)
+    exact = {fold(name) for name in table["names"].values()}
+    return {m[0]: lookup[m[0]] for m in pattern.finditer(fold(text))
+            if m[0] not in exact and m[0].upper() not in table["names"]
+            and not prompt_guard.suspicious(m[0], nickname=True)}
+
+
 def resolve(table, value):
     if not isinstance(value, str):
         return ""
@@ -174,6 +183,8 @@ def normalize(table, data):
             beats.append(beat)
     if isinstance(data.get("mind"), dict):
         mind = result["mind"] = dict(data["mind"])
+        if isinstance(mind.get("watch"), str):
+            mind["watch"] = resolve(table, mind["watch"])
         for field in ("beliefs", "relations"):
             if isinstance(mind.get(field), dict):
                 mind[field] = {s: v for k, v in mind[field].items() if (s := resolve(table, k))}
@@ -183,5 +194,13 @@ def normalize(table, data):
 def display_log(rows, names, humans):
     """A human's own words stay verbatim on the table and in the replay."""
     expand = model_names.seat_text(names)
-    return [dict(r) if r.get("seat") in humans and r["type"] in ("speech", "whisper", "farewell")
-            else dict(r, text=expand(r["text"])) for r in rows]
+    def render(row):
+        text = row["text"]
+        if row.get("seat") in humans:
+            if row["type"] in ("speech", "whisper", "farewell"):
+                return text
+            if row["type"] == "wolf_chat":
+                decision, sep, note = text.partition("：")
+                return expand(decision) + sep + note
+        return expand(text)
+    return [dict(r, text=render(r)) for r in rows]

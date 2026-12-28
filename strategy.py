@@ -313,7 +313,10 @@ def rehearsal(s, c, orders):
     if frontier.enabled(s):
         trial["turn"] += 1
         # Only model the player's own unilateral diplomacy. Never inspect a rival's orders.
-        declarations = [x for x in orders if x.split()[0] in ("战", "解")]
+        unilateral = {"战", "解"}
+        if s.get("ruleset", 1) >= 20:
+            unilateral.update(TREATIES)
+        declarations = [x for x in orders if x.split()[0] in unilateral]
         diplomacy(trial, {c: declarations}, {})
     return trial
 

@@ -35,14 +35,7 @@ def _night(state, answers):
     actions = dict(answers)
     if wolves and wolves[-1] in answers and not state.get("pack_vote"):
         actions[wolves[-1]] = dict(answers[wolves[-1]], final=True)
-    target = e.choose_wolf_target(state, actions)
-    witch = next(iter(e.alive_seats(state, role="witch")), "")
-    potion = answers.get(witch, {})
-    return actions, {
-        "wolf_target": target,
-        "saved": target if potion.get("action") == "save" else None,
-        "poisoned": potion.get("target") if potion.get("action") == "poison" else None,
-    }
+    return actions
 
 
 def _shot(state, answers):
@@ -63,14 +56,13 @@ def _shot(state, answers):
             and state["day"] == 1
         ):
             return None
-        dawn = state.get("pending_dawn") or _night(state, answers)[1]
-        target = dawn["wolf_target"]
-        if (
-            target
-            and target not in (dawn["saved"], dawn["poisoned"])
-            and state["players"][target]["role"] == "hunter"
-        ):
-            return target, ai._hunter_view(state, target, poisoned=dawn["poisoned"])
+        actions = _night(state, answers) if state["phase"] == "night" else {}
+        target = (state["pending_dawn"]["wolf_target"] if state["phase"] == "dawn"
+                  else e.choose_wolf_target(state, actions))
+        if target and state["players"][target]["role"] == "hunter":
+            view = ai._hunter_view(state, target, actions=actions)
+            if target in view["last_night"]["killed"] and view["players"][target]["death_cause"] == "狼刀":
+                return target, view
     return None
 
 
@@ -102,12 +94,12 @@ def pending(state, answers):
                 extra["proposals"] = {s: answers[s] for s in wolves[:-1] if answers[s].get("target")}
             tasks[wolves[-1]] = (wolves[-1], phase, extra)
         if not tasks:
-            target = _night(state, answers)[1]["wolf_target"]
+            target = e.choose_wolf_target(state, _night(state, answers))
             for seat in e.alive_seats(state, role="witch"):
                 if seat not in answers and (
                     state["witch_potions"]["poison"] or e.can_heal(state, seat, target)
                 ):
-                    tasks[seat] = (seat, phase, {"wolf_target": target})
+                    tasks[seat] = (seat, phase, {"wolf_target": target if state["witch_potions"]["heal"] else None})
         for seat in e.alive_seats(state, role="seer"):
             if seat not in answers and e.seer_targets(state, seat):
                 tasks[seat] = (seat, phase, {})
@@ -213,7 +205,7 @@ def prompt(state, task):
         )
         return {
             "title": "你已出局，是否开枪？",
-            "hint": votes,
+            "hint": votes or next((r["text"] for r in rows if r["type"] == "death"), ""),
             "choices": options(e.alive_seats(extra["view"])) | {"pass": "不开枪"},
         }
     if role == "seer":
@@ -254,8 +246,10 @@ def prompt(state, task):
         choices["save"] = "双药自救" if target == seat else f"救 {target} 号"
     if pot["poison"]:
         choices.update({s: "毒 " + s + " 号" for s in alive if s != seat})
+    sight = e.witch_sight(state, seat, target)
+    title = f"今晚 {target} 号被刀" if pot["heal"] and target else "今晚是否用毒？"
     return {
-        "title": f"今晚 {target} 号被刀" if pot["heal"] and target else "今晚是否用毒？",
+        "title": sight["text"] if sight else title,
         "choices": choices,
         **({"saveTarget": target} if "save" in choices else {}),
     }
@@ -329,7 +323,7 @@ def display_seconds(state):
 
 
 def collect(tasks, models, decide, acting=None, *, delays=None, current=None, cancelled=None,
-            window=None, observers=()):
+            window=None, observers=(), defer_short=False):
     """One bounded wave. Only the ticket owner can accept a completed answer."""
     started = time.monotonic()
     if window is not None:
@@ -345,6 +339,8 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
     for k, (_, kind, _) in tasks.items():
         short = kind == "listen" and (window is None or k in observers)
         deadlines[k] = started + delays.get(k, 0) + (LISTEN_SECONDS if short else ACTION_SECONDS)
+        if defer_short and k in observers and window is not None:
+            deadlines[k] = min(deadlines[k], started + window)
 
     def ask(slot):
         task = tasks[slot]
@@ -365,6 +361,12 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
     pending = {}
     try:
         for slot, task in tasks.items():
+            if (defer_short and window is not None and slot in observers
+                    and delays.get(slot, 0) > 0 and window - delays[slot] < 2.4):
+                # The shared gateway has no useful slot before this display
+                # expires. Leave the cursor alone and don't charge a request.
+                yield slot, {"_unread": True}, None
+                continue
             if acting:
                 acting(task[0], "")
             pending[pool.submit(ask, slot)] = slot
@@ -428,6 +430,7 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
 
 def batch(state, tasks, models, available, decide, *, current, acting=None, cancelled=None):
     """Share the same routing, private snapshot and retry policy in both modes."""
+    started = time.time()
     routes, delays = recovery.plan(state, tasks, models, available)
     snapshot = copy.deepcopy(state)
     if "_cast" not in snapshot:
@@ -444,15 +447,31 @@ def batch(state, tasks, models, available, decide, *, current, acting=None, canc
     if listening:
         event = state["log"][-1]
         tasks = dict(sorted(tasks.items(), key=lambda pair: not identity.addressed(event, pair[1][0])))
-    yield from collect(tasks, routes, request, None if listening else acting, delays=delays,
-                       current=current, cancelled=cancelled, observers=observers,
-                       window=display_seconds(state) if listening else None)
+    modern = dialogue.optimized(state)
+    wave = collect(tasks, routes, request, None if listening else acting, delays=delays,
+                   current=current, cancelled=cancelled, observers=observers, defer_short=modern,
+                   window=display_seconds(state) if listening else None)
+    for slot, move, row in wave:
+        if modern and row:
+            task = tasks[slot]
+            seat = task[0]
+            prior = recovery.record(state, slot, task, models[seat])
+            origin = prior.get("started", started)
+            action_id = prior.get("action_id") or secrets.token_hex(8)
+            row["started"] = origin
+            row["elapsed_ms"] = max(0, round((time.time() - origin) * 1000))
+            for attempt in (*row.get("attempts", ()), row):
+                attempt.update(action_id=action_id, optional=slot in observers,
+                               backup=routes[seat] != models[seat])
+        yield slot, move, row
 
 
 def accept(state, answers, slot, task, original, move, row):
     """Checkpoint a valid move, or schedule recovery without consuming a turn."""
     seat, kind, extra = task
     brain = state.get("_agency")
+    if dialogue.optimized(state):
+        recovery.observe_usage(state, seat, row)
     if optional(state, task) and (move is None or move.get("_unread")):
         if row:
             row["failed"] = row.get("failed", "旁听未完成").split("，")[0] + "，保留未读"
@@ -533,14 +552,18 @@ def resolve(state, answers, *, events_out=None):
         if events_out is not None:
             events_out.extend(events)
         return state
+    # A legal lineup has at most one hunter. The shot ticket has already
+    # been validated against the announced board, so don't replay the
+    # entire settlement twice just to recover the author's seat.
+    hunter = next(iter(e.alive_seats(state, role="hunter")), None) if "shot" in answers else None
     if active:
         if forum.handle(state, answers):
             return state
         for slot, move in answers.items():
             if slot not in ("shot", "badge"):
                 player.remember(state, slot, move, state["phase"])
-        if "shot" in answers:
-            player.remember(state, _shot(state, answers)[0], answers["shot"], "hunter_shot")
+        if hunter:
+            player.remember(state, hunter, answers["shot"], "hunter_shot")
         if "badge" in answers:
             player.remember(state, state["lost"], answers["badge"], "badge")
     if state.get("lost"):
@@ -570,9 +593,8 @@ def resolve(state, answers, *, events_out=None):
         e._append_log(state, "system", "警长选择" + ("顺时针" if direction == "cw" else "逆时针") + "发言。")
         return state
     if phase in ("night", "dawn"):
-        actions = _night(state, answers)[0] if phase == "night" else {}
-        if "shot" in answers:
-            hunter = _shot(state, answers)[0]
+        actions = _night(state, answers) if phase == "night" else {}
+        if hunter:
             actions[hunter] = {
                 "hunter_target": answers["shot"]["target"],
                 "hunter_note": answers["shot"].get("note"),
@@ -614,6 +636,21 @@ def resolve(state, answers, *, events_out=None):
             if event["type"] == "badge_lost":
                 nxt["lost"] = event["seat"]
     return nxt
+
+
+def live_view(state, seat, tasks, answers):
+    """Project sealed dawn to everyone. Only the shooter receives a choice."""
+    if state.get("dark") and state["phase"] in ("night", "dawn") and "shot" in tasks:
+        return view(tasks["shot"][2]["view"], seat)
+    result = view(state, seat)
+    # The seer can still be choosing. Show an already sealed knife to the
+    # witch without a dummy pass, a provider request or an acknowledgement.
+    if (state["phase"] == "night" and state.get("pack_vote") and seat not in tasks
+            and state["players"][seat]["role"] == "witch"
+            and all(w in answers and "target" in answers[w] for w in ai.wolf_order(state))):
+        if sight := e.witch_sight(state, seat, e.choose_wolf_target(state, answers)):
+            result["log"].append(dict(sight, turn=state["turn"] + 1))
+    return result
 
 
 def view(state, seat, *, replay=False):

@@ -53,79 +53,68 @@ def _cached_tokens(usage):
     return None
 
 
+INCOMPLETE = {"length", "max_tokens", "content_filter"}
+TRUNCATED = "上次回复被截断，未执行。"
+
+
+def _reasoning_tokens(usage):
+    details = usage.get("completion_tokens_details") or {}
+    for value in (details.get("reasoning_tokens"), usage.get("reasoning_tokens")):
+        if type(value) is int and value >= 0:
+            return value
+    return None
+
+
+def _messages(prompt):
+    messages = list(prompt.get("messages") or [])
+    if prompt.get("dispatch"):
+        messages.insert(0, {"role": "system", "content": agent.DISPATCH_SYSTEM})
+    return messages
+
+
 def remote(key, prompt, limit, preference=None, publish=None):
     if "|" in key:
         platform, model = key.split("|", 1)
         start = time.monotonic()
         token = connections.token_for(platform, "")
-        is_struct = isinstance(prompt, dict)
-        if is_struct and prompt.get("dispatch"):
-            text, usage = connections.chat(
-                platform,
-                token,
-                model,
-                prompt["messages"][0]["content"],
-                limit,
-                preference,
-                publish,
-            )
-            orders = (
-                agent.select_plan(prompt, text)
-                if prompt.get("plans")
-                else agent.dispatch_orders(prompt["dispatch"], text)
-            )
-            if not orders:
-                raise connections.EmptyReply(
-                    {"finish_reason": usage.get("_finish")}, usage, limit
-                )
-            return {
-                "text": orders,
-                "finish": usage.get("_finish"),
-                "input": usage.get("prompt_tokens"),
-                "output": usage.get("completion_tokens"),
-                "cached": _cached_tokens(usage),
-                **metering(usage),
-                "seconds": round(time.monotonic() - start, 2),
-            }
-        if not is_struct:
-            text, usage = connections.chat(
-                platform, token, model, prompt, limit, preference, publish
-            )
-            return {
-                "text": text,
-                "finish": usage.get("_finish"),
-                "thought": usage.get("_thought", ""),
-                "input": usage.get("prompt_tokens"),
-                "output": usage.get("completion_tokens"),
-                "cached": _cached_tokens(usage),
-                **metering(usage),
-                "seconds": round(time.monotonic() - start, 2),
-            }
-
-        messages = list(prompt.get("messages") or [])
-        base_tools = list(prompt.get("tools") or [])
-        query_fn = prompt.get("query")
-        total_in, total_out, total_cached = 0, 0, 0
-        has_in = has_out = has_cached = False
+        packet = prompt if isinstance(prompt, dict) else {}
+        messages = _messages(packet)
+        base_tools = packet.get("tools")
+        query_fn = packet.get("query")
         thought_parts = []
         requests = []
 
         def remember(usage):
-            if platform != "openrouter":
-                return
             requests.append({
                 "input": usage.get("prompt_tokens"), "output": usage.get("completion_tokens"),
                 "cached": _cached_tokens(usage),
-                "reasoning": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+                "reasoning": _reasoning_tokens(usage),
                 **metering(usage),
             })
 
+        def total(field):
+            values = [r[field] for r in requests if type(r[field]) is int]
+            # A missing counter is unknown, never a zero-reasoning completion.
+            if not values or (field == "reasoning" and len(values) != len(requests)):
+                return None
+            return sum(values)
+
         def receipts():
-            if len(requests) > 1:
+            if platform == "openrouter" and len(requests) > 1:
                 return {"billing": {"parts": requests}}
-            if requests and "billing" in requests[0]:
+            if len(requests) == 1 and "billing" in requests[0]:
                 return {"billing": requests[0]["billing"]}
             return {}
+
+        def usage_totals():
+            return {
+                "prompt_tokens": total("input"),
+                "completion_tokens": total("output"),
+                "prompt_cache_hit_tokens": total("cached"),
+                "reasoning_tokens": total("reasoning"),
+                "_thought": "\n\n".join(thought_parts),
+                "_finish": last_finish,
+            }
 
         last_finish = "stop"
         text, tool_calls = "", None
@@ -144,30 +133,34 @@ def remote(key, prompt, limit, preference=None, publish=None):
             )
             # Keep tools list identical across every round so provider prefix caches stay warm.
             try:
-                text, usage = connections.chat(
-                    platform, token, model, "", limit, preference, step_publish,
-                    messages=messages, tools=base_tools or None,
-                )
+                if packet:
+                    text, usage = connections.chat(
+                        platform, token, model, "", limit, preference, step_publish,
+                        messages=messages, tools=base_tools,
+                    )
+                else:
+                    text, usage = connections.chat(
+                        platform, token, model, prompt, limit, preference, step_publish
+                    )
+                if usage.get("_finish") in INCOMPLETE:
+                    # Even syntactically valid tools/lines may be just a prefix.
+                    raise connections.EmptyReply({"finish_reason": usage["_finish"]}, usage, limit)
             except Exception as exc:
                 if requests:
-                    remember(getattr(exc, "usage", None) or {})
+                    # Charge completed query rounds even if the final request failed.
+                    failed_usage = getattr(exc, "usage", None) or {}
+                    remember(failed_usage)
+                    last_finish = failed_usage.get("_finish", "unknown")
+                    if failed_usage.get("_thought"):
+                        thought_parts.append(failed_usage["_thought"])
+                    exc.usage = usage_totals()
                     exc.receipts = receipts()
                 raise
             remember(usage)
-            if type(usage.get("prompt_tokens")) is int:
-                total_in += usage["prompt_tokens"]
-                has_in = True
-            if type(usage.get("completion_tokens")) is int:
-                total_out += usage["completion_tokens"]
-                has_out = True
-            c_tok = _cached_tokens(usage)
-            if c_tok is not None:
-                total_cached += c_tok
-                has_cached = True
             if usage.get("_thought"):
                 thought_parts.append(usage["_thought"])
             last_finish = usage.get("_finish") or last_finish
-            tool_calls = usage.pop("_tool_calls", None)
+            tool_calls = usage.get("_tool_calls")
 
             if (
                 query_fn
@@ -211,18 +204,18 @@ def remote(key, prompt, limit, preference=None, publish=None):
                 continue
             break
 
-        text = agent.tool_calls_to_dsl(
-            tool_calls, text, prompt.get("phase", "action")
-        )
+        if packet.get("offer_ids"):
+            text = brain.confirmed_offers(text, packet["offer_ids"])
+        elif packet.get("dispatch"):
+            text = (
+                agent.select_plan(packet, text)
+                if packet.get("plans")
+                else agent.dispatch_orders(packet["dispatch"], text)
+            )
+        elif packet:
+            text = agent.tool_calls_to_dsl(tool_calls, text, packet.get("phase", "action"))
         if not text.strip():
-            err_usage = {
-                "_thought": "\n\n".join(thought_parts),
-                "prompt_tokens": total_in if has_in else None,
-                "completion_tokens": total_out if has_out else None,
-            }
-            if has_cached:
-                err_usage["prompt_tokens_details"] = {"cached_tokens": total_cached}
-            error = connections.EmptyReply({"finish_reason": last_finish}, err_usage, limit)
+            error = connections.PlatformError("response", "未收到可识别的决策", usage=usage_totals())
             error.receipts = receipts()
             raise error
         return {
@@ -230,9 +223,10 @@ def remote(key, prompt, limit, preference=None, publish=None):
             "text": text,
             "finish": last_finish,
             "thought": "\n\n".join(thought_parts),
-            "input": total_in if has_in else None,
-            "output": total_out if has_out else None,
-            "cached": total_cached if has_cached else None,
+            "input": total("input"),
+            "output": total("output"),
+            "cached": total("cached"),
+            "reasoning_tokens": total("reasoning"),
             "seconds": round(time.monotonic() - start, 2),
         }
 
@@ -271,9 +265,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
         "tool_calls",
     ):
         finish = "unknown"
-    if isinstance(text, str) and finish in ("length", "max_tokens"):
-        text = text.rpartition("\n")[0]
-    if not isinstance(text, str) or not text.strip():
+    if finish in INCOMPLETE or not isinstance(text, str) or not text.strip():
         raise connections.EmptyReply(
             {"finish_reason": finish},
             dict(
@@ -297,6 +289,7 @@ def remote(key, prompt, limit, preference=None, publish=None):
         ),
         "input": usage.get("prompt_tokens", usage.get("input_tokens")),
         "output": usage.get("completion_tokens", usage.get("output_tokens")),
+        "reasoning_tokens": _reasoning_tokens(usage),
         "seconds": round(time.monotonic() - start, 2),
     }
 
@@ -314,6 +307,27 @@ CAMPAIGN_MODELS = {
 class RetryDecision(ValueError):
     """A failed, already accounted attempt that can be repeated on the same seat."""
 
+    def __init__(self, reason, feedback="", *, unavailable=False):
+        super().__init__(reason)
+        self.feedback = feedback
+        self.unavailable = unavailable
+
+
+def _correction(prompt, feedback):
+    note = "【对局程序】" + feedback
+    if not isinstance(prompt, dict):
+        return prompt + "\n" + note + "请按原格式直接提交。"
+    if prompt.get("dispatch"):
+        note += "方案已预检。立即选最有利的一项，只提交编号，可省略说明。"
+    elif prompt.get("offer_ids"):
+        note += "只确认报价，无需推演军令。可选编号 " + "、".join(prompt["offer_ids"]) + "。接受写收和编号，拒绝全部写待。"
+    elif prompt.get("phase") == "command":
+        note += "选定今日首要目标，核对库存后只调用一次 submit_turn。只需关键军令，不必用满配额。"
+    else:
+        note += "请直接调用本阶段的决策工具。"
+    return dict(prompt, truncated=feedback == TRUNCATED,
+                messages=[*prompt["messages"], {"role": "user", "content": note}])
+
 
 class Inference:
     def __init__(self):
@@ -323,6 +337,7 @@ class Inference:
         self.publish = None
         self.style = "custom"
         self.compact_campaign = False
+        self.resume_truncated = set()
         self.phase = "talk"
         self.structured = True
         self.quick = set()
@@ -348,7 +363,7 @@ class Inference:
     def reservation(prompt, limit):
         raw = (
             json.dumps(
-                [prompt.get("messages", []), prompt.get("tools", [])],
+                [_messages(prompt), prompt.get("tools", [])],
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
@@ -358,12 +373,29 @@ class Inference:
         return len(raw.encode("utf-8")) + 128 + limit
 
     def request_budget(self, key, prompt):
-        cap = self.options(key)["budget"]
-        return (
-            min(cap, 160)
-            if isinstance(prompt, dict) and prompt.get("dispatch")
-            else cap
-        )
+        opts = self.options(key)
+        cap = opts["budget"]
+        if isinstance(prompt, dict) and prompt.get("dispatch"):
+            # A short menu still needs room for a reasoning-only prefix.
+            retry = prompt.get("truncated") and opts["mode"] == "auto"
+            return min(cap, 2048 if retry else 1024)
+        if self.style == "quality" and opts["mode"] == "auto":
+            if self.phase == "confirm" and isinstance(prompt, dict) and prompt.get("offer_ids"):
+                return min(cap, 2048 if prompt.get("truncated") else 1024)
+            if (self.phase in ("command", "replan") and isinstance(prompt, dict)
+                    and prompt.get("truncated") and prompt.get("phase") == "command"):
+                # A full order packet can take longer than a menu choice.
+                # Lift only the arcade cap, after reserving the new cost.
+                return min(cap, 4096)
+            if self.phase in ("talk", "confirm"):
+                return min(cap, 512 if self.phase == "confirm" else 1024)
+            if (
+                self.phase in ("command", "replan", "retry")
+                and (isinstance(prompt, str) or self.phase != "retry")
+                and "|" in key and not connections.is_lan(key.partition("|")[0])
+            ):
+                return min(cap, 512 if self.phase == "retry" else 1536)
+        return cap
 
     def batch(self, requests, models, limit, spec):
         local = [c for c in requests if models[c] == "local"]
@@ -372,11 +404,24 @@ class Inference:
             return self.run_local(local, requests, models, limit, spec)
 
         # Reserve enough for every concurrent seat before dispatching any request.
-        costs = {
-            c: self.reservation(requests[c], self.request_budget(models[c], requests[c]))
-            for c in cloud
-        }
-        self.preflight(costs)
+        originals = requests.copy()
+        prompts = requests.copy()
+
+        def correct(c, feedback):
+            base = originals[c]
+            if feedback == TRUNCATED and isinstance(base, dict) and base.get("retry_menu"):
+                originals[c] = base["retry_menu"]() or base
+            prompts[c] = _correction(originals[c], feedback)
+
+        for c in cloud:
+            if (self.phase, c) in self.resume_truncated:
+                correct(c, TRUNCATED)
+
+        def cost(c):
+            return self.reservation(prompts[c], self.request_budget(models[c], prompts[c]))
+
+        costs = {c: cost(c) for c in cloud}
+        self.preflight(costs.copy())
 
         # MLX gets one serial lane. Submit only as many HTTP requests as
         # allowed, so failures leave no queue of additional billable work.
@@ -385,6 +430,7 @@ class Inference:
         pending = iter(cloud)
         attempts = dict.fromkeys(cloud, 0)
         retry = {}
+        unavailable = False
         failed = Event()
         with ThreadPoolExecutor(max_workers=slots + bool(local)) as pool:
 
@@ -395,7 +441,7 @@ class Inference:
                     self.run_remote,
                     c,
                     models[c],
-                    requests[c],
+                    prompts[c],
                     limit,
                     failed,
                     spec.get(c),
@@ -419,17 +465,35 @@ class Inference:
                     except RetryDecision as exc:
                         if attempts[seat] > len(connections.DECISION_DELAYS):
                             raise ValueError(f"{exc} · 已尝试 {attempts[seat]} 次，本日未结算") from None
+                        unavailable |= exc.unavailable
+                        if exc.feedback:
+                            # Keep one correction on the same frame. A transport
+                            # retry reuses the last request byte for byte.
+                            correct(seat, exc.feedback)
+                            costs[seat] = cost(seat)
                         retry[seat] = attempts[seat]
                 if failed.is_set():
                     # Finish metering in-flight work before reserving another batch.
                     if jobs:
                         continue
                     attempt = max(retry.values())
-                    self.retry_wait(attempt, connections.DECISION_DELAYS[attempt - 1])
-                    self.preflight({c: costs[c] for c in cloud if c not in out})
+                    delay = connections.DECISION_DELAYS[attempt - 1]
+                    outstanding = [c for c in cloud if c not in out]
+                    if unavailable:
+                        # WorkBuddy can reject a whole burst at stream startup.
+                        # Back off, then probe one seat at a time on that route.
+                        delay = max(delay, 4 if attempt == 1 else 12)
+                        if all(models[c].startswith("flyingrtx|workbuddy_") for c in outstanding):
+                            slots = 1
+                    self.retry_wait(attempt, delay)
+                    self.preflight({c: costs[c] for c in outstanding})
                     failed.clear()
-                    jobs = {submit(c): c for c in cloud if c in retry}
+                    retry_seats = [c for c in cloud if c in retry]
+                    if len(retry_seats) > slots:
+                        pending = iter([*retry_seats[slots:], *pending])
+                    jobs = {submit(c): c for c in retry_seats[:slots]}
                     retry.clear()
+                    unavailable = False
                     continue
                 while sum(c is not None for c in jobs.values()) < slots:
                     c = next(pending, None)
@@ -470,21 +534,6 @@ class Inference:
                 and c in self.quick
                 and opts["mode"] == "auto"
             )
-            if (
-                self.style == "quality"
-                and self.phase in ("command", "replan", "retry")
-                and (isinstance(prompt, str) or self.phase != "retry")
-                and opts["mode"] == "auto"
-                and "|" in key
-                and not connections.is_lan(key.partition("|")[0])
-            ):
-                budget = min(budget, 512 if self.phase == "retry" else 1536)
-            elif (
-                self.phase in ("talk", "confirm")
-                and opts["mode"] == "auto"
-                and self.style == "quality"
-            ):
-                budget = min(budget, 512 if self.phase == "confirm" else 1024)
             meta.update(budget=budget, quick=quick)
             p_name = key.split("|", 1)[0] if "|" in key else ""
             if connections.is_lan(p_name):
@@ -519,27 +568,39 @@ class Inference:
                 )
             else:
                 reply = remote(key, prompt, budget)
-            if not brain.recognized_decision(self.phase, reply.get("text", ""), c):
-                error = connections.PlatformError(
-                    "response", "未收到可识别的决策",
-                    usage={"prompt_tokens": reply.get("input"),
-                           "completion_tokens": reply.get("output"),
-                           "prompt_cache_hit_tokens": reply.get("cached")},
-                )
+            finish = reply.get("finish")
+            if finish in INCOMPLETE or not brain.recognized_decision(self.phase, reply.get("text", ""), c):
+                usage = {"prompt_tokens": reply.get("input"),
+                         "completion_tokens": reply.get("output"),
+                         "prompt_cache_hit_tokens": reply.get("cached"),
+                         "reasoning_tokens": reply.get("reasoning_tokens"), "_finish": finish}
+                if finish in INCOMPLETE:
+                    error = connections.EmptyReply({"finish_reason": finish}, usage, budget)
+                else:
+                    error = connections.PlatformError("response", "未收到可识别的决策", usage=usage)
                 error.receipts = {"billing": reply["billing"]} if "billing" in reply else {}
                 raise error
         except Exception as exc:  # noqa: BLE001 - account for every dispatched request
             failed.set()
             empty = isinstance(exc, connections.EmptyReply)
-            usage = {}
+            usage = getattr(exc, "usage", None) or {}
+            feedback = ""
+            if usage.get("_finish"):
+                meta["finish"] = usage["_finish"]
             if empty:
-                usage = exc.usage
                 meta.update(category="empty", finish=exc.finish)
                 reason = str(exc)
+                if exc.finish in ("length", "max_tokens"):
+                    meta["category"] = "truncated"
+                    feedback = TRUNCATED
+                    reason = f"回复截断 · {exc.finish} · 上限 {budget}"
+                else:
+                    feedback = "上次没有提交完整决策。"
             elif isinstance(exc, connections.PlatformError):
-                usage = exc.usage
                 meta.update(category=exc.category, status=exc.status)
                 reason = str(exc)
+                if exc.category == "response":
+                    feedback = "上次决策格式无效，未执行。"
             elif isinstance(exc, urllib.error.HTTPError):
                 meta.update(category="http", status=exc.code)
                 reason = f"HTTP {exc.code} · 平台拒绝请求"
@@ -572,12 +633,18 @@ class Inference:
                     "input": usage.get("prompt_tokens"),
                     "output": usage.get("completion_tokens"),
                     "cached": _cached_tokens(usage),
+                    "reasoning_tokens": _reasoning_tokens(usage),
                     **(getattr(exc, "receipts", None) or metering(usage)),
                 },
                 reason,
             )
-            error = RetryDecision if connections.retryable(exc) else ValueError
-            raise error(f"{c} · {key} · {reason}") from None
+            message = f"{c} · {key} · {reason}"
+            if connections.retryable(exc):
+                unavailable = (key.startswith("flyingrtx|workbuddy_")
+                               and meta["category"] == "stream_error"
+                               and "model provider unavailable" in reason.lower())
+                raise RetryDecision(message, feedback, unavailable=unavailable) from None
+            raise ValueError(message) from None
         reply = dict(reply, diagnostics=dict(meta, finish=reply.get("finish")))
         if quick and self.publish:
             reply["quick"] = True
@@ -616,9 +683,16 @@ class Inference:
                             "本地推理失败",
                         )
                     raise
+                invalid = []
                 for c, reply in zip(group, results, strict=True):
-                    out[c] = reply
-                    self.log(c, models[c], reply, "")
+                    if reply.get("cut") or reply.get("finish") in INCOMPLETE:
+                        invalid.append(c)
+                        self.log(c, models[c], reply, "本地回复未完成")
+                    else:
+                        out[c] = reply
+                        self.log(c, models[c], reply, "")
+                if invalid:
+                    raise ValueError("、".join(invalid) + " 本地回复未完成，本日未结算")
 
         return out
 

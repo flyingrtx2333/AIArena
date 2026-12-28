@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import brain
 import strategy
 import world
+from checks.test_first_contact import introduce
 
 
 class Plans(unittest.TestCase):
@@ -42,6 +43,7 @@ class Plans(unittest.TestCase):
             self.assertNotIn("action", t[c])
 
     def test_letter_interrupt(self):
+        introduce(self.state, "AB")
         self.state["nations"]["A"].pop("standing")
         self.ai.batch.side_effect = [
             {"A": {"text": "盟 B\n信 B 秘密"}},
@@ -123,6 +125,7 @@ class Plans(unittest.TestCase):
             self.assertEqual(s, original)
 
     def test_recover_from_cache(self):
+        introduce(self.state, "AB")
         self.state["nations"]["A"].pop("standing")
         saved = {"A": {"text": "信 B 私信"}}
         done = {"action": {"A": {"text": "待"}, "B": {"text": "待"}}}

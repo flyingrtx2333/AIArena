@@ -49,11 +49,14 @@ class DarkRules(unittest.TestCase):
                 self.assertEqual(list(room.pending(st, {})), [speaker])
                 st = room.resolve(st, {speaker: {"speech": "记住我的发言"}})
                 listeners = room.pending(st, {})
-                self.assertEqual(set(listeners), set(e.alive_seats(st)))
+                self.assertEqual(set(listeners), {s for s in e.alive_seats(st) if e.can_explode(st, s)})
+                legacy = dict(st, dialogue_version=10)
+                self.assertEqual(set(room.pending(legacy, {})), set(e.alive_seats(st)))
                 self.assertTrue(all(task[1] == "listen" for task in listeners.values()))
                 st = room.resolve(st, dict.fromkeys(listeners, {}))
             self.assertEqual(st["phase"], "day_speech")
             self.assertEqual(len(player.public_record(st)["已发表遗言"]), 2)
+            self.assertEqual(player.prompt(e.agent_view(st, me), me, "day_speech", {}).count("记住我的发言"), 2)
             self.assertEqual(len(ai.speech_order(st)), 6)
         self.assertEqual(orders, {True, False})
 
@@ -261,6 +264,20 @@ class StandardWindows(unittest.TestCase):
         first = night(st, seats(st, "villager")[0])
         return e.step_signup(first, {s: {"run": True} for s in "ADF"})[0]
 
+    def test_microphone_offers_withdraw_only_during_campaign(self):
+        def on_mic(st):
+            seat, floor = forum.next_speaker(st)
+            view = e.agent_view(st, seat)
+            return player.prompt(view, seat, "day_speech", {"floor": floor})
+
+        st = self.campaign()
+        self.assertIn("withdraw=true", on_mic(st))
+        st["phase"] = "day_vote"
+        st, _ = e.step_day_vote(st, {"B": {"target": "A"}, "C": {"target": "D"}})
+        prompt = on_mic(st)
+        self.assertIn("平票辩护", prompt)
+        self.assertNotIn("withdraw=true", prompt)
+
     def test_withdraw_and_runoff_are_different_windows(self):
         st = self.campaign()
         self.assertEqual(forum.floor(st), forum.floor(deepcopy(st)))
@@ -373,6 +390,134 @@ class PersonalDialogue(unittest.TestCase):
 
     def listen(self, seat, data):
         return player.validate(self.st, seat, "listen", data, {"can_bid": False}, ai._validate)
+
+    def test_microphone_only_changes_public_turns(self):
+        me = self.me
+        # Compatibility of v10's microphone-only change with v5 snapshots.
+        view = dict(e.agent_view(self.st, me), dialogue_version=10)
+        before = dict(view, dialogue_version=5)
+        disabled = dict(view, dialogue_off=["microphone"])
+
+        def request(v, phase):
+            extra = {"round": 1, "captain": me, "floor": "base"}
+            return player.system(v, me, phase), player.prompt(v, me, phase, extra)
+
+        for phase in ("listen", "night", "whisper", "day_vote", "direction", "badge", "signup", "hunter_shot"):
+            with self.subTest(phase=phase):
+                self.assertEqual(request(view, phase), request(before, phase))
+        for phase in ("day_speech", "farewell"):
+            self.assertNotEqual(request(view, phase), request(before, phase))
+            self.assertEqual(request(disabled, phase), request(before, phase))
+            self.assertIn("pass=true", request(view, phase)[1])
+        wolf = seats(self.st, "wolf")[1]
+        live = e.agent_view(self.st, wolf)
+        self.assertIn("explode=true", player.prompt(live, wolf, "day_speech", {}))
+        self.assertNotIn("explode=true", player.prompt(live, wolf, "farewell", {}))
+        self.assertNotIn("explode=true", player.prompt(view, me, "day_speech", {}))
+
+    def test_microphone_projects_only_local_notes_and_preserves_raw_human_speech(self):
+        st, me = self.st, self.me
+        author = self.author
+        teammate = next(s for s in st["seats"] if s not in (me, author))
+        st["_agency"]["minds"][me] = {"focus": [1], "plan": "等他说完", "emotion": "纳闷",
+                                     "pending": "想问那一票", "beliefs": {author: "说法变了"}}
+        st["_agency"]["minds"][teammate] = {"pending": "PRIVATE_OTHER"}
+        e._append_log(st, "wolf_chat", "PRIVATE_PACK", seat=author, secret=True)
+        e._append_log(st, "speech", f"{me} 号，我投过你吗", seat=teammate)
+        e._append_log(st, "speech", f"{me} 号，你别转移话题", seat=author)
+        snapshot = deepcopy(st)
+        prompt = player.prompt(e.agent_view(st, me), me, "day_speech", {})
+        self.assertNotIn("PRIVATE_", prompt)
+        self.assertIn(f"{me} 号，你别转移话题", prompt)
+        self.assertIn("Gemini，我投过你吗", prompt)
+        for text in ("纳闷", "想问那一票", "等他说完", "说法变了", "我觉得gemini很可疑"):
+            self.assertEqual(prompt.count(text), 1)
+        self.assertEqual(st, snapshot)
+
+    def test_microphone_sends_one_decision_without_rewriting_or_exposing_notes(self):
+        st, me = self.st, self.me
+        key = "openai|gpt-6-luna"
+        line = "我昨天明明投了你，你怎么又说我没投？"
+        with patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+            chat.return_value = (player.compact({"speech": line, "mind": {"pending": None},
+                                                 "reply_to": self.author, "gesture": "shake"}), {})
+            move, rec = ai._call_model(st, me, key, "day_speech", {me: key}, extra={"floor": "base"})
+        chat.assert_called_once()
+        self.assertFalse(rec["failed"])
+        self.assertEqual(move["speech"], line)
+        self.assertEqual(move["reply_to"], self.author)
+        self.assertEqual(move["gesture"], "shake")
+        self.assertEqual(move["_mind"], {"pending": None})
+        self.assertNotIn("suspect", move)
+        self.assertNotIn("intent", move)
+
+    def test_spoken_context_preserves_focus_across_a_hidden_event(self):
+        st, me = self.st, self.me
+        e._append_log(st, "wolf_chat", "PRIVATE", seat=self.author, secret=True)
+        e._append_log(st, "speech", "只有我注意到吗", seat=self.author)
+        idx = len(player.visible(st, me))
+        st["_agency"]["minds"][me] = {"seen": idx, "focus": [idx],
+                                     "pending": f"想问{me}号刚才那句",
+                                     "relations": {self.author: f"质疑{me}号"}}
+        before = deepcopy(st)
+        view = e.agent_view(st, me)
+        prompt = player.prompt(view, me, "day_speech", {})
+        self.assertIn(f'★[{idx},1,"发言"', prompt)
+        self.assertEqual(prompt.count("只有我注意到吗"), 1)
+        self.assertIn("想问Gemini刚才那句", prompt)
+        self.assertIn("质疑Gemini", prompt)
+        self.assertNotIn("PRIVATE", prompt)
+        self.assertEqual(st, before)
+        old = dict(view, dialogue_version=9)
+        self.assertNotIn("★", player.prompt(old, me, "day_speech", {}))
+        self.assertEqual(player.prompt(old, me, "listen", {}),
+                         player.prompt(dict(view, dialogue_version=10), me, "listen", {}))
+        self.assertNotIn("PRIVATE", player.prompt(view, me, "listen", {}))
+
+    def test_speaker_hears_dawn_and_farewell_once_after_listening(self):
+        st = table()
+        witch = seats(st, "witch")[0]
+        dead = seats(st, "villager")[0]
+        st = night(st, dead)
+        e._append_log(st, "farewell", "昨晚我没用药", seat=dead)
+        st["phase"] = "day_speech"
+        st["_agency"]["minds"][witch] = {"seen": len(player.visible(st, witch)), "pending": "是平安夜吗"}
+        def opening(seat):
+            return player.prompt(e.agent_view(st, seat), seat, "day_speech", {})
+        prompt = opening(witch)
+        self.assertEqual(prompt.count("昨晚我没用药"), 1)
+        self.assertNotIn("尚无公开发言", prompt)
+        self.assertIn("是平安夜吗", prompt)
+        self.assertIn(st["_cast"]["names"][dead] + "出局，非平安夜", prompt)
+        self.assertIn('"解药":"没用过"', prompt)
+        self.assertNotIn("你实际用药", opening(seats(st, "seer")[0]))
+
+    def test_no_early_dawn_or_unpublished_potion_information(self):
+        st = StandardWindows.campaign()
+        me = forum.next_speaker(st)[0]
+        def opening():
+            return player.prompt(e.agent_view(st, me), me, "day_speech", {})
+        before = opening()
+        self.assertIn("尚未公布", before)
+        self.assertNotIn("非平安夜", before)
+        st["pending_dawn"]["wolf_target"] = me
+        st["last_night"]["killed"] = [me]
+        self.assertEqual(opening(), before)
+
+    def test_repeat_request_communicates_limit_without_inserting_or_cutting_speech(self):
+        key = "openai|gpt-6-luna"
+        too_long = "太" * (player.SPEECH_LIMIT + 1)
+        answer = "等下，你昨天投的谁啊？"
+        for phase in ("day_speech", "farewell"):
+            with self.subTest(phase=phase), patch("connections.token_for", return_value=""), patch("connections.chat") as chat:
+                chat.side_effect = [(player.compact({"speech": line}), {}) for line in (too_long, answer)]
+                move, rec = ai._call_model(self.st, self.me, key, phase, {self.me: key}, extra={"floor": "base"})
+                self.assertFalse(rec["failed"])
+                self.assertEqual(move["speech"], answer)
+                self.assertEqual(chat.call_count, 2)
+                repair = chat.call_args.kwargs["messages"][-1]["content"]
+                self.assertIn(str(player.SPEECH_LIMIT), repair)
+                self.assertNotIn(too_long, repair)
 
     def test_attention_and_unread_are_local_and_revocable(self):
         st, me = self.st, self.me

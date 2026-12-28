@@ -188,7 +188,7 @@ function recoveryControls(r) {
   actions.prepend(bar)
 }
 
-function waiting({ state: st, seats, thinking, recovering, requested }) {
+function waiting({ state: st, seats, thinking, recovering, requested, me }) {
   if (requested) return '已申请接话'
   if (recovering) return '模型正在重试，已保留行动'
   if (thinking) return seats[thinking].name + ' 正在思考'
@@ -196,7 +196,11 @@ function waiting({ state: st, seats, thinking, recovering, requested }) {
   if (st.phase === 'direction') return '等待警长选择发言方向'
   if (st.duel) return seats[st.duel.seat].name + ' 正在回应 ' + seats[st.duel.source].name
   if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')
-  if (st.phase === 'night') return '天黑请闭眼，等待夜间行动'
+  if (st.phase === 'night') {
+    const sight = st.log.findLast(row => row.type === 'witch_sight' && row.seat === me && row.day === st.day)
+    return sight ? sight.text + ' · 等待天亮' : '天黑请闭眼，等待夜间行动'
+  }
+  if (st.phase === 'dawn') return '正在结算昨夜结果'
   return '等待其他玩家行动'
 }
 
@@ -406,6 +410,8 @@ export function joinCouncil({ show, ...options }) {
             phase: 'night',
             win_rule: 'edge',
             dark: true,
+            rules_version: 2,
+            pack_vote: true,
             max_days: 0,
             free_interruption: false,
             double_save: seats.length === 6 && deck.specials.includes('witch'),

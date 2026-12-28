@@ -15,6 +15,10 @@ export function openingNight(day) {
   return {kind:'dusk', ms:2080, day, sources:[], targets:[], rows:[]}
 }
 
+function hunterShot(event, rows) {
+  return {kind:'hunter', ms:1960, rows, sources:[event.seat], targets:[event.target]}
+}
+
 // One engine turn is atomic. Present only the resolved actions, in engine order.
 // In fog, even the number/duration of private steps must not identify living roles.
 export function sequence(before, after, reveal, opening = false) {
@@ -37,8 +41,9 @@ export function sequence(before, after, reveal, opening = false) {
       const result = events.find(e => e.type === 'wolf_result')
       const victim = after.review ? night.wolf_target
         : result ? result.target : after.dark ? wolves.at(-1)?.target : night.saved || dead[0] || wolves.at(-1)?.target
-      if (victim) add('wolf', after.review ? 3300 : 2160, ['wolf_chat'], {
-        sources:[...new Set(wolves.map(e => e.seat).filter(Boolean))], targets:[victim],
+      const empty = result ? result.target === '' : log.some(r=>r.type === 'wolf_chat' && !r.target && r.text?.startsWith('选择空刀'))
+      if (victim || empty) add('wolf', after.review ? 3300 : 2160, ['wolf_chat'], {
+        sources:[...new Set(wolves.map(e => e.seat).filter(Boolean))], targets:victim ? [victim] : [],
       })
       for (const e of events) {
         const cast = { sources:[e.seat], targets:[e.target] }
@@ -54,7 +59,7 @@ export function sequence(before, after, reveal, opening = false) {
     }
     add('dawn', 2600, ['death'], { targets:dead, day:before.day, pending:after.phase === 'signup' })
   } else if (before.phase === 'dawn') {
-    add('announce', 2280, ['death'], { targets:after.last_night.killed })
+    add('announce', 2280, ['death'], { targets:after.last_night.killed, noOthers:log.some(r=>r.dawn === 'no_others') })
   } else if (before.phase === 'day_vote') {
     const exile = events.find(e => e.type === 'death' && e.cause === '放逐')
     const fool = events.find(e => e.type === 'fool')
@@ -66,7 +71,7 @@ export function sequence(before, after, reveal, opening = false) {
     })
   }
   for (const e of events) {
-    if (e.type === 'hunter' && e.target) add('hunter', 1960, ['hunter'], { sources:[e.seat], targets:[e.target] })
+    if (e.type === 'hunter' && e.target) steps.push(hunterShot(e,log.filter(r=>r.type === 'hunter')))
   }
   // A tie-break stays in daylight. Wait for the hunter before advancing the sky.
   if (['day_vote','farewell','day_speech'].includes(before.phase) && after.phase === 'night') {
@@ -85,6 +90,12 @@ export function roomSequence(before, after) {
     turns.get(row.turn).push(row)
   }
   const steps = []
+  // Dawn and the subsequent shot share a saved turn. A live poll can
+  // land between them, including when the shooter reconnects.
+  if (before.phase === 'dawn' && !before.log?.some(r=>r.turn === before.turn && r.type === 'hunter')) {
+    const shot = after.log.find(r=>r.turn === before.turn && r.type === 'hunter' && r.target && !r.secret)
+    if (shot) steps.push(hunterShot(shot,[shot]))
+  }
   let sheriff = before.sheriff
   for (const [turn,log] of turns) {
     const first = type => log.find(r => r.type === type)
@@ -104,15 +115,14 @@ export function roomSequence(before, after) {
       steps.push(...sequence({phase:'day_vote',election,sheriff},frame,false))
     } else {
       const dusk = log.find(r => r.type === 'system' && r.phase === 'night' && r.text?.includes('降临'))
-      if (dusk) {
-        steps.push(openingNight(dusk.day))
-        continue
-      }
-      const dawn = log.find(r => r.phase === 'night' || r.phase === 'dawn' || r.phase === 'signup' && r.type === 'system')
+      const dawn = log.find(r => (r.phase === 'night' && r !== dusk)
+        || (r.phase === 'dawn' && (r.type === 'death' || r.dawn || r.text?.includes('平安夜')))
+        || (r.phase === 'signup' && r.type === 'system'))
       if (dawn) {
         frame.phase = dawn.phase === 'signup' ? 'signup' : 'day_speech'
         steps.push(...sequence({phase:dawn.phase === 'dawn' ? 'dawn' : 'night',day:dawn.day},frame,false))
       }
+      if (dusk) steps.push(openingNight(dusk.day))
     }
     const badge = first('sheriff') || first('badge')
     if (badge) sheriff = badge.target
@@ -120,15 +130,16 @@ export function roomSequence(before, after) {
   return steps
 }
 
-export function caption({ kind, targets, sources, team, self, votes, pk, hit, election, sheriff, fool, pending, individual, person, proposal }, names) {
+export function caption({ kind, targets, sources, team, self, votes, pk, hit, election, sheriff, fool, pending, individual, person, proposal, noOthers }, names) {
   const to = targets.map(s => names[s]).join('、')
-  const from = sources.length === 1 ? names[sources[0]] : '狼群'
+  const from = sources.length === 1 && sources[0] ? names[sources[0]] : '狼群'
   const path = from + '  →  ' + to
   if (individual) {
     const title = {vote:'放逐投票',election_vote:'警长投票',farewell:'出局遗言',badge:'警徽去向'}[person.type]
     if (!hit || person.type === 'farewell') return [title,from]
     return [title,person.target ? from + ' → ' + names[person.target] : from + (person.type==='badge' ? ' · 撕徽' : ' · 弃票')]
   }
+  if (kind === 'wolf' && !targets.length) return [proposal ? '狼队提议' : '狼队决定',from + ' · 空刀']
   if (proposal) return ['狼队提议',path]
   switch (kind) {
     case 'whisper': return ['狼队密议 · ' + names[person.seat],person.text]
@@ -142,7 +153,9 @@ export function caption({ kind, targets, sources, team, self, votes, pk, hit, el
     case 'dawn':
       if (pending && hit) return ['竞选警长','请准备上警']
       return !hit ? ['破晓','天亮了'] : to ? ['昨夜出局', to] : ['平安夜','无人出局']
-    case 'announce': return !hit ? ['竞选结束','公布昨夜结果'] : to ? ['昨夜出局',to] : ['平安夜','无人出局']
+    case 'announce':
+      if (noOthers && hit) return ['昨夜结果','没有其他玩家出局']
+      return !hit ? ['竞选结束','公布昨夜结果'] : to ? ['昨夜出局',to] : ['平安夜','无人出局']
     case 'vote':
       if (!hit) return [election ? '警长投票' : '议会投票', sources.length + ' 人投票']
       if (fool) return ['愚者翻牌', to + ' · 免于放逐']

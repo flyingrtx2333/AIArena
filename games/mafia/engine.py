@@ -156,7 +156,7 @@ def standard(seed, seats, *, lineup=None):
     state = new_state(seed, seats, lineup=lineup)
     if state["win_rule"] != DEFAULT_RULE:
         raise ValueError("标准暗牌屠边局至少需要 1 名神职")
-    state.update(dark=True, max_days=0, rules_version=2, dialogue_version=5, pack_vote=True)
+    state.update(dark=True, max_days=0, rules_version=2, dialogue_version=12, pack_vote=True)
     state["log"][0]["text"] = state["log"][0]["text"].replace("狼人杀开启", "标准暗牌狼人杀开启")
     return state
 
@@ -455,9 +455,25 @@ def can_heal(state, witch, victim):
                 and state["day"] == 1 and pot["poison"])
 
 
-def step_night(state, actions):
+def witch_sight(state, witch, victim):
+    """Knowing the sealed knife is independent of being able to use a potion."""
+    if not state.get("dark") or not state["witch_potions"]["heal"] or witch not in alive_seats(state, role="witch"):
+        return None
+    text = f"今晚 {victim} 号被刀" if victim else "今晚没有刀口"
+    if victim == witch and not can_heal(state, witch, victim):
+        text += "，你不能自救"
+    return dict(turn=state["turn"], day=state["day"], phase="night", type="witch_sight",
+                seat=witch, target=victim or "", text=text, secret=True)
+
+
+def prepare_night(state, actions):
+    """Resolve sealed choices on a copy, stopping at the announcement, before any shot."""
     nxt = copy.deepcopy(state)
     events = []
+    if nxt["phase"] == "dawn":
+        nxt["turn"] += 1
+        _announce_night(nxt, events, **nxt.pop("pending_dawn"))
+        return nxt, events
     if nxt["phase"] != "night":
         raise ValueError("当前不是黑夜阶段")
     actions = actions or {}
@@ -471,16 +487,16 @@ def step_night(state, actions):
             # Only the captain submits a target after free-form pack discussion.
             continue
         target = act.get("target")
+        note = str(act.get("note") or "").strip()[:60]
         if nxt.get("dark") and target == "pass":
-            if nxt.get("pack_vote"):
-                events.append({"type": "wolf_chat", "seat": w, "target": "", "note": ""})
-            _append_log(nxt, "wolf_chat", "选择空刀", seat=w, secret=True)
+            nxt["wolf_history"].append({"day": nxt["day"], "seat": w, "target": "", "note": note})
+            events.append({"type": "wolf_chat", "seat": w, "target": "", "note": note})
+            _append_log(nxt, "wolf_chat", "选择空刀" + (f"：{note}" if note else ""), seat=w, secret=True)
             continue
         if target not in good_alive:
             if state.get("_agency") or act.get("_missed"):
                 continue
             target = good_alive[0] if good_alive else ""
-        note = str(act.get("note") or "").strip()[:60]
         if target:
             record = {"day": nxt["day"], "seat": w, "target": target, "note": note}
             plan = exchange.valid_plan(nxt, act.get("plan")) if act.get("final") and len(wolves) > 1 else ""
@@ -525,6 +541,8 @@ def step_night(state, actions):
     poisoned = None
     witches = alive_seats(nxt, role="witch")
     for witch in witches:
+        if sight := witch_sight(nxt, witch, wolf_target):
+            nxt["log"].append(sight)
         act = actions.get(witch) or {}
         if state.get("_agency") and not act:
             continue
@@ -566,34 +584,39 @@ def step_night(state, actions):
         nxt["phase"] = "signup"
         _append_log(nxt, "system", "天亮了，开始竞选警长。竞选结束后公布昨夜结果。")
         return nxt, events
-    return _resolve_night(nxt, events, actions, wolf_target, saved, poisoned)
+    _announce_night(nxt, events, wolf_target, saved, poisoned)
+    return nxt, events
+
+
+def step_night(state, actions):
+    if state["phase"] != "night":
+        raise ValueError("当前不是黑夜阶段")
+    nxt, events = prepare_night(state, actions)
+    if nxt.get("pending_dawn"):
+        return nxt, events
+    return _resolve_night(nxt, events, actions or {})
 
 
 def step_dawn(state, actions):
     if state["phase"] != "dawn":
         raise ValueError("尚未完成警长竞选")
-    nxt = copy.deepcopy(state)
-    nxt["turn"] += 1
-    return _resolve_night(nxt, [], actions, **nxt.pop("pending_dawn"))
+    nxt, events = prepare_night(state, {})
+    return _resolve_night(nxt, events, actions or {})
 
 
-def _resolve_night(nxt, events, actions, wolf_target, saved, poisoned):
-    killed = []
+def _announce_night(nxt, events, wolf_target, saved, poisoned):
+    # A poisoned hunter cannot fire, even if also attacked. Keep the
+    # sealed casualties separate from those still alive after the election.
+    casualties = {}
     if wolf_target and wolf_target != saved:
-        if _kill_player(nxt, wolf_target, "狼刀"):
-            killed.append(wolf_target)
-            events.append({"type": "death", "seat": wolf_target, "cause": "狼刀"})
-    if poisoned and poisoned != wolf_target:
-        if _kill_player(nxt, poisoned, "毒杀"):
-            killed.append(poisoned)
-            events.append({"type": "death", "seat": poisoned, "cause": "毒杀"})
-    elif poisoned and poisoned == wolf_target and poisoned not in killed:
-        if _kill_player(nxt, poisoned, "毒杀"):
-            killed.append(poisoned)
-            events.append({"type": "death", "seat": poisoned, "cause": "毒杀"})
-    elif poisoned and poisoned == wolf_target and poisoned in killed:
-        nxt["players"][poisoned]["death_cause"] = "毒杀"
-        events[-1]["cause"] = "毒杀"
+        casualties[wolf_target] = "狼刀"
+    if poisoned:
+        casualties[poisoned] = "毒杀"
+    killed = []
+    for seat, cause in casualties.items():
+        if _kill_player(nxt, seat, cause):
+            killed.append(seat)
+            events.append({"type": "death", "seat": seat, "cause": cause})
 
     if nxt.get("dark"):
         random.Random(f"dawn:{nxt['seed']}:{nxt['day']}").shuffle(killed)
@@ -602,14 +625,22 @@ def _resolve_night(nxt, events, actions, wolf_target, saved, poisoned):
     nxt["last_votes"] = {}
     nxt["last_speeches"] = []
 
-    if not killed:
+    if not killed and casualties:
+        # A campaign explosion already removed the casualty. Never name
+        # them a second time or turn an actual death into a peaceful night.
+        _append_log(nxt, "system", f"第 {nxt['day']} 天黎明：昨夜没有其他玩家出局。")
+        nxt["log"][-1]["dawn"] = "no_others"
+    elif not killed:
         _append_log(nxt, "system", f"第 {nxt['day']} 天黎明：昨晚是平安夜，无人出局。")
+        nxt["log"][-1]["dawn"] = "peaceful"
     else:
         names = "、".join(f"{s} 号" for s in killed)
         _append_log(nxt, "death", f"第 {nxt['day']} 天黎明：昨晚 {names} 倒下了。", target=",".join(killed))
 
-    # Hunter shot if killed by wolf (not poison)
-    for dead_s in list(killed):
+
+def _resolve_night(nxt, events, actions):
+    killed = nxt["last_night"]["killed"]
+    for dead_s in killed:
         p = nxt["players"][dead_s]
         if p["role"] == "hunter" and p["death_cause"] != "毒杀":
             h_target = (actions.get(dead_s) or {}).get("hunter_target")

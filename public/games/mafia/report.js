@@ -18,8 +18,7 @@ function history(state) {
   const voted = new Set()
   for (const row of state.log) {
     if (!['death','vote','seer','witch','wolf_chat','hunter','sheriff','election_vote','badge','fool'].includes(row.type)
-        && !(row.type === 'system' && (row.phase === 'dawn' ||
-          (row.phase === 'night' && row.turn > 0 && !turns.has(row.turn))))) continue
+        && !(row.type === 'system' && (row.dawn || row.text?.includes('平安夜')))) continue
     if (!turns.has(row.turn)) {
       const night = ['night','dawn'].includes(row.phase) || ['seer','witch','wolf_chat'].includes(row.type)
       const election = ['election_vote','sheriff'].includes(row.type)
@@ -28,9 +27,10 @@ function history(state) {
         day:row.day, turn:row.turn, night, election, announcement:row.phase === 'dawn', revote:!night && voted.has(key),
         deaths:[], votes:new Map(),
       })
-      if (!night) voted.add(key)
+      if (!night && row.phase !== 'day_speech') voted.add(key)
     }
     const round = turns.get(row.turn)
+    if (row.dawn === 'no_others') round.noOthers = true
     if (row.type === 'death') round.deaths.push(...row.target.split(',').filter(Boolean))
     if (row.type === 'hunter') round.shot = row.target
     if (row.type === 'witch') round.witch = row
@@ -85,7 +85,8 @@ function timeline({ state, match, people, recorded }, rounds) {
     if (r.election) {
       result = r.winner ? name(r.winner) + ' 当选警长' : r.winner === '' ? '本局无警长' : '平票，进入加赛'
     } else if (r.night) {
-      result = r.deaths.map(s => name(s) + ' 被' + (state.players[s].death_cause === '毒杀' ? '毒杀' : '袭击')).join('、') || '平安夜'
+      result = r.noOthers ? '昨夜没有其他玩家出局'
+        : r.deaths.map(s => name(s) + ' 被' + (state.players[s].death_cause === '毒杀' ? '毒杀' : '袭击')).join('、') || '平安夜'
       const pending = r.day === 1 && !r.announcement && state.seats.length === 12
       if (pending) result = '首夜行动'
       if (r.check) details.push('查验 ' + name(r.check) + ' · ' + (state.players[r.check].team === 'wolf' ? '狼人' : '好人'))
@@ -95,6 +96,8 @@ function timeline({ state, match, people, recorded }, rounds) {
         else if (state.witch_saved === witch.target && !r.deaths.includes(witch.target)) details.push('女巫救下 ' + name(witch.target))
         else if (pending) details.push('女巫毒杀 ' + name(witch.target))
       }
+    } else if (state.players[r.deaths[0]]?.death_cause === '自爆') {
+      result = name(r.deaths[0]) + ' 自爆'
     } else if (r.fool) {
       result = name(r.fool) + ' 翻牌 · 愚者免放逐'
     } else {

@@ -64,13 +64,14 @@ export function createMatchHistory({ game, colors, status, act }) {
   close.setAttribute('aria-label', '关闭历史对局')
   const blocks = game === 'tetris'
   const isMafia = game === 'mafia'
+  const mystery = game === 'mystery'
   const tycoon = game === 'tycoon'
   const junqi = game === 'junqi'
   const sanguo = game === 'sanguo'
   const tiandao = game === 'tiandao'
   const metrics = sanguo ? ['身份', '体力'] : tiandao ? ['境界', '灵石'] : junqi ? ['余子', '夺旗'] : tycoon ? ['地产', '租金收入'] : game === 'bubble' ? ['击倒', '破箱'] : blocks ? ['消行', '攻击'] : isMafia ? ['阵营', '状态'] : ['击杀', 'HP']
   const scoreLabel = sanguo ? '伤害' : tiandao ? '修为' : tycoon ? '总资产' : junqi ? '战果' : '得分'
-  const unit = isMafia ? '天' : junqi || sanguo ? '步' : '回合'
+  const unit = isMafia ? '天' : mystery ? '阶段' : junqi || sanguo ? '步' : '回合'
   let filter = 'all'
   let busy = false
   const label = (key) => (!key || key === 'local' ? '本地启发式' : status().models?.[key] || key.split('|').pop())
@@ -150,7 +151,7 @@ export function createMatchHistory({ game, colors, status, act }) {
     const progress = isMafia ? Math.min(m.day, max) : m.latest
     const result = m.result || (playing ? '进行中' : m.latest ? '已暂停' : '未开始')
     const canReplay = m.latest > 0
-    const locked = (isMafia || game === 'bubble' || tycoon || junqi || tiandao || sanguo) && (running || deciding)
+    const locked = (isMafia || mystery || game === 'bubble' || tycoon || junqi || tiandao || sanguo) && (running || deciding)
     const resume = !spectator && !m.result && !playing && !locked
     const primary = resume ? 'resume' : canReplay ? 'replay' : ''
     const button = (action, text) =>
@@ -184,7 +185,9 @@ export function createMatchHistory({ game, colors, status, act }) {
             ? `<small class="mh-ko">${p.death_cause ? escHtml(p.death_cause) + ' · ' : ''}第 ${p.ko_turn || m.latest} 阶段出局</small>`
             : `<small class="mh-ko">淘汰于第 ${p.ko_turn || m.latest} 回合</small>`
           : ''
-        const figs = isMafia
+        const figs = mystery && p
+          ? `<span class="mh-role">${escHtml(p.name)} · ${escHtml(p.job)}</span>`
+          : isMafia
           ? p
             ? `<span class="mh-role ${p.role ? 'is-' + escHtml(p.role) : ''}">${escHtml(p.role_name || '未知')}</span><span class="mh-state ${p.alive ? 'is-alive' : 'is-out'}">${p.alive ? '存活' : '出局'}</span>`
             : `<span class="mh-state">—</span>`
@@ -204,6 +207,7 @@ export function createMatchHistory({ game, colors, status, act }) {
       <div class="mh-top">
         <div class="mh-meta">
           <strong class="mh-id">${title}</strong>
+          ${mystery ? `<span>${escHtml(m.title)}</span>` : ''}
           ${active && !room ? '<span class="mh-badge is-current">当前</span>' : ''}
           ${room ? '<span class="mh-badge is-room">真人</span>' : ''}
           <time>${timeLabel(m.created)}</time>
@@ -264,6 +268,7 @@ export function createMatchHistory({ game, colors, status, act }) {
       : groups[filter].filter(m => {
           if (byId) return `#${Math.abs(m.id)}` === q
           return (m.roomSeats ? `真人局 ${Math.abs(m.id)}` : String(m.seed)).includes(q) ||
+            (mystery && m.title?.includes(q)) ||
             Object.values(m.config.models).some(matches) ||
             Object.values(m.names || {}).some(name => name.toLowerCase().includes(q))
         })

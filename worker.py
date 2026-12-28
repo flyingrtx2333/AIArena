@@ -46,7 +46,7 @@ for query in sys.stdin:
     rows = []
     for uid, x in zip(ids, tokens):
         text = tok.decode(results[uid])
-        cut = len(results[uid]) >= limit and not text.endswith("\n")
+        cut = len(results[uid]) >= limit
         row = {
             "text": text.strip(),
             "input": len(x),

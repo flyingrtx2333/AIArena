@@ -2,7 +2,7 @@
 
 import re
 
-from world import active, emit, owned, pact, pair, require, site, target, war
+from world import active, can_address, emit, owned, pact, pair, require, site, target, war
 
 DEADLINE = 36
 SCIENCE = "六项科技、连通至少三星且其中至少两座晶脉运转"
@@ -245,7 +245,9 @@ def valid_goods(give, take):
 
 
 def contacted(s, c, d):
-    return any(k["owner"] == d for k in s["nations"][c]["known"].values())
+    return can_address(s, c, d) and any(
+        k["owner"] == d for k in s["nations"][c]["known"].values()
+    )
 
 
 def subscribe(s, c, d, give, take, oid):

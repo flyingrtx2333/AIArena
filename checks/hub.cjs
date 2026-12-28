@@ -111,6 +111,30 @@ async function checkLeaderboard(browser, origin) {
     await page.fill('#lb-search', '')
     await page.click('[data-lb-tab="junqi"]')
     await page.waitForSelector('.lb-empty')
+    let valueRequests = 0
+    await page.route('**/api/hub/model-value', route => {
+      if (++valueRequests === 1) return route.fulfill({ status: 503 })
+      const rows = ['openai|gpt-6-luna', 'openai|gpt-6.1-terra'].map((model, i) => ({
+        game: 'junqi', model, matches: 3, calls: 100, ok: 97 + i, metered: 100, meteredOk: 97 + i,
+        input: 30000, output: 10000, cached: 0, reasoning: 0,
+      }))
+      return route.fulfill({ json: { asOf: 1798392000, rows } })
+    })
+    await page.click('.lb-mode [data-mode="value"]')
+    await page.click('#lb-panel .lb-retry')
+    await page.waitForSelector('.lv-ranked')
+    assert.equal(await page.locator('.lv-ranked bdi').textContent(), 'gpt-6.1-terra')
+    await page.selectOption('.lv-info select', '95')
+    assert.equal(await page.locator('.lv-ranked bdi').first().textContent(), 'gpt-6-luna')
+    assert.ok(await page.locator('#lb-panel').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await page.fill('#lb-search', 'terra')
+    assert.equal(await page.locator('.lv-row').count(), 1)
+    await page.fill('#lb-search', '')
+    await page.click('[data-lb-tab="mafia"]')
+    await page.waitForSelector('.lb-empty')
+    await page.click('.lb-mode [data-mode="wins"]')
+    await page.waitForSelector('.lb-row')
+    assert.equal(valueRequests, 2)
     await page.keyboard.press('Escape')
     assert.equal(await page.isVisible('#lb-modal'), false)
     assert.equal(requests, 1)

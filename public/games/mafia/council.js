@@ -10,6 +10,7 @@ import { relationMarkup, tableLinks, tableVotes } from './relations.js'
 import { position, estimate, samples } from './odds.js'
 import { caption, stagePhase, voteTotal } from './actions.js'
 import { defaultLineup, lineup, winReason, winRules } from './lobby.js'
+import { ruleSections } from './rules.js'
 import { createDirector } from './director.js'
 import { visibleLines, decisionsFor } from './highlights.js'
 import { seatNotes, seatActivity } from './notebooks.js'
@@ -400,6 +401,24 @@ function feed(v,rows) {
   return items.join('')
 }
 
+// Replays predating the shared dark-table rules keep their original settings.
+function legacyRules(t, deck, rule) {
+  const night = [
+    t.dark && '狼人可自刀、刀队友或空刀。天亮只公布出局名单，不公布死因。',
+    deck.wolves === 1 ? '狼人独自选择目标。' : t.pack_vote ? '狼队密议后分别投票，含空刀在内的最高票生效，并列随机决定。' : t.autonomous ? '狼队最多密议三轮，每晚轮换一人决定目标。' : '狼人提出刀人目标，轮流拍板。',
+    deck.specials.includes('seer') && (t.win_rule ? '预言家查验一名没验过的玩家。' : '预言家查验一人。'),
+    deck.specials.includes('witch') && ('女巫有解药和毒药各一瓶，通常每夜用一瓶，不能自毒。' + (t.double_save ? '仅首夜被刀时可同时消耗两瓶药自救。' : '不能自救。')),
+    deck.specials.includes('hunter') && ('猎人被刀或放逐后可开枪。' + (deck.specials.includes('witch') ? '中毒不能开枪。' : '')),
+  ].filter(Boolean).join('')
+  return `<h4>${t.seats.length} 人局 · ${rule.name}</h4><p>${lineup(t.seats.length, deck)}。${rule.goal}本轮结算后，若狼人全部出局，优先判好人胜。</p>
+      <h4>夜间行动</h4><p>${night}</p>
+      ${t.seats.length === 12 ? `<h4>警长竞选</h4><p>首夜之后先竞选，再公布死讯。${t.rules_version >= 2 ? "随机起点和方向，警上可退水。首轮仅原警下玩家投票，复投除平票者外均可投。警上单爆吞徽。" : "上警者发言，警下投票。"}仅一人上警则直接当选。平票加赛一次，仍平票、无有效票、全员或无人上警时无警长。</p>
+      <p>警长${t.dark ? '选择发言方向并' : '在常规发言中'}最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>` : ''}
+      ${deck.specials.includes('fool') ? `<h4>愚者翻牌</h4><p>愚者被放逐时自动翻牌，仍计入存活神职，可发言，不能投票或再被放逐。${t.seats.length === 12 ? '若持有警徽则警徽作废。' : ''}狼刀${deck.specials.includes('witch') ? '和毒药' : ''}仍然有效。</p>` : ''}
+      <h4>白天议会</h4><p>${t.dark ? '标准暗牌。出局不翻牌，公开技能除外。' + (t.rules_version >= 2 ? '首夜和白天出局者可留遗言，包括同期被猎人带走者、普通自爆狼人。终局直接结算。' : '首夜出局和白天被放逐者可留遗言。') + '每轮按序发言一次，可以过麦。狼人可在发言阶段自爆。全员发言后同时投票，仅公开票型。' : t.free_interruption === false ? '出局翻牌。每人按顺序发言一次，可放弃；AI 每次旁听仍更新判断和记忆，但不能插话或续言。全员发言后同时投票。' : t.autonomous ? '出局翻牌。每人保留常规发言，可放弃，也可在别人说完一句后申请插话。每轮插话和续言的总次数不超过该轮可发言人数。讨论结束后同时投票。' : '出局翻牌。依次发言后，已发过言又遭查杀、对跳或点名质疑的人可当面回应。每天最多追加一次回应，随后投票放逐。'}</p>
+      <p>最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。${t.max_days ? '第 ' + t.max_days + ' 天投票结束仍未分胜负则平局。' : ''}</p>`
+}
+
 export function council(getView, swap, report, refresh) {
   let selected = null
   let pinned = true
@@ -544,23 +563,16 @@ export function council(getView, swap, report, refresh) {
     if (!t) return
     const rule = winRules[t.win_rule] || winRules.parity
     const deck = t.lineup || defaultLineup(t.seats.length)
-    const night = [
-      t.dark && '狼人可自刀、刀队友或空刀。天亮只公布出局名单，不公布死因。',
-      deck.wolves === 1 ? '狼人独自选择目标。' : t.pack_vote ? '狼队密议后分别投票，含空刀在内的最高票生效，并列随机决定。' : t.autonomous ? '狼队最多密议三轮，每晚轮换一人决定目标。' : '狼人提出刀人目标，轮流拍板。',
-      deck.specials.includes('seer') && (t.win_rule ? '预言家查验一名没验过的玩家。' : '预言家查验一人。'),
-      deck.specials.includes('witch') && ('女巫有解药和毒药各一瓶，通常每夜用一瓶，不能自毒。' + (t.double_save ? '仅首夜被刀时可同时消耗两瓶药自救。' : '不能自救。')),
-      deck.specials.includes('hunter') && ('猎人被刀或放逐后可开枪。' + (deck.specials.includes('witch') ? '中毒不能开枪。' : '')),
-    ].filter(Boolean).join('')
+    const size = t.seats.length
+    const details = t.dark && t.rules_version >= 2 && t.pack_vote && t.win_rule === 'edge'
+      ? `<h4>${size} 人局 · ${rule.name}</h4><p>${lineup(size, deck)}</p>` +
+        ruleSections(size, deck, t.double_save).map(([title, text]) =>
+          `<h4>${esc(title)}</h4><p>${esc(text)}</p>`).join('')
+      : legacyRules(t, deck, rule)
     selected = null
     el('thought-title').textContent = '狼人杀 · 游戏规则'
     el('thought-body').innerHTML = `<section class="rules">
-      <h4>${t.seats.length} 人局 · ${rule.name}</h4><p>${lineup(t.seats.length, deck)}。${rule.goal}本轮结算后，若狼人全部出局，优先判好人胜。</p>
-      <h4>夜间行动</h4><p>${night}</p>
-      ${t.seats.length === 12 ? `<h4>警长竞选</h4><p>首夜之后先竞选，再公布死讯。${t.rules_version >= 2 ? "随机起点和方向，警上可退水。首轮仅原警下玩家投票，复投除平票者外均可投。警上单爆吞徽。" : "上警者发言，警下投票。"}仅一人上警则直接当选。平票加赛一次，仍平票、无有效票、全员或无人上警时无警长。</p>
-      <p>警长${t.dark ? '选择发言方向并' : '在常规发言中'}最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>` : ''}
-      ${deck.specials.includes('fool') ? `<h4>愚者翻牌</h4><p>愚者被放逐时自动翻牌，仍计入存活神职，可发言，不能投票或再被放逐。${t.seats.length === 12 ? '若持有警徽则警徽作废。' : ''}狼刀${deck.specials.includes('witch') ? '和毒药' : ''}仍然有效。</p>` : ''}
-      <h4>白天议会</h4><p>${t.dark ? '标准暗牌。出局不翻牌，公开技能除外。' + (t.rules_version >= 2 ? '首夜和白天出局者可留遗言，包括同期被猎人带走者、普通自爆狼人。终局直接结算。' : '首夜出局和白天被放逐者可留遗言。') + '每轮按序发言一次，可以过麦。狼人可在发言阶段自爆。全员发言后同时投票，仅公开票型。' : t.free_interruption === false ? '出局翻牌。每人按顺序发言一次，可放弃；AI 每次旁听仍更新判断和记忆，但不能插话或续言。全员发言后同时投票。' : t.autonomous ? '出局翻牌。每人保留常规发言，可放弃，也可在别人说完一句后申请插话。每轮插话和续言的总次数不超过该轮可发言人数。讨论结束后同时投票。' : '出局翻牌。依次发言后，已发过言又遭查杀、对跳或点名质疑的人可当面回应。每天最多追加一次回应，随后投票放逐。'}</p>
-      <p>最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。${t.max_days ? '第 ' + t.max_days + ' 天投票结束仍未分胜负则平局。' : ''}</p>
+      ${details}
       ${getView().people ? '' : `<h4>观战与竞猜</h4><p>点角色查看决策，暂停并回到最新阶段后可换模型。切换迷雾视角，最多标记 ${wolfCount(t)} 名角色猜狼，终局揭晓。</p>`}</section>`
     el('thought-modal').hidden = false
     el('thought-body').scrollTop = 0

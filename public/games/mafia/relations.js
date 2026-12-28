@@ -13,7 +13,7 @@ export function tableLinks({action,speech,state,reveal},secrets=true) {
     if (!hit) return []
     if (kind === 'vote') return Object.entries(votes || {})
     if (kind === 'hunter' || (reveal && secrets && ['wolf','seer','heal','poison'].includes(kind))) {
-      return sources.map(seat=>[seat,targets[0]])
+      return targets.length ? sources.map(seat=>[seat,targets[0]]) : []
     }
     return []
   }

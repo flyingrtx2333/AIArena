@@ -22,11 +22,12 @@ from games.junqi import room as junqi
 from games.mafia import debrief, recovery
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
+from games.mystery import room as mystery
 from games.sanguo import room as sanguo
 from games.tycoon import room as bay
 from provider import MODELS, ROOT
 
-GAMES = {"mafia": council, "tycoon": bay, "junqi": junqi, "sanguo": sanguo}
+GAMES = {"mafia": council, "mystery": mystery, "tycoon": bay, "junqi": junqi, "sanguo": sanguo}
 TTL = 24 * 3600
 MAX_ROOMS = 8
 log = logging.getLogger(__name__)
@@ -284,6 +285,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         data["match"] = _hash(room.get("matchTag", room["id"]))
     if room["phase"] == "finished":
         data["again"] = room.get("again", [])
+    if game is mystery:
+        data["script"] = room.get("script", mystery.scripts.DEFAULT)
     if data["owner"]:
         data["closeVersion"] = _close_version(room)
     if game is council:
@@ -308,11 +311,14 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         # Render only the visible copy. The engine, AI and action keys keep
         # their compact identifiers, including when two models are identical.
         display = model_names.seat_text(names)
-        state = data["state"] = game.view(room["state"], seat)
+        tasks = _tasks(room) if not room["paused"] or game is council else {}
         if game is council:
+            state = council.live_view(room["state"], seat, tasks, room["answers"])
             state["log"] = council.identity.display_log(state["log"], names, room["members"])
         else:
+            state = game.view(room["state"], seat)
             state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
+        data["state"] = state
         state["result"] = display(state["result"])
         if game is junqi and room["phase"] == "playing" and room.get("capture"):
             data["markGame"] = _hash(room["capture"])
@@ -338,7 +344,6 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                     data["requested"] = True
             if game is council and room["answers"].get(seat, {}).get("request"):
                 data["requested"] = True
-            tasks = _tasks(room)
             if game is council and room["state"].get("_agency", room["state"]).get("retry"):
                 info = recovery.status(room["state"], tasks, models, _models(room), state["speaker"])
                 if info:
@@ -1208,7 +1213,7 @@ class Rooms:
                     view = _view(room, seat, avatars_for=avatars_for)
                     return {
                         "invited": True,
-                        **({k: view[k] for k in ("lineup", "free_interruption") if k in view}),
+                        **({k: view[k] for k in ("lineup", "free_interruption", "script") if k in view}),
                         "nickname": member["name"] if member else "",
                         "game": room["game"],
                         "title": game.title,
@@ -1371,7 +1376,7 @@ class Rooms:
                 raise ValueError("当前阶段不能执行该操作")
             if action in ("start", "rematch") and identity == "owner":
                 # Store only the last lineup, never invitations, names or credentials.
-                setup = {k: room[k] for k in ("models", "lineup") if k in room}
+                setup = {k: room[k] for k in ("models", "lineup", "script") if k in room}
                 models = _desk(room)
                 setup.update(host=seat, models={s: models.get(s, "local") for s in room["models"]})
                 self.db.execute("INSERT OR REPLACE INTO room_preferences VALUES (?,?,?)",
@@ -1406,6 +1411,12 @@ class Rooms:
             if size != len(room["models"]):
                 room.pop("lineup", None)
                 room["models"] = {s: room["models"].get(s, "local") for s in seats}
+                _unready(room)
+        elif action == "script" and room["game"] == "mystery" and seat == host:
+            key = body.get("script")
+            mystery.scripts.book(key)
+            if key != room.get("script", mystery.scripts.DEFAULT):
+                room["script"] = key
                 _unready(room)
         elif action == "lineup" and room["game"] == "mafia" and seat == host:
             if not isinstance(body.get("lineup"), dict):
@@ -1486,6 +1497,8 @@ class Rooms:
             game = GAMES[room["game"]]
             settings = ({"lineup": room.get("lineup")}
                         if game is council else {})
+            if game is mystery:
+                settings["script"] = room.get("script", mystery.scripts.DEFAULT)
             room.update(
                 phase="playing",
                 started_at=int(time.time()),

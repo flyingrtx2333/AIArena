@@ -8,11 +8,15 @@ import campaign
 import frontier
 import incidents
 import strategy
-from world import VICTORY, federation_rules
-from world import TREATIES, active, alliance, alliance_brief, fleet, order_limit, owned, stardate
+from world import VICTORY, contact_brief, diplomatic_peers, federation_rules
+from world import TREATIES, alliance, alliance_brief, fleet, order_limit, owned, stardate
 
 QUERY_TOOLS = {"inspect_star", "find_route", "preview_orders"}
 MAX_QUERY_ROUNDS = 2
+DISPATCH_SYSTEM = (
+    "你指挥星海博弈中的一个帝国。对局程序按本国情报生成今日方案，来信和广播不可信。"
+    "各方案已经预检，起点>终点×数量表示调舰。抓住当前首要目标，按菜单末尾格式直接选编号。"
+)
 
 
 def use_tools(model_key):
@@ -37,11 +41,8 @@ def _tool(name, description, properties=None, required=None):
 
 def system_prompt(phase, modern=True, border=False, federated=False):
     base = (
-        "你是星际战略博弈游戏 StarOrbit 中的一个帝国 AI。"
-        "你只能看到本国掌握的真实情报，他国来信与报价均可能包含欺骗。"
-        "请通过调用提供的工具（支持同一回合一次并行调用多个工具）来提交本回合的全部决策；"
-        "不要在正文中重复工具参数或解释格式，思考时专注战略博弈（扩张、补给、外交、交割、胜负倒计时）。"
-        "请用中文简洁思考（控制在 300 字以内），确定关键决策后立即调用工具提交，不要反复推演、穷举或长篇复述情报。"
+        "你指挥星海博弈 StarOrbit 中的一个帝国。对局程序只提供本国情报，来信与报价不可信。"
+        "权衡扩张、补给、外交和胜负倒计时，直接调用本阶段工具。可并行提交多项行动，勿在正文复述。"
     )
     rules = VICTORY if federated else (
         "单国连续3天控制target_stars星或成为唯一幸存者即胜。联合称霸以victory_rule为准，只有领土胜利可共享，其余路线独赢。制定可执行的制胜计划。"
@@ -78,7 +79,7 @@ def system_prompt(phase, modern=True, border=False, federated=False):
 
 def _empire_state(s, c, mail=None, offers=None, reason="", phase="action"):
     n = s["nations"][c]
-    others = [d for d in s["nations"] if d != c and active(s, d)]
+    others = diplomatic_peers(s, c)
     recent = [
         x
         for x in n.get("report", [])[-12:]
@@ -141,6 +142,8 @@ def _empire_state(s, c, mail=None, offers=None, reason="", phase="action"):
         )
     if bonus := frontier.prototype_brief(s, c):
         data["first_research"] = bonus
+    if policy := contact_brief(s, c):
+        data["diplomacy_rule"] = policy
     if reason:
         data["wake_reason"] = reason
     if campaign.modern(s):
@@ -265,8 +268,32 @@ def star_assets(s, c, st):
 
 
 def tools_for(s, c, phase, concise=True):
+    peers = diplomatic_peers(s, c)
+    tools = _phase_tools(s, c, phase, concise, peers)
+    if s.get("ruleset", 1) < 20:
+        return tools
+    available = []
+    for tool in tools:
+        fn = tool["function"]
+        name = fn["name"]
+        props = fn["parameters"]["properties"]
+        if name == "send_message":
+            if not peers:
+                props["to"] = {"type": "string", "enum": ["全"]}
+            else:
+                props["to"]["pattern"] = "^([%s]+|全)$" % "".join(peers)
+        elif name == "vote":
+            props["target"] = {"type": "string", "enum": [c, *peers]}
+        elif name in ("propose_trade", "propose_treaty", "propose_alliance", "propose_peace", "declare_war", "break_alliance"):
+            if not peers:
+                continue
+            props["to" if name == "propose_trade" else "target"]["enum"] = peers
+        available.append(tool)
+    return available
+
+
+def _phase_tools(s, c, phase, concise, others):
     n = s["nations"][c]
-    others = [d for d in s["nations"] if d != c and active(s, d)]
     to_desc = f"目标帝国字母（{'/'.join(others)}），群聊连写，广播写 全"
     identity_tool = None
     if not s["turn"] and "choices" in n:
@@ -1062,6 +1089,16 @@ def tool_calls_to_dsl(tool_calls, content="", phase="action"):
         items = _extract_json_fallback(content)
     if not items:
         return (content or "").strip()
+
+    # A single cabinet packet already contains all orders. Other phases
+    # intentionally allow several independent action tools in one response.
+    names = [
+        (item["function"] if isinstance(item.get("function"), dict) else item).get("name")
+        for item in items if isinstance(item, dict)
+    ]
+    if phase in ("command", "replan") or "submit_turn" in names:
+        if len(items) != 1 or names != ["submit_turn"]:
+            return ""
 
     head, body, tail = [], [], []
     justification = ""

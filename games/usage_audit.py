@@ -33,7 +33,7 @@ SNAPSHOT_PAGES = 5
 # These expressions are fixed for the two database schemas; no SQL comes from the client.
 _BASE = "seq,match_id,turn,seat"
 _TAIL = "coalesce(failed, '') != '', NULL, 0"
-_ORBIT = f"{_BASE},phase,model,input,output,cached,NULL,seconds,stamp,{_TAIL}"
+_ORBIT = f"{_BASE},phase,model,input,output,cached,{{reasoning}},seconds,stamp,{_TAIL}"
 _METER = (
     "model,input_tokens,output_tokens,cached_tokens,reasoning_tokens,seconds,created"
 )
@@ -92,7 +92,9 @@ def batch(sources, cursor=""):
                     continue
                 stmt = f"SELECT {_EXTRA} FROM usage_extra{bound}"
             elif name == "starorbit":
-                stmt = f"SELECT {_ORBIT} FROM calls{bound}"
+                columns = {r[1] for r in db.execute("PRAGMA table_info(calls)")}
+                fields = _ORBIT.format(reasoning="reasoning_tokens" if "reasoning_tokens" in columns else "NULL")
+                stmt = f"SELECT {fields} FROM calls{bound}"
             else:
                 stmt = f"SELECT {_GAME} FROM calls{bound} AND {_MODEL_CALL}"
                 if _has_table(db, "usage_retired"):

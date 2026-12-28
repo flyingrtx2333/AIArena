@@ -86,6 +86,8 @@
 !/games/tank/*.py
 !/games/mafia/
 !/games/mafia/*.py
+!/games/mystery/
+!/games/mystery/*.py
 !/checks/
 !/checks/test_*.py
 !/checks/providers.cjs
@@ -99,6 +101,7 @@
 !/checks/junqi_matchup.py
 !/checks/tiandao.cjs
 !/checks/sanguo.cjs
+!/checks/mystery.cjs
 !/checks/tycoon.cjs
 !/checks/strike.mjs
 !/checks/strike-browser.cjs
@@ -122,6 +125,7 @@
 !/docs/mafia-dialogue-plan.md
 !/docs/tiandao-art.md
 !/docs/sanguo-art.md
+!/docs/mystery-dialogue.md
 !/docs/ios-plan.md
 !/ios/
 !/ios/**/

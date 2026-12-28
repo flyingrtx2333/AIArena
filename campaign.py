@@ -6,7 +6,7 @@ from math import ceil
 
 import frontier
 from world import active, cost, emit, fleet, numbers, owned, pact, require, site
-from world import federation_rules, research_levels
+from world import can_address, federation_rules, research_levels
 
 BRANCHES = {
     "激光": "",
@@ -188,6 +188,7 @@ def policy(s, c, op, args, moving):
             require(len(args) == 1, "科研共享无需指定对象")
         else:
             require(len(args) == 2 and active(s, args[1]), "缺少有效议案对象")
+            require(args[1] == c or can_address(s, c, args[1]), "尚未接触该国，不能定向提案")
         s.setdefault("council", {}).setdefault("ballots", {})[c] = " ".join(args)
 
 

@@ -16,6 +16,7 @@ from world import (
     active,
     alliance,
     countries,
+    diplomatic_peers,
     emit,
     federation_rules,
     fleet,
@@ -358,7 +359,15 @@ def resolve(snapshot, orders, offers=None, messages=None):
         "core", None
     )  # Retire the old objective on resume, without rewriting archived turns.
     s["turn"] += 1
-    s["events"] = list(messages or [])
+    s["events"] = []
+    for event in messages or []:
+        if s.get("ruleset", 1) >= 20 and event["kind"] in ("mail", "offer"):
+            sender = event["c"]
+            recipients = event.get("to", "")
+            if not recipients or not set(recipients) <= set(diplomatic_peers(snapshot, sender)):
+                emit(s, "invalid", "尚未接触该国，不能定向外交", sender, private=sender)
+                continue
+        s["events"].append(event)
     orders = {
         c: orders.get(c, [])[: order_limit(s, c)] for c in s["nations"] if active(s, c)
     }

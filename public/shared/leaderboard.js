@@ -9,6 +9,7 @@ const LB_TABS = [
   { id: 'tetris', label: '俄罗斯方块' },
   { id: 'tank', label: '坦克大战' },
   { id: 'mafia', label: '狼人杀' },
+  { id: 'mystery', label: '剧本杀' },
   { id: 'bubble', label: '泡岛突围' },
   { id: 'tycoon', label: '海湾大富翁' },
   { id: 'junqi', label: '四国军棋' },
@@ -126,7 +127,7 @@ function rowHtml(r) {
   </tr>`
 }
 
-export function mountLeaderboard(body, search, rows, initial) {
+export function mountLeaderboard(body, search, rows, initial, loadValue) {
   const models = scores(rows)
   const tabs = LB_TABS.map(({ id }) => {
     const count = id === 'all' ? models.length : models.filter(m => m.played.some(s => s.game === id)).length
@@ -137,11 +138,49 @@ export function mountLeaderboard(body, search, rows, initial) {
   const rail = body.querySelector('.lb-tabs')
   const panel = body.querySelector('#lb-panel')
   const buttons = [...rail.children]
+  const mode = body.closest('#lb-modal').querySelector('.lb-mode')
+  const counts = buttons.map(button => button.querySelector('.lb-count').textContent)
+  let valueMode = false, values, loading = false, error = false
   let active, ranked, sort, direction
+
+  function updateCounts() {
+    buttons.forEach((button, i) => {
+      const el = button.querySelector('.lb-count')
+      el.textContent = valueMode ? values?.count(button.dataset.lbTab) ?? '—' : counts[i]
+      el.title = t('模型') + ' · ' + el.textContent
+    })
+  }
+
+  async function load() {
+    if (loading || values) return
+    loading = true
+    error = false
+    render()
+    try {
+      const [{ valueBoard }, data] = await Promise.all([import('./value-board.js'), loadValue()])
+      values = valueBoard(data, titles, normalize)
+    } catch {
+      error = true
+    } finally {
+      loading = false
+      if (valueMode && panel.isConnected) {
+        updateCounts()
+        render()
+      }
+    }
+  }
 
   function render() {
     const query = normalize(search.value)
     panel.scrollTop = 0
+    panel.setAttribute('aria-busy', String(valueMode && loading))
+    if (valueMode) {
+      if (values) return values.render(panel, active, query)
+      panel.innerHTML = error
+        ? `<button type="button" class="lb-retry">${t('加载失败，请重试')}</button>`
+        : '<div class="ar-rows" aria-hidden="true">' + '<i></i>'.repeat(10) + '</div>'
+      return
+    }
     const list = ranked.filter(r => normalize(r.name).includes(query))
     list.sort((a, b) => {
       const delta = sort === 'name' ? a.name.localeCompare(b.name) : a[sort] - b[sort]
@@ -213,6 +252,18 @@ export function mountLeaderboard(body, search, rows, initial) {
   }
 
   search.oninput = render
+  function switchMode(value) {
+    valueMode = value
+    for (const b of mode.children) b.setAttribute('aria-pressed', String((b.dataset.mode === 'value') === value))
+    updateCounts()
+    if (valueMode && !values && !loading) load()
+    else render()
+  }
+  mode.hidden = false
+  mode.onclick = event => {
+    const button = event.target.closest('[data-mode]')
+    if (button && button.getAttribute('aria-pressed') !== 'true') switchMode(button.dataset.mode === 'value')
+  }
   rail.onclick = event => {
     const tab = event.target.closest('[data-lb-tab]')
     if (tab) select(tab.dataset.lbTab)
@@ -227,6 +278,10 @@ export function mountLeaderboard(body, search, rows, initial) {
     select(tab.dataset.lbTab)
   }
   panel.onclick = event => {
+    if (valueMode) {
+      if (event.target.closest('.lb-retry')) return load()
+      return values?.click(event, render)
+    }
     const head = event.target.closest('[data-sort]')
     if (head) {
       const key = head.dataset.sort
@@ -241,6 +296,8 @@ export function mountLeaderboard(body, search, rows, initial) {
     const row = event.target.closest('.lb-row')
     if (row) expand(row)
   }
+  panel.onchange = event => { if (valueMode) values?.change(event, render) }
   syncLayout()
+  for (const b of mode.children) b.setAttribute('aria-pressed', String(b.dataset.mode === 'wins'))
   select(titles.has(initial) ? initial : 'all')
 }

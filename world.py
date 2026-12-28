@@ -6,7 +6,7 @@ from founding import prepare, roster
 from sectors import layout
 
 IDS = roster(4)
-RULESET = 19
+RULESET = 20
 RES = "矿能晶"
 BASE = [3, 3, 2, 1, 1]
 
@@ -164,6 +164,61 @@ def observe(s):
                     and other.get(i, {}).get("turn", -1) < s["turn"]
                 ):
                     other[i] = dict(info, source=src)
+    if s.get("ruleset", 1) >= 20:
+        for seat, nation in s["nations"].items():
+            record_contacts(s, seat, nation)
+
+
+def record_contacts(s, seat, nation):
+    """Commit sightings after simultaneous orders. The other side may still be unaware."""
+    log = nation.setdefault("first_contacts", {})
+
+    def meet(peer, via, at=None):
+        if peer in s["nations"] and peer != seat and peer not in log:
+            log[peer] = {"turn": s["turn"], "via": via, "at": at}
+
+    for i, info in sorted(nation["known"].items(), key=lambda item: int(item[0])):
+        # A traded report can be older than the day it reached this observer.
+        shared = info.get("source")
+        if info["turn"] != s["turn"] and not shared:
+            continue
+        meet(info["owner"], "共享情报" if shared else "星系侦察", int(i))
+        for peer, count in info["ships"].items():
+            if count:
+                meet(peer, "共享情报" if shared else "发现舰队", int(i))
+    for e in s["events"]:
+        if e.get("private") and seat not in e["private"]:
+            continue
+        site = e.get("at")
+        seen = nation["known"].get(str(site), {}).get("turn") == s["turn"]
+        if e["kind"] == "battle" and (seen or seat in e["participants"]):
+            for peer in e["participants"]:
+                meet(peer, "舰队交战", site)
+        elif e["kind"] == "move" and seen:
+            meet(e["c"], "发现舰队", site)
+        elif e["kind"] == "claim" and seat in (e["c"], e.get("old")):
+            meet(e["c"] if seat == e.get("old") else e.get("old"), "星系易主", site)
+        elif e["kind"] == "broadcast" and seat in e["to"]:
+            meet(e["c"], "收到广播")
+        elif e["kind"] in ("mail", "offer") and seat in e["to"]:
+            meet(e["c"], "外交通讯")
+        elif e["kind"] in ("war", "pact", "trade", "tribute", "cede") and seat in (e["c"], e.get("other")):
+            meet(e["c"] if seat == e.get("other") else e.get("other"), "外交通讯")
+
+
+def can_address(s, c, d):
+    return s.get("ruleset", 1) < 20 or d in s["nations"][c].get("first_contacts", {})
+
+
+def diplomatic_peers(s, c):
+    return [d for d in s["nations"] if d != c and active(s, d) and can_address(s, c, d)]
+
+
+def contact_brief(s, c):
+    if s.get("ruleset", 1) < 20:
+        return ""
+    peers = "".join(diplomatic_peers(s, c)) or "无"
+    return f"定向外交仅限已接触国（{peers}）。可向全体广播，侦察或收到对方信号后次日可联络。"
 
 
 def emit(s, kind, text, c="", at=None, private="", **info):
@@ -195,6 +250,7 @@ def site(s, i, c=None):
 
 def target(s, c, d):
     require(c != d and active(s, d), "目标国家无效")
+    require(can_address(s, c, d), "尚未接触该国，不能定向外交")
     return pair(c, d)
 
 

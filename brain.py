@@ -10,7 +10,7 @@ import campaign
 import frontier
 import incidents
 import strategy
-from world import VICTORY, federation_rules
+from world import VICTORY, can_address, contact_brief, diplomatic_peers, federation_rules
 from engine import resolve, visible
 from founding import adopt, opening
 from grammar import spec
@@ -28,12 +28,12 @@ PHASES = {
 
 def brief(s, c):
     n = s["nations"][c]
-    alive = "".join(d for d in s["nations"] if d != c and active(s, d))
+    peers = contact_brief(s, c) or "其他国家" + "".join(diplomatic_peers(s, c)) + "。"
     victory = VICTORY if federation_rules(s) else (
         f"{'单独或正式联盟' if len(s['nations']) > 2 and not s.get('joint') else '单独'}占{s.get('target', 17)}星连续3天即胜。"
     )
     return (
-        f"你是{c}国{n.get('nick', '')}，其他国家{alive}。星历{stardate(s['turn'] + 1)}，"
+        f"你是{c}国{n.get('nick', '')}，{peers}星历{stardate(s['turn'] + 1)}，"
         f"{victory}"
         f"{alliance_brief(s, c)}"
         f"盟友{alliance(s, c) or '无'}，战争{','.join(s['wars']) or '无'}。领土{owned(s, c)}。"
@@ -188,6 +188,20 @@ def lines(text):
             yield line.strip()
 
 
+def confirmed_offers(text, allowed):
+    """Only an explicit refusal or complete list of addressed offers is a vote."""
+    rows = list(lines(text or ""))
+    if rows == ["待"]:
+        return "待"
+    accepted = []
+    for row in rows:
+        parts = row.split()
+        if len(parts) != 2 or parts[0] != "收" or parts[1] not in allowed:
+            return ""
+        accepted.append("收 " + parts[1])
+    return "\n".join(dict.fromkeys(accepted))
+
+
 def recognized_decision(phase, text, seat):
     """Reject non-decisions before caching. Legality stays with the simulation."""
     if phase == "talk":
@@ -216,6 +230,13 @@ def normalize(line, s, c):
         if op == "进":
             line = re.sub(r"^进 (\d+)(?:>|→|->)(\d+) ", r"进 \1 \2 ", line)
         if op == "造":
+            if len(args) == 2 and s.get("ruleset", 1) >= 19 and not args[1].endswith("艘"):
+                # A missing space is recoverable only with one exact, known blueprint.
+                joined = args[1]
+                splits = [(joined[:i], joined[i:]) for i in (1, 2)
+                          if joined[:i].isdecimal() and joined[i:] in s["nations"][c]["tech"]]
+                if len(splits) == 1 and not joined.isdecimal():
+                    args[1:] = splits[0]
             if len(args) == 4 and args[0] == "己星" and args[1].isdecimal():
                 args = args[1:]
             if len(args) == 3 and args[2].isdecimal() and not args[1].isdecimal():
@@ -264,6 +285,8 @@ def letter(s, c, line, events):
         return False
     _, dest, words = parts
     public = dest in ("全", "全部", "所有", "ALL", "公开", "全体")
+    if not public and s.get("ruleset", 1) >= 20 and not set(dest) <= set(diplomatic_peers(s, c)):
+        return False
     dest = "".join(
         d for d in s["nations"] if d != c and (public or d in dest) and active(s, d)
     )
@@ -300,6 +323,9 @@ def open_round(snapshot, answers):
             op, *a = line.split()
             if not a:
                 continue
+            if (op == "换" or op in TREATIES) and not can_address(s, c, a[0]):
+                emit({"events": events}, "invalid", f"{line} · 尚未接触该国，不能定向外交", c, private=c)
+                continue
             if op == "商" and frontier.commerce(s) and len(a) == 3:
                 if not frontier.valid_goods(a[1], a[2]) or not frontier.contacted(
                     s, c, a[0]
@@ -328,7 +354,8 @@ def open_round(snapshot, answers):
             elif op == "说明" and a and campaign.modern(s):
                 n["rationale"] = {"day": s["turn"] + 1, "text": " ".join(a)[:160]}
             elif op == "信":
-                letter(s, c, line, events)
+                if not letter(s, c, line, events) and s.get("ruleset", 1) >= 20:
+                    emit({"events": events}, "invalid", "私信未送达 · 请检查内容和已接触国名单", c, private=c)
             elif (
                 (op == "换" and len(a) == 3 or op in TREATIES and len(a) == 1)
                 and active(s, a[0])
@@ -518,7 +545,7 @@ def joint_orders(
 
 
 def unique_commands(s, c, reply, trace):
-    """One copy of each identical build and move per date, before the order cap."""
+    """Deduplicate identical orders per date before applying the order cap."""
     kept, seen, skipped = [], set(), []
     rows = list(lines(reply["text"]))
     explicit = {}
@@ -549,7 +576,8 @@ def unique_commands(s, c, reply, trace):
         command = tail if day else raw
         if day:
             raw = day + " " + command
-        if command.startswith(("进 ", "造 ")):
+        research = s.get("ruleset", 1) >= 19 and command.startswith("科 ")
+        if research or command.startswith(("进 ", "造 ")):
             normalized = normalize(command, s, c)
             if normalized.startswith("造 ") and len(normalized.split()) == 3:
                 normalized += " 标准"
@@ -591,6 +619,11 @@ def command_turn(
         for c in countries
         if c not in held
     }
+    if target and snapshot.get("ruleset", 1) >= 15:
+        for seat, prompt in prompts.items():
+            if not prompt.get("dispatch"):
+                # Generate only if needed, before any country opens today's mail.
+                prompt["retry_menu"] = lambda seat=seat: cabinet.plan_menu(snapshot, seat)
     progress("战役决策")
     replies = complete("command", prompts, models, limit, dict.fromkeys(prompts))
     # Reopen once, before opening ANY mail. The initial response is separately
@@ -600,7 +633,8 @@ def command_turn(
         for c, reply in replies.items()
         if snapshot.get("ruleset", 1) >= 15
         and reply["text"] == "重议"
-        and (prompts[c].get("reopen") or c in saved.get("command", {}))
+        and (prompts[c].get("reopen") or reply.get("diagnostics", {}).get("dispatch")
+             or c in saved.get("command", {}))
     }
     replans = {}
     if reconsider:
@@ -669,8 +703,8 @@ def command_turn(
         if any(d == c for _, d, _, _ in offers.values()) and len(
             orders[c]
         ) < order_limit(s, c):
-            mail = [e["body"][:80] for e in events if c in e["to"] and "body" in e][:4]
-            checks[c] = cabinet.review(s, c, orders[c], offers, mail)
+            mail = [e["body"][:80] for e in events if c in e.get("to", "") and "body" in e][:4]
+            checks[c] = cabinet.review_request(s, c, orders[c], offers, mail)
     if checks:
         progress("确认报价")
         for c, answer in complete(
@@ -866,7 +900,7 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
     retry_specs = {}
     for c in countries:
         n = s["nations"][c]
-        inbox = [e["text"] for e in events if c in e["to"]]
+        inbox = [e["text"] for e in events if c in e.get("to", "")]
         trace[c] = {"model": models[c], "bad": []}
         if c in talk:
             trace[c]["talk"] = talk[c]
@@ -918,7 +952,7 @@ def turn(snapshot, config, ai, progress=lambda x: None, saved_talk=None, saved=N
                 and c in talk
                 and "快决" in lines(talk[c]["text"])
                 and not reasons[c]
-                and not any(c in e["to"] for e in events)
+                and not any(c in e.get("to", "") for e in events)
                 and not any(c in pair for pair in s["wars"])
                 and not s["streak"]
                 and s["turn"] > 0

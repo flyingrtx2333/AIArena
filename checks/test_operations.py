@@ -501,11 +501,14 @@ class Plans(unittest.TestCase):
                 ),
             ) as send,
         ):
-            answer = provider.remote(key, prompt, 160)
+            answer = provider.remote(key, prompt, 1024)
         self.assertEqual(answer["text"], prompt["dispatch"][0] + "\n说明 保卫补给线")
         self.assertEqual(answer["input"] + answer["output"], 263)
         self.assertEqual(send.call_count, 1)
-        self.assertEqual(send.call_args.args[3], prompt["messages"][0]["content"])
+        messages = send.call_args.kwargs["messages"]
+        self.assertEqual([m["role"] for m in messages], ["system", "user"])
+        self.assertIn("对局程序", messages[0]["content"])
+        self.assertEqual(messages[1:], prompt["messages"])
 
     def test_plans_use_no_hidden_state(self):
         self.crisis()

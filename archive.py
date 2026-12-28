@@ -6,7 +6,7 @@ import sqlite3
 import time
 
 from games import router_pricing
-from provider import ROOT
+from provider import INCOMPLETE, ROOT
 from world import start
 
 (ROOT / "runs").mkdir(exist_ok=True)
@@ -44,6 +44,9 @@ if "diagnostics" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
 if "cached" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
     db.execute("ALTER TABLE calls ADD COLUMN cached INTEGER")
 
+if "reasoning_tokens" not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
+    db.execute("ALTER TABLE calls ADD COLUMN reasoning_tokens INTEGER")
+
 
 def store(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
@@ -51,7 +54,7 @@ def store(obj):
 
 def record(mid, turn, c, phase, model, response, failed="", stamp=None):
     cursor = db.execute(
-        "INSERT INTO calls(match_id,turn,seat,phase,model,input,output,seconds,failed,response,stamp,thought,timing,diagnostics,cached) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO calls(match_id,turn,seat,phase,model,input,output,seconds,failed,response,stamp,thought,timing,diagnostics,cached,reasoning_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             mid,
             turn,
@@ -68,6 +71,7 @@ def record(mid, turn, c, phase, model, response, failed="", stamp=None):
             store(response.get("timing", [])),
             store(response.get("diagnostics", {})),
             response.get("cached"),
+            response.get("reasoning_tokens"),
         ),
     )
     router_pricing.save(db, cursor.lastrowid, model, response)
@@ -149,6 +153,18 @@ def active_id(*, reader=None):
     return row[0] if row else None
 
 
+def truncated_seats(mid, s, config):
+    """Only the current attempt of the same model on this uncommitted day."""
+    last = {}
+    for phase, seat, model, meta in db.execute(
+        "SELECT phase,seat,model,diagnostics FROM calls WHERE match_id=? AND turn=? ORDER BY seq",
+        (mid, s["turn"] + 1),
+    ):
+        if model == config["models"].get(seat):
+            last[phase, seat] = json.loads(meta).get("finish")
+    return {key for key, finish in last.items() if finish in ("length", "max_tokens")}
+
+
 def pending_phase(mid, s, config, phase, *, reader=None):
     seats = [c for c, n in s["nations"].items() if not n["dead"]]
     replies = {}
@@ -157,8 +173,11 @@ def pending_phase(mid, s, config, phase, *, reader=None):
         (mid, s["turn"] + 1, phase),
     ):
         if model != "local" and model == config["models"].get(c) and text:
+            diagnostics = json.loads(meta)
+            if diagnostics.get("finish") in INCOMPLETE:
+                continue
             replies[c] = {"text": text, "input": inp, "output": out, "seconds": sec}
-            if json.loads(meta).get("quick"):
+            if diagnostics.get("quick"):
                 replies[c]["quick"] = True
     return {c: replies[c] for c in seats if c in replies}
 
@@ -262,7 +281,7 @@ def timeline(mid):
         day["stars"] = [pick(x, ("owner", "name", "vein", "focus", "population")) for x in state["stars"]]
         day["ships"] = [{"of": f["of"]} for f in state["ships"]]
         day["nations"] = {
-            c: pick(n, ("home", "nick", "progress", "income", "bank", "tech", "branches", "dead")) | {
+            c: pick(n, ("home", "nick", "progress", "income", "bank", "tech", "branches", "dead", "first_contacts")) | {
                 # Only same-day observations are visible in history and previous-day targets.
                 "known": {i: pick(k, ("turn", "owner")) for i, k in n.get("known", {}).items()
                           if k.get("turn") == turn}

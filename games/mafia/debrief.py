@@ -2,7 +2,7 @@
 import json
 import re
 
-from games.mafia import identity, player
+from games.mafia import identity, knowledge, player
 from games import prompt_guard
 
 
@@ -140,8 +140,10 @@ def prompt(state, seat, thread):
     records = [r for r in state["log"] if not r.get("secret") or r.get("seat") == seat]
     rows = []
     for r in sorted(records, key=priority, reverse=True)[:18]:
+        text, note = knowledge.evidence(r)
         item = {**{k: r[k] for k in ("day", "turn", "type", "seat", "target") if k in r},
-                "text": prompt_guard.clean_text(r.get("text", ""))[:180]}
+                "来源": knowledge.source(r["type"]), **note,
+                "text": prompt_guard.clean_text(text)[:180]}
         if len(player.compact([*rows, item])) <= 3300:
             rows.append(item)
     rows.sort(key=lambda r: (r.get("turn", 0), r.get("day", 0)))
@@ -152,12 +154,21 @@ def prompt(state, seat, thread):
     def chat(r):
         return {k: r[k] for k in ("seat", "to", "text") if k in r}
     # Compact bounded excerpts, not ever-growing full match or chat history.
-    return "\n".join((identity.describe(state, seat), "开局已知 " + player.compact(known),
+    recent = [chat(r) for r in thread[:-1] if not r.get("error")][-4:]
+    standard = knowledge.standard(state)
+    context = [identity.describe(state, seat, aliases=not standard)]
+    if standard:
+        context.append(knowledge.public_rules(state))
+        aliases = identity.mentioned_aliases(state["_cast"], "\n".join(
+            r.get("text", "") for r in [*rows, *recent, question]))
+        if aliases:
+            context.append("别称 " + player.compact(aliases))
+    return "\n".join((*context, "开局已知 " + player.compact(known),
                       "终局信息 " + player.compact(facts),
-                      "相关真实记录 " + player.compact(rows),
-                      "你的游戏笔记 " + player.compact(memory)[:700],
-                      "相关当时记录 " + player.compact(notes[-4:])[:650],
-                      "最近讨论 " + player.compact([chat(r) for r in thread[:-1] if not r.get("error")][-4:])[:900],
+                      "当时记录（玩家说法可能有假）" + player.compact(rows),
+                      "个人笔记（含推测，可能记错）" + player.compact(memory)[:700],
+                      "当时的个人判断 " + player.compact(notes[-4:])[:650],
+                      "最近讨论 " + player.compact(recent)[:900],
                       "现在的问题 " + player.compact(chat(question)),
                       "按真实票型核对问题。区别当时所知和赛后亮牌，记录不足就说明。"
                       "只输出一个 JSON 对象，speech 填对提问者当面说的话。叫昵称，不附座位号。问哪件事就聊哪件，别写赛后报告。"))

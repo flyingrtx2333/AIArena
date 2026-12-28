@@ -5,6 +5,106 @@ const { join } = require('node:path')
 const { test } = require('node:test')
 const moduleText = readFileSync(join(__dirname, '../public/director.js')).toString('base64')
 const director = import('data:text/javascript;base64,' + moduleText)
+test('new games take the engine contact log including fleet discoveries without a land claim', async () => {
+  const { firstContacts } = await director
+  const first_contacts = {
+    B: { turn: 4, via: '收到广播', at: null },
+    C: { turn: 2, via: '发现舰队', at: 0 },
+    D: { turn: 5, via: '星系侦察', at: 13 },
+  }
+  const state = { turn: 4, ruleset: 20, nations: { A: { first_contacts } } }
+  const log = firstContacts([{ state }], 0, 'A')
+  assert.deepEqual([...log.keys()], ['C', 'B'])
+  assert.equal(log.get('C').at, 0)
+  assert.equal(log.get('C').seat, 'A')
+})
+
+test('first contact is directional, survives loss of sight and rewinds without future information', async () => {
+  const { firstContacts } = await director
+  const frame = (turn, a, b) => ({ state: {
+    turn, events: [], nations: { A: { known: a }, B: { known: b } },
+  } })
+  const frames = [
+    frame(0, {}, {}), frame(1, { 19: { owner: 'B', turn: 1 } }, {}),
+    frame(2, {}, {}), frame(3, {}, { 3: { owner: 'A', turn: 3 } }),
+  ]
+  const original = JSON.stringify(frames)
+  assert.deepEqual(firstContacts(frames, 3, 'A').get('B'),
+    { seat: 'A', other: 'B', turn: 1, via: '星系侦察', at: 19 })
+  assert.equal(firstContacts(frames, 3, 'B').get('A').turn, 3)
+  assert.equal(firstContacts(frames, 2, 'B').size, 0)
+  assert.equal(firstContacts(frames, 0, 'A').size, 0)
+  assert.equal(JSON.stringify(frames), original)
+})
+
+test('only witnessed fleets, direct diplomacy and received signals identify peers', async () => {
+  const { firstContacts } = await director
+  const state = { turn: 2, nations: {
+    A: { known: { 0: { turn: 2, owner: null }, 1: { turn: 1, owner: 'E' } } },
+    B: {}, C: {}, D: {}, E: {}, F: {}, G: {},
+  }, events: [
+    { kind: 'move', c: 'B', at: 0 },
+    { kind: 'mail', c: 'A', to: 'C', private: 'AC' },
+    { kind: 'broadcast', c: 'D', to: 'ABC' },
+    { kind: 'battle', at: 1, participants: ['E', 'F'] },
+    { kind: 'mail', c: 'E', to: 'F', private: 'EF' },
+    { kind: 'war', c: 'F', other: 'B' },
+    { kind: 'battle', at: 8, participants: ['G', 'A'] },
+  ] }
+  const contacts = firstContacts([{ state }], 0, 'A')
+  assert.deepEqual([...contacts.keys()], ['B', 'C', 'D', 'G'])
+  assert.equal(contacts.get('B').at, 0)
+  assert.equal(contacts.get('G').at, 8)
+})
+
+test('only the final frame announces the recorded result, including draws and both types of allies', async () => {
+  const { finalOutcome } = await director
+  const names = { A: '风行', B: '长弓国', C: '玄垒' }
+  const name = (c, map = names) => map[c]
+  const s = { ruleset: 19, turn: 36, result: null }
+  assert.equal(finalOutcome(s, name), null)
+  s.result = { winners: '', reason: '平局' }
+  assert.equal(finalOutcome(s, name).title, '平局')
+  assert.match(finalOutcome(s, name).detail, /第 36 日.*未|第 36 日.*无人/)
+  assert.equal(finalOutcome(s, name, true).title, 'Draw')
+  s.result = { winners: 'A', reason: '科技胜利' }
+  assert.equal(finalOutcome(s, name).title, '风行 获胜')
+  assert.match(finalOutcome(s, name).detail, /科技胜利/)
+  s.result = { winners: 'BC', reason: '军事统一' }
+  assert.equal(finalOutcome(s, name).title, '长弓玄垒联邦 获胜')
+  s.ruleset = 14
+  s.result.reason = '联合称霸'
+  assert.equal(finalOutcome(s, name).title, '长弓国 × 玄垒 获胜')
+  s.result = { winners: '', reason: '影响力平局' }
+  assert.equal(finalOutcome(s, name).title, '平局')
+})
+
+test('replay colours distinguish neighbours without changing the archive or following roster order', async () => {
+  const { realmColors } = await import('../public/realm-colors.js')
+  const s = { ruleset: 19, allies: [], nations: {
+    A: { color: '#92bafb' }, B: { color: '#ff993e' },
+    C: { color: '#d8e6f4' }, D: { color: '#558cff' },
+  } }
+  const original = JSON.stringify(s)
+  const colors = realmColors(s)
+  assert.equal(JSON.stringify(s), original)
+  assert.equal(colors.A, s.nations.A.color)
+  assert.equal(colors.B, s.nations.B.color)
+  assert.notEqual(colors.C, s.nations.C.color)
+  assert.notEqual(colors.D, s.nations.D.color)
+  assert.equal(new Set(Object.values(colors)).size, 4)
+  s.nations.D.dead = true
+  s.nations = Object.fromEntries(Object.entries(s.nations).reverse())
+  assert.deepEqual(realmColors(s), colors)
+  s.allies = ['AB']
+  const joint = realmColors(s)
+  assert.equal(joint.A, joint.B)
+  assert.notEqual(joint.A, joint.C)
+  s.ruleset = 16
+  assert.deepEqual(realmColors(s), colors)
+  const crowd = Object.fromEntries([...'ABCDEFGH'].map(c => [c, { color: '#558cff' }]))
+  assert.equal(new Set(Object.values(realmColors({ nations: crowd }))).size, 8)
+})
 const fight = {
   kind: 'battle',
   at: 3,

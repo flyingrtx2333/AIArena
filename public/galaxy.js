@@ -3,21 +3,8 @@ import { cosmos } from './cosmos.js'
 import { createSystem } from './system.js'
 import { createRoutes } from './routes.js'
 import * as T from './three.module.min.js'
-const original = { A: '#55e4ff', B: '#ffab62', C: '#63edbd', D: '#ce9aff' }
-export const colors = { ...original }
-function federationColor(a, b) {
-  const blend = new T.Color(colors[a]).lerp(new T.Color(colors[b]), 0.5)
-  const rivals = Object.keys(colors).filter(c => c !== a && c !== b)
-    .map(c => new T.Color(colors[c]).getHSL({}).h)
-  const separation = tint => {
-    const { h, s } = tint.getHSL({})
-    return s < 0.35 ? 0 : Math.min(...rivals.map(r => Math.min(Math.abs(h - r), 1 - Math.abs(h - r))))
-  }
-  // Preserve the blend unless it looks neutral or too close to a neighbour.
-  if (separation(blend) >= 0.1) return '#' + blend.getHexString()
-  const palette = ['#ffae53', '#c796ff', '#62efba', '#ff627c', '#54defe', '#fada4b']
-  return palette.sort((x, y) => separation(new T.Color(y)) - separation(new T.Color(x)))[0]
-}
+import { realmColors } from './realm-colors.js'
+export const colors = {}
 export const spectra = {
   黄矮星: ['#ffd779', 0.216],
   红矮星: ['#ff7649', 0.136],
@@ -69,7 +56,7 @@ const territoryShader = (count) =>
       (count < 33 ? '4.4' : '3.12') +
       '-a);if(edge<-.1) discard;',
     'float line=1.-smoothstep(0.,clamp(fwidth(edge)*1.35,.04,.09),abs(edge));',
-    'float m=(.068+w*.045+.108*exp(-edge*3.))*smoothstep(-.05,.05,edge)+.73*line;',
+    'float m=(.13+w*.06+.14*exp(-edge*3.))*smoothstep(-.05,.05,edge)+.88*line;',
     'gl_FragColor=vec4(col,m+pulse*.42);}',
   ].join('\n')
 function glowTexture() {
@@ -353,15 +340,13 @@ export function createGalaxy(onSelect, onDrag) {
     broadcast = data.shot
     span = data.span || 5.5
     const info = (x) => (known ? known[x.id] || {} : x)
+    const outdated = x => known && info(x).turn !== s.turn
     const position = (i) => V(...s.stars[i].p)
     const players = Object.keys(s.nations)
     const sovereign = c => data.identities[c]?.bloc?.[0] || c
     const regionId = c => players.indexOf(sovereign(c)) + 1
     for (const k of Object.keys(colors)) delete colors[k]
-    for (const c of players) colors[c] = s.nations[c].color || original[c]
-    if (s.ruleset >= 17) {
-      for (const [a, b] of s.allies) colors[a] = colors[b] = federationColor(a, b)
-    }
+    Object.assign(colors, realmColors(s))
     local.load(data, fog)
     const dyes = Array.from({ length: 9 }, (_, i) => new T.Color(colors[players[i - 1]] || 0))
     const scale = Math.min(1, Math.sqrt(36 / s.stars.length))
@@ -376,7 +361,7 @@ export function createGalaxy(onSelect, onDrag) {
           dyes: { value: dyes },
           change: {
             value: s.stars.map((x) =>
-              V(regionId(info(x).owner), 1, broadcast?.isolated.includes(x.id) ? 0.34 : 1),
+              V(regionId(info(x).owner), 1, outdated(x) ? 0.16 : broadcast?.isolated.includes(x.id) ? 0.34 : 1),
             ),
           },
         },
@@ -395,7 +380,8 @@ export function createGalaxy(onSelect, onDrag) {
         if (j > x.id) {
           const c = info(x).owner,
             same = c && sovereign(info(s.stars[j]).owner) === sovereign(c)
-          line(links, [position(x.id), position(j)], same ? '#ced6ee' : '#aec7ed', same ? 0.64 : 0.39)
+          const dim = outdated(x) || outdated(s.stars[j])
+          line(links, [position(x.id), position(j)], same ? '#ced6ee' : '#aec7ed', dim ? 0.12 : same ? 0.64 : 0.39)
         }
     nodes = s.stars.map((x) => {
       const i = x.id,
@@ -403,14 +389,15 @@ export function createGalaxy(onSelect, onDrag) {
         c = k.owner,
         o = group(world),
         core = i === 0
-      const old = known && k.turn !== s.turn,
+      const old = outdated(x),
+        unknown = old && k.turn == null,
         home = c && s.nations[c].home === i && (!fog || fog == c)
       const color = old ? '#5b7193' : colors[c] || (core ? '#ffb35c' : '#a5c8ed')
       o.position.copy(position(i))
       const spectrum = spectra[x.kind],
         hole = x.kind === '黑洞'
       const light = old ? color : spectrum?.[0] || color
-      const r = spectrum
+      const r = old && !hole ? (unknown ? 0.072 : 0.12) : spectrum
         ? spectrum[1] * (core ? 1 : scale) * (home ? 1.23 : 1)
         : core
           ? 0.58
@@ -423,11 +410,11 @@ export function createGalaxy(onSelect, onDrag) {
                 : 0.164
       const body = group(o)
       const star = hole ? blackHole(body, r) : globe(body, r, light, i + 1, 1)
-      const glow = halo(body, light, r * (hole ? 7 : 11), 0.8)
+      const glow = halo(body, light, r * (hole ? 7 : 11), old ? 0.2 : 0.8)
       if (hole) glow.scale.setScalar(6 * r)
-      const ray = halo(body, light, 1, hole ? 0.13 : 0.53)
+      const ray = halo(body, light, 1, old ? 0 : hole ? 0.13 : 0.53)
       ray.scale.set(r * 15, r * 0.62, 1)
-      if (x.kind === '中子星') {
+      if (!old && x.kind === '中子星') {
         for (const sign of [1, -1]) {
           const jetH = r * 7.8
           const jet = mesh(
@@ -469,8 +456,9 @@ export function createGalaxy(onSelect, onDrag) {
       const tag = document.createElement('button')
       tag.className = 'tag' + (core ? ' nucleus' : '') + (home ? ' capital' : '') + (old ? ' shadow' : '')
       tag.style.setProperty('--c', color)
-      tag.textContent = (home ? '✦ ' : '') + x.name
-      if (x.vein && s.deadline) {
+      tag.textContent = unknown ? '?' : (home ? '✦ ' : old ? '◷ ' : '') + x.name
+      tag.classList.toggle('unexplored', !!unknown)
+      if (!unknown && x.vein && s.deadline) {
         const resource = document.createElement('span')
         const offline = !old && k.offline >= s.turn
         resource.textContent = '◆ '
@@ -496,8 +484,8 @@ export function createGalaxy(onSelect, onDrag) {
       }
       tag.onclick = () => onSelect(i)
       labels.append(tag)
-      tag.title =
-        x.name +
+      tag.title = unknown ? '尚未侦察' :
+        (old ? '第 ' + k.turn + ' 日情报 · ' : '') + x.name +
         (x.kind ? ' · ' + x.kind : '') +
         (x.vein && s.deadline ? ' · 稀有晶脉' : '') +
         (port ? ' · 商港' : '')
@@ -522,7 +510,7 @@ export function createGalaxy(onSelect, onDrag) {
               : qty
                 ? 2
                 : 1,
-        halfWidth: core
+        halfWidth: unknown ? 12 : core
           ? 78
           : 12 + (x.name.length + (home ? 1 : 0) + (x.vein ? 2 : 0) + (port ? 2 : 0)) * 8 + (qty ? 16 : 0),
       }
@@ -588,8 +576,8 @@ export function createGalaxy(onSelect, onDrag) {
     diploWarMats = []
     const seatPos = (c) => {
       const h = s.nations[c]?.home
-      if (h != null && nodes[h]) return nodes[h].o.position.clone()
-      const owned = nodes.filter((n) => n.owner === c)
+      if ((!fog || fog === c) && h != null && nodes[h]) return nodes[h].o.position.clone()
+      const owned = nodes.filter((n) => n.owner === c && !n.old)
       if (!owned.length) return null
       const avg = V()
       for (const n of owned) avg.add(n.o.position)
@@ -620,7 +608,7 @@ export function createGalaxy(onSelect, onDrag) {
           if (j > x.id) {
             const oa = info(x).owner,
               ob = info(s.stars[j]).owner
-            if ((oa === a && ob === b) || (oa === b && ob === a)) {
+            if (!outdated(x) && !outdated(s.stars[j]) && ((oa === a && ob === b) || (oa === b && ob === a))) {
               const fm = new T.MeshBasicMaterial({
                 color: hex,
                 transparent: true,

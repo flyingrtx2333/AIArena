@@ -189,7 +189,8 @@ struct CouncilRound: Identifiable {
       [
         "death", "vote", "election_vote", "sheriff", "seer", "witch", "wolf_chat", "hunter",
         "badge", "fool",
-      ].contains(r["type"].text) || r["type"].text == "system" && r["text"].text.contains("平安夜")
+      ].contains(r["type"].text) || r["type"].text == "system"
+        && (r["text"].text.contains("平安夜") || r["dawn"].text == "no_others")
     }
     let turns = Dictionary(grouping: entries, by: { $0["turn"].int })
     var seen = Set<String>()
@@ -229,6 +230,8 @@ struct CouncilRound: Identifiable {
         } else {
           headline = "平票，进入加赛"
         }
+      } else if rows.contains(where: { $0["dawn"].text == "no_others" }) {
+        headline = "昨夜没有其他玩家出局"
       } else if night {
         headline =
           deaths.isEmpty
@@ -238,6 +241,8 @@ struct CouncilRound: Identifiable {
             .joined(separator: "、")
       } else if let fool = rows.first(where: { $0["type"].text == "fool" }) {
         headline = scene.name(fool["seat"].text) + " 翻牌 · 愚者免放逐"
+      } else if let out = deaths.first, scene.person(out)?.cause == "自爆" {
+        headline = scene.name(out) + " 自爆"
       } else if let out = deaths.first {
         headline = scene.name(out) + " 被放逐 · " + String(format: "%g 票", total(out))
       } else if let notice = scene.lines.first(where: {

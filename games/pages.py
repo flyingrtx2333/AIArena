@@ -573,7 +573,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         endpoints = ["status"]
         if game == "junqi":
             endpoints.append("map")
-        elif game == "sanguo":
+        elif game in ("sanguo", "mystery"):
             endpoints.append("rules")
         if match and not save_data:
             endpoints.extend(_replay_reads(game, match, params, spectator))

@@ -20,7 +20,9 @@ key="flyingrtx|"+name
 s.MODELS[key]=name
 connections.profiles["flyingrtx"]={"token":"fake-secret-123","models":[name],"options":{name:{"budget":16384}}}
 config={"models":{c:key for c in "ABC"},"style":"eco","limit":72,"credit":0}
-mid=archive.create(123,config)
+from checks.test_first_contact import introduce
+from world import start
+mid=archive.create(123,config,initial=introduce(start(123,config), "AB"))
 archive.select(mid)
 def step():
     with s.lock:s.control({"action":"step","id":mid})

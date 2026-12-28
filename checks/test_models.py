@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import brain
 import provider
 import world
+from checks.test_first_contact import introduce
 
 
 class Providers(unittest.TestCase):
@@ -47,7 +48,7 @@ class Providers(unittest.TestCase):
         from unittest.mock import Mock
 
         config = {"models": {c: "API" for c in "ABC"}, "style": "quality", "limit": 72}
-        snapshot = world.start(3, config)
+        snapshot = introduce(world.start(3, config), "AB")
         talk = {c: {"text": "计划 保卫边境"} for c in "ABC"}
         talk["A"]["text"] = "目标：防御\n信 B 暗号赤星\n盟 B"
         ai = Mock()
@@ -176,6 +177,7 @@ class Providers(unittest.TestCase):
             self.assertEqual(log[0][2]["output"], 2048)
             self.assertEqual(log[0][2]["thought"], "private")
             reply["choices"][0]["message"]["content"] = "待"
+            reply["choices"][0]["finish_reason"] = "stop"
             profile["options"] = {name: {"budget": 4096, "mode": "off"}}
             ai.batch({"A": "hi"}, {"A": key}, 72, {})
             body = call.call_args.args[2]
@@ -281,7 +283,7 @@ class Providers(unittest.TestCase):
                 return {c: {"text": output(c)} for c in prompts}
 
         mock = Mock()
-        snap = world.start(13)
+        snap = introduce(world.start(13), "AB")
         s, t = brain.turn(
             snap, {"models": {c: "local" for c in world.IDS}, "limit": 72}, mock
         )
@@ -293,7 +295,7 @@ class Providers(unittest.TestCase):
         self.assertEqual(t["D"]["orders"], [])
         self.assertTrue(any(e["kind"] == "trade" for e in s["events"]))
         self.assertIn("已接受", brain.talk_prompt(s, "A"))
-        self.assertEqual(snap, world.start(13))
+        self.assertEqual(snap, introduce(world.start(13), "AB"))
 
 
 if __name__ == "__main__":

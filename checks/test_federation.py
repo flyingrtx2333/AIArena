@@ -8,15 +8,16 @@ import cabinet
 import campaign
 import engine
 import world
+from checks.test_first_contact import introduce
 
 
 def game(seats="ABC"):
-    return world.start(42, {
+    return introduce(world.start(42, {
         "models": dict.fromkeys(seats, "openai|gpt-6-luna"),
         "style": "quality",
         "width": 7,
         "limit": 256,
-    })
+    }), seats)
 
 
 def eliminate(s, seat, victor):

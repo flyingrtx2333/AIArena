@@ -7,6 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from copy import deepcopy
 
 from brain import military, open_round, parse, talk_prompt
+from checks.test_first_contact import introduce
 from engine import finish, resolve, upkeep
 from grammar import spec
 from orders import diplomacy
@@ -60,7 +61,7 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(all(min(n["bank"]) >= 0 for n in r["nations"].values()))
 
     def test_swaps(self):
-        s = start(3)
+        s = introduce(start(3), "AB")
         before = deepcopy(s)
         diplomacy(s, {"B": ["收 A1"]}, {"A1": ["A", "B", "矿11", "晶9999"]})
         self.assertEqual(before["nations"], s["nations"])
@@ -82,7 +83,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(len([e for e in s["events"] if e["kind"] == "trade"]), 4)
 
     def test_fog_and_speech(self):
-        s = start(5)
+        s = introduce(start(5), "ABC")
         s["nations"]["D"]["plan"] = "超新星机密"
         s2, m, o = open_round(
             s,
@@ -144,7 +145,7 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(s["stars"][0]["linked"])
 
     def test_alliance(self):
-        s = start(22)
+        s = introduce(start(22), "ABC")
         s = resolve(s, {"A": ["盟 B"]})
         self.assertEqual(s["allies"], [])
         s = resolve(s, {"B": ["收 A1"]}, {"A1": ["A", "B", "盟", "盟"]})
@@ -256,7 +257,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(r["quiet"], 0)
 
     def test_text_is_not_code(self):
-        s = start(4)
+        s = introduce(start(4), "AB")
         seq, mail, _bad = parse(s, "A", {"text": "信 B 我会攻击你；战 C"})
         self.assertEqual(seq, [])
         self.assertEqual(mail[0]["body"], "我会攻击你；战 C")

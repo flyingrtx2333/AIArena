@@ -27,7 +27,7 @@ function setup(build) {
       return { path: name, external: true }
     }
     if (!fs.realpathSync(file).startsWith(root + path.sep) || name.startsWith('/games/strike/') ||
-        !(/\.(js|css)$/.test(name) || ['/shared/game-categories.json', '/shared/model-names.json', '/shared/voice-presets.json', '/shared/openrouter-rates.json', '/games/mafia/reactions.json'].includes(name))) {
+        !(/\.(js|css)$/.test(name) || ['/shared/game-categories.json', '/shared/model-names.json', '/shared/voice-presets.json', '/shared/openrouter-rates.json', '/games/mafia/reactions.json', '/games/mafia/rules.json'].includes(name))) {
       throw Error('Unexpected input ' + name)
     }
     return { path: file }

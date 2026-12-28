@@ -28,12 +28,15 @@ from games import assets, delivery, film_admin, film_social, gallery, rooms, rou
 from games import history_store, pages as arena_pages
 from games import live as spectator_live
 from games.lobby import GuestSummaries, PublicArchive
+from games.model_value import ValueBoard
 from games.replay_cache import ReplayCache
 from games.match_listing import MatchListing
 from games.bubble import runner as bubble_runner
 from games.junqi import practice as junqi_practice
 from games.junqi import runner as junqi_runner
 from games.mafia import runner as mafia_runner
+from games.mystery import practice as mystery_practice
+from games.mystery import runner as mystery_runner
 from games.sanguo import practice as sanguo_practice
 from games.sanguo import runner as sanguo_runner
 from games.strike import coach as strike_coach
@@ -54,6 +57,7 @@ ARENAS = {
     "tetris": tetris_runner,
     "tank": tank_runner,
     "mafia": mafia_runner,
+    "mystery": mystery_runner,
     "bubble": bubble_runner,
     "tycoon": tycoon_runner,
     "junqi": junqi_runner,
@@ -83,7 +87,7 @@ def usage_rows(db, params, *, orbit=False, owner=False):
     ids = list(dict.fromkeys(int(i) for i in params["id"]))
     if not 1 <= len(ids) <= 40 or any(i < 1 or i >= 2**63 for i in ids):
         raise ValueError("无效对局")
-    fields = "input,output,cached,stamp,NULL" if orbit else "input_tokens,output_tokens,cached_tokens,created,reasoning_tokens"
+    fields = "input,output,cached,stamp,reasoning_tokens" if orbit else "input_tokens,output_tokens,cached_tokens,created,reasoning_tokens"
     placeholders = ",".join("?" for _ in ids)
     groups = {mid: [] for mid in ids}
     router_rows = []
@@ -91,6 +95,8 @@ def usage_rows(db, params, *, orbit=False, owner=False):
         f"SELECT seq,match_id,model,{fields} FROM calls WHERE match_id IN ({placeholders})", ids
     ):
         row = {"model": model, "input": inp, "output": out, "cached": cached, "stamp": stamp}
+        if orbit:
+            row["reasoning"] = reasoning
         if (model or "").startswith("openrouter|"):
             row.update(seq=seq, reasoning=reasoning)
             router_rows.append(row)
@@ -289,6 +295,8 @@ def configure_inference(mid, match, s):
     ai.retry_wait = retry_wait
     ai.publish = publish
     ai.style = match["config"].get("style", "custom")
+    with lock:
+        ai.resume_truncated = archive.truncated_seats(mid, s, match["config"])
     ai.compact_campaign = s.get("ruleset", 1) >= 9 and cabinet.eligible(
         s, match["config"]
     )
@@ -484,7 +492,7 @@ def anonymous_status(game, can_login):
 def public_calls(db, game, mid, after):
     """Read metering only. Never load or render private dialogue for spectators."""
     if game == "starorbit":
-        fields = "seq,match_id,turn,seat,phase,model,input,output,seconds,stamp,cached"
+        fields = "seq,match_id,turn,seat,phase,model,input,output,seconds,stamp,cached,reasoning_tokens"
         order = "DESC"
     else:
         fields = "seq,turn,seat,model,seconds,created,input_tokens,output_tokens,reasoning_tokens,cached_tokens"
@@ -529,6 +537,7 @@ _public_archives = {
     for game, source in _sources.items()
 }
 _guest_summaries = GuestSummaries(_public_archives)
+_value_board = ValueBoard(_public_archives)
 _orbit_listing = MatchListing()
 _leaders = None
 
@@ -591,6 +600,7 @@ def lobby_summary(*, overview=False, guest=False):
             tycoon_matches=archives["tycoon"], junqi_matches=archives["junqi"],
             tiandao_matches=archives["tiandao"],
             sanguo_matches=archives["sanguo"],
+            mystery_matches=archives["mystery"],
             tokens_by_game=tokens,
         )
         _leaders = (snapshots, MODELS.copy(), board)
@@ -915,6 +925,8 @@ class HTTP(BaseHTTPRequestHandler):
                 rows.extend(dict(row, finished=bool(row.get("finished")))
                             for row in _public_archives[game].history(flags))
             return self.send({"matches": rows}, compress=True, cache="no-store")
+        if name == "api/hub/model-value":
+            return self.send(_value_board.read(), compress=True, edge_ttl=30)
         if name == "api/hub/leaderboard":
             _, _, board, timings = lobby_summary()
             return self.send({"leaderboard": board}, timing=timings, compress=True)
@@ -975,6 +987,8 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send(tiandao_exhibition(seed), compress=True)
             except (ValueError, KeyError):
                 return self.send({"error": "无效的演示种子"}, 400)
+        if name == "api/games/mystery/rules":
+            return self.send(mystery_runner.scripts.catalog(), compress=True, snapshot=True, edge_ttl=60)
         if name == "api/games/sanguo/rules":
             rules = sanguo_runner.engine
             return self.send({"skills": rules.SKILLS, "cards": rules.CARDS,
@@ -1184,6 +1198,7 @@ class HTTP(BaseHTTPRequestHandler):
             if access.audience(self) != "login":
                 return self.send({}, 403)
         elif self.path in ("/api/games/junqi/practice", "/api/games/sanguo/practice",
+                           "/api/games/mystery/practice",
                            "/api/rooms", "/api/films/play", "/api/films/discussion"):
             if access.role(self) == "deny":
                 return self.send({}, 403)
@@ -1253,6 +1268,8 @@ class HTTP(BaseHTTPRequestHandler):
                 return self.send(junqi_practice.play(body))
             if self.path == "/api/games/sanguo/practice":
                 return self.send(sanguo_practice.play(body))
+            if self.path == "/api/games/mystery/practice":
+                return self.send(mystery_practice.play(body), compress=True)
             if self.path == "/api/games/strike/plan":
                 chat = usage_audit.metered(connections.chat, archive.db, lock, "strike")
                 return self.send(strike_coach.advise(body, chat=chat))

@@ -13,6 +13,7 @@ import grammar
 import provider
 import strategy
 from engine import resolve, visible
+from checks.test_first_contact import introduce
 from world import fleet, order_limit, start
 
 
@@ -80,6 +81,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(sum(e["kind"] == "scan" for e in s["events"]), 9)
 
     def test_nonaggression_passage_secret_and_breach(self):
+        introduce(self.s, "AB")
         self.s["stars"][2]["owner"] = "B"
         s = resolve(self.s, {"A": ["互 B", "进 1 2 1"], "B": ["互 A"]})
         self.assertFalse(fleet(s, "A", 2))
@@ -104,6 +106,7 @@ class CampaignTests(unittest.TestCase):
         )
 
     def test_aid_is_private_and_persistent(self):
+        introduce(self.s, "AB")
         s = resolve(self.s, {"B": ["收 A1"]}, {"A1": ["A", "B", "晶5", "无"]})
         for c in s["nations"]:
             strategy.remember(s, c)
@@ -265,6 +268,7 @@ class CampaignTests(unittest.TestCase):
             self.assertFalse(s["council"]["ballots"])
             self.assertFalse(s["council"].get("law"))
             self.assertEqual(sum(e["kind"] == "invalid" for e in s["events"]), 4)
+        introduce(s, "ABC")
         s = resolve(s, {c: ["议 救援 A"] for c in "ABC"})
         self.assertEqual(s["council"]["law"], "救援 A")
         self.assertFalse(resolve(s, {"B": ["议 弃权"]})["council"]["law"])
@@ -302,7 +306,7 @@ class CampaignTests(unittest.TestCase):
         self.assertFalse(resolve(two, {})["diplomacy"]["leader"])
 
     def test_diplomatic_qualification_rejects_degenerate_trades(self):
-        s = self.s
+        s = introduce(self.s, "AB")
         s["pacts"] = {"AB": "互"}
         for offer in [
             ("矿10", "无"),

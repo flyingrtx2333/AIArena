@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import connections
 from games import expressions, prompt_guard
 from games.router_pricing import metering
-from games.mafia import debrief, dialogue, engine, exchange, identity, player, recovery
+from games.mafia import debrief, dialogue, engine, exchange, identity, knowledge, player, protocol, recovery
 from games.mafia.memory import TableMemory, assertions
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, public_lineup, seer_targets,
@@ -358,8 +358,10 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
             day = max(history)
             current = history.pop(day)
             if history:
-                lines.append("旧刀" + " ".join(f"{d}夜{ws[-1]['target']}" for d, ws in history.items()))
-            lines.append(f"{day}夜密议 " + " ".join(f"{w['seat']}刀{w['target']}「{_excerpt(w['note'], 16)}」" for w in current))
+                lines.append("旧刀" + " ".join(f"{d}夜{ws[-1]['target'] or '空刀'}" for d, ws in history.items()))
+            lines.append(f"{day}夜密议 " + " ".join(
+                w["seat"] + ("刀" + w["target"] if w["target"] else "空刀") + f"「{_excerpt(w['note'], 16)}」"
+                for w in current))
     elif role == "seer" and state["seer_checks"]:
         lines.append("已验 " + " ".join(
             f"{c['day']}夜{c['target']}{'狼' if c['team'] == 'wolf' else '好'}" for c in state["seer_checks"]
@@ -388,7 +390,13 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
     elif phase == "day_speech":
         style = STYLES[(state["seats"].index(seat) + state["seed"]) % len(STYLES)]
         if not state.get("pending_dawn"):
-            lines.append("昨晚倒下" + "".join(state["last_night"]["killed"]) if state["last_night"]["killed"] else "平安夜")
+            killed = state["last_night"]["killed"]
+            if killed:
+                lines.append("昨晚倒下" + "".join(killed))
+            elif any(r.get("dawn") == "no_others" and r["day"] == state["day"] for r in state["log"]):
+                lines.append("昨夜没有其他玩家出局")
+            else:
+                lines.append("平安夜")
         cue = _speech_cue(state, seat)
         if recall and not state.get("pk") and not state.get("election"):
             if not _floor_talk(state):
@@ -864,7 +872,7 @@ def _validate(state, seat, phase, parsed, extra=None):
     if phase == "night":
         if p["role"] == "wolf":
             if t == "PASS" and state.get("dark"):
-                return {"target": "pass"}
+                return {"target": "pass", "note": str(parsed.get("note") or "").strip()[:60]}
             if t in engine.wolf_targets(state):
                 result = {"target": t, "note": str(parsed.get("note") or "").strip()[:60]}
                 plan = exchange.valid_plan(state, parsed.get("plan"))
@@ -1055,7 +1063,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         # an input to a strategy. Only a witch with a heal sees the victim.
         victim = (extra or {}).get("wolf_target")
         extra = {k: v for k, v in (extra or {}).items()
-                 if k in ("can_bid", "catchup", "floor", "round", "captain")}
+                 if k in ("can_bid", "catchup", "floor", "round", "captain", "skills_only")}
         if (phase == "night" and state["players"][seat]["role"] == "witch"
                 and state["witch_potions"]["heal"]):
             extra["wolf_target"] = victim
@@ -1088,6 +1096,8 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         repair_invalid = True
         extra = extra or {}
     provider, model_id = model_key.split("|", 1)
+    structured = autonomous and phase != "debrief" and dialogue.optimized(state)
+    use_tools = structured and provider in ("openai", "gemini", "openrouter", "flyingrtx")
     latest = ""
     combined = phase == "day_speech" and bool((extra or {}).get("final_ballot")) and not state.get("pk")
 
@@ -1110,6 +1120,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     attempts = []
     direct_retry = False
     system = ""
+    diagnostics = {}
     if on_stream:
         on_stream(seat, "")
     try:
@@ -1125,15 +1136,31 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             opts = connections.settings(provider, model_id)
             cap = opts["budget"]
             effort = connections.reasoning_level(provider, model_id, opts)
-            if opts["mode"] == "auto" and _prefer_direct(state, seat, model_key, phase, effort):
+            # Luna rejects a forced function alongside low effort. Respect a
+            # manual reasoning setting by using the JSON path in that case.
+            luna = use_tools and model_key == "openai|gpt-6-luna"
+            if opts["mode"] == "auto" and (luna or _prefer_direct(state, seat, model_key, phase, effort)):
                 fast = dict(opts, mode="off")
                 if connections.reasoning_level(provider, model_id, fast) == "off":
                     opts, effort = fast, "off"
+            if luna and effort != "off":
+                use_tools = False
             # Reasoning and JSON consume the same budget. Some providers force high effort.
             ceiling = {"off": player.LIMITS.get(phase, 512), "auto": 1024,
                        "minimal": 1024, "low": 2048}.get(effort, cap)
+            # Even routes accepting "none" can bill hundreds of reasoning
+            # tokens before returning a decision. Respect the configured cap.
+            if structured:
+                observed = state["_agency"].get("output_floor", {}).get(seat, {})
+                ceiling = max(ceiling, observed.get(model_key, 0))
+                if phase in ("whisper", "night"):
+                    ceiling = max(ceiling, 1024)
+                if phase == "farewell":
+                    ceiling = max(ceiling, 2048)
             limit = cap if opts["mode"] == "on" else min(cap, ceiling)
             opts = dict(opts, budget=limit)
+            if use_tools:
+                opts["preserve_effort_on_busy"] = True
         else:
             opts, limit, cap = _phase_options(provider, model_id, phase, combined)
         token = connections.token_for(provider, "")
@@ -1153,6 +1180,16 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             projection = prompt_guard.clean_data(state)
             prompt = _build_user_prompt(projection, seat, phase, models, extra=prompt_guard.clean_data(extra))
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        # A player may quote the public rulebook verbatim. Keep checking the
+        # entire private instruction and all meta-instructions as before.
+        guarded = (system.removeprefix(knowledge.public_rules(view) + "\n")
+                   if structured and knowledge.enabled(view) else system)
+        function = protocol.action(view, seat, phase, extra) if structured else None
+        if structured and phase in ("day_speech", "farewell", "whisper"):
+            prior = recovery.record(state, seat, (seat, phase, extra), model_key)
+            if prior.get("speech_issue"):
+                function = protocol.action(view, seat, phase, extra, compact=True)
+                messages.append({"role": "user", "content": protocol.correction(function, prior["speech_issue"])})
         # Constrain the envelope, never the player's choice or notebook.
         json_reply = autonomous and provider in ("openai", "gemini", "openrouter", "flyingrtx")
         if phase == "listen" and dialogue.enabled(state, "parallel") and not dialogue.skills(state, seat):
@@ -1161,37 +1198,60 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         for attempt in range(1 if phase == "debrief" else 2):
             empty = False
             transient = False
+            diagnostics = (dict(protocol="tool" if use_tools else "json", limit=limit,
+                                effort=connections.reasoning_level(provider, model_id, opts))
+                           if structured else {})
             try:
+                delivery = {"response_format": {"type": "json_object"} if json_reply else None}
+                transcript = messages
+                if structured:
+                    fallback = protocol.json_messages(messages, function)
+                    if not use_tools:
+                        transcript = fallback
+                if use_tools:
+                    delivery = dict(tools=[{"type": "function", "function": function}],
+                                    tool_choice={"type": "function", "function": {"name": function["name"]}},
+                                    tool_fallback=fallback)
                 text, usage = connections.chat(
                     provider, token, model_id, "", limit, opts,
-                    publish=preview if on_stream else None, messages=messages,
-                    response_format={"type": "json_object"} if json_reply else None,
+                    publish=preview if on_stream and not structured else None, messages=transcript, **delivery,
                 )
                 finish = usage.get("_finish")
-                parsed = player.decode(text) if autonomous else _extract_json(text)
+                if structured:
+                    parsed, wire, issue = protocol.submission(text, usage, function)
+                    diagnostics["protocol"] = wire
+                else:
+                    parsed = player.decode(text) if autonomous else _extract_json(text)
                 # Validate the complete free-text fields before clipping or
                 # storing them; never surface or retry suspected prompt leakage.
-                if not prompt_guard.output_safe(text, system) or not prompt_guard.output_safe(parsed, system):
+                if not prompt_guard.output_safe(text, guarded) or not prompt_guard.output_safe(parsed, guarded):
                     failed, failure_kind = "安全校验拦截异常模型输出", "invalid"
+                    if structured:
+                        diagnostics["issue"] = "guard"
                     break
                 if repair_invalid and not autonomous and phase == "day_speech" and not combined:
                     parsed = _room_speech(text, parsed)
                 if not autonomous:
                     parsed = identity.normalize(state["_cast"], parsed)
-                if not prompt_guard.output_safe(parsed, system):
+                if not prompt_guard.output_safe(parsed, guarded):
                     failed, failure_kind = "安全校验拦截异常模型输出", "invalid"
                     break
                 result = (player.validate(state, seat, phase, parsed, extra, _validate) if autonomous
                           else _validate(state, seat, phase, parsed, extra=extra))
+                if structured and _truncated(finish, usage, limit):
+                    result = None
                 if result is not None:
                     break
+                if structured:
+                    diagnostics["issue"] = issue or protocol.issue(function, parsed)
             except connections.EmptyReply as exc:
                 usage, finish = exc.usage, exc.finish
                 empty = True
                 if not _truncated(finish, usage, limit) and not (repair_invalid and finish in ("stop", "unknown")):
                     raise
             except (OSError, connections.PlatformError) as exc:
-                if not repair_invalid or attempt or not connections.retryable(exc):
+                busy = use_tools and getattr(exc, "status", None) == 503 and provider == "flyingrtx"
+                if not repair_invalid or attempt or not (busy or connections.retryable(exc)):
                     raise
                 transient = True
                 kind, reason = _failure_kind(exc), "临时连接异常"
@@ -1213,7 +1273,9 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                         direct_retry = True
             else:
                 reason, kind = ("回复为空", "empty") if empty else ("格式无效", "invalid")
-                retry = repair_invalid and finish in (None, "stop", "unknown")
+                retry = repair_invalid and (finish in (None, "stop", "unknown") or structured and finish == "tool_calls")
+            if structured and kind != "invalid":
+                diagnostics["issue"] = kind
             deadline = connections.request_deadline.get()
             if phase != "debrief" and transient and (not can_retry or can_retry()):
                 time.sleep(.8 if kind == "rate" else .25)
@@ -1223,18 +1285,34 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 break
             if kind == "limit":
                 limit, opts = larger, dict(opts, budget=larger)
-            if not transient and (kind != "limit" or repair_invalid):
+            if structured and not transient:
+                # Diagnose only the rejected field. Do not replay a draft as
+                # an assistant message, even if it looked like valid JSON.
+                instruction = protocol.correction(function, diagnostics.get("issue", "fields"))
+                function = protocol.action(view, seat, phase, extra, compact=True)
+                # A gateway may accept tool_choice but answer in plain text.
+                # On an invalid text reply use its JSON mode for this repair
+                # only. Keep native calls for future actions and field errors
+                # inside an actual tool call.
+                if use_tools and diagnostics["protocol"] in ("json", "fallback"):
+                    use_tools = False
+                messages = [*messages, {"role": "user", "content": instruction + "重新提交一次，只填行动，省略笔记和表情。"}]
+            elif not transient and (kind != "limit" or repair_invalid):
                 # Do not echo a malformed reply, which may contain private notes.
                 user = messages[-1]
                 instruction = _compact_action(phase) if autonomous or kind == "limit" else _correction(phase)
-                if state.get("dialogue_version", 1) >= 2 and phase in ("listen", "day_speech"):
+                if dialogue.conversation(state, phase):
+                    instruction = (f"重交一个完整JSON，speech必须是{player.SPEECH_LIMIT}字以内的字符串。"
+                                   "只说最要紧的那件事，省略笔记、表情。不发言可用pass=true。")
+                elif state.get("dialogue_version", 1) >= 2 and phase in ("listen", "day_speech"):
                     instruction = "只交一个完整JSON对象，保留合法行动，省略笔记与表情。"
                     if phase == "listen" and (choices := dialogue.skills(state, seat)):
                         instruction += "顶层必填布尔字段 " + "、".join(choices)
                 messages = [messages[0], dict(user, content=user["content"] + "\n" + instruction)]
             now = time.monotonic()
             attempts.append(dict(seat=seat, model=model_key, phase=phase, thought="", response="",
-                                 failed=reason + "，已重试", seconds=round(now - t0, 3), usage=_tokens(usage)))
+                                 failed=reason + "，已重试", seconds=round(now - t0, 3), usage=_tokens(usage),
+                                 **diagnostics))
             t0, latest, usage = now, "", None
             if on_stream:
                 on_stream(seat, "")
@@ -1247,6 +1325,8 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         if on_stream:
             on_stream(seat, None)
     if failed:
+        if structured:
+            diagnostics.setdefault("issue", failure_kind)
         result = {} if repair_invalid or autonomous else choose_heuristic(state, seat, phase, extra=extra)
     elif direct_retry and autonomous:
         result["_direct_listener"] = model_key
@@ -1258,6 +1338,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     if not prompt_guard.output_safe(thought, system):
         thought = ""
     return result, {
+        **diagnostics,
         "seat": seat, "model": model_key, "phase": phase,
         "thought": "" if combined or repair_invalid or autonomous else thought,
         "response": json.dumps(response, ensure_ascii=False),
@@ -1268,15 +1349,23 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     }
 
 
-def _hunter_view(state, hunter, *, poisoned=None, ballots=None):
+def _hunter_view(state, hunter, *, poisoned=None, ballots=None, actions=None):
     """The dying hunter acts after simultaneous casualties, before victory is checked."""
+    if ballots is None:
+        if actions is not None or state.get("pending_dawn"):
+            view, _ = engine.prepare_night(state, actions)
+        else:
+            # The legacy adapter supplies only the final knife and poison.
+            view = copy.deepcopy(state)
+            view["turn"] += 1
+            engine._announce_night(view, [], hunter, None, poisoned)
+        view["phase"] = "dawn"
+        return view
     view = copy.deepcopy(state)
     view["pk"] = []
     view["players"][hunter].update(alive=False, death_day=state["day"],
-                                   death_cause="放逐" if ballots is not None else "狼刀")
-    if poisoned:
-        view["players"][poisoned].update(alive=False, death_day=state["day"], death_cause="毒杀")
-    for voter, target in (ballots or {}).items():
+                                   death_cause="放逐")
+    for voter, target in ballots.items():
         view["log"].append({"day": state["day"], "type": "vote", "turn": state["turn"] + 1,
                             "text": "选择弃票" if target == "abstain" else f"投给 {target} 号",
                             "seat": voter, "target": "" if target == "abstain" else target})

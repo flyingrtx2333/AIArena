@@ -51,10 +51,10 @@ function actionShot(v, rows) {
     return {seat:row.seat,kind:'whisper',topic:'狼队密议',title:'本轮行动讨论',
       quote:row.text,source:'密议原话',day:row.day,night:true}
   }
-  if (a.individual || a.proposal) {
+  if (a.individual || a.proposal || (a.kind === 'wolf' && !a.targets.length && a.person?.seat)) {
     if (!rows.includes(a.person)) return
     const shot = manualShot(v,rows,a.person.seat,a.person)
-    return {...shot,kind:a.proposal ? 'wolf' : 'ballot'}
+    return {...shot,kind:a.kind === 'wolf' ? 'wolf' : 'ballot'}
   }
   const target = a.targets[0], to = names[target]
   const prior = rows.filter(r => r.turn <= v.turn)
@@ -105,8 +105,8 @@ function actionShot(v, rows) {
     shot.fact = a.self ? ['剩余药水','双药耗尽'] : evidence(prior,seat,target,names)
       || (stock ? ['剩余药水',left || '已用完'] : null)
   } else if (a.kind === 'wolf' && a.sources.length > 1) {
-    const suggestions = resolved.filter(r => r.type === 'wolf_chat' && r.seat !== seat)
-    if (suggestions.length) shot.fact = ['队友提议',suggestions.map(r => names[r.seat] + ' → ' + names[r.target]).join('、')]
+    const suggestions = resolved.filter(r => r.type === 'wolf_chat' && r.seat && r.seat !== seat)
+    if (suggestions.length) shot.fact = ['队友提议',suggestions.map(r => names[r.seat] + ' → ' + (r.target ? names[r.target] : '空刀')).join('、')]
   } else {
     shot.fact = evidence(prior,seat,target,names)
   }
