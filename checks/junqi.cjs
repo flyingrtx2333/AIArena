@@ -279,7 +279,32 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(await camp.getAttribute('aria-label'), '行营 · 可到达')
     await desktop.waitForSelector('#trail path', { state: 'attached' })
     await shot(desktop, 'selected')
-    await camp.click()
+    // Keep the move request pending until the preview reaches the camp.
+    // Neither the result nor a second move should be committed locally.
+    let releaseMove
+    const gate = new Promise(resolve => { releaseMove = resolve })
+    let sent = 0
+    const holdMove = async route => {
+      if (route.request().postDataJSON()?.action === 'move') {
+        sent++
+        await gate
+      }
+      await route.continue()
+    }
+    await desktop.route('**/junqi/practice', holdMove, { times: 1 })
+    try {
+      await camp.click()
+      await desktop.waitForFunction(() => {
+        const piece = document.querySelector('.flight')?.getBoundingClientRect()
+        const target = document.querySelector('.cell[data-index="6"]').getBoundingClientRect()
+        return piece && Math.hypot(piece.x - target.x, piece.y - target.y) < 1
+      })
+      assert.match(await desktop.innerText('#counter'), /^0 /)
+      assert.equal(await desktop.locator('.cell.move, .cell.selected').count(), 0)
+      assert.equal(sent, 1)
+    } finally {
+      releaseMove()
+    }
     await desktop.waitForFunction(() => document.querySelector('#counter').textContent.startsWith('4 /'))
     assert.equal(await desktop.locator('.player .quip:visible').count(), 0)
     assert.ok(await desktop.isHidden('#room-history'))
@@ -652,6 +677,9 @@ runpy.run_path('server.py',run_name='__main__')
         document.querySelector('#rail-list [data-side="A"].receiving') && +document.querySelector('#scrub').max === 4,
     )
     await desktop.waitForFunction((q) => document.querySelector(q).textContent.endsWith('空当。'), south)
+    await desktop.waitForFunction(() =>
+      /^思考中 · [1-9]\d*秒$/.test(document.querySelector('#rail-list [data-side="A"] .seat-meta time').textContent),
+    )
     await shot(desktop, 'stream')
     await control({ action: 'pause' })
     await desktop.waitForFunction(() => document.querySelector('#toggle').textContent === '继续')

@@ -203,7 +203,7 @@ def post(request, control, body):
         return request.send(data, cache="private, no-store")
     if request.path in PRACTICE_POST:
         spec = PRACTICE_POST[request.path]
-        return request.send(spec.module("practice").play(body), compress=spec.key == "mystery")
+        return request.send(spec.module("practice").play(body), compress=spec.key in ("mystery", "junqi"))
     if request.path == "/api/games/strike/plan" and "strike" in REGISTRY:
         chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")
         return request.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))

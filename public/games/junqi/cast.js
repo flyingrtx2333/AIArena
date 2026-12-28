@@ -11,6 +11,10 @@ import { createBubbles } from './bubbles.js'
 import { names } from './board.js'
 
 const $ = (id) => document.getElementById(id)
+export function thinkingTime(seconds) {
+  return english ? 'Thinking · ' + seconds + 's' : '思考中 · ' + seconds + '秒'
+}
+
 const preference = 'junqi.cast'
 const skins = { ...defaults }
 const positions = { A: [1, 1], B: [-1, 0], C: [-1, -1], D: [1, 0] }
@@ -126,26 +130,37 @@ export function createCast(root, onPick) {
   }
   panel.onclose = () => updateBoard?.()
 
-  function indicate(seat, mine = false, thinking = false) {
+  let observed
+  function indicate(seat, mine = false, thinking = false, started = null) {
+    const key = thinking && !mine ? [match, turn, seat].join(':') : null
+    if (key !== observed?.key) observed = key ? { key, start: Date.now() / 1000 } : null
     $('spotlight').classList.toggle('my-turn', mine)
     for (const el of root.children) {
+      const label = el.querySelector('.turn-mark')
+      delete label.dataset.start
       if (el.dataset.side !== seat) {
         el.removeAttribute('aria-current')
         continue
       }
       el.setAttribute('aria-current', 'true')
-      const label = el.querySelector('.turn-mark')
+      if (observed) {
+        label.dataset.start = started || observed.start
+        continue
+      }
       const text = t(mine ? '你的回合' : thinking ? '思考中' : '行动中')
       if (label.textContent !== text) label.textContent = text
     }
+    clearTimeout(clock)
+    tick()
   }
 
   let clock
   function tick() {
-    const timers = root.querySelectorAll('time[data-start]')
+    const timers = root.querySelectorAll('[data-start]')
     for (const timer of timers) {
       const seconds = Math.max(0, Math.floor(Date.now() / 1000 - Number(timer.dataset.start)))
-      timer.textContent = seconds + 's'
+      const text = timer.matches('.turn-mark') ? thinkingTime(seconds) : seconds + 's'
+      if (timer.textContent !== text) timer.textContent = text
     }
     if (timers.length) clock = setTimeout(tick, 500)
   }
@@ -267,8 +282,6 @@ export function createCast(root, onPick) {
           : $('rail-list').children[i].querySelector('canvas'),
       }
     })
-    clearTimeout(clock)
-    if (deployment) tick()
     const landed = match === gameId && (st.turn === turn + 1 || (human && st.turn > turn))
     match = gameId
     turn = st.turn

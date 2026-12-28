@@ -119,9 +119,15 @@ async function rejectedJunqiMove(page) {
   try {
     await page.waitForFunction(() => !!window.moveProbe.read)
     await page.locator('.cell.possible').first().click()
+    const destination = await page.locator('.cell.move').first().getAttribute('data-index')
     await page.locator('.cell.move').first().click({ timeout: 2500 })
     await page.waitForFunction(() => !!window.moveProbe.move)
-    await page.waitForSelector('.flight')
+    await page.waitForFunction(i => {
+      const piece = document.querySelector('.flight')?.getBoundingClientRect()
+      const cell = document.querySelector(`.cell[data-index="${i}"]`).getBoundingClientRect()
+      return piece && Math.hypot(piece.x - cell.x, piece.y - cell.y) < 1
+    }, destination)
+    assert.equal(await page.locator('.cell.move, .cell.selected').count(), 0)
     assert.match(await page.innerText('#counter'), /^0 /)
     await page.evaluate(() => window.moveProbe.move())
     await page.locator('#notice').filter({ hasText: '退回测试' }).waitFor()
@@ -323,8 +329,14 @@ async function junqi(host, guest, browser, errors) {
     }
     if (p === guest) await shot(guest, 'junqi-mobile')
     await noSeatCodes(p)
+    const acted = p.waitForResponse(res => res.url() === base + '/api/rooms' &&
+      res.request().postDataJSON()?.action === 'act')
     await p.locator('.cell.move').first().click()
-    await p.waitForFunction(() => document.querySelector('#headline').textContent !== '轮到你行军')
+    const headers = (await acted).headers()
+    assert.equal(headers['content-encoding'], 'gzip')
+    assert.equal(headers['cache-control'], 'no-store')
+    assert.match(headers['server-timing'], /room;dur=\d+/)
+    await p.waitForFunction(n => document.querySelector('#counter').textContent.startsWith(n + ' /'), j + 1)
     assert.equal((await read(p)).state.turn, j + 1)
   }
   await host.getByText('轮到你行军', { exact: true }).waitFor()

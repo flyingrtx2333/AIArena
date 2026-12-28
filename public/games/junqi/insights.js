@@ -2,7 +2,7 @@ import { thinkingLabel } from '/shared/thinking.js'
 import { brandSvg } from '../../logos.js'
 import { names } from './board.js'
 import { readOpening } from './tactics.js'
-import { actorName, identity, portraitCanvas } from './cast.js'
+import { actorName, identity, portraitCanvas, thinkingTime } from './cast.js'
 import { escHtml as esc, describeModel, shortModelName } from '/shared/providers-modal.js'
 
 const $ = (id) => document.getElementById(id)
@@ -146,7 +146,9 @@ export function createInsights(changeModel) {
         : thinking
           ? stream?.done
             ? '已决策'
-            : '思考中'
+            : pending && stream.started
+              ? thinkingTime(Math.max(0, Math.floor(Date.now() / 1000 - stream.started)))
+              : '思考中'
           : failed
             ? '本地接管'
             : updated

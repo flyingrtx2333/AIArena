@@ -616,6 +616,12 @@ button.portrait {
   border: 1px solid #fff7ce;
   box-shadow: 0 2px 7px #29180980;
 }
+.player[aria-current] .turn-mark[data-start] {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(10px, 1.7cqw, 14px);
+  padding-inline: .48em;
+}
+.turn-mark[data-start]::before { display: none; }
 .turn-mark::before {
   content: '';
   width: .62em;

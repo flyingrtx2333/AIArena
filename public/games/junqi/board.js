@@ -185,19 +185,27 @@ export function createBoard(map, onCell) {
     chip.style.visibility = 'hidden'
     trail(e)
     const steps = []
-    const percent = (n) => ((n + 8.5) / 17) * 100 + '%'
+    // Each cell is one board unit. Translate the chip without laying out
+    // the board on every frame, even on a long railway path.
+    const [x0, y0] = map.points[e.path[0]]
+    light.style.left = cells[e.path[0]].style.left
+    light.style.top = cells[e.path[0]].style.top
+    const step = (x, y) => ({
+      transform: `translate(${(x - x0) * 100 - 50}%, ${(y - y0) * 100 - 50}%)`,
+    })
     for (const [j, i] of e.path.entries()) {
       const prev = e.path[j - 1]
       if (j && curved(i, prev)) {
-        const mid = (v, w) => percent((v + w + 2 * outer(v, w)) / 4)
+        const mid = (v, w) => (v + w + 2 * outer(v, w)) / 4
         const [x, y] = map.points[i],
           [u, v] = map.points[prev]
-        steps.push({ left: mid(x, u), top: mid(y, v) })
+        steps.push(step(mid(x, u), mid(y, v)))
       }
-      steps.push({ left: cells[i].style.left, top: cells[i].style.top })
+      steps.push(step(...map.points[i]))
     }
     try {
-      await light.animate(steps, { duration, easing: 'ease-in-out', fill: 'forwards' }).finished
+      if (duration) await light.animate(steps, { duration, easing: 'ease-out', fill: 'forwards' }).finished
+      else light.style.transform = steps.at(-1).transform
       // Hold the travelling piece at its destination until adjudication.
       // A rejection removes only the preview, leaving the source untouched.
       const landed = confirmation ? await confirmation : e
@@ -206,7 +214,8 @@ export function createBoard(map, onCell) {
       if (e.enemy && duration) {
         const target = cells[e.path.at(-1)]
         const flash = target.animate([{ filter: 'brightness(2.4)' }, { filter: 'none' }], duration * 0.38)
-        await flash.finished
+        // Reveal the confirmed result immediately under the impact flash.
+        if (!confirmation) await flash.finished
       }
     } finally {
       chip.style.visibility = ''

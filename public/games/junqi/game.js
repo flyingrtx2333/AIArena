@@ -231,12 +231,7 @@ const table = createTable({
     }
     const frame = next.state || waitingBoard(map)
     const moving = old?.state && frame.turn === st.turn + 1 && frame.log[0]
-    const confirmed = flight && moving && moving.seat === me &&
-      moving.path[0] === flight.from && moving.path.at(-1) === flight.to
-    if (flight) {
-      flight.resolveFrame(confirmed ? frame : null)
-      await flight.done
-    }
+    const confirmed = flight && await confirmMove(frame)
     if (moving && !confirmed) await animateMove(frame, 310 / speed)
     token = table.id
     // A bot can finish while two pieces are being swapped. Keep our draft
@@ -408,12 +403,6 @@ function render(speak = false) {
     deployment && (status.running || status.busy || deployment.failed.length || deployment.ready.length)
   const last = st.log[0],
     self = st.active === me
-  const hint =
-    selected === null
-      ? ''
-      : rank(st.board[selected]) +
-        ' · ' +
-        (setup ? '再选一枚己方棋子交换' : Object.keys(legal[selected] || {}).length + ' 个可选落点')
   $('human').hidden = human
   $('watch').hidden = !human && replayId === null
   $('usage').hidden = human && !table.data?.match
@@ -470,11 +459,11 @@ function render(speak = false) {
     ? status.error || ''
     : st.result
       ? reason || '对方两军已出局'
-      : hint ||
+      : selectionHint() ||
         (setup
           ? '点选两枚棋子交换位置'
           : self
-            ? st.markHints ? '点己子行军 · 点暗子标注' : '点选棋子，查看行军路线'
+            ? turnHint()
             : st.players[me].alive
               ? st.markHints ? '等待行棋 · 可点暗子标注' : '等待其他三军行棋'
               : st.players[me].surrendered ? '你已投降，正在观战' : phaseName(me) + '已出局，观战至终局')
@@ -492,7 +481,7 @@ function render(speak = false) {
   )
   const acting = !topic && !replayOpening && !setup && !st.result && !table.data?.paused &&
     st.phase !== 'deploy' && st.active
-  stage.indicate(acting, myTurn(), table.data?.seats[acting]?.human === false)
+  stage.indicate(acting, myTurn(), table.data?.seats[acting]?.human === false, table.data?.thinkingStarted)
   document.body.dataset.mode = setup ? 'setup' : human ? 'play' : 'watch'
 
   $('log-heading').textContent = last ? '行军记录' : '棋盘图例'
@@ -538,6 +527,14 @@ function render(speak = false) {
 function pieces() {
   return map.slots.map((i) => st.board[i].slice(1))
 }
+function selectionHint() {
+  if (selected === null) return ''
+  return rank(st.board[selected]) + ' · ' +
+    (setup ? '再选一枚己方棋子交换' : Object.keys(legal[selected] || {}).length + ' 个可选落点')
+}
+function turnHint() {
+  return st.markHints ? '点己子行军 · 点暗子标注' : '点选棋子，查看行军路线'
+}
 function valid(i, p) {
   const k = p.slice(1)
   if (k === '旗' && !map.bases.includes(i)) return '军旗只能放在大本营'
@@ -572,7 +569,7 @@ async function cell(i, piece, annotate = false) {
   const a = selected
   if (i === a) selected = null
   else if (a !== null && legal[a]?.[i]) {
-    return guard(() => (table.data ? submitMove(a, i) : practice('move', { move: [a, i] })))
+    return guard(() => submitMove(a, i))
   } else if (st.board[i].startsWith(me)) {
     if (setup && a !== null) {
       const error = valid(i, st.board[a]) || valid(a, st.board[i])
@@ -593,32 +590,56 @@ async function cell(i, piece, annotate = false) {
       sound.cue('pick', 0.68, 1.15)
     }
   } else selected = null
-  render()
+  if (setup) return render()
+  // Selection doesn't change the roster, conversation or clock.
+  $('hint').textContent = selectionHint() || turnHint()
+  $('log').querySelector('.traced')?.classList.remove('traced')
+  board.draw(st, selected, legal, me, st.log[0], false)
 }
 let lastRound = []
+async function confirmMove(frame) {
+  const event = frame.log[0]
+  const matches = frame.turn === st.turn + 1 && event?.seat === me &&
+    event.path[0] === flight.from && event.path.at(-1) === flight.to
+  flight.resolveFrame(matches ? frame : null)
+  await flight.done
+  flight = null
+  return matches
+}
 async function submitMove(from, to) {
   // Only preview the path already authorized for this seat. No optimistic
   // board mutation, combat result, sound of a capture or next-turn prompt.
   const path = legal[from][to]
-  const note = chat.takeMove()
+  const note = table.data ? chat.takeMove() : ''
   const before = st.board
   const event = { path, seat: me, enemy: before[to].slice(0, 1) }
-  const duration = reduced.matches ? 0 : 240 / speed
+  const duration = reduced.matches ? 0 : (path.length > 2 ? 200 : 140) / speed
   const pending = { from, to }
   const confirmation = new Promise(resolve => { pending.resolveFrame = resolve })
   stage.indicate(null)
+  selected = null
+  board.draw(st, null, {}, me, null, false)
   sound.travel(event, map.points, duration)
   $('headline').textContent = english ? 'Moving…' : '行军中…'
+  $('hint').textContent = ''
+  const waiting = setTimeout(() => {
+    if (flight === pending) $('headline').textContent = english ? 'Confirming…' : '等待确认…'
+  }, 400)
   pending.done = board.animate(event, duration, frame => sound.land(frame, map, me, before, duration), confirmation)
   flight = pending
   try {
-    await table.act(from + '-' + to, note)
+    if (table.data) await table.act(from + '-' + to, note)
+    else await practice('move', { move: [from, to] })
   } finally {
-    chat.finishMove(st.board !== before)
+    clearTimeout(waiting)
+    if (table.data) chat.finishMove(st.board !== before)
     flight = null
     pending.resolveFrame(null)
     await pending.done
-    if (st.board === before) render()
+    if (st.board === before) {
+      selected = from
+      render()
+    }
   }
 }
 function animateMove(next, duration) {
@@ -662,7 +683,8 @@ async function practice(action, data = {}) {
   $('last').querySelector('span').textContent = lastRound.length ? '复看本轮' : '查看上步'
   for (const frame of result.frames) {
     const moving = ['move', 'continue'].includes(action)
-    if (moving && !layer()) await animateMove(frame, 340 / speed)
+    const confirmed = flight && await confirmMove(frame)
+    if (moving && !confirmed && !layer()) await animateMove(frame, 340 / speed)
     st = frame
     render()
     if (action === 'new') phases.deploy(speed, true)
