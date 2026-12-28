@@ -4,7 +4,7 @@ import { councilSeconds } from '../../shared/actors/pacing.js'
 import { reduced } from '/shared/portraits.js'
 import { t } from '/shared/locale.js'
 import { mountRoom } from '/shared/room-table.js'
-import { finished, privateControls } from './room-play.js'
+import { finished, nightDraft, privateControls } from './room-play.js'
 import { customAvatarUrl } from '/shared/avatars.js'
 import { playerName, portrait, logo } from '/shared/room-players.js'
 import { defaultLineup, lineup, specialNames, winRules } from './lobby.js'
@@ -152,7 +152,7 @@ function feed(r) {
 
 export function recoveryLabel(info) {
   const reason = {timeout:'响应超时', limit:'输出未完成', invalid:'回复无效', empty:'回复为空', rate:'请求受限'}
-  return t(reason[info?.cause] || '模型暂不可用') + ' · ' + t(info?.backup ? '备用模型代答中' : '正在重试')
+  return t(reason[info?.cause] || '模型暂不可用') + ' · ' + t('正在重试')
 }
 
 function recoveryControls(r) {
@@ -205,16 +205,12 @@ function speechWait(room, state, people) {
   return {queued, label}
 }
 
-function waiting({ state: st, seats, progress, recovering, me }) {
+function waiting({ state: st, seats, progress, recovering }) {
   if (recovering) return '模型正在重试，已保留行动'
   if (progress) return progress.label
   if (st.phase === 'farewell' && st.speaker) return seats[st.speaker].name + ' 正在留遗言'
   if (st.phase === 'direction') return '等待警长选择发言方向'
   if (st.speaker) return seats[st.speaker].name + (seats[st.speaker].human ? ' 正在发言' : ' 准备发言')
-  if (st.phase === 'night') {
-    const sight = st.log.findLast(row => row.type === 'witch_sight' && row.seat === me && row.day === st.day)
-    return sight ? sight.text + ' · 等待天亮' : '天黑请闭眼，等待夜间行动'
-  }
   if (st.phase === 'dawn') return '正在结算昨夜结果'
   return '等待其他玩家行动'
 }
@@ -361,13 +357,22 @@ function matchPanel(r, room) {
     }
   } else if (st.result) {
     finished(r, room)
+  } else if (!prompt && st.phase === 'night' && st.players[r.me].alive) {
+    nightDraft(r)
+    const sight = st.log.findLast(row => row.type === 'witch_sight' && row.seat === r.me && row.day === st.day)
+    if (sight && !$('room-actions').querySelector('.waiting')) {
+      const detail = document.createElement('div')
+      detail.className = 'waiting'
+      detail.textContent = sight.text + ' · ' + t('等待天亮')
+      $('room-actions').prepend(detail)
+    }
   } else if (!prompt) {
     $('room-actions').innerHTML = `<div class="waiting" role="status">${esc(waiting(r))}</div>`
   } else {
     // An unrelated poll (e.g. a profile photo refresh) must not erase a draft.
     if ($('move')?.dataset.ticket === prompt.ticket && prompt.ticket) return
     const choices = Object.entries(prompt.choices)
-    const canMention = prompt.text && (st.phase === 'day_speech' || prompt.limit === 260)
+    const canMention = prompt.text && Object.hasOwn(prompt.choices, 'done')
     const speaking = canMention && (st.phase === 'day_speech' || st.phase === 'farewell')
     const autoDone = speaking && choices.length === 1 && choices[0][0] === 'done'
     const textAttrs = prompt.text ? `name="text" placeholder="${esc(prompt.text)}" aria-label="${esc(prompt.text)}"

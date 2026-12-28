@@ -1,351 +1,459 @@
-"""Version 11 uses real adapter payloads with a stubbed transport."""
+"""One spec, two transports. The HTTP boundary is the only stub."""
+
 import json
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
-from copy import deepcopy
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from aiarena.models import connections
+from checks.mafia_fixtures import POOL, spec
 from checks.test_mafia_dark import seats, table
-from games.mafia import ai, engine as e, forum, player, protocol, recovery, room
+from games.mafia import ai, protocol, room
+from games.mafia import engine as e
 
-
-LUNA, GEMINI = recovery.POOL[:2]
+LUNA, GEMINI = POOL[:2]
 
 
 def reply(name, args, **usage):
     fn = {"name": name, "arguments": json.dumps(args)}
-    return {"choices": [{"finish_reason": "tool_calls", "message": {
-        "tool_calls": [{"type": "function", "function": fn}]}}], "usage": usage}
+    return {
+        "choices": [
+            {"finish_reason": "tool_calls", "message": {"tool_calls": [{"type": "function", "function": fn}]}}
+        ],
+        "usage": usage,
+    }
+
+
+def plain(text, finish="stop"):
+    return {"choices": [{"finish_reason": finish, "message": {"content": text}}]}
 
 
 class ProtocolTest(unittest.TestCase):
     def setUp(self):
         self.st = table()
         self.me = seats(self.st, "villager")[0]
-        self.wolf, self.ally = seats(self.st, "wolf")[:2]
-        self.models = {self.me: LUNA, self.wolf: GEMINI}
-        forum.enable(self.st, self.models)
-        self.opts = dict(mode="auto", effort="low", budget=4096)
-        for item in (patch("aiarena.models.connections.settings", return_value=self.opts),
-                     patch("aiarena.models.connections.token_for", return_value="")):
-            item.start()
-            self.addCleanup(item.stop)
+        self.wolf, self.ally = seats(self.st, "wolf")
+        self.st.update(phase="day_speech", remaining_speakers=[self.me, self.wolf])
+        self.opts = dict(mode="auto", effort="high", budget=4096)
+        self.enterContext(patch.object(connections, "settings", return_value=self.opts))
+        self.enterContext(patch.object(connections, "token_for", return_value=""))
 
-    def act(self, phase, responses, seat=None, extra=None):
+    def act(self, phase, responses, seat=None, extra=None, model=GEMINI, can_retry=None):
         seat = seat or self.me
-        with patch("aiarena.models.connections.call", side_effect=responses) as send:
-            move, row = ai._call_model(self.st, seat, LUNA, phase, self.models, extra=extra or {})
+        with patch.object(connections, "call", side_effect=responses) as send:
+            move, row = ai._call_model(
+                self.st, seat, model, phase, {seat: model}, extra=extra or {}, can_retry=can_retry
+            )
         sent = [args.args[2] for args in send.call_args_list]
-        for request in sent:
-            for msg in request["messages"]:
-                if msg["role"] == "user":
-                    self.assertIsInstance(json.loads(msg["content"]), dict)
+        self.assertLessEqual(len(sent), 2)
+        for body in sent:
+            self.assertLessEqual(len(body["messages"][0]["content"]), 250)
+            self.assertFalse(any(m["content"].startswith("{") for m in body["messages"]))
+            if "tools" in body:
+                self.assertNotRegex(str(body["messages"]), r"thought|memo|speech|target|JSON|parameters")
         return move, row, sent
 
-    def test_same_prefix_legal_aliases_and_immutable_pack_facts(self):
-        st = self.st
-        st["phase"] = "day_speech"
-        me = self.wolf
-        st["_agency"]["minds"][me] = {"beliefs": {self.ally: "错记队友"}, "pending": "还想问"}
-        e._append_log(st, "speech", "ChatGPT 说的，gemini 呢？", seat=self.me)
-        st["log"][-1].update(campaign=False, defense=False)
-        before = deepcopy(st)
-        view = e.agent_view(st, me)
-        phases = ("listen", "whisper", "night", "day_speech", "day_vote", "farewell")
-        self.assertEqual(len({player.system(view, me, p) for p in phases}), 1)
-        for phase in phases:
-            msg = player.prompt(view, me, phase, {"round": 1, "captain": me, "floor": "base"})
-            self.assertEqual(json.loads(msg)["座位昵称"], st["_cast"]["names"])
-            self.assertIn("ChatGPT 说的，gemini 呢？", msg)
-            self.assertIn('"chatgpt":"' + self.me + '"', msg)
-            self.assertLess(msg.index("ChatGPT 说的"), msg.index("还想问"))
-            self.assertEqual(json.loads(msg)["私人信息（本人已知）"]["狼队友"][0]["席位"], self.ally)
-            self.assertIn('"你的身份":"狼人"', msg)
-            for word in ("错记队友", "杰米尼", '"campaign":false', '"defense":false', '"refs"'):
-                self.assertNotIn(word, msg)
-            self.assertNotIn("狼队友", player.prompt(e.agent_view(st, self.me), self.me, phase,
-                                                    {"round": 1, "captain": me}))
-        self.assertEqual(st, before)
+    def test_platform_failures_share_one_retry_and_busy_routes_wait(self):
+        for status, cause in [(400, "parameters"), (429, "rate"), (500, "upstream"), (503, "upstream")]:
+            with self.subTest(status=status), patch.object(ai.time, "sleep") as sleep:
+                failure = connections.PlatformError("http", "PRIVATE", status)
+                move, row, sent = self.act("day_speech", [failure, plain('{"pass": true}')])
+                self.assertEqual(move, {"pass": True, "speech": ""})
+                self.assertEqual(len(sent), 2)
+                self.assertEqual(row["attempts"][0]["failure_kind"], cause)
+                self.assertFalse(row["failed"])
+                self.assertNotIn("PRIVATE", str(row))
+                self.assertEqual("tools" in sent[1], status != 400)
+                if status == 400:
+                    sleep.assert_not_called()
+                else:
+                    sleep.assert_called_once()
+                    self.assertTrue(0.5 <= sleep.call_args.args[0] <= 1)
+                    self.assertEqual(sent[0], sent[1])
+        with patch.object(connections, "token_for", side_effect=connections.PlatformError("http", "PRIVATE", 403)):
+            move, row, sent = self.act("day_speech", [])
+            self.assertFalse(move or sent)
+            self.assertEqual(row["failure_kind"], "access")
+            self.assertNotIn("PRIVATE", str(row))
 
-    def test_mentions_watch_and_skills_keep_independent_cursors(self):
-        st = self.st
-        st["phase"] = "day_speech"
-        author, watching, quiet = [s for s in e.alive_seats(st) if s not in (self.me, self.wolf, self.ally)][:3]
-        st["_agency"]["floor"] = dict(forum.floor(st), base=[author, self.me, quiet])
-        st["_agency"]["humans"] = [author]
-        st["_agency"]["minds"][watching] = {"watch": author}
-        room.resolve(st, {author: {"speech": "小G 怎么投我的？"}})
-        tasks = room.pending(st, {})
-        self.assertEqual(set(tasks), {self.me, watching, self.wolf, self.ally})
-        self.assertNotIn("skills_only", tasks[watching][2])
-        self.assertNotIn("skills_only", tasks[self.me][2])
-        answers = {}
-        for s, (_, kind, extra) in tasks.items():
-            hidden = s in (self.wolf, self.ally)
-            raw = {"gesture": "nod", "mind": {"watch": None}}
-            if hidden:
-                self.assertTrue(extra["skills_only"])
-                self.assertNotIn("gesture", protocol.action(e.agent_view(st, s), s, kind, extra)["parameters"]["properties"])
-                self.assertIsNone(player.validate(st, s, kind, raw, extra, ai._validate))
-                raw["explode"] = False
-            answers[s] = player.validate(st, s, kind, raw, extra, ai._validate)
-            self.assertEqual("gesture" in answers[s], not hidden)
-        room.resolve(st, answers)
-        self.assertNotIn("watch", st["_agency"]["minds"][watching])
-        self.assertNotIn(quiet, st["_agency"]["minds"])
-        self.assertIn("小G 怎么投我的？", player.prompt(e.agent_view(st, quiet), quiet, "day_vote", {}))
-        self.assertEqual(forum.next_speaker(st), (self.me, "base"))
+    def test_cancel_or_deadline_stops_retry_before_and_after_backoff(self):
+        failure = connections.PlatformError("http", "busy", 429)
+        for cancel, remaining, waited in [
+            ([False], 10, False),
+            ([True], 0.1, False),
+            ([True, False], 10, True),
+            ([True, True], 0.8, True),
+        ]:
+            now = time.monotonic()
+            token = connections.request_deadline.set(now + remaining)
+            try:
+                with (
+                    self.subTest(cancel=cancel, remaining=remaining),
+                    patch.object(ai.time, "sleep") as sleep,
+                    patch.object(ai.time, "monotonic", side_effect=lambda: now + int(sleep.called)),
+                ):
+                    move, row, sent = self.act("day_speech", [failure], can_retry=Mock(side_effect=cancel))
+                    self.assertEqual(sleep.called, waited)
+                    self.assertEqual(len(sent), 1)
+                    self.assertFalse(move)
+                    self.assertNotIn("attempts", row)
+                    self.assertEqual(row["failure_kind"], "rate")
+            finally:
+                connections.request_deadline.reset(token)
 
-    def test_legal_vote_and_corrective_messages_without_model_draft(self):
+    def test_zero_text_actions_are_complete_without_the_speech_key(self):
+        for decision in ("pass", "explode", "withdraw"):
+            st = self.st
+            st.update(remaining_speakers=[self.wolf, self.me], election=[self.wolf, self.me])
+            move, row, sent = self.act("day_speech", [reply("speak", {decision: True})], self.wolf)
+            self.assertEqual(move, {decision: True, "speech": ""})
+            self.assertFalse(row["failed"])
+            self.assertEqual(len(sent), 1)
+            self.assertNotIn("speech", sent[0]["tools"][0]["function"]["parameters"]["required"])
+            self.assertIn("220字以内", sent[0]["messages"][1]["content"])
+        current = spec(st, self.wolf, "day_speech")
+        for data in (
+            {},
+            {"pass": False},
+            {"pass": True, "withdraw": True},
+            {"explode": True, "withdraw": True},
+            {"speech": "有话", "explode": True},
+        ):
+            self.assertIsNone(current.validate(data)[0])
+        st.update(phase="night", election=[])
+        whisper = spec(st, self.wolf, "whisper")
+        self.assertEqual(whisper.validate({"pass": True})[0]["speech"], "")
+        self.assertIsNone(whisper.validate({"pass": True, "more": True})[0])
+        e._kill_player(st, self.me, "放逐")
+        e.begin_words(st, [self.me])
+        self.assertEqual(spec(st, self.me, "farewell").validate({"pass": True})[0]["speech"], "")
+        st.update(result="结束")
+        self.assertEqual(spec(st, self.me, "debrief").function()["parameters"]["required"], ["speech"])
+
+    def test_private_fields_are_optional_and_clipped_without_a_retry(self):
+        words = "甲" * 300
+        for data, expected in [
+            ({"speech": "  " + words + "\n", "thought": None, "memo": None, "pass": None}, {"speech": words}),
+            ({"speech": None, "pass": True}, {"speech": "", "pass": True}),
+            (
+                {"speech": "好", "thought": " 想" + "呀" * 800, "memo": " 记" + "住" * 600},
+                {"speech": "好", "thought": "想" + "呀" * 499, "memo": "记" + "住" * 149},
+            ),
+        ]:
+            move, row, sent = self.act("day_speech", [reply("speak", data)])
+            self.assertEqual(move, expected)
+            self.assertFalse(row["failed"])
+            self.assertEqual(len(sent), 1)
+            self.assertNotRegex(str(row), "想呀|记住")
+        self.st["phase"] = "day_vote"
+        move, _, sent = self.act("day_vote", [plain(json.dumps({"target": "弃票", "memo": "多" * 500}))])
+        self.assertEqual(move, {"target": "abstain", "memo": "多" * protocol.MEMO_LIMIT})
+        self.assertEqual(len(sent), 1)
+
+    def test_target_forms_do_not_expand_the_legal_set(self):
         st = self.st
-        st.update(phase="day_vote", pk=[self.wolf, self.ally])
-        move, row, sent = self.act("day_vote", [
-            reply("vote", {"target": self.me, "mind": {"plan": "BAD_DRAFT"}}),
-            reply("vote", {"target": self.ally})])
-        self.assertEqual(move["target"], self.ally)
-        self.assertEqual(row["protocol"], "tool")
+        st.update(phase="day_vote", pk=["B", "C"])
+        st["_cast"]["names"].update(B="张三", C="李四")
+        vote = spec(st, "A", "day_vote")
+        for value in (" b号 ", "b 号位", " b ", "张三", "@张三", "B(张三)", "ｂ（张三）"):
+            self.assertEqual(vote.validate({"target": value})[0], {"target": "B"}, value)
+        for value in ("ABSTAIN", " 弃票 "):
+            self.assertEqual(vote.validate({"target": value})[0], {"target": "abstain"})
+        for value in ("PASS", "B(李四)", "D号", "A", "李四或张三", None, True):
+            self.assertIsNone(vote.validate({"target": value})[0])
+        st["phase"] = "night"
+        self.assertEqual(spec(st, self.wolf, "night").validate({"target": " PASS "})[0], {"target": "pass"})
+
+    def test_witch_may_echo_only_the_actual_victim(self):
+        for size, self_save, has_poison in ((8, False, True), (8, False, False), (6, True, True)):
+            st = table(size)
+            witch = seats(st, "witch")[0]
+            victim = witch if self_save else seats(st, "villager")[0]
+            st["witch_potions"]["poison"] = has_poison
+            potion = spec(st, witch, "night", {"wolf_target": victim})
+            for empty in ("", "   ", None):
+                self.assertEqual(potion.validate({"action": "pass", "target": empty})[0], {"action": "pass"})
+                self.assertIsNone(potion.validate({"action": "poison", "target": empty})[0])
+            for target in (victim, victim.lower() + "号", st["_cast"]["names"][victim], "", None):
+                self.assertEqual(
+                    potion.validate({"action": " save ", "target": target})[0],
+                    {"action": "save", "target": victim},
+                )
+            other = seats(st, "wolf")[0]
+            for action in ("pass", "save"):
+                self.assertIsNone(potion.validate({"action": action, "target": other})[0])
+            self.assertIsNone(potion.validate({"action": "poison", "target": witch})[0])
+
+    def test_vote_pk_and_repair_never_echo_invalid_draft(self):
+        self.st.update(phase="day_vote", pk=[self.wolf, self.ally])
+        move, row, sent = self.act(
+            "day_vote",
+            [reply("vote", {"target": self.me, "memo": "BAD_DRAFT"}), reply("vote", {"target": self.ally})],
+        )
+        self.assertEqual(move, {"target": self.ally})
         self.assertEqual(row["attempts"][0]["issue"], "target")
-        self.assertEqual(sent[0]["reasoning_effort"], "none")
+        self.assertEqual([req["reasoning_effort"] for req in sent], ["high"] * 2)
         self.assertEqual(sent[0]["tool_choice"]["function"]["name"], "vote")
         schema = sent[0]["tools"][0]["function"]["parameters"]
         self.assertEqual(schema["properties"]["target"]["enum"], [self.wolf, self.ally, "abstain"])
         self.assertEqual(schema["required"], ["target"])
         self.assertEqual(sent[1]["messages"][:-1], sent[0]["messages"])
-        repair = json.loads(sent[1]["messages"][-1]["content"])
-        self.assertEqual(repair["待修正字段"]["target"], schema["properties"]["target"])
         self.assertNotIn("BAD_DRAFT", str([sent[1], row]))
+        self.assertNotIn(self.wolf, room.pending(self.st, {}))
+        self.assertFalse(spec(self.st, self.wolf, "day_vote").allowed)
 
-    def test_malformed_tool_envelopes_and_speech_length(self):
-        self.st.update(phase="day_speech")
+    def test_envelope_types_and_conflicts(self):
         multiple = reply("speak", {"speech": "第一份"})
         multiple["choices"][0]["message"]["tool_calls"] *= 2
         broken = reply("speak", {})
         broken["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = '{"speech":"半'
-        for first, expected in [(multiple, "tool_count"), (broken, "json"),
-                                (reply("vote", {"speech": "错了"}), "tool_name"),
-                                (reply("speak", {"speech": 123}), "missing_speech"),
-                                (reply("speak", {"speech": "   "}), "missing_speech"),
-                                (reply("speak", {"pass": True, "speech": "有话"}), "ambiguous_speech"),
-                                (reply("speak", {"speech": "长" * 261}), "speech_length")]:
+        for first, expected in [
+            (multiple, "tool_count"),
+            (broken, "json"),
+            (reply("vote", {"speech": "错了"}), "tool_name"),
+            (reply("speak", {"speech": 123}), "type_speech"),
+            (reply("speak", {"speech": "   "}), "missing_speech"),
+            (reply("speak", {"pass": True, "speech": "有话"}), "ambiguous_speech"),
+            (reply("speak", {"speech": "长" * 301}), "speech_length"),
+            (reply("speak", {"speech": "好", "pass": "false"}), "boolean_pass"),
+            (reply("speak", {"speech": "好", "expression": "wink"}), "fields"),
+            (reply("speak", {"speech": "好", "thought": {}}), "type_thought"),
+            (plain('{"speech":"一","speech":"二"}'), "json"),
+            (plain('{"speech":"一"}{"speech":"二"}'), "json"),
+        ]:
             with self.subTest(issue=expected):
                 move, row, sent = self.act("day_speech", [first, reply("speak", {"speech": "重说一遍"})])
                 self.assertEqual(move["speech"], "重说一遍")
                 self.assertEqual(row["attempts"][0]["issue"], expected)
-                self.assertIn("260", sent[0]["messages"][-1]["content"])
-                self.assertEqual(sent[0]["tools"][0]["function"]["parameters"]["properties"]["speech"]["maxLength"], 260)
+                self.assertEqual(
+                    sent[0]["tools"][0]["function"]["parameters"]["properties"]["speech"]["maxLength"], 300
+                )
 
-    def test_speech_content_does_not_trigger_a_retry(self):
-        self.st["phase"] = "day_speech"
-        for line in ("B疑C", "B号 怀疑 C号，D疑E。", "暂无发言", "A号！", "局势尚不明朗",
-                     "确认存活，无异常", "……", "发言内容", "B号：我验了C。\nC号：你胡说。", "长" * 260):
-            with self.subTest(line=line):
-                move, row, sent = self.act("day_speech", [reply("speak", {"speech": line})])
-                self.assertEqual(move["speech"], line)
-                self.assertFalse(row["failed"])
-                self.assertEqual(len(sent), 1)
-                self.assertNotIn("attempts", row)
-        move, _, sent = self.act("day_speech", [reply("speak", {"pass": True, "speech": ""})])
-        self.assertEqual(move["speech"], "")
-        self.assertEqual(len(sent), 1)
-
-    def test_public_rules_can_be_quoted_but_not_private_instructions(self):
-        self.st["phase"] = "day_speech"
-        system = player.system(e.agent_view(self.st, self.me), self.me, "day_speech")
-        public = next(line for line in system.splitlines() if line.startswith("【夜间行动】"))[6:52]
-        move, _, _ = self.act("day_speech", [reply("speak", {"speech": public})])
-        self.assertEqual(move["speech"], public)
-        private = system.splitlines()[-1][:60]
-        _, row, sent = self.act("day_speech", [reply("speak", {"speech": private})])
-        self.assertEqual(row["issue"], "guard")
-        self.assertEqual(len(sent), 1)
-
-    def test_witch_cannot_see_victim_after_heal_and_invalid_poison_is_not_a_pass(self):
-        st = self.st
-        witch = seats(st, "witch")[0]
-        st["witch_potions"]["heal"] = False
-        move, row, sent = self.act("night", [reply("use_potion", {"action": "poison", "target": witch}),
-                                             reply("use_potion", {"action": "pass"})],
-                                    witch, {"wolf_target": self.wolf})
-        self.assertEqual(move["action"], "pass")
-        self.assertEqual(row["attempts"][0]["issue"], "target")
-        for request in sent:
-            self.assertIn("解药用完后看不到刀口", request["messages"][0]["content"])
-            self.assertNotIn("刀口", str(request["messages"][1:]))
-        # Changing a hidden target must not change even the retry payload.
-        _, _, other = self.act("night", [reply("use_potion", {"action": "poison", "target": witch}),
-                                          reply("use_potion", {"action": "pass"})],
-                               witch, {"wolf_target": self.ally})
-        self.assertEqual(sent, other)
-        props = sent[0]["tools"][0]["function"]["parameters"]["properties"]
-        self.assertNotIn("save", props["action"]["enum"])
-        self.assertNotIn(witch, props["target"]["enum"])
-        self.st["witch_potions"]["poison"] = False
-        move, row, sent = self.act("night", [reply("use_potion", {"action": "poison", "target": self.wolf}),
-                                             reply("use_potion", {"action": "pass"})], witch)
-        self.assertEqual(row["attempts"][0]["issue"], "action")
-        self.assertIn("只能选pass", sent[1]["messages"][-1]["content"])
-        self.assertEqual(move["action"], "pass")
-
-    def test_rejected_tool_and_manual_reasoning_still_validate_json(self):
-        self.st["phase"] = "day_vote"
-        good = {"choices": [{"message": {"content": '{"target":"abstain"}'}}]}
-        move, row, sent = self.act("day_vote", [connections.PlatformError("http", "bad", 400), good])
-        self.assertEqual(row["protocol"], "fallback")
-        self.assertNotIn("tools", sent[1])
-        fallback = json.loads(sent[1]["messages"][1]["content"])
-        self.assertEqual(fallback.pop("提交要求")["参数格式"], sent[0]["tools"][0]["function"]["parameters"])
-        self.assertEqual(fallback, json.loads(sent[0]["messages"][1]["content"]))
-        self.assertEqual(move["target"], "abstain")
-        self.opts["mode"] = "on"
-        move, row, sent = self.act("day_vote", [good])
-        self.assertNotIn("tools", sent[0])
-        self.assertEqual(sent[0]["reasoning_effort"], "low")
-        self.assertEqual(sent[0]["response_format"]["type"], "json_object")
-
-    def test_ignored_tool_switches_only_the_repair_to_json(self):
-        self.st.update(phase="day_vote", pk=[self.wolf, self.ally])
-        def text(content):
-            return {"choices": [{"finish_reason": "stop", "message": {"content": content}}]}
-        for target in (self.ally, self.me):
-            move, row, sent = self.act("day_vote", [text("BAD_DRAFT"), text(json.dumps({"target": target}))])
+    def test_tool_failure_and_transport_share_the_same_retry(self):
+        for status in (400, 503):
+            first = connections.PlatformError("http", "PRIVATE", status)
+            move, row, sent = self.act("day_speech", [first, plain("BAD")])
+            self.assertFalse(move)
+            self.assertTrue(row["failed"])
             self.assertEqual(len(sent), 2)
-            self.assertIn("tools", sent[0])
-            self.assertNotIn("tools", sent[1])
-            self.assertNotIn("tool_choice", sent[1])
-            self.assertEqual(sent[1]["response_format"], {"type": "json_object"})
-            self.assertNotIn("BAD_DRAFT", str([sent[1], row]))
-            self.assertEqual(row["attempts"][0]["issue"], "json")
-            if target == self.ally:
-                self.assertEqual(move["target"], target)
+            self.assertEqual(sent[1]["reasoning_effort"], "high")
+            self.assertNotIn("PRIVATE", str(row))
+            if status == 400:
+                self.assertNotIn("tools", sent[1])
+                self.assertIn("speech（可选", sent[1]["messages"][-1]["content"])
             else:
-                self.assertEqual(move, {})
-                self.assertEqual(row["issue"], "target")
-        _, _, sent = self.act("day_vote", [reply("vote", {"target": self.wolf})])
-        self.assertIn("tools", sent[0])
+                self.assertEqual(sent[0], sent[1])
+        _, _, sent = self.act("day_speech", [plain("bad"), connections.PlatformError("http", "busy", 503)])
+        self.assertEqual(len(sent), 2)
 
-    def test_seer_and_election_use_the_projected_legal_options(self):
-        st = table(12)
-        seer = seats(st, "seer")[0]
-        checked = seats(st, "wolf")[0]
-        st["seer_checks"] = [{"day": 1, "target": checked, "team": "wolf"}]
-        view = e.agent_view(st, seer)
-        inspect = protocol.action(view, seer, "night", {})
-        options = inspect["parameters"]["properties"]["target"]["enum"]
-        self.assertEqual(options, e.seer_targets(st, seer))
-        self.assertNotIn(checked, options)
-        self.assertNotIn(seer, options)
-        st.update(phase="day_speech", election=[seer, checked])
-        for s, keys in [(seer, ["withdraw"]), (checked, ["explode", "withdraw"])]:
-            view = e.agent_view(st, s)
-            schema = protocol.action(view, s, "listen", {})["parameters"]
-            self.assertEqual(schema["required"], keys)
-            self.assertIsNone(player.validate(st, s, "listen", {}, {}, ai._validate))
-            decision = {k: k == "withdraw" for k in keys}
-            self.assertTrue(player.validate(st, s, "listen", decision, {}, ai._validate)["withdraw"])
+    def test_real_truncation_only_compacts_incomplete_actions(self):
+        for first in (plain("", "max_tokens"), plain('{"speech":', "length")):
+            move, row, sent = self.act("day_speech", [first, reply("speak", {"speech": "重来"})])
+            self.assertEqual(move["speech"], "重来")
+            self.assertEqual(row["attempts"][0]["issue"], "limit")
+            after = sent[1]["tools"][0]["function"]["parameters"]["properties"]
+            self.assertEqual(set(after), {"speech", "pass"})
+            self.assertEqual([b["reasoning_effort"] for b in sent], ["high", "medium"])
+            self.assertEqual(self.opts, dict(mode="auto", effort="high", budget=4096))
+        for finish in ("length", "max_tokens", "stop"):
+            move, _, sent = self.act("day_speech", [plain('{"speech":"说完了"}', finish)])
+            self.assertEqual(move["speech"], "说完了")
+            self.assertEqual(len(sent), 1)
+        _, _, sent = self.act("day_speech", [reply("speak", {}), reply("speak", {"speech": "重来"})])
+        self.assertEqual(sent[0]["tools"], sent[1]["tools"])
 
-    def test_farewell_uses_the_configured_budget_on_the_first_attempt(self):
-        for limit in (4096, 512, 8192):
-            self.opts["budget"] = limit
-            _, _, sent = self.act("farewell", [reply("farewell", {"pass": True})])
-            self.assertEqual(sent[0]["max_completion_tokens"], limit)
+    def test_truncation_only_reduces_auto_for_the_second_request(self):
+        for mode, effort, expected in (
+            ("on", "high", "high"),
+            ("off", "high", "none"),
+            ("auto", "max", "high"),
+            ("auto", "low", "none"),
+        ):
+            with self.subTest(mode=mode, effort=effort):
+                self.opts.update(mode=mode, effort=effort)
+                original = self.opts.copy()
+                with patch.object(protocol, "bind", wraps=protocol.bind) as bind:
+                    _, _, sent = self.act("day_speech", [plain("", "length"), reply("speak", {"pass": True})])
+                self.assertTrue(bind.call_args.kwargs["minimal"])
+                self.assertEqual(sent[1]["reasoning_effort"], expected)
+                self.assertEqual(self.opts, original)
+                _, _, later = self.act("day_speech", [reply("speak", {"pass": True})])
+                self.assertEqual(later[0], sent[0])
+        self.opts.update(mode="auto", effort="high")
+        _, _, sent = self.act("day_speech", [plain("", "max_tokens"), plain('{"pass":true}')], model=LUNA)
+        self.assertEqual([b["reasoning_effort"] for b in sent], ["high", "medium"])
+        self.assertNotRegex(str(sent[1]["messages"]), "thought|memo")
+        _, _, sent = self.act("day_speech", [plain('{"speech":123}', "length"), plain('{"pass":true}')])
+        self.assertEqual(sent[1]["reasoning_effort"], "high")
+        self.assertIn("memo", sent[1]["messages"][-1]["content"])
 
-    def test_farewell_cannot_submit_only_a_notebook_or_pass_silently(self):
+    def test_reasoning_and_json_fallback_across_routes(self):
+        for route, effort in (
+            (LUNA, "high"),
+            (POOL[2], "high"),
+            (POOL[3], "high"),
+            ("flyingrtx|workbuddy_4080:hy4.1-flash", "high"),
+            ("openrouter|z-ai/glm-5.2", "high"),
+        ):
+            response = plain('{"speech":"我跟这票。","thought":"私密判断","memo":"备忘内容"}')
+            response["usage"] = {"completion_tokens_details": {"reasoning_tokens": 137}}
+            response["choices"][0]["message"]["reasoning_content"] = "原生推理"
+            move, row, sent = self.act("day_speech", [response], model=route)
+            (body,) = sent
+            self.assertEqual(body.get("reasoning_effort", body.get("reasoning", {}).get("effort")), effort)
+            self.assertEqual(row["usage"]["reasoning"], 137)
+            self.assertNotRegex(str(row), "原生推理|私密判断|备忘内容")
+            self.assertEqual(move["memo"], "备忘内容")
+            if route == LUNA:
+                self.assertNotIn("tools", body)
+                self.assertIn("speech（可选", body["messages"][-1]["content"])
+        self.assertEqual(self.opts, dict(mode="auto", effort="high", budget=4096))
+
+    def test_deny_repeated_or_unauthorized_special_actions(self):
         st = self.st
-        st["_agency"]["minds"][self.me] = {"pending": "刚想起来"}
-        move, row, sent = self.act("farewell", [reply("farewell", {"mind": {"pending": "PRIVATE"}}),
-                                               reply("farewell", {"speech": "再看一眼投票", "pass": False})])
-        self.assertEqual(row["attempts"][0]["issue"], "missing_speech")
-        fn = sent[0]["tools"][0]["function"]
-        self.assertTrue(fn["strict"])
-        self.assertEqual(set(fn["parameters"]["properties"]), {"speech", "pass"})
-        self.assertEqual(set(fn["parameters"]["required"]), {"speech", "pass"})
-        self.assertIn("刚想起来", str(sent[0]))
-        self.assertNotIn("PRIVATE", str([sent[1], row]))
-        self.assertEqual(move["speech"], "再看一眼投票")
+        wolf = self.wolf
+        normal = spec(st, self.me, "day_speech")
+        self.assertEqual(set(normal.fields), {"thought", "speech", "pass", "memo"})
+        self.assertIsNone(normal.validate({"speech": "", "explode": True})[0])
+        self.assertFalse(spec(st, wolf, "day_speech").allowed)
+        room.resolve(st, {self.me: {"speech": "你自己说。"}})
+        wolf_spec = spec(st, wolf, "day_speech")
+        self.assertIn("explode", wolf_spec.fields)
+        self.assertFalse(wolf_spec.validate({"pass": True, "speech": "", "explode": True})[0])
+        self.assertTrue(wolf_spec.validate({"speech": "", "explode": True})[0]["explode"])
+        with patch.object(connections, "call") as call, self.assertRaises(ValueError):
+            ai._call_model(st, self.me, GEMINI, "day_speech", {})
+        call.assert_not_called()
 
-    def test_optional_listen_never_retries_invalid_truncated_or_failed_replies(self):
-        self.st["phase"] = "day_speech"
-        for response, kind in [(("bad json", {"_finish": "stop"}), "invalid"),
-                               (("{}", {"_finish": "length"}), "limit"),
-                               (connections.EmptyReply({"finish_reason": "stop"}, {}, 1024), "empty"),
-                               (TimeoutError(), "timeout")]:
-            with self.subTest(kind=kind), patch.object(connections, "chat", side_effect=[response]) as chat:
-                move, row = ai._call_model(self.st, self.me, LUNA, "listen", self.models,
-                                           can_retry=lambda: True)
-                chat.assert_called_once()
-                self.assertFalse(move)
-                self.assertEqual(row["failure_kind"], kind)
-                self.assertNotIn("attempts", row)
+    def test_seer_wolf_and_witch_actions(self):
+        st = self.st
+        st["phase"] = "night"
+        seer, witch = (seats(st, r)[0] for r in ("seer", "witch"))
+        st["seer_checks"].append(dict(day=1, target=self.me, team="good"))
+        for who, choices in [(seer, e.seer_targets(st, seer)), (self.wolf, [*e.wolf_targets(st), "pass"])]:
+            bound = spec(st, who, "night")
+            self.assertEqual(list(bound.fields["target"].choices), choices)
+            for choice in [*st["seats"], "pass", "abstain", None, False]:
+                self.assertEqual(bool(bound.validate({"target": choice})[0]), choice in choices)
+        potions = spec(st, witch, "night", {"wolf_target": self.me})
+        for data, allowed in [
+            ({"action": "save"}, True),
+            ({"action": "poison", "target": self.wolf}, True),
+            ({"action": "pass"}, True),
+            ({"action": "save", "target": self.wolf}, False),
+            ({"action": "poison", "target": witch}, False),
+            ({"action": "poison"}, False),
+            ({"action": "pass", "target": self.me}, False),
+        ]:
+            self.assertEqual(bool(potions.validate(data)[0]), allowed)
+        st["witch_potions"]["heal"] = False
+        requests = []
+        for hidden in (self.ally, self.me):
+            move, row, sent = self.act(
+                "night",
+                [reply("use_potion", {"action": "save"}), reply("use_potion", {"action": "pass"})],
+                witch,
+                {"wolf_target": hidden},
+            )
+            self.assertEqual(row["attempts"][0]["issue"], "action")
+            self.assertEqual(move, {"action": "pass"})
+            requests.append(sent)
+        self.assertEqual(*requests)
+        st["witch_potions"]["poison"] = False
+        self.assertFalse(spec(st, witch, "night").allowed)
 
-    def test_skill_requires_an_explicit_choice_even_on_a_retry(self):
-        self.st["phase"] = "day_speech"
-        move, row, sent = self.act("listen", [reply("listen_react", {"expression": "ponder"}),
-                                             reply("listen_react", {"explode": False})],
-                                   self.wolf, {"can_bid": False, "skills_only": True})
-        self.assertEqual(row["attempts"][0]["issue"], "missing_explode")
-        self.assertIn("explode", sent[1]["messages"][-1]["content"])
-        self.assertNotIn("explode", move)
-        self.assertFalse(move["request"])
-
-    def test_no_expensive_request_for_an_unusable_optional_slot(self):
-        called = []
-        jobs = {s: (s, "listen", {}) for s in "ABCDE"}
-        models = dict.fromkeys(jobs, "flyingrtx|workbuddy_4080:fixture")
-        def decide(task):
-            called.append(task[0])
-            return {"request": False}, None
-        # Even a short display deadline never applies to a skill decision.
-        result = {k: move for k, move, _ in room.collect(jobs, models, decide, window=.01,
-                  defer_short=True, observers={"D", "E"})}
-        self.assertCountEqual(called, "ABC")
-        self.assertEqual(result["D"], {"_unread": True})
-        self.assertEqual(result["E"], {"_unread": True})
+    def test_signup_direction_badge_and_last_words(self):
+        st = table(12)
+        st, _ = e.step_night(st, {})
+        signup = spec(st, "A", "signup")
+        self.assertTrue(signup.validate({"run": True})[0])
+        self.assertFalse(signup.validate({"run": 1})[0])
+        st, _ = e.step_signup(st, {"A": {"run": True}})
+        st, _ = e.step_dawn(st, {})
+        self.assertFalse(spec(st, "B", "direction").allowed)
+        direction = spec(st, "A", "direction")
+        for value in ("cw", "ccw", "left", False):
+            self.assertEqual(bool(direction.validate({"direction": value})[0]), value in ("cw", "ccw"))
+        e._kill_player(st, "A", "放逐")
+        st.update(lost="A", sheriff="")
+        st["players"]["B"]["revealed"] = True
+        badge = spec(st, "A", "badge")
+        for value in ("A", "B", "C", "pass"):
+            self.assertEqual(bool(badge.validate({"target": value})[0]), value in ("C", "pass"))
+        st.pop("lost")
+        e.begin_words(st, ["A"])
+        words = spec(st, "A", "farewell")
+        self.assertTrue(words.validate({"speech": "我先走了"})[0])
+        self.assertTrue(words.validate({"speech": "", "pass": True})[0])
+        self.assertFalse(words.validate({"speech": ""})[0])
+        self.assertFalse(spec(st, "B", "farewell").allowed)
 
     def test_preserves_action_id_over_failure_and_recovery_not_between_turns(self):
         st, s = self.st, self.me
         st["phase"] = "day_speech"
         tasks = {s: (s, "day_speech", {"floor": "base"})}
         answers = {}
+
         def batch(responses):
             with patch("aiarena.models.connections.call", side_effect=responses):
-                [(key, move, row)] = room.batch(st, tasks, self.models, [LUNA], room.bot, current=lambda: True)
-            room.accept(st, answers, key, tasks[key], LUNA, move, row)
+                [(key, move, row)] = room.batch(st, tasks, {s: GEMINI}, [GEMINI], room.bot, current=lambda: True)
+            room.accept(st, answers, key, tasks[key], GEMINI, move, row)
             return row
-        first = batch([reply("speak", {"speech": "久" * 270}) for _ in range(2)])
+
+        first = batch([reply("speak", {"speech": "久" * 301}) for _ in range(2)])
         self.assertFalse(answers)
         self.assertEqual(first["attempts"][0]["action_id"], first["action_id"])
-        self.assertEqual(recovery.record(st, s, tasks[s], LUNA)["speech_issue"], "speech_length")
+        self.assertEqual(st["_agency"]["retry"]["day_speech/" + s + "/" + s]["cause"], "invalid")
         second = batch([reply("speak", {"speech": "继续聊"})])
         self.assertEqual(first["action_id"], second["action_id"])
         self.assertGreaterEqual(second["elapsed_ms"], first["elapsed_ms"])
         self.assertEqual(answers[s]["speech"], "继续聊")
         self.assertNotIn("retry", st["_agency"])
         answers.clear()
-        self.assertNotEqual(batch([reply("speak", {"pass": True})])["action_id"], first["action_id"])
+        self.assertNotEqual(batch([reply("speak", {"pass": True, "speech": ""})])["action_id"], first["action_id"])
 
 
 class SupervisorTest(unittest.TestCase):
-    @patch.dict("games.mafia.runner.MODELS", {"openai|test":"test"})
+    @patch.dict("games.mafia.runner.MODELS", {"openai|test": "test"})
     def test_transient_read_keeps_frame_and_private_diagnostics(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORBIT_MAFIA_DB": tmp+"/trial.db"}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORBIT_MAFIA_DB": tmp + "/trial.db"}):
             from games.mafia.runner import MafiaManager
+
             manager = MafiaManager()
             try:
                 mid = manager.create(9001, dict.fromkeys("ABCDEFGH", "openai|test"))
                 manager.status.update(running=True)
+
                 class ReadOk(BaseException):
                     pass
-                with patch.object(manager, "active_id", side_effect=[sqlite3.OperationalError("transient"), mid]), \
-                        patch.object(manager, "_advance", side_effect=ReadOk) as advance, \
-                        self.assertLogs("games.mafia.runner", level="WARNING"), self.assertRaises(ReadOk):
+
+                with (
+                    patch.object(manager, "active_id", side_effect=[sqlite3.OperationalError("transient"), mid]),
+                    patch.object(manager, "_advance", side_effect=ReadOk) as advance,
+                    self.assertLogs("games.mafia.runner", level="WARNING"),
+                    self.assertRaises(ReadOk),
+                ):
                     manager._loop()
                 self.assertTrue(manager.status["running"])
                 self.assertEqual(advance.call_args.args[1]["turn"], 0)
-                manager._record_calls(mid, 1, [dict(seat="A", model="test", phase="night", protocol="tool",
-                                                    issue="target", action_id="sample", elapsed_ms=124)])
+                manager._record_calls(
+                    mid,
+                    1,
+                    [
+                        dict(
+                            seat="A",
+                            model="test",
+                            phase="night",
+                            protocol="tool",
+                            issue="target",
+                            action_id="sample",
+                            elapsed_ms=124,
+                        )
+                    ],
+                )
                 saved = manager.db.execute("SELECT diagnostics FROM calls WHERE match_id=?", (mid,)).fetchone()[0]
                 self.assertEqual(json.loads(saved)["issue"], "target")
                 self.assertNotIn("action_id", str(manager.calls(mid)))

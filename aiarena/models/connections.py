@@ -253,6 +253,43 @@ def reasoning_level(p, model, opts):
     return "auto"  # Unknown model: keep the provider default, never force off.
 
 
+# Structured actions share these capabilities across games. Unlisted routes
+# receive a plain-text contract and keep the provider's reasoning defaults.
+_ACTION_PROTOCOLS = dict.fromkeys(("openai", "gemini", "openrouter", "flyingrtx"), "tool")
+_NO_FORCED_TOOL_WITH_REASONING = {("openai", "gpt-6-luna")}
+_BURST_LIMITS = {"flyingrtx|workbuddy_4080:": (3, 2.5)}
+
+
+def action_protocol(p, model, opts):
+    if (p, model) in _NO_FORCED_TOOL_WITH_REASONING and reasoning_level(p, model, opts) != "off":
+        return "json"
+    return _ACTION_PROTOCOLS.get(p, "text")
+
+
+def truncated_action_options(p, model, opts):
+    """Reduce automatic reasoning only for a retry after an incomplete response."""
+    if opts["mode"] != "auto":
+        return opts
+    current = reasoning_level(p, model, opts)
+    lower = {"max": "high", "xhigh": "high", "high": "medium", "medium": "low"}
+    reduced = dict(opts, effort=lower.get(current, "low"))
+    if reasoning_level(p, model, reduced) == current:
+        # Some providers only have a switch or one supported level. Required
+        # reasoning is still enforced by reasoning_level when mode is off.
+        reduced["mode"] = "off"
+    return reduced
+
+
+def dispatch_delays(assignments):
+    from aiarena.models.model_names import route_key
+    delays = {}
+    for prefix, (width, interval) in _BURST_LIMITS.items():
+        slots = [k for k, model in assignments.items() if route_key(model).startswith(prefix)]
+        for i, slot in enumerate(slots):
+            delays[slot] = (i // width) * interval
+    return delays
+
+
 def _router_strategy(strategy):
     if strategy not in ("price", "throughput", "latency", "auto"):
         raise ValueError("OpenRouter 路由策略无效")
@@ -640,6 +677,28 @@ def retryable(exc):
     return isinstance(exc, (OSError, json.JSONDecodeError))
 
 
+def action_retry(exc, protocol):
+    """One bounded retry, preserving effort even on a busy gateway."""
+    if isinstance(exc, PlatformError):
+        if exc.status == 400 and protocol != "text" and "reasoning" not in str(exc).lower():
+            return "text"
+        if exc.status == 503:
+            return protocol
+    return protocol if retryable(exc) else None
+
+
+def failure_kind(exc):
+    if isinstance(exc, EmptyReply):
+        return "empty"
+    if isinstance(exc, PlatformError):
+        if exc.status == 400 and "reasoning" in str(exc).lower():
+            return "reasoning"
+        return {400: "parameters", 401: "access", 403: "access", 402: "credits",
+                404: "unavailable", 429: "rate", 500: "upstream", 502: "upstream", 503: "upstream",
+                504: "timeout"}.get(exc.status, "service")
+    return "timeout" if isinstance(exc, TimeoutError) else "service"
+
+
 def reasoning(message, token, strip=True):
     for field in ("reasoning_content", "reasoning", "thinking"):
         value = message.get(field)
@@ -664,6 +723,7 @@ def chat(
     router_preview=None,
     router_auto_efforts=(),
     tool_fallback=None,
+    single_attempt=False,
 ):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
@@ -680,7 +740,7 @@ def chat(
     if tools:
         body["tools"] = tools
         body["tool_choice"] = tool_choice or "auto"
-        if tool_fallback is None:
+        if tool_fallback is None and not single_attempt:
             body["parallel_tool_calls"] = True
     limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
     body[limit_key] = limit
@@ -745,6 +805,8 @@ def chat(
     try:
         data = send(body)
     except PlatformError as exc:
+        if single_attempt:
+            raise
         retry_none = body.get("reasoning_effort") == "none"
         flyingrtx_none_rejected = (
             p == "flyingrtx"

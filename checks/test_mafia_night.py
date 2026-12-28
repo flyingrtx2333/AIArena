@@ -4,9 +4,9 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from checks.test_mafia_dark import seats, table
-from checks.test_mafia_knowledge import PRIVATE, PUBLIC, person, request, section
+from checks.mafia_fixtures import request
 from aiarena.rooms import service as rooms
-from games.mafia import ai, engine as e, identity, replays, room
+from games.mafia import engine as e, identity, replays, room
 
 
 def votes(st, target):
@@ -54,8 +54,9 @@ class NightInformation(unittest.TestCase):
                     sights = [r for r in visible if r["type"] == "witch_sight"]
                     self.assertEqual(len(sights), int(seat == witch))
                 self.assertIn(notice, rooms._view(dict(desk, state=nxt, answers={}), witch)["state"]["log"])
-                self.assertIn({"第几夜": 2, "刀口": None if empty else person(st, witch)},
-                              section(request(nxt, witch, "listen"), PRIVATE)["你见过的刀口"])
+                history = request(nxt, witch, "day_vote")
+                self.assertIn("第2夜：今晚", history)
+                self.assertIn("没有刀口" if empty else "不能自救", history)
 
     def test_witch_can_see_before_using_heal_but_never_after(self):
         st = table()
@@ -85,10 +86,10 @@ class NightInformation(unittest.TestCase):
             if size == 12:
                 self.assertNotIn("shot", room.pending(st, choices))
                 st = room.resolve(st, choices)
-                self.assertEqual(section(request(st, hunter, "signup"), PUBLIC)["首夜死讯"], "尚未公布")
+                self.assertIn("首夜结果尚未公布", request(st, hunter, "signup"))
                 st, _ = e.step_signup(st, {hunter: {"run": True}})
                 choices = {}
-                self.assertNotIn("pending_dawn", ai._hunter_view(st, hunter, actions={}))
+                self.assertNotIn("pending_dawn", e._hunter_view(st, hunter, actions={}))
             original = deepcopy(st)
             desk = self.desk(st, choices)
             task = room.pending(st, choices)["shot"]
@@ -119,7 +120,7 @@ class NightInformation(unittest.TestCase):
                 self.assertNotIn("ONLY_", str(sent))
                 self.assertNotIn("毒杀", prompt)
                 for dead in (hunter, poison):
-                    self.assertIn(person(st, dead), section(prompt, PUBLIC)["昨晚"]["出局者"])
+                    self.assertIn(st["_cast"]["names"][dead], prompt.split("已出局：")[1].splitlines()[0])
                 self.assertEqual(set(sent["tools"][0]["function"]["parameters"]["properties"]["target"]["enum"]),
                                  set(human["prompt"]["choices"]))
             self.assertEqual(st, original)
@@ -160,19 +161,20 @@ class NightInformation(unittest.TestCase):
                 choices[seats(st, "witch")[0]] = {"action": "save"}
             st, _ = e.step_night(st, choices)
             st, _ = e.step_signup(st, {wolf: {"run": True}, ally: {"run": True}})
+            st["_agency"]["floor"] = {"base": [wolf, ally]}
             e.explode(st, wolf, [])
             e.step_words(st, "")
             st, _ = e.step_dawn(st, {})
             self.assertEqual(sum(r["type"] == "death" and r["target"] == wolf for r in st["log"]), 1)
-            report = section(request(st, ally, "day_speech"), PUBLIC)
+            report = request(st, ally, "day_speech")
             if case == "other":
                 self.assertEqual(st["last_words"], [other])
-                self.assertIn(person(st, other), report["昨晚"]["出局者"])
+                self.assertIn(st["_cast"]["names"][other], report.split("已出局：")[1].splitlines()[0])
             elif case in ("empty", "saved"):
                 self.assertTrue(any("平安夜" in r["text"] for r in st["log"]))
             else:
-                self.assertTrue(report["昨晚"]["无其他人出局"])
-                self.assertFalse(report["昨晚"]["平安夜"])
+                self.assertIn("昨夜没有其他玩家出局", report)
+                self.assertNotIn("平安夜", report)
                 self.assertNotIn("平安夜", str(st["log"]))
                 self.assertFalse(st["last_night"]["killed"])
 

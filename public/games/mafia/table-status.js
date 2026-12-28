@@ -3,27 +3,58 @@ import { escHtml as esc } from '/shared/providers-modal.js'
 import { icon } from './icons.js'
 import { boardName, defaultLineup, specialNames, winRules } from './lobby.js'
 
+const nightTitles = english ? {
+  whisper:'Wolves are conferring', wolf:'Waiting for wolves', seer:'Waiting for the seer',
+  witch:'Waiting for the witch', powers:'Waiting for special roles', settling:'Resolving night actions',
+} : {
+  whisper:'狼人正在密议', wolf:'等待狼人行动', seer:'等待预言家行动',
+  witch:'等待女巫行动', powers:'等待神职行动', settling:'正在结算夜间行动',
+}
+
 export function nightStatus(view) {
   if (!view.me || !view.playing || view.recorded || view.action || view.state.phase !== 'night') return null
   if (view.prompt) return { title: english ? 'Your turn' : '轮到你行动', detail: view.promptTitle }
-  return { title: english ? 'Waiting for night actions' : '等待夜间行动' }
+  return { title: nightTitles[view.nightStage] || (english ? 'Nightfall' : '天黑请闭眼') }
+}
+
+function nightProgress({ state, nightStage }) {
+  const current = nightStage === 'whisper' ? 'wolf' : nightStage
+  const steps = [['wolf', english ? 'Wolves' : '狼人']]
+  const roles = state.lineup.specials.filter(role => role === 'seer' || role === 'witch')
+  if (state.day === 1) {
+    for (const role of ['seer','witch']) {
+      if (roles.includes(role)) steps.push([role, t(specialNames[role])])
+    }
+  } else if (roles.length) steps.push(['powers', english ? 'Powers' : '神职'])
+  const election = state.day === 1 && state.seats.length === 12
+  steps.push(['settling', election ? (english ? 'Election' : '警选') : (english ? 'Dawn' : '天亮')])
+  const index = steps.findIndex(([key]) => key === current)
+  return steps.map(([, label], i) =>
+    `<span${i === index ? ' aria-current="step"' : i < index ? ' class="past"' : ''}>${label}</span>`
+  ).join('')
 }
 
 // Measure only this viewer's wait. No server timestamps or private deadlines.
 function createWaitTimer() {
   const elapsed = document.getElementById('night-elapsed')
+  const progress = document.getElementById('night-progress')
   let key, start, timer
   function tick() {
     const seconds = Math.floor((performance.now() - start) / 1000)
-    elapsed.textContent = english ? 'Waiting ' + seconds + 's' : '已等待 ' + seconds + ' 秒'
+    elapsed.textContent = progress.hidden
+      ? (english ? 'Waiting ' + seconds + 's' : '已等待 ' + seconds + ' 秒')
+      : (english ? 'This stage · ' + seconds + 's' : '本阶段已等待 ' + seconds + ' 秒')
   }
   return view => {
-    const next = document.getElementById('council-stage').hasAttribute('data-night-wait')
+    const night = document.getElementById('council-stage').hasAttribute('data-night-wait')
+    const next = night
       ? [view.match.id, view.state.day, view.nightStage].join('/')
       : view.data.progress && !view.action ? [view.match.id, 'speech', view.state.turn].join('/') : null
     elapsed.hidden = !next || !!view.speech
     if (key === next) return
     key = next
+    progress.hidden = !night
+    if (night) progress.innerHTML = nightProgress(view)
     clearInterval(timer)
     if (!key) return
     start = performance.now()

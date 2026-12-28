@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from checks.mafia_fixtures import validate
 from pathlib import Path
 from unittest.mock import patch
 
@@ -61,9 +62,9 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertEqual(nxt["players"][hunter]["death_cause"], "毒杀")
         victim = mafia_engine.alive_seats(st, role="villager")[0]
         actions[witch]["target"] = victim
-        view = mafia_ai._hunter_view(st, hunter, actions=actions)
-        self.assertIsNone(mafia_ai._validate(view, hunter, "hunter_shot", {"target":victim}))
-        self.assertEqual(mafia_ai._validate(view, hunter, "hunter_shot", {"target":"pass"})["target"], "")
+        view = mafia_engine._hunter_view(st, hunter, actions=actions)
+        self.assertIsNone(validate(view, hunter, "hunter_shot", {"target":victim}))
+        self.assertEqual(validate(view, hunter, "hunter_shot", {"target":"pass"})["target"], "")
         self.assertTrue(st["players"][victim]["alive"])
 
     def test_double_save_only_spends_both_on_six_player_opening(self):
@@ -71,7 +72,7 @@ class TestMafiaEngine(unittest.TestCase):
         witch = mafia_engine.alive_seats(st, role="witch")[0]
         actions = {s: {"target": witch} for s in mafia_engine.alive_seats(st, role="wolf")}
         actions[witch] = {"action": "save"}
-        parsed = mafia_ai._validate(st, witch, "night", actions[witch], {"wolf_target": witch})
+        parsed = validate(st, witch, "night", actions[witch], {"wolf_target": witch})
         self.assertEqual(parsed["action"], "save")
         self.assertEqual(parsed["target"], witch)
         result, events = mafia_engine.step_night(st, actions)
@@ -92,8 +93,8 @@ class TestMafiaEngine(unittest.TestCase):
                 witch = mafia_engine.alive_seats(st, role="witch")[0]
                 actions = {s: {"target":witch} for s in mafia_engine.alive_seats(st,role="wolf")}
                 actions[witch] = {"action":"save"}
-                parsed = mafia_ai._validate(st, witch, "night", actions[witch], {"wolf_target":witch})
-                self.assertEqual(parsed["action"], "pass")
+                parsed = validate(st, witch, "night", actions[witch], {"wolf_target":witch})
+                self.assertIsNone(parsed)
                 result, _ = mafia_engine.step_night(st, actions)
                 self.assertFalse(result["players"][witch]["alive"])
                 self.assertTrue(result["witch_potions"]["heal"])
@@ -107,9 +108,10 @@ class TestMafiaEngine(unittest.TestCase):
                     mafia_ai._call_model(state, "A", key, "day_speech", {})
             chat.assert_not_called()
             for phase in ("day_speech", "day_vote", "farewell"):
-                state["phase"] = phase
+                state.update(phase=phase, remaining_speakers=["A"])
                 if phase == "farewell":
                     state = mafia_engine.standard(4041, list("ABCDEF"))
+                    mafia_engine._kill_player(state, "A", "放逐")
                     mafia_engine.begin_words(state, ["A"])
                 move, row = mafia_ai._call_model(state, "A", "openai|test", phase, {"A": "openai|test"})
                 self.assertEqual(move, {})
@@ -119,23 +121,20 @@ class TestMafiaEngine(unittest.TestCase):
     def test_night_does_not_stream_even_the_actor_or_retry(self):
         api = mafia_ai.connections
         st = mafia_engine.standard(4041)
-        signals = []
         with patch.object(api, "token_for", return_value=""), \
                 patch.object(api, "chat", side_effect=[("", {"_finish": "length"}),
                     ('{"target":"E"}', {"_thought": "PRIVATE"})]) as send:
-            move, row = mafia_ai._call_model(st, "D", "openai|test", "night", {},
-                                            on_stream=lambda *args: signals.append(args))
+            move, row = mafia_ai._call_model(st, "D", "openai|test", "night", {})
             self.assertEqual(move["target"], "E")
             self.assertEqual(send.call_count, 2)
             self.assertTrue(all(c.kwargs["publish"] is None for c in send.call_args_list))
-            self.assertEqual(signals, [])
             self.assertEqual(row["thought"], "")
 
     def test_only_speaker_lights_up_in_mixed_wave(self):
         from games.mafia import room
 
         jobs = {s: (s, phase, {}) for s, phase in zip("ABCDE",
-                ("night", "listen", "hunter_shot", "whisper", "day_speech"))}
+                ("night", "signup", "hunter_shot", "whisper", "day_speech"))}
         signals = []
         list(room.collect(jobs, dict.fromkeys(jobs, "openai|test"), lambda task: ({}, None),
                           acting=lambda *args: signals.append(args)))

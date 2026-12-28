@@ -167,9 +167,8 @@ function stage(v,feature) {
   el('council-stage').toggleAttribute('data-night-wait', !!night && !v.prompt)
   el('council-stage').toggleAttribute('data-night-turn', !!night && v.prompt)
   const shownDay = action?.kind === 'dusk' && action.hit ? action.day : day
-  const pendingReply = !speech && !action && t.duel
   const label = speech?.interrupt ? '插话' : speech?.resume ? '继续发言'
-    : speech?.autonomous && speech.reply_to ? '现场回应' : speech?.reply_to || pendingReply ? '当面对质' : phase === 'night' ? labels.night : t.election
+    : speech?.autonomous && speech.reply_to ? '现场回应' : speech?.reply_to ? '当面对质' : phase === 'night' ? labels.night : t.election
     ? (phase === 'day_vote' ? (pk.length ? '警长复投' : '警长投票') : (pk.length ? '警长加赛' : '竞选发言'))
     : pk.length ? (phase === 'day_vote' ? '加赛复投' : '平票辩护') : labels[phase]
   const symbol = t.election ? 'crown' : ({ farewell:'sun',direction:'crown',night:'moon',signup:'crown',dawn:'sun',day_speech:'sun',day_vote:'dagger',done:'crown' })[phase]
@@ -199,7 +198,6 @@ function stage(v,feature) {
   el('core-day').textContent = phase === 'done' ? 'FINALE' : (phase === 'night' ? 'NIGHT ' : 'DAY ') + String(shownDay).padStart(2,'0')
   el('core-phase').textContent = night?.title || t.result || (speech ? seatName(v,speech.seat) + (speech.interrupt ? '插话' : speech.resume ? '续言' : speech.reply_to ? '回应' : '发言') : label)
   el('core-potions').textContent = night ? night.detail || '' : winReason(t) || (speech?.reply_to ? (speech.autonomous ? '回应' : speech.challenge) + ' · ' + seatName(v,speech.reply_to)
-    : pendingReply ? seatName(v,pendingReply.seat) + ' 回应 ' + seatName(v,pendingReply.source)
     : speech?.suspect ? '怀疑 ' + seatName(v,speech.suspect)
     : !speech && !action && data.progress ? (data.thinking ? '组织发言中' : '等待交麦')
     : t.election ? t.election.length + ' 人上警 · ' + (alive.length-t.election.length) + ' 人投票'
@@ -249,6 +247,8 @@ function stage(v,feature) {
   const actors = seats.map((s,i) => {
     const p = players[s], node = table.children[i], voting = t.last_votes?.[s]
     const talking = speech?.seat === s, accused = speech?.suspect === s
+    const atMic = talking || (!speech && !action && v.playing && v.people?.[s].human &&
+      t.speaker === s && (t.phase === 'day_speech' || t.phase === 'farewell'))
     // The only public actor in a live room is the announced daytime speaker.
     const thinking = p.alive && !talking && !action && (v.people
       ? v.playing && t.phase === 'day_speech' && t.speaker === s && !v.people[s].human && data.thinking === s
@@ -257,7 +257,7 @@ function stage(v,feature) {
     const win = t.winner_team && t.winner_team === p.team
     const guess = !v.people && !reveal && guesses.has(s)
     const tag = node.querySelector('.role-badge')
-    node.className = ['seat-node',talking && 'speaking',thinking && 'thinking',queued && 'on-deck',accused && 'accused',!p.alive && 'dead',win && 'winner',
+    node.className = ['seat-node',atMic && 'at-mic',talking && 'speaking',thinking && 'thinking',queued && 'on-deck',accused && 'accused',!p.alive && 'dead',win && 'winner',
       !speech && !action && positions[voting] && !thinking && !t.election?.includes(s) && 'voted',
       casting(s) && 'casting',struck(s) && 'struck'].filter(Boolean).join(' ')
     node.querySelector('.badge').hidden = t.sheriff !== s
@@ -342,7 +342,12 @@ function decision(v, row, p) {
   try { r = JSON.parse(row.response) } catch { return '本阶段已行动' }
   if (r.phase === 'listen') return '旁听'
   if (r.phase === 'whisper') return r.speech ? '狼队密议 · ' + r.speech : '保持沉默'
+  if (r.explode) return '狼人自爆'
+  if (r.withdraw) return '退出竞选'
   if (r.phase === 'day_speech' && !r.speech) return '放弃发言'
+  if (r.phase === 'direction') return r.direction === 'cw' ? '顺时针发言' : '逆时针发言'
+  if (r.phase === 'farewell' && !r.speech) return '放弃遗言'
+  if (r.phase === 'night' && r.target === 'pass') return '空刀'
   if (r.phase === 'day_vote') return [r.target === 'abstain' ? '弃票' : '投票给 ' + seatName(v,r.target),r.reason].filter(Boolean).join(' · ')
   if (r.speech) return r.speech
   if (typeof r.run === 'boolean') return r.run ? '上警' : '留在警下'
@@ -447,10 +452,10 @@ function legacyRules(t, deck, rule) {
   ].filter(Boolean).join('')
   return `<h4>${t.seats.length} 人局 · ${rule.name}</h4><p>${lineup(t.seats.length, deck)}。${rule.goal}本轮结算后，若狼人全部出局，优先判好人胜。</p>
       <h4>夜间行动</h4><p>${night}</p>
-      ${t.seats.length === 12 ? `<h4>警长竞选</h4><p>首夜之后先竞选，再公布死讯。${t.rules_version >= 2 ? "随机起点和方向，警上可退水。首轮仅原警下玩家投票，复投除平票者外均可投。警上单爆吞徽。" : "上警者发言，警下投票。"}仅一人上警则直接当选。平票加赛一次，仍平票、无有效票、全员或无人上警时无警长。</p>
+      ${t.seats.length === 12 ? `<h4>警长竞选</h4><p>首夜之后先竞选，再公布死讯。${t.rules_version >= 2 ? "随机起点和方向，警上轮到自己时可退水。首轮仅原警下玩家投票，复投除平票者外均可投。警上单爆吞徽。" : "上警者发言，警下投票。"}仅一人上警则直接当选。平票加赛一次，仍平票、无有效票、全员或无人上警时无警长。</p>
       <p>警长${t.dark ? '选择发言方向并' : '在常规发言中'}最后发言，放逐票计 1.5 票。出局后可移交或撕毁警徽。</p>` : ''}
       ${deck.specials.includes('fool') ? `<h4>愚者翻牌</h4><p>愚者被放逐时自动翻牌，仍计入存活神职，可发言，不能投票或再被放逐。${t.seats.length === 12 ? '若持有警徽则警徽作废。' : ''}狼刀${deck.specials.includes('witch') ? '和毒药' : ''}仍然有效。</p>` : ''}
-      <h4>白天议会</h4><p>${t.dark ? '标准暗牌。出局不翻牌，公开技能除外。' + (t.rules_version >= 2 ? '首夜和白天出局者可留遗言，包括同期被猎人带走者、普通自爆狼人。终局直接结算。' : '首夜出局和白天被放逐者可留遗言。') + '每轮按序发言一次，可以过麦。狼人可在发言阶段自爆。全员发言后同时投票，仅公开票型。' : t.free_interruption === false ? '出局翻牌。每人按顺序发言一次，可放弃；AI 每次旁听仍更新判断和记忆，但不能插话或续言。全员发言后同时投票。' : t.autonomous ? '出局翻牌。每人保留常规发言，可放弃，也可在别人说完一句后申请插话。每轮插话和续言的总次数不超过该轮可发言人数。讨论结束后同时投票。' : '出局翻牌。依次发言后，已发过言又遭查杀、对跳或点名质疑的人可当面回应。每天最多追加一次回应，随后投票放逐。'}</p>
+      <h4>白天议会</h4><p>${t.dark ? '标准暗牌。出局不翻牌，公开技能除外。' + (t.rules_version >= 2 ? '首夜和白天出局者可留遗言，包括同期被猎人带走者、普通自爆狼人。终局直接结算。' : '首夜出局和白天被放逐者可留遗言。') + '每轮按序发言一次，可以过麦。狼人仅可在自己发言时自爆。全员发言后同时投票，仅公开票型。' : t.free_interruption === false ? '出局翻牌。每人按顺序发言一次，可放弃；AI 每次旁听仍更新判断和记忆，但不能插话或续言。全员发言后同时投票。' : t.autonomous ? '出局翻牌。每人保留常规发言，可放弃，也可在别人说完一句后申请插话。每轮插话和续言的总次数不超过该轮可发言人数。讨论结束后同时投票。' : '出局翻牌。依次发言后，已发过言又遭查杀、对跳或点名质疑的人可当面回应。每天最多追加一次回应，随后投票放逐。'}</p>
       <p>最高票平票者辩护，其余人复投一次。全员同票、全弃或再平票则无人出局。${t.max_days ? '第 ' + t.max_days + ' 天投票结束仍未分胜负则平局。' : ''}</p>`
 }
 

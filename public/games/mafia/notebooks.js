@@ -20,16 +20,21 @@ export function noteFields(changes, names, faces = {}) {
     if (Array.isArray(value)) return ['<dt>' + label + '</dt><dd>' + esc(value.map(n => '#' + n).join(' · ')) + '</dd>']
     const body = key === 'watch' ? player(value) : typeof value === 'string' ? esc(expand(value))
       : Object.entries(value).map(([s,note]) =>
-        `<div class="note-relation">${player(s)} ${esc(expand(note))}</div>`).join('')
+        `<div class="note-relation">${player(s)} ${note === null ? '已清除' : esc(expand(note))}</div>`).join('')
     return body ? [`<dt>${label}</dt><dd>${body}</dd>`] : []
   }).join('')
+}
+
+function noteDetail({note, changes}, names, faces) {
+  return note ? '<dt>当时的判断</dt><dd>' + esc(note) + '</dd>' : noteFields(changes, names, faces)
 }
 
 export function seatNotes(state, names, seat, turn, line = null) {
   const rows = (state.notebooks?.[seat] || []).filter(r =>
     r.turn < turn || r.turn === turn && line == null)
-  return rows.slice().reverse().map(({day,phase,turn,changes}) => {
-    const detail = noteFields(changes,names)
+  return rows.slice().reverse().map(entry => {
+    const {day,phase,turn} = entry
+    const detail = noteDetail(entry,names)
     return detail ? `<section class="record"><small>第 ${day} 天 · ${phases[phase] || '记录'} · 阶段 ${turn}</small><dl>${detail}</dl></section>` : ''
   }).join('')
 }
@@ -45,8 +50,7 @@ export function seatActivity(state, seat, turn, line = null) {
   }).join('')
 }
 
-// Normal live/fog views only reveal these volunteered notes at the final frame. They are deltas,
-// so reconstruct the latest profile without backfilling earlier entries.
+// Only use entries supplied for this frame. Historical profile changes are deltas.
 export function notebooks(panel, state, names, faces) {
   panel.replaceChildren()
   if (!state.result || !state.notebooks) return false
@@ -62,13 +66,20 @@ export function notebooks(panel, state, names, faces) {
   function select(s) {
     for (const item of roster.children) item.setAttribute('aria-pressed',String(item.dataset.player === s))
     const profile = {beliefs:{},relations:{}}
-    const entries = state.notebooks[s].map(({changes,day,phase,turn}) => {
-      for (const [key,value] of Object.entries(changes)) {
+    const entries = state.notebooks[s].map(entry => {
+      const {changes,day,phase,turn} = entry
+      for (const [key,value] of Object.entries(changes || {})) {
         if (!value || Array.isArray(value) && !value.length) delete profile[key]
-        else if (key === 'beliefs' || key === 'relations') Object.assign(profile[key] ??= {},value)
+        else if (key === 'beliefs' || key === 'relations') {
+          const notes = profile[key] ??= {}
+          for (const [seat,note] of Object.entries(value)) {
+            if (note === null) delete notes[seat]
+            else notes[seat] = note
+          }
+        }
         else if (key !== 'remember') profile[key] = value
       }
-      const detail = fields(changes)
+      const detail = noteDetail(entry,names,faces)
       if (!detail) return ''
       return `<article><h4>第 ${day} 天 · ${phases[phase] || '记录'} <small>回合 ${turn}</small></h4><dl>${detail}</dl></article>`
     })

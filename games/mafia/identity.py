@@ -1,12 +1,10 @@
 """Public seat identities. A player's name never comes from a retry route."""
-import json
 import re
 import unicodedata
 from collections import defaultdict
 from functools import lru_cache
 
-from aiarena.models import characters
-from aiarena.models import model_names, prompt_guard
+from aiarena.models import model_names
 
 # Nicknames are assigned by the same roster as the table. Alternative forms
 # belong to a model family only when that family has a single possible seat.
@@ -49,29 +47,6 @@ def cast(seats, models, humans=None):
             "actors": {s: model_names.character(key) for s, key in bots.items()}}
 
 
-def profile(state, seat):
-    actor = state.get("_cast", {}).get("actors", {}).get(seat)
-    return characters.profile(actor)
-
-
-def description(state, seat, *, aliases=True):
-    table = state.get("_cast") or cast(state["seats"], {})
-    safe = {s: prompt_guard.safe_name(n, s) for s, n in table["names"].items()}
-    info = {"座位昵称": safe, "你": seat}
-    role = profile(state, seat)
-    if role["personality"]:
-        info["你的性格（仅供表达参考）"] = role["personality"]
-    if role["setting"]:
-        info["你的角色设定（非本局身份或事实，勿照读）"] = role["setting"]
-    if aliases:
-        info["别称"] = {k: s for k, s in table["aliases"].items() if not prompt_guard.suspicious(k, nickname=True)}
-    return info
-
-
-def describe(state, seat, *, aliases=True):
-    return json.dumps(description(state, seat, aliases=aliases), ensure_ascii=False, separators=(",", ":"))
-
-
 @lru_cache(maxsize=128)
 def _index(names, aliases):
     # Never let a short alias steal part of a longer nickname, or an ASCII
@@ -98,16 +73,7 @@ def _index(names, aliases):
 
 
 def index(table):
-    return _index(tuple(table["names"].items()), tuple(table["aliases"].items()))
-
-
-def mentioned_aliases(table, text):
-    """Use the same longest-match rules as annotate, including numbered seats."""
-    lookup, pattern = index(table)
-    exact = {fold(name) for name in table["names"].values()}
-    return {m[0]: lookup[m[0]] for m in pattern.finditer(fold(text))
-            if m[0] not in exact and m[0].upper() not in table["names"]
-            and not prompt_guard.suspicious(m[0], nickname=True)}
+    return _index(tuple(table["names"].items()), tuple(table.get("aliases", {}).items()))
 
 
 def resolve(table, value):
@@ -133,10 +99,6 @@ def annotate(state, row):
         row["mentions"] = list(dict.fromkeys(refs.values()))
 
 
-def addressed(row, seat):
-    return seat in row.get("mentions", ()) or seat in (row.get("reply_to"), row.get("target"))
-
-
 @lru_cache(maxsize=128)
 def _double_labels(names, aliases):
     # Models sometimes echo both identifiers, e.g. A小舟 or F号（双子座）.
@@ -156,46 +118,8 @@ def _double_labels(names, aliases):
 
 def shorten(table, text):
     """Collapse a redundant ID only for the nickname it actually denotes."""
-    pattern = _double_labels(tuple(table["names"].items()), tuple(table["aliases"].items()))
+    pattern = _double_labels(tuple(table["names"].items()), tuple(table.get("aliases", {}).items()))
     return pattern.sub(lambda m: table["names"][m.lastgroup], text)
-
-
-def normalize(table, data):
-    """Resolve model-authored fields before the normal role/legality checks."""
-    if not isinstance(data, dict):
-        return data
-    result = dict(data)
-
-    for field in ("speech", "reason", "note", "farewell"):
-        if isinstance(data.get(field), str):
-            result[field] = shorten(table, data[field])
-    for field in ("target", "reply_to", "suspect", "look_at", "vote"):
-        value = data.get(field)
-        if isinstance(value, str) and fold(value) not in ("pass", "abstain", "弃票"):
-            result[field] = resolve(table, value) or value
-    if isinstance(data.get("vote"), dict) and "target" in data["vote"]:
-        vote = data["vote"]
-        result["vote"] = {**vote, "target": resolve(table, vote["target"]) or vote["target"]}
-    if isinstance(data.get("beats"), list):
-        beats = result["beats"] = []
-        shortened = result.get("speech") != data.get("speech")
-        for beat in data["beats"][:3]:
-            if isinstance(beat, dict):
-                if "look_at" in beat:
-                    beat = {**beat, "look_at": resolve(table, beat["look_at"])}
-                # Keep a speaker's anchor in sync with their shortened nickname.
-                quote = beat.get("on")
-                if shortened and isinstance(quote, str) and 2 <= len(quote) <= 16 and quote in data["speech"]:
-                    beat = {**beat, "on": shorten(table, quote)}
-            beats.append(beat)
-    if isinstance(data.get("mind"), dict):
-        mind = result["mind"] = dict(data["mind"])
-        if isinstance(mind.get("watch"), str):
-            mind["watch"] = resolve(table, mind["watch"])
-        for field in ("beliefs", "relations"):
-            if isinstance(mind.get(field), dict):
-                mind[field] = {s: v for k, v in mind[field].items() if (s := resolve(table, k))}
-    return result
 
 
 def attributed(row, humans):

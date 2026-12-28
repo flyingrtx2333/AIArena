@@ -1,4 +1,4 @@
-// Private requests are loaded only when the owner expands a single send.
+// Load a receipt only when the owner expands a single send.
 import { phases } from './notebooks.js'
 
 const endpoint = '/api/games/mafia/traces?'
@@ -25,7 +25,7 @@ export function createTraceUsage(usage, notice) {
   const roomButton = document.createElement('button')
   roomButton.id = 'room-usage'
   roomButton.textContent = 'AI 用量'
-  roomButton.title = '站长可见，包含隐藏身份与夜间行动'
+  roomButton.title = '对局中只显示公开行动的用量'
   roomButton.hidden = true
   roomButton.setAttribute('aria-haspopup','dialog')
 

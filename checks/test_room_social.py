@@ -1,5 +1,4 @@
 """Room transitions, audience safety and participant-only conversations."""
-import json
 import threading
 import time
 import unittest
@@ -8,7 +7,8 @@ from unittest.mock import patch
 
 from games.mafia import multiplayer as council_table
 from aiarena.rooms import service as rooms
-from games.mafia import ai, debrief, engine, forum, identity, recovery
+from games.mafia import ai, debrief, engine, identity
+from checks.mafia_fixtures import POOL, discussion
 from games.mafia import room as council
 
 
@@ -28,8 +28,8 @@ class Social(unittest.TestCase):
         first = self.send(self.host, "create", game="mafia", size=6, name="晚风")
         self.id = first["id"]
         self.first = first
-        self.enterContext(patch.dict(rooms.MODELS, {key: key for key in recovery.POOL}))
-        self.edit("model", seat="B", model=recovery.POOL[-1], all=True)
+        self.enterContext(patch.dict(rooms.MODELS, {key: key for key in POOL}))
+        self.edit("model", seat="B", model=POOL[-1], all=True)
 
     def send(self, actor, action="read", **fields):
         result, cookie = self.api.request(
@@ -73,7 +73,7 @@ class Social(unittest.TestCase):
 
     def test_saved_setup_and_closed_or_reset_requires_current_match(self):
         self.edit("size", size=8)
-        self.edit("model", seat="B", model=recovery.POOL[-1], all=True)
+        self.edit("model", seat="B", model=POOL[-1], all=True)
         self.edit("swap", seat="C")
         started = self.edit("start")
         reset = self.send(self.host, "reset", closeVersion=started["closeVersion"])
@@ -92,8 +92,8 @@ class Social(unittest.TestCase):
 
     def test_host_transfer_separates_management_from_billing(self):
         self.join()
-        with patch.dict(rooms.MODELS, {recovery.POOL[0]: "test"}):
-            self.edit("model", seat="C", model=recovery.POOL[0])
+        with patch.dict(rooms.MODELS, {POOL[0]: "test"}):
+            self.edit("model", seat="C", model=POOL[0])
             v = self.edit("transfer", seat="B")
             self.assertFalse(v["owner"])
             with self.assertRaises(PermissionError):
@@ -170,7 +170,7 @@ class Social(unittest.TestCase):
                 self.assertEqual(payload.get("max_tokens", payload.get("max_completion_tokens")), budget)
                 self.assertEqual(opts["budget"], budget)
 
-    def test_debrief_malformed_reply_does_not_retry(self):
+    def test_debrief_malformed_reply_has_one_retry(self):
         state = engine.standard(4)
         state.update(result="平局", win_reason="测试")
         models = {"B": "openai|fixture"}
@@ -185,12 +185,12 @@ class Social(unittest.TestCase):
             _, record = ai._call_model(state, "B", models["B"], "debrief", models,
                                        extra={"thread": [{"seat": "A", "text": "为什么投我？"}]})
             self.assertTrue(record["failed"])
-            self.assertEqual(request.call_count, 1)
+            self.assertEqual(request.call_count, 2)
 
     def test_debrief_failed_wave_refunds_only_the_missing_reply(self):
         self.join()
         room = self.api._load(self.id)
-        room["models"].update(C=recovery.POOL[0], D=recovery.POOL[1])
+        room["models"].update(C=POOL[0], D=POOL[1])
         st = engine.standard(4041)
         room.update(phase="playing", state=st, matchTag=rooms._new_ticket())
         council_table.begin(room)
@@ -227,7 +227,7 @@ class Social(unittest.TestCase):
             self.assertNotIn(mid, self.api.discussing)
             self.assertEqual(bot.call_count, 2)
             self.assertEqual(result["remaining"], 11)
-            self.assertNotIn("暂时无法回答", debrief.prompt(st, "C", result["messages"] + [{"seat":"A","text":"你好"}]))
+            self.assertNotIn("暂时无法回答", discussion(st, "C", result["messages"] + [{"seat":"A","text":"你好"}]))
         # Failed replies remain free after reopening the room.
         with self.api.lock:
             debrief.append(self.api.db, mid, {"seat":"A", "text":"hi", "responders":["C"]})
@@ -236,7 +236,7 @@ class Social(unittest.TestCase):
 
     def test_debrief_smart_reply_is_bounded_and_idempotent(self):
         d = self.api._load(self.id)
-        d["models"].update(C=recovery.POOL[0], D=recovery.POOL[1], E=recovery.POOL[2])
+        d["models"].update(C=POOL[0], D=POOL[1], E=POOL[2])
         st = engine.standard(4041)
         d.update(phase="playing", state=st, matchTag=rooms._new_ticket())
         council_table.begin(d)
@@ -251,11 +251,11 @@ class Social(unittest.TestCase):
         calls = []
         def reply(room, task, routes):
             calls.append(task[0])
-            context = debrief.prompt(room["state"], task[0], task[2]["thread"])
+            context = discussion(room["state"], task[0], task[2]["thread"])
             self.assertNotIn("OTHER_SECRET", context)
-            self.assertIn("首夜提出袭击A", context)
+            self.assertIn("首夜提出袭击" + st["_cast"]["names"]["A"], context)
             return {"speech": "首夜我确实提议过袭击你。"}, {}
-        with patch.dict(rooms.MODELS, {k: "test" for k in recovery.POOL[:3]}), patch.object(self.api, "_bot", side_effect=reply):
+        with patch.dict(rooms.MODELS, {k: "test" for k in POOL[:3]}), patch.object(self.api, "_bot", side_effect=reply):
             req = dict(match=match, text="开局为什么要打我？", request_id="smart-wave-1")
             response = self.send(self.host, "discuss", **req)
             self.assertEqual(response["pending_seats"], ["C", "D"])
@@ -277,15 +277,12 @@ class Social(unittest.TestCase):
     def test_private_postmatch_answer_survives_rematch(self):
         self.join()
         d = self.api._load(self.id)
-        d["models"]["C"] = recovery.POOL[0]
+        d["models"]["C"] = POOL[0]
         s = engine.standard(4041)
         d.update(phase="playing", state=s, matchTag=rooms._new_ticket())
         council_table.begin(d)
         s.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
-        s["_agency"]["minds"] = {
-            "D": {"plan": "OTHER", "persona": "PRIVATE_TRAIT"},
-            "C": {"plan": "MY_PLAN", "persona": "SELF"},
-        }
+        s["_agency"]["memos"] = {"D": "OTHER PRIVATE_TRAIT", "C": "MY_PLAN SELF"}
         d.update(phase="finished")
         self.api._save(d)
         v = self.send(self.host)
@@ -298,15 +295,15 @@ class Social(unittest.TestCase):
         def reply(room, task, routes):
             wait.wait(3)
             return {"speech":"我当时没有投票。"}, {}
-        with patch.dict(rooms.MODELS,{recovery.POOL[0]:"GPT"}), patch.object(self.api, "_bot", side_effect=reply):
+        with patch.dict(rooms.MODELS,{POOL[0]:"GPT"}), patch.object(self.api, "_bot", side_effect=reply):
             resp = self.send(self.guest, "discuss", match=v["match"], text="@GPT 你投了谁？")
             self.assertEqual(resp["pending"],"C")
-            prompt = debrief.prompt(s, "C", resp["messages"])
+            prompt = discussion(s, "C", resp["messages"])
             self.assertIn("SELF", prompt)
             self.assertIn("MY_PLAN", prompt)
             self.assertNotIn("PRIVATE_TRAIT", prompt)
             self.assertNotIn("OTHER", prompt)
-            self.assertEqual(json.loads(prompt.splitlines()[0])["座位昵称"]["B"],"小舟")
+            self.assertIn("小舟问你：", prompt)
             with self.assertRaises(ValueError):
                 self.send(self.host, "rematch", closeVersion=v["closeVersion"])
             self.send(self.guest, "again", ready=True, match=v["match"])

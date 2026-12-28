@@ -149,8 +149,18 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 .seat-art > .model-logo { width:60%; height:auto }
 .seat-art canvas { width:100%; display:block; mask-image:linear-gradient(black 78%,transparent 100%); }
 .seat-art:before { content:""; position:absolute; inset:-16% -29% -3%; z-index:-1; background:radial-gradient(ellipse closest-side,#fde1a27d,transparent); opacity:0; }
-.speaking,.accused { z-index:2; }
-.speaking .seat-art:before,.seat-node:focus-visible .seat-art:before { opacity:1; }
+.at-mic,.accused { z-index:2; }
+.seat-node:focus-visible .seat-art:before { opacity:1; }
+.at-mic .seat-art { isolation:isolate; }
+.at-mic .seat-art:before {
+  opacity:1; inset:-12% -36% -6%; pointer-events:none;
+  background:radial-gradient(ellipse closest-side,#fff7c9 18%,#ffdb72eb 48%,#ffa425a6 66%,#ff911634 83%,transparent);
+}
+#council-table .at-mic .profile-photo {
+  border-color:#fff5c2;
+  box-shadow:0 0 0 2px #462707,0 0 0 4px #ffd261,0 0 12px 5px #ffbd38cc,0 4px 12px #301208;
+}
+.at-mic .seat-model { box-shadow:0 0 12px #ffb634a6; }
 .speaking .seat-art { transform:translateY(-4%) scale(1.12); filter:drop-shadow(0 0 8px #ffc87b80); }
 .accused .seat-art { filter:drop-shadow(0 0 7px #f35b52); }
 .dead .seat-art { opacity:.47; filter:grayscale(1); }

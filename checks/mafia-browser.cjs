@@ -110,7 +110,7 @@ async function checkRoom(p, origin) {
   desk.match = 'test-match'
   const players = Object.fromEntries(Object.keys(desk.seats).map(s=>[s,{alive:true}]))
   players.A = {alive:true,role:'villager',role_name:'村民',team:'good'}
-  const state = {dark:true,day:1,turn:2,phase:'day_vote',win_rule:'edge',players,log:[]}
+  const state = {dark:true,day:1,turn:2,speech_limit:300,phase:'day_vote',win_rule:'edge',players,log:[]}
   let prompt, recovery
   await p.route(origin+'/api/rooms',route=>{
     const body = route.request().postDataJSON()
@@ -121,6 +121,20 @@ async function checkRoom(p, origin) {
   await p.reload()
   await p.waitForSelector('#council-stage[data-phase=day_vote]')
   assert.equal(await p.locator('#seat-turn').count(),0)
+  // The public stage can advance without changing the night or the turn.
+  state.phase = 'night'
+  for (const [phase,title,step] of [
+    ['whisper','狼人正在密议','狼人'], ['wolf','等待狼人行动','狼人'],
+    ['seer','等待预言家行动','预言家'], ['witch','等待女巫行动','女巫'],
+  ]) {
+    desk.nightStage = phase
+    await p.waitForSelector('#core-phase:text("' + title + '")')
+    assert.equal(await p.innerText('#night-progress [aria-current]'),step)
+    assert.equal(await p.locator('#seat-turn').count(),0)
+  }
+  state.phase = 'day_vote'
+  delete desk.nightStage
+  await p.waitForSelector('#council-stage[data-phase=day_vote]')
   const traces = origin+'/api/games/mafia/traces?room='+room.id+'&match=test-match'
   const call = {seq:22,day:1,turn:2,seat:'B',phase:'day_speech',provider:'openai',model:'gpt-5',
     started:1700000000,seconds:2,attempt:1,send:1,usage:{input:1300,output:47,cached:120}}
@@ -172,7 +186,7 @@ async function checkRoom(p, origin) {
   log.push({turn:3,day:1,phase:'day_vote',type:'death',target:'C',text:'投票结果：放逐'},
     {turn:3,day:2,phase:'night',type:'system',text:'第 2 夜降临，请闭眼。'})
   players.C = {alive:false,role:'seer',role_name:'预言家',death_cause:'放逐',death_turn:3}
-  desk.nightStage = 'dusk'
+  desk.nightStage = 'wolf'
   Object.assign(state,{day:2,turn:3,phase:'night',last_votes,log})
   await p.waitForSelector('[data-action=vote][data-hit=true] #links .seat-route')
   assert.equal(await p.locator('#links .seat-route').count(),5)
@@ -183,7 +197,9 @@ async function checkRoom(p, origin) {
     if (width === 1440) await p.reload()
     await p.setViewportSize({width,height:width===390?844:900})
     await p.waitForSelector('#council-table:not([data-action]) #core-day:text("NIGHT 02")')
-    await p.waitForSelector('[data-night-wait] #core-phase:text("等待夜间行动")')
+    await p.waitForSelector('[data-night-wait] #core-phase:text("等待狼人行动")')
+    assert.equal(await p.innerText('#night-progress [aria-current]'),'狼人')
+    assert.ok(await p.locator('#night-progress').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     assert.ok(await p.isHidden('#floor-toggle'))
     assert.ok(await p.isHidden('#speech-bubble'))
     assert.ok(await p.isVisible('#night-elapsed'))
@@ -207,6 +223,15 @@ async function checkRoom(p, origin) {
     await p.waitForSelector('#table-lineup',{state:'hidden'})
   }
   await p.waitForFunction(()=>/[1-9]/.test(document.querySelector('#night-elapsed').textContent))
+  await p.fill('#night-text','先问昨天的票型')
+  assert.equal(await p.getAttribute('#night-text','maxlength'),'300')
+  desk.nightStage = 'powers'
+  await p.waitForSelector('#core-phase:text("等待神职行动")')
+  assert.equal(await p.innerText('#night-progress [aria-current]'),'神职')
+  assert.equal(await p.inputValue('#night-text'),'先问昨天的票型')
+  await p.reload()
+  await p.waitForSelector('#night-text')
+  assert.equal(await p.inputValue('#night-text'),'先问昨天的票型')
   // An actionable poll within the same turn must lift the veil immediately.
   delete desk.nightStage
   prompt = {ticket:'potion',title:'今晚是否用毒？',choices:{pass:'不用药'}}
@@ -214,14 +239,17 @@ async function checkRoom(p, origin) {
   assert.equal(await p.innerText('#core-potions'),prompt.title)
   assert.equal(await p.locator('[data-night-wait]').count(),0)
   assert.ok(await p.isHidden('#night-elapsed'))
+  assert.ok(await p.isHidden('#night-progress'))
+  assert.equal(await p.locator('#night-text,#insert-draft').count(),0)
   await p.setViewportSize({width:320,height:568})
   assert.ok(await p.isHidden('#core-potions'))
   assert.equal(await p.innerText('#move h3'),prompt.title)
   await p.click('#move .choices label')
   assert.equal((await submit('#move button[type=submit]')).choice,'pass')
   prompt = undefined
-  desk.nightStage = 'dusk'
-  await p.waitForSelector('[data-night-wait] #core-phase:text("等待夜间行动")')
+  desk.nightStage = 'powers'
+  await p.waitForSelector('[data-night-wait] #core-phase:text("等待神职行动")')
+  assert.equal(await p.inputValue('#night-text'),'先问昨天的票型')
   assert.equal(await p.locator('#seat-turn').count(),0)
   await p.setViewportSize({width:1440,height:900})
   await p.hover('.seat-node.mine')
@@ -289,16 +317,19 @@ async function checkRoom(p, origin) {
   }
   state.turn++
   state.speaker = 'A'
-  prompt = {ticket:'speak',title:'轮到你发言',choices:{done:'说完了'},text:'公开发言，留空放弃',limit:260}
+  prompt = {ticket:'speak',title:'轮到你发言',choices:{done:'说完了'},text:'公开发言，留空放弃',limit:300}
   const input = p.locator('#move textarea[name=text]')
   await input.waitFor()
   assert.ok(await p.isHidden('#move .choices'))
   assert.equal(await p.innerText('#move button[type=submit]'),'过麦')
-  assert.equal(await p.innerText('.speech-count'),'0 / 260')
+  assert.equal(await p.innerText('.speech-count'),'0 / 300')
+  await p.click('#insert-draft')
+  assert.equal(await input.inputValue(),'先问昨天的票型')
+  assert.equal(await p.innerText('#move button[type=submit]'),'发言')
   await input.fill('我觉得@MiniMax @GPT 很可疑')
   await input.press('Shift+Enter')
   assert.ok((await input.inputValue()).endsWith('\n'))
-  assert.equal(await p.innerText('.speech-count'),(await input.inputValue()).length+' / 260')
+  assert.equal(await p.innerText('.speech-count'),(await input.inputValue()).length+' / 300')
   assert.equal(await p.innerText('#move button[type=submit]'),'发言')
   assert.equal(await clock.count(),0)
   assert.equal(await p.innerText('.seat-node.mine #seat-turn'),'轮到你')
@@ -351,10 +382,10 @@ async function checkRoom(p, origin) {
   desk.ticket = 'repair'
   desk.options = {'openai|first':'first','openai|second':'second'}
   desk.models.F = 'openai|first'
-  recovery = {seat:'F',cause:'timeout',backup:true}
+  recovery = {seat:'F',cause:'timeout'}
   state.turn++
   await p.waitForSelector('.seat-node[data-seat=F][data-replace]')
-  assert.match(await p.innerText('#room-recovery'),/Gemini.*响应超时.*备用模型代答中/)
+  assert.match(await p.innerText('#room-recovery'),/Gemini.*响应超时.*正在重试/)
   await p.click('.seat-node[data-seat=F]')
   const picker = p.locator('#shared-model-picker')
   await picker.waitFor()
@@ -370,7 +401,7 @@ async function checkRoom(p, origin) {
   await p.setViewportSize({width:320,height:780})
   state.phase = 'night'
   desk.thinking = state.speaker = ''
-  recovery = {cause:'timeout',backup:false}
+  recovery = {cause:'timeout'}
   state.turn++
   state.log.push({turn:state.turn,day:++state.day,phase:'night',type:'system',text:'请闭眼。'})
   await p.waitForSelector('#council-stage[data-phase=night] #table-seats')
@@ -482,7 +513,7 @@ async function run() {
         .map(key => [key, key.split('|')[1]]))
       json.matches.find(m => m.id === 1).config.models.C = 'disabled|old-model'
       if (serverRepair) Object.assign(json,{running:true,busy:true,recovering:true,
-        recovery:{seat:'A',cause:'timeout',backup:false,ticket:'public-turn'}})
+        recovery:{seat:'A',cause:'timeout',ticket:'public-turn'}})
       await route.fulfill({json})
     })
     await p.addInitScript(() => {
@@ -739,14 +770,16 @@ async function run() {
       const st = json.state
       st.autonomous = true
       if (st.turn === last-1) {
-        const tags = {autonomous:true,interrupt:true,expression:'doubt',reactions:{G:{expression:'cry'}}}
+        const tags = {autonomous:true,interrupt:true,suspect:'G',target:'G',expression:'doubt',reactions:{G:{expression:'cry'}}}
         Object.assign(st.last_speeches.at(-1),tags)
         Object.assign(st.log.findLast(r=>r.type==='speech'),tags)
       } else if (st.turn === last) {
         Object.assign(st,{phase:'done',result:'好人阵营胜',winner_team:'good',finish_phase:'day_vote',
-          notebooks:Object.fromEntries(st.seats.map(s=>[s,[{day:1,turn:2,phase:'listen',
+          notebooks:Object.fromEntries(st.seats.map(s=>[s,[{day:1,turn:1,phase:'night',note:'我验了 <em>星弥</em>'},
+            {day:1,turn:2,phase:'listen',
             changes:{voice:'短句 <em>'+s+'</em>',emotion:'情绪 '+s,beliefs:{A:'<em>未确认</em>'},
-              plan:'投票刀D，AI 看四号',relations:{H:'队友'},focus:[3,5]}}]]))})
+              plan:'投票刀D，AI 看四号',relations:{H:'队友'},focus:[3,5]}},
+            {day:2,turn:4,phase:'listen',changes:{beliefs:{A:null,B:'新的判断'}}}]]))})
       }
       await route.fulfill({json})
     })
@@ -799,6 +832,10 @@ async function run() {
     assert.ok(profile.includes('短句 <em>'+names[2]+'</em>'))
     assert.ok(profile.includes('投票刀'+names[3]+'，AI 看'+names[3]))
     assert.ok(profile.includes('#3 · #5'))
+    assert.ok(profile.includes('新的判断'))
+    assert.ok(!profile.includes('未确认'))
+    assert.match(await p.innerText('#report-minds .note-history'),/已清除/)
+    assert.ok((await p.innerText('#report-minds .note-history')).includes('我验了 <em>星弥</em>'))
     assert.equal(await p.locator('.note-profile .note-relation .note-player').last().textContent(),names[7])
     assert.equal(await p.locator('#report-minds em').count(),0)
     await p.setViewportSize({width:390,height:844})

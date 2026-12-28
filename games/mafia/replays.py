@@ -4,7 +4,7 @@ import json
 import zlib
 
 from aiarena.models import model_names
-from games.mafia import debrief, engine, forum, identity, player, traces
+from games.mafia import debrief, engine, forum, identity, traces
 from games.mafia import room as council
 
 
@@ -33,7 +33,7 @@ def prune(db):
 def checkpoint(room, state):
     # Simultaneous ballots, pending dawn and tie-breaks cannot always be
     # distinguished from the text log. Keep their resolved boundaries only.
-    keys = ("phase", "day", "pk", "election", "sheriff", "witch_potions", "lost", "duel")
+    keys = ("phase", "day", "pk", "election", "sheriff", "witch_potions", "lost")
     boundary = {k: state[k] for k in keys if k in state}
     if order := forum.public_order(state):
         boundary["speech_order"] = order
@@ -76,7 +76,17 @@ def save(db, room, timestamp, seats):
     # No model requests, agent scratch state, seeds, invites or pending answers.
     journal = {k: st[k] for k in ("players", "log", "phase", "sheriff", "witch_potions", "finish_phase")
                if k in st}
-    journal.update(turns=room.get("council_turns", {}), notebooks=player.archive(st),
+    # Only the short, voluntary AI annotations belong in participant review.
+    # Never archive human notes, ongoing memos or native reasoning.
+    notebooks = {}
+    for seat, entries in st.get("_agency", {}).get("history", {}).items():
+        if seat in room["members"] or seat not in seats or seats[seat].get("human"):
+            continue
+        notes = [{k: entry[k] for k in ("day", "turn", "phase", "note")}
+                 for entry in entries if entry.get("note")]
+        if notes:
+            notebooks[seat] = notes
+    journal.update(turns=room.get("council_turns", {}), notebooks=notebooks,
                    autonomous=bool(st.get("_agency")), activity=room.get("council_activity", []))
     db.execute(
         "INSERT OR IGNORE INTO mafia_replays(capture,audience,header,journal,trace_key) VALUES (?,?,?,?,?)",
@@ -143,7 +153,7 @@ def frame(db, participant, mid, turn, *, review=False):
                  winner_team=info["winner_team"] if over else "",
                  finish_phase=data.get("finish_phase") if over else None)
     if data["autonomous"]:
-        state["_agency"] = {"history": data["notebooks"] if over else {}}
+        state["_agency"] = {"replay": True}
     # Use the live room's role, wolf chat and secret action visibility rules.
     view = council.view(state, me, replay=True)
     display = model_names.seat_text(info["names"])
@@ -152,7 +162,7 @@ def frame(db, participant, mid, turn, *, review=False):
     if review:
         # The archive exists only after resolution and the participant check
         # above must succeed. Retain the normal seat projection for fog mode.
-        # Reveal resolved AI decisions, never raw requests, model reasoning,
+        # Reveal resolved AI decisions, never raw requests, native reasoning,
         # or another human's unrevealed private chat.
         visible = {(r["turn"], r["type"], r["seat"], r["text"]) for r in view["log"]}
         view["log"] = [
@@ -163,10 +173,9 @@ def frame(db, participant, mid, turn, *, review=False):
             view["players"][s].update(role=p["role"], role_name=p["role_name"],
                                       team=p["team"], revealed=p["revealed"], death_cause=p["death_cause"], cause=p["death_cause"])
         view["witch_potions"] = state["witch_potions"]
-        view["notebooks"] = {
-            s: [entry for entry in entries if entry["turn"] <= turn]
-            for s, entries in data.get("notebooks", {}).items() if s not in humans
-        }
+        for seat, entries in data.get("notebooks", {}).items():
+            if seat not in humans and (notes := [entry for entry in entries if entry["turn"] <= turn]):
+                view["notebooks"][seat] = notes
         view["review"] = True
         view["review_activity"] = [
             entry for entry in data.get("activity", [])

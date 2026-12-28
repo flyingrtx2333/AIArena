@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from aiarena.cast import expressions
 from games.junqi import orders, protocol, social
-from games.mafia import ai as council, engine as mafia
+from checks.mafia_fixtures import validate, engine as mafia
 from games.tank import ai as commander, engine as classic, ricochet, tactics
 from games.tetris import ai as duelist, engine as tetris
 
@@ -85,18 +85,17 @@ class ExpressionTests(unittest.TestCase):
     def test_council_public_line_live_and_replay_exclude_private_ballot(self):
         st = mafia.standard(4041, list("ABCDEF"))
         witch = next(s for s, p in st["players"].items() if p["role"] == "witch")
-        private = council._validate(st, witch, "night", {"action": "pass", "expression": "wink"})
-        self.assertNotIn("expression", private)
+        self.assertIsNone(validate(st, witch, "night", {"action":"pass","expression":"wink"}))
         st["phase"] = "day_speech"
-        row = dict(speech="先听你解释。", suspect="B", expression="doubt", intensity=.77, vote={"target": "B"})
-        from games.mafia import forum, player, room
+        from games.mafia import forum, room
         forum.enable(st, {})
         speaker = forum.next_speaker(st)[0]
-        move = player.validate(st, speaker, "day_speech", row, {}, council._validate)
+        move = validate(st, speaker, "day_speech", {"speech":"先听你解释。","memo":"私密"})
         nxt = room.resolve(st, {speaker: move})
         for entry in (nxt["last_speeches"][-1], nxt["log"][-1]):
-            self.assertEqual(expressions.public(entry), {"expression": "doubt", "intensity": .77})
+            self.assertFalse(expressions.public(entry))
             self.assertNotIn("vote", entry)
+            self.assertNotIn("私密", str(entry))
 
     def test_junqi_schema_only_requests_faces_for_public_speech(self):
         move = {"response_format": {"json_schema": {"schema": protocol.SCHEMA}}}

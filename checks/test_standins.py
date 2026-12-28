@@ -9,7 +9,7 @@ from aiarena.models import catalog, characters, connections, model_names, usage_
 from aiarena.rooms import service as rooms
 from checks.test_mafia_dark import seats, table
 from checks.test_mafia_protocol import LUNA, reply
-from games.mafia import ai, forum, identity, recovery, runner
+from games.mafia import ai, forum, runner
 from games.tank import runner as tank
 
 CLAUDE = "claude@" + LUNA
@@ -61,8 +61,7 @@ class Standins(unittest.TestCase):
         forum.enable(state, models)
         self.assertEqual(state["_cast"]["names"][me], "Claude")
         self.assertEqual(state["_cast"]["names"][other], "GPT")
-        self.assertEqual(identity.profile(state, me)["personality"], characters.DEFAULTS["claude"])
-        self.assertEqual(recovery.route(CLAUDE, {"failures": 2}, catalog.MODELS), CLAUDE)
+        self.assertEqual(characters.profile(state["_cast"]["actors"][me])["personality"], characters.DEFAULTS["claude"])
         answer = reply("vote", {"target": wolf}, prompt_tokens=120, completion_tokens=15)
         with patch.object(connections, "call", return_value=answer) as send:
             move, row = ai._call_model(state, me, CLAUDE, "day_vote", models)

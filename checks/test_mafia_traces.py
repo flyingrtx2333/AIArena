@@ -11,7 +11,7 @@ from aiarena.http import games
 from aiarena.models import connections
 from aiarena.rooms.service import Rooms
 from checks.test_mafia_dark import table, seats
-from checks.test_mafia_protocol import reply, LUNA
+from checks.test_mafia_protocol import reply, GEMINI
 from games.mafia import ai, multiplayer, replays, traces
 
 
@@ -27,7 +27,7 @@ class TraceTest(unittest.TestCase):
         self.me = seats(self.st, "villager")[0]
         self.wolf, ally = seats(self.st, "wolf")
         self.st.update(phase="day_vote", pk=[self.wolf, ally])
-        self.models = {self.me: LUNA}
+        self.models = {self.me: GEMINI}
         self.req = SimpleNamespace(app=SimpleNamespace(sources={"mafia": self.store}),
                                    headers={}, server=SimpleNamespace(access=SimpleNamespace(cookie="arena")),
                                    send=lambda item, code=200, **kw: (code, item, kw))
@@ -41,11 +41,12 @@ class TraceTest(unittest.TestCase):
 
     def test_transport_fallback_retry_and_redaction(self):
         refused = connections.PlatformError("bad_request", "PRIVATE_ERROR FAKE_SECRET", 400)
-        bad = {"choices": [{"finish_reason": "stop", "message": {"content": "BAD_DRAFT"}}]}
-        good = reply("vote", {"target": self.wolf})
+        self.st["_agency"]["memos"][self.me] = "PRIVATE_MEMO"
+        good = {"choices":[{"finish_reason":"stop","message":{"content":json.dumps({"target": self.wolf, "thought":"PRIVATE_NOTE"})}}]}
         good["choices"][0]["message"].update(reasoning_content="PRIVATE FAKE_SECRET", thought_signature="OPAQUE")
-        with patch.object(connections, "call", side_effect=[refused,bad,good]) as send, traces.scope(self.store, "1"):
-            _, record = ai._call_model(self.st, self.me, LUNA, "day_vote", self.models)
+        good["usage"] = {"note": "PRIVATE", "completion_tokens_details": {"reasoning_tokens": "PRIVATE"}}
+        with patch.object(connections, "call", side_effect=[refused,good]) as send, traces.scope(self.store, "1"):
+            _, record = ai._call_model(self.st, self.me, GEMINI, "day_vote", self.models)
         self.assertIsNone(connections.request_observer.get())
         self.assertNotIn("PRIVATE", str(record))
         self.assertEqual(self.get("id=1")[0],404)
@@ -57,17 +58,35 @@ class TraceTest(unittest.TestCase):
         self.assertIn("no-store", options["cache"])
         self.assertNotIn("BAD_DRAFT",str(listing))
         rows = listing["calls"]
-        self.assertEqual([(r["attempt"],r["send"]) for r in rows], [(1,1),(1,2),(2,1)])
+        self.assertEqual([(r["attempt"],r["send"]) for r in rows], [(1,1),(2,1)])
         self.assertEqual(rows[0]["error"],"HTTP 400")
         for r, call in zip(rows,send.call_args_list):
             query = f"id=1&seq={r['seq']}"
             code, data, options = self.get(query)
             self.assertEqual(code,200)
-            self.assertEqual(data["request"],call.args[2])
+            self.assertEqual(data["request"]["model"],call.args[2]["model"])
             self.assertNotRegex(str(data),"FAKE_SECRET|PRIVATE_ERROR|OPAQUE")
             self.assertEqual(self.get(query.replace("id=1","id=2"))[0],404)
-        self.assertEqual(data["response"]["choices"][0]["message"]["reasoning_content"],"PRIVATE [已隐藏]")
-        self.assertIn("BAD_DRAFT", str(self.get("id=1&seq=2")))
+            self.assertNotIn("PRIVATE", str(data))
+        self.assertEqual(data["response"]["choices"][0]["finish_reason"],"stop")
+
+    def test_rejected_actions_and_legacy_retries(self):
+        invalid = reply("vote", {"target": "BAD_DRAFT"})
+        valid = reply("vote", {"target": self.wolf})
+        limited = {"choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                   "usage": {"completion_tokens": 4096, "completion_tokens_details": {"reasoning_tokens": 4096}}}
+        with traces.scope(self.store, "2"), patch.object(
+            connections, "call", side_effect=[invalid, valid, limited, limited, valid]
+        ):
+            for _ in range(3):
+                ai._call_model(self.st, self.me, GEMINI, "day_vote", self.models)
+        calls = traces.read(self.store, 2)["calls"]
+        self.assertEqual([r["accepted"] for r in calls], [False, True, False, False, True])
+        self.assertEqual([r["error"] for r in calls], ["目标无效", None, "输出未完成", "输出未完成", None])
+        self.assertNotIn("BAD_DRAFT", str(calls))
+        self.store.db.execute("UPDATE mafia_traces SET meta=json_set(json_remove(meta,'$.accepted'),'$.error',NULL)")
+        legacy = traces.read(self.store, 2)["calls"]
+        self.assertEqual([r["error"] for r in legacy], ["回复无效", None, "输出未完成", "输出未完成", None])
 
     def test_live_room_scope_usage_and_legacy_receipts(self):
         self.assertTrue(self.get("access=1")[1]["rooms"])
@@ -96,6 +115,16 @@ class TraceTest(unittest.TestCase):
             self.assertEqual(data["calls"][0]["usage"], dict(input=123,output=46,cached=7,reasoning=22))
         detail = query + "&seq=1"
         self.assertIn("messages", self.get(detail)[1]["request"])
+        self.assertNotIn("tools", self.get(detail)[1]["request"])
+        self.assertNotIn("content", str(self.get(detail)[1]))
+        # Site owners can also be competing players. Neither a listing nor a
+        # direct lookup may identify a secret skill during the game.
+        self.st.update(phase="night", pk=[])
+        with patch.object(connections, "call", return_value=reply("wolf_vote", {"target": "pass"})):
+            multiplayer.bot(api, room, (self.wolf, "night", {}), {self.wolf: GEMINI})
+        self.assertEqual(api.db.execute("SELECT count(*) FROM mafia_traces").fetchone()[0], 2)
+        self.assertEqual([c["seq"] for c in self.get(query)[1]["calls"]], [1])
+        self.assertEqual(self.get(query + "&seq=2")[0], 404)
         for q in (query,detail):
             self.assertEqual(self.get(q, "spectator")[0],403)
             self.assertEqual(self.get(q.replace("match=", "match=stale"))[0],404)
@@ -130,26 +159,28 @@ class TraceTest(unittest.TestCase):
         replays.prune(api.db)
         self.assertEqual(api.db.execute("SELECT COUNT(*) FROM mafia_traces").fetchone()[0],0)
 
-    def test_debrief_truncation_retries_once(self):
+    def test_debrief_complete_output_is_accepted_even_at_token_limit(self):
         self.st.update(result="平局", win_reason="测试")
         model = "flyingrtx|workbuddy_4080:minimax-m3.1-flash"
         def response(reason):
             return {"choices":[{"message":{"content":'{"speech":"我投错了。"}'}, "finish_reason":reason}]}
-        with patch.object(connections, "call", side_effect=[response("length"), response("stop")]) as send:
+        with traces.scope(self.store, "2"), patch.object(
+            connections, "call", side_effect=[response("length"), response("stop")]
+        ) as send:
             move, record = ai._call_model(self.st, self.me, model, "debrief", {self.me:model},
                                          extra={"thread":[{"seat":self.wolf,"text":"你好菜啊"}]})
         self.assertEqual(move["speech"], "我投错了。")
         self.assertFalse(record["failed"])
-        self.assertEqual([r.args[2]["max_tokens"] for r in send.call_args_list], [4096,4096])
-        original, retry = [r.args[2]["messages"] for r in send.call_args_list]
-        self.assertEqual(json.loads(original[1]["content"])["现在的问题"]["发言人"]["席位"], self.wolf)
-        self.assertEqual(retry[:-1], original)
-        self.assertEqual(json.loads(retry[-1]["content"])["修正行动"], "debrief")
+        call, = traces.read(self.store, 2)["calls"]
+        self.assertTrue(call["accepted"])
+        self.assertIsNone(call["error"])
+        self.assertEqual([r.args[2]["max_tokens"] for r in send.call_args_list], [4096])
+        self.assertIn("你好菜啊", send.call_args.args[2]["messages"][1]["content"])
 
     def test_timeout_and_unrelated_requests(self):
-        provider, model = LUNA.split("|")
+        provider, model = GEMINI.split("|")
         with patch.object(connections,"call",side_effect=TimeoutError("FAKE_SECRET")):
-            with traces.scope(self.store,"2"), traces.attempt(self.st, self.me, "listen", provider, "FAKE_SECRET", 1):
+            with traces.scope(self.store,"2"), traces.attempt(self.st, self.me, "day_vote", provider, "FAKE_SECRET", 1):
                 with self.assertRaises(TimeoutError):
                     connections.chat(provider, "FAKE_SECRET", model, "你好", 512)
             with self.assertRaises(TimeoutError):

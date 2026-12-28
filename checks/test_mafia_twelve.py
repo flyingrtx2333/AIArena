@@ -1,10 +1,10 @@
 """Twelve-seat rules and model visibility. No provider calls or shared databases."""
 import json
 import unittest
-from checks.mafia_fixtures import reply
+from checks.mafia_fixtures import reply, validate
 from collections import Counter
 
-from games.mafia import ai, engine, forum, room
+from games.mafia import engine, forum, room
 from checks.mafia_fixtures import pass_floor
 from games.mafia.names import roster, speaker_text
 
@@ -30,12 +30,11 @@ class TwelveSeatTests(unittest.TestCase):
             self.assertEqual(len(set(names.values())), 12)
             self.assertEqual(speaker_text(models)("I号、10号、十一号、L"),
                              "、".join(names[s] for s in "IJKL"))
-        self.assertEqual(ai._seat_label("l号"), "L")
 
     def test_four_independent_wolf_ballots_never_include_seer_data(self):
         st = table()
         st["_agency"]["agreed"] = True
-        wolves = ai.wolf_order(st)
+        wolves = engine.wolf_order(st)
         seer = engine.alive_seats(st, role="seer")[0]
         answers = {seer: {"target": wolves[0], "note": "private"}}
         for wolf in wolves:
@@ -53,7 +52,7 @@ class TwelveSeatTests(unittest.TestCase):
         self.assertFalse(st["last_night"]["killed"])
         self.assertNotIn("death", [r["type"] for r in st["log"]])
         st, _ = engine.step_signup(st, {hunter: {"run":True}, first: {"run":True}})
-        self.assertCountEqual(ai.speech_order(st), [hunter, first])
+        self.assertCountEqual(engine.speech_order(st), [hunter, first])
         pass_floor(st)
         self.assertEqual(len(engine.voters(st)),10)
         st, _ = engine.step_day_vote(st, {second: {"target":hunter},hunter: {"target":first}})
@@ -67,7 +66,7 @@ class TwelveSeatTests(unittest.TestCase):
         self.assertNotIn("pending_dawn", st)
         engine.transfer_badge(st,events,hunter,second)
         self.assertEqual(st["sheriff"],second)
-        self.assertEqual(ai.speech_order(st)[-1], second)
+        self.assertEqual(engine.speech_order(st)[-1], second)
 
     def test_election_tie_only_officers_on_floor_and_no_badge_after_second_tie(self):
         st = first_morning(table(), "A")
@@ -101,10 +100,10 @@ class TwelveSeatTests(unittest.TestCase):
         self.assertTrue(st["players"][fool]["alive"])
         self.assertNotIn(fool, engine.voters(st))
         self.assertNotIn(fool, engine.vote_targets(st,sheriff))
-        self.assertIsNone(ai._validate(st,sheriff,"day_vote",{"target":fool}))
-        self.assertIsNone(ai._validate(st,fool,"day_vote",{"target":sheriff}))
+        self.assertIsNone(validate(dict(st, phase="day_vote"),sheriff,"day_vote",{"target":fool}))
+        self.assertIsNone(validate(dict(st, phase="day_vote"),fool,"day_vote",{"target":sheriff}))
         self.assertNotIn(fool, room.pending(dict(st, phase="day_vote"), {}))
-        self.assertIn(fool, ai.speech_order(st))
+        self.assertIn(fool, engine.speech_order(st))
         self.assertEqual(next(r["weight"] for r in st["log"] if r.get("weight")),1.5)
         st = first_morning(st, fool)
         self.assertFalse(st["players"][fool]["alive"])
