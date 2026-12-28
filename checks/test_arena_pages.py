@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import unittest
+from datetime import datetime
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -94,6 +95,25 @@ class ArenaPages(unittest.TestCase):
                 )
                 self.assertEqual(data["url"], url)
                 self.assertEqual(data["inLanguage"], lang)
+                self.assertIn(f'property="og:image" content="{data["image"]}"', html)
+                self.assertIn(f'name="twitter:image" content="{data["image"]}"', html)
+                self.assertEqual(data["isPartOf"]["@type"], "WebSite")
+                if path not in ("/", "/en/"):
+                    trail = data["breadcrumb"]["itemListElement"]
+                    self.assertEqual(trail[-1]["item"], url)
+                    self.assertEqual(trail[0]["item"], pages.ORIGIN + pages.LANGUAGES[lang] + "/")
+                if "/watch/" in path:
+                    video = data["mainEntity"]
+                    self.assertEqual(video["thumbnailUrl"], data["image"])
+                    self.assertEqual(video["url"], url)
+                    self.assertTrue(datetime.fromisoformat(video["uploadDate"]))
+                    clips = video["hasPart"]
+                    offsets = [clip["startOffset"] for clip in clips]
+                    self.assertEqual(offsets, sorted(set(offsets)))
+                    for clip in clips:
+                        self.assertEqual(clip["url"], f'{url}?t={clip["startOffset"]}')
+                        if lang == "en":
+                            self.assertNotRegex(clip["name"], "[一-鿿]")
                 if lang == "en":
                     parser = EnglishCopy()
                     parser.feed(html)
@@ -124,6 +144,17 @@ class ArenaPages(unittest.TestCase):
         malicious = dict(film, title='</script><img src=x onerror=oops()>')
         html = pages.render("zh-CN", path, "", self.fetch, films=[malicious]).decode()
         self.assertNotIn(malicious["title"], html)
+
+    def test_lobby_film_links_without_scripts(self):
+        films = gallery.lobby_films()
+        for prefix in ("", "/en"):
+            html = self.page(prefix + "/")
+            self.assertEqual(html.count('class="episode"'), min(2, len(films)))
+            for film in films:
+                self.assertIn(f'href="{prefix}/watch/{film["id"]}"', html)
+        unsafe = dict(films[0], title='</script><img onerror="bad">')
+        home = ([], [unsafe], "{}")
+        self.assertNotIn(unsafe["title"], pages.render("zh-CN", "/", "", self.fetch, home=home).decode())
 
     def test_preload_only_static_dependencies(self):
         lobby = self.page("/")
@@ -270,6 +301,14 @@ class ArenaPages(unittest.TestCase):
         page2 = self.page("/en/history?q=GPT+vs+Gemini&game=tank&page=2")
         self.assertEqual(page2.count('class="record"'), 3)
         self.assertIn('href="/en/games/tank?match=7&amp;replay"', page2)
+        for prefix in ("", "/en"):
+            page = self.page(prefix + "/history?page=2")
+            self.assertIn(f'rel="canonical" href="{pages.ORIGIN}{prefix}/history?page=2"', page)
+            self.assertIn(f'hreflang="en" href="{pages.ORIGIN}/en/history?page=2"', page)
+            self.assertIn(f'hreflang="zh-CN" href="{pages.ORIGIN}/history?page=2"', page)
+            self.assertNotEqual(page.split("</title>")[0], self.page(prefix + "/history").split("</title>")[0])
+        self.assertIn("noindex", page2)
+        self.assertIn(b"noindex", pages.render("en", "/history", "page=2", self.fetch, public_history=False))
         self.assertNotIn('class="record"', self.page("/history?q=gpt+local"))
         self.assertIn("18 场", self.page("/history?q=gpt6.1+谷歌"))
 
@@ -311,6 +350,11 @@ class ArenaPages(unittest.TestCase):
     def test_control_and_unavailable_pages_are_not_indexable(self):
         for path in (
             "/?login=junqi",
+            "/history?page=9999",
+            "/history?page=1&page=2",
+            "/games/mafia?room=lobby",
+            "/games/tank?room=one&match=6&replay",
+            "/games/tycoon?invite=private",
             "/games/junqi?play",
             *(["/games/strike"] if "strike" in pages.GAMES else []),
             *(["/games/tycoon?play"] if "tycoon" in pages.GAMES else []),

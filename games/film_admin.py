@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import time
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 from games import gallery
@@ -107,6 +108,8 @@ def manage(body):
                 items.remove(film)
             elif action != "edit":
                 raise ValueError("无效操作")
+            if action in ("add", "publish"):
+                film.setdefault("uploadDate", datetime.now(UTC).isoformat(timespec="seconds"))
             if action in ("edit", "add"):
                 for field, limit in (("title", 100), ("episode", 30), ("game", 40)):
                     value = body[field].strip()

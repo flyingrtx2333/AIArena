@@ -67,12 +67,19 @@ function pagedList(id, size, draw) {
 
 let activeFilms
 function movies(films) {
-  const signature = JSON.stringify(films)
-  if (signature === activeFilms) return
-  byId('episodes').replaceChildren()
-  activeFilms = signature
   byId('highlights').hidden = !films.length
   byId('highlights').removeAttribute('aria-busy')
+  const signature = JSON.stringify(films)
+  if (signature === activeFilms) return
+  const episodes = byId('episodes')
+  if (!activeFilms && films.length && episodes.querySelector('a.episode')) {
+    // The first page came from the same catalog embedded in this document.
+    activeFilms = signature
+    revealCovers(episodes)
+    return
+  }
+  episodes.replaceChildren()
+  activeFilms = signature
   for (const film of films) {
     const { duration } = film
     const cover = film.thumbnail || filmCover(film)
@@ -94,9 +101,9 @@ function movies(films) {
           <time datetime="PT${duration}S">${clock(duration)}</time>
         </span>
       </span>`
-    byId('episodes').append(link)
+    episodes.append(link)
   }
-  revealCovers(byId('episodes'))
+  revealCovers(episodes)
 }
 
 let visibleRows

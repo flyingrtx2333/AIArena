@@ -45,5 +45,6 @@ class FilmAdmin(unittest.TestCase):
                 self.assertNotIn(slug, [f["id"] for f in gallery.lobby_films()])
                 save("add", **fields)
                 self.assertFalse(data["available"])
+                self.assertEqual(data["films"][0]["uploadDate"], original["uploadDate"])
                 self.assertEqual(data["films"][0]["day"], 1)
                 self.assertEqual(json.loads(catalog.read_text())[0]["title"], "新标题")

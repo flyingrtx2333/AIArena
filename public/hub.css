@@ -689,8 +689,10 @@ body {
 .film-skeleton .ar-skeleton:first-child { height: auto; aspect-ratio: 16 / 9; border-radius: 11px; }
 .film-skeleton .ar-skeleton + .ar-skeleton { width: 72%; box-shadow: 0 22px #ffffff12, 0 -22px #ffffff12; }
 @media (scripting: none) {
-  #highlights, #hub-dock { display: none; }
+  #highlights[aria-busy], #hub-dock, #game-filter { display: none; }
   #gallery { grid-template-columns: 1fr; }
+  #episodes ul { margin: 0; padding: 0; list-style: none; line-height: 2; }
+  #episodes ul a { color: inherit; }
 }
 .episode:focus-visible { outline: 2px solid #89ceff; outline-offset: 4px }
 .episode .cover {

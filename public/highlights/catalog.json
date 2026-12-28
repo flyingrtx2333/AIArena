@@ -1,6 +1,7 @@
 [
   {
     "id": "mafia-02",
+    "uploadDate": "2026-12-27",
     "game": "AI狼人杀",
     "episode": "第二期",
     "title": "真人首夜被刀！预言家 Gemini 怎么验谁谁死？",
@@ -52,6 +53,7 @@
   },
   {
     "id": "tetris-22-26",
+    "uploadDate": "2026-12-27",
     "game": "俄罗斯方块",
     "episode": "第三期",
     "title": "GPT 对战 Gemini，领先980分还不稳？",
@@ -93,6 +95,7 @@
   },
   {
     "id": "junqi-01",
+    "uploadDate": "2026-12-27",
     "game": "AI四国军棋",
     "episode": "第一期",
     "title": "豆包住手！这颗雷你踩过啊！【AI四国军棋·国模VS外模】",
@@ -173,6 +176,7 @@
   },
   {
     "id": "mafia-01",
+    "uploadDate": "2026-12-27",
     "game": "AI狼人杀",
     "episode": "第一期",
     "title": "6个AI互骗！女巫豆包敢信千问的遗言吗？",
@@ -230,6 +234,7 @@
   },
   {
     "id": "tank-01-03",
+    "uploadDate": "2026-12-27",
     "vertical": true,
     "game": "坦克大战",
     "episode": "第三期",
@@ -261,6 +266,7 @@
   },
   {
     "id": "tetris-17-21",
+    "uploadDate": "2026-12-26",
     "vertical": true,
     "game": "俄罗斯方块",
     "episode": "第二期",
@@ -302,6 +308,7 @@
   },
   {
     "id": "tetris-01-05",
+    "uploadDate": "2026-12-26",
     "vertical": true,
     "game": "俄罗斯方块",
     "episode": "第一期",

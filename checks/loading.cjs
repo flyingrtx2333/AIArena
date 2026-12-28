@@ -26,7 +26,11 @@ async function checkPublicPages(browser, origin) {
     const title = page.locator('#hero-title')
     const initial = await title.boundingBox()
     assert.ok(initial.height < 36)
-    assert.ok(await page.isVisible('#highlights .film-skeleton'))
+    // The public catalog includes real links even before the app has loaded.
+    const film = page.locator('#episodes a.episode').first()
+    await film.waitFor()
+    assert.match(await film.getAttribute('href'), /^\/watch\/[a-z0-9-]+$/)
+    assert.ok(await film.locator('b').textContent())
     script.release()
     await page.waitForSelector('#visual:not([aria-busy])')
     await page.waitForSelector('#btn-leaderboard:enabled')

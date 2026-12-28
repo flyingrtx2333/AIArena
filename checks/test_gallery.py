@@ -602,6 +602,22 @@ class ViewerHTTP(unittest.TestCase):
             self.assertNotIn("Location", response)
         self.assertEqual(self.request("/media/other.mp4", headers=headers)[0], 404)
 
+    def test_public_previews_and_sitemap(self):
+        self.start("arena.example", catalog=True)
+        slug = gallery.lobby_films()[0]["id"]
+        for path, mime in (("/share/lobby.png", "image/png"),
+                           ("/share/games/tank.webp", "image/webp"),
+                           (f"/share/films/{slug}.webp", "image/webp"),
+                           ("/sitemap.xml", "application/xml")):
+            code, headers, data = self.request(path)
+            self.assertEqual(code, 200, path)
+            self.assertTrue(data)
+            self.assertTrue(headers["Content-Type"].startswith(mime))
+            self.assertEqual(self.request(path, headers={"If-None-Match": headers["ETag"]})[0], 304)
+        for path in ("/share/games/strike.webp", "/share/games/../tank.webp",
+                     f"/share/films/{slug}.mp4", "/share/films/missing.webp", "/share/README.md"):
+            self.assertEqual(self.request(path)[0], 404)
+
     def provision(self):
         code, headers, data = self.request("/api/login", self.auth)
         self.assertEqual(code, 200)

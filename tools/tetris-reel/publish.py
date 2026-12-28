@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -129,6 +130,8 @@ def publish(args):
         items = json.loads(CATALOG.read_text()) if CATALOG.exists() else []
         for i, old in enumerate(items):
             if old["id"] == slug:
+                if old.get("uploadDate"):
+                    entry["uploadDate"] = old["uploadDate"]
                 if old.get("revision") or old["src"] != video:
                     entry["revision"] = video.split(".")[0]
                 if old.get("hidden"):
@@ -139,6 +142,7 @@ def publish(args):
                 items[i] = entry
                 break
         else:
+            entry["uploadDate"] = datetime.now(UTC).isoformat(timespec="seconds")
             items.insert(0, entry)
         with tempfile.NamedTemporaryFile("w", dir=CATALOG.parent, delete=False) as f:
             tmp = Path(f.name)

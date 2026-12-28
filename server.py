@@ -5,6 +5,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import re
 import threading
 import time
 from functools import cached_property, lru_cache
@@ -833,6 +834,21 @@ class HTTP(BaseHTTPRequestHandler):
             if not picture:
                 return self.send({}, 404)
             return self.send(picture, mime="image/webp", cache="private, no-store")
+        if raw_path.startswith("/share/"):
+            # Sharing exposes only the public gallery's list images and a
+            # fixed set of site screenshots, never the source media directory.
+            picture = arena_pages.SHARE_IMAGES.get(raw_path)
+            if film := re.fullmatch(r"/share/films/([a-z0-9-]+)\.webp", raw_path):
+                picture = gallery.asset_path(f"/highlights/{film[1]}.thumb.webp")
+            if not picture or not picture.is_file():
+                return self.send({}, 404)
+            with picture.open("rb") as file:
+                stat = os.fstat(file.fileno())
+                tag = f'W/"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+                fresh = self.headers.get("If-None-Match") == tag
+                return self.send(b"" if fresh else file.read(), 304 if fresh else 200,
+                                 mime="image/webp" if raw_path.endswith(".webp") else "image/png",
+                                 cache="no-cache", etag=tag)
         if target := gallery.asset_path(raw_path):
             if not gallery.from_lobby(self.headers, access.host):
                 return self.send({}, 403)
@@ -845,7 +861,11 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send(arena_pages.ROBOTS, mime="text/plain; charset=utf-8")
         if raw_path == "/sitemap.xml":
             matches = (row for g in arena_pages.PUBLIC_GAMES for row in page_matches(g, limit=2000))
-            return self.send(arena_pages.sitemap(matches), mime="application/xml; charset=utf-8")
+            body = arena_pages.sitemap(matches)
+            tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
+            fresh = self.headers.get("If-None-Match") == tag
+            return self.send(b"" if fresh else body, 304 if fresh else 200, etag=tag,
+                             mime="application/xml; charset=utf-8", compress=True, snapshot=True)
         if raw_path == "/en":
             self.send_response(308)
             self.send_header("Location", "/en/" + ("?" + url.query if url.query else ""))
@@ -1072,7 +1092,7 @@ class HTTP(BaseHTTPRequestHandler):
                                      compress=True)
                 return self.send(
                     arena_pages.render(*page, url.query, history_matches, delivery=bundles,
-                                       guest=self.guest_navigation(role, page[1])),
+                                       guest=self.guest_navigation(role, page[1]), public_history=anonymous),
                     mime="text/html; charset=utf-8", cache="private, no-store", compress=True,
                     edge_ttl=5 if anonymous else 0,
                 )

@@ -98,7 +98,7 @@ def search(rows, query, games, *, status="", model="", start=None, end=None):
 
 
 @lru_cache(maxsize=512)
-def _model_label(name, english):
+def model_label(name, english):
     label = name
     if name == "真人":
         label = "Human" if english else name
@@ -121,13 +121,13 @@ def _model_label(name, english):
             lambda m: " " + m[1].title(),
             label,
         )
-    return escape(label)
+    return label
 
 
 @lru_cache(maxsize=512)
 def _player(name, count, english):
     copies = f"<small>×{count}</small>" if count > 1 else ""
-    return f'<span class="competitor" data-model="{escape(name)}"><bdi>{_model_label(name, english)}</bdi>{copies}</span>'
+    return f'<span class="competitor" data-model="{escape(name)}"><bdi>{escape(model_label(name, english))}</bdi>{copies}</span>'
 
 
 def _clock(stamp, kind, english, *, estimated=False):
@@ -226,7 +226,7 @@ def _toolbar(path, values, models, english):
              {"24h": tr("近 24 小时", "Past 24 hours"), "7d": tr("近 7 天", "Past 7 days"),
               "30d": tr("近 30 天", "Past 30 days")}, calendar, range_label),
         menu("model", tr("全部模型", "Model"), "m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10",
-             {name: _model_label(name, english) for name in models}),
+             {name: escape(model_label(name, english)) for name in models}),
         menu("category", tr("全部类型", "Genre"), "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
              {"strategy": tr("策略", "Strategy"), "action": tr("动作", "Action"),
               "casual": tr("休闲", "Casual"), "deduction": tr("推理", "Deduction")}),
@@ -239,7 +239,7 @@ def _toolbar(path, values, models, english):
     return f'<div class="refine" role="group" aria-label="{tr("筛选对局", "Filter matches")}">{"".join(menus)}{reset}</div>'
 
 
-def render(params, catalog, translations, prefix, fetch, *, fragment=False):
+def render_page(params, catalog, translations, prefix, fetch, *, fragment=False):
     english = prefix == "/en"
 
     def tr(zh, en):
@@ -349,4 +349,4 @@ def render(params, catalog, translations, prefix, fetch, *, fragment=False):
         <span>{tr("当前状态", "Status")}</span>
       </div>
       {listing}{pager}
-    </div>"""
+    </div>""", page

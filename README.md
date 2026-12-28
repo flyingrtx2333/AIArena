@@ -293,6 +293,12 @@ python3 server.py
 - 站长头像固定裁剪为 160 × 160 的 RGBA 像素，Base64 编码后连同资料约 133 KiB。在 Nginx 中仅为 `location = /api/member/owner-profile` 设置 `client_max_body_size 140k;`，沿用现有转发、鉴权头与限速，其他接口保留 8 KiB 上限。上线时用未登录请求向该路径 POST 约 134 KiB 的 JSON，应收到应用的 403，若收到 413 请检查反向代理的请求体上限。
 - 公开前请核对存档。访客可看对局状态、回放、选手、战绩及用量，不能调用开局、控制、模型管理或格斗教练接口。站主的模型配置、原始调用响应和诊断信息不会通过访客调用记录接口返回。
 
+### 搜索收录与分享
+
+- [抓取规则](https://arena.flyingrtx.com/robots.txt)指向[站点地图](https://arena.flyingrtx.com/sitemap.xml)。中英文首页、历史对局、公开游戏、已完赛的公开回放和在架集锦各有独立网址。历史列表可沿翻页链接抓取，搜索、筛选、个人历史、房间和邀请页标记为 `noindex`。
+- 分享回合或章节时可保留 `turn` 或 `t` 参数，页面的规范链接指向整局或整期。对外分享图走 `/share/`，视频仍须从站内播放页加载。
+- 新集锦首次上架会记录 `uploadDate`。更新标题和章节时同步补齐 `public/shared/en.json`，保留原发布日期。可用 `python3 -m unittest checks.test_arena_pages checks.test_gallery checks.test_film_admin` 验证双语页面、分享图和上架流程。
+
 ### 当前公网部署与缓存
 
 - [在线大厅](https://arena.flyingrtx.com/) 的 HTTPS 入口在 **yunyou**。Nginx 处理 HTTP/2、限流和公开静态缓存，未命中的请求经私网 FRP 转到 Mac mini。游戏进程、账号、存档和集锦原件仍在 Mac mini。备份和发布素材在源站进行，调整反向代理在 yunyou 进行。
