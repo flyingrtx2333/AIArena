@@ -1,3 +1,4 @@
+import { dialogue } from '/shared/actors/performance.js'
 import { voice } from '../../shared/voice.js'
 import { BRAND_META, brandSvg } from '../../logos.js'
 import { createAnimatedSeats } from '/shared/animated-seats.js'
@@ -147,7 +148,7 @@ export function createCast(root, onPick) {
     if (timers.length) clock = setTimeout(tick, 500)
   }
 
-  function render(st, people, setup, human, perspective, gameId, deployment, speak) {
+  function render(st, people, setup, human, perspective, gameId, deployment, speak, messages) {
     const lead = human && spotlight(st, people, setup)
     const next = JSON.stringify([people, setup, human])
     if (next !== stamp) {
@@ -196,6 +197,14 @@ export function createCast(root, onPick) {
       for (const answer of recent.replies || []) {
         if (answer.quip) speech.set(answer.seat, answer.quip)
       }
+    }
+    const live = new Map()
+    for (const row of messages || []) {
+      if (row.turn !== st.turn) continue
+      if (row.id) live.set(row.seat, row)
+      else live.delete(row.seat)
+      if (row.quip) speech.set(row.seat, row.quip)
+      else speech.delete(row.seat)
     }
     const event = st.log[0]
     const incoming = new Map()
@@ -259,8 +268,8 @@ export function createCast(root, onPick) {
       bubble.hidden = !line
       // Room dialogue can arrive after the move. Refresh just the speakers,
       // without replaying the hit or the human's already submitted line.
-      const part = event?.seat === s ? event.report : event?.replies?.find(r => r.seat === s)
-      const cueKey = JSON.stringify([gameId, st.turn, part?.quip, part?.expression])
+      const part = live.get(s) || (event?.seat === s ? event.report : event?.replies?.find(r => r.seat === s))
+      const cueKey = JSON.stringify([gameId, st.turn, part?.id, part?.quip, part?.expression])
       incoming.set(s, cueKey)
       if (human && match === gameId && turn === st.turn && voices.get(s) !== cueKey && part) reacting.add(s)
       return {
@@ -289,6 +298,12 @@ export function createCast(root, onPick) {
       const cast = animate(seats, key, (s, now) => {
         const cue = junqiCue(st, s, landed || reacting.has(s) ? now : null, facing)
         if (reacting.has(s)) Object.assign(cue, { effect: '', impact: 0, celebrate: false, reaction: '' })
+        const msg = live.get(s)
+        if (msg) {
+          if (reacting.has(s) || landed) cue.start = now
+          cue.line = dialogue(msg.quip, 2.6, msg)
+          cue.expression = msg.expression ? { name: msg.expression, strength: msg.intensity } : null
+        }
         return cue
       })
       if (landed && (human || speak)) voice.play(key, cast)

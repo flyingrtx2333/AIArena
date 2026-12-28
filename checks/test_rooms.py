@@ -845,6 +845,56 @@ class Table(unittest.TestCase):
         self.send(self.host, "act", ticket=p["ticket"], choice=next(iter(p["choices"])))
         return self._junqi_wait()
 
+    def test_junqi_direct_chat_does_not_consume_turn(self):
+        from games.junqi import engine as g
+        self.create("junqi", 4)
+        model = "openai|gpt-6-luna"
+        billed = []
+        self.api.meter = lambda game, key, row: billed.append((game, key, row["output_tokens"]))
+        with self.api.lock:
+            room = self.api._load(self.rid)
+            room["models"]["B"] = model
+            room.update(phase="playing", state=g.create(3))
+            room["state"].update(phase="play", active="A")
+            self.api._save(room)
+        with (
+            patch.dict(rooms.MODELS, {model: "GPT"}),
+            patch("games.junqi.chat.MERGE_SECONDS", .05),
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.characters.profile", return_value={"personality": "毒舌", "setting": "天才棋手"}),
+            patch("aiarena.models.connections.chat", return_value=(
+                '{"speech":"你猜我敢不敢","expression":"wink"}', {"completion_tokens": 21}
+            )) as chat,
+        ):
+            view = self.send(self.host)
+            self.assertTrue(view["canChat"])
+            game = view["markGame"]
+            def post(**fields):
+                return self.send(self.host, "junqi_chat", markGame=game, **fields)
+            sent = post(text="你这颗是40？", to="B")
+            self.assertEqual(sent["prompt"]["ticket"], view["prompt"]["ticket"])
+            self.assertNotIn("_talk_limits", sent["state"])
+            with self.assertRaises(ValueError):
+                post(text="别装了", to="B")
+            for _ in range(150):
+                latest = self.send(self.host)
+                if len(latest["state"]["chat"]) == 2:
+                    break
+                time.sleep(.01)
+            chat.assert_called_once()
+            prompt = chat.call_args.kwargs["messages"][-1]["content"]
+            self.assertIn("天才棋手", prompt)
+            self.assertIn("毒舌", prompt)
+            self.assertNotIn("司令", prompt)
+            self.assertEqual(billed, [("junqi", model, 21)])
+            self.assertEqual(latest["state"]["chat"][-1]["quote"], "t1")
+            self.assertEqual(latest["state"]["chat"][-1]["seat"], "B")
+            self.assertEqual(latest["prompt"]["ticket"], view["prompt"]["ticket"])
+            self.assertEqual(latest["state"]["turn"], 0)
+            with patch("games.junqi.chat.time.time", return_value=time.time()+2):
+                post(text="别装了", to="B")
+            self.assertEqual(len(self.api._threads), 0)
+
     def test_junqi_human_contact_response_is_metered_and_replayed(self):
         from checks.test_junqi_strategy import scenario
 

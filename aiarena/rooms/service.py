@@ -765,6 +765,7 @@ class Rooms:
                 "leave",
                 "act",
                 "mark",
+                "junqi_chat",
             ):
                 raise PermissionError
             seat = _seat(room, identity)

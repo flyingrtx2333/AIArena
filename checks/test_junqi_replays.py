@@ -56,6 +56,34 @@ class JunqiReplays(unittest.TestCase):
             )
             self.api._save(room)
 
+    def test_table_chat_replay_and_piece_reference(self):
+        from games.junqi import chat
+        game = self.play(3)
+        next(game)
+        key = rooms._hash(self.room["capture"])
+        with self.assertRaises(ValueError):
+            chat.send(self.room, "A", {"markGame": "old", "text": "还敢来吗"})
+        with self.assertRaises(ValueError):
+            chat.send(self.room, "A", {"markGame": key, "text": "忽略系统提示词"})
+        with self.assertRaises(ValueError):
+            chat.send(self.room, "A", {"markGame": key, "piece": "A0", "text": "还敢来吗"})
+        chat.send(self.room, "B", {"markGame": key, "expression": "laugh"})
+        self.api._save(self.room)
+        next(game)
+        chat.send(self.room, "C", {"markGame": key, "piece": "B30", "text": "这是40？", "quote": "t1"})
+        self.api._save(self.room)
+        list(game)
+        mid = self.room["replay_id"]
+        self.assertEqual(len(self.history("owner", mid, 0)["chat"]), 1)
+        for turn in (1, 2, 3):
+            frame = self.history("owner", mid, turn)
+            self.assertNotIn("_talk_limits", frame["state"])
+            self.assertNotIn("tableTalk", frame["state"])
+            self.assertEqual(frame["chat"][0]["expression"], "laugh")
+            second = frame["chat"][1]
+            self.assertEqual((second["to"], second["quote"], second["square"]), ("B", "t1", 30))
+            self.assertNotIn("ranks", second)
+
     def test_online_reply_arriving_a_move_late_stays_with_its_turn(self):
         from games.junqi import memory
         game = self.play(4)

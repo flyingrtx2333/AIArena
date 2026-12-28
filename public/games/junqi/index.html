@@ -158,15 +158,6 @@
           </button>
         </div>
 
-        <div id="play" class="buttons" hidden>
-          <button id="restart">
-            <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7" /></svg>重新布阵
-          </button>
-          <button id="last">
-            <svg viewBox="0 0 24 24"><path d="M3 6v12M20 5 8 12l12 7Z" /></svg><span>查看上步</span>
-          </button>
-          <button id="fast" title="行军动画速度"></button>
-        </div>
         <div id="rail-tabs" hidden>
           <button id="insights" aria-pressed="true" aria-controls="rail-list">AI 思考</button>
           <button id="tactics" aria-pressed="false" aria-controls="rail-list plan-key" hidden>布阵解读</button>
@@ -180,18 +171,33 @@
           <div class="line">
             <h3 id="log-heading"></h3>
             <div id="room-history" hidden>
-              <button id="room-moves" aria-pressed="true" aria-controls="log">行军记录</button>
-              <button id="room-chat" aria-pressed="false" aria-controls="log">棋桌聊天<b></b></button>
+              <button id="room-chat" aria-pressed="true" aria-controls="log">棋桌聊天<b></b></button>
+              <button id="room-moves" aria-pressed="false" aria-controls="log">行军记录</button>
             </div>
             <span id="peace"></span>
           </div>
-          <div id="table-note" hidden>
+          <div id="log"></div>
+          <form id="table-note" hidden>
+            <button id="note-ref" type="button" title="取消引用" hidden></button>
             <button type="button" id="note-to" aria-controls="note-people" aria-expanded="false"></button>
             <div id="note-people" hidden></div>
-            <input id="note-text" aria-label="随落子发送的公开聊天" maxlength="18" autocomplete="off" placeholder="公开聊天，落子时发送" />
-          </div>
-          <div id="log"></div>
+            <input id="note-text" aria-label="公开聊天" maxlength="18" autocomplete="off" placeholder="公开聊天" />
+            <button id="note-face" type="button" aria-label="表情" aria-expanded="false" hidden>
+              <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14q4 5 8 0M9 9v1m6-1v1"/></svg>
+            </button>
+            <button id="note-send" type="submit" hidden>发送</button>
+            <div id="note-faces" hidden></div>
+          </form>
         </section>
+        <div id="play" class="buttons" hidden>
+          <button id="restart">
+            <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7" /></svg>重新布阵
+          </button>
+          <button id="last">
+            <svg viewBox="0 0 24 24"><path d="M3 6v12M20 5 8 12l12 7Z" /></svg><span>查看上步</span>
+          </button>
+          <button id="fast" title="行军动画速度"></button>
+        </div>
       </aside>
     </main>
     <footer id="playback" aria-label="观战控制" hidden>
@@ -251,6 +257,7 @@
       <p id="mark-evidence"></p>
       <div id="mark-options" role="group" aria-label="疑似军衔"></div>
       <div class="mark-actions">
+        <button id="mark-quote" hidden>引用聊天</button>
         <button id="mark-clear">清除标注</button>
         <button id="mark-save">确定标注</button>
       </div>

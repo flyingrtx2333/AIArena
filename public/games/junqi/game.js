@@ -1,8 +1,9 @@
-import { createRecipientPicker } from './recipient.js'
 import { voice } from '../../shared/voice.js'
 import { confirmAction, confirmReset } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
+import { createChat, messageKey } from './chat.js'
 import { createTable, orient, waitingBoard } from './room.js'
+import { avatarStyle } from '/shared/avatars.js'
 import { roomPlayers } from '/shared/room-players.js'
 import { roster } from '/shared/model-names.js'
 import { english, localPath } from '/shared/locale.js'
@@ -142,7 +143,7 @@ function eventLine(e) {
     ${human || replayPlayers ? tableLine(e.report) : ''}
     </button>`
 }
-let roomChat = false
+let roomChat = true
 $('room-chat').onclick = () => {
   roomChat = true
   render()
@@ -167,15 +168,21 @@ function chatNames() {
   return nick
 }
 function roomConversation(lines) {
+  if (!lines.length) return '<p class="chat-empty">还没人开口</p>'
   const nick = chatNames()
-  if (!lines.length) return '<p>还没人开口</p>'
-  return lines.slice().reverse().map(row => {
-    const event = st.log.find(e => e.turn === row.turn)
-    const tag = human && !event ? 'div' : 'button'
-    const name = esc(player(row.seat).label)
-    const to = names[row.to] ? ' → ' + esc(nick[row.to]) : ''
-    return `<${tag} class="chat-entry" data-turn="${row.turn}" data-side="${row.seat}">
-      <time>#${row.turn}</time><strong>${name}</strong><span>${to}</span>
+  const turns = new Set(st.log.map(e => e.turn))
+  const byId = new Map(lines.map(r => [messageKey(r), r]))
+  return lines.map(row => {
+    const tag = human && !table.data?.canChat && !turns.has(row.turn) ? 'div' : 'button'
+    const parent = byId.get(row.quote)
+    const ref = parent ? '↪ ' + (parent.quip || expressions[parent.expression]) :
+      row.square != null ? '◇ ' + nick[row.side] + ' · ' + position(row.square) + ' #' + (row.square + 1) : ''
+    const { label, id, avatar } = player(row.seat)
+    const to = names[row.to] ? `<span>→ ${esc(nick[row.to])}</span>` : ''
+    return `<${tag} class="chat-entry" data-message="${messageKey(row)}" data-turn="${row.turn}" data-side="${row.seat}">
+      <span class="chat-avatar" aria-hidden="true" style="${avatarStyle(avatar || id)}"></span>
+      <span class="chat-meta"><strong>${esc(label)}</strong>${to}<time>#${row.turn}</time></span>
+      ${ref ? `<span class="chat-reference">${esc(ref)}</span>` : ''}
       ${tableLine(row)}</${tag}>`
   }).join('')
 }
@@ -206,6 +213,7 @@ const table = createTable({
   manage: () => providers.open(status.profiles),
   update: async (next, old) => {
     if (!refreshing) scheduleRoomPoll()
+    if (!old?.state) roomChat = true
     if (!old) {
       stop()
       sound.clear()
@@ -248,33 +256,12 @@ const table = createTable({
     else if (moving && !next.paused) phases.turn(st, speed, myTurn())
   },
 })
-const recipient = createRecipientPicker(table)
-function tableNote(r) {
-  const box = $('table-note')
-  box.hidden = !(r.prompt?.legal && r.prompt.limit && myTurn() && !r.paused)
-  if (!r.state) delete box.dataset.ticket
-  if (box.hidden || box.dataset.ticket === r.prompt.ticket) return
-  box.dataset.ticket = r.prompt.ticket
-  $('note-text').value = ''
-  const nick = chatNames()
-  recipient.togglePeople(false)
-  recipient.populate(seats.filter(s => s !== me && st.players[s].alive), nick)
-  recipient.choose('')
-  if (english) {
-    $('note-text').placeholder = 'Public chat with move'
-    $('note-text').setAttribute('aria-label', 'Public chat with move')
-    $('note-to').setAttribute('aria-label', 'Address player')
-  }
-}
-function moveNote() {
-  if ($('table-note').hidden) return ''
-  const text = $('note-text').value.trim()
-  const to = $('note-to').value
-  return text && to ? '@' + to + ' ' + text : text
-}
+const chat = createChat(table, chatNames, expressions, notice, () => {
+  if (!roomChat) $('room-chat').click()
+})
 function roomControls() {
   const r = table.data
-  tableNote(r)
+  chat.sync(r)
   const lobby = !r.state
   $('situation').hidden = lobby
   $('btn-matches').hidden = !r.replay_id
@@ -332,7 +319,7 @@ function player(s) {
   if (table.data) return table.player(s)
   if (replayPlayers) {
     const p = replayPlayers[s]
-    return { s, id: p.art, label: p.name, human: p.human, role: p.human ? '真人' : '', detail: p.detail }
+    return { s, id: p.art, label: p.name, avatar: p.avatar, human: p.human, role: p.human ? '真人' : '', detail: p.detail }
   }
   const model = human ? null : rail.model(s)
   const id = identity(s, model, status.models[model])
@@ -364,6 +351,23 @@ function renderChat() {
   if (follow) list.scrollTop = list.scrollHeight
 }
 let logMarkup = ''
+let chatTurn = null
+function updateLog(markup, chatting, latest) {
+  const list = $('log')
+  const opened = chatTurn === null || st.turn < chatTurn
+  chatTurn = chatting ? st.turn : null
+  if (markup === logMarkup) {
+    list.querySelector('.traced')?.classList.remove('traced')
+    return
+  }
+  // The move log is newest-first. Chat follows the bottom unless reading history.
+  const top = list.scrollTop
+  const sent = human && latest?.seat === me && list.lastElementChild?.dataset.message !== messageKey(latest)
+  const follow = chatting && (opened || sent || list.scrollHeight - top - list.clientHeight < 24)
+  logMarkup = markup
+  list.innerHTML = markup
+  list.scrollTop = follow ? list.scrollHeight : chatting ? top : 0
+}
 const legend = `<div class="legend">
   <p><i class="walk"></i>可行军</p><p><i class="attack"></i>可进攻</p>
   <p><i class="line-road"></i>公路</p><p><i class="line-rail"></i>铁路</p>
@@ -477,6 +481,7 @@ function render(speak = false) {
     arranging ? { ...deployment, streams: status.streams, paused: !status.busy && !status.running }
       : table.data?.deployment ? { ...table.data.deployment, paused: table.data.paused } : null,
     speak,
+    human ? st.chat : replayPlayers ? chatRows : null,
   )
   const acting = !topic && !replayOpening && !setup && !st.result && !table.data?.paused &&
     st.phase !== 'deploy' && st.active
@@ -484,8 +489,7 @@ function render(speak = false) {
   document.body.dataset.mode = setup ? 'setup' : human ? 'play' : 'watch'
 
   $('log-heading').textContent = last ? '行军记录' : '棋盘图例'
-  const privateHistory = !!(last && (human || replayPlayers))
-  if (!privateHistory) roomChat = false
+  const privateHistory = !!((last || st.phase === 'play') && (human || replayPlayers))
   const lines = human ? st.chat || [] : chatRows
   $('log-heading').hidden = privateHistory
   $('room-history').hidden = !privateHistory
@@ -495,14 +499,11 @@ function render(speak = false) {
   $('peace').textContent = current?.start && replayPlayers
     ? '仅保留第 ' + (current.start + 1) + '–' + current.latest + ' 步'
     : !last ? '' : !human && reason ? reason : '未交战 ' + st.quiet + ' / 70'
-  const log = setup ? '' : roomChat ? roomConversation(lines) : last ? st.log.map(eventLine).join('') : legend
-  if (logMarkup !== log) {
-    logMarkup = log
-    $('log').innerHTML = log
-    $('log').scrollTop = 0
-  } else $('log').querySelector('.traced')?.classList.remove('traced')
   $('cast-btn').hidden = !setup
   if (table.data) roomControls()
+  const chatting = !setup && privateHistory && roomChat
+  const log = setup ? '' : chatting ? roomConversation(lines) : last ? st.log.map(eventLine).join('') : legend
+  updateLog(log, chatting, lines.at(-1))
   if (human) sound.music(st, st.phase !== 'lobby', setup)
   else toolbar()
   board.draw(
@@ -592,7 +593,7 @@ async function submitMove(from, to) {
   // Only preview the path already authorized for this seat. No optimistic
   // board mutation, combat result, sound of a capture or next-turn prompt.
   const path = legal[from][to]
-  const note = moveNote()
+  const note = chat.takeMove()
   const before = st.board
   const event = { path, seat: me, enemy: before[to].slice(0, 1) }
   const duration = reduced.matches ? 0 : 240 / speed
@@ -606,6 +607,7 @@ async function submitMove(from, to) {
   try {
     await table.act(from + '-' + to, note)
   } finally {
+    chat.finishMove(st.board !== before)
     flight = null
     pending.resolveFrame(null)
     await pending.done
@@ -644,7 +646,10 @@ async function practice(action, data = {}) {
   } catch {}
   setup = result.setup
   legal = result.legal
-  if (action === 'new') sound.clear()
+  if (action === 'new') {
+    roomChat = true
+    sound.clear()
+  }
   lastRound = action === 'move' || action === 'continue' ? [st, ...result.frames] : []
   $('last').querySelector('span').textContent = lastRound.length ? '复看本轮' : '查看上步'
   for (const frame of result.frames) {
@@ -799,6 +804,10 @@ $('log').onclick = (e) => {
   const button = e.target.closest('button[data-turn]')
   if (!button) return
   const turn = +button.dataset.turn
+  if (button.dataset.message && table.data?.canChat && !e.target.closest('time')) {
+    const row = st.chat.find(r => messageKey(r) === button.dataset.message)
+    if (row && chat.address(row.seat, e.target.closest('.chat-avatar, strong') ? null : row)) return
+  }
   if (human) guard(() => trace(st.log.find((e) => e.turn === turn)))
   else seek(turn)
 }
@@ -942,6 +951,7 @@ async function show(turn, animate = false) {
   // sync clears the old ledger synchronously before requesting any new rows.
   const reports = !replayPlayers && rail.sync(api, status, current, turn).catch((e) => notice(e.message))
   if (previousId !== current.id) {
+    roomChat = true
     dismissed = false
     opening = null
     review = ''

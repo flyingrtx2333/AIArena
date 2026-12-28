@@ -228,6 +228,8 @@ def public_state(state):
             "_campaign",
             "_orders",
             "_quips",
+            "_talk",
+            "_talk_limits",
             "pending",
             "seed",
         )

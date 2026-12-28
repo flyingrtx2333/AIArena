@@ -2,8 +2,8 @@
 
 from collections import Counter
 
-from aiarena.models.characters import voice
 from aiarena.cast import expressions
+from aiarena.models.characters import voice  # noqa: F401 - shared public voice API
 from games.junqi import engine as g
 from games.junqi.banter import (
     Moment,
@@ -760,3 +760,28 @@ def journal_chat(row):
                 to=r.get("to"),
                 **expressions.public(r),
             )
+
+
+def timeline(state):
+    return merge_chat(
+        [line for row in state.get("_journal", ()) for line in journal_chat(row)],
+        state.get("_talk", ()),
+    )
+
+
+def merge_chat(moves, messages):
+    # A late reaction can arrive between two messages on the same turn.
+    # Preserve the number of voices already visible when each was sent.
+    if not messages:
+        return moves
+    result = []
+    cursor = 0
+    for msg in messages:
+        while cursor < len(moves) and moves[cursor]["turn"] < msg["turn"]:
+            result.append(moves[cursor])
+            cursor += 1
+        while cursor < len(moves) and moves[cursor]["turn"] == msg["turn"] and moves[cursor]["seat"] in msg["after"]:
+            result.append(moves[cursor])
+            cursor += 1
+        result.append(msg)
+    return result + moves[cursor:]

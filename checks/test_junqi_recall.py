@@ -1,0 +1,170 @@
+"""Table replies, move-time questions and chess decisions share masked evidence."""
+
+import copy
+import json
+import unittest
+from unittest.mock import patch
+
+from checks.test_junqi_strategy import scenario
+from games.junqi import ai, chat, memory, recall, social, table
+from games.junqi import engine as g
+
+MODELS = {"A": "玩家", "B": "local", "C": "openai|gpt-6-luna", "D": "local"}
+NAMES = dict(zip(g.SEATS, ("玩家", "敌甲", "队友", "敌乙")))
+
+
+def message(st, text, seat="A", to="C", **kw):
+    chat.append(st, dict(seat=seat, to=to, quip=text, **kw))
+    return st["_talk"][-1]
+
+
+def prompt(st, question, seat="C"):
+    return social.direct_context(st, seat, MODELS, NAMES, question, table.timeline(st))
+
+
+class Recall(unittest.TestCase):
+    def test_teammate_intel_reaches_beyond_log_and_avoids_stale_chatter(self):
+        st = scenario({19: "D旅长"})
+        st.update(
+            turn=69,
+            _journal=[[48, "D", 105, 19, "A", "攻克"], [63, "C", 81, 80, "B", "攻克"]],
+        )
+        st["players"]["A"]["revealed"] = True
+        message(st, "怎么打呢", to=None)
+        for _ in range(10):
+            message(st, "对手插话", seat="B")
+        question = message(st, "有什么信息吗")
+        recorded = copy.deepcopy(st)
+        with patch.object(
+            social,
+            "request",
+            return_value=({"speech": "你家那颗还没走呢", "expression": "wink"}, {}),
+        ) as req:
+            line, _ = chat._answer(st, MODELS, "C", question)
+        self.assertEqual(st, recorded)
+        req.assert_called_once()
+        data = req.call_args.args[1]
+        self.assertIn("第48步吃过玩家", str(data))
+        self.assertIn("已亮旗", str(data))
+        self.assertIn("63", str(data))
+        self.assertIn("怎么打呢", str(data))
+        self.assertNotIn("对手插话", str(data))
+        self.assertEqual(line["quote"], question["id"])
+        self.assertEqual(line["quip"], "你家那颗还没走呢")
+        self.assertEqual(line["expression"], "wink")
+
+    def test_follow_quote_chain_after_movement_and_square_reuse(self):
+        st = scenario({19: "D旅长"})
+        message(st, "这枚怎么样", square=19, side="D")
+        message(st, "它之前动过吗", seat="C", to="A", quote="t1")
+        st.update(turn=1, _journal=[[1, "D", 19, 24, "", "行军"]])
+        st["board"][19], st["board"][24] = "", "D旅长"
+        q = message(st, "然后呢", quote="t2")
+        d = prompt(st, q)
+        self.assertIn("后排右侧", d["指的那一枚"])
+        self.assertIn("格25", str(recall.coordination(st, "C", for_move=True)))
+        self.assertNotIn("格25", str(recall.coordination(st, "C")))
+        self.assertIn("走动过", d["指的那一枚"])
+        self.assertIn("这枚怎么样", str(d))
+        st["_journal"].extend(
+            [[2, "A", 23, 24, "D", "同归于尽"], [3, "D", 4, 24, "", "行军"]]
+        )
+        st["turn"] = 3
+        self.assertIn("已离场", prompt(st, q)["指的那一枚"])
+        self.assertFalse(recall.coordination(st, "C", for_move=True))
+
+    def test_public_threat_comes_before_remote_victories(self):
+        st = scenario({21: "D旅长", 24: "B军长", 15: "B营长", 14: "D营长"})
+        q = message(st, "有情报吗")
+        data = prompt(st, q)
+        threats = next(v for k, v in data.items() if "仍在我方" in k)
+        self.assertEqual(len(threats), 3)
+        self.assertIn("下一手可试本部", threats[0])
+        st["board"][26], st["board"][28] = st["board"][28], st["board"][26]
+        self.assertEqual(data, prompt(st, q))
+
+    def test_delayed_question_keeps_original_move_separate(self):
+        st, _ = g.step(scenario({1: "B排长"}), {"A": [0, 1]})
+        q = message(st, "刚才那步呢")
+        src, moves = next(iter(g.moves(st).items()))
+        st, _ = g.step(st, {st["active"]: [src, next(iter(moves))]})
+        data = prompt(st, q)
+        self.assertEqual(data["提问时那手"]["出手"], "玩家")
+        self.assertEqual(data["当前最新一手"]["出手"], "敌甲")
+
+    def test_private_facts_stay_private_and_replacement_gets_no_book(self):
+        st = scenario({19: "D旅长", 14: "C师长"})
+        memory.store(
+            st, "C", MODELS["C"], "司令去接应，暗号紫罗兰", [("承诺", "回防护旗暗号")]
+        )
+        st["_marks"] = {"A": {"D19": ["军长"]}}
+        st["_books"]["A"] = {"承诺": "秘密约定"}
+        q = message(st, "能来救我吗", square=19, side="D")
+        data = prompt(st, q)
+        self.assertIn("接应", str(data))
+        self.assertIn("回防拦截", str(data))
+        self.assertIn("敌乙在玩家家", str(data))
+        for forbidden in ("军长", "司令", "师长", "旅长", "暗号", "秘密约定"):
+            self.assertNotIn(forbidden, str(data))
+        st["board"][19] = "D军长"
+        self.assertEqual(data, prompt(st, q))
+        st["_books"]["C"]["owner"] = "local"
+        self.assertNotIn("回防拦截", str(prompt(st, q)))
+        self.assertNotIn("原计划", str(prompt(st, q)))
+
+    def test_camp_and_blocked_rescue(self):
+        st = scenario({18: "D旅长", 17: "C师长"})
+        data = prompt(st, message(st, "快来帮忙"))
+        self.assertIn("营内免攻", str(data))
+        self.assertEqual(next(v for k, v in data.items() if "直接攻击" in k), "没有")
+
+    def test_ordinary_banter_is_small_and_preserves_old_promise(self):
+        st = g.create(0)
+        message(st, "我来帮你", seat="C", to="A")
+        st["turn"] = 60
+        for _ in range(60):
+            message(st, "哈哈哈")
+        q = message(st, "行啊你")
+        with patch.object(memory, "project", side_effect=AssertionError):
+            data = prompt(st, q)
+        self.assertIn("我来帮你", str(data))
+        self.assertNotIn("各家余子", data)
+        self.assertLess(len(str(data)), 450)
+        self.assertNotIn("我来帮你", str(prompt(st, message(st, "哈哈", seat="B"))))
+
+    def test_chess_receives_only_recent_typed_signals(self):
+        st = g.create(2)
+        message(st, "快来帮我打啊")
+        message(st, "我来救你", seat="C", to="A")
+        message(st, "敌人来支援", seat="B")
+        self.assertEqual(len(recall.coordination(st, "C")), 2)
+        with (
+            patch.object(ai.connections, "token_for", return_value=""),
+            patch.object(
+                ai.connections, "settings", return_value=ai.connections.options()
+            ),
+            patch.object(
+                ai.connections, "chat", return_value=('{"move":1}', {})
+            ) as call,
+        ):
+            ai.decide_turn(st, {"models": MODELS, "interactive": True})
+        data = json.loads(call.call_args_list[0].kwargs["messages"][1]["content"])
+        self.assertIn("队友谈到支援配合", str(data))
+        self.assertNotIn("快来帮我打啊", str(data))
+        self.assertNotIn("敌人来支援", str(data))
+        st["turn"] = 9
+        self.assertFalse(recall.coordination(st, "C"))
+
+    def test_direct_question_on_move_uses_same_retrieval_and_one_call(self):
+        st, _ = g.step(scenario({19: "D旅长", 1: "B排长"}), {"A": [0, 1]})
+        human = {"seat": "A", "to": "C", "turn": 1, "quip": "有情报吗"}
+        with patch.object(
+            social, "request", return_value=({"speech": "你家还蹲着一个呢"}, {})
+        ) as req:
+            scene, costs = social.perform(st, MODELS, human=human)
+        req.assert_called_once()
+        self.assertTrue(req.call_args.kwargs["direct"])
+        self.assertIn("各家余子", req.call_args.args[1])
+        self.assertEqual(len(costs), 1)
+        self.assertEqual(scene["lines"][0]["to"], "A")
+        self.assertEqual(scene["lines"][0]["reply_to"], 1)

@@ -35,6 +35,8 @@ def prune(db):
 
 def _write(db, key, state, annotations=None):
     snapshot = public_state(state)
+    if state.get("_talk"):
+        snapshot["tableTalk"] = state["_talk"]
     if annotations is not None:
         snapshot["marksBySeat"] = annotations
     payload = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode()
@@ -207,7 +209,7 @@ def frame(db, participant, mid, turn, *, review=False):
         "state": state,
         "events": state["log"][:1],
         "marks": annotations,
-        "chat": _chat(db, row[2], turn),
+        "chat": table.merge_chat(_chat(db, row[2], turn), state.pop("tableTalk", ())),
     }
 
 

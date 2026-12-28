@@ -217,7 +217,5 @@ def view(state, seat):
     visible["log"] = [dict(event, text=event["outcome"]) for event in visible["log"]]
     # Keep the public conversation available after the 16-move log rolls over.
     # Never expose the underlying journal, orders or a provider's raw response.
-    visible["chat"] = [
-        entry for row in state.get("_journal", ()) for entry in table.journal_chat(row)
-    ]
+    visible["chat"] = table.timeline(state)
     return visible

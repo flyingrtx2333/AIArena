@@ -12,6 +12,7 @@ from games.junqi import (
     memory,
     orders,
     protocol,
+    recall,
     room_usage,
     table,
     thinking,
@@ -421,6 +422,8 @@ def decide_turn(
     model = route_key(assignment)
     speak = dialogue(config["models"])
     view = memory.project(state, seat, assignment)
+    if config.get("interactive"):
+        view["coordination"] = recall.coordination(state, seat, for_move=True)
     clock = config.get("interactive") and model.startswith("flyingrtx|workbuddy_")
     view["live_clock"] = bool(clock and thinking.family(model).startswith(("minimax-m3.1-flash", "glm-5.3-flash")))
     view["names"] = {s: speak(s) for s in g.SEATS}

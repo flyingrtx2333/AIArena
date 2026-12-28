@@ -71,6 +71,23 @@ def store(state, seat, model, plan, patch=(), listen=None):
     g.remember(state, seat, plan)
 
 
+def follow_piece(board, journal, turn, link):
+    """Follow the actual survivor from the quoted ply, even after a square is reused."""
+    i, side = link["square"], link["side"]
+    if len(journal) < turn - link["turn"]:
+        return None
+    for t, actor, src, dst, _, result, *_ in journal:
+        if t <= link["turn"]:
+            continue
+        if i == src:
+            if actor != side or result in ("失利", "同归于尽"):
+                return None
+            i = dst
+        elif i == dst and result != "失利":
+            return None
+    return i if board[i].startswith(side) else None
+
+
 def project(state, seat, model):
     view = g.command_view(state, seat)
     book = state.get("_books", {}).get(seat, {})

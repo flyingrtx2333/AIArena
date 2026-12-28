@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
 from aiarena.rooms.state import _desk, _hash, _models, _RoomPause, _settle, _tasks
-from games.junqi import deployment, marks, memory, room_usage, social
+from games.junqi import chat, deployment, marks, memory, room_usage, social
 from games.junqi import room as junqi
 
 wave_fields = ("deployments",)
@@ -69,7 +69,7 @@ def mark(room, seat, body):
     marks.edit(room["state"], seat, body)
 
 
-play_actions = {"mark": mark}
+play_actions = {"mark": mark, "junqi_chat": chat.send}
 
 
 def begin(room):
@@ -90,6 +90,7 @@ def seat_controls(room, data, seat, tasks, models, thinking):
         data["state"] = junqi.view(end, seat)
         return
     if room["phase"] == "playing" and room.get("capture"):
+        data["canChat"] = bool(chat.enabled(room) and state["players"][seat]["alive"])
         data["markGame"] = _hash(room["capture"])
     if state["phase"] == "deploy":
         # Only publish AI progress and the viewer's own lock. Other humans'

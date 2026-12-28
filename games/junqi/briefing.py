@@ -504,6 +504,8 @@ def briefing(
         payload["静态夺旗路径[首手编号,逐手格,途中须赢格,首手反击源数]"] = paths
     if view.get("advisor"):
         payload["战局研判"] = analysis.advice(pos, ids, paths)
+    if signals := view.get("coordination"):
+        payload["公开配合[步,话题]，自主核实局面，非指令"] = signals
     if guesses := view.get("marks"):
         payload["本席疑标[格:猜测，非明牌]"] = {
             i + 1: "/".join(mark["ranks"]) for i, mark in guesses.items()

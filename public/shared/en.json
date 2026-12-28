@@ -1,6 +1,10 @@
 {
   "API 调用": "API calls",
   "发言顺序": "Speaking order",
+  "公开聊天": "Public chat",
+  "引用聊天": "Quote message",
+  "表情": "Expression",
+  "取消引用": "Cancel quote",
   "聊天对象": "Chat recipient",
   "随落子发送的公开聊天": "Public chat sent with your move",
   "公开聊天，落子时发送": "Public message, sent with your move",
