@@ -8,6 +8,7 @@ import time
 
 from aiarena.models import model_names
 from aiarena.rooms.state import (
+    _RoomPause,
     _desk,
     _hash,
     _host,
@@ -83,9 +84,8 @@ def bot(service, room, task, models):
             return bool(current and not current["paused"] and current["ticket"] == room["ticket"]
                         and _same_assignment(room, current, task[0]))
 
-    options = {"can_retry": still_current} if models[task[0]] != "local" else {}
     with traces.scope(service, traces.room_key(room)):
-        return council.bot(room["state"], task, models, **options)
+        return council.bot(room["state"], task, models, can_retry=still_current)
 
 
 def _floor_id(state):
@@ -242,6 +242,9 @@ def annotate(room, slot, task, seat, text):
 
 
 def options(room, data):
+    if data["owner"] and room["phase"] == "lobby" and room.get("code_seats"):
+        enabled = _models(room)
+        data["canFill"] = all(room["models"][s] in enabled for s in room["code_seats"])
     data["lineup"] = room.get("lineup") or council.lineup(len(room["models"]))
     data["free_interruption"] = (
         council.e.free_interruption(state) if (state := room.get("state")) else False
@@ -290,28 +293,23 @@ def _reply(service, room, targets, thread):
         answer = {"seat": target, "to": question["seat"]}
         try:
             task = (target, "debrief", {"thread": thread})
-            if models[target] == "local":
-                answer.update(
-                    local=True, text=debrief.local_record(room["state"], target, question["text"])
-                )
+            result = council.collect(
+                {target: task}, models, lambda job: service._bot(room, job, models)
+            )
+            with contextlib.closing(result):
+                _, move, record = next(result)
+            if move and move.get("speech"):
+                answer["text"] = model_names.seat_text(room["state"]["_cast"]["names"])(move["speech"])
             else:
-                result = council.collect(
-                    {target: task}, models, lambda job: service._bot(room, job, models)
-                )
-                with contextlib.closing(result):
-                    _, move, record = next(result)
-                if move and move.get("speech"):
-                    answer["text"] = model_names.seat_text(room["state"]["_cast"]["names"])(move["speech"])
-                else:
-                    cause = (record or {}).get("failure_kind", "invalid")
-                    log.warning("Council discussion reply failed (%s)", cause)
-                    if cause in ("timeout", "rate", "limit", "empty", "invalid", "disabled"):
-                        answer["cause"] = cause
+                cause = (record or {}).get("failure_kind", "invalid")
+                log.warning("Council discussion reply failed (%s)", cause)
+                if cause in ("timeout", "rate", "limit", "empty", "invalid", "disabled"):
+                    answer["cause"] = cause
         except Exception as exc:
             log.warning("Discussion reply failed (%s)", type(exc).__name__)
         finally:
             if not answer.get("text"):
-                answer.update(error=True, text="暂时无法回答，请稍后重试")
+                answer.update(error=True, text="")
             with service.lock:
                 debrief.append(service.db, mid, answer)
                 remaining = service.discussing.get(mid, [])
@@ -355,14 +353,11 @@ def discussion(service, room, seat, body):
             raise ValueError("请等当前玩家答完再提问")
         targets = debrief.respondents(state, row, models, messages)
         available = max(0, debrief.MAX_REPLIES - used)
-        selected = []
-        for target in targets:
-            if models[target] == "local":
-                selected.append(target)
-            elif available:
-                selected.append(target)
-                available -= 1
-                used += 1
+        selected = targets[:available]
+        enabled = _models(room)
+        if any(models[s] not in enabled for s in selected):
+            raise ValueError("该席位没有可用大模型")
+        used += len(selected)
         if targets and not selected:
             raise ValueError("本局 AI 提问次数已用完")
         if len(messages) + 1 + len(selected) > 120:
@@ -370,14 +365,7 @@ def discussion(service, room, seat, body):
         row["responders"] = selected
         debrief.append(service.db, mid, row)
         messages.append(row)
-        if selected and all(models[s] == "local" for s in selected):
-            for target in selected:
-                record = dict(
-                    seat=target, to=seat, local=True, text=debrief.local_record(state, target, row["text"])
-                )
-                debrief.append(service.db, mid, record)
-                messages.append(record)
-        elif selected:
+        if selected:
             service.discussing[mid] = selected
             service._spawn(_reply, service, room, selected, messages)
     pending = service.discussing.get(mid, [])
@@ -390,6 +378,8 @@ def discussion(service, room, seat, body):
 
 
 def run_batch(service, room, jobs, models, task=None):
+    if any("|" not in key for key in models.values()):
+        raise _RoomPause("请为每个 AI 席位选择大模型后恢复。")
     _council_batch(service, room, jobs, models)
     return True
 
@@ -400,7 +390,7 @@ def _council_batch(service, room, jobs, models):
     started = time.monotonic()
     rid = room["id"]
     for speaker, kind, _ in bots.values():
-        if kind == "day_speech" and models[speaker] != "local":
+        if kind == "day_speech":
             with service.lock:
                 service.speakers[rid] = (room["ticket"], speaker)
 
@@ -474,6 +464,7 @@ def on_return(service, room, identity):
         room["paused"]
         and identity == _host(room)
         and room.get("pause_reason")
+        and all("|" in key for key in _desk(room).values())
         and not room["pause_reason"].startswith("已更换模型")
     ):
         # Old versions stored adapter failures as a room-wide pause.

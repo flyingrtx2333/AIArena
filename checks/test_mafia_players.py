@@ -611,8 +611,7 @@ class PlayersTest(unittest.TestCase):
         st = game()
         model = {"A":"openai|test"}
         calls = []
-        with patch("aiarena.models.connections.token_for",return_value=""), patch("aiarena.models.connections.chat") as chat, \
-                patch.object(ai,"choose_heuristic",side_effect=AssertionError):
+        with patch("aiarena.models.connections.token_for",return_value=""), patch("aiarena.models.connections.chat") as chat:
             chat.return_value = ('{"speech":"我先过。","mind":{"emotion":"PRIVATE"}}', {"_thought":"secret"})
             move, row = ai._call_model(st,"A",model["A"],"day_speech",model,
                                        lambda *a: calls.append(a), {"floor":"base"})
@@ -628,6 +627,7 @@ class PlayersTest(unittest.TestCase):
             self.assertEqual(len(row["attempts"]),1)
             self.assertNotIn("PRIVATE",str(row))
 
+    @patch.dict("games.mafia.runner.MODELS", {"openai|test":"test"})
     def test_partial_ballot_checkpoint_across_restart(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ,{"ORBIT_MAFIA_DB":td+"/table.db"}):
             from games.mafia.runner import MafiaManager
@@ -664,6 +664,7 @@ class PlayersTest(unittest.TestCase):
             self.assertEqual(final["_agency"]["minds"]["F"]["emotion"],"PRIVATE")
             new.db.close()
 
+    @patch.dict("games.mafia.runner.MODELS", {"openai|test":"test"})
     def test_live_speaker_then_independent_reactions_before_all_listeners_return(self):
         with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {"ORBIT_MAFIA_DB": td+"/live.db"}):
             from games.mafia.runner import MafiaManager
@@ -901,8 +902,7 @@ class PlayersTest(unittest.TestCase):
             models = dict.fromkeys(st["seats"], "openai|absent")
             answers = {}
             jobs = room.pending(st, answers)
-            with patch.object(ai,"choose_heuristic",side_effect=AssertionError), \
-                    patch("aiarena.models.connections.chat",side_effect=AssertionError):
+            with patch("aiarena.models.connections.chat",side_effect=AssertionError):
                 for k, move, row in room.batch(st, jobs, models, {}, None, current=lambda:True):
                     room.accept(st, answers, k, jobs[k], models[k], move, row)
             self.assertFalse(answers)

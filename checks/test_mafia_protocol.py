@@ -311,12 +311,13 @@ class ProtocolTest(unittest.TestCase):
 
 
 class SupervisorTest(unittest.TestCase):
+    @patch.dict("games.mafia.runner.MODELS", {"openai|test":"test"})
     def test_transient_read_keeps_frame_and_private_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORBIT_MAFIA_DB": tmp+"/trial.db"}):
             from games.mafia.runner import MafiaManager
             manager = MafiaManager()
             try:
-                mid = manager.create(9001, dict.fromkeys("ABCDEFGH", "local"))
+                mid = manager.create(9001, dict.fromkeys("ABCDEFGH", "openai|test"))
                 manager.status.update(running=True)
                 class ReadOk(BaseException):
                     pass

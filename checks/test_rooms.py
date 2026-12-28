@@ -230,8 +230,41 @@ class Table(unittest.TestCase):
         self.assertEqual(self.send(self.host)["phase"], "playing")
         self.assertTrue(self.send(self.host, "close", closeVersion=version())["left"])
 
-    def test_mafia_standard_has_no_interruption_switch(self):
+    def configured_mafia(self, size):
+        key = "openai|test"
+        self.enterContext(patch.dict(rooms.MODELS, {key: "test"}, clear=True))
+        lobby = self.create("mafia", size)
+        return self.send(self.host, "model", ticket=lobby["ticket"], seat="B", model=key, all=True)
+
+    def test_mafia_cannot_start_with_local_or_missing_model(self):
         lobby = self.create("mafia", 6)
+        self.assertNotIn("local", lobby["options"])
+        self.assertEqual(set(lobby["models"].values()), {""})
+        with self.assertRaises(ValueError):
+            self.send(self.host, "model", ticket=lobby["ticket"], seat="B", model="local")
+        with self.assertRaisesRegex(ValueError, "大模型"):
+            self.start()
+        self.assertEqual(self.send(self.host)["phase"], "lobby")
+
+    def test_mafia_legacy_seats_pause_before_any_model_request(self):
+        self.create("mafia", 6)
+        room = self.api._load(self.rid)
+        room.update(phase="playing", state=engine.standard(4041, list("ABCDEF")))
+        room["models"] = dict.fromkeys("ABCDEF", "local")
+        with self.api.lock:
+            self.api._save(room)
+        for _ in range(100):
+            if not self.api.workers:
+                break
+            time.sleep(.01)
+        view = self.send(self.host)
+        self.assertTrue(view["paused"])
+        self.assertIn("大模型", view["pause_reason"])
+        self.assertNotIn("local", view["options"])
+        self.assertEqual(view["state"]["turn"], 0)
+
+    def test_mafia_standard_has_no_interruption_switch(self):
+        lobby = self.configured_mafia(6)
         self.assertFalse(lobby["free_interruption"])
         self.join()
         # Start without dispatching any bots to external providers.
@@ -253,7 +286,7 @@ class Table(unittest.TestCase):
         self.assertFalse(self.api._load(self.rid)["state"]["free_interruption"])
 
     def test_mafia_lineup_privacy_and_ready(self):
-        room = self.create("mafia", 8)
+        room = self.configured_mafia(8)
         # Inspect the deal before any bot acts or the first night can resolve.
         self.api.workers.add(self.rid)
         self.addCleanup(self.api.workers.discard, self.rid)
@@ -293,7 +326,7 @@ class Table(unittest.TestCase):
         self.assertEqual(smaller["lineup"], council.lineup(6))
 
     def test_mafia_lineup_limits_and_no_specials(self):
-        lobby = self.create("mafia", 6)
+        lobby = self.configured_mafia(6)
         self.api.workers.add(self.rid)
         self.addCleanup(self.api.workers.discard, self.rid)
         base = lobby["lineup"]
@@ -980,14 +1013,14 @@ class Table(unittest.TestCase):
 
         # The host's configured fallback routes must not affect this single-model repair case.
         with patch.dict(rooms.MODELS, {key: "test"}, clear=True), patch("aiarena.models.connections.token_for", return_value=""), \
-                patch("aiarena.models.connections.call") as send, patch.object(council.ai, "choose_heuristic", side_effect=AssertionError):
+                patch("aiarena.models.connections.call") as send:
             self.create("mafia", 6)
             self.join()
             room = self.api._load(self.rid)
             state = engine.new_state(4041)
             state.update(phase="day_speech", remaining_speakers=["C", "A"])
             room.update(phase="playing", state=state, paused=True)
-            room["models"]["C"] = key
+            room["models"] = dict.fromkeys("ABCDEF", key)
             self.api._save(room)
             bad = reply('{"note":"PRIVATE"}', 22)
             send.side_effect = [bad, bad, reply('{"speech":"到我了。"}', 24)]
@@ -1027,7 +1060,9 @@ class Table(unittest.TestCase):
         state.pop("free_interruption")  # a saved game from before the new rule
         state.update(phase="day_speech",remaining_speakers=["D","A"], turn=4)
         key = "openrouter|tencent/hy4.1-flash"
-        room["models"]["D"] = key
+        room["models"] = dict.fromkeys("ABCDEF", key)
+        for s in "BCEF":
+            state["players"][s]["alive"] = False
         room.update(phase="playing",state=state,paused=True,pause_reason="模型输出达到上限，行动不完整。")
         self.api._save(room)
         started,release = threading.Event(),threading.Event()
@@ -1076,7 +1111,8 @@ class Table(unittest.TestCase):
         state = engine.new_state(4041)
         state.update(phase="day_vote",turn=7)
         room.update(phase="playing",state=state,paused=False,answers={"B":{"target":"C","reason":"SEALED"}})
-        room["models"].update(B=key,C=key)
+        room["models"] = dict.fromkeys("ABCDEF", key)
+        room["answers"].update({s:{"target":"B"} for s in "DEF"})
         council_table._enable_council(room,state)
         self.api.workers.add(self.rid)
         self.api._save(room)
@@ -1144,7 +1180,8 @@ class Table(unittest.TestCase):
             self.join()
             room = self.api._load(self.rid)
             room.update(phase="playing",state=engine.new_state(4041),answers={"B":{"target":"E","note":"SEALED"}})
-            room["models"]["D"] = key
+            room["models"] = dict.fromkeys("ABCDEF", key)
+            room["answers"]["C"] = {"target":"E", "final":True}
             with self.api.lock:
                 self.api._save(room)
             for _ in range(200):
@@ -1385,7 +1422,7 @@ class Table(unittest.TestCase):
                         if match["phase"] == "finished":
                             break
                         slot, task = next(iter(rooms._tasks(match).items()))
-                        if task[0] in ("A", "B"):
+                        if name == "mafia" or task[0] in ("A", "B"):
                             prompt = game.prompt(match["state"], task)
                             key = rng.choice(list(prompt["choices"]) or [""])
                             answer = game.human(

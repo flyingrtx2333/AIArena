@@ -1,6 +1,8 @@
 """Twelve-seat rules and model visibility. No provider calls or shared databases."""
 import json
 import unittest
+from unittest.mock import patch
+from checks.mafia_fixtures import reply
 from collections import Counter
 
 from games.mafia import ai, engine
@@ -16,6 +18,7 @@ def first_morning(state, victim):
     return engine.step_night(state, actions)[0]
 
 
+@patch.object(ai, "_call_model", reply)
 class TwelveSeatTests(unittest.TestCase):
     def test_lineup_and_spoken_names(self):
         st = table()
@@ -110,7 +113,7 @@ class TwelveSeatTests(unittest.TestCase):
         st = first_morning(st, fool)
         self.assertFalse(st["players"][fool]["alive"])
 
-    def test_complete_local_match_survives_serialization(self):
+    def test_complete_scripted_match_survives_serialization(self):
         for seed in (1, 3, 9):
             state = table(seed)
             for _ in range(80):

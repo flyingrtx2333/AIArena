@@ -142,7 +142,7 @@ async function checkStandin(page) {
   await page.setViewportSize({width:1440,height:900})
   await page.goto('/games/mafia/')
   await page.click('#btn-new')
-  await page.click('[data-preset=local]')
+  assert.equal(await page.locator('[data-preset=local]').count(), 0)
   for (const [seat, key, actor] of [['A',route,'openai'], ['B',alias,'claude']]) {
     const button = page.locator(`[data-pick-seat="${seat}"]`)
     await button.click()
@@ -265,7 +265,9 @@ async function check(page, game) {
   await page.click('#btn-new')
   if (mafia) {
     await page.click('[data-count="12"]')
-    await page.click('[data-preset=local]')
+    assert.equal(await page.locator('[data-preset=local]').count(), 0)
+    assert(await page.isDisabled('#btn-start-match'))
+    await page.click('[data-preset=random]')
   } else if (game !== 'junqi') {
     await page.selectOption('#nm-count', '4')
   }

@@ -234,7 +234,7 @@ class RecoveryTest(unittest.TestCase):
                     return {"target":"A" if seat!="A" else "B"},None
                 worker=threading.Thread(target=recover)
                 worker.start()
-                with patch.object(room,"bot",side_effect=answer),patch.object(room.ai,"choose_heuristic",side_effect=AssertionError):
+                with patch.object(room,"bot",side_effect=answer):
                     result,_=m._advance(mid,st,models,lambda *a:None,available=available)
                 worker.join()
                 self.assertEqual(sorted(seen),list("ABCDEF"))

@@ -19,6 +19,7 @@ from aiarena.registry import REGISTRY
 from aiarena.rooms import social as room_social
 from aiarena.rooms.state import (
     GAMES,
+    _default_model,
     _desk,
     _hash,
     _host,
@@ -526,7 +527,7 @@ class Rooms:
             "code": _new_code({r["code"] for r in existing if r.get("code")}),
             "game": key,
             "ticket": _new_ticket(),
-            "models": dict.fromkeys(string.ascii_uppercase[:size], "local"),
+            "models": dict.fromkeys(string.ascii_uppercase[:size], _default_model(key)),
             "creator": actor,
             "members": {"A": host},
         }
@@ -923,7 +924,7 @@ class Rooms:
                 # Store only the last lineup, never invitations, names or credentials.
                 setup = {k: room[k] for k in ("models", "lineup", "script") if k in room}
                 models = _desk(room)
-                setup.update(host=seat, models={s: models.get(s, "local") for s in room["models"]})
+                setup.update(host=seat, models={s: models.get(s, _default_model(room["game"])) for s in room["models"]})
                 self.db.execute("INSERT OR REPLACE INTO room_preferences VALUES (?,?,?)",
                                 (actor, room["game"], json.dumps(setup)))
             self._save(room, discard=action == "reset" and room["game"] in ARCHIVES)
@@ -955,7 +956,7 @@ class Rooms:
                 raise ValueError("请先换座、移出玩家或取消对应座位的邀请")
             if size != len(room["models"]):
                 room.pop("lineup", None)
-                room["models"] = {s: room["models"].get(s, "local") for s in seats}
+                room["models"] = {s: room["models"].get(s, _default_model(room["game"])) for s in seats}
                 _unready(room)
         elif seat == host and action in getattr(hooks(room), "lobby_actions", {}):
             if hooks(room).lobby_actions[action](room, body):
@@ -974,8 +975,9 @@ class Rooms:
             # archived replay membership always follow the original identities.
             room["manager"] = members[target]["id"]
             members[target]["ready"] = True
-            if any(key != "local" for key in room["models"].values()):
-                room["models"] = dict.fromkeys(room["models"], "local")
+            default = _default_model(room["game"])
+            if any(key != default for key in room["models"].values()):
+                room["models"] = dict.fromkeys(room["models"], default)
                 _unready(room)
         elif action == "openSeats":
             count = body.get("count")
@@ -1026,6 +1028,8 @@ class Rooms:
                     self._edit(room, seat, "cancel_invite", {"seat": s})
             if room.get("invites") or not all(m["ready"] for m in members.values()):
                 raise ValueError("请等好友准备好")
+            if not all(_desk(room).values()):
+                raise ValueError("请为每个 AI 席位选择大模型，或邀请真人入座")
             if not set(_desk(room).values()) <= _models(room).keys():
                 raise ValueError("有模型已停用，请重新选择")
             game = GAMES[room["game"]]

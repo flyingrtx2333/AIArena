@@ -101,15 +101,17 @@ class DarkRules(unittest.TestCase):
         st = table()
         who = seats(st, "witch")[0]
         st["witch_potions"]["heal"] = False
-        with patch.object(ai, "choose_heuristic", return_value={"action":"pass"}) as local:
-            room.bot(st, (who,"night",{"wolf_target":"A"}), {who:"local"})
-            self.assertNotIn("wolf_target", local.call_args.kwargs["extra"])
         hunter = seats(st, "hunter")[0]
         hidden = ai._hunter_view(st, hunter)
-        with patch.object(ai, "choose_heuristic", return_value={"target":""}) as local:
-            room.bot(st, (hunter,"hunter_shot",{"view":hidden}), {hunter:"local"})
-            self.assertNotIn("view", local.call_args.kwargs["extra"])
-            self.assertEqual(local.call_args.args[0]["players"][who]["role"], "unknown")
+        with patch.object(ai.connections, "token_for", return_value=""), patch.object(
+            player, "prompt", side_effect=RuntimeError("captured")
+        ) as prompt:
+            for seat, kind, extra in [(who, "night", {"wolf_target":"A"}), (hunter,"hunter_shot",{"view":hidden})]:
+                with self.assertRaisesRegex(RuntimeError, "captured"):
+                    room.bot(st, (seat,kind,extra), {seat:"openai|test"})
+                self.assertNotIn("wolf_target", prompt.call_args.args[3])
+                self.assertNotIn("view", prompt.call_args.args[3])
+            self.assertEqual(prompt.call_args.args[0]["players"][who]["role"], "unknown")
 
     def test_only_a_public_gun_reveals_the_hunter(self):
         st = table()

@@ -86,7 +86,7 @@ test('draw one model per family before repeats, exhaust IDs before reuse', () =>
   const draw = randomLineup(limited,8)
   assert.equal(new Set(draw.slice(0,3)).size,3)
   assert.equal(new Set(Object.values(roster(Object.fromEntries(draw.map((k,i) => ['ABCDEFGH'[i],k]))))).size,8)
-  assert.deepEqual(randomLineup([],6),Array(6).fill('local'))
+  assert.deepEqual(randomLineup(['local'],6),[])
 })
 
 test('shared dialogue distinguishes exact model IDs, duplicate seats and old nicknames', async () => {

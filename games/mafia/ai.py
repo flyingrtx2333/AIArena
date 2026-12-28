@@ -450,376 +450,6 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
     return "\n".join(lines)
 
 
-def _suspect_scores(state, seat):
-    """Combine public claims and votes with only the acting player's private evidence."""
-    scores = {s: 0 for s in alive_seats(state) if s != seat}
-    flipped = {s: p["role"] for s, p in state["players"].items() if not p["alive"] and "win_rule" in state and engine.public_role(state, s)}
-    role = state["players"][seat]["role"]
-    claims = set()
-    for row in state["log"]:
-        if row.get("secret"):
-            continue
-        src, dst = row["seat"], row["target"]
-        if row["type"] == "vote" and src in scores and dst in flipped:
-            scores[src] += -2 if flipped[dst] == "wolf" else 1
-        if row["type"] != "speech":
-            continue
-        accusation = exchange.accused(row)
-        if accusation:
-            dst = accusation
-        if re.search(r"我(?:才是|是|跳)预言家", row["text"]) and src in scores:
-            claims.add(src)
-        if dst in scores and flipped.get(src) != "wolf":
-            if accusation and flipped.get(src) == "seer":
-                scores[dst] += 12
-            elif row["day"] >= state["day"] - 1:
-                scores[dst] += 2 if accusation else .25
-        if accusation and src in scores and (dst == seat or (dst in flipped and flipped[dst] != "wolf")):
-            scores[src] += 6
-    for s in claims:
-        if role == "seer" or "seer" in flipped.values():
-            scores[s] += 10
-        elif len(claims) > 1:
-            scores[s] += 2
-    if role == "seer":
-        for check in state["seer_checks"]:
-            if check["target"] in scores:
-                scores[check["target"]] = 100 if check["team"] == "wolf" else -100
-    elif role == "witch" and state.get("witch_saved") in scores:
-        scores[state["witch_saved"]] = -100
-    for s in scores:
-        if state["players"][s].get("revealed"):
-            scores[s] = -100
-    return scores
-
-
-def _fresh_line(state, choices, rng, fallback=()):
-    # Avoid immediately repeating another player's line with just the names changed.
-    def pattern(text):
-        return re.sub(r"[A-L]|\d+", "_", re.sub("“[^”]+”", "“…”", text))
-
-    spoken = {r["text"] for r in state["log"] if r["type"] == "speech" and not r.get("secret")}
-    used = {pattern(text) for text in spoken}
-    for pool in (choices, fallback):
-        fresh = [line for line in pool if pattern(line) not in used]
-        if fresh:
-            return rng.choice(fresh)
-    return rng.choice([s for s in (*choices, *fallback) if s not in spoken] or choices)
-
-
-def _table_talk(state, seat, target, rng):
-    """React to a public statement or a ballot that actually happened."""
-    log = [r for r in state["log"] if not r.get("secret")]
-    today = _floor_talk(state)
-    critic = next((r["seat"] for r in reversed(today) if r["target"] == seat), None)
-    vote = next((r for r in reversed(log) if r["type"] == "vote" and r["seat"] == target
-                 and r["day"] == state["day"] - 1 and r["target"]), None)
-    statement = next((r for r in reversed(today) if r["seat"] == target), None)
-    their = statement["target"] if statement else ""
-    campaign = next((r for r in reversed(log) if r["type"] == "speech" and r.get("campaign")
-                     and r["seat"] == target and r["day"] == state["day"] and r["target"]), None)
-    # Local players can challenge the chosen suspect with the same evidence.
-    # Never change the suspect or issue a second request to write banter.
-    recall = TableMemory(state).recall(seat, actor=target)
-    if recall and (recall.weight >= 6 or recall.day < state["day"] - 1):
-        return {"speech": recall.question(seat), "suspect": target}
-    switch = _vote_switch(state, target)
-    if switch:
-        _, old, new = switch
-        old, new = ("我" if s == seat else s for s in (old, new))
-        lines = (f"{target}，昨天先投{old}，平票又改成{new}。哪句话让你变卦了？",
-                 f"我差点记反了，{target}第一票给的{old}，第二票才给{new}。为啥呀？")
-    elif campaign and their and campaign["target"] != their:
-        lines = (f"{target}，你警上点的{campaign['target']}，下了警怎么就换成{their}了？",
-                 f"等等，{target}，你警上怀疑的{campaign['target']}，这就放下了？")
-    elif critic == target:
-        lines = (f"{target}，我哪儿像狼？你倒是说清楚啊。", f"{target}，咱俩换换，你被这么点能服吗？",
-                 f"{target}，你真想出我，还是想看谁跟票？")
-    elif critic:
-        lines = (f"{critic}，你先等等。我倒想问问{target}，你也觉得我是狼？",
-                 f"行，{critic}怀疑我。{target}呢？别等我翻牌了再说。",
-                 f"{target}，我跟{critic}里你出谁？给个痛快话。",
-                 f"{critic}这脚踩得够狠啊。{target}，你接不接这票？",
-                 f"好嘛，{critic}把我点了。那我点{target}，你敢跟吗？")
-    elif vote:
-        to = "我" if vote["target"] == seat else vote["target"]
-        lines = [f"{target}，昨天那票为啥挂{to}身上？我没听懂。", f"我还记着呢，{target}昨天投的{to}。今天还认这票吗？",
-                 f"先别聊别的，{target}。昨天投{to}是跟的谁，还是你自己想投？",
-                 f"{target}，让你重投一次，你还写{to}吗？"]
-        flipped = state["players"][vote["target"]]
-        if not flipped["alive"] and "win_rule" in state:
-            lines.append(f"{target}，{to}翻狼了，那票你是早就看出来了？" if flipped["team"] == "wolf"
-                         else f"{to}翻出来是好人啊。{target}，你昨天那票怎么说？")
-    elif their:
-        lines = (f"{target}，你是怀疑{their}，还是今天就想投他？这差得可远了。",
-                 f"等会儿，{target}，要是{their}翻好人，你接着盘谁？",
-                 f"我倒想把{their}留一轮，看看{target}明天还怎么聊。")
-    elif not today:
-        dawn = "昨晚没死人" if not state["last_night"]["killed"] else "昨晚倒人了"
-        lines = (f"{dawn}，我先不拍身份。{target}，你想听谁的？", f"头一个就到我啊。{target}，你先说说昨晚这刀呗。")
-    else:
-        lines = (f"{target}，别光听啊，你站哪边？", f"我先点个{target}。你最怀疑谁？",
-                 f"{target}，来，咱俩对一下狼坑。你先来。", f"我有点想投{target}。给我个改票的理由呗？")
-    earlier = [r["seat"] for r in today if r["target"] == target]
-    followups = []
-    if earlier:
-        followups.extend((f"{earlier[0]}，我也想投{target}。真到投票你可别把我一个人晾那儿啊。",
-                          f"我跟{earlier[-1]}这票。{target}要是好人，明天算我一份。",
-                          f"{target}，我本来想点你。听完{earlier[-1]}这段，我倒有点犹豫了。"))
-        if len(earlier) >= 3:
-            followups.extend((f"算上我，{len(earlier)+1}个人点{target}了。真投起来能有几票？",
-                              f"我是想出{target}，可大伙儿这么齐心，{earlier[0]}你不觉得怪吗？"))
-    if statement and not switch and not critic and not vote:
-        quote = next((s.strip() for s in re.split("[，。？！；,!?]", statement["text"])
-                      if 4 <= len(s.strip()) <= 14 and not re.search('[“”「」：:]', s)), "")
-        if quote:
-            followups.extend((f"{target}，你那句“{quote}”，我听着怎么这么别扭呢？",
-                              f"“{quote}”？{target}，这话你自己信几分？"))
-    if len(earlier) >= 2 and not (switch or critic or vote or campaign):
-        return {"speech": _fresh_line(state, followups, rng, lines), "suspect": target}
-    return {"speech": _fresh_line(state, lines, rng, followups), "suspect": target}
-
-
-def choose_heuristic(state, seat, phase, extra=None):
-    # Pausing between speakers may add frames, but must not change a player's choice.
-    rng = random.Random(f"{state['seed']}-{state['day']}-{bool(state.get('pk'))}-{seat}-{phase}")
-    p = state["players"][seat]
-    alive = alive_seats(state)
-    others = [s for s in alive if s != seat]
-    extra = extra or {}
-
-    if phase == "direction":
-        return {"direction": rng.choice(("cw", "ccw"))}
-    if phase == "farewell":
-        return {"speech": ""}
-    plan = exchange.wolf_plan(state, seat)
-    has_seer = ("seer" in state["lineup"]["specials"] if state.get("lineup")
-                else any(q["role"] == "seer" for q in state["players"].values()))
-    jumper = plan[0] if plan.endswith("跳") else None
-    if has_seer and not plan and p["role"] == "wolf" and p["alive"]:
-        jumper = alive_seats(state, team="wolf")[0]
-    if phase == "signup":
-        run = p["role"] == "seer" or jumper == seat or (not plan and rng.random() < .15)
-        return {"run": run}
-    if phase == "badge" or (phase == "day_vote" and state.get("election")):
-        pool = eligible_seats(state) if phase == "badge" else vote_targets(state, seat)
-        scores = _suspect_scores(state, seat)
-        if p["role"] == "wolf":
-            allies = [s for s in pool if state["players"][s]["role"] == "wolf"]
-            pool = allies or pool
-        pick = min(rng.sample(pool,len(pool)), key=scores.get) if pool else ""
-        return {"target": pick, "reason": "我信这张牌。"}
-    if phase == "night":
-        if p["role"] == "wolf":
-            targets = alive_seats(state, team="good")
-            partners = alive_seats(state, team="wolf")
-            exposed = next((t for r in reversed(state["log"]) if not r.get("secret")
-                            and r["type"] == "speech" and (t := exchange.accused(r)) in partners), None)
-            plan = exposed + "卖" if exposed else (partners[0] + "跳" if has_seer and state["day"] == 1 else
-                                                 seat + ("冲" if len(alive) <= 5 else "藏"))
-            if extra.get("proposals"):
-                proposals = [a["target"] for a in extra["proposals"].values()]
-                target = max(rng.sample(proposals,len(proposals)),key=proposals.count)
-                return {"target":target, "note":f"就刀{target}，白天别扎堆。", "plan":plan}
-            if extra.get("proposal"):
-                target = extra["proposal"]["target"]
-                return {"target": target, "note": rng.choice(("行，就这刀。明天咱俩分开站。", "听你的，白天别捞我。", "成，明天看谁急着跳。")), "plan":plan}
-            if win_rule(state) == "edge" and state["day"] > 1:
-                claims = {r["seat"] for r in state["log"] if r["type"] == "speech" and not r.get("secret")
-                          and re.search(r"我(?:才是|是|跳)(?:预言家|女巫|猎人)", r["text"])}
-                dead = [p["role"] for p in state["players"].values() if not p["alive"] and p["team"] == "good"]
-                hunt_gods = dead.count("villager") * 2 <= len(dead)
-                candidates = [s for s in targets if (s in claims) == hunt_gods]
-                if candidates:
-                    target = rng.choice(candidates)
-                    return {"target": target, "note": "冲神去吧，赌一把。" if hunt_gods else "找张民牌，别追神了。"}
-            target = rng.choice(targets) if targets else ""
-            return {"target": target, "note": rng.choice((f"刀{target}试试？", f"我想刀{target}，你说呢？", f"要不就{target}？"))}
-        if p["role"] == "seer":
-            checked = {c["target"] for c in state.get("seer_checks", [])}
-            unchecked = [s for s in others if s not in checked]
-            target = rng.choice(unchecked or others) if others else ""
-            return {"target": target, "note": f"先摸摸{target}的底。"}
-        if p["role"] == "witch":
-            pot = state.get("witch_potions", {})
-            wt = extra.get("wolf_target")
-            if can_heal(state, seat, wt):
-                return {"action": "save", "target": wt, "note": "两瓶就两瓶，我得活。" if wt == seat else f"先捞{wt}一把。"}
-            if pot.get("poison") and state["day"] >= 2 and others:
-                scores = _suspect_scores(state, seat)
-                top = max(rng.sample(others, len(others)), key=scores.get)
-                if scores[top] >= 3:
-                    return {"action": "poison", "target": top, "note": f"赌{top}是狼。"}
-            return {"action": "pass", "target": "", "note": "算了，这药再捏一晚。"}
-
-    if phase == "hunter_shot":
-        scores = _suspect_scores(state, seat)
-        target = max(rng.sample(others, len(others)), key=scores.get) if others else ""
-        if not target or (scores[target] <= 0 and len(others) > 2):
-            return {"target": "", "note": "拿不准，枪我就不开了。"}
-        return {"target": target, "note": f"{target}，跟我走吧！"}
-
-    if phase == "day_speech":
-        if state.get("duel"):
-            source = state["duel"]["source"]
-            original = next(r for r in exchange.floor(state) if r["seat"] == seat)
-            reason = state["duel"]["reason"]
-            if reason == "查杀":
-                lines = (f"{source}，你这查杀发错人了。我就问一句，昨晚怎么偏偏挑的我？",
-                         f"查杀我？行，{source}肯定没验过我。今天我就投他。")
-                return {"speech": _fresh_line(state, lines, rng), "suspect":source}
-            if reason == "对跳":
-                return {"speech":f"{source}，你这一跳倒省事了。咱俩今天走一个，我就投你。", "suspect":source}
-            earlier = original["target"]
-            accusation = next(r["text"] for r in exchange.floor(state) if r["seat"] == source)
-            if re.search("昨天|重投|改票", accusation):
-                ballot = next((r["target"] for r in reversed(state["log"]) if r["type"] == "vote"
-                               and r["seat"] == seat and r["day"] == state["day"]-1 and not r.get("secret")), "")
-                if ballot:
-                    card = state["players"][ballot]
-                    who = "你" if ballot == source else ballot
-                    if not card["alive"] and "win_rule" in state:
-                        response = "我当时还真没把握，翻了狼才敢松口气。" if card["team"] == "wolf" else "这票投错了，我认。"
-                    else:
-                        response = "今天这票我还没定。" if ballot != source else "你今天这几句也没说服我。"
-                    return {"speech":f"{source}，昨天是我自己想投{who}。{response}", "suspect":earlier}
-            if reason == "点名追问" and earlier and "投" in accusation:
-                who = "你" if earlier == source else earlier
-                return {"speech":f"{source}，我现在最怀疑的还是{who}。但我没说这票就钉死了啊。", "suspect":earlier}
-            if earlier:
-                return {"speech":f"{source}，我点{earlier}那句话，哪儿让你觉得我像狼了？",
-                        "suspect":earlier}
-            return {"speech":f"{source}，我刚才可没点谁啊。你倒说说，我哪句露馅了？", "suspect":source}
-        if state.get("election"):
-            if state.get("pk"):
-                rival = next(s for s in state["pk"] if s != seat)
-                return {"speech":f"{rival}，拿到警徽你明天打算怎么带队？我先听你的。", "suspect":rival}
-            if p["role"] == "seer" and state["seer_checks"]:
-                check = state["seer_checks"][-1]
-                target = check["target"]
-                wolf = check["team"] == "wolf"
-                return {"speech":f"我是预言家，昨晚验了{target}，{'查杀' if wolf else '金水'}。警徽给我，明天接着报验人。",
-                        "suspect":target if wolf else ""}
-            if not has_seer:
-                return {"speech": "警徽给我，今天谁先带票、谁跟票，我都记着。", "suspect": ""}
-            if seat == jumper:
-                target = rng.choice(alive_seats(state,team="good"))
-                return {"speech":f"我是预言家，{target}金水。跟我对跳的，敢不敢把验人报了？", "suspect":""}
-            return {"speech":_fresh_line(state, ["我上来听对跳的，警下别急着站边。","警徽给我，我先盯着今天跟票的。","我不抢预言家的活儿，谁报查杀我就追着问。"],rng), "suspect":""}
-        if state.get("pk"):
-            other = next(s for s in state["pk"] if s != seat)
-            voter = next((s for s, t in state["last_votes"].items() if t == seat and s not in state["pk"]), None)
-            lines = [f"都投到平票了，{other}，你敢不敢把身份拍出来？",
-                     f"投我的先别急着再点一遍。{other}凭啥比我做得好？"]
-            if voter:
-                lines.extend((f"{voter}，你这票能不能挪挪？我跟{other}，你真觉得我更像狼？",
-                              f"{voter}，你把我投走，明天谁去盘{other}？"))
-            return {"speech": _fresh_line(state, lines, rng), "suspect": other}
-        if p["role"] == "seer":
-            checks = state.get("seer_checks", [])
-            wolves_found = [c["target"] for c in checks if c["team"] == "wolf" and c["target"] in alive]
-            if wolves_found:
-                t = wolves_found[0]
-                return {
-                    "speech": rng.choice((f"我跳预言家，{t}查杀。{t}，还拍不拍身份？",
-                                          f"我是预言家。{t}，摸到你了，查杀。今天就出你。")),
-                    "suspect": t,
-                }
-            if checks:
-                last = checks[-1]
-                unknown = [s for s in others if s not in {c["target"] for c in checks}]
-                good_pick = rng.choice(unknown) if unknown else ""
-                return {
-                    "speech": f"我是预言家，{last['target']}" + ("验出来是狼，已经走了。" if last["team"] == "wolf" else "是我验的金水。")
-                              + (f"{good_pick}，你站谁？" if good_pick else "我验过的都报完了。"),
-                    "suspect": good_pick,
-                }
-        if p["role"] == "wolf":
-            good_targets = alive_seats(state, team="good")
-            scores = _suspect_scores(state, seat)
-            t = max(good_targets, key=lambda s: scores[s] + rng.uniform(0, 2))
-            if plan == seat + "藏":
-                return _table_talk(state, seat, t, rng)
-            if plan == seat + "冲":
-                return {"speech":f"我先把票摆这儿，今天出{t}。想保他的现在说。", "suspect":t}
-            if plan == seat + "卖":
-                return {"speech":f"都来投我也成。我翻了牌，明天你们记得回头看{t}。", "suspect":t}
-            if plan.endswith("卖"):
-                return _table_talk(state, seat, plan[0], rng)
-            # Short tables reward counterclaims. At a crowded table a wolf can
-            # stay undercover unless publicly accused or already committed.
-            spoken = [r for r in state["log"] if r["type"] == "speech" and not r.get("secret")]
-            challenged = any(exchange.accused(r) == seat for r in spoken)
-            claimed = [r for r in spoken if r["seat"] == seat and "我是预言家" in r["text"]]
-            # A wolf who counterclaimed on the campaign trail did not get a
-            # second check between the election and the first public round.
-            if claimed and claimed[-1].get("campaign") and claimed[-1]["day"] == state["day"]:
-                cover = re.search(r"([A-L])金水", claimed[-1]["text"])
-                if cover and cover[1] == t:
-                    t = next((s for s in good_targets if s != t), "")
-                line = f"我警上报的{cover[1]}金水，没改。" if cover else "我警上说的还算数。"
-                return {"speech": line + (f"今天我想先出{t}。" if t else ""), "suspect": t}
-            seer_out = "win_rule" in state and any(
-                not q["alive"] and q["role"] == "seer" for q in state["players"].values()
-            )
-            jump = seat == jumper and (challenged or plan.endswith("跳") or (
-                state["day"] == 1 and (len(alive) <= 6 or rng.random() < .25)
-            ))
-            if has_seer and not seer_out and (claimed or jump):
-                if len(good_targets) > 1 and rng.random() < .5:
-                    cover = rng.choice([s for s in good_targets if s != t])
-                    return {"speech": f"我是预言家，{cover}金水。{t}，我想听听你怎么盘。", "suspect": t}
-                return {"speech": f"我是预言家。昨晚摸的{t}，查杀。谁要捞就现在捞。", "suspect": t}
-            ally = next((r["target"] for r in reversed(state["log"]) if r["type"] == "speech"
-                         and r["day"] == state["day"] and r["seat"] in alive_seats(state, team="wolf")
-                         and r["target"] in good_targets), None)
-            if ally and len(alive) <= 5:
-                t = ally
-            return _table_talk(state, seat, t, rng)
-        scores = _suspect_scores(state, seat)
-        t = max(others, key=lambda s: scores[s] + rng.uniform(0, 2))
-        return _table_talk(state, seat, t, rng)
-
-    if phase == "day_vote":
-        candidates = vote_targets(state,seat)
-        if not candidates:
-            return {"target":"abstain","reason":"没别人能投了。"}
-        if p["role"] == "wolf":
-            good_targets = [s for s in candidates if state["players"][s]["team"] == "good"]
-            # Only react to a public accusation. Ballots are still simultaneous.
-            if len(state["seats"]) >= 8 and len(alive) >= 6 and not state.get("pk"):
-                partners = set(alive_seats(state, role="wolf")) - {seat}
-                for row in state["log"]:
-                    if (not row.get("secret") and row["type"] == "speech" and row["day"] == state["day"]
-                            and (target := exchange.accused(row)) in partners and target in candidates):
-                        return {"target": target, "reason": "这张查杀我认，先出。"}
-            # Avoid publicly defending an exposed partner after a seer flips.
-            scores = _suspect_scores(state, seat)
-            exposed = next((s for s in candidates if s not in good_targets and scores[s] >= 10), None)
-            if exposed and len(alive) >= 6:
-                return {"target": exposed, "reason": "牌都翻了，我可不信了。"}
-            if len(state["seats"]) == 6 and not state.get("pk"):
-                wolves = alive_seats(state, role="wolf")
-                if len(wolves) > 1:
-                    for row in state["log"]:
-                        if (row["type"] == "speech" and not row["secret"] and row["day"] == state["day"]
-                                and row["seat"] in wolves and row["target"] in good_targets):
-                            return {"target": row["target"], "reason": rng.choice(("我跟这票，出了看牌。", "就这儿吧，我不改了。", "我也觉得这儿像狼。"))}
-            own = next((r["target"] for r in reversed(state["log"]) if r["type"] == "speech"
-                        and r["day"] == state["day"] and r["seat"] == seat and r["target"] in good_targets), None)
-            t = own or rng.choice(good_targets or candidates)
-            return {"target": t, "reason": f"我不太信{t}，票挂这儿。"}
-        scores = _suspect_scores(state, seat)
-        t = max(candidates, key=lambda s: scores[s] + rng.uniform(0, 2))
-        if scores[t] == -100:
-            return {"target": "abstain", "reason": "这票我下不去手，过。"}
-        if scores[t] == 100:
-            return {"target": t, "reason": f"{t}是我验的狼，还用犹豫？"}
-        return {"target": t, "reason": rng.choice((f"我就不信{t}是好人。", f"先翻{t}这张牌。", f"{t}那轮话我没听顺。"))}
-
-    return {"action": "pass", "target": "", "note": ""}
-
-
 def _seat_label(value):
     return re.sub(r"^([A-L])\s*号$", r"\1", str(value or "").strip().upper())
 
@@ -1054,22 +684,10 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         if (phase == "night" and state["players"][seat]["role"] == "witch"
                 and state["witch_potions"]["heal"]):
             extra["wolf_target"] = victim
-    if not model_key or model_key == "local" or "|" not in model_key:
-        if state.get("dark"):
-            state = engine.agent_view(state, seat, phase=phase)
-        res = choose_heuristic(state, seat, phase, extra=extra)
-        if state.get("dark") and phase == "day_vote":
-            res = {"target": res["target"]}
-        return res, {
-            "seat": seat,
-            "model": model_key or "local",
-            "phase": phase,
-            "thought": f"[{phase}] 本地启发式决策",
-            "response": json.dumps(res, ensure_ascii=False),
-            "failed": "",
-            "seconds": round(time.monotonic() - t0, 3),
-            "usage": None,
-        }
+    actual = route_key(model_key) if isinstance(model_key, str) else ""
+    provider, _, model_id = actual.partition("|")
+    if not provider or not model_id:
+        raise ValueError(f"{seat} 席未配置可用大模型")
 
     if "_cast" not in state:
         state = dict(state, _cast=identity.cast(state["seats"], {seat: model_key, **models}))
@@ -1082,8 +700,6 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         extra = extra or {}
         if phase == "day_speech" and "floor" not in extra:
             extra = dict(extra, floor="base")
-    actual = route_key(model_key)
-    provider, model_id = actual.split("|", 1)
     structured = autonomous and phase != "debrief" and dialogue.optimized(state)
     use_tools = structured and provider in ("openai", "gemini", "openrouter", "flyingrtx")
     latest = ""
@@ -1320,7 +936,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     if failed:
         if structured:
             diagnostics.setdefault("issue", failure_kind)
-        result = {} if repair_invalid or autonomous else choose_heuristic(state, seat, phase, extra=extra)
+        result = {}
     elif direct_retry and autonomous:
         result["_direct_listener"] = model_key
     usage = usage or {}
@@ -1368,7 +984,7 @@ def _hunter_view(state, hunter, *, poisoned=None, ballots=None, actions=None):
 def decide_signup(state, config, on_stream=None):
     models = config.get("models") or {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        calls = {s: pool.submit(copy_context().run, _call_model, state, s, models.get(s,"local"), "signup", models, on_stream)
+        calls = {s: pool.submit(copy_context().run, _call_model, state, s, models.get(s), "signup", models, on_stream)
                  for s in alive_seats(state)}
         results = {s: task.result() for s, task in calls.items()}
     return {s: pair[0] for s, pair in results.items()}, [pair[1] for pair in results.values()]
@@ -1376,7 +992,7 @@ def decide_signup(state, config, on_stream=None):
 
 def decide_badge(state, former, config, on_stream=None):
     models = config.get("models") or {}
-    return _call_model(state, former, models.get(former,"local"), "badge", models, on_stream)
+    return _call_model(state, former, models.get(former), "badge", models, on_stream)
 
 
 def wolf_order(state):
@@ -1399,19 +1015,19 @@ def decide_night(state, config, on_stream=None):
     targets = alive_seats(state, team="good")
     if len(targets) == 1:
         for w in wolves:
-            actions[w] = {"target": targets[0], "note": "唯一目标"}
+            actions[w] = {"target": targets[0]}
         wolves = []
     if seers:
         choices = seer_targets(state, seers[0])
         if len(choices) <= 1:
             if choices:
-                actions[seers[0]] = {"target": choices[0], "note": "仅剩一人未验"}
+                actions[seers[0]] = {"target": choices[0]}
             seers = []
     # Collect independent proposals in parallel, then ask just one wolf to decide.
     proposing = wolves[:-1] if len(wolves) > 1 else wolves
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = {
-            s: pool.submit(copy_context().run, _call_model, state, s, models.get(s, "local"), "night", models, on_stream)
+            s: pool.submit(copy_context().run, _call_model, state, s, models.get(s), "night", models, on_stream)
             for s in proposing + seers
         }
         for s in wolves + seers:
@@ -1419,7 +1035,7 @@ def decide_night(state, config, on_stream=None):
                 res, rec = futures[s].result()
             else:
                 extra = {"proposal": actions[wolves[0]]} if len(wolves) == 2 else {"proposals": dict(actions)}
-                res, rec = _call_model(state, s, models.get(s, "local"), "night", models, on_stream, extra=extra)
+                res, rec = _call_model(state, s, models.get(s), "night", models, on_stream, extra=extra)
                 res = dict(res, final=True)
             actions[s] = res
             records.append(rec)
@@ -1432,7 +1048,7 @@ def decide_night(state, config, on_stream=None):
             res, rec = _call_model(
                 state,
                 w,
-                models.get(w, "local"),
+                models.get(w),
                 "night",
                 models,
                 on_stream,
@@ -1441,7 +1057,7 @@ def decide_night(state, config, on_stream=None):
             actions[w] = res
             records.append(rec)
         else:
-            actions[w] = {"action": "pass", "target": "", "note": "本夜无可用药水"}
+            actions[w] = {"action": "pass", "target": ""}
 
     # Check if hunter dies tonight from wolf kill (not saved, not poisoned)
     witch_act = actions.get(witches[0], {}) if witches else {}
@@ -1465,7 +1081,7 @@ def _night_shot(state, models, on_stream, wolf_target, saved, poisoned):
             h_res, h_rec = _call_model(
                 _hunter_view(state, wolf_target, poisoned=poisoned),
                 wolf_target,
-                models.get(wolf_target, "local"),
+                models.get(wolf_target),
                 "hunter_shot",
                 models,
                 on_stream,
@@ -1522,7 +1138,7 @@ def decide_day_speech(state, config, on_stream=None, on_speech=None, *, allow_re
         final = index == len(order) - 1 and not state.get("pk") and seat in voters(state)
         if final and allow_reply and exchange.challenge(working):
             final = False
-        res, rec = _call_model(working, seat, models.get(seat, "local"), "day_speech", models, on_stream,
+        res, rec = _call_model(working, seat, models.get(seat), "day_speech", models, on_stream,
                                extra={"final_ballot": final})
         records.append(rec)
         # A failed autonomous call has no speech field. An explicit pass has
@@ -1581,17 +1197,11 @@ def decide_day_vote(state, config, on_stream=None, sealed=None):
     if alive:
         with ThreadPoolExecutor(max_workers=max(1, len(alive))) as pool:
             futs = {
-                s: pool.submit(copy_context().run, _call_model, state, s, models.get(s, "local"), "day_vote", models, on_stream)
+                s: pool.submit(copy_context().run, _call_model, state, s, models.get(s), "day_vote", models, on_stream)
                 for s in alive
             }
             for s, fut in futs.items():
                 res, rec = fut.result()
-                if not state.get("election") and models.get(s, "local") == "local" and res["target"] != "abstain":
-                    res["farewell"] = random.Random(f"{state['seed']}-{s}").choice((
-                        f"行，我走。{res['target']}这票我可没改过。",
-                        "别光看我翻啥，看看刚才谁跟谁一起投的。",
-                        f"我最后再点一遍{res['target']}。剩下的你们自己盘。",
-                    ))
                 votes[s] = res
                 records.append(rec)
 
@@ -1599,7 +1209,7 @@ def decide_day_vote(state, config, on_stream=None, sealed=None):
     exiled, _, ballots = tally_votes(state, votes)
     if not state.get("election") and exiled and state["players"][exiled]["role"] == "hunter":
         view = _hunter_view(state, exiled, ballots=ballots)
-        h_res, h_rec = _call_model(view, exiled, models.get(exiled, "local"), "hunter_shot", models, on_stream)
+        h_res, h_rec = _call_model(view, exiled, models.get(exiled), "hunter_shot", models, on_stream)
         hunter_shot = h_res
         records.append(h_rec)
     return votes, hunter_shot, records

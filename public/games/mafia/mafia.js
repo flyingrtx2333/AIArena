@@ -112,7 +112,7 @@ const draw = council(view, (seat, repair) => picker.open({
   title: repair ? t('更换本局模型') + ' · ' + match().names[seat] : '更换' + match().names[seat] + '的模型',
   current: match().config.models[seat],
   assignments: modelSeats(match().config.models, match().names, seat),
-  models:data.models, profiles:data.profiles, onManage:manage,
+  models:Object.fromEntries(Object.entries(data.models).filter(([k]) => k.includes('|'))), localName:'', profiles:data.profiles, onManage:manage,
   pick: model => safely(() => send({ action:'seat_model', seat, model, repair })),
 }), report, render)
 const refreshSetup = setup({status:() => data, match, picker, manage, settled:provider.settled, send})
@@ -224,7 +224,7 @@ function render(mode) {
     scrub.style.setProperty('--progress',(100*cursor/(end||1))+'%')
   }
   const failed = calls.filter(r => r.failed && completedAttempts(r) && r.turn <= turn).length
-  const warn = data.error || (failed && (god || state.result) ? (state.autonomous ? '请求失败 ' : '本地接管 ') + failed + ' 次 · 详见 AI 用量' : '')
+  const warn = data.error || (failed && (god || state.result) ? '请求失败 ' + failed + ' 次 · 详见 AI 用量' : '')
   $('err-bar').textContent = warn
   $('err-bar').hidden = !warn
   const ctx = usageContext()

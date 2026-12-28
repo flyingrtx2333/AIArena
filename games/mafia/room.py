@@ -13,6 +13,7 @@ from games.mafia import engine as e
 
 title = "狼人杀"
 sizes = (6, 8, 12)
+default_model = ""  # Waiting for the host to assign a model or invite a human.
 paced = {"day_speech", "listen"}
 
 
@@ -439,7 +440,7 @@ def batch(state, tasks, models, available, decide, *, current, acting=None, canc
 
     def request(task):
         key = routes[task[0]]
-        if key != "local" and key not in available:
+        if "|" not in key or key not in available:
             return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
         return decide(snapshot, task, routes)
 
@@ -508,12 +509,6 @@ def reopen(state, answers):
 
 def bot(state, task, models, *, can_retry=None):
     seat, kind, extra = task
-    if models[seat] == "local" and kind in ("listen", "whisper"):
-        return ({"request": False} if kind == "listen" else {"speech": ""}), None
-    if not state.get("_agency") and kind == "night" and state["players"][seat]["role"] in ("wolf", "seer"):
-        choices = prompt(state, task)["choices"]
-        if len(choices) == 1:
-            return {"target": next(iter(choices))}, None
     view = extra.get("view", state)
     if view is not state and "_cast" in state:
         view = dict(view, _cast=state["_cast"])

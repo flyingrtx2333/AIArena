@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from checks.mafia_fixtures import reply
 from games import CATALOG, global_leaderboard
 from games.mafia import ai as mafia_ai
 from games.mafia import engine as mafia_engine
@@ -157,16 +158,6 @@ class TestMafiaEngine(unittest.TestCase):
                 self.assertFalse(result["players"][witch]["alive"])
                 self.assertTrue(result["witch_potions"]["heal"])
 
-    def test_matching_public_accusation_can_change_wolf_vote(self):
-        st = mafia_engine.new_state(7, mafia_engine.default_seats(8))
-        first, other = mafia_engine.alive_seats(st, role="wolf")
-        seer = mafia_engine.alive_seats(st, role="seer")[0]
-        st["phase"] = "day_speech"
-        st, _ = mafia_engine.step_day_speech(st,[{"seat":seer,"suspect":first,"speech":"我是预言家，昨晚查杀。"}])
-        self.assertEqual(mafia_ai.choose_heuristic(st, other, "day_vote")["target"],first)
-        st["log"][-1]["secret"] = True
-        self.assertNotEqual(mafia_ai.choose_heuristic(st, other, "day_vote")["target"],first)
-
     def test_compaction_retains_claims_accusations_and_defenses(self):
         st = mafia_engine.new_state(4041)
         st["phase"] = "day_speech"
@@ -273,20 +264,39 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertIn("票ABCD>F E>F×1.5\n票A>K", prompt)
         self.assertEqual(st["log"][1]["text"], text)
 
-    def test_local_wolf_cannot_invent_a_second_first_night_check(self):
-        st = mafia_engine.new_state(23, mafia_engine.default_seats(12))
-        first = mafia_engine.alive_seats(st, role="wolf")[0]
-        st["phase"] = "day_speech"
-        st["election"] = [first, "L"]
-        claim = mafia_ai.choose_heuristic(st, first, "day_speech")
-        st, _ = mafia_engine.step_day_speech(st, [dict(claim, seat=first)])
-        del st["election"]
-        st["phase"] = "day_speech"
-        reply = mafia_ai.choose_heuristic(st, first, "day_speech")
-        cover = claim["speech"].split("金水")[0][-1]
-        self.assertIn(cover + "金水", reply["speech"])
-        self.assertNotEqual(reply["suspect"], cover)
+    def test_no_rule_player_or_dialogue_on_model_failure(self):
+        state = mafia_engine.new_state(4041)
+        with patch.object(mafia_ai.connections, "chat", side_effect=OSError("offline")) as chat, \
+                patch.object(mafia_ai.connections, "token_for", return_value=""):
+            for key in (None, "", "local", "unknown", "provider|", "|model"):
+                with self.assertRaises(ValueError):
+                    mafia_ai._call_model(state, "A", key, "day_speech", {})
+            chat.assert_not_called()
+            for phase in ("day_speech", "day_vote", "farewell"):
+                state["phase"] = phase
+                if phase == "farewell":
+                    state = mafia_engine.standard(4041, list("ABCDEF"))
+                    mafia_engine.begin_words(state, ["A"])
+                move, row = mafia_ai._call_model(state, "A", "openai|test", phase, {"A": "openai|test"})
+                self.assertEqual(move, {})
+                self.assertTrue(row["failed"])
+                self.assertEqual(json.loads(row["response"]), {})
 
+    def test_empty_turns_and_vote_reasons_are_never_dialogue(self):
+        st = mafia_engine.new_state(4041)
+        st["phase"] = "day_speech"
+        st, _ = mafia_engine.step_day_speech(st, [{"seat":"A", "speech":"  "}])
+        self.assertEqual(st["log"][-1]["type"], "pass")
+        self.assertFalse(st["last_speeches"])
+        votes = {s: {"target":"A"} for s in "BCDEF"}
+        votes["A"] = {"target":"B", "reason":"ballot only"}
+        nxt, events = mafia_engine.step_day_vote(st, votes)
+        self.assertFalse(any(row["type"] == "farewell" for row in nxt["log"] + events))
+        votes["A"]["farewell"] = "explicit only"
+        _, events = mafia_engine.step_day_vote(st, votes)
+        self.assertEqual([e["text"] for e in events if e["type"] == "farewell"], ["explicit only"])
+
+    @patch.object(mafia_ai, "_call_model", reply)
     def test_pause_speech_does_not_repeat_completed_calls(self):
         st = mafia_engine.new_state(5)
         st["phase"] = "day_speech"
@@ -298,6 +308,7 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertEqual(st["phase"], "day_vote")
         self.assertEqual([s["seat"] for s in first + rest], st["seats"])
 
+    @patch.object(mafia_ai, "_call_model", reply)
     def test_tie_has_one_defense_and_restricted_revote(self):
         st = mafia_engine.new_state(5)
         st["phase"] = "day_vote"
@@ -327,10 +338,10 @@ class TestMafiaEngine(unittest.TestCase):
                 else:
                     st["_agency"] = {"minds": {}, "history": {}}
                 order = mafia_ai.speech_order(st)
-                cfg = {"models": {order[index]: "openai|test"}}
+                cfg = {"models": dict.fromkeys(order, "openai|test")}
                 live = []
                 with self.subTest(dark=dark, index=index), patch.object(api, "token_for", return_value=""), \
-                        patch.object(api, "chat", side_effect=api.PlatformError("http", "PRIVATE", 401)):
+                        patch.object(api, "chat", side_effect=[('{"speech":"ok"}', {})] * index + [api.PlatformError("http", "PRIVATE", 401)]):
                     lines, calls = mafia_ai.decide_day_speech(st, cfg, on_speech=live.append)
                     self.assertEqual([row["seat"] for row in live], order[:index])
                     self.assertEqual([row["seat"] for row in calls], order[:index + 1])
@@ -342,7 +353,8 @@ class TestMafiaEngine(unittest.TestCase):
                         self.assertEqual(nxt, st)
                     self.assertEqual(nxt["phase"], "day_speech")
                     self.assertEqual(mafia_ai.speech_order(nxt), order[index:])
-                    rest, _ = mafia_ai.decide_day_speech(nxt, {})
+                    with patch.object(mafia_ai, "_call_model", reply):
+                        rest, _ = mafia_ai.decide_day_speech(nxt, cfg)
                     self.assertEqual([r["seat"] for r in rest], order[index:])
 
     def test_voluntary_pass_does_not_invent_a_line_or_hold_the_floor(self):
@@ -380,21 +392,22 @@ class TestMafiaEngine(unittest.TestCase):
         jobs = {s: (s, phase, {}) for s, phase in zip("ABCDE",
                 ("night", "listen", "hunter_shot", "whisper", "day_speech"))}
         signals = []
-        list(room.collect(jobs, dict.fromkeys(jobs, "local"), lambda task: ({}, None),
+        list(room.collect(jobs, dict.fromkeys(jobs, "openai|test"), lambda task: ({}, None),
                           acting=lambda *args: signals.append(args)))
         self.assertEqual(signals, [("E", ""), ("E", None)])
         signals.clear()
-        list(room.collect(jobs, dict.fromkeys(jobs, "local"), lambda task: ({}, None),
+        list(room.collect(jobs, dict.fromkeys(jobs, "openai|test"), lambda task: ({}, None),
                           acting=lambda *args: signals.append(args), cancelled=set(jobs)))
         self.assertEqual(signals, [("E", ""), ("E", None)])
 
+    @patch.dict("games.mafia.runner.MODELS", {"openai|test":"test", "openai|other":"other"}, clear=True)
     def test_historical_failure_is_redacted_without_losing_retry_status(self):
         from games.mafia.runner import MafiaManager
 
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORBIT_MAFIA_DB": str(Path(tmp)/"mafia.db")}):
             mgr = MafiaManager()
             try:
-                mid = mgr.create(4041, dict.fromkeys("ABCDEF", "local"))
+                mid = mgr.create(4041, dict.fromkeys("ABCDEF", "openai|test"))
                 mgr._record_calls(mid, 0, [{"failed": msg} for msg in
                     ("PRIVATE，已重试", "响应超时，PRIVATE", "请求受限，保留行动，自动重试")])
                 calls = mgr.calls(mid)
@@ -547,7 +560,8 @@ class TestMafiaEngine(unittest.TestCase):
     def test_final_speaker_vote_is_independent_and_private(self):
         st = mafia_engine.new_state(4041)
         st["phase"] = "day_speech"
-        cfg = {"models":{"F":"openai|test"}}
+        cfg = {"models":dict.fromkeys(st["seats"], "openai|test")}
+        st["remaining_speakers"] = ["F"]
         streams, talks = [], []
         raw = json.dumps({"speech":"我怀疑B","suspect":"B号","vote":{"target":"D","reason":"SEALED"}})
         nested = {"speech":{"vote":{"target":"D","reason":"SEALED"}}}
@@ -564,16 +578,17 @@ class TestMafiaEngine(unittest.TestCase):
         rec = calls[-1]
         self.assertNotIn("SEALED",json.dumps([st,events,talks,streams,rec["response"],rec["thought"]]))
         sealed = {"seat":"F","model":"openai|test","turn":st["turn"],"vote":rec["sealed_vote"]}
-        with patch("aiarena.models.connections.call",side_effect=AssertionError("duplicate vote")):
+        with patch.object(mafia_ai, "_call_model", reply):
             votes, _, records = mafia_ai.decide_day_vote(st,cfg,sealed=sealed)
         self.assertEqual(votes["F"]["target"],"D")
         self.assertEqual(len(records),5)
+        self.assertNotIn("F", [r["seat"] for r in records])
         self.assertEqual(st["last_speeches"][-1]["suspect"],"B")
         for stale in (dict(sealed,turn=0),dict(sealed,model="old"),dict(sealed,vote={"target":"F"})):
-            with patch("aiarena.models.connections.chat",return_value=('{"target":"E"}',{})) as send, patch("aiarena.models.connections.token_for",return_value=""):
+            with patch("aiarena.models.connections.chat",return_value=('{"target":"abstain"}',{})) as send, patch("aiarena.models.connections.token_for",return_value=""):
                 votes, _, _ = mafia_ai.decide_day_vote(st,cfg,sealed=stale)
-                self.assertEqual(votes["F"]["target"],"E")
-                send.assert_called_once()
+                self.assertEqual(votes["F"]["target"],"abstain")
+                self.assertEqual(send.call_count, 6)
         self.assertNotIn("vote",mafia_ai._validate(st,"F","day_speech",{"speech":"发言","vote":{"target":"F"}},{"final_ballot":True}))
         st["pk"] = ["B","D"]
         self.assertNotIn("vote",mafia_ai._validate(st,"D","day_speech",{"speech":"辩护","vote":{"target":"B"}},{"final_ballot":True}))
@@ -645,9 +660,10 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertEqual(nxt["winner_team"], "wolf")
         self.assertEqual(nxt["phase"], "done")
 
-    def test_heuristic_simulation_finishes_cleanly(self):
+    @patch.object(mafia_ai, "_call_model", reply)
+    def test_scripted_match_finishes_cleanly(self):
         st = mafia_engine.new_state(1234, mafia_engine.default_seats(6), max_days=8)
-        cfg = {"models": {s: "local" for s in st["seats"]}}
+        cfg = {"models": {s: "openai|test" for s in st["seats"]}}
         for _ in range(30):
             if st["phase"] == "done":
                 break
@@ -713,10 +729,10 @@ class TestMafiaEngine(unittest.TestCase):
         models = {
             "A": "openai|gpt-5",
             "B": "deepseek|deepseek-chat",
-            "C": "local",
-            "D": "local",
-            "E": "local",
-            "F": "local",
+            "C": "openai|test",
+            "D": "openai|test",
+            "E": "openai|test",
+            "F": "openai|test",
         }
         p1 = mafia_ai._build_system_prompt(st, "A", models)
         st["day"] = 3
@@ -730,12 +746,12 @@ class TestMafiaEngine(unittest.TestCase):
 
 
 class TestMafiaRunnerAndHub(unittest.TestCase):
+    @patch.dict("games.mafia.runner.MODELS", {"openai|test":"test", "openai|other":"other"}, clear=True)
     def test_pending_vote_survives_reopen_but_not_model_swap_or_delete(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"ORBIT_MAFIA_DB":str(Path(tmp)/"mafia.db")}):
             from games.mafia.runner import MafiaManager
             mgr = MafiaManager()
-            models = dict.fromkeys(mafia_engine.default_seats(), "local")
-            models["F"] = "openai|test"
+            models = dict.fromkeys(mafia_engine.default_seats(), "openai|test")
             mid = mgr.create(1,models)
             rec = {"seat":"F","model":models["F"],"sealed_vote":{"target":"D","reason":"SEALED"}}
             mgr._record_calls(mid,2,[rec])
@@ -744,7 +760,10 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
             mgr = MafiaManager()
             self.assertEqual(mgr._ballot(mid)["vote"]["target"],"D")
             self.assertNotIn("SEALED",json.dumps([mgr.calls(mid),mgr.status_payload(),mgr.frame(mid,0)]))
-            mgr.control({"action":"seat_model","seat":"F","model":"local"})
+            with self.assertRaises(ValueError):
+                mgr.control({"action":"seat_model","seat":"F","model":"local"})
+            self.assertIsNotNone(mgr._ballot(mid))
+            mgr.control({"action":"seat_model","seat":"F","model":"openai|other"})
             self.assertIsNone(mgr._ballot(mid))
             mgr._record_calls(mid,3,[rec])
             mgr.control({"action":"delete","target":mid})
@@ -772,6 +791,7 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
         self.assertEqual(m1["wins"], 1)
         self.assertEqual(m1["games_breakdown"]["mafia"], 1)
 
+    @patch.dict("games.mafia.runner.MODELS", {"openai|test":"test", "openai|other":"other"}, clear=True)
     def test_runner_sqlite_crud_and_step(self):
         with tempfile.TemporaryDirectory() as tmp:
             old = os.environ.get("ORBIT_MAFIA_DB")
@@ -781,12 +801,12 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
 
                 mgr = MafiaManager()
                 seats = mafia_engine.default_seats(6)
-                mid = mgr.create(999, {s: "local" for s in seats}, max_days=6)
+                mid = mgr.create(999, {s: "openai|test" for s in seats}, max_days=6)
                 f0 = mgr.frame(mid, 0)
                 self.assertEqual(f0["state"]["phase"], "night")
                 self.assertEqual(f0["state"]["win_rule"], "edge")
                 with self.assertRaisesRegex(ValueError, "胜利条件"):
-                    mgr.control({"action":"new", "win_rule":"typo"})
+                    mgr.control({"action":"new", "models":dict.fromkeys(seats,"openai|test"), "win_rule":"typo"})
                 self.assertEqual(mid, mgr.active_id())
                 self.assertEqual(len(f0["state"]["seats"]), 6)
 
@@ -797,25 +817,28 @@ class TestMafiaRunnerAndHub(unittest.TestCase):
                 # Verify delete falls back cleanly
                 mgr.control({"action": "delete", "target": mid})
                 self.assertNotEqual(mgr.active_id(), mid)
-                with patch.dict("games.mafia.runner.MODELS", {}, clear=True):
-                    bad = {"action": "new", "models": {"C": "removed|unavailable"}}
-                    with self.assertRaisesRegex(ValueError, "unavailable 的模型不可用"):
-                        mgr.control(bad)
-                    for alt in ({"win_rule":"city"}, {"win_rule":"parity"}, {"free_interruption":True}):
-                        with self.assertRaisesRegex(ValueError, "标准暗牌"):
-                            mgr.control({"action": "new", "count": 8, **alt})
-                    mgr.control({"action": "new", "count": 8})
-                    self.assertTrue(mgr.match_info(mgr.active_id())["config"]["dark"])
-                    self.assertEqual(mgr.frame(mgr.active_id(),0)["state"]["win_rule"], "edge")
-                    self.assertTrue(mgr.status["running"])
-                    mgr.control({"action": "pause"})
-                    old_id = mgr.active_id()
-                    other_id = mgr.create(33, dict.fromkeys(seats, "local"))
-                    mgr.control({"action": "select", "target": old_id})
-                    mgr.control({"action": "delete", "target": 1})
-                    self.assertEqual(mgr.active_id(), old_id)
-                    with self.assertRaisesRegex(ValueError, "另一窗口"):
-                        mgr.control({"action": "play", "id": other_id})
+                with self.assertRaises(ValueError):
+                    mgr.control({"action": "play"})
+                valid = dict.fromkeys("ABCDEFGH", "openai|test")
+                for bad in ({}, {"C":"openai|test"}, *[dict(valid, C=k) for k in ("local", "", None, "gone|model")]):
+                    with self.assertRaises(ValueError):
+                        mgr.control({"action":"new", "count":8, "models":bad})
+                self.assertFalse(mgr.status["running"])
+                for alt in ({"win_rule":"city"}, {"win_rule":"parity"}, {"free_interruption":True}):
+                    with self.assertRaisesRegex(ValueError, "标准暗牌"):
+                        mgr.control({"action": "new", "count": 8, "models":valid, **alt})
+                mgr.control({"action": "new", "count": 8, "models":valid})
+                self.assertTrue(mgr.match_info(mgr.active_id())["config"]["dark"])
+                self.assertEqual(mgr.frame(mgr.active_id(),0)["state"]["win_rule"], "edge")
+                self.assertTrue(mgr.status["running"])
+                mgr.control({"action": "pause"})
+                old_id = mgr.active_id()
+                other_id = mgr.create(33, dict.fromkeys(seats, "openai|test"))
+                mgr.control({"action": "select", "target": old_id})
+                mgr.control({"action": "delete", "target": 1})
+                self.assertEqual(mgr.active_id(), old_id)
+                with self.assertRaisesRegex(ValueError, "另一窗口"):
+                    mgr.control({"action": "play", "id": other_id})
                 mgr.db.close()
             finally:
                 if old is None:

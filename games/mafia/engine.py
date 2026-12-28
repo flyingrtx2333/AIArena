@@ -176,7 +176,7 @@ def can_read(state, seat, row):
 
 
 def agent_view(state, seat, *, phase=None):
-    """Allow-list the information available to both local and remote players."""
+    """Allow-list the information available to a single player."""
     me = state["players"][seat]
     role = me["role"]
     view = {key: state[key] for key in (
@@ -745,7 +745,8 @@ def step_day_speech(state, speeches, *, allow_reply=False):
             continue
         text = str(item.get("speech") or "").strip()[:260]
         if not text:
-            text = "我先过，听后面的。"
+            _append_log(nxt, "pass", "未收到发言，本轮跳过", seat=seat)
+            continue
         suspect = str(item.get("suspect") or "").strip().upper()
         if suspect not in nxt["players"] or suspect == seat or not nxt["players"][suspect]["alive"]:
             suspect = ""
@@ -803,12 +804,10 @@ def step_day_vote(state, votes, hunter_shot=None):
     kind = "election_vote" if election else "vote"
 
     closing = (votes or {}).get(exiled) or {}
-    farewell = str(closing.get("farewell") or ("" if state.get("_agency") else closing.get("reason")) or "").strip()[:60]
+    farewell = str(closing.get("farewell") or "").strip()[:60]
     for s, target in cleaned.items():
         reason = str(((votes or {}).get(s) or {}).get("reason") or "").strip()[:80]
         if nxt.get("dark"):
-            reason = ""
-        if not state.get("_agency") and not election and s == exiled and not closing.get("farewell"):
             reason = ""
         if ((votes or {}).get(s) or {}).get("_missed"):
             msg = "未收到选票，按弃票处理"
