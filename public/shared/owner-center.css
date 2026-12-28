@@ -360,3 +360,44 @@
   #login .oc-voice .ov-games { display: grid; grid-template-columns: 1fr 1fr; }
   .oc-voice header, .oc-voice footer, .oc-voice fieldset, .oc-voice dl, .oc-voice .ov-sample { padding: 13px 0; }
 }
+
+.oc-body[data-view=gameOptions] { display:flex; flex-direction:column; flex:1; gap:14px; }
+.go-tools,.go-id { display:flex; align-items:center; gap:10px; min-width:0; }
+#login .go-tools :is(input,select),#login .go-row select {
+  min-width:0; width:100%; height:34px; border-radius:7px; padding:0 8px; margin:0;
+  border:1px solid var(--stroke); background:#1a1a21; color:#d4d5df; font-size:13px;
+}
+#login .go-tools select { width:clamp(124px,34%,220px); flex:none; font-weight:600; }
+#login .go-tools input { max-width:284px; }
+.go-tools [role=status] { margin-left:auto; font-size:12px; color:var(--oc-accent); }
+.go-tools [role=status].oc-red { color:#ffa9a9; }
+.go-list { min-height:0; overflow:auto; scrollbar-width:thin; }
+.go-row {
+  display:grid; grid-template-columns:minmax(150px,1fr) repeat(3,minmax(110px,16%)) 50px;
+  gap:12px; align-items:center; padding:11px 8px; border-bottom:1px solid var(--stroke);
+}
+.go-header { position:sticky; top:0; z-index:1; background:#111115; color:var(--muted); font-size:12px; }
+.go-row[data-route="*"] { background:#72dec50c; }
+#login .go-row label { display:block; min-width:0; margin:0; }
+#login .go-row select:focus,#login .go-tools :is(input,select):focus { border-color:var(--oc-accent); }
+.go-row label small { display:none; }
+.go-platform { grid-column:span 2; color:var(--muted); }
+.go-id svg { width:21px; height:21px; flex:none; }
+.go-id > div { min-width:0; }
+.go-id :is(strong,small) { display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+.go-id small { margin-top:3px; }
+#login .go-row select.go-custom { color:var(--oc-accent); border-color:#72dec55c; }
+#login .go-row select:disabled { opacity:.45; }
+#login .go-row button { color:var(--oc-accent); font-size:12px; height:32px; }
+#login .go-row button:disabled { color:var(--muted); opacity:.35; }
+@container owner (max-width: 675px) {
+  .go-tools { flex-wrap:wrap; gap:6px; }
+  #login .go-tools input { flex:1; }
+  .go-tools [role=status]:not(:empty) { width:100%; }
+  .go-row { grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; padding:10px 0 14px; }
+  .go-header { display:none; }
+  .go-id { grid-column:1 / 3; }
+  .go-row button { grid-area:1 / 3; justify-self:end; }
+  .go-row label small { display:block; margin-bottom:4px; white-space:nowrap; }
+  #login .go-row select { padding-inline:2px; font-size:12px; }
+}

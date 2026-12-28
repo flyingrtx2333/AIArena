@@ -40,13 +40,13 @@ def advise(request, *, chat=None):
     if request["last"] not in ("win", "loss", "draw", "first"):
         raise ValueError("无效赛果")
     info["last"] = request["last"]
-    options = connections.settings(platform, model)
+    options = connections.game_settings(platform, model, ceiling=None, game="strike")
     reply, usage = (chat or connections.chat)(
         platform,
         connections.token_for(platform, ""),
         model,
         "",
-        min(256, options["budget"]),
+        options["budget"] if options.get("game_budget") else min(256, options["budget"]),
         options,
         messages=[
             {"role": "system", "content": PROMPT},

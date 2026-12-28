@@ -334,7 +334,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
         )
     prediction = speaker == seat and cue == banter.CALL_SHOT
 
-    opts = connections.settings(platform, model)
+    opts = connections.game_settings(platform, model, ceiling=None, game="tetris")
     arcade_pref = dict(opts)
     limit = opts["budget"]
     if opts["mode"] != "on":
@@ -343,7 +343,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
         needs_room = opts["mode"] == "auto" and info.get("needs_reasoning_room")
         level = connections.reasoning_level(platform, model, opts)
         cap = AUTO_REASONING_LIMIT if level not in ("off", "auto") or needs_room else FAST_LIMIT
-        limit = min(limit, max(cap, info.get("retry_limit", 0)))
+        if not opts.get("game_budget"):
+            limit = min(limit, max(cap, info.get("retry_limit", 0)))
         if level == "off" and connections.is_lan(platform) and connections.profiles.get(platform, {}).get("gbnf"):
             rule = f'root ::= [0-{len(candidates) - 1}] "|" [一-龥]{{2,8}}'
             if prediction:

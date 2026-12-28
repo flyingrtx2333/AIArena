@@ -380,7 +380,7 @@ def _decide_seat(
         return record(error="席位未配置有效模型")
     scan = radar.observe(state, seat) if arcade else None
     try:
-        saved = connections.settings(platform, model)
+        saved = connections.game_settings(platform, model, ceiling=None, game="tank")
         token = connections.token_for(platform, "")
     except ValueError:
         return record(error="请检查模型配置和凭据")
@@ -436,7 +436,7 @@ def _decide_seat(
             reason = "被截断" if truncated else "为空"
             messages[1]["content"] += f"\n【对局程序】{warning}上次回复{reason}，直接提交动作即可。"
         limit = saved["budget"]
-        if saved["mode"] != "on":
+        if saved["mode"] != "on" and not saved.get("game_budget"):
             # Airborne shells are public to every seat. A round can need
             # two-turn planning even when this particular tank is safe now.
             extra = saved["mode"] == "auto" and (

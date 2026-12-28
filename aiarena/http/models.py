@@ -34,6 +34,23 @@ def usage(request, role, url):
 
 def providers(request, body):
     action = body["action"]
+    if action in ("game-options", "set-game-options"):
+        # Owner-only route. Apply changes to future requests, never rewrite an in-flight action.
+        with request.app.model_lock:
+            games = [key for key, g in REGISTRY.items() if g.card["status"] == "live"]
+            if action == "set-game-options":
+                game = body.get("game")
+                if game not in games:
+                    raise ValueError("未知游戏")
+                values = body.get("values")
+                saved = connections.set_game_options(game, body.get("route"), values, body.get("before"))
+            else:
+                saved = connections.game_options()
+            routes = {key: connections.settings(*key.split("|", 1)) for key in connections.labels()}
+        return request.send({
+            "games": games, "routes": routes, "overrides": saved,
+            "junqiEfforts": connections.EFFORT_OPTIONS,
+        })
     if action in ("slang", "set-slang"):
         with request.app.model_lock:
             snapshot = slang.editor()

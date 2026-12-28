@@ -111,7 +111,7 @@ def _retry_ready(kind, can_retry):
 
 def invoke_with_retry(view, seat, model_key, phase, extra, spec, messages, can_retry):
     provider, _, model = model_names.route_key(model_key).partition("|")
-    opts = connections.settings(provider, model)
+    opts = connections.game_settings(provider, model, ceiling=None, game="mafia")
     token = connections.token_for(provider, "")
     wire = connections.action_protocol(provider, model, opts)
     attempts = []

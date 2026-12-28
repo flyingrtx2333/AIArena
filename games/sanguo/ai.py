@@ -101,7 +101,7 @@ def decide_turn(state, config, publish=None, on_done=None):
     if model != "local" and not row["forced"]:
         try:
             platform, name = route_key(model).split("|", 1)
-            opts = connections.game_settings(platform, name)
+            opts = connections.game_settings(platform, name, game="sanguo")
             reply, usage = connections.chat(
                 platform, connections.token_for(platform, ""), name, "", opts["budget"], opts,
                 (lambda text: publish(seat, text)) if publish else None,

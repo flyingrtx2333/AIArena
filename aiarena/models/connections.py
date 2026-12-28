@@ -9,6 +9,7 @@ import time
 import urllib.error
 import urllib.request
 from contextvars import ContextVar
+from functools import lru_cache
 from pathlib import Path
 
 from aiarena.models import router_pricing
@@ -155,6 +156,9 @@ def token_for(p, value):
     return key
 
 
+EFFORT_OPTIONS = ("low", "medium", "high", "max")
+
+
 def options(value=None):
     value = value or {}
     budget = value.get("budget", 4096)
@@ -164,7 +168,7 @@ def options(value=None):
         type(budget) is not int
         or budget not in (256, 512, 1024, 2048, 4096, 8192, 16384)
         or mode not in ("auto", "on", "off")
-        or effort not in ("low", "medium", "high", "max")
+        or effort not in EFFORT_OPTIONS
     ):
         raise ValueError("推理参数无效")
     return {"budget": budget, "mode": mode, "effort": effort}
@@ -177,11 +181,67 @@ def settings(p, model):
     return options(saved)
 
 
-def game_settings(p, model, ceiling=256):
-    """A short-turn game may cap output, never choose another reasoning mode."""
+@lru_cache(maxsize=2)
+def _read_game_options(path, stamp):
+    return json.loads(path.read_text())
+
+
+def game_options():
+    """Separate from credentials and independent of model-center saves."""
+    path = FILE.with_name(FILE.name + ".games.json")
+    try:
+        return _read_game_options(path, path.stat().st_mtime_ns)
+    except FileNotFoundError:
+        return {}
+
+
+def set_game_options(game, route, values, before):
+    """Replace a single row under the provider lock. Empty fields inherit."""
+    saved = game_options()
+    rows = saved.get(game, {}).copy()
+    if not isinstance(route, str) or (route != "*" and route not in labels() and route not in rows):
+        raise ValueError("模型配置已变更，请刷新后重试")
+    if rows.get(route, {}) != before:
+        raise ValueError("游戏设置已变更，请刷新后重试")
+    if not isinstance(values, dict) or values.keys() - {"mode", "effort", "budget"}:
+        raise ValueError("游戏设置无效")
+    options(values)
+    lan = is_lan(route.partition("|")[0])
+    if game == "junqi" and ("mode" in values or ("effort" in values and (route == "*" or lan))):
+        raise ValueError("军棋仅支持为单个云端模型设置推理强度")
+    if lan and values.get("budget", 0) > 4096:
+        raise ValueError("局域网模型输出上限为 4096")
+    if values:
+        rows[route] = values
+    else:
+        rows.pop(route, None)
+    updated = {**saved, game: rows}
+    if not rows:
+        del updated[game]
+    _write_json(FILE.with_name(FILE.name + ".games.json"), updated)
+    _read_game_options.cache_clear()
+    return updated
+
+
+def game_settings(p, model, ceiling=256, *, game=None, provider_default_reasoning=False):
+    """Resolve each field independently. Explicit budgets replace short-turn defaults."""
     opts = settings(p, model)
-    if opts["mode"] != "on":
+    rows = game_options().get(game, {}) if game else {}
+    override = {**rows.get("*", {}), **rows.get(f"{p}|{model}", {})}
+    if override:
+        opts = options({**opts, **override})
+    if "budget" in override:
+        if is_lan(p):
+            opts["budget"] = min(opts["budget"], 4096)
+        opts["game_budget"] = True
+    elif ceiling is not None and opts["mode"] != "on":
         opts = dict(opts, budget=min(opts["budget"], ceiling))
+    if provider_default_reasoning:
+        # Only an explicit game override opts in. Model-center defaults
+        # (including its implicit "low") must not add fields to requests.
+        if "effort" in override:
+            return {"budget": opts["budget"], "mode": "on", "effort": override["effort"]}
+        return {"budget": opts["budget"], "provider_default_reasoning": True}
     return opts
 
 

@@ -121,7 +121,7 @@ def decide(state, seat, model, publish):
     else:
         platform, name = route_key(model).split("|", 1)
         try:
-            opts = connections.game_settings(platform, name)
+            opts = connections.game_settings(platform, name, game="tiandao")
             budget = opts["budget"]
             text, usage = connections.chat(
                 platform,

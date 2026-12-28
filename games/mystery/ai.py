@@ -133,7 +133,7 @@ def decide(st, seat, model, publish=None):
         usage = {}
         try:
             platform, name = route_key(model).split("|", 1)
-            opts = connections.game_settings(platform, name, ceiling=640)
+            opts = connections.game_settings(platform, name, ceiling=640, game="mystery")
             context = messages(st, seat)
             reply, usage = connections.chat(
                 platform, connections.token_for(platform, ""), name, "", opts["budget"], opts,

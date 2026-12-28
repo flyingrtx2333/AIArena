@@ -10,6 +10,7 @@ const pages = {
   home: ['站点概览', 'M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z'],
   users: ['用户管理', 'M15 21v-2a6 6 0 0 0-12 0v2M5 7a4 4 0 1 0 8 0a4 4 0 0 0-8 0M17 4a4 4 0 0 1 0 7m1 3q4 1 4 7'],
   models: ['模型中心', 'M2 6h5m4 0h11M2 17h11m4 0h5M7 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M13 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0'],
+  gameOptions: [english ? 'Game AI' : '游戏 AI 设置', 'M7 6h10q3 0 4 5l1 6q0 4-4 2l-4-4h-4l-4 4q-4 2-4-2l1-6q1-5 4-5zM6 11h4m-2-2v4m7-1h.5m2-2h.5'],
   cast: ['模型形象', 'M3 8V4h4M17 4h4v4M3 16v4h4M17 20h4v-4M8 18a4 4 0 0 1 8 0M9 9a3 3 0 1 0 6 0a3 3 0 1 0-6 0'],
   slang: [english ? 'Chat vocabulary' : '聊天词库', 'M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3zM7 9h10M7 13h6'],
   usage: ['AI 用量审计', 'M4 20v-9m5 9V4m6 16v-6m5 6V7'],
@@ -183,7 +184,7 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
   async function show(page, state, home) {
     clear()
     const [title] = pages[page]
-    const refresh = ['home','rooms','users','films'].includes(page)
+    const refresh = ['home','rooms','users','films','gameOptions'].includes(page)
     content.innerHTML = `<aside class="oc-side">
       <div class="oc-identity">${face(summary.account.avatar)}
         <div><b translate="no">${esc(summary.account.name || summary.account.username)}</b><small>站长</small></div></div>
@@ -234,6 +235,13 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
         import('./owner-slang.js'), api('providers', {action:'slang'}), loading.stylesheet('owner-slang'),
       ])
       if (panel.isConnected) dispose = mountSlang(panel, summary.catalog, snapshot, slangView, api)
+    } else if (page === 'gameOptions') {
+      panel.innerHTML = loading.rows(6)
+      await providers.settled()
+      const [{ mountGameOptions }, data] = await Promise.all([
+        import('./owner-game-options.js'), api('providers', {action:'game-options'}),
+      ])
+      if (panel.isConnected) mountGameOptions(panel, summary, data, api)
     } else if (page === 'models') {
       await providers.settled()
       if (!panel.isConnected) return

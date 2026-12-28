@@ -60,6 +60,8 @@ def _messages(prompt):
 def remote(key, prompt, limit, preference=None, publish=None):
     if "|" in key:
         platform, model = key.split("|", 1)
+        if preference is None:
+            preference = connections.game_settings(platform, model, ceiling=None, game="starorbit")
         start = time.monotonic()
         token = connections.token_for(platform, "")
         packet = prompt if isinstance(prompt, dict) else {}
@@ -361,6 +363,8 @@ class Inference:
     def request_budget(self, key, prompt):
         opts = self.options(key)
         cap = opts["budget"]
+        if opts.get("game_budget"):
+            return cap
         if isinstance(prompt, dict) and prompt.get("dispatch"):
             # A short menu still needs room for a reasoning-only prefix.
             retry = prompt.get("truncated") and opts["mode"] == "auto"
@@ -492,10 +496,12 @@ class Inference:
 
     def options(self, key):
         opts = (
-            connections.settings(*key.split("|", 1))
+            connections.game_settings(*key.split("|", 1), ceiling=None, game="starorbit")
             if "|" in key
             else connections.options()
         )
+        if opts.get("game_budget"):
+            return opts
         opts = phase_options(opts, self.style, self.phase)
         if (
             self.compact_campaign

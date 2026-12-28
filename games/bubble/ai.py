@@ -105,7 +105,7 @@ def decide(state, seat, model, publish=None):
         platform, name = route_key(model).split("|", 1)
         usage = {}
         try:
-            opts = connections.game_settings(platform, name)
+            opts = connections.game_settings(platform, name, game="bubble")
             budget = opts["budget"]
             text, usage = connections.chat(
                 platform,

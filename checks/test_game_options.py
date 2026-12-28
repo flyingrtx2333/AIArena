@@ -1,0 +1,79 @@
+"""Per-game settings never change credentials, global preferences or other games."""
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from aiarena.http.models import providers
+from aiarena.models import connections as c
+from checks.test_mafia_dark import seats, table
+from checks.test_mafia_protocol import plain, reply
+from games.mafia import ai
+
+
+class GameOptions(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(c, "FILE", Path(root) / "providers.json"))
+        self.model = "deepseek/deepseek-v4.1-flash-1214"
+        self.route = "openrouter|" + self.model
+        self.enterContext(patch.object(c, "profiles", {
+            "openrouter": {"models": [self.model, "other"], "token": "not-for-the-ui"},
+            "lan-test": {"models": ["tiny"]},
+        }))
+        self.enterContext(patch.dict(c.PRESETS, {"lan-test": ("LAN", "")}))
+        self.request = SimpleNamespace(app=SimpleNamespace(model_lock=threading.Lock()), send=lambda data: data)
+
+    def save(self, game, route, values, before=None):
+        return providers(self.request, dict(action="set-game-options", game=game, route=route,
+                                            values=values, before=before or {}))
+
+    def test_independent_fields_reset_and_persistence(self):
+        defaults = {"budget": 8192, "mode": "auto", "effort": "medium"}
+        self.save("mafia", "*", defaults)
+        data = self.save("mafia", self.route, {"budget": 16384})
+        self.assertNotIn("not-for-the-ui", str(data))
+        self.assertFalse(c.FILE.exists())
+        c._read_game_options.cache_clear()
+        self.assertEqual(providers(self.request, {"action": "game-options"}), data)
+        opts = c.game_settings("openrouter", self.model, None, game="mafia")
+        self.assertEqual((opts["budget"], opts["effort"]), (16384, "medium"))
+        self.assertEqual(c.game_settings("openrouter", "other", None, game="mafia")["budget"], 8192)
+        self.assertEqual(c.game_settings("openrouter", self.model, None, game="junqi")["budget"], 4096)
+        self.assertEqual(c.game_settings("lan-test", "tiny", None, game="mafia")["budget"], 4096)
+        self.save("mafia", self.route, {}, {"budget": 16384})
+        self.assertEqual(c.game_settings("openrouter", self.model, None, game="mafia")["budget"], 8192)
+        self.assertEqual(self.save("mafia", "*", {}, defaults)["overrides"], {})
+        self.assertEqual(c.game_settings("openrouter", self.model, None, game="mafia"), c.options())
+
+    def test_short_turn_and_invalid_writes(self):
+        self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 256)
+        snapshot = self.save("bubble", "*", {"budget": 2048})
+        self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 2048)
+        for game, route, values in (
+            ("bubble", "*", {}), ("missing", "*", {}), ("mafia", "unknown", {}),
+            ("mafia", "*", {"budget": 4000}), ("mafia", "*", {"token": "bad"}),
+            ("junqi", "*", {"mode": "on"}), ("mafia", "lan-test|tiny", {"budget": 8192}),
+            ("junqi", "*", {"effort": "low"}), ("junqi", self.route, {"mode": "off"}),
+            ("junqi", self.route, {"effort": "unknown"}), ("junqi", "lan-test|tiny", {"effort": "low"}),
+        ):
+            with self.subTest(game=game, route=route, values=values), self.assertRaises(ValueError):
+                self.save(game, route, values)
+        self.assertEqual(providers(self.request, {"action": "game-options"}), snapshot)
+
+    def test_mafia_uses_same_budget_for_initial_action_and_retry(self):
+        self.save("mafia", self.route, {"budget": 16384})
+        st = table()
+        me = seats(st, "villager")[0]
+        wolf, ally = seats(st, "wolf")
+        st.update(phase="day_vote", pk=[wolf, ally])
+        with patch.object(c, "call", side_effect=[plain("", "length"), reply("vote", {"target": wolf})]) as send:
+            move, record = ai._call_model(st, me, self.route, "day_vote", {me: self.route})
+        self.assertEqual(move["target"], wolf)
+        self.assertEqual(record["limit"], 16384)
+        bodies = [call.args[2] for call in send.call_args_list]
+        self.assertEqual([body["max_tokens"] for body in bodies], [16384, 16384])
+        self.assertEqual([body["reasoning"]["effort"] for body in bodies], ["low", "none"])
+        self.assertEqual(c.settings("openrouter", self.model)["budget"], 4096)
