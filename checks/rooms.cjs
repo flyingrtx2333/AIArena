@@ -316,7 +316,8 @@ async function junqi(host, guest, browser, errors) {
     await p.waitForSelector('.cell.move')
     await p.waitForSelector('#orders', { state: 'hidden' })
     if (p === host) {
-      await p.selectOption('#note-to', 'B')
+      await p.fill('#note-text', '@')
+      await p.click('#note-people button[value="B"]')
       await p.fill('#note-text', '这你敢吃吗？')
       await shot(host, 'junqi-table')
     }

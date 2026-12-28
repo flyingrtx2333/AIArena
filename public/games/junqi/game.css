@@ -1253,12 +1253,31 @@ aside button:enabled:active {
   flex-wrap: wrap;
 }
 #table-note:not([hidden]) {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(66px, 32%) 1fr;
+  grid-template-columns: fit-content(35%) minmax(0, 1fr);
   gap: 6px;
   margin-top: 8px;
 }
-#table-note :is(select, input) {
+#table-note button {
+  min-height: 32px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+#note-people {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: repeat(5, 38px);
+  background: #152855;
+  padding: 7px;
+  border-radius: 12px;
+  border: 1px solid var(--rule);
+  box-shadow: 0 6px 22px #07143270;
+}
+#table-note input {
   min-width: 0;
   width: 100%;
   font: inherit;
@@ -1269,8 +1288,40 @@ aside button:enabled:active {
   border: 1px solid var(--rule);
   border-radius: 9px;
 }
-#table-note select {
+#table-note #note-people {
+  left: 0;
+  right: auto;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(190px, 100%);
+}
+#table-note #note-to, #note-people button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: start;
+  gap: 5px;
+  padding: 0 5px;
+  color: var(--secondary);
+}
+#table-note #note-to, #note-people button[aria-pressed=true] {
   color: var(--gold);
+  background: var(--hover);
+}
+#note-to::after { content: '▾'; font-size: 10px }
+#note-people button:is(:hover, :focus-visible) { background: #34578c }
+#note-to span:first-child, #note-people span:first-child {
+  flex: none;
+  border-radius: 50%;
+}
+#note-to[value]:not([value=""]) span:first-child, #note-people span:first-child {
+  width: 21px;
+  height: 21px;
+  display: grid;
+  place-items: center;
+}
+#note-to span:last-child, #note-people span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 #note-text::placeholder {

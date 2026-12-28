@@ -1,3 +1,4 @@
+import { createRecipientPicker } from './recipient.js'
 import { voice } from '../../shared/voice.js'
 import { confirmAction, confirmReset } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
@@ -246,6 +247,7 @@ const table = createTable({
     else if (moving && !next.paused) phases.turn(st, speed, myTurn())
   },
 })
+const recipient = createRecipientPicker(table)
 function tableNote(r) {
   const box = $('table-note')
   box.hidden = !(r.prompt?.legal && r.prompt.limit && myTurn() && !r.paused)
@@ -254,10 +256,9 @@ function tableNote(r) {
   box.dataset.ticket = r.prompt.ticket
   $('note-text').value = ''
   const nick = chatNames()
-  $('note-to').replaceChildren(
-    new Option(english ? 'Everyone' : '全桌', ''),
-    ...seats.filter(s => s !== me && st.players[s].alive).map(s => new Option('@' + nick[s], s)),
-  )
+  recipient.togglePeople(false)
+  recipient.populate(seats.filter(s => s !== me && st.players[s].alive), nick)
+  recipient.choose('')
   if (english) {
     $('note-text').placeholder = 'Public chat with move'
     $('note-text').setAttribute('aria-label', 'Public chat with move')
