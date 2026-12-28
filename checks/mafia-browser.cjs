@@ -550,14 +550,17 @@ async function run() {
     // A replay cursor is stable even if the server finished another live line.
     await checkCompactLog(p)
     await p.click('#btn-live')
-    await p.click('#btn-step')
+    await p.waitForSelector('#btn-live:disabled')
     // A normal floor now has one turn per speaker and no extra reply turn.
-    for (let step = 0; step < 10; step++) {
+    for (let step = 0; step < 11; step++) {
       await p.waitForFunction(() => document.querySelector('#core-phase').textContent === '放逐投票' ||
         !document.querySelector('#btn-step').disabled)
       if (await p.innerText('#core-phase') === '放逐投票') break
       assert.notEqual(await p.innerText('#core-phase'), '当面对质')
+      const mark = await p.innerText('#turn-label')
       await p.click('#btn-step')
+      await p.waitForFunction(old => document.querySelector('#turn-label').innerText !== old ||
+        document.querySelector('#core-phase').textContent === '放逐投票', mark)
     }
     await p.waitForFunction(() => document.querySelector('#core-phase').textContent === '放逐投票')
     await p.click('#btn-step')

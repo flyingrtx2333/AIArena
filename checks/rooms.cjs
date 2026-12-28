@@ -706,6 +706,9 @@ async function run() {
     assert.ok(await host.isDisabled('[data-more=villagers]'))
     assert.match(await host.innerText('.lineup-rule'), /标准暗牌/)
     await host.click('#lineup-apply')
+    // The old and new lineups share the same win rule. Wait for the room
+    // response to update the actual seat counts before inspecting the card.
+    await host.waitForSelector('#core-potions:text("3 村民")')
     await host.waitForSelector('#phase-pill:text("屠边")')
     await host.hover('#core-stats')
     await host.waitForSelector('#table-lineup:visible')

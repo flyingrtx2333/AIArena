@@ -732,6 +732,9 @@ async function checkDuel(page) {
     await page.waitForFunction(() => document.querySelector('#turn-label').textContent.startsWith('回合 0 /'))
     await page.click('#btn-live')
     await page.waitForFunction(() => document.querySelector('#btn-live').disabled)
+    // The history dialog snapshots the browser's last poll, which may still
+    // show the match as busy after stepTurns saw it settle on the server.
+    await page.waitForSelector('#state-label:text-is("已暂停")')
     await page.setViewportSize({ width: 1440, height: 900 })
 
     await page.click('#btn-matches')
