@@ -236,6 +236,14 @@ async function run() {
     ]) {
       await phone.setViewportSize({ width, height })
       await seek(phone, 10)
+      // Seeking the same turn does not guarantee a render at the new viewport.
+      // Wait for Three.js to resize the drawing buffer and project the labels.
+      await phone.waitForFunction(() => {
+        const canvas = document.querySelector('#duel')
+        const { clientWidth: w, clientHeight: h } = canvas
+        const scale = Math.min(1.75, devicePixelRatio, Math.sqrt(1900000 / (w * h)))
+        return w && h && Math.abs(canvas.width - w * scale) < 1 && Math.abs(canvas.height - h * scale) < 1
+      })
       const issues = await phone.evaluate(() => {
         const result = []
         if (document.documentElement.scrollWidth > innerWidth) result.push('body')
