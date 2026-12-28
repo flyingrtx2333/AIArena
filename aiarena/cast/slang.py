@@ -13,13 +13,15 @@ from typing import NamedTuple
 from aiarena.models.prompt_guard import normalized, suspicious
 
 FILE = Path(__file__).with_suffix(".json")
-_MOODS = {"win", "lose", "banter"}
+_REQUIRED = {"win", "lose", "banter"}
+_MOODS = _REQUIRED | {"team"}
 _DEFAULT = {
     "version": "fallback",
     "pools": {
         "win": ["还来不", "收下了", "细不细"],
         "lose": ["我的我的", "大意了", "放过我"],
-        "banter": ["你俩继续", "谁在演", "锅给谁"],
+        "banter": ["别叫", "幽默", "不是哥们"],
+        "team": ["谁在演", "锅给谁"],
     },
     "banned": [
         "yyds",
@@ -84,7 +86,7 @@ def _validate(data):
     pools, games = data.get("pools"), data.get("games", {})
     if (
         not isinstance(pools, dict)
-        or pools.keys() != _MOODS
+        or not _REQUIRED <= pools.keys() <= _MOODS
         or not isinstance(games, dict)
         or any(
             not re.fullmatch(r"[a-z][a-z0-9_-]*", game)
@@ -163,12 +165,14 @@ def _cooling(patterns, lines):
 def sample(mood, *, game="", exclude=(), seed=0, k=3):
     """Draw distinct cues without changing game RNG or relying on Python hash order."""
     data, banned, patterns = _current()
-    common = data["pools"].get(mood, ())
-    extra = data.get("games", {}).get(game, {}).get(mood, ())
+    # Team banter includes general jokes, never the reverse.
+    moods = ("banter", "team") if mood == "team" else (mood,)
+    pools = (data["pools"], data.get("games", {}).get(game, {}))
     recent = _lines(exclude)
     cooling = _cooling(patterns, recent)
     choices = {}
-    for word in (*common, *extra):
+    words = (word for pool in pools for key in moods for word in pool.get(key, ()))
+    for word in words:
         key = normalized(word)
         if any(w in key for w in banned) or any(key in line for line in recent):
             continue

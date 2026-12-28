@@ -343,7 +343,10 @@ def _mood(state, seat):
         return "win" if seat in state["winner"] else "lose"
     if not state["log"]:
         return "banter"
-    now = state["log"][0]
+    return _outcome_mood(state["log"][0], seat)
+
+
+def _outcome_mood(now, seat):
     actor, enemy = now["seat"], now["enemy"] or owner(now)
     if seat not in (actor, enemy):
         return "banter"
@@ -362,14 +365,37 @@ def _table_quips(state, lines):
     return [*prior, *(r["quip"] for r in lines if r.get("quip"))]
 
 
-def _cues(data, state, seat, prior):
+def _direct_mood(state, seat, sender, models):
+    if sender in g.team(seat):
+        return "team"
+    encounter = recall.recent_encounter(state, seat, sender, models)
+    for event in state["log"]:
+        if state["turn"] - event["turn"] > 12:
+            break
+        if encounter and event["turn"] < encounter["turn"]:
+            break
+        if {event["seat"], event["enemy"] or owner(event)} == {seat, sender}:
+            return _outcome_mood(event, seat)
+    if encounter and encounter.get("won") is not None:
+        return "win" if encounter["won"] else "lose"
+    return "banter"
+
+
+def _cues(data, state, seat, prior, *, direct_mood=None):
+    seed = f"{state['turn']}:{seat}:{len(prior)}"
+    recent = prior[-12:]
+    mixed = direct_mood in ("win", "lose")
     words = slang.sample(
-        _mood(state, seat),
+        direct_mood or _mood(state, seat),
         game="junqi",
-        exclude=prior[-12:],
-        seed=f"{state['turn']}:{seat}:{len(prior)}",
-        k=3,
+        exclude=recent,
+        seed=seed,
+        k=2 if mixed else 3,
     )
+    if mixed:
+        words += slang.sample(
+            "banter", game="junqi", exclude=recent + words, seed=seed, k=3 - len(words)
+        )
     if words:
         data["词风参考"] = words
 
@@ -586,7 +612,8 @@ def direct_context(state, seat, models, names, question, history):
     # A question attached to a move hasn't entered the journal yet.
     if question not in history and question.get("quip"):
         prior.append(question["quip"])
-    _cues(data, state, seat, prior)
+    mood = _direct_mood(state, seat, question["seat"], models)
+    _cues(data, state, seat, prior, direct_mood=mood)
     return data
 
 

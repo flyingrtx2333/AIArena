@@ -4,7 +4,7 @@ import { escHtml as esc } from './model-text.js'
 
 const text = (zh, en) => english ? en : zh
 const tabs = {pools:text('词风参考','Phrases'), banned:text('禁用词','Blocked'), cooldown_groups:text('冷却组','Cooldowns')}
-const moods = {win:text('占优','Winning'), lose:text('吃亏','Losing'), banter:text('起哄','Banter')}
+const moods = {win:text('占优','Winning'), lose:text('吃亏','Losing'), banter:text('起哄','Banter'), team:text('队友专属','Teammates only')}
 const remove = text('移除','Remove')
 const add = text('添加词条','Add phrase')
 

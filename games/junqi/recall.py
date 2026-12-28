@@ -239,6 +239,17 @@ def _board(data, view, seat, names, tactics):
         data["上次执行"] = execution
 
 
+def recent_encounter(state, seat, sender, models):
+    """Latest personal encounter with the same player, within three rounds."""
+    book = state.get("_books", {}).get(seat, {})
+    if book.get("owner") != models[seat]:
+        return None
+    for e in reversed(book.get("social", {}).get("encounters", ())):
+        if e["other"] == sender and 0 <= state["turn"] - e["turn"] <= 12:
+            return e if e["model"] == models[sender] else None
+    return None
+
+
 def direct(state, seat, models, names, question, history):
     sender = question["seat"]
     ally = sender in g.team(seat)
@@ -261,14 +272,9 @@ def direct(state, seat, models, names, question, history):
     if impression.get("model") == models[sender]:
         data["对他的旧印象，非事实"] = impression["note"]
     if not (intel or link or PIECE.search(topic) or FOLLOW.search(topic)):
-        for e in reversed(social.get("encounters", ())):
-            if (
-                e["other"] == sender
-                and e["model"] == models[sender]
-                and e["turn"] < state["turn"]
-            ):
-                data["此前交锋"] = [e["turn"], e["result"]]
-                break
+        e = recent_encounter(state, seat, sender, models)
+        if e and e["turn"] < state["turn"]:
+            data["此前交锋"] = [e["turn"], e["result"]]
         return data
 
     view = memory.project(state, seat, models[seat])

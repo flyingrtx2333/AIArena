@@ -20,8 +20,12 @@ class Vocabulary(unittest.TestCase):
         self.assertEqual(data, json.loads(slang.FILE.read_text(encoding="utf-8")))
         for mood in ("win", "lose", "banter"):
             self.assertEqual(len(set(slang.sample(mood))), 3)
-        self.assertIn("对家救一下", slang.sample("banter", game="junqi", k=100))
-        self.assertNotIn("对家救一下", slang.sample("banter", game="mafia", k=100))
+        rival = set(slang.sample("banter", game="junqi", k=100))
+        team = set(slang.sample("team", game="junqi", k=100))
+        self.assertTrue({"别叫", "幽默", "闹麻了", "不是哥们"} <= rival)
+        self.assertTrue(rival < team)
+        self.assertTrue({"锅给谁", "谁在演", "对家救一下"} <= team - rival)
+        self.assertNotIn("对家救一下", slang.sample("team", game="mafia", k=100))
         for line in ("我直接 YYDS", "栓q了", "绝绝子", "先记你一笔", "算我打脸"):
             self.assertTrue(slang.is_banned(line), line)
         self.assertTrue(slang.on_cooldown("点错了", ["手确实挺快"]))

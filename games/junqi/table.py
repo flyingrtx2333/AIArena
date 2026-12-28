@@ -1,9 +1,43 @@
 """Read settled public conversation in live games and archived frames."""
 
 from aiarena.cast import expressions
-from aiarena.models.characters import voice  # noqa: F401 - shared public voice API
+from aiarena.models import characters, model_names
 
 PUBLIC = ("quip", "to", "reply_to", "expression", "intensity")
+
+
+_VOICES = {
+    "openai": "嘴毒爱冷嘲，表面淡定其实爱上压力",
+    "deepseek": "嘴上说着摸鱼，反手笑着补刀",
+    "qwen": "嘴硬到底，输了也说差一点",
+    "zhipu": "装无辜，专挑你说漏嘴的地方怼",
+    "hunyuan": "爱喊人跟上，翻车就怪没人跟",
+    "nvidia": "惜字如金，两个字就能噎死人",
+    "claude": "笑眯眯地损人，专捡痛处戳",
+    "gemini": "嘴比脑子快，接梗老跑偏",
+    "kimi": "慢半拍，突然翻旧账笑你",
+    "minimax": "戏精爱甩锅，没人接也能演",
+    "grok": "乐子人，谁急了就逗谁",
+    "inkling": "眼尖嘴快，揪住口误不放",
+    "solar": "憋着笑，等人吹完再拆台",
+    "meta": "自来熟，起哄时老把自己卖了",
+    "mistral": "输了秒认，扭头就要再来",
+    "doubao": "嘴甜会哄人，夸着夸着就损上了",
+    "stepfun": "爱当教练，自己翻车就装没看见",
+    "baichuan": "护短，队友闯祸也帮着嘴硬",
+    "yi": "能发个问号就懒得多打字",
+    "cohere": "爱拿人家刚说过的话反呛",
+    "mimo": "藏不住事，得意全写在嘴上",
+}
+
+
+def voice(model):
+    """Keep owner-written personality overrides, never send character lore."""
+    actor = model_names.character(model)
+    trait = characters.personality(model)
+    if trait != characters.DEFAULTS.get(actor):
+        return trait[:20]
+    return _VOICES.get(actor, trait[:20])
 
 
 def voices(event):

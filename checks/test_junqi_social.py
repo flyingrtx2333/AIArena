@@ -147,9 +147,56 @@ class Reactions(unittest.TestCase):
         self.chat.return_value = reply(speech="点错了", expression="sweat")
         with patch.object(slang, "sample", wraps=slang.sample) as sample:
             scene, _ = social.perform(st, LINEUP, human=human)
-        self.assertEqual(sample.call_args.args, ("lose",))
-        self.assertEqual(sample.call_args.kwargs["exclude"], ["手滑了吗"])
+        self.assertEqual(
+            [(c.args[0], c.kwargs["k"]) for c in sample.call_args_list],
+            [("lose", 2), ("banter", 1)],
+        )
+        for call in sample.call_args_list:
+            self.assertIn("手滑了吗", call.kwargs["exclude"])
         self.assertNotIn("quip", scene["lines"][0])
+
+    def test_direct_cues_follow_the_pair_not_the_latest_table_move(self):
+        pools = {
+            m: set(slang.sample(m, game="junqi", k=100))
+            for m in ("win", "lose", "banter")
+        }
+        for defender, mood in (
+            ("B司令", "win"),
+            ("B排长", "lose"),
+            ("B旅长", "banter"),
+        ):
+            st, _ = g.step(scenario({1: defender}), {"A": (0, 1)})
+            st["turn"] = 2
+            st["log"].insert(0, dict(st["log"][0], turn=2, seat="D", enemy="C"))
+            question = {"seat": "A", "turn": 2, "to": "B", "quip": "还敢嘴？"}
+            data = social.direct_context(st, "B", LINEUP, g.NAMES, question, [])
+            words = data["词风参考"]
+            self.assertEqual(len(set(words)), 3)
+            self.assertTrue(set(words[:2]) <= pools[mood])
+            self.assertIn(words[2], pools["banter"])
+            self.assertEqual(social._direct_mood(st, "B", "D", LINEUP), "team")
+            st["turn"] = 14
+            self.assertEqual(social._direct_mood(st, "B", "A", LINEUP), "banter")
+
+    def test_direct_uses_personal_result_until_a_newer_exchange(self):
+        st = g.create(0)
+        event = {
+            "turn": 3,
+            "other": "A",
+            "model": LINEUP["A"],
+            "result": "对方送了",
+            "won": True,
+        }
+        st.update(
+            turn=5,
+            _books={"B": {"owner": LINEUP["B"], "social": {"encounters": [event]}}},
+        )
+        self.assertEqual(social._direct_mood(st, "B", "A", LINEUP), "win")
+        self.assertEqual(
+            social._direct_mood(st, "B", "A", dict(LINEUP, A="local")), "banter"
+        )
+        st["log"] = [{"turn": 5, "seat": "A", "enemy": "B", "outcome": "同归于尽"}]
+        self.assertEqual(social._direct_mood(st, "B", "A", LINEUP), "banter")
 
     def test_only_isolated_model_punctuation_is_converted(self):
         st = g.create(0)
