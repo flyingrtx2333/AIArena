@@ -58,7 +58,7 @@ export function createRoomTable({
     data,
     people,
     hostNickname
-  const social = roomSocial(request, () => data, notice)
+  const social = roomSocial(request, () => ({ ...data, seats: people }), notice)
   function seatRow(s) {
     const p = people[s]
     const label = wing(s)

@@ -93,7 +93,7 @@ body[data-room] #room-panel input { color:inherit; background:var(--hover); box-
   #room-panel .room-sizes button { padding:5px 0 }
 }
 
-.room-friends, .room-friends label, .room-members :is(header,section > div,div > div) { display:flex; align-items:center; gap:8px }
+.room-friends, .room-friends label { display:flex; align-items:center; gap:8px }
 .room-friends { flex:none; justify-content:space-between; margin:0 2px 7px; font-size:13px; color:var(--secondary) }
 .room-friends select { color:inherit; border:1px solid var(--rule); padding:4px 8px; border-radius:7px; background:var(--hover); font:inherit }
 .room-friends option { color:#212330; background:white }
@@ -107,12 +107,61 @@ body[data-room] #room-panel input { color:inherit; background:var(--hover); box-
 [data-status=online] { color:#69cb9e }
 [data-status=away] { color:#dba554 }
 [data-status=offline] { color:#9299ad }
-.room-members { color:#eeeef5; background:#13151e; border:1px solid #ffffff29; padding:18px; margin:auto; width:min(94vw,380px); max-height:85dvh; border-radius:16px; box-sizing:border-box; font:14px/1.4 system-ui }
-.room-members::backdrop { background:#02030bb8 }
-.room-members :is(header,section > div,div > div) { min-height:44px; border-bottom:1px solid #ffffff1a }
-.room-members :is(b,strong) { margin-right:auto; overflow-wrap:anywhere }
-.room-members > div { margin-top:12px; color:#e5c68b }
-.room-members button { padding:6px 9px; border-radius:6px; background:#ffffff0c; color:inherit }
+/* The five games style their own page headers and dialog controls. */
+dialog.room-members {
+  --gutter:clamp(14px,4vw,20px); --divider:1px solid #c0d4ff21; --quiet:#abbad7;
+  margin:auto; padding:0; box-sizing:border-box; width:min(92vw,390px); max-width:none;
+  max-height:88dvh; overflow:hidden; border:1px solid #bbd1ff38; border-radius:18px;
+  background:#151d32; color:#f5f8ff; box-shadow:0 20px 64px #03071a70;
+  text-align:left; font:14px/1.4 var(--font,system-ui);
+}
+.room-members[open] { display:flex; flex-direction:column }
+.room-members::backdrop { background:#040a1b9c; backdrop-filter:blur(5px) }
+dialog.room-members > header {
+  all:unset; display:flex; align-items:center; gap:9px; flex:none;
+  padding:12px var(--gutter); background:#1b2640; border-bottom:var(--divider);
+}
+.room-members svg { flex:none; width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.room-members > header > svg { color:#a8caff; width:20px; height:20px }
+.room-members header strong { font-size:17px; font-weight:700 }
+.room-members header span { color:var(--quiet); font-size:13px; font-variant-numeric:tabular-nums }
+.room-members button {
+  appearance:none; display:inline-flex; align-items:center; justify-content:center; flex:none;
+  margin:0; padding:0 10px; min-height:34px; border:0; border-radius:9px;
+  background:#c4d5ff12; color:#dce6fb; font:600 13px/1.3 var(--font,system-ui); cursor:pointer;
+}
+.room-members header button { margin-left:auto; width:34px; padding:0 }
+.room-members button[data-decision=allow] { color:#18213a; background:#ffe199 }
+.room-members button[data-decision=remove] { color:#ffb6b6 }
+.room-members button:hover { background:#c4d5ff26 }
+.room-members button[data-decision=allow]:hover { background:#ffedbd }
+.room-members button:focus-visible { outline:2px solid #94c6ff; outline-offset:2px }
+.members-scroll { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin }
+.members-list, .members-audience { padding:0 var(--gutter) }
+.member-row, .members-viewers, .members-audience > div { display:flex; align-items:center; gap:8px }
+.member-row { gap:12px; padding:14px 0 }
+.member-row + .member-row, .members-audience > div { border-top:var(--divider) }
+.member-row i { flex:none; width:40px; height:40px; border-radius:50%; background-color:#283859; box-shadow:inset 0 0 0 1px #ffffff36 }
+.member-id, .members-audience b { min-width:0; flex:1; overflow-wrap:anywhere }
+.member-id > div { display:flex; align-items:center; gap:7px }
+.member-id b { font-size:15px; font-weight:650 }
+.member-id > div span { flex:none; color:#ffda87; background:#ffca591c; padding:2px 6px; border-radius:5px; font:600 12px/1.35 var(--font,system-ui) }
+.member-id small { display:block; margin-top:3px; font-size:12px; color:var(--quiet) }
+.member-row [data-status] { display:flex; align-items:center; gap:6px; flex:none; font-size:13px }
+.member-row [data-status]:not([data-status=""])::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor }
+.members-viewers { padding:12px var(--gutter); background:#0b12244f; border-top:var(--divider); color:var(--quiet); font-size:13px }
+.members-viewers span { margin-left:auto; color:#e1e9f9; font-size:14px; font-weight:600 }
+.members-audience > div { padding:10px 0 }
+.members-audience span { color:var(--quiet); font-size:13px }
+@media(pointer:coarse) {
+  .room-members button { min-height:40px }
+  .room-members header button { width:40px }
+}
+@media(max-width:370px) {
+  .room-members:lang(en) > header > svg { display:none }
+  .room-members header strong { font-size:15px }
+  .member-row { gap:8px }
+}
 @media(max-width:420px) {
   #room-panel .room-top { gap:7px }
   #room-panel .room-top h2 { font-size:15px }
