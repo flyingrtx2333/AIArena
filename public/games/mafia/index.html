@@ -177,11 +177,6 @@
       <div class="ar-modal-body" id="matches-body"></div>
     </div>
   </div>
-  <dialog id="room-traces" aria-label="AI 用量与请求">
-    <div class="report-head"><strong>AI 用量与请求</strong><small>站长可见 · 含暗牌信息</small>
-      <button class="ar-modal-close" aria-label="关闭" autofocus>×</button></div>
-    <section class="trace-pane"></section>
-  </dialog>
   <dialog id="report" aria-labelledby="report-result">
     <div class="report-head">
       <div><small id="report-match"></small><h2 id="report-result"></h2><p id="report-reason"></p></div>
@@ -191,12 +186,11 @@
       <button data-report-tab="roles" data-icon="people">身份揭晓</button>
       <button data-report-tab="timeline" data-icon="history">关键回合</button>
       <button data-report-tab="minds" data-icon="book" hidden>心理档案</button>
-      <button data-report-tab="traces" data-icon="models" hidden>API 调用</button>
+      <button data-report-usage data-icon="chart" hidden>AI 用量</button>
     </div>
     <div class="report-content">
       <section id="report-roles" aria-label="身份揭晓"></section>
       <section id="report-minds" aria-label="心理档案"></section>
-      <section id="report-traces" class="trace-pane" aria-label="API 调用"></section>
       <section id="report-timeline" aria-label="关键回合"></section>
     </div>
     <div class="report-foot">

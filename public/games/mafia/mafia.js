@@ -19,6 +19,7 @@ import { sequence, playback, openingNight, roomSequence } from './actions.js'
 import { tableVotes } from './relations.js'
 import { timeline, replaySteps, discussion, syncDeadline } from './timeline.js'
 import { ritual } from './ritual.js'
+import { createTraceUsage } from './traces.js'
 import { createReport } from './report.js'
 import { modelSeats, setup, winReason, winRules } from './lobby.js'
 
@@ -32,6 +33,7 @@ for (const id of ['btn-play','btn-step','btn-prev']) {
   }
 }
 const usage = createUsageModal({ game:'mafia', seatColors:colors })
+const traces = createTraceUsage(usage,flash)
 const picker = createModelPicker()
 const provider = createProvidersModal({
   limitNote:'自动模式下旁听优先直答，手动推理设置优先。故障时保留行动并自动重试，授权的备用模型仅代答当前行动。',
@@ -95,6 +97,7 @@ function view() {
     playing:scene ? !scene.clock.paused : !!replayTimer || (follow && data.running) }
 }
 const report = createReport({
+  traces,
   replay:() => safely(togglePlay),
   returnToEnd:done => safely(async () => {
     await seek(match().latest,true)
@@ -178,7 +181,8 @@ function render(mode) {
   const playing = scene ? !scene.clock.paused : replay ? !!replayTimer : data.running
   $('match-id').textContent = m.roomSeats ? '真人局 ' + Math.abs(m.id) : '#' + m.id
   $('btn-godview').hidden = !!m.roomSeats && !m.result
-  $('btn-usage').hidden = $('fee').hidden = !!m.roomSeats
+  traces.toolbar(m,$('btn-usage'))
+  $('fee').hidden = !!m.roomSeats
   $('btn-new').disabled = sending || data.busy || data.running
   $('btn-new').title = data.busy || data.running ? '请先暂停对局' : '新建对局'
   $('btn-providers').disabled = data.running || data.busy
@@ -229,7 +233,7 @@ function render(mode) {
   $('err-bar').hidden = !warn
   const ctx = usageContext()
   $('fee').textContent = !god && !state.result ? '用量已隐藏' : costLabel(estimate(ctx.calls))
-  if (!m.roomSeats) usage.update(ctx)
+  if (!m.roomSeats && !traces.active) usage.update(ctx)
   const live = follow && data.running
   renderStage(scene ? playing : !!replayTimer || live,currentSpeed(),mode)
 }
@@ -627,7 +631,7 @@ $('btn-providers').onclick = manage
 const room = joinCouncil({
   picker, notice:flash, manage:()=>safely(async()=>provider.open((await request('status')).profiles)),
   exit:refresh,
-  show:showRoom,
+  show:showRoom, traces:traces.room,
 })
 $('btn-rooms').onclick = room.open
 $('btn-matches').onclick = () => safely(async () => {
@@ -639,6 +643,7 @@ $('btn-matches').onclick = () => safely(async () => {
 })
 $('fee').onclick = $('btn-usage').onclick = () => {
   if (!state) return
+  if (match().roomSeats) return traces.open('id='+match().id,match().names)
   if (!god && !state.result) return flash('迷雾视角下隐藏用量，终局后揭晓')
   usage.open(usageContext())
 }

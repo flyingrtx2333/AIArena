@@ -124,27 +124,46 @@ async function checkRoom(p, origin) {
   const traces = origin+'/api/games/mafia/traces?room='+room.id+'&match=test-match'
   const call = {seq:22,day:1,turn:2,seat:'B',phase:'day_speech',provider:'openai',model:'gpt-5',
     started:1700000000,seconds:2,attempt:1,send:1,usage:{input:1300,output:47,cached:120}}
+  const fetched = []
   await p.route(traces+'*',route=>{
     const seq = new URL(route.request().url()).searchParams.get('seq')
+    if (seq) fetched.push(seq)
     return route.fulfill({json:seq ? {
       request:{messages:[{role:'system',content:'原始规则'},{role:'user',content:'发言记录 '+seq}]},
       response:{choices:[{message:{tool_calls:[{function:{name:'speak',arguments:'{"speech":"再说一次"}'}}]}}]},
-    } : {calls:[call,{...call,seq:23,attempt:2}]}})
+    } : {calls:[{...call,seconds:28,error:'TimeoutError',usage:{}},
+      {...call,seq:23,attempt:2},{...call,seq:24,seat:'C',provider:'flyingrtx',phase:'night',
+      model:'workbuddy_4080:mimo-v2.6-pro',error:'HTTP 503',seconds:.1,usage:{}}]}})
   })
   await p.click('#room-usage')
-  const audit = p.locator('#room-traces')
-  await audit.getByText('发言记录 22').waitFor()
-  assert.match(await audit.locator('.trace-total').innerText(),/输入 2,600.*输出 94.*缓存命中 240/)
-  await audit.locator('.trace-list button').last().click()
-  await audit.getByText('发言记录 23').waitFor()
-  await audit.getByText('返回结果').click()
-  assert.match(await audit.locator('.trace-body').innerText(),/工具调用 · speak.*?\n[^]*再说一次/)
-  await audit.locator('select').first().selectOption('B')
-  await audit.getByText('刷新').click()
-  await audit.getByText('发言记录 22').waitFor()
-  assert.equal(await audit.locator('select').first().inputValue(),'B')
+  const audit = p.locator('#shared-usage-modal')
+  await audit.locator('.um-diagnostics').waitFor()
+  assert.deepEqual(fetched,[])
+  assert.match(await audit.locator('.um-item').first().innerText(),/失败累计 28.00s/)
+  assert.match(await audit.locator('.um-item').first().innerText(),/最长 28.0s/)
+  await audit.locator('[data-um=tab-errors]').click()
+  assert.equal(await audit.locator('.um-item').count(),2)
+  assert.match(await audit.locator('.um-item').first().innerText(),/HTTP 503/)
+  await audit.locator('[data-um=slowest]').click()
+  assert.match(await audit.locator('.um-item').first().innerText(),/响应超时/)
+  assert.ok(await audit.locator('.um-time').first().isVisible())
+  assert.ok(await audit.locator('.ar-modal-body').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  await audit.locator('[data-um=seat]').selectOption('B')
+  await audit.locator('[data-um=phase]').selectOption('发言')
+  assert.equal(await audit.locator('.um-item').count(),1)
+  await audit.locator('.um-item').click()
+  await audit.locator('.um-exchange pre').filter({hasText:'发言记录 22'}).waitFor()
+  assert.deepEqual(fetched,['22'])
+  await audit.locator('[data-um=tab-calls]').click()
+  await audit.locator('.um-item').filter({hasText:'重试成功'}).click()
+  await audit.locator('.um-exchange pre').filter({hasText:'发言记录 23'}).waitFor()
+  await audit.getByText('完整响应',{exact:true}).click()
+  assert.match(await audit.locator('.um-exchange pre').innerText(),/再说一次/)
+  await audit.locator('[data-um=refresh]').click()
+  await audit.locator('.um-exchange').waitFor({state:'detached'})
+  assert.equal(await audit.locator('[data-um=seat]').inputValue(),'B')
   await audit.locator('.ar-modal-close').click()
-  await audit.locator('.trace-body').waitFor({state:'detached'})
+  await audit.locator('.um-diagnostics').waitFor({state:'detached'})
   const last_votes = {A:'C',B:'C',C:'B',D:'C',E:'C',F:'abstain'}
   const log = Object.entries(last_votes).map(([seat,to])=>({
     day:1,turn:3,phase:'day_vote',type:'vote',seat,target:to==='abstain'?'':to,
@@ -789,6 +808,12 @@ async function run() {
     assert.ok(changed.includes('短句 <em>'+names[7]+'</em>'))
     assert.ok(!changed.includes('短句 <em>'+names[2]+'</em>'))
     assert.ok(await p.locator('#report-minds').evaluate(el=>el.scrollWidth <= el.clientWidth+1))
+    // This final frame is synthetic, so its traces aren't in the finished match store.
+    await p.route(api+'traces?id='+mid, route=>route.fulfill({json:{calls:[]}}))
+    await p.click('#report [data-report-usage]')
+    await p.waitForSelector('#shared-usage-modal:not([hidden]) [data-um=refresh]')
+    assert.equal(await p.locator('#report[open]').count(),0)
+    await p.keyboard.press('Escape')
     await checkRoom(p, origin)
     assert.deepEqual(errors,[])
     console.log('MAFIA BROWSER PASS')

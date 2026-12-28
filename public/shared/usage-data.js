@@ -42,13 +42,18 @@ function timeline(entries) {
 export function currentUsage(calls) {
   const rows = calls.map(r => ({
     seat:r.seat || '?', model:r.model || 'local', turn:r.turn, seq:r.seq, phase:r.phase,
+    day:r.day, created:r.created, attempt:r.attempt, send:r.send, retry:r.attempt>1 || r.send>1,
     cost:charge(r).cost, count:1, failed:r.failed ? 1 : 0, error:r.failed, seconds:r.seconds,
     input:r.input_tokens ?? 0, output:r.output_tokens ?? 0, cached:r.cached_tokens ?? 0,
     cacheReported:Number.isInteger(r.cached_tokens), reasoning:r.reasoning_tokens ?? 0,
     missing:r.model !== 'local' && (r.input_tokens == null || r.output_tokens == null) ? 1 : 0,
   }))
   const models = groups(rows,r => r.seat + '|' + r.model)
-    .map(group => ({ ...sum(group), seat:group[0].seat, model:group[0].model }))
+    .map(group => ({
+      ...sum(group), seat:group[0].seat, model:group[0].model,
+      failedSeconds:group.reduce((n,r)=>r.failed ? n + (Number(r.seconds) || 0) : n,0),
+      longest:group.reduce((n,r)=>Math.max(n,Number(r.seconds) || 0),0),
+    }))
     .sort((a,b) => tokens(b) - tokens(a) || a.seat.localeCompare(b.seat))
   const turns = groups(rows,r => r.turn).map(g => ({ ...sum(g), turn:g[0].turn })).sort((a,b) => a.turn-b.turn)
   return { total:sum(models), models, calls:rows.reverse(), columns:timeline(turns) }

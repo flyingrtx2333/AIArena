@@ -2,7 +2,6 @@ import { portraitSlots } from './cast.js'
 import { routeKey } from '../../shared/model-names.js'
 import { archivedDiscussion } from './room-play.js'
 import { notebooks } from './notebooks.js'
-import { traceBrowser } from './traces.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { portraitFor } from '/shared/portraits.js'
 import { avatarStyle } from '/shared/avatars.js'
@@ -145,7 +144,7 @@ function timeline({ state, match, people, recorded }, rounds) {
   }).join('')
 }
 
-export function createReport({ replay, watch, returnToEnd }) {
+export function createReport({ replay, watch, returnToEnd, traces }) {
   const panel = byId('report'), open = byId('report-open')
   const tabs = panel.querySelectorAll('[data-report-tab]')
   const rolesPane = byId('report-roles'), timelinePane = byId('report-timeline')
@@ -155,12 +154,11 @@ export function createReport({ replay, watch, returnToEnd }) {
   const syncTabs = () => {
     for (const button of tabs) button.disabled = !mobile.matches && !panel.matches('.has-minds,.has-traces')
   }
-  const traces = traceBrowser(panel,syncTabs)
+  const prepareUsage = traces.report(panel,syncTabs)
   mobile.addEventListener('change',syncTabs)
   syncTabs()
   function choose(tab) {
     panel.dataset.tab = tab
-    if (tab === 'traces') traces.open()
     for (const button of tabs) button.setAttribute('aria-pressed',String(button.dataset.reportTab === tab))
   }
   function show() {
@@ -182,7 +180,7 @@ export function createReport({ replay, watch, returnToEnd }) {
     byId('report-stats').textContent = guesses.size ? '猜中狼人 ' + hits + ' / ' + wolves
       : rounds.filter(r => r.votes.size).length + ' 轮投票 · ' + state.seats.filter(s => !state.players[s].alive).length + ' 人出局'
     const faces = reportFaces(view)
-    traces.prepare(view,faces)
+    prepareUsage(view)
     const available = notebooks(mindsPane,state,match.names,faces)
     panel.classList.toggle('has-minds',available)
     panel.querySelector('[data-report-tab=minds]').hidden = !available

@@ -192,7 +192,7 @@ function distribution(order, mode) {
     ${order.length ? `<div class="um-split">
       <div class="um-wheel">
         <svg viewBox="0 0 120 120" fill="none" stroke-width="14" aria-hidden="true">${segments}</svg>
-        <div><b>${percent(order[0].fraction)}</b><span>${escHtml(order[0].name)}</span></div>
+        <div><b>${percent(order[0].fraction)}</b><span>${escHtml(order[0].wheelName || order[0].name)}</span></div>
       </div>
       <ul>${keys}</ul>
     </div>` : '<div class="um-empty">暂无占比数据</div>'}</div>`
@@ -204,7 +204,7 @@ function bindWheel(root,order) {
   const select = index => {
     const row = order[index ?? 0]
     wheel.querySelector('b').textContent = percent(row.fraction)
-    wheel.querySelector('span').textContent = row.name
+    wheel.querySelector('span').textContent = row.wheelName || row.name
     for (const n of root.querySelectorAll('[data-slice],[data-part]')) {
       n.classList.toggle('um-dim',index != null && (n.dataset.slice ?? n.dataset.part) !== index)
     }
@@ -215,9 +215,9 @@ function bindWheel(root,order) {
   }
 }
 
-function table(rows,{ history, calls, active, failure, unit, expanded }) {
+function table(rows,{ history, calls, active, failure, unit, expanded, diagnostics }) {
   const max = rows.reduce((n,r) => Math.max(n,tokens(r)),1)
-  return `<table class="um-table">
+  return `<table class="um-table${diagnostics ? ' um-diagnostics' : ''}">
     <thead><tr>
       <th>${history ? '对局' : calls ? unit + ' / 模型' : '模型'}</th>
       <th>费用</th><th class="um-usage">总 Token</th>
@@ -234,9 +234,14 @@ function table(rows,{ history, calls, active, failure, unit, expanded }) {
           <span class="um-identity-text">
             <span class="um-identity-main"><strong>${escHtml(r.name)}</strong><span class="um-model-name${!calls && r.name === r.seat ? ' um-model-id' : ''}">${escHtml(shortModelName(r.full))}</span></span>
             ${r.provider ? `<small class="um-provider">${escHtml(r.provider)}</small>` : ''}
+            ${diagnostics && calls ? `<small>#${escHtml(r.seq)} · 第 ${escHtml(r.day)} 天 · ${escHtml(r.phase)}${r.retry ? ' · 重试' : ''}</small>` : ''}
           </span>`
-      const status = calls ? (r.failed ? `<em>${r.retry ? '重试失败' : failure}</em>` : r.retry ? '重试成功' : '成功')
+      let status = calls ? (r.failed ? `<em>${r.retry ? '重试失败' : failure}</em>` : r.retry ? '重试成功' : '成功')
         : fmtNum(r.count) + (r.failed ? ` <em title="${failure} ${r.failed} 次">(${r.failed} 异常)</em>` : '')
+      if (diagnostics && r.failed) {
+        status = calls ? `<em>${escHtml(r.error)}</em>`
+          : `${fmtNum(r.count)} 次 · <em>${r.failed} 失败</em><small>失败累计 ${r.failedSeconds.toFixed(2)}s</small>`
+      }
       const note = r.cost && [costNote(r.cost), billingNote(r.cost)].filter(Boolean).join(' · ')
       const title = [r.cost?.USD ? money(r.cost.USD,'$',6) : '',note].filter(Boolean).join(' · ')
       return `<tr class="um-item" data-row="${i}">
@@ -249,8 +254,10 @@ function table(rows,{ history, calls, active, failure, unit, expanded }) {
         <td class="um-extra">${!r.input && r.missing ? '—' : fmtNum(r.input)}</td>
         <td class="um-extra">${!r.output && r.missing ? '—' : fmtNum(r.output)}</td>
         <td class="um-cache">${r.cacheReported ? fmtNum(r.cached) : '—'}${r.cached ? ` <small>${hitRate(r)}</small>` : ''}</td>
-        <td>${status}</td><td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}</td></tr>
+        <td>${status}</td><td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}
+          ${diagnostics && !calls ? `<small>最长 ${fmtSec(r.longest)}</small>` : ''}</td></tr>
         ${details ? `<tr><td class="um-expanded" colspan="8">
+          ${diagnostics ? `#${escHtml(r.seq)} · ${new Date(r.created*1000).toLocaleTimeString('zh-CN')} · 第 ${escHtml(r.attempt)} 次尝试 · 第 ${escHtml(r.send)} 次发送 · ` : ''}
           ${history ? '#' + r.turn + ' · ' + r.latest + ' ' + unit : (r.phase ? escHtml(r.phase) + ' · ' : '') + escHtml(r.model)}
           · 输入 ${r.missing && !r.input ? '—' : fmtNum(r.input)} · 输出 ${r.missing && !r.output ? '—' : fmtNum(r.output)} · 思考 ${fmtNum(r.reasoning)}
           · 缓存 ${r.cacheReported ? fmtNum(r.cached) : '未报告'} · ${fmtSec(r.seconds)}
@@ -315,10 +322,15 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   const failure = ['tank','tetris','mafia'].includes(game) ? '失败' : '失败 / 降级'
   let ctx = { match:null, matches:[], calls:[], models:{} }
   let scope = 'current', tab = 'models', metric, filter, expanded
+  let seat = '', phase = '', slowest = false
   let prices = false, details = false, limit = 40
   let lastView, costs, revision = 0, opener, exchange
   const query = selector => root.querySelector(selector)
   function selectTab(key,selection = null) {
+    if (key === 'models' || selection) {
+      seat = phase = ''
+      slowest = false
+    }
     tab = key
     filter = selection
     expanded = null
@@ -329,12 +341,17 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     exchange?.abort()
     query('.um-exchange')?.remove()
     revision++
+    if (ctx.onClose) {
+      ctx.onClose()
+      ctx = {match:null,matches:[],models:{},calls:[]}
+      root.replaceChildren()
+    }
     opener?.focus({preventScroll:true})
   }
 
   function draw(resetScroll = false) {
     exchange?.abort()
-    const { match, matches, models, calls } = ctx
+    const { match, matches, models, calls, diagnostics } = ctx
     const all = scope === 'all'
     const body = query('.ar-modal-body')
     const scroll = !resetScroll && body?.scrollTop
@@ -354,6 +371,12 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       r.color = seatColors[r.seat] || palette[i % palette.length]
     }
     data.models.forEach(identify)
+    if (diagnostics) {
+      for (const r of data.models) {
+        const brand = BRAND_META[matchModelBrand(r.full)]?.label || shortModelName(r.full)
+        if (brand && brand !== r.name) r.wheelName = r.legend = r.name+' · '+brand
+      }
+    }
     const mode = metric || (yuan(total.cost) ? 'cost' : tokens(total) ? 'tokens' : 'count')
     const order = shares(data.models,mode)
     if (all) {
@@ -377,9 +400,22 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       }
     }
     let rows = showCalls ? data.calls : data.models
+    if (diagnostics && !showCalls) rows.sort((a,b)=>b.failedSeconds-a.failedSeconds || b.longest-a.longest)
     if (tab === 'errors') rows = rows.filter(r => r.failed)
     if (filter?.ids) rows = rows.filter(r => filter.ids.includes(r.turn))
     if (filter?.model) rows = rows.filter(r => r.seat === filter.seat && r.model === filter.model)
+    let controls = ''
+    if (diagnostics && showCalls) {
+      if (seat) rows = rows.filter(r=>r.seat === seat)
+      if (phase) rows = rows.filter(r=>r.phase === phase)
+      if (slowest) rows.sort((a,b)=>b.seconds-a.seconds)
+      const options = (key,value,label) => [...new Set(calls.map(c=>c[key]))].map(k =>
+        `<option value="${escHtml(k)}" ${k===value?'selected':''}>${escHtml(label(k))}</option>`).join('')
+      controls = `<div class="um-filters">
+        ${filter?.model ? '' : `<select data-um="seat" aria-label="按玩家筛选"><option value="">全部玩家</option>${options('seat',seat,s=>match.names[s] || s)}</select>`}
+        <select data-um="phase" aria-label="按阶段筛选"><option value="">全部阶段</option>${options('phase',phase,p=>p)}</select>
+        <button data-um="slowest" aria-pressed="${slowest}">最慢优先</button><small>${rows.length} 次</small></div>`
+    }
     const visible = rows.slice(0,limit)
     if (showCalls) visible.forEach(identify)
 
@@ -417,7 +453,8 @@ export function createUsageModal({game,seatColors = {}} = {}) {
             </div>
             ${details ? breakdown(total) + (warnings.length ? `<div class="um-warning">${escHtml(warnings.join(' · '))}</div>` : '') : ''}
             ${filter ? `<button data-um="clear">${escHtml(filter.label)} · ${rows.length} ${all ? '局' : '次调用'} ${icon('close')}</button>` : ''}
-            ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure,unit,expanded })
+            ${controls}
+            ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure,unit,expanded,diagnostics })
               : `<div class="um-empty">${tab === 'errors' ? '暂无异常' : '暂无调用记录'}</div>`}
             ${rows.length > limit ? `<button data-um="more">加载更多 · ${limit} / ${fmtNum(rows.length)} ${icon('down')}</button>` : ''}
           `}
@@ -454,6 +491,13 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       render(true)
     })
     if (prices) return
+    if (controls) {
+      const apply = () => { expanded = null; limit = 40; draw() }
+      const player = query('[data-um=seat]')
+      if (player) player.onchange = () => { seat = player.value; apply() }
+      query('[data-um=phase]').onchange = e => { phase = e.target.value; apply() }
+      query('[data-um=slowest]').onclick = () => { slowest = !slowest; apply() }
+    }
     const cell = query('.um-expanded')
     if (cell && showCalls && ctx.loadDetail) {
       exchange = new AbortController()

@@ -8,7 +8,6 @@ import { finished, privateControls } from './room-play.js'
 import { customAvatarUrl } from '/shared/avatars.js'
 import { playerName, portrait, logo } from '/shared/room-players.js'
 import { defaultLineup, lineup, specialNames, winRules } from './lobby.js'
-import { roomTraces } from './traces.js'
 import { icon } from './icons.js'
 const $ = (id) => document.getElementById(id)
 
@@ -402,8 +401,7 @@ function matchPanel(r, room) {
 
 // Only the server's projection is passed into the same stage used by spectators.
 // Lobby chairs have no assigned roles yet.
-export function joinCouncil({ show, ...options }) {
-  const traces = roomTraces()
+export function joinCouncil({ show, traces, ...options }) {
   const room = mountRoom({
     ...options,
     game: 'mafia',
