@@ -3,7 +3,7 @@
 import hashlib
 from urllib.parse import parse_qs
 
-from aiarena.cast import voice
+from aiarena.cast import slang, voice
 from aiarena.models import catalog, characters, connections, router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.registry import REGISTRY
@@ -34,6 +34,15 @@ def usage(request, role, url):
 
 def providers(request, body):
     action = body["action"]
+    if action in ("slang", "set-slang"):
+        with request.app.model_lock:
+            snapshot = slang.editor()
+            if action == "set-slang":
+                if snapshot["revision"] != body.get("revision"):
+                    raise ValueError("词库已在别处更新，请重新载入后再编辑")
+                slang.save(body.get("data"))
+                snapshot = slang.editor()
+        return request.send(snapshot)
     if action == "characters":
         return request.send({"overrides": characters.overrides(), "limits": characters.LIMITS,
                              "standins": catalog.standins()})

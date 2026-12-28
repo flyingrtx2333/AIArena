@@ -47,7 +47,9 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
             guesses
         ):
             return ""
-    elif line not in ("？", "？？", "？？？", "……") and not re.search(r"[一-鿿]", line):
+    elif line not in ("！", "？", "？？", "？？？", "……") and not re.search(
+        r"[一-鿿]", line
+    ):
         return ""
     line = speak(line)
     if (

@@ -137,7 +137,7 @@ def _answer(st, models, target, question):
         st,
         target,
         ("39", "40"),
-        [r["quip"] for r in recent[-8:] if r.get("quip")],
+        [r["quip"] for r in recent if r.get("quip")][-12:],
     )
     if text or line:
         line.update(seat=target, to=sender, quote=key(question), quip=text)

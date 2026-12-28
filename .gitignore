@@ -8,6 +8,7 @@
 !/aiarena/*.py
 !/aiarena/*/
 !/aiarena/*/*.py
+!/aiarena/cast/slang.json
 !/games/starorbit/
 !/games/starorbit/*.py
 !/games/starorbit/*/
