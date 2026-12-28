@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 152" fill="none">
+  <defs>
+    <radialGradient id="sky" cx="0.8" cy="0.5" r="0.56">
+      <stop stop-color="#364b82"/><stop offset="1" stop-color="#141925" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop offset=".8" stop-color="#689aff"/><stop offset="1" stop-color="#497cee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="planet" cx=".55" cy=".6" r=".61">
+      <stop offset=".58" stop-color="#10141f"/><stop offset=".85" stop-color="#1e2c51"/>
+      <stop offset=".97" stop-color="#4566a6"/><stop offset="1" stop-color="#a7f3ff"/>
+    </radialGradient>
+    <linearGradient id="orbit">
+      <stop stop-color="#b3ebff" stop-opacity="0"/><stop offset=".6" stop-color="#b3ebff"/>
+      <stop offset="1" stop-color="#b598fb"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h480v152H0z"/>
+  <circle cx="471" cy="163" r="126" fill="url(#glow)" opacity=".7"/>
+  <circle cx="471" cy="163" r="105" fill="url(#planet)" stroke="#9bd2ff" stroke-opacity=".7"/>
+  <g stroke="url(#orbit)">
+    <path d="M218 141Q361 146 514 52" opacity=".65"/>
+    <path d="M241 150Q361 154 510 59" opacity=".25"/>
+    <path d="M228 -5Q481 51 491 140" opacity=".35"/>
+  </g>
+  <g fill="#b4ecff">
+    <circle cx="396" cy="109" r="2.4"/><circle cx="323" cy="22" r="1.65"/>
+    <circle cx="283" cy="69" r="1"/><circle cx="417" cy="34" r="1"/>
+    <circle cx="308" cy="107" r=".9"/><circle cx="452" cy="130" r=".8"/>
+    <circle cx="382" cy="20" r=".8"/><circle cx="390" cy="50" r=".8"/>
+    <circle cx="351" cy="87" r=".9"/><circle cx="192" cy="22" r=".9"/>
+    <circle cx="78" cy="15" r=".8"/><circle cx="109" cy="126" r=".8"/>
+    <path d="M350 47q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8M252 28q.5 4 4 4-3.5.5-4 4-.5-3.5-4-4 3.5 0 4-4"/>
+  </g>
+</svg>

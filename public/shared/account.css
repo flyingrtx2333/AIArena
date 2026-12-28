@@ -87,7 +87,7 @@
   min-height: 32px;
 }
 #login form > button,
-#logout {
+.oc-side #logout {
   --spinner-color: #191a22;
   display: block;
   margin: 24px 0 0;
@@ -272,103 +272,231 @@
 #login :is(#send-code, #logout-all, #owner-credentials, .oc-side, #upload-avatar) { --spinner-color: #a4e9f9; }
 #login .oc-save { --spinner-color: #10231f; }
 #login #owner-credentials .oc-save { --spinner-color: #ddd; }
-#login .account-id,
-#login .account-info,
 .mail-usage,
-#my-rooms a,
-#login .account-menu button,
 .delivery-log div {
   display: flex;
   align-items: center;
   gap: 12px;
 }
+#login small,
+.mail-usage {
+  color: var(--muted);
+  font-size: 13px;
+}
+.mail-usage {
+  justify-content: space-between;
+  margin: 14px 0;
+}
+
+/* Player account */
+#login.member-center {
+  --link: #80e4ff;
+  --gutter: clamp(16px, 5vw, 26px);
+  width: 460px;
+  padding: 14px var(--gutter) 24px;
+  background: #101218;
+  border-color: #ffffff26;
+  box-shadow: 0 26px 90px #000a;
+}
+.member-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.75;
+}
+#login.member-center .section-heading { padding-left: 34px; }
+#login.member-center .section-heading img { display: none; }
+#login.member-center .section-heading h2 { font-size: 18px; }
+#login.member-center .dismiss,
+#login.member-center #account-content > [data-page] {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  color: #c9cfde;
+  font-size: 23px;
+}
+#login.member-center #account-content > [data-page] {
+  position: absolute;
+  top: 16px;
+  left: calc(var(--gutter) - 10px);
+  margin: 0;
+}
+#login.member-center .dismiss:hover,
+#login.member-center #account-content > [data-page]:hover { background: #ffffff12; }
+#login.member-center form > button {
+  background: var(--link);
+  color: #091b25;
+  border-radius: 12px;
+}
+#login.member-center form > button:enabled:hover { background: #a2ebff; }
+.member-profile > div:first-child { display: flex; align-items: center; gap: 16px; }
+.member-profile > div:first-child > div { flex: 1; min-width: 0; }
+.member-profile > div:first-child .account-face { width: 68px; }
+#login .member-profile label { margin-top: 0; }
+#login .member-profile h3 { margin-top: 24px; }
+.member-profile .avatar-grid { grid-template-columns: repeat(7, minmax(0, 52px)); margin: 6px -4px 0; }
+#login .account-menu button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 54px;
+  gap: 10px;
+  color: #e6e9f3;
+  text-align: left;
+}
+.account-menu button + button { border-top: 1px solid #ffffff12; }
+.account-menu button > :last-child { margin-left: auto; color: var(--muted); }
+#login .account-menu #logout-all { color: #ffaaa8; }
+#login .account-menu button:hover { color: var(--link); }
+#login.member-home { padding-block: 0; }
+#login.member-home .section-heading { position: absolute; right: 12px; top: 10px; padding: 0; }
+#login.member-home .dismiss { margin: 0; }
+#login.member-home #login-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.account-id {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-inline: calc(-1 * var(--gutter));
+  padding: 26px 54px 24px var(--gutter);
+  background: linear-gradient(transparent 62%, #101218), url('/shared/member-orbit.svg') right center / cover no-repeat,
+              linear-gradient(115deg, #18253a, #15172c);
+}
 .account-id .account-face {
-  width: 56px;
+  width: 76px;
+  box-shadow: 0 0 0 3px #151d2b, 0 0 0 4px #8bdfff8a, 0 4px 20px #08111e80;
 }
-.account-id > div {
-  min-width: 0;
-  flex: 1;
+.account-id > div { min-width: 0; }
+#login .account-id button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  color: #fff;
+  min-height: 36px;
 }
-.account-id :is(strong, small) {
+.account-id strong { font-size: 21px; font-weight: 600; }
+.account-id .member-icon { width: 16px; color: #bbc5d7; }
+#login .account-id button:hover :is(strong,svg) { color: var(--link); }
+.account-id :is(strong, small), .member-cloud small {
   display: block;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.account-id strong {
-  font-size: 18px;
-}
-#login small {
-  color: var(--muted);
-  font-size: 13px;
-}
-#login .account-id button {
-  padding: 8px 15px;
-  color: white;
-  background: #ffffff10;
-  border-radius: 20px;
-}
-#login .account-info,
-.mail-usage {
+#login .account-id small { color: #c9d3e6; }
+#login .account-id small + small { color: #9ba9c0; font-size: 12px; margin-top: 5px; }
+.apple-linked { white-space: nowrap; }
+.apple-linked::before { content: ' · '; }
+.library-nav, .member-footer {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
-  color: var(--muted);
-  font-size: 13px;
-  margin: 14px 0;
 }
-#my-rooms {
-  margin: 20px 0;
-  border-block: 1px solid var(--stroke);
-  padding-bottom: 16px;
+.library-nav { border-bottom: 1px solid var(--stroke); }
+#login :is(.library-nav, .member-footer) button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 46px;
+  color: #acb2c1;
 }
-#my-rooms > div {
-  --sk-row: 32px;
+#login .library-nav button {
+  flex: 1;
+  position: relative;
+  font-weight: 500;
+}
+#login .library-nav [aria-pressed=true],
+#login :is(.library-nav,.member-footer) button:hover { color: var(--link); }
+.library-nav [aria-pressed=true]::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  height: 2px;
+  width: 48px;
+  background: currentColor;
+  border-radius: 1px;
+}
+#my-rooms > div, .member-home article {
+  --sk-row: 66px;
   height: calc(3 * var(--sk-row));
+  margin: 6px -8px;
+  padding-inline: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
-#my-rooms > div > small { line-height: var(--sk-row); }
-#my-rooms a {
-  text-decoration: none;
-  justify-content: space-between;
-  color: inherit;
+.room-entry, .member-home .replay-entry, .member-home article a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   min-height: var(--sk-row);
 }
-#my-rooms small {
-  margin-left: 4px;
+.room-entry, .member-home .replay-entry {
+  padding-inline: 8px;
+  margin-inline: -8px;
+  border-radius: 10px;
 }
-#my-rooms a b {
-  font-weight: 400;
-  font-size: 13px;
-  color: var(--link);
-}
-#my-rooms a:hover {
-  color: var(--link);
-}
-#login .account-menu button {
+.room-entry:hover, .member-home .replay-entry:hover { background: #ffffff08; }
+.member-home a { text-decoration: none; color: inherit; }
+.member-home article a, .member-home a > span { flex: 1; min-width: 0; }
+.member-home a img { width: 56px; height: 40px; object-fit: cover; border-radius: 7px; }
+#login.member-home a small { display: block; margin-top: 3px; font-size: 12px; }
+.room-entry code { font: inherit; font-variant-numeric: tabular-nums; }
+.room-entry b { font-weight: 400; font-size: 13px; color: var(--muted); }
+.room-entry b[data-phase=playing] { color: #64e3b4; }
+.room-entry b[data-phase=lobby] { color: var(--link); }
+.room-entry b[data-phase=paused] { color: #ffcc82; }
+.room-entry .member-icon { color: #868b9a; width: 15px; margin-left: -8px; }
+#login.member-home article button { height: 42px; width: 40px; color: #ffd487; font-size: 20px; }
+#login.member-home article > button {
+  position: sticky;
+  bottom: 0;
   width: 100%;
-  min-height: 44px;
-  color: #eeeef3;
-}
-#login .account-menu button:not([aria-busy])::after {
-  content: '›';
+  background: #101218;
+  border-top: 1px solid #ffffff10;
+  font-size: 13px;
   color: var(--muted);
-  font-size: 20px;
-  margin-left: auto;
 }
-#login .account-menu #logout-all:not([aria-busy])::after {
-  content: none;
+.member-home article:has(> button) { scroll-padding-bottom: 42px; }
+.member-home article:has(> button) .replay-entry { --sk-row: 52px; }
+.library-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 100%;
+  color: var(--muted);
 }
-#login .account-menu button:hover {
-  color: var(--link);
+.library-empty > .member-icon { width: 42px; height: 42px; color: #71819e; stroke-width: 1.25; }
+.library-empty a { display: flex; align-items: center; min-height: 36px; color: var(--link); }
+.library-empty a svg { width: 15px; }
+.member-footer { border-top: 1px solid var(--stroke); padding: 6px 0; }
+#login .member-footer #logout { --spinner-color: #ffacac; }
+#login .member-footer #logout:hover { color: #ffacac; }
+@media (max-width: 420px) {
+  .account-id { gap: 14px; padding-right: 54px; background-position: center, 68% center, center; }
+  .account-id .account-face { width: 62px; }
+  .apple-linked:not([hidden]) { display: block; }
+  .apple-linked::before { content: none; }
+  .account-id strong { font-size: 19px; }
+  #login :is(.library-nav, .member-footer) button { font-size: 13px; gap: 5px; }
+  .room-entry, .member-home .replay-entry, .member-home article a { gap: 9px; }
+  .member-home a img { width: 46px; height: 36px; }
 }
-#logout {
-  --spinner-color: #ffacac;
-  color: #ffacac;
-  background: #ffffff0b;
-  margin-top: 16px;
-}
-#logout:hover {
-  background: #ff77771a;
+@media (max-width: 364px) {
+  .library-nav svg, .room-entry svg { display: none; }
+  .account-id .account-face { width: 52px; }
+  .account-id { background-position: center, 52% center, center; }
+  .room-entry b { font-size: 12px; }
+  .member-home a img { width: 38px; height: 34px; }
 }
 .avatar-grid {
   display: grid;
@@ -558,30 +686,15 @@
   .oc-stat-loading { height: 52px; }
 }
 
-#login .member-cloud {
-  margin: 16px 0;
-  border-block-start: 1px solid #ffffff1f;
+#login .sign-in + .member-cloud {
+  margin-top: 16px;
+  border-top: 1px solid var(--stroke);
   padding-top: 14px;
 }
-#login .member-cloud :is(div, h3) {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: space-between;
-}
-#login .member-cloud button {
-  flex-shrink: 0;
+#login .sign-in + .member-cloud button {
+  width: 100%;
   min-height: 38px;
   border-radius: 10px;
-  padding-inline: 14px;
   color: #82eaff;
   background: #ffffff0e;
 }
-#login .member-cloud > button { width: 100%; }
-#login .member-cloud button[aria-pressed] { flex: 1; color: inherit; }
-#login .member-cloud button[aria-pressed=true] { background: #56d8ff24; color: #90efff; }
-#login .member-cloud article { margin-top: 10px; max-height: 225px; overflow: auto; }
-#login .member-cloud article div { padding-block: 8px; border-bottom: 1px solid #ffffff12; }
-#login .member-cloud article div button { color: #ffd487; font-size: 18px; }
-#login .member-cloud a { min-width: 0; color: inherit; text-decoration: none; }
-#login .member-cloud small { display: block; font-size: 12px; color: #acacb9; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }

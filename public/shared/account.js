@@ -1,6 +1,7 @@
 import { finishApple, mountCloud } from './member-cloud.js'
 import { escHtml as esc } from './model-text.js'
 import { avatars, avatarStyle } from './avatars.js'
+import { english, localPath } from './locale.js'
 import { roomCode, roomPath } from './room-links.js'
 
 const $ = (id) => document.getElementById(id)
@@ -13,6 +14,7 @@ const titles = {
   reset: '找回密码',
   home: '个人中心',
   profile: '编辑资料',
+  security: '登录与安全',
   password: '修改密码',
   email: '更换邮箱',
   setup: '设置站主账号',
@@ -20,6 +22,43 @@ const titles = {
   smtp: '邮件服务',
 }
 const go = (page, text = titles[page]) => `<button type="button" data-page="${page}">${text}</button>`
+const icons = {
+  edit: 'm15 5 4 4M4 20l4-1L21 6l-4-4L4 15z',
+  shield: 'M12 2 4 5v6c0 5 3 8 8 11 5-3 8-6 8-11V5z M8.5 12l2.5 2.5 5-5',
+  exit: 'M10 4H4v16h6 M9 12h12m-5-5 5 5-5 5',
+  back: 'm14 5-7 7 7 7',
+  next: 'm10 6 6 6-6 6',
+  lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3M12 15v2',
+  mail: 'M3 5h18v14H3z M3 6l9 7 9-7',
+  rooms: 'M8 6h8q4 0 5 6l1 5q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-5q1-6 5-6z M6 11h4m-2-2v4m7-1h.1m2-2h.1',
+  saved: 'm12 3 2.8 5.8 6.5 1-4.7 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.7-4.5 6.5-1z',
+  recent: 'M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2',
+}
+const icon = name => `<svg class="member-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name]}"/></svg>`
+function memberHome(profile, hasRooms) {
+  const tab = (id, label, active = false) =>
+    `<button type="button" data-library="${id}" aria-pressed="${active}">${icon(id)}${label}</button>`
+  return `<div class="account-id">${face(profile.avatar)}
+    <div>
+      <button type="button" data-page="profile" aria-label="编辑资料" title="编辑资料">
+        <strong translate="no">${esc(profile.name)}</strong>${icon('edit')}
+      </button>
+      <small translate="no" title="${esc(profile.email)}">${esc(profile.email)}</small>
+      <small><span>加入于 ${new Date(profile.created * 1000).toLocaleDateString(english ? 'en' : 'zh-CN')}</span><span class="apple-linked" hidden></span></small>
+    </div></div>
+    <div class="library-nav" role="group" aria-label="个人中心">
+      ${hasRooms ? tab('rooms', '我的房间', true) : ''}
+      ${tab('saved', english ? 'Saved' : '收藏', !hasRooms)}
+      ${tab('recent', english ? 'History' : '观看记录')}
+    </div>
+    <section id="my-rooms" ${hasRooms ? '' : 'hidden'}><div aria-busy="true">${rows(3)}</div></section>
+    <section class="member-cloud" ${hasRooms ? 'hidden' : ''}><article aria-busy="true">${rows(3)}</article></section>
+    <div class="member-footer">
+      ${go('security', icon('shield') + titles.security)}
+      <button type="button" id="logout">${icon('exit')}退出登录</button>
+    </div>`
+}
+
 const primary = (text) => `<button type="submit">${text}</button>`
 const rows = count => `<div class="ar-rows" aria-hidden="true">${'<i></i>'.repeat(count)}</div>`
 const stats = '<div class="oc-stat-loading"><i class="ar-skeleton"></i><i class="ar-skeleton"></i></div>'.repeat(4)
@@ -162,6 +201,7 @@ export function account(summary) {
     }
   }
   updateIdentity()
+  if (profile?.member) dialog.classList.add('member-center')
   if (ownerView) {
     dialog.classList.add('owner-center')
     const warm = () => loadCenter().catch(() => {}) // Opening the dialog handles errors.
@@ -216,7 +256,8 @@ export function account(summary) {
       return `<form>${emailField(profile.email)}${verification()}${pair()}${primary('保存新密码')}</form>`
     if (page === 'password') return `<form>${current()}${pair()}${primary('保存新密码')}</form>`
     if (page === 'profile')
-      return `<form>${facePicker(profile.avatar)}${nickField(profile.name)}${primary('保存资料')}</form>`
+      return `<form class="member-profile"><div>${face(profile.avatar)}<div>${nickField(profile.name)}</div></div>
+        <h3>头像</h3>${facePicker(profile.avatar)}${primary('保存资料')}</form>`
     if (page === 'owner')
       return `<div class="oc-settings">
         <form id="owner-profile" aria-labelledby="owner-public-title">
@@ -243,14 +284,13 @@ export function account(summary) {
     if (page === 'setup')
       return `<form>${input('login-name', '站主账号名', 'required autocomplete="username" maxlength="32"', profile?.username || 'arena')}
       ${initial ? '' : current()}${pair()}${primary('保存并进入大厅')}</form>`
-    if (page === 'home')
-      return `<div class="account-id">${face(profile.avatar)}
-      <div><strong translate="no">${esc(profile.name)}</strong><small>${esc(profile.email)}</small></div>
-      ${go('profile', '编辑')}</div>
-      <div class="account-info">加入于 ${new Date(profile.created * 1000).toLocaleDateString('zh-CN')}<span>${profile.devices} 个登录会话</span></div>
-      <section id="my-rooms"><h3>我的房间</h3><div aria-busy="true">${rows(3)}</div></section>
-      <div class="account-menu">${go('password', passwordTitle)}${firstPassword ? '' : go('email')}<button type="button" id="logout-all">退出所有设备</button></div>
-      <button type="button" id="logout">退出登录</button>`
+    if (page === 'home') return memberHome(profile, !!summary.roomGames?.length)
+    if (page === 'security')
+      return `<div class="account-menu">
+        ${go('password', icon('lock') + passwordTitle + icon('next'))}
+        ${firstPassword ? '' : go('email', icon('mail') + titles.email + icon('next'))}
+        <button type="button" id="logout-all">${icon('exit')}退出所有设备<small>${profile.devices} 个登录会话</small></button>
+      </div>`
     return ''
   }
   function loadOverview() {
@@ -299,10 +339,14 @@ export function account(summary) {
       return
     }
     $('login-title').textContent = page === 'password' ? passwordTitle : titles[page]
-    const back =
-      page === 'home' || page === 'login' || page === 'password-login' || page === 'setup'
-        ? ''
-        : go(profile ? 'home' : 'password-login', '‹ 返回' + (profile ? '个人中心' : '登录'))
+    let back = ''
+    if (profile?.member) {
+      dialog.classList.toggle('member-home', page === 'home')
+      if (page !== 'home') {
+        const parent = page === 'password' || page === 'email' ? 'security' : 'home'
+        back = `<button type="button" data-page="${parent}" aria-label="返回">${icon('back')}</button>`
+      }
+    } else if (page === 'reset') back = go('password-login', '‹ 返回登录')
     content.innerHTML = back + forms()
     mountCloud({ page, content, api, reload, run }).catch(e => {
       if (token === version) message(e.message)
@@ -316,10 +360,7 @@ export function account(summary) {
       countdown = setInterval(updateTimer, 500)
     }
     if (page !== 'home') return
-    if (!summary.roomGames?.length) {
-      $('my-rooms').hidden = true
-      return
-    }
+    if (!summary.roomGames?.length) return
     const list = $('my-rooms').lastElementChild
     try {
       const data = await api('rooms', { action: 'index' })
@@ -328,10 +369,14 @@ export function account(summary) {
         ? data.rooms
             .map(
               (r) =>
-                `<a href="${esc(roomPath(r))}"><span>${esc(r.title)} <code translate="no">${esc(roomCode(r))}</code> <small>${r.host ? '房主' : '已加入'}</small></span><b>${roomLabel(r)} ›</b></a>`,
+                `<a class="room-entry" href="${esc(roomPath(r))}">
+                  <img src="/game-previews/${esc(r.game)}.webp" width="56" height="40" alt="">
+                  <span>${esc(r.title)}<small><code translate="no">${esc(roomCode(r))}</code> · <span>${r.host ? '房主' : '已加入'}</span></small></span>
+                  <b data-phase="${r.paused ? 'paused' : esc(r.phase)}">${roomLabel(r)}</b>${icon('next')}
+                </a>`,
             )
             .join('')
-        : '<small>暂无房间</small>'
+        : `<div class="library-empty">${icon('rooms')}暂无房间<a href="${localPath('/rooms#lobby')}">房间大厅${icon('next')}</a></div>`
     } catch (e) {
       if (token === version) list.innerHTML = `<small>${esc(e.message)}</small> ${go('home', '重新加载')}`
     } finally {
@@ -513,6 +558,7 @@ export function account(summary) {
     }
     if (b.dataset.face) {
       content.querySelectorAll('[data-face]').forEach((n) => n.setAttribute('aria-pressed', String(n === b)))
+      if (page === 'profile') b.form.querySelector('.account-face').outerHTML = face(b.dataset.face)
       if (b.form.id === 'owner-profile') {
         message()
         b.form.querySelector('.oc-preview .account-face').outerHTML = face(b.dataset.face)
