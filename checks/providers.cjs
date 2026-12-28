@@ -245,7 +245,7 @@ const { chromium } = require('playwright'),
 
     // ---- P0-3: persistent fault banner survives >6.5s and offers recovery actions (mocked status, no cloud calls) ----
     const faultRaw = '推理暂停 · A · flyingrtx|zhipu:glm-4.7-flash · 流式响应异常'
-    await page.route('**/api/status', async (route) => {
+    await page.route('**/api/games/starorbit/status', async (route) => {
       const resp = await route.fetch()
       const json = await resp.json()
       json.error = faultRaw
@@ -266,7 +266,7 @@ const { chromium } = require('playwright'),
     await page.waitForTimeout(200)
     assert.equal(await page.getAttribute('#drawer', 'data-panel'), 'usage')
     assert(await page.evaluate(() => document.querySelector('#drawer [data-act="phase"][data-key="error"]')?.classList.contains('active')))
-    await page.unroute('**/api/status')
+    await page.unroute('**/api/games/starorbit/status')
     await page.waitForSelector('#fault', { state: 'hidden', timeout: 6000 })
 
     // The shared game dialog saves key-only profiles and the final toggle, even
