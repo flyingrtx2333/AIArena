@@ -71,8 +71,8 @@ function describe(index) {
 let calls = []
 const completedAttempts = row => !row.retried && !row.failed?.endsWith('，已重试')
 const match = () => data.matches.find(m => m.id === data.id)
-const isReplay = () => !follow || data.spectator || !!match()?.result
-const canPlay = () => !data.spectator && !match()?.result
+const canPlay = () => !data.spectator && !!match()?.config?.dark && !match().result
+const isReplay = () => !follow || !canPlay()
 const currentSpeed = () => isReplay() ? speed : data.speed
 let privateView, pendingRoom, speechTimer
 function onStage(snapshot) {

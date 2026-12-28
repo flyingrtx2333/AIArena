@@ -110,7 +110,7 @@ async function checkRoom(p, origin) {
   desk.match = 'test-match'
   const players = Object.fromEntries(Object.keys(desk.seats).map(s=>[s,{alive:true}]))
   players.A = {alive:true,role:'villager',role_name:'村民',team:'good'}
-  const state = {day:1,turn:2,phase:'day_vote',win_rule:'edge',players,log:[]}
+  const state = {dark:true,day:1,turn:2,phase:'day_vote',win_rule:'edge',players,log:[]}
   let prompt, recovery
   await p.route(origin+'/api/rooms',route=>{
     const body = route.request().postDataJSON()
@@ -129,7 +129,7 @@ async function checkRoom(p, origin) {
   log.push({turn:3,day:1,phase:'day_vote',type:'death',target:'C',text:'投票结果：放逐'},
     {turn:3,day:2,phase:'night',type:'system',text:'第 2 夜降临，请闭眼。'})
   players.C = {alive:false,role:'seer',role_name:'预言家',death_cause:'放逐',death_turn:3}
-  desk.nightStage = 'wolf'
+  desk.nightStage = 'dusk'
   Object.assign(state,{day:2,turn:3,phase:'night',last_votes,log})
   await p.waitForSelector('[data-action=vote][data-hit=true] #links .seat-route')
   assert.equal(await p.locator('#links .seat-route').count(),5)
@@ -140,7 +140,7 @@ async function checkRoom(p, origin) {
     if (width === 1440) await p.reload()
     await p.setViewportSize({width,height:width===390?844:900})
     await p.waitForSelector('#council-table:not([data-action]) #core-day:text("NIGHT 02")')
-    await p.waitForSelector('[data-night-wait] #core-phase:text("等待狼人行动")')
+    await p.waitForSelector('[data-night-wait] #core-phase:text("等待夜间行动")')
     assert.ok(await p.isHidden('#floor-toggle'))
     assert.ok(await p.isHidden('#speech-bubble'))
     assert.ok(await p.isVisible('#night-elapsed'))
@@ -164,8 +164,6 @@ async function checkRoom(p, origin) {
     await p.waitForSelector('#table-lineup',{state:'hidden'})
   }
   await p.waitForFunction(()=>/[1-9]/.test(document.querySelector('#night-elapsed').textContent))
-  desk.nightStage = 'witch'
-  await p.waitForSelector('[data-night-wait] #core-phase:text("女巫行动阶段")')
   // An actionable poll within the same turn must lift the veil immediately.
   delete desk.nightStage
   prompt = {ticket:'potion',title:'今晚是否用毒？',choices:{pass:'不用药'}}
@@ -179,8 +177,8 @@ async function checkRoom(p, origin) {
   await p.click('#move .choices label')
   assert.equal((await submit('#move button[type=submit]')).choice,'pass')
   prompt = undefined
-  desk.nightStage = 'dawn'
-  await p.waitForSelector('[data-night-wait] #core-phase:text("等待天亮")')
+  desk.nightStage = 'dusk'
+  await p.waitForSelector('[data-night-wait] #core-phase:text("等待夜间行动")')
   assert.equal(await p.locator('#seat-turn').count(),0)
   await p.setViewportSize({width:1440,height:900})
   await p.hover('.seat-node.mine')
@@ -225,13 +223,13 @@ async function checkRoom(p, origin) {
   state.speech_order = ['F','A','B','D','E']
   state.turn = 4
   state.log.push({turn:4,day:2,phase:'day_speech',seat:'F',type:'speech',text:'你怎么看？',mentions:['A']})
-  prompt = {ticket:'listen',listenMs:9000,choices:{skip:'旁听',bid:'申请发言'}}
+  prompt = undefined
   await p.reload()
-  await p.waitForSelector('.listen-window h3')
+  await p.waitForSelector('#speech-bubble:visible')
   assert.equal(await p.locator('[data-night-wait],[data-night-turn]').count(),0)
   assert.ok(await p.isHidden('#night-elapsed'))
   const clock = p.locator('.seat-node.mine [role=timer]')
-  assert.equal(await clock.innerText(),'9 秒')
+  assert.equal(await clock.count(), 0)
   assert.equal(await p.innerText('#speech-bubble p'),'你怎么看？')
   assert.equal(await p.innerText('#floor-toggle b'),'1/5')
   await p.hover('#floor-toggle')
@@ -239,16 +237,13 @@ async function checkRoom(p, origin) {
   assert.match(await p.innerText('#floor-order li:nth-child(2)'),/（我）.*下一位/s)
   await p.keyboard.press('Escape')
   assert.ok(await p.isHidden('#floor-order'))
-  await p.waitForSelector('#seat-turn:text("8 秒")')
-  assert.equal(await p.locator('.seat-node:not(.mine) #seat-turn').count(),0)
-  assert.match(await p.innerText('.listen-window h3'),/Gemini/)
+  assert.equal(await p.locator('#raise-hand,.listen-window,#seat-turn').count(), 0)
   assert.equal(await p.locator('.entry.mentioned').count(),1)
   async function submit(selector) {
     const sent = p.waitForRequest(req=>req.url()===origin+'/api/rooms' && req.postDataJSON().action==='act')
     await p.click(selector)
     return (await sent).postDataJSON()
   }
-  assert.equal((await submit('.listen-window [value=bid]')).choice,'bid')
   state.turn++
   state.speaker = 'A'
   prompt = {ticket:'speak',title:'轮到你发言',choices:{done:'说完了'},text:'公开发言，留空放弃',limit:260}
@@ -290,20 +285,6 @@ async function checkRoom(p, origin) {
   const submitted = await submit('#move button[type=submit]')
   assert.equal(submitted.choice,'done')
   assert.equal(submitted.text,'我想问 @Gemini 你怎么看？')
-  prompt = {...prompt,ticket:'speak-more',choices:{done:'说完了',more:'还想继续'}}
-  state.turn++
-  await p.click('#move label:has([value=more])')
-  await input.fill('我还有话要说')
-  assert.equal((await submit('#move button[type=submit]')).choice,'more')
-  prompt = {ticket:'short',listenMs:1800,choices:{skip:'旁听',bid:'申请发言'}}
-  state.turn++
-  await p.waitForSelector('#seat-turn.urgent')
-  // Updating the same prompt cannot grant another full window.
-  prompt.listenMs = 9000
-  state.turn++
-  await clock.waitFor({state:'detached'})
-  await p.waitForSelector('.listen-window',{state:'detached'})
-  assert.equal(await p.locator('.seat-node.mine[aria-describedby]').count(),0)
 
   prompt = undefined
   desk.ticket = 'repair'

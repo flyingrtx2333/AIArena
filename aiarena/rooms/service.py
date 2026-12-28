@@ -888,6 +888,8 @@ class Rooms:
                     self._edit(room, seat, "start", {})
                 self.visitors.clear(rid)
             elif action == "resume" and room["paused"]:
+                if hasattr(hooks(room), "validate_resume"):
+                    hooks(room).validate_resume(room)
                 room["paused"] = False
                 room.pop("pause_reason", None)
             elif room["phase"] == "lobby":

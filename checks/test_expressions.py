@@ -84,22 +84,20 @@ class ExpressionTests(unittest.TestCase):
                 self.assertNotIn("expression", decision["action"])
 
     def test_council_public_line_live_and_replay_exclude_private_ballot(self):
-        st = mafia.new_state(4041, list("ABCDEF"))
+        st = mafia.standard(4041, list("ABCDEF"))
         witch = next(s for s, p in st["players"].items() if p["role"] == "witch")
         private = council._validate(st, witch, "night", {"action": "pass", "expression": "wink"})
         self.assertNotIn("expression", private)
         st["phase"] = "day_speech"
         row = dict(speech="先听你解释。", suspect="B", expression="doubt", intensity=.77, vote={"target": "B"})
-        live = []
-        with patch.object(council, "_call_model", side_effect=lambda *a, **kw: (row, {})):
-            speeches, records = council.decide_day_speech(st, {}, on_speech=live.append)
-        nxt, events = mafia.step_day_speech(st, speeches)
-        for rows in (live, events, nxt["last_speeches"], nxt["log"][-len(events):]):
-            self.assertEqual(len(rows), 6)
-            for entry in rows:
-                self.assertEqual(expressions.public(entry), {"expression": "doubt", "intensity": .77})
-                self.assertNotIn("vote", entry)
-        self.assertTrue(any("sealed_vote" in r for r in records))
+        from games.mafia import forum, player, room
+        forum.enable(st, {})
+        speaker = forum.next_speaker(st)[0]
+        move = player.validate(st, speaker, "day_speech", row, {}, council._validate)
+        nxt = room.resolve(st, {speaker: move})
+        for entry in (nxt["last_speeches"][-1], nxt["log"][-1]):
+            self.assertEqual(expressions.public(entry), {"expression": "doubt", "intensity": .77})
+            self.assertNotIn("vote", entry)
 
     def test_junqi_schema_only_requests_faces_for_public_speech(self):
         for platform in ("openai", "gemini"):

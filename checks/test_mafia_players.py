@@ -11,9 +11,11 @@ from unittest.mock import patch
 from games.mafia import ai, debrief, engine, forum, player, room
 
 
-def game(size=6, phase="day_speech", *, free_interruption=True):
-    st = engine.new_state(4041, engine.default_seats(size), free_interruption=free_interruption)
+def game(size=6, phase="day_speech"):
+    st = engine.standard(4041, engine.default_seats(size))
     st["phase"] = phase
+    # Exercise the first dark dialogue format with a fixed seat order.
+    st.update(dialogue_version=1, remaining_speakers=st["seats"][:])
     forum.enable(st, {"A": "openai|test"})
     return st
 
@@ -39,7 +41,7 @@ def hear(st, **options):
 
 class PlayersTest(unittest.TestCase):
     def test_neighbors_are_the_fixed_table_not_the_remaining_speaking_order(self):
-        st = game(8, free_interruption=False)
+        st = game(8)
         st["players"]["B"]["alive"] = False
         for seat, adjacent in (("A", "HB"), ("D", "CE"), ("H", "GA")):
             prompt = player.prompt(st, seat, "day_speech", {"floor": "base"})
@@ -48,7 +50,7 @@ class PlayersTest(unittest.TestCase):
             self.assertEqual(facts["固定座次（首尾相邻）"], "ABCDEFGH")
 
     def test_listeners_react_to_the_ballot_before_lights_out(self):
-        st = game(8, phase="day_vote", free_interruption=False)
+        st = game(8, phase="day_vote")
         st = settle(st, {s: {"target": "abstain"} for s in st["seats"]})
         self.assertEqual(st["phase"], "night")
         self.assertIn("白天投票结果", player.prompt(st, *room.pending(st, {})["A"]))
@@ -60,7 +62,7 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(night["day"], 2)
 
     def test_microphone_separates_the_players_own_purpose_from_the_public_line(self):
-        st = game(8, free_interruption=False)
+        st = game(8)
         task = ("A", "day_speech", {"floor": "base"})
         text = "我验的你啊。"
         with patch("aiarena.models.connections.token_for", return_value=""), patch("aiarena.models.connections.chat") as chat:
@@ -79,20 +81,20 @@ class PlayersTest(unittest.TestCase):
         self.assertNotIn("PRIVATE", player.prompt(st, "B", "listen", {"can_bid": False}))
 
     def test_villager_knows_the_check_rule_but_not_the_check(self):
-        st = game(8, free_interruption=False)
+        st = game(8)
         seat = engine.alive_seats(st, role="villager")[0]
         st["seer_checks"] = [{"day": 1, "target": seat, "team": "good"}]
         self.assertIn("预言家只能在夜里验", player.system(st, seat, "day_speech"))
         self.assertNotIn("你的查验", player.prompt(st, seat, "day_speech", {"floor":"base"}))
 
     def test_revealed_role_by_name_overrides_an_old_guess_without_showing_live_cards(self):
-        st = game(8, free_interruption=False)
+        st = game(8)
         wolf, partner = engine.alive_seats(st, role="wolf")
         viewer = engine.alive_seats(st, role="villager")[0]
         forum.enable(st, {wolf: "gemini|gemini-3.5-flash-lite", partner: "openai|gpt-6-luna"})
         st["_agency"]["minds"][viewer] = {"beliefs": {wolf: "像好人"}}
         self.assertNotIn("全桌亲眼看过的明牌", player.prompt(st, viewer, "day_vote", {}))
-        st["players"][wolf]["alive"] = False
+        st["players"][wolf].update(alive=False, revealed=True)
         for phase, extra in (("listen", {"can_bid": False}), ("day_speech", {"floor": "base"}), ("day_vote", {})):
             message = player.prompt(st, viewer, phase, extra)
             self.assertGreater(message.index("全桌亲眼看过的明牌"), message.index("像好人"))
@@ -100,7 +102,7 @@ class PlayersTest(unittest.TestCase):
             self.assertNotIn('"昵称":"GPT","身份"', message)
 
     def test_closed_microphones_use_only_the_current_public_floor(self):
-        st = game(free_interruption=False)
+        st = game()
         forum.enable(st, {"A": "openai|gpt-6-luna", "B": "gemini|gemini-3.5-flash-lite"})
         self.assertNotIn("floor", st["_agency"])
         opening = player.prompt(st, "A", "day_speech", {"floor": "base"})
@@ -121,14 +123,14 @@ class PlayersTest(unittest.TestCase):
         self.assertIn('发言先后（说完即闭麦） ["GPT","Gemini"]', prompt)
         self.assertIn(field, prompt)
         engine._append_log(st, "vote", "投给B", seat="A", target="B")
-        st.update(phase="day_speech", pk=["A", "B"])
+        st.update(phase="day_speech", pk=["A", "B"], remaining_speakers=["A", "B"])
         runoff = player.prompt(st, "A", "day_speech", {"floor": "base"})
         self.assertNotIn(field, runoff)
         self.assertNotIn("你开场", runoff)
         self.assertIn('剩余发言顺序 ["GPT","Gemini"]', runoff)
 
     def test_speaker_keeps_the_original_claim_when_a_later_player_misquotes_it(self):
-        st = game(8, free_interruption=False)
+        st = game(8)
         forum.enable(st, {"B": "gemini|gemini-3.5-flash-lite", "C": "openai|gpt-6-luna"})
         engine._append_log(st, "speech", "我没说他是狼。", seat="C")
         st["log"][-1].update(beats=[{"expression": "angry", "at": 0.6}],
@@ -159,7 +161,7 @@ class PlayersTest(unittest.TestCase):
         self.assertIn('"D":"shake/看C"', player.prompt(st, "A", "day_speech", {"floor": "base"}))
 
     def test_an_unsaid_thought_is_momentary_but_beliefs_and_voice_persist(self):
-        st = game(free_interruption=False)
+        st = game()
         extra = {"floor": "base"}
         patch = {"intent": "还欠我一句解释", "voice": "短促", "beliefs": {"B": "信不过"}}
         player.remember(st, "A", {"_mind": patch, "_seen": 0}, "listen")
@@ -174,20 +176,20 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(st["_agency"]["history"]["A"][-1]["changes"], patch)
 
     def test_hunter_knows_their_own_death_before_announcement(self):
-        st = game(8, "night", free_interruption=False)
+        st = game(8, "night")
         st["day"] = 3
         hunter = engine.alive_seats(st, role="hunter")[0]
         wolf = engine.alive_seats(st, role="wolf")[0]
         engine._append_log(st, "whisper", "绝密夜聊", seat=wolf, secret=True)
         for ballots, event in [(None, "第3夜被狼人杀死"), ({wolf: hunter}, "第3天被投票放逐")]:
-            view = ai._hunter_view(st, hunter, ballots=ballots)
+            view = ai._hunter_view(st, hunter, ballots=ballots, actions={wolf: {"target": hunter}})
             message = player.prompt(view, hunter, "hunter_shot", {})
             self.assertIn(event, message)
             self.assertNotIn("绝密夜聊", message)
         self.assertTrue(st["players"][hunter]["alive"])
 
     def test_public_suspect_is_distinct_from_a_claimed_check(self):
-        st = game(free_interruption=False)
+        st = game()
         claim = "我昨晚验的是B，狼人。F是跟我对跳的，我先投F。"
         engine._append_log(st, "speech", claim, seat="D", target="F")
         st["log"][-1]["reply_to"] = "F"
@@ -199,15 +201,17 @@ class PlayersTest(unittest.TestCase):
             self.assertNotIn("target", row)
         self.assertEqual(st["log"][-1]["target"], "F")
 
-    def test_farewell_is_spoken_text_not_a_bare_animation_name(self):
-        st = game(phase="day_vote", free_interruption=False)
+    def test_ballot_never_includes_a_reason_or_prepared_farewell(self):
+        st = game(phase="day_vote")
         task = room.pending(st, {})["A"]
-        for text, expected in [(" fierce ", ""), ("我这脸叫 fierce，懂了吧？", "我这脸叫 fierce，懂了吧？")]:
+        for text in (" fierce ", "我这脸叫 fierce，懂了吧？"):
             move = accept(st, task, {"vote": {"target": "B", "reason": "跟错票了", "farewell": text}})
-            self.assertEqual((move["target"], move["reason"], move["farewell"]), ("B", "跟错票了", expected))
+            self.assertEqual(move["target"], "B")
+            self.assertNotIn("reason", move)
+            self.assertNotIn("farewell", move)
 
     def test_voice_is_chosen_once_and_private_until_the_game_ends(self):
-        st = game(free_interruption=False)
+        st = game()
         task = room.pending(st, {})["A"]
         self.assertIn("mind.voice", player.prompt(st, *task))
         voice = "爱反问，被逼急了反而惜字"
@@ -236,7 +240,8 @@ class PlayersTest(unittest.TestCase):
         self.assertNotIn(voice, debrief.prompt(st, "B", question))
 
     def test_ordered_speech_keeps_human_reference_once_across_long_round(self):
-        st = engine.new_state(3, engine.default_seats(12))
+        st = engine.standard(3, engine.default_seats(12))
+        st["dialogue_version"] = 1
         st["phase"] = "day_speech"
         forum.enable(st, {"L":"gemini|gemini-3.5-flash-lite"}, {"A":{"name":"小舟"}})
         text = "我觉得geMINi很可疑，昨天你还保我。"
@@ -267,7 +272,7 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(st, before)
 
     def test_check_dates_and_results_are_only_in_seer_context(self):
-        st = game(free_interruption=False)
+        st = game()
         seer = engine.alive_seats(st,role="seer")[0]
         first, second = engine.alive_seats(st,role="wolf")[0], engine.alive_seats(st,role="villager")[0]
         st.update(day=2, seer_checks=[{"day":1,"target":first,"team":"wolf"},
@@ -280,8 +285,8 @@ class PlayersTest(unittest.TestCase):
             self.assertEqual([(r["第几夜"],r["昵称"],r["阵营"]) for r in facts["你的查验"]],
                              [(1,st["_cast"]["names"][first],"狼人"),(2,st["_cast"]["names"][second],"好人")])
 
-    def test_published_abstention_reason_survives_the_short_context_window(self):
-        st = game(phase="day_vote",free_interruption=False)
+    def test_abstention_is_public_and_its_reason_is_private(self):
+        st = game(phase="day_vote")
         reason = "弃票是怕这手跟错"
         votes = {s:{"target":"B"} for s in "CDEF"}
         votes.update(A={"target":"abstain","reason":reason}, B={"target":"C"})
@@ -292,7 +297,7 @@ class PlayersTest(unittest.TestCase):
         st["_agency"]["minds"]["C"] = {"seen":len(player.visible(st,"C"))}
         for kind, extra in (("day_speech", {"floor":"base"}), ("day_vote", {})):
             prompt = player.prompt(st, "C", kind, extra)
-            self.assertEqual(prompt.count(reason), 1)
+            self.assertNotIn(reason, prompt)
             self.assertIn('"投向":{"A":"弃"',prompt)
 
     def test_gateway_bursts_spread_only_parallel_workbuddy_tasks(self):
@@ -307,7 +312,7 @@ class PlayersTest(unittest.TestCase):
             self.assertEqual([delay.get(s,0) for s in models], [0,0,0,2.5,12.0,2.5,0,0])
 
     def test_workbuddy_hy_auto_response_preserves_manual_reasoning(self):
-        st = game(phase="night",free_interruption=False)
+        st = game(phase="night")
         key = "flyingrtx|workbuddy_4080:hy4.1-flash"
         task = room.pending(st, {})["B"]
         for mode, effort in (("auto","none"), ("on","low")):
@@ -320,7 +325,7 @@ class PlayersTest(unittest.TestCase):
                 self.assertEqual(call.call_args.args[2]["reasoning_effort"],effort)
 
     def test_workbuddy_whisper_retry_is_local_to_one_seat_and_action(self):
-        st = game(phase="night", free_interruption=False)
+        st = game(phase="night")
         key = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
         task = room.pending(st, {})["B"]
         self.assertEqual(task[1], "whisper")
@@ -335,7 +340,7 @@ class PlayersTest(unittest.TestCase):
             self.assertFalse(ai._prefer_direct(st, "B", key, phase, "low"))
 
     def test_only_retry_the_timed_out_workbuddy_ballot_in_direct_mode(self):
-        st = game(phase="day_vote", free_interruption=False)
+        st = game(phase="day_vote")
         task = room.pending(st, {})["A"]
         key = "flyingrtx|workbuddy_4080:deepseek-v4.1-flash"
         answers = {}
@@ -362,9 +367,9 @@ class PlayersTest(unittest.TestCase):
             decide("low")
 
     def test_ordered_default_retains_every_ai_observation_without_extra_turns(self):
-        self.assertFalse(engine.free_interruption(engine.new_state(1)))
-        self.assertTrue(engine.free_interruption({}))  # legacy replay/resume
-        st = game(free_interruption=False)
+        self.assertFalse(engine.free_interruption(engine.standard(1)))
+        self.assertTrue(engine.free_interruption({}))  # legacy replay
+        st = game()
         st["_agency"]["humans"] = ["A"]
         for seat in "BCDEF":
             st["_agency"]["minds"][seat] = {"listen": "turn"}
@@ -372,17 +377,14 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(original_order, list("ABCDEF"))
         for speaker in original_order:
             self.assertEqual(forum.next_speaker(st), (speaker, "base"))
-            self.assertEqual(forum.hand(st, "A"), "")
-            with self.assertRaises(ValueError):
-                forum.raise_hand(st, "A")
             task = room.pending(st, {})[speaker]
             self.assertNotIn("more", room.prompt(st, task)["choices"])
-            forum.postpone(st, speaker, "base")
+            room.accept(st, {}, speaker, task, "openai|test", None, {"failed": "invalid"})
             self.assertEqual(forum.next_speaker(st), (speaker, "base"))
             st = settle(st, {speaker: {"speech": "我先说这一轮", "more": True}})
             listeners = room.pending(st, {})
             self.assertEqual(set(listeners), set("BCDEF") - {speaker})
-            self.assertTrue(all(t[1] == "listen" and not t[2]["can_bid"] for t in listeners.values()))
+            self.assertTrue(all(t[1] == "listen" and not t[2].get("can_bid") for t in listeners.values()))
             st = settle(st, {s: {"request": True, "mind": {"plan": f"听过{speaker}"}} for s in listeners})
         self.assertEqual(st["phase"], "day_vote")
         self.assertEqual([r["seat"] for r in st["log"] if r["type"] == "speech"], original_order)
@@ -484,53 +486,19 @@ class PlayersTest(unittest.TestCase):
         st["result"] = "终局"
         self.assertIn("我的承诺", str(room.view(st,"D")["notebooks"]))
 
-    def test_bids_withdrawal_resumption_and_fair_queue(self):
-        st = settle(game(), {"A":{"speech":"等一下。","more":True}})
-        st = hear(st, D={"request":True}, C={"request":True})
-        self.assertEqual(tuple(forum.next_speaker(st)), ("C","interrupt"))
-        st = settle(st, {"C":{"speech":"A，我认你。","reply_to":"A","intent":"支持"}})
-        self.assertTrue(st["log"][-1]["interrupt"])
-        self.assertNotIn("intent",st["log"][-1])
-        self.assertNotIn("支持",player.prompt(st,"A","listen",{"can_bid":True}))
-        self.assertEqual(st["_agency"]["minds"]["C"]["intent"],"支持")
-        st = hear(st, D={"request":False}, F={"request":True})
-        self.assertEqual(forum.next_speaker(st)[0],"F")
-        st = settle(st, {"F":{"pass":True}})
-        self.assertEqual(forum.next_speaker(st)[0],"A")
-        st = settle(st, {"A":{"speech":"我改主意了。"}})
-        self.assertTrue(st["log"][-1]["resume"])
-        st = hear(st)
-        self.assertEqual(forum.next_speaker(st)[0],"B")
-        self.assertEqual(st["_agency"]["floor"]["base"],list("BCDEF"))
-
     def test_no_forced_response_or_speech_even_on_explicit_accusation(self):
         st = settle(game(), {"A":{"pass":True}})
         self.assertFalse(st["last_speeches"])
         st = settle(st, {"B":{"speech":"我是预言家，昨晚验A是狼。","suspect":"A"}})
         st = hear(st, A={"expression":"smug","mind":{"listen":"turn"}})
         st = settle(st, {"C":{"speech":"A查杀。","suspect":"A"}})
-        self.assertNotIn("A",room.pending(st,{}))
+        self.assertEqual(room.pending(st,{})["A"][1], "listen")
         st = hear(st)
         for s in "DEF":
             st = settle(st,{s:{"pass":True}})
         self.assertEqual(st["phase"],"day_vote")
         self.assertNotIn("duel",st)
         self.assertIn("A查杀",player.prompt(st,"A","day_vote",{}))
-
-    def test_everyone_bids_does_not_starve_remaining_players(self):
-        st = game()
-        base = []
-        for i in range(20):
-            if st["phase"] == "day_vote":
-                break
-            s,kind = forum.next_speaker(st)
-            if kind == "base":
-                base.append(s)
-            st = settle(st, {s:{"speech":"在。","more":True}})
-            st = hear(st, **{x:{"request": True} for x in st["seats"]})
-        self.assertEqual(base,list("ABCDEF"))
-        self.assertEqual(st["turn"],12)
-        self.assertEqual(st["phase"],"day_vote")
 
     def test_multi_round_private_pack_can_disagree(self):
         st = game(phase="night")
@@ -543,14 +511,14 @@ class PlayersTest(unittest.TestCase):
             self.assertNotIn("我想留着D",player.prompt(st,seat,"night",{}))
         st = settle(st,{"B":{"pass":True},"C":{"speech":"我不赞成。"}})
         tasks = room.pending(st,{})
-        self.assertEqual(set(tasks), {"C","D"})
+        self.assertEqual(set(tasks), {"B","C","D"})
         answers = {s:accept(st,t,{"target":"E"}) for s,t in tasks.items()}
         task = room.pending(st,answers)["A"]
         self.assertEqual(task[2]["wolf_target"],"E")
         answers["A"] = accept(st,task,{"action":"save"})
         st = room.resolve(st,answers)
         self.assertEqual(st["last_night"]["saved"],"E")
-        self.assertEqual([w["seat"] for w in st["wolf_history"]],["C"])
+        self.assertEqual([w["seat"] for w in st["wolf_history"]],["B", "C"])
         self.assertNotIn("刀口",player.prompt(st,"B","listen",{"can_bid":True}))
         self.assertNotIn("密谋",player.prompt(st,"C","listen",{"can_bid":True}))
 
@@ -559,6 +527,8 @@ class PlayersTest(unittest.TestCase):
         ballots = {s:{"target":"B" if s!="B" else "A","farewell":"遗言来自"+s} for s in st["seats"]}
         self.assertNotIn("遗言来自",player.prompt(st,"D","day_vote",{}))
         st = room.resolve(st,ballots)
+        self.assertEqual(st["phase"], "farewell")
+        st = settle(st, {"B": {"speech":"遗言来自B"}})
         for _ in range(8):
             engine._append_log(st,"speech","我的记忆也许不准",seat="D")
         st["_agency"]["minds"]["D"]={"seen":len(player.visible(st,"D"))}
@@ -588,10 +558,11 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(nxt["wolf_history"],[])
         self.assertEqual(nxt["seer_checks"],[])
         self.assertEqual(nxt["last_night"]["killed"],[])
-        self.assertFalse(any(r["secret"] for r in nxt["log"]))
+        self.assertFalse(any(r["type"] in ("seer", "witch") for r in nxt["log"]))
 
     def test_election_voters_do_not_learn_the_pending_death(self):
         st = game(12, "night")
+        st.pop("remaining_speakers")
         st["_agency"]["agreed"] = True
         target = next(s for s,p in st["players"].items() if p["role"]=="villager")
         actions = {ai.wolf_order(st)[-1]:{"target":target}}
@@ -602,10 +573,11 @@ class PlayersTest(unittest.TestCase):
         self.assertNotIn("wolf_target",player.prompt(st,target,"signup",{}))
         self.assertNotIn("pending_dawn",room.view(st,target))
         st = settle(st,{s:{"run":s in "AB"} for s in st["seats"]})
-        st = settle(st,{"A":{"speech":"参选。"}})
-        self.assertFalse(room.pending(st,{})["F"][2]["can_bid"])
+        first, second = ai.speech_order(st)
+        st = settle(st,{first:{"speech":"参选。"}})
+        self.assertNotIn("can_bid", room.pending(st,{})["F"][2])
         st = hear(st,F={"request":True})
-        self.assertEqual(forum.next_speaker(st)[0],"B")
+        self.assertEqual(forum.next_speaker(st)[0],second)
 
     def test_exact_response_no_private_stream_or_heuristic(self):
         st = game()
@@ -705,7 +677,7 @@ class PlayersTest(unittest.TestCase):
         phases = set()
         for size in (6,8,12):
             for seed in range(4):
-                st = engine.new_state(seed+1, engine.default_seats(size), max_days=4)
+                st = engine.standard(seed+1, engine.default_seats(size))
                 forum.enable(st, dict.fromkeys(st["seats"],"openai|test"))
                 answers = {}
                 for _ in range(600):
@@ -722,26 +694,30 @@ class PlayersTest(unittest.TestCase):
                         view = extra.get("view", st)
                         msg = player.prompt(view,s,kind,extra)
                         self.assertNotIn("_agency",msg)
-                        opts = list(room.prompt(st,task)["choices"])
+                        opts = list(room.prompt(st,task)["choices"]) if kind != "listen" else []
                         if kind=="day_speech":
                             data = {"speech":"轮到我了", "more":rng.random()<.1}
                         elif kind=="listen":
-                            data = {"request":rng.random()<.05}
+                            data = {"pass":True, "explode":False, "withdraw":False}
                         elif kind=="whisper":
                             data = {"speech":"先商量", "more":rng.random()<.3}
+                        elif kind=="farewell":
+                            data = {"pass":True}
+                        elif kind=="direction":
+                            data = {"direction":"cw"}
                         elif kind=="signup":
                             data = {"run":s in "ABCD"}
                         elif kind=="night" and st["players"][s]["role"]=="witch":
                             data = {"action":"pass"}
                         else:
                             data = {"target":rng.choice(opts)}
-                        data["mind"] = {"remember":"本人的记录"+s}
+                        data["mind"] = {"plan":"本人的记录"+s}
                         answers[key] = accept(st,task,data)
                 self.assertTrue(st["result"], (size,seed,st["phase"]))
                 self.assertTrue(player.archive(st))
         self.assertTrue({"signup","whisper","day_speech","listen","day_vote","hunter_shot","badge"} <= phases, phases)
 
-    def test_room_batch_retains_accepted_replies_and_human_bid_on_failure(self):
+    def test_room_batch_retains_accepted_replies_and_fixed_order_on_failure(self):
         from games.mafia import multiplayer as council_table
         from aiarena.rooms import service as rooms
         app = rooms.Rooms(":memory:", pace=0)
@@ -756,7 +732,7 @@ class PlayersTest(unittest.TestCase):
         app._save(table)
         desk = rooms._desk(table)
         jobs = rooms._tasks(table)
-        app._act(table,"F",{"ticket":"firstF","choice":"bid"})
+        self.assertNotIn("F", jobs)
         app._save(table)
         def respond(room_data,task,models):
             if task[0]=="D":
@@ -770,15 +746,15 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(latest["answers"], {})
         self.assertIn("PRIVATE", str(latest["state"]["_agency"]["minds"]["B"]))
         self.assertNotIn("D", latest["state"]["_agency"]["minds"])
-        self.assertEqual(forum.next_speaker(latest["state"])[0],"F")
-        self.assertEqual(rooms._view(latest,"F")["prompt"]["title"],"轮到你接话")
+        self.assertEqual(forum.next_speaker(latest["state"])[0],"B")
+        self.assertNotIn("prompt", rooms._view(latest,"F"))
         self.assertNotIn("PRIVATE",str(rooms._view(latest,"F")))
 
     def test_doubao_turbo_first_answer_keeps_notes_and_respects_manual_reasoning(self):
         model = {"C":"flyingrtx|volcengine_ark:doubao-seed-2-2-turbo-261215"}
         for mode, effort in (("auto", "none"), ("on", "low"), ("off", "none")):
             for phase, extra, action in (
-                ("listen", {"can_bid": True}, {"request": True, "expression": "doubt"}),
+                ("listen", {}, {"request": False, "expression": "doubt"}),
                 ("day_speech", {"floor": "base"}, {"speech": "我想听听A的解释。"}),
                 ("day_vote", {}, {"target": "A"}),
             ):
@@ -856,7 +832,7 @@ class PlayersTest(unittest.TestCase):
                 move,record = room.bot(st,task,model)
                 if mode == "auto":
                     self.assertEqual(chat.call_args.args[5]["mode"], "off")
-                    self.assertTrue(move["request"])
+                    self.assertFalse(move["request"])
                     self.assertEqual(record["attempts"][0]["usage"]["reasoning"],1024)
                     player.remember(st,"C",move,"listen")
                     self.assertNotIn("flyingrtx",player.prompt(st,"C","listen",task[2]))
@@ -871,11 +847,11 @@ class PlayersTest(unittest.TestCase):
                     self.assertEqual(chat.call_args.args[4],4096)
                     self.assertEqual(chat.call_args.args[5]["mode"],"on")
                     self.assertIn("省略 mind",chat.call_args.kwargs["messages"][-1]["content"])
-                    self.assertTrue(move["request"])
+                    self.assertFalse(move["request"])
 
     def test_hy_legacy_auto_limits_and_transient_repair(self):
         key = "openrouter|tencent/hy4.1-flash"
-        for st in (game(), engine.new_state(4041)):
+        for st in (game(), engine.standard(4041)):
             st["phase"] = "day_speech"
             task = ("D", "day_speech", {"floor":"base"})
             with self.subTest(autonomous=bool(st.get("_agency"))), patch("aiarena.models.connections.token_for",return_value=""), \
@@ -941,15 +917,12 @@ class PlayersTest(unittest.TestCase):
         self.assertEqual(st["_agency"]["direct_listeners"],{"A":"openai|test"})
         self.assertNotIn("openai|test",player.prompt(st,"A","listen",{"can_bid":True}))
 
-    def test_no_ghost_targets_or_lost_hunter_actions(self):
+    def test_reopen_only_retries_missing_actions(self):
         st = game(phase="night")
         st["_agency"]["agreed"] = True
-        actions = {s:room.missed("night") for s in st["seats"]}
-        for autonomous in (True,False):
-            if not autonomous:
-                st.pop("_agency")
-            nxt,_ = engine.step_night(st,actions)
-            self.assertFalse(nxt["wolf_history"] or nxt["seer_checks"])
-            self.assertTrue(all(p["alive"] for p in nxt["players"].values()))
-        for kind in ("hunter_shot","badge"):
-            self.assertNotIn("target", room.missed(kind))
+        answers = {"A": {"target": "D"}, **{slot: {"_missed": True} for slot in ("B", "shot", "badge")}}
+        room.reopen(st, answers)
+        self.assertEqual(answers, {"A": {"target": "D"}})
+        nxt, _ = engine.step_night(st, {})
+        self.assertFalse(nxt["wolf_history"] or nxt["seer_checks"])
+        self.assertTrue(all(p["alive"] for p in nxt["players"].values()))

@@ -120,6 +120,8 @@ class ProtocolTest(unittest.TestCase):
         broken["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = '{"speech":"半'
         for first, expected in [(multiple, "tool_count"), (broken, "json"),
                                 (reply("vote", {"speech": "错了"}), "tool_name"),
+                                (reply("speak", {"speech": 123}), "missing_speech"),
+                                (reply("speak", {"speech": "   "}), "missing_speech"),
                                 (reply("speak", {"pass": True, "speech": "有话"}), "ambiguous_speech"),
                                 (reply("speak", {"speech": "长" * 261}), "speech_length")]:
             with self.subTest(issue=expected):
@@ -129,18 +131,16 @@ class ProtocolTest(unittest.TestCase):
                 self.assertIn("260", sent[0]["messages"][-1]["content"])
                 self.assertEqual(sent[0]["tools"][0]["function"]["parameters"]["properties"]["speech"]["maxLength"], 260)
 
-    def test_placeholder_speech_retries_without_writing_a_line_or_memory(self):
+    def test_speech_content_does_not_trigger_a_retry(self):
         self.st["phase"] = "day_speech"
-        for line in ("B疑C", "B号 怀疑 C号，D疑E。", "暂无发言", "A号！"):
+        for line in ("B疑C", "B号 怀疑 C号，D疑E。", "暂无发言", "A号！", "局势尚不明朗",
+                     "确认存活，无异常", "……", "发言内容", "B号：我验了C。\nC号：你胡说。", "长" * 260):
             with self.subTest(line=line):
-                original = "B疑C，可他那票投给谁了？"
-                move, row, sent = self.act("day_speech", [
-                    reply("speak", {"speech": line, "mind": {"emotion": "BAD_DRAFT"}}),
-                    reply("speak", {"speech": original})])
-                self.assertEqual(move["speech"], original)
-                self.assertEqual(row["attempts"][0]["issue"], "placeholder_speech")
-                self.assertIn("过麦", sent[1]["messages"][-1]["content"])
-                self.assertNotIn("BAD_DRAFT", str([move, row, sent[1]]))
+                move, row, sent = self.act("day_speech", [reply("speak", {"speech": line})])
+                self.assertEqual(move["speech"], line)
+                self.assertFalse(row["failed"])
+                self.assertEqual(len(sent), 1)
+                self.assertNotIn("attempts", row)
         move, _, sent = self.act("day_speech", [reply("speak", {"pass": True, "speech": ""})])
         self.assertEqual(move["speech"], "")
         self.assertEqual(len(sent), 1)
@@ -262,6 +262,20 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("刚想起来", str(sent[0]))
         self.assertNotIn("PRIVATE", str([sent[1], row]))
         self.assertEqual(move["speech"], "再看一眼投票")
+
+    def test_optional_listen_never_retries_invalid_truncated_or_failed_replies(self):
+        self.st["phase"] = "day_speech"
+        for response, kind in [(("bad json", {"_finish": "stop"}), "invalid"),
+                               (("{}", {"_finish": "length"}), "limit"),
+                               (connections.EmptyReply({"finish_reason": "stop"}, {}, 1024), "empty"),
+                               (TimeoutError(), "timeout")]:
+            with self.subTest(kind=kind), patch.object(connections, "chat", side_effect=[response]) as chat:
+                move, row = ai._call_model(self.st, self.me, LUNA, "listen", self.models,
+                                           can_retry=lambda: True)
+                chat.assert_called_once()
+                self.assertFalse(move)
+                self.assertEqual(row["failure_kind"], kind)
+                self.assertNotIn("attempts", row)
 
     def test_skill_requires_an_explicit_choice_even_on_a_retry(self):
         self.st["phase"] = "day_speech"

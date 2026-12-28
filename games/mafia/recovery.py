@@ -48,13 +48,8 @@ def _key(slot, task):
     return "/".join((kind, slot, seat, extra.get("floor", "")))
 
 
-def _store(state):
-    # Existing pre-council rooms upgrade at the next complete decision.
-    return state.get("_agency", state)
-
-
 def record(state, slot, task, model):
-    item = _store(state).get("retry", {}).get(_key(slot, task), {})
+    item = state["_agency"].get("retry", {}).get(_key(slot, task), {})
     if item.get("original") != model:
         return {}
     # Old servers retried these primaries indefinitely. Start the first backup
@@ -113,7 +108,7 @@ def status(state, tasks, models, available, speaker=None):
 
 
 def reset_seat(state, seat):
-    store = _store(state)
+    store = state["_agency"]
     for key in list(store.get("retry", {})):
         parts = key.split("/")
         if len(parts) == 4 and parts[2] == seat:
@@ -150,7 +145,7 @@ def observe_usage(state, seat, row):
 
 def complete(state, slot, task, original, row):
     """Called only by the ticket owner, atomically with its answer checkpoint."""
-    store = _store(state)
+    store = state["_agency"]
     key = _key(slot, task)
     if not row or not row.get("failed"):
         if store.get("retry"):

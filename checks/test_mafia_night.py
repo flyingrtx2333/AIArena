@@ -88,7 +88,7 @@ class NightInformation(unittest.TestCase):
                 self.assertEqual(section(request(st, hunter, "signup"), PUBLIC)["首夜死讯"], "尚未公布")
                 st, _ = e.step_signup(st, {hunter: {"run": True}})
                 choices = {}
-                self.assertNotIn("pending_dawn", ai._hunter_view(st, hunter, poisoned=poison))
+                self.assertNotIn("pending_dawn", ai._hunter_view(st, hunter, actions={}))
             original = deepcopy(st)
             desk = self.desk(st, choices)
             task = room.pending(st, choices)["shot"]

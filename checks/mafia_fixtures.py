@@ -1,5 +1,14 @@
-"""Test-only model boundary for exercising legacy turn sequencing offline."""
-from games.mafia import engine
+"""Test-only model boundary for exercising standard dark tables offline."""
+from games.mafia import engine, room
+
+
+def pass_floor(state):
+    while state["phase"] == "day_speech":
+        tasks = room.pending(state, {})
+        assert len(tasks) == 1
+        seat, phase, _ = next(iter(tasks.values()))
+        assert phase == "day_speech"
+        room.resolve(state, {seat: {"speech": ""}})
 
 
 def reply(state, seat, model, phase, models, on_stream=None, extra=None, **kwargs):
