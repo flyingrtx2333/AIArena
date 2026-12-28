@@ -22,6 +22,7 @@ import {
   describeModel,
 } from '/shared/providers-modal.js'
 import { createMatchHistory } from '/shared/match-history.js'
+import { roomUsageData } from './room-usage.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 import { readStatus, createReplayTimer, viewing, replayId, replayLink, replayPaused, replayWindow, replayTurn } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
@@ -407,7 +408,7 @@ function render(speak = false) {
         (setup ? '再选一枚己方棋子交换' : Object.keys(legal[selected] || {}).length + ' 个可选落点')
   $('human').hidden = human
   $('watch').hidden = !human && replayId === null
-  $('usage').hidden = human || !!replayPlayers
+  $('usage').hidden = human && !table.data?.match
   $('btn-new').hidden = $('btn-providers').hidden = human || status.spectator
   $('btn-login').hidden = human || !canLogin || !status.spectator || replayId !== null
   $('rail-tabs').hidden = human || !!replayPlayers
@@ -1133,6 +1134,16 @@ bindSpeedMenu($('speed'), () => controlsSpeed() ? status.speed : speed, (next) =
 $('perspective').onchange = render
 $('usage').onclick = () =>
   guard(async () => {
+    const room = table.data
+    if (room?.match || replayPlayers) {
+      const target = room?.match ? { id: room.id, match: room.match } : { replay: current.id }
+      try {
+        usage.open(await roomUsageData(target, room?.seats || current.roomSeats))
+      } catch (err) {
+        notice(err.message)
+      }
+      return
+    }
     const { rows: calls } = await api('calls?id=' + current.id)
     usage.open({ match: current, matches: status.matches.filter((m) => !m.roomSeats), models: status.models, calls })
   })

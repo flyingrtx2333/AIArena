@@ -2436,6 +2436,23 @@ select.ar-input {
 .um-meter i { display: block; height: 100%; border-radius: inherit; }
 .um-table td.um-expanded { white-space: normal; padding: 8px 0 12px; line-height: 1.7; overflow-wrap: anywhere; color: var(--um-quiet); }
 .um-expanded em { display: block; }
+#shared-usage-modal .ar-modal-head .um-tabs > strong { align-self: center; }
+.um-exchange { contain: inline-size; margin-top: 8px; }
+.um-exchange .um-tabs { flex-wrap: wrap; min-height: 34px; border-bottom: 1px solid var(--um-rule); }
+.um-exchange pre {
+  max-height: 42dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 10px 0 0;
+  padding: 12px;
+  background: #ffffff08;
+  border-radius: 8px;
+  color: var(--um-ink);
+  font: 13px/1.65 ui-monospace, monospace;
+  user-select: text;
+}
 #shared-usage-modal [data-um=more] { width: 100%; height: 38px; }
 .um-empty { color: var(--um-quiet); padding: 48px 0; text-align: center; }
 .um-prices a { color: var(--um-mint); }

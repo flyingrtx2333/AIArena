@@ -41,7 +41,7 @@ function timeline(entries) {
 
 export function currentUsage(calls) {
   const rows = calls.map(r => ({
-    seat:r.seat || '?', model:r.model || 'local', turn:r.turn, seq:r.seq,
+    seat:r.seat || '?', model:r.model || 'local', turn:r.turn, seq:r.seq, phase:r.phase,
     cost:charge(r).cost, count:1, failed:r.failed ? 1 : 0, error:r.failed, seconds:r.seconds,
     input:r.input_tokens ?? 0, output:r.output_tokens ?? 0, cached:r.cached_tokens ?? 0,
     cacheReported:Number.isInteger(r.cached_tokens), reasoning:r.reasoning_tokens ?? 0,

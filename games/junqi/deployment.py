@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from random import Random
 from unicodedata import normalize
 
+from games.junqi import room_usage
 from aiarena.models.model_names import route_key
 from aiarena.models import connections
 from games.junqi import ai, memory, orders, table
@@ -202,7 +203,7 @@ def submit(
             opts = ai.settings_for(actual, correction=correction)
             effort = ai.effort_for(actual, opts)
             budget = opts["budget"]
-            text, usage = connections.chat(
+            text, usage = room_usage.chat(
                 platform,
                 connections.token_for(platform, ""),
                 name,

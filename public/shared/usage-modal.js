@@ -251,12 +251,54 @@ function table(rows,{ history, calls, active, failure, unit, expanded }) {
         <td class="um-cache">${r.cacheReported ? fmtNum(r.cached) : '—'}${r.cached ? ` <small>${hitRate(r)}</small>` : ''}</td>
         <td>${status}</td><td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}</td></tr>
         ${details ? `<tr><td class="um-expanded" colspan="8">
-          ${history ? '#' + r.turn + ' · ' + r.latest + ' ' + unit : escHtml(r.model)}
+          ${history ? '#' + r.turn + ' · ' + r.latest + ' ' + unit : (r.phase ? escHtml(r.phase) + ' · ' : '') + escHtml(r.model)}
           · 输入 ${r.missing && !r.input ? '—' : fmtNum(r.input)} · 输出 ${r.missing && !r.output ? '—' : fmtNum(r.output)} · 思考 ${fmtNum(r.reasoning)}
           · 缓存 ${r.cacheReported ? fmtNum(r.cached) : '未报告'} · ${fmtSec(r.seconds)}
           ${r.missing ? ' · 用量不全' : ''} ${escHtml(note)}
           ${r.error ? `<em>${escHtml(r.error)}</em>` : ''}</td></tr>` : ''}`
     }).join('')}</tbody></table>`
+}
+
+// Fetch only the expanded exchange. Never mix private text with chart or history data.
+async function showExchange(cell, load, seq, signal) {
+  const panel = document.createElement('div')
+  panel.className = 'um-exchange'
+  panel.translate = false
+  cell.append(panel)
+  panel.textContent = '正在读取调用详情…'
+  try {
+    const {request, response} = await load(seq,signal)
+    if (signal.aborted) return
+    const message = response?.choices?.[0]?.message
+    const thought = message?.reasoning_content || message?.reasoning || message?.thinking || message?.reasoning_details
+    const format = value => typeof value === 'string' ? value : JSON.stringify(value,null,2)
+    const tabs = [
+      ['提示词', () => request.messages.map(m => m.role + '\n' +
+        format(Object.keys(m).length === 2 && m.content != null ? m.content : m)).join('\n\n')],
+      ['思考', () => thought || '接口未返回可读思考内容'],
+      ['回复', () => message?.tool_calls ? message : message?.content || '未收到文本回复'],
+      ['完整请求', () => request],
+      ['完整响应', () => response || '未收到有效响应'],
+    ]
+    const nav = document.createElement('div')
+    nav.className = 'um-tabs'
+    const pre = document.createElement('pre')
+    pre.tabIndex = 0
+    panel.replaceChildren(nav,pre)
+    for (const [label,value] of tabs) {
+      const btn = document.createElement('button')
+      btn.textContent = label
+      btn.onclick = () => {
+        for (const b of nav.children) b.setAttribute('aria-pressed',b === btn)
+        pre.textContent = format(value())
+        pre.scrollTop = 0
+      }
+      nav.append(btn)
+    }
+    nav.firstChild.click()
+  } catch (err) {
+    if (!signal.aborted) panel.textContent = err.message
+  }
 }
 
 export function createUsageModal({game,seatColors = {}} = {}) {
@@ -274,7 +316,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   let ctx = { match:null, matches:[], calls:[], models:{} }
   let scope = 'current', tab = 'models', metric, filter, expanded
   let prices = false, details = false, limit = 40
-  let lastView, costs, revision = 0, opener
+  let lastView, costs, revision = 0, opener, exchange
   const query = selector => root.querySelector(selector)
   function selectTab(key,selection = null) {
     tab = key
@@ -284,11 +326,14 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   }
   function close() {
     root.hidden = true
+    exchange?.abort()
+    query('.um-exchange')?.remove()
     revision++
     opener?.focus({preventScroll:true})
   }
 
   function draw(resetScroll = false) {
+    exchange?.abort()
     const { match, matches, models, calls } = ctx
     const all = scope === 'all'
     const body = query('.ar-modal-body')
@@ -348,8 +393,10 @@ export function createUsageModal({game,seatColors = {}} = {}) {
         <div class="ar-modal-head">
           <h3>${icon('chart')} AI 用量与费用</h3>
           <div class="um-tabs" role="group" aria-label="统计范围">
-            ${scopeButton('current','当前对局 #' + (match?.id ?? '—'))}
-            ${scopeButton('all','全部历史 <span>' + matches.length + '</span>')}
+            ${ctx.currentOnly
+              ? '<strong>本局统计</strong>' + (ctx.refresh ? '<button data-um="refresh">刷新</button>' : '')
+              : scopeButton('current','当前对局 #' + (match?.id ?? '—')) +
+                scopeButton('all','全部历史 <span>' + matches.length + '</span>')}
           </div>
           <button class="um-rates" data-um="rates" aria-expanded="${prices}">
             ${prices ? icon('back') + '返回概览' : icon('tag') + '模型单价'}
@@ -382,6 +429,22 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     else if (active?.dataset.bin) query(`[data-bin="${active.dataset.bin}"]`)?.focus({preventScroll:true})
     else if (!active) query('[data-um="close"]').focus({preventScroll:true})
     query('[data-um="close"]').onclick = close
+    const refresh = query('[data-um="refresh"]')
+    if (refresh) refresh.onclick = async () => {
+      const version = revision
+      refresh.disabled = true
+      refresh.textContent = '读取中…'
+      try {
+        const next = await ctx.refresh()
+        if (version !== revision) return
+        ctx = next
+        expanded = null
+        render(true)
+      } catch {
+        refresh.disabled = false
+        refresh.textContent = '刷新失败，重试'
+      }
+    }
     query('[data-um="rates"]').onclick = () => { prices = !prices; draw(true) }
     root.querySelectorAll('[data-um-scope]').forEach(btn => btn.onclick = () => {
       scope = btn.dataset.umScope
@@ -391,6 +454,11 @@ export function createUsageModal({game,seatColors = {}} = {}) {
       render(true)
     })
     if (prices) return
+    const cell = query('.um-expanded')
+    if (cell && showCalls && ctx.loadDetail) {
+      exchange = new AbortController()
+      showExchange(cell,ctx.loadDetail,expanded,exchange.signal)
+    }
     bindWheel(root,order)
     const choice = query('[data-um="metric"]')
     if (choice) choice.onchange = () => { metric = choice.value; draw() }
@@ -467,6 +535,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     open(next) {
       opener = document.activeElement
       ctx = next || ctx
+      if (ctx.currentOnly) scope = 'current'
       prices = details = false
       metric = null
       selectTab('models')

@@ -12,6 +12,7 @@ from games.junqi import (
     memory,
     orders,
     protocol,
+    room_usage,
     table,
     thinking,
     tools,
@@ -536,7 +537,7 @@ def decide_turn(
                 }
                 attempts.append(request)
                 try:
-                    text, usage = connections.chat(
+                    text, usage = room_usage.chat(
                         platform,
                         token,
                         name,

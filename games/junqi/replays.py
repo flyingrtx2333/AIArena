@@ -10,6 +10,10 @@ from games.junqi.engine import public_state, replay_hq
 
 
 def initialize(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS junqi_usage (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, started REAL NOT NULL,
+        meta TEXT NOT NULL, detail BLOB NOT NULL)""")
+    db.execute("CREATE INDEX IF NOT EXISTS junqi_usage_tag ON junqi_usage(tag,started)")
     db.execute("""CREATE TABLE IF NOT EXISTS junqi_replays (
         id INTEGER PRIMARY KEY, capture TEXT UNIQUE NOT NULL,
         audience TEXT NOT NULL, header TEXT NOT NULL)""")
@@ -19,6 +23,9 @@ def initialize(db):
 
 
 def prune(db):
+    db.execute("""DELETE FROM junqi_usage WHERE tag NOT IN (
+        SELECT json_extract(audience,'$.matchTag') FROM junqi_replays WHERE json_extract(audience,'$.matchTag') IS NOT NULL
+        UNION SELECT json_extract(data,'$.matchTag') FROM rooms WHERE json_extract(data,'$.matchTag') IS NOT NULL)""")
     # Expired or abandoned games have no header and no remaining room.
     db.execute("""DELETE FROM junqi_frames WHERE capture NOT IN (
         SELECT capture FROM junqi_replays UNION
@@ -112,6 +119,7 @@ def save(db, room, timestamp, seats):
     ).fetchone()[0]
     # No invite links, raw replies, credentials or membership IDs in a header.
     audience = {
+        "matchTag": room.get("matchTag"),
         "id": room["id"],
         "creator": room.get("creator", "owner"),
         "members": {s: {"id": m["id"]} for s, m in room["members"].items()},

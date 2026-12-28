@@ -645,6 +645,21 @@ class Rooms:
         if action == "index" and not actor and body.get("game"):
             return {"owner": False, "joined": self.joined(request, body["game"])}, None
         with self.lock:
+            if action == "junqi_usage":
+                from games.junqi import room_usage
+                mid = body.get("replay")
+                if type(mid) is int and -(2**63) < mid < 0:
+                    row = self.db.execute("SELECT audience FROM junqi_replays WHERE id=?", (-mid,)).fetchone()
+                    audience = json.loads(row[0]) if row else None
+                else:
+                    rid = body.get("id")
+                    audience = self._load(rid) if isinstance(rid, str) else None
+                    if (not audience or audience["game"] != "junqi" or not audience.get("matchTag")
+                            or body.get("match") != _hash(audience["matchTag"])):
+                        raise PermissionError
+                if not audience or not _seat(audience, self._identity(request, audience, actor)):
+                    raise PermissionError
+                return room_usage.read(self.db, audience.get("matchTag"), body.get("seq"), role == "owner"), None
             if action == "index":
                 return self._index(request, actor), None
             if action == "watch_apply":

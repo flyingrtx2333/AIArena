@@ -11,7 +11,7 @@ import time
 from aiarena.cast import expressions
 from aiarena.models.model_names import route_key
 from aiarena.models import connections
-from games.junqi import ai, analysis, orders, persona, table
+from games.junqi import ai, analysis, orders, persona, room_usage, table
 from games.junqi import engine as g
 from games.junqi.banter import public_quip, repeated_hook
 from games.junqi.dialogue import dialogue, spoken
@@ -651,7 +651,7 @@ def request(model, data, names):
         if opts["mode"] == "auto":
             opts = dict(opts, mode="off", effort="low")
         limit = 384 if ai.effort_for(model, opts) == "off" else 1024
-        text, usage = connections.chat(
+        text, usage = room_usage.chat(
             platform,
             connections.token_for(platform, ""),
             name,
@@ -785,7 +785,7 @@ def perform(state, models, current=lambda: True, *, human=None):
                 and (state["players"][s]["alive"] or s in now["out"])
             }
             data["可点名"] = list(addresses.values())
-            cmd, cost = request(models[seat], data, addresses)
+            cmd, cost = room_usage.reaction(request, seat, models[seat], data, addresses)
             if (
                 (key_event or human)
                 and cost.get("backoff")
@@ -795,7 +795,7 @@ def perform(state, models, current=lambda: True, *, human=None):
                 time.sleep(cost["backoff"])
                 if time.monotonic() < deadline and current():
                     costs.append((seat, cost))
-                    cmd, cost = request(models[seat], data, addresses)
+                    cmd, cost = room_usage.reaction(request, seat, models[seat], data, addresses)
         finally:
             connections.request_deadline.reset(token)
         costs.append((seat, cost))

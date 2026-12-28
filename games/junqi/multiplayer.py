@@ -6,12 +6,20 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
 from aiarena.rooms.state import _desk, _hash, _models, _RoomPause, _settle, _tasks
-from games.junqi import deployment, marks, memory, social
+from games.junqi import deployment, marks, memory, room_usage, social
 from games.junqi import room as junqi
 
 wave_fields = ("deployments",)
 match_fields = (*wave_fields, "junqi_reaction")
 public_event_field = "outcome"
+
+
+def bot(service, room, task, models, **options):
+    seat, kind, _ = task
+    deploying = kind == "deploy"
+    with room_usage.scope(service, room, seat, "布阵" if deploying else "行军",
+                          0 if deploying else room["state"]["turn"] + 1):
+        return junqi.bot(room["state"], task, models, **options)
 
 
 def pending_work(room):
@@ -219,7 +227,8 @@ def _perform(service, room, state, answers, current):
     models = _desk(room)
     allowed = _models(room)
     active = {s: m for s, m in models.items() if m in allowed}
-    performance, calls = junqi.reactions(state, answers, active, current)
+    with room_usage.scope(service, room, None, "互动", state["turn"] + 1):
+        performance, calls = junqi.reactions(state, answers, active, current)
     if service.meter:
         for s, entry in calls:
             service.meter("junqi", models[s], entry)

@@ -1,0 +1,55 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from checks import test_junqi_replays
+from aiarena.models import connections
+from aiarena.rooms.state import _hash
+from games.junqi import room_usage
+
+
+class RoomUsage(unittest.TestCase):
+    setUp = test_junqi_replays.JunqiReplays.setUp
+    play = test_junqi_replays.JunqiReplays.play
+
+    def test_calls(self):
+        game = self.play(2)
+        next(game)
+        key = self.room["matchTag"]
+        query = dict(action="junqi_usage", id=self.rid, match=_hash(key))
+
+        def fetch(role="owner", member=None, **extra):
+            return self.api.request(self.req, role, dict(query, **extra), member)[0]
+
+        thought = "思考" * 5000
+        reply = {"choices": [{"finish_reason": "stop", "message": {
+            "content": "决策", "reasoning_content": thought, "thought_signature": "opaque"}}],
+            "usage": {"prompt_tokens": 50, "completion_tokens": 12}}
+        error = connections.PlatformError("busy", "test-secret", 503)
+        with patch.object(connections, "call", side_effect=[error, reply]), patch.object(connections.time, "sleep"):
+            with room_usage.scope(self.api, self.room, "B", "行军", 1):
+                room_usage.chat("openai", "test-secret", "gpt-test", "战局 test-secret", 100, {})
+        result = fetch()
+        self.assertEqual(len(result["calls"]), 2)
+        ok, failed = result["calls"]
+        self.assertEqual(failed["error"], "HTTP 503")
+        self.assertEqual(ok["input"], 50)
+        self.assertEqual(ok["platform"], "openai")
+        self.assertGreater(ok["created"], 0)
+        self.assertNotIn("战局", json.dumps(result, ensure_ascii=False))
+        detail = fetch(seq=ok["seq"])
+        self.assertEqual(detail["response"]["choices"][0]["message"]["reasoning_content"], thought)
+        self.assertIn("战局", detail["request"]["messages"][0]["content"])
+        self.assertNotIn("test-secret", json.dumps(detail))
+        self.assertNotIn("opaque", json.dumps(detail))
+        self.assertFalse(fetch("player", {"id": "friend"})["details"])
+        with self.assertRaises(PermissionError):
+            fetch("player", {"id": "friend"}, seq=ok["seq"])
+        with self.assertRaises(PermissionError):
+            fetch("player", {"id": "outsider"})
+        with self.assertRaises(PermissionError):
+            fetch(match="old")
+        with self.assertRaises(PermissionError):
+            room_usage.read(self.api.db, "other", ok["seq"], True)
+        list(game)
+        self.assertEqual(fetch(replay=self.room["replay_id"], seq=ok["seq"]), detail)
