@@ -46,11 +46,11 @@ export function winReason(t) {
 export function setup({ status, match, picker, manage, settled, send }) {
   const modal = byId('new-modal'), body = byId('new-body'), start = byId('btn-start-match')
   const warn = byId('setup-error')
-  let count, seed, draft, pending = false, replaced
+  let count, seed, draft, pending = false
   const options = () => Object.keys(status().models).filter(key => key.includes('|'))
   const seats = () => slots.slice(0, count)
   const names = () => roster(Object.fromEntries(seats().map(s => [s, draft[s]])))
-  const valid = key => key === 'local' || options().includes(key)
+  const valid = key => options().includes(key)
   function error(message) {
     warn.hidden = !message
     warn.textContent = message
@@ -60,9 +60,11 @@ export function setup({ status, match, picker, manage, settled, send }) {
     const missing = seats().filter(s => !valid(draft[s]))
     const problem = !Number.isSafeInteger(seed) || seed < 1 || seed > 2147483647
       ? '请输入 1 到 2147483647 之间的整数种子'
-      : missing.length ? missing.map(s => names()[s]).join('、') + ' 的模型已停用，请重新选择'
+      : !options().length ? '暂无可用大模型，请先管理模型'
+      : missing.some(s => draft[s]) ? '模型已停用，请重新选择'
+      : missing.length ? '请为所有席位选择可用大模型'
       : status().busy || status().running ? '请暂停当前对局，等待阶段结算' : ''
-    error(problem || (replaced.some(s => seats().includes(s)) ? replaced.filter(s => seats().includes(s)).map(s => names()[s]).join('、') + ' 的原模型已停用，已换为本地模拟' : ''))
+    error(problem)
     start.disabled = !!problem || pending
     return !problem
   }
@@ -72,7 +74,7 @@ export function setup({ status, match, picker, manage, settled, send }) {
     const nick = names()
     const slots = portraitSlots(Object.fromEntries(seats().map(s => [s, draft[s]])))
     const keys = seats().map(s => draft[s])
-    const local = keys.every(k => k === 'local')
+    const selected = keys.filter(valid)
     body.innerHTML = `
       <div class="modes">${(status().seat_counts || [6,8]).map(n => `<button data-count="${n}" aria-pressed="${n === count}">
         <strong>${boards[n][0]}</strong>
@@ -82,26 +84,25 @@ export function setup({ status, match, picker, manage, settled, send }) {
         </button>`).join('')}</div>
       ${count === 12 ? '<div class="board-summary">预言家 · 女巫 · 猎人 · 愚者　<span>首日上警 · 警长 1.5 票</span></div>' : ''}
       <div class="board-summary">标准暗牌 · 屠边　<span>顺序发言 · 出局不翻牌</span></div>
-      <div class="lineup"><b>参赛阵容</b><button data-preset="local">${icon('bolt')}全员本地</button>
+      <div class="lineup"><b>参赛阵容</b>
         <button data-preset="random" ${options().length ? '' : 'disabled'}>${icon('shuffle')}随机模型</button></div>
       <div class="assign" data-size="${count}">${seats().map((s,i) => {
         const k = draft[s], m = seatModel(k, status(), slots[s] ?? i)
-        return `<button data-pick-seat="${s}" title="${m.title}" aria-haspopup="dialog" class="${valid(k) ? '' : 'invalid'}">
+        return `<button data-pick-seat="${s}" title="${valid(k) ? m.title : '请选择大模型'}" aria-haspopup="dialog" class="${valid(k) ? '' : 'invalid'}">
           ${m.face}
-          <span><b>${esc(nick[s])}</b>${k !== 'local' && valid(k) ? `<em>${m.effort}</em>` : ''}
-            <small>${!valid(k) ? '模型不可用' : k === 'local' ? '本地模拟' : m.name}</small></span>
+          <span><b>${esc(nick[s])}</b>${valid(k) ? `<em>${m.effort}</em>` : ''}
+            <small>${valid(k) ? m.name : k ? '模型不可用' : '请选择大模型'}</small></span>
         </button>`
       }).join('')}</div>
       <div class="seed"><label>随机种子 <input id="nm-seed" type="number" min="1" max="2147483647" value="${seed}"></label>
       <button data-preset="seed" title="随机种子">${icon('shuffle')}</button>
       <button data-preset="manage">管理模型 →</button></div>`
     const forecast = byId('forecast')
-    forecast.hidden = local
-    if (!local) {
-      const remote = keys.filter(k => k !== 'local')
+    forecast.hidden = selected.length !== count
+    if (!forecast.hidden) {
       // Each active seat can listen to every other speaker as well as speak.
-      const requests = count * remote.length
-      const cost = estimate(remote.map(model => ({model,input:1600*count,output:300*count,cached:0,created:Date.now()/1000})))
+      const requests = count * selected.length
+      const cost = estimate(selected.map(model => ({model,input:1600*count,output:300*count,cached:0,created:Date.now()/1000})))
       forecast.textContent = '全员旁听约 ' + requests + ' 次调用' + (cost.unpriced ? ' · 部分缺价' : ' · ' + costLabel(cost))
       forecast.title = '按每人发言一次，每次输入 1600、输出 300 Token 估算。插话、夜间、投票、额外思考另计。'
 
@@ -119,14 +120,11 @@ export function setup({ status, match, picker, manage, settled, send }) {
       count = Number(n)
     }
     if (s) {
-      const nick = names(), previous = replaced
+      const nick = names()
       return openLineupPicker({
-        picker, title: '为' + nick[s] + '选择模型', seat:s, seats:seats(), draft, status:status(), manage,
+        picker, localName: '', title: '为' + nick[s] + '选择模型', seat:s, seats:seats(), draft, status:status(), manage,
         assignments: modelSeats(draft, nick, s),
-        render(changed) {
-          replaced = previous.filter(x => !changed.includes(x))
-          render()
-        },
+        render,
       })
     }
     if (preset === 'manage') return manage()
@@ -135,11 +133,10 @@ export function setup({ status, match, picker, manage, settled, send }) {
       byId('nm-seed').value = seed
       return validate()
     }
-    if (preset === 'local' || preset === 'random') {
+    if (preset === 'random' && options().length) {
       clearLineupUndo()
-      const pool = preset === 'local' ? slots.map(() => 'local') : randomLineup(options(), slots.length)
+      const pool = randomLineup(options(), slots.length)
       slots.forEach((s, i) => { draft[s] = pool[i] })
-      replaced = []
     }
     render()
   }
@@ -149,10 +146,8 @@ export function setup({ status, match, picker, manage, settled, send }) {
     count = boards[Object.keys(last).length] ? Object.keys(last).length : 6
     seed = roll()
     draft = {}
-    replaced = []
     for (const s of slots) {
-      if (last[s] && !valid(last[s])) replaced.push(s)
-      draft[s] = valid(last[s]) ? last[s] : 'local'
+      draft[s] = valid(last[s]) ? last[s] : ''
     }
     modal.hidden = false
     render()

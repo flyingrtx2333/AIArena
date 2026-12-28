@@ -107,8 +107,8 @@ export function createRoomTable({
     const pending = players.some((p) => p.reserved)
     const free = players.filter(p => !p.human || p.byCode).length
     const open = players.filter(p => p.byCode).length
-    const fill = open && players.every(p => !p.human || p.ready || p.byCode)
-    const title = disabled ? '请更换已停用模型' : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
+    const fill = open && (game !== 'mafia' || data.canFill) && players.every(p => !p.human || p.ready || p.byCode)
+    const title = disabled ? (game === 'mafia' ? '请选择大模型或邀请真人' : '请更换已停用模型') : pending ? '等待好友加入' : waiting ? '等待好友准备' : startLabel
     panel.innerHTML = `<div class="room-top"><h2>真人 VS AI <small translate="no">${esc(roomCode(data))}</small></h2><button data-room="members">成员</button><button data-room="${data.owner ? 'close' : 'leave'}">${data.owner ? '解散房间' : '离开房间'}</button></div>
       ${
         data.sizes?.length > 1
@@ -234,7 +234,7 @@ export function createRoomTable({
     await apply(await request(action, { id, ticket: data.ticket, closeVersion: data.closeVersion, ...extras }))
   }
   function choose(s) {
-    if (!data.owner || !data.models?.[s]) return
+    if (!data.owner || !Object.hasOwn(data.models || {}, s)) return
     const ticket = data.ticket
     const live = game === 'mafia' && data.phase === 'playing'
     const set = (model, all = false) => {
@@ -253,6 +253,7 @@ export function createRoomTable({
       ],
       current: data.models[s],
       models: data.options,
+      localName: game === 'mafia' ? '' : undefined,
       assignments: game === 'mafia' ? Object.entries(data.models).map(([seat, key]) => ({
         key, position: wing(seat), name: people[seat].name, current: seat === s,
       })) : [],
@@ -320,7 +321,7 @@ export function createRoomTable({
     const { ticket, closeVersion } = data
     if (action === 'transfer' && !await confirmAction({
       title: t('转让房主') + ' · ' + people[seat].name,
-      message: '对方将可以管理座位、开局和解散房间。云端模型将改为本地策略。', action: '转让房主',
+      message: game === 'mafia' ? '对方将可以管理座位、开局和解散房间。已选模型将清空。' : '对方将可以管理座位、开局和解散房间。云端模型将改为本地策略。', action: '转让房主',
     })) return
     if (action === 'fill' && !await confirmAction({
       title: 'AI 补齐并开始？', message: '未入座的房号邀请将失效。', action: '开始游戏',

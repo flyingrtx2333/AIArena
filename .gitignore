@@ -85,6 +85,7 @@
 !/checks/seat-cues.cjs
 !/checks/voice.cjs
 !/checks/mafia-browser.cjs
+!/checks/mafia_fixtures.py
 !/checks/mafia-director.mjs
 !/checks/mafia-players.mjs
 !/checks/rooms.cjs

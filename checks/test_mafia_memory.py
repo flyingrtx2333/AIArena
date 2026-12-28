@@ -2,7 +2,6 @@
 
 import copy
 import json
-import random
 import unittest
 from unittest.mock import patch
 
@@ -38,9 +37,6 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.state, before)
         restored = json.loads(json.dumps(self.state))
         self.assertEqual(prompt, ai._build_user_prompt(restored, "E", "day_speech", {}))
-        response = ai._table_talk(restored, "E", "C", random.Random(2))
-        self.assertEqual(response["suspect"], "C")
-        self.assertIn("我保E", response["speech"])
 
     def test_untagged_friend_room_question_restores_my_own_words(self):
         self.say(1, "E", "我就想看谁第一个着急。")
@@ -90,7 +86,7 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("又投E", mem.recall("E").brief())
         self.assertTrue(any("又和B都投E" in event.brief() for event in mem.events))
 
-    def test_discussion_is_not_a_pledge_and_is_not_repeated(self):
+    def test_discussion_is_not_a_pledge(self):
         self.say(1, "C", "E我听不懂。", "E")
         self.vote(1, "C", "F")
         self.say(4, "C", "A你站哪边？", "A")
@@ -98,8 +94,6 @@ class MemoryTests(unittest.TestCase):
         self.assertIn("点了E，首票投了F", cue.brief())
         self.assertNotIn("却投", cue.brief())
         self.assertIsNone(TableMemory(self.state).recall("D"))
-        self.say(4, "A", cue.question("A"), "C")
-        self.assertIsNone(TableMemory(self.state).recall("F", actor="C"))
 
     def test_standing_is_personal_and_updates_after_a_vote(self):
         self.say(1, "D", "我保E。")
@@ -115,8 +109,7 @@ class MemoryTests(unittest.TestCase):
         self.say(1, "C", "谁再问问E？", "E")
         self.say(3, "C", "E你别溜。", "E")
         cue = TableMemory(self.state).recall("E")
-        self.assertIn("又点我", cue.question("E"))
-        self.assertIn("又点E", cue.question("F"))
+        self.assertIn("又点E", cue.brief())
 
     def test_hidden_future_and_unsealed_state_do_not_change_public_recall(self):
         expected = self.prompt("F")

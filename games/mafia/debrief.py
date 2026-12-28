@@ -47,7 +47,7 @@ MAX_PER_MESSAGE = 2
 def reply_count(history, seat, models, pending):
     """Charge delivered AI replies, reserving the current wave for its author."""
     def remote(s):
-        return models.get(s) not in (None, "local")
+        return "|" in models.get(s, "")
 
     used = sum(1 for row in history if row.get("to") == seat and remote(row["seat"])
                and not row.get("local") and not row.get("error"))
@@ -83,9 +83,7 @@ def respondents(state, row, models, history):
             elif not event.get("secret") and author in event.get("mentions", ()):
                 score = max(score, 5)
         return score
-    eligible = [s for s in state["seats"] if s in models and s != author and models[s] != "local"]
-    if not eligible:
-        eligible = [s for s in state["seats"] if s in models and s != author]
+    eligible = [s for s in state["seats"] if s != author and "|" in models.get(s, "")]
     if attack:
         relevant = [s for s in eligible if affinity(s)]
         if relevant:
@@ -100,20 +98,6 @@ def respondents(state, row, models, history):
         return []
     recent = [m["seat"] for m in history[-8:] if m.get("seat") in eligible and not m.get("error")]
     return [max(eligible, key=lambda s: (-recent.count(s), affinity(s)))]
-
-def local_record(state, seat, text):
-    """Quote real published evidence. A rules-only seat has no language model."""
-    names = state["_cast"]["names"]
-    rows = identity.display_log([r for r in state["log"] if not r.get("secret")
-                                 and r.get("seat") == seat], names, ())
-    if "投" in text or "票" in text:
-        votes = [r for r in rows if r["type"] in ("vote", "election_vote")]
-        rows = votes or rows
-    day = re.search(r"第\s*(\d+)\s*天", text)
-    if day:
-        rows = [r for r in rows if str(r["day"]) == day[1]]
-    return " · ".join(f'第{r["day"]}天 {r["text"]}' for r in rows[-3:]) or "没有对应的公开记录"
-
 
 def prompt(state, seat, thread):
     brain = state.get("_agency", {})

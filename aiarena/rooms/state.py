@@ -23,10 +23,16 @@ def _host(room):
     return room.get("manager", "owner")
 
 
+def _default_model(game):
+    return getattr(GAMES[game], "default_model", "local")
+
+
 def _models(room):
+    options = {"local": "本地策略"} if _default_model(room["game"]) == "local" else {}
     if _host(room) != "owner" or room.get("creator", "owner") != "owner":
-        return {"local": "本地策略"}
-    return {"local": "本地策略", **{k: v for k, v in MODELS.copy().items() if "|" in k}}
+        return options
+    options.update({k: v for k, v in MODELS.copy().items() if "|" in k})
+    return options
 
 
 def _hash(token):

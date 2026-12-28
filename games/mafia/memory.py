@@ -68,32 +68,6 @@ class Recall:
         later = f"{self.later}日" if self.later != self.day else ""
         return f"{self.actor}{self.day}日{self.before}，{later}{self.after}"
 
-    def question(self, viewer=""):
-        """Local seats may ask about a record, never assert why it happened."""
-        def address(fact):
-            if viewer and "「" not in fact:
-                return fact.replace(viewer, "我")
-            return fact
-
-        later = f"第{self.later}天" if self.later != self.day else ""
-        lead = f"{self.actor}，你第{self.day}天{address(self.before)}，{later}{address(self.after)}"
-        if self.weight == _VOTE_DIFFERS:
-            suspect, vote = address(self.other), address(self.related)
-            choices = (
-                lead + "。当时怎么选的？",
-                f"我一直想问，{self.actor}，第{self.day}天你点的{suspect}，怎么票挂{vote}身上了？",
-                f"{self.actor}，第{self.day}天我还以为你要投{suspect}呢。后来怎么选了{vote}？",
-                f"等下，{self.actor}，第{self.day}天你说的{suspect}跟你投的{vote}，你更怀疑谁啊？",
-            )
-            return choices[(ord(self.actor) + self.day) % len(choices)]
-        if self.weight == _ROLE_CHANGE:
-            return lead + "。我该信哪回？"
-        if self.weight == 5 and self.day != self.later:
-            if self.related == viewer:
-                return lead + "。我哪儿得罪你了？"
-            return lead + "。你到底抓着他什么了？"
-        return lead + "，怎么想的？"
-
 
 class TableMemory:
     """Public events only. Role knowledge is attached separately for its owner."""
@@ -215,8 +189,6 @@ class TableMemory:
             if not actor and event.weight <= 5 and not (personal or event.actor in directly_addressed):
                 continue
             if not (personal or current or actor) and (today or event.later < self.day - 1 or event.weight < 7):
-                continue
-            if any(event.question(r["seat"]) == r["text"] for r in self.talks if r["day"] >= event.later):
                 continue
             score = event.weight + 5 * personal + 6 * current + (event.later == self.day)
             candidates.append((score, event))

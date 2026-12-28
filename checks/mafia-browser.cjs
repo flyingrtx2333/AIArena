@@ -412,9 +412,10 @@ async function run() {
   for (const game of ['TETRIS','TANK','MAFIA','STRIKE','BUBBLE']) delete env['ORBIT_'+game+'_DB']
   delete env.ORBIT_PUBLIC_HOST
   delete env.ORBIT_EDGE_PORT
+  fs.writeFileSync(env.ORBIT_PROFILES, JSON.stringify({openai:{token:'fixture',models:['gpt-5']}}))
   const origin = 'http://127.0.0.1:' + env.ORBIT_PORT
   const url = origin + '/games/mafia/'
-  const proc = spawn(process.env.PYTHON || 'python3',['-u','server.py'],{env,stdio:['ignore','pipe','inherit']})
+  const proc = spawn(process.env.PYTHON || 'python3',['-u','-m','checks.mafia_fixtures'],{env,stdio:['ignore','pipe','inherit']})
   let browser
   try {
     await new Promise((resolve,reject) => {
@@ -435,7 +436,7 @@ async function run() {
     await p.route(api+'status',async route => {
       const response = await route.fetch()
       const json = await response.json()
-      // Only the draft sees these aliases. Play the test game on local seats.
+      // Only the draft sees these aliases. Use the isolated test provider for the match.
       json.models = Object.fromEntries(["flyingrtx|tencent_tokenhub:deepseek-v4.1-flash-1017","flyingrtx|dashscope:kimi-k3","flyingrtx|tencent_tokenhub:hy4-flash","flyingrtx|zhipu:glm-4.7-flash","openai|gpt-5","gemini|gemini-2.5-flash","xai|grok-4","flyingrtx|dashscope:qwen3.5-plus","fly|dashscope:deepseek-chat","fly|dashscope:glm-5"]
         .map(key => [key, key.split('|')[1]]))
       json.matches.find(m => m.id === 1).config.models.C = 'disabled|old-model'
@@ -461,7 +462,7 @@ async function run() {
     serverRepair = false
     await p.waitForSelector('[data-replace]',{state:'detached'})
     await p.click('#btn-new')
-    assert.match(await p.innerText('#setup-error'),/绫 的原模型已停用/)
+    assert.match(await p.innerText('#setup-error'),/选择可用大模型/)
     assert.equal(await p.locator('[data-rule],[data-interruption]').count(), 0)
     assert.match(await p.innerText('[data-count="6"]'),/首夜双药自救/)
     await p.click('[data-count="12"]')
@@ -473,7 +474,12 @@ async function run() {
     await p.click('[data-preset=random]')
     const nicknames = ['蓝色大肥鱼','Kimi','混元四','智谱','GPT','Gemini','Grok','千问']
     assert.deepEqual((await p.locator('.assign b').allTextContents()).sort(),nicknames.sort())
-    await p.click('[data-preset=local]')
+    assert.equal(await p.locator('[data-preset=local]').count(),0)
+    await p.click('[data-pick-seat=H]')
+    assert.equal(await p.locator('[data-mp=pick][data-key=local]').count(),0)
+    await p.click('[data-mp=pick][data-key="openai|gpt-5"]')
+    await p.click('[data-pick-seat=H]')
+    await p.click('[data-mp=applyAll]')
     await p.setViewportSize({width:320,height:640})
     assert.equal(await p.locator('#new-body').evaluate(el => el.scrollWidth <= el.clientWidth),true)
     await p.click('[data-pick-seat=H]')
@@ -634,7 +640,7 @@ async function run() {
     await p.click('[data-pane=votes]')
     await p.waitForSelector('.ballot')
     assert.doesNotMatch(await p.innerText('.ballot'), /\b[A-H]\b/)
-    assert.match(await p.innerText('.ballot'), /澜|绯|绫|青黛|星弥|露娜|千夜|知微/)
+    assert.match(await p.innerText('.ballot'), /GPT/)
     const mid = (await status()).id
     await p.goto(url+'?match='+mid+'&replay')
     await p.waitForSelector('[data-action=dawn]')

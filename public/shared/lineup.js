@@ -76,12 +76,12 @@ export function clearLineupUndo() {
 
 // Only for local setup drafts. Live seats use the regular picker and their
 // own server-side authorization, with no optimistic changes or undo.
-export function openLineupPicker({ picker, title, seat, seats, draft, status, manage, render, assignments }) {
+export function openLineupPicker({ picker, title, seat, seats, draft, status, manage, render, assignments, localName }) {
   const modal = document.getElementById('new-modal')
   const returnFocus = () => modal.querySelector(`[data-pick-seat="${seat}"], [data-pick="${seat}"]`)
   const count = seats.length
   picker.open({
-    title, current: draft[seat], models: status.models, profiles: status.profiles, returnFocus,
+    title, localName, current: draft[seat], models: status.models, profiles: status.profiles, returnFocus,
     assignments: assignments || seats.map(s => ({ key:draft[s], position:s, current:s === seat })),
     onManage: manage,
     applyAllLabel: english ? `Apply to all ${count} seats` : `全部 ${count} 席改用`,

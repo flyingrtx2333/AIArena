@@ -10,12 +10,12 @@ export function portraitSlots(models) {
   const free = localCast.map((_, i) => i).filter(i => !used.has(localCast[i]))
   const slots = {}
   for (const [i, seat] of Object.keys(models).sort().entries()) {
-    if (models[seat] !== 'local') continue
+    if (models[seat] && models[seat] !== 'local') continue
     const own = free.indexOf(i)
     if (own >= 0) slots[seat] = free.splice(own, 1)[0]
   }
   for (const seat of Object.keys(models).sort()) {
-    if (models[seat] === 'local' && slots[seat] == null) slots[seat] = free.shift()
+    if ((!models[seat] || models[seat] === 'local') && slots[seat] == null) slots[seat] = free.shift()
   }
   return slots
 }
@@ -32,13 +32,14 @@ function shuffle(items) {
 export function randomLineup(options, count) {
   const groups = new Map()
   for (const key of new Set(options)) {
+    if (!key.includes("|")) continue
     const group = family(key)
     if (!groups.has(group)) groups.set(group, [])
     groups.get(group).push(key)
   }
   const pool = [...groups.values()].map(shuffle)
   const result = []
-  if (!pool.length) return Array(count).fill('local')
+  if (!pool.length) return []
   const max = Math.max(...pool.map(g => g.length))
   for (let round = 0; result.length < count; round = (round + 1) % max) {
     for (const group of shuffle(pool.filter(g => round < g.length))) {

@@ -25,7 +25,8 @@ class ExchangeTest(unittest.TestCase):
         self.assertEqual(ai.speech_order(state), ["B"])
         self.assertIn("正面回D", ai._build_user_prompt(state, "B", "day_speech", {}))
         live = []
-        speeches, records = ai.decide_day_speech(state, {}, on_speech=live.append, allow_reply=True)
+        with patch.object(ai, "_call_model", return_value=({"speech":"请说清楚", "suspect":"D"}, {})):
+            speeches, records = ai.decide_day_speech(state, {}, on_speech=live.append, allow_reply=True)
         self.assertEqual(len(records), 1)
         result, events = engine.step_day_speech(state, speeches, allow_reply=True)
         self.assertEqual(result["phase"], "day_vote")
@@ -79,8 +80,6 @@ class ExchangeTest(unittest.TestCase):
         action = ai._validate(self.state, "C", "night", parsed, extra)
         state = room.resolve(self.state, {"B": extra["proposal"], "C": action,
                                          "A": {"action": "save", "target": "D"}})
-        self.assertTrue(ai.choose_heuristic(state, "C", "signup")["run"])
-        self.assertFalse(ai.choose_heuristic(state, "B", "signup")["run"])
         self.assertIn("C悍跳", ai._build_user_prompt(state, "B", "day_speech", {}))
         self.assertIn("C号悍跳", str(room.view(state, "B")))
         self.assertNotIn("悍跳", str(room.view(state, "E")))

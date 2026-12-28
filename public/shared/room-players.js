@@ -20,7 +20,7 @@ export function roomPlayers(seats) {
       const art = preset || brands[i] || (free.has(preferred) ? preferred : free.values().next().value)
       free.delete(art)
       const local = p.model === 'local'
-      const detail = p.human ? '' : local ? '本地模拟' : routeKey(p.model)
+      const detail = p.human ? '' : !p.model ? '待选模型' : local ? '本地模拟' : routeKey(p.model)
       return [seat, { ...p, art, brand: local ? art : preset || brands[i], detail }]
     }),
   )

@@ -32,7 +32,7 @@ def fold(value):
 
 def cast(seats, models, humans=None):
     humans = humans or {}
-    bots = {s: models.get(s, "local") for s in seats if s not in humans}
+    bots = {s: models.get(s, "") for s in seats if s not in humans}
     names = model_names.roster(bots, reserved=humans.values())
     names.update(humans)
     names = {s: names[s] for s in seats}

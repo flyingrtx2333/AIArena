@@ -36,20 +36,16 @@ from games.mafia.engine import (
     transfer_badge,
 )
 from games.mafia.engine import free_interruption as interruption_enabled
-from games.mafia.names import roster, speaker_text, view_frame, view_response
+from games.mafia.names import speaker_text, view_frame, view_response
 from aiarena.matches.match_listing import MatchListing, index_usage
 
 
-def _default_models(count=6):
-    return dict.fromkeys(default_seats(count), "local")
-
-
-def check_models(models):
-    # The game has its own offline strategy, independent of the MLX installation.
-    missing = [s for s, k in models.items() if k != "local" and (k not in MODELS or "|" not in k)]
+def check_models(models, seats=None):
+    if seats is not None and set(models) != set(seats):
+        raise ValueError("请为每个 AI 席位选择大模型")
+    missing = [s for s, k in models.items() if not isinstance(k, str) or "|" not in k or k not in MODELS]
     if missing:
-        names = roster(models)
-        raise ValueError("、".join(names[s] for s in missing) + " 的模型不可用，请重新选择")
+        raise ValueError("、".join(missing) + " 席的模型不可用，请选择大模型")
 
 
 class MafiaManager(Supervisor):
@@ -115,7 +111,7 @@ class MafiaManager(Supervisor):
         }
         self._model_revision = 0
         if not self.active_id():
-            self.create(4041, _default_models(6), max_days=8)
+            self._save_table(4041, dict.fromkeys(default_seats(), ""))
 
     def active_id(self):
         row = self.db.execute("SELECT value FROM meta WHERE key='active'").fetchone()
@@ -158,9 +154,15 @@ class MafiaManager(Supervisor):
         }
 
     def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE, *, free_interruption=False):
-        seats = list(models.keys())
         if win_rule != DEFAULT_RULE or free_interruption is not False:
             raise ValueError("胜利条件固定为标准暗牌屠边，按顺序发言")
+        seats = default_seats(len(models))
+        check_models(models, seats)
+        return self._save_table(seed, {s: models[s] for s in seats})
+
+    def _save_table(self, seed, models):
+        # An empty database needs a display frame. Blank seats cannot run.
+        seats = list(models)
         state = standard(seed, seats)
         forum.enable(state, models)
         cfg = {"models": models, "dark": True, "rules_version": state["rules_version"],
@@ -274,7 +276,7 @@ class MafiaManager(Supervisor):
                 "matches": matches,
             }
             if include_models:
-                data["models"] = MODELS.copy()
+                data["models"] = {k: v for k, v in MODELS.copy().items() if "|" in k}
             return data
 
     def control(self, body):
@@ -311,7 +313,7 @@ class MafiaManager(Supervisor):
                 if remaining and self.active_id() == target:
                     self._set_active(remaining[0])
                 elif not remaining:
-                    self.create(4041, _default_models(6), max_days=8)
+                    self._save_table(4041, dict.fromkeys(default_seats(), ""))
                 self.status.update(error="", streams={}, live_speeches=[])
                 self.db.commit()
             elif action == "seat_model":
@@ -359,12 +361,9 @@ class MafiaManager(Supervisor):
                 if not 0 < seed < 2**31:
                     raise ValueError("种子范围无效")
                 seats = default_seats(count)
-                raw_models = body.get("models") or {}
-                models = {}
-                for s in seats:
-                    k = raw_models.get(s, "local")
-                    models[s] = k
-                check_models(models)
+                models = body.get("models")
+                if not isinstance(models, dict) or len(models) != len(seats):
+                    raise ValueError("请为每个 AI 席位选择大模型")
                 self.create(seed, models, win_rule=body.get("win_rule", DEFAULT_RULE),
                             free_interruption=body.get("free_interruption", False))
                 self.status.update(running=True, single=False, error="", streams={}, live_speeches=[])
@@ -375,6 +374,7 @@ class MafiaManager(Supervisor):
                 m = self.match_info(mid)
                 if m["result"]:
                     raise ValueError("对局已结束")
+                check_models(m["config"]["models"], m["config"]["seats"])
                 if action == "resume":
                     self._set_active(mid)
                 self.status.update(running=True, single=(action == "step"), error="", streams={}, live_speeches=[])
@@ -405,7 +405,7 @@ class MafiaManager(Supervisor):
             ca_tok = usage.get("cached") if isinstance(usage, dict) and isinstance(usage.get("cached"), int) else None
             # Do not include these operational fields in calls() or frames.
             # In particular, the action phase can identify a private skill.
-            actual = route_key(rec.get("model", "local"))
+            actual = route_key(rec.get("model", ""))
             details = {k: rec[k] for k in ("phase", "protocol", "limit", "effort", "action_id",
                                            "backup", "optional", "elapsed_ms", "failure_kind", "issue") if k in rec}
             cursor = self.db.execute(

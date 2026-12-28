@@ -17,7 +17,7 @@ const env = {
 for (const k of Object.keys(env)) {
   if (/^ORBIT_.+_DB$|^ORBIT_(EDGE_PORT|PUBLIC_HOST)$/.test(k)) delete env[k]
 }
-// Populate only the isolated picker. Never start a game with these fixtures.
+// Mafia replies are intercepted by checks.mafia_fixtures. Other games use offline seats.
 fs.writeFileSync(
   env.ORBIT_PROFILES,
   JSON.stringify({
@@ -30,7 +30,7 @@ fs.writeFileSync(
   }),
 )
 const base = 'http://127.0.0.1:' + env.ORBIT_PORT
-const proof = 'evidence/rooms'
+const proof = process.env.ROOMS_PROOF || 'evidence/rooms'
 fs.mkdirSync(proof, { recursive: true })
 const shot = (p, name) => p.screenshot({ path: path.join(proof, name + '.jpg'), quality: 90 })
 const api = (p, data, url = '/api/rooms') => p.request.post(base + url, { data, headers: { Origin: base } })
@@ -636,7 +636,7 @@ async function checkNavigation(host, guest) {
 }
 
 async function run() {
-  const server = spawn(process.env.PYTHON || 'python3', ['-u', 'server.py'], {
+  const server = spawn(process.env.PYTHON || 'python3', ['-u', '-m', 'checks.mafia_fixtures'], {
     env,
     stdio: ['ignore', 'pipe', 'inherit'],
   })
@@ -760,7 +760,7 @@ async function run() {
           ['C', 'L'].map(s => seats[s].position + ' ' + seats[s].name))
         assert.equal(await host.innerText('.mp-seat[aria-current] b'), '12 号')
         await host.fill('.mp-search', '')
-        assert.equal(await host.locator('[data-mp=pick][data-key=local] .mp-seat').count(), 9)
+        assert.equal(await host.locator('[data-mp=pick][data-key=local]').count(), 0)
         await host.click('[data-mp=close]')
       }
     }
@@ -831,7 +831,7 @@ async function run() {
     await host.waitForSelector('#toast', { state: 'hidden' })
     await shot(host, 'mafia-lobby')
     await shot(guest, 'mafia-mobile')
-    await localOnly(host, id)
+    await pick(host, 'C', 'flyingrtx', 'dashscope:qwen3-35b-a3b')
     await guest.getByText('准备', { exact: true }).waitFor()
     await guest.goto(base + '/games/mafia')
     await guest.getByTitle('返回对局').click()
@@ -964,7 +964,7 @@ async function run() {
     await host.click('#council-chat form button')
     assert.match((await question).postDataJSON().request_id, /^[a-zA-Z0-9_-]{8,64}$/)
     await host.evaluate(() => { delete crypto.randomUUID })
-    await host.waitForSelector('#council-chat li em:text("本地记录")')
+    await host.waitForSelector('#council-chat li:has-text("fixture")')
     await guest.waitForSelector('#room-discuss.unread')
     await guest.click('#room-discuss')
     await guest.waitForSelector('#council-chat li:has-text("第一天你投了谁")')
@@ -973,7 +973,7 @@ async function run() {
     await host.waitForSelector('#council-chat li:has-text("我也想复盘")')
     await host.click('#council-chat .chat-mention[data-chat-target=B]')
     assert.equal(await host.inputValue('#council-chat select'), 'B')
-    assert.match(await host.innerText('#council-chat .chat-budget'), /12/)
+    assert.match(await host.innerText('#council-chat .chat-budget'), /11/)
     for (const p of [host, guest]) {
       const chat = p.locator('#council-chat')
       assert.equal(await chat.locator('.chat-role').count(), 4)

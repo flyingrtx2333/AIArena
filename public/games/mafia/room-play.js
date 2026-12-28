@@ -272,7 +272,7 @@ function discuss(r, room, target = '') {
   })
   function paint() {
     const p = r.seats[to.value]
-    button.textContent = sending ? t('发送中…') : t(!p || p.human ? '发送' : p.model === 'local' ? '查记录' : '提问')
+    button.textContent = sending ? t('发送中…') : t(!p || p.human ? '发送' : '提问')
     button.disabled = sending || pending.length > 0 || !text.value.trim()
     panel.classList.toggle('chat-waiting', pending.length > 0)
     let status = error || fetchError
