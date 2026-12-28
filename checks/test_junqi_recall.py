@@ -47,7 +47,7 @@ class Recall(unittest.TestCase):
                 self.assertEqual(line["expression"], "wink")
         self.assertEqual(question["quip"], "你倒是说话呀。")
 
-    def test_teammate_intel_reaches_beyond_log_and_avoids_stale_chatter(self):
+    def test_teammate_intel_keeps_other_speakers_in_transcript_only(self):
         st = scenario({19: "D旅长"})
         st.update(
             turn=69,
@@ -72,6 +72,8 @@ class Recall(unittest.TestCase):
         self.assertIn("已亮旗", str(data))
         self.assertIn("63", str(data))
         self.assertIn("怎么打呢", str(data))
+        history = data.pop(recall.TRANSCRIPT)
+        self.assertEqual([r[3] for r in history], ["怎么打呢"] + ["对手插话"] * 10 + ["有什么信息吗"])
         self.assertNotIn("对手插话", str(data))
         self.assertEqual(line["quote"], question["id"])
         self.assertEqual(line["quip"], "你家那颗还没走呢")
@@ -141,7 +143,7 @@ class Recall(unittest.TestCase):
         self.assertIn("营内免攻", str(data))
         self.assertEqual(next(v for k, v in data.items() if "直接攻击" in k), "没有")
 
-    def test_ordinary_banter_is_small_and_preserves_old_promise(self):
+    def test_ordinary_banter_includes_full_public_history_across_pairs(self):
         st = g.create(0)
         message(st, "我来帮你", seat="C", to="A")
         st["turn"] = 60
@@ -152,8 +154,30 @@ class Recall(unittest.TestCase):
             data = prompt(st, q)
         self.assertIn("我来帮你", str(data))
         self.assertNotIn("各家余子", data)
+        rows = data.pop(recall.TRANSCRIPT)
+        self.assertEqual(len(rows), 62)
+        self.assertEqual(rows[0], [0, "队友", "玩家", "我来帮你"])
         self.assertLess(len(str(data)), 450)
-        self.assertNotIn("我来帮你", str(prompt(st, message(st, "哈哈", seat="B"))))
+        other = prompt(st, message(st, "哈哈", seat="B"))
+        self.assertEqual(other[recall.TRANSCRIPT][:-1], rows)
+        self.assertEqual(other["对方刚说"], "哈哈")
+
+    def test_transcript_only_includes_public_fields_and_quotes_by_position(self):
+        st = g.create(0)
+        message(st, "谁能阻我？我要打败GPT", to=None)
+        message(st, "", to=None, expression="laugh")
+        message(st, "先别笑", seat="C", to="A", quote="t1", expression="sweat",
+                square=25, side="B", plan="私有计划", model="私有路由")
+        q = message(st, "我看到你都冒汗了", quote="t3")
+        data = prompt(st, q)
+        self.assertEqual(data[recall.TRANSCRIPT], [
+            [0, "玩家", "全桌", "谁能阻我？我要打败GPT"],
+            [0, "玩家", "全桌", "（开怀）"],
+            [0, "队友", "玩家", "先别笑（心虚）", 1],
+            [0, "玩家", "队友", "我看到你都冒汗了", 3],
+        ])
+        self.assertEqual(data["引用原话"], [0, "队友", "先别笑（心虚）"])
+        self.assertNotIn("私有", str(data))
 
     def test_only_social_receives_typed_signals(self):
         st = g.create(2)

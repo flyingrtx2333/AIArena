@@ -7,6 +7,7 @@ import { english, t } from '/shared/locale.js'
 import { portraitFor } from '/shared/portraits.js'
 import { escHtml as esc } from '/shared/providers-modal.js'
 import { defaults, hqReaction, idleCue, junqiCue } from './performance.js'
+import { createBubbles } from './bubbles.js'
 import { names } from './board.js'
 
 const $ = (id) => document.getElementById(id)
@@ -77,6 +78,7 @@ function spotlight(st, people, setup) {
 
 export function createCast(root, onPick) {
   const animate = createAnimatedSeats(document.body)
+  const bubbles = createBubbles(root)
   const panel = $('cast-dialog')
   const gallery = $('cast-list')
   let picking, stamp, match, turn, updateBoard
@@ -181,30 +183,12 @@ export function createCast(root, onPick) {
       if (focus) root.querySelector(`[data-side="${focus}"] button`)?.focus({ preventScroll: true })
     }
     const facing = Object.fromEntries(people.map(({ s, corner }) => [s, positions[corner || s]]))
-    // In human games a single response can contain three consecutive bot moves.
-    const recent = !setup && st.log.slice(0, human ? 4 : 2).find(
-      (e) => e.hq || e.report?.quip || e.replies?.some((r) => r.quip) || e.enemy,
-    )
-    const speech = new Map()
-    if (recent) {
-      const r = recent.report
-      const parent = r?.reply_to && st.log.find((e) => e.turn === r.reply_to)
-      if (parent) {
-        const question = parent.seat === r.to ? parent.report : parent.replies?.find((q) => q.seat === r.to)
-        if (question?.quip) speech.set(r.to, question.quip)
-      }
-      if (r?.quip) speech.set(recent.seat, r.quip)
-      for (const answer of recent.replies || []) {
-        if (answer.quip) speech.set(answer.seat, answer.quip)
-      }
-    }
+    bubbles(gameId, st, setup ? [] : messages, human)
     const live = new Map()
     for (const row of messages || []) {
       if (row.turn !== st.turn) continue
       if (row.id) live.set(row.seat, row)
       else live.delete(row.seat)
-      if (row.quip) speech.set(row.seat, row.quip)
-      else speech.delete(row.seat)
     }
     const event = st.log[0]
     const incoming = new Map()
@@ -262,10 +246,6 @@ export function createCast(root, onPick) {
       el.querySelector('.hq-emote').dataset.kind = signal
       badge.textContent = hqLabels[signal] || (!p.alive ? '出局' : p.revealed ? '亮旗' : p.flags ? '夺旗 ×' + p.flags : '')
       badge.hidden = !badge.textContent
-      const bubble = el.querySelector('.quip')
-      const line = speech.get(s) || ''
-      if (bubble.textContent !== line) bubble.textContent = line
-      bubble.hidden = !line
       // Room dialogue can arrive after the move. Refresh just the speakers,
       // without replaying the hit or the human's already submitted line.
       const part = live.get(s) || (event?.seat === s ? event.report : event?.replies?.find(r => r.seat === s))

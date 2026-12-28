@@ -1,4 +1,4 @@
-"""Public, between-move messages. Only direct questions can start a paid turn."""
+"""Public, between-move messages. Only human text can invite a reply."""
 
 import logging
 import time
@@ -106,17 +106,21 @@ def send(room, seat, body):
         line["to"] = target
     append(st, line)
     limits[seat] = now
-    model = _desk(room).get(target) if target else None
-    if not text or not model or "|" not in model or model not in _models(room):
+    if not text or limits.get("calls", 0) >= MAX_CALLS:
         return
-    if (
-        now - limits.get("ai" + target, 0) < COOLDOWN
-        or limits.get("calls", 0) >= MAX_CALLS
-    ):
-        return
-    limits["ai" + target] = now
-    limits["calls"] = limits.get("calls", 0) + 1
-    room["_after_commit"] = partial(_reply, target, model, now)
+    desk, allowed = _desk(room), _models(room)
+    models = {s: desk.get(s, "玩家") for s in g.SEATS}
+    eligible = [
+        s for s, model in desk.items()
+        if model in allowed and now - limits.get("ai" + s, 0) >= COOLDOWN
+    ]
+    seats = social.listeners(st, models, line, eligible)
+    jobs = [(s, models[s]) for s in seats[: MAX_CALLS - limits.get("calls", 0)]]
+    if jobs:
+        for s, _ in jobs:
+            limits["ai" + s] = now
+        limits["calls"] = limits.get("calls", 0) + len(jobs)
+        room["_after_commit"] = partial(_replies, jobs, st["_talk"][-1]["id"], now)
 
 
 def _answer(st, models, target, question):
@@ -144,7 +148,14 @@ def _answer(st, models, target, question):
     return line, cost
 
 
-def _reply(target, model, when, service, room):
+def _replies(jobs, message_id, when, service, room):
+    time.sleep(MERGE_SECONDS)
+    # The second speaker sees the first reply. Neither can start another wave.
+    for target, model in jobs:
+        _reply(target, model, message_id, when, service, room)
+
+
+def _reply(target, model, message_id, when, service, room):
     def current():
         live = service._load(room["id"])
         if (
@@ -160,16 +171,22 @@ def _reply(target, model, when, service, room):
             return live
 
     try:
-        time.sleep(MERGE_SECONDS)
         with service.lock:
             live = current()
             if not live:
                 return
             st = live["state"]
-            question = next(
-                r for r in reversed(st["_talk"]) if r.get("to") == target and r["quip"]
-            )
-            models = {s: _desk(live).get(s, "玩家") for s in g.SEATS}
+            question = next(r for r in st["_talk"] if r["id"] == message_id)
+            desk = _desk(live)
+            if question.get("to"):
+                # Merge quick follow-ups from the same human, never another
+                # player's message or a generated reply.
+                sender = question["seat"]
+                question = next(
+                    r for r in reversed(st["_talk"])
+                    if r["seat"] == sender and r.get("to") == target and r["quip"]
+                )
+            models = {s: desk.get(s, "玩家") for s in g.SEATS}
         from games.junqi import room_usage
 
         with room_usage.scope(service, live, target, "回复", st["turn"]):

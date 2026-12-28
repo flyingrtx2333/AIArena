@@ -48,7 +48,25 @@ def coordination(state, seat):
 
 def _speech(line):
     face = expressions.NAMES.get(line.get("expression"))
-    return line["quip"] + (f"（{face}）" if face else "")
+    return line.get("quip", "") + (f"（{face}）" if face else "")
+
+
+TRANSCRIPT = "本局公开聊天[步,谁,对谁,内容,可选引用第几条]"
+
+
+def transcript(data, history, names):
+    """Only public fields. Quote numbers refer to the merged, one-based timeline."""
+    rows, indices = [], {}
+    for line in history:
+        if not (text := _speech(line)):
+            continue
+        row = [line["turn"], names[line["seat"]], names.get(line.get("to"), "全桌"), text]
+        if quote := indices.get(line.get("quote")):
+            row.append(quote)
+        rows.append(row)
+        indices[key(line)] = len(rows)
+    if rows:
+        data[TRANSCRIPT] = rows
 
 
 def _thread(data, history, question, seat, names):
@@ -76,22 +94,6 @@ def _thread(data, history, question, seat, names):
     while anchor and len(chain) < 4:
         chain.append(anchor)
         anchor = by_id.get(anchor.get("quote"))
-    prior = next((r for r in reversed(shared) if PROMISE.search(r["quip"])), None)
-    selected = [*chain, *([prior] if prior else []), *reversed(shared[-3:])]
-    include = list(
-        dict.fromkeys(
-            key(r)
-            for r in selected
-            if r is not parent
-            and (r in chain or r is prior or question["turn"] - r["turn"] <= 12)
-        )
-    )[:4]
-    if include:
-        data["此前相关原话[步,谁,对谁,内容]"] = [
-            [r["turn"], names[r["seat"]], names.get(r.get("to"), "全桌"), _speech(r)]
-            for r in past
-            if key(r) in include
-        ]
     linked = next((r for r in [question, *chain] if "square" in r), None)
     topic = question["quip"]
     if FOLLOW.search(topic) or (parent and len(topic) <= 5):
@@ -258,9 +260,11 @@ def direct(state, seat, models, names, question, history):
         "习惯": table.voice(models[seat]),
         "对方": names[sender],
         "关系": "队友" if ally else "对手",
+        "发给": names.get(question.get("to"), "全桌"),
         "第几步提问": question["turn"],
         "对方刚说": _speech(question),
     }
+    transcript(data, history, names)
     topic, link = _thread(data, history, question, seat, names)
     asking = HELP.search(topic) or PLAN.search(topic)
     intel = INTEL.search(topic) or asking

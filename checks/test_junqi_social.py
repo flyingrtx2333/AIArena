@@ -10,7 +10,7 @@ from unittest.mock import patch
 from aiarena.cast import slang
 from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
-from games.junqi import ai, chat, memory, room, social
+from games.junqi import ai, chat, memory, recall, room, social
 from games.junqi import engine as g
 from games.junqi.runner import JunqiManager
 from games.junqi.tactics import Position
@@ -220,7 +220,9 @@ class Reactions(unittest.TestCase):
         data, parent, _ = social.context(st, "C", models, [], g.NAMES)
         self.assertEqual(parent["id"], "t1")
         self.assertEqual(data["刚才点名对你说"], ["东", "黑子说话"])
-        self.assertEqual(data["最近桌聊"], [["西", "来了"], ["西", "坐等"]])
+        rows = data.pop(recall.TRANSCRIPT)
+        self.assertEqual(rows[1:8], [[10, "西", "南", "别替我答"]] * 7)
+        self.assertEqual(rows[-2:], [[10, "西", "全桌", "来了"], [10, "西", "全桌", "坐等"]])
         self.assertNotIn("别替我答", str(data))
         self.assertFalse({"当面说给你", "口气", "接话", "此刻"} & data.keys())
         self.chat.return_value = reply(speech="你先别跑。", to="")
@@ -489,6 +491,7 @@ class Reactions(unittest.TestCase):
         self.assertIn("亲手", data["转折"])
         self.assertIn("差点就吃了", str(data))
         theirs, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
+        self.assertEqual(theirs.pop(recall.TRANSCRIPT), [[1, "西", "南", "差点就吃了"]])
         self.assertNotIn("差点就吃了", str(theirs))
 
     def test_gate_rescue_hears_the_ally_and_not_a_premade_line(self):
@@ -557,6 +560,42 @@ class Reactions(unittest.TestCase):
         after = room.resolve(st, answers, performance=performance)
         self.assertEqual(room.view(after, "A")["chat"][0]["quip"], "40？39？")
         self.assertNotIn("report", after["log"][0])
+
+    def test_broadcasts_prioritize_names_and_respect_explicit_target_and_availability(self):
+        st = g.create(0)
+        models = dict(LINEUP, A="玩家", C="flyingrtx|workbuddy_4080:glm-5.3-flash")
+
+        def hear(text, target=None, eligible="BCD"):
+            line = {"seat": "A", "quip": text, "to": target}
+            return social.listeners(st, models, line, eligible)
+
+        self.assertEqual(hear("你们一起上"), ["B", "D"])
+        self.assertEqual(hear("谁能阻我？我要打败gpt"), ["D"])
+        self.assertEqual(hear("智谱你说说"), ["C"])
+        self.assertEqual(hear("队友快来救我"), ["C"])
+        self.assertEqual(hear("我想打败GPT", "C"), ["C"])
+        self.assertEqual(hear("GPT说话呀", eligible="BC"), [])
+        st["players"]["D"]["alive"] = False
+        self.assertEqual(hear("你们一起上"), ["B", "C"])
+        self.assertEqual(hear("给我等着", "D"), [])
+        models["B"] = "local"
+        self.assertEqual(hear("你们一起上"), ["C"])
+
+    def test_broadcast_with_a_quiet_move_reaches_both_speakers_in_order(self):
+        st = scenario({})
+        st["phase"] = "play"
+        task = room.pending(st, {})["A"]
+        answers = {"A": room.human(st, task, "0-6", "你们一起上啊")}
+        self.chat.side_effect = [reply(speech="口气挺大"), reply(speech="我来会会你")]
+        performance, costs = room.reactions(
+            st, answers, {s: LINEUP[s] for s in "BCD"}, lambda: True
+        )
+        self.assertEqual([s for s, _ in costs], ["B", "D"])
+        second = json.loads(self.chat.call_args.kwargs["messages"][1]["content"])
+        self.assertEqual(second["对方刚说"], "你们一起上啊")
+        self.assertEqual([r[3] for r in second[recall.TRANSCRIPT]], ["你们一起上啊", "口气挺大"])
+        after = room.resolve(st, answers, performance=performance)
+        self.assertEqual([r.get("to") for r in room.view(after, "A")["chat"]], [None, "A", "A"])
 
     def test_human_question_picks_the_named_player_on_a_quiet_move(self):
         st = scenario({})

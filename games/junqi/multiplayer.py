@@ -162,7 +162,7 @@ def resolve_wave(room, performance):
     if state["result"]:
         room["junqi_reaction"] = "finish"
         return None
-    if event["enemy"] or event.get("report", {}).get("to") or social.candidates(state, models)[0]:
+    if event["enemy"] or event.get("report", {}).get("quip") or social.candidates(state, models)[0]:
         room["_after_commit"] = partial(_react, before, answers)
     return state
 

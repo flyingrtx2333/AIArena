@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { test } = require('node:test')
 const { tankCue, councilCue } = require('../public/shared/seat-cues.js')
 const { junqiCue } = require('../public/games/junqi/performance.js')
+const { createBubbles } = require('../public/games/junqi/bubbles.js')
 const { perform, dialogue, turnCue, say } = require('../public/shared/actors/performance.js')
 const { createMotion } = require('../public/shared/actors/dynamics.js')
 const { gaze } = require('../public/shared/actors/gaze.js')
@@ -251,6 +252,77 @@ test('a settled tank result outlives pre-shot expressions, only after the explos
   state.events[0].owner = 'B'
   destructionTimes.clear()
   assert.equal(pose(tankCue(state,'A',0,motion), 3200).irisFx[0], 0)
+})
+
+function bubbleFixture(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100000 })
+  t.mock.method(performance, 'now', () => Date.now())
+  const seats = { A: {}, D: {} }
+  const children = Object.keys(seats).map(side => ({ dataset: { side }, querySelector: () => seats[side] }))
+  return { seats, render: createBubbles({ children }), tick: ms => t.mock.timers.tick(ms) }
+}
+
+test('Junqi direct reply survives a move and never falls back to the old combat line', t => {
+  const { seats, render, tick } = bubbleFixture(t)
+  const old = { turn: 152, seat: 'D', quip: '我撤回，撞傻了' }
+  const log = [{ turn: 152, seat: 'D', report: old }]
+  const rows = [old]
+  const show = turn => render('room', { turn, log }, rows, true)
+  show(152)
+  assert.equal(seats.D.textContent, old.quip)
+  tick(3000)
+  const reply = { turn: 153, seat: 'D', id: 't2', quip: '投啥降，压力给到你了' }
+  rows.push({ turn: 153, seat: 'A', id: 't1', quip: '你投降吗' }, reply)
+  show(153)
+  tick(200)
+  show(154)
+  tick(3800)
+  assert.equal(seats.A.hidden, true)
+  assert.equal(seats.D.textContent, reply.quip)
+  show(154)
+  tick(1000)
+  assert.equal(seats.D.hidden, true)
+  show(155)
+  assert.equal(seats.D.textContent, '')
+})
+
+test('Junqi bubbles expire without polling, renew on distinct IDs and survive DOM replacement', t => {
+  const { seats, render, tick } = bubbleFixture(t)
+  const rows = [{ turn: 0, seat: 'A', id: 't1', quip: '好' }, { turn: 0, seat: 'D', id: 't2', quip: '长'.repeat(30) }]
+  const show = () => render('room', { turn: 0 }, rows, true)
+  show()
+  tick(3999)
+  assert.equal(seats.A.hidden, false)
+  rows.push({ ...rows[0], id: 't3' })
+  seats.A = {}
+  show()
+  tick(3999)
+  assert.equal(seats.A.textContent, '好')
+  tick(1)
+  assert.equal(seats.A.hidden, true)
+  assert.equal(seats.D.hidden, false)
+  tick(1)
+  assert.equal(seats.D.hidden, true)
+})
+
+test('Junqi handles coalesced polls, late dialogue, replay seeks and match changes', t => {
+  const { seats, render, tick } = bubbleFixture(t)
+  const reply = { turn: 8, seat: 'D', id: 't1', quip: '收到' }
+  render('room', { turn: 8 }, [], true)
+  render('room', { turn: 9 }, [reply], true)
+  assert.equal(seats.D.textContent, '收到')
+  tick(4000)
+  render('room', { turn: 9 }, [{ turn: 8, seat: 'D', quip: '上一句' }, reply], true)
+  assert.equal(seats.D.hidden, true)
+  const log = [{ turn: 8, seat: 'D', report: { quip: '出击' }, replies: [{ seat: 'A', quip: '等我' }] }]
+  render('replay', { turn: 8, log })
+  assert.equal(seats.A.textContent, '等我')
+  render('replay', { turn: 7, log: [] })
+  assert.equal(seats.A.hidden, true)
+  render('replay', { turn: 8, log })
+  assert.equal(seats.D.textContent, '出击')
+  render('other', { turn: 9 }, [reply], true)
+  assert.equal(seats.D.hidden, true)
 })
 
 test('only a public Junqi quip and its target can trigger a spoken exchange', () => {

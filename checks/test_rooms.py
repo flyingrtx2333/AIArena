@@ -878,7 +878,8 @@ class Table(unittest.TestCase):
                 time.sleep(.01)
             chat.assert_called_once()
             prompt = chat.call_args.kwargs["messages"][-1]["content"]
-            self.assertIn("天才棋手", prompt)
+            # Junqi uses the short personality only, not the character backstory.
+            self.assertNotIn("天才棋手", prompt)
             self.assertIn("毒舌", prompt)
             self.assertNotIn("司令", prompt)
             self.assertEqual(billed, [("junqi", model, 21)])
@@ -889,6 +890,57 @@ class Table(unittest.TestCase):
             with patch("games.junqi.chat.time.time", return_value=time.time()+2):
                 post(text="别装了", to="B")
             self.assertEqual(len(self.api._threads), 0)
+
+    def test_junqi_broadcast_invites_live_models_without_retargeting_the_message(self):
+        from games.junqi import chat, engine as g, recall
+
+        self.create("junqi", 4)
+        gpt = "openai|gpt-6-luna"
+        glm = "flyingrtx|workbuddy_4080:glm-5.3-flash"
+        with self.api.lock:
+            room = self.api._load(self.rid)
+            room["models"].update(B="local", C=glm, D=gpt)
+            room.update(phase="playing", state=dict(g.create(0), phase="play"))
+            self.api._save(room)
+        with (
+            patch.dict(rooms.MODELS, {gpt: "GPT", glm: "智谱"}),
+            patch.object(chat, "MERGE_SECONDS", 0),
+            patch.object(self.api, "_spawn") as spawn,
+            patch("aiarena.models.connections.token_for", return_value=""),
+            patch("aiarena.models.connections.chat", side_effect=[
+                ('{"speech":"先碰到我再说","expression":"smug"}', {}),
+                ('{"speech":"你还真敢来","expression":"wink"}', {}),
+                ('{"speech":"我给你撑腰","expression":"laugh"}', {}),
+            ]) as call,
+        ):
+            view = self.send(self.host)
+            def post(**fields):
+                spawn.reset_mock()
+                self.send(self.host, "junqi_chat", markGame=view["markGame"], **fields)
+                if spawn.called:
+                    fn, *args = spawn.call_args.args
+                    fn(*args)
+                    spawn.assert_called_once()
+                return self.send(self.host)
+
+            first = post(text="谁能阻我？我要打败GPT")
+            line, answer = first["state"]["chat"]
+            self.assertNotIn("to", line)
+            self.assertEqual((answer["seat"], answer["to"], answer["quote"]), ("D", "A", "t1"))
+            self.assertEqual(call.call_count, 1)
+            with patch("games.junqi.chat.time.time", return_value=time.time() + 8):
+                second = post(text="你们一起上啊")
+            self.assertEqual(call.call_count, 3)
+            lines = second["state"]["chat"]
+            self.assertEqual([r.get("quote") for r in lines[-2:]], ["t3", "t3"])
+            self.assertEqual({r["seat"] for r in lines[-2:]}, {"C", "D"})
+            last = json.loads(call.call_args.kwargs["messages"][1]["content"])
+            self.assertEqual(last["发给"], "全桌")
+            self.assertEqual(last["对方刚说"], "你们一起上啊")
+            self.assertEqual(len(last[recall.TRANSCRIPT]), 4)
+            self.assertIn(lines[-2]["quip"], last[recall.TRANSCRIPT][-1][3])
+            self.assertEqual(second["prompt"]["ticket"], view["prompt"]["ticket"])
+            self.assertEqual(second["state"]["turn"], 0)
 
     def test_junqi_human_contact_response_is_metered_and_replayed(self):
         from checks.test_junqi_strategy import scenario

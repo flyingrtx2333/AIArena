@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games.junqi import ai, facts, memory, persona, protocol, social
+from games.junqi import ai, facts, memory, persona, protocol, recall, social
 from games.junqi import engine as g
 from games.junqi.tactics import Board
 
@@ -137,6 +137,7 @@ class Menu(TestCase):
         data, parent, _ = social.context(after, "B", MODELS, [utterance], NAMES)
         self.assertIsNone(parent)
         self.assertNotIn("刚才点名对你说", data)
+        self.assertEqual(data.pop(recall.TRANSCRIPT), [[1, "Kimi", "混元四", "快看我这边"]])
         self.assertNotIn(utterance["quip"], str(data))
         self.assertEqual(data["本步结果"], "Kimi和你互换")
         self.assertNotIn("交换中的未知", data)
