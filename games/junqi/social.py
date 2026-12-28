@@ -8,8 +8,8 @@ import json
 import re
 import time
 
+from aiarena.cast import expressions
 from aiarena.models import connections
-from games import expressions
 from games.junqi import ai, analysis, orders, persona, table
 from games.junqi import engine as g
 from games.junqi.banter import public_quip, repeated_hook

@@ -4,7 +4,7 @@ import json
 import zlib
 from copy import deepcopy
 
-from games import expressions
+from aiarena.cast import expressions
 from games.junqi import marks, table
 from games.junqi.engine import public_state, replay_hq
 
@@ -88,6 +88,22 @@ def save(db, room, timestamp, seats):
     key = room.setdefault("capture", room["ticket"])
     if first and st["turn"]:
         _backfill(db, key, st)
+    if event := room.pop("_late_dialogue", None):
+        # Each live snapshot repeats the last 16 moves. Keep those copies in
+        # sync without moving a piece or changing a historical annotation.
+        rows = db.execute(
+            "SELECT frame FROM junqi_frames WHERE capture=? AND turn>=? AND turn<?",
+            (key, event["turn"], st["turn"]),
+        ).fetchall()
+        for (packed,) in rows:
+            snapshot = json.loads(zlib.decompress(packed))
+            for past in snapshot["log"]:
+                if past["turn"] == event["turn"]:
+                    for field in ("report", "replies"):
+                        if field in event:
+                            past[field] = event[field]
+                    _write(db, key, snapshot)
+                    break
     _write(db, key, st, marks.replay(st, room["members"]))
     if room["phase"] != "finished":
         return

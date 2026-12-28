@@ -434,8 +434,14 @@ AIArena/
 │   ├── registry.py            # 游戏清单、启用范围、存档结构与能力
 │   ├── rooms/                 # 房间身份、席位、权限、存取和调度
 │   ├── application.py         # 游戏实例、观战快照与大厅聚合
-│   ├── http.py                # HTTP 路由、权限和缓存
-│   ├── models/                # 模型目录、提供商连接与流式响应
+│   ├── contracts.py           # 公开对局、回放与房间接口
+│   ├── http/                  # 路由分发、请求权限、响应与各业务接口
+│   ├── identity/              # 站主、成员、第三方登录与邮件
+│   ├── matches/               # 调度、历史、回放缓存和观战推送
+│   ├── lobby/                 # 大厅、排行榜、页面与静态资源打包
+│   ├── cast/                  # 表情协议与配音
+│   ├── media/                 # 集锦目录、播放、管理与互动
+│   ├── models/                # 模型目录、提供商连接、计价与用量
 │   ├── paths.py               # 资源、权重和各游戏数据库路径
 │   └── supervisor.py          # 对局线程的启动和关闭
 ├── games/
@@ -445,7 +451,10 @@ AIArena/
 │   │   ├── ai/                # 帝国决策、模型协议和本地推理
 │   │   └── tools/             # 离线试跑、系列赛和推演
 │   ├── tetris/                # 俄罗斯方块（engine.py / ai.py / runner.py）
-│   ├── arcade.py              # 坦克、泡岛与海湾共用的回合调度和存档
+│   ├── mafia/                 # 狼人杀的密封决策、发言、房间与回放
+│   ├── mystery/               # 剧本杀的剧本、回合与房间
+│   ├── strike/                # 本地格斗教练
+│   ├── town/                  # 独立小镇实验
 │   ├── junqi/                 # 四国军棋规则、暗棋决策与私人试玩
 │   ├── tiandao/               # 天道争锋规则、四席决策与演示
 │   ├── sanguo/                # 三国烽火规则、私密视角、决策与房间适配
@@ -465,12 +474,23 @@ AIArena/
 │   ├── games/tycoon/                 # 海湾棋盘、Q 版棋子与赛事回放
 │   ├── games/tank/                   # 坦克大战前端 Canvas 舞台
 │   └── logos/ / logos.js             # 官方模型品牌 SVG 徽章库
+├── ios/Arena/                 # 原生客户端，按功能、共享组件与游戏分组
 └── checks/                    # 单元测试与 Playwright E2E 测试
 ```
+
+## 新增游戏
+
+1. 在 [注册表](aiarena/registry.py) 中声明游戏和能力，公开游戏在 `games/<id>/runner.py` 实现 `create_manager()`。通用的同步回合制可复用 [ArcadeManager](aiarena/matches/arcade.py)。
+2. 对照 [接口协议](aiarena/contracts.py) 实现对局控制、状态投影、回放和调用记录。游戏状态由本游戏解释。可选的时间线和推演只在对应能力启用时提供。
+3. 真人房间在 `room.py` 实现席位与决策接口。特殊行动、重试、后台任务和观战脱敏放在本游戏的 `multiplayer.py`，通过 `room_hooks` 启用。通用服务负责权限、并发与存档。
+4. 网页入口为 `public/games/<id>/index.html`，接口统一使用 `/api/games/<id>/`。角色素材从 `public/shared/actors/` 读取。iOS 仅展示已实现原生视图的游戏。
 
 ## 开发与测试
 
 ```sh
+# 检查模块依赖、游戏能力、逐款禁用与对局推进
+python3 -m unittest checks.test_architecture checks.test_runtime
+
 # 运行全部 Python 单元测试
 python3 -m unittest discover -s checks
 

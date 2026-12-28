@@ -3,7 +3,7 @@ import json
 import re
 
 from games.mafia import identity, knowledge, player
-from games import prompt_guard
+from aiarena.models import prompt_guard
 
 
 def initialize(db):
@@ -148,6 +148,8 @@ def prompt(state, seat, thread):
             rows.append(item)
     rows.sort(key=lambda r: (r.get("turn", 0), r.get("day", 0)))
     memory = {k: v for k, v in brain.get("minds", {}).get(seat, {}).items() if k not in ("seen", "revision", "intent", "focus", "voice")}
+    if "persona" in memory:
+        memory["当局自我描述"] = memory.pop("persona")
     notes = [r for r in brain.get("history", {}).get(seat, [])
              if r.get("phase") != "listen" and (wanted_day is None or r.get("day") == wanted_day)]
     # Remove client request identifiers and routing bookkeeping from the prompt.

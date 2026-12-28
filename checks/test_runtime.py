@@ -10,9 +10,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiarena.application import Application
+from aiarena.contracts import Counterplay, GameRuntime, Timeline
+from aiarena.registry import REGISTRY
 from aiarena.models import catalog
 from aiarena.paths import ROOT, database_path
-from games import pages
+from aiarena.lobby import pages
 from games.starorbit.ai.grammar import Grammar, spec
 from games.starorbit.simulation.world import start
 from games.starorbit.tools import skirmish
@@ -34,7 +36,7 @@ from unittest.mock import patch
 
 with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a database")), \
      patch.object(threading.Thread, "start", side_effect=AssertionError("started a thread")):
-    import games.arcade, games.mafia.runner, aiarena.rooms.service
+    import aiarena.matches.arcade, games.mafia.runner, aiarena.rooms.service
     assert not any(name.startswith("games.starorbit") for name in sys.modules)
     import server, games.starorbit.ai.worker
     assert not list(Path.cwd().glob("*.db*"))
@@ -73,6 +75,14 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
             self.assertEqual(set(app.sources), set(pages.PUBLIC_GAMES))
             for source in [app.private_rooms, *app.sources.values()]:
                 self.assertEqual(source.db.execute("PRAGMA database_list").fetchone()[2], "")
+            for key, manager in app.sources.items():
+                with self.subTest(game=key):
+                    self.assertIsInstance(manager, GameRuntime)
+                    self.assertTrue(app.active_cast(key))
+                    if REGISTRY[key].timeline:
+                        self.assertIsInstance(manager, Timeline)
+                    if REGISTRY[key].counterplay:
+                        self.assertIsInstance(manager, Counterplay)
             orbit = app.sources["starorbit"]
             orbit.archive.select(skirmish.create(orbit.archive, 120))
             app.start()
@@ -115,7 +125,8 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
         code = """
 import sys
 from aiarena.application import Application
-from games import pages, usage_audit
+from aiarena.lobby import pages
+from aiarena.models import usage_audit
 app = Application()
 try:
     app.start()

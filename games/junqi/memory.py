@@ -2,7 +2,7 @@
 
 import re
 
-from games import expressions
+from aiarena.cast import expressions
 from games.junqi import engine as g
 from games.junqi import intelligence, marks, protocol, table
 from games.junqi.orders import clean
@@ -173,19 +173,38 @@ def settle(state, seat, order, report, models=None, *, scene=None):
     if isinstance(order, dict) and "scene" in order:
         scene = order["scene"]
         models = order["lineup"]
+    return _publish(state, event, report, models, scene)
+
+
+def attach_scene(state, event, lineup, scene):
+    """A room can receive dialogue after later moves. Never settle a move twice."""
+    report = _publish(state, event, event.get("report", {}), lineup, scene, late=True)
+    if report:
+        event["report"] = report
+
+
+def _publish(state, event, report, models, scene, *, late=False):
+    seat = event["seat"]
     if scene is not None:
         lineup = models
         # Never inherit a previous occupant's social impressions or pending lines.
         books = {
-            s: {k: v for k, v in b.items() if k != "listen"}
+            s: {k: v for k, v in b.items() if late or k != "listen"}
             for s, b in state.get("_books", {}).items()
         }
         state["_books"] = books
         for speaker, snapshot in scene["updates"].items():
+            if late:
+                previous = books.get(speaker, {}).get("social", {})
+                if previous.get("through", 0) > event["turn"]:
+                    continue
+                snapshot = dict(snapshot, through=event["turn"])
             if _owner(state, speaker, books.get(speaker, {})) not in (
                 None,
                 lineup[speaker],
             ):
+                if late:
+                    continue
                 store(state, speaker, lineup[speaker], None)
             prior = state["_books"].get(speaker, {})
             state["_books"][speaker] = dict(
@@ -207,8 +226,9 @@ def settle(state, seat, order, report, models=None, *, scene=None):
         event["replies"] = replies
     if report.get("quip") or replies:
         if state.get("_journal"):
-            state["_journal"][-1] = [
-                *state["_journal"][-1],
+            index = event["turn"] - state["turn"] - 1 if late else -1
+            state["_journal"][index] = [
+                *state["_journal"][index][:6],
                 report.get("quip", ""),
                 report.get("to"),
                 {
@@ -222,6 +242,12 @@ def settle(state, seat, order, report, models=None, *, scene=None):
                 },
                 *([replies] if replies else []),
             ]
+            if late:
+                # The human's own line was already visible on submission.
+                state["_quips"] = [
+                    x["quip"] for row in state["_journal"] for x in table.journal_chat(row)
+                ]
+                return report
         speech = [
             item["report"]["quip"]
             for item in reversed(list(table.voices({**event, "report": report})))

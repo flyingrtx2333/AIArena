@@ -7,6 +7,16 @@ def family(model):
     return model.split("|", 1)[1].rsplit(":", 1)[-1].split("/")[-1].lower()
 
 
+def live(model, phase):
+    """Send an explicit effort on a route whose default consumed entire turns."""
+    opts = choose(model, phase)
+    if opts["mode"] == "auto" and family(model).startswith("minimax-m3.1-flash"):
+        # Auto omits reasoning_effort for this family. Keep the configured
+        # effort and ceiling, including on the second tool round.
+        return dict(opts, mode="on")
+    return opts
+
+
 def choose(model, phase):
     platform, name = model.split("|", 1)
     base = connections.settings(platform, name)

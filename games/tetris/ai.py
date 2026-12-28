@@ -6,9 +6,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from aiarena.models import connections
-from games import expressions
-from games.router_pricing import metering
-from games.model_names import portrait_models, roster, speaker_text
+from aiarena.cast import expressions
+from aiarena.models.router_pricing import metering
+from aiarena.models.model_names import portrait_models, roster, speaker_text
 from games.tetris import banter, tactics
 from games.tetris.engine import SHAPES, board_metrics, garbage_effect, legal_placements
 
@@ -404,7 +404,8 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             "x": chosen["x"],
             "plan": (plan or f"落点 {choice}")[:60],
             "taunt": banter.accept(
-                taunt, banter.transcript(state, previous), cue, turn=turn_idx, gap=banter.score_gap(state, seat)
+                taunt, banter.transcript(state, previous), cue, turn=turn_idx, gap=banter.score_gap(state, seat),
+                model=models[seat],
             ) if direction else "",
         }
         if act["taunt"]:

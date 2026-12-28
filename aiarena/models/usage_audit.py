@@ -4,7 +4,7 @@ import logging
 import sqlite3
 import time
 
-from games import router_pricing
+from aiarena.models import router_pricing
 
 logger = logging.getLogger(__name__)
 

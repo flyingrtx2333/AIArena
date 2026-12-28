@@ -6,7 +6,8 @@ from datetime import datetime
 from unittest.mock import patch
 from urllib.parse import urlencode
 
-from games import history, history_store, pages
+from aiarena.matches import history, history_store
+from aiarena.lobby import pages
 
 
 class History(unittest.TestCase):
@@ -125,7 +126,7 @@ class History(unittest.TestCase):
         self.assertNotIn('data-model="&quot;', unknown)
         self.assertIn("没有找到匹配的对局", unknown)
 
-    @patch("games.history.time.time", return_value=2_000_000)
+    @patch("aiarena.matches.history.time.time", return_value=2_000_000)
     def test_combined_filters_run_before_pagination(self, clock):
         def row(mid, age=60, model="gpt-6", **fields):
             return dict(id=mid, created=clock.return_value-age, game="tank", turns=1,

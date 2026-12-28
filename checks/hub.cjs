@@ -495,6 +495,7 @@ async function checkDuel(page) {
     let routerTest, failSave = false, voice = { enabled: false, games: ['tetris', 'tank'] }
     await page.route('**/api/providers', async (route) => {
       const body = route.request().postDataJSON()
+      if (body.action === 'characters') return route.continue()
       if (body.platform === 'qwen-tts') {
         if (body.action === 'save') voice = { enabled: body.enabled, games: body.games }
         return route.fulfill({ json: { ...voice, model: 'demo', node: 'mock' } })

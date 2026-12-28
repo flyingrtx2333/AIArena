@@ -8,7 +8,7 @@ from unittest.mock import patch
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-import player_identity as identity
+from aiarena.identity import player_identity as identity
 from checks import test_members
 
 
@@ -23,8 +23,8 @@ class IdentityTest(unittest.TestCase):
     def setUp(self):
         test_members.MembersTest.setUp(self)
         self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-        patch("player_identity.config", return_value={}).start()
-        keys = patch("player_identity.keys").start()
+        patch("aiarena.identity.player_identity.config", return_value={}).start()
+        keys = patch("aiarena.identity.player_identity.keys").start()
         keys.return_value.get_signing_key_from_jwt.return_value = SimpleNamespace(
             key=self.key.public_key()
         )
@@ -177,8 +177,8 @@ class IdentityTest(unittest.TestCase):
     def test_browser_return_requires_starting_tab_and_matching_web_identity(self):
         service = "test.local.web"
         with (
-            patch("player_identity.config", return_value={"service": service}),
-            patch("player_identity.apple_service") as exchange,
+            patch("aiarena.identity.player_identity.config", return_value={"service": service}),
+            patch("aiarena.identity.player_identity.apple_service") as exchange,
         ):
             flow = self.apply("apple-start", web=True)
             self.assertEqual(flow["client"], service)
@@ -203,8 +203,8 @@ class IdentityTest(unittest.TestCase):
     def test_revoke_requires_bound_identity_and_new_code(self):
         self.apply("apple", **self.credential(self.apply("apple-start")))
         with (
-            patch("player_identity.config", return_value={"team": "local"}),
-            patch("player_identity.apple_service") as exchange,
+            patch("aiarena.identity.player_identity.config", return_value={"team": "local"}),
+            patch("aiarena.identity.player_identity.apple_service") as exchange,
         ):
             flow = self.apply("apple-start", purpose="delete")
             with self.assertRaises(ValueError):

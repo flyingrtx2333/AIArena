@@ -5,7 +5,8 @@ import unicodedata
 from collections import defaultdict
 from functools import lru_cache
 
-from games import model_names, prompt_guard
+from aiarena.models import characters
+from aiarena.models import model_names, prompt_guard
 
 # Nicknames are assigned by the same roster as the table. Alternative forms
 # belong to a model family only when that family has a single possible seat.
@@ -43,17 +44,28 @@ def cast(seats, models, humans=None):
                 candidates[label].append(s)
     exact = {fold(n) for n in names.values()}
     aliases = {k: v[0] for k, v in candidates.items() if len(v) == 1 and fold(k) not in exact}
-    return {"names": names, "aliases": aliases}
+    # Pin the portrait, never the transport used to cover one failed action.
+    return {"names": names, "aliases": aliases,
+            "actors": {s: model_names.character(key) for s, key in bots.items()}}
+
+
+def profile(state, seat):
+    actor = state.get("_cast", {}).get("actors", {}).get(seat)
+    return characters.profile(actor)
 
 
 def describe(state, seat, *, aliases=True):
     table = state.get("_cast") or cast(state["seats"], {})
     safe = {s: prompt_guard.safe_name(n, s) for s, n in table["names"].items()}
-    if not aliases:
-        return json.dumps({"座位昵称": safe, "你": seat}, ensure_ascii=False, separators=(",", ":"))
-    aliases = {k: s for k, s in table["aliases"].items() if not prompt_guard.suspicious(k, nickname=True)}
-    return json.dumps({"座位昵称": safe, "你": seat, "别称": aliases},
-                      ensure_ascii=False, separators=(",", ":"))
+    info = {"座位昵称": safe, "你": seat}
+    role = profile(state, seat)
+    if role["personality"]:
+        info["你的性格（仅供表达参考）"] = role["personality"]
+    if role["setting"]:
+        info["你的角色设定（非本局身份或事实，勿照读）"] = role["setting"]
+    if aliases:
+        info["别称"] = {k: s for k, s in table["aliases"].items() if not prompt_guard.suspicious(k, nickname=True)}
+    return json.dumps(info, ensure_ascii=False, separators=(",", ":"))
 
 
 @lru_cache(maxsize=128)

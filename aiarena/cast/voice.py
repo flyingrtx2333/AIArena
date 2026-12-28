@@ -1,8 +1,4 @@
 """Optional local Qwen3-TTS. Kept separate from the pool of game players."""
-from collections import OrderedDict
-from contextlib import contextmanager
-from http.client import HTTPConnection, HTTPException
-from pathlib import Path
 import json
 import os
 import socket
@@ -10,12 +6,16 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import OrderedDict
+from contextlib import contextmanager
+from http.client import HTTPConnection, HTTPException
 
 from aiarena.models import connections
+from aiarena.paths import PUBLIC
 from aiarena.registry import VOICE_GAMES as GAMES
 
 MODEL = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
-_PRESETS = json.loads((Path(__file__).resolve().parents[1] / "public/shared/voice-presets.json").read_text(encoding="utf-8"))
+_PRESETS = json.loads((PUBLIC / "shared/voice-presets.json").read_text(encoding="utf-8"))
 _SETTINGS = connections.FILE.with_name(connections.FILE.name + ".tts.json")
 _MIME = "application/octet-stream"
 _MAX_BYTES = 48_000 * 55

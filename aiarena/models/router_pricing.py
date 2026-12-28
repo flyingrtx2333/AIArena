@@ -5,8 +5,9 @@ import os
 import tempfile
 import time
 from decimal import Decimal
-from pathlib import Path
 from threading import Lock
+
+from aiarena.paths import PUBLIC
 
 # Store USD per million tokens. Per-request charges and usage.cost stay in USD.
 _FIELDS = {
@@ -56,7 +57,7 @@ def normalize(raw):
 
 # The bundled rate sheet is immutable. Later catalog pulls keep a private,
 # append-only timeline by model. Old requests never inherit a newer price.
-BUNDLED = Path(__file__).resolve().parents[1] / "public/shared/openrouter-rates.json"
+BUNDLED = PUBLIC / "shared/openrouter-rates.json"
 INITIAL = json.loads(BUNDLED.read_text()) if BUNDLED.exists() else {"at": 0, "models": {}}
 _lock = Lock()
 _history = {}

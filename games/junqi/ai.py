@@ -5,6 +5,7 @@ import re
 import time
 
 from aiarena.models import connections
+from aiarena.models.router_pricing import metering
 from games.junqi import (
     analysis,
     memory,
@@ -23,7 +24,6 @@ from games.junqi.banter import (
 from games.junqi.briefing import briefing as prompts
 from games.junqi.dialogue import dialogue
 from games.junqi.tactics import Position, distance, home
-from games.router_pricing import metering
 
 
 def menu_for(view):
@@ -418,6 +418,8 @@ def decide_turn(
     model = config["models"][seat]
     speak = dialogue(config["models"])
     view = memory.project(state, seat, model)
+    clock = config.get("interactive") and model.startswith("flyingrtx|workbuddy_")
+    view["live_clock"] = bool(clock and thinking.family(model).startswith(("minimax-m3.1-flash", "glm-5.3-flash")))
     view["names"] = {s: speak(s) for s in g.SEATS}
     view["voice"] = table.voice(model)
     platform = model.partition("|")[0]
@@ -454,7 +456,8 @@ def decide_turn(
         record_usage(row, {})
         try:
             phase = phase_for(position, correction)
-            opts = thinking.choose(model, phase)
+            choose = thinking.live if view["live_clock"] else thinking.choose
+            opts = choose(model, phase)
             if model == "openai|gpt-6-luna" and opts["mode"] != "off":
                 # Luna's reasoning Chat Completions reject function tools.
                 # Keep the requested reasoning and use the constrained menu.
@@ -649,7 +652,7 @@ def decide_turn(
                                 phase = "race"
                             else:
                                 phase = "apply"
-                            opts = thinking.choose(model, phase)
+                            opts = choose(model, phase)
                             effort = effort_for(model, opts)
                             if on_effort:
                                 on_effort(seat, effort)

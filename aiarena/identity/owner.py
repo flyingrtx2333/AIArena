@@ -13,7 +13,7 @@ from collections import deque
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
-import network
+from aiarena import network
 
 
 def private_key(filename):

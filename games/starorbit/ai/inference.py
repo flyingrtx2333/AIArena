@@ -13,8 +13,8 @@ from threading import Event
 
 from aiarena.models import connections
 from aiarena.models.catalog import MODELS, REMOTE
+from aiarena.models.router_pricing import metering
 from aiarena.paths import MODEL_PATH, ROOT
-from games.router_pricing import metering
 from games.starorbit.ai import agent, brain
 from games.starorbit.ai.grammar import lan_orders, lan_talk
 

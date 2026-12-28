@@ -6,7 +6,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from games import usage_audit as audit
+from aiarena.models import usage_audit as audit
 
 
 class Audit(unittest.TestCase):

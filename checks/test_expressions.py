@@ -4,7 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from games import expressions
+from aiarena.cast import expressions
 from games.junqi import orders
 from games.mafia import ai as council, engine as mafia
 from games.tank import ai as commander, engine as classic, ricochet, tactics

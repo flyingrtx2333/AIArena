@@ -4,8 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import members
-from games import prompt_guard
+from aiarena.identity import members
+from aiarena.models import prompt_guard
 from games.mafia import multiplayer as council_table
 from aiarena.rooms import service as rooms
 from games.mafia import ai, debrief, engine, forum, identity, player

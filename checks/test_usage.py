@@ -16,7 +16,7 @@ class Calls(unittest.TestCase):
 import threading
 from games.starorbit.archive import Archive
 archive = Archive()
-from games import usage_audit
+from aiarena.models import usage_audit
 key="openai|test"
 config={"models":dict.fromkeys("AB", key)}
 mid=archive.create(121,config)

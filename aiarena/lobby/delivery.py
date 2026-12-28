@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from games import assets, pages
+from aiarena.lobby import assets, pages
 
 ROOT = assets.ROOT
 PACK = ROOT.parent / "tools/web/pack.cjs"

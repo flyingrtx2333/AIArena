@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiarena.models.usage import UsageStore, copy_usage
-from games import router_pricing, usage_audit
+from aiarena.models import router_pricing, usage_audit
 
 
 class PlatformUsage(unittest.TestCase):

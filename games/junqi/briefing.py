@@ -1,6 +1,6 @@
 """Build the model's entire observation from a single seat's masked board."""
 
-from games import expressions
+from aiarena.cast import expressions
 from games.junqi import analysis, atlas, orders, table, tools
 from games.junqi import engine as g
 from games.junqi.tactics import Position

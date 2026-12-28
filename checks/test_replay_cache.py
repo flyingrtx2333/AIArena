@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from games.replay_cache import MAX_BATCH_BYTES, ReplayCache
+from aiarena.matches.replay_cache import MAX_BATCH_BYTES, ReplayCache
 
 
 class ReplayResponses(unittest.TestCase):

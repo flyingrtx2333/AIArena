@@ -8,20 +8,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from aiarena.models import connections
-from games import expressions, prompt_guard
-from games.router_pricing import metering
+from aiarena.cast import expressions
+from aiarena.models import prompt_guard
+from aiarena.models.router_pricing import metering
 from games.mafia import debrief, dialogue, engine, exchange, identity, knowledge, player, protocol, recovery
 from games.mafia.memory import TableMemory, assertions
 from games.mafia.engine import (
     alive_seats, can_heal, choose_wolf_target, eligible_seats, public_lineup, seer_targets,
     tally_votes, vote_targets, voters, win_rule,
-)
-
-
-STYLES = (
-    "嘴快，有疑问当场打断", "惜字，记仇记票", "揪半句原话反问", "笑着套话",
-    "慢热，记得谁改过口", "敢押人，错了也认", "损友，逮着口误就乐", "护短，看不惯围攻",
-    "直球，有话当面问", "冷幽默，一句戳破", "心软，容易被说动", "爱打赌，敢唱反调",
 )
 
 
@@ -95,7 +89,7 @@ def _excerpt(text, limit):
     if len(text) <= limit:
         return text
     # Never stitch unrelated words into what looks like a direct quote.
-    stop = max(text.rfind(mark, 0, limit) for mark in "。？！；，,.!?;")
+    stop = max(text.rfind(mark, 0, limit - 1) for mark in "。？！；，,.!?;")
     return text[:stop + 1] + "…" if stop >= limit // 2 else text[:limit - 1] + "…"
 
 
@@ -168,17 +162,31 @@ def _claim_excerpt(text, limit=64):
         return _excerpt(text, limit)
     # Separate, contiguous excerpts. Never invent an intermediate sentence.
     start = max(0, claims[-1].start() - 8)
-    head = min(start, limit // 3)
-    return text[:head] + "…" + text[start:start + limit - head - 1]
+    head = limit // 3
+    if start <= head or limit < 4:
+        return text[:limit - 1] + "…"
+    tail = text[start:]
+    budget = limit - head - 1
+    if len(tail) > budget:
+        tail = tail[:budget - 1] + "…"
+    return text[:head] + "…" + tail
 
 
 def _old_claim(text):
     """Retain the evidence-bearing clauses, not a fresh copy of the whole speech."""
-    sentences = re.findall(r"[^。！；!?？;]+[。！；!?？;]?", text)
-    relevant = [s for s in sentences if EVIDENCE.search(re.sub("“[^”]*”|「[^」]*」", "", s))]
-    if not relevant:
+    parts = []
+    end = 0
+    for sentence in re.finditer(r"[^。！；!?？;]+[。！；!?？;]?", text):
+        if EVIDENCE.search(re.sub("“[^”]*”|「[^」]*」", "", sentence[0])):
+            if sentence.start() > end:
+                parts.append("…")
+            parts.append(sentence[0])
+            end = sentence.end()
+    if not parts:
         return next((clause for kind, _, clause in assertions(text) if kind == "role"), "")
-    return _claim_excerpt("…".join(relevant), 42)
+    if end < len(text):
+        parts.append("…")
+    return _claim_excerpt("".join(parts), 42)
 
 
 def _public_brief(state, viewer, phase, memory=None, recall=None):
@@ -296,9 +304,6 @@ def _speech_cue(state, seat):
             voter, old, new = switch
             return f"首麦，聊聊昨天{'你' if voter == seat else voter}从{old}改投{new}"
         return "首麦，可以短过" if state["day"] == 1 else "首麦，聊昨晚之后的变化"
-    for r in reversed(rows):
-        if re.search(rf"(?<![A-Za-z]){seat}号?(?:首夜|昨晚|昨夜)?就?(?:吃刀|死了|倒了|出局了)", r["text"]):
-            return f"{_line_to_answer(r, seat)}，你还活着，回个嘴"
     critic = next((r for r in reversed(rows) if r["target"] == seat), None)
     if critic:
         return f"当面回{_line_to_answer(critic, seat)}，给自己的理由"
@@ -306,9 +311,6 @@ def _speech_cue(state, seat):
     if mention:
         return f"接{_line_to_answer(mention, seat)}的话"
     last = rows[-1]
-    for r in rows[:-1]:
-        if re.search(rf"(?:听|问){r['seat']}(?:本人)?(?:怎么|说|聊|解释)", last["text"]):
-            return f"{r['seat']}已经发过言，别再等他，聊你听完的反应"
     if last["target"] and sum(r["target"] == last["target"] for r in rows) >= 2:
         return f"多人点{last['target']}，聊个新角度"
     return f"接{last['seat']}一句，说自己的判断"
@@ -388,7 +390,6 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
     elif phase == "badge":
         lines.append("移交警徽target选" + "".join(eligible_seats(state)) + "之一或pass撕徽")
     elif phase == "day_speech":
-        style = STYLES[(state["seats"].index(seat) + state["seed"]) % len(STYLES)]
         if not state.get("pending_dawn"):
             killed = state["last_night"]["killed"]
             if killed:
@@ -406,8 +407,7 @@ def _build_user_prompt(state, seat, phase, models, extra=None):
         duel = state.get("duel")
         if duel:
             cue = f"对质：正面回{duel['source']}的{duel['reason']}，接住原话，别重述首麦"
-        mood = exchange.delivery(state, seat)
-        lines.append(f"你{seat}，{mood or style}。{cue}。")
+        lines.append(f"你{seat}，{cue}。")
         spec = '当面接话≤40字，不复读不编造。填{"speech":"…","suspect":"","expression":"…","intensity":0.7}，怀疑谁填其字母，勿自投。'
         if extra.get("final_ballot") and not state.get("pk"):
             spec = "speech当面接话≤40字，不复读不编造；suspect疑谁或空串，勿自投。"
@@ -822,37 +822,18 @@ def _seat_label(value):
     return re.sub(r"^([A-L])\s*号$", r"\1", str(value or "").strip().upper())
 
 
-def _spoken_line(state, seat, text, suspect):
-    """Trim boilerplate. Keep the model's claim and its chosen suspect intact."""
-    text = re.sub(r"^(?:根据(?:目前|当前|现有)(?:的)?(?:信息|局势|情况)|综合(?:以上|大家的?)?(?:分析|发言|判断)|作为一名(?:玩家|好人))[，,：: ]+", "", text)
+def _spoken_line(seat, text):
+    """Remove transcript framing only. Leave wording and tone to the speaker."""
     if len(re.findall(r"(?:^|[，,。；;\n])\s*(?:玩家)?[A-L]号?\s*[：:]", text)) >= 2:
         return ""  # An invented transcript must not be attributed to a player.
     text = re.sub(rf"^(?:玩家\s*)?{seat}\s*(?:号)?(?:玩家)?\s*[：:]\s*", "", text)
-    text = re.sub(rf"^我是{seat}号?(?=民|村民|预言家|女巫|猎人|愚者)", "我是", text)
-    text = re.sub(rf"^{seat}(?=昨夜验|昨晚验|昨晚查|昨夜查)", "我", text)
-    text = re.sub(r"^我?报验([A-L])为狼[，,]昨夜查验所得", r"我昨晚验的\1，查杀", text)
-    text = re.sub(r"^昨夜验([A-L])为狼", r"昨晚我验了\1，是狼", text)
-    text = text.replace("今天建议先投", "今天我想先出").replace("请说明验人依据", "说说你为啥验他呗")
     text = text.strip()
     if (text[0:1], text[-1:]) in {("“", "”"), ("「", "」"), ('"', '"')}:
         text = text[1:-1].strip()
     if not text:
         return ""
-    # Small models sometimes copy the compact log verbatim instead of responding.
-    report = re.fullmatch(r"(?:[A-L]号?\s*(?:怀疑|疑)\s*[A-L]号?[，,、。；; ]*)+", text)
-    empty = re.fullmatch(r"(?:[A-L]号?|确认存活[，, ]*无异常|局势尚不明朗|暂无异常|暂无发言)[。！]?", text)
     if any(cue in text for cue in ("不逐个点评", "中文台词", "点人用字母", "怀疑席位或空串")):
         return ""
-    if report or empty:
-        if suspect:
-            rng = random.Random(f"talk-{state['seed']}-{state['day']}-{seat}")
-            return _table_talk(state, seat, suspect, rng)["speech"]
-        if report:
-            first, target = re.findall("[A-L]", text)[:2]
-            if first != seat:
-                return f"{first}，你为啥点{target}？这儿我没听明白。"
-            return f"我有点不信{target}，先听听后面怎么说。"
-        return "我还没听出啥来，先过。"
     return text
 
 
@@ -903,7 +884,7 @@ def _validate(state, seat, phase, parsed, extra=None):
         suspect = _seat_label(parsed.get("suspect"))
         if suspect not in others:
             suspect = ""
-        speech = _spoken_line(state, seat, speech.strip()[:260], suspect)
+        speech = _spoken_line(seat, speech.strip()[:260])
         if not speech:
             return None
         result = {"speech": speech, "suspect": suspect, **expressions.public(parsed)}
@@ -1085,27 +1066,30 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
         }
 
     if "_cast" not in state:
-        state = dict(state, _cast=identity.cast(state["seats"], models))
+        state = dict(state, _cast=identity.cast(state["seats"], {seat: model_key, **models}))
     if state.get("dark") and phase != "debrief" and "_agency" not in state:
         # Direct adapter calls use the same privacy boundary as a room.
         state = dict(state, _agency={"minds": {}, "history": {}})
-        if phase == "day_speech":
-            extra.setdefault("floor", "base")
     autonomous = "_agency" in state or phase == "debrief"
     if autonomous:
         repair_invalid = True
         extra = extra or {}
+        if phase == "day_speech" and "floor" not in extra:
+            extra = dict(extra, floor="base")
     provider, model_id = model_key.split("|", 1)
     structured = autonomous and phase != "debrief" and dialogue.optimized(state)
     use_tools = structured and provider in ("openai", "gemini", "openrouter", "flyingrtx")
     latest = ""
     combined = phase == "day_speech" and bool((extra or {}).get("final_ballot")) and not state.get("pk")
+    # Even the start/end signal names the acting seat. Only the public floor
+    # can reveal it. Sealed ballots and private notes must never stream.
+    if phase != "day_speech":
+        on_stream = None
+    stream_text = on_stream and not (combined or autonomous or repair_invalid)
 
     def preview(snapshot):
         # connections already publishes the cumulative text.
         nonlocal latest
-        if combined or autonomous:
-            return  # The raw stream can reveal a sealed vote before the voting phase.
         if not prompt_guard.output_safe(snapshot, system):
             latest = ""
             if on_stream:
@@ -1214,7 +1198,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                                     tool_fallback=fallback)
                 text, usage = connections.chat(
                     provider, token, model_id, "", limit, opts,
-                    publish=preview if on_stream and not structured else None, messages=transcript, **delivery,
+                    publish=preview if stream_text else None, messages=transcript, **delivery,
                 )
                 finish = usage.get("_finish")
                 if structured:
@@ -1317,10 +1301,9 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             if on_stream:
                 on_stream(seat, "")
     except (ValueError, OSError, connections.EmptyReply, connections.PlatformError) as exc:
-        failed = str(exc)[:140] if not isinstance(exc, OSError) else "连接模型服务失败"
         usage = getattr(exc, "usage", None) or usage
-        failed = failed or type(exc).__name__
         failure_kind = _failure_kind(exc)
+        failed = recovery.failure_label(failure_kind)
     finally:
         if on_stream:
             on_stream(seat, None)
@@ -1340,7 +1323,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
     return result, {
         **diagnostics,
         "seat": seat, "model": model_key, "phase": phase,
-        "thought": "" if combined or repair_invalid or autonomous else thought,
+        "thought": "" if failed or phase != "day_speech" or combined or repair_invalid or autonomous else thought,
         "response": json.dumps(response, ensure_ascii=False),
         "failed": failed, "seconds": round(time.monotonic() - t0, 3),
         "usage": _tokens(usage),
@@ -1518,6 +1501,7 @@ def speech_order(state):
 
 
 def decide_day_speech(state, config, on_stream=None, on_speech=None, *, allow_reply=False):
+    """Return completed speeches, or None if the first turn is still pending."""
     models = config.get("models") or {}
     order = speech_order(state)
 
@@ -1530,12 +1514,23 @@ def decide_day_speech(state, config, on_stream=None, on_speech=None, *, allow_re
             final = False
         res, rec = _call_model(working, seat, models.get(seat, "local"), "day_speech", models, on_stream,
                                extra={"final_ballot": final})
+        records.append(rec)
+        # A failed autonomous call has no speech field. An explicit pass has
+        # speech="" and consumes the turn. Never advance past a missing answer.
+        if "speech" not in res:
+            if not speeches:
+                return None, records
+            speeches[-1]["remaining"] = order[index:]
+            break
+        if not res["speech"]:
+            speeches.append({"seat": seat, "pass": True})
+            engine._append_log(working, "pass", "放弃发言", seat=seat)
+            continue
         face = expressions.public(res)
         entry = {"seat": seat, "speech": res["speech"], "suspect": res.get("suspect", ""), **face}
         if final and res.get("vote"):
             rec["sealed_vote"] = res["vote"]
         speeches.append(entry)
-        records.append(rec)
         tags = exchange.speech_tags(working, seat)
         working["log"].append(
             {

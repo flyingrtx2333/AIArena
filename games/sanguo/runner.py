@@ -1,8 +1,8 @@
 """Public AI-only matches and replay archive."""
 
 
+from aiarena.matches.arcade import ArcadeManager
 from aiarena.paths import database_path
-from games.arcade import ArcadeManager
 from games.sanguo import ai, engine
 
 

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PUBLIC = ROOT / "public"
 RUNS = ROOT / "runs"
 MODEL_PATH = Path(os.environ.get("ORBIT_MODEL_PATH", ROOT / "model"))
 

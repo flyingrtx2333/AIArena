@@ -5,17 +5,18 @@ import time
 from contextlib import ExitStack
 from functools import lru_cache
 
-import games
-from aiarena.models import connections
+from aiarena.contracts import GameRuntime
+from aiarena.lobby import pages as arena_pages
+from aiarena.lobby.leaderboard import leaderboard
+from aiarena.lobby.summaries import GuestSummaries, PublicArchive
+from aiarena.matches import history_store
+from aiarena.matches import live as spectator_live
+from aiarena.models import connections, router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
+from aiarena.models.model_value import ValueBoard
 from aiarena.models.usage import UsageStore
 from aiarena.registry import PUBLIC_GAMES, REGISTRY, schema
 from aiarena.rooms import service as rooms
-from games import history_store, router_pricing, usage_audit
-from games import live as spectator_live
-from games import pages as arena_pages
-from games.lobby import GuestSummaries, PublicArchive
-from games.model_value import ValueBoard
 
 
 def usage_rows(db, params, *, orbit=False, owner=False):
@@ -125,7 +126,7 @@ class Application:
 
     def _initialize(self, resources):
         # Release already-open stores even if a later game fails to initialize.
-        self.sources = {}
+        self.sources: dict[str, GameRuntime] = {}
         for name in PUBLIC_GAMES:
             manager = REGISTRY[name].create()
             resources.callback(manager.close)
@@ -259,7 +260,7 @@ class Application:
         ):
             board = cached[2]
         else:
-            board = games.leaderboard(archives, MODELS, tokens)
+            board = leaderboard(archives, MODELS, tokens)
             self._leaders = (snapshots, MODELS.copy(), board)
         timings = {"locks": waiting, "db": loaded - start - waiting, "board": time.monotonic() - loaded}
         return archives, live, board, timings

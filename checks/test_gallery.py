@@ -18,9 +18,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import owner
-from games import gallery, live, usage_audit
-from games.match_listing import MatchListing
+from aiarena.identity import owner
+from aiarena.media import gallery
+from aiarena.matches import live
+from aiarena.models import usage_audit
+from aiarena.matches.match_listing import MatchListing
 
 
 class Gallery(unittest.TestCase):
@@ -32,7 +34,7 @@ class Gallery(unittest.TestCase):
             return {"running": len(reads) == 1, "busy": False}
 
         feed = live.Feed(read, .2)
-        with patch("games.live.time.monotonic", return_value=100) as clock:
+        with patch("aiarena.matches.live.time.monotonic", return_value=100) as clock:
             snapshots = [feed.current() for _ in range(12)]
             self.assertEqual(len(reads), 1)
             self.assertEqual(len(set(snapshots)), 1)
@@ -166,12 +168,12 @@ class Credentials(unittest.TestCase):
 
     def test_login_limits(self):
         login = self.access.authenticate
-        with patch("owner.time.monotonic", return_value=0):
+        with patch("aiarena.identity.owner.time.monotonic", return_value=0):
             for i in range(5):
                 self.req.headers["X-Real-IP"] = f"192.0.2.{i}"
                 self.assertEqual(login(self.req, {"password": "wrong"})[0], 401)
             self.assertEqual(login(self.req, self.auth)[0], 429)
-        with patch("owner.time.monotonic", return_value=61):
+        with patch("aiarena.identity.owner.time.monotonic", return_value=61):
             self.assertEqual(login(self.req, self.auth)[0], 200)
         with self.account.verifying:
             self.assertEqual(login(self.req, self.auth)[0], 429)
@@ -179,19 +181,19 @@ class Credentials(unittest.TestCase):
     def test_expiry_and_read_only_network(self):
         req = self.req
         access = self.access
-        with patch("owner.time.time", return_value=1):
+        with patch("aiarena.identity.owner.time.time", return_value=1):
             req.headers["Cookie"] = access.authenticate(req, self.auth)[2].split(";")[0]
             self.assertEqual(access.role(req), "spectator")
             self.assertTrue(access.profile(req)["setup"])
-        with patch("owner.time.time", return_value=601):
+        with patch("aiarena.identity.owner.time.time", return_value=601):
             self.assertIsNone(access.profile(req))
         self.account.update("站长", secrets.token_urlsafe())
-        with patch("owner.time.time", return_value=1):
+        with patch("aiarena.identity.owner.time.time", return_value=1):
             req.headers["Cookie"] = access.header(
                 *self.account.issue(access.cookie)
             ).split(";")[0]
             self.assertEqual(access.role(req), "owner")
-        with patch("owner.time.time", return_value=1 + owner.SESSION_TTL):
+        with patch("aiarena.identity.owner.time.time", return_value=1 + owner.SESSION_TTL):
             self.assertEqual(access.role(req), "spectator")
         req.server.server_address = ("192.168.1.2", 8770)
         req.client_address = ("192.168.1.3", 12345)
@@ -246,7 +248,7 @@ class Credentials(unittest.TestCase):
             owner.Account(self.path)
 
     def test_failed_save_keeps_old_credentials(self):
-        with patch("owner.os.replace", side_effect=OSError()), self.assertRaises(OSError):
+        with patch("aiarena.identity.owner.os.replace", side_effect=OSError()), self.assertRaises(OSError):
             self.account.update("other", secrets.token_urlsafe())
         self.assertTrue(self.account.verify(**self.auth))
         self.assertEqual(list(self.path.parent.iterdir()), [self.account.initial_file])
@@ -464,6 +466,21 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(after["rows"], rows[1:])
         owner = json.loads(self.request(path, cookie=self.provision())[2])
         self.assertEqual(owner["rows"][0]["thought"], "private thought")
+
+    def test_only_owner_can_read_or_change_character_settings(self):
+        self.start()
+        path = "/api/providers"
+        read = {"action": "characters"}
+        preset = json.loads(Path("public/shared/model-names.json").read_text())["characters"]["openai"]["personality"]
+        write = {"action": "set-character", "actor": "openai",
+                 "profile": {"personality": "慢热，惜字", "setting": "开旧书店"},
+                 "before": {"personality": preset, "setting": ""}}
+        for body in (read, write):
+            self.assertEqual(self.request(path, body)[0], 403)
+        cookie = self.provision()
+        self.assertEqual(self.request(path, write, cookie=cookie)[0], 200)
+        self.assertEqual(json.loads(self.request(path, read, cookie=cookie)[2])["overrides"], {"openai": write["profile"]})
+        self.assertEqual(self.request(path, write, cookie=cookie)[0], 400)
 
     def test_public_history_api(self):
         self.start("arena.example")

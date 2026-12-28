@@ -1,0 +1,180 @@
+"""Shared lobby snapshots, navigation and player-specific summaries."""
+
+import time
+from functools import cached_property
+
+from aiarena.lobby import pages as arena_pages
+from aiarena.media import gallery
+from aiarena.models import connections
+from aiarena.models.catalog import MODELS
+from aiarena.registry import CATALOG, REGISTRY, ROOM_GAMES
+from aiarena.rooms import service as rooms
+
+from .response import encode_json
+
+RANKED = [{"id": game.key, "title": game.card["title"]} for game in REGISTRY.values() if game.public]
+
+
+class GuestLobby:
+    """One public snapshot. No room history or account data is added here."""
+
+    def __init__(self, archives, board, shared):
+        self.board = board
+        self.shared = shared
+        self.recent = gallery.recent_matches(archives)
+
+    @cached_property
+    def home(self):
+        return arena_pages.guest_home(self.shared, self.recent, self.board)
+
+    @cached_property
+    def api(self):
+        data = dict(
+            self.shared,
+            catalog=CATALOG,
+            ranked=RANKED,
+            leaderboard=self.board,
+            recent=self.recent,
+            joinedRooms={},
+            canCreateRooms=False,
+            account=None,
+            models={},
+            profiles={},
+            spectator=True,
+        )
+        return encode_json(data).encode()
+
+
+def lobby_shared(request, role, live):
+    if "strike" in REGISTRY:
+        live["strike"] = {"coach": role == "owner"}
+    return dict(
+        films=gallery.lobby_films(),
+        can_login=request.server.access.audience(request) == "login",
+        roomGames=list(rooms.GAMES),
+        mailReady=bool(request.server.players.mail.config),
+        live=live,
+    )
+
+
+def guest_lobby(request, archives, board, shared):
+    # Recheck the live state and film catalog even when the board hasn't changed.
+    cached = request.server.guest_summary
+    if not cached or cached.board is not board or cached.shared != shared:
+        cached = GuestLobby(archives, board, shared)
+        request.server.guest_summary = cached
+    return cached
+
+
+def guest_navigation(request, role, route):
+    # No account fields in HTML, including during setup. A session always
+    # uses the authenticated API, which validates expiry and suspension.
+    access = request.server.access
+    if role == "owner" or access.session_id(request)[1]:
+        return None
+    guest = dict(
+        can_login=access.audience(request) == "login", mailReady=bool(request.server.players.mail.config)
+    )
+    if route == "/rooms" and access.cookie + "_room_" not in request.headers.get("Cookie", ""):
+        guest["games"] = rooms.game_options()
+    return guest
+
+
+def get(request, role, name):
+    if name == "api/hub/history":
+        # The same public match headers and finish timestamps as the website.
+        rows = []
+        for game in arena_pages.PUBLIC_GAMES:
+            flags = request.app.sources[game].status
+            rows.extend(
+                dict(row, finished=bool(row.get("finished")))
+                for row in request.app.public_archives[game].history(flags)
+            )
+        return request.send({"matches": rows}, compress=True, cache="no-store")
+    if name == "api/hub/model-value":
+        return request.send(request.app.value_board.read(), compress=True, edge_ttl=30)
+    if name == "api/hub/leaderboard":
+        _, _, board, timings = request.app.lobby_summary()
+        return request.send({"leaderboard": board, "ranked": RANKED}, timing=timings, compress=True)
+    if name == "api/hub/overview":
+        if role != "owner":
+            return request.send({}, 403)
+        return request.send(
+            dict(
+                live=request.app.lobby_summary(overview=True),
+                spectator=False,
+                modelCount=sum("|" in key for key in MODELS.copy()),
+                mailReady=bool(request.server.players.mail.config),
+            ),
+            compress=True,
+        )
+    if name in ("api/hub/summary", "api/hub/navigation"):
+        return summary(request, role, name)
+    return request.send({}, 404)
+
+
+def summary(request, role, name):
+    access = request.server.access
+    anonymous = request.anonymous(role)
+    account = None if anonymous else access.profile(request)
+    member = None if anonymous or account else request.server.players.profile(access, request)
+    if member:
+        account = {k: v for k, v in member.items() if k != "id"} | {"member": True}
+    elif account and not account["setup"]:
+        account.update(request.server.players.owner_profile() or {})
+    can_host = role == "owner" or bool(member)
+    if name == "api/hub/navigation":
+        # No game locks, archives, leaderboards, film catalog or room history.
+        catalog = [
+            {k: g[k] for k in ("id", "title", "route") if k in g}
+            for g in CATALOG
+            if g["id"] in request.app.sources
+        ]
+        return request.send(
+            dict(
+                account=account,
+                spectator=role != "owner",
+                can_login=access.audience(request) == "login",
+                canCreateRooms=can_host,
+                roomGames=list(rooms.GAMES),
+                mailReady=bool(request.server.players.mail.config),
+                catalog=catalog,
+                models=MODELS.copy() if role == "owner" else {},
+                profiles=connections.public() if role == "owner" else {},
+            ),
+            compress=True,
+        )
+    archives, live, board, timings = request.app.lobby_summary(guest=anonymous)
+    started = time.monotonic()
+    shared = lobby_shared(request, role, live)
+    if anonymous:
+        cached = guest_lobby(request, archives, board, shared)
+        return request.send(
+            cached.api,
+            compress=True,
+            snapshot=True,
+            timing=timings | {"viewer": time.monotonic() - started},
+        )
+    # Personal games are visible here, never in the public leaderboard.
+    actor = "owner" if role == "owner" else member["id"] if member else None
+    for game in ROOM_GAMES:
+        if not REGISTRY[game].room_history:
+            continue
+        archives[game] = archives[game] + request.app.private_rooms.room_history(game, request, actor)
+    return request.send(
+        {
+            "catalog": CATALOG,
+            "ranked": RANKED,
+            "recent": gallery.recent_matches(archives),
+            **shared,
+            "joinedRooms": {} if can_host else request.app.private_rooms.joined_rooms(request),
+            "canCreateRooms": can_host,
+            "account": account,
+            "models": MODELS.copy() if role == "owner" else {},
+            "profiles": connections.public() if role == "owner" else {},
+            "spectator": role != "owner",
+            "leaderboard": board,
+        },
+        timing=timings | {"viewer": time.monotonic() - started},
+        compress=True,
+    )

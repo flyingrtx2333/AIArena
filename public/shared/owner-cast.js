@@ -3,7 +3,7 @@ import { createActorRenderer } from '/shared/actors/renderer.js'
 import { dialogue } from '/shared/actors/performance.js'
 import { avatars } from './avatars.js'
 import { upstreamVendors } from './model-text.js'
-import { family } from './model-names.js'
+import { characters, family } from './model-names.js'
 import { portraitFor, reduced } from './portraits.js'
 import { describeModel, escHtml as esc, providerIconSvg, showModelPrices } from './providers-modal.js'
 import { envelope, voicePreset } from './voice.js'
@@ -116,7 +116,20 @@ function heading({key, name, voice, style}) {
       <button data-page="models" data-state="qwen-tts">千问 TTS</button>
       <button data-play>试听</button>
     </div>
-    </div><div role="status"></div>` : `<strong>${name}</strong>`
+    </div><div role="status"></div>
+    <div class="mc-trait">
+      <label for="mc-personality">${english ? 'Personality' : '性格'}</label>
+      <input id="mc-personality" autocomplete="off" translate="no" placeholder="${english ? 'No preset' : '留空自由发挥'}">
+      <label for="mc-setting">${english ? 'Backstory' : '设定'}</label>
+      <textarea id="mc-setting" rows="2" translate="no" placeholder="${english ? 'Background, habits…' : '角色背景、经历、习惯等'}"></textarea>
+      <button type="button" data-reset aria-label="${english ? 'Reset both fields' : '恢复默认性格和设定'}"
+        title="${english ? 'Reset both fields' : '恢复默认性格和设定'}">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2v4h4M2 6a6 6 0 1 1 .4 5"/></svg>
+      </button>
+      <button type="button" data-save-trait></button>
+      <div role="alert"></div>
+    </div>` : `<strong>${name}</strong>`
 }
 
 function tile({ key, name, models, primary }) {
@@ -236,7 +249,7 @@ function priorityControls(detail, move) {
   return cancel
 }
 
-export function mountCast(panel, summary, dialog, providers, view) {
+export function mountCast(panel, summary, dialog, providers, view, traits, api) {
   panel.innerHTML = `<div class="mc-library">
     <div class="mc-tools">
       <input type="search" aria-label="搜索形象或模型" placeholder="搜索形象或模型" autocomplete="off">
@@ -250,6 +263,63 @@ export function mountCast(panel, summary, dialog, providers, view) {
   const order = new Map()
   input.value = view.search || ''
   let rows, visible, selected, stop, saving = null
+  const edits = view.edits ??= new Map()
+  function editCharacter(actor) {
+    const preset = {personality:characters[actor].personality, setting:''}
+    const box = detail.querySelector('.mc-trait')
+    const fields = {personality:box.querySelector('input'), setting:box.querySelector('textarea')}
+    const reset = box.querySelector('[data-reset]'), save = box.querySelector('[data-save-trait]')
+    const before = traits.overrides[actor] ?? preset
+    const edit = edits.get(actor) || {profile:{...before}, before}
+    const same = other => Object.keys(fields).every(k => edit.profile[k].trim() === other[k])
+    function refresh() {
+      const busy = !!edit.pending
+      if (edit.saved) traits.overrides[actor] = edit.before
+      for (const [key, field] of Object.entries(fields)) {
+        field.disabled = busy
+        if (field.value !== edit.profile[key]) field.value = edit.profile[key]
+      }
+      reset.disabled = busy || same(preset)
+      save.disabled = busy || same(edit.before)
+      save.textContent = busy ? '…' : edit.saved ? (english ? 'Saved' : '已保存') : (english ? 'Save' : '保存')
+      box.querySelector('[role=alert]').textContent = edit.error || ''
+    }
+    edit.refresh = refresh
+    function change() {
+      edit.saved = false
+      edit.error = ''
+      edits.set(actor, edit)
+      refresh()
+    }
+    for (const [key, field] of Object.entries(fields)) {
+      field.maxLength = traits.limits[key]
+      field.oninput = () => { edit.profile[key] = field.value; change() }
+      field.onkeydown = e => {
+        if (e.key === 'Enter' && !e.isComposing && (key === 'personality' || e.ctrlKey || e.metaKey)) {
+          e.preventDefault()
+          save.click()
+        }
+      }
+    }
+    reset.onclick = () => { edit.profile = {...preset}; change(); fields.personality.focus() }
+    save.onclick = async () => {
+      edit.pending = true
+      edit.error = ''
+      refresh()
+      try {
+        const {profile} = await api('providers', {action:'set-character', actor, profile:edit.profile, before:edit.before})
+        traits.overrides[actor] = profile
+        edits.delete(actor)
+        Object.assign(edit, {profile:{...profile}, before:profile, saved:true})
+      } catch (err) {
+        edit.error = err.message
+      } finally {
+        edit.pending = false
+        edit.refresh()
+      }
+    }
+    refresh()
+  }
   function select(row) {
     cancelDrag()
     for (const tile of grid.children) tile.setAttribute('aria-pressed', String(tile.dataset.actor === row?.key))
@@ -270,6 +340,7 @@ export function mountCast(panel, summary, dialog, providers, view) {
         }
       }
       stop = row?.key ? mountPreview(detail, row.key) : null
+      if (row?.key) editCharacter(row.key)
       detail.scrollTop = 0
     }
     if (saving) lockControls()

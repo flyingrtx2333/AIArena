@@ -1,0 +1,113 @@
+"""HTTP dispatch. Validate access once before handing a request to a route."""
+
+from urllib.parse import parse_qs, urlsplit
+
+from aiarena.cast import voice
+from aiarena.lobby import pages as arena_pages
+from aiarena.media import gallery
+from aiarena.models import connections
+from aiarena.registry import DISABLED
+
+from . import auth, games, lobby, media, members, models, rooms, static
+from .response import ResponseHandler
+
+
+class HTTP(ResponseHandler):
+    def do_HEAD(self):
+        if urlsplit(self.path).path.startswith("/api/"):
+            return self.send({}, 404)
+        return self.do_GET()
+
+    def do_GET(self):
+        access = self.server.access
+        role = access.role(self)
+        if role == "deny":
+            return self.send({}, 403)
+        url = urlsplit(self.path)
+        raw_path = url.path
+        if raw_path == "/api/voice":
+            game = parse_qs(url.query).get("game", [""])[0]
+            return self.send(voice.availability(self, game), cache="no-store")
+        if raw_path.startswith("/_assets/"):
+            return static.bundle(self, raw_path)
+        if raw_path.startswith("/api/avatars/") and raw_path.endswith(".png"):
+            return members.avatar(self, raw_path)
+        if raw_path == "/api/live":
+            return games.live(self, role, url)
+        if raw_path == "/api/films/discussion":
+            return media.discussion(self, url)
+        if raw_path.startswith("/api/films/covers/"):
+            return media.cover(self, role, raw_path)
+        if raw_path.startswith("/share/"):
+            return media.share(self, raw_path)
+        if target := gallery.asset_path(raw_path):
+            if not gallery.from_lobby(self.headers, access.host):
+                return self.send({}, 403)
+            return gallery.stream_movie(self, raw_path, asset=target)
+        if gallery.LOCAL and raw_path in gallery.MOVIES:
+            return gallery.stream_movie(self, raw_path)
+        if self.path == arena_pages.EN_URL:
+            return self.send(arena_pages.EN_BYTES, cache="public, max-age=31536000, immutable")
+        if raw_path == "/robots.txt":
+            return self.send(arena_pages.ROBOTS, mime="text/plain; charset=utf-8")
+        if raw_path == "/sitemap.xml":
+            return static.sitemap(self)
+        if raw_path == "/en":
+            self.send_response(308)
+            self.send_header("Location", "/en/" + ("?" + url.query if url.query else ""))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        game_path = raw_path.removeprefix("/en")
+        if game_path.startswith("/games/") and game_path.split("/")[2] in DISABLED:
+            return self.send({}, 404)
+        page = arena_pages.page_for(raw_path)
+        if page and (page[1] == "/watch" or page[1].startswith("/watch/")):
+            return media.watch(self, role, page, url)
+        name = arena_pages.PAGES[page[1]] if page else raw_path[1:]
+        if name == "api/hub/usage":
+            return models.usage(self, role, url)
+        if name.startswith("api/hub/"):
+            return lobby.get(self, role, name)
+        parts = games.LEGACY.get(name, name).split("/")
+        if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in self.app.sources:
+            return games.get(self, role, parts[2], parts[3], url)
+        return static.serve(self, role, page, url, name)
+
+    def do_POST(self):
+        if self.path == "/api/member/apple-return":
+            return members.apple_return(self)
+        control = "/" + games.LEGACY.get(self.path[1:], self.path[1:])
+        if (
+            self.path in ("/api/control", "/api/games/starorbit/control")
+            and control not in self.app.controls
+        ):
+            return self.send({}, 404)
+        member_api = self.path.startswith("/api/member/")
+        session = member_api or self.path in ("/api/login", "/api/logout", "/api/account")
+        if not auth.authorize(self, control, session):
+            return
+        try:
+            body = auth.read_body(self)
+            if body is None:
+                return
+            if session:
+                return members.post(self, body)
+            if self.path == "/api/rooms":
+                return rooms.post(self, body)
+            if self.path == "/api/voice":
+                return voice.speech(self, body)
+            if self.path.startswith("/api/films/"):
+                return media.post(self, body)
+            if self.path == "/api/providers":
+                return models.providers(self, body)
+            return games.post(self, control, body)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as e:
+            self.send(
+                {
+                    "error": str(e)
+                    if type(e) in (ValueError, connections.EmptyReply, connections.PlatformError)
+                    else "参数无效或无法保存配置"
+                },
+                400,
+            )

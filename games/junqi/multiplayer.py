@@ -1,11 +1,52 @@
 """Sealed deployments, annotations and reactions for four-player army chess."""
 
+import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 
 from aiarena.rooms.state import _desk, _hash, _models, _RoomPause, _settle, _tasks
-from games.junqi import deployment, marks
+from games.junqi import deployment, marks, memory, social
 from games.junqi import room as junqi
+
+wave_fields = ("deployments",)
+match_fields = (*wave_fields, "junqi_reaction")
+public_event_field = "outcome"
+
+
+def pending_work(room):
+    return bool(room.get("junqi_reaction"))
+
+
+def disabled(room, task):
+    raise _RoomPause(junqi.pause_reason(room["state"], task[0], "disabled"))
+
+
+def decide_turn(service, room, task, models):
+    answer, row = service._bot(room, task, models)
+    if row and row.get("failure_kind") in junqi.retryable:
+        # A reset during the first request must not incur a retry.
+        with service.lock:
+            latest = service._load(room["id"])
+            if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
+                return None
+        answer, row = service._bot(room, task, models, correction=True)
+    if not row or models[task[0]] == "local" or not row.get("failed"):
+        return answer, None
+    if not row.get("failure_kind"):
+        raise ValueError("模型未返回合法行动")
+    reason = junqi.pause_reason(room["state"], task[0], row["failure_kind"])
+    if reason:
+        raise _RoomPause(reason)
+
+    def mark_assisted(latest):
+        # This seat already selected a legal move using its own masked board.
+        latest.pop("_after_commit", None)
+        if pending_work(latest):
+            _settle(latest, performance=(models, {"lines": [], "updates": {}}))
+        latest["state"]["log"][0]["assisted"] = True
+
+    return answer, mark_assisted
 
 
 def mark(room, seat, body):
@@ -34,6 +75,12 @@ def begin(room):
 
 def seat_controls(room, data, seat, tasks, models, thinking):
     state = data["state"]
+    if room.get("junqi_reaction") == "finish":
+        # Show the adjudicated last move immediately, even while the worker
+        # collects final reactions before sealing the immutable replay.
+        end = junqi.resolve(room["state"], room["answers"], performance=_silent(models))
+        data["state"] = junqi.view(end, seat)
+        return
     if room["phase"] == "playing" and room.get("capture"):
         data["markGame"] = _hash(room["capture"])
     if state["phase"] == "deploy":
@@ -47,20 +94,61 @@ def seat_controls(room, data, seat, tasks, models, thinking):
         )
 
 
+def _silent(models):
+    return models, {"lines": [], "updates": {}}
+
+
 def resolve_wave(room, performance):
-    if room["state"]["phase"] == "play" and (
-        performance is not None or (room.get("models") and any("|" in m for m in _desk(room).values()))
-    ):
-        if performance is None:
-            # Keep this move sealed until the worker returns. Replays then
-            # contain one immutable frame, including the last move of a game.
-            room["junqi_reaction"] = True
-            return
+    before, answers = room["state"], room["answers"]
+    models = _desk(room) if room.get("models") else {}
+    if performance is not None or before["phase"] != "play" or not any("|" in m for m in models.values()):
         room.pop("junqi_reaction", None)
-        state = junqi.resolve(room["state"], room["answers"], performance=performance)
-    else:
-        state = junqi.resolve(room["state"], room["answers"])
+        return junqi.resolve(before, answers, performance=performance)
+
+    # Adjudication, notes, the human's line and the next action ticket are
+    # committed together. An optional reaction never gates the next decision.
+    state = junqi.resolve(before, answers, performance=_silent(models))
+    event = state["log"][0]
+    if state["result"]:
+        room["junqi_reaction"] = "finish"
+        return None
+    if event["enemy"] or event.get("report", {}).get("to") or social.candidates(state, models)[0]:
+        room["_after_commit"] = partial(_react, before, answers)
     return state
+
+
+def _react(before, answers, service, room):
+    """Only merge public speech and social memory into the original live game."""
+    models = _desk(room)
+    turn = room["state"]["turn"]
+
+    def current():
+        with service.lock:
+            latest = service._load(room["id"])
+            return bool(latest and not latest["paused"] and latest["ticket"] == room["ticket"]
+                        and _desk(latest) == models)
+
+    try:
+        if not current():
+            return
+        lineup, scene = _perform(service, room, before, answers, current)
+        if not scene["lines"] and not scene["updates"]:
+            return
+        with service.lock:
+            latest = service._load(room["id"])
+            if (not latest or latest.get("capture") != room["capture"]
+                    or latest["phase"] != "playing" or _desk(latest) != models):
+                return
+            state = latest["state"]
+            event = next((e for e in state["log"] if e["turn"] == turn), None)
+            if not event:
+                return
+            memory.attach_scene(state, event, lineup, scene)
+            if turn < state["turn"] and scene["lines"]:
+                latest["_late_dialogue"] = event
+            service._save(latest)
+    except Exception as exc:  # noqa: BLE001 - isolate optional chat from gameplay
+        logging.getLogger(__name__).warning("Room reaction failed (%s)", type(exc).__name__)
 
 
 def _deploy_batch(service, room, jobs, models):
@@ -127,7 +215,19 @@ def _deploy_batch(service, room, jobs, models):
                 service._save(latest)
 
 
-def reaction(service, room):
+def _perform(service, room, state, answers, current):
+    models = _desk(room)
+    allowed = _models(room)
+    active = {s: m for s, m in models.items() if m in allowed}
+    performance, calls = junqi.reactions(state, answers, active, current)
+    if service.meter:
+        for s, entry in calls:
+            service.meter("junqi", models[s], entry)
+    return performance
+
+
+def run_pending(service, room):
+    """Final move or a sealed move saved by an earlier server."""
     rid = room["id"]
     models = _desk(room)
 
@@ -141,12 +241,11 @@ def reaction(service, room):
                 and _desk(latest) == models
             )
 
-    allowed = _models(room)
-    active = {s: m for s, m in models.items() if m in allowed}
-    performance, calls = junqi.reactions(room["state"], room["answers"], active, current)
-    if service.meter:
-        for s, entry in calls:
-            service.meter("junqi", models[s], entry)
+    try:
+        performance = _perform(service, room, room["state"], room["answers"], current)
+    except Exception as exc:  # noqa: BLE001 - a failed reaction cannot undo the last move
+        logging.getLogger(__name__).warning("Final reaction failed (%s)", type(exc).__name__)
+        performance = _silent(models)
     with service.lock:
         latest = service._load(rid)
         if latest and latest["ticket"] == room["ticket"] and latest.get("junqi_reaction"):

@@ -3,9 +3,9 @@
 import threading
 import time
 
+from aiarena.matches.replay_cache import PUBLIC_MATCH
+from aiarena.models import router_pricing
 from aiarena.registry import schema
-from games import router_pricing
-from games.replay_cache import PUBLIC_MATCH
 
 WEEK = 7 * 86400
 

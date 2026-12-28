@@ -1,8 +1,8 @@
 """Four-seat official matches share the arcade scheduler and replay format."""
 
 
+from aiarena.matches.arcade import ArcadeManager
 from aiarena.paths import database_path
-from games.arcade import ArcadeManager
 from games.tiandao import ai, engine
 
 

@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from games import assets, delivery, gallery, pages
+from aiarena.lobby import assets, delivery, pages
+from aiarena.media import gallery
 
 
 class Summary(unittest.TestCase):
@@ -127,7 +128,7 @@ class Hints(unittest.TestCase):
         self.assertIn("compact/openai.webp", self.render("match=7&replay"))
 
     def test_no_node(self):
-        with patch("games.delivery.build", side_effect=FileNotFoundError):
+        with patch("aiarena.lobby.delivery.build", side_effect=FileNotFoundError):
             bundle = delivery.Bundles()
         html = self.render(delivery=bundle)
         self.assertNotIn("/_assets/", html)
@@ -136,7 +137,7 @@ class Hints(unittest.TestCase):
     def test_failed_refresh_keeps_last_good_assets(self):
         initial = delivery.Build({"/first.js": b"first"}, {"page": ("ok", "")}, {})
         latest = delivery.Build({"/second.js": b"second"}, {"page": ("new", "")}, {})
-        with patch("games.delivery.build", side_effect=[initial, ValueError(), latest]):
+        with patch("aiarena.lobby.delivery.build", side_effect=[initial, ValueError(), latest]):
             bundle = delivery.Bundles()
             bundle.refresh()
             self.assertEqual(bundle.prepare("page"), ("ok", ""))

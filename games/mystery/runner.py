@@ -1,8 +1,8 @@
 """Persistent AI tables. Public playback follows the information at each turn."""
 
 
+from aiarena.matches.arcade import ArcadeManager
 from aiarena.paths import database_path
-from games.arcade import ArcadeManager
 from games.mystery import ai, engine, scripts
 
 

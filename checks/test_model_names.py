@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from games.model_names import family, portrait_models, roster, speaker_text
+from aiarena.models.model_names import family, portrait_models, roster, speaker_text
 from games.tank import ai, engine
 
 

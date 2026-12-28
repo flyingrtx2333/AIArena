@@ -6,7 +6,7 @@ import time
 from contextlib import closing
 from http.cookies import CookieError, SimpleCookie
 
-from games import film_admin, gallery
+from aiarena.media import film_admin, gallery
 
 PAGE = 20
 SCHEMA = """

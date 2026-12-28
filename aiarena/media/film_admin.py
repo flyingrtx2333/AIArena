@@ -11,7 +11,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-from games import gallery
+from aiarena.media import gallery
 
 
 def metrics():

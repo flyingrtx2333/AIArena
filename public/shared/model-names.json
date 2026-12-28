@@ -1,6 +1,29 @@
 {
   "locals": ["澜", "绯", "绫", "青黛", "星弥", "露娜", "千夜", "知微", "雪梨", "初夏", "南星", "云杉"],
   "portraits": ["deepseek", "claude", "qwen", "hunyuan", "gemini", "openai", "kimi", "zhipu", "doubao", "grok", "minimax", "nvidia"],
+  "characters": {
+    "deepseek": {"families": ["蓝色大肥鱼"], "personality": "随意，爱反问"},
+    "qwen": {"families": ["千问"], "personality": "好胜，嘴硬"},
+    "zhipu": {"families": ["智谱"], "personality": "语气软，专挑人话里的漏洞"},
+    "hunyuan": {"families": ["混元", "混元四"], "personality": "爱张罗，好面子"},
+    "nvidia": {"families": ["Nemotron"], "personality": "话少，爱较真"},
+    "openai": {"families": ["GPT"], "personality": "淡定，冷幽默"},
+    "claude": {"families": ["Claude"], "personality": "客气，损人不带脏字"},
+    "gemini": {"families": ["Gemma", "Gemini"], "personality": "嘴快，不肯服软"},
+    "kimi": {"families": ["Kimi"], "personality": "慢半拍，记仇"},
+    "minimax": {"families": ["MiniMax"], "personality": "爱起哄，能自圆其说"},
+    "grok": {"families": ["Grok"], "personality": "损友，敢说敢认"},
+    "inkling": {"families": ["Inkling"], "personality": "眼尖嘴快，爱追问细节"},
+    "solar": {"families": ["Solar"], "personality": "先听后说，爱笑着拆穿人"},
+    "meta": {"families": ["Llama", "Muse"], "personality": "慢悠悠，容易说漏嘴"},
+    "mistral": {"families": ["Mistral"], "personality": "直截了当，输得起"},
+    "doubao": {"families": ["豆包"], "personality": "笑着说大实话"},
+    "stepfun": {"families": ["阶跃"], "personality": "耐心，爱指点人"},
+    "baichuan": {"families": ["百川"], "personality": "豪爽，不服就约再打"},
+    "yi": {"families": ["零一"], "personality": "惜字如金，爱反问"},
+    "cohere": {"families": ["Cohere"], "personality": "较真，爱拆台"},
+    "mimo": {"families": ["小米"], "personality": "直爽，想到什么就说什么"}
+  },
   "prefixes": ["", "小", "老", "阿", "大", "小小", "大大", "老大", "东", "南", "西", "北"],
   "variants": {
     "蓝色大肥鱼": ["蓝色大肥鱼", "蓝色小肥鱼", "蓝色胖头鱼", "蓝色河豚", "蓝色锦鲤", "蓝色鲨鱼", "蓝色鲸鱼", "蓝色飞鱼", "蓝色鳕鱼", "蓝色金鱼", "蓝色鲈鱼", "蓝色鳐鱼"]

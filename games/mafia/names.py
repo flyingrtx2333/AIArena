@@ -1,8 +1,9 @@
 """Render the human-readable fields of Mafia frames and decisions."""
 import json
 
+from aiarena.models.model_names import roster as roster
+from aiarena.models.model_names import speaker_text as render_names
 from games.mafia import identity
-from games.model_names import roster, speaker_text as render_names
 
 
 def speaker_text(models, *, numbered=True):

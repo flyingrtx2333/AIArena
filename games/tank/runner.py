@@ -2,9 +2,9 @@
 
 import json
 
+from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
-from games.arcade import ArcadeManager, TurnPaused
 from games.tank import ricochet
 from games.tank.ai import TurnResume, decide_turn
 from games.tank.engine import ACTIONS, SEAT_IDS, step_turn

@@ -4,7 +4,7 @@ import random
 from collections import Counter
 from copy import deepcopy
 
-from games import prompt_guard
+from aiarena.models import prompt_guard
 from games.mystery import dialogue, scripts
 
 SEATS = "ABCDEF"

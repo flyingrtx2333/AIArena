@@ -6,7 +6,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games import expressions
+from aiarena.cast import expressions
 from games.tank import ai, engine, reactions, ricochet, tactics, turn_tool
 
 

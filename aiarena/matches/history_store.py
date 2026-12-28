@@ -2,9 +2,9 @@
 
 import json
 
+from aiarena.media import gallery
+from aiarena.models.model_names import model_id
 from aiarena.registry import schema
-from games import gallery
-from games.model_names import model_id
 
 
 def track_finishes(game, db):

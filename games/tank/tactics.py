@@ -8,7 +8,7 @@ import unicodedata
 from collections import deque
 from dataclasses import dataclass, field
 
-from games import expressions
+from aiarena.cast import expressions
 from games.tank import escape, exchange, radar
 from games.tank.physics import (
     HIT_R,

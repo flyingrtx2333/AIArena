@@ -6,6 +6,7 @@ import logging
 import re
 import time
 
+from aiarena.models import model_names
 from aiarena.rooms.state import (
     _desk,
     _hash,
@@ -16,12 +17,74 @@ from aiarena.rooms.state import (
     _settle,
     _tasks,
 )
-from games import model_names
 from games.mafia import debrief, recovery
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 
 log = logging.getLogger(__name__)
+
+
+wave_fields = ("listen_until",)
+match_fields = (*wave_fields, "council_turns", "council_activity")
+live_models = True
+continue_on_meter_error = True
+
+
+def live_view(room, seat, tasks, names):
+    state = council.live_view(room["state"], seat, tasks, room["answers"])
+    state["log"] = council.identity.display_log(state["log"], names, room["members"])
+    return state
+
+
+def public_events(room, names, label):
+    state = room["state"]
+    if not state.get("result"):
+        label = f'第 {state["day"]} 天 · ' + council.e.PHASE_LABELS[state["phase"]]
+    rows = [r for r in state["log"] if not r.get("secret", True)]
+    public = council.identity.display_log(rows[-100:], names, room["members"])
+    return label, [{"who": names.get(r.get("seat"), ""), "text": r["text"]} for r in public]
+
+
+def countdown(room, data):
+    if room.get("listen_until") and data.get("prompt"):
+        data["prompt"]["listenMs"] = max(0, int(1000 * (room["listen_until"] - time.time())))
+
+
+def pending_work(room):
+    return bool(room.get("listen_until"))
+
+
+def run_pending(service, room):
+    if time.time() < room["listen_until"]:
+        time.sleep(.1)
+        return
+    with service.lock:
+        latest = service._load(room["id"])
+        if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
+            return
+        if not pending_work(latest) or time.time() < latest["listen_until"]:
+            return
+        latest.pop("listen_until")
+        for key, (actor, kind, _) in _tasks(latest).items():
+            if kind == "listen" and actor in latest["members"]:
+                latest["answers"][key] = council.missed(kind)
+        _settle(latest)
+        service._save(latest)
+
+
+def disabled(room, task):
+    return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
+
+
+def bot(service, room, task, models):
+    def still_current():
+        with service.lock:
+            current = service._load(room["id"])
+            return bool(current and not current["paused"] and current["ticket"] == room["ticket"]
+                        and _same_assignment(room, current, task[0]))
+
+    options = {"can_retry": still_current} if models[task[0]] != "local" else {}
+    return council.bot(room["state"], task, models, **options)
 
 
 def _floor_id(state):
@@ -34,6 +97,8 @@ def _repair_ticket(room):
 
 
 def on_load(room, state):
+    if "_cast" in state and "actors" not in state["_cast"]:
+        state["_cast"]["actors"] = {s: model_names.character(key) for s, key in _desk(room).items()}
     if "_cast" not in state:
         humans = {s: p["name"] for s, p in room["members"].items()}
         state["_cast"] = council.identity.cast(state["seats"], _desk(room), humans)

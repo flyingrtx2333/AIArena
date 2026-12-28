@@ -3,14 +3,14 @@
 import json
 import os
 import secrets
-import owner
 import time
 import urllib.parse
 import urllib.request
 from functools import lru_cache
 from pathlib import Path
 
-from member_mail import address
+from aiarena.identity import owner
+from aiarena.identity.member_mail import address
 
 APP = "com.flyingrtx.AIArena"
 ISSUER = "https://appleid.apple.com"

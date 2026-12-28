@@ -1,0 +1,183 @@
+"""Live spectator streams, match status, replay and game operations."""
+
+from urllib.parse import parse_qs
+
+from aiarena.application import viewer_status
+from aiarena.matches import live as spectator_live
+from aiarena.models import connections, usage_audit
+from aiarena.registry import PRACTICE_POST, REGISTRY
+from aiarena.rooms import service as rooms
+
+from . import rooms as rooms_api
+from .response import encode_json
+
+LEGACY = {
+    f"api/{op}": f"api/games/starorbit/{op}"
+    for op in ("status", "frame", "calls", "timeline", "counterplay", "control")
+}
+
+
+def live(request, role, url):
+    access = request.server.access
+    game = parse_qs(url.query).get("game", [""])[0]
+    if game not in request.app.sources:
+        return request.send({}, 404)
+    if not request.anonymous(role) or (request.headers.get("Origin") and not access.same_origin(request)):
+        return request.send({}, 403)
+    if "text/event-stream" not in request.headers.get("Accept", ""):
+        return request.send({}, 406)
+    feed = request.app.spectator_feed(game, game == "junqi" and access.audience(request) == "login")
+    return spectator_live.stream(request, feed)
+
+
+def replay_part(request, source, mid, turn, *, timeline=False, rail=False, count=None):
+    def build(turn=turn):
+        if timeline:
+            data = source.timeline(mid, turn)
+        else:
+            data = source.frame(mid, turn)
+        if rail:
+            # Public portraits need the actual speakers, timing and failure flags.
+            # No prompts, raw responses, thoughts or account-specific prices.
+            rows = source.db.execute(
+                "SELECT turn,seat,model,seconds,reasoning_tokens,failed != '' FROM calls "
+                "WHERE match_id=? AND turn=? ORDER BY seq",
+                (mid, turn),
+            )
+            data["activity"] = [
+                dict(
+                    turn=t,
+                    seat=s,
+                    model=m,
+                    seconds=seconds,
+                    reasoning_tokens=reasoning,
+                    failed="推理失败" if failed else "",
+                )
+                for t, s, m, seconds, reasoning, failed in rows
+            ]
+        return encode_json(data).encode()
+
+    with source.lock:
+        if count is None:
+            body, tag = request.server.replays.read(source.db, mid, (turn, timeline, rail), build)
+        else:
+            body, tag = request.server.replays.frames(source.db, mid, turn, count, rail, build)
+    # Revalidate even public replays. A deletion or replacement must win.
+    fresh = tag and request.headers.get("If-None-Match") == tag
+    return request.send(
+        b"" if fresh else body,
+        304 if fresh else 200,
+        etag=tag,
+        cache="private, no-cache" if tag else None,
+        compress=True,
+        snapshot=bool(tag),
+    )
+
+
+def status(request, role, game, mgr, spec):
+    access = request.server.access
+    if request.anonymous(role):
+        data = request.app.anonymous_status(game, game == "junqi" and access.audience(request) == "login")
+        return request.send(data, compress=True, snapshot=True)
+    raw = mgr.status_payload() if role == "owner" else request.app.public_archives[game].status(mgr)
+    data = viewer_status(raw, role)
+    if spec.room_history:
+        data["matches"] = sorted(
+            data["matches"] + rooms_api.room_records(request, game, role),
+            key=lambda m: m["created"],
+            reverse=True,
+        )
+    if data["spectator"] and game in rooms.GAMES:
+        member = request.server.players.profile(access, request)
+        if game == "junqi":
+            data["can_login"] = not member and access.audience(request) == "login"
+        data["canCreateRooms"] = bool(member)
+        data["joinedRoom"] = None if member else request.app.private_rooms.joined(request, game)
+    return request.send(data)
+
+
+def replay(request, role, game, mgr, spec, action, url):
+    try:
+        params = parse_qs(url.query)
+        mid = int(params["id"][0])
+        if action == "timeline" and spec.timeline == "match":
+            return replay_part(request, mgr, mid, None, timeline=True)
+        turn = int(params["turn"][0])
+        if action == "timeline":
+            if mid <= 0:
+                return request.send({}, 404)
+            return replay_part(request, mgr, mid, turn, timeline=True)
+        rail = spec.rail and params.get("rail") == ["1"]
+        if action == "frames":
+            return replay_part(request, mgr, mid, turn, rail=rail, count=int(params["count"][0]))
+        if spec.room_history and mid < 0:
+            return request.send(
+                rooms_api.room_records(
+                    request, game, role, mid, turn, review=params.get("review") == ["1"]
+                ),
+                compress=True,
+            )
+        return replay_part(request, mgr, mid, turn, rail=rail)
+    except (ValueError, KeyError, OverflowError):
+        return request.send({}, 404)
+
+
+def get(request, role, game, action, url):
+    spec = REGISTRY[game]
+    mgr = request.app.sources[game]
+    if action == "counterplay" and spec.counterplay:
+        try:
+            params = parse_qs(url.query)
+            mid, day, index, dest = (int(params[k][0]) for k in ("id", "turn", "order", "dest"))
+            return request.send(
+                mgr.variants(mid, day, params["seat"][0], index, dest, params.get("tactic", [""])[0])
+            )
+        except (ValueError, KeyError) as e:
+            return request.send({"error": str(e)}, 400)
+    if action == "demo" and spec.info == action:
+        try:
+            seed = int(parse_qs(url.query)["seed"][0])
+            return request.send(spec.module("ai").exhibition(seed), compress=True)
+        except (ValueError, KeyError):
+            return request.send({"error": "无效的演示种子"}, 400)
+    if action in ("rules", "map") and spec.info == action:
+        return request.send(spec.module("runner").public_rules(), compress=True, snapshot=True, edge_ttl=60)
+    if action == "practice" and spec.practice == "GET":
+        try:
+            params = parse_qs(url.query)
+            return request.send(
+                spec.module("ai").practice(
+                    int(params["seed"][0]),
+                    params.get("moves", [""])[0],
+                    classic=params.get("map") == ["classic"],
+                ),
+                compress=True,
+            )
+        except (ValueError, KeyError):
+            return request.send({"error": "无效的试玩种子或记录"}, 400)
+    if action == "status":
+        return status(request, role, game, mgr, spec)
+    if action in ("frame", "frames") or (spec.timeline and action == "timeline"):
+        return replay(request, role, game, mgr, spec, action, url)
+    if action != "calls":
+        return request.send({}, 404)
+    try:
+        params = parse_qs(url.query)
+        data = request.app.call_data(game, params, role)
+        return request.send(data, compress=True)
+    except (ValueError, KeyError):
+        return request.send({}, 400)
+
+
+def post(request, control, body):
+    if request.path in PRACTICE_POST:
+        spec = PRACTICE_POST[request.path]
+        return request.send(spec.module("practice").play(body), compress=spec.key == "mystery")
+    if request.path == "/api/games/strike/plan" and "strike" in REGISTRY:
+        chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "strike")
+        return request.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))
+    if control in request.app.controls:
+        with request.app.model_lock:
+            request.app.controls[control].control(body)
+        return request.send({"ok": True})
+    return request.send({}, 404)

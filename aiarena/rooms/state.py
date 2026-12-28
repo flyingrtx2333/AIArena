@@ -3,10 +3,11 @@
 import hashlib
 import secrets
 
+from aiarena.contracts import RoomGame
 from aiarena.models.catalog import MODELS
 from aiarena.registry import REGISTRY, ROOM_GAMES
 
-GAMES = {key: REGISTRY[key].module("room") for key in ROOM_GAMES}
+GAMES: dict[str, RoomGame] = {key: REGISTRY[key].module("room") for key in ROOM_GAMES}
 
 
 def hooks(room):
@@ -73,8 +74,8 @@ def _settle(room, *, performance=None):
         else:
             state = game.resolve(room["state"], room["answers"])
         room.update(state=state, answers={}, ticket=_new_ticket())
-        room.pop("deployments", None)
-        room.pop("listen_until", None)
+        for key in getattr(adapter, "wave_fields", ()):
+            room.pop(key, None)
         if state["result"]:
             room["phase"] = "finished"
         elif hasattr(adapter, "after_wave"):

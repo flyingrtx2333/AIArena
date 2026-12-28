@@ -160,7 +160,7 @@ class CouncilReplays(unittest.TestCase):
             self.assertEqual(result["phase"], st["phase"])
             self.assertEqual(result["players"][self.victim]["alive"], turn < 3)
             self.assertEqual(bool(result["result"]), turn == 3)
-        self.assertEqual(self.api.junqi_history(self.req, "host"), [])
+        self.assertEqual(self.api.room_history("junqi", self.req, "host"), [])
 
 
 if __name__ == "__main__":

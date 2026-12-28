@@ -2,9 +2,9 @@
 
 import re
 
-from games import expressions
+from aiarena.cast import expressions
+from aiarena.models.model_names import speaker_text
 from games.junqi import engine as g
-from games.model_names import speaker_text
 
 # Match the local characters in junqi/performance.js.
 _LOCAL = dict(zip(g.SEATS, ("deepseek", "grok", "openai", "gemini")))

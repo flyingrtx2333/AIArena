@@ -8,14 +8,14 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from html import escape
-from pathlib import Path
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .model_names import CAST, family
+from aiarena.models.model_names import CAST, family
+from aiarena.paths import PUBLIC
 
 PAGE_SIZE = 15
-CATEGORIES = json.loads((Path(__file__).resolve().parents[1] / "public/shared/game-categories.json").read_text())
+CATEGORIES = json.loads((PUBLIC / "shared/game-categories.json").read_text())
 STATES = {"live": ("进行中", "Live"), "paused": ("已暂停", "Paused"), "finished": ("已完赛", "Finished")}
 PERIODS = {"24h": 1, "7d": 7, "30d": 30}
 

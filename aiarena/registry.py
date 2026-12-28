@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from importlib import import_module
 
+from aiarena.contracts import GameRuntime
+
 
 @dataclass(frozen=True)
 class Schema:
@@ -46,7 +48,7 @@ class Game:
     def module(self, name):
         return import_module(f"games.{self.key}.{name}")
 
-    def create(self):
+    def create(self) -> GameRuntime:
         return self.module("runner").create_manager()
 
 

@@ -8,9 +8,9 @@ from copy import deepcopy
 from itertools import pairwise
 from unittest.mock import patch
 
+from aiarena.matches.arcade import TurnPaused
 from aiarena.models import connections
 from checks.test_junqi_strategy import scenario
-from games.arcade import TurnPaused
 from games.junqi import ai, memory, room, tools
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
@@ -44,6 +44,21 @@ class IndependentCommand(unittest.TestCase):
 
             self.runner = JunqiManager()
         self.addCleanup(self.runner.db.close)
+
+    def test_live_workbuddy_honors_effort_and_retains_full_menu_and_tools(self):
+        model = "flyingrtx|workbuddy_4080:minimax-m3.1-flash"
+        self.chat.return_value = (packet(move=1), {})
+        for mode, effort, expected in (("auto", "low", "low"), ("off", "low", "off"), ("on", "high", "high")):
+            opts = connections.options({"mode": mode, "effort": effort, "budget": 8192})
+            with patch.object(connections, "settings", return_value=opts):
+                state = g.create(0)
+                _, row = room.bot(state, ("A", "move", {}), {"A": model})
+                call = self.chat.call_args
+                self.assertEqual(ai.effort_for(model, call.args[5]), expected)
+                self.assertEqual(call.args[4], 8192)
+                self.assertIn("真人对局", call.kwargs["messages"][0]["content"])
+                self.assertEqual(len(call.kwargs["tools"]), 8)
+                self.assertFalse(row["failed"])
 
     def test_sealed_tool_round_does_not_play_the_draft_or_change_the_final_move(self):
         state = g.create(0)

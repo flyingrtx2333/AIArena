@@ -8,9 +8,11 @@ from contextlib import contextmanager
 from copy import copy
 from pathlib import Path
 
+from aiarena.lobby import pages
+from aiarena.matches import history_store
+from aiarena.matches.match_listing import MatchListing
+from aiarena.media import gallery
 from aiarena.registry import schema
-from games import gallery, history_store, pages
-from games.match_listing import MatchListing
 
 
 class PublicArchive:

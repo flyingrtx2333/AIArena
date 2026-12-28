@@ -5,13 +5,12 @@ import threading
 from contextlib import ExitStack
 from http.server import ThreadingHTTPServer
 
-import members
-import network
-import owner
+from aiarena import network
 from aiarena.application import Application
 from aiarena.http import HTTP
-from games import delivery
-from games.replay_cache import ReplayCache
+from aiarena.identity import members, owner
+from aiarena.lobby import delivery
+from aiarena.matches.replay_cache import ReplayCache
 
 
 class ArenaServer(ThreadingHTTPServer):

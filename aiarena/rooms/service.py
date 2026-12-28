@@ -11,6 +11,8 @@ import threading
 import time
 from http.cookies import CookieError, SimpleCookie
 
+from aiarena.matches.replay_cache import revision
+from aiarena.models import model_names, prompt_guard
 from aiarena.models.catalog import MODELS as MODELS
 from aiarena.paths import database_path
 from aiarena.registry import REGISTRY
@@ -23,17 +25,12 @@ from aiarena.rooms.state import (
     _models,
     _new_ticket,
     _RoomPause,
-    _same_assignment,
     _seat,
     _settle,
     _tasks,
     hooks,
 )
-from games import model_names, prompt_guard
-from games.replay_cache import revision
 
-council = GAMES.get("mafia")
-junqi = GAMES.get("junqi")
 ARCHIVES = {key: REGISTRY[key].module("replays") for key in GAMES if REGISTRY[key].room_history}
 
 
@@ -101,18 +98,15 @@ def _unready(room):
         member["ready"] = member["id"] == _host(room)
 
 
+def _pending_work(room):
+    adapter = hooks(room)
+    return hasattr(adapter, "pending_work") and adapter.pending_work(room)
+
+
 def _lobby(room):
-    room.pop("junqi_reaction", None)
-    room.pop("matchTag", None)
-    room.pop("model_changes", None)
-    room.pop("again", None)
-    room.pop("deployments", None)
-    room.pop("pause_reason", None)
-    room.pop("listen_until", None)
-    room.pop("capture", None)
-    room.pop("replay_id", None)
-    room.pop("council_turns", None)
-    room.pop("council_activity", None)
+    for key in ("matchTag", "model_changes", "again", "pause_reason", "capture", "replay_id",
+                *getattr(hooks(room), "match_fields", ())):
+        room.pop(key, None)
     room.update(
         phase="lobby",
         invite="",
@@ -211,10 +205,9 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         # Render only the visible copy. The engine, AI and action keys keep
         # their compact identifiers, including when two models are identical.
         display = model_names.seat_text(names)
-        tasks = _tasks(room) if not room["paused"] or hasattr(game, "live_view") else {}
-        if hasattr(game, "live_view"):
-            state = game.live_view(room["state"], seat, tasks, room["answers"])
-            state["log"] = game.identity.display_log(state["log"], names, room["members"])
+        tasks = _tasks(room) if not room["paused"] or hasattr(adapter, "live_view") else {}
+        if hasattr(adapter, "live_view"):
+            state = adapter.live_view(room, seat, tasks, names)
         else:
             state = game.view(room["state"], seat)
             state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
@@ -241,8 +234,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         return {"unchanged": True}
     if room["phase"] == "lobby" and hasattr(game, "preview"):
         data["preview"] = game.preview(list(seats))
-    if room.get("listen_until") and data.get("prompt"):
-        data["prompt"]["listenMs"] = max(0, int(1000 * (room["listen_until"] - time.time())))
+    if hasattr(adapter, "countdown"):
+        adapter.countdown(room, data)
     data["stamp"] = stamp
     return data
 
@@ -332,7 +325,9 @@ class Rooms:
     def _poll_key(self, room, seat, member, avatars):
         # These inputs can change without a room database write.
         options = None
-        if room["members"][seat]["id"] == "owner" and (room["phase"] == "lobby" or room["paused"] or room.get("game") == "mafia"):
+        if room["members"][seat]["id"] == "owner" and (
+            room["phase"] == "lobby" or room["paused"] or getattr(hooks(room), "live_models", False)
+        ):
             options = _models(room), os.environ.get("ORBIT_PUBLIC_HOST")
         return (member and (member["name"], member["avatar"]), avatars, options,
                 self.speakers.get(room["id"]), room["id"] in self.workers)
@@ -375,6 +370,9 @@ class Rooms:
         return room
 
     def _save(self, room, *, discard=False):
+        # Optional game effects must never delay accepting a move or end up in
+        # SQLite. Start only after a successful commit, on a managed thread.
+        effect = room.pop("_after_commit", None)
         with self.db:
             _record(self.db, room, time.time())
             expired = self.db.execute(
@@ -387,6 +385,8 @@ class Rooms:
             )
             if expired or discard:
                 prune(self.db)
+        if effect:
+            self._spawn(effect, self, room)
         self._wake(room)
 
     def _spawn(self, target, *args):
@@ -415,40 +415,60 @@ class Rooms:
 
     def _wake(self, room):
         rid = room["id"]
-        if (
-            rid not in self.workers
-            and not room["paused"]
-            and (room.get("junqi_reaction") or room.get("listen_until") or any(t[0] not in room["members"] for t in _tasks(room).values()))
-        ):
+        if rid in self.workers or room["paused"]:
+            return
+        if _pending_work(room) or any(t[0] not in room["members"] for t in _tasks(room).values()):
             self.workers.add(rid)
             self._spawn(self._run, rid)
 
     def _bot(self, room, task, models, **options):
         model = models[task[0]]
-        game = GAMES[room["game"]]
+        adapter = hooks(room)
         if model not in _models(room):
-            if game is council:
-                return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
-            if game is junqi:
-                raise _RoomPause(junqi.pause_reason(room["state"], task[0], "disabled"))
+            if hasattr(adapter, "disabled"):
+                return adapter.disabled(room, task)
             raise ValueError("模型已停用")
-        if game is council and model != "local":
-            def still_current():
-                with self.lock:
-                    current = self._load(room["id"])
-                    return bool(current and not current["paused"] and current["ticket"] == room["ticket"]
-                                and _same_assignment(room, current, task[0]))
-            options["can_retry"] = still_current
-        answer, row = game.bot(room["state"], task, models, **options)
+        if hasattr(adapter, "bot"):
+            answer, row = adapter.bot(self, room, task, models, **options)
+        else:
+            answer, row = GAMES[room["game"]].bot(room["state"], task, models, **options)
         if row and model != "local" and self.meter:
             for entry in (*row.get("attempts", ()), row):
                 try:
                     self.meter(room["game"], model, entry)
                 except sqlite3.Error:
-                    if game is not council:
+                    if not getattr(adapter, "continue_on_meter_error", False):
                         raise
-                    log.warning("Council usage write failed")
+                    log.warning("Room usage write failed (%s)", room["game"])
         return answer, row
+
+    def _turn(self, room, jobs, slot, task):
+        adapter = hooks(room)
+        models = _desk(room)
+        if hasattr(adapter, "run_batch") and adapter.run_batch(self, room, jobs, models, task):
+            return
+        then = time.monotonic()
+        after_settle = None
+        if hasattr(adapter, "decide_turn"):
+            decision = adapter.decide_turn(self, room, task, models)
+            if decision is None:  # The adapter observed a stale assignment.
+                return
+            answer, after_settle = decision
+        else:
+            answer, row = self._bot(room, task, models)
+            if row and models[task[0]] != "local" and row.get("failed"):
+                raise ValueError("模型未返回合法行动")
+        if task[1] in GAMES[room["game"]].paced:
+            time.sleep(max(0, self.pace - (time.monotonic() - then)))
+        with self.lock:
+            latest = self._load(room["id"])
+            if not latest or latest["ticket"] != room["ticket"]:
+                return
+            latest["answers"][slot] = answer
+            _settle(latest)
+            if after_settle:
+                after_settle(latest)
+            self._save(latest)
 
     def _run(self, rid):
         """One writer per table. Polls and player submissions never wait for model I/O."""
@@ -456,84 +476,19 @@ class Rooms:
         try:
             while True:
                 with self.lock:
-                    if self._closing:
+                    room = None if self._closing else self._load(rid)
+                    if not room or room["paused"]:
                         self.workers.discard(rid)
                         return
-                    room = self._load(rid)
-                    jobs = _tasks(room) if room and not room["paused"] else {}
-                    job = next(
-                        (
-                            (k, t)
-                            for k, t in jobs.items()
-                            if t[0] not in room["members"]
-                        ),
-                        None,
-                    )
-                    reacting = room and room.get("junqi_reaction") and not room["paused"]
-                    if not job and room and room.get("listen_until") and not room["paused"]:
-                        if time.time() >= room["listen_until"]:
-                            room.pop("listen_until")
-                            for key, (actor, kind, _) in jobs.items():
-                                if kind == "listen" and actor in room["members"]:
-                                    room["answers"][key] = council.missed(kind)
-                            _settle(room)
-                            self._save(room)
-                            continue
-                    elif not job and not reacting:
+                    jobs = _tasks(room)
+                    job = next(((k, t) for k, t in jobs.items() if t[0] not in room["members"]), None)
+                    if not job and not _pending_work(room):
                         self.workers.discard(rid)
                         return
-                    if job:
-                        slot, task = job
-                        models = _desk(room)
-                        game = GAMES[room["game"]]
-                        model = models[task[0]]
-                if reacting:
-                    hooks(room).reaction(self, room)
-                    continue
-                if not job:
-                    time.sleep(.1)
-                    continue
-                adapter = hooks(room)
-                if hasattr(adapter, "run_batch") and adapter.run_batch(self, room, jobs, models, task):
-                    continue
-                then = time.monotonic()
-                answer, row = self._bot(room, task, models)
-                if game is junqi and row and row.get("failure_kind") in junqi.retryable:
-                    # A reset during the first request must not incur a retry.
-                    with self.lock:
-                        latest = self._load(rid)
-                        if (
-                            not latest
-                            or latest["ticket"] != room["ticket"]
-                            or latest["paused"]
-                        ):
-                            continue
-                    answer, row = self._bot(room, task, models, correction=True)
-                assisted = False
-                if row and model != "local" and row.get("failed"):
-                    if game is not junqi or not row.get("failure_kind"):
-                        raise ValueError("模型未返回合法行动")
-                    reason = junqi.pause_reason(
-                        room["state"], task[0], row["failure_kind"]
-                    )
-                    if reason:
-                        raise _RoomPause(reason)
-                    # decide_turn already selected the leading legal move using
-                    # this seat's masked board. Keep the model for its next turn.
-                    assisted = True
-                if task[1] in game.paced:
-                    time.sleep(max(0, self.pace - (time.monotonic() - then)))
-                with self.lock:
-                    latest = self._load(rid)
-                    if not latest or latest["ticket"] != room["ticket"]:
-                        continue
-                    latest["answers"][slot] = answer
-                    _settle(latest)
-                    if assisted:
-                        if latest.get("junqi_reaction"):
-                            _settle(latest, performance=(models, {"lines": [], "updates": {}}))
-                        latest["state"]["log"][0]["assisted"] = True
-                    self._save(latest)
+                if job:
+                    self._turn(room, jobs, *job)
+                else:
+                    hooks(room).run_pending(self, room)
         except Exception as exc:  # noqa: BLE001 - pause on any adapter failure
             log.warning("Room paused (%s)", type(exc).__name__)
             with self.lock:
@@ -583,9 +538,6 @@ class Rooms:
         if actor and _seat(room, "player:" + actor):
             return "player:" + actor
         return _guest(request, request.server.access.cookie + "_room_" + room["id"])
-
-    def junqi_history(self, request, actor, mid=None, turn=None):
-        return self.room_history("junqi", request, actor, mid, turn)
 
     def room_history(self, game, request, actor, mid=None, turn=None, *, review=False):
         # A visitor without a user or seat cannot match any private replay.

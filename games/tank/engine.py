@@ -3,7 +3,7 @@
 import copy
 import random
 
-from games import expressions
+from aiarena.cast import expressions
 
 SIZE = 13
 

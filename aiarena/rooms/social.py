@@ -2,7 +2,8 @@
 import secrets
 import time
 
-from games import model_names
+from aiarena.models import model_names
+from aiarena.rooms.state import hooks
 
 
 class Visitors:
@@ -78,15 +79,12 @@ def public_table(room, game, models):
     label = "等待开局"
     if state:
         label = display(state.get("result", "")) or f'第 {state["turn"]} 回合'
-        if room["game"] == "mafia":
-            if not state.get("result"):
-                label = f'第 {state["day"]} 天 · ' + game.e.PHASE_LABELS[state["phase"]]
-            rows = [r for r in state["log"] if not r.get("secret", True)]
-            for r in game.identity.display_log(rows[-100:], names, room["members"]):
-                events.append({"who": names.get(r.get("seat"), ""), "text": r["text"]})
+        adapter = hooks(room)
+        if hasattr(adapter, "public_events"):
+            label, events = adapter.public_events(room, names, label)
         else:
             # These games keep their public log in reverse chronological order.
-            field = "outcome" if room["game"] == "junqi" else "text"
+            field = getattr(adapter, "public_event_field", "text")
             for r in reversed(state["log"][:80]):
                 if not r.get("secret") and r.get(field):
                     events.append({"who": names.get(r.get("seat"), ""), "text": display(r[field])})

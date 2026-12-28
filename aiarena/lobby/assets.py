@@ -1,15 +1,14 @@
 """Delivery hints for the one public/ tree shared by local and public listeners."""
 
+from aiarena.paths import PUBLIC as ROOT
 import gzip
 import posixpath
 import re
 from functools import lru_cache
-from pathlib import Path
 
-from games import model_names
+from aiarena.models import model_names
 
 
-ROOT = Path(__file__).resolve().parents[1] / "public"
 CODE = {".js", ".css", ".vert", ".frag"}
 MEDIA = {".webp", ".svg", ".png", ".jpg", ".jpeg", ".avif", ".mp3", ".ogg", ".woff2"}
 MANIFESTS = {ROOT / "shared/actors/cast.json", ROOT / "games/mafia/reactions.json",
@@ -112,21 +111,11 @@ def actor_hints():
     )
 
 
-_PORTRAITS = {
-    "蓝色大肥鱼": "deepseek", "混元": "hunyuan", "混元四": "hunyuan", "千问": "qwen",
-    "智谱": "zhipu", "GPT": "openai", "Gemma": "gemini", "豆包": "doubao",
-    "Nemotron": "nvidia", "Llama": "meta", "阶跃": "stepfun", "百川": "baichuan",
-    "零一": "yi", "Claude": "claude", "Gemini": "gemini", "Kimi": "kimi",
-    "Grok": "grok", "MiniMax": "minimax", "Mistral": "mistral", "Cohere": "cohere",
-    "小米": "mimo", "Muse": "meta", "Solar": "solar", "Inkling": "inkling",
-}
-
-
 def portrait_hints(players):
     """Only emit known image names, never a model ID or a user-supplied path."""
     selected = {}
     for key, local in zip(players, model_names.CAST["portraits"]):
-        name = local if not key or key == "local" else _PORTRAITS.get(model_names.family(key))
+        name = local if not key or key == "local" else model_names.character(key)
         if name:
             selected[name] = None
     return "".join(

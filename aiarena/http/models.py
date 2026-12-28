@@ -1,0 +1,98 @@
+"""Owner-only usage audit, provider management and connection tests."""
+
+import hashlib
+from urllib.parse import parse_qs
+
+from aiarena.cast import voice
+from aiarena.models import catalog, characters, connections, router_pricing, usage_audit
+from aiarena.models.catalog import MODELS
+from aiarena.registry import REGISTRY
+
+from .response import encode_json
+
+
+def usage(request, role, url):
+    if role != "owner":
+        return request.send({"error": "仅限站主"}, 403)
+    sources = request.app.usage.sources
+    params = parse_qs(url.query)
+    cursor = params.get("cursor", [""])[0]
+    snapshot = params.get("snapshot") == ["1"]
+    try:
+        read = usage_audit.snapshot if snapshot else usage_audit.batch
+        data = read(sources, cursor)
+    except ValueError:
+        return request.send({"error": "无效分页参数"}, 400)
+    if snapshot and not cursor and not data["next"]:
+        # Validate the entire projection, including repricing and retired matches.
+        body = encode_json(data).encode()
+        tag = f'W/"{hashlib.sha256(body).hexdigest()}"'
+        fresh = request.headers.get("If-None-Match") == tag
+        return request.send(b"" if fresh else body, 304 if fresh else 200, etag=tag, compress=True)
+    return request.send(data, compress=snapshot)
+
+
+def providers(request, body):
+    action = body["action"]
+    if action == "characters":
+        return request.send({"overrides": characters.overrides(), "limits": characters.LIMITS})
+    if action == "set-character":
+        with request.app.model_lock:
+            value = characters.save(body.get("actor"), body.get("profile"), body.get("before"))
+        return request.send({"profile": value})
+    p = body["platform"] if action != "set-priority" else None
+    if p == "qwen-tts":
+        return voice.manage(request, body)
+    key = body.get("key", "")
+    if p == "openrouter" and action == "prices":
+        return request.send({"prices": router_pricing.catalog_updates()})
+    if action == "catalog":
+        items = connections.catalog(p, key)
+        result = {"items": items}
+        if p == "openrouter":
+            result["prices"] = {m: router_pricing.quote(m) for m in items}
+        return request.send(result)
+    if action == "test":
+        preference = body.get("options", {}).get(body["model"])
+        preview = {}
+        if p == "openrouter":
+            if "routing" in body:
+                preview["routing"] = body["routing"]
+            if preference and "max_price" in preference:
+                preview["max_price"] = preference["max_price"]
+        chat = usage_audit.metered(connections.chat, request.app.usage.db, request.app.usage.lock, "test")
+        chat(
+            p,
+            connections.token_for(p, key),
+            body["model"],
+            "仅回答 OK",
+            None,
+            preference,
+            **({"router_preview": preview} if preview else {}),
+        )
+        return request.send({"ok": True})
+    if action not in ("save", "remove", "set-enabled", "set-priority"):
+        raise ValueError("无效操作")
+    with request.app.model_lock:
+        if any(
+            REGISTRY[key].stable_profiles and (m.status["busy"] or m.status["running"])
+            for key, m in request.app.sources.items()
+        ):
+            raise ValueError("请先暂停并等待当日结算")
+        old = connections.labels()
+        if action == "set-priority":
+            connections.set_priority(body["before"], body["ordered"])
+        elif action == "set-enabled":
+            connections.set_enabled(p, body["model"], body["enabled"])
+        else:
+            connections.save(
+                p,
+                key,
+                body.get("models"),
+                action == "remove",
+                body.get("options"),
+                routing=body.get("routing"),
+            )
+        catalog.refresh(old)
+        result = {"models": MODELS.copy(), "profiles": connections.public()}
+    return request.send(result)

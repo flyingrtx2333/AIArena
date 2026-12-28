@@ -6,8 +6,8 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
+from aiarena.models import router_pricing, usage_audit
 from aiarena.paths import database_path
-from games import router_pricing, usage_audit
 
 _FIELDS = "seq,kind,model,created,seconds,failed,input,output,cached,reasoning,total"
 

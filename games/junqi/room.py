@@ -111,7 +111,8 @@ def bot(state, task, models, *, correction=False):
         )
         return row["action"], row
     row = ai.decide_turn(
-        state, {"models": lineup}, banter=models[seat] == "local", correction=correction
+        state, {"models": lineup, "interactive": True},
+        banter=models[seat] == "local", correction=correction
     )[seat]
     answer = {"move": row["action"], "order": memory.order(row)}
     # The room has no owner view. Only intentionally public speech and acting

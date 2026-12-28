@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from games.junqi import room as junqi_room
 from games.mafia import multiplayer as council_table
 from aiarena.rooms import service as rooms
 from games.mafia import engine
@@ -39,7 +40,7 @@ class Table(unittest.TestCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             with api.lock:
-                if not api.workers:
+                if not api.workers and not api._threads:
                     api.db.close()
                     return
             time.sleep(.01)
@@ -622,7 +623,7 @@ class Table(unittest.TestCase):
                 if correction:
                     release.wait(4)
                 return None, dict(row, failed="不可公开的错误", failure_kind="budget")
-            return rooms.junqi._pieces(state, side), row
+            return junqi_room._pieces(state, side), row
 
         def until(condition):
             for _ in range(300):
@@ -632,7 +633,7 @@ class Table(unittest.TestCase):
                 time.sleep(.01)
             self.fail("missing deployment update")
 
-        with patch.dict(rooms.MODELS, {"fixture|one": "Mock"}), patch.object(rooms.junqi, "bot", bot):
+        with patch.dict(rooms.MODELS, {"fixture|one": "Mock"}), patch.object(junqi_room, "bot", bot):
             view = self.create("junqi", 4)
             for seat in "BCD":
                 view = self.send(self.host, "model", seat=seat, model="fixture|one", ticket=view["ticket"])
@@ -667,7 +668,7 @@ class Table(unittest.TestCase):
             return None, {"failed": "invalid", "failure_kind": "invalid"}
 
         with patch.dict(rooms.MODELS, {"fixture|one": "Mock"}), patch.object(
-            rooms.junqi, "bot", side_effect=bot
+            junqi_room, "bot", side_effect=bot
         ) as call:
             view = self.create("junqi", 4)
             for side in "BCD":
@@ -834,10 +835,41 @@ class Table(unittest.TestCase):
             )) as chat,
         ):
             view = self.send(self.host)
-            # Hold the next AI decision to test only the completed human move.
-            with patch.object(self.api, "_bot", side_effect=ValueError):
-                self.send(self.host, "act", ticket=view["prompt"]["ticket"], choice="0-34")
-                latest = self._junqi_wait()
+            # Hold chat until the next decision has begun. Both must see a
+            # committed move, while the client can already annotate a piece.
+            deciding, release = threading.Event(), threading.Event()
+            speaking, respond = threading.Event(), threading.Event()
+
+            def think(*args):
+                deciding.set()
+                release.wait(4)
+                raise ValueError
+
+            def speak(*args, **kwargs):
+                speaking.set()
+                respond.wait(4)
+                return chat.return_value
+
+            chat.side_effect = speak
+            with patch.object(self.api, "_bot", side_effect=think):
+                try:
+                    moved = self.send(self.host, "act", ticket=view["prompt"]["ticket"], choice="0-34")
+                    self.assertEqual(moved["state"]["turn"], 1)
+                    self.assertEqual(moved["state"]["active"], "B")
+                    self.assertTrue(speaking.wait(1) and deciding.wait(1))
+                    self.assertFalse(moved["state"]["chat"])
+                    self.send(self.host, "mark", markGame=moved["markGame"], piece="B30", ranks=["团长"])
+                    respond.set()
+                    for _ in range(100):
+                        latest = self.send(self.host)
+                        if latest["state"]["chat"]:
+                            break
+                        time.sleep(.01)
+                    self.assertEqual(latest["state"]["marks"][30]["ranks"], ["团长"])
+                finally:
+                    respond.set()
+                    release.set()
+                    self._junqi_wait()
             chat.assert_called_once()
             self.assertIn("你", chat.call_args.kwargs["messages"][-1]["content"])
             self.assertEqual(billed, [("junqi", model, 41)])

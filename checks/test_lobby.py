@@ -9,8 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from games.live import Feed
-from games.lobby import GuestSummaries, PublicArchive
+from aiarena.matches.live import Feed
+from aiarena.lobby.summaries import GuestSummaries, PublicArchive
 
 
 class SpectatorBurst(unittest.TestCase):
@@ -20,13 +20,13 @@ class SpectatorBurst(unittest.TestCase):
         feed = Feed(read, .2)
         # First get holds the lock from 1.0 to 1.1. A second visitor already
         # arrived at 1.05, whereas the next visitor came after completion.
-        with patch("games.live.time.monotonic", side_effect=[1., 1.1, 1.05, 1.12, 1.13]):
+        with patch("aiarena.matches.live.time.monotonic", side_effect=[1., 1.1, 1.05, 1.12, 1.13]):
             first = feed.current(active=False)
             self.assertEqual(feed.current(active=False), first)
             read.assert_called_once()
             feed.current(active=False)
             self.assertEqual(read.call_count, 2)
-        with patch("games.live.time.monotonic", return_value=2):
+        with patch("aiarena.matches.live.time.monotonic", return_value=2):
             snapshot["running"] = True
             self.assertTrue(feed.current(active=True)[1])
             snapshot["running"] = False
@@ -58,14 +58,14 @@ class PublicLobby(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool, self.guard:
             self.writer.execute("UPDATE matches SET latest=4")
             for now in (1, 30):
-                with patch("games.lobby.time.monotonic", return_value=now):
+                with patch("aiarena.lobby.summaries.time.monotonic", return_value=now):
                     summary = pool.submit(self.reader.summary)
                     history = pool.submit(self.reader.matches, limit=None)
                     (matches, totals, latest), _ = summary.result(timeout=2)
                     self.assertEqual((latest, matches[0]["latest"], totals["local"]), (3, 3, 10))
                     self.assertEqual(history.result(timeout=2)[0]["turns"], 3)
             self.writer.commit()
-        with patch("games.lobby.time.monotonic", return_value=31):
+        with patch("aiarena.lobby.summaries.time.monotonic", return_value=31):
             self.assertEqual(self.reader.summary()[0][2], 4)
             self.assertEqual(self.reader.matches(limit=None)[0]["turns"], 4)
 
@@ -139,7 +139,7 @@ class PublicLobby(unittest.TestCase):
 
 class SpectatorStatus(unittest.TestCase):
     def setUp(self):
-        from games.arcade import ArcadeManager
+        from aiarena.matches.arcade import ArcadeManager
 
         class Game(ArcadeManager):
             player_key = "players"
@@ -209,7 +209,7 @@ class SpectatorStatus(unittest.TestCase):
                    reasoning_tokens,cached_tokens,failed,seconds) VALUES(1,1,'A',?,42,?,?,1,2,?,0.25)""",
                 [("local", None, None, ""), ("cloud", 6, None, "bad"), ("cloud", 7, 8, "")],
             )
-        with patch("games.match_listing.json.loads", wraps=json.loads) as decode:
+        with patch("aiarena.matches.match_listing.json.loads", wraps=json.loads) as decode:
             usage = reader.status(game)["matches"][0]["usage"]
             self.assertFalse(any(isinstance(call.args[0], bytes) for call in decode.call_args_list))
         self.assertEqual(usage, dict(count=3, input=13, output=8, tokens=21, reasoning=3,

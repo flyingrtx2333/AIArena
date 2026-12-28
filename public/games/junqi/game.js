@@ -195,7 +195,8 @@ let replayPlayers = null
 let canLogin = false
 const stage = createCast($('roster'), render)
 let me = 'A',
-  baseMap
+  baseMap,
+  flight
 const table = createTable({
   guard,
   notice,
@@ -217,7 +218,13 @@ const table = createTable({
     }
     const frame = next.state || waitingBoard(map)
     const moving = old?.state && frame.turn === st.turn + 1 && frame.log[0]
-    if (moving) await animateMove(frame, 310 / speed)
+    const confirmed = flight && moving && moving.seat === me &&
+      moving.path[0] === flight.from && moving.path.at(-1) === flight.to
+    if (flight) {
+      flight.resolveFrame(confirmed ? frame : null)
+      await flight.done
+    }
+    if (moving && !confirmed) await animateMove(frame, 310 / speed)
     token = table.id
     // A bot can finish while two pieces are being swapped. Keep our draft
     // and selection until this seat submits, including across a room pause.
@@ -528,7 +535,7 @@ function valid(i, p) {
   if (k === '炸弹' && i % 30 < 5) return '炸弹不能放在第一排'
 }
 $('formation').onclick = async (e) => {
-  if (table.data && refreshing) await refreshing
+  if (busy && table.data && refreshing) await refreshing
   const target = e.target.closest('[data-rank]')
   if (!target || busy || !setup) return
   const matches = map.slots.filter((i) => st.board[i] === me + target.dataset.rank)
@@ -539,7 +546,7 @@ $('formation').onclick = async (e) => {
   render()
 }
 async function cell(i, piece, annotate = false) {
-  if (table.data && refreshing) await refreshing
+  if (busy && table.data && refreshing) await refreshing
   if (layer()) return tactics.select(i)
   if (!human) {
     const mark = st.marksBySeat?.[$('perspective').value]?.[i]
@@ -555,7 +562,7 @@ async function cell(i, piece, annotate = false) {
   const a = selected
   if (i === a) selected = null
   else if (a !== null && legal[a]?.[i]) {
-    return guard(() => (table.data ? table.act(a + '-' + i, moveNote()) : practice('move', { move: [a, i] })))
+    return guard(() => (table.data ? submitMove(a, i) : practice('move', { move: [a, i] })))
   } else if (st.board[i].startsWith(me)) {
     if (setup && a !== null) {
       const error = valid(i, st.board[a]) || valid(a, st.board[i])
@@ -579,6 +586,30 @@ async function cell(i, piece, annotate = false) {
   render()
 }
 let lastRound = []
+async function submitMove(from, to) {
+  // Only preview the path already authorized for this seat. No optimistic
+  // board mutation, combat result, sound of a capture or next-turn prompt.
+  const path = legal[from][to]
+  const note = moveNote()
+  const before = st.board
+  const event = { path, seat: me, enemy: before[to].slice(0, 1) }
+  const duration = reduced.matches ? 0 : 240 / speed
+  const pending = { from, to }
+  const confirmation = new Promise(resolve => { pending.resolveFrame = resolve })
+  stage.indicate(null)
+  sound.travel(event, map.points, duration)
+  $('headline').textContent = english ? 'Moving…' : '行军中…'
+  pending.done = board.animate(event, duration, frame => sound.land(frame, map, me, before, duration), confirmation)
+  flight = pending
+  try {
+    await table.act(from + '-' + to, note)
+  } finally {
+    flight = null
+    pending.resolveFrame(null)
+    await pending.done
+    if (st.board === before) render()
+  }
+}
 function animateMove(next, duration) {
   stage.indicate(null)
   const event = next.log[0]
@@ -1214,7 +1245,7 @@ function scheduleRoomPoll() {
 async function poll() {
   if (!document.hidden && !busy && st) {
     if (table.data) {
-      refreshing = guard(table.poll)
+      refreshing = table.poll(commit => !busy && guard(commit)).catch(e => notice(e.message))
       await refreshing
       refreshing = null
     } else if (human && !setup && !st.result && !st.players.A.alive) await guard(() => practice('continue'))

@@ -1,6 +1,7 @@
 """Versioned, seat-local dialogue. Inputs are projections, never the referee's state."""
-from games import model_names, prompt_guard
-from games.mafia import engine as e, identity, knowledge
+from aiarena.models import model_names, prompt_guard
+from games.mafia import engine as e
+from games.mafia import identity, knowledge
 
 
 def enabled(state, feature):

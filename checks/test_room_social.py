@@ -19,7 +19,7 @@ def client():
 class Social(unittest.TestCase):
     def setUp(self):
         self.api = rooms.Rooms(":memory:", pace=0)
-        self.addCleanup(self.api.db.close)
+        self.addCleanup(self.api.close)
         self.host, self.guest, self.third = client(), client(), client()
         self.member = {"id": "friend", "name": "小舟", "avatar": "yi"}
         self.wake = patch.object(self.api, "_wake")
@@ -293,7 +293,10 @@ class Social(unittest.TestCase):
         d.update(phase="playing", state=s, matchTag=rooms._new_ticket())
         council_table._enable_council(d,s)
         s.update(result="平局", winner_team="draw", winner="", win_reason="测试", phase="done")
-        s["_agency"]["minds"] = {"D":{"plan":"OTHER"}, "C":{"persona":"SELF"}}
+        s["_agency"]["minds"] = {
+            "D": {"plan": "OTHER", "persona": "PRIVATE_TRAIT"},
+            "C": {"plan": "MY_PLAN", "persona": "SELF"},
+        }
         d.update(phase="finished")
         self.api._save(d)
         v = self.send(self.host)
@@ -301,6 +304,8 @@ class Social(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.send(self.third, "discussion", match=v["match"])
         wait = threading.Event()
+        self.addCleanup(wait.set)
+
         def reply(room, task, routes):
             wait.wait(3)
             return {"speech":"我当时没有投票。"}, {}
@@ -309,6 +314,8 @@ class Social(unittest.TestCase):
             self.assertEqual(resp["pending"],"C")
             prompt = debrief.prompt(s, "C", resp["messages"])
             self.assertIn("SELF", prompt)
+            self.assertIn("MY_PLAN", prompt)
+            self.assertNotIn("PRIVATE_TRAIT", prompt)
             self.assertNotIn("OTHER", prompt)
             self.assertEqual(json.loads(prompt.splitlines()[0])["座位昵称"]["B"],"小舟")
             with self.assertRaises(ValueError):

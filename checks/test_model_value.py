@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from games.model_value import WEEK, ValueBoard, totals
+from aiarena.models.model_value import WEEK, ValueBoard, totals
 
 
 class ValueTests(unittest.TestCase):
@@ -67,7 +67,7 @@ class ValueTests(unittest.TestCase):
         self.record(model="openrouter|org/llm")
         source = SimpleNamespace(db=self.db, snapshot=nullcontext)
         board = ValueBoard({"tank": source})
-        with patch("games.model_value.time.time", side_effect=[self.now, self.now+59, self.now+60]):
+        with patch("aiarena.models.model_value.time.time", side_effect=[self.now, self.now+59, self.now+60]):
             data = board.read()
             self.assertNotIn("PRIVATE", json.dumps(data))
             self.record()

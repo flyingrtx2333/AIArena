@@ -14,10 +14,9 @@ import time
 import zlib
 from pathlib import Path
 
-import owner
-import player_identity
-from games import prompt_guard
-from member_mail import Mail, address
+from aiarena.identity import owner, player_identity
+from aiarena.identity.member_mail import Mail, address
+from aiarena.models import prompt_guard
 
 AVATARS = (
     "baichuan",

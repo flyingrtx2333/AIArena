@@ -25,12 +25,12 @@ async function withButton(button, task) {
   }
 }
 
-async function request(action, body = {}) {
+async function request(action, body = {}, signal) {
   const res = await fetch('/api/rooms', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, ...body }),
-    signal: AbortSignal.timeout(12000),
+    signal: signal && AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
   })
   const result = await res.json()
   if (res.status === 403) throw Object.assign(Error('邀请已失效或你已离开房间'), { expired: true })
@@ -205,11 +205,18 @@ export function createRoomTable({
     }
     return true
   }
-  async function poll() {
+  // Interactive games can keep input live during the network read. Only the
+  // application of a changed snapshot needs to serialize with the renderer.
+  let reading
+  async function poll(commit = fn => fn()) {
     if (!id || data?.invited) return
+    const read = new AbortController()
+    reading = read
     try {
-      await apply(await request('read', { id, invite: invitation, seen: data?.stamp }))
+      const next = await request('read', { id, invite: invitation, seen: data?.stamp }, read.signal)
+      if (reading === read && !next.unchanged) await commit(() => reading === read && apply(next))
     } catch (e) {
+      if (reading !== read) return
       if (!e.expired) throw e
       id = null
       social.stop()
@@ -217,9 +224,13 @@ export function createRoomTable({
       $('room-error').querySelector('p').textContent = e.message
       gameReady()
       $('room-error').showModal()
+    } finally {
+      if (reading === read) reading = null
     }
   }
   async function send(action, extras = {}) {
+    reading?.abort()
+    reading = null
     await apply(await request(action, { id, ticket: data.ticket, closeVersion: data.closeVersion, ...extras }))
   }
   function choose(s) {

@@ -11,7 +11,7 @@ import urllib.request
 from contextvars import ContextVar
 from pathlib import Path
 
-from games import router_pricing
+from aiarena.models import router_pricing
 
 PRESETS = {
     "flyingrtx": ("FlyingRTX", "https://api.flyingrtx.com/v1"),

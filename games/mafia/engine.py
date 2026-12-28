@@ -2,7 +2,7 @@
 
 import copy
 import random
-from games import expressions
+from aiarena.cast import expressions
 from games.mafia import exchange, identity
 
 SEAT_IDS = tuple("ABCDEFGHIJKL")
@@ -730,6 +730,8 @@ def step_day_speech(state, speeches, *, allow_reply=False):
     events = []
     if nxt["phase"] != "day_speech":
         raise ValueError("当前不是白天发言阶段")
+    if speeches is None:  # Still awaiting the first speaker. [] closes an empty floor.
+        return nxt, events
     nxt["turn"] += 1
     cleaned = []
     speakers = set(nxt.get("remaining_speakers") or nxt.get("pk") or nxt.get("election") or alive_seats(nxt))
@@ -738,8 +740,8 @@ def step_day_speech(state, speeches, *, allow_reply=False):
         if seat not in speakers or not nxt["players"][seat]["alive"]:
             continue
         speakers.remove(seat)
-        if item.get("_missed"):
-            _append_log(nxt, "pass", "未收到发言，本轮跳过", seat=seat)
+        if item.get("_missed") or item.get("pass"):
+            _append_log(nxt, "pass", "未收到发言，本轮跳过" if item.get("_missed") else "放弃发言", seat=seat)
             continue
         text = str(item.get("speech") or "").strip()[:260]
         if not text:

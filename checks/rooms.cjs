@@ -95,6 +95,50 @@ async function widths(p, game, stage) {
   }
 }
 
+async function rejectedJunqiMove(page) {
+  // Hold a poll and an action independently. Neither may block selection
+  // or starting the flight, and no unconfirmed capture can enter the log.
+  await page.evaluate(() => {
+    const fetch = window.fetch
+    const probe = window.moveProbe = { fetch }
+    window.fetch = async (url, options) => {
+      if (url === '/api/rooms') {
+        const { action } = JSON.parse(options.body)
+        if (action === 'read' && !probe.read) {
+          await new Promise(resolve => { probe.read = resolve })
+          return Response.json({ unchanged: true })
+        }
+        if (action === 'act') {
+          await new Promise(resolve => { probe.move = resolve })
+          return Response.json({ error: '退回测试' }, { status: 400 })
+        }
+      }
+      return fetch(url, options)
+    }
+  })
+  try {
+    await page.waitForFunction(() => !!window.moveProbe.read)
+    await page.locator('.cell.possible').first().click()
+    await page.locator('.cell.move').first().click({ timeout: 2500 })
+    await page.waitForFunction(() => !!window.moveProbe.move)
+    await page.waitForSelector('.flight')
+    assert.match(await page.innerText('#counter'), /^0 /)
+    await page.evaluate(() => window.moveProbe.move())
+    await page.locator('#notice').filter({ hasText: '退回测试' }).waitFor()
+    assert.equal(await page.locator('.flight').count(), 0)
+    assert.equal(await page.locator('.selected.cell').count(), 1)
+    assert.match(await page.innerText('#counter'), /^0 /)
+    await page.locator('.selected.cell').click()
+  } finally {
+    await page.evaluate(() => {
+      window.fetch = window.moveProbe.fetch
+      window.moveProbe.read?.()
+      window.moveProbe.move?.()
+      delete window.moveProbe
+    })
+  }
+}
+
 async function junqi(host, guest, browser, errors) {
   await host.goto(base + '/games/junqi')
   await host.waitForSelector('#human:visible')
@@ -260,6 +304,7 @@ async function junqi(host, guest, browser, errors) {
   await guest.click(hidden)
   await guest.click('#mark-clear')
   await guest.waitForSelector(hidden + ':not(.suspected)')
+  await rejectedJunqiMove(host)
   for (const [j, p] of players.entries()) {
     await p.getByText('轮到你行军', { exact: true }).waitFor()
     const turn = p.locator('#roster .player[aria-current=true]')

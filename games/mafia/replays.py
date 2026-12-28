@@ -3,8 +3,9 @@ import hashlib
 import json
 import zlib
 
-from games import model_names
-from games.mafia import debrief, engine, identity, player, room as council
+from aiarena.models import model_names
+from games.mafia import debrief, engine, identity, player
+from games.mafia import room as council
 
 
 def initialize(db):

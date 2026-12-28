@@ -4,6 +4,7 @@ import json
 import time
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from aiarena.rooms import service as rooms
 from games.junqi import engine
@@ -22,7 +23,7 @@ class JunqiReplays(unittest.TestCase):
         self.rid = self.room["id"]
 
     def history(self, actor="owner", *frame):
-        return self.api.junqi_history(self.req, actor, *frame)
+        return self.api.room_history("junqi", self.req, actor, *frame)
 
     def manage(self, action):
         return self.api.request(
@@ -54,6 +55,43 @@ class JunqiReplays(unittest.TestCase):
                 {"ticket": room["ticket"] + side, "choice": f"{src}-{next(iter(paths))}"},
             )
             self.api._save(room)
+
+    def test_online_reply_arriving_a_move_late_stays_with_its_turn(self):
+        from games.junqi import memory
+        game = self.play(4)
+        next(game)
+        first = next(game)
+        second = next(game)
+        event = second["log"][1]
+        self.assertEqual(event["turn"], first["turn"])
+        reply = {"seat": "C", "quip": "我看见了", "expression": "wink", "turn": 1}
+        scene = {"lines": [reply], "updates": {}}
+        memory.attach_scene(second, event, {}, scene)
+        self.room["_late_dialogue"] = event
+        self.api._save(self.room)
+        list(game)
+        mid = self.room["replay_id"]
+        for turn in range(1, 5):
+            frame = self.history("owner", mid, turn)
+            self.assertEqual([(x["turn"], x["quip"]) for x in frame["chat"]], [(1, reply["quip"])])
+            self.assertEqual(frame["state"]["log"][-1]["replies"], [reply])
+        self.assertEqual(self.history("owner", mid, 0)["chat"], [])
+
+    def test_last_move_visible_while_final_reaction_pending(self):
+        from games.junqi import multiplayer
+        game = self.play(1)
+        state = next(game)
+        self.room["members"].pop("B")
+        self.room["models"]["B"] = "fixture|mock"
+        src, paths = next(iter(engine.moves(state).items()))
+        self.api._act(self.room, "A", {"ticket": self.room["ticket"] + "A", "choice": f"{src}-{next(iter(paths))}"})
+        self.assertTrue(rooms._view(self.room, "A")["state"]["result"])
+        self.assertNotIn("replay_id", self.room)
+        with patch.object(self.api, "_wake"):
+            self.api._save(self.room)
+        with patch.object(multiplayer, "_perform", return_value=({}, {"updates": {}, "lines": []})):
+            multiplayer.run_pending(self.api, self.room)
+        self.assertEqual(self.history()[0]["latest"], 1)
 
     def test_whole_match_visibility_and_reuse(self):
         game = self.play(24)

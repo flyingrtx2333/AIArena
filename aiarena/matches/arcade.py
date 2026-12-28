@@ -5,10 +5,10 @@ import sqlite3
 import threading
 import time
 
+from aiarena.matches.match_listing import MatchListing, index_usage
+from aiarena.models import router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.supervisor import Supervisor
-from games import router_pricing, usage_audit
-from games.match_listing import MatchListing, index_usage
 
 
 class TurnPaused(Exception):

@@ -3,10 +3,10 @@
 import threading
 import time
 
+from aiarena.matches.match_listing import MatchListing
 from aiarena.models import connections
 from aiarena.models.catalog import MODELS
 from aiarena.supervisor import Supervisor
-from games.match_listing import MatchListing
 from games.starorbit.ai import cabinet, strategy
 from games.starorbit.ai.brain import PHASES, open_round, turn
 from games.starorbit.ai.inference import Inference
@@ -76,6 +76,12 @@ class StarOrbitManager(Supervisor):
     def close(self):
         super().close()
         self.ai.stop()
+
+    def active_id(self):
+        return self.archive.active_id()
+
+    def match_info(self, mid):
+        return self.info(mid)
 
     def info(self, mid):
         m = next((m for m in self.archive.listing() if m["id"] == mid), None)

@@ -10,7 +10,7 @@ import time
 from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from aiarena.supervisor import Supervisor
-from games import router_pricing, usage_audit
+from aiarena.models import router_pricing, usage_audit
 from games.mafia import dialogue, forum, player, recovery, room
 from games.mafia.ai import (
     decide_badge,
@@ -36,7 +36,7 @@ from games.mafia.engine import (
 )
 from games.mafia.engine import free_interruption as interruption_enabled
 from games.mafia.names import roster, speaker_text, view_frame, view_response
-from games.match_listing import MatchListing, index_usage
+from aiarena.matches.match_listing import MatchListing, index_usage
 
 
 def _default_models(count=6):
@@ -238,7 +238,7 @@ class MafiaManager(Supervisor):
                     "model": r[3],
                     "thought": r[4],
                     "response": view_response(r[5], render),
-                    "failed": r[6],
+                    "failed": recovery.public_failure(r[6]),
                     "retried": r[6].endswith(("，已重试", "，自动重试")),
                     "seconds": r[7],
                     "created": r[8],
@@ -494,10 +494,7 @@ class MafiaManager(Supervisor):
             def decide(snapshot, task, routes, active=current):
                 return room.bot(snapshot, task, routes, can_retry=active)
 
-            show = acting
-            if dialogue.enabled(st, "parallel") and not speaker:
-                show = None
-            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=show):
+            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=acting):
                 with self.lock, self.db:
                     if revision != self._model_revision:
                         break
@@ -665,6 +662,8 @@ class MafiaManager(Supervisor):
                     else:
                         wait_display(3.6 if phase == "day_vote" else 2.1)
             except Exception as exc:  # noqa: BLE001
+                logging.getLogger(__name__).error("Council step failed (%s, line %d)",
+                                                  type(exc).__name__, exc.__traceback__.tb_lineno)
                 with self.lock:
                     self.db.rollback()
                     self.status.update(
@@ -674,7 +673,7 @@ class MafiaManager(Supervisor):
                         streams={},
                         live_speeches=[],
                         recovery=None,
-                        error=f"推理暂停 · {type(exc).__name__}: {str(exc)[:120]}",
+                        error="推理暂停，请重试或切换对局",
                     )
 
 

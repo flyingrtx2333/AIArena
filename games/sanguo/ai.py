@@ -4,7 +4,7 @@ import json
 import time
 
 from aiarena.models import connections
-from games.router_pricing import metering
+from aiarena.models.router_pricing import metering
 from games.sanguo import engine
 
 

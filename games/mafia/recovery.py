@@ -12,6 +12,33 @@ POOL = (
     "flyingrtx|dashscope:qwen4-35b-a3b",
 )
 UNAVAILABLE = {"disabled", "access", "credits", "unavailable"}
+_FAILURES = {
+    "limit": "输出未完成", "invalid": "行动格式无效", "empty": "空回复",
+    "access": "平台拒绝访问", "credits": "额度不足", "rate": "请求受限",
+    "unavailable": "模型暂不可用", "upstream": "模型服务暂不可用",
+    "disabled": "模型已停用", "timeout": "响应超时", "parameters": "请求参数无效",
+    "reasoning": "推理设置不兼容",
+}
+
+
+def failure_label(kind):
+    return _FAILURES.get(kind, "请求失败")
+
+
+def public_failure(value):
+    """Older call rows may contain arbitrary provider messages."""
+    if not value:
+        return ""
+    label, sep, suffix = value.partition("，")
+    if label not in _FAILURES.values() and label not in {
+        "展示结束", "旁听未完成", "临时连接异常", "输出上限不足", "回复为空",
+        "格式无效", "安全校验拦截异常模型输出", "连接模型服务失败",
+    }:
+        label = "请求失败"
+    if suffix in ("已重试", "自动重试", "保留行动，自动重试", "保留未读", "未取得完整行动",
+                  "未取得完整行动，已重试"):
+        return label + sep + suffix
+    return label
 
 
 def _key(slot, task):

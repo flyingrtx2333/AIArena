@@ -4,13 +4,13 @@ import json
 import time
 from collections import OrderedDict
 
+from aiarena.cast import expressions
+from aiarena.matches.arcade import ArcadeManager, TurnPaused
+from aiarena.matches.replay_cache import revision
 from aiarena.paths import database_path
-from games import expressions
-from games.arcade import ArcadeManager, TurnPaused
 from games.junqi import ai, deployment, engine, marks, memory, social, table
 from games.junqi.banter import closing_line
 from games.junqi.dialogue import dialogue
-from games.replay_cache import revision
 
 
 class JunqiManager(ArcadeManager):

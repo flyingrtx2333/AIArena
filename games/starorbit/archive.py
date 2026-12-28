@@ -4,8 +4,8 @@ import json
 import sqlite3
 import time
 
+from aiarena.models import router_pricing
 from aiarena.paths import RUNS, database_path
-from games import router_pricing
 from games.starorbit.ai.inference import INCOMPLETE
 from games.starorbit.simulation.world import start
 

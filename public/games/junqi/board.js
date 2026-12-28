@@ -171,12 +171,12 @@ export function createBoard(map, onCell) {
       }
     })
   }
-  async function animate(e, duration, onLand) {
+  async function animate(e, duration, onLand, confirmation) {
     previews = null
     if (!e) return
-    if (!duration) return onLand?.()
+    if (!duration && !confirmation) return onLand?.()
     const chip = cells[e.path[0]].querySelector('.piece')
-    if (!chip) return onLand?.()
+    if (!chip) return
     const light = document.createElement('span')
     light.className = 'flight ' + chip.parentElement.className
     light.dataset.side = e.seat
@@ -198,8 +198,12 @@ export function createBoard(map, onCell) {
     }
     try {
       await light.animate(steps, { duration, easing: 'ease-in-out', fill: 'forwards' }).finished
-      onLand?.()
-      if (e.enemy) {
+      // Hold the travelling piece at its destination until adjudication.
+      // A rejection removes only the preview, leaving the source untouched.
+      const landed = confirmation ? await confirmation : e
+      if (!landed) return
+      onLand?.(landed)
+      if (e.enemy && duration) {
         const target = cells[e.path.at(-1)]
         const flash = target.animate([{ filter: 'brightness(2.4)' }, { filter: 'none' }], duration * 0.38)
         await flash.finished

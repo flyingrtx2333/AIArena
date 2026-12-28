@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from aiarena.models import connections
-from games.router_pricing import metering
+from aiarena.models.router_pricing import metering
 from games.tiandao import engine as g
 
 STYLES = ("苦修", "丹修", "剑修", "寻珍")

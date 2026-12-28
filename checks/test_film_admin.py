@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from games import film_admin, gallery
+from aiarena.media import film_admin, gallery
 
 
 class FilmAdmin(unittest.TestCase):

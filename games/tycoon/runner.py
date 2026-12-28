@@ -1,8 +1,8 @@
 """Archived AI games. Human games never enter the scheduler."""
 
 
+from aiarena.matches.arcade import ArcadeManager
 from aiarena.paths import database_path
-from games.arcade import ArcadeManager
 from games.tycoon import ai, engine
 
 

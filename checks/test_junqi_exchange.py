@@ -564,7 +564,7 @@ class Exchange(unittest.TestCase):
             self.assertEqual(other, report)
 
     def test_public_transport_retry_meters_same_player_and_never_substitutes(self):
-        from games.arcade import TurnPaused
+        from aiarena.matches.arcade import TurnPaused
         from games.junqi.runner import JunqiManager
 
         with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):

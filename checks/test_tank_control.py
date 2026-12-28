@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from games.arcade import TurnPaused
+from aiarena.matches.arcade import TurnPaused
 from games.tank import ai, engine, ricochet, tactics
 
 

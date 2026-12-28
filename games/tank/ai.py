@@ -6,10 +6,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import NamedTuple
 
+from aiarena.cast import expressions
 from aiarena.models import connections
-from games import expressions
-from games.model_names import portrait_models, roster, speaker_text
-from games.router_pricing import metering
+from aiarena.models.model_names import portrait_models, roster, speaker_text
+from aiarena.models.router_pricing import metering
 from games.tank import radar, reactions, ricochet, tactics, turn_tool
 from games.tank.engine import (
     ACTIONS,

@@ -6,10 +6,9 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
-from aiarena.models import connections
-from games import prompt_guard
+from aiarena.models import connections, prompt_guard
+from aiarena.models.router_pricing import metering
 from games.mystery import dialogue, engine, scripts
-from games.router_pricing import metering
 
 
 def deduce(st):

@@ -1,18 +1,5 @@
 """Bounded social recall. Only settled public outcomes can become shared memories."""
 
-from games.model_names import family
-
-# Performance direction, never sample lines. Tactical notes cannot enter this channel.
-TRAITS = {
-    "Kimi": "平时看热闹，自己翻车会嘴硬，和熟人抢着补刀，短句，有时半句改口。",
-    "混元四": "好胜，失算会先愣一下，紧张时话少，受人帮忙记很久。",
-    "GPT": "话少，熟了才开玩笑。失算会尴尬地认，被连吃时也会急。",
-    "Gemini": "容易上头，被笑了爱争辩，队友扛住时会松一口气。不要每次都挑衅。",
-    "豆包": "憋不住情绪，和队友亲近，猜错时先怀疑自己。",
-    "蓝色大肥鱼": "慢热，爱自嘲，连输时有点破防，记得谁帮过自己。",
-}
-
-
 def role(now, seat, names):
     a, b = now["seat"], now["enemy"]
     if not b:
@@ -37,8 +24,6 @@ def role(now, seat, names):
 
 def focus(data, now, seat, names, models, memory, parent):
     """Pick at most one earlier encounter. A direct question takes precedence."""
-    if style := TRAITS.get(family(models[seat])):
-        data["习惯"] = style
     outcome = role(now, seat, names)
     if now["reveal"]:
         # Retain fact() including the actual public reveal. A commander

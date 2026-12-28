@@ -6,11 +6,11 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from aiarena.lobby.leaderboard import sqlite_token_totals
+from aiarena.models.model_names import model_id
+from aiarena.paths import ROOT
 from aiarena.registry import schema
-from games import sqlite_token_totals
-from games.model_names import model_id
 
-ROOT = Path(__file__).resolve().parents[1]
 HIGHLIGHTS = ROOT / "runs/highlights"
 CATALOG = ROOT / "public/highlights/catalog.json"
 ASSETS = Path(os.getenv("ORBIT_HIGHLIGHTS_DIR", HIGHLIGHTS / "preview"))

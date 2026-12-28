@@ -3,8 +3,8 @@
 import json
 import re
 
+from aiarena.cast import expressions
 from aiarena.models import connections
-from games import expressions
 from games.tank.engine import ACTIONS
 from games.tank.tactics import load_object
 

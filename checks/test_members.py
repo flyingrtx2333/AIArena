@@ -8,8 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import members
-import owner
+from aiarena.identity import members
+from aiarena.identity import owner
 from aiarena.rooms import service as rooms
 
 EMAIL = "summer@example.test"
@@ -136,9 +136,9 @@ class MembersTest(unittest.TestCase):
                 self.api._consume(EMAIL, "register", "", "wrong")
         with self.assertRaises(ValueError):
             self.api._consume(EMAIL, "register", "", code)
-        with patch("members.time.time", return_value=2000000000):
+        with patch("aiarena.identity.members.time.time", return_value=2000000000):
             code = self.code()
-        with patch("members.time.time", return_value=2000000301):
+        with patch("aiarena.identity.members.time.time", return_value=2000000301):
             with self.assertRaises(ValueError):
                 self.api._consume(EMAIL, "register", "", code)
             code = self.code()
@@ -169,7 +169,7 @@ class MembersTest(unittest.TestCase):
         self.apply("email", email=new, code=code, password=NEW)
         self.assertIsNone(self.me(other))
         self.assertEqual(self.me()["email"], new)
-        with patch("members.time.time", return_value=2000000000):
+        with patch("aiarena.identity.members.time.time", return_value=2000000000):
             code = self.code("reset", new, other)
             self.apply("reset", other, email=new, new_password=PASS, code=code)
             self.assertIsNone(self.me(other))
@@ -367,7 +367,7 @@ class MembersTest(unittest.TestCase):
         self.assertEqual(self.me()["id"], player["id"])
 
     def test_login_throttling(self):
-        with patch("owner.derive", return_value=b"invalid"):
+        with patch("aiarena.identity.owner.derive", return_value=b"invalid"):
             for _ in range(10):
                 self.assertEqual(
                     self.action("login", email=EMAIL, password="wrong")[0], 401

@@ -79,6 +79,7 @@ export function createCast(root, onPick) {
   const panel = $('cast-dialog')
   const gallery = $('cast-list')
   let picking, stamp, match, turn, updateBoard
+  let voices = new Map()
 
   // The shared renderer has one WebGL surface. Switch it to the foreground
   // picker while a modal covers the board and restore the seats on close.
@@ -196,6 +197,9 @@ export function createCast(root, onPick) {
         if (answer.quip) speech.set(answer.seat, answer.quip)
       }
     }
+    const event = st.log[0]
+    const incoming = new Map()
+    const reacting = new Set()
     const seats = people.map(({ s, id, editable, human: real, corner }, i) => {
       const el = root.children[i],
         p = st.players[s]
@@ -253,8 +257,15 @@ export function createCast(root, onPick) {
       const line = speech.get(s) || ''
       if (bubble.textContent !== line) bubble.textContent = line
       bubble.hidden = !line
+      // Room dialogue can arrive after the move. Refresh just the speakers,
+      // without replaying the hit or the human's already submitted line.
+      const part = event?.seat === s ? event.report : event?.replies?.find(r => r.seat === s)
+      const cueKey = JSON.stringify([gameId, st.turn, part?.quip, part?.expression])
+      incoming.set(s, cueKey)
+      if (human && match === gameId && turn === st.turn && voices.get(s) !== cueKey && part) reacting.add(s)
       return {
         seat: s,
+        cueKey,
         name: id,
         id: gameId,
         side: Number(facing[s][0] > 0),
@@ -272,10 +283,16 @@ export function createCast(root, onPick) {
     const landed = match === gameId && (st.turn === turn + 1 || (human && st.turn > turn))
     match = gameId
     turn = st.turn
+    voices = incoming
     updateBoard = () => {
       const key = gameId + ':' + st.turn
-      const cast = animate(seats, key, (s, now) => junqiCue(st, s, landed ? now : null, facing))
+      const cast = animate(seats, key, (s, now) => {
+        const cue = junqiCue(st, s, landed || reacting.has(s) ? now : null, facing)
+        if (reacting.has(s)) Object.assign(cue, { effect: '', impact: 0, celebrate: false, reaction: '' })
+        return cue
+      })
       if (landed && (human || speak)) voice.play(key, cast)
+      else if (reacting.size) voice.play(key + ':reply', cast.filter(a => reacting.has(a.seat)))
     }
     if (!panel.open && $('new-modal').hidden) updateBoard()
   }

@@ -6,14 +6,13 @@ import re
 import smtplib
 import ssl
 import tempfile
-from html import escape
 from email.message import EmailMessage
+from html import escape
 from pathlib import Path
 
-from owner import text
+from aiarena.identity.owner import text
+from aiarena.paths import ROOT
 
-
-ROOT = Path(__file__).resolve().parent
 MARK_CID = "mark@arena.flyingrtx.com"
 MAIL_LABELS = {"register": "注册账号", "reset": "重置密码", "email": "更换邮箱", "test": "发信测试"}
 

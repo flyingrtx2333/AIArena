@@ -200,7 +200,25 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertNotIn("绝密问题", prompt)
         self.assertIn("接B", mafia_ai._speech_cue(st, "D"))
         st["log"][1]["text"] = "我再听一圈。"
-        self.assertIn("C已经发过言", mafia_ai._speech_cue(st, "D"))
+        self.assertNotIn("别再等他", mafia_ai._speech_cue(st, "D"))
+        st["log"][1]["text"] = "如果D昨晚死了，这局怎么算？"
+        cue = mafia_ai._speech_cue(st, "D")
+        self.assertIn("接B", cue)
+        self.assertNotIn("你还活着", cue)
+
+    def test_excerpts_mark_only_real_gaps_and_truncation(self):
+        contiguous = "先听听。" * 7 + "我昨晚验F是狼。" + "请解释。" * 15
+        self.assertEqual(mafia_ai._claim_excerpt(contiguous), contiguous[:63] + "…")
+        split = "开场。" * 30 + "昨晚验F是狼。" + "请解释。" * 15
+        excerpt = mafia_ai._claim_excerpt(split)
+        self.assertEqual(len(excerpt), 64)
+        self.assertEqual(excerpt.count("…"), 2)
+        self.assertTrue(excerpt.endswith("…"))
+        self.assertIn("昨晚验F是狼。", excerpt)
+        end = "开场。" * 30 + "昨晚验F是狼。"
+        self.assertTrue(mafia_ai._claim_excerpt(end).endswith("昨晚验F是狼。"))
+        self.assertEqual(mafia_ai._old_claim("我是预言家。昨晚验F是狼。"), "我是预言家。昨晚验F是狼。")
+        self.assertEqual(mafia_ai._old_claim("我是预言家。先听听。昨晚验F是狼。"), "我是预言家。…昨晚验F是狼。")
 
     def test_short_history_distinguishes_checks_from_reactions(self):
         st = mafia_engine.new_state(4041)
@@ -286,6 +304,94 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertFalse(st["pk"])
         self.assertEqual(st["phase"], "night")
         self.assertEqual(len(mafia_engine.alive_seats(st)), 6)
+
+    def test_failed_speech_preserves_the_floor_and_completed_lines(self):
+        api = mafia_ai.connections
+        for dark in (True, False):
+            for index in (0, 2):
+                st = mafia_engine.new_state(4041)
+                st["phase"] = "day_speech"
+                if dark:
+                    st["dark"] = True
+                else:
+                    st["_agency"] = {"minds": {}, "history": {}}
+                order = mafia_ai.speech_order(st)
+                cfg = {"models": {order[index]: "openai|test"}}
+                live = []
+                with self.subTest(dark=dark, index=index), patch.object(api, "token_for", return_value=""), \
+                        patch.object(api, "chat", side_effect=api.PlatformError("http", "PRIVATE", 401)):
+                    lines, calls = mafia_ai.decide_day_speech(st, cfg, on_speech=live.append)
+                    self.assertEqual([row["seat"] for row in live], order[:index])
+                    self.assertEqual([row["seat"] for row in calls], order[:index + 1])
+                    self.assertEqual(calls[-1]["failure_kind"], "access")
+                    self.assertNotIn("PRIVATE", str(calls))
+                    nxt, events = mafia_engine.step_day_speech(st, lines)
+                    self.assertEqual(len(events), index)
+                    if not index:
+                        self.assertEqual(nxt, st)
+                    self.assertEqual(nxt["phase"], "day_speech")
+                    self.assertEqual(mafia_ai.speech_order(nxt), order[index:])
+                    rest, _ = mafia_ai.decide_day_speech(nxt, {})
+                    self.assertEqual([r["seat"] for r in rest], order[index:])
+
+    def test_voluntary_pass_does_not_invent_a_line_or_hold_the_floor(self):
+        st = mafia_engine.new_state(4041)
+        st.update(phase="day_speech", remaining_speakers=["A", "B"])
+        live = []
+        with patch.object(mafia_ai, "_call_model", side_effect=[({"speech": ""}, {}), ({"speech": "我投C"}, {})]):
+            lines, _ = mafia_ai.decide_day_speech(st, {}, on_speech=live.append)
+        nxt, events = mafia_engine.step_day_speech(st, lines)
+        self.assertEqual(nxt["phase"], "day_vote")
+        self.assertEqual([e["seat"] for e in events], ["B"])
+        self.assertEqual([e["seat"] for e in live], ["B"])
+        self.assertEqual(nxt["log"][-2]["type"], "pass")
+
+    def test_night_does_not_stream_even_the_actor_or_retry(self):
+        api = mafia_ai.connections
+        for dark in (False, True):
+            st = mafia_engine.new_state(4041)
+            st["dark"] = dark
+            signals = []
+            with self.subTest(dark=dark), patch.object(api, "token_for", return_value=""), \
+                    patch.object(api, "chat", side_effect=[("", {"_finish": "length"}),
+                        ('{"target":"E"}', {"_thought": "PRIVATE"})]) as send:
+                move, row = mafia_ai._call_model(st, "D", "openai|test", "night", {},
+                                                on_stream=lambda *args: signals.append(args))
+                self.assertEqual(move["target"], "E")
+                self.assertEqual(send.call_count, 2)
+                self.assertTrue(all(c.kwargs["publish"] is None for c in send.call_args_list))
+                self.assertEqual(signals, [])
+                self.assertEqual(row["thought"], "")
+
+    def test_only_speaker_lights_up_in_mixed_wave(self):
+        from games.mafia import room
+
+        jobs = {s: (s, phase, {}) for s, phase in zip("ABCDE",
+                ("night", "listen", "hunter_shot", "whisper", "day_speech"))}
+        signals = []
+        list(room.collect(jobs, dict.fromkeys(jobs, "local"), lambda task: ({}, None),
+                          acting=lambda *args: signals.append(args)))
+        self.assertEqual(signals, [("E", ""), ("E", None)])
+        signals.clear()
+        list(room.collect(jobs, dict.fromkeys(jobs, "local"), lambda task: ({}, None),
+                          acting=lambda *args: signals.append(args), cancelled=set(jobs)))
+        self.assertEqual(signals, [("E", ""), ("E", None)])
+
+    def test_historical_failure_is_redacted_without_losing_retry_status(self):
+        from games.mafia.runner import MafiaManager
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"ORBIT_MAFIA_DB": str(Path(tmp)/"mafia.db")}):
+            mgr = MafiaManager()
+            try:
+                mid = mgr.create(4041, dict.fromkeys("ABCDEF", "local"))
+                mgr._record_calls(mid, 0, [{"failed": msg} for msg in
+                    ("PRIVATE，已重试", "响应超时，PRIVATE", "请求受限，保留行动，自动重试")])
+                calls = mgr.calls(mid)
+                self.assertNotIn("PRIVATE", str(calls))
+                self.assertEqual([c["retried"] for c in calls], [True, False, True])
+                self.assertEqual(calls[-1]["failed"], "请求受限，保留行动，自动重试")
+            finally:
+                mgr.db.close()
 
     def test_chat_uses_actual_provider_adapter_and_usage(self):
         st = mafia_engine.new_state(4041)
@@ -436,8 +542,8 @@ class TestMafiaEngine(unittest.TestCase):
         nested = {"speech":{"vote":{"target":"D","reason":"SEALED"}}}
         self.assertIsNone(mafia_ai._validate(st, "F", "day_speech", nested, {"final_ballot":True}))
 
-        def transport(platform, token, body, publish):
-            publish(raw)
+        def transport(platform, token, body, publish=None):
+            self.assertIsNone(publish)
             return {"choices":[{"message":{"content":raw,"reasoning_content":"SEALED"}}]}
 
         with patch("aiarena.models.connections.call", side_effect=transport), patch("aiarena.models.connections.token_for",return_value=""):
@@ -578,11 +684,13 @@ class TestMafiaEngine(unittest.TestCase):
         self.assertNotIn("C", mafia_ai._speech_cue(st, "A"))
         value = mafia_ai._validate(st, "A", "day_speech", {"speech":"B怀疑A", "suspect":"D号"})
         self.assertEqual(value["suspect"], "D")
-        self.assertIn("D", value["speech"])
-        self.assertNotIn("B怀疑A", value["speech"])
+        self.assertEqual(value["speech"], "B怀疑A")
         self.assertIsNone(mafia_ai._validate(st, "A", "day_speech", {"speech":"我过，B：跟票，C：我也是。"}))
         self.assertIsNone(mafia_ai._validate(st, "A", "day_speech", {"speech":"中文台词，点人用字母"}))
-        self.assertEqual(mafia_ai._spoken_line(st,"A","综合以上分析，D是我验的金水。",""), "D是我验的金水。")
+        for line in ("综合以上分析，D是我验的金水。", "我报验D为狼，昨夜查验所得。",
+                     "昨夜验D为狼，今天建议先投D。", "请说明验人依据。", "我是A号预言家。",
+                     "A昨晚验了D。", "暂无发言"):
+            self.assertEqual(mafia_ai._validate(st, "A", "day_speech", {"speech": line})["speech"], line)
         st["pk"] = ["A","F"]
         self.assertIn("自辩", mafia_ai._speech_cue(st, "A"))
 

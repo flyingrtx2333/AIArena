@@ -4,14 +4,15 @@ import hashlib
 import json
 import re
 from html import escape, unescape
-from pathlib import Path
 from urllib.parse import parse_qs
 
+from aiarena.lobby import assets
+from aiarena.matches import history
+from aiarena.matches.replay_cache import PUBLIC_MATCH
+from aiarena.media import gallery
+from aiarena.paths import PUBLIC as ROOT
 from aiarena.registry import CATALOG, PUBLIC_GAMES, REGISTRY
-from games import assets, gallery, history
-from games.replay_cache import PUBLIC_MATCH
 
-ROOT = Path(__file__).resolve().parents[1] / "public"
 ORIGIN = "https://arena.flyingrtx.com"
 EN_BYTES = (ROOT / "shared/en.json").read_bytes()
 EN = json.loads(EN_BYTES)

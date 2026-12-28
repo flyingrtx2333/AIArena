@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from games import voice
+from aiarena.cast import voice
 
 
 class LocalVoice(unittest.TestCase):

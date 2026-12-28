@@ -4,7 +4,7 @@ import math
 import random
 from copy import deepcopy
 
-from games import expressions
+from aiarena.cast import expressions
 from games.tank import radar, tactics
 from games.tank.engine import new_state
 from games.tank.physics import (

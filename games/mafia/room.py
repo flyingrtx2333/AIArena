@@ -357,6 +357,12 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
         finally:
             connections.request_deadline.reset(token)
 
+    def signal(slot, value):
+        # The rest of the batch may contain private skills or catch-up listens.
+        seat, kind, _ = tasks[slot]
+        if acting and kind == "day_speech":
+            acting(seat, value)
+
     pool = ThreadPoolExecutor(max_workers=min(12, len(tasks)))
     pending = {}
     try:
@@ -367,8 +373,7 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
                 # expires. Leave the cursor alone and don't charge a request.
                 yield slot, {"_unread": True}, None
                 continue
-            if acting:
-                acting(task[0], "")
+            signal(slot, "")
             pending[pool.submit(ask, slot)] = slot
         while pending:
             if observers and all(k in observers for k in pending.values()):
@@ -386,13 +391,13 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
                         future.cancel()
                         ready.discard(future)
                         del pending[future]
+                        signal(slot, None)
             # An overlapping make-up listen cannot hold up the new speech.
             # Its unread events stay in the inbox if the speaker finishes first.
             for future in sorted(ready, key=lambda f: tasks[pending[f]][1] == "day_speech"):
                 slot = pending.pop(future)
                 seat, kind, _ = tasks[slot]
-                if acting:
-                    acting(seat, None)
+                signal(slot, None)
                 try:
                     if not future.done():
                         future.cancel()
@@ -408,10 +413,7 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
                     cause = "timeout" if isinstance(exc, TimeoutError) else "service"
                     move, row = None, {"failed": cause, "failure_kind": cause}
                 if row and row.get("failed"):
-                    reason = {"limit":"输出未完成", "invalid":"行动格式无效", "empty":"空回复",
-                              "access":"平台拒绝访问", "credits":"额度不足", "rate":"请求受限",
-                              "unavailable":"模型暂不可用", "upstream":"模型服务暂不可用",
-                              "disabled":"模型已停用", "timeout":"响应超时"}.get(row.get("failure_kind"),"请求失败")
+                    reason = recovery.failure_label(row.get("failure_kind"))
                     row = dict(row, seat=seat, phase=kind, model=models[seat], thought="", response="",
                                failed=reason + "，保留行动，自动重试")
                     row.setdefault("seconds", round(now-started-delays.get(slot, 0), 3))
@@ -423,8 +425,7 @@ def collect(tasks, models, decide, acting=None, *, delays=None, current=None, ca
     finally:
         for future, slot in pending.items():
             future.cancel()
-            if acting:
-                acting(tasks[slot][0], None)
+            signal(slot, None)
         pool.shutdown(wait=False, cancel_futures=True)
 
 
@@ -448,7 +449,7 @@ def batch(state, tasks, models, available, decide, *, current, acting=None, canc
         event = state["log"][-1]
         tasks = dict(sorted(tasks.items(), key=lambda pair: not identity.addressed(event, pair[1][0])))
     modern = dialogue.optimized(state)
-    wave = collect(tasks, routes, request, None if listening else acting, delays=delays,
+    wave = collect(tasks, routes, request, acting, delays=delays,
                    current=current, cancelled=cancelled, observers=observers, defer_short=modern,
                    window=display_seconds(state) if listening else None)
     for slot, move, row in wave:

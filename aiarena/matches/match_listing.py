@@ -4,7 +4,7 @@ import hashlib
 import json
 from copy import deepcopy
 
-from games.replay_cache import revision
+from aiarena.matches.replay_cache import revision
 
 
 class MatchListing:

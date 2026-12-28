@@ -9,7 +9,8 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-from games import gallery, pages
+from aiarena.media import gallery
+from aiarena.lobby import pages
 
 
 class EnglishCopy(HTMLParser):

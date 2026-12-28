@@ -1,8 +1,8 @@
 """AI matches use their own archive. Browser practice never writes to it."""
 
 
+from aiarena.matches.arcade import ArcadeManager
 from aiarena.paths import database_path
-from games.arcade import ArcadeManager
 from games.bubble import ai, engine
 
 
