@@ -93,8 +93,8 @@ class Strategy(unittest.TestCase):
             schema["schema"]["properties"]["move"],
             {"type": "integer", "minimum": 1},
         )
-        self.assertEqual(body["max_completion_tokens"], 4096)
-        self.assertEqual(body["reasoning_effort"], "low")
+        self.assertEqual(body["max_completion_tokens"], 16384)
+        self.assertEqual(body["reasoning_effort"], "medium")
 
     def test_schema_gateway_fallback_keeps_complete_prompt(self):
         state = g.create(0)
@@ -389,6 +389,7 @@ class Strategy(unittest.TestCase):
             self.assertIn("永久", tools.preview(pos, 51, 56)["试旗代价"])
             self.assertEqual(pos.best(), (55, 56) if review else (59, 58))
 
+    @patch.dict(os.environ, JUNQI_BARE="0")
     def test_auto_effort_for_blocked_rail_keeps_manual_and_urgent_settings(self):
         model = "flyingrtx|volcengine_ark:deepseek-v4-1-flash-261017"
         state = scenario({0: "", 123: "A司令", 124: "A师长", 16: "A军长", 21: "A地雷"})

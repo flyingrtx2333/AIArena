@@ -17,6 +17,33 @@ def live(model, phase):
     return opts
 
 
+def play(model, phase):
+    """Game-specific default for a remote move. Never mutate shared profiles."""
+    platform, name = model.split("|", 1)
+    base = connections.settings(platform, name)
+    if connections.is_lan(platform) or base["mode"] != "auto":
+        return base
+    work_flash = model.startswith("flyingrtx|workbuddy_") and family(model).startswith(
+        "minimax-m3.1-flash"
+    )
+    opts = dict(base, mode="on") if work_flash else base
+    if phase == "repair" or base.get("effort") != "low" or base["budget"] != 4096:
+        return opts
+    if connections.reasoning_level(platform, name, opts) == "auto":
+        return opts
+    effort = "high" if phase in ("race", "study") else "medium"
+    opts = dict(opts, effort=effort, budget=16384)
+    # Some routes only expose low/high. A requested medium would resolve to low.
+    if (
+        effort == "medium"
+        and connections.reasoning_level(platform, name, opts) == "low"
+    ):
+        upper = dict(opts, effort="high")
+        if connections.reasoning_level(platform, name, upper) == "high":
+            return upper
+    return opts
+
+
 def choose(model, phase):
     platform, name = model.split("|", 1)
     base = connections.settings(platform, name)

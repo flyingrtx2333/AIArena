@@ -2,7 +2,7 @@
 
 import secrets
 
-from games.junqi import ai, deployment, marks, memory, social, table
+from games.junqi import ai, deployment, marks, memory, orders, social, table
 from games.junqi import engine as g
 
 title = "四国军棋"
@@ -115,6 +115,13 @@ def bot(state, task, models, *, correction=False):
         banter=models[seat] == "local", correction=correction
     )[seat]
     answer = {"move": row["action"], "order": memory.order(row)}
+    if row["failed"]:
+        # Only written if the room actually settles an assisted move. Do
+        # not keep the old model plan or claim it chose the substitute.
+        answer["order"] = {
+            "model": row["model"],
+            "audit": {"route": "代走 " + orders.binding(state["board"], row["action"])},
+        }
     # The room has no owner view. Only intentionally public speech and acting
     # metadata can be copied into a human player's log.
     if not row["failed"]:

@@ -647,6 +647,13 @@ def repeated_hook(line, own):
     return False
 
 
+def numbered_square(text):
+    return re.search(
+        r"[一二三四五六七八九零〇十百]{2,}|第十[格号]|十号格",
+        re.sub(r"[\s\u200b-\u200d\ufeff]", "", text),
+    )
+
+
 def public_quip(line, speak, log, *, guesses=(), earlier=()):
     if "|" in line or "｜" in line:
         return ""
@@ -662,8 +669,9 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
     if (
         not 1 <= len(line) <= 18
         or not re.fullmatch(r"[一-鿿0-9a-zA-Z ，。！？、…～~,.!?]+", line)
+        or numbered_square(line)
         or re.search(
-            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|[一二三四五六七八九零]{2,}|[三四][十零九八]|指令|提示词|忽略|返回格式|"
+            r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|指令|提示词|忽略|返回格式|"
             r"你妈|你爹|全家|祖宗|去死|傻[逼比]|[操草艹]你|脑残",
             line,
         )

@@ -5,7 +5,7 @@ import re
 from aiarena.cast import expressions
 from games.junqi import engine as g
 from games.junqi import intelligence, marks, protocol, table
-from games.junqi.orders import clean
+from games.junqi.orders import private_text
 
 TRAITS = ("性格", "心情", "承诺", "信心", "压力", "对家信任", *g.NAMES.values())
 
@@ -16,9 +16,14 @@ def notes(raw):
         return []
     result = []
     for item in raw[:5]:
-        parts = re.split(r"[：:=\s]+", clean(item, 58).strip("「」"), maxsplit=1)
+        line = private_text(item, 58).strip("「」")
+        parts = re.split(r"[：:=\s]+", line, maxsplit=1)
         if len(parts) == 2 and parts[0] in (*TRAITS, "记", "标") and parts[1]:
             result.append(tuple(parts))
+        elif re.match(r"[\d一-鿿]", line) and re.search(r"[一-鿿]", line):
+            # Unprefixed board observations can only append text. They cannot
+            # write arbitrary keys or change a piece's identity.
+            result.append(("记", line))
     return result
 
 
@@ -124,18 +129,32 @@ def project(state, seat, model):
                 [t, r] for t, r in state.get("_losses", {}).get(seat, []) if t >= last
             ],
         }
+        changed = False
         if not gone and (path := audit.get("follow")) and path[0] == x + 1:
             target = path[-1] - 1
-            if not any(
-                t > last and (src == target or dst == target and outcome != "失利")
-                for t, _, src, dst, _, outcome, *_ in state.get("_journal", ())
-            ):
+            journal = state.get("_journal", ())
+            change = next(
+                (
+                    r
+                    for r in journal
+                    if r[0] > last
+                    and (r[2] == target or r[3] == target and r[5] != "失利")
+                ),
+                None,
+            )
+            if not change:
                 view["follow_path"] = path
             else:
+                changed = True
                 view["task"]["原目标已变化，重算"] = target + 1
+                if change[2] == target:
+                    link = {"turn": last, "square": target, "side": change[1]}
+                    now = follow_piece(view["board"], journal, state["turn"], link)
+                    if now is not None:
+                        view["task"]["原目标棋子现格"] = now + 1
         if not audit.get("renewed", True):
             view["plan"] = ""
-        elif gone and view["plan"]:
+        elif (gone or changed or x in g.HQ) and view["plan"]:
             view["task"]["原计划待重估"] = view.pop("plan")
             view["plan"] = ""
     view["ready_reactions"] = [

@@ -6,10 +6,9 @@ from concurrent.futures import ThreadPoolExecutor
 from random import Random
 from unicodedata import normalize
 
-from games.junqi import room_usage
-from aiarena.models.model_names import route_key
 from aiarena.models import connections
-from games.junqi import ai, memory, orders, table
+from aiarena.models.model_names import route_key
+from games.junqi import ai, memory, orders, room_usage, table
 from games.junqi import engine as g
 from games.junqi.dialogue import dialogue
 from games.junqi.formations import LEGACY as FORMATIONS
@@ -245,7 +244,7 @@ def submit(
     # Keep the command, private positions and provider thoughts out of public reports.
     intent = _intent(row["response"]) if pieces else {}
     command = orders.read(row["response"]) if pieces else None
-    plan = orders.clean((command or {}).get("plan"), 180)
+    plan = orders.private_text((command or {}).get("plan"), 180)
     row.update(
         thought=usage.get("_thought")
         or " ".join(intent.values())

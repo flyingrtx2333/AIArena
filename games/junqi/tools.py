@@ -4,7 +4,7 @@ import json
 from collections import deque
 from heapq import heappop, heappush
 
-from games.junqi import analysis
+from games.junqi import analysis, facts, table
 from games.junqi import engine as g
 from games.junqi.tactics import possible
 
@@ -37,6 +37,26 @@ def discard_tool_echoes(command, routes):
     for name in ("比较", "棋子", "路线", "威胁", "回忆", "试算", "拆雷"):
         if isinstance(command.get(name), str):
             del command[name]
+
+
+def _missed_defense(pos, src, dst):
+    crisis = pos.view.get("flag_emergency")
+    if not crisis or pos.board[dst] or dst in pos.gates:
+        return
+    source, entry, flag = crisis["敌下手可进，随后可夺旗"]
+    foe, gate = source - 1, entry - 1
+    if dst == gate:
+        return
+    board = pos.board.copy()
+    board[src], board[dst] = "", board[src]
+    if gate not in g.destinations(board, foe):
+        return
+    board[foe], board[gate] = "", board[foe]
+    rank = board[dst][1:]
+    if gate not in g.destinations(board, dst):
+        return f"若{source}进{entry}贴我旗{flag}，{rank}在{dst + 1}打不到{entry}"
+    if all(g.duel(rank, r) < 0 for r in pos.enemy[foe]):
+        return f"{rank}在{dst + 1}虽能打到{entry}，但对来敌所有可能身份都必败"
 
 
 def risk_check(pos, menu, chosen):
@@ -250,6 +270,18 @@ def risk_check(pos, menu, chosen):
             )
     reinforce = False
     if not actual and not probing:
+        if warning := _missed_defense(pos, src, dst):
+            crisis = pos.view["flag_emergency"]
+            routes = crisis["应对直冲"] or crisis["仅当敌缓一手才赶得上"]
+            if routes and not any(
+                path[:2] == [src + 1, dst + 1] for _, _, path, _ in routes
+            ):
+                return {
+                    "暂选": [list(menu).index(chosen) + 1, src + 1, dst + 1],
+                    "风险": [warning],
+                    "旗防": crisis,
+                    "复核": "核对原选能否阻断突入。直冲来不及挡时，比较对手缓一手时谁能赶回，以及能否抢先夺旗。由你定案。",
+                }
         covers = analysis.reinforce(
             pos, {m[:2]: i for i, m in enumerate(menu.values(), 1)}
         )
@@ -269,9 +301,32 @@ def risk_check(pos, menu, chosen):
                 f"若{source}进{entry}贴旗{flag}，原守子未必打得过。下轮才调兵可能来不及"
             )
             facts.append([n, a, b, f"{rank}可提前接应，多挡{'/'.join(improved)}"])
+    # A change of plan needn't erase an earlier approach. Ask about the
+    # opportunity cost only on an otherwise quiet move, never during a rescue.
+    staged = []
+    if (
+        not actual
+        and not probing
+        and not pos.raiders
+        and not reinforce
+        and not pos.board[dst]
+        and dst not in pos.gates
+        and dst not in g.HQ
+        and src not in pos.danger
+        and (src, dst) not in pos.guards
+        and (src, dst) not in pos.routes
+        and not alerts
+        and not facts
+    ):
+        ids = {m[:2]: i for i, m in enumerate(menu.values(), 1)}
+        for turn, a, b in analysis.staged_entries(pos):
+            staged.append([turn, ids[a, b], preview(pos, a, b)])
+            if len(staged) == 2:
+                break
     deferred = []
     if (
-        not facts
+        not staged
+        and not facts
         and not alerts
         and not pos.board[dst]
         and dst not in g.HQ
@@ -314,7 +369,7 @@ def risk_check(pos, menu, chosen):
         )
         for _, i, a, b in alternatives[:3]:
             facts.append([i, a + 1, b + 1, pos.board[a][1:] + pos.notes[a, b]])
-    if not facts and not alerts and not deferred:
+    if not facts and not alerts and not deferred and not staged:
         return None
     tempo = any(a.startswith("连续占自家营") for a in alerts)
     loss = ""
@@ -381,7 +436,12 @@ def risk_check(pos, menu, chosen):
             "先比较保留行动子去抢真旗、救旗或截击能移动的敌人。"
         )
     elif exposure:
-        review = "此假设不代表敌子一定是炸弹。先比较能否立刻救旗、抢旗、强制兑掉关键子。若只是普通占位，优先改用低代价替手。最终决定权归你。"
+        review = (
+            ("此假设不代表敌子一定是炸弹。" if pos.bomb_replies(src, dst) else "")
+            + "先比较能否立刻救旗、抢旗、强制兑掉关键子。若只是普通占位，优先改用低代价替手。最终决定权归你。"
+        )
+    elif staged:
+        review = "前线已经到位。比较现在贴本部与先调兵一手的得失，核对谁能先拦。若暂缓，在plan写明理由。"
     elif any(a.startswith("重复调动") for a in alerts):
         review = "这手折返。空走不侦察也不拆雷。若无明确攻防收益，改选能让主力展开、腾出线路或新增攻击目标的一手。"
     elif deferred:
@@ -399,6 +459,7 @@ def risk_check(pos, menu, chosen):
         "原选后果": preview(pos, src, dst),
         **({"风险": alerts} if alerts else {}),
         "另有战果[编号,起,终,条件]": facts,
+        **({"仍能贴本部[到位步,编号,后果]": staged} if staged else {}),
         **(
             {
                 "确定代价": loss,
@@ -419,6 +480,8 @@ def risk_check(pos, menu, chosen):
 
 def simulation_context(pos, menu, replies):
     """Interpret only the moves actually sampled, using the same masked view."""
+    if pos.view.get("facts"):
+        return {}
     numbers = {
         line[0]
         for q, answer in replies
@@ -433,6 +496,8 @@ def simulation_context(pos, menu, replies):
             continue
         rank = pos.board[src][1:]
         facts = analysis.alerts(pos, src, dst)
+        if warning := _missed_defense(pos, src, dst):
+            facts.append(warning)
         if rank == "工兵" and "地雷" in pos.enemy.get(dst, ()):
             facts.append(
                 "必为雷"
@@ -447,6 +512,11 @@ def simulation_context(pos, menu, replies):
             )
         rows[n] = [rank, src + 1, dst + 1, *facts]
     return {
+        **(
+            {"旗防": pos.view["flag_emergency"]}
+            if pos.view.get("flag_emergency")
+            else {}
+        ),
         "试算列": "编号,样本,当场失利,一轮后同格同级己子仍在,灭敌军次,我队出局次,轮数",
         "试算走法[子,起,终,条件]": rows,
         "注意": "样本不代表胜率。比较先手收益与失败后谁接应。可另选菜单中未试算的走法。",
@@ -485,23 +555,50 @@ def finish(
     ]
 
 
+def result_label(enemy, result):
+    # The outcome belongs to the attacker. "东攻克" wrongly suggests that
+    # the defender won when the northern army captured an eastern piece.
+    return f"攻{g.NAMES[enemy]}，{result}" if enemy else result
+
+
 def _record(view, row):
     names = view.get("names", g.NAMES)
-    t, side, a, b, other, result, *speech = row
+    t, side, a, b, other, result = row[:6]
     if result == "投降":
         return [t, g.NAMES[side], result]
-    entry = [t, g.NAMES[side], a + 1, b + 1, g.NAMES.get(other, "") + result]
+    entry = [t, g.NAMES[side], a + 1, b + 1, result_label(other, result)]
     if lost := view.get("losses", {}).get(t):
         entry.append("我损" + lost)
-    if speech and speech[0]:
+    for line in table.journal_chat(row):
         entry.append(
-            names[side] + "对" + names.get(speech[1], "全桌") + "：" + speech[0]
-        )
-    if len(row) > 9:
-        entry.extend(
-            names[r["seat"]] + "：" + r["quip"] for r in row[9] if r.get("quip")
+            names[line["seat"]]
+            + "对"
+            + names.get(line.get("to"), "全桌")
+            + "："
+            + line["quip"]
         )
     return entry
+
+
+def history(view):
+    """Full settled transcript, also for old saves with only a rolling log."""
+    records = {row[0]: _record(view, row) for row in view.get("journal", ())}
+    for event in view["log"]:
+        if event["turn"] not in records and event.get("path"):
+            path = event["path"]
+            row = [
+                event["turn"],
+                event["seat"],
+                path[0],
+                path[-1],
+                event["enemy"],
+                event["outcome"],
+            ]
+            records[row[0]] = _record(view, row)
+    rows = [records[t] for t in sorted(records)]
+    if len(rows) == view["turn"] and all(i == row[0] for i, row in enumerate(rows, 1)):
+        return {"全部棋谱": rows}
+    return {"存档棋谱（有缺步）": rows}
 
 
 def inspect(view, i):
@@ -749,6 +846,18 @@ def query(pos, menu, calls, *, deep=False):
             response = "再算最影响决定的一处分歧，直接定案"
         elif values and len(values) == len(args):
             if (
+                pos.view.get("facts")
+                and name in ("比较", "试算")
+                and len(values) <= 4
+                and all(1 <= i <= len(moves) for i in values)
+            ):
+                response = {
+                    i: facts.inspect_move(
+                        pos, *moves[i - 1][:2], simulate=name == "试算"
+                    )
+                    for i in dict.fromkeys(values)
+                }
+            elif (
                 name == "比较"
                 and len(values) <= 4
                 and all(1 <= i <= len(moves) for i in values)
@@ -772,12 +881,21 @@ def query(pos, menu, calls, *, deep=False):
                     or "没有可靠样本"
                 )
             elif name == "拆雷" and len(values) == 1 and 1 <= values[0] <= 120:
-                ids = {m[:2]: i for i, m in enumerate(moves, 1)}
-                response = (
-                    analysis.clearance(pos, ids, values[0] - 1)
-                    or analysis.bomb_routes(pos, ids, values[0] - 1)
-                    or "未找到短通路"
-                )
+                if pos.view.get("facts"):
+                    response = {
+                        pos.board[src][1:] + str(src + 1): route(
+                            pos, src, values[0] - 1
+                        )
+                        for src in pos.legal
+                        if pos.board[src][1:] in ("工兵", "炸弹")
+                    } or "没有可动工兵或炸弹"
+                else:
+                    ids = {m[:2]: i for i, m in enumerate(moves, 1)}
+                    response = (
+                        analysis.clearance(pos, ids, values[0] - 1)
+                        or analysis.bomb_routes(pos, ids, values[0] - 1)
+                        or "未找到短通路"
+                    )
             elif (
                 name == "回忆"
                 and len(values) == 1

@@ -37,6 +37,13 @@ def clean(value, limit):
     return value.strip()[:limit]
 
 
+def private_text(value, limit):
+    """A copied route like 62>61 is data in a plan, never an executable order."""
+    if isinstance(value, str):
+        value = re.sub(r"(?<=\d)[ \t]*[-=]?[>＞][ \t]*(?=\d)", "→", value)
+    return clean(value, limit)
+
+
 def _reaction_schema():
     fields = {
         "on": {"type": "string"},
@@ -210,7 +217,7 @@ def choice(text, menu, *, command=None, face=None, board=None):
             list(menu)[number - 1],
             clean(command.get("tactic"), 64),
             clean(command.get("speech"), 64),
-            clean(command.get("plan"), 180),
+            private_text(command.get("plan"), 180),
         )
 
     # Numeric correction requests and legacy providers. Never extract a number

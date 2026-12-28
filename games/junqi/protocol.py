@@ -5,7 +5,7 @@ import json
 from aiarena.models import connections
 from games.junqi import atlas, orders
 
-VERSION = 3
+VERSION = 4
 SUBMIT = "submit_move"
 # Wire names and arguments are a fixed vocabulary. No caller-provided seat, path
 # or board is ever used to execute a query.
@@ -35,6 +35,11 @@ def enabled(model):
 
 
 def start(messages, view):
+    if view.get("facts"):
+        prompt = atlas.instructions(view) + (
+            "直接调用submit_move定案，或先查一轮，最多三个查询。收到结果后只调用一次submit_move。"
+        )
+        return [dict(messages[0], content=prompt), *messages[1:]]
     prompt = (
         atlas.instructions(view)
         + "你可直接submit_move，或主动查一轮需要的新证据。重点对照等同已查compare_moves，补查只填新编号。争旗、兑子或拆雷拿不准时可用simulate_moves深入推演。收到结果或复核后只调用submit_move定案。"
@@ -57,7 +62,7 @@ def request(platform, view, messages, wire, *, final, correction, speech, probe)
         )
         return {
             "messages": wire,
-            "tools": functions(),
+            "tools": functions(facts=view.get("facts", False)),
             "tool_choice": choice,
             "tool_fallback": messages,
         }
@@ -95,7 +100,7 @@ def function(name, description, fields):
     }
 
 
-def functions():
+def functions(*, facts=False):
     text = {"type": "string"}
     integer = {"type": "integer"}
     result = [
@@ -111,6 +116,12 @@ def functions():
         )
     ]
     for name, (_, description, keys) in READS.items():
+        if facts:
+            description = {
+                "compare_moves": "按编号查全部交战分支、可能反击与反吃，最多四手",
+                "simulate_moves": "按编号展开交战、反击和旗前变化，其他棋静止。deep 请求加深推理",
+                "breach": "查各工兵和炸弹到目标的静态通路",
+            }.get(name, description)
         fields = {
             k: (
                 {"type": "array", "items": integer, "minItems": 1, "maxItems": 4}
@@ -123,6 +134,10 @@ def functions():
         }
         result.append(function(name, description, fields))
     return result
+
+
+class InvalidToolArguments(ValueError):
+    """Malformed model data, distinct from an internal Python type error."""
 
 
 def unpack(text, usage, final):
@@ -146,13 +161,13 @@ def unpack(text, usage, final):
         ids.add(ident)
         f = c.get("function")
         if not isinstance(f, dict) or not isinstance(f.get("arguments"), str):
-            raise TypeError("工具参数必须为JSON")
+            raise InvalidToolArguments("工具参数必须为JSON")
         name = f.get("name")
         if not isinstance(name, str):
-            raise TypeError("工具名称无效")
+            raise InvalidToolArguments("工具名称无效")
         args = orders.read(f["arguments"])
         if not isinstance(args, dict):
-            raise TypeError("工具参数无效")
+            raise InvalidToolArguments("工具参数无效")
         saved = {
             "id": ident,
             "type": "function",

@@ -308,7 +308,7 @@ class Reactions(unittest.TestCase):
         self.assertFalse(row["failed"])
         self.assertEqual(row["tools"][0], "深算")
         self.assertEqual(self.chat.call_count, 2)
-        self.assertEqual(row["audit"]["attempts"][-1]["effort"], "medium")
+        self.assertEqual(row["audit"]["attempts"][-1]["effort"], "high")
 
     def test_no_imaginary_block_when_every_defender_is_out_of_reach(self):
         for defense in ("", "A师长"):

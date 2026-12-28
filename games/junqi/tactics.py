@@ -84,7 +84,9 @@ def combat(rank, candidates, gate=False):
     return (gain / total, success / total) if total else (0, 0)
 
 
-class Position:
+class Board:
+    """Common observations and menu. No local policy is evaluated here."""
+
     def __init__(self, view):
         self.view = view
         self.board = board = view["board"]
@@ -111,6 +113,25 @@ class Position:
             for i in self.targets
             if board[i].endswith("旗") or 54 + (i // 30) * 60 - i not in self.targets
         }
+        self.legal = g.moves(view)
+        self.notes = {}
+
+    def menu(self):
+        # Geographical order is independent of the local policy. Old letter
+        # replies refer to the first ten indices only.
+        moves = sorted((a, b) for a, paths in self.legal.items() for b in paths)
+        return {
+            chr(65 + n) if n < 10 else str(n + 1): (a, b, self.notes.get((a, b), ""))
+            for n, (a, b) in enumerate(moves)
+        }
+
+
+class Position(Board):
+    """Offline policy and optional legacy advisor."""
+
+    def __init__(self, view):
+        super().__init__(view)
+        board, seat = self.board, self.seat
         self.danger = defaultdict(list)
         self.support = defaultdict(list)
         for i, p in enumerate(board):
@@ -178,7 +199,6 @@ class Position:
             and board[flag].endswith("旗")
             for src in self.danger.get(flag, ())
         }
-        self.legal = g.moves(view)
         # A legal strike which necessarily leaves the intruder standing
         # cannot rescue a teammate, even when it is the only legal strike.
         self.ally_intercepts = {
@@ -210,7 +230,6 @@ class Position:
         self.guards = set()
         self.guard_risks = {}
         self.opens_rail = set()
-        self.notes = {}
         self.scores = {}
         for src, paths in self.legal.items():
             for dst in paths:
@@ -731,11 +750,3 @@ class Position:
 
     def best(self):
         return max(self.scores, key=self.scores.get)
-
-    def menu(self):
-        # Geographical order is independent of the local policy. Old letter
-        # replies refer to the first ten indices only.
-        return {
-            chr(65 + n) if n < 10 else str(n + 1): (src, dst, self.notes[src, dst])
-            for n, (src, dst) in enumerate(sorted(self.scores))
-        }

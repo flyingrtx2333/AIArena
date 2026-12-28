@@ -171,6 +171,7 @@ class IndependentCommand(unittest.TestCase):
         memory.store(state, "A", "local", "")
         self.assertEqual(memory.project(state, "A", "m")["notes"], {})
 
+    @patch.dict(os.environ, JUNQI_BARE="0")
     def test_flag_review_advises_but_never_vetoes(self):
         st = scenario({55: "A炸弹", 2: "A工兵"})
         st["players"]["B"]["revealed"] = True
@@ -189,6 +190,7 @@ class IndependentCommand(unittest.TestCase):
         self.assertNotEqual(move, pos.best())
         self.assertFalse(row["failed"])
 
+    @patch.dict(os.environ, JUNQI_BARE="0")
     def test_risky_intercept_and_query_share_one_review(self):
         st = scenario({21: "B司令", 22: "A炸弹", 20: "A连长", 3: "A师长"})
         pos = position(st)

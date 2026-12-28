@@ -3,7 +3,7 @@
 from aiarena.cast import expressions
 from games.junqi import analysis, atlas, orders, table, tools
 from games.junqi import engine as g
-from games.junqi.tactics import Position
+from games.junqi.tactics import Board, Position
 
 RULES = (
     "四国暗棋南西北东轮行，对家同队也暗。夺旗或困死即灭一军，灭两敌胜。司军师旅团营连排工降序，"
@@ -261,6 +261,8 @@ def _priorities(payload, pos, menu, ids, lone):
 def briefing(
     view, menu, speak, cue="", *, correction=False, position=None, grouped=False
 ):
+    if view.get("facts"):
+        return atlas.factual_messages(position or Board(view), menu, correction=correction)
     pos = position or Position(view)
     seat = view["active"]
     ally = next(s for s in g.team(seat) if s != seat)
@@ -289,7 +291,7 @@ def briefing(
             g.NAMES[e["seat"]],
             e["path"][0] + 1,
             e["path"][-1] + 1,
-            g.NAMES.get(e["enemy"], "") + e["outcome"],
+            tools.result_label(e["enemy"], e["outcome"]),
             *(
                 ["我损" + loss]
                 if (loss := view.get("losses", {}).get(e["turn"]))
@@ -308,8 +310,8 @@ def briefing(
         tracks[i + 1] = [
             evidence.get("origin", i) + 1,
             evidence["wins"],
-            "".join(r[0] for r in evidence["defeated"]),
-            "".join(r[0] for r in ranks) if len(ranks) <= 5 else "",
+            "".join(atlas.SYMBOL[r] for r in evidence["defeated"]),
+            "".join(atlas.SYMBOL[r] for r in ranks),
         ]
     threats = {
         str(dst + 1): [src + 1 for src in attackers]
@@ -421,6 +423,7 @@ def briefing(
             move.append(tags)
         moves.append(move)
     payload = {
+        **tools.history(view),
         "本军": g.NAMES[seat],
         "对家": g.NAMES[ally],
         "当前步": view["turn"] + 1,

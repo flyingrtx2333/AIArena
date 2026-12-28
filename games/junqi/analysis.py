@@ -5,7 +5,7 @@ from heapq import heappop, heappush
 from itertools import pairwise
 
 from games.junqi import engine as g
-from games.junqi import formations, intelligence
+from games.junqi import facts, formations, intelligence
 from games.junqi.tactics import VALUE, combat, distance, home, possible
 
 
@@ -298,6 +298,54 @@ def immediate_losses(pos):
             ]
             facts.append([dst + 1, rank, src + 1, cover])
     return facts
+
+
+def exposed_scouts(pos):
+    """A mobile enemy can always remove an engineer, even by trading."""
+    nxt = next_army(pos)
+    for dst, attackers in pos.danger.items():
+        if dst not in pos.legal or pos.board[dst][1:] != "工兵":
+            continue
+        for src in attackers:
+            ranks = pos.enemy[src]
+            if (
+                pos.board[src][0] == nxt
+                and ranks
+                and not {"旗", "地雷"}.intersection(ranks)
+                and not sure_capture(pos, src, "工兵", nxt)
+            ):
+                yield [dst + 1, src + 1]
+
+
+def staged_entries(pos):
+    """Recover actual footholds even if the latest plan concerned another piece."""
+    if last_army(pos):
+        return
+    seen = set()
+    for turn, side, _, src, _, result, *_ in reversed(pos.view.get("journal", ())):
+        if pos.view["turn"] - turn >= 12:
+            break
+        if side != pos.seat or src in seen:
+            continue
+        seen.add(src)
+        if (
+            result not in ("行军", "攻克")
+            or src not in pos.legal
+            or home(src) in (*pos.friends, "")
+            or src % 30 < 15
+            or src in pos.gates
+        ):
+            continue
+        for dst in pos.legal[src]:
+            if (
+                dst not in pos.gates
+                or home(dst) != home(src)
+                or pos.board[dst]
+                or (src, dst) in pos.opens_rail
+                or gate_stops(pos, src, dst)
+            ):
+                continue
+            yield turn, src, dst
 
 
 def partner_loss(pos, dst):
@@ -1189,6 +1237,118 @@ def interceptions(pos, ids, defenses):
     return rows
 
 
+def _relief_routes(pos, ids, foe, gate, ranks, *, camp=None):
+    """Project one guard, the rush, then the recapture. No hidden identities."""
+    origin = foe if camp is None else camp
+
+    def covers(board, at):
+        if gate not in g.destinations(board, origin):
+            return False
+        after = board.copy()
+        after[origin], after[gate] = "", after[origin]
+        return gate in g.destinations(after, at)
+
+    immediate, delayed = [], []
+    for (src, dst), n in ids.items():
+        if pos.board[dst] or dst == gate or dst in g.HQ or (src, dst) in pos.opens_rail:
+            continue
+        rank = pos.board[src][1:]
+        stops = [r for r in ranks if g.duel(rank, r) >= 0]
+        if not stops:
+            continue
+        board = pos.board.copy()
+        board[src], board[dst] = "", board[src]
+
+        # A raider cannot both hit the guard and rush on the same turn.
+        # Reject other known counterattacks on our first staging square.
+        hits = pos.counters[src, dst]
+        if set(hits) - {foe}:
+            continue
+        if camp is not None:
+            if camp not in g.destinations(board, foe):
+                continue
+            board[foe], board[camp] = "", board[foe]
+        path = [src + 1, dst + 1]
+        if covers(board, dst):
+            immediate.append([n, rank, [*path, gate + 1], stops])
+        elif not hits or camp is not None:
+            for via in g.destinations(board, dst):
+                if board[via] or via in g.HQ or via in (src, gate):
+                    continue
+                board[dst], board[via] = "", board[dst]
+                ready = covers(board, via)
+                board[dst], board[via] = board[via], ""
+                if ready:
+                    delayed.append([n, rank, [*path, via + 1, gate + 1], stops])
+                    break
+
+    def priority(row):
+        return (-len(row[3]), VALUE[row[1]], row[0])
+
+    best = sorted(immediate, key=priority)[:2]
+    keep = len(best[0][3]) if best else 0
+    later = [r for r in sorted(delayed, key=priority) if len(r[3]) > keep]
+    return best, later[:2]
+
+
+def camp_rush(pos, ids):
+    """An enemy entering an empty camp cannot be intercepted there."""
+    gate = pos.gate
+    if pos.board[gate] or pos.intruders:
+        return
+    for camp in sorted(pos.watch):
+        if pos.board[camp]:
+            continue
+        for foe, ranks in pos.enemy.items():
+            if (
+                home(foe) != pos.seat
+                or not ranks
+                or {"地雷", "旗"}.intersection(ranks)
+                or camp not in g.destinations(pos.board, foe)
+                or gate in g.destinations(pos.board, foe)
+            ):
+                continue
+            # After both enemy moves the camp is empty again.
+            if any(
+                g.duel(r, enemy) >= 0
+                for r in pos.gate_replies(pos.board, foe)
+                for enemy in ranks
+            ):
+                continue
+            now, later = _relief_routes(pos, ids, foe, gate, ranks, camp=camp)
+            if now or later:
+                return {
+                    "敌可借营攻我真旗": [foe + 1, camp + 1, gate + 1, pos.flag + 1],
+                    "回防[首手编号,子,逐手格含反击,能拦身份]": (later or now)[:2],
+                    "时机": "敌入营后免攻，现有守子挡不住它出营贴旗。若走此线，比较现在回防与立即抢旗。沿途可能被截。",
+                }
+
+
+def flag_emergency(pos, ids, defenses):
+    """A reachable gate is not defended if every current response loses."""
+    for row in defenses:
+        if len(row) != 5 or row[0] != pos.flag + 1 or not row[-1]:
+            continue
+        flag, entry, source, cover, unsafe = row
+        foe, gate = source - 1, entry - 1
+        if (
+            pos.board[gate]
+            or set(unsafe) != set(pos.enemy[foe])
+            or gate not in g.destinations(pos.board, foe)
+        ):
+            continue
+        now, later = _relief_routes(pos, ids, foe, gate, unsafe)
+        return {
+            "本军真旗": [g.NAMES[pos.seat], flag],
+            "敌下手可进，随后可夺旗": [source, entry, flag],
+            "若不变阵，本军能回击但必败": [[i, pos.board[i - 1][1:]] for i in cover]
+            or "无人能回击",
+            "应对直冲": now,
+            "仅当敌缓一手才赶得上": later,
+            "读法": "各行是本手编号、子、逐手格、能吃或兑掉的来敌身份。末步是敌贴旗后的反击。其余棋静止，途中仍可能被截。先核对能否守住，别把能到当能打赢。",
+        }
+
+
 def reinforce(pos, ids):
     """Compare safe staging squares against threats two enemy moves from a flag.
 
@@ -1527,25 +1687,12 @@ def mine_blockade(pos):
 
 
 def mine_evidence(pos):
-    """Mine stock belongs to the original army, including pieces already removed."""
-    if "constraints" not in pos.view:
-        return {}
-    _, domains, _ = pos.view["constraints"]
-    counts = {}
-    for a, b in pos.scores:
-        if "地雷" not in pos.enemy.get(b, ()) or b in g.HQ:
-            continue
-        side = home(b)
-        if side in counts:
-            continue
-        candidates = [i for i, d in domains.items() if home(i) == side and "地雷" in d]
-        fixed = [i for i in candidates if len(domains[i]) == 1]
-        counts[side] = [
-            g.ARMY["地雷"] - len(fixed),
-            len(candidates) - len(fixed),
-            [i + 1 for i in fixed if pos.enemy.get(i) == ("地雷",)],
-        ]
-    return {g.NAMES[s]: v for s, v in counts.items()}
+    sides = {
+        home(b)
+        for _, b in pos.scores
+        if b not in g.HQ and "地雷" in pos.enemy.get(b, ())
+    }
+    return facts.mine_evidence(pos, sides)
 
 
 def compare(pos, moves, *, deep=False):
@@ -1938,6 +2085,15 @@ def advice(pos, ids, paths=()):
         )
     front = sorted(pos.scores, key=pos.scores.get, reverse=True)
     choices = {}
+    if emergency := flag_emergency(pos, ids, defenses):
+        info["本军旗口失守风险"] = emergency
+        for key in ("应对直冲", "仅当敌缓一手才赶得上"):
+            for n, _, path, _ in emergency[key][:1]:
+                choices[n] = path[0] - 1, path[1] - 1
+    elif rush := camp_rush(pos, ids):
+        info["借营突袭"] = rush
+        n, _, path, _ = rush["回防[首手编号,子,逐手格含反击,能拦身份]"][0]
+        choices[n] = path[0] - 1, path[1] - 1
     covers = reinforce(pos, ids)
     if covers:
         info["提前防守[来敌,旗,入口,调兵编号,援军,起,到,能多拦下的军衔]"] = covers

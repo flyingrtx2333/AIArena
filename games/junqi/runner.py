@@ -272,9 +272,7 @@ class JunqiManager(ArcadeManager):
                     )
             retrying = data.get("deployment", {}).get("retrying", ())
             data["efforts"] = {
-                s: ai.effort_for(m, ai.settings_for(m, correction=True))
-                if s in retrying and m != "local"
-                else ai.effort_for(m)
+                s: ai.idle_effort(m, deploying="deployment" in data, retrying=s in retrying)
                 for s, m in models.items()
             }
             for seat, stream in data["streams"].items():

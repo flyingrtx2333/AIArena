@@ -362,7 +362,7 @@ class Menu(TestCase):
             row = self.decide(HY)
         self.assertFalse(row["failed"])
         self.assertEqual(
-            [a["effort"] for a in row["audit"]["attempts"]], ["off", "off"]
+            [a["effort"] for a in row["audit"]["attempts"]], ["medium", "high"]
         )
         self.assertEqual(
             len([m for m in chat.call_args.kwargs["messages"] if m["role"] == "tool"]),
@@ -370,9 +370,13 @@ class Menu(TestCase):
         )
 
         evidence = json.loads(chat.call_args.kwargs["messages"][-1]["content"])
-        self.assertEqual(set(evidence["试算走法[子,起,终,条件]"]), {"1", "2"})
         result = evidence["结果"]
-        self.assertEqual([(row[1], row[-1]) for row in result], [(24, 2), (24, 2)])
+        self.assertEqual(set(result), {"1", "2"})
+        for row in result.values():
+            self.assertIn("走法", row)
+            for branch in row["分支"].values():
+                self.assertIn("旗前路线", branch)
+        self.assertNotIn("样本", str(evidence))
 
     def test_blind_defusal_distinguishes_a_real_relay_from_a_possible_bend(self):
         # Public geometry from game 13. An ally in the centre can only
@@ -650,7 +654,7 @@ class Menu(TestCase):
             else:
                 self.assertEqual(props["move"], {"type": "integer", "minimum": 1})
                 self.assertIn("ask", props)
-                self.assertEqual(row["audit"]["effort"], "low")
+                self.assertEqual(row["audit"]["effort"], "medium")
 
     def test_hy_automatic_review_does_not_consume_its_entire_thinking_window(self):
         for phase in ("quiet", "contact", "race", "apply", "repair"):
