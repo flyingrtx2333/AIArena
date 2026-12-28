@@ -136,6 +136,13 @@ def _tokens(data, *keys):
     return None
 
 
+def initialize_usage_extra(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS usage_extra (
+            seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, model TEXT NOT NULL, created INTEGER NOT NULL,
+            seconds REAL NOT NULL, failed INTEGER NOT NULL, input INTEGER, output INTEGER, cached INTEGER,
+            reasoning INTEGER, total INTEGER)""")
+
+
 def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None):
     """Store metering only for operations without a match ledger."""
     usage = usage if isinstance(usage, dict) else {}
@@ -146,10 +153,7 @@ def record_extra(db, lock, kind, model, usage, seconds, failed, *, billing=None)
     if reasoning is None:
         reasoning = _tokens(usage, "reasoning_tokens")
     with lock, db:
-        db.execute("""CREATE TABLE IF NOT EXISTS usage_extra (
-            seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, model TEXT NOT NULL, created INTEGER NOT NULL,
-            seconds REAL NOT NULL, failed INTEGER NOT NULL, input INTEGER, output INTEGER, cached INTEGER,
-            reasoning INTEGER, total INTEGER)""")
+        initialize_usage_extra(db)
         cursor = db.execute(
             """INSERT INTO usage_extra(kind,model,created,seconds,failed,input,output,cached,reasoning,total)
                       VALUES (?,?,?,?,?,?,?,?,?,?)""",

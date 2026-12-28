@@ -129,6 +129,11 @@ def metering(usage):
     return {"billing": fields} if fields else {}
 
 
+def initialize_router_billing(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS router_billing(
+        extra INTEGER, seq INTEGER, data TEXT NOT NULL, PRIMARY KEY(extra,seq))""")
+
+
 def save(db, seq, model, row, *, extra=False):
     """The side table shares the insert transaction. Retired calls keep their seq."""
     if not model or not model.startswith("openrouter|"):
@@ -136,8 +141,7 @@ def save(db, seq, model, row, *, extra=False):
     data = row.get("billing") or {}
     if not data:
         return
-    db.execute("""CREATE TABLE IF NOT EXISTS router_billing(
-        extra INTEGER, seq INTEGER, data TEXT NOT NULL, PRIMARY KEY(extra,seq))""")
+    initialize_router_billing(db)
     db.execute("INSERT OR REPLACE INTO router_billing VALUES(?,?,?)",
                (int(extra), seq, json.dumps(data, separators=(",", ":"), allow_nan=False)))
 
