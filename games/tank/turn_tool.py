@@ -23,27 +23,6 @@ _ACTING = {
 }
 
 
-def is_mistral_nano(platform, model):
-    return platform == "openrouter" and model.partition(":")[0] == "mistralai/mistral-5-nano"
-
-
-def quick_frame(platform, model):
-    name = model.rpartition(":")[2] if platform == "flyingrtx" else model.partition(":")[0]
-    return is_mistral_nano(platform, model) or name.startswith(("glm-5", "nvidia/nemotron-"))
-
-
-def automatic_settings(platform, model, saved):
-    # This OpenRouter route offers a switch, not a low-effort tier. Enabling
-    # thinking exhausted both turn budgets even with no rounds in flight.
-    if (platform == "openrouter" and model.partition(":")[0] == "nvidia/nemotron-3.5-super-vl"
-            and saved["mode"] == "auto" and saved["effort"] == "low"
-            and connections.reasoning_level(platform, model, saved) == "on"):
-        direct = dict(saved, mode="off")
-        if connections.reasoning_level(platform, model, direct) == "off":
-            return direct
-    return saved
-
-
 def plain_history(messages, tool, system):
     """A tool-less transport retry needs the evidence, never orphaned calls."""
     schema = json.dumps(tool["function"]["parameters"], ensure_ascii=False, separators=(",", ":"))
@@ -119,11 +98,7 @@ def submission(platform, model, preference, *, arcade, radio=False, faces=()):
             "json_schema": {"name": "submit_turn", "schema": tool["function"]["parameters"]},
         }
         return "json", tool, {"response_format": output}
-    request = {"tools": [tool], "tool_choice": "auto"}
-    if is_mistral_nano(platform, model):
-        # Before the first catalog refresh this route otherwise defaults to high.
-        request["router_auto_efforts"] = ("low", "high", "max")
-    return "tool", tool, request
+    return "tool", tool, {"tools": [tool], "tool_choice": "auto"}
 
 
 def _valid(args, tool):

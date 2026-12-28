@@ -351,7 +351,6 @@ def _decide_seat(
     if not platform or not model:
         return record(error="席位未配置有效模型")
     scan = radar.observe(state, seat) if arcade else None
-    quick = turn_tool.quick_frame(platform, model)
     try:
         saved = connections.settings(platform, model)
         token = connections.token_for(platform, "")
@@ -365,23 +364,21 @@ def _decide_seat(
                    and connections.profiles.get(platform, {}).get("gbnf"))
     parse_action = tactics.direct_action if arcade else _classic_action
 
-    def frame(compact=False):
-        acting = radio and not compact
-        choices = () if compact else faces
-        prefs = dict(turn_tool.automatic_settings(platform, model, saved) if arcade else saved)
+    def frame(action_only):
+        acting = radio and not action_only
+        choices = () if action_only else faces
+        prefs = dict(saved)
         if use_grammar:
             prefs["grammar"] = turn_tool.grammar(acting, choices)
         protocol, tool, request = turn_tool.submission(
             platform, model, prefs, arcade=arcade, radio=acting, faces=choices
         )
         if arcade:
-            system, prompt = tactics.build_prompts(
-                state, seat, protocol=protocol, quick=quick, scan=scan, compact=compact
-            )
+            system, prompt = tactics.build_prompts(state, seat, protocol=protocol, scan=scan)
         else:
             system = _build_system_prompt(state, seat, models=models, protocol=protocol)
             prompt = _build_user_prompt(state, seat, models=models)
-        if not compact:
+        if not action_only:
             prompt += _event_note(moment, radio, use_grammar, choices)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
         return messages, tool, request, prefs
@@ -393,9 +390,9 @@ def _decide_seat(
     # One repair for a technical failure and one voluntary review of a valid
     # proposal. A paused seat never recovers the unconfirmed proposal as a move.
     warning, interruption = resumed or ("", "")
-    compact = bool(warning or interruption)
-    messages, tool, request, preference = frame(compact)
-    if compact:
+    action_only = bool(warning or interruption)
+    messages, tool, request, preference = frame(action_only)
+    if action_only:
         messages[1]["content"] += f"\n【对局程序】继续同一回合。{warning}{interruption}只提交最终动作。"
     truncated = empty = False
     reviewed_here = False
@@ -406,8 +403,8 @@ def _decide_seat(
         if truncated or empty:
             # Rebuild both messages and schema together. In particular, do not
             # put a new notice before an older tool call or replay acting fields.
-            compact = True
-            messages, tool, request, preference = frame(True)
+            action_only = True
+            messages, tool, request, preference = frame(action_only)
             reason = "被截断" if truncated else "为空"
             messages[1]["content"] += f"\n【对局程序】{warning}上次回复{reason}，直接提交动作即可。"
         limit = saved["budget"]
@@ -509,7 +506,7 @@ def _decide_seat(
                 messages = _with_feedback(messages, text, calls, raw, hint, warning=True)
                 continue
 
-        if compact or not radio or len(act["radio"]) > turn_tool.RADIO_ACCEPT_LIMIT:
+        if action_only or not radio or len(act["radio"]) > turn_tool.RADIO_ACCEPT_LIMIT:
             act["radio"] = ""
         elif act["radio"]:
             act["radio"] = speaker_text(actors, numbered=False)(act["radio"])

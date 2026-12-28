@@ -327,7 +327,7 @@ class TankToolTests(unittest.TestCase):
             self.assertEqual(first.args[5]["mode"], second.args[5]["mode"])
             self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
             self.assertEqual(
-                tactics.build_prompts(self.state, "A", compact=True)[1],
+                tactics.build_prompts(self.state, "A")[1],
                 second.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
             )
             self.assertNotIn("radio", str(second.kwargs))
@@ -493,7 +493,7 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
         self.assertEqual(first.kwargs["messages"][0], second.kwargs["messages"][0])
         self.assertTrue(second.kwargs["messages"][1]["content"].startswith(
-            tactics.build_prompts(self.state, "A", compact=True)[1]))
+            tactics.build_prompts(self.state, "A")[1]))
         self.assertEqual(first.args[4], second.args[4])
         self.assertIn("为空", self.rows[0]["failed"])
         self.assertIn("为空", second.kwargs["messages"][-1]["content"])
@@ -544,7 +544,7 @@ class TankToolTests(unittest.TestCase):
                 self.assertEqual(connections.game_settings("demo", "test")["budget"],
                                  4096 if mode == "on" else 256)
 
-    def test_router_cold_start_uses_supported_saved_effort_only_for_tank(self):
+    def test_router_cold_start_follows_shared_reasoning_policy(self):
         model = "mistralai/mistral-5-nano"
         response = {"choices": [{"message": {"content": self.raw}, "finish_reason": "stop"}]}
         with (
@@ -557,8 +557,8 @@ class TankToolTests(unittest.TestCase):
                     ai._decide_seat(self.state, "A", "openrouter|" + model)
                 return send.call_args.args[2].get("reasoning")
 
-            self.assertEqual(tank_request(), {"effort": "low"})
-            self.assertEqual(tank_request(effort="high"), {"effort": "high"})
+            self.assertIsNone(tank_request())
+            self.assertIsNone(tank_request(effort="high"))
             self.assertEqual(tank_request("off"), {"effort": "none"})
             self.assertIsNone(tank_request(effort="medium"))
             connections.chat("openrouter", "", model, "hi", 1024)
@@ -566,7 +566,7 @@ class TankToolTests(unittest.TestCase):
             connections._router_models[model] = (True, ("high",))
             self.assertEqual(tank_request(), {"effort": "high"})
 
-    def test_nano_quick_prompt_and_headroom_respect_saved_limits_even_after_truncation(self):
+    def test_nano_keeps_full_prompt_and_saved_limits_after_truncation(self):
         model = "openrouter|mistralai/mistral-5-nano"
         for mode, saved, limits in (("auto", 512, (512, 512)), ("auto", 4096, (1024, 2048)),
                                     ("off", 4096, (1024, 1024)), ("on", 4096, (4096, 4096))):
@@ -576,13 +576,9 @@ class TankToolTests(unittest.TestCase):
             for req, expected in zip(self.requests, limits, strict=True):
                 self.assertEqual(req.args[4], expected)
                 self.assertEqual(req.args[5], dict(opts, budget=expected))
-                self.assertEqual(req.kwargs["messages"][0]["content"], tactics.QUICK_SYSTEM_PROMPT)
+                self.assertEqual(req.kwargs["messages"][0]["content"], tactics.SYSTEM_PROMPT)
                 self.assertEqual(req.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
-                                 tactics.build_prompts(self.state, "A", quick=True)[1])
-        self.assertLess(len(tactics.QUICK_SYSTEM_PROMPT), len(tactics.SYSTEM_PROMPT))
-        self.assertIn("对局程序", tactics.QUICK_SYSTEM_PROMPT)
-        self.assertIn("你操控", tactics.QUICK_SYSTEM_PROMPT)
-        self.assertNotIn("Real-time", tactics.QUICK_SYSTEM_PROMPT)
+                                 tactics.build_prompts(self.state, "A")[1])
         self.decide(TimeoutError(), (self.raw, {}), model=model)
         self.assertEqual([req.args[4] for req in self.requests], [1024, 1024])
 

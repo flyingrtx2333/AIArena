@@ -50,12 +50,8 @@ class Scan:
             risk += f"不与在途弹相交的移动角 {clear}°。"
         return risk + "按其他车静止估算，不计新弹或提前终局。"
 
-    def describe(self, compact):
-        lines = list(self.now)
-        if not compact:
-            lines.extend(self.later)
-        elif self.later:
-            lines.append(f"下回合可能接近{len(self.later)}枚")
+    def describe(self):
+        lines = [*self.now, *self.later]
         if self.distant_own or self.distant_enemy:
             lines.append(f"远弹 己{self.distant_own} 敌{self.distant_enemy}")
         if self.danger:

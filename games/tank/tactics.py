@@ -32,9 +32,6 @@ _RULES = (
 _CONTROLS = "移动角move与炮口角aim独立，均为0至359的整数，move=-1原地。fire决定是否开火。"
 _TOOL = "只调用一次submit_turn。"
 SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + _TOOL
-QUICK_SYSTEM_PROMPT = (
-    _ROLE + "一击淘汰，先射后移，反弹可自伤。右0°下90°顺时针。" + _CONTROLS + _TOOL
-)
 JSON_SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + "只提交一个 JSON 对象。"
 
 
@@ -732,16 +729,17 @@ def _screened(a, b, walls):
     return False
 
 
-def build_prompts(st, seat, *, protocol="tool", quick=False, scan=None, compact=False):
-    """Keep the static map before the frame. A short retry retains immediate threats."""
+def build_prompts(st, seat, *, protocol="tool", scan=None):
+    """Every model and retry sees the same battlefield for a given seat."""
     me = st["tanks"][seat]
     scan = scan or radar.observe(st, seat)
     limit = st.get("max_bounces")
     bounce_rule = "反弹不限" if limit is None else f"最多反弹{limit}次"
-    lines = [f"场地{st['width']}×{st['height']}，每回合移动{MOVE_DIST}，{bounce_rule}"]
-    if not compact and not quick:
-        lines.extend((f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
-                      _wall_map(st["walls"])))
+    lines = [
+        f"场地{st['width']}×{st['height']}，每回合移动{MOVE_DIST}，{bounce_rule}",
+        f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
+        _wall_map(st["walls"]),
+    ]
     lines.extend((
         f"【对局程序·第{st['turn'] + 1}回合】上限{st['max_turns']}，新弹速度{shell_speed(st):g}",
         f"我({seat}) {me['x']:.2f},{me['y']:.2f} 炮口{me['angle']}° {radar.clearance(st, seat)}",
@@ -759,6 +757,5 @@ def build_prompts(st, seat, *, protocol="tool", quick=False, scan=None, compact=
     arcs = radar.return_arcs(st, seat, None)
     if arcs:
         lines.append(f"原地开火时，aim={arcs}°会反弹回自己(未计拦截，移动后范围会变)")
-    lines.append(scan.describe(compact))
-    system = QUICK_SYSTEM_PROMPT if quick else SYSTEM_PROMPT
-    return JSON_SYSTEM_PROMPT if protocol == "json" else system, "\n".join(lines)
+    lines.append(scan.describe())
+    return JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT, "\n".join(lines)

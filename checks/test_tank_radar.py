@@ -115,7 +115,7 @@ class TankRadarTests(unittest.TestCase):
             seed=442194,
             legacy=False,
         )
-        self.assertIn("aim=0–2", tactics.build_prompts(st, "A", quick=True)[1])
+        self.assertIn("aim=0–2", tactics.build_prompts(st, "A")[1])
         for move, aim, tick in ((0, 2, 37), (180, 1, 73)):
             warning = ricochet.action_warning(st, "A", action(move, aim))
             self.assertIn("aim=0–2", warning)
@@ -131,7 +131,7 @@ class TankRadarTests(unittest.TestCase):
         self.assertEqual(scan.danger, set(range(27, 211)) | set(range(257, 355)))
         self.assertIn("0–26,211–256,355–359", scan.motion_risk())
 
-    def test_nemotron_switch_is_local_to_automatic_low_effort(self):
+    def test_nemotron_keeps_model_center_reasoning_mode(self):
         model = "nvidia/nemotron-3.5-super-vl:free"
         answer = tool_reply('{"move":29,"aim":29,"fire":true}')
         with (
@@ -139,7 +139,7 @@ class TankRadarTests(unittest.TestCase):
             patch.object(connections, "call", return_value=answer) as send,
         ):
             for mode, effort, expected in (
-                ("auto", "low", {"effort": "none"}),
+                ("auto", "low", {"enabled": True}),
                 ("auto", "high", {"enabled": True}),
                 ("on", "low", {"enabled": True}),
                 ("off", "low", {"effort": "none"}),
@@ -205,6 +205,55 @@ class TankRadarTests(unittest.TestCase):
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.enterContext(patch.dict(connections.profiles, {}, clear=True))
 
+    def test_same_seat_gets_identical_battlefield_and_review_across_models(self):
+        st = before(5)
+        first = tool_reply('{"move":110,"aim":21,"fire":true}')
+        last = tool_reply('{"move":110,"aim":21,"fire":false}')
+        baseline = None
+        for model in (
+            "flyingrtx|workbuddy_4080:kimi-k3.2-flash",
+            "flyingrtx|workbuddy_4080:glm-5.3-flash",
+            "openrouter|z-ai/glm-5.4",
+            "openrouter|mistralai/mistral-5-nano",
+            "openrouter|nvidia/nemotron-3.5-super-vl:free",
+        ):
+            with self.subTest(model=model), patch.object(
+                connections, "call", side_effect=[first, last]
+            ) as send:
+                result = ai._decide_seat(st, "A", model)
+                self.assertFalse(result["failed"])
+                self.assertFalse(result["action"]["fire"])
+                requests = [call.args[2] for call in send.call_args_list]
+                initial, review = requests
+                system, frame = initial["messages"]
+                self.assertEqual(system["content"], tactics.SYSTEM_PROMPT)
+                for fact in ("横墙段", "竖墙段", "车体半径", "炮弹半径", "命中距离", "在途弹"):
+                    self.assertIn(fact, frame["content"])
+                self.assertIn("自伤预警", review["messages"][-1]["content"])
+                observed = [(r["messages"], r["tools"], r["max_tokens"]) for r in requests]
+                if baseline is None:
+                    baseline = observed
+                self.assertEqual(observed, baseline)
+
+    def test_resumed_turn_keeps_full_map_and_next_turn_radar_across_protocols(self):
+        st = before(1)
+        st["shells"] = [
+            {"owner": "B", "id": 9, "x": 6, "y": 1.5, "vx": -2.6, "vy": 0, "bounces": 0}
+        ]
+        # Leave the shell a clear path to A, with both wall orientations visible.
+        st["walls"] = [(0, 0, 12, 0), (0, 0, 0, 8)]
+        expected = tactics.build_prompts(st, "A")[1]
+        self.assertIn("敌(B)#9 下回合第", expected)
+        connections.profiles["lan"] = {"gbnf": True}
+        for model in ("flyingrtx|workbuddy_4080:glm-5.3-flash", "openai|gpt-6-luna", "lan|test"):
+            with self.subTest(model=model), patch.object(
+                connections, "chat", return_value=('{"move":-1,"aim":0,"fire":false}', {})
+            ) as chat:
+                ai._decide_seat(st, "A", model, resumed=("", "上次回复被截断。"))
+                chat.assert_called_once()
+                text = chat.call_args.kwargs["messages"][1]["content"]
+                self.assertEqual(text.split("\n【对局程序】")[0], expected)
+
     def test_enemy_warning_can_be_overridden_and_no_engine_substitution(self):
         raw = '{"move":260,"aim":18,"fire":true}'
         with patch.object(connections, "chat", return_value=(raw, {})) as chat:
@@ -249,6 +298,7 @@ class TankRadarTests(unittest.TestCase):
                         [m["role"] for m in payload["messages"]], ["system", "user"]
                     )
                     text = payload["messages"][-1]["content"]
+                    self.assertEqual(text.split("\n【对局程序】")[0], tactics.build_prompts(before(5), "A")[1])
                     self.assertLess(text.index("尚未执行"), text.index("上次回复"))
                     self.assertNotIn("radio", str(payload))
                     self.assertNotIn("expression", str(payload))
