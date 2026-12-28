@@ -26,12 +26,17 @@ def best_move(state):
 
 
 def settings_for(model, *, correction=False):
-    saved = connections.settings(*route_key(model).split("|", 1))
-    return {"budget": saved["budget"], "provider_default_reasoning": True}
+    return connections.game_settings(
+        *route_key(model).split("|", 1), ceiling=None, game="junqi", provider_default_reasoning=True
+    )
 
 
 def idle_effort(model, *, deploying=False, retrying=False):
-    return effort_for(model)
+    # Idle seats have no request or budget yet. Only show an explicit override.
+    route = route_key(model)
+    if route == "local":
+        return "local"
+    return connections.game_options().get("junqi", {}).get(route, {}).get("effort", "auto")
 
 
 def transport_options(model, opts):

@@ -40,6 +40,20 @@ def disabled(room, task):
 
 
 def decide_turn(service, room, task, models):
+    # Publish one start per turn, including any retries. Never expose the ticket.
+    rid = room["id"]
+    marker = (room["ticket"], task[0], time.time())
+    with service.lock:
+        service.speakers[rid] = marker
+    try:
+        return _decide_turn(service, room, task, models)
+    finally:
+        with service.lock:
+            if service.speakers.get(rid) == marker:
+                service.speakers.pop(rid)
+
+
+def _decide_turn(service, room, task, models):
     answer, row = service._bot(room, task, models)
     if row and row.get("failure_kind") in junqi.retryable:
         # A reset during the first request must not incur a retry.
@@ -122,6 +136,8 @@ def begin(room):
 
 def seat_controls(room, data, seat, tasks, models, thinking):
     state = data["state"]
+    if thinking and not room["paused"] and thinking[:2] == (room["ticket"], state["active"]):
+        data["thinkingStarted"] = thinking[2]
     if mode := surrender_mode(room, seat):
         data["surrender"] = mode
     if room.get("junqi_reaction") == "finish":

@@ -8,8 +8,11 @@ from unittest.mock import patch
 
 from aiarena.http.models import providers
 from aiarena.models import connections as c
+from checks.test_junqi_facts import GLM, LUNA, MODELS, defense
 from checks.test_mafia_dark import seats, table
 from checks.test_mafia_protocol import plain, reply
+from games.junqi import ai as junqi_ai
+from games.junqi import room as junqi_room
 from games.mafia import ai
 
 
@@ -62,6 +65,43 @@ class GameOptions(unittest.TestCase):
             with self.subTest(game=game, route=route, values=values), self.assertRaises(ValueError):
                 self.save(game, route, values)
         self.assertEqual(providers(self.request, {"action": "game-options"}), snapshot)
+
+    def test_junqi_effort_is_opt_in_per_route_for_deployment_moves_and_retries(self):
+        name = GLM.split("|")[1]
+        other = "zhipu:glm-5.3-flash"
+        c.profiles["flyingrtx"] = {
+            "token": "test-provider", "models": [name, other],
+            "options": {name: {"mode": "off", "effort": "high"}},
+        }
+        c.profiles["openai"] = {"models": ["gpt-6-luna"], "token": "test-provider"}
+        self.save("junqi", "*", {"budget": 8192})
+        before = {"budget": 4096}
+        self.save("junqi", GLM, before)
+        self.assertEqual(junqi_ai.idle_effort(GLM), "auto")
+        values = {**before, "effort": "low"}
+        data = self.save("junqi", GLM, values, before)
+        self.assertIn("low", data["junqiEfforts"])
+        c._read_game_options.cache_clear()
+        self.assertEqual(junqi_ai.idle_effort(GLM), "low")
+        self.assertEqual(c.game_settings("flyingrtx", name, None, game="mafia")["mode"], "off")
+        with patch.object(c, "call") as send:
+            for correction in (False, True):
+                for phase, text in (("deploy", '{"formation":"左翼接力"}'), ("move", '{"move":1}')):
+                    send.return_value = plain(text)
+                    _, row = junqi_room.bot(defense(), ("C", phase, {}), MODELS, correction=correction)
+                    self.assertFalse(row["failed"])
+                    body = send.call_args.args[2]
+                    self.assertEqual((body["max_tokens"], body["reasoning_effort"]), (4096, "low"))
+            for route in (LUNA, "flyingrtx|" + other):
+                junqi_room.bot(defense(), ("C", "move", {}), {**MODELS, "C": route})
+                body = send.call_args.args[2]
+                self.assertNotIn("reasoning_effort", body)
+                self.assertEqual(body.get("max_completion_tokens", body.get("max_tokens")), 8192)
+            self.save("junqi", GLM, before, values)
+            junqi_room.bot(defense(), ("C", "move", {}), MODELS)
+            body = send.call_args.args[2]
+            self.assertEqual(set(body), {"model", "messages", "max_tokens"})
+            self.assertEqual(body["max_tokens"], 4096)
 
     def test_mafia_uses_same_budget_for_initial_action_and_retry(self):
         self.save("mafia", self.route, {"budget": 16384})

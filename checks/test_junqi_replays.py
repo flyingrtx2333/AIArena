@@ -22,6 +22,31 @@ class JunqiReplays(unittest.TestCase):
         )
         self.rid = self.room["id"]
 
+    def test_thinking_clock_survives_retry_and_only_matches_current_turn(self):
+        from games.junqi import multiplayer
+
+        room = self.room
+        room.update(state=dict(engine.create(1), phase="play", active="B"),
+                    phase="playing", ticket="first", paused=False)
+        times = []
+
+        def decide(*args, correction=False):
+            marker = self.api.speakers[self.rid]
+            view = rooms._view(room, "A", thinking=marker)
+            times.append(view["thinkingStarted"])
+            self.assertEqual(rooms._view(room, "A", view["stamp"], thinking=marker), {"unchanged": True})
+            for change in ({"ticket": "later"}, {"paused": True}):
+                self.assertNotIn("thinkingStarted", rooms._view(dict(room, **change), "A", thinking=marker))
+            if not correction:
+                return None, {"failure_kind": "empty"}
+            return [30, 36], None
+
+        with patch.object(self.api, "_bot", side_effect=decide), patch.object(self.api, "_load", return_value=room):
+            multiplayer.decide_turn(self.api, room, ("B", "move", {}), {"B": "fixture"})
+        self.assertEqual(len(times), 2)
+        self.assertEqual(times[0], times[1])
+        self.assertNotIn(self.rid, self.api.speakers)
+
     def history(self, actor="owner", *frame):
         return self.api.room_history("junqi", self.req, actor, *frame)
 

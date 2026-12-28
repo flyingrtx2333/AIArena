@@ -101,8 +101,14 @@ class JunqiManager(ArcadeManager):
                 duration = 1.45 / max(1, self.status["speed"])
             time.sleep(max(0, duration - (time.monotonic() - started)))
             return decisions
-        if not state["turn"] and self._briefing and not self._explain_opening():
-            return {}
+        if not state["turn"] and self._briefing:
+            if not self._explain_opening():
+                return {}
+            # The opening presentation precedes the first model request.
+            with self.lock:
+                streams = self.status["streams"]
+                if state["active"] in streams:
+                    streams[state["active"]] = dict(streams[state["active"]], started=time.time())
         # Pass only the explicitly public commentary to the archived board.
         # Provider streams, responses and diagnostics stay in the owner ledger.
         seat = state["active"]
