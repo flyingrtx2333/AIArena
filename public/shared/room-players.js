@@ -1,6 +1,6 @@
-import { brandSvg } from '/logos.js'
+import { BRAND_META, brandSvg } from '/logos.js'
 import { avatars, avatarStyle } from './avatars.js'
-import { localCast, routeKey } from './model-names.js'
+import { characters, localCast, routeKey } from './model-names.js'
 import { portraitFor } from './portraits.js'
 import { escHtml as esc, providerIconSvg } from './providers-modal.js'
 
@@ -20,7 +20,8 @@ export function roomPlayers(seats) {
       const art = preset || brands[i] || (free.has(preferred) ? preferred : free.values().next().value)
       free.delete(art)
       const local = p.model === 'local'
-      const detail = p.human ? '' : !p.model ? '待选模型' : local ? '本地模拟' : routeKey(p.model)
+      const masked = !p.human && p.model && !local && (p.model === 'ai' || Object.hasOwn(characters, p.model))
+      const detail = p.human ? '' : !p.model ? '待选模型' : local ? '本地模拟' : masked ? (p.model === 'mimo' ? '小米 MiMo' : BRAND_META[p.model]?.label || 'AI 选手') : routeKey(p.model)
       return [seat, { ...p, art, brand: local ? art : preset || brands[i], detail }]
     }),
   )

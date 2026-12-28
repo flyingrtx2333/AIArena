@@ -1430,7 +1430,14 @@ class Table(unittest.TestCase):
                 ticket=ready["ticket"],
             )
             self.assertEqual(picked["models"], dict.fromkeys("CDEF", model))
-            self.assertEqual(self.send(self.guest)["seats"], picked["seats"])
+            guest_seats = self.send(self.guest)["seats"]
+            self.assertEqual(
+                {s: {k: v for k, v in p.items() if k != "model"} for s, p in guest_seats.items()},
+                {s: {k: v for k, v in p.items() if k != "model"} for s, p in picked["seats"].items()},
+            )
+            self.assertEqual({s: guest_seats[s]["model"] for s in "CDEF"}, dict.fromkeys("CDEF", "qwen"))
+            for secret in ("qwen3-35b-a3b", "dashscope", "test|"):
+                self.assertNotIn(secret, str(guest_seats))
             self.assertFalse(picked["seats"]["B"]["ready"])
             self.assertEqual(picked["seats"]["B"]["name"], "千问")
             self.assertEqual(picked["seats"]["C"]["model"], "qwen3-35b-a3b")

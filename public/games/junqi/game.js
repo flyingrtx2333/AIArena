@@ -1209,6 +1209,7 @@ function switchModel(s) {
     current: current.config.models[s],
     models: status.models,
     profiles: status.profiles,
+    owner: !status.spectator,
     onManage: () => providers.open(status.profiles),
     pick: (model) =>
       guard(async () => {

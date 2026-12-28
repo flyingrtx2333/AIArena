@@ -1,3 +1,4 @@
+import { BRAND_META } from '/logos.js'
 import { routeKey } from './model-names.js'
 import { english, t } from './locale.js'
 import { portraitFor } from './portraits.js'
@@ -18,7 +19,8 @@ export function seatModel(key, status, index) {
   const effort = seatEffort(key, status.profiles)
   const actor = portraitFor(key, info.model, index)
   const face = actor ? `<img class="lineup-face" alt="" src="/shared/actors/faces/${actor}.webp">` : info.icon
-  const title = info.isLocal ? t('本地启发式引擎') : routeKey(key)
+  const actorLabel = actor === 'mimo' ? '小米 MiMo' : BRAND_META[actor]?.label || 'AI 选手'
+  const title = info.isLocal ? t('本地启发式引擎') : status.spectator ? t(actorLabel) : routeKey(key)
   return { name: esc(name), effort: esc(effort), title: esc(title), face }
 }
 
@@ -82,8 +84,9 @@ export function openLineupPicker({ picker, title, seat, seats, draft, status, ma
   const count = seats.length
   picker.open({
     title, localName, current: draft[seat], models: status.models, profiles: status.profiles, returnFocus,
+    owner: !status.spectator,
     assignments: assignments || seats.map(s => ({ key:draft[s], position:s, current:s === seat })),
-    onManage: manage,
+    onManage: !status.spectator ? manage : null,
     applyAllLabel: english ? `Apply to all ${count} seats` : `全部 ${count} 席改用`,
     pick(key) {
       if (draft[seat] !== key) clearLineupUndo()

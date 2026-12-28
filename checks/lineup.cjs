@@ -357,6 +357,65 @@ async function check(page, game) {
   console.log('PASS', game)
 }
 
+async function checkNonOwnerPicker(page) {
+  await page.setViewportSize({width:1440, height:900})
+  await page.goto('/games/tank/')
+  for (const mode of ['explicit', 'default']) {
+    await page.evaluate(async (mode) => {
+      const { createModelPicker } = await import('/shared/providers-modal.js')
+      const picker = createModelPicker('non-owner-picker-check')
+      const opts = {
+        title: '选择模型',
+        models: {
+          'openai|gpt-6-luna': 'OpenAI / gpt-6-luna',
+          'flyingrtx|volcengine_ark:hy4-flash': 'FlyingRTX / volcengine_ark:hy4-flash',
+          'claude@openai|gpt-6-luna': 'OpenAI / gpt-6-luna',
+          'openrouter|deepseek/deepseek-v4.1-flash-1214': 'OpenRouter / deepseek/deepseek-v4.1-flash-1214',
+        },
+        profiles: {
+          openai: { label: 'OpenAI' },
+          flyingrtx: { label: 'FlyingRTX' },
+          openrouter: { label: 'OpenRouter', prices: {} },
+        },
+        current: 'openai|gpt-6-luna',
+        localName: '本地启发式引擎',
+        onManage: () => { throw Error('Non-owner must not manage models') },
+        pick: key => { window.__nonOwnerPicked = key },
+      }
+      if (mode === 'explicit') opts.owner = false
+      picker.open(opts)
+    }, mode)
+    const picker = page.locator('#non-owner-picker-check')
+    await picker.waitFor({state:'visible'})
+    assert.equal(await picker.locator('.mp-provider').count(), 0)
+    assert.equal(await picker.locator('[data-model-price]').count(), 0)
+    assert.equal(await picker.locator('[data-mp=manage]').count(), 0)
+    const exposed = await picker.evaluate(root => [
+      root.innerText,
+      ...[...root.querySelectorAll('[title],[aria-label]')].flatMap(el => [el.getAttribute('title'), el.getAttribute('aria-label')]),
+    ].filter(Boolean).join('\n'))
+    for (const secret of ['提供商', 'FlyingRTX', '火山方舟', 'OpenRouter', 'gpt-6-luna', 'hy4-flash', 'deepseek-v4.1-flash-1214', '代演']) {
+      assert(!exposed.includes(secret), `non-owner (${mode}) exposed: ${secret}`)
+    }
+    for (const visible of ['DeepSeek', 'Claude', 'OpenAI', '本地启发式引擎']) {
+      assert(exposed.includes(visible), `non-owner (${mode}) missing: ${visible}`)
+    }
+    const search = picker.locator('.mp-search')
+    for (const hidden of ['火山方舟', 'gpt-6-luna', 'OpenRouter']) {
+      await search.fill(hidden)
+      assert.equal(await picker.locator('.mp-m-btn').count(), 0, `non-owner (${mode}) matched hidden: ${hidden}`)
+    }
+    await search.fill('蓝色大肥鱼')
+    assert.equal(await picker.locator('.mp-m-btn').count(), 1)
+    await search.fill('Claude')
+    assert.equal(await picker.locator('.mp-m-btn').count(), 1)
+    await picker.locator('.mp-m-btn').first().click()
+    await picker.waitFor({state:'hidden'})
+    assert.equal(await page.evaluate(() => window.__nonOwnerPicked), 'claude@openai|gpt-6-luna')
+  }
+  console.log('PASS non-owner picker hides providers, model IDs, stand-ins and prices')
+}
+
 async function run() {
   const listener = createServer().listen(0, '127.0.0.1')
   await once(listener, 'listening')
@@ -399,6 +458,7 @@ async function run() {
     await require('./owner.cjs')(page, env.ORBIT_OWNER_FILE)
     await checkCast(page)
     await checkStandin(page)
+    await checkNonOwnerPicker(page)
     for (const game of ['tetris', 'tank', 'mafia', 'junqi']) {
       await page.setViewportSize({width:1440, height:900})
       await check(page, game)

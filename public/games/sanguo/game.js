@@ -279,6 +279,7 @@ $('picks').onclick = e => {
   if (!seat) return
   picker.open({
     title:t('选择模型'), models:status.models, profiles:status.profiles, current:modelChoices[seat],
+    owner:!status.spectator,
     onManage:() => providers.open(status.profiles),
     pick(k) { modelChoices[seat] = k; picks() },
     pickAll(k) { for (const s in modelChoices) modelChoices[s] = k; picks() },

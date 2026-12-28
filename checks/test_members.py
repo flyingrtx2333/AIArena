@@ -436,6 +436,8 @@ class MembersTest(unittest.TestCase):
         with patch.dict(rooms.MODELS, {"demo|paid": "paid"}):
             first = create(member)
             self.assertEqual(list(first["options"]), ["local"])
+            self.assertNotIn("demo|paid", str(first))
+            self.assertNotIn("paid", str(first))
             self.assertNotIn("summer", str(first))
             self.assertFalse(first["canManageModels"])
             self.assertFalse(send(friend, "index")["rooms"])

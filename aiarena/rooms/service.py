@@ -23,8 +23,11 @@ from aiarena.rooms.state import (
     _desk,
     _hash,
     _host,
+    _is_site_owner,
     _models,
     _new_ticket,
+    _public_model,
+    _public_options,
     _RoomPause,
     _seat,
     _settle,
@@ -131,6 +134,7 @@ def _accounts(room):
 def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=None):
     game = GAMES[room["game"]]
     models = _desk(room)
+    site_owner = _is_site_owner(room, seat)
     names = {s: m["name"] for s, m in room["members"].items()}
     if room.get("state") and "_cast" in room["state"]:
         names = room["state"]["_cast"]["names"]
@@ -161,7 +165,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
             seats[s] = {
                 "name": names[s],
                 "human": False,
-                "model": model_names.model_id(models[s]),
+                "model": model_names.model_id(models[s]) if site_owner else _public_model(models[s]),
             }
             if actor := model_names.stand_in(models[s]):
                 seats[s]["avatar"] = actor
@@ -197,10 +201,14 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
     if room["phase"] == "lobby":
         data["ticket"] = room["ticket"]
         if data["owner"]:
-            data.update(options=_models(room), models=models)
+            can_manage = site_owner and _host(room) == "owner"
+            data.update(
+                options=_models(room) if can_manage else _public_options(_models(room)),
+                models=models if can_manage else {s: _public_model(k) for s, k in models.items()},
+            )
             data["invites"] = room.get("invites", {}).copy()
             data["sizes"] = game.sizes
-            data["canManageModels"] = _host(room) == "owner" and room.get("creator", "owner") == "owner"
+            data["canManageModels"] = can_manage
             host = os.environ.get("ORBIT_PUBLIC_HOST")
             if host:
                 data["origin"] = "https://" + host

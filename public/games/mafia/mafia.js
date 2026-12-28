@@ -115,7 +115,7 @@ const draw = council(view, (seat, repair) => picker.open({
   title: repair ? t('更换本局模型') + ' · ' + match().names[seat] : '更换' + match().names[seat] + '的模型',
   current: match().config.models[seat],
   assignments: modelSeats(match().config.models, match().names, seat),
-  models:Object.fromEntries(Object.entries(data.models).filter(([k]) => k.includes('|'))), localName:'', profiles:data.profiles, onManage:manage,
+  models:Object.fromEntries(Object.entries(data.models).filter(([k]) => k.includes('|'))), localName:'', profiles:data.profiles, owner:!data.spectator, onManage:manage,
   pick: model => safely(() => send({ action:'seat_model', seat, model, repair })),
 }), report, render)
 const refreshSetup = setup({status:() => data, match, picker, manage, settled:provider.settled, send})

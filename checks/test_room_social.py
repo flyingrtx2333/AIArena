@@ -91,9 +91,19 @@ class Social(unittest.TestCase):
         self.assertNotEqual(quick["id"], self.id)
 
     def test_host_transfer_separates_management_from_billing(self):
-        self.join()
-        with patch.dict(rooms.MODELS, {POOL[0]: "test"}):
-            self.edit("model", seat="C", model=POOL[0])
+        key = POOL[0]
+        provider, model_id = key.split("|", 1)
+        bare_model = model_id.split(":", 1)[-1].split("/", 1)[-1]
+        with patch.dict(rooms.MODELS, {key: "test"}):
+            self.edit("model", seat="C", model=key)
+            reserved = self.edit("reserve", seat="B")
+            preview = self.send(self.guest, "read", invite=reserved["invites"]["B"])
+            for secret in (key, provider + "|", model_id, bare_model):
+                self.assertNotIn(secret, str(preview))
+            self.send(self.guest, "join", invite=reserved["invites"]["B"])
+            joined = self.send(self.guest)
+            for secret in (key, provider + "|", model_id, bare_model):
+                self.assertNotIn(secret, str(joined))
             v = self.edit("transfer", seat="B")
             self.assertFalse(v["owner"])
             with self.assertRaises(PermissionError):
@@ -102,6 +112,8 @@ class Social(unittest.TestCase):
             self.assertTrue(manager["owner"])
             self.assertEqual(manager["options"], {})
             self.assertFalse(manager["canManageModels"])
+            for secret in (key, provider + "|", model_id, bare_model):
+                self.assertNotIn(secret, str(manager))
             self.assertEqual(self.send(self.host, "index")["rooms"][0]["hostName"], "小舟")
             self.send(self.host, "leave", ticket=manager["ticket"])
             self.assertEqual(self.send(self.guest)["me"], "B")

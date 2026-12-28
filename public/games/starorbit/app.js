@@ -2831,6 +2831,7 @@ function openModelPicker(seat, mode = 'new') {
   modelPicker.open({
     title: live ? '切换模型 · ' + empireName(seat) : '选择模型 · 帝国 ' + (seat.charCodeAt(0)-64),
     current, models: status.models, profiles: status.profiles,
+    owner: !status.spectator,
     localName: status.models.local || null,
     async pick(key) {
       if (!live) return updateEmpireTrigger(seat, key)

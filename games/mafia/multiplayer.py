@@ -12,8 +12,11 @@ from aiarena.rooms.state import (
     _desk,
     _hash,
     _host,
+    _is_site_owner,
     _models,
     _new_ticket,
+    _public_model,
+    _public_options,
     _same_assignment,
     _settle,
     _tasks,
@@ -222,11 +225,12 @@ def seat_controls(room, data, seat, tasks, models, thinking):
         if room["phase"] == "playing" and state["phase"] == "night" and "prompt" not in data:
             data["nightStage"] = _night_stage(room["state"], tasks)
     if data["owner"] and room["phase"] == "playing" and (room["paused"] or data.get("recovering")):
+        can_manage = _is_site_owner(room, seat) and _host(room) == "owner"
         data.update(
             ticket=room["ticket"] if room["paused"] else _repair_ticket(room),
-            options=_models(room),
-            models=models,
-            canManageModels=_host(room) == "owner" and room.get("creator", "owner") == "owner",
+            options=_models(room) if can_manage else _public_options(_models(room)),
+            models=models if can_manage else {s: _public_model(k) for s, k in models.items()},
+            canManageModels=can_manage,
         )
 
 

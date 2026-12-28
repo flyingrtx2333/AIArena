@@ -348,6 +348,7 @@ $('picks').onclick = e => {
   if (!seat) return
   picker.open({
     title:'选择模型',models:status.models,profiles:status.profiles,current:choices[seat],
+    owner:!status.spectator,
     onManage:()=>providers.open(status.profiles),
     pick(k) { choices[seat]=k; picks() },
     pickAll(k) { for (const s in choices) choices[s]=k; picks() },applyAllLabel:'应用到全部选手',

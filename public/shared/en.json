@@ -2536,5 +2536,7 @@
   "本局讨论已满": "This discussion is full.",
   "本局 AI 提问次数已用完": "No more AI questions are available for this game.",
   "暂时无法回答，请稍后重试": "Unable to reply. Please try again later.",
-  "无法读取房间": "Could not load rooms"
+  "无法读取房间": "Could not load rooms",
+  "搜索形象": "Search characters",
+  "AI 选手": "AI player"
 }

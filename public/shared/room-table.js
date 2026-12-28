@@ -260,6 +260,7 @@ export function createRoomTable({
       pick: set,
       pickAll: !live && !data.paused && Object.keys(data.models).length > 1 ? (k) => set(k, true) : null,
       applyAllLabel: '应用到全部 AI',
+      owner: Boolean(data.canManageModels),
       onManage: data.canManageModels ? manage : null,
     })
   }

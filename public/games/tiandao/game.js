@@ -465,6 +465,7 @@ $('picks').onclick = (e) => {
       current: choices[s],
       models: status.models,
       profiles: status.profiles,
+      owner: !status.spectator,
       onManage: () => providers.open(status.profiles),
       pick(key) {
         choices[s] = key

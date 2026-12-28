@@ -4,6 +4,7 @@ import hashlib
 import secrets
 
 from aiarena.contracts import RoomGame
+from aiarena.models import model_names
 from aiarena.models.catalog import MODELS
 from aiarena.registry import REGISTRY, ROOM_GAMES
 
@@ -25,6 +26,21 @@ def _host(room):
 
 def _default_model(game):
     return getattr(GAMES[game], "default_model", "local")
+
+
+def _is_site_owner(room, seat):
+    member = room["members"].get(seat)
+    return bool(member and member["id"] == "owner" and room.get("creator", "owner") == "owner")
+
+
+def _public_model(key):
+    if not key or key == "local":
+        return key or ""
+    return model_names.character(key) or "ai"
+
+
+def _public_options(options):
+    return {k: v for k, v in options.items() if k == "local" or "|" not in k}
 
 
 def _models(room):

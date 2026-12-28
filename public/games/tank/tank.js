@@ -1273,6 +1273,7 @@ document.getElementById('rail-list').addEventListener('click', (e) => {
         models: statusData.models,
         profiles: statusData.profiles,
         current: currentMatch()?.config?.models?.[seat] || 'local',
+        owner: !statusData.spectator,
         onManage: statusData.spectator ? null : () => providerModal.open(statusData.profiles),
         pick: async (key) => {
           try {

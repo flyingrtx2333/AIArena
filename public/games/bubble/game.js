@@ -542,6 +542,7 @@ $('picks').onclick = e => {
   if (!seat) return
   picker.open({
     title: '为 ' + seat + ' 位选择模型', models: status.models, profiles: status.profiles, current: choices[seat],
+    owner: !status.spectator,
     onManage: () => providers.open(status.profiles),
     pick: key => { choices[seat] = key; renderPicks() },
     pickAll: key => { for (const s of 'ABCD') choices[s] = key; renderPicks() },
