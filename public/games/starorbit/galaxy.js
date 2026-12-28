@@ -2,7 +2,7 @@ import { warship } from './shipyard.js'
 import { cosmos } from './cosmos.js'
 import { createSystem } from './system.js'
 import { createRoutes } from './routes.js'
-import * as T from './three.module.min.js'
+import * as T from '../../three.module.min.js'
 import { realmColors } from './realm-colors.js'
 export const colors = {}
 export const spectra = {

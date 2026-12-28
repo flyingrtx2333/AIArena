@@ -129,7 +129,7 @@
 | 决定 | 处理方式 |
 | --- | --- |
 | App 形态 | 按 [Apple 审核指南 4.2 和 4.7](https://developer.apple.com/app-store/review/guidelines/#minimum-functionality) 检查原生交互和软件分发形态。若未来从线上提供未打包的小游戏，先逐项落实目录及通用链接、年龄限制、内容治理、数据授权和原生能力边界 |
-| 内容和隐私 | 核对游戏、角色、模型标识、音视频、字体、[Three.js](../public/three.LICENSE) 与 [星球贴图](../public/planets/CREDITS.md) 的使用及署名。准备隐私政策、支持网址和用户反馈处理机制。开放用户发言或向第三方 AI 分享个人数据前落实 [1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) 和 [5.1](https://developer.apple.com/app-store/review/guidelines/#privacy) |
+| 内容和隐私 | 核对游戏、角色、模型标识、音视频、字体、[Three.js](../public/three.LICENSE) 与 [星球贴图](../public/games/starorbit/planets/CREDITS.md) 的使用及署名。准备隐私政策、支持网址和用户反馈处理机制。开放用户发言或向第三方 AI 分享个人数据前落实 [1.2](https://developer.apple.com/app-store/review/guidelines/#user-generated-content) 和 [5.1](https://developer.apple.com/app-store/review/guidelines/#privacy) |
 | 中国大陆发行 | 若计划在中国大陆上架，优先核对实际产品分类和所需材料。Apple 列明游戏审批号、适用的 ICP 备案及涉及受监管 AI 服务时的声明与备案要求。详见 [App Store Connect 地区要求](https://developer.apple.com/help/app-store-connect/reference/app-information/app-and-compliance-information)。材料是否齐备尚未核查 |
 | 版本发布 | 确认开发者团队、Bundle ID、签名、版本号和测试组。审核人员无登录即可进入完整示例，提供可复现路径。先部署向后兼容的 API，再分批发布 App。服务端按模块暂停异常入口，保留回放和离线试玩。二进制故障暂停分批发布并提交修复版 |
 

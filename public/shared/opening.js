@@ -1,9 +1,10 @@
 // Independent of Three.js. Read the initial status while the scene modules
 // are loading and overlap the first dependent GETs with scene construction.
-const game = location.pathname.split('/').pop()
+const path = location.pathname.replace(/^\/en\//, '/')
+const game = path === '/index.html' ? 'starorbit' : path.split('/')[2]
 const params = new URLSearchParams(location.search)
 const orbit = game === 'starorbit'
-const base = orbit ? '/api/' : '/api/games/' + game + '/'
+const base = '/api/games/' + game + '/'
 const requests = new Map()
 export const practiceSeed = Math.floor(100000 + Math.random() * 900000)
 const demo = params.get('demo')

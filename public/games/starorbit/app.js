@@ -1,21 +1,21 @@
-import { createModelPicker, describeModel, shortModelName } from './shared/providers-modal.js'
+import { createModelPicker, describeModel, shortModelName } from '../../shared/providers-modal.js'
 import { openingGet } from '/shared/opening.js'
-import { providerSync, cachedModels, cacheModels } from './shared/provider-sync.js'
-import { confirmAction, confirmRemoveProvider } from './shared/dialog.js'
+import { providerSync, cachedModels, cacheModels } from '../../shared/provider-sync.js'
+import { confirmAction, confirmRemoveProvider } from '../../shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame } from '/shared/game-loading.js'
-import { roster, speakerText } from './shared/model-names.js'
-import { portraitFor } from './shared/portraits.js'
-import { reasoningNote } from './shared/thinking.js'
-import { routingControls, limitButton, editLimits } from './shared/router-settings.js'
-import { localPath, english } from './shared/locale.js'
-import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from './shared/replay.js'
-import { bindSpeedMenu, liveRates, replayRates } from './shared/speed-menu.js'
+import { roster, speakerText } from '../../shared/model-names.js'
+import { portraitFor } from '../../shared/portraits.js'
+import { reasoningNote } from '../../shared/thinking.js'
+import { routingControls, limitButton, editLimits } from '../../shared/router-settings.js'
+import { localPath, english } from '../../shared/locale.js'
+import { bindScrub, readStatus, replayId, replayPaused, replayLink, viewing } from '../../shared/replay.js'
+import { bindSpeedMenu, liveRates, replayRates } from '../../shared/speed-menu.js'
 import { campaignAt, headline, countryTitle, finalOutcome, firstContacts } from './director.js'
 import { metrics, leaderboard, recap, seasons, settlement } from './reports.js'
-import { fillHistoryCosts } from './shared/history-costs.js'
+import { fillHistoryCosts } from '../../shared/history-costs.js'
 import { modelPlanets } from './system.js'
 import { createGalaxy, colors, spectra } from './galaxy.js'
-import { BRAND_SVGS, matchModelBrand, brandSvg } from './logos.js'
+import { BRAND_SVGS, matchModelBrand, brandSvg } from '../../logos.js'
 const $ = (id) => document.getElementById(id)
 const esc = (v) =>
   String(v ?? '').replace(
@@ -295,7 +295,7 @@ function renderFault() {
 }
 async function request(url, body) {
   const r = await (body ? fetch : openingGet)(
-    '/api/' + url,
+    url === 'providers' ? '/api/providers' : '/api/games/starorbit/' + url,
     body
       ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : { signal: AbortSignal.timeout(20000) },
@@ -325,7 +325,7 @@ function readDay(turn, priority) {
   if (pendingFrame?.turn === turn) return pendingFrame.task
   pendingFrame?.controller.abort()
   const controller = new AbortController()
-  const task = fetch('/api/frame?id=' + mid + '&turn=' + turn, {
+  const task = fetch('/api/games/starorbit/frame?id=' + mid + '&turn=' + turn, {
     priority, signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
   }).then(r => {
     if (!r.ok) throw Error('回放读取失败，请重试')
@@ -1698,7 +1698,7 @@ function stores(values, daily) {
 }
 function banner(c, label, title, end, surface, tint) {
   return `<div class="jurisdiction${surface ? '' : ' void'}" style="--c:${c ? color(c) : tint}">
-    ${surface ? `<i class="horizon" style="--map:url(/planets/${surface}.webp)"></i>` : ''}
+    ${surface ? `<i class="horizon" style="--map:url(/games/starorbit/planets/${surface}.webp)"></i>` : ''}
     ${c ? standard(c) : `<span class="unowned">${icon('atlas')}</span>`}
     <div class="authority"><small>${esc(label)}</small><b title="${esc(title)}">${esc(title)}</b></div>
     ${end}
@@ -1895,7 +1895,7 @@ function system(i) {
         .map(
           ([, , , texture, label], j) =>
             `<button data-act="bodyFocus" data-key="${j}" title="定位${esc(label)}">
-        <i class="${texture}" style="background-image:url(/planets/${texture}.webp)"></i>
+        <i class="${texture}" style="background-image:url(/games/starorbit/planets/${texture}.webp)"></i>
         <span>${esc(label)}</span>${icon('focus')}
       </button>`,
         )

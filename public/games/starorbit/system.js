@@ -1,6 +1,6 @@
 import { cosmos } from './cosmos.js'
 import { theatre } from './battle.js'
-import * as T from './three.module.min.js'
+import * as T from '../../three.module.min.js'
 import { planet, star, orbit, debris } from './orbits.js'
 import { warship, shipyard } from './shipyard.js'
 

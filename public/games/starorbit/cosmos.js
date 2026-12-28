@@ -1,4 +1,4 @@
-import * as T from './three.module.min.js'
+import * as T from '../../three.module.min.js'
 
 // A tileable turbulence field shared by the interstellar gas and the galactic
 // dust. Generate it once. Mipmaps keep the filaments stable at grazing angles.

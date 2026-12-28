@@ -111,7 +111,7 @@ class Hints(unittest.TestCase):
                 self.assertIn("/timeline?id=7&amp;turn=11", html)
                 self.assertNotIn("/timeline?", render(11))
             elif game == "starorbit":
-                self.assertIn('href="/api/timeline?id=7"', html)
+                self.assertIn('href="/api/games/starorbit/timeline?id=7"', html)
             else:
                 self.assertNotIn("/timeline?", html)
 
@@ -119,7 +119,7 @@ class Hints(unittest.TestCase):
         for game in pages.PUBLIC_GAMES:
             route = "/games/" + game
             html = pages.render("zh-CN", route, "", lambda *args, **kwargs: []).decode()
-            api = "/api" if game == "starorbit" else "/api" + route
+            api = "/api" + route
             self.assertEqual(html.count(f'href="{api}/status"'), 1, game)
             if game in ("junqi", "sanguo"):
                 path = "map" if game == "junqi" else "rules"

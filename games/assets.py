@@ -24,6 +24,17 @@ def gzip_code(data):
     return gzip.compress(data, compresslevel=5, mtime=0)
 
 
+# Existing tabs and previously cached HTML may still request the original paths.
+_ORBIT = frozenset("""app.js battle.js cosmos.js director.js galaxy.js orbits.js realm-colors.js
+reports.js routes.js shipyard.js system.js command.css skin.css thoughts.css system.css spiral.webp""".split())
+
+
+def static_name(name):
+    if name in _ORBIT or name.startswith("planets/"):
+        return "games/starorbit/" + name
+    return name
+
+
 def lifetime(path):
     """Opt in only static files after the server has checked access and resolved the path."""
     if path.is_relative_to(ROOT / "games/strike"):

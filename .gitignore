@@ -18,7 +18,6 @@
 !/games/starorbit/*/*.py
 !/public/
 !/public/*.js
-!/public/index.html
 !/public/hub.html
 !/public/hub.css
 !/public/hub.js
@@ -28,15 +27,7 @@
 !/public/highlights/
 !/public/highlights/*.webp
 !/public/highlights/catalog.json
-!/public/skin.css
-!/public/thoughts.css
 !/public/deep.png
-!/public/spiral.webp
-!/public/planets/
-!/public/planets/*.webp
-!/public/planets/CREDITS.md
-!/public/system.css
-!/public/command.css
 !/public/mark.svg
 !/public/logos/
 !/public/logos/*.svg

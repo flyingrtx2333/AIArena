@@ -6,7 +6,7 @@ const key = (game, m) => [game, m.id, m.created, m.seed, m.usage?.count, m.usage
 let pending = Promise.resolve()
 
 async function load(game, matches) {
-  const endpoint = game === 'starorbit' ? '/api/calls' : '/api/games/' + game + '/calls'
+  const endpoint = '/api/games/' + game + '/calls'
   const result = new Map()
   const needed = []
   for (const m of matches) {

@@ -1,4 +1,4 @@
-import * as T from './three.module.min.js'
+import * as T from '../../three.module.min.js'
 import { warship, shipyard } from './shipyard.js'
 
 const V = (...p) => new T.Vector3(...p)

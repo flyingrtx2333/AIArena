@@ -12,7 +12,7 @@ const pending = new Map()
 
 function matches(game) {
   if (!pending.has(game)) {
-    const path = game === 'starorbit' ? '/api/status' : '/api/games/' + game + '/status'
+    const path = '/api/games/' + game + '/status'
     const request = fetch(path, { credentials: 'omit' }).then(async response => {
       if (!response.ok) throw Error('Status unavailable')
       return (await response.json()).matches

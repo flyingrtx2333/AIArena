@@ -1,4 +1,4 @@
-import { estimate, charge, costLabel, costNote, usdCny, reviewed } from './shared/pricing.js'
+import { estimate, charge, costLabel, costNote, usdCny, reviewed } from '../../shared/pricing.js'
 import { territoryTarget, finalOutcome } from './director.js'
 
 function diagnostic(r, info) {

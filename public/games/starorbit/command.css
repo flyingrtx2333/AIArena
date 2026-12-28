@@ -280,7 +280,7 @@
   background:
     linear-gradient(90deg, #06121cf5, #06132074 43%, transparent 70%),
     linear-gradient(0deg, #010918a8, transparent 47%),
-    url('/planets/engagement.webp') center/cover;
+    url('/games/starorbit/planets/engagement.webp') center/cover;
 }
 .spotlight:hover {
   border-color: #ffcf92aa;
@@ -415,7 +415,7 @@
   border-bottom: 1px solid #bed9df28;
   background:
     linear-gradient(90deg, #06132155, #09161c52),
-    url('/planets/sky.webp') center 42% / cover;
+    url('/games/starorbit/planets/sky.webp') center 42% / cover;
 }
 .jurisdiction:before {
   content: '';

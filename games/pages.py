@@ -23,16 +23,16 @@ PAGES = {
     "/history": "shared/history.html",
     "/watch": "shared/watch.html",
     "/rooms": "shared/rooms.html",
-    **({"/games/starorbit": "index.html"} if "starorbit" in GAMES else {}),
 }
 PAGES.update(
     {
         g["route"]: f"games/{key}/index.html"
         for key, g in GAMES.items()
-        if key != "starorbit"
     }
 )
 ALIASES = {"/" + name: route for route, name in PAGES.items()}
+if "starorbit" in GAMES:
+    ALIASES["/index.html"] = "/games/starorbit"
 LANGUAGES = {"zh-CN": "", "en": "/en"}
 ROBOTS = f"User-agent: *\nDisallow: /api/\nSitemap: {ORIGIN}/sitemap.xml\n".encode()
 # Only these already published screenshots may be served outside public/.
@@ -571,7 +571,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         # Preload the page's own authenticated fetch. No account data in HTML.
         # Mafia and Tycoon go straight to their table in room mode.
         game = route[7:]
-        api = "/api" if game == "starorbit" else "/api" + route
+        api = "/api" + route
         endpoints = ["status"]
         if REGISTRY[game].info in ("rules", "map"):
             endpoints.append(REGISTRY[game].info)

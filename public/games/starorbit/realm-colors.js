@@ -1,4 +1,4 @@
-import { Color, SRGBColorSpace } from './three.module.min.js'
+import { Color, SRGBColorSpace } from '../../three.module.min.js'
 
 const defaults = { A: '#55e4ff', B: '#ffab62', C: '#63edbd', D: '#ce9aff' }
 const palette = [

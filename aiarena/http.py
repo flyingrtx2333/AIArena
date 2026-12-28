@@ -616,7 +616,7 @@ class HTTP(BaseHTTPRequestHandler):
             and page[1] in self.server.bundles.current.templates
         ):
             root = PUBLIC.resolve()
-            path = (root / name).resolve()
+            path = (root / assets.static_name(name)).resolve()
             if (
                 not path.is_relative_to(root)
                 or not path.is_file()

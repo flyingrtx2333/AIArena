@@ -1,9 +1,9 @@
-import * as T from './three.module.min.js'
+import * as T from '../../three.module.min.js'
 
 const maps = new Map()
 function map(name) {
   if (!maps.has(name)) {
-    const t = new T.TextureLoader().load('/planets/' + name + '.webp')
+    const t = new T.TextureLoader().load('/games/starorbit/planets/' + name + '.webp')
     t.wrapS = T.RepeatWrapping
     t.anisotropy = 8
     maps.set(name, t)
@@ -20,7 +20,7 @@ function closeup(root, uniforms, name) {
     const restore = []
     function upgrade(slot, source) {
       const preview = slot.value
-      const texture = new T.TextureLoader().load('/planets/hd_' + source + '.webp', (hd) => {
+      const texture = new T.TextureLoader().load('/games/starorbit/planets/hd_' + source + '.webp', (hd) => {
         if (active) slot.value = hd
       })
       texture.wrapS = T.RepeatWrapping

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { test } = require('node:test')
-const moduleText = readFileSync(join(__dirname, '../public/director.js')).toString('base64')
+const moduleText = readFileSync(join(__dirname, '../public/games/starorbit/director.js')).toString('base64')
 const director = import('data:text/javascript;base64,' + moduleText)
 test('new games take the engine contact log including fleet discoveries without a land claim', async () => {
   const { firstContacts } = await director
@@ -80,7 +80,7 @@ test('only the final frame announces the recorded result, including draws and bo
 })
 
 test('replay colours distinguish neighbours without changing the archive or following roster order', async () => {
-  const { realmColors } = await import('../public/realm-colors.js')
+  const { realmColors } = await import('../public/games/starorbit/realm-colors.js')
   const s = { ruleset: 19, allies: [], nations: {
     A: { color: '#92bafb' }, B: { color: '#ff993e' },
     C: { color: '#d8e6f4' }, D: { color: '#558cff' },

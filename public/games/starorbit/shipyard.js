@@ -1,4 +1,4 @@
-import * as T from './three.module.min.js'
+import * as T from '../../three.module.min.js'
 
 // A hull is baked into one lit batch and one emissive batch. Instances of the
 // same class share the geometry, including the light strips and engine bells.
