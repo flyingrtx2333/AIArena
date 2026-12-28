@@ -7,7 +7,8 @@ from html import escape, unescape
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from games import CATALOG, assets, gallery, history
+from aiarena.registry import CATALOG, PUBLIC_GAMES, REGISTRY
+from games import assets, gallery, history
 from games.replay_cache import PUBLIC_MATCH
 
 ROOT = Path(__file__).resolve().parents[1] / "public"
@@ -17,13 +18,12 @@ EN = json.loads(EN_BYTES)
 EN_URL = "/shared/en.json?v=" + hashlib.sha256(EN_BYTES).hexdigest()[:16]
 GAMES = {g["id"]: g for g in CATALOG if g["route"] and g["status"] == "live"}
 FEATURED_GAMES = ("tetris", "tank", "mafia", "junqi")
-PUBLIC_GAMES = tuple(key for key in GAMES if key != "strike")
 PAGES = {
     "/": "hub.html",
     "/history": "shared/history.html",
     "/watch": "shared/watch.html",
     "/rooms": "shared/rooms.html",
-    "/games/starorbit": "index.html",
+    **({"/games/starorbit": "index.html"} if "starorbit" in GAMES else {}),
 }
 PAGES.update(
     {
@@ -343,6 +343,8 @@ def _lobby_games(template, lang):
     cards = []
     catalog = {g["id"]: g for g in CATALOG}
     for key in dict.fromkeys((*FEATURED_GAMES, *PUBLIC_GAMES, *catalog)):
+        if key not in catalog:
+            continue
         game = catalog[key]
         title = label(game["title"])
         if key in FEATURED_GAMES:
@@ -490,11 +492,11 @@ def _replay_reads(game, match, params, spectator):
     mid, last, turn = match["id"], match["turns"], int(turns[0])
     if turn > last:
         return []
-    rail = "&amp;rail=1" if turn and spectator and game in ("tetris", "tank") else ""
+    rail = "&amp;rail=1" if turn and spectator and REGISTRY[game].rail else ""
     paths = [f"frame?id={mid}&amp;turn={turn}{rail}"]
-    if game == "starorbit":
+    if REGISTRY[game].timeline == "match":
         paths.append(f"timeline?id={mid}")
-    elif game == "mafia" and turn != last:
+    elif REGISTRY[game].timeline == "turn" and turn != last:
         paths.append(f"timeline?id={mid}&amp;turn={last}")
     return paths
 
@@ -571,10 +573,8 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         game = route[7:]
         api = "/api" if game == "starorbit" else "/api" + route
         endpoints = ["status"]
-        if game == "junqi":
-            endpoints.append("map")
-        elif game in ("sanguo", "mystery"):
-            endpoints.append("rules")
+        if REGISTRY[game].info in ("rules", "map"):
+            endpoints.append(REGISTRY[game].info)
         if match and not save_data:
             endpoints.extend(_replay_reads(game, match, params, spectator))
         hints += "".join(f'<link rel="preload" as="fetch" crossorigin href="{api}/{path}">' for path in endpoints)

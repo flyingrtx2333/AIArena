@@ -8,33 +8,13 @@ from functools import lru_cache
 import games
 from aiarena.models import connections
 from aiarena.models.catalog import MODELS
+from aiarena.models.usage import UsageStore
+from aiarena.registry import PUBLIC_GAMES, REGISTRY, schema
 from games import history_store, rooms, router_pricing, usage_audit
 from games import live as spectator_live
 from games import pages as arena_pages
-from games.bubble import runner as bubble_runner
-from games.junqi import runner as junqi_runner
 from games.lobby import GuestSummaries, PublicArchive
-from games.mafia import runner as mafia_runner
 from games.model_value import ValueBoard
-from games.mystery import runner as mystery_runner
-from games.sanguo import runner as sanguo_runner
-from games.starorbit import runner as orbit_runner
-from games.tank import runner as tank_runner
-from games.tetris import runner as tetris_runner
-from games.tiandao import runner as tiandao_runner
-from games.tycoon import runner as tycoon_runner
-
-FACTORIES = {
-    "tetris": tetris_runner.create_manager,
-    "tank": tank_runner.create_manager,
-    "mafia": mafia_runner.create_manager,
-    "mystery": mystery_runner.create_manager,
-    "bubble": bubble_runner.create_manager,
-    "tycoon": tycoon_runner.create_manager,
-    "junqi": junqi_runner.create_manager,
-    "tiandao": tiandao_runner.create_manager,
-    "sanguo": sanguo_runner.create_manager,
-}
 
 
 def usage_rows(db, params, *, orbit=False, owner=False):
@@ -80,7 +60,7 @@ def viewer_status(data, role):
 
 def public_calls(db, game, mid, after):
     """Read metering only. Never load or render private dialogue for spectators."""
-    if game == "starorbit":
+    if schema(game).json_result:
         fields = "seq,match_id,turn,seat,phase,model,input,output,seconds,stamp,cached,reasoning_tokens"
         order = "DESC"
     else:
@@ -144,15 +124,15 @@ class Application:
 
     def _initialize(self, resources):
         # Release already-open stores even if a later game fails to initialize.
-        self.orbit = orbit_runner.create_manager()
-        resources.callback(self.orbit.close)
-        self.arenas = {}
-        for name, create in FACTORIES.items():
-            manager = create()
+        self.sources = {}
+        for name in PUBLIC_GAMES:
+            manager = REGISTRY[name].create()
             resources.callback(manager.close)
-            self.arenas[name] = manager
-        self.controls = {f"/api/games/{name}/control": game for name, game in self.arenas.items()}
-        self.sources = {"starorbit": self.orbit, **self.arenas}
+            self.sources[name] = manager
+        self.controls = {f"/api/games/{name}/control": game for name, game in self.sources.items()}
+        self.usage = UsageStore(self.sources)
+        resources.callback(self.usage.close)
+        self.model_lock = threading.Lock()
         self.public_archives = {}
         for game, source in self.sources.items():
             history_store.track_finishes(game, source.db)
@@ -188,8 +168,8 @@ class Application:
             for key in ("input", "output", "cached", "reasoning")
         }
         usage_audit.record_extra(
-            self.orbit.db,
-            self.orbit.lock,
+            self.usage.db,
+            self.usage.lock,
             game,
             model,
             counts,
@@ -201,10 +181,10 @@ class Application:
     def guest_status(self, game, can_login):
         """The stream and initial GET use the same projection without a user or room."""
         reader = self.public_archives[game]
-        raw = self.orbit.status_payload(reader) if game == "starorbit" else reader.status(self.arenas[game])
+        raw = reader.status(self.sources[game])
         data = viewer_status(raw, "spectator")
         data["cloudReplay"] = False
-        if game in ("junqi", "mafia"):
+        if REGISTRY[game].room_history:
             data["matches"] = sorted(data["matches"], key=lambda m: m["created"], reverse=True)
         if game in rooms.GAMES:
             data.update(canCreateRooms=False, joinedRoom=None)
@@ -225,7 +205,7 @@ class Application:
         return self.spectator_feed(game, can_login).current(active=active)[0]
 
     def call_data(self, game, params, role):
-        orbit = game == "starorbit"
+        orbit = schema(game).json_result
         reader = self.public_archives[game]
         if params.get("usage") == ["1"]:
             with reader.snapshot():
@@ -278,27 +258,14 @@ class Application:
         ):
             board = cached[2]
         else:
-            board = games.global_leaderboard(
-                archives["starorbit"],
-                archives["tetris"],
-                archives["tank"],
-                MODELS,
-                mafia_matches=archives["mafia"],
-                bubble_matches=archives["bubble"],
-                tycoon_matches=archives["tycoon"],
-                junqi_matches=archives["junqi"],
-                tiandao_matches=archives["tiandao"],
-                sanguo_matches=archives["sanguo"],
-                mystery_matches=archives["mystery"],
-                tokens_by_game=tokens,
-            )
+            board = games.leaderboard(archives, MODELS, tokens)
             self._leaders = (snapshots, MODELS.copy(), board)
         timings = {"locks": waiting, "db": loaded - start - waiting, "board": time.monotonic() - loaded}
         return archives, live, board, timings
 
     def active_cast(self, game):
         """Best-effort hint for a public game. Never wait for the engine or query rooms."""
-        manager = self.arenas[game]
+        manager = self.sources[game]
         if not manager.lock.acquire(blocking=False):
             return ()
         try:

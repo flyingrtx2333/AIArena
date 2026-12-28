@@ -439,3 +439,7 @@ class JunqiManager(ArcadeManager):
 
 def create_manager():
     return JunqiManager()
+
+
+def public_rules():
+    return engine.MAP

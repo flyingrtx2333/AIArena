@@ -68,7 +68,9 @@ def _has_table(db, table):
 
 def batch(sources, cursor=""):
     """Read one bounded keyset page. Each source is locked only during its own query."""
-    names = [*sources, "extra"]
+    names = list(sources)
+    if "extra" not in sources and "starorbit" in sources:
+        names.append("extra")
     index, before = 0, None
     if cursor:
         name, sep, value = cursor.partition(":")
@@ -81,7 +83,7 @@ def batch(sources, cursor=""):
     rows = []
     for name in names[index:]:
         extra = name == "extra"
-        db, lock = sources["starorbit" if extra else name]
+        db, lock = sources[name if name in sources else "starorbit"]
         bound = " WHERE seq <= ?1"
         args = [before if before is not None else 2**63 - 1]
         before = None

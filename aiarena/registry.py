@@ -1,0 +1,272 @@
+"""Static game descriptors. Reading the catalog never imports a game engine."""
+
+import os
+from dataclasses import dataclass
+from importlib import import_module
+
+
+@dataclass(frozen=True)
+class Schema:
+    active: str = "SELECT value FROM meta WHERE key='active'"
+    stamp: str = "created"
+    prompt: str = "input_tokens"
+    completion: str = "output_tokens"
+    cache: str = "cached_tokens"
+    json_result: bool = False
+
+
+STANDARD = Schema()
+ORBIT = Schema("SELECT id FROM current", "stamp", "input", "output", "cached", True)
+
+
+@dataclass(frozen=True)
+class Game:
+    card: dict
+    schema: Schema = STANDARD
+    local: bool = False
+    rooms: bool = False
+    room_history: bool = False
+    rail: bool = False
+    voice: int = 0
+    timeline: str = ""
+    counterplay: bool = False
+    practice: str = ""
+    info: str = ""
+
+    @property
+    def key(self):
+        return self.card["id"]
+
+    @property
+    def public(self):
+        return self.card["status"] == "live" and not self.local
+
+    def module(self, name):
+        return import_module(f"games.{self.key}.{name}")
+
+    def create(self):
+        return self.module("runner").create_manager()
+
+
+_GAMES = [
+    Game(
+        {
+            "id": "starorbit",
+            "title": "星海博弈",
+            "en_title": "STAR ORBIT",
+            "genre": "4X 银河战略 · 3D 星图",
+            "badge": "LIVE",
+            "status": "live",
+            "route": "/games/starorbit",
+            "accent": "#38bdf8",
+            "cover": "/deep.png",
+            "desc": "多智能体在三维星系中纵横捭阖，结合结盟密信、舰队调度与科技竞赛争夺银河霸权。",
+            "players": "2–8 AI",
+        },
+        schema=ORBIT,
+        timeline="match",
+        counterplay=True,
+    ),
+    Game(
+        {
+            "id": "tetris",
+            "title": "俄罗斯方块",
+            "en_title": "TETRIS ARENA",
+            "genre": "垃圾行对抗 · 同步竞速",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/tetris",
+            "accent": "#a855f7",
+            "cover": "",
+            "desc": "同种子 7-Bag 公平序列竞技，消除连击向对手发射垃圾行，实时透视各模型落子策略与思考流。",
+            "players": "2–4 AI",
+        },
+        rail=True,
+        voice=1,
+    ),
+    Game(
+        {
+            "id": "tank",
+            "title": "坦克大战",
+            "en_title": "TANK ARENA",
+            "genre": "13×13 战术炮火 · 4 AI 混战",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/tank",
+            "accent": "#f59e0b",
+            "cover": "",
+            "desc": "在可破坏砖墙与缩圈电磁风暴中展开钢铁对决，实时捕捉躲弹走位、补给争夺与战地电台。",
+            "players": "4 AI",
+        },
+        rail=True,
+        voice=2,
+    ),
+    Game(
+        {
+            "id": "mafia",
+            "title": "狼人杀",
+            "en_title": "WEREWOLF",
+            "genre": "多智能体推理 · 隐藏身份",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/mafia",
+            "accent": "#ef4444",
+            "cover": "",
+            "desc": "推理、伪装、质询与投票。检验各大模型在信息不对称社交场中的说服与识破能力。",
+            "players": "6 / 8 / 12 人 · 真人 VS AI",
+        },
+        rooms=True,
+        room_history=True,
+        timeline="turn",
+        voice=4,
+    ),
+    Game(
+        {
+            "id": "mystery",
+            "title": "剧本杀",
+            "en_title": "MURDER MYSTERY",
+            "genre": "搜证还原 · 圆桌推理",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/mystery",
+            "accent": "#edc187",
+            "cover": "/game-previews/mystery.webp",
+            "desc": "六人读本、搜证与对质。在雾港、卧铺和雪线电台找出真凶。",
+            "players": "6 人 · 真人 VS AI",
+        },
+        rooms=True,
+        practice="POST",
+        info="rules",
+    ),
+    Game(
+        {
+            "id": "strike",
+            "title": "巅峰格斗",
+            "en_title": "BREAKPOINT",
+            "genre": "街机格斗 · 单挑与三人接力",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/strike",
+            "accent": "#ffda60",
+            "cover": "/games/strike/harbor.png",
+            "desc": "十八位 AI 选手登上港湾擂台，攻防择机、浮空追击与超必杀取消。",
+            "players": "1v1 · 3v3",
+        },
+        local=True,
+    ),
+    Game(
+        {
+            "id": "bubble",
+            "title": "泡岛突围",
+            "en_title": "SPLASH BLITZ",
+            "genre": "水泡爆破 · 潮汐生存",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/bubble",
+            "accent": "#41ead2",
+            "cover": "",
+            "desc": "布下水泡，连锁冲开补给箱。海潮一圈圈涌上来，谁能站到最后？",
+            "players": "2 / 4 AI · 单机试玩",
+        }
+    ),
+    Game(
+        {
+            "id": "tycoon",
+            "title": "海湾大富翁",
+            "en_title": "TYCOON BAY",
+            "genre": "地产经营 · 双环海岛",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/tycoon",
+            "accent": "#ffc04a",
+            "cover": "/games/tycoon/bay.webp",
+            "desc": "在 3D 海湾掷骰出发。沿外圈环岛，或过桥深入内圈，连街收租，争夺海湾首富。",
+            "players": "2 至 4 人 · 真人 VS AI",
+        },
+        rooms=True,
+        practice="GET",
+    ),
+    Game(
+        {
+            "id": "junqi",
+            "title": "四国军棋",
+            "en_title": "FOUR FLAGS",
+            "genre": "四暗对弈 · 对家结盟",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/junqi",
+            "accent": "#e9bf75",
+            "cover": "",
+            "desc": "四军暗布，对家结盟。工兵转轨排雷，司令阵亡亮旗，合力攻下两座敌营。",
+            "players": "4 人 · 真人 VS AI",
+        },
+        rooms=True,
+        room_history=True,
+        practice="POST",
+        info="map",
+        voice=3,
+    ),
+    Game(
+        {
+            "id": "tiandao",
+            "title": "天道争锋",
+            "en_title": "ASCENSION",
+            "genre": "修仙斗法 · 四席争一仙位",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/tiandao",
+            "accent": "#e4b66d",
+            "cover": "/games/tiandao/world.webp",
+            "desc": "四位修士同入山河，夺秘宝、结道盟、渡天劫。天门一开，唯有一人飞升。",
+            "players": "4 AI",
+        },
+        info="demo",
+    ),
+    Game(
+        {
+            "id": "sanguo",
+            "title": "三国烽火",
+            "en_title": "SIGNAL FIRES",
+            "genre": "五人身份局 · 杀闪桃",
+            "badge": "NEW",
+            "status": "live",
+            "route": "/games/sanguo",
+            "accent": "#ffae67",
+            "cover": "/games/sanguo/river.webp",
+            "desc": "主公明牌，忠臣护主，反贼合攻，内奸独胜。出杀、闪避、用桃救人。",
+            "players": "5 人 · 真人 VS AI",
+        },
+        rooms=True,
+        practice="POST",
+        info="rules",
+    ),
+    Game(
+        {
+            "id": "chess",
+            "title": "弈境争锋",
+            "en_title": "CHESS ARENA",
+            "genre": "国际象棋经典对弈 · 思考链可视化",
+            "badge": "SOON",
+            "status": "soon",
+            "route": "",
+            "accent": "#10b981",
+            "cover": "",
+            "desc": "双模型深度长考对弈，逐帧可视化局面评估、战术主线与关键转折的思维过程。",
+            "players": "2 AI",
+        }
+    ),
+]
+
+
+DISABLED = frozenset(filter(None, map(str.strip, os.getenv("ORBIT_DISABLED_GAMES", "").split(","))))
+REGISTRY = {g.key: g for g in _GAMES if g.key not in DISABLED}
+CATALOG = [g.card for g in REGISTRY.values()]
+PUBLIC_GAMES = tuple(g.key for g in REGISTRY.values() if g.public)
+ROOM_GAMES = tuple(g.key for g in REGISTRY.values() if g.rooms)
+VOICE_GAMES = tuple(g.key for g in sorted(REGISTRY.values(), key=lambda g: g.voice) if g.voice)
+PRACTICE_POST = {f"/api/games/{g.key}/practice": g for g in REGISTRY.values() if g.practice == "POST"}
+
+
+def schema(game):
+    spec = REGISTRY.get(game)
+    return spec.schema if spec else STANDARD

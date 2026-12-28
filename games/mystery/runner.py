@@ -53,3 +53,7 @@ class MysteryManager(ArcadeManager):
 
 def create_manager():
     return MysteryManager(database_path("mystery"))
+
+
+def public_rules():
+    return scripts.catalog()

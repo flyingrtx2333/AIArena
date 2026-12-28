@@ -2,6 +2,7 @@
 
 import json
 
+from aiarena.registry import schema
 from games import gallery
 from games.model_names import model_id
 
@@ -34,9 +35,7 @@ def track_finishes(game, db):
 
 def headers(game, db):
     """One statement per changed game. Never read calls' text or game frames."""
-    orbit = game == "starorbit"
-    active_sql = "SELECT id FROM current" if orbit else "SELECT value FROM meta WHERE key='active'"
-    stamp = "stamp" if orbit else "created"
+    active_sql, stamp = schema(game).active, schema(game).stamp
     rows = db.execute(f"""
         SELECT m.id, m.created, m.latest, json_extract(m.config, '$.models'),
                m.id = ({active_sql}), m.result NOT IN ('', 'null'), f.ended,

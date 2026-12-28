@@ -46,3 +46,7 @@ class SanguoManager(ArcadeManager):
 
 def create_manager():
     return SanguoManager()
+
+
+def public_rules():
+    return dict(skills=engine.SKILLS, cards=engine.CARDS, goals=engine.GOALS, rounds=engine.ROUNDS)

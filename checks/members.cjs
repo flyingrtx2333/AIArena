@@ -262,12 +262,18 @@ async function test() {
     const summary = await (await p.request.get(base + '/api/hub/summary')).json()
     assert.ok(summary.canCreateRooms && summary.spectator && summary.account.member)
     assert.deepEqual(summary.models, {})
+    for (const path of ['status', 'frame?id=1&turn=0', 'timeline?id=1', 'calls?id=1', 'counterplay?id=1']) {
+      const responses = await Promise.all(['/api/', '/api/games/starorbit/'].map(prefix => p.request.get(base + prefix + path)))
+      assert.equal(responses[0].status(), responses[1].status())
+      assert.deepEqual(await responses[0].json(), await responses[1].json())
+    }
     for (const url of [
       '/api/member/smtp',
       '/api/member/users',
       '/api/member/owner-profile',
       '/api/providers',
       '/api/control',
+      '/api/games/starorbit/control',
       '/api/games/mafia/control',
       '/api/account',
     ])

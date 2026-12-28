@@ -17,6 +17,7 @@ from aiarena.application import viewer_status
 from aiarena.models import catalog, connections
 from aiarena.models.catalog import MODELS
 from aiarena.paths import ROOT
+from aiarena.registry import DISABLED, PRACTICE_POST, REGISTRY, ROOM_GAMES
 from games import (
     assets,
     film_admin,
@@ -30,14 +31,12 @@ from games import (
 )
 from games import live as spectator_live
 from games import pages as arena_pages
-from games.junqi import practice as junqi_practice
-from games.mystery import practice as mystery_practice
-from games.mystery import runner as mystery_runner
-from games.sanguo import practice as sanguo_practice
-from games.sanguo import runner as sanguo_runner
-from games.strike import coach as strike_coach
-from games.tiandao.ai import exhibition as tiandao_exhibition
-from games.tycoon.ai import practice as tycoon_practice
+
+LEGACY = {
+    f"api/{op}": f"api/games/starorbit/{op}"
+    for op in ("status", "frame", "calls", "timeline", "counterplay", "control")
+}
+RANKED = [{"id": game.key, "title": game.card["title"]} for game in REGISTRY.values() if game.public]
 
 PUBLIC = ROOT / "public"
 
@@ -69,6 +68,7 @@ class GuestLobby:
         data = dict(
             self.shared,
             catalog=games.CATALOG,
+            ranked=RANKED,
             leaderboard=self.board,
             recent=self.recent,
             joinedRooms={},
@@ -377,6 +377,9 @@ class HTTP(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        game_path = raw_path.removeprefix("/en")
+        if game_path.startswith("/games/") and game_path.split("/")[2] in DISABLED:
+            return self.send({}, 404)
         page = arena_pages.page_for(raw_path)
         if page and (page[1] == "/watch" or page[1].startswith("/watch/")):
             films = gallery.lobby_films()
@@ -405,7 +408,7 @@ class HTTP(BaseHTTPRequestHandler):
         if name == "api/hub/usage":
             if role != "owner":
                 return self.send({"error": "仅限站主"}, 403)
-            sources = {game: (source.db, source.lock) for game, source in self.app.sources.items()}
+            sources = self.app.usage.sources
             params = parse_qs(url.query)
             cursor = params.get("cursor", [""])[0]
             snapshot = params.get("snapshot") == ["1"]
@@ -435,7 +438,7 @@ class HTTP(BaseHTTPRequestHandler):
             return self.send(self.app.value_board.read(), compress=True, edge_ttl=30)
         if name == "api/hub/leaderboard":
             _, _, board, timings = self.app.lobby_summary()
-            return self.send({"leaderboard": board}, timing=timings, compress=True)
+            return self.send({"leaderboard": board, "ranked": RANKED}, timing=timings, compress=True)
         if name == "api/hub/overview":
             if role != "owner":
                 return self.send({}, 403)
@@ -491,11 +494,14 @@ class HTTP(BaseHTTPRequestHandler):
                 )
             # Personal games are visible here, never in the public leaderboard.
             actor = "owner" if role == "owner" else member["id"] if member else None
-            for game in ("junqi", "mafia"):
+            for game in ROOM_GAMES:
+                if not REGISTRY[game].room_history:
+                    continue
                 archives[game] = archives[game] + self.app.private_rooms.room_history(game, self, actor)
             return self.send(
                 {
                     "catalog": games.CATALOG,
+                    "ranked": RANKED,
                     "recent": gallery.recent_matches(archives),
                     **shared,
                     "joinedRooms": {} if can_host else self.app.private_rooms.joined_rooms(self),
@@ -509,130 +515,97 @@ class HTTP(BaseHTTPRequestHandler):
                 timing=timings | {"viewer": time.monotonic() - started},
                 compress=True,
             )
-        if name == "api/games/tiandao/demo":
-            try:
-                seed = int(parse_qs(url.query)["seed"][0])
-                return self.send(tiandao_exhibition(seed), compress=True)
-            except (ValueError, KeyError):
-                return self.send({"error": "无效的演示种子"}, 400)
-        if name == "api/games/mystery/rules":
-            return self.send(mystery_runner.scripts.catalog(), compress=True, snapshot=True, edge_ttl=60)
-        if name == "api/games/sanguo/rules":
-            rules = sanguo_runner.engine
-            return self.send(
-                {
-                    "skills": rules.SKILLS,
-                    "cards": rules.CARDS,
-                    "goals": rules.GOALS,
-                    "rounds": rules.ROUNDS,
-                },
-                compress=True,
-                snapshot=True,
-                edge_ttl=60,
-            )
-        if name == "api/games/junqi/map":
-            return self.send(junqi_practice.engine.MAP, compress=True, snapshot=True, edge_ttl=60)
-        if name == "api/games/tycoon/practice":
-            try:
-                params = parse_qs(url.query)
+        parts = LEGACY.get(name, name).split("/")
+        if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in self.app.sources:
+            game, action = parts[2:]
+            spec = REGISTRY[game]
+            mgr = self.app.sources[game]
+            if action == "counterplay" and spec.counterplay:
+                try:
+                    params = parse_qs(url.query)
+                    mid, day, index, dest = (int(params[k][0]) for k in ("id", "turn", "order", "dest"))
+                    return self.send(
+                        mgr.variants(
+                            mid, day, params["seat"][0], index, dest, params.get("tactic", [""])[0]
+                        )
+                    )
+                except (ValueError, KeyError) as e:
+                    return self.send({"error": str(e)}, 400)
+            if action == "demo" and spec.info == action:
+                try:
+                    seed = int(parse_qs(url.query)["seed"][0])
+                    return self.send(spec.module("ai").exhibition(seed), compress=True)
+                except (ValueError, KeyError):
+                    return self.send({"error": "无效的演示种子"}, 400)
+            if action in ("rules", "map") and spec.info == action:
                 return self.send(
-                    tycoon_practice(
-                        int(params["seed"][0]),
-                        params.get("moves", [""])[0],
-                        classic=params.get("map") == ["classic"],
-                    ),
-                    compress=True,
+                    spec.module("runner").public_rules(), compress=True, snapshot=True, edge_ttl=60
                 )
-            except (ValueError, KeyError):
-                return self.send({"error": "无效的试玩种子或记录"}, 400)
-        parts = name.split("/")
-        if len(parts) == 4 and parts[:2] == ["api", "games"] and parts[2] in self.app.arenas:
-            mgr = self.app.arenas[parts[2]]
-            if parts[3] == "status":
+            if action == "practice" and spec.practice == "GET":
+                try:
+                    params = parse_qs(url.query)
+                    return self.send(
+                        spec.module("ai").practice(
+                            int(params["seed"][0]),
+                            params.get("moves", [""])[0],
+                            classic=params.get("map") == ["classic"],
+                        ),
+                        compress=True,
+                    )
+                except (ValueError, KeyError):
+                    return self.send({"error": "无效的试玩种子或记录"}, 400)
+            if action == "status":
                 if self.anonymous(role):
                     data = self.app.anonymous_status(
-                        parts[2], parts[2] == "junqi" and access.audience(self) == "login"
+                        game, game == "junqi" and access.audience(self) == "login"
                     )
                     return self.send(data, compress=True, snapshot=True)
                 raw = (
-                    mgr.status_payload()
-                    if role == "owner"
-                    else self.app.public_archives[parts[2]].status(mgr)
+                    mgr.status_payload() if role == "owner" else self.app.public_archives[game].status(mgr)
                 )
                 data = viewer_status(raw, role)
-                if parts[2] in ("junqi", "mafia"):
+                if spec.room_history:
                     data["matches"] = sorted(
-                        data["matches"] + self.room_records(parts[2], role),
+                        data["matches"] + self.room_records(game, role),
                         key=lambda m: m["created"],
                         reverse=True,
                     )
-                if data["spectator"] and parts[2] in rooms.GAMES:
+                if data["spectator"] and game in rooms.GAMES:
                     member = self.server.players.profile(access, self)
-                    if parts[2] == "junqi":
+                    if game == "junqi":
                         data["can_login"] = not member and access.audience(self) == "login"
                     data["canCreateRooms"] = bool(member)
-                    data["joinedRoom"] = None if member else self.app.private_rooms.joined(self, parts[2])
+                    data["joinedRoom"] = None if member else self.app.private_rooms.joined(self, game)
                 return self.send(data)
-            if parts[3] in ("frame", "frames") or (parts[2] == "mafia" and parts[3] == "timeline"):
+            if action in ("frame", "frames") or (spec.timeline and action == "timeline"):
                 try:
                     params = parse_qs(url.query)
-                    mid, turn = int(params["id"][0]), int(params["turn"][0])
-                    if parts[3] == "timeline":
+                    mid = int(params["id"][0])
+                    if action == "timeline" and spec.timeline == "match":
+                        return self.replay_part(mgr, mid, None, timeline=True)
+                    turn = int(params["turn"][0])
+                    if action == "timeline":
                         if mid <= 0:
                             return self.send({}, 404)
                         return self.replay_part(mgr, mid, turn, timeline=True)
-                    rail = parts[2] in ("tank", "tetris") and params.get("rail") == ["1"]
-                    if parts[3] == "frames":
+                    rail = spec.rail and params.get("rail") == ["1"]
+                    if action == "frames":
                         return self.replay_part(mgr, mid, turn, rail=rail, count=int(params["count"][0]))
-                    if parts[2] in ("junqi", "mafia") and mid < 0:
+                    if spec.room_history and mid < 0:
                         return self.send(
-                            self.room_records(
-                                parts[2], role, mid, turn, review=params.get("review") == ["1"]
-                            ),
+                            self.room_records(game, role, mid, turn, review=params.get("review") == ["1"]),
                             compress=True,
                         )
                     return self.replay_part(mgr, mid, turn, rail=rail)
                 except (ValueError, KeyError, OverflowError):
                     return self.send({}, 404)
-            if parts[3] != "calls":
+            if action != "calls":
                 return self.send({}, 404)
             try:
                 params = parse_qs(url.query)
-                data = self.app.call_data(parts[2], params, role)
+                data = self.app.call_data(game, params, role)
                 return self.send(data, compress=True)
             except (ValueError, KeyError):
-                return self.send({}, 400)
-        if name == "api/status":
-            if self.anonymous(role):
-                return self.send(
-                    self.app.anonymous_status("starorbit", False), compress=True, snapshot=True
-                )
-            reader = None if role == "owner" else self.app.public_archives["starorbit"]
-            return self.send(viewer_status(self.app.orbit.status_payload(reader), role))
-        if name == "api/counterplay":
-            try:
-                params = parse_qs(url.query)
-                mid, day, index, dest = (int(params[k][0]) for k in ("id", "turn", "order", "dest"))
-                return self.send(
-                    self.app.orbit.variants(
-                        mid, day, params["seat"][0], index, dest, params.get("tactic", [""])[0]
-                    )
-                )
-            except (ValueError, KeyError) as e:
-                return self.send({"error": str(e)}, 400)
-        if name in ("api/frame", "api/timeline"):
-            try:
-                params = parse_qs(url.query)
-                timeline = name == "api/timeline"
-                turn = None if timeline else int(params["turn"][0])
-                return self.replay_part(self.app.orbit, int(params["id"][0]), turn, timeline=timeline)
-            except (ValueError, KeyError, OverflowError):
-                return self.send({}, 404)
-        if name == "api/calls":
-            try:
-                data = self.app.call_data("starorbit", parse_qs(url.query), role)
-                return self.send(data, compress=True)
-            except (KeyError, ValueError):
                 return self.send({}, 400)
         # Packed routes render from a validated in-memory build. Only resolve
         # files for the source fallback, local-only game and static requests.
@@ -667,7 +640,7 @@ class HTTP(BaseHTTPRequestHandler):
                 def history_matches(game, *, limit=None):
                     flags = self.app.sources[game].status
                     rows = self.app.public_archives[game].history(flags)
-                    if anonymous or game not in ("junqi", "mafia"):
+                    if anonymous or not REGISTRY[game].room_history:
                         return rows
                     return rows + history_store.private_matches(game, self.room_records(game, role))
 
@@ -795,6 +768,12 @@ class HTTP(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        control = "/" + LEGACY.get(self.path[1:], self.path[1:])
+        if (
+            self.path in ("/api/control", "/api/games/starorbit/control")
+            and control not in self.app.controls
+        ):
+            return self.send({}, 404)
         member_api = self.path.startswith("/api/member/")
         session = member_api or self.path in ("/api/login", "/api/logout", "/api/account")
         if not access.same_origin(self) or self.headers.get_content_type() != "application/json":
@@ -806,9 +785,7 @@ class HTTP(BaseHTTPRequestHandler):
             if access.audience(self) != "login":
                 return self.send({}, 403)
         elif self.path in (
-            "/api/games/junqi/practice",
-            "/api/games/sanguo/practice",
-            "/api/games/mystery/practice",
+            *PRACTICE_POST,
             "/api/rooms",
             "/api/films/play",
             "/api/films/discussion",
@@ -816,9 +793,8 @@ class HTTP(BaseHTTPRequestHandler):
             if access.role(self) == "deny":
                 return self.send({}, 403)
         elif (
-            self.path
+            control
             not in (
-                "/api/control",
                 "/api/films/manage",
                 "/api/providers",
                 "/api/games/strike/plan",
@@ -879,19 +855,16 @@ class HTTP(BaseHTTPRequestHandler):
             if self.path == "/api/logout":
                 self.server.players.logout(access, self)
                 return self.send({"ok": True}, cookie=access.logout(self))
-            if self.path == "/api/games/junqi/practice":
-                return self.send(junqi_practice.play(body))
-            if self.path == "/api/games/sanguo/practice":
-                return self.send(sanguo_practice.play(body))
-            if self.path == "/api/games/mystery/practice":
-                return self.send(mystery_practice.play(body), compress=True)
+            if self.path in PRACTICE_POST:
+                spec = PRACTICE_POST[self.path]
+                return self.send(spec.module("practice").play(body), compress=spec.key == "mystery")
             if self.path == "/api/games/strike/plan":
                 chat = usage_audit.metered(
-                    connections.chat, self.app.orbit.db, self.app.orbit.lock, "strike"
+                    connections.chat, self.app.usage.db, self.app.usage.lock, "strike"
                 )
-                return self.send(strike_coach.advise(body, chat=chat))
-            if self.path in self.app.controls:
-                self.app.controls[self.path].control(body)
+                return self.send(REGISTRY["strike"].module("coach").advise(body, chat=chat))
+            if control in self.app.controls:
+                self.app.controls[control].control(body)
                 return self.send({"ok": True})
             if self.path == "/api/providers":
                 action = body["action"]
@@ -916,7 +889,7 @@ class HTTP(BaseHTTPRequestHandler):
                         if preference and "max_price" in preference:
                             preview["max_price"] = preference["max_price"]
                     chat = usage_audit.metered(
-                        connections.chat, self.app.orbit.db, self.app.orbit.lock, "test"
+                        connections.chat, self.app.usage.db, self.app.usage.lock, "test"
                     )
                     chat(
                         p,
@@ -930,9 +903,9 @@ class HTTP(BaseHTTPRequestHandler):
                     return self.send({"ok": True})
                 if action not in ("save", "remove", "set-enabled", "set-priority"):
                     raise ValueError("无效操作")
-                with self.app.orbit.lock:
-                    if self.app.orbit.status["busy"] or self.app.orbit.status["running"]:
-                        raise ValueError("请先暂停并等待当日结算")
+                with self.app.model_lock:
+                    if any(m.status["busy"] or m.status["running"] for m in self.app.sources.values()):
+                        raise ValueError("请先暂停运行中的对局并等待结算")
                     old = connections.labels()
                     if action == "set-priority":
                         connections.set_priority(body["before"], body["ordered"])
@@ -950,8 +923,7 @@ class HTTP(BaseHTTPRequestHandler):
                     catalog.refresh(old)
                     result = {"models": MODELS.copy(), "profiles": connections.public()}
                 return self.send(result)
-            self.app.orbit.control(body)
-            self.send({"ok": True})
+            return self.send({}, 404)
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as e:
             self.send(
                 {

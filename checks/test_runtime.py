@@ -73,7 +73,7 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
             self.assertEqual(set(app.sources), set(pages.PUBLIC_GAMES))
             for source in [app.private_rooms, *app.sources.values()]:
                 self.assertEqual(source.db.execute("PRAGMA database_list").fetchone()[2], "")
-            orbit = app.orbit
+            orbit = app.sources["starorbit"]
             orbit.archive.select(skirmish.create(orbit.archive, 120))
             app.start()
             threads = [source._thread for source in app.sources.values()]
@@ -82,7 +82,7 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
             for source in app.sources.values():
                 source.control({"action": "step", "id": source.status_payload()["id"]})
             # Deployment replaces Junqi frame 0. Only a move advances the turn.
-            junqi = app.arenas["junqi"]
+            junqi = app.sources["junqi"]
             self.wait_for_step(junqi)
             mid = junqi.active_id()
             self.assertEqual(junqi.frame(mid, 0)["state"]["phase"], "play")
@@ -110,3 +110,24 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
         self.assertNotIn(g.eos, g.allowed())
         g.tokens.extend(Tokens.encode("1\n探 1"))
         self.assertIn(ord("0"), g.allowed())  # 1 and 10 are both legal targets
+
+    def test_platform_runs_without_starorbit(self):
+        code = """
+import sys
+from aiarena.application import Application
+from games import pages, usage_audit
+app = Application()
+try:
+    app.start()
+    assert len(app.sources) == 9 and "starorbit" not in pages.GAMES
+    assert set(app.lobby_summary()[0]) == set(pages.PUBLIC_GAMES)
+    assert not any(name.startswith("games.starorbit") for name in sys.modules)
+    usage_audit.record_extra(app.usage.db, app.usage.lock, "test", "x", {}, .1, False)
+    assert usage_audit.batch(app.usage.sources)["rows"][0][0] == "test"
+finally:
+    app.close()
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            env = dict(PATH=os.environ["PATH"], PYTHONPATH=str(ROOT), HOME=folder,
+                       ORBIT_DB=":memory:", ORBIT_DISABLED_GAMES="starorbit")
+            subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, env=env, timeout=15, check=True)

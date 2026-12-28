@@ -73,15 +73,16 @@ export async function openLeaderboard(tab = 'all') {
   lbBody.setAttribute('aria-busy', 'true')
   lbBody.innerHTML = '<div class="ar-rows" aria-hidden="true">' + '<i></i>'.repeat(10) + '</div>'
   try {
-    if (!summary.leaderboard) {
-      leaderboardLoad ??= loadSummary('leaderboard').then(data => data.leaderboard)
+    if (!summary.ranked || !summary.leaderboard) {
+      leaderboardLoad ??= loadSummary('leaderboard')
     }
-    const [{ mountLeaderboard }, rows] = await Promise.all([
-      import('./leaderboard.js'), summary.leaderboard || leaderboardLoad,
+    const [{ mountLeaderboard }, data] = await Promise.all([
+      import('./leaderboard.js'), leaderboardLoad || summary,
     ])
     if (opening !== request) return
-    summary.leaderboard = rows
-    mountLeaderboard(lbBody, lbSearch, rows, tab, () => loadSummary('model-value'))
+    const { leaderboard: rows, ranked } = data
+    Object.assign(summary, { leaderboard: rows, ranked })
+    mountLeaderboard(lbBody, lbSearch, rows, tab, () => loadSummary('model-value'), ranked)
     lbSearch.disabled = false
   } catch {
     if (opening !== request) return

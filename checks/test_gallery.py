@@ -476,6 +476,22 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(json.loads(self.request("/api/hub/leaderboard")[2])["leaderboard"],
                          json.loads(body)["leaderboard"])
 
+    def test_starorbit_legacy_routes_share_visibility_and_control(self):
+        self.start("arena.example")
+        owner = self.provision()
+        for cookie in ("", "__Host-arena=expired", owner):
+            for path in ("status", "frame?id=1&turn=0", "timeline?id=1", "calls?id=1",
+                         "calls?usage=1&id=1", "frame?id=oops", "counterplay?id=1", "control"):
+                body = {"action": "pause", "id": 1} if path == "control" else None
+                with self.subTest(path=path, owner=cookie == owner):
+                    old, new = [self.request(prefix + path, body, cookie=cookie)
+                                for prefix in ("/api/", "/api/games/starorbit/")]
+                    self.assertEqual((old[0], old[2]), (new[0], new[2]))
+                    expected = 404 if path == "frame?id=oops" else 400 if path.startswith("counterplay") else 200
+                    if body and cookie != owner:
+                        expected = 403
+                    self.assertEqual(old[0], expected)
+
     def test_anonymous_status_compression(self):
         self.start("arena.example")
         for path in ("/api/status", "/api/games/mafia/status", "/api/games/junqi/status"):

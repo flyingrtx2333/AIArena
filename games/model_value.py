@@ -3,6 +3,7 @@
 import threading
 import time
 
+from aiarena.registry import schema
 from games import router_pricing
 from games.replay_cache import PUBLIC_MATCH
 
@@ -11,12 +12,12 @@ WEEK = 7 * 86400
 
 def totals(game, db, now):
     """One ledger row is an attempt. A failed attempt and its retry both cost resources."""
-    stamp, prompt, completion, cache = "created", "input_tokens", "output_tokens", "cached_tokens"
+    columns = schema(game)
+    stamp, prompt, completion, cache = columns.stamp, columns.prompt, columns.completion, columns.cache
     reasoning = "reasoning_tokens"
     reject = "0"
     include = "1"
-    if game == "starorbit":
-        stamp, prompt, completion, cache = "stamp", "input", "output", "cached"
+    if columns.json_result:
         if reasoning not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
             reasoning = "NULL"
         reject = """CASE WHEN json_valid(diagnostics) THEN

@@ -12,9 +12,9 @@ import threading
 import time
 
 from aiarena.models import connections
+from aiarena.registry import VOICE_GAMES as GAMES
 
 MODEL = "Qwen3-TTS-12Hz-1.7B-CustomVoice"
-GAMES = ("tetris", "tank", "junqi", "mafia")
 _PRESETS = json.loads((Path(__file__).resolve().parents[1] / "public/shared/voice-presets.json").read_text(encoding="utf-8"))
 _SETTINGS = connections.FILE.with_name(connections.FILE.name + ".tts.json")
 _MIME = "application/octet-stream"

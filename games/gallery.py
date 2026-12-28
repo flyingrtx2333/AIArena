@@ -6,6 +6,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from aiarena.registry import schema
 from games import sqlite_token_totals
 from games.model_names import model_id
 
@@ -122,7 +123,7 @@ class LobbyStats:
             return cached[1]
 
         # No frames, transcripts, per-seat usage reports or account data on this path.
-        orbit = game == "starorbit"
+        orbit = schema(game).json_result
         winner = "NULL" if orbit else "winner"
         rows = db.execute(
             f"SELECT id, created, latest, result, {winner}, json_extract(config, '$.models'), "
@@ -133,7 +134,7 @@ class LobbyStats:
                  winner=won, config=dict(models=json.loads(models) if models else {}, demo=demo))
             for mid, created, latest, result, won, models, demo in rows
         ]
-        totals = sqlite_token_totals(db, "input", "output") if orbit else sqlite_token_totals(db)
+        totals = sqlite_token_totals(db, schema(game).prompt, schema(game).completion)
         if not db.in_transaction:
             self.snapshots[game] = (version, (matches, totals))
         return matches, totals

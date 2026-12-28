@@ -3,22 +3,7 @@ import { localPath, t } from './locale.js'
 import { escHtml, shortModelName } from './model-text.js'
 import { matchModelBrand, brandSvg } from '/logos.js'
 
-const LB_TABS = [
-  { id: 'all', label: '总榜' },
-  { id: 'starorbit', label: '星海博弈' },
-  { id: 'tetris', label: '俄罗斯方块' },
-  { id: 'tank', label: '坦克大战' },
-  { id: 'mafia', label: '狼人杀' },
-  { id: 'mystery', label: '剧本杀' },
-  { id: 'bubble', label: '泡岛突围' },
-  { id: 'tycoon', label: '海湾大富翁' },
-  { id: 'junqi', label: '四国军棋' },
-  { id: 'tiandao', label: '天道争锋' },
-  { id: 'sanguo', label: '三国烽火' },
-]
-
-const titles = new Map(LB_TABS.map(({ id, label }) => [id, t(label)]))
-const gameIds = LB_TABS.slice(1).map(tab => tab.id)
+let titles, gameIds
 const chevron = '<svg class="lb-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m5.5 3 5 5-5 5"/></svg>'
 const columns = { rank: '排名', name: '模型', wins: '胜场', matches: '总场次', rate: '胜率', tokens: 'Token' }
 const normalize = str => str.normalize('NFKC').toLowerCase().replace(/[\s._-]/g, '')
@@ -127,9 +112,11 @@ function rowHtml(r) {
   </tr>`
 }
 
-export function mountLeaderboard(body, search, rows, initial, loadValue) {
+export function mountLeaderboard(body, search, rows, initial, loadValue, catalog) {
+  titles = new Map([['all', t('总榜')], ...catalog.map(({ id, title }) => [id, t(title)])])
+  gameIds = catalog.map(({ id }) => id)
   const models = scores(rows)
-  const tabs = LB_TABS.map(({ id }) => {
+  const tabs = [...titles.keys()].map(id => {
     const count = id === 'all' ? models.length : models.filter(m => m.played.some(s => s.game === id)).length
     return tabButton(id, count)
   })

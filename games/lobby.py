@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from copy import copy
 from pathlib import Path
 
+from aiarena.registry import schema
 from games import gallery, history_store, pages
 from games.match_listing import MatchListing
 
@@ -51,6 +52,8 @@ class PublicArchive:
                 yield
 
     def status(self, manager):
+        if schema(self.game).json_result:
+            return manager.status_payload(self)
         if self.db is manager.db:
             return manager.status_payload()
         with self.snapshot():
@@ -91,8 +94,7 @@ class PublicArchive:
 
     def _summary(self):
         matches, totals = self.stats.read(self.game, self.db)
-        active = ("SELECT id FROM current" if self.game == "starorbit" else
-                  "SELECT value FROM meta WHERE key='active'")
+        active = schema(self.game).active
         row = self.db.execute(active).fetchone()
         mid = int(row[0]) if row else None
         latest = next((m["latest"] for m in matches if m["id"] == mid), 0)

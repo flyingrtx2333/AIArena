@@ -16,6 +16,7 @@ from http.cookies import CookieError, SimpleCookie
 
 from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
+from aiarena.registry import REGISTRY, ROOM_GAMES
 from games import model_names, prompt_guard, room_social
 from games.junqi import deployment, marks, replays
 from games.junqi import room as junqi
@@ -24,10 +25,8 @@ from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 from games.mystery import room as mystery
 from games.replay_cache import revision
-from games.sanguo import room as sanguo
-from games.tycoon import room as bay
 
-GAMES = {"mafia": council, "mystery": mystery, "tycoon": bay, "junqi": junqi, "sanguo": sanguo}
+GAMES = {key: REGISTRY[key].module("room") for key in ROOM_GAMES}
 TTL = 24 * 3600
 MAX_ROOMS = 8
 log = logging.getLogger(__name__)
