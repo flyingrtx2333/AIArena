@@ -2448,6 +2448,8 @@ select.ar-input {
 #shared-usage-modal .ar-modal-head .um-tabs > strong { align-self: center; }
 .um-exchange { contain: inline-size; margin-top: 8px; }
 .um-exchange .um-tabs { flex-wrap: wrap; min-height: 34px; border-bottom: 1px solid var(--um-rule); }
+.um-exchange .um-copy { display: flex; align-items: center; gap: 4px; margin-left: auto; min-height: 32px; }
+.um-exchange .um-copy span { color: inherit; }
 .um-exchange pre {
   max-height: 42dvh;
   overflow: auto;

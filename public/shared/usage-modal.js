@@ -96,6 +96,7 @@ function priceList(models, calls) {
 
 const palette = ['#71e1bf','#99acff','#f9bb73','#fc8f91','#72cdf4','#d7a0f8','#f1a8d0','#ceda92']
 const glyphs = {
+  copy:'M9 9h12v12H9zM5 15H3V3h12v2',
   chart:'M4 20v-5m5 5V9m6 11V4m5 16V11',
   tag:'M3 4h9l9 9-8 8-10-10zM8 8h.1',
   back:'M20 12H4m7-7-7 7 7 7',
@@ -292,16 +293,40 @@ async function showExchange(cell, load, seq, signal) {
     const pre = document.createElement('pre')
     pre.tabIndex = 0
     panel.replaceChildren(nav,pre)
+    const copy = document.createElement('button')
+    copy.type = 'button'
+    copy.className = 'um-copy'
+    copy.innerHTML = icon('copy') + '<span aria-live="polite">复制</span>'
+    const caption = copy.lastChild
+    let version = 0
+    copy.onclick = async () => {
+      const current = ++version
+      try {
+        await navigator.clipboard.writeText(pre.textContent)
+        if (current === version) caption.textContent = '已复制'
+      } catch {
+        if (current !== version || signal.aborted) return
+        pre.focus({preventScroll:true})
+        window.getSelection().selectAllChildren(pre)
+        caption.textContent = '请手动复制'
+      }
+      setTimeout(() => {
+        if (current === version) caption.textContent = '复制'
+      },2000)
+    }
     for (const [label,value] of tabs) {
       const btn = document.createElement('button')
       btn.textContent = label
       btn.onclick = () => {
-        for (const b of nav.children) b.setAttribute('aria-pressed',b === btn)
+        version++
+        caption.textContent = '复制'
+        for (const b of nav.children) if (b !== copy) b.setAttribute('aria-pressed',b === btn)
         pre.textContent = format(value())
         pre.scrollTop = 0
       }
       nav.append(btn)
     }
+    nav.append(copy)
     nav.firstChild.click()
   } catch (err) {
     if (!signal.aborted) panel.textContent = err.message
