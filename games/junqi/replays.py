@@ -55,12 +55,18 @@ def _backfill(db, key, final):
     st = deepcopy(final)
     while st["log"]:
         event = st["log"].pop(0)
-        src, dst = event["path"][0], event["path"][-1]
         seat, enemy = event["seat"], event["enemy"]
         outcome = event["outcome"]
         board, players = st["board"], st["players"]
         for side in event["out"]:
             players[side].update(alive=True, ko_turn=None, count=None)
+            players[side].pop("surrendered", None)
+        if outcome == "投降":
+            # No route to undo. Missing ranks in partial legacy saves remain unknown.
+            st.update(turn=event["turn"] - 1, result="", winner="", active=seat, quiet=None)
+            _write(db, key, st)
+            continue
+        src, dst = event["path"][0], event["path"][-1]
         for side in event["reveal"]:
             players[side]["revealed"] = False
         if outcome in ("失利", "同归于尽"):

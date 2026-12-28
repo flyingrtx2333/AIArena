@@ -39,6 +39,10 @@ def play(body):
             setup = False
         elif action == "mark" and not setup:
             marks.edit(st, "A", body)
+        elif action == "surrender" and not setup:
+            if st["turn"] != body.get("turn"):
+                raise ValueError("棋局已更新，请刷新页面")
+            st = engine.surrender(st, "A", solo=True)
         elif action in ("move", "continue") and not setup:
             if (
                 st["result"]

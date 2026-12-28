@@ -488,6 +488,8 @@ def finish(
 def _record(view, row):
     names = view.get("names", g.NAMES)
     t, side, a, b, other, result, *speech = row
+    if result == "投降":
+        return [t, g.NAMES[side], result]
     entry = [t, g.NAMES[side], a + 1, b + 1, g.NAMES.get(other, "") + result]
     if lost := view.get("losses", {}).get(t):
         entry.append("我损" + lost)

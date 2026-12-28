@@ -68,6 +68,15 @@ def reconstruct(view, journal, losses, observer):
     battles = []
     for n, row in enumerate(journal, 1):
         turn, side, src, dst, other, result = row[:6]
+        if result == "投降":
+            if n != turn or view["players"][side].get("ko_turn") != turn:
+                raise ValueError("incomplete history")
+            at = {
+                i: k
+                for i, k in at.items()
+                if view["players"][g.SEATS[k // 30]].get("ko_turn") != turn
+            }
+            continue
         a = at.pop(src)
         b = at.pop(dst, None)
         if (

@@ -1142,6 +1142,28 @@ aside button:enabled:active {
   color: var(--gold);
   font-size: 15px;
 }
+#play #surrender {
+  color: #ffb7ae;
+}
+#play #surrender:hover {
+  color: #ffe6de;
+  background: #ff83721a;
+  border-radius: 7px;
+}
+#play:has(#surrender:not([hidden])) {
+  flex-wrap: wrap;
+}
+#play:has(#surrender:not([hidden])) button {
+  min-height: 36px;
+  padding-inline: 8px;
+}
+#play:lang(en):has(#surrender:not([hidden])) button {
+  padding-inline: 5px;
+}
+#log .surrender-result {
+  grid-column: 3 / -1;
+  color: #ffb7ae;
+}
 /* Transport and timeline */
 .view-tools {
   display: flex;

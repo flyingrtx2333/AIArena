@@ -14,7 +14,7 @@ _target = ContextVar("junqi_usage", default=None)
 @contextmanager
 def scope(service, room, seat, phase, turn):
     key = room.get("matchTag")
-    binding = _target.set((service, key, seat, phase, turn) if key else None)
+    binding = _target.set((service, key, seat, phase, turn, room["id"]) if key else None)
     try:
         yield
     finally:
@@ -47,9 +47,15 @@ def chat(platform, token, model, *args, **kwargs):
     target = _target.get()
     if not target:
         return connections.chat(platform, token, model, *args, **kwargs)
-    service, key, seat, phase, turn = target
+    service, key, seat, phase, turn, rid = target
 
     def observe(send, payload):
+        # A transport retry or follow-up tool call may outlive a concession.
+        # Check again at the send boundary, never holding the lock over I/O.
+        with service.lock:
+            live = service._load(rid)
+            if not live or live.get("matchTag") != key or live["phase"] != "playing" or live["paused"]:
+                raise ValueError("对局已结束或暂停")
         started, clock = time.time(), time.monotonic()
         response = error = None
         try:

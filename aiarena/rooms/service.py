@@ -766,6 +766,7 @@ class Rooms:
                 "act",
                 "mark",
                 "junqi_chat",
+                "junqi_surrender",
             ):
                 raise PermissionError
             seat = _seat(room, identity)
@@ -778,7 +779,7 @@ class Rooms:
                 return status, None
             if not seat and action not in ("read", "join"):
                 raise PermissionError
-            if action in ("again", "raise", "explode", "withdraw", "discuss", "discussion") and (
+            if action in ("again", "raise", "explode", "withdraw", "discuss", "discussion", "junqi_surrender") and (
                     room["phase"] == "lobby"
                     or body.get("match") != _hash(room.get("matchTag", rid))):
                 raise ValueError("对局已变化，请刷新")

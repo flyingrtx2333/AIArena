@@ -5,13 +5,22 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from aiarena.rooms.state import _desk, _hash, _models, _RoomPause, _settle, _tasks
-from games.junqi import chat, deployment, marks, memory, room_usage, social
+from aiarena.rooms.state import (
+    _desk,
+    _hash,
+    _models,
+    _new_ticket,
+    _RoomPause,
+    _settle,
+    _tasks,
+)
+from games.junqi import chat, deployment, engine, marks, memory, room_usage, social
 from games.junqi import room as junqi
 
 wave_fields = ("deployments",)
 match_fields = (*wave_fields, "junqi_reaction")
 public_event_field = "outcome"
+
 
 
 def bot(service, room, task, models, **options):
@@ -69,7 +78,37 @@ def mark(room, seat, body):
     marks.edit(room["state"], seat, body)
 
 
-play_actions = {"mark": mark, "junqi_chat": chat.send}
+def surrender_mode(room, seat):
+    st = room["state"]
+    if (
+        room["phase"] != "playing"
+        or st["phase"] != "play"
+        or st["result"]
+        or pending_work(room)
+        or seat not in room["members"]
+    ):
+        return None
+    if len(room["members"]) == 1:
+        return "team"
+    if not room["paused"] and st["active"] == seat and st["players"][seat]["alive"]:
+        return "army"
+    return None
+
+
+def surrender(room, seat, body):
+    mode = surrender_mode(room, seat)
+    if not mode or (mode == "army" and body.get("ticket") != room["ticket"] + seat):
+        raise ValueError("棋局已变化，当前不能投降")
+    # Invalidate outstanding moves and retries before releasing the room lock.
+    # This event is final as-is, with no AI reaction wave.
+    state = engine.surrender(room["state"], seat, solo=mode == "team")
+    room.update(state=state, answers={}, ticket=_new_ticket())
+    if state["result"]:
+        room.update(phase="finished", paused=False)
+        room.pop("pause_reason", None)
+
+
+play_actions = {"mark": mark, "junqi_chat": chat.send, "junqi_surrender": surrender}
 
 
 def begin(room):
@@ -83,6 +122,8 @@ def begin(room):
 
 def seat_controls(room, data, seat, tasks, models, thinking):
     state = data["state"]
+    if mode := surrender_mode(room, seat):
+        data["surrender"] = mode
     if room.get("junqi_reaction") == "finish":
         # Show the adjudicated last move immediately, even while the worker
         # collects final reactions before sealing the immutable replay.

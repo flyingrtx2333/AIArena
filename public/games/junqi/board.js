@@ -106,7 +106,7 @@ export function createBoard(map, onCell) {
     return el
   })
   function trail(event) {
-    $('trail').innerHTML = event
+    $('trail').innerHTML = event?.path.length
       ? `<path d="${event.path
           .slice(1)
           .map((v, i) => path(event.path[i], v))

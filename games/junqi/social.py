@@ -36,6 +36,7 @@ SIGNALS = {
     "miss": "试错了，本部有守子，另一座才是旗",
 }
 OUTCOMES = {
+    "投降": "主动投降，撤出棋局",
     "行军": "移动，没交战",
     "攻克": "进攻方吃掉防守方的子，进攻子还在",
     "失利": "进攻方撞死，防守子还在",
@@ -125,7 +126,7 @@ def payoff(log):
         return None
     at = now["path"][-1]
     for e in log[1:6]:
-        if e["path"][-1] != at:
+        if not e["path"] or e["path"][-1] != at:
             continue
         if e["outcome"] == "失利" and e["enemy"] == now["enemy"]:
             lost = e["seat"]
@@ -296,7 +297,7 @@ def context(state, seat, models, lines, names):
             data["队友牵连"] = names[partner] + "之前被这枚打过"
     if now.get("hq") in ("gate", "flag"):
         entry = now["path"][-1] if now["hq"] == "gate" else now["path"][0]
-        history = state["log"][1:7]
+        history = [e for e in state["log"][1:7] if e["path"]]
         if now["hq"] == "flag":
             # Look behind the mover's own arrival on the approach square.
             for i, e in enumerate(history):

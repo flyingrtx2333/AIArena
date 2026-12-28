@@ -127,6 +127,9 @@ const hqHistory = english
   ? { near: 'Back line breached', gate: 'HQ under threat', miss: 'Wrong HQ' }
   : { near: '突入后排', gate: '直逼本部', miss: '试旗扑空' }
 function eventLine(e) {
+  if (e.outcome === '投降') return `<button data-turn="${e.turn}" data-side="${e.seat}">
+    <time>${String(e.turn).padStart(2, '0')}</time><strong>${phaseName(e.seat)}</strong>
+    <span class="surrender-result">投降</span></button>`
   const info = [
     ...(hqHistory[e.hq] ? [hqHistory[e.hq]] : []),
     ...(e.assisted ? ['本地代走'] : []),
@@ -268,9 +271,10 @@ function roomControls() {
   $('last').querySelector('span').textContent = r.replay_id ? '回放本局' : '查看上步'
   $('cast-btn').hidden = true
   $('room-reset').hidden = lobby || !r.owner || (!setup && !r.paused && st.phase !== 'deploy')
-  $('room-reset').textContent = r.paused ? '恢复对局' : '返回选人'
+  const lineupLabel = english ? 'Lineup' : '返回选人'
+  $('room-reset').textContent = r.paused ? (english ? 'Resume' : '恢复对局') : lineupLabel
   $('restart').hidden = !r.owner
-  $('restart').textContent = st.result ? '再来一局' : '返回选人'
+  $('restart').textContent = st.result ? '再来一局' : lineupLabel
   $('play').hidden = lobby || setup || (st.phase === 'deploy' && !r.paused)
   $('dispatch').hidden = lobby || setup
   if (lobby) return
@@ -432,6 +436,8 @@ function render(speak = false) {
   $('dispatch').hidden = setup || (!human && (panel !== 'moves' || !!topic))
   $('fast').textContent = speed + '×'
   $('play').hidden = !human || setup
+  $('surrender').hidden = !human || setup || reviewingRound || !!st.result ||
+    (table.data ? !table.data.surrender : st.phase !== 'play')
   $('last').disabled = !last
   $('phase').textContent = phaseText()
   const limit = human || (following && !current.result) ? st.max_turns : current.latest
@@ -470,7 +476,7 @@ function render(speak = false) {
             ? st.markHints ? '点己子行军 · 点暗子标注' : '点选棋子，查看行军路线'
             : st.players[me].alive
               ? st.markHints ? '等待行棋 · 可点暗子标注' : '等待其他三军行棋'
-              : phaseName(me) + '已出局，观战至终局')
+              : st.players[me].surrendered ? '你已投降，正在观战' : phaseName(me) + '已出局，观战至终局')
   stage.render(
     topic ? { ...opening, active: '' } : st,
     seats.map(player),
@@ -617,6 +623,7 @@ async function submitMove(from, to) {
 function animateMove(next, duration) {
   stage.indicate(null)
   const event = next.log[0]
+  if (!event.path.length) return
   const ms = reduced.matches ? 0 : duration
   const before = st.board
   sound.travel(event, map.points, ms)
@@ -659,7 +666,7 @@ async function practice(action, data = {}) {
     render()
     if (action === 'new') phases.deploy(speed, true)
     if (action === 'start') phases.start(st, speed, myTurn())
-    if (moving) phases.turn(st, speed, myTurn())
+    if (moving || action === 'surrender') phases.turn(st, speed, myTurn())
     if (moving && !reduced.matches && st.active !== 'A') await new Promise((r) => setTimeout(r, 235 / speed))
   }
 }
@@ -742,6 +749,24 @@ $('start').onclick = () =>
         )
       : practice('start', { pieces: pieces() }),
   )
+$('surrender').onclick = () =>
+  guard(async () => {
+    const room = table.data
+    const mode = room ? room.surrender : 'team'
+    if (!mode || reviewingRound || !human || st.result || setup) return
+    const ally = room && seats.find(s => table.player(s).corner === 'C')
+    const ends = mode === 'team' || !st.players[ally].alive
+    if (!(await confirmAction({
+      title: ends ? '确认认负？' : '确认投降？',
+      message: !room ? '本次试玩将结束，判我方负。'
+        : ends ? '我方将判负，本局立即结束并保留回放。'
+          : '你的棋子将全部撤下，队友继续行军。你可以留在房间观战。',
+      action: '确认投降',
+      symbol: 'stop',
+    }))) return
+    if (room) await table.send('junqi_surrender', { match: room.match, ticket: room.prompt?.ticket })
+    else await practice('surrender')
+  })
 $('restart').onclick = () =>
   guard(async () => {
     if (table.data) return returnToLineup()
@@ -788,6 +813,10 @@ function trace(event) {
   board.draw(st, null, legal, me, event, false)
   const line = $('log').querySelector('[data-turn="' + event.turn + '"]')
   line?.classList.add('traced')
+  if (!event.path.length) {
+    $('hint').textContent = phaseName(event.seat) + event.outcome
+    return
+  }
   $('hint').textContent =
     '第 ' +
     event.turn +

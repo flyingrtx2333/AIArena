@@ -257,6 +257,9 @@ def view(state, seat):
 def command_view(state, seat):
     """An observer knows its own casualties, never the rank lost by a third party."""
     observed = view(state, seat)
+    # Route analysis expects actual paths. A concession has a replay frame and
+    # journal entry, but no origin, destination or battle.
+    observed["log"] = [e for e in observed["log"] if e.get("outcome") != "投降"]
     observed["plan"] = state.get("_plans", {}).get(seat, "")
     observed["orders"] = state.get("_orders", {}).get(seat, [])
     observed["quips"] = state.get("_quips", [])
@@ -264,6 +267,8 @@ def command_view(state, seat):
     # Old saves can lack part of the move history. An apparently stationary
     # piece on their front row could have arrived there after deployment.
     observed["tracked_from_start"] = state["turn"] == sum(
+        p.get("surrendered", False) for p in state["players"].values()
+    ) + sum(
         stats.get(region, 0)
         for stats in observed["campaign"].values()
         for region in (*SEATS, "center")
@@ -306,6 +311,12 @@ def command_view(state, seat):
 
 def _track_survivor(before, after, event):
     """Move observations with the surviving token. Never copy a captured token's record."""
+    if not event["path"]:
+        after["_tracks"] = {
+            k: v for k, v in before.get("_tracks", {}).items() if after["board"][int(k)]
+        }
+        after["_campaign"] = before.get("_campaign", {})
+        return
     src, dst = event["path"][0], event["path"][-1]
     records = before.get("_tracks", {}).copy()
     attacker = records.pop(str(src), {})
@@ -452,6 +463,8 @@ def hq_alarm(state, cell):
 
 def hq_event(state, event):
     """Classify the landed move. Taking a garrison is not taking the flag."""
+    if not event["path"]:
+        return ""
     dst = event["path"][-1]
     if dst not in HQ:
         if event["outcome"] in ("行军", "攻克") and state["board"][dst].startswith(
@@ -474,6 +487,54 @@ def replay_hq(state):
     for e in state["log"][:4]:
         if "hq" not in e and (signal := hq_event(state, e)):
             e["hq"] = signal
+
+
+def surrender(state, seat, *, solo):
+    """Resign one army, or concede the alliance in a single-human game."""
+    if (
+        state.get("phase") != "play"
+        or state["result"]
+        or not state["active"]
+        or seat not in state["players"]
+        or (
+            not solo
+            and (seat != state["active"] or not state["players"][seat]["alive"])
+        )
+    ):
+        raise ValueError("当前不能投降")
+    st = dict(
+        state,
+        turn=state["turn"] + 1,
+        board=state["board"].copy(),
+        players={s: p.copy() for s, p in state["players"].items()},
+    )
+    st.pop("plans", None)
+    event = {
+        "turn": st["turn"],
+        "seat": seat,
+        "path": [],
+        "enemy": "",
+        "outcome": "投降",
+        "out": {},
+        "reveal": [],
+    }
+    st["players"][seat]["surrendered"] = True
+    if st["players"][seat]["alive"]:
+        _out(st, seat, event, "投降")
+    if solo:
+        for ally in team(seat):
+            if st["players"][ally]["alive"]:
+                _out(st, ally, event, "联军认负")
+    _advance(st, seat, event)
+    if st["winner"]:
+        st["result"] += " · " + NAMES[seat] + "军投降"
+    _track_survivor(state, st, event)
+    st["_journal"] = [
+        *state.get("_journal", []),
+        [st["turn"], seat, None, None, "", "投降"],
+    ]
+    st["log"] = [event, *state["log"][:15]]
+    return st
 
 
 def step(state, actions):
