@@ -72,17 +72,30 @@ class TankManager(ArcadeManager):
             }
         return pending
 
-    def _recent_output(self, mid, turn, models):
-        # Count this pending turn as well, so resuming after a length failure
-        # does not restart at the same cap. Short turns let the cap decay.
+    def _interrupted(self, mid, turn, models):
+        # Never reward a high output peak with a larger budget on later frames.
+        # Only the same model resuming this exact decision inherits its notice.
         with self.lock:
             rows = self.db.execute(
-                "SELECT seat,model,MAX(output_tokens) FROM calls "
-                "WHERE match_id=? AND turn BETWEEN ? AND ? AND output_tokens>=1024 "
-                "GROUP BY seat,model",
-                (mid, turn - 3, turn),
+                "SELECT seat,model,failed,response FROM calls "
+                "WHERE match_id=? AND turn=? ORDER BY seq", (mid, turn),
             ).fetchall()
-        return {seat: peak for seat, model, peak in rows if model == models.get(seat)}
+        notices = {}
+        for seat, model, failed, response in rows:
+            if model != models.get(seat):
+                continue
+            warning, interruption = notices.get(seat, ("", ""))
+            if "截断" in failed:
+                interruption = "上次回复被截断。"
+            elif not failed and response:
+                record = json.loads(response)
+                if record.get("rejected"):
+                    warning = record.get("action_warning") or record.get("self_hit_warning", "")
+                    if warning:
+                        interruption = ""
+            if warning or interruption:
+                notices[seat] = (warning, interruption)
+        return notices
 
     def _collect_turn(self, mid, state, config):
         turn = state["turn"] + 1
@@ -101,7 +114,7 @@ class TankManager(ArcadeManager):
             on_done=self._on_done,
             on_attempt=save,
             pending=self._pending(mid, turn, models),
-            recent_output=self._recent_output(mid, turn, models),
+            resumed=self._interrupted(mid, turn, models),
         )
         actions, errors = {}, []
         for seat, tank in state["tanks"].items():

@@ -130,6 +130,46 @@ class TankControlTests(unittest.TestCase):
         self.assertNotEqual(actions["A"], again["A"])
         self.assertEqual(actions["B"], again["B"])
 
+    def test_warning_is_metered_but_never_reused_as_a_pending_move(self):
+        mid = self.manager.create(563546, {s: "demo|" + s for s in "ABCD"})
+        risky = '{"move":68,"aim":153,"fire":true}'
+        attempts = []
+
+        def propose(platform, token, model, *args, **kwargs):
+            if model != "A":
+                return self.second, {}
+            attempts.append(kwargs["messages"])
+            if len(attempts) == 1:
+                return risky, {"completion_tokens": 40}
+            return "", {"_finish": "length", "completion_tokens": 128}
+
+        self.chat.side_effect = propose
+        self.step(self.manager)
+        self.assertEqual(len(attempts), 3)
+        self.assertIn("自伤预警", attempts[1][-1]["content"])
+        self.assertIn("自伤预警", attempts[2][-1]["content"])
+        self.assertIn("截断", self.manager.status["error"])
+        self.assertEqual(self.manager.match_info(mid)["latest"], 0)
+        rows = [r for r in self.manager.calls(mid) if r["seat"] == "A"]
+        self.assertEqual(sum(r["output_tokens"] for r in rows), 296)
+        self.assertTrue(json.loads(rows[0]["response"])["rejected"])
+        self.assertFalse(rows[0]["failed"])
+        self.assertTrue(all(r["failed"] for r in rows[1:]))
+        resumed = type(self.manager)()
+        self.addCleanup(resumed.db.close)
+        models = resumed.match_info(mid)["config"]["models"]
+        self.assertEqual(set(resumed._pending(mid, 1, models)), set("BCD"))
+        self.chat.reset_mock()
+        self.chat.side_effect = None
+        self.chat.return_value = self.second, {}
+        self.step(resumed)
+        self.chat.assert_called_once()
+        self.assertEqual(self.chat.call_args.args[2], "A")
+        notice = self.chat.call_args.kwargs["messages"][-1]["content"]
+        self.assertLess(notice.index("自伤预警"), notice.index("截断"))
+        self.assertEqual(resumed.frame(mid, 1)["state"]["serial"], 0)
+        self.local.assert_not_called()
+
     def test_repeat_truncation_survives_pause_but_never_increases_another_players_cap(self):
         def answer(platform, token, model, prompt, limit, preference, *args, **kwargs):
             if model == "red":
@@ -148,27 +188,27 @@ class TankControlTests(unittest.TestCase):
         self.chat.return_value = self.second, {"completion_tokens": 40}
         self.step(resumed)
         self.chat.assert_called_once()
-        self.assertEqual(self.chat.call_args.args[2:5], ("blue", "", 4096))
+        self.assertEqual(self.chat.call_args.args[2:5], ("blue", "", 2048))
         self.assertEqual(resumed.match_info(self.mid)["latest"], 1)
-        self.assertEqual(resumed._recent_output(self.mid, 2, self.models), {"A": 2048})
-        self.assertFalse(resumed._recent_output(self.mid, 5, self.models))
-        self.assertFalse(resumed._recent_output(self.mid + 1, 2, self.models))
+        self.assertIn("上次回复被截断", self.chat.call_args.kwargs["messages"][-1]["content"])
+        self.assertFalse(resumed._interrupted(self.mid, 2, self.models))
+        self.assertFalse(resumed._interrupted(self.mid, 5, self.models))
+        self.assertFalse(resumed._interrupted(self.mid + 1, 1, self.models))
         changed = dict(self.models, A="demo|other")
-        self.assertFalse(resumed._recent_output(self.mid, 2, changed))
+        self.assertFalse(resumed._interrupted(self.mid, 1, changed))
 
     def test_adaptive_budget_respects_explicit_settings_and_a_lower_saved_limit(self):
         self.chat.side_effect = [("", {"_finish": "length"}), (self.second, {})] * 5
-        for mode, saved, peak, expected in (
-            ("auto", 8192, 1024, [2048, 4096]),
-            ("auto", 8192, 4096, [4096, 4096]),
-            ("auto", 512, 2048, [512, 512]),
-            ("on", 8192, 2048, [8192, 8192]),
-            ("off", 4096, 2048, [1024, 1024]),
+        for mode, saved, expected in (
+            ("auto", 8192, [2048, 2048]),
+            ("auto", 512, [512, 512]),
+            ("on", 8192, [8192, 8192]),
+            ("off", 4096, [1024, 1024]),
         ):
-            opts = dict(budget=saved, mode=mode, effort="high")
+            opts = {"budget": saved, "mode": mode, "effort": "high"}
             self.chat.reset_mock()
             with patch.object(ai.connections, "settings", return_value=opts):
-                ai._decide_seat(self.state, "A", self.models["A"], recent_output=peak)
+                ai._decide_seat(self.state, "A", self.models["A"], resumed=("", "上次回复被截断。"))
             self.assertEqual([r.args[4] for r in self.chat.call_args_list], expected)
             for call in self.chat.call_args_list:
                 self.assertEqual(call.args[5], dict(opts, budget=call.args[4]))

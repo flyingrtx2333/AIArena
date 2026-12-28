@@ -3,7 +3,7 @@
 import math
 import unittest
 
-from games.tank import escape, exchange, ricochet, tactics
+from games.tank import escape, exchange, radar, ricochet, tactics
 from games.tank.physics import (
     HIT_R,
     SHELL_R,
@@ -562,9 +562,11 @@ class DuelTests(unittest.TestCase):
             self.assertNotIn(term, prompt)
         self.assertIn("墙段", prompt)
         self.assertIn("在途弹", prompt)
-        self.assertEqual(len(prompt.split("已反弹次数)\n")[1].splitlines()), len(state["shells"]))
+        scan = radar.observe(state, "A")
+        self.assertEqual(len(scan.now) + len(scan.later) + scan.distant_enemy + scan.distant_own,
+                         len(state["shells"]))
         self.assertEqual(system, tactics.SYSTEM_PROMPT)
-        self.assertTrue(prompt.startswith("【对局程序·第12回合】"))
+        self.assertLess(prompt.index("墙段"), prompt.index("【对局程序·第12回合】"))
         self.assertIn("submit_turn", system)
         self.assertIsNone(choices.parse("10|停火"))
         command = choices.parse(next(iter(choices.pairs())) + "|停火避弹")

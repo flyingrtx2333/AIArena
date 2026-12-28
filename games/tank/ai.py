@@ -7,9 +7,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import connections
 from games import expressions
-from games.router_pricing import metering
 from games.model_names import portrait_models, roster, speaker_text
-from games.tank import reactions, ricochet, tactics, turn_tool
+from games.router_pricing import metering
+from games.tank import radar, reactions, ricochet, tactics, turn_tool
 from games.tank.engine import (
     ACTIONS,
     BRICK,
@@ -295,21 +295,31 @@ def _incomplete_reason(finish, limit):
     return "模型回复为空"
 
 
-def _with_notice(messages, notice):
-    """A failed request with no assistant turn leaves just the original frame."""
-    return [messages[0], {"role": "user", "content": messages[1]["content"] + "\n" + notice}]
+def _with_feedback(messages, text, calls, raw, hint, *, warning=False):
+    feedback = turn_tool.feedback(text, calls, raw, hint, warning=warning)
+    if feedback[0]["role"] == "user" and messages[-1]["role"] in ("user", "tool"):
+        tail = dict(messages[-1], content=messages[-1]["content"] + "\n" + feedback[0]["content"])
+        return [*messages[:-1], tail]
+    return messages + feedback
 
 
-def _auto_ceiling(used):
-    # Most turns are short. Grow only when this player has filled a tier.
-    if used >= 2048:
-        return 4096
-    return 2048 if used >= 1024 else 1024
+def _event_note(moment, radio, grammar, faces):
+    if not moment:
+        return ""
+    note = f"\n【上一回合】{reactions.MOMENTS[moment][0]}。"
+    if radio:
+        topic = reactions.TOPICS.get(moment, "说说此刻的感受")
+        note += f"填 radio，像跟朋友开黑，{topic}。脱口而出几个字，别复述事件、解说或报名字。填 expression。"
+    else:
+        note += "可用 expression 表达此刻的情绪。"
+    if grammar:
+        note += " ".join(k + expressions.NAMES[k] for k in faces)
+    return note
 
 
 def _decide_seat(
     state, seat, model_key, publish=None, models=None, local_options=None, on_attempt=None,
-    *, recent_output=0,
+    *, resumed=None,
 ):
     start = time.monotonic()
     arcade = state.get("mode") == "ricochet"
@@ -340,74 +350,78 @@ def _decide_seat(
     platform, model = model_key.split("|", 1)
     if not platform or not model:
         return record(error="席位未配置有效模型")
-    nano = turn_tool.is_mistral_nano(platform, model)
+    scan = radar.observe(state, seat) if arcade else None
+    quick = turn_tool.quick_frame(platform, model)
     try:
-        preference = connections.game_settings(platform, model, ceiling=1024)
-        if preference["mode"] == "auto" and recent_output >= 1024:
-            preference = connections.game_settings(platform, model, ceiling=_auto_ceiling(recent_output))
+        saved = connections.settings(platform, model)
         token = connections.token_for(platform, "")
     except ValueError:
         return record(error="请检查模型配置和凭据")
 
-    limit = preference["budget"]
-    event, faces = reactions.MOMENTS[moment] if moment else ("", ())
-    if moment:
-        previous = state["tanks"][seat].get("expression")
-        faces = tuple(name for name in faces if name != previous)
-    if (arcade and connections.is_lan(platform) and preference["mode"] == "off"
-            and connections.profiles.get(platform, {}).get("gbnf")):
-        preference = dict(preference, grammar=turn_tool.grammar(radio, faces))
+    faces = reactions.MOMENTS[moment][1] if moment else ()
+    previous = state["tanks"][seat].get("expression")
+    faces = tuple(name for name in faces if name != previous)
+    use_grammar = (arcade and connections.is_lan(platform) and saved["mode"] == "off"
+                   and connections.profiles.get(platform, {}).get("gbnf"))
+    parse_action = tactics.direct_action if arcade else _classic_action
 
-    protocol, tool, request = turn_tool.submission(
-        platform, model, preference, arcade=arcade, radio=radio, faces=faces
-    )
-    repair = "请只调用一次 submit_turn，" if protocol == "tool" else "请回复 JSON，"
-    if arcade:
-        system, prompt = tactics.build_prompts(state, seat, protocol=protocol, quick=nano)
-        repair += "move 为 -1 或 0 至 359 的整数，aim 为 0 至 359 的整数，fire 为 true 或 false。"
-        parse_action = tactics.direct_action
-    else:
-        system = _build_system_prompt(state, seat, models=models, protocol=protocol)
-        prompt = _build_user_prompt(state, seat, models=models)
-        repair += f"action 必须取 {', '.join(ACTIONS)} 之一。"
-        parse_action = _classic_action
-    action_system = system
-    if moment:
-        prompt += f"\n【上一回合】{event}。"
-        if radio:
-            topic = reactions.TOPICS.get(moment, "说说此刻的感受")
-            system += f"填 radio，用一句中文短话{topic}，不报战术或名字。"
-        system += "用 expression 表达此刻的情绪。" if radio else "可用 expression 表达此刻的情绪。"
-        if preference.get("grammar"):
-            system += " ".join(k + expressions.NAMES[k] for k in faces)
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    def frame(compact=False):
+        acting = radio and not compact
+        choices = () if compact else faces
+        prefs = dict(turn_tool.automatic_settings(platform, model, saved) if arcade else saved)
+        if use_grammar:
+            prefs["grammar"] = turn_tool.grammar(acting, choices)
+        protocol, tool, request = turn_tool.submission(
+            platform, model, prefs, arcade=arcade, radio=acting, faces=choices
+        )
+        if arcade:
+            system, prompt = tactics.build_prompts(
+                state, seat, protocol=protocol, quick=quick, scan=scan, compact=compact
+            )
+        else:
+            system = _build_system_prompt(state, seat, models=models, protocol=protocol)
+            prompt = _build_user_prompt(state, seat, models=models)
+        if not compact:
+            prompt += _event_note(moment, radio, use_grammar, choices)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        return messages, tool, request, prefs
 
     def on_chunk(text):
         if publish and not _is_structured_reply(text):
             publish(seat, text)
 
-    # At most one correction, by the same player on the same frame. Never
-    # reinterpret missing, ambiguous or truncated replies as a legal move.
+    # One repair for a technical failure and one voluntary review of a valid
+    # proposal. A paused seat never recovers the unconfirmed proposal as a move.
+    warning, interruption = resumed or ("", "")
+    compact = bool(warning or interruption)
+    messages, tool, request, preference = frame(compact)
+    if compact:
+        messages[1]["content"] += f"\n【对局程序】继续同一回合。{warning}{interruption}只提交最终动作。"
     truncated = empty = False
-    for attempt in range(2):
-        start = time.monotonic()
+    reviewed_here = False
+    for attempt in range(3):
+        technical_retry = attempt - int(reviewed_here)
+        if technical_retry > 1:
+            break
         if truncated or empty:
-            # A length retry keeps the same battlefield and drops the performance.
-            if truncated and moment:
-                radio = False
-                if preference.get("grammar"):
-                    preference = dict(preference, grammar=turn_tool.grammar(False, ()))
-                _, tool, request = turn_tool.submission(
-                    platform, model, preference, arcade=arcade
-                )
-                messages = [{"role": "system", "content": action_system}, messages[1]]
+            # Rebuild both messages and schema together. In particular, do not
+            # put a new notice before an older tool call or replay acting fields.
+            compact = True
+            messages, tool, request, preference = frame(True)
             reason = "被截断" if truncated else "为空"
-            messages = _with_notice(messages, f"【对局程序】上次回复{reason}，直接提交动作即可。")
-            if truncated and preference["mode"] == "auto":
-                limit = min(_auto_ceiling(limit), connections.settings(platform, model)["budget"])
-                preference = dict(preference, budget=limit)
-        if attempt and publish:
+            messages[1]["content"] += f"\n【对局程序】{warning}上次回复{reason}，直接提交动作即可。"
+        limit = saved["budget"]
+        if saved["mode"] != "on":
+            extra = saved["mode"] == "auto" and (truncated or interruption or (scan and scan.urgent))
+            limit = min(limit, 2048 if extra else 1024)
+        preference = dict(preference, budget=limit)
+        if technical_retry and publish:
             publish(seat, "等待原模型重新出招…")
+        if "tools" in request and len(messages) > 2:
+            json_system = (tactics.JSON_SYSTEM_PROMPT if arcade else
+                           _build_system_prompt(state, seat, models=models, protocol="json"))
+            request = dict(request, tool_fallback=turn_tool.plain_history(messages, tool, json_system))
+        start = time.monotonic()
         try:
             text, usage = connections.chat(
                 platform,
@@ -465,15 +479,37 @@ def _decide_seat(
             )
             if finish == "content_filter":
                 return failed
-            if not attempt and not truncated and not empty:
-                feedback = turn_tool.feedback(text, calls, raw, repair)
-                if feedback[0]["role"] == "user":
-                    messages = _with_notice(messages, feedback[0]["content"])
-                else:
-                    messages = messages + feedback
+            if not technical_retry and not truncated and not empty:
+                repair = "请只调用一次 submit_turn，" if "tools" in request else "请回复 JSON，"
+                repair += ("move 为 -1 或 0 至 359 的整数，aim 为 0 至 359 的整数，fire 为布尔值。"
+                           if arcade else f"action 必须取 {', '.join(ACTIONS)} 之一。")
+                messages = _with_feedback(messages, text, calls, raw, repair)
             continue
 
-        if not radio or len(act["radio"]) > turn_tool.RADIO_ACCEPT_LIMIT:
+        if arcade and not warning:
+            warning = ricochet.action_warning(state, seat, act)
+            if warning:
+                # This was a well-formed proposal, not a failed provider call.
+                # Mark it uncommitted so a pause cannot turn it into an order.
+                record(
+                    thought=(usage.get("_thought") or "").strip() or act["plan"],
+                    response=json.dumps(
+                        {"raw": raw, "rejected": True, "action_warning": warning},
+                        ensure_ascii=False,
+                    ),
+                    usage=usage,
+                )
+                reviewed_here = True
+                if publish:
+                    publish(seat, warning + "等待原模型重新决定…")
+                hint = warning
+                if scan.danger:
+                    hint += scan.motion_risk() + "。"
+                hint += "自行权衡，可改也可坚持。只提交一次最终指令。"
+                messages = _with_feedback(messages, text, calls, raw, hint, warning=True)
+                continue
+
+        if compact or not radio or len(act["radio"]) > turn_tool.RADIO_ACCEPT_LIMIT:
             act["radio"] = ""
         elif act["radio"]:
             act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
@@ -490,7 +526,7 @@ def _decide_seat(
 
 
 def decide_turn(
-    state, config, publish=None, on_done=None, *, pending=None, on_attempt=None, recent_output=None
+    state, config, publish=None, on_done=None, *, pending=None, on_attempt=None, resumed=None
 ):
     models = (config or {}).get("models") or {}
     alive = [s for s in state["seats"] if state["tanks"][s]["alive"]]
@@ -522,7 +558,7 @@ def decide_turn(
                 models,
                 options.get(s) if s in local else None,
                 on_attempt,
-                recent_output=(recent_output or {}).get(s, 0),
+                resumed=(resumed or {}).get(s),
             ): s
             for s in missing
         }

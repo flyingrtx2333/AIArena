@@ -33,7 +33,7 @@ class TankTacticsTests(unittest.TestCase):
             self.assertEqual(tactics._screened(a, b, walls), screened)
             self.assertEqual(tactics._screened(b, a, walls), screened)
 
-    def test_public_snapshot_orders_all_shells_by_distance_without_changing_state(self):
+    def test_public_snapshot_separates_returns_from_distant_shells_without_mutating_state(self):
         st = ricochet.create(442194, list("ABCD"), 80)
         st["tanks"]["D"]["alive"] = False
         st["tanks"]["C"]["plan"] = "秘密行动"
@@ -46,10 +46,10 @@ class TankTacticsTests(unittest.TestCase):
         self.assertEqual(st, before)
         self.assertEqual(prompt.count("车心连线"), 2)
         self.assertNotIn("秘密行动", prompt)
-        self.assertEqual(prompt.splitlines()[-2:], [
-            "A 1.00 2.50,1.50 -2.60,0.00 1",
-            "D 6.00 7.50,1.50 2.60,0.00 0",
-        ])
+        self.assertIn("己弹回飞", prompt)
+        self.assertIn("31步最近(1.49,1.50)", prompt)
+        self.assertIn("远弹 己0 敌1", prompt)
+        self.assertNotIn("7.50,1.50 2.60", prompt)
 
     def test_avoid_a_move_that_survives_this_turn_but_has_no_exit(self):
         st = ricochet.create(735939, list("AB"), 80)
@@ -246,7 +246,7 @@ class TankTacticsTests(unittest.TestCase):
                 "chat",
                 side_effect=[
                     ("1|153|45|反弹|-", {"prompt_tokens": 300}),
-                    ('{"move":68,"aim":153,"fire":true}', {"prompt_tokens": 310}),
+                    ('{"move":22,"aim":153,"fire":true}', {"prompt_tokens": 310}),
                 ],
             ) as chat,
             patch.object(tactics.Options, "choose", side_effect=AssertionError),
@@ -270,10 +270,9 @@ class TankTacticsTests(unittest.TestCase):
         self.assertIsNone(attempts[0]["action"])
         self.assertTrue(attempts[0]["failed"])
         self.assertEqual(sum(a["input_tokens"] for a in attempts), 610)
-        self.assertEqual(result["action"]["move"], 68)
+        self.assertEqual(result["action"]["move"], 22)
         self.assertEqual(result["action"]["aim"], 153)
-        # Even this fatal move must survive parsing with no engine substitution.
-        self.assertFalse(play(st, result["action"])[0]["tanks"]["A"]["alive"])
+        self.assertTrue(play(st, result["action"])[0]["tanks"]["A"]["alive"])
         self.assertFalse(json.loads(result["response"])["adjusted"])
 
     def test_exact_path_after_multiple_wall_bounces(self):

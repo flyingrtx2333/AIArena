@@ -5,7 +5,7 @@ import random
 from copy import deepcopy
 
 from games import expressions
-from games.tank import tactics
+from games.tank import radar, tactics
 from games.tank.engine import new_state
 from games.tank.physics import (
     HIT_R,
@@ -74,6 +74,40 @@ def suggest(st, seat):
 
 def prompts(st, seat):
     return tactics.build_prompts(st, seat)
+
+
+def action_warning(state, seat, action):
+    """Review exactly one proposed order. No opponent orders or candidate search."""
+    if not action["fire"] and not state["shells"] and action["move"] is None:
+        return ""
+    orders = {s: {"fire": False} for s in state["seats"]}
+    orders[seat] = action
+    preview, events = step(state, orders)
+    hit = next((e for e in events if e["seat"] == seat), None)
+    prefix = f"{action['plan']}尚未执行。按其他车辆静止且不开火估算，"
+    if hit:
+        own = hit["owner"] == seat
+        fresh = hit["shell_id"] > state["serial"]
+        source = "本次新发射的炮弹" if fresh else f"{hit['owner']}此前发射的{hit['shell_id']}号炮弹"
+        bounce = next((p for p in reversed(preview["impacts"]) if p["id"] == hit["shell_id"]), None)
+        where = f"在({bounce['x']:.2f},{bounce['y']:.2f})反弹后" if bounce else ""
+        move = -1 if action["move"] is None else action["move"]
+        if fresh:
+            arcs = radar.return_arcs(state, seat, action["move"])
+            reason = (f"按刚才move={move}开火，aim={arcs}°都可能反弹自伤，"
+                      "小幅改角仍有风险。换走位后范围会变。")
+        else:
+            reason = f"旧弹已在飞行，保持move={move}仍在弹道上，改aim无效。"
+        label = "自伤" if own else "敌弹"
+        return (f"{label}预警，{prefix}{source}{where}"
+                f"会在本回合第{hit['tick']}/{STEPS}步击中自己。{reason}")
+    # An early win ends the simulated drive, and a useful slide is not a stall.
+    if action["move"] is not None and not preview.get("result"):
+        t = preview["tanks"][seat]
+        distance = math.hypot(t["vx"], t["vy"])
+        if distance < MOVE_DIST * .1:
+            return f"移动受阻，{prefix}受墙或车体阻挡，实际仅移动{distance:.2f}。"
+    return ""
 
 
 def command(data):

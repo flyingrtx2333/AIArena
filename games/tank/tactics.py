@@ -7,63 +7,35 @@ import re
 import unicodedata
 from collections import deque
 from dataclasses import dataclass, field
-from functools import lru_cache
 
 from games import expressions
-from games.tank import escape, exchange
+from games.tank import escape, exchange, radar
 from games.tank.physics import (
     HIT_R,
     MOVE_DIST,
     SHELL_R,
     STEPS,
     TANK_R,
-    advance,
     drive,
     obstacles,
     reach,
     shell_speed,
+    track,
     vector,
 )
 
-_ROLE = "你操控一辆坦克，对局程序每回合自动发送战场快照。目标是击毁对手并存活。限时即时决策，凭第一判断出招，不逐墙计算或搜索最优解。"
+_ROLE = "你操控一辆坦克，目标击毁对手并存活。对局程序已计算来弹。按直觉立即出招，别列算式。"
 _RULES = (
-    "所有车辆同时行动，一击淘汰。炮弹从移动前的位置发射，碰墙反弹，反弹后也会击中自己。"
-    "坦克遇墙受阻。左上角是原点，x向右，y向下。右0°、下90°、左180°、上270°，顺时针。"
+    "一击淘汰。各车同时先射后移，碰墙反弹可自伤，遇墙滑行。"
+    "左上原点，右0°下90°左180°上270°顺时针。"
 )
-_CONTROLS = "移动角 move 和炮口角 aim 独立，均为0至359的整数。move=-1表示原地。fire 为布尔值，决定是否开火。"
-_TOOL = "调用一次 submit_turn。"
+_CONTROLS = "移动角move与炮口角aim独立，均为0至359的整数，move=-1原地。fire决定是否开火。"
+_TOOL = "只调用一次submit_turn。"
 SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + _TOOL
 QUICK_SYSTEM_PROMPT = (
-    _ROLE + "一击淘汰。先发射再移动，碰墙反弹可自伤。左上原点，右0°下90°顺时针。"
-    + _CONTROLS + _TOOL
+    _ROLE + "一击淘汰，先射后移，反弹可自伤。右0°下90°顺时针。" + _CONTROLS + _TOOL
 )
 JSON_SYSTEM_PROMPT = _ROLE + _RULES + _CONTROLS + "只提交一个 JSON 对象。"
-
-
-@lru_cache(maxsize=1024)
-def _flight(blocked, limit, x, y, vx, vy, bounces):
-    # Reuse an airborne shell's tail on the next public frame. The wall
-    # index, bounce budget and actual velocity are all part of the key.
-    b = {"x": x, "y": y, "vx": vx, "vy": vy, "bounces": bounces}
-    pts = []
-    for _ in range(STEPS):
-        if not advance(b, blocked, limit):
-            break
-        pts.append((b["x"], b["y"], b["bounces"]))
-    return tuple(pts), b["vx"], b["vy"]
-
-
-def _track(shell, blocked, horizon, limit):
-    pts = [(shell["x"], shell["y"], shell["bounces"])]
-    vx, vy = shell["vx"], shell["vy"]
-    while horizon > 0:
-        x, y, bounces = pts[-1]
-        segment, vx, vy = _flight(blocked, limit, x, y, vx, vy, bounces)
-        pts.extend(segment[:horizon])
-        if len(segment) < STEPS:
-            break
-        horizon -= STEPS
-    return pts
 
 
 def simulate_shells(st, horizon=None):
@@ -74,7 +46,7 @@ def simulate_shells(st, horizon=None):
         b["id"]: {
             "id": b["id"],
             "owner": b["owner"],
-            "pts": _track(b, blocked, horizon, st.get("max_bounces")),
+            "pts": track(b, blocked, horizon, st.get("max_bounces")),
         }
         for b in st["shells"]
     }
@@ -296,7 +268,7 @@ def _shots(st, seat, enemies, tracks, blocked, routes):
     def trajectory(angle, horizon):
         vx, vy = vector(angle, speed)
         shell = {"x": start[0], "y": start[1], "vx": vx, "vy": vy, "bounces": 0}
-        return _track(shell, shell_blocked, horizon, st.get("max_bounces"))
+        return track(shell, shell_blocked, horizon, st.get("max_bounces"))
 
     found = []
     for enemy in enemies:
@@ -760,37 +732,33 @@ def _screened(a, b, walls):
     return False
 
 
-def build_prompts(st, seat, *, protocol="tool", quick=False):
-    """Only measured public state. Do not expose plans or predicted actions."""
+def build_prompts(st, seat, *, protocol="tool", quick=False, scan=None, compact=False):
+    """Keep the static map before the frame. A short retry retains immediate threats."""
     me = st["tanks"][seat]
+    scan = scan or radar.observe(st, seat)
     limit = st.get("max_bounces")
-    bounce_rule = "反弹次数不限" if limit is None else f"最多反弹{limit}次"
-    lines = [
-        f"【对局程序·第{st['turn'] + 1}回合】上限{st['max_turns']}回合，我方{seat}，场地{st['width']}×{st['height']}，"
-        f"每回合移动{MOVE_DIST}，新弹速度{shell_speed(st):g}，{bounce_rule}",
-        f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
-        _wall_map(st["walls"]),
-        "坦克(位置 上回合位移 炮口方位)",
-    ]
+    bounce_rule = "反弹不限" if limit is None else f"最多反弹{limit}次"
+    lines = [f"场地{st['width']}×{st['height']}，每回合移动{MOVE_DIST}，{bounce_rule}"]
+    if not compact and not quick:
+        lines.extend((f"车体半径{TANK_R}，炮弹半径{SHELL_R}，命中距离小于{HIT_R}",
+                      _wall_map(st["walls"])))
+    lines.extend((
+        f"【对局程序·第{st['turn'] + 1}回合】上限{st['max_turns']}，新弹速度{shell_speed(st):g}",
+        f"我({seat}) {me['x']:.2f},{me['y']:.2f} 炮口{me['angle']}° {radar.clearance(st, seat)}",
+    ))
     for s, t in st["tanks"].items():
-        if not t["alive"]:
+        if s == seat or not t["alive"]:
             continue
-        row = (f"{s} {t['x']:.2f},{t['y']:.2f} {t.get('vx', 0):.2f},{t.get('vy', 0):.2f} "
-               f"{t['angle']}°")
-        if s != seat:
-            dx, dy = t["x"] - me["x"], t["y"] - me["y"]
-            row += f" 相距{math.hypot(dx, dy):.2f} 方位{_bearing(dx, dy)}°"
-            row += " 车心连线有墙" if _screened(me, t, st["walls"]) else " 车心连线无墙"
-        lines.append(row)
-    if st["shells"]:
-        def distance(b):
-            return math.hypot(b["x"] - me["x"], b["y"] - me["y"])
-
-        lines.append("在途弹(发射方 距我 位置 每回合速度向量 已反弹次数)")
-        for b in sorted(st["shells"], key=distance):
-            lines.append(f"{b['owner']} {distance(b):.2f} {b['x']:.2f},{b['y']:.2f} "
-                         f"{b['vx']:.2f},{b['vy']:.2f} {b['bounces']}")
-    else:
-        lines.append("无在途弹")
+        dx, dy = t["x"] - me["x"], t["y"] - me["y"]
+        vx, vy = t.get("vx", 0), t.get("vy", 0)
+        dist = math.hypot(vx, vy)
+        motion = f"上轮向{_bearing(vx, vy)}°移{dist:.1f}" if dist > .01 else "上轮静止"
+        sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
+        lines.append(f"敌({s}) {t['x']:.2f},{t['y']:.2f} {motion} 炮口{t['angle']}° "
+                     f"相距{math.hypot(dx, dy):.2f} 我看敌方位{_bearing(dx, dy)}° 车心连线{sight}")
+    arcs = radar.return_arcs(st, seat, None)
+    if arcs:
+        lines.append(f"原地开火时，aim={arcs}°会反弹回自己(未计拦截，移动后范围会变)")
+    lines.append(scan.describe(compact))
     system = QUICK_SYSTEM_PROMPT if quick else SYSTEM_PROMPT
     return JSON_SYSTEM_PROMPT if protocol == "json" else system, "\n".join(lines)

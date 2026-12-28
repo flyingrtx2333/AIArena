@@ -8,7 +8,6 @@ from games import expressions
 from games.tank.engine import ACTIONS
 from games.tank.tactics import load_object
 
-
 RADIO_LIMIT = 15
 # Keep the schema concise but allow a short overrun from unconstrained gateways.
 RADIO_ACCEPT_LIMIT = 24
@@ -26,6 +25,34 @@ _ACTING = {
 
 def is_mistral_nano(platform, model):
     return platform == "openrouter" and model.partition(":")[0] == "mistralai/mistral-5-nano"
+
+
+def quick_frame(platform, model):
+    name = model.rpartition(":")[2] if platform == "flyingrtx" else model.partition(":")[0]
+    return is_mistral_nano(platform, model) or name.startswith(("glm-5", "nvidia/nemotron-"))
+
+
+def automatic_settings(platform, model, saved):
+    # This OpenRouter route offers a switch, not a low-effort tier. Enabling
+    # thinking exhausted both turn budgets even with no rounds in flight.
+    if (platform == "openrouter" and model.partition(":")[0] == "nvidia/nemotron-3.5-super-vl"
+            and saved["mode"] == "auto" and saved["effort"] == "low"
+            and connections.reasoning_level(platform, model, saved) == "on"):
+        direct = dict(saved, mode="off")
+        if connections.reasoning_level(platform, model, direct) == "off":
+            return direct
+    return saved
+
+
+def plain_history(messages, tool, system):
+    """A tool-less transport retry needs the evidence, never orphaned calls."""
+    schema = json.dumps(tool["function"]["parameters"], ensure_ascii=False, separators=(",", ":"))
+    frame = messages[1]["content"]
+    for m in messages[2:]:
+        if m["role"] in ("tool", "user"):
+            frame += "\n" + m["content"]
+    return [{"role": "system", "content": system + "\n" + schema},
+            {"role": "user", "content": frame}]
 
 
 def definition(*, arcade, radio=False, faces=()):
@@ -134,7 +161,7 @@ def parse(text, calls, tool, parse_action, token):
     if not calls:
         body = text.strip()
         if body.startswith("```"):
-            body = re.sub(r"^```(?:json)?\s*|\s*```$", "", body, flags=re.I)
+            body = re.sub(r"^```(?:json)?\s*|\s*```$", "", body, flags=re.IGNORECASE)
         obj = load_object(body) if body.startswith("{") else None
         if not obj or "tool_calls" not in obj:
             if "action" in tool["function"]["parameters"]["properties"]:
@@ -163,7 +190,7 @@ def parse(text, calls, tool, parse_action, token):
     return parse_action(args), raw
 
 
-def feedback(text, calls, raw, hint):
+def feedback(text, calls, raw, hint, *, warning=False):
     """Only replay a complete, identifiable tool call. Never replay reasoning."""
     if isinstance(calls, list) and len(calls) == 1 and isinstance(calls[0], dict):
         call_id = calls[0].get("id")
@@ -185,5 +212,6 @@ def feedback(text, calls, raw, hint):
     messages = []
     if text and not calls:
         messages.append({"role": "assistant", "content": text[:200]})
-    messages.append({"role": "user", "content": "【对局程序】上条回复无法识别。" + hint})
+    prefix = "【对局程序】" if warning else "【对局程序】上条回复无法识别。"
+    messages.append({"role": "user", "content": prefix + hint})
     return messages
