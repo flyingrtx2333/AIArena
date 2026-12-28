@@ -102,12 +102,14 @@ class Conversation(unittest.TestCase):
             "1": {"wins": 3, "losses": {"D": ["师长"], "B": ["排长", "工兵"]}}
         }
         data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
-        self.assertEqual(data["没死的这颗"]["你自己在它身上折了几颗"], 2)
+        self.assertEqual(data["连胜那颗"], ["南", 3, 2])
+        self.assertNotIn("没死的这颗", data)
+        self.assertNotIn("同一枚进攻子", data)
         self.assertNotIn("师长", str(data))
         other, _, _ = social.context(st, "D", LINEUP, [], g.NAMES)
         self.assertEqual(other["本步结果"]["败方"], "西")
         self.assertNotIn("你的结果", other["本步结果"])
-        self.assertNotIn("没死的这颗", other)
+        self.assertNotIn("连胜那颗", other)
         self.assertTrue(social.stale("手确实挺快。", [], ["行，手是真快。"]))
 
     def test_response_format_error_is_not_a_configuration_failure(self):

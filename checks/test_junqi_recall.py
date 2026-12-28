@@ -176,7 +176,7 @@ class Recall(unittest.TestCase):
         self.assertIn("营内免攻", str(data))
         self.assertEqual(next(v for k, v in data.items() if "直接攻击" in k), "没有")
 
-    def test_ordinary_banter_includes_full_public_history_across_pairs(self):
+    def test_ordinary_banter_keeps_only_the_recent_public_window(self):
         st = g.create(0)
         message(st, "我来帮你", seat="C", to="A")
         st["turn"] = 60
@@ -185,15 +185,32 @@ class Recall(unittest.TestCase):
         q = message(st, "行啊你")
         with patch.object(memory, "project", side_effect=AssertionError):
             data = prompt(st, q)
-        self.assertIn("我来帮你", str(data))
+        self.assertNotIn("我来帮你", str(data))
         self.assertNotIn("各家余子", data)
         rows = data.pop(recall.TRANSCRIPT)
-        self.assertEqual(len(rows), 62)
-        self.assertEqual(rows[0], [0, "队友", "玩家", "我来帮你"])
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(rows[-1][-1], "行啊你")
+        self.assertEqual(len(table.timeline(st)), 62)
         self.assertLess(len(str(data)), 450)
         other = prompt(st, message(st, "哈哈", seat="B"))
-        self.assertEqual(other[recall.TRANSCRIPT][:-1], rows)
+        self.assertEqual(other[recall.TRANSCRIPT][:-1], rows[1:])
         self.assertEqual(other["对方刚说"], "哈哈")
+
+    def test_window_renumbers_visible_quotes_and_preserves_explicit_old_parent(self):
+        st = g.create(0)
+        old = message(st, "窗口外的原话", seat="C", to="A")
+        kept = message(st, "窗口第一条", to=None)
+        for _ in range(9):
+            message(st, "围观", seat="B")
+        message(st, "接第一条", seat="C", to="A", quote=kept["id"])
+        question = message(st, "翻旧账", quote=old["id"])
+        data = prompt(st, question)
+        rows = data[recall.TRANSCRIPT]
+        self.assertEqual(len(rows), 12)
+        self.assertEqual(rows[0][-1], "窗口第一条")
+        self.assertEqual(rows[-2][-1], 1)
+        self.assertEqual(rows[-1], [0, "玩家", "队友", "翻旧账"])
+        self.assertEqual(data["引用原话"], [0, "队友", "窗口外的原话"])
 
     def test_transcript_only_includes_public_fields_and_quotes_by_position(self):
         st = g.create(0)

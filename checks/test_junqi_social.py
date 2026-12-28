@@ -78,10 +78,26 @@ class Reactions(unittest.TestCase):
                     self.assertEqual(data["词风参考"], expected_words)
         st, _ = g.step(scenario({51: "A师长", 56: "B排长", 58: "B旗"}), {"A": (51, 56)})
         self.assertEqual(social._mood(st, "A"), "lose")
-        self.assertEqual(social._mood(st, "B"), "win")
+        self.assertEqual(social._mood(st, "B"), "banter")
         self.assertEqual(
             social._mood(dict(st, result="联军胜", winner="A,C"), "C"), "win"
         )
+
+    def test_missed_flag_is_not_a_clean_defender_win(self):
+        for rank in ("排长", "炸弹", "军长"):
+            st, _ = g.step(
+                scenario({51: "A师长", 56: "B" + rank, 58: "B旗"}), {"A": (51, 56)}
+            )
+            data, _, _ = social.context(st, "B", LINEUP, [], g.NAMES)
+            self.assertEqual(social._direct_mood(st, "B", "A", LINEUP), "banter")
+            self.assertEqual(
+                data["词风参考"], slang.sample("banter", game="junqi", seed="1:B:0")
+            )
+            self.assertNotIn("连胜那颗", data)
+            if rank == "排长":
+                self.assertEqual(data["本步结果"]["后果"], "进攻子永锁假本部")
+            else:
+                self.assertNotIn("后果", data["本步结果"])
 
     def test_hot_edit_changes_only_user_cues_and_filters_the_second_speaker(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
@@ -358,6 +374,15 @@ class Reactions(unittest.TestCase):
                 self.assertEqual(social.candidates(after, LINEUP)[0], ["C"])
 
     def test_cliches_keep_the_face_and_openings_need_no_comma(self):
+        for text in (
+            "我的我的这波真没装", "这波算扯平", "你这手绝了", "行这回信你",
+            "哎这下糟了", "别太得意", "你心虚啦", "得 意",
+        ):
+            self.assertTrue(social.stale(text, []), text)
+        self.assertFalse(social.stale("第四次了这颗，真给我撞麻了", []))
+        for text, prior in (("压力给到", "你还有压力吗"), ("别撞傻了", "撞傻的是谁")):
+            self.assertTrue(social.stale(text, [prior] + ["围观"] * 11))
+            self.assertFalse(social.stale(text, [prior] + ["围观"] * 12))
         for start in ("这手", "这回", "这下", "这波", "这把", "算我"):
             self.assertTrue(social.stale(start + "没看懂", [], [start + "又来了"]))
         for text in ("先记你一笔", "扳回来了", "算我打脸", "吃得我都服了", "该我得意"):
@@ -402,7 +427,7 @@ class Reactions(unittest.TestCase):
         self.assertEqual(self.chat.call_count, 3)
         move, attacker, guard = self.chat.call_args_list
         self.assertNotIn("speech", str(move.kwargs["messages"]))
-        self.assertIn("永远困在假本部", str(attacker.kwargs["messages"]))
+        self.assertIn("进攻子永锁假本部", str(attacker.kwargs["messages"]))
         self.assertNotIn("排长", str(attacker.kwargs["messages"]))
         self.assertIn("排长", str(guard.kwargs["messages"]))
         self.assertIn("居然猜错了", str(guard.kwargs["messages"]))
@@ -477,7 +502,7 @@ class Reactions(unittest.TestCase):
         st["turn"] = 30
         st, _ = g.step(st, {"A": [0, 34]})
         self.chat.side_effect = [
-            reply(speech="这回可算赢了", to="D"),
+            reply(speech="总算赢了", to="D"),
             reply(expression="sweat"),
         ]
         scene, _ = social.perform(st, LINEUP)

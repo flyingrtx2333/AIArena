@@ -86,7 +86,7 @@ def focus(data, now, seat, names, models, memory, parent, journal=()):
             "旧账",
             "援救",
             "转折",
-            "同一枚进攻子",
+            "连胜那颗",
             "两人接连打同一家",
             "你刚排除的可能",
         )

@@ -52,14 +52,19 @@ def _speech(line):
 
 
 TRANSCRIPT = "本局公开聊天[步,谁,对谁,内容,可选引用第几条]"
+CHAT_WINDOW = 12
 
 
 def transcript(data, history, names):
-    """Only public fields. Quote numbers refer to the merged, one-based timeline."""
+    """Number only visible messages in the window, keeping full history for _thread."""
+    recent = []
+    for line in reversed(history):
+        if text := _speech(line):
+            recent.append((line, text))
+            if len(recent) == CHAT_WINDOW:
+                break
     rows, indices = [], {}
-    for line in history:
-        if not (text := _speech(line)):
-            continue
+    for line, text in reversed(recent):
         row = [line["turn"], names[line["seat"]], names.get(line.get("to"), "全桌"), text]
         if quote := indices.get(line.get("quote")):
             row.append(quote)
