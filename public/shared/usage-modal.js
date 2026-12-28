@@ -309,6 +309,29 @@ function table(rows,{ history, calls, active, failure, unit, expanded, diagnosti
     }).join('')}</tbody></table>`
 }
 
+// HTTP on a LAN may lack the Clipboard API. Try a selection copy while
+// the click is still active, leaving it selected only if both methods fail.
+async function copyExchange(pre, isCurrent) {
+  try {
+    await navigator.clipboard.writeText(pre.textContent)
+    return true
+  } catch {
+    if (!isCurrent()) return false
+    const active = document.activeElement
+    pre.focus({preventScroll:true})
+    const selection = window.getSelection()
+    selection.selectAllChildren(pre)
+    try {
+      if (!document.execCommand('copy')) return false
+    } catch {
+      return false
+    }
+    selection.removeAllRanges()
+    active?.focus({preventScroll:true})
+    return true
+  }
+}
+
 // Fetch only the expanded exchange. Never mix private text with chart or history data.
 async function showExchange(cell, load, seq, signal) {
   const panel = document.createElement('div')
@@ -317,58 +340,65 @@ async function showExchange(cell, load, seq, signal) {
   cell.append(panel)
   panel.textContent = '正在读取调用详情…'
   try {
-    const {request, response} = await load(seq,signal)
+    const {request = null, response = null} = await load(seq,signal)
     if (signal.aborted) return
     const message = response?.choices?.[0]?.message
     const thought = message?.reasoning_content || message?.reasoning || message?.thinking || message?.reasoning_details
     const format = value => typeof value === 'string' ? value : JSON.stringify(value,null,2)
     const tabs = [
-      ['提示词', () => request.messages.map(m => m.role + '\n' +
-        format(Object.keys(m).length === 2 && m.content != null ? m.content : m)).join('\n\n')],
+      ['提示词', () => request?.messages?.map(m => m.role + '\n' +
+        format(Object.keys(m).length === 2 && m.content != null ? m.content : m)).join('\n\n') || '未收到提示词'],
       ['思考', () => thought || '接口未返回可读思考内容'],
       ['回复', () => message?.tool_calls ? message : message?.content || '未收到文本回复'],
       ['完整请求', () => request],
       ['完整响应', () => response || '未收到有效响应'],
+      ['完整请求和响应', () => ({request,response})],
     ]
     const nav = document.createElement('div')
     nav.className = 'um-tabs'
     const pre = document.createElement('pre')
     pre.tabIndex = 0
     panel.replaceChildren(nav,pre)
-    const copy = document.createElement('button')
-    copy.type = 'button'
-    copy.className = 'um-copy'
-    copy.innerHTML = icon('copy') + '<span aria-live="polite">复制</span>'
-    const caption = copy.lastChild
+    const actions = document.createElement('div')
+    actions.className = 'um-copy-actions'
     let version = 0
-    copy.onclick = async () => {
-      const current = ++version
-      try {
-        await navigator.clipboard.writeText(pre.textContent)
-        if (current === version) caption.textContent = '已复制'
-      } catch {
-        if (current !== version || signal.aborted) return
-        pre.focus({preventScroll:true})
-        window.getSelection().selectAllChildren(pre)
-        caption.textContent = '请手动复制'
-      }
-      setTimeout(() => {
-        if (current === version) caption.textContent = '复制'
-      },2000)
+    function resetCopy() {
+      version++
+      for (const button of actions.children) button.lastChild.textContent = button.dataset.label
     }
     for (const [label,value] of tabs) {
       const btn = document.createElement('button')
+      btn.type = 'button'
       btn.textContent = label
       btn.onclick = () => {
-        version++
-        caption.textContent = '复制'
-        for (const b of nav.children) if (b !== copy) b.setAttribute('aria-pressed',b === btn)
+        resetCopy()
+        for (const b of nav.children) if (b !== actions) b.setAttribute('aria-pressed',b === btn)
         pre.textContent = format(value())
         pre.scrollTop = 0
       }
       nav.append(btn)
     }
-    nav.append(copy)
+    const combined = nav.lastChild
+    for (const [cls,label,target] of [['um-copy','复制'],['um-copy-all','复制全部',combined]]) {
+      const copy = document.createElement('button')
+      copy.type = 'button'
+      copy.className = cls
+      copy.dataset.label = label
+      copy.title = target ? '复制完整请求和响应' : '复制当前内容'
+      copy.innerHTML = icon('copy') + '<span aria-live="polite"></span>'
+      copy.onclick = async () => {
+        if (target) target.click()
+        else resetCopy()
+        const current = version
+        const isCurrent = () => current === version && !signal.aborted
+        const ok = await copyExchange(pre,isCurrent)
+        if (!isCurrent()) return
+        copy.lastChild.textContent = ok ? '已复制' : '请手动复制'
+        setTimeout(() => { if (isCurrent()) resetCopy() },2000)
+      }
+      actions.append(copy)
+    }
+    nav.append(actions)
     nav.firstChild.click()
   } catch (err) {
     if (!signal.aborted) panel.textContent = err.message

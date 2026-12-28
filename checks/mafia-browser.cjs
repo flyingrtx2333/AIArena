@@ -186,18 +186,21 @@ async function checkRoom(p, origin) {
   await p.evaluate(() => Object.defineProperty(navigator,'clipboard',{
     configurable:true, value:{writeText:async text => { window.copied = text }},
   }))
-  for (const label of ['完整响应','完整请求','提示词','思考','回复']) {
+  for (const label of ['完整响应','完整请求','完整请求和响应','提示词','思考','回复']) {
     await exchange.getByText(label,{exact:true}).click()
     assert.equal(await copy.innerText(),'复制')
     await copy.click()
     assert.equal(await copy.innerText(),'已复制')
     assert.equal(await p.evaluate(() => window.copied),await exchange.locator('pre').textContent())
   }
-  await p.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error('denied') } })
+  await p.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw Error('denied') }
+    document.execCommand = () => false
+  })
   await copy.click()
   assert.equal(await copy.innerText(),'请手动复制')
   assert.equal(await p.evaluate(() => getSelection().toString()),await exchange.locator('pre').textContent())
-  await p.evaluate(() => { delete navigator.clipboard; delete window.copied })
+  await p.evaluate(() => { delete navigator.clipboard; delete document.execCommand; delete window.copied })
   await audit.locator('[data-um=refresh]').click()
   await audit.locator('.um-exchange').waitFor({state:'detached'})
   assert.equal(await audit.locator('[data-um=seat]').inputValue(),'B')

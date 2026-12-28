@@ -2472,9 +2472,11 @@ select.ar-input {
 .um-diagnostics .um-item td:nth-last-child(2) em { white-space:normal; overflow-wrap:anywhere; }
 #shared-usage-modal .ar-modal-head .um-tabs > strong { align-self: center; }
 .um-exchange { contain: inline-size; margin-top: 8px; }
-.um-exchange .um-tabs { flex-wrap: wrap; min-height: 34px; border-bottom: 1px solid var(--um-rule); }
-.um-exchange .um-copy { display: flex; align-items: center; gap: 4px; margin-left: auto; min-height: 32px; }
-.um-exchange .um-copy span { color: inherit; }
+.um-exchange .um-tabs { flex-wrap: wrap; gap: 0 clamp(10px,2vw,20px); min-height: 34px; border-bottom: 1px solid var(--um-rule); }
+.um-exchange .um-tabs button { min-height: 32px; }
+.um-copy-actions { display: flex; gap: 12px; margin-left: auto; }
+.um-copy-actions button { display: flex; align-items: center; gap: 4px; }
+.um-copy-actions span { color: inherit; }
 .um-exchange pre {
   max-height: 42dvh;
   overflow: auto;

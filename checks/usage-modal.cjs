@@ -4,7 +4,7 @@ const path = require('node:path')
 const { test } = require('node:test')
 const { chromium } = require('playwright')
 
-test('usage colors, missing values, price navigation and historical failures', async t => {
+async function localPage(t, origin = 'http://localhost/') {
   const browser = await chromium.launch({channel:'chrome'})
   t.after(() => browser.close())
   const page = await browser.newPage()
@@ -13,10 +13,15 @@ test('usage colors, missing values, price navigation and historical failures', a
   await page.route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.pathname === '/') return route.fulfill({contentType:'text/html',body:'<body></body>'})
-    if (!/^\/(shared\/[\w-]+\.(js|json)|logos\.js)$/.test(url.pathname)) return route.abort()
+    if (!/^\/(shared\/[\w-]+\.(js|json|css)|logos\.js)$/.test(url.pathname)) return route.abort()
     return route.fulfill({path:path.join(__dirname,'../public',url.pathname)})
   })
-  await page.goto('http://localhost/')
+  await page.goto(origin)
+  return {page,errors}
+}
+
+test('usage colors, missing values, price navigation and historical failures', async t => {
+  const {page,errors} = await localPage(t)
   await page.evaluate(async () => {
     const {createUsageModal} = await import('/shared/usage-modal.js')
     const modal = createUsageModal({game:'tetris',seatColors:{B:'#123456'}})
@@ -53,5 +58,54 @@ test('usage colors, missing values, price navigation and historical failures', a
   assert.doesNotMatch(await page.locator('.um-expanded').innerText(),/undefined|Invalid Date/)
   await click('scope-current')
   assert.deepEqual(await colors(),[a,b])
+  assert.deepEqual(errors,[])
+})
+
+test('copy a single exchange as JSON, including on an HTTP origin', async t => {
+  const {page,errors} = await localPage(t,'http://arena.test/')
+  await page.addStyleTag({url:'/shared/arena.css'})
+  const request = {model:'example',messages:[{role:'user',content:'多行\n<em>原文</em>'}],max_tokens:8192}
+  const response = {choices:[{message:{content:'答复',reasoning_content:'思考内容'}}],usage:{total_tokens:43}}
+  await page.evaluate(async ({request,response}) => {
+    const {createUsageModal} = await import('/shared/usage-modal.js')
+    const modal = createUsageModal({game:'junqi'})
+    modal.open({
+      match:{id:1,names:{C:'北军'}}, matches:[], currentOnly:true, models:{},
+      calls:[1,2].map(seq => ({seq,turn:seq,seat:'C',model:'openai|example',seconds:2,input_tokens:40,output_tokens:3})),
+      loadDetail:async seq => ({request,response:seq === 2 ? response : null}),
+    })
+    // Exercise the real browser copy command without changing the system clipboard.
+    document.addEventListener('copy',event => {
+      window.copied = getSelection().toString()
+      event.preventDefault()
+    })
+  },{request,response})
+  assert.equal(await page.evaluate(() => window.isSecureContext),false)
+  await page.locator('[data-um=tab-calls]').click()
+  await page.locator('[data-um=row-0]').click()
+  const panel = page.locator('.um-exchange')
+  const all = panel.locator('.um-copy-all')
+  const copied = () => page.evaluate(() => window.copied)
+  await all.click()
+  assert.equal(await all.innerText(),'已复制')
+  assert.deepEqual(JSON.parse(await copied()),{request,response})
+  assert.equal(await panel.locator('pre').textContent(),await copied())
+  assert.equal(await page.evaluate(() => getSelection().toString()),'')
+  await page.setViewportSize({width:375,height:812})
+  assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+  await page.evaluate(() => Object.defineProperty(navigator,'clipboard',{
+    configurable:true,value:{writeText:async () => { throw Error('denied') }},
+  }))
+  await panel.getByText('回复',{exact:true}).click()
+  await panel.locator('.um-copy').click()
+  assert.equal(await copied(),'答复')
+  await page.evaluate(() => { document.execCommand = () => false })
+  await all.click()
+  assert.equal(await all.innerText(),'请手动复制')
+  assert.deepEqual(JSON.parse(await page.evaluate(() => getSelection().toString())),{request,response})
+  await page.locator('[data-um=row-1]').click()
+  await page.evaluate(() => { navigator.clipboard.writeText = async value => { window.copied = value } })
+  await all.click()
+  assert.deepEqual(JSON.parse(await copied()),{request,response:null})
   assert.deepEqual(errors,[])
 })
