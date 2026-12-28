@@ -117,7 +117,7 @@ export function mountNavigation(data, updateMotion = () => {}) {
   summary = data
   updateModelPill()
   byId('account').removeAttribute('aria-busy')
-  account(summary)
+  account(summary, () => loadSummary('navigation'))
   const ranking = byId('btn-leaderboard')
   ranking.disabled = false
   ranking.onclick = () => openLeaderboard()

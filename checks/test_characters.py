@@ -24,6 +24,12 @@ class Characters(unittest.TestCase):
         self.assertEqual(set(model_names.CHARACTERS), set(model_names.CAST["families"]))
         for actor, preset in characters.DEFAULTS.items():
             self.assertEqual(characters.personality(actor), preset)
+            role = characters.profile(actor)
+            self.assertTrue(role["personality"])
+            self.assertTrue(role["setting"])
+            self.assertEqual(characters._validate(role), role)
+        self.assertEqual(characters.profile("local"), {"personality": "", "setting": ""})
+        self.assertEqual(characters.profile("openai|unknown"), {"personality": "", "setting": ""})
         self.assertEqual(characters.personality("local"), "")
         self.assertEqual(characters.personality("openai|unknown"), "")
         key = "flyingrtx|workbuddy_4080:hy4.1-flash"

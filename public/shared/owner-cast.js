@@ -314,7 +314,7 @@ export function mountCast(panel, summary, dialog, providers, view, traits, api) 
   let rows, visible, selected, stop, saving = null
   const edits = view.edits ??= new Map()
   function editCharacter(actor) {
-    const preset = {personality:characters[actor].personality, setting:''}
+    const preset = {personality:characters[actor].personality, setting:characters[actor].setting || ''}
     const box = detail.querySelector('.mc-trait')
     const fields = {personality:box.querySelector('input'), setting:box.querySelector('textarea')}
     const reset = box.querySelector('[data-reset]'), save = box.querySelector('[data-save-trait]')

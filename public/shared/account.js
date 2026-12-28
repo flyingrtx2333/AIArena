@@ -172,7 +172,7 @@ function smtpPanel({ settings: s, today, recent }) {
   </div>`
 }
 
-export function account(summary) {
+export function account(summary, loadNavigation) {
   const button = $('account'),
     dialog = $('login'),
     content = $('account-content')
@@ -240,7 +240,7 @@ export function account(summary) {
   const signInButton = `<button type="submit">登录<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>`
   function forms() {
     if (page === 'login')
-      return `<form class="sign-in">${emailField(currentMail)}${verification()}
+      return `<form class="sign-in" novalidate>${emailField(currentMail, '邮箱或站主账号')}${verification()}
       <div class="sign-in-options"><span>首次登录自动注册</span>${go('password-login')}</div>
       ${signInButton}</form>`
     if (page === 'password-login')
@@ -536,13 +536,29 @@ export function account(summary) {
       field.disabled = field.form.querySelector('button').disabled = true
     }
   })
+  function promptForPassword() {
+    if (page !== 'login' || busy) return false
+    const user = val('email').trim()
+    if (!user || user.includes('@')) return false
+    currentMail = user
+    render('password-login')
+    $('login-password').focus()
+    return true
+  }
   content.onsubmit = (e) => {
     e.preventDefault()
+    // On the combined entry form, choose the login method before validating
+    // the email and one-time code. Passwords are never sent as codes.
+    if (page === 'login' && (promptForPassword() || !e.target.reportValidity())) return
     if (!e.target.closest('#usage-audit')) run(e.submitter || e.target.querySelector('[type=submit]'), () => submit(e.target))
   }
   content.onclick = (e) => {
     const b = e.target.closest('button')
     if (!b || busy) return
+    if (b.hasAttribute('data-retry-account')) {
+      dialog.addEventListener('close', () => openAccount(), { once: true })
+      return dialog.close()
+    }
     if (b.dataset.page) {
       if (page === 'password-login') currentMail = val('login-name').includes('@') ? val('login-name') : ''
       else if (!profile) currentMail = val('email')
@@ -575,22 +591,45 @@ export function account(summary) {
     }
     // Focus as soon as run() clears inert. Waiting a frame can steal focus
     // from the next input when the browser autofills a verification code.
-    if (b.id === 'send-code') run(b, sendCode).then(field => field?.focus())
+    if (b.id === 'send-code' && !promptForPassword()) run(b, sendCode).then(field => field?.focus())
     if (b.id === 'logout' || b.id === 'logout-all')
       run(b, async () => {
         await api(b.id === 'logout' ? 'logout' : 'member/logout-all')
         reload()
       })
   }
-  button.onclick = () => {
-    if (busy) return
+  async function openAccount(error = '') {
+    if (busy || dialog.open) return
+    // A guest document can outlive a sign-in elsewhere, or arrive without
+    // the Strict cookie that same-origin requests will send.
+    if (!profile) {
+      busy = true
+      button.setAttribute('aria-busy', 'true')
+      try {
+        const latest = await loadNavigation()
+        // Refresh the rest of the page's permissions and private data too.
+        if (latest.account) return reload(true)
+        summary.mailReady = latest.mailReady
+      } catch {
+        $('login-title').textContent = titles.home
+        content.innerHTML = '<button type="button" data-retry-account>重新加载</button>'
+        dialog.showModal()
+        message('加载失败，请重试')
+        return
+      } finally {
+        busy = false
+        button.removeAttribute('aria-busy')
+      }
+    }
     const resume = !profile && cooldown.until > Date.now() && ['login', 'reset'].includes(cooldown.purpose)
     if (resume) currentMail = cooldown.email
     const signIn = resume ? cooldown.purpose : summary.mailReady ? 'login' : 'password-login'
     render(profile ? (profile.setup ? 'setup' : 'home') : signIn)
     dialog.showModal()
+    if (error) message(error)
     content.querySelector('input')?.focus({ preventScroll: true })
   }
+  button.onclick = () => openAccount()
   dialog.addEventListener('close', () => {
     clearCrop()
     version++
@@ -600,7 +639,7 @@ export function account(summary) {
     initial = ''
     message()
   })
-  if (!profile) finishApple(api, button, reload, message)
+  if (!profile) finishApple(api, openAccount, reload)
   if (ownerView) window.addEventListener('pagehide', () => dialog.close())
   try {
     if (sessionStorage.getItem('arena.center') && profile) {

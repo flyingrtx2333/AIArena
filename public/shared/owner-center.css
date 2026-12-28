@@ -174,11 +174,11 @@
 #login #owner-credentials .oc-save button:hover { background: #ffffff1c; }
 @container owner (max-width: 660px) {
   .oc-body[data-view=owner] { padding-block: 10px; }
-  .oc-settings { grid-template-columns: 100%; max-width: 440px; row-gap: 12px; }
-  .oc-settings form + form { border-top: 1px solid var(--stroke); padding-top: 10px; }
+  .oc-settings { grid-template-columns: 100%; max-width: 440px; row-gap: 8px; }
+  .oc-settings form + form { border-top: 1px solid var(--stroke); padding-top: 8px; }
   .oc-settings form + form::before { display: none; }
   #login .oc-settings h3 { margin-bottom: 7px; }
-  .avatar-toolbar { margin: 4px 0; }
+  .avatar-toolbar { margin: 1px 0; }
   #login .oc-settings label { margin-bottom: 3px; }
   #login #owner-credentials .password-field + label, #login #owner-credentials input + label { margin-top: 6px; }
   .oc-settings .avatar-grid { grid-template-columns: repeat(auto-fit,minmax(38px,1fr)); gap: 4px; }

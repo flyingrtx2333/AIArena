@@ -6,6 +6,7 @@ from functools import lru_cache
 from aiarena.models import connections, model_names, prompt_guard
 
 DEFAULTS = {key: row["personality"] for key, row in model_names.CAST["characters"].items()}
+DEFAULT_SETTINGS = {key: row.get("setting", "") for key, row in model_names.CAST["characters"].items()}
 LIMITS = {"personality": 48, "setting": 160}
 
 
@@ -14,7 +15,7 @@ def _path():
 
 
 def _preset(actor):
-    return {"personality": DEFAULTS.get(actor, ""), "setting": ""}
+    return {"personality": DEFAULTS.get(actor, ""), "setting": DEFAULT_SETTINGS.get(actor, "")}
 
 
 def _validate(value):

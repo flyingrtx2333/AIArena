@@ -171,8 +171,9 @@ async function test() {
     })
     browser = await chromium.launch({ channel: 'chrome', args: ['--enable-unsafe-swiftshader'] })
     const adminContext = await browser.newContext()
+    const memberContext = await browser.newContext()
     const admin = await adminContext.newPage(),
-      p = await browser.newPage(),
+      p = await memberContext.newPage(),
       guest = await browser.newPage({ viewport: { width: 390, height: 844 } })
     const errors = []
     for (const page of [admin, p, guest]) {
@@ -189,8 +190,25 @@ async function test() {
       503,
     )
     assert.equal(inbox.size, 0)
+    // Simulate a mobile landing without the Strict cookie, followed by a
+    // same-origin account click with a valid session.
+    const stale = await adminContext.newPage()
+    await stale.setViewportSize({ width: 440, height: 860 })
+    await stale.goto(base)
+    await stale.waitForSelector('#account:visible')
+    const probes = []
+    stale.on('request', req => {
+      const path = new URL(req.url()).pathname
+      if (['/api/hub/navigation', '/api/member/me'].includes(path)) probes.push(path)
+    })
     await admin.goto(base)
     await require('./owner.cjs')(admin, env.ORBIT_OWNER_FILE)
+    await stale.click('#account')
+    await stale.waitForSelector('#login.owner-center[open] .oc-widget', { timeout: 9000 })
+    assert.deepEqual(probes, ['/api/hub/navigation'])
+    assert.equal(await stale.locator('.sign-in').count(), 0)
+    await stale.close()
+    console.log('Mobile guest landing restores the owner center without a member request')
     await admin.click('#account')
     await admin.click('.oc-side [data-page=owner]')
     await admin.waitForSelector('#owner-profile')
@@ -241,12 +259,42 @@ async function test() {
     await shot(admin, 'owner-en')
     const email = 'summer@example.test',
       password = 'Royal sand and clouds 123'
+    const guestTab = await memberContext.newPage()
+    await guestTab.goto(base + '/history')
+    await guestTab.waitForSelector('#account:visible')
     await p.goto(base)
+    await p.route('**/api/hub/navigation', route => route.fulfill({ status: 503 }), { times: 1 })
     await p.click('#account')
+    await p.waitForSelector('#account-error:visible')
+    assert.equal(await p.locator('.sign-in').count(), 0)
+    await p.click('#login [data-retry-account]')
+    await p.waitForSelector('#mail-code')
     await shot(p, 'login')
     assert.equal(await p.locator('#login input').count(), 2)
     assert.equal(await p.locator('#login .member-cloud, [data-page=register]').count(), 0)
     assert.match(await p.innerText('#login'), /首次登录自动注册/)
+    const ownerRoute = []
+    const observeLogin = req => {
+      const path = new URL(req.url()).pathname
+      if (['/api/login', '/api/member/code', '/api/member/login'].includes(path)) ownerRoute.push(path)
+    }
+    p.on('request', observeLogin)
+    for (const button of ['#send-code', '#login [type=submit]']) {
+      await p.fill('#email', 'flyingrtx')
+      await p.click(button)
+      assert.equal(await p.inputValue('#login-name'), 'flyingrtx')
+      assert.ok(await p.locator('#login-password').evaluate(el => document.activeElement === el))
+      await p.click('[data-page=login]')
+    }
+    await p.fill('#email', 'flyingrtx')
+    await p.press('#email', 'Enter')
+    await p.fill('#login-password', 'Invalid test password')
+    await submit(p)
+    await p.waitForSelector('#account-error:visible')
+    assert.deepEqual(ownerRoute, ['/api/login'])
+    p.off('request', observeLogin)
+    await p.click('[data-page=login]')
+    console.log('Owner username routes to password login without a code request')
     await p.fill('#email', email)
     await p.click('[data-page=password-login]')
     assert.equal(await p.inputValue('#login-name'), email)
@@ -266,6 +314,10 @@ async function test() {
     const summary = await (await p.request.get(base + '/api/hub/summary')).json()
     assert.ok(summary.canCreateRooms && summary.spectator && summary.account.member)
     assert.equal(summary.account.hasPassword, false)
+    await guestTab.click('#account')
+    await guestTab.waitForSelector('#login.member-center[open] .account-id', { timeout: 9000 })
+    assert.equal(await guestTab.locator('.sign-in').count(), 0)
+    await guestTab.close()
     assert.match(summary.account.name, /^玩家[0-9a-f]{6}$/)
     assert.deepEqual(summary.models, {})
     for (const path of ['status', 'frame?id=1&turn=0', 'timeline?id=1', 'calls?id=1', 'counterplay?id=1']) {

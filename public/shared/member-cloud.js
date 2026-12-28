@@ -12,14 +12,13 @@ function element(tag, text, parent) {
   return node
 }
 
-export function finishApple(api, button, reload, message) {
+export function finishApple(api, openAccount, reload) {
   if (location.hash !== '#apple-complete') return
   history.replaceState(null, '', location.pathname + location.search)
   const ticket = sessionStorage.getItem(ticketKey)
   sessionStorage.removeItem(ticketKey)
   if (ticket) api('member/apple', { ticket }).then(() => reload(true)).catch(e => {
-    button.click()
-    message(e.message)
+    openAccount(e.message)
   })
 }
 

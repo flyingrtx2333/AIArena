@@ -326,7 +326,7 @@
   .mc-standin:not(:has(.mc-rate)) + .mc-subhead b { display: none; }
   .mc-picker { min-height: 28px; padding-block: 3px; }
   #login .mc-trait { padding: 4px 0; row-gap: 5px; }
-  #login .mc-trait:not(:focus-within) textarea:placeholder-shown { height: 32px; min-height: 32px; padding-block: 5px; }
+  #login .mc-trait:not(:focus-within) textarea { height: 32px; min-height: 32px; padding-block: 5px; overflow: hidden; }
   .mc-stage { height: 151px; }
   .mc-sample { padding: 8px 0; }
 }
