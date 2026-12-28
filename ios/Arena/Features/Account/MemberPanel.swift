@@ -37,33 +37,58 @@ struct PlayerFace: View {
 struct MemberCard: View {
   let account: PlayerAccount
   let action: () -> Void
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
+    let showArt = !typeSize.isAccessibilitySize && account.status.isEmpty
     Button(action: action) {
       HStack(spacing: 14) {
         if account.signedIn {
-          PlayerFace(avatar: account.profile["avatar"].text)
+          PlayerFace(avatar: account.profile["avatar"].text, size: 62)
         } else {
-          Image(systemName: "person.crop.circle").font(.system(size: 40)).foregroundStyle(Color.ice)
+          Image("Mark").resizable().frame(width: 60, height: 60).clipShape(Circle())
+            .overlay(Circle().stroke(Color.ice.opacity(0.4)))
         }
-        VStack(alignment: .leading, spacing: 5) {
-          Text(account.signedIn ? account.profile["name"].text : tr("登录 / 注册", "Sign in / Join"))
-            .font(.headline)
+        VStack(alignment: .leading, spacing: 7) {
+          HStack(spacing: 6) {
+            Text(account.signedIn ? account.profile["name"].text : tr("登录 / 注册", "Sign in / Join"))
+              .font(.title3.bold()).lineLimit(account.signedIn || typeSize.isAccessibilitySize ? 2 : 1)
+              .minimumScaleFactor(0.85)
+            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.ice)
+          }
           if !account.status.isEmpty {
-            Text(account.status).foregroundStyle(.orange).font(.caption).lineLimit(2)
+            Text(account.status).foregroundStyle(.orange).font(.footnote)
+          } else if account.isOwner {
+            Label(tr("站主", "Site owner"), systemImage: "crown.fill")
+              .font(.subheadline).foregroundStyle(Color.ice)
           } else if account.signedIn {
             Label(
               account.syncing ? tr("同步中", "Syncing") : tr("已同步", "Synced"),
               systemImage: account.syncing ? "arrow.triangle.2.circlepath" : "checkmark.icloud"
-            )
-            .font(.subheadline).foregroundStyle(Color.ice)
+            ).font(.subheadline).foregroundStyle(Color.ice)
           } else {
-            Text(tr("Apple 账户 · 邮箱", "Apple Account · Email")).font(.subheadline).foregroundStyle(
-              Color.dim)
+            Text(tr("Apple 账户 · 账号密码", "Apple · Password"))
+              .font(.footnote).foregroundStyle(.white.opacity(0.78))
+              .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
           }
         }
-        Spacer()
-        Image(systemName: "chevron.right").foregroundStyle(Color.dim)
-      }.padding().plate()
+        Spacer(minLength: 0)
+      }
+      .padding(.leading, 18).padding(.trailing, showArt ? 106 : 18)
+      .padding(.vertical, 18).frame(minHeight: 128)
+      .background(alignment: .bottomTrailing) {
+        if showArt {
+          Portrait(model: "deepseek", pose: 3, flip: true)
+            .frame(width: 126, height: 189).offset(x: 6, y: 51).accessibilityHidden(true)
+        }
+      }
+      .background(LinearGradient(
+        colors: [Color(red: 0.045, green: 0.10, blue: 0.15), Color(red: 0.08, green: 0.18, blue: 0.25),
+                 Color(red: 0.24, green: 0.30, blue: 0.51)],
+        startPoint: .leading, endPoint: .bottomTrailing))
+      .clipShape(RoundedRectangle(cornerRadius: 22))
+      .overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.12)))
+      .contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier("member-card")
   }
 }
@@ -73,7 +98,7 @@ struct MemberPanel: View {
   @Environment(\.dismiss) private var dismiss
   private var account: PlayerAccount { library.account }
   @State private var busy = false
-  @State private var email = ""
+  @State private var identifier = ""
   @State private var password = ""
   @State private var name = ""
   @State private var avatar = ""
@@ -182,27 +207,24 @@ struct MemberPanel: View {
       }
       .foregroundStyle(Color.dim).font(.footnote)
       VStack(spacing: 0) {
-        TextField(tr("邮箱", "Email"), text: $email).textContentType(.username).keyboardType(
-          .emailAddress
-        )
-        .textInputAutocapitalization(.never).autocorrectionDisabled().padding()
+        TextField(tr("邮箱或站主账号", "Email or owner username"), text: $identifier)
+          .textContentType(.username).keyboardType(.emailAddress)
+          .textInputAutocapitalization(.never).autocorrectionDisabled().padding()
         Divider()
         SecureField(tr("密码", "Password"), text: $password).textContentType(.password).padding()
       }.plate(14)
       Button {
         work {
-          _ = try await account.post(
-            "member/login",
-            [
-              "email": email.trimmingCharacters(in: .whitespacesAndNewlines),
-              "password": password,
-            ], login: true)
+          let login = PlayerAccount.passwordLogin(identifier, password: password)
+          _ = try await account.post(login.path, login.body, login: true)
+          password = ""
           try await refresh()
         }
       } label: {
         Text(tr("登录", "Sign in")).frame(maxWidth: .infinity, minHeight: 36)
       }
-      .buttonStyle(.borderedProminent).disabled(email.isEmpty || password.isEmpty)
+      .buttonStyle(.borderedProminent).disabled(
+        identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
       Text(
         tr(
           "已有账号请先用邮箱登录，再绑定 Apple，以保留原有记录。",
@@ -217,7 +239,12 @@ struct MemberPanel: View {
         PlayerFace(avatar: avatar, size: 64)
         VStack(alignment: .leading, spacing: 6) {
           Text(account.profile["name"].text).font(.title3.bold())
-          Text(account.profile["email"].text).font(.subheadline).foregroundStyle(Color.dim)
+          if account.isOwner {
+            Label(tr("站主", "Site owner") + " · " + account.profile["username"].text, systemImage: "crown.fill")
+              .font(.subheadline).foregroundStyle(Color.ice)
+          } else {
+            Text(account.profile["email"].text).font(.subheadline).foregroundStyle(Color.dim)
+          }
         }
       }
       VStack(spacing: 14) {
@@ -240,7 +267,8 @@ struct MemberPanel: View {
         }
         Button(tr("保存资料", "Save changes")) {
           work {
-            _ = try await account.post("member/profile", ["name": name, "avatar": avatar])
+            let path = account.isOwner ? "member/owner-profile" : "member/profile"
+            _ = try await account.post(path, ["name": name, "avatar": avatar])
             try await refresh()
             info = tr("资料已保存", "Changes saved")
           }
@@ -248,23 +276,25 @@ struct MemberPanel: View {
           name.isEmpty
             || (name == account.profile["name"].text && avatar == account.profile["avatar"].text))
       }.padding().plate(16)
-      if account.apple {
-        Label(tr("已绑定 Apple 账户", "Apple linked"), systemImage: "apple.logo").foregroundStyle(
-          Color.dim)
-      } else {
-        if !flow["ticket"].exists {
-          SecureField(tr("当前账号密码", "Current password"), text: $password).padding().plate(14)
+      if account.usesCloud {
+        if account.apple {
+          Label(tr("已绑定 Apple 账户", "Apple linked"), systemImage: "apple.logo").foregroundStyle(
+            Color.dim)
+        } else {
+          if !flow["ticket"].exists {
+            SecureField(tr("当前账号密码", "Current password"), text: $password).padding().plate(14)
+          }
+          appleButton("link")
         }
-        appleButton("link")
+        VStack(spacing: 14) {
+          Button {
+            work { try await refresh() }
+          } label: {
+            Label(tr("立即同步", "Sync now"), systemImage: "arrow.triangle.2.circlepath")
+          }
+          if !account.status.isEmpty { Text(account.status).foregroundStyle(.orange).font(.footnote) }
+        }.padding().plate(16)
       }
-      VStack(spacing: 14) {
-        Button {
-          work { try await refresh() }
-        } label: {
-          Label(tr("立即同步", "Sync now"), systemImage: "arrow.triangle.2.circlepath")
-        }
-        if !account.status.isEmpty { Text(account.status).foregroundStyle(.orange).font(.footnote) }
-      }.padding().plate(16)
       Button(tr("退出登录", "Sign out")) {
         work {
           await library.sync()
@@ -273,20 +303,22 @@ struct MemberPanel: View {
           dismiss()
         }
       }.frame(maxWidth: .infinity).padding().plate(14)
-      Button(tr("注销账号", "Delete account"), role: .destructive) { confirm = true }
-        .frame(maxWidth: .infinity).confirmationDialog(
-          tr(
-            "注销后将永久删除网页和 App 的账号、收藏及进度。",
-            "Permanently delete this account, bookmarks and progress on all devices?"),
-          isPresented: $confirm, titleVisibility: .visible
-        ) {
-          Button(tr("继续注销", "Continue deletion"), role: .destructive) {
-            flow = Field()
-            password = ""
-            deleting = true
-            if account.apple { work { try await prepare("delete") } }
+      if account.usesCloud {
+        Button(tr("注销账号", "Delete account"), role: .destructive) { confirm = true }
+          .frame(maxWidth: .infinity).confirmationDialog(
+            tr(
+              "注销后将永久删除网页和 App 的账号、收藏及进度。",
+              "Permanently delete this account, bookmarks and progress on all devices?"),
+            isPresented: $confirm, titleVisibility: .visible
+          ) {
+            Button(tr("继续注销", "Continue deletion"), role: .destructive) {
+              flow = Field()
+              password = ""
+              deleting = true
+              if account.apple { work { try await prepare("delete") } }
+            }
           }
-        }
+      }
     }
   }
 
@@ -297,7 +329,7 @@ struct MemberPanel: View {
           Button(tr("重新连接", "Reconnect")) { work { try await refresh() } }
         } else if !account.signedIn {
           login
-        } else if deleting {
+        } else if deleting && account.usesCloud {
           Text(
             tr(
               "确认后将永久删除账号和云端记录，无法恢复。",

@@ -58,6 +58,10 @@ struct RoomPanel: View {
         body["seen"] = room["stamp"].text
       }
       body.merge(payload) { _, new in new }
+      // A site owner can sign in before choosing a public nickname.
+      if account.isOwner && (action == "create" || action == "join") {
+        body["name"] = account.profile["name"].text
+      }
       var result = try await account.post("rooms", body)
       if (action == "lookup" || action == "join") && result["id"].exists && !result["seats"].exists
       {

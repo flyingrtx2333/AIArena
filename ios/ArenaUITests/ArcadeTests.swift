@@ -26,7 +26,7 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 8))
     capture("Rooms")
     app.buttons["rooms-login"].tap()
-    XCTAssertTrue(app.textFields["邮箱"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.textFields["邮箱或站主账号"].waitForExistence(timeout: 8))
     capture("Login")
     app.navigationBars.buttons.firstMatch.tap()
     XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 5))
@@ -36,6 +36,61 @@ final class ArcadeTests: XCTestCase {
     capture("Profile")
     app.buttons["member-card"].tap()
     XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor func testLibraryProgress() throws {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    // The packaged Tank Arena matches use their original unprefixed keys.
+    app.launchArguments = [
+      "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+      "-stars", "()", "-played", "(14-1798264514,13-1798263763)",
+    ]
+    app.launch()
+    let tab = app.tabBars.buttons["我的"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 15))
+    app.open(try XCTUnwrap(URL(string:
+      "https://arena.flyingrtx.com/games/tank?match=19&replay&turn=24&paused=1")))
+    XCTAssertTrue(app.buttons["save-19"].waitForExistence(timeout: 12))
+    app.buttons["save-19"].tap()
+    app.buttons["close"].tap()
+    tab.tap()
+    let row = app.buttons["replay-tank-19"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 8))
+    XCTAssertTrue(row.label.contains("24 / 56"), row.label)
+    app.buttons["观看记录"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["replay-tank-14"].exists)
+    capture("Progress")
+    app.buttons["清空观看记录"].tap()
+    app.buttons["取消"].firstMatch.tap()
+    row.tap()
+    XCTAssertTrue(app.staticTexts["round"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor func testLibraryControls() {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+      "-stars", "()", "-played", "()", "-fx", "YES",
+    ]
+    app.launch()
+    let tab = app.tabBars.buttons["Library"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 15))
+    tab.tap()
+    let sound = app.switches["library-sound"].firstMatch
+    XCTAssertTrue(sound.waitForExistence(timeout: 5))
+    XCTAssertEqual(sound.value as? String, "1")
+    sound.tap()
+    XCTAssertEqual(sound.value as? String, "0")
+    sound.tap()
+    XCTAssertEqual(sound.value as? String, "1")
+    let history = app.buttons["History"].firstMatch
+    history.tap()
+    XCTAssertTrue(app.staticTexts["No history"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["Clear history"].exists)
+    capture("LibraryEnglish")
+    app.buttons["library-browse"].tap()
+    XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 5))
   }
 
   @MainActor func testCatalogAndSearch() {
@@ -627,6 +682,7 @@ final class ArcadeTests: XCTestCase {
     app.buttons["stage-close"].tap()
     app.tabBars.buttons["我的"].tap()
     app.buttons["观看记录"].firstMatch.tap()
+    capture("LibraryHistory")
     let clear = app.buttons["清空观看记录"].firstMatch
     XCTAssertTrue(clear.waitForExistence(timeout: 10))
     clear.tap()

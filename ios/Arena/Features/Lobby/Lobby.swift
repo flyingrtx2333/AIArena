@@ -416,7 +416,6 @@ struct Lobby: View {
   @State private var filtersOpen = false
   @State private var ranking: Game?
   @State private var panel: PlayerPanel?
-  @State private var savedOnly = true
   @State private var history: Game?
   @State private var confirm = false
   @State private var clearOwner = ""
@@ -731,32 +730,21 @@ struct Lobby: View {
 
   private var personal: some View {
     page {
-      title(tr("我的", "My library"))
-      MemberCard(account: library.account) { panel = .member }
-      RoomEntry { panel = .rooms }
-      Toggle(tr("游戏音效", "Game sounds"), isOn: $library.sound).padding().plate(14)
-      Picker("", selection: $savedOnly) {
-        Text(tr("收藏", "Saved")).tag(true)
-        Text(tr("观看记录", "History")).tag(false)
-      }.pickerStyle(.segmented)
-      let rows = library.saved(savedOnly)
-      if rows.isEmpty {
-        ContentUnavailableView(
-          savedOnly ? tr("暂无收藏", "No bookmarks") : tr("暂无观看记录", "No history"),
-          systemImage: savedOnly ? "bookmark" : "clock")
-      } else {
-        ReplayList(library: library, rows: rows)
-      }
-      if !savedOnly && !rows.isEmpty {
-        Button(tr("清空观看记录", "Clear history"), role: .destructive) {
+      PersonalLibrary(
+        library: library,
+        openMember: { panel = .member },
+        openRooms: { panel = .rooms },
+        clearHistory: {
           clearOwner = library.account.ref
           confirm = true
-        }
-      }
-      HStack(spacing: 24) {
-        Link(tr("隐私政策", "Privacy"), destination: Hub.origin.appendingPathComponent("ios/privacy"))
-        Link(tr("使用帮助", "Support"), destination: Hub.origin.appendingPathComponent("ios/support"))
-      }.font(.subheadline).padding(.vertical, 8)
+        },
+        browse: {
+          filter = nil
+          options = ReplayOptions()
+          query = ""
+          showingHighlights = false
+          library.screen = 1
+        })
     }
   }
 
@@ -798,7 +786,7 @@ struct Lobby: View {
           close: { confirm = false }
         ) {
           Text(
-            clearOwner.isEmpty
+            !library.account.usesCloud
               ? tr(
                 "仅清空本机的观看记录和进度。收藏会保留。",
                 "History and progress on this device will be cleared. Bookmarks stay.")

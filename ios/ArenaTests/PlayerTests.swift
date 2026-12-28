@@ -3,6 +3,51 @@ import XCTest
 @testable import AIArena
 
 final class PlayerTests: XCTestCase {
+  @MainActor func testPasswordLoginRoutesByIdentifier() {
+    let owner = PlayerAccount.passwordLogin(" flyingrtx\n", password: " test ")
+    XCTAssertEqual(owner.path, "login")
+    XCTAssertEqual(owner.body, ["username": "flyingrtx", "password": " test "])
+    let member = PlayerAccount.passwordLogin(" user@example.test ", password: "test")
+    XCTAssertEqual(member.path, "member/login")
+    XCTAssertEqual(member.body, ["email": "user@example.test", "password": "test"])
+  }
+
+  @MainActor func testOwnerSessionRequiresServerConfirmation() {
+    let pair = "__Host-arena=test"
+    XCTAssertFalse(ArenaSession(pair).owner)
+    XCTAssertTrue(ArenaSession("owner:" + pair).owner)
+    XCTAssertEqual(ArenaSession("owner:" + pair).cookie, pair)
+    let owner = ["username": "flyingrtx", "name": "夜航员", "avatar": "gemini"]
+    let valid = PlayerAccount.ownerIdentity(Field(["account": owner, "spectator": false] as [String: Any]))
+    XCTAssertEqual(valid["ref"].text, "owner")
+    XCTAssertEqual(valid["profile"]["name"].text, "夜航员")
+    XCTAssertEqual(valid["profile"]["avatar"].text, "gemini")
+    XCTAssertFalse(PlayerAccount.ownerIdentity(Field(["spectator": true]))["ref"].exists)
+    XCTAssertFalse(PlayerAccount.ownerIdentity(
+      Field(["account": owner, "spectator": true] as [String: Any]))["ref"].exists)
+  }
+
+  @MainActor func testOwnerHistoryStaysSeparateFromGuest() throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let library = Library(defaults: defaults)
+    library.save(replay, turn: 1)
+    library.switchLibrary(to: "owner")
+    XCTAssertTrue(library.history.isEmpty)
+    library.save(replay, turn: 5)
+    library.toggle(replay)
+    library.switchLibrary(to: "")
+    XCTAssertTrue(library.bookmarks.isEmpty)
+    XCTAssertEqual(library.progress[replay.key], 1)
+    library.switchLibrary(to: "owner")
+    XCTAssertTrue(library.bookmarks.contains(replay.key))
+    XCTAssertEqual(library.progress[replay.key], 5)
+    library.clearHistory()
+    library.switchLibrary(to: "")
+    XCTAssertEqual(library.progress[replay.key], 1)
+  }
+
   @MainActor func testRoomPortraitsReservePlayersAndModels() {
     let seats = Field([
       "A": ["human": true, "avatar": "claude"],

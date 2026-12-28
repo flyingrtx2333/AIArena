@@ -8,6 +8,17 @@ struct MemberError: LocalizedError {
   init(_ message: String) { self.message = message }
 }
 
+// Older installations stored the member cookie alone. The prefix only selects
+// the refresh endpoint. The server must confirm the role before we use it.
+struct ArenaSession: Equatable {
+  let cookie: String
+  let owner: Bool
+  init(_ stored: String) {
+    owner = stored.hasPrefix("owner:")
+    cookie = owner ? String(stored.dropFirst("owner:".count)) : stored
+  }
+}
+
 private enum SessionKey {
   static let query: [String: Any] = [
     kSecClass as String: kSecClassGenericPassword,
@@ -66,53 +77,83 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     c.timeoutIntervalForRequest = 20
     return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
   }()
-  private var cookie: String?
+  private var credential: ArenaSession?
   private(set) var profile = Field()
   private(set) var ref = ""
   private(set) var apple = false
   var signedIn: Bool { !ref.isEmpty }
+  var isOwner: Bool { ref == "owner" }
+  var usesCloud: Bool { signedIn && !isOwner }
   var status = ""
   var syncing = false
   var loaded = false
 
-  func post(_ path: String, _ body: [String: Any] = [:], login: Bool = false) async throws -> Field
-  {
-    if cookie == nil { cookie = try SessionKey.read() }
-    let current = cookie ?? ""
+  static func passwordLogin(_ identifier: String, password: String) -> (path: String, body: [String: String]) {
+    let user = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    if user.contains("@") { return ("member/login", ["email": user, "password": password]) }
+    return ("login", ["username": user, "password": password])
+  }
+
+  func post(_ path: String, _ body: [String: Any] = [:], login: Bool = false) async throws -> Field {
+    try await request(path, body: body, login: login)
+  }
+
+  private func request(_ path: String, body: [String: Any]? = nil, login: Bool = false) async throws -> Field {
+    if credential == nil { credential = ArenaSession(try SessionKey.read()) }
+    let current = credential
     var request = URLRequest(url: URL(string: origin + "/api/" + path)!)
-    request.httpMethod = "POST"
     request.setValue(origin, forHTTPHeaderField: "Origin")
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    if !current.isEmpty { request.setValue(current, forHTTPHeaderField: "Cookie") }
-    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    if let body {
+      request.httpMethod = "POST"
+      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    }
+    if let cookie = current?.cookie, !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
     let (data, response) = try await session.data(for: request)
-    guard current == cookie else { throw CancellationError() }
+    guard current == credential else { throw CancellationError() }
     guard let http = response as? HTTPURLResponse,
       let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { throw MemberError(tr("服务暂时不可用", "Service unavailable")) }
     let result = Field(value)
     guard http.statusCode == 200 else {
+      if path == "login" && http.statusCode == 401 {
+        throw MemberError(tr("账号或密码不正确", "Incorrect username or password"))
+      }
+      if login && http.statusCode == 429 {
+        throw MemberError(tr("登录尝试过于频繁，请稍后再试", "Too many attempts. Try again later."))
+      }
       throw MemberError(
         result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : result["error"].text)
     }
     if login {
+      if path == "login" && result["setup"].flag {
+        throw MemberError(tr("请先在网页完成站主账号设置", "Finish owner setup on the website first"))
+      }
       guard let header = http.value(forHTTPHeaderField: "Set-Cookie"),
         let pair = header.split(separator: ";").first,
         pair.hasPrefix("__Host-arena="), pair.count > 30
       else { throw MemberError(tr("没有收到登录凭证", "Missing session")) }
-      try SessionKey.write(String(pair))
-      cookie = String(pair)
+      let stored = (path == "login" ? "owner:" : "") + String(pair)
+      try SessionKey.write(stored)
+      credential = ArenaSession(stored)
+      loaded = false
     }
     return result
   }
 
   func refresh(_ library: Library) async throws {
-    if cookie == nil { cookie = try SessionKey.read() }
-    if cookie?.isEmpty == true {
+    if credential == nil { credential = ArenaSession(try SessionKey.read()) }
+    if credential?.cookie.isEmpty == true {
       loaded = true
       return
     }
-    let user = try await post("member/me")
+    let user: Field
+    if credential?.owner == true {
+      let navigation = try await request("hub/navigation")
+      user = Self.ownerIdentity(navigation)
+    } else {
+      user = try await post("member/me")
+    }
     guard user["profile"].exists, !user["ref"].text.isEmpty else {
       try forget(library)
       status = tr("登录已过期", "Session expired")
@@ -126,12 +167,24 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     profile = user["profile"]
     apple = user["apple"].flag
     loaded = true
-    await library.sync()
+    if isOwner { status = "" } else { await library.sync() }
+  }
+
+  static func ownerIdentity(_ navigation: Field) -> Field {
+    let account = navigation["account"]
+    guard navigation["spectator"].exists, !navigation["spectator"].flag,
+      !account["setup"].flag, !account["member"].flag, !account["username"].text.isEmpty
+    else { return Field() }
+    return Field(["ref": "owner", "profile": [
+      "name": account["name"].text.isEmpty ? tr("房主", "Host") : account["name"].text,
+      "username": account["username"].text,
+      "avatar": account["avatar"].text.isEmpty ? "deepseek" : account["avatar"].text,
+    ]] as [String: Any])
   }
 
   func forget(_ library: Library) throws {
     try SessionKey.write("")
-    cookie = ""
+    credential = ArenaSession("")
     ref = ""
     profile = Field()
     apple = false

@@ -46,40 +46,35 @@ import SwiftUI
   var hub = Hub.initial
   var hubOffline = false
   var selection: Game = .mafia
-  private var savedReplays: [String: Replay]
+  private var savedReplays: [String: Replay] = [:]
   var message: String?
-  var bookmarks: Set<String>
-  var history: [String]
-  var progress: [String: Int]
+  var bookmarks = Set<String>()
+  var history: [String] = []
+  var progress: [String: Int] = [:]
   var sound: Bool { didSet { defaults.set(sound, forKey: "fx") } }
   var screen = 0
 
   init(defaults: UserDefaults = .standard) {
     self.defaults = defaults
     ends = defaults.dictionary(forKey: "councilEnds") as? [String: Int] ?? [:]
-    bookmarks = Set(defaults.stringArray(forKey: "stars") ?? [])
-    progress = defaults.dictionary(forKey: "turns") as? [String: Int] ?? [:]
-    history = defaults.stringArray(forKey: "played") ?? []
-    savedReplays =
-      (try? JSONDecoder().decode(
-        [String: Replay].self, from: defaults.data(forKey: "savedReplays") ?? Data())) ?? [:]
     if let last = defaults.string(forKey: "selectedGame").flatMap(Game.init) {
       selection = last
     }
     sound = defaults.object(forKey: "fx") as? Bool ?? true
+    switchLibrary(to: "")
   }
   func toggle(_ m: Match) {
     toggle(Replay(m))
   }
   func toggle(_ r: Replay) {
     if !bookmarks.insert(r.key).inserted { bookmarks.remove(r.key) }
-    if account.signedIn {
+    if account.usesCloud {
       savedReplays[r.key] = r
       queue.add(r, saved: bookmarks.contains(r.key), at: timestamp())
       scheduleSync()
       return
     }
-    defaults.set(Array(bookmarks), forKey: "stars")
+    defaults.set(Array(bookmarks), forKey: localPrefix + "stars")
     remember(r)
   }
   func save(_ m: Match, turn: Int) {
@@ -90,14 +85,14 @@ import SwiftUI
     history.removeAll { $0 == r.key }
     history.insert(r.key, at: 0)
     progress[r.key] = turn
-    if account.signedIn {
+    if account.usesCloud {
       savedReplays[r.key] = r
       queue.add(r, position: max(0, turn), at: timestamp())
       scheduleSync()
       return
     }
-    defaults.set(history, forKey: "played")
-    defaults.set(progress, forKey: "turns")
+    defaults.set(history, forKey: localPrefix + "played")
+    defaults.set(progress, forKey: localPrefix + "turns")
     remember(r)
   }
   private func remember(_ r: Replay) {
@@ -105,36 +100,38 @@ import SwiftUI
     let keep = bookmarks.contains(r.key) || history.contains(r.key)
     if keep && savedReplays[r.key] == r { return }
     savedReplays[r.key] = keep ? r : nil
-    defaults.set(try? JSONEncoder().encode(savedReplays), forKey: "savedReplays")
+    defaults.set(try? JSONEncoder().encode(savedReplays), forKey: localPrefix + "savedReplays")
   }
   func clearHistory() {
     history = []
     progress = [:]
-    if account.signedIn {
+    if account.usesCloud {
       queue.reset(at: timestamp())
       savedReplays = savedReplays.filter { bookmarks.contains($0.key) }
       scheduleSync()
       return
     }
-    defaults.removeObject(forKey: "played")
-    defaults.removeObject(forKey: "turns")
+    defaults.removeObject(forKey: localPrefix + "played")
+    defaults.removeObject(forKey: localPrefix + "turns")
     savedReplays = savedReplays.filter { bookmarks.contains($0.key) }
-    defaults.set(try? JSONEncoder().encode(savedReplays), forKey: "savedReplays")
+    defaults.set(try? JSONEncoder().encode(savedReplays), forKey: localPrefix + "savedReplays")
   }
   private func timestamp() -> Int {
     lastChange = max(lastChange + 1, Int(Date().timeIntervalSince1970 * 1000))
     return lastChange
   }
+  private var localPrefix = ""
   private var queueKey: String { "pending." + account.ref }
   func switchLibrary(to ref: String) {
     flush?.cancel()
     flush = nil
-    if ref.isEmpty {
-      let local = Library(defaults: defaults)
-      bookmarks = local.bookmarks
-      history = local.history
-      progress = local.progress
-      savedReplays = local.savedReplays
+    if ref.isEmpty || ref == "owner" {
+      localPrefix = ref.isEmpty ? "" : "owner."
+      bookmarks = Set(defaults.stringArray(forKey: localPrefix + "stars") ?? [])
+      history = defaults.stringArray(forKey: localPrefix + "played") ?? []
+      progress = defaults.dictionary(forKey: localPrefix + "turns") as? [String: Int] ?? [:]
+      savedReplays = (try? JSONDecoder().decode(
+        [String: Replay].self, from: defaults.data(forKey: localPrefix + "savedReplays") ?? Data())) ?? [:]
       queue = CloudQueue()
       return
     }
@@ -173,7 +170,7 @@ import SwiftUI
   }
   func sync() async {
     let user = account.ref
-    guard !user.isEmpty, !account.syncing else { return }
+    guard account.usesCloud, !account.syncing else { return }
     account.syncing = true
     defer { account.syncing = false }
     do {
