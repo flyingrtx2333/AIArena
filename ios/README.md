@@ -64,6 +64,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (14)
+
+2026-12-28 从提交 `ec75a75` 构建，统一狼人杀名称，增加回放筛选、时间和赛果显示。54 项单元测试与 2 项界面测试通过。公网已验证赛果与暂停局隐藏。
+
+Apple 交付编号 `d0a75861-9aed-4782-b999-1cadd205ffd0`，`BUILD-STATUS: VALID`，内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`。安装包及中英文说明已核对，记录见 `build/TestFlight-1.0-14/verified.json`。
+
 ## TestFlight 1.0 (13)
 
 2026-12-28 从提交 `9a1b961` 归档，已分发至 [TestFlight 内部组 flyingrtx](https://appstoreconnect.apple.com/apps/6852446983/testflight/ios)。Delivery UUID 为 `c7757f12-8cc5-40f4-8f71-fa26212d2899`。Apple 回读 `BUILD-STATUS: VALID`、`APP_STORE_ELIGIBLE` 和 `IN_BETA_TESTING`，已确认组关联和中英文测试说明。
