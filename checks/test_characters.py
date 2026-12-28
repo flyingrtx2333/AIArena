@@ -8,7 +8,8 @@ from unittest.mock import patch
 from aiarena.models import characters, connections
 from aiarena.models import model_names
 from games.junqi import table
-from games.mafia import debrief, engine, forum, identity, player, recovery, room
+from games.mafia import ai, engine, forum
+from checks.mafia_fixtures import POOL, discussion, request
 from games.tetris import banter
 
 
@@ -63,40 +64,35 @@ class Characters(unittest.TestCase):
         self.assertEqual(characters.profile("openai"), updated)
         self.assertEqual(characters.profile("gemini"), {"personality": "", "setting": ""})
 
-    def test_only_my_trait_survives_replacement_and_debrief(self):
+    def test_council_uses_only_nicknames_and_private_memo(self):
         st = engine.standard(22, engine.default_seats(6))
-        st["phase"] = "day_speech"
-        models = dict(zip(st["seats"], recovery.POOL))
+        st.update(phase="day_speech", remaining_speakers=["A"])
+        models = dict(zip(st["seats"], POOL))
         models["C"] = "fly|proxy:gpt-6-luna"
         forum.enable(st, models, {"E": {"name": "真人"}})
         custom = "慢热，有点怕尴尬"
         background = "独立书店店主"
         role = {"personality": custom, "setting": background}
         characters.save("openai", role, characters.profile("openai"))
-        st["_agency"]["minds"]["A"] = {"emotion": "焦虑", "beliefs": {"D": "还没听懂"}}
+        st["_agency"]["memos"]["A"] = "焦虑，还没听懂"
         for seat in st["seats"]:
-            view = engine.agent_view(st, seat)
-            prompt = player.prompt(view, seat, "day_speech", {"floor": "base"})
-            self.assertEqual(custom in prompt, seat in ("A", "C"))
-            self.assertEqual(background in prompt, seat in ("A", "C"))
+            prompt = request(st, seat, "day_speech")
+            self.assertNotIn(custom, prompt)
+            self.assertNotIn(background, prompt)
             self.assertEqual("焦虑" in prompt, seat == "A")
         self.assertNotIn(custom, str(st))
         self.assertNotIn(background, str(st))
-        self.assertFalse(any(identity.profile(st, "E").values()))
+        self.assertNotIn("E", st["_cast"]["actors"])
         with patch.object(connections, "token_for", return_value=""), \
                 patch.object(connections, "chat", return_value=('{"speech":"等等。"}', {})) as chat:
-            move, _ = room.bot(st, ("A", "day_speech", {"floor": "base"}), dict(models, A=models["B"]))
+            move, _ = ai.bot(st, ("A", "day_speech", {"floor": "base"}), dict(models, A=models["B"]))
             self.assertEqual(move["speech"], "等等。")
             sent = chat.call_args.kwargs["messages"][1]["content"]
-            self.assertIn(custom, sent)
-            self.assertIn(background, sent)
+            self.assertNotIn(custom, sent)
+            self.assertNotIn(background, sent)
             self.assertNotIn(characters.personality(models["B"]), sent)
         st.update(result="好人阵营胜", win_reason="全狼出局")
-        msg = debrief.prompt(st, "A", [{"seat": "E", "text": "怎么想的？"}])
-        self.assertIn(custom, msg)
-        self.assertIn(background, msg)
+        msg = discussion(st, "A", [{"seat": "E", "text": "怎么想的？"}])
+        self.assertIn("焦虑", msg)
         for value in role.values():
-            self.assertNotIn(value, json.dumps(player.archive(st), ensure_ascii=False))
-        characters.save("openai", dict(role, personality=""), role)
-        self.assertIn(background, identity.describe(st, "A"))
-        self.assertNotIn("性格", identity.describe(st, "A"))
+            self.assertNotIn(value, msg)

@@ -12,7 +12,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from aiarena.supervisor import Supervisor
 from aiarena.models import router_pricing, usage_audit
-from games.mafia import dialogue, forum, player, recovery, room, traces
+from games.mafia import ai, forum, recovery, room, traces
 from games.mafia.engine import DEFAULT_RULE, ROLE_ROSTERS, WIN_RULES, default_seats, require_dark, standard, summary
 from games.mafia.names import speaker_text, view_frame, view_response
 from aiarena.matches.match_listing import MatchListing, index_usage
@@ -144,7 +144,7 @@ class MafiaManager(Supervisor):
         state = standard(seed, seats)
         forum.enable(state, models)
         cfg = {"models": models, "dark": True, "rules_version": state["rules_version"],
-               "dialogue_version": state["dialogue_version"], "pack_vote": state["pack_vote"],
+               "pack_vote": state["pack_vote"],
                "max_days": 0, "seats": seats, "win_rule": state["win_rule"],
                "double_save": state["double_save"], "free_interruption": False}
         now = int(time.time())
@@ -194,11 +194,8 @@ class MafiaManager(Supervisor):
                     entry["text"] = entry["text"].replace("暗影议会", "狼人杀", 1)
             frame["state"].pop("pending_dawn", None)
             frame["state"]["speech_order"] = forum.public_order(frame["state"])
-            notebooks = player.archive(frame["state"])
             frame["state"].pop("_agency", None)
             frame["state"].pop("_cast", None)
-            if notebooks:
-                frame["state"]["notebooks"] = notebooks
             cfg = self.match_info(mid)["config"]
             return view_frame(frame, cfg.get("cast_models", cfg["models"]))
 
@@ -371,7 +368,7 @@ class MafiaManager(Supervisor):
             # In particular, the action phase can identify a private skill.
             actual = route_key(rec.get("model", ""))
             details = {k: rec[k] for k in ("phase", "protocol", "limit", "effort", "action_id",
-                                           "backup", "optional", "elapsed_ms", "failure_kind", "issue") if k in rec}
+                                           "elapsed_ms", "failure_kind", "issue") if k in rec}
             cursor = self.db.execute(
                 """
                 INSERT INTO calls(
@@ -401,7 +398,7 @@ class MafiaManager(Supervisor):
     def _clear_work(self, mid):
         self.db.execute("DELETE FROM meta WHERE key=?", (f"work:{mid}",))
 
-    def _advance(self, mid, cur, models, acting, *, available=None, cast_models=None, on_visible=None):
+    def _advance(self, mid, cur, models, acting, *, available=None):
         """One public frame. Pending simultaneous choices survive pause or restart."""
         turn = cur["turn"]
         with self.lock:
@@ -410,22 +407,7 @@ class MafiaManager(Supervisor):
         require_dark(work["state"])
         # Use the same public identities as the current frame after restart.
         work["state"]["_cast"] = cur["_cast"]
-        room.reopen(work["state"], work["answers"])
-        render = speaker_text(cast_models or models)
         revision = self._model_revision
-
-        def preview():
-            # Preview only actor-supplied public fields, without modifying the
-            # snapshot being read by the other listeners.
-            state = work["state"]
-            if not state["_agency"].get("hear") or state["log"][-1]["type"] != "speech":
-                return
-            if on_visible:
-                on_visible()
-            speech = state["last_speeches"][-1]
-            reactions = {s: face for s, move in work["answers"].items()
-                         if (face := player.acting(move, state["seats"]))}
-            self.status["live_speeches"] = [dict(speech, text=render(speech["text"]), reactions=reactions)]
 
         def running():
             with self.lock:
@@ -437,7 +419,7 @@ class MafiaManager(Supervisor):
             if not tasks:
                 st = room.resolve(st, answers, events_out=work["events"])
                 work.update(state=st, answers={})
-                if st["turn"] > turn and not st.get("lost") and not st["_agency"].get("hear"):
+                if st["turn"] > turn and not st.get("lost"):
                     return st, work["events"]
                 continue
             with self.lock:
@@ -448,9 +430,8 @@ class MafiaManager(Supervisor):
                             recovery.reset_seat(st, seat)
                     revision, models = self._model_revision, updated
                 enabled = available if available is not None else models.values()
-                preview()
                 speaker = next((t[0] for t in tasks.values() if t[1] == "day_speech"), None)
-                info = recovery.status(st, tasks, models, enabled, speaker)
+                info = recovery.status(st, tasks, models, speaker)
                 if info and info.get("seat"):
                     prior = self.status.get("recovery") or {}
                     info["ticket"] = prior.get("ticket") or secrets.token_urlsafe(12)
@@ -463,7 +444,7 @@ class MafiaManager(Supervisor):
             # waiting for the slowest seat. Only the floor decides who speaks.
             def decide(snapshot, task, routes, active=current):
                 with traces.scope(self, str(mid)):
-                    return room.bot(snapshot, task, routes, can_retry=active)
+                    return ai.bot(snapshot, task, routes, can_retry=active)
 
             for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=acting):
                 with self.lock, self.db:
@@ -480,7 +461,9 @@ class MafiaManager(Supervisor):
                         self._record_calls(mid, turn + 1, [rec])
                     self.db.execute("INSERT OR REPLACE INTO meta VALUES(?,?)",
                                     (f"work:{mid}", json.dumps(work, ensure_ascii=False)))
-                    preview()
+            if current() and recovery.status(st, tasks, models):
+                with self.lock:
+                    self.status.update(running=False, error="模型未能完成行动，已保留其他选择。请恢复或更换模型。")
         with self.lock:
             self.status.update(busy=False, streams={}, acting=[], live_speeches=[], recovery=None)
         return None
@@ -525,9 +508,8 @@ class MafiaManager(Supervisor):
                     continue
                 self.status.update(busy=True, streams={}, live_speeches=[], acting=[])
 
-            shown_at = None
 
-            def on_stream(seat, text):
+            def mark_acting(seat, text):
                 with self.lock:
                     if self.active_id() == mid:
                         if text is None:
@@ -537,11 +519,6 @@ class MafiaManager(Supervisor):
                             if seat not in self.status["acting"]:
                                 self.status["acting"].append(seat)
                             self.status["streams"][seat] = text
-
-            def visible_since():
-                nonlocal shown_at
-                if shown_at is None:
-                    shown_at = time.monotonic()
 
             def wait_display(seconds):
                 # Wake immediately on pause, and preserve elapsed presentation time on speed changes.
@@ -554,8 +531,8 @@ class MafiaManager(Supervisor):
             try:
                 phase = cur.get("phase")
                 forum.enable(cur, cast_models)
-                advanced = self._advance(mid, cur, cfg["models"], on_stream,
-                                         available=MODELS, cast_models=cast_models, on_visible=visible_since)
+                advanced = self._advance(mid, cur, cfg["models"], mark_acting,
+                                         available=MODELS)
                 if not advanced:
                     continue
                 nxt, events = advanced
@@ -581,8 +558,6 @@ class MafiaManager(Supervisor):
                     if phase == "day_speech":
                         spoken = nxt.get("last_speeches") or []
                         duration = min(6, 1.4 + len(spoken[-1]["text"]) * .068) if spoken else .5
-                        if shown_at is not None and dialogue.enabled(nxt, "parallel"):
-                            duration -= (time.monotonic() - shown_at) * self.status["speed"]
                         wait_display(duration)
                     else:
                         wait_display(3.6 if phase == "day_vote" else 2.1)

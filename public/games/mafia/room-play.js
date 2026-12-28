@@ -1,5 +1,5 @@
 import { escHtml as esc } from '/shared/providers-modal.js'
-import { localPath, t } from '/shared/locale.js'
+import { english, localPath, t } from '/shared/locale.js'
 import { portrait } from '/shared/room-players.js'
 import { replayLink } from '/shared/replay.js'
 import { icon } from './icons.js'
@@ -14,7 +14,7 @@ const store = (key, value) => {
   } catch { return null }
 }
 const prefix = r => 'mafia.' + r.match + '.' + r.me + '.'
-const speech = r => r.state.phase === 'day_speech' && r.prompt?.limit === 260
+const speech = r => r.state.phase === 'day_speech' && !!r.prompt?.text
 const others = r => Object.keys(r.seats).filter(s => s !== r.me)
 const seatOptions = r => others(r).map(s =>
   `<option translate="no" value="${s}">${esc(r.seats[s].name)}</option>`).join('')
@@ -412,6 +412,28 @@ export function finished(r, room) {
   }
 }
 
+// Keep preparation separate from the submitted form, including wolf chat and last words.
+const draftKey = r => prefix(r) + 'night.' + r.state.day
+
+export function nightDraft(r) {
+  const key = draftKey(r)
+  if ($('night-draft')?.dataset.key === key) return
+  const title = english ? 'Draft a speech' : '预写发言'
+  const hint = english ? 'Private · Use on your turn' : '仅自己可见，发言时可插入'
+  $('room-actions').innerHTML = `<div id="night-draft" class="speech-editor">
+    <label for="night-text">${title}</label><span class="speech-count"></span>
+    <textarea id="night-text" rows="2" maxlength="${r.state.speech_limit}" placeholder="${hint}"></textarea></div>`
+  const panel = $('night-draft'), input = $('night-text')
+  panel.dataset.key = key
+  input.value = store(key) || ''
+  const count = panel.querySelector('.speech-count')
+  input.oninput = () => {
+    count.textContent = input.value.length + ' / ' + input.maxLength
+    store(key, input.value || null)
+  }
+  input.oninput()
+}
+
 function restore(form, r) {
   if (form.dataset.saved) return
   const key = prefix(r) + 'move'
@@ -422,6 +444,23 @@ function restore(form, r) {
     if (input) input.value = draft.text
     const option = [...form.querySelectorAll('input[type=radio]')].find(o => o.value === draft.choice)
     if (option) option.checked = true
+  }
+  const prepared = speech(r) && input && store(draftKey(r))
+  if (prepared) {
+    const insert = document.createElement('button')
+    insert.type = 'button'
+    insert.id = 'insert-draft'
+    insert.textContent = english ? 'Use draft' : '插入草稿'
+    insert.onclick = () => {
+      if (input.value) return
+      input.value = prepared
+      input.dispatchEvent(new Event('input', { bubbles:true }))
+      input.focus()
+      store(draftKey(r), null)
+      insert.remove()
+    }
+    form.querySelector('h3 .speech-count').before(insert)
+    input.addEventListener('input', () => { insert.hidden = !!input.value })
   }
   form.addEventListener('input', () => store(key, { ticket:r.prompt.ticket,
     choice:form.elements.choice?.value, text:input?.value || '' }))

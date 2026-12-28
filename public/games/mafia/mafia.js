@@ -36,7 +36,7 @@ const usage = createUsageModal({ game:'mafia', seatColors:colors })
 const traces = createTraceUsage(usage,flash)
 const picker = createModelPicker()
 const provider = createProvidersModal({
-  limitNote:'自动模式下旁听优先直答，手动推理设置优先。故障时保留行动并自动重试，授权的备用模型仅代答当前行动。',
+  limitNote:'每次行动最多重试一次。失败后暂停，已提交的选择会保留。',
   onUpdate(models,profiles) {
     Object.assign(data,{ models, profiles })
     if (room.active) return room.refresh()

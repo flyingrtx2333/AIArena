@@ -18,14 +18,14 @@ from aiarena.rooms.state import (
     _settle,
     _tasks,
 )
-from games.mafia import debrief, recovery, traces
+from games.mafia import ai, debrief, recovery, traces
 from games.mafia import replays as mafia_replays
 from games.mafia import room as council
 
 log = logging.getLogger(__name__)
 
 
-match_fields = ("listen_until", "council_turns", "council_activity")
+match_fields = ("council_turns", "council_activity")
 live_models = True
 continue_on_meter_error = True
 
@@ -57,7 +57,7 @@ def bot(service, room, task, models):
                         and _same_assignment(room, current, task[0]))
 
     with traces.scope(service, traces.room_key(room)):
-        return council.bot(room["state"], task, models, can_retry=still_current)
+        return ai.bot(room["state"], task, models, can_retry=still_current)
 
 
 def _repair_ticket(room):
@@ -78,7 +78,6 @@ def on_load(room, state):
     if "_cast" not in state:
         humans = {s: p["name"] for s, p in room["members"].items()}
         state["_cast"] = council.identity.cast(state["seats"], _desk(room), humans)
-        # Upgrade earlier speech once, including an unfinished listening window.
         for row in state["log"]:
             if row["type"] in ("speech", "whisper", "farewell"):
                 council.identity.annotate(state, row)
@@ -131,7 +130,7 @@ def model(room, seat, body):
     else:
         state = room["state"]
         speaker = council.view(state, seat)["speaker"]
-        info = recovery.status(state, _tasks(room), _desk(room), _models(room), speaker)
+        info = recovery.status(state, _tasks(room), _desk(room), speaker)
         # Secret rounds give the same controls for every AI. Do
         # not reveal the pending seat through validation errors.
         if not info or info.get("seat", target) != target:
@@ -150,14 +149,9 @@ def withdraw(room, seat, body):
         or not council.e.can_withdraw(room["state"], seat)
     ):
         raise ValueError("当前不能退水")
-    state = room["state"]
-    # A submitted skill and any other withdrawals share a single window.
-    if state["_agency"].get("hear"):
-        room["answers"][seat] = {"withdraw": True}
-    else:
-        council.e.withdraw(state, [seat], [])
-        mafia_replays.checkpoint(room, state)
-        room.update(answers={}, ticket=_new_ticket())
+    state = council.resolve(room["state"], {seat: {"withdraw": True}})
+    mafia_replays.checkpoint(room, state)
+    room.update(answers={}, ticket=_new_ticket())
     _settle(room)
 
 
@@ -191,6 +185,24 @@ def options(room, data):
     )
 
 
+def _night_stage(state, tasks):
+    """Report the first unfinished group, never individual seats, counts or targets."""
+    # The seer can act alongside the wolves. A single wolf submitting a ballot
+    # or a seer finishing early must not advance the public cursor.
+    roles = {state["players"][s]["role"] for s, kind, _ in tasks.values() if kind == "night"}
+    if any(kind == "whisper" for _, kind, _ in tasks.values()):
+        return "whisper" if state["day"] == 1 else "wolf"
+    if "wolf" in roles:
+        return "wolf"
+    # Later nights must not identify a surviving special role or reveal
+    # remaining potions. Never name a hunter reacting to sealed deaths.
+    if state["day"] == 1:
+        for role in ("seer", "witch"):
+            if role in roles:
+                return role
+    return "powers" if roles else "settling"
+
+
 def seat_controls(room, data, seat, tasks, models, thinking):
     state = data["state"]
     if not state["dark"]:
@@ -202,13 +214,13 @@ def seat_controls(room, data, seat, tasks, models, thinking):
             if council.e.can_explode(room["state"], seat):
                 data["explodeTicket"] = _hash("explode:" + room["ticket"])
         if room["state"]["_agency"].get("retry"):
-            info = recovery.status(room["state"], tasks, models, _models(room), state["speaker"])
+            info = recovery.status(room["state"], tasks, models, state["speaker"])
             if info:
                 data.update(recovering=True, recovery=info)
         if thinking and thinking == (room["ticket"], state["speaker"]):
             data["thinking"] = state["speaker"]
         if room["phase"] == "playing" and state["phase"] == "night" and "prompt" not in data:
-            data["nightStage"] = "dusk"
+            data["nightStage"] = _night_stage(room["state"], tasks)
     if data["owner"] and room["phase"] == "playing" and (room["paused"] or data.get("recovering")):
         data.update(
             ticket=room["ticket"] if room["paused"] else _repair_ticket(room),
@@ -367,7 +379,7 @@ def _council_batch(service, room, jobs, models):
                         seat=acting,
                         phase=phase,
                         day=st["day"],
-                        turn=st["turn"] + (phase not in ("listen", "badge")),
+                        turn=st["turn"] + (phase != "badge"),
                         model=str(row.get("model", models[acting])).split("|")[-1],
                         seconds=row.get("seconds"),
                     )
@@ -385,6 +397,8 @@ def _council_batch(service, room, jobs, models):
         latest = service._load(rid)
         if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
             return
+        if recovery.status(latest["state"], bots, _desk(latest)):
+            raise _RoomPause("模型未能完成行动，已保留其他选择。请恢复或更换模型。")
         _settle(latest)
         service._save(latest)
 
@@ -397,18 +411,7 @@ def on_return(service, room, identity):
     if not room["state"].get("dark"):
         return
     rid = room["id"]
-    if (
-        room["paused"]
-        and identity == _host(room)
-        and room.get("pause_reason")
-        and all("|" in key for key in _desk(room).values())
-        and not room["pause_reason"].startswith("已更换模型")
-    ):
-        # Old versions stored adapter failures as a room-wide pause.
-        room["paused"] = False
-        room.pop("pause_reason")
-        service._save(room)
-    elif not room["paused"] and rid not in service.workers:
+    if not room["paused"] and rid not in service.workers:
         if not _tasks(room):
             # The process may have stopped just after saving the last sealed reply.
             _settle(room)

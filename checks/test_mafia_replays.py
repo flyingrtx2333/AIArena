@@ -2,10 +2,11 @@
 import json
 import time
 import unittest
+import zlib
 from types import SimpleNamespace
 
 from aiarena.rooms import service as rooms
-from games.mafia import engine, replays, room
+from games.mafia import engine, player, replays, room
 from copy import deepcopy
 
 
@@ -35,7 +36,7 @@ class CouncilReplays(unittest.TestCase):
         state = deepcopy(state)
         state["_agency"]["floor"] = {"base": [victim]}
         room.resolve(state, {victim: {"speech": "请解释刚才的投票"}})
-        room.resolve(state, {})
+        self.assertEqual(state["phase"], "day_vote")
         self.states.append(state)
         state, _ = engine.step_day_vote(state, {s: {"target": victim} for s in state["seats"]})
         self.states.append(state)
@@ -64,6 +65,7 @@ class CouncilReplays(unittest.TestCase):
             actor = "host" if s == "A" else None if s == "F" else s
             [item] = self.history(actor)
             self.assertEqual((item["me"], item["id"]), (s, mid))
+            self.assertEqual(item["config"]["seats"], self.room["state"]["seats"])
             for turn, st in enumerate(self.states):
                 expected = rooms._view(dict(self.room, state=st), s)["state"]
                 view = self.history(actor, mid, turn)["state"]
@@ -88,11 +90,9 @@ class CouncilReplays(unittest.TestCase):
         viewer = next(s for s in "ABCDE" if s != ai and s != human_wolf and s not in self.wolves)
         actor = "host" if viewer == "A" else viewer
         final = self.states[-1]
-        final["_agency"] = {"history": {
-            ai: [{"day": 1, "turn": 1, "phase": "night", "changes": {"plan": "核对票型"}},
-                 {"day": 1, "turn": 3, "phase": "day_vote", "changes": {"plan": "最终判断"}}],
-            human_wolf: [{"day": 1, "turn": 1, "phase": "night", "changes": {"plan": "不公开"}}],
-        }}
+        player.remember(final, ai, {"thought": "核对票型", "memo": "不公开的备忘"}, "night", turn=1)
+        player.remember(final, ai, {"thought": "终" * 120 + "不公开的尾部"}, "day_vote", turn=3)
+        player.remember(final, human_wolf, {"thought": "不公开的真人判断"}, "night", turn=1)
         self.room["council_activity"] = [
             {"seat": ai, "day": 1, "turn": 1, "phase": "night", "model": "test-model",
              "seconds": 1.25, "input": 100, "output": 20},
@@ -107,6 +107,11 @@ class CouncilReplays(unittest.TestCase):
         def fetch(actor, turn, review):
             return self.api.room_history("mafia", self.req, actor, mid, turn, review=review)
 
+        saved = self.api.db.execute("SELECT journal FROM mafia_replays WHERE id=?", (-mid,)).fetchone()[0]
+        journal = json.loads(zlib.decompress(saved))
+        self.assertNotIn("不公开", str(journal))
+        self.assertEqual(set(journal["notebooks"]), {ai})
+        self.assertEqual(room.view(final, viewer)["notebooks"], {})
         fog = fetch(actor, 1, False)["state"]
         self.assertNotIn("review", fog)
         self.assertEqual(fog["notebooks"], {})
@@ -115,15 +120,17 @@ class CouncilReplays(unittest.TestCase):
         view = full["state"]
         self.assertTrue(view["review"])
         self.assertEqual(view["players"][ai]["role"], "wolf")
-        self.assertEqual([n["changes"]["plan"] for n in view["notebooks"][ai]], ["核对票型"])
+        self.assertEqual(view["notebooks"], {ai: [{"day": 1, "turn": 1, "phase": "night", "note": "核对票型"}]})
         self.assertNotIn(human_wolf, view["notebooks"])
         self.assertTrue(any(r["type"] == "wolf_chat" and r["seat"] == ai for r in view["log"]))
         self.assertFalse(any(r["secret"] and r["seat"] == human_wolf for r in view["log"]))
         self.assertTrue(any(e["type"] == "wolf_chat" and e["seat"] == ai for e in full["events"]))
         self.assertEqual([r["seconds"] for r in view["review_activity"]], [1.25])
-        self.assertEqual(len(fetch(actor,3,True)["state"]["notebooks"][ai]),2)
+        self.assertEqual(fetch(actor,3,False)["state"]["notebooks"], {})
+        notes = fetch(actor,3,True)["state"]["notebooks"][ai]
+        self.assertEqual([r["note"] for r in notes], ["核对票型", "终" * 120])
         self.assertEqual(len(fetch(actor,3,True)["state"]["review_activity"]),2)
-        self.assertEqual(fetch(actor,0,True)["state"]["notebooks"][ai],[])
+        self.assertEqual(fetch(actor,0,True)["state"]["notebooks"],{})
         for forbidden in ("stranger", "owner", None):
             with self.assertRaises(KeyError):
                 fetch(forbidden, 1, True)

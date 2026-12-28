@@ -1,173 +1,299 @@
-"""One action per seat. Build constraints only from the seat's projected view."""
+"""One bound action specification drives both transports and the referee."""
+
 import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
-from games.mafia import dialogue, engine as e, player
+from games.mafia import engine as e
+from games.mafia import identity
 
-
-def _enum(values):
-    return {"type": "string", "enum": list(values)}
-
-
-def action(view, seat, phase, extra, *, compact=False):
-    """Describe the same legal options for a tool, JSON fallback and repairs."""
-    # The last words use the eliminated seat's full prior memory. Request
-    # only its decision here, so a diary update cannot replace the line.
-    compact = compact or phase == "farewell"
-    alive = e.alive_seats(view)
-    others = [s for s in alive if s != seat]
-    boolean = {"type": "boolean"}
-    props = {}
-    required = []
-    name = phase
-    if phase == "night" and view["players"][seat]["role"] == "witch":
-        name = "use_potion"
-        choices = ["pass"]
-        if e.can_heal(view, seat, extra.get("wolf_target")):
-            choices.append("save")
-        if view["witch_potions"]["poison"] and others:
-            choices.append("poison")
-            props["target"] = dict(_enum(others), description="仅毒人时必填")
-        props["action"] = _enum(choices)
-        required = ["action"]
-    elif phase in ("night", "day_vote", "hunter_shot", "badge"):
-        if phase == "day_vote":
-            name, choices = "vote", [*e.vote_targets(view, seat), "abstain"]
-        elif phase == "badge":
-            choices = [*e.eligible_seats(view), "pass"]
-        elif phase == "hunter_shot":
-            choices = [*others, "pass"]
-        elif view["players"][seat]["role"] == "wolf":
-            name, choices = "wolf_vote", [*e.wolf_targets(view), "pass"]
-        else:
-            name, choices = "inspect", e.seer_targets(view, seat)
-        props["target"] = _enum(choices)
-        required = ["target"]
-    elif phase == "signup":
-        props["run"] = boolean
-        required = ["run"]
-    elif phase == "direction":
-        props["direction"] = _enum(("cw", "ccw"))
-        required = ["direction"]
-    elif phase in ("listen", "day_speech", "whisper", "farewell"):
-        if phase == "listen":
-            name = "listen_react"
-        else:
-            if phase == "day_speech":
-                name = "speak"
-            props["speech"] = {"type": "string", "maxLength": player.SPEECH_LIMIT,
-                               "description": "只填说出口的原话。明确过麦或发动技能时填空字符串。"}
-            required = ["speech"]
-            props["pass"] = dict(boolean, description="只在主动过麦时填true")
-            if compact:
-                required.append("pass")
-            if phase == "whisper":
-                props["more"] = boolean
-        if phase in ("day_speech", "listen"):
-            for skill in dialogue.skills(view, seat):
-                props[skill] = boolean
-                if phase == "listen":
-                    required.append(skill)
-            if not compact and not extra.get("skills_only"):
-                if phase == "day_speech" and others:
-                    props["reply_to"] = dict(_enum(others), description="仅在接对方说过的话时填，单纯提及或@谁无需填")
-                    props["suspect"] = dict(_enum(others), description="当众指认")
-                props["expression"] = _enum(player.COUNCIL_FACES)
-                props["intensity"] = {"type": "number", "minimum": 0, "maximum": 1}
-                props["gesture"] = _enum(player.GESTURES)
-                if others:
-                    props["look_at"] = _enum(others)
-                props["beats"] = {"type": "array", "items": {"type": "object"}, "maxItems": 3,
-                                  "description": "只填表情动作变化，发言写在顶层speech"}
-    else:
-        raise ValueError("未知的狼人杀行动")
-    if not compact:
-        props["mind"] = {"type": "object", "description": "仅自己可见的笔记变化，省略沿用"}
-    schema = {"type": "object", "properties": props, "required": required, "additionalProperties": False}
-    # Strict mode on some providers requires every property to be required.
-    # Do not force a vote alongside a pass, or a diary entry on every turn.
-    function = {"name": name, "parameters": schema}
-    if required and set(required) == props.keys():
-        function["strict"] = True
-    return function
+SPEECH_LIMIT = 300
+THOUGHT_LIMIT = 500
+MEMO_LIMIT = 150
 
 
-def json_messages(messages, function):
-    """Keep optional public reactions available on text-only endpoints."""
-    # Text-only endpoints must receive the very same enumerations and required
-    # fields, without invalidating the enclosing JSON or appending to a quote.
-    body = json.loads(messages[-1]["content"])
-    body["提交要求"] = {"格式": "只返回一个完整JSON对象。", "行动": function["name"],
-                       "参数格式": function["parameters"]}
-    return [*messages[:-1], dict(messages[-1], content=player.compact(body))]
+@dataclass(frozen=True)
+class Field:
+    description: str
+    kind: str = "string"
+    required: bool = False
+    choices: tuple = ()
+    limit: int = 0
+    clip: int = 0
+
+    def schema(self):
+        result = {"type": self.kind, "description": self.description}
+        if self.choices:
+            result["enum"] = list(self.choices)
+        if self.limit:
+            result["maxLength"] = self.limit
+        return result
+
+    def requirement(self, key):
+        values = "/".join(self.choices) or ("布尔值" if self.kind == "boolean" else "字符串")
+        limit = f"≤{self.limit}字" if self.limit else ""
+        return f"{key}（{'必填' if self.required else '可选'}，{values}{limit}）：{self.description}"
+
+    def issue(self, key, value):
+        if self.kind == "boolean":
+            return "" if type(value) is bool else "boolean_" + key
+        if not isinstance(value, str):
+            return "type_" + key
+        if self.limit and len(value) > self.limit:
+            return key + "_length"
+        if self.choices and value not in self.choices:
+            return key
+        return ""
 
 
-def repair_message(function, code):
-    body = {"修正行动": function["name"], "问题": code, "说明": correction(function, code),
-            "要求": "重新提交一次，只填行动，省略笔记和表情。"}
-    key = code.removeprefix("missing_").removeprefix("boolean_")
-    if field := function["parameters"]["properties"].get(key):
-        body["待修正字段"] = {key: field}
-    return {"role": "user", "content": player.compact(body)}
+THOUGHT = Field("私密，本次判断", clip=THOUGHT_LIMIT)
+MEMO = Field(f"私密，覆盖备忘，保留前{MEMO_LIMIT}字，省略则沿用", clip=MEMO_LIMIT)
+SPEECH = Field("说出口的原话，过麦或发动技能时可省略", limit=SPEECH_LIMIT)
 
 
-def submission(text, usage, function):
-    """Accept a single named call or a complete compatible JSON reply. Never mix them."""
+def _speech(data):
+    data.setdefault("speech", "")
+    decisions = sum(bool(data.get(k)) for k in ("speech", "pass", "withdraw", "explode"))
+    if not decisions:
+        return "missing_speech"
+    if decisions > 1 or data.get("more") and not data["speech"]:
+        return "ambiguous_speech"
+    return ""
+
+
+def _seat(value, cast):
+    """Resolve labels before applying this action's legal seat enumeration."""
+    key = identity.fold(value)
+    if key in ("pass", "abstain", "弃票"):
+        return "abstain" if key == "弃票" else key
+    if cast and (seat := identity.resolve(cast, key)):
+        return seat
+    key = re.sub(r"\s*号位?$", "", key)
+    if key.upper() in e.SEAT_IDS:
+        return key.upper()
+    if cast:
+        if seat := identity.resolve(cast, key):
+            return seat
+        pair = re.fullmatch(r"([a-l])\s*(?:号位?)?\s*\((.+)\)", key)
+        if pair and identity.resolve(cast, pair[2]) == pair[1].upper():
+            return pair[1].upper()
+    return value
+
+
+@dataclass(frozen=True)
+class Spec:
+    name: str
+    fields: dict[str, Field]
+    check: Callable | None = None
+    allowed: bool = True
+    cast: dict | None = None
+    prepare: Callable | None = None
+
+    def function(self):
+        return {
+            "name": self.name,
+            "parameters": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {k: f.schema() for k, f in self.fields.items()},
+                "required": [k for k, f in self.fields.items() if f.required],
+            },
+        }
+
+    def json_messages(self, messages):
+        requirements = ["只返回一个完整的 JSON 对象。"]
+        requirements.extend(f.requirement(k) for k, f in self.fields.items())
+        last = messages[-1]
+        return [*messages[:-1], dict(last, content=last["content"] + "\n\n" + "\n".join(requirements))]
+
+    def validate(self, data):
+        """Return a normalized move or a bounded error code. Never echo a draft."""
+        if not self.allowed:
+            return None, "ineligible"
+        if not isinstance(data, dict):
+            return None, "json"
+        move = {k: v.strip() if isinstance(v, str) else v for k, v in data.items()}
+        if isinstance(move.get("target"), str):
+            move["target"] = _seat(move["target"], self.cast)
+        if self.prepare:
+            self.prepare(move)
+        for key, field in self.fields.items():
+            if key not in move:
+                if field.required:
+                    return None, "missing_" + key
+            elif move[key] is None and not field.required:
+                del move[key]
+            elif issue := field.issue(key, move[key]):
+                return None, issue
+            elif field.clip:
+                move[key] = move[key][:field.clip]
+        if move.keys() - self.fields.keys():
+            return None, "fields"
+        if self.check and (issue := self.check(move)):
+            return None, issue
+        return move, ""
+
+    def correction(self, code):
+        if code == "limit":
+            return "上次输出被截断，请精简到只提交本次行动。"
+        if code == "ambiguous_speech":
+            return "发言与过麦或发动技能冲突，请重新选择一个行动。"
+        if code == "missing_speech":
+            return "缺少发言，请明确选择发言或过麦。" if "pass" in self.fields else "请直接回答问题。"
+        if code == "potion_target":
+            return "只有用毒时才需要选择目标，请重新提交。"
+        for key, field in self.fields.items():
+            if code == key + "_length":
+                return f"{field.description}超出长度限制，请缩短。"
+            if code in (key, "missing_" + key, "boolean_" + key, "type_" + key):
+                return f"请重新提交有效的{field.description}。"
+        return "未收到有效行动，请按本次要求重新提交一个完整行动。"
+
+
+def _optional_target(move):
+    if move["target"] == "pass":
+        move["target"] = ""
+    return ""
+
+
+def _target(name, seats, label, allowed, *, skip="", check=None):
+    choices = (*seats, skip) if skip else tuple(seats)
+    return Spec(
+        name, {"target": Field(label, required=True, choices=choices)}, check, allowed=allowed and bool(choices)
+    )
+
+
+def _witch(view, seat, extra):
+    others = [s for s in e.alive_seats(view) if s != seat]
+    victim = extra.get("wolf_target")
+    choices = ["pass"]
+    if e.can_heal(view, seat, victim):
+        choices.append("save")
+    if view["witch_potions"]["poison"] and others:
+        choices.append("poison")
+    fields = {"action": Field("不用药、救人或毒人", required=True, choices=tuple(choices))}
+    if "poison" in choices:
+        fields["target"] = Field("仅毒人时必填", choices=tuple(others))
+
+    def strip_redundant_target(move):
+        # Self-save and a spent poison may put the victim outside the poison enum.
+        target = move.get("target")
+        if target in (None, "") or (move.get("action") == "save" and target == victim):
+            move.pop("target", None)
+
+    def potion(move):
+        if (move["action"] == "poison") != ("target" in move):
+            return "potion_target"
+        if move["action"] == "save":
+            move["target"] = victim  # The referee supplies the sealed target for the replay.
+        return ""
+
+    return Spec("use_potion", fields, potion, allowed=len(choices) > 1, prepare=strip_redundant_target)
+
+
+def _hunter(view, seat, extra):
+    me = view["players"][seat]
+    allowed = me["role"] == "hunter" and not me["alive"] and me.get("death_cause") in ("放逐", "狼刀")
+    return _target(
+        "hunter_shot", e.alive_seats(view), "开枪对象，pass 不开枪", allowed, skip="pass", check=_optional_target
+    )
+
+
+def _speak(view, seat, extra):
+    fields = dict(WORDS)
+    if e.can_explode(view, seat):
+        fields["explode"] = Field("自爆", "boolean")
+    if e.can_withdraw(view, seat):
+        fields["withdraw"] = Field("退水", "boolean")
+    return Spec("speak", fields, _speech, allowed=view.get("speaker") == seat)
+
+
+def _whisper(view, seat, extra):
+    fields = dict(WORDS)
+    if extra.get("round", 1) < 3:
+        fields["more"] = Field("再谈一轮", "boolean")
+    pack = e.alive_seats(view, role="wolf")
+    return Spec("whisper", fields, _speech, allowed=seat in pack and len(pack) > 1)
+
+
+WORDS = {"speech": SPEECH, "pass": Field("主动过麦", "boolean")}
+
+# Each factory binds only the requested action to one projected seat. Night
+# roles have different legal choices even when their phase is identical.
+ACTIONS = {
+    "night:wolf": lambda v, s, _: _target("wolf_vote", e.wolf_targets(v), "刀口，pass 空刀", True, skip="pass"),
+    "night:seer": lambda v, s, _: _target("inspect", e.seer_targets(v, s), "查验对象", True),
+    "night:witch": _witch,
+    "whisper": _whisper,
+    "day_speech": _speak,
+    "day_vote": lambda v, s, _: _target(
+        "vote", e.vote_targets(v, s), "投票对象，abstain 弃票", s in e.voters(v), skip="abstain"
+    ),
+    "badge": lambda v, s, _: _target(
+        "badge", e.eligible_seats(v), "接徽人，pass 撕徽", v.get("lost") == s, skip="pass", check=_optional_target
+    ),
+    "hunter_shot": _hunter,
+    "signup": lambda v, s, _: Spec(
+        "signup", {"run": Field("是否上警", "boolean", True)}, allowed=len(v["seats"]) == 12
+    ),
+    "direction": lambda v, s, _: Spec(
+        "direction",
+        {"direction": Field("cw 顺时针，ccw 逆时针", required=True, choices=("cw", "ccw"))},
+        allowed=v["sheriff"] == s,
+    ),
+    "farewell": lambda v, s, _: Spec(
+        "farewell", WORDS, _speech, allowed=v.get("speaker") == s and not v["players"][s]["alive"]
+    ),
+    "debrief": lambda v, s, _: Spec(
+        "debrief",
+        {"speech": Field("当面回复的原话", required=True, limit=SPEECH_LIMIT)},
+        _speech,
+        allowed=bool(v["result"]),
+    ),
+}
+
+
+def bind(view, seat, phase, extra=None, *, minimal=False):
+    """Bind once for the wire format, validation and human choice lists."""
+    me = view["players"][seat]
+    key = "night:" + me["role"] if phase == "night" else phase
+    if key not in ACTIONS:
+        raise ValueError("当前身份没有此行动")
+    spec = ACTIONS[key](view, seat, extra or {})
+    allowed = spec.allowed
+    if phase not in ("badge", "hunter_shot", "debrief"):
+        expected = "night" if phase == "whisper" else phase
+        allowed = allowed and view["phase"] == expected and not view.get("lost")
+        if phase != "farewell":
+            allowed = allowed and me["alive"]
+    fields = spec.fields if minimal or phase == "debrief" else {"thought": THOUGHT, **spec.fields, "memo": MEMO}
+    return replace(spec, fields=fields, allowed=allowed, cast=view.get("_cast"))
+
+
+def _object(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("重复字段")
+    return dict(pairs)
+
+
+def unpack(text, usage, spec):
+    """Accept exactly one named tool call or one complete JSON object."""
     calls = usage.get("_tool_calls")
-    if not calls:
-        return player.decode(text), "fallback" if usage.get("_tool_fallback") else "json", ""
-    if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
-        return None, "tool", "tool_count"
-    call = calls[0].get("function")
-    if not isinstance(call, dict) or call.get("name") != function["name"]:
-        return None, "tool", "tool_name"
-    args = call.get("arguments")
-    if isinstance(args, str):
+    raw = text
+    if calls is not None:
+        if not isinstance(calls, list) or len(calls) != 1 or not isinstance(calls[0], dict):
+            return None, "tool_count"
+        call = calls[0].get("function")
+        if not isinstance(call, dict) or call.get("name") != spec.name:
+            return None, "tool_name"
+        raw = call.get("arguments")
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if calls is None and raw.startswith(("```json\n", "```\n")) and raw.endswith("```"):
+            raw = raw.split("\n", 1)[1][:-3]
         try:
-            args = json.loads(args)
+            raw = json.loads(raw, object_pairs_hook=_object)
         except (ValueError, RecursionError):
-            return None, "tool", "json"
-    return args, "tool", ""
-
-
-def issue(function, data):
-    """A bounded diagnostic, never the rejected string, hidden notes or provider error."""
-    if not isinstance(data, dict):
-        return "json"
-    schema = function["parameters"]
-    if "speech" in schema["properties"]:
-        if data.get("pass") is True and isinstance(data.get("speech"), str) and data["speech"].strip():
-            return "ambiguous_speech"
-        if not isinstance(data.get("speech"), str) or not data["speech"].strip():
-            return "missing_speech"
-        if len(data["speech"].strip()) > player.SPEECH_LIMIT:
-            return "speech_length"
-    for key in schema["required"]:
-        if key not in data:
-            return "missing_" + key
-        if schema["properties"][key]["type"] == "boolean" and type(data[key]) is not bool:
-            return "boolean_" + key
-    if function["name"] == "use_potion":
-        # An exhausted bottle requires a different choice, not a new victim.
-        choices = schema["properties"]["action"]["enum"]
-        if "poison" in choices and str(data.get("action")).strip().lower() == "poison":
-            return "target"
-    return next((key for key in ("action", "target", "direction") if key in schema["required"]), "fields")
-
-
-def correction(function, code):
-    props = function["parameters"]["properties"]
-    if code.startswith(("missing_", "boolean_")) and code != "missing_speech":
-        field = code.split("_", 1)[1]
-        if field in props and props[field]["type"] == "boolean":
-            return f"缺少有效的{field}。请填布尔值true或false。"
-        code = field
-    if code in props and "enum" in props[code]:
-        return f"{code}缺失或不合法，只能选" + "、".join(props[code]["enum"]) + "。"
-    if code in ("speech_length", "missing_speech"):
-        cause = "发言过长" if code == "speech_length" else "缺少发言"
-        return (f"{cause}。原话写在顶层speech，上限{player.SPEECH_LIMIT}字，几个字也行。"
-                "主动过麦才填pass=true并留空speech。")
-    return {"tool_count": "一次只能提交一个行动。", "tool_name": "请使用本次指定的工具。",
-            "ambiguous_speech": "不能同时发言和过麦。请只交speech或pass=true。",
-            "limit": "上次输出被截断。", "json": "上次参数不是完整的JSON对象。",
-            "empty": "上次没有收到行动。"}.get(code, "上次行动字段无效。")
+            return None, "json"
+    return raw, ""

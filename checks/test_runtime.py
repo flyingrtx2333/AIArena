@@ -83,6 +83,12 @@ with patch.object(sqlite3, "connect", side_effect=AssertionError("opened a datab
                         self.assertIsInstance(manager, Timeline)
                     if REGISTRY[key].counterplay:
                         self.assertIsInstance(manager, Counterplay)
+            # Council has no offline player. Assign the same isolated model
+            # fixture used by the room and browser tests before stepping it.
+            from checks.mafia_fixtures import reply
+            self.enterContext(patch("games.mafia.ai._call_model", reply))
+            self.enterContext(patch("games.mafia.runner.MODELS", {"openai|fixture": "fixture"}))
+            app.sources["mafia"].create(4041, dict.fromkeys("ABCDEF", "openai|fixture"))
             orbit = app.sources["starorbit"]
             orbit.archive.select(skirmish.create(orbit.archive, 120))
             app.start()

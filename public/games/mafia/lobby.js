@@ -100,11 +100,10 @@ export function setup({ status, match, picker, manage, settled, send }) {
     const forecast = byId('forecast')
     forecast.hidden = selected.length !== count
     if (!forecast.hidden) {
-      // Each active seat can listen to every other speaker as well as speak.
-      const requests = count * selected.length
-      const cost = estimate(selected.map(model => ({model,input:1600*count,output:300*count,cached:0,created:Date.now()/1000})))
-      forecast.textContent = '全员旁听约 ' + requests + ' 次调用' + (cost.unpriced ? ' · 部分缺价' : ' · ' + costLabel(cost))
-      forecast.title = '按每人发言一次，每次输入 1600、输出 300 Token 估算。插话、夜间、投票、额外思考另计。'
+      const requests = selected.length
+      const cost = estimate(selected.map(model => ({model,input:1600,output:300,cached:0,created:Date.now()/1000})))
+      forecast.textContent = '白天一轮发言约 ' + requests + ' 次调用' + (cost.unpriced ? ' · 部分缺价' : ' · ' + costLabel(cost))
+      forecast.title = '按每人发言一次，每次输入 1600、输出 300 Token 估算。竞选、夜间、投票、重试及额外思考另计。'
 
     }
     byId('nm-seed').oninput = e => { seed = Number(e.target.value); validate() }
