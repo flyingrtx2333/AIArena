@@ -1,4 +1,5 @@
 """Standard hidden cards, public settlements and per-seat information boundaries."""
+import json
 import unittest
 from copy import deepcopy
 from types import SimpleNamespace
@@ -486,10 +487,12 @@ class PersonalDialogue(unittest.TestCase):
         before = deepcopy(st)
         view = e.agent_view(st, me)
         prompt = player.prompt(view, me, "day_speech", {})
-        self.assertIn(f'★[{idx},1,"发言"', prompt)
+        event = json.loads(prompt)["完整可见记录"][idx-1]
+        self.assertTrue(event["我曾留意"])
+        self.assertEqual(event["事件类型"], "发言")
         self.assertEqual(prompt.count("只有我注意到吗"), 1)
-        self.assertIn("想问Gemini刚才那句", prompt)
-        self.assertIn("质疑Gemini", prompt)
+        self.assertIn(f"想问{me}号刚才那句", prompt)
+        self.assertIn(f"质疑{me}号", prompt)
         self.assertNotIn("PRIVATE", prompt)
         self.assertEqual(st, before)
         old = dict(view, dialogue_version=9)
@@ -512,7 +515,9 @@ class PersonalDialogue(unittest.TestCase):
         self.assertEqual(prompt.count("昨晚我没用药"), 1)
         self.assertNotIn("尚无公开发言", prompt)
         self.assertIn("是平安夜吗", prompt)
-        self.assertIn(st["_cast"]["names"][dead] + "出局，非平安夜", prompt)
+        dawn = json.loads(prompt)["当前桌面（公开事实）"]["昨晚"]
+        self.assertEqual(dawn["出局者"][0]["席位"], dead)
+        self.assertFalse(dawn["平安夜"])
         self.assertIn('"解药":"没用过"', prompt)
         self.assertNotIn("你实际用药", opening(seats(st, "seer")[0]))
 
@@ -628,10 +633,12 @@ class PersonalDialogue(unittest.TestCase):
         st["_agency"]["floor"]["base"] = [me]
         st["_agency"]["minds"][me] = {"pending": "先前想问"}
         request = player.prompt(st, me, "day_speech", {})
-        self.assertIn(names[dead] + "→Gemini", request)
-        self.assertNotIn(names[self.author] + "→" + names[dead], request)
-        self.assertIn('"已出局不能再答":["' + names[dead] + '"]', request)
-        self.assertIn("无人，说完即投票", request)
+        facts = json.loads(request)["当前桌面（公开事实）"]
+        vote, = facts["已公布票型"][0]["选票"]
+        self.assertEqual(vote["投票人"]["昵称"], names[dead])
+        self.assertEqual(vote["投给"]["昵称"], "Gemini")
+        self.assertEqual(facts["已出局不能再答"][0]["昵称"], names[dead])
+        self.assertEqual(facts["你之后还能开麦"], [])
         self.assertLess(request.index("先前想问"), request.index("当前桌面"))
         self.assertIn("投向", player.public_record(st)["已公布票型"][0])
 
@@ -644,7 +651,8 @@ class PersonalDialogue(unittest.TestCase):
             st["seer_checks"] = [{"day": 1, "target": target, "team": "wolf"}]
             v = e.agent_view(st, seer)
             self.assertEqual("无警徽" in player.system(v, seer, "day_speech"), size != 12)
-            self.assertIn('"Gemini","狼"', player.prompt(v, seer, "day_speech", {}))
+            check, = json.loads(player.prompt(v, seer, "day_speech", {}))["私人信息（本人已知）"]["你的查验"]
+            self.assertEqual((check["查验对象"]["昵称"], check["查验结果"]), ("Gemini", "狼"))
             other = e.agent_view(st, target)
             self.assertNotIn('你的查验', player.prompt(other, target, "day_speech", {}))
 

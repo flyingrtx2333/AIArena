@@ -221,7 +221,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             prior = recovery.record(state, seat, (seat, phase, extra), model_key)
             if prior.get("speech_issue"):
                 function = protocol.action(view, seat, phase, extra, compact=True)
-                messages.append({"role": "user", "content": protocol.correction(function, prior["speech_issue"])})
+                messages.append(protocol.repair_message(function, prior["speech_issue"]))
         # Constrain the envelope, never the player's choice or notebook.
         json_reply = provider in ("openai", "gemini", "openrouter", "flyingrtx")
         for attempt in range(2):
@@ -307,7 +307,7 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
             if structured and not transient:
                 # Diagnose only the rejected field. Do not replay a draft as
                 # an assistant message, even if it looked like valid JSON.
-                instruction = protocol.correction(function, diagnostics.get("issue", "fields"))
+                repair = protocol.repair_message(function, diagnostics.get("issue", "fields"))
                 function = protocol.action(view, seat, phase, extra, compact=True)
                 # A gateway may accept tool_choice but answer in plain text.
                 # On an invalid text reply use its JSON mode for this repair
@@ -315,10 +315,9 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                 # inside an actual tool call.
                 if use_tools and diagnostics["protocol"] in ("json", "fallback"):
                     use_tools = False
-                messages = [*messages, {"role": "user", "content": instruction + "重新提交一次，只填行动，省略笔记和表情。"}]
+                messages = [*messages, repair]
             elif not transient:
                 # Do not echo a malformed reply, which may contain private notes.
-                user = messages[-1]
                 instruction = _compact_action(phase)
                 if dialogue.conversation(state, phase):
                     instruction = (f"重交一个完整JSON，speech必须是{player.SPEECH_LIMIT}字以内的字符串。"
@@ -327,7 +326,8 @@ def _call_model(state, seat, model_key, phase, models, on_stream=None, extra=Non
                     instruction = "只交一个完整JSON对象，保留合法行动，省略笔记与表情。"
                     if phase == "listen" and (choices := dialogue.skills(state, seat)):
                         instruction += "顶层必填布尔字段 " + "、".join(choices)
-                messages = [messages[0], dict(user, content=user["content"] + "\n" + instruction)]
+                messages = [*messages, {"role": "user", "content": player.compact({
+                    "修正行动": phase, "问题": kind, "说明": instruction})}]
             now = time.monotonic()
             attempts.append(dict(seat=seat, model=model_key, phase=phase, thought="", response="",
                                  failed=reason + "，已重试", seconds=round(now - t0, 3), usage=traces.tokens(usage),
@@ -377,7 +377,8 @@ def _hunter_view(state, hunter, *, ballots=None, actions=None):
     for voter, target in ballots.items():
         view["log"].append({"day": state["day"], "type": "vote", "turn": state["turn"] + 1,
                             "text": "选择弃票" if target == "abstain" else f"投给 {target} 号",
-                            "seat": voter, "target": "" if target == "abstain" else target})
+                            "seat": voter, "target": "" if target == "abstain" else target,
+                            "weight": 1.5 if voter == state.get("sheriff") else 1})
     return view
 
 

@@ -54,7 +54,7 @@ def profile(state, seat):
     return characters.profile(actor)
 
 
-def describe(state, seat, *, aliases=True):
+def description(state, seat, *, aliases=True):
     table = state.get("_cast") or cast(state["seats"], {})
     safe = {s: prompt_guard.safe_name(n, s) for s, n in table["names"].items()}
     info = {"座位昵称": safe, "你": seat}
@@ -65,7 +65,11 @@ def describe(state, seat, *, aliases=True):
         info["你的角色设定（非本局身份或事实，勿照读）"] = role["setting"]
     if aliases:
         info["别称"] = {k: s for k, s in table["aliases"].items() if not prompt_guard.suspicious(k, nickname=True)}
-    return json.dumps(info, ensure_ascii=False, separators=(",", ":"))
+    return info
+
+
+def describe(state, seat, *, aliases=True):
+    return json.dumps(description(state, seat, aliases=aliases), ensure_ascii=False, separators=(",", ":"))
 
 
 @lru_cache(maxsize=128)
@@ -194,6 +198,14 @@ def normalize(table, data):
     return result
 
 
+def attributed(row, humans):
+    """Discard inferred tags from older text-only human microphones, never edit the journal."""
+    if (row.get("type") == "speech" and row.get("seat") in humans and not row.get("assisted")
+            and (row.get("reply_to") or row.get("look_at"))):
+        return {k: v for k, v in row.items() if k not in ("reply_to", "look_at")}
+    return row
+
+
 def display_log(rows, names, humans):
     """A human's own words stay verbatim on the table and in the replay."""
     expand = model_names.seat_text(names)
@@ -206,4 +218,4 @@ def display_log(rows, names, humans):
                 decision, sep, note = text.partition("：")
                 return expand(decision) + sep + note
         return expand(text)
-    return [dict(r, text=render(r)) for r in rows]
+    return [dict(attributed(r, humans), text=render(r)) for r in rows]

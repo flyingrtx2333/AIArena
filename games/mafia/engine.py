@@ -490,6 +490,7 @@ def prepare_night(state, actions):
             nxt["seer_checks"].append({"day": nxt["day"], "target": target, "team": team})
             msg = f"查验 {target} 号 → {team_cn}" + (f"（{note}）" if note else "")
             _append_log(nxt, "seer", msg, seat=seer, target=target, secret=True)
+            nxt["log"][-1]["inspection"] = team_cn
             events.append({"type": "seer", "seat": seer, "target": target, "team": team})
 
     # Witch potion
@@ -532,6 +533,7 @@ def prepare_night(state, actions):
         else:
             msg = "未使用药水" + (f"（{note}）" if note else "")
             _append_log(nxt, "witch", msg, seat=witch, target="", secret=True)
+        nxt["log"][-1]["potion"] = "解药" if saved else "毒药" if poisoned else "未使用"
 
     # All twelve seats may run, speak and vote before the first casualties
     # are announced. Only the engine sees the pending outcome during polling.
@@ -637,6 +639,7 @@ def step_signup(state, choices):
     events = [{"type": "signup", "seats": candidates}]
     if candidates:
         _append_log(nxt, "signup", "上警 · " + "、".join(f"{s} 号" for s in candidates))
+        nxt["log"][-1]["candidates"] = candidates[:]
     if len(candidates) == 1:
         _award_badge(nxt, events, candidates[0])
     elif not candidates or len(candidates) == len(seats):
@@ -728,6 +731,7 @@ def step_day_vote(state, votes, hunter_shot=None):
         if election or len(leaders) < len(cleaned):
             nxt.update(pk=leaders, phase="day_speech", last_speeches=[])
             _append_log(nxt, "system", f"平票加赛 · {'、'.join(leaders)} 号依次辩护，其余玩家复投。")
+            nxt["log"][-1]["runoff"] = leaders[:]
             events.append({"type": "pk", "seats": leaders})
             return nxt, events
     if election:
@@ -750,6 +754,7 @@ def step_day_vote(state, votes, hunter_shot=None):
             target=exiled,
             secret=False,
         )
+        nxt["log"][-1]["exile_votes"] = counts[exiled]
         events.append({"type": "death", "seat": exiled, "cause": "放逐"})
         if nxt["players"][exiled]["role"] == "hunter" and hunter_shot:
             h_target = hunter_shot.get("target") if isinstance(hunter_shot, dict) else hunter_shot

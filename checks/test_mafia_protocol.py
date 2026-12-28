@@ -38,7 +38,12 @@ class ProtocolTest(unittest.TestCase):
         seat = seat or self.me
         with patch("aiarena.models.connections.call", side_effect=responses) as send:
             move, row = ai._call_model(self.st, seat, LUNA, phase, self.models, extra=extra or {})
-        return move, row, [args.args[2] for args in send.call_args_list]
+        sent = [args.args[2] for args in send.call_args_list]
+        for request in sent:
+            for msg in request["messages"]:
+                if msg["role"] == "user":
+                    self.assertIsInstance(json.loads(msg["content"]), dict)
+        return move, row, sent
 
     def test_same_prefix_legal_aliases_and_immutable_pack_facts(self):
         st = self.st
@@ -53,11 +58,11 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(len({player.system(view, me, p) for p in phases}), 1)
         for phase in phases:
             msg = player.prompt(view, me, phase, {"round": 1, "captain": me, "floor": "base"})
-            self.assertEqual(json.loads(msg.splitlines()[0])["座位昵称"], st["_cast"]["names"])
+            self.assertEqual(json.loads(msg)["座位昵称"], st["_cast"]["names"])
             self.assertIn("ChatGPT 说的，gemini 呢？", msg)
             self.assertIn('"chatgpt":"' + self.me + '"', msg)
             self.assertLess(msg.index("ChatGPT 说的"), msg.index("还想问"))
-            self.assertIn('"狼队友":["' + self.ally + '"]', msg)
+            self.assertEqual(json.loads(msg)["私人信息（本人已知）"]["狼队友"][0]["席位"], self.ally)
             self.assertIn('"你的身份":"狼人"', msg)
             for word in ("错记队友", "杰米尼", '"campaign":false', '"defense":false', '"refs"'):
                 self.assertNotIn(word, msg)
@@ -109,7 +114,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(schema["properties"]["target"]["enum"], [self.wolf, self.ally, "abstain"])
         self.assertEqual(schema["required"], ["target"])
         self.assertEqual(sent[1]["messages"][:-1], sent[0]["messages"])
-        self.assertIn("target", sent[1]["messages"][-1]["content"])
+        repair = json.loads(sent[1]["messages"][-1]["content"])
+        self.assertEqual(repair["待修正字段"]["target"], schema["properties"]["target"])
         self.assertNotIn("BAD_DRAFT", str([sent[1], row]))
 
     def test_malformed_tool_envelopes_and_speech_length(self):
@@ -189,6 +195,9 @@ class ProtocolTest(unittest.TestCase):
         move, row, sent = self.act("day_vote", [connections.PlatformError("http", "bad", 400), good])
         self.assertEqual(row["protocol"], "fallback")
         self.assertNotIn("tools", sent[1])
+        fallback = json.loads(sent[1]["messages"][1]["content"])
+        self.assertEqual(fallback.pop("提交要求")["参数格式"], sent[0]["tools"][0]["function"]["parameters"])
+        self.assertEqual(fallback, json.loads(sent[0]["messages"][1]["content"]))
         self.assertEqual(move["target"], "abstain")
         self.opts["mode"] = "on"
         move, row, sent = self.act("day_vote", [good])

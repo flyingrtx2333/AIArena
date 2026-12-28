@@ -69,7 +69,7 @@ def action(view, seat, phase, extra, *, compact=False):
                     required.append(skill)
             if not compact and not extra.get("skills_only"):
                 if phase == "day_speech" and others:
-                    props["reply_to"] = dict(_enum(others), description="接话对象")
+                    props["reply_to"] = dict(_enum(others), description="仅在接对方说过的话时填，单纯提及或@谁无需填")
                     props["suspect"] = dict(_enum(others), description="当众指认")
                 props["expression"] = _enum(player.COUNCIL_FACES)
                 props["intensity"] = {"type": "number", "minimum": 0, "maximum": 1}
@@ -93,16 +93,21 @@ def action(view, seat, phase, extra, *, compact=False):
 
 def json_messages(messages, function):
     """Keep optional public reactions available on text-only endpoints."""
-    props = function["parameters"]["properties"]
-    hint = "只返回一个完整JSON对象。"
-    if "speech" in props:
-        hint += f"speech最多{player.SPEECH_LIMIT}字。"
-    if "reply_to" in props:
-        hint += "接话对象reply_to、当众指认suspect可填席位。"
-    if "expression" in props:
-        hint += "可选look_at填席位，expression选" + "/".join(props["expression"]["enum"])
-        hint += "，gesture选" + "/".join(player.GESTURES) + "。"
-    return [*messages[:-1], dict(messages[-1], content=messages[-1]["content"] + "\n" + hint)]
+    # Text-only endpoints must receive the very same enumerations and required
+    # fields, without invalidating the enclosing JSON or appending to a quote.
+    body = json.loads(messages[-1]["content"])
+    body["提交要求"] = {"格式": "只返回一个完整JSON对象。", "行动": function["name"],
+                       "参数格式": function["parameters"]}
+    return [*messages[:-1], dict(messages[-1], content=player.compact(body))]
+
+
+def repair_message(function, code):
+    body = {"修正行动": function["name"], "问题": code, "说明": correction(function, code),
+            "要求": "重新提交一次，只填行动，省略笔记和表情。"}
+    key = code.removeprefix("missing_").removeprefix("boolean_")
+    if field := function["parameters"]["properties"].get(key):
+        body["待修正字段"] = {key: field}
+    return {"role": "user", "content": player.compact(body)}
 
 
 def submission(text, usage, function):

@@ -181,17 +181,6 @@ lobby_actions = {"lineup": lineup}
 play_actions = {"withdraw": withdraw, "explode": explode, "model": model}
 
 
-def annotate(room, slot, task, seat, text):
-    if task[1] == "day_speech" and text.strip():
-        event = {"text": text}
-        council.identity.annotate(room["state"], event)
-        direct = next((s for s in event.get("mentions", ()) if s != seat), None)
-        if direct:
-            room["answers"][slot]["look_at"] = direct
-            if text.lstrip().startswith(("@", "＠")):
-                room["answers"][slot]["reply_to"] = direct
-
-
 def options(room, data):
     if data["owner"] and room["phase"] == "lobby" and room.get("code_seats"):
         enabled = _models(room)
