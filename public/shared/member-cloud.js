@@ -1,5 +1,5 @@
 import { confirmAction } from './dialog.js'
-import { localPath } from './locale.js'
+import { english, localPath, t } from './locale.js'
 
 const ticketKey = 'arena.apple.request'
 const titles = { mafia: '狼人杀', junqi: '四国军棋', tank: '坦克大战', starorbit: '星海博弈',
@@ -24,9 +24,7 @@ export function finishApple(api, button, reload, message) {
 }
 
 export async function mountCloud({ page, content, api, reload, run }) {
-  const panel = document.createElement('section')
-  panel.className = 'member-cloud'
-  const action = (text, task, parent = panel) => {
+  const action = (text, task, parent) => {
     const button = element('button', text, parent)
     button.type = 'button'
     button.onclick = () => run(button, task)
@@ -36,6 +34,8 @@ export async function mountCloud({ page, content, api, reload, run }) {
     const form = content.querySelector('form')
     const { web } = await api('member/me')
     if (!web || !form?.isConnected) return
+    const panel = document.createElement('section')
+    panel.className = 'member-cloud'
     content.append(panel)
     action('使用 Apple 账户继续', async () => {
       const flow = await api('member/apple-start', { web: true })
@@ -44,48 +44,81 @@ export async function mountCloud({ page, content, api, reload, run }) {
         client_id: flow.client, redirect_uri: flow.redirect, response_type: 'code id_token',
         scope: 'email', response_mode: 'form_post', state: flow.state, nonce: flow.nonce,
       }))
-    })
+    }, panel)
     return
   }
   if (page !== 'home') return
-  content.querySelector('#my-rooms').before(panel)
-  const { ref, apple } = await api('member/me')
-  if (!ref || !panel.isConnected) return
+  const rooms = content.querySelector('#my-rooms')
+  const panel = content.querySelector('.member-cloud')
+  const list = panel.querySelector('article')
+  const tabs = content.querySelectorAll('[data-library]')
+  let active = content.querySelector('[data-library][aria-pressed=true]')
+  let rows, ref
   const sync = (changes = [], clear = 0) => api('member/sync', { ref, changes, clear })
-  const heading = element('h3', '云端回放', panel)
-  if (apple) element('small', 'Apple 已绑定', heading)
-  const tabs = element('div', '', panel)
-  const list = element('article', '', panel)
-  let saved = true
-  const stars = action('收藏', () => { saved = true; render() }, tabs)
-  const recent = action('观看记录', () => { saved = false; render() }, tabs)
-  let { rows } = await sync()
+  for (const tab of tabs) tab.onclick = () => {
+    active.setAttribute('aria-pressed', 'false')
+    active = tab
+    active.setAttribute('aria-pressed', 'true')
+    rooms.hidden = tab.dataset.library !== 'rooms'
+    panel.hidden = !rooms.hidden
+    if (rows && rooms.hidden) render()
+  }
+  try {
+    const me = await api('member/me')
+    if (!panel.isConnected) return
+    if (!me.ref) throw Error(t('请重新登录'))
+    ref = me.ref
+    if (me.apple) {
+      const status = content.querySelector('.apple-linked')
+      status.hidden = false
+      status.textContent = english ? 'Apple linked' : 'Apple 已绑定'
+    }
+    rows = (await sync()).rows
+  } catch (error) {
+    list.textContent = error.message
+    return
+  } finally {
+    list.removeAttribute('aria-busy')
+  }
   function render() {
-    stars.setAttribute('aria-pressed', String(saved))
-    recent.setAttribute('aria-pressed', String(!saved))
+    const saved = active.dataset.library === 'saved'
+    list.scrollTop = 0
     list.replaceChildren()
     for (const item of rows) {
       const { replay: m, position } = item
       if (saved ? !item.saved : position === null) continue
       const row = element('div', '', list)
-      const link = element('a', titles[m.game] + ' #' + m.id, row)
+      row.className = 'replay-entry'
+      const link = element('a', '', row)
+      const cover = element('img', '', link)
+      cover.alt = ''
+      cover.src = '/game-previews/' + m.game + '.webp'
+      const detail = element('span', t(titles[m.game]) + ' #' + m.id, link)
       const params = new URLSearchParams({ match: m.id, replay: '', [m.game === 'mafia' ? 'node' : 'turn']: position || 0 })
       link.href = localPath('/games/' + m.game + '?' + params)
-      element('small', (position === null ? '' : '进度 ' + position + ' · ') + m.players.join(' / '), link)
+      element('small', (position === null ? '' : (english ? 'Step ' : '进度 ') + position + ' · ') + m.players.join(' / '), detail)
       const star = action(item.saved ? '★' : '☆', async () => {
         rows = (await sync([{ replay: m, saved: !item.saved }])).rows
         render()
       }, row)
-      star.setAttribute('aria-label', item.saved ? '取消收藏' : '收藏对局')
+      star.setAttribute('aria-label', english ? (item.saved ? 'Unsave' : 'Save') : (item.saved ? '取消收藏' : '收藏对局'))
     }
-    if (!list.children.length) element('small', saved ? '暂无收藏' : '暂无观看记录', list)
-    else if (!saved) action('清空观看记录', async () => {
-      if (!await confirmAction({ title: '清空观看记录？', message: '所有设备的观看进度将一起清空，收藏会保留。', action: '清空' })) return
+    if (!list.children.length) {
+      const text = english ? (saved ? 'No saved matches' : 'No history yet') : (saved ? '暂无收藏' : '暂无观看记录')
+      const empty = element('div', text, list)
+      empty.className = 'library-empty'
+      empty.prepend(active.querySelector('svg').cloneNode(true))
+    } else if (!saved) action(english ? 'Clear history' : '清空观看记录', async () => {
+      if (!await confirmAction({
+        title: english ? 'Clear history?' : '清空观看记录？',
+        message: english ? 'Clear progress on all devices? Saved matches will stay.' : '所有设备的观看进度将一起清空，收藏会保留。',
+        action: t('清空'),
+      })) return
       rows = (await sync([], Date.now())).rows
       render()
     }, list)
   }
-  render()
+  if (rooms.hidden) render()
 }
 
 // Ignore private rooms, local practice and the live feed. Bind every change
