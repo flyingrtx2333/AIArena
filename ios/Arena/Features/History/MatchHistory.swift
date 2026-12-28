@@ -142,7 +142,6 @@ struct HistoryEntry: Identifiable {
       let p = row["summary"][seat]
       let raw = models[seat].text
       let metrics: String
-    let eliminated: Bool
       if game == .starorbit, row["seats"][seat].exists {
         let activity = row["seats"][seat]
         metrics = tr(

@@ -36,6 +36,7 @@ enum Game: String, Codable, CaseIterable, Identifiable {
     self == .mafia ? tr("阶段", "phases") : self == .junqi ? tr("步", "moves") : tr("回合", "rounds")
   }
   var practice: Bool { self == .junqi || self == .bubble || self == .tycoon || self == .sanguo }
+  func apiPath(_ endpoint: String) -> String { "/api/games/\(id)/" + endpoint }
   var path: String { tr("", "/en") + "/games/" + id }
   func url(number: Int? = nil, turn: Int = 0, practice: Bool = false, demo: Bool = false) -> URL {
     var c = URLComponents(url: Hub.origin, resolvingAgainstBaseURL: false)!

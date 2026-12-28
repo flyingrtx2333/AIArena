@@ -14,14 +14,14 @@
 
 | 核对项 | 发现 | 对产品的影响 |
 | --- | --- | --- |
-| [游戏目录](../games/__init__.py)、[公开页面](../games/pages.py)、[HTTP 权限](../server.py) | 目录 10 项。8 项支持公开赛事，巅峰格斗限站主，弈境争锋仍在规划 | 不能看到 `status=live` 就展示直播或开放入口 |
+| [游戏目录](../aiarena/registry.py)、[公开页面](../aiarena/lobby/pages.py)、[HTTP 权限](../server.py) | 目录 10 项。8 项支持公开赛事，巅峰格斗限站主，弈境争锋仍在规划 | 不能看到 `status=live` 就展示直播或开放入口 |
 | [线上大厅](https://arena.flyingrtx.com/api/hub/summary) | 查询时 0 局运行或忙碌，近期回放 34 条、集锦 3 条、榜单 25 行。近期回放含钢铁防线 12、方块 12、狼人杀 6、星海 2、泡岛 2 | 首页优先保证随时有内容。近期列表按游戏截取，34 不代表全部历史 |
 | [回放协议](../public/shared/replay.js)、[坦克轨迹](../games/tank/ricochet.py) | 在 Mac 上以 Swift URLSession 和 Decodable 读取了大厅及第 19 局第 1、28、56 回合。三帧分别有 21、21、20 个运动采样，终局含击毁事件，胜者为 A | 手机按存档重放即可，不需要跑一遍物理模拟或再次调用模型。尚未测 iPhone 帧率 |
 | [狼人杀](../games/mafia/runner.py) | 在线第 6 局第 11 回合有三票、出局、遗言和胜负，日志含 57 条记录 | 可原生做时间线和逐步揭晓，回看时避免提前显示终局 |
 | [泡岛练习](../public/games/bubble/practice.js) | 在 Node 中让 fetch 一经调用即报错，四席使用内置策略。种子 1024、20261226、8080 各跑两遍，均在 80 回合结束，分别为平局、D 胜和 B 胜 | 已验证独立规则可跑，未验证 iOS 的资源加载、触控和音效 |
-| [集锦目录](../public/highlights/catalog.json)、[媒体校验](../games/media.py) | 目录有章节。直接用无 Cookie、无来源页的 Swift 请求取视频首字节返回 403。现有网页按来源校验并在同域名响应分段请求 | 原生视频和封面请求应携带站内来源，跳转进度时保留来源 |
+| [集锦目录](../public/highlights/catalog.json)、[媒体校验](../aiarena/media/gallery.py) | 目录有章节。直接用无 Cookie、无来源页的 Swift 请求取视频首字节返回 403。现有网页按来源校验并在同域名响应分段请求 | 原生视频和封面请求应携带站内来源，跳转进度时保留来源 |
 | 网站关联 | 官网 `/.well-known/apple-app-site-association` 与根目录同名路径均返回 404 | 回放网址可以沿用，App 直达还要配置域名关联 |
-| [好友房](../aiarena/rooms/service.py)、[站主会话](../owner.py) | 目前只有站主能建房，朋友凭邀请入座。最多 8 间，闲置 24 小时失效。没有公众注册体系 | 先允许游客观看，再做应邀加入。开放所有人建房需要另做身份、配额和治理 |
+| [好友房](../aiarena/rooms/service.py)、[站主会话](../aiarena/identity/owner.py) | 目前只有站主能建房，朋友凭邀请入座。最多 8 间，闲置 24 小时失效。没有公众注册体系 | 先允许游客观看，再做应邀加入。开放所有人建房需要另做身份、配额和治理 |
 
 ## 2. 第一次打开与日常使用
 
@@ -44,7 +44,7 @@
 | --- | --- | --- |
 | 钢铁防线 | 首个内测。SpriteKit 画战场，SwiftUI 管播放和战报 | 按 `motion` 和事件时间插值。旧档缺轨迹时逐回合显示，绝不使用新规则重算胜负 |
 | 狼人杀 | 1.0。SwiftUI 原生座位、发言、投票、身份揭晓，覆盖 6/8/12 席 | 公共观赛可选视角。好友房必须由服务端按座位裁剪，禁止把全知存档交给玩家 |
-| 泡岛突围 | [Swift 本地规则与电脑对手](../ios/Arena/SplashEngine.swift)，Canvas 棋盘，公开回放 | 对照同一种子的 80 回合操作、位置、存活与得分，真机独立检查飞行模式冷启动 |
+| 泡岛突围 | [Swift 本地规则与电脑对手](../ios/Arena/Games/Bubble/SplashEngine.swift)，Canvas 棋盘，公开回放 | 对照同一种子的 80 回合操作、位置、存活与得分，真机独立检查飞行模式冷启动 |
 | 星海博弈 | Swift 投影星图、拖动、缩放、星系详情、排行、外交和战报 | 补舰队过场、视角和星球细节 |
 | 四国军棋 | 原生棋盘、公开回放、布阵、保存阵型、走子 | [练习会话](../games/junqi/practice.py)在服务端内存中，空闲约 2 小时过期。客户端仅在当前练习持有会话 |
 | 海湾大富翁 | 原生地块和棋子、掷骰、选路、买地与资产榜 | [服务端按种子和选择还原](../games/tycoon/ai.py)，验证长局和重连 |
@@ -60,10 +60,10 @@
 
 | 模块 | 责任 |
 | --- | --- |
-| [Arena](../ios/Arena/Arena.swift)、[Lobby](../ios/Arena/Lobby.swift) | SwiftUI 导航、大厅、搜索、战绩、收藏和本机续看 |
-| [Playback](../ios/Arena/Playback.swift) | 钢铁防线用 SpriteKit 播放真实轨迹，保留击毁回合与离线样本 |
-| [Spectator](../ios/Arena/Spectator.swift) | 对局数据读取、原生时间轴、回合切换、演示与在线练习 |
-| [Theater](../ios/Arena/Theater.swift)、[FilmStream](../ios/Arena/FilmStream.swift) | 原生场景路由、播放控制和 AVKit 分段媒体播放 |
+| [Arena](../ios/Arena/App/Arena.swift)、[Lobby](../ios/Arena/Features/Lobby/Lobby.swift) | SwiftUI 导航、大厅、搜索、战绩、收藏和本机续看 |
+| [Playback](../ios/Arena/Games/Tank/Playback.swift) | 钢铁防线用 SpriteKit 播放真实轨迹，保留击毁回合与离线样本 |
+| [Spectator](../ios/Arena/Shared/Playback/Spectator.swift) | 对局数据读取、原生时间轴、回合切换、演示与在线练习 |
+| [Theater](../ios/Arena/Shared/Playback/Theater.swift)、[FilmStream](../ios/Arena/Networking/FilmStream.swift) | 原生场景路由、播放控制和 AVKit 分段媒体播放 |
 | 原有 Python 服务 | AI 请求、正式对局规则、胜负、积分、存档和权限。军棋和海湾练习使用访客接口 |
 
 **原生实现范围**涵盖导航、画面、数据、手势、时间轴、分享、收藏与集锦。App 只获取数据与视频，运行时不加载网页，也不执行网站脚本。项目里的离线资源工具在开发机导出原作场景、角色和坐标，App 按实时帧或存档在本地绘制交互层。后续需要完整三维镜头的场景继续用原生技术实现。
@@ -79,10 +79,10 @@
 | 接口 | 实现与验收 |
 | --- | --- |
 | `GET /home` | 从 [大厅聚合](../server.py) 提取公开目录、可用模式、正在进行的局号、精选和近期内容。返回 `canWatch / canPractice / canJoin`，与 App 已支持模块取交集。绝不下发账号、供应商配置和原始思考流 |
-| `GET /matches?game=&q=&cursor=` | 复用 [公开历史](../games/pages.py) 和 [搜索](../games/history.py)，支持模型别名、对阵和局号。按创建时间、局号、游戏稳定翻页。验证翻页无重复、无漏项 |
+| `GET /matches?game=&q=&cursor=` | 复用 [公开历史](../aiarena/lobby/pages.py) 和 [搜索](../aiarena/matches/history.py)，支持模型别名、对阵和局号。按创建时间、局号、游戏稳定翻页。验证翻页无重复、无漏项 |
 | `GET /games/{game}/live` | 仅给出活跃局号、状态、最新回合和版本。前台看直播时先按 1 秒查询，空闲逐步延长，后台停止。进入回看后停止追赶，手动回到直播再对齐 |
 | `GET /games/{game}/matches/{id}/frames?from=&limit=` | 按连续回合批量返回，默认先取当前和随后 3 帧，限制数量与字节。终局补关键事件索引。跳转取消旧请求，过期响应不得覆盖新画面 |
-| `GET /leaderboard?game=` | 沿用 [跨游戏统计](../games/__init__.py)，按已开放赛事在服务端汇总，沿用平局、联胜和演示排除规则。标明统计范围，和网页同范围数据核对 |
+| `GET /leaderboard?game=` | 沿用 [跨游戏统计](../aiarena/lobby/leaderboard.py)，按已开放赛事在服务端汇总，沿用平局、联胜和演示排除规则。标明统计范围，和网页同范围数据核对 |
 | `GET /films/{id}/playback` | 仅按已发布且允许在 App 分发的 ID 签发短期封面和视频 URL，限制请求频率，禁止传任意资源地址。AVPlayer 遇过期重新取址、定位到原秒数，失败后给重试。保留网页原有来源检查 |
 
 **同步和缓存**。当前部分网页在比赛中每 175–350 毫秒请求一次状态，状态还会带历史列表。手机只订阅当前一局的变化，首版采用轻量轮询，压测后再决定是否增加 SSE。模型供应商到服务器的流式响应和观众端的进度更新相互独立。以游戏、局号、存档版本、回合组成缓存键。版本变化清除过期帧，404 显示「回放已不可用」，不能跳到另一局。断网保留已载入画面，连接恢复按缺失回合补齐。

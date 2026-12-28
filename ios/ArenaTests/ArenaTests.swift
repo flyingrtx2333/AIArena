@@ -3,6 +3,12 @@ import XCTest
 @testable import AIArena
 
 final class ArenaTests: XCTestCase {
+  func testGameAPIPaths() {
+    for game in Game.allCases {
+      XCTAssertEqual(game.apiPath("frame?id=5&turn=1"), "/api/games/\(game.id)/frame?id=5&turn=1")
+    }
+  }
+
   func testPublicReplaySamples() async throws {
     XCTAssertEqual(ArenaAPI.samples.map(\.id), [19, 14, 13])
     for m in ArenaAPI.samples {
