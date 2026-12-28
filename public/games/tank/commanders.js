@@ -62,7 +62,11 @@ export function formatActionSummary(responseRaw) {
   }
   try {
     const obj = JSON.parse(stripped)
-    if (!obj || typeof obj !== 'object' || obj.rejected) return ''
+    if (!obj || typeof obj !== 'object') return ''
+    if (obj.rejected) {
+      const warning = obj.action_warning ?? obj.self_hit_warning
+      return typeof warning === 'string' ? warning : ''
+    }
     const parts = []
     const fire = obj.fire !== false
     if (fire && obj.aim != null) parts.push(`开火 ${obj.aim}°`)

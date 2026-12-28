@@ -109,3 +109,29 @@ def advance(b, blocked, max_bounces=None):
                 reflected = True
             b[speed] *= -1
     return True
+
+
+@lru_cache(maxsize=1024)
+def _flight(blocked, limit, x, y, vx, vy, bounces):
+    # Reuse an airborne shell's tail on the next public frame. The wall
+    # index, bounce budget and actual velocity are all part of the key.
+    b = {"x": x, "y": y, "vx": vx, "vy": vy, "bounces": bounces}
+    pts = []
+    for _ in range(STEPS):
+        if not advance(b, blocked, limit):
+            break
+        pts.append((b["x"], b["y"], b["bounces"]))
+    return tuple(pts), b["vx"], b["vy"]
+
+
+def track(shell, blocked, horizon, limit):
+    pts = [(shell["x"], shell["y"], shell["bounces"])]
+    vx, vy = shell["vx"], shell["vy"]
+    while horizon > 0:
+        x, y, bounces = pts[-1]
+        segment, vx, vy = _flight(blocked, limit, x, y, vx, vy, bounces)
+        pts.extend(segment[:horizon])
+        if len(segment) < STEPS:
+            break
+        horizon -= STEPS
+    return pts

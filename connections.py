@@ -586,6 +586,7 @@ def chat(
     *,
     router_preview=None,
     router_auto_efforts=(),
+    tool_fallback=None,
 ):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
@@ -602,7 +603,8 @@ def chat(
     if tools:
         body["tools"] = tools
         body["tool_choice"] = tool_choice or "auto"
-        body["parallel_tool_calls"] = True
+        if tool_fallback is None:
+            body["parallel_tool_calls"] = True
     limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
     body[limit_key] = limit
     mode = opts["mode"]
@@ -657,6 +659,7 @@ def chat(
             return call(p, token, payload, publish)
         return call(p, token, payload)
 
+    used_fallback = False
     try:
         data = send(body)
     except PlatformError as exc:
@@ -703,7 +706,12 @@ def chat(
                         )
                     else:
                         fallback.pop("reasoning_effort", None)
-                if tools:
+                if tools and tool_fallback is not None:
+                    # A stateless retry cannot contain orphaned role:tool messages.
+                    # The caller supplies the equivalent plain JSON transcript.
+                    fallback["messages"] = tool_fallback
+                    used_fallback = True
+                elif tools:
                     msgs = [dict(m) for m in fallback["messages"]]
                     note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
                     # Compact turn prompts carry legal routes and choices in the
@@ -748,6 +756,8 @@ def chat(
             else "unknown"
         )
         usage["_thought"] = reasoning(message, token)
+        if used_fallback:
+            usage["_tool_fallback"] = True
         if tool_calls:
             usage["_tool_calls"] = tool_calls
         if (
