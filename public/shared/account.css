@@ -1,3 +1,6 @@
+/* Both hub dialogs load outside the history page's critical navigation CSS. */
+@import './leaderboard.css';
+
 #account span {
   overflow: hidden;
   text-overflow: ellipsis;

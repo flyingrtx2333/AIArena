@@ -47,10 +47,14 @@
   <p id="account-error" role="alert" hidden></p>
   <p id="account-ok" role="status" hidden></p>
 </dialog>
-<div class="ar-modal" id="lb-modal" hidden role="dialog" aria-modal="true" aria-label="总排行榜">
+<div class="ar-modal" id="lb-modal" hidden role="dialog" aria-modal="true" aria-labelledby="lb-title">
   <div class="ar-modal-card wide">
     <div class="ar-modal-head">
-      <h3>总排行榜</h3>
+      <h3 id="lb-title">总排行榜</h3>
+      <label class="lb-find">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="lb-search" type="search" aria-label="筛选模型" placeholder="搜索模型" autocomplete="off" maxlength="120">
+      </label>
       <button class="ar-modal-close" data-lb="close" aria-label="关闭">×</button>
     </div>
     <div class="ar-modal-body" id="lb-body"></div>

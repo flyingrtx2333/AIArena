@@ -61,6 +61,64 @@ async function checkGalleryAlignment(page) {
   assert.deepEqual(edges[0], edges[1], 'replays and highlights must align from heading to pager')
 }
 
+// Use the shared navigation on /history, where the board is loaded on demand.
+// The public API may omit empty breakdowns and private model keys.
+async function checkLeaderboard(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1150, height: 720 } })
+  page.setDefaultTimeout(7000)
+  const leaderboard = [
+    { label: 'gpt-6-luna', wins: 3, matches: 6, tokens: 3000, games_breakdown: { tank: 3 },
+      matches_breakdown: { tank: 4, mafia: 2 }, tokens_breakdown: { tank: 2400, mafia: 600 } },
+    { label: 'gemini-3.5-flash-lite', wins: 2, matches: 2, tokens: 4200, games_breakdown: { mafia: 2 },
+      matches_breakdown: { mafia: 2 }, tokens_breakdown: { mafia: 4200 } },
+  ]
+  try {
+    let requests = 0
+    await page.route('**/api/hub/leaderboard', route => {
+      requests++
+      return route.fulfill({ json: { leaderboard } })
+    })
+    await page.goto(origin + '/history')
+    await page.click('#btn-leaderboard')
+    await page.waitForSelector('.lb-row')
+    const gameIds = await page.locator('[data-lb-tab]:not([data-lb-tab="all"])').evaluateAll(
+      tabs => tabs.map(tab => tab.querySelector('svg > *') && tab.dataset.lbTab))
+    const filters = await page.locator('[data-filter]:not([data-filter=""])').evaluateAll(
+      links => links.map(a => a.dataset.filter))
+    assert.deepEqual(gameIds.sort(), filters.sort())
+    const names = page.locator('.lb-row .lb-name bdi')
+    await page.click('[data-sort="rate"]')
+    assert.equal(await names.first().textContent(), leaderboard[1].label)
+    assert.equal(await page.locator('td.lb-rank').first().textContent(), '2')
+    await page.click('[data-sort="rate"]')
+    assert.equal(await names.first().textContent(), leaderboard[0].label)
+    await page.click('td.lb-top [data-game="tank"]')
+    assert.equal(await names.count(), 1)
+    assert.equal(await page.textContent('td.lb-tokens'), '2.4k')
+    await page.click('[data-lb-tab="all"]')
+    await page.fill('#lb-search', 'GPT 6')
+    assert.equal(await names.count(), 1)
+    await page.click('.lb-row .lb-wins')
+    assert.equal(await page.locator('.lb-detail [data-game]').count(), 2)
+    await page.setViewportSize({ width: 360, height: 780 })
+    await page.waitForFunction(() => document.querySelector('.lb-detail td').colSpan === 6)
+    assert.ok(await page.locator('.lb-row').evaluate(row =>
+      row.lastElementChild.getBoundingClientRect().right >= row.getBoundingClientRect().right - 1))
+    await page.click('.lb-detail [data-game="mafia"]')
+    assert.equal(await page.textContent('td.lb-wins'), '0')
+    await page.keyboard.press('Enter')
+    assert.equal(await page.getAttribute('.lb-detail a', 'href'), '/history?q=gpt-6-luna&game=mafia')
+    await page.fill('#lb-search', '')
+    await page.click('[data-lb-tab="junqi"]')
+    await page.waitForSelector('.lb-empty')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.isVisible('#lb-modal'), false)
+    assert.equal(requests, 1)
+  } finally {
+    await page.close()
+  }
+}
+
 async function checkLobbyPreview(browser, origin) {
   const page = await browser.newPage()
   page.setDefaultTimeout(5000)
@@ -312,6 +370,7 @@ async function checkDuel(page) {
 
     // 1. Hub landing page
     await checkLobbyPreview(b, origin)
+    await checkLeaderboard(b, origin)
     await require('./loading.cjs')(b, origin)
     await require('./loading.cjs').games(context, origin)
     await page.goto('http://127.0.0.1:8776/')
