@@ -2,6 +2,27 @@ import Foundation
 
 actor MatchService {
   static let shared = MatchService()
+  struct ResponseError: Error { let status: Int }
+
+  static func failureTitle(_ error: Error) -> String {
+    if let response = error as? ResponseError {
+      switch response.status {
+      case 429: return tr("请求频繁，请稍后重试", "Too many requests. Try later.")
+      case 404: return tr("找不到这场对局", "Match not found")
+      case 500...599: return tr("服务暂不可用", "Service unavailable")
+      default: return tr("请求失败", "Request failed") + " (\(response.status))"
+      }
+    }
+    if let network = error as? URLError {
+      switch network.code {
+      case .timedOut: return tr("连接超时", "Connection timed out")
+      case .notConnectedToInternet: return tr("网络未连接", "You’re offline")
+      case .secureConnectionFailed: return tr("安全连接失败", "Secure connection failed")
+      default: return tr("无法连接对局服务", "Server unreachable")
+      }
+    }
+    return tr("对局加载失败", "Unable to load match")
+  }
   private let session: URLSession = {
     let config = URLSessionConfiguration.ephemeral
     config.httpShouldSetCookies = false
@@ -30,9 +51,10 @@ actor MatchService {
       request.httpBody = try JSONSerialization.data(withJSONObject: post)
     }
     let (data, response) = try await send(request)
-    guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.host == Hub.origin.host,
+    guard let http = response as? HTTPURLResponse, response.url?.host == Hub.origin.host,
       data.count < 16_000_000
-    else { throw ArenaError.missing }
+    else { throw ArenaError.invalid }
+    guard http.statusCode == 200 else { throw ResponseError(status: http.statusCode) }
     let value = Field(try JSONSerialization.jsonObject(with: data))
     if let key = cacheKey, value["state"].exists {
       if cache[key] == nil { order.append(key) }

@@ -25,7 +25,7 @@ struct RoundCue: Equatable {
   var single = false
 
   func load(_ game: Game, previous: Field, frame: Field, film: Bool, animate: Bool) {
-    let state = frame["state"]
+    let state = frame["state"].exists ? frame["state"] : frame
     before = previous
     events = (game == .starorbit ? state : frame)["events"].rows
     if game == .starorbit { events.removeAll { !$0["private"].text.isEmpty } }

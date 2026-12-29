@@ -1,9 +1,5 @@
 import SwiftUI
-
-enum PlayerPanel: String, Identifiable {
-  case member, rooms
-  var id: String { rawValue }
-}
+import UIKit
 
 struct RoomEntry: View {
   let action: () -> Void
@@ -20,36 +16,81 @@ struct RoomEntry: View {
   }
 }
 
+private struct RoomGameOption: Identifiable {
+  let id: String
+  let title: String
+  let sizes: [Int]
+}
+
 struct RoomPanel: View {
   let library: Library
+  @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
   private var account: PlayerAccount { library.account }
+
   @State private var index = Field()
   @State private var offers = Field()
   @State private var room = Field()
   @State private var code = ""
-  @State private var game = "mafia"
-  @State private var size = 6
   @State private var speech = ""
   @State private var busy = false
   @State private var revision = 0
   @State private var error = ""
   @State private var disconnected = false
   @State private var closing = ""
+  @State private var closingRoom = Field()
   @State private var login = false
+  @State private var showJoin = false
+  @State private var showQuick = false
+  @State private var pickingSeat: String?
+
   private var games: Field { index["games"] }
   private var seat: String { room["me"].text }
   private var host: Bool { room["owner"].flag }
   private var waiting: Bool { room["phase"].text == "lobby" }
   private var id: String { room["id"].text }
 
+  private static let fallbackGames: [RoomGameOption] = [
+    RoomGameOption(id: "mafia", title: "狼人杀", sizes: [6, 8, 12]),
+    RoomGameOption(id: "junqi", title: "四国军棋", sizes: [4]),
+    RoomGameOption(id: "sanguo", title: "三国烽火", sizes: [5]),
+    RoomGameOption(id: "tycoon", title: "海湾大富翁", sizes: [2, 3, 4]),
+    RoomGameOption(id: "mystery", title: "剧本杀", sizes: [6]),
+  ]
+
+  private var gameOptions: [RoomGameOption] {
+    let keys = games.keys
+    guard !keys.isEmpty else { return Self.fallbackGames }
+    let order = ["mafia", "junqi", "sanguo", "tycoon", "mystery"]
+    let sorted = keys.sorted {
+      let a = order.firstIndex(of: $0) ?? 99
+      let b = order.firstIndex(of: $1) ?? 99
+      return a == b ? $0 < $1 : a < b
+    }
+    return sorted.map { key in
+      RoomGameOption(
+        id: key,
+        title: games[key]["title"].text,
+        sizes: games[key]["sizes"].numbers.sorted()
+      )
+    }
+  }
+
+  private var sortedRooms: [Field] {
+    let weight = ["playing": 0, "lobby": 1, "finished": 2]
+    return index["rooms"].rows.sorted {
+      (weight[$0["phase"].text] ?? 3) < (weight[$1["phase"].text] ?? 3)
+    }
+  }
+
   private func load(_ action: String, _ payload: [String: Any] = [:], poll: Bool = false) async {
     guard !busy, account.signedIn else { return }
     if !poll {
       busy = true
-      revision += 1
       error = ""
     }
+    // A chat refresh may overlap the regular poll. Ignore the older response.
+    revision += 1
     let token = revision
     defer { if !poll { busy = false } }
     do {
@@ -58,8 +99,7 @@ struct RoomPanel: View {
         body["seen"] = room["stamp"].text
       }
       body.merge(payload) { _, new in new }
-      // A site owner can sign in before choosing a public nickname.
-      if account.isOwner && (action == "create" || action == "join") {
+      if account.isOwner && (action == "create" || action == "join" || action == "quick") {
         body["name"] = account.profile["name"].text
       }
       var result = try await account.post("rooms", body)
@@ -74,14 +114,11 @@ struct RoomPanel: View {
       }
       if action == "index" {
         index = result
-        if !games[game].exists { game = games.keys.first ?? "" }
-        if !games[game]["sizes"].numbers.contains(size) {
-          size = games[game]["sizes"].numbers.first ?? 0
-        }
       } else if result["left"].flag {
         room = Field()
         offers = Field()
         index = Field()
+        showJoin = false
       } else if result["choices"].exists {
         offers = result
       } else if result["seats"].exists {
@@ -93,6 +130,7 @@ struct RoomPanel: View {
         room = result
         offers = Field()
         code = ""
+        showJoin = false
       }
     } catch {
       if token == revision && !Task.isCancelled {
@@ -101,9 +139,17 @@ struct RoomPanel: View {
       }
     }
   }
+
   private func send(_ action: String, _ args: [String: Any] = [:]) {
     Task { await load(action, args) }
   }
+
+  private func act(_ choice: String, _ text: String) {
+    let ticket = room["prompt"]["ticket"].text
+    guard !ticket.isEmpty else { return }
+    send("act", ["ticket": ticket, "choice": choice, "text": text])
+  }
+
   private func leaveView() {
     revision += 1
     speech = ""
@@ -111,124 +157,741 @@ struct RoomPanel: View {
     room = Field()
     offers = Field()
     error = ""
+    if account.signedIn { send("index") }
   }
-  private var directory: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack {
-        TextField(tr("六位房间号", "6-digit room code"), text: $code)
-          .textContentType(.oneTimeCode).keyboardType(.numberPad)
-          .onChange(of: code) { _, new in
-            code = String(new.filter { $0.isASCII && $0.isNumber }.prefix(6))
-            offers = Field()
+
+  var body: some View {
+    hallView
+      .background(Color(rgb: 0x050507).ignoresSafeArea())
+      .navigationTitle(tr("房间大厅", "Rooms hall"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button {
+            if account.signedIn {
+              offers = Field()
+              showJoin = true
+            } else {
+              login = true
+            }
+          } label: {
+            Text(tr("加入房间", "Join room"))
           }
-        Button(tr("加入", "Join")) { send("lookup", ["code": code]) }
-          .buttonStyle(.borderedProminent).disabled(code.count != 6)
-      }.padding().plate(14)
-      if offers["choices"].exists {
-        Text(offers["title"].text + " · " + offers["host"].text).font(.headline)
-        ForEach(offers["choices"].rows.indices, id: \.self) { i in
-          let offer = offers["choices"][i]
-          Button(offer["position"].text + tr("  入座", "  Take seat")) {
+        }
+        ToolbarItem(placement: .confirmationAction) {
+          Button(tr("完成", "Done")) { dismiss() }
+        }
+      }
+      .navigationDestination(isPresented: $login) { MemberPanel(library: library) }
+      .navigationDestination(
+        isPresented: Binding(
+          get: { !id.isEmpty },
+          set: { if !$0 { leaveView() } }
+        )
+      ) {
+        activeRoomView
+          .toolbar(.hidden, for: .navigationBar)
+          .confirmationDialog(
+            closePrompt,
+            isPresented: closeDialog(inRoom: true), titleVisibility: .visible
+          ) { closeButton(id) }
+          // The hall disappears when this destination is pushed. Keep the
+          // match poll on the visible screen so new actions arrive.
+          .task(id: account.ref + id + String(phase == .active)) {
+            guard phase == .active, account.signedIn, !id.isEmpty else { return }
+            while !Task.isCancelled && !id.isEmpty {
+              await load("read", poll: true)
+              let playing = ["mafia", "junqi"].contains(room["game"].text) && !waiting
+              try? await Task.sleep(for: .seconds(playing ? 1 : 3))
+            }
+          }
+      }
+      .sheet(isPresented: $showJoin) {
+        JoinRoomSheet(
+          code: $code,
+          offers: offers,
+          busy: busy,
+          error: error,
+          onLookup: { send("lookup", ["code": code]) },
+          onJoin: { offer in
             send("join", ["code": code, "seat": offer["seat"].text, "offer": offer["offer"].text])
-          }.buttonStyle(.bordered)
+          },
+          onClearOffers: { offers = Field() }
+        )
+      }
+      .confirmationDialog(
+        closePrompt,
+        isPresented: closeDialog(inRoom: false), titleVisibility: .visible
+      ) { closeButton(closingRoom["id"].text) }
+      .onChange(of: account.ref) { _, _ in
+        leaveView()
+        index = Field()
+        login = false
+        showJoin = false
+      }
+      .task(id: account.ref + id + String(phase == .active)) {
+        guard phase == .active, account.signedIn, id.isEmpty else { return }
+        while !Task.isCancelled && id.isEmpty {
+          await load("index", poll: true)
+          try? await Task.sleep(for: .seconds(10))
         }
       }
-      if !index["rooms"].rows.isEmpty {
-        Text(tr("我的房间", "My rooms")).font(.headline)
-        ForEach(index["rooms"].rows.indices, id: \.self) { i in
-          let r = index["rooms"][i]
+  }
+
+  private var closePrompt: String {
+    tr("解散后所有人都将退出房间", "Close the room for everyone?")
+  }
+
+  private func closeDialog(inRoom: Bool) -> Binding<Bool> {
+    Binding(get: { !closing.isEmpty && inRoom == !id.isEmpty }, set: { if !$0 { closing = "" } })
+  }
+
+  private func closeButton(_ roomID: String) -> some View {
+    Button(tr("解散房间", "Close room"), role: .destructive) {
+      send("close", ["id": roomID, "closeVersion": closing])
+    }
+  }
+
+  private var hallView: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 20) {
+
+        if !account.signedIn {
+          HStack(spacing: 12) {
+            Image(systemName: "person.2.fill")
+              .font(.system(size: 22))
+              .foregroundStyle(Color.ice)
+              .frame(width: 40, height: 40)
+              .background(Color.ice.opacity(0.12), in: Circle())
+            VStack(alignment: .leading, spacing: 3) {
+              Text(tr("登录后创建或加入房间", "Sign in to create or join rooms"))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+              Text(tr("支持好友联机与 AI 补位对局", "Play with friends and AI seats"))
+                .font(.caption)
+                .foregroundStyle(Color(rgb: 0xa8a8b4))
+            }
+            Spacer(minLength: 4)
+            Button(tr("登录 / 注册", "Sign in")) { login = true }
+              .font(.system(size: 13, weight: .bold))
+              .foregroundStyle(.black)
+              .padding(.horizontal, 12)
+              .frame(minHeight: 34)
+              .background(Color.ice, in: RoundedRectangle(cornerRadius: 8))
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("rooms-login")
+          }
+          .padding(14)
+          .background(Color(rgb: 0x101014), in: RoundedRectangle(cornerRadius: 12))
+          .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14)))
+        }
+
+        if !error.isEmpty && id.isEmpty {
           Button {
-            send("read", ["id": r["id"].text])
+            error = ""
+            if disconnected { send("index") }
           } label: {
-            HStack {
-              VStack(alignment: .leading, spacing: 8) {
-                Text(gameText(r["title"].text)).bold()
-                Text(r["code"].text + "  ·  " + r["hostName"].text).font(.caption).foregroundStyle(
-                  Color.dim)
-              }
-              Spacer()
-              Text(
-                r["phase"].text == "lobby"
-                  ? "\(r["count"].int) / \(r["size"].int)"
-                  : r["phase"].text == "finished" ? tr("已结束", "Ended") : tr("进行中", "Playing"))
-              Image(systemName: "chevron.right")
-            }.padding().plate(14)
-          }.buttonStyle(.plain)
+            Text(error + (disconnected ? tr(" · 重新加载", " · Reload") : ""))
+              .font(.footnote)
+              .foregroundStyle(.orange)
+          }
+          .buttonStyle(.plain)
         }
-      }
-      if !games.keys.isEmpty {
-        Text(tr("创建房间", "Create room")).font(.headline)
-        VStack(spacing: 16) {
-          LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            ForEach(games.keys, id: \.self) { key in
+
+        if account.signedIn && !sortedRooms.isEmpty {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(tr("我的房间", "My rooms"))
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(Color(rgb: 0xf5f5f7))
+
+            VStack(spacing: 0) {
+              ForEach(sortedRooms.indices, id: \.self) { i in
+                roomRow(sortedRooms[i])
+              }
+            }
+            .overlay(alignment: .top) {
+              Rectangle().fill(.white.opacity(0.14)).frame(height: 1)
+            }
+          }
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+          HStack {
+            Text(tr("选择游戏", "Choose a game"))
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(Color(rgb: 0xf5f5f7))
+            Spacer()
+            let previousKeys = index["previous"].keys.filter { games[$0].exists }
+            if account.signedIn && !previousKeys.isEmpty {
               Button {
-                game = key
-                size = games[key]["sizes"].numbers.first ?? 0
+                showQuick.toggle()
               } label: {
-                Text(gameText(games[key]["title"].text)).font(.subheadline.bold())
-                  .foregroundStyle(game == key ? Color.ice : .white)
-                  .frame(maxWidth: .infinity, minHeight: 48)
-                  .background(
-                    game == key ? Color.ice.opacity(0.15) : Color.white.opacity(0.06),
-                    in: RoundedRectangle(cornerRadius: 12))
+                Text(tr("按上局设置开局", "Last setup") + (showQuick ? " ⌃" : " ⌄"))
+                  .font(.system(size: 13, weight: .medium))
+                  .foregroundStyle(Color(rgb: 0x80ddff))
+              }
+              .buttonStyle(.plain)
+            }
+          }
+
+          if showQuick {
+            let previousKeys = index["previous"].keys.filter { games[$0].exists }
+            if !previousKeys.isEmpty {
+              ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                  ForEach(previousKeys, id: \.self) { key in
+                    let n = index["previous"][key].int
+                    Button {
+                      send("quick", ["game": key, "size": n])
+                    } label: {
+                      HStack(spacing: 5) {
+                        Text(gameText(games[key]["title"].text) + " · \(n) " + tr("人", "seats"))
+                        Image(systemName: "arrow.right").font(.caption2)
+                      }
+                      .font(.system(size: 13, weight: .medium))
+                      .foregroundStyle(Color(rgb: 0x80ddff))
+                      .padding(.horizontal, 11)
+                      .frame(minHeight: 34)
+                      .background(Color(rgb: 0x77cfff).opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                      .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: 0x77cfff).opacity(0.26)))
+                    }
+                    .buttonStyle(.plain)
+                  }
+                }
               }
             }
           }
-          Picker(tr("人数", "Players"), selection: $size) {
-            ForEach(games[game]["sizes"].numbers, id: \.self) { n in
-              Text("\(n)" + tr(" 人", " seats")).tag(n)
+
+          VStack(spacing: 9) {
+            ForEach(gameOptions) { option in
+              gameCard(option)
             }
-          }.pickerStyle(.segmented)
-          Button {
-            send("create", ["game": game, "size": size])
-          } label: {
-            Text(tr("创建", "Create")).frame(maxWidth: .infinity, minHeight: 36)
-          }.buttonStyle(.borderedProminent)
-        }.padding().plate()
+          }
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 14)
+      .padding(.bottom, 28)
+      .frame(maxWidth: 640)
+      .frame(maxWidth: .infinity)
+    }
+    .refreshable {
+      if account.signedIn { await load("index") }
+    }
+    .overlay {
+      if busy && id.isEmpty && !showJoin {
+        ProgressView()
+          .tint(.white)
+          .padding(14)
+          .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
       }
     }
   }
-  private var table: some View {
-    VStack(alignment: .leading, spacing: 15) {
-      Button {
-        leaveView()
-      } label: {
-        Label(tr("我的房间", "My rooms"), systemImage: "chevron.left")
-      }
-      HStack {
-        Text(gameText(room["title"].text)).font(.title3.bold())
-        Spacer()
-        Text(room["code"].text).mono(21).textSelection(.enabled)
-      }
-      if !waiting { play.id(id + seat) }
-      if waiting || !["mafia", "sanguo"].contains(room["game"].text) {
-        let faces = RoomFaces(room["seats"])
-        ForEach(room["seats"].keys, id: \.self) { key in
-          let player = room["seats"][key]
-          HStack {
-            faces.face(key)
-            Text(gameText(player["position"].text)).font(.caption).foregroundStyle(Color.dim)
-            Text(player["name"].text).font(.subheadline.bold()).lineLimit(2)
-            if key == seat { Text(tr("我", "Me")).foregroundStyle(Color.ice) }
-            Spacer()
-            if waiting && host && (player["reserved"].flag || !player["human"].flag) {
-              Button(player["reserved"].flag ? tr("取消预留", "Cancel") : tr("开放座位", "Invite")) {
-                send(
-                  player["reserved"].flag ? "cancel_invite" : "reserve",
-                  ["seat": key, "byCode": true])
+
+  private func roomTime(_ value: Field) -> String {
+    guard value.double > 0 else { return "—" }
+    let date = Date(timeIntervalSince1970: value.double)
+    let calendar = Calendar(identifier: .gregorian)
+    let stamp = date.formatted(.verbatim(
+      "\(month: .twoDigits)/\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)",
+      timeZone: .current, calendar: calendar))
+    return calendar.isDate(date, equalTo: Date(), toGranularity: .year)
+      ? stamp : "\(calendar.component(.year, from: date))/\(stamp)"
+  }
+
+  @ViewBuilder private func roomDates(_ r: Field) -> some View {
+    Text(tr("创建 ", "Created ") + roomTime(r["createdAt"]))
+    Text(tr("上局结束 ", "Last ended ") + roomTime(r["lastEndedAt"]))
+  }
+
+  private func roomRow(_ r: Field) -> some View {
+    let phaseKey = r["phase"].text
+    let isPaused = r["paused"].flag
+    let statusColor: Color = {
+      if isPaused { return Color.sand }
+      if phaseKey == "lobby" { return Color(rgb: 0x80ddff) }
+      if phaseKey == "playing" { return Color(rgb: 0x63ebbf) }
+      return Color(rgb: 0xa8a8b4)
+    }()
+    let statusText: String = {
+      if isPaused { return tr("暂停中", "Paused") }
+      if phaseKey == "lobby" { return tr("选人中", "Lobby") }
+      if phaseKey == "playing" { return tr("进行中", "Playing") }
+      return tr("已结束", "Ended")
+    }()
+    let actionText = phaseKey == "playing" ? tr("返回对局", "Rejoin") : tr("返回房间", "Open")
+    let hostName = r["hostName"].text
+    let avatar = r["host"].flag && !r["hostAvatar"].exists
+      ? account.profile["avatar"].text : r["hostAvatar"].text
+    let hostLabel = hostName.isEmpty || hostName == "房主"
+      ? tr("房主", "Host") : tr("房主 · \(hostName)", "Host · \(hostName)")
+
+    return VStack(spacing: 0) {
+      HStack(alignment: .center, spacing: 10) {
+        Button {
+          send("read", ["id": r["id"].text])
+        } label: {
+          VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 9) {
+              if let gameKind = Game(rawValue: r["game"].text) {
+                GameIcon(game: gameKind).padding(.top, 2)
+              } else {
+                Image(systemName: "person.2.fill").foregroundStyle(Color.ice).frame(width: 22, height: 22)
               }
-            } else if player["host"].flag {
-              Image(systemName: "crown.fill").foregroundStyle(.yellow)
-            } else if player["ready"].flag {
-              Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-            } else if !player["human"].flag {
-              Text("AI").foregroundStyle(Color.dim)
+              VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 6) {
+                  Text(gameText(r["title"].text))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color(rgb: 0xf5f5f7))
+                  Text(r["code"].text)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(Color(rgb: 0xa8a8b4))
+                }
+                HStack(spacing: 8) {
+                  if avatar.isEmpty {
+                    Image(systemName: "person.circle.fill").font(.system(size: 20))
+                  } else {
+                    PlayerFace(avatar: avatar, size: 22).accessibilityHidden(true)
+                  }
+                  Text(hostLabel).lineLimit(1).truncationMode(.tail)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color(rgb: 0xd3d3db))
+                HStack(spacing: 8) {
+                  Text(tr("\(r["count"].int) 位真人 · \(r["size"].int) 席", "\(r["count"].int) human · \(r["size"].int) seats"))
+                  HStack(spacing: 4) {
+                    Circle().fill(statusColor).frame(width: 5, height: 5)
+                    Text(statusText).foregroundStyle(statusColor)
+                  }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color(rgb: 0xa8a8b4))
+              }
+              Spacer(minLength: 4)
+              VStack(alignment: .trailing, spacing: 8) {
+                HStack(spacing: 3) {
+                  Text(actionText)
+                  Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold))
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(rgb: 0x80ddff))
+
+                if r["host"].flag {
+                  Text(tr("解散房间", "Close room")).font(.system(size: 12)).hidden()
+                }
+              }
             }
-          }.font(.footnote).padding(.horizontal, 12).frame(minHeight: 48).plate(12)
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 14) { roomDates(r) }
+              VStack(alignment: .leading, spacing: 3) { roomDates(r) }
+            }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(Color(rgb: 0xa8a8b4))
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .padding(.vertical, 10)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+      .overlay(alignment: .topTrailing) {
+        if r["host"].flag {
+          Button(tr("解散房间", "Close room")) {
+            closingRoom = r
+            closing = r["closeVersion"].text
+          }
+          .font(.system(size: 12))
+          .foregroundStyle(Color(rgb: 0xefa19d))
+          .padding(.top, 36)
         }
       }
-      if waiting {
-        if room["game"].text == "mafia" {
+      Rectangle().fill(.white.opacity(0.14)).frame(height: 1)
+    }
+  }
+
+  private func gameCard(_ option: RoomGameOption) -> some View {
+    let sizesText = option.sizes.map(String.init).joined(separator: " / ")
+      + tr(" 人", " players")
+    let ctaText = account.signedIn ? tr("新建房间", "Create") : tr("登录后创建", "Sign in")
+    let artName = UIImage(named: "room-\(option.id).webp") != nil
+      ? "room-\(option.id)"
+      : "stage-\(option.id)"
+
+    return Button {
+      if account.signedIn {
+        send("create", ["game": option.id, "size": option.sizes.first ?? 4])
+      } else {
+        login = true
+      }
+    } label: {
+      HStack(spacing: 0) {
+        ZStack {
+          Color(rgb: 0x181a24)
+          if let image = UIImage(named: artName + ".webp") {
+            Image(uiImage: image)
+              .resizable()
+              .scaledToFill()
+          }
+        }
+        .frame(width: 132, height: 82)
+        .clipped()
+
+        VStack(alignment: .leading, spacing: 10) {
+          Text(gameText(option.title))
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Color(rgb: 0xf5f5f7))
+            .lineLimit(1)
+
+          HStack {
+            Text(sizesText)
+              .font(.system(size: 12))
+              .foregroundStyle(Color(rgb: 0xa8a8b4))
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+              Text(ctaText)
+              Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold))
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(account.signedIn ? Color(rgb: 0x80ddff) : Color(rgb: 0xc4c4ce))
+          }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .background(Color(rgb: 0x101014), in: RoundedRectangle(cornerRadius: 11))
+      .clipShape(RoundedRectangle(cornerRadius: 11))
+      .overlay(RoundedRectangle(cornerRadius: 11).stroke(.white.opacity(0.14)))
+    }
+    .buttonStyle(.plain)
+  }
+
+  @ViewBuilder private var activeRoomView: some View {
+    if room["game"].text == "junqi" {
+      ArmyRoom(
+        room: room,
+        busy: busy,
+        error: error,
+        disconnected: disconnected,
+        onAction: { action, args in send(action, args) },
+        onAct: { choice, text in act(choice, text) },
+        onLeaveView: leaveView,
+        onCloseRoom: { closing = room["closeVersion"].text },
+        onRefresh: {
+          error = ""
+          if disconnected { send("read") }
+        },
+        onChat: { payload in
+          var body: [String: Any] = ["action": "junqi_chat", "id": id]
+          body.merge(payload) { _, new in new }
+          _ = try await account.post("rooms", body)
+          await load("read", poll: true)
+        },
+        sound: library.sound, toggleSound: { library.sound.toggle() }
+      )
+      .id(id + seat + room["match"].text)
+    } else if room["game"].text == "mafia" {
+      CouncilRoom(
+        room: room,
+        busy: busy,
+        error: error,
+        disconnected: disconnected,
+        onAction: { action, args in send(action, args) },
+        onAct: { choice, text in act(choice, text) },
+        onLeaveView: leaveView,
+        onCloseRoom: { closing = room["closeVersion"].text },
+        onRefresh: {
+          error = ""
+          if disconnected { send("read") }
+        },
+        soundOn: library.sound, toggleSound: { library.sound.toggle() }
+      )
+      .id(id + seat + room["match"].text)
+    } else {
+      genericRoomView
+    }
+  }
+
+  private var genericRoomView: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Button(action: leaveView) {
+          Image(systemName: "chevron.left")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 34, height: 34)
+            .background(.white.opacity(0.08), in: Circle())
+            .overlay(Circle().stroke(.white.opacity(0.18)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tr("房间大厅", "Rooms hall"))
+
+        Text(gameText(room["title"].text))
+          .font(.system(size: 18, weight: .bold))
+          .lineLimit(1)
+
+        if !room["code"].text.isEmpty {
+          Button {
+            UIPasteboard.general.string = room["code"].text
+          } label: {
+            Text(room["code"].text)
+              .font(.system(size: 12, weight: .bold, design: .monospaced))
+              .foregroundStyle(Color(rgb: 0xc4d5f2))
+              .padding(.horizontal, 8)
+              .padding(.vertical, 4)
+              .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7))
+          }
+          .buttonStyle(.plain)
+        }
+
+        Spacer()
+
+        if host {
+          Button(tr("解散房间", "Close room")) {
+            closing = room["closeVersion"].text
+          }
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(Color(rgb: 0xefa19d))
+        } else {
+          Button(tr("离开房间", "Leave room")) {
+            send("leave")
+          }
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(Color(rgb: 0xa8a8b4))
+        }
+      }
+      .padding(.horizontal, 14)
+      .frame(height: 50)
+      .background(Color(rgb: 0x0b0c12))
+      .overlay(alignment: .bottom) {
+        Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+      }
+
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          if waiting {
+            genericLobby
+          } else {
+            genericPlay
+          }
+        }
+        .padding(16)
+        .frame(maxWidth: 580)
+        .frame(maxWidth: .infinity)
+      }
+      .refreshable { await load("read") }
+    }
+    .background(Color(rgb: 0x050507).ignoresSafeArea())
+    .overlay {
+      if busy {
+        ProgressView()
+          .tint(.white)
+          .padding(14)
+          .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+      }
+    }
+    .sheet(
+      item: Binding<GenericSeatPick?>(
+        get: { pickingSeat.map(GenericSeatPick.init) },
+        set: { pickingSeat = $0?.id }
+      )
+    ) { target in
+      let sKey = target.id
+      let label = gameText(room["seats"][sKey]["position"].text)
+      RoomModelPickerSheet(
+        title: tr("选择 \(label) 选手", "Choose \(label) model"),
+        seat: sKey,
+        seatLabel: label,
+        currentModel: room["models"][sKey].text,
+        options: room["options"],
+        canSwap: waiting && !room["paused"].flag,
+        canApplyAll: waiting && !room["paused"].flag && room["models"].keys.count > 1,
+        onPick: { modelKey, applyAll in
+          send("model", ["seat": sKey, "model": modelKey, "all": applyAll])
+        },
+        onSwap: {
+          send("swap", ["seat": sKey])
+        },
+        onInviteCode: waiting && !room["code"].text.isEmpty
+          ? { send("reserve", ["seat": sKey, "byCode": true]) }
+          : nil
+      )
+    }
+    .safeAreaInset(edge: .bottom) {
+      if !error.isEmpty {
+        Button {
+          error = ""
+          if disconnected { send("read") }
+        } label: {
+          Text(error + (disconnected ? tr(" · 刷新", " · Refresh") : ""))
+            .font(.footnote)
+            .foregroundStyle(.orange)
+            .padding(12)
+            .plate(12)
+        }
+        .padding()
+      }
+    }
+  }
+
+  private var genericLobby: some View {
+    let faces = RoomFaces(room["seats"])
+    let keys = room["seats"].keys
+    let sizes = room["sizes"].numbers.sorted()
+    let openByCode = keys.filter { room["seats"][$0]["reserved"].flag && room["seats"][$0]["byCode"].flag }.count
+    let freeSlots = keys.filter { !room["seats"][$0]["human"].flag || (room["seats"][$0]["reserved"].flag && room["seats"][$0]["byCode"].flag) }.count
+    let humanWaiting = keys.contains { room["seats"][$0]["human"].flag && !room["seats"][$0]["ready"].flag }
+    let pendingNonCode = keys.contains { room["seats"][$0]["reserved"].flag && !room["seats"][$0]["byCode"].flag }
+    let canFill = openByCode > 0 && keys.allSatisfy {
+      !room["seats"][$0]["human"].flag || room["seats"][$0]["ready"].flag || room["seats"][$0]["byCode"].flag
+    }
+
+    return VStack(alignment: .leading, spacing: 12) {
+      if sizes.count > 1 && host {
+        HStack(spacing: 4) {
+          ForEach(sizes, id: \.self) { n in
+            let selected = n == keys.count
+            Button {
+              send("size", ["size": n])
+            } label: {
+              Text("\(n)" + tr(" 人", " seats"))
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(selected ? Color(rgb: 0x80ddff) : Color(rgb: 0xa8a8b4))
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(selected ? .white.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(3)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+      }
+
+      if host && freeSlots > 0 {
+        HStack {
+          HStack(spacing: 8) {
+            Text(tr("房号邀请", "Room code invites"))
+              .font(.system(size: 13))
+              .foregroundStyle(Color(rgb: 0xa8a8b4))
+            Menu {
+              ForEach(0...freeSlots, id: \.self) { count in
+                Button(tr("\(count) 人", "\(count) seats")) {
+                  send("openSeats", ["count": count])
+                }
+              }
+            } label: {
+              HStack(spacing: 4) {
+                Text(tr("\(openByCode) 人", "\(openByCode) seats"))
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+              }
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+              .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.18)))
+            }
+          }
+          Spacer()
+          if openByCode > 0 && !room["code"].text.isEmpty {
+            Button(tr("复制房号", "Copy code")) {
+              UIPasteboard.general.string = room["code"].text
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Color(rgb: 0x80ddff))
+          }
+        }
+      }
+
+      VStack(spacing: 0) {
+        ForEach(keys, id: \.self) { key in
+          let player = room["seats"][key]
+          HStack(spacing: 10) {
+            VStack(spacing: 2) {
+              Text(gameText(player["position"].text))
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color(rgb: 0x80ddff))
+              if key == seat {
+                Text(tr("我", "Me"))
+                  .font(.system(size: 11))
+                  .foregroundStyle(Color(rgb: 0xa8a8b4))
+              }
+            }
+            .frame(width: 42)
+
+            let isAI = !player["human"].flag && !player["reserved"].flag
+            let canPick = host && isAI && room["options"].keys.count > 1
+            Button {
+              if canPick { pickingSeat = key }
+            } label: {
+              HStack(spacing: 10) {
+                faces.face(key, size: 38)
+
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 4) {
+                    Text(player["reserved"].flag ? tr("真人", "Player") : player["name"].text)
+                      .font(.system(size: 14, weight: .semibold))
+                      .foregroundStyle(.white)
+                      .lineLimit(1)
+                    if canPick {
+                      Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color(rgb: 0xa8a8b4))
+                    }
+                  }
+                  Text(
+                    player["reserved"].flag
+                      ? (player["byCode"].flag ? tr("等待房号加入", "Waiting for code") : tr("等待好友加入", "Waiting for invite"))
+                      : player["human"].flag
+                        ? (player["host"].flag ? tr("房主", "Host") : player["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready"))
+                        : (player["detail"].text.isEmpty ? "AI" : player["detail"].text)
+                  )
+                  .font(.system(size: 12))
+                  .foregroundStyle(player["ready"].flag && !player["host"].flag ? Color(rgb: 0x63ebbf) : Color(rgb: 0xa8a8b4))
+                  .lineLimit(1)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPick)
+
+            if host {
+              if player["reserved"].flag {
+                Button(tr("换回 AI", "Set AI")) {
+                  send("cancel_invite", ["seat": key])
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: 0xa8a8b4))
+              } else if !player["human"].flag {
+                Button(tr("开放座位", "Invite")) {
+                  send("reserve", ["seat": key, "byCode": true])
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .frame(minHeight: 30)
+                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.18)))
+              } else if !player["host"].flag {
+                Button(tr("移出", "Remove")) {
+                  send("remove", ["seat": key])
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color(rgb: 0xefa19d))
+              }
+            }
+          }
+          .padding(.vertical, 10)
+          .overlay(alignment: .top) {
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 1)
+          }
+        }
+      }
+
+      if room["game"].text == "mafia" {
+        VStack(alignment: .leading, spacing: 4) {
           Toggle(
             tr("自由插话", "Free interruptions"),
             isOn: Binding(
@@ -237,72 +900,54 @@ struct RoomPanel: View {
             )
           )
           .disabled(!host)
-          .padding(.horizontal, 12)
           Text(
             tr(
               "关闭时按顺序发言，AI 仍会旁听并更新判断",
               "When off, turns stay ordered and AI still listens and updates its assessment.")
           )
-          .font(.caption).foregroundStyle(Color.dim)
+          .font(.caption)
+          .foregroundStyle(Color.dim)
         }
-        if host {
-          Button(tr("开始对局", "Start match")) { send("start") }.buttonStyle(.borderedProminent)
-        } else {
-          let ready = room["seats"][seat]["ready"].flag
-          HStack {
-            Button(ready ? tr("取消准备", "Unready") : tr("准备", "Ready")) {
-              send("ready", ["ready": !ready])
-            }
-            .buttonStyle(.borderedProminent)
-            Spacer()
-            Button(tr("退出房间", "Leave room"), role: .destructive) { send("leave") }
-          }
-        }
+        .padding(.vertical, 4)
       }
+
       if host {
-        Button(tr("解散房间", "Close room"), role: .destructive) {
-          closing = room["closeVersion"].text
-        }.confirmationDialog(
-          tr("解散后所有人都将退出房间", "Close the room for everyone?"),
-          isPresented: Binding(get: { !closing.isEmpty }, set: { if !$0 { closing = "" } }),
-          titleVisibility: .visible
+        FlagGoldButton(
+          title: canFill
+            ? tr("AI 补齐并开始", "Fill with AI & Start")
+            : pendingNonCode
+              ? tr("等待好友加入", "Waiting for friends")
+              : humanWaiting
+                ? tr("等待好友准备", "Waiting for ready")
+                : tr("开始游戏", "Start game"),
+          disabled: (humanWaiting && !canFill) || pendingNonCode
         ) {
-          Button(tr("解散", "Close room"), role: .destructive) {
-            send("close", ["closeVersion": closing])
-          }
+          send("start", canFill ? ["fill": true] : [:])
         }
+        .padding(.top, 8)
+      } else {
+        let ready = room["seats"][seat]["ready"].flag
+        FlagGoldButton(title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready")) {
+          send("ready", ["ready": !ready])
+        }
+        .padding(.top, 8)
       }
     }
   }
-  @ViewBuilder private var play: some View {
+
+  @ViewBuilder private var genericPlay: some View {
     let faces = RoomFaces(room["seats"])
     let prompt = room["prompt"]
     let state = room["state"]
     let key = room["game"].text
-    let ticket = prompt["ticket"].text
-    let act: (String, String) -> Void = { choice, text in
-      guard !ticket.isEmpty else { return }
-      send("act", ["ticket": ticket, "choice": choice, "text": text])
-    }
+
     if !state["result"].text.isEmpty && key != "sanguo" {
-      Text(gameText(state["result"].text)).bold()
+      Text(gameText(state["result"].text)).font(.headline).bold()
     }
-    if key == "junqi" {
-      ArmyRoom(room: room, submit: act).id(id + seat + room["match"].text)
-    } else if key == "sanguo" {
+    if key == "sanguo" {
       SignalTable(
         state: state, me: seat, moves: prompt["moves"],
         label: { room["seats"][$0]["name"].text }, choose: { act($0, "") })
-    } else if key == "mafia" {
-      CouncilRoom(room: room)
-      if room["floor"].exists {
-        Button(tr("举手发言", "Raise hand")) {
-          send("raise", ["floor": room["floor"].text, "match": room["match"].text])
-        }
-        .buttonStyle(.bordered)
-      } else if room["requested"].flag {
-        Text(tr("已举手", "Hand raised")).foregroundStyle(Color.ice)
-      }
     } else if key == "tycoon" {
       ForEach(state["players"].keys, id: \.self) { side in
         let p = state["players"][side]
@@ -312,13 +957,21 @@ struct RoomPanel: View {
           Text(gameText(state["board"][p["pos"].int]["name"].text))
           Spacer()
           Text(tr("现金", "Cash") + " \(p["cash"].int) · " + tr("地产", "Plots") + " \(p["plots"].int)")
-        }.font(.caption).foregroundStyle(side == seat ? Color.ice : .white)
+        }
+        .font(.caption)
+        .foregroundStyle(side == seat ? Color.ice : .white)
       }
     }
+
     if room["paused"].flag {
-      Text(room["pause_reason"].text.isEmpty ? tr("已暂停", "Paused") : room["pause_reason"].text)
-      if host { Button(tr("恢复", "Resume")) { send("resume") } }
-    } else if prompt.exists && key != "junqi" && key != "sanguo" {
+      HStack {
+        Text(room["pause_reason"].text.isEmpty ? tr("已暂停", "Paused") : room["pause_reason"].text)
+        Spacer()
+        if host { Button(tr("恢复", "Resume")) { send("resume") } }
+      }
+      .padding(12)
+      .plate(12)
+    } else if prompt.exists && key != "sanguo" {
       Text(gameText(prompt["title"].text)).font(.headline)
       if !prompt["hint"].text.isEmpty {
         Text(gameText(prompt["hint"].text)).foregroundStyle(Color.dim)
@@ -334,7 +987,9 @@ struct RoomPanel: View {
           prompt["text"].text.isEmpty ? tr("输入发言", "Message") : gameText(prompt["text"].text),
           text: $speech, axis: .vertical
         )
-        .lineLimit(1...5).padding().plate(12)
+        .lineLimit(1...5)
+        .padding()
+        .plate(12)
         .onChange(of: speech) { _, value in
           speech = String(
             value.replacingOccurrences(of: "\n", with: " ").unicodeScalars.prefix(limit).map(
@@ -353,13 +1008,15 @@ struct RoomPanel: View {
               choices[option].text.isEmpty ? tr("确认", "Confirm") : gameText(choices[option].text)
             )
             .frame(maxWidth: .infinity, minHeight: 36)
-          }.buttonStyle(.bordered)
-            .disabled(
-              prompt["required"].flag
-                && speech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          }
+          .buttonStyle(.bordered)
+          .disabled(
+            prompt["required"].flag
+              && speech.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
       }
     }
+
     if key != "sanguo" {
       let log = state["log"].rows
       let entries = key == "mafia" ? Array(log.suffix(30).reversed()) : Array(log.prefix(16))
@@ -378,46 +1035,93 @@ struct RoomPanel: View {
       }
     }
   }
+}
+
+private struct GenericSeatPick: Identifiable {
+  let id: String
+}
+
+private struct JoinRoomSheet: View {
+  @Binding var code: String
+  let offers: Field
+  let busy: Bool
+  let error: String
+  let onLookup: () -> Void
+  let onJoin: (Field) -> Void
+  let onClearOffers: () -> Void
+  @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    ScrollView {
-      VStack(spacing: 16) {
-        if account.signedIn {
-          if id.isEmpty { directory } else { table }
+    NavigationStack {
+      VStack(alignment: .leading, spacing: 16) {
+        TextField(tr("输入六位房间号", "Enter 6-digit room code"), text: $code)
+          .textContentType(.oneTimeCode)
+          .keyboardType(.numberPad)
+          .font(.system(size: 18, weight: .semibold, design: .monospaced))
+          .padding(12)
+          .background(Color(rgb: 0x1c1d23), in: RoundedRectangle(cornerRadius: 8))
+          .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.16)))
+          .onChange(of: code) { _, new in
+            code = String(new.filter { $0.isASCII && $0.isNumber }.prefix(6))
+            onClearOffers()
+          }
+
+        if offers["choices"].exists {
+          VStack(alignment: .leading, spacing: 10) {
+            Text(gameText(offers["title"].text) + " · " + offers["host"].text)
+              .font(.headline)
+            ForEach(offers["choices"].rows.indices, id: \.self) { i in
+              let offer = offers["choices"][i]
+              Button {
+                onJoin(offer)
+              } label: {
+                HStack {
+                  Text(gameText(offer["position"].text))
+                    .font(.subheadline.bold())
+                  Spacer()
+                  Text(tr("入座", "Take seat"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color(rgb: 0x80ddff))
+                }
+                .padding(12)
+                .background(Color(rgb: 0x1c1d23), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(.white.opacity(0.14)))
+              }
+              .buttonStyle(.plain)
+            }
+          }
         } else {
-          Image(systemName: "person.2.fill").font(.system(size: 56)).foregroundStyle(Color.ice)
-            .padding(.top, 56)
-          Text(tr("登录后创建或加入房间", "Sign in to create or join rooms")).font(.headline)
-          Button(tr("登录 / 注册", "Sign in / Join")) { login = true }
-            .buttonStyle(.borderedProminent).accessibilityIdentifier("rooms-login")
+          Button(action: onLookup) {
+            Text(tr("查询房间", "Find room"))
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(Color(rgb: 0x121216))
+              .frame(maxWidth: .infinity, minHeight: 42)
+              .background(Color(rgb: 0xf5f5f7), in: RoundedRectangle(cornerRadius: 8))
+          }
+          .buttonStyle(.plain)
+          .disabled(code.count != 6 || busy)
+          .opacity(code.count != 6 || busy ? 0.5 : 1)
         }
-      }.disabled(busy).padding(20).frame(maxWidth: 560)
-    }.refreshable { await load(id.isEmpty ? "index" : "read") }
-      .safeAreaInset(edge: .bottom) {
+
         if !error.isEmpty {
-          Button {
-            error = ""
-            if disconnected { send(id.isEmpty ? "index" : "read") }
-          } label: {
-            Text(error + (disconnected ? tr(" · 刷新", " · Refresh") : ""))
-          }.foregroundStyle(.orange).padding().plate().padding()
+          Text(error)
+            .font(.footnote)
+            .foregroundStyle(Color(rgb: 0xffa0a3))
+        }
+
+        Spacer()
+      }
+      .padding(20)
+      .background(Color(rgb: 0x101116).ignoresSafeArea())
+      .navigationTitle(tr("加入房间", "Join room"))
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button(tr("关闭", "Close")) { dismiss() }
         }
       }
-      .overlay { if busy { ProgressView().padding().plate() } }
-      .navigationTitle(tr("真人房间", "Player rooms")).navigationBarTitleDisplayMode(.inline)
-      .navigationDestination(isPresented: $login) { MemberPanel(library: library) }
-      .onChange(of: account.ref) { _, _ in
-        leaveView()
-        index = Field()
-        login = false
-      }
-      .task(id: account.ref + id + String(phase == .active)) {
-        guard phase == .active, account.signedIn else { return }
-        while !Task.isCancelled {
-          await load(id.isEmpty ? "index" : "read", poll: true)
-          try? await Task.sleep(
-            for: .seconds(id.isEmpty ? 10 : room["game"].text == "mafia" && !waiting ? 1 : 3))
-        }
-      }
+    }
+    .presentationDetents([.medium])
+    .preferredColorScheme(.dark)
   }
 }

@@ -75,6 +75,59 @@ struct CouncilScene {
         weight: r["weight"].exists ? r["weight"].double : from == previousSheriff ? 1.5 : 1)
     }
   }
+  @MainActor init(room: Field, director: CouncilDirector, faces: RoomFaces) {
+    let state = room["state"]
+    let seats = room["seats"]
+    let waiting = room["phase"].text == "lobby"
+    let keys = seats.keys
+    let logRows = state["log"].rows
+    beat = director.beat
+    landed = director.landed
+    lines = logRows
+    let sheriff = waiting ? "" : state["sheriff"].text
+    let rolePalette: [String: Int] = [
+      "wolf": 0xff938c, "villager": 0x89e5c6, "witch": 0xd4b4fa, "seer": 0x9adaff,
+      "hunter": 0xffd58e, "fool": 0xffd58e,
+    ]
+    let dotPalette = [
+      0xa7d7ff, 0xff9284, 0xb9a1ff, 0x83e5c3, 0xffce6f, 0x97adff, 0xffabd6, 0xc4a1fa,
+      0x86e3ed, 0xc9f47e, 0xf0ac6f, 0xf2859d,
+    ]
+    people = keys.enumerated().map { i, key in
+      let info = seats[key]
+      let p = state["players"][key]
+      let roleKey = waiting ? "" : p["role"].text
+      let roleName = waiting ? "" : p["role_name"].text
+      let alive = waiting || !p.exists || p["alive"].flag
+      let displayName = info["reserved"].flag ? tr("空位", "Open") : info["name"].text
+      let portrait = faces.portraits[key] ?? (info["avatar"].text.isEmpty ? "deepseek" : info["avatar"].text)
+      let cause = alive ? "" : (p["cause"].text.isEmpty ? p["death_cause"].text : p["cause"].text)
+      return Member(
+        id: key,
+        model: portrait, actor: portrait,
+        name: displayName.isEmpty ? key : displayName,
+        role: roleName,
+        alive: alive,
+        color: Color(rgb: rolePalette[roleKey] ?? 0xced3df),
+        dot: Color(rgb: dotPalette[i % dotPalette.count]),
+        sheriff: key == sheriff && alive,
+        cause: !alive && cause.isEmpty ? "出局" : cause,
+        deathDay: alive ? 0 : p["death_day"].int
+      )
+    }
+    let currentDay = max(1, state["day"].int)
+    let latestVoteTurn = logRows.last { ["vote", "election_vote"].contains($0["type"].text) }?["turn"].int
+    votes = logRows.compactMap { r in
+      guard ["vote", "election_vote"].contains(r["type"].text),
+        keys.contains(r["target"].text),
+        r["day"].int == currentDay || r["turn"].int == latestVoteTurn
+      else { return nil }
+      let from = r["seat"].text
+      return Ballot(
+        from: from, to: r["target"].text,
+        weight: r["weight"].exists ? r["weight"].double : from == sheriff ? 1.5 : 1)
+    }
+  }
   var composition: String {
     let alive = people.filter(\.alive)
     guard !alive.contains(where: { $0.role.isEmpty }) else { return "\(alive.count) 人存活" }
@@ -410,7 +463,7 @@ struct CouncilDetail: View {
 
 // Group only votes already shown by the director, including abstentions.
 // A runoff and a sheriff election each have their own turn.
-private struct CouncilVotes: View {
+struct CouncilVotes: View {
   let scene: CouncilScene
   var body: some View {
     let rows = scene.lines.filter { ["vote", "election_vote"].contains($0["type"].text) }

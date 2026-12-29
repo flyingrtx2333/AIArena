@@ -35,7 +35,8 @@ import Observation
   var speed = 1.0
   var live = false
   var busy = false
-  var error = false
+  var failure: String?
+  var error: Bool { failure != nil }
   var ready: Bool { state["turn"].exists }
   var practice: Bool { route.practice }
   var nodes: [CouncilNode] = []
@@ -51,12 +52,7 @@ import Observation
   var moves = ""
   func effect(_ name: String) {
     guard game == .junqi, library.sound else { return }
-    var pan: Float = 0
-    if let r = flagsStage.move?.route {
-      pan = Float(FlagMap.points[["slide", "rail"].contains(name) ? r.start : r.end].x / 14)
-    }
-    audio.play(
-      .init(0, name, pan), volume: ["slide", "rail", "shelter"].contains(name) ? 0.24 : 0.45)
+    flagsStage.play(name, on: audio)
   }
   func mute() {
     library.sound.toggle()
@@ -258,11 +254,11 @@ import Observation
   private func run(_ action: @escaping @MainActor () async throws -> Void) {
     job?.cancel()
     busy = true
-    error = false
+    failure = nil
     job = Task {
       do { try await action() } catch {
         if !Task.isCancelled {
-          self.error = true
+          self.failure = MatchService.failureTitle(error)
           self.playing = false
         }
       }
@@ -530,6 +526,10 @@ import Observation
   func move(_ src: Int, _ dst: Int) {
     run { [self] in try await flags("move", ["move": [src, dst]]) }
   }
+  func mark(_ piece: String, ranks: [String]) {
+    guard game == .junqi, practice, !busy, !setup else { return }
+    run { [self] in try await flags("mark", ["piece": piece, "ranks": ranks]) }
+  }
   private func flags(_ action: String, _ extra: [String: Any] = [:]) async throws {
     var body: [String: Any] = ["action": action, "turn": state["turn"].int, "token": token]
     body.merge(extra) { _, new in new }
@@ -546,6 +546,11 @@ import Observation
       if action == "move" { flagsStage.round = [state] }
       flagsStage.round.append(contentsOf: frames)
       try await playFlags(frames)
+    } else if action == "mark" {
+      frame = end
+      flagsStage.receive(end, seat: "A", animate: false)
+      if !flagsStage.round.isEmpty { flagsStage.round[flagsStage.round.count - 1] = end }
+      effect("pick")
     } else {
       flagsStage.round = []
       flagsStage.load(Field(), end, animate: action == "start")
@@ -616,7 +621,7 @@ import Observation
     }
     token = result["token"].text
     choices = Field()
-    try await animate(frames)
+    try await animate(frames, moving: action == "move")
     choices = result["moves"]
   }
   func choose(_ choice: String) { run { [self] in try await trade(moves + choice) } }
@@ -626,16 +631,36 @@ import Observation
     guard result["frames"].rows.last?["state"]["board"].exists == true else {
       throw ArenaError.invalid
     }
-    choices = result["choices"]
+    choices = Field()
+    let moving = history.count > moves.count
     moves = history
-    try await animate(result["frames"].rows)
+    try await animate(result["frames"].rows, moving: moving)
+    choices = result["choices"]
   }
-  private func animate(_ frames: [Field]) async throws {
-    for (i, f) in frames.enumerated() {
+  private func animate(_ frames: [Field], moving: Bool) async throws {
+    for next in moving ? frames[...] : frames.suffix(1) {
       try Task.checkCancellation()
-      frame = f
+      let previous = state
+      frame = next
       position = state["turn"].int
-      if i + 1 < frames.count { try await Task.sleep(for: .seconds(0.48 / speed)) }
+      let adjacent = previous["turn"].exists && position == previous["turn"].int + 1
+      round.load(game, previous: previous, frame: next, film: false, animate: moving && adjacent)
+      try await finishPracticeRound()
+    }
+  }
+
+  // Keep the same event order as replay while returning control promptly in practice.
+  func finishPracticeRound() async throws {
+    var last = ProcessInfo.processInfo.systemUptime
+    while !round.complete {
+      try await Task.sleep(for: .milliseconds(16))
+      let now = ProcessInfo.processInfo.systemUptime
+      defer { last = now }
+      if suspended { continue }
+      let rate = reducedMotion ? 6.0 : game == .tycoon ? 2.8 : 2.5
+      for cue in round.advance(min(0.08, now - last) * speed * rate) where library.sound {
+        audio.play(cue)
+      }
     }
   }
 }

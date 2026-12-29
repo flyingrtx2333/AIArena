@@ -40,12 +40,16 @@
 - 在 [网页大厅](https://arena.flyingrtx.com) 用同一邮箱的验证码登录。网页新账号可在网页个人中心设置密码，再用邮箱和密码登录 App。
 - 普通玩家登录后同步昵称、头像、收藏、观看记录和回放进度。游客记录保留在本机，退出登录后恢复。云端保留最多 500 条对局记录，收藏优先。清空观看记录会作用于所有设备。
 - 从首页或「我的」打开真人房间，可建房、开放座位、用六位房间号选座和返回已加入的房间。军棋可布阵、选子并按高亮的合法落点行军。狼人杀显示本人身份、发言席和药剂。三国显示本人的手牌和武将，其他席位遵循服务端可见范围。
+- 四国军棋将本人一侧转到底边。棋桌消息独立滚动，输入栏固定在键盘上方。输入 `@` 可按头像选人，点消息可引用回复。聊天始终全桌可见。点暗子可私人标注至多三个军衔，聊天引用暗子只发送棋子标识。已选中己方棋子时，点合法目标优先走棋。试玩也可标注和清除。
+- 狼人杀夜间等待时可预写发言，草稿只保留在当前房间视图中。白天轮到本人公开发言时可手动插入。进入下一夜或离开房间后清空。
 - 服务端在运行服务的 Python 环境执行 `python -m pip install -r requirements-identity.txt`。会员数据库启动时自动加表。Apple 授权须由服务端使用 Apple 公钥验证签名、发行方、客户端、有效期和一次性随机数。
 - 可选的网页直接授权需将 Services ID 关联到 `com.flyingrtx.AIArena`，配置返回地址 `https://arena.flyingrtx.com/api/member/apple-return`。将 team、kid、key（专用私钥路径）及 service（Services ID）写入部署机独立的 `~/.config/star-orbit/apple.json`，配置文件及密钥权限均为 0600。未配置时隐藏网页 Apple 按钮，App 注销会删除站内账号和云端记录，需在 [Apple 账户](https://account.apple.com/) 手动停止授权。已配密钥时，服务端在注销前用本次授权码换取令牌并向 Apple 撤销。
 
 [使用帮助](Store/support.html)、[隐私政策](Store/privacy.html)和[简体中文商店资料](Store/zh-Hans.json)存放于 Store 目录。静态页面由官网提供，不打入 App。
 
 ## 验证
+
+[房间界面测试](ArenaUITests/RoomTests.swift)在 Debug 模拟器使用[离线房间](Arena/App/RoomPreview.swift)，覆盖 40 条消息下的横竖屏输入、选人和表情、私有标注与公开引用、走棋和夜间预写。联网试玩用 `ArenaUITests/ArcadeTests/testDeploy` 检查军棋行军、标注、清除和复看。多人同步仍需独立联机验证。
 
 [历史测试](ArenaTests/HistoryTests.swift)覆盖按局号搜索、当前局置顶、联盟胜负、多席使用同一模型、离线记录和从头播放。[弹窗界面测试](ArenaUITests/ArcadeTests.swift)检查第 6 局跳转至第 5 局、公开视角、键盘输入、军棋横竖屏、泡岛角色和坦克播放速度。
 
@@ -68,6 +72,18 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 [军棋测试](ArenaTests/FlagTests.swift)覆盖弯道和长途铁路、棋子落地前后、暗棋视角与音效、炸弹夺旗、地雷攻防以及布阵解读。联网界面测试用第 2 局回看第 3 步弯道攻克、第 8 步爆炸亮旗、第 10 步长途工兵、第 88 步排雷和第 89 步终局，并通过南军试玩验证本轮复看。
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
+
+## TestFlight 1.0 (17)
+
+2026-12-29 修复四国军棋顶栏换行挤压，补齐 AI 思考中跳动动画/计时与布阵进度，新增棋桌聊天/行军记录双标签及实时发消息/19 表情栏，完善行军记录详情；狼人杀房间全面接入原生议会圆桌引擎（金边圆桌、昼夜天空转场、法阵技能特效、人物特写、投票连线、实录/席位/票型三栏与配乐音效）。交付编号 `9baa98f1-6835-44e3-9267-0dae34628f89`。Apple 已确认 `VALID`，内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`，中英文说明已核对，记录见 `build/TestFlight-1.0-17/testflight.json`。
+
+## TestFlight 1.0 (16)
+
+2026-12-29 重构真人房间为独立全屏大厅（对齐网页端房间列表、游戏卡片与房号加入），狼人杀房间升级为议会圆桌界面并补齐 AI 模型选择、换座、举手发言、退水与自爆，四国军棋真人房间与单人练习统一为单顶栏星空布局（四角指挥官、快捷布阵定位、AI 选模与投降）。交付编号 `70b9b00f-c094-4ca1-b776-6203546542be`。Apple 已确认 `VALID`，内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`，中英文说明已核对，记录见 `build/TestFlight-1.0-16/testflight.json`。
+
+## TestFlight 1.0 (15)
+
+2026-12-28 从提交 `1a2fbf2` 发布新版「我的」和站主用户名登录。交付编号 `deb25e92-3414-4910-b0c5-ed8530dcd891`。Apple 已确认 `BUILD-STATUS: VALID`，内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。安装包及中英文说明已核对，记录见 `build/TestFlight-1.0-15/`。
 
 ## TestFlight 1.0 (14)
 

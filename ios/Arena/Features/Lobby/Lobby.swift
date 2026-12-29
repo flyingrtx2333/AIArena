@@ -415,7 +415,8 @@ struct Lobby: View {
   @State private var options = ReplayOptions()
   @State private var filtersOpen = false
   @State private var ranking: Game?
-  @State private var panel: PlayerPanel?
+  @State private var showingMember = false
+  @State private var showingRooms = false
   @State private var history: Game?
   @State private var confirm = false
   @State private var clearOwner = ""
@@ -488,7 +489,7 @@ struct Lobby: View {
       } showHistory: {
         history = library.selection
       }
-      RoomEntry { panel = .rooms }
+      RoomEntry { showingRooms = true }
       Divider()
       let films = library.hub.films.filter(\.supported)
       if !films.isEmpty {
@@ -732,8 +733,8 @@ struct Lobby: View {
     page {
       PersonalLibrary(
         library: library,
-        openMember: { panel = .member },
-        openRooms: { panel = .rooms },
+        openMember: { showingMember = true },
+        openRooms: { showingRooms = true },
         clearHistory: {
           clearOwner = library.account.ref
           confirm = true
@@ -759,16 +760,22 @@ struct Lobby: View {
       if library.screen == 0 || library.screen == 1 { await library.refresh() }
     }
     .onChange(of: library.account.ref) { _, _ in confirm = false }
-    .sheet(item: $panel) { item in
+    .sheet(isPresented: $showingMember) {
       NavigationStack {
-        Group {
-          if item == .member { MemberPanel(library: library) } else { RoomPanel(library: library) }
-        }.toolbar {
-          ToolbarItem(placement: .confirmationAction) {
-            Button(tr("完成", "Done")) { panel = nil }
+        MemberPanel(library: library)
+          .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+              Button(tr("完成", "Done")) { showingMember = false }
+            }
           }
-        }
       }.presentationBackground(Color.ink).tint(.ice)
+    }
+    .fullScreenCover(isPresented: $showingRooms) {
+      NavigationStack {
+        RoomPanel(library: library)
+      }
+      .preferredColorScheme(.dark)
+      .tint(.ice)
     }
     .arenaDialog(presented: picker || confirm || history != nil || library.message != nil) {
       if let message = library.message {

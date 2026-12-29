@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // Boards always consume the server's seat projection. Never fetch a spectator
 // frame to populate a player table.
@@ -31,17 +32,95 @@ struct ArmyLayout {
 
 struct ArmyRoom: View {
   let room: Field
-  let submit: (String, String) -> Void
+  let busy: Bool
+  let error: String
+  let disconnected: Bool
+  let onAction: (String, [String: Any]) -> Void
+  let onAct: (String, String) -> Void
+  let onLeaveView: () -> Void
+  let onCloseRoom: () -> Void
+  let onRefresh: () -> Void
+  var onChat: (([String: Any]) async throws -> Void)? = nil
+
+  @Environment(\.verticalSizeClass) private var vertical
   @State private var draft: ArmyLayout?
   @State private var selected: Int?
+  @State private var note: FlagNote?
+  @State private var referencedPiece: String?
   @State private var warning = ""
   @State private var zoom = false
+  @State private var copied = false
+  @State private var showingRules = false
+  @State private var renaming = false
+  @State private var nickname = ""
+  @State private var pickingSeat: String?
+  @State private var confirmingSurrender = false
+  @State private var confirmingReset = false
+  @State private var turnObservedAt: Date = .now
   @State private var stage = FlagDirector()
+  @State private var audio = ReplayAudio()
+  @Environment(\.scenePhase) private var scene
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  @FocusState private var composing: Bool
+  var sound = true
+  var toggleSound: () -> Void = {}
+
+  private var orientation: FlagOrientation { FlagOrientation(seat) }
+  private var moving: Bool { !stage.landed && !waiting }
+  private var playing: Bool { !waiting && !deploying }
+  private var canSurrender: Bool { !room["surrender"].text.isEmpty }
+
+  private var isAIThinking: Bool {
+    let active = state["active"].text
+    return !moving && !waiting && !deploying && state["phase"].text != "deploy"
+      && state["result"].text.isEmpty && !room["paused"].flag
+      && !active.isEmpty && !seats[active]["human"].flag
+  }
+  private var thinkingStart: TimeInterval {
+    let server = room["thinkingStarted"].double
+    return server > 0 ? server : turnObservedAt.timeIntervalSince1970
+  }
+  private func deployStatus(for side: String) -> String? {
+    let dep = room["deployment"]
+    guard dep.exists, !waiting else { return nil }
+    if seats[side]["human"].flag && side != seat { return nil }
+    if dep["ready"].strings.contains(side) { return tr("已就绪", "Ready") }
+    if dep["failed"].strings.contains(side) { return tr("待重试", "Retry") }
+    if dep["retrying"].strings.contains(side) { return tr("重试中", "Retrying") }
+    if room["paused"].flag { return tr("已暂停", "Paused") }
+    if dep["started"][side].exists || side == seat { return tr("布阵中", "Setup") }
+    return tr("待布阵", "Waiting")
+  }
+  private func latestQuip(for side: String) -> String? {
+    guard !waiting, !deploying else { return nil }
+    let turn = state["turn"].int
+    let match = state["chat"].rows.last {
+      $0["turn"].int == turn && $0["seat"].text == side
+    }
+    guard let row = match else { return nil }
+    let q = row["quip"].text
+    if !q.isEmpty { return q }
+    return ArmyHistory.emojiMap[row["expression"].text]
+  }
   private var seat: String { room["me"].text }
-  private var state: Field { room["state"] }
+  private var host: Bool { room["owner"].flag }
+  private var waiting: Bool { room["phase"].text == "lobby" }
+  private var state: Field { moving ? stage.before : room["state"] }
   private var prompt: Field { room["prompt"] }
-  private var deploying: Bool { prompt["choices"]["deploy"].exists }
+  private var deploying: Bool { !waiting && prompt["choices"]["deploy"].exists }
+  private var seats: Field { room["seats"] }
+  private var sides: [String] { ["A", "B", "C", "D"] }
+
   private var board: [String] {
+    if waiting || state["board"].strings.count != 129 {
+      var cells = Array(repeating: "", count: 129)
+      for (j, side) in sides.enumerated() {
+        for slot in FlagMap.slots {
+          cells[30 * j + slot] = side + "?"
+        }
+      }
+      return cells
+    }
     var result = state["board"].strings.map { FlagVision.piece($0, state["players"], seat) }
     if let draft, deploying, result.count == 129 {
       for (cell, rank) in zip(FlagMap.slots, draft.ranks) {
@@ -50,132 +129,721 @@ struct ArmyRoom: View {
     }
     return result
   }
+
+  private func relation(for side: String) -> String {
+    guard let meIdx = sides.firstIndex(of: seat), let sIdx = sides.firstIndex(of: side) else {
+      return ""
+    }
+    switch (sIdx - meIdx + 4) % 4 {
+    case 0: return tr("我", "Me")
+    case 2: return tr("盟友", "Ally")
+    default: return tr("对手", "Enemy")
+    }
+  }
+
   private func select(_ cell: Int) {
+    guard !moving, !busy, !room["paused"].flag else { return }
+    composing = false
     warning = ""
     if var layout = draft, deploying {
       guard layout.owns(cell) else { return }
       if let first = selected {
-        if layout.swap(first, cell) {
+        if first == cell {
+          selected = nil
+        } else if layout.swap(first, cell) {
           draft = layout
+          if sound { stage.play("place", on: audio, orientation: orientation) }
+          selected = nil
         } else {
           warning = tr("该棋子不能放在这里", "Invalid placement")
+          selected = nil
         }
-        selected = nil
       } else {
         selected = cell
       }
-    } else if let first = selected, prompt["legal"][String(first)][String(cell)].exists,
+    } else if !waiting, let first = selected, prompt["legal"][String(first)][String(cell)].exists,
       prompt["choices"]["\(first)-\(cell)"].exists
     {
       selected = nil
-      submit("\(first)-\(cell)", "")
-    } else {
+      onAct("\(first)-\(cell)", "")
+    } else if playing, let piece = FlagNote(state, at: cell) {
+      note = piece
+    } else if !waiting {
       selected = selected != cell && prompt["legal"][String(cell)].exists ? cell : nil
+      if selected != nil && sound { stage.play("pick", on: audio, orientation: orientation) }
+    }
+  }
+
+  private func pickRuleRank(_ rank: String) {
+    guard let draft, deploying else { return }
+    let matches = draft.ranks.indices.filter { draft.ranks[$0] == rank }
+      .map { draft.offset + FlagMap.slots[$0] }
+    guard !matches.isEmpty else { return }
+    warning = ""
+    if let current = selected, let pos = matches.firstIndex(of: current) {
+      selected = matches[(pos + 1) % matches.count]
+    } else {
+      selected = matches[0]
+    }
+  }
+
+  private var selectedRank: String? {
+    guard let draft, deploying, let cell = selected,
+      let idx = FlagMap.slots.firstIndex(of: cell - draft.offset)
+    else { return nil }
+    return draft.ranks[idx]
+  }
+
+  private func copyCode() {
+    let code = room["code"].text
+    guard !code.isEmpty else { return }
+    UIPasteboard.general.string = code
+    copied = true
+    Task {
+      try? await Task.sleep(for: .seconds(1.8))
+      copied = false
     }
   }
 
   var body: some View {
-    let current = board
-    let legal = prompt["legal"]
-    let targets = selected.map { legal[String($0)].keys.compactMap(Int.init) } ?? []
-    let active = state["active"].text
-    VStack(spacing: 8) {
-      HStack {
-        Text(gameText(FlagMap.names[seat] ?? seat)).foregroundStyle(Color.ice)
-        Text(
-          deploying
-            ? tr("秘密布阵", "Deployment")
-            : prompt.exists
-              ? tr("轮到你行军", "Your move")
-              : state["phase"].text == "deploy"
-                ? tr("等待布阵", "Waiting for deployment")
-                : gameText(FlagMap.names[active] ?? "")
-                  + (active.isEmpty ? "" : tr("行军", " to move")))
-        Spacer()
-        Button {
-          zoom.toggle()
-        } label: {
-          Image(systemName: zoom ? "minus.magnifyingglass" : "plus.magnifyingglass").frame(
-            width: 44, height: 44)
-        }.accessibilityLabel(tr("缩放棋盘", "Zoom board"))
-      }.font(.subheadline.bold())
-      if current.count == 129 {
+    let faces = RoomFaces(seats)
+    GeometryReader { screen in
+      let short = screen.size.height < 190
+      VStack(spacing: 0) {
+        if !short { header }
         GeometryReader { geo in
-          let d = geo.size.width * (zoom ? 1.85 : 1)
-          let k = FlagArt.scale(d) * 100
-          ScrollView([.horizontal, .vertical], showsIndicators: false) {
-            ZStack {
-              FlagSurface().allowsHitTesting(false)
-              FlagPieces(
-                stage: stage, board: current, selection: selected, targets: targets, marks: [],
-                isPlan: false, force: false,
-                traced: FlagRoute(state["log"][0]["path"].numbers),
-                traceSeat: state["log"][0]["seat"].text
-              )
-              .allowsHitTesting(false)
-              ForEach(current.indices, id: \.self) { i in
-                let point = FlagMap.points[i]
-                let target = targets.contains(i)
-                let source = legal[String(i)].exists
-                Button {
-                  select(i)
-                } label: {
-                  Color.clear.frame(width: k, height: k).contentShape(Rectangle())
-                }
-                .position(x: d / 2 + point.x * k, y: d * 0.493 + point.y * k)
-                .accessibilityLabel(
-                  "\(i+1) " + gameText(FlagVision.name(current[i]))
-                    + (target ? tr(" 可行军", " Destination") : "")
-                )
-                .accessibilityIdentifier(
-                  target ? "room-destination-\(i)" : source ? "room-source-\(i)" : "room-cell-\(i)"
-                )
-                .disabled(!target && !source && !(deploying && draft?.owns(i) == true))
-              }
-            }.frame(width: d, height: d)
-          }.scrollDisabled(!zoom).defaultScrollAnchor(.center)
-        }.aspectRatio(1, contentMode: .fit).background(
-          Color(rgb: 0x1a367a), in: RoundedRectangle(cornerRadius: 14))
-        if !warning.isEmpty { Text(warning).foregroundStyle(.orange) }
-        if let i = selected, current.indices.contains(i) {
-          Text(
-            gameText(FlagVision.name(current[i]))
-              + (deploying
-                ? tr(" · 选择交换位置", " · Choose a piece to swap")
-                : tr(" · 选择落点", " · Choose destination"))
-          )
-          .font(.caption)
-        }
-        if deploying, let draft {
-          HStack {
-            Menu(tr("换阵", "Formation")) {
-              ForEach(prompt["formations"].keys, id: \.self) { name in
-                Button(gameText(name)) {
-                  let set = prompt["formations"][name].strings
-                  if set.count == 25 {
-                    self.draft?.ranks = set
-                    selected = nil
-                    warning = ""
-                  }
-                }
-              }
-              Button(tr("随机换阵", "Shuffle")) {
-                self.draft?.ranks = FlagMap.layout(draft.ranks)
-                selected = nil
-                warning = ""
-              }
+          let wide = vertical == .compact
+          let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+          let d = wide
+            ? min(geo.size.height, geo.size.width * 0.51)
+            : min(geo.size.width - 6, 500, max(0, geo.size.height - (playing ? 222 : 246)))
+          layout {
+            if d >= 145 {
+              boardView(d, faces: faces)
+                .simultaneousGesture(TapGesture().onEnded { composing = false })
             }
-            Spacer()
-            Button(tr("确认布阵", "Deploy")) { submit("deploy", draft.command) }
-              .buttonStyle(.borderedProminent).foregroundStyle(.black).accessibilityIdentifier(
-                "room-deploy")
+            if playing {
+              playPanel(faces: faces, short: short)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(rgb: 0x0a1741).opacity(0.61))
+            } else {
+              ScrollView {
+                if waiting {
+                  lobbyPanel(faces: faces)
+                } else if let draft {
+                  deployPanel(draft: draft, faces: faces, compact: true)
+                }
+              }
+              .contentMargins(.horizontal, 14, for: .scrollContent)
+              .contentMargins(.vertical, 8, for: .scrollContent)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+      }
+    }
+    .background(FlagBackdrop())
+    .overlay {
+      if busy {
+        ProgressView()
+          .tint(.white)
+          .padding(14)
+          .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+      }
+    }
+    .safeAreaInset(edge: .bottom) {
+      if !error.isEmpty {
+        Button(action: onRefresh) {
+          HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+            Text(error + (disconnected ? tr(" · 重试", " · Retry") : ""))
+              .lineLimit(2)
+          }
+          .font(.footnote.weight(.semibold))
+          .foregroundStyle(.orange)
+          .padding(.horizontal, 14)
+          .padding(.vertical, 10)
+          .background(Color(rgb: 0x101d48).opacity(0.95), in: RoundedRectangle(cornerRadius: 12))
+          .overlay(RoundedRectangle(cornerRadius: 12).stroke(.orange.opacity(0.45)))
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 6)
+      }
+    }
+    .sheet(isPresented: $showingRules) { FlagRulesSheet() }
+    .sheet(item: $note) { piece in
+      FlagNoteEditor(
+        note: piece, state: room["state"],
+        reference: room["canChat"].flag ? { referencedPiece = piece.id } : nil
+      ) { ranks in
+        onAction("mark", ["piece": piece.id, "markGame": room["markGame"].text, "ranks": ranks])
+      }
+    }
+    .sheet(
+      item: Binding<ArmySeatPick?>(
+        get: { pickingSeat.map(ArmySeatPick.init) },
+        set: { pickingSeat = $0?.id }
+      )
+    ) { target in
+      let sKey = target.id
+      let label = gameText(seats[sKey]["position"].text.isEmpty ? (FlagMap.names[sKey] ?? sKey) : seats[sKey]["position"].text)
+      RoomModelPickerSheet(
+        title: tr("选择 \(label) 选手", "Choose \(label) model"),
+        seat: sKey,
+        seatLabel: label,
+        currentModel: room["models"][sKey].text,
+        options: room["options"],
+        canSwap: waiting && !room["paused"].flag,
+        canApplyAll: waiting && !room["paused"].flag && room["models"].keys.count > 1,
+        onPick: { modelKey, applyAll in
+          onAction("model", ["seat": sKey, "model": modelKey, "all": applyAll])
+        },
+        onSwap: {
+          onAction("swap", ["seat": sKey])
+        },
+        onInviteCode: waiting && !room["code"].text.isEmpty
+          ? { onAction("reserve", ["seat": sKey, "byCode": true]) }
+          : nil
+      )
+    }
+    .confirmationDialog(
+      room["surrender"].text == "team"
+        ? tr("确定投降？本局将直接判负。", "Surrender this match?")
+        : tr("确定本军投降？撤下全部棋子，队友继续作战。", "Surrender your army? Your ally continues."),
+      isPresented: $confirmingSurrender,
+      titleVisibility: .visible
+    ) {
+      Button(tr("确认投降", "Surrender"), role: .destructive) {
+        onAction("junqi_surrender", ["ticket": prompt["ticket"].text, "match": room["match"].text])
+      }
+    }
+    .confirmationDialog(
+      tr("结束当前对局并返回选人？", "End this match and return to the lobby?"),
+      isPresented: $confirmingReset, titleVisibility: .visible
+    ) {
+      Button(tr("返回选人", "Back to lobby"), role: .destructive) {
+        onAction("reset", ["closeVersion": room["closeVersion"].text])
+      }
+    }
+    .alert(tr("修改昵称", "Change nickname"), isPresented: $renaming) {
+      TextField(tr("你的昵称", "Your nickname"), text: $nickname)
+      Button(tr("保存", "Save")) {
+        let trimmed = String(nickname.trimmingCharacters(in: .whitespacesAndNewlines).prefix(12))
+        if !trimmed.isEmpty {
+          onAction("rename", ["name": trimmed])
+        }
+      }
+      Button(tr("取消", "Cancel"), role: .cancel) {}
+    }
+    .onChange(of: prompt["ticket"].text, initial: true) { _, _ in
+      if room["paused"].flag && room["state"]["phase"].text == "deploy" { return }
+      selected = nil
+      warning = ""
+      draft = deploying ? draft ?? ArmyLayout(board: room["state"]["board"].strings, seat: seat) : nil
+    }
+    .onChange(of: room["stamp"].text, initial: true) { _, _ in
+      let frame = room["state"]
+      if frame["turn"].int != stage.after["turn"].int || frame["active"].text != stage.after["active"].text {
+        turnObservedAt = .now
+      }
+      stage.receive(frame, seat: seat, animate: scene == .active && !room["paused"].flag)
+    }
+    .task(id: "\(stage.after["turn"].int)-\(sound)-\(reduce)") {
+      var last = ProcessInfo.processInfo.systemUptime
+      while !Task.isCancelled && !stage.complete {
+        do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let seconds = now - last
+        last = now
+        let cues = stage.advance(min(0.08, seconds) * (reduce ? 3 : 1.35))
+        if sound && scene == .active {
+          for cue in cues { stage.play(cue, on: audio, orientation: orientation) }
+        }
+      }
+    }
+    .onChange(of: sound) { _, enabled in if !enabled { audio.stop() } }
+    .onChange(of: scene) { _, next in
+      if next != .active {
+        audio.stop()
+        _ = stage.advance(stage.duration)
+      }
+    }
+    .onDisappear { audio.stop() }
+    .preferredColorScheme(.dark)
+  }
+
+  private var header: some View {
+    FlagHeaderBar(backLabel: tr("房间大厅", "Rooms hall"), onBack: onLeaveView) {
+      Button(action: toggleSound) {
+        FlagHeaderPill { Image(systemName: sound ? "speaker.wave.2.fill" : "speaker.slash") }
+      }
+      .accessibilityLabel(tr("音效", "Sound"))
+      .accessibilityValue(sound ? tr("开", "On") : tr("关", "Off"))
+      Button { zoom.toggle() } label: {
+        FlagHeaderPill { Image(systemName: zoom ? "minus.magnifyingglass" : "plus.magnifyingglass") }
+      }
+      .accessibilityLabel(tr("缩放棋盘", "Zoom board"))
+      Menu {
+        Button(gameText("规则"), systemImage: "book.closed") { showingRules = true }
+        if host && !waiting {
+          Button(tr("返回选人", "Back to lobby"), systemImage: "arrow.uturn.backward") {
+            confirmingReset = true
+          }
+        }
+        if canSurrender {
+          Button(tr("投降", "Surrender"), systemImage: "flag", role: .destructive) {
+            confirmingSurrender = true
+          }
+        }
+        if host {
+          Button(tr("解散房间", "Close room"), systemImage: "xmark.circle", role: .destructive) {
+            onCloseRoom()
+          }
+        }
+      } label: {
+        FlagHeaderPill { Image(systemName: "ellipsis") }
+      }
+      .accessibilityLabel(tr("房间操作", "Room actions"))
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func boardView(_ d: CGFloat, faces: RoomFaces) -> some View {
+    let current = board
+    let legal = moving ? Field() : prompt["legal"]
+    let targets = selected.map { legal[String($0)].keys.compactMap(Int.init) } ?? []
+    let size = d * (zoom ? 1.8 : 1)
+    let k = FlagArt.scale(size) * 100
+    let activeSeat = waiting || !state["result"].text.isEmpty ? "" : state["active"].text
+    let winners = Set(state["winner"].text.split(separator: ",").map(String.init))
+
+    return ScrollView([.horizontal, .vertical], showsIndicators: false) {
+      ZStack {
+        FlagSurface().allowsHitTesting(false)
+        if current.count == 129 {
+          FlagPieces(
+            stage: stage,
+            board: current,
+            selection: selected,
+            targets: targets,
+            marks: [],
+            isPlan: false,
+            force: false,
+            traced: waiting || moving ? nil : FlagRoute(state["log"][0]["path"].numbers),
+            traceSeat: waiting ? "" : state["log"][0]["seat"].text, orientation: orientation,
+            notes: state["marks"]
+          )
+          .allowsHitTesting(false)
+        }
+        ForEach(sides, id: \.self) { side in
+          let sideActive = !waiting && activeSeat == side
+          let sideThinking = sideActive && isAIThinking
+          let sideMyTurn = !moving && sideActive && prompt.exists && state["phase"].text != "deploy"
+          FlagRoomCommander(
+            seat: side,
+            seatInfo: seats[side],
+            playerState: state["players"][side],
+            portrait: faces.portraits[side] ?? seats[side]["avatar"].text,
+            size: size,
+            isActive: sideActive,
+            isWaiting: waiting,
+            relation: relation(for: side),
+            won: winners.contains(side),
+            isThinking: sideThinking,
+            isMyTurn: sideMyTurn,
+            thinkingStarted: sideThinking ? thinkingStart : nil,
+            deployLabel: deployStatus(for: side),
+            quip: latestQuip(for: side), orientation: orientation
+          )
+        }
+        if !waiting { FlagEffects(stage: stage, orientation: orientation) }
+        if !waiting && current.count == 129 {
+          ForEach(current.indices, id: \.self) { i in
+            let point = orientation.project(FlagMap.points[i])
+            let target = targets.contains(i)
+            let source = legal[String(i)].exists
+            let editable = current[i].hasSuffix("?") && state["markHints"].exists && !room["paused"].flag
+            Button {
+              select(i)
+            } label: {
+              Color.clear.frame(width: k, height: k).contentShape(Rectangle())
+            }
+            .position(x: size / 2 + point.x * k, y: size * 0.493 + point.y * k)
+            .accessibilityLabel(
+              "\(i + 1) " + gameText(FlagVision.name(current[i]))
+                + FlagNote.label(state["marks"][String(i)]["ranks"].strings)
+                + (target ? tr(" 可行军", " Destination") : "")
+            )
+            .accessibilityIdentifier(
+              target ? "room-destination-\(i)" : source ? "room-source-\(i)" : "room-cell-\(i)"
+            )
+            .disabled(busy || moving || (!editable && !target && !source && !(deploying && draft?.owns(i) == true)))
           }
         }
       }
-    }.onChange(of: prompt["ticket"].text, initial: true) { _, _ in
-      selected = nil
-      warning = ""
-      draft = deploying ? ArmyLayout(board: state["board"].strings, seat: seat) : nil
+      .frame(width: size, height: size)
+    }
+    .scrollDisabled(!zoom)
+    .frame(width: d, height: d)
+    .defaultScrollAnchor(.center)
+  }
+
+  private func lobbyPanel(faces: RoomFaces) -> some View {
+    let keys = sides.filter { seats[$0].exists }
+    let humanWaiting = keys.contains { seats[$0]["human"].flag && !seats[$0]["ready"].flag }
+    let pendingNonCode = keys.contains { seats[$0]["reserved"].flag && !seats[$0]["byCode"].flag }
+    let openByCode = keys.filter { seats[$0]["reserved"].flag && seats[$0]["byCode"].flag }.count
+    let freeSlots = keys.filter { !seats[$0]["human"].flag || (seats[$0]["reserved"].flag && seats[$0]["byCode"].flag) }.count
+    let hasInvalidModel = host && keys.contains { key in
+      guard !seats[key]["human"].flag && !seats[key]["reserved"].flag else { return false }
+      let model = room["models"][key].text
+      return !model.isEmpty && !room["options"][model].exists
+    }
+    let canFill = openByCode > 0 && keys.allSatisfy {
+      !seats[$0]["human"].flag || seats[$0]["ready"].flag || seats[$0]["byCode"].flag
+    }
+
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(alignment: .firstTextBaseline) {
+        Text(tr("真人 VS AI", "Human VS AI"))
+          .font(.system(size: 18, weight: .bold))
+        if !room["code"].text.isEmpty {
+          Text(room["code"].text)
+            .font(.system(size: 13, weight: .bold, design: .monospaced))
+            .foregroundStyle(Color(rgb: 0xc4d5f2))
+        }
+        Spacer()
+        if host {
+          Button(tr("解散房间", "Close room")) { onCloseRoom() }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Color(rgb: 0xefa19d))
+        } else {
+          Button(tr("离开房间", "Leave room")) { onAction("leave", [:]) }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Color(rgb: 0xc4d5f2))
+        }
+      }
+
+      if host && freeSlots > 0 {
+        HStack {
+          HStack(spacing: 8) {
+            Text(tr("房号邀请", "Room code invites"))
+              .font(.system(size: 13))
+              .foregroundStyle(Color(rgb: 0xc4d5f2))
+            Menu {
+              ForEach(0...freeSlots, id: \.self) { count in
+                Button(tr("\(count) 人", "\(count) seats")) {
+                  onAction("openSeats", ["count": count])
+                }
+              }
+            } label: {
+              HStack(spacing: 4) {
+                Text(tr("\(openByCode) 人", "\(openByCode) seats"))
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+              }
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(.white)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 5)
+              .background(Color(rgb: 0xbcdeff).opacity(0.1), in: RoundedRectangle(cornerRadius: 7))
+              .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(rgb: 0xaacdff).opacity(0.24)))
+            }
+          }
+          Spacer()
+          if openByCode > 0 {
+            Button(action: copyCode) {
+              Text(copied ? tr("已复制", "Copied") : tr("复制房号", "Copy code"))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(copied ? Color.lagoon : Color.ice)
+            }
+          }
+        }
+      }
+
+      VStack(spacing: 0) {
+        ForEach(keys, id: \.self) { key in
+          let p = seats[key]
+          let tint = Color(rgb: ArmyPaint(key).tint)
+          let subtitle: String = {
+            if p["reserved"].flag {
+              return p["byCode"].flag ? tr("等待房号加入", "Waiting for code") : tr("等待好友加入", "Waiting for invite")
+            }
+            if p["human"].flag {
+              if p["host"].flag { return tr("房主", "Host") }
+              return p["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready")
+            }
+            return p["detail"].text.isEmpty ? "AI" : p["detail"].text
+          }()
+
+          let isAI = !p["human"].flag && !p["reserved"].flag
+          let canPick = host && isAI && !room["options"].keys.isEmpty
+          let invalid = isAI && !room["models"][key].text.isEmpty && !room["options"][room["models"][key].text].exists
+
+          HStack(spacing: 10) {
+            VStack(spacing: 2) {
+              Text(gameText(p["position"].text.isEmpty ? (FlagMap.names[key] ?? key) : p["position"].text))
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(tint)
+              Text(relation(for: key))
+                .font(.system(size: 11))
+                .foregroundStyle(Color(rgb: 0xc4d5f2))
+            }
+            .frame(width: 38)
+
+            Button {
+              if canPick { pickingSeat = key }
+            } label: {
+              HStack(spacing: 10) {
+                faces.face(key, size: 38)
+
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 4) {
+                    Text(p["reserved"].flag ? tr("真人", "Player") : p["name"].text)
+                      .font(.system(size: 14, weight: .semibold))
+                      .foregroundStyle(.white)
+                      .lineLimit(1)
+                    if canPick {
+                      Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(invalid ? Color.sand : Color(rgb: 0xc4d5f2))
+                    }
+                  }
+                  Text(invalid ? tr("模型已停用，请更换", "Disabled model") : subtitle)
+                    .font(.system(size: 12))
+                    .foregroundStyle(
+                      invalid
+                        ? Color.sand
+                        : p["ready"].flag && !p["host"].flag
+                          ? Color(rgb: 0x63ebbf)
+                          : Color(rgb: 0xc4d5f2)
+                    )
+                    .lineLimit(1)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canPick)
+
+            if host {
+              if p["host"].flag {
+                roomSeatButton(tr("改昵称", "Rename")) {
+                  nickname = p["name"].text
+                  renaming = true
+                }
+              } else if !p["human"].flag {
+                roomSeatButton(tr("房号邀请", "Invite")) {
+                  onAction("reserve", ["seat": key, "byCode": true])
+                }
+              } else if p["reserved"].flag {
+                VStack(spacing: 3) {
+                  if p["byCode"].flag {
+                    roomSeatButton(copied ? tr("已复制", "Copied") : tr("复制房号", "Copy"), action: copyCode)
+                  }
+                  Button(tr("换回 AI", "Set AI")) {
+                    onAction("cancel_invite", ["seat": key])
+                  }
+                  .font(.system(size: 11, weight: .medium))
+                  .foregroundStyle(Color(rgb: 0xc4d5f2))
+                }
+              } else {
+                roomSeatButton(tr("移出", "Remove")) {
+                  onAction("remove", ["seat": key])
+                }
+              }
+            }
+          }
+          .padding(.vertical, 10)
+          .overlay(alignment: .top) {
+            Rectangle().fill(Color(rgb: 0xaacdff).opacity(0.22)).frame(height: 1)
+          }
+        }
+      }
+
+      if host {
+        let label = hasInvalidModel
+          ? tr("请更换已停用模型", "Replace disabled model")
+          : canFill
+            ? tr("AI 补齐并开始", "Fill with AI & Start")
+            : pendingNonCode
+              ? tr("等待好友加入", "Waiting for friends")
+              : humanWaiting
+                ? tr("等待好友准备", "Waiting for ready")
+                : tr("开始布阵", "Start deployment")
+        FlagGoldButton(
+          title: label,
+          icon: "flag.fill",
+          minHeight: 48,
+          fontSize: 16,
+          disabled: hasInvalidModel || (humanWaiting && !canFill) || pendingNonCode
+        ) {
+          onAction("start", canFill ? ["fill": true] : [:])
+        }
+        .padding(.top, 6)
+      } else {
+        let ready = seats[seat]["ready"].flag
+        FlagGoldButton(
+          title: ready ? tr("取消准备", "Unready") : tr("准备", "Ready"),
+          minHeight: 48,
+          fontSize: 16
+        ) {
+          onAction("ready", ["ready": !ready])
+        }
+        .padding(.top, 6)
+      }
     }
   }
+
+  private func roomSeatButton(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(title)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 9)
+        .frame(minHeight: 30)
+        .background(Color(rgb: 0xbcdeff).opacity(0.11), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(rgb: 0xaacdff).opacity(0.26)))
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func deployPanel(draft: ArmyLayout, faces: RoomFaces, compact: Bool) -> some View {
+    let hintText: String = {
+      if !warning.isEmpty { return warning }
+      if let i = selected, board.indices.contains(i) {
+        return gameText(FlagVision.name(board[i])) + tr(" · 选择交换位置", " · Choose a piece to swap")
+      }
+      return tr("点选两枚棋子交换位置", "Tap two pieces to swap")
+    }()
+
+    return VStack(alignment: .leading, spacing: 10) {
+      FlagSpotlight(
+        seat: seat,
+        badge: gameText(FlagMap.names[seat] ?? seat) + " · " + tr("我", "Me"),
+        headline: tr("秘密布阵", "Deployment"),
+        progress: tr("25 枚待命", "25 pieces ready"),
+        detail: hintText,
+        portraitModel: faces.portraits[seat] ?? seats[seat]["avatar"].text,
+        compact: compact,
+        isMyTurn: true
+      )
+
+      HStack(spacing: 10) {
+        HStack(spacing: 0) {
+          Menu {
+            ForEach(prompt["formations"].keys, id: \.self) { name in
+              Button(gameText(name)) {
+                let set = prompt["formations"][name].strings
+                if set.count == 25 {
+                  self.draft?.ranks = set
+                  selected = nil
+                  warning = ""
+                }
+              }
+            }
+            Button(tr("随机换阵", "Shuffle")) {
+              self.draft?.ranks = FlagMap.layout(draft.ranks)
+              selected = nil
+              warning = ""
+            }
+          } label: {
+            VStack(spacing: 4) {
+              Image(systemName: "square.grid.2x2")
+                .font(.system(size: 16, weight: .semibold))
+              Text(gameText("换阵"))
+                .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(Color(rgb: 0xedf5ff))
+            .frame(maxWidth: .infinity, minHeight: 46)
+          }
+
+          Rectangle().fill(Color(rgb: 0xaacdff).opacity(0.24)).frame(width: 1, height: 22)
+
+          Button {
+            self.draft?.ranks = FlagMap.layout(draft.ranks)
+            selected = nil
+            warning = ""
+          } label: {
+            VStack(spacing: 4) {
+              Image(systemName: "shuffle")
+                .font(.system(size: 16, weight: .semibold))
+              Text(tr("随机", "Shuffle"))
+                .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(Color(rgb: 0xedf5ff))
+            .frame(maxWidth: .infinity, minHeight: 46)
+          }
+          .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+
+        FlagGoldButton(
+          title: tr("确认布阵", "Deploy"),
+          icon: "flag.fill",
+          minHeight: 48,
+          fontSize: 16
+        ) {
+          onAct("deploy", draft.command)
+        }
+        .accessibilityIdentifier("room-deploy")
+        .frame(maxWidth: 158)
+      }
+
+      FlagFormationRules(selectedRank: selectedRank, onPickRank: pickRuleRank)
+        .padding(.top, 2)
+    }
+  }
+
+  private func playPanel(faces: RoomFaces, short: Bool) -> some View {
+    let active = state["active"].text
+    let army = gameText(FlagMap.names[active] ?? active)
+    let headline: String = {
+      if room["paused"].flag {
+        return room["pause_reason"].text.isEmpty ? tr("已暂停", "Paused") : room["pause_reason"].text
+      }
+      if !state["result"].text.isEmpty { return gameText(state["result"].text) }
+      if moving { return tr("\(army)行军中", "\(army) moving") }
+      if state["phase"].text == "deploy" { return tr("等待布阵", "Waiting for deployment") }
+      if let i = selected, board.indices.contains(i) {
+        return gameText(FlagVision.name(board[i])) + tr(" · 选择落点", " · Choose destination")
+      }
+      if prompt.exists { return tr("轮到你行军", "Your move") }
+      return tr("\(army)行军", "\(army) to move")
+    }()
+    return VStack(spacing: 0) {
+      if !short {
+        HStack(spacing: 7) {
+          if !active.isEmpty { faces.face(active, size: 28) }
+          Text(headline)
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(!moving && prompt.exists ? Color.sand : .white)
+            .lineLimit(room["paused"].flag ? 2 : 1).minimumScaleFactor(0.75)
+            .accessibilityIdentifier("room-army-action")
+          Spacer(minLength: 0)
+          if room["paused"].flag && host {
+            Button(tr("恢复", "Resume")) { onAction("resume", [:]) }
+              .font(.subheadline.bold()).foregroundStyle(Color.lagoon)
+          } else {
+            Text(tr("第 \(state["turn"].int) / \(state["max_turns"].int) 步",
+                    "Move \(state["turn"].int) / \(state["max_turns"].int)"))
+              .font(.system(size: 12, weight: .medium).monospacedDigit())
+              .foregroundStyle(Color(rgb: 0xc4d5f2))
+              .contentTransition(.numericText())
+          }
+        }
+        .frame(minHeight: 42)
+      }
+      ArmyHistory(
+        state: state, seats: seats, seat: seat, faces: faces, short: short,
+        canChat: room["canChat"].flag, markGame: room["markGame"].text,
+        composing: $composing, onChat: onChat, piece: $referencedPiece)
+    }
+  }
+}
+
+private struct ArmySeatPick: Identifiable {
+  let id: String
 }

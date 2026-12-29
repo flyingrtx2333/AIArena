@@ -32,17 +32,23 @@ struct SplashPractice: View {
   let s: Spectator
   @State private var game = SplashEngine(seed: Int.random(in: 1...999999))
   @State private var auto = false
+  @State private var snapshot = Field()
   let actor: String
   let choosing: Bool
   let choose: () -> Void
   @Environment(\.scenePhase) var phase
+  @Environment(\.dismiss) private var dismiss
   var cast: [String] {
     var a = s.accentName
     if let i = a.firstIndex(of: actor) { a.swapAt(i, 0) } else { a[0] = actor }
     return a
   }
   func step(_ action: String) {
-    game.step(action)
+    let before = snapshot.exists ? snapshot : game.field
+    let events = game.step(action)
+    snapshot = game.field
+    let frame = Field(["turn": game.turn, "events": events, "result": game.result])
+    s.round.load(.bubble, previous: before, frame: frame, film: false, animate: true)
     if !game.result.isEmpty { auto = false }
   }
   var body: some View {
@@ -50,22 +56,34 @@ struct SplashPractice: View {
       let scale = min(1, max(0.72, g.size.height / 670))
       ScrollView {
         VStack(spacing: 4) {
-          HStack {
+          HStack(spacing: 4) {
+            StageButton("chevron.left", tr("返回大厅", "Close")) { dismiss() }
+              .accessibilityIdentifier("stage-close")
             GameIcon(game: .bubble)
-            Text(Game.bubble.title).bold()
-            Spacer()
+            Text(Game.bubble.title).bold().lineLimit(1).minimumScaleFactor(0.65)
+            Spacer(minLength: 0)
+            ShareLink(item: s.game.url(practice: true)) {
+              Image(systemName: "square.and.arrow.up").frame(width: 34, height: 40)
+            }.accessibilityIdentifier("stage-share")
+            StageButton(s.library.sound ? "speaker.wave.2" : "speaker.slash", tr("音效", "Sound")) {
+              s.mute()
+            }
             StageButton("theatermasks.fill", tr("选择角色", "Choose character"), choose)
               .accessibilityIdentifier("splash-actor")
             Button(gameText("重新开局")) {
               auto = false
               game = SplashEngine(seed: Int.random(in: 1...999999))
+              snapshot = game.field
+              s.round.load(.bubble, previous: Field(), frame: snapshot, film: false, animate: false)
+              s.audio.pause()
             }
             .font(.caption.bold()).padding(9).foregroundStyle(.black).background(
               Color.sand, in: RoundedRectangle(cornerRadius: 9))
-          }.padding(.horizontal, 12)
+          }.padding(.horizontal, 8).frame(height: 44)
           SplashArena(
-            state: game.field, actors: cast, blasts: Set(game.bursts.values.flatMap { $0 }),
-            practice: true
+            state: snapshot.exists ? snapshot : game.field, actors: cast, blasts: [],
+            practice: true, before: s.round.before, events: s.round.events,
+            progress: s.progress, directed: s.directed
           )
           .frame(height: min(g.size.width * 0.87 + 115, g.size.height * 0.64))
           HStack(spacing: 40 * scale) {
@@ -109,6 +127,7 @@ struct SplashPractice: View {
     }.background(Color(rgb: 0x082133).ignoresSafeArea(edges: .bottom))
       .buttonStyle(.plain)
       .onChange(of: phase) { _, v in if v != .active { auto = false } }
+      .task(id: game.turn) { try? await s.finishPracticeRound() }
       .task(id: auto && !choosing) {
         while auto && !choosing && !Task.isCancelled {
           do { try await Task.sleep(for: .seconds(1 / s.speed)) } catch { return }
@@ -241,12 +260,12 @@ struct SplashArena: View {
               Text(rock ? "★" : "╳").font(.system(size: k * 0.65, weight: .black)).foregroundColor(
                 .white.opacity(0.56)), at: CGPoint(x: x(i), y: y(i)))
           }
-          if (practice || (events.isEmpty && progress >= 1)) && blasts.contains(i) {
+          if events.isEmpty && progress >= 1 && blasts.contains(i) {
             ctx.fill(Path(ellipseIn: rect), with: .color(.white.opacity(0.9)))
           }
           if let icon = [
             "reach": "flame.fill", "shield": "shield.fill", "capacity": "plus.circle.fill",
-          ][state["items"][String(i)].text] {
+          ][(progress < 0.54 && before.exists ? before : state)["items"][String(i)].text] {
             ctx.draw(Image(systemName: icon), in: rect.insetBy(dx: 4, dy: 4))
           }
         }
@@ -276,7 +295,6 @@ struct SplashArena: View {
           )
           .opacity(p["alive"].flag ? 1 : 1 - ramp(progress, 0.68, 0.88))
           .position(x: pt.x, y: pt.y - k * 0.16 - (src == pos ? 0 : k * 0.26 * sin(u * .pi)))
-          .animation(practice ? .easeInOut(duration: 0.22) : nil, value: pos)
         }
       }
       Canvas { ctx, size in

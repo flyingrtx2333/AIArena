@@ -11,25 +11,29 @@ struct BayView: View {
   private static let points = Field.load("scenery")["harbor"].rows.map {
     CGPoint(x: $0[0].double, y: $0[1].double)
   }
-  var board: [Field] { s.state["board"].rows }
-  var players: Field { s.state["players"] }
+  private var displayed: Field {
+    s.progress < 0.68 && s.round.before.exists ? s.round.before : s.state
+  }
+  var board: [Field] { displayed["board"].rows }
+  var players: Field { displayed["players"] }
   var die: Int { s.choices["A"]["die"].int }
   var body: some View {
     GeometryReader { g in
       ScrollView {
         VStack(alignment: .leading, spacing: 10) {
-          island(g.size.width)
+          island(min(g.size.width, g.size.height * (s.practice ? 0.72 : 0.95)))
+            .frame(maxWidth: .infinity)
           HStack {
             Text(
               tr(
-                "第 \(s.state["round"].int) / \(s.state["rounds"].int) 轮",
-                "Round \(s.state["round"].int) / \(s.state["rounds"].int)")
+                "第 \(displayed["round"].int) / \(s.state["rounds"].int) 轮",
+                "Round \(displayed["round"].int) / \(s.state["rounds"].int)")
             ).bold()
             Divider().frame(height: 24)
             Text(gameText(s.state["board"][players["A"]["pos"].int]["name"].text)).fontWeight(
               .semibold)
             Spacer()
-            if !s.state["result"].text.isEmpty {
+            if !displayed["result"].text.isEmpty {
               Text(s.state["result"].text).bold()
             } else if s.busy {
               ProgressView().tint(.oceanInk)
@@ -115,7 +119,7 @@ struct BayView: View {
             }
           }.padding(.horizontal, 10)
           Label(gameText("航线"), systemImage: "map").bold().padding(.horizontal, 12)
-          ForEach(Array(s.state["log"].rows.enumerated()), id: \.offset) { _, e in
+          ForEach(Array(displayed["log"].rows.enumerated()), id: \.offset) { _, e in
             Text(
               "\(s.name(e["seat"].text))   \(e["steps"].int) \(tr("步","steps"))   \(gameText(s.state["board"][e["pos"].int]["name"].text))   \(gameText(e["action"].text))  \(e["delta"].int)"
             )
@@ -164,9 +168,7 @@ struct BayView: View {
       }
       ForEach(board.indices, id: \.self) { i in
         let lot = board[i]
-        let owner =
-          move.t < 0.68 && s.round.before.exists
-          ? s.round.before["board"][i]["owner"].text : lot["owner"].text
+        let owner = lot["owner"].text
         let tone: Color = owner.isEmpty ? .clear : Color.seat(owner).opacity(0.55)
         let dim = k * (i < 9 ? 0.85 : i < 28 ? 0.93 : 0.81)
         Button {
@@ -204,7 +206,6 @@ struct BayView: View {
         )
         .frame(width: k * 0.72, height: v * 1.12).shadow(color: .white, radius: 3)
         .position(x: pt.x + (overlap ? CGFloat(i) * k * 0.52 : 0), y: pt.y - v * 0.77)
-        .animation(s.practice ? .easeInOut(duration: 0.38) : nil, value: p["pos"].int)
         .allowsHitTesting(false)
       }
     }.frame(width: w, height: h)

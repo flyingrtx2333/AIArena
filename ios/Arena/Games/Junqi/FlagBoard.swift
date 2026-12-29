@@ -273,6 +273,8 @@ struct FlagPieces: View {
   let force: Bool
   let traced: FlagRoute?
   let traceSeat: String
+  var orientation = FlagOrientation()
+  var notes = Field()
   @Environment(\.accessibilityReduceMotion) private var reduce
   var body: some View {
     let flipping = stage.phase == .march && !reduce && !isPlan
@@ -283,16 +285,16 @@ struct FlagPieces: View {
     Canvas { c, size in
       FlagArt.transform(&c, size.width)
       if let route, selection == nil, marks.isEmpty {
-        let path = Path { $0.addLines(route.points.map { .init(x: $0.x * 100, y: $0.y * 100) }) }
+        let path = Path { $0.addLines(route.points.map { orientation.project(CGPoint(x: $0.x * 100, y: $0.y * 100)) }) }
         let col = Color(rgb: ArmyPaint(seat).ink)
         c.stroke(path, with: .color(.white.opacity(0.9)), lineWidth: 22)
         c.stroke(
           path, with: .color(col),
           style: StrokeStyle(lineWidth: 14, lineCap: .round, lineJoin: .round))
-        c.fill(FlagArt.circle(FlagArt.point(route.start), 19), with: .color(col))
+        c.fill(FlagArt.circle(orientation.point(route.start), 19), with: .color(col))
       }
       for i in board.indices {
-        let p = FlagArt.point(i)
+        let p = orientation.point(i)
         let unit = board[i]
         let camp = FlagMap.camps.contains(i)
         if !unit.isEmpty && (landed || i != route?.start || reduce) {
@@ -311,6 +313,18 @@ struct FlagPieces: View {
             !isPlan ? .standard : !marks.contains(i) ? .muted : force ? .force : .mines
           let chip = FlagArt.chip(unit, camp: camp, base: FlagMap.bases.contains(i), finish: finish)
           local.draw(chip, at: .zero)
+          if unit.hasSuffix("?"), notes.exists {
+            let ranks = notes[String(i)]["ranks"].strings
+            if !ranks.isEmpty {
+              let mark = FlagNote.symbol(ranks)
+              let badge = FlagArt.box(.zero, 92, 58, 10)
+              local.fill(badge, with: .color(Color(rgb: 0x12233f)))
+              local.stroke(badge, with: .color(.sand), lineWidth: 4)
+              let caption = Text(mark).font(.system(size: min(43, 86 / CGFloat(max(1, mark.count))), weight: .black))
+                .foregroundColor(.sand)
+              local.draw(caption, at: .zero)
+            }
+          }
         }
         if selection == i {
           let border = FlagArt.box(CGPoint(x: p.x, y: p.y - 6), 107, 99, 16)

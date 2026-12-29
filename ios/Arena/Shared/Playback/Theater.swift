@@ -57,11 +57,9 @@ struct Theater: View {
   }
   var body: some View {
     VStack(spacing: 0) {
-      if !wideFlags && !([Game.tetris, .mafia].contains(s.game) && s.ready && route.movie == nil) {
-        HStack(spacing: 4) {
-          Button {
-            dismiss()
-          } label: {
+      if route.movie != nil || (!s.ready && !(s.practice && s.game == .bubble)) {
+        HStack {
+          Button { dismiss() } label: {
             HStack(spacing: 6) {
               Image(systemName: "chevron.down")
               if let film = route.movie {
@@ -71,30 +69,8 @@ struct Theater: View {
               }
             }.padding(.leading, 12).frame(height: 44)
           }.accessibilityIdentifier("stage-close").accessibilityLabel(tr("返回大厅", "Close"))
-          if let m = s.match {
-            Text("#\(m.id)").mono().foregroundStyle(Color.dim)
-            if s.live { Text("LIVE").mono().foregroundStyle(.green) }
-            Spacer()
-            StageButton(
-              library.bookmarks.contains(m.key) ? "bookmark.fill" : "bookmark", tr("收藏", "Bookmark")
-            ) { library.toggle(m) }
-            .accessibilityIdentifier("stage-bookmark")
-          } else {
-            Spacer()
-          }
-          if route.demo && !s.practice {
-            Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand)
-          }
-          if route.movie == nil {
-            ShareLink(
-              item: s.game.url(
-                number: s.match?.id, turn: s.canonicalPosition, practice: s.practice,
-                demo: route.demo)
-            ) {
-              Image(systemName: "square.and.arrow.up").frame(width: 42, height: 42)
-            }
-          }
-        }.font(.system(size: 16, weight: .medium)).foregroundStyle(.white).background(.black)
+          Spacer()
+        }.foregroundStyle(.white).background(.black)
       }
       if let film = route.movie {
         HighlightPlayer(film: film)
@@ -197,8 +173,8 @@ struct Theater: View {
     case nil:
       let restart: (() -> Void)? = s.practice ? { s.restart() } : nil
       RecoveryDialog(
-        title: tr("对局加载失败", "Unable to load match"),
-        close: { if s.ready { s.error = false } else { dismiss() } },
+        title: s.failure ?? tr("对局加载失败", "Unable to load match"),
+        close: { if s.ready { s.failure = nil } else { dismiss() } },
         retry: { s.begin() }, restart: restart)
     }
   }
@@ -206,37 +182,31 @@ struct Theater: View {
   @ViewBuilder var stage: some View {
     let tint: Color = s.game == .bubble ? .lagoon : s.game == .tetris ? .white : .sand
     VStack(spacing: 0) {
-      HStack(spacing: 2) {
-        if s.game == .tetris || s.game == .mafia {
-          StageButton("chevron.left", tr("返回大厅", "Close")) { dismiss() }.accessibilityIdentifier(
-            "stage-close")
-        }
-        if wideFlags {
-          StageButton("chevron.down", tr("返回大厅", "Close")) { dismiss() }.accessibilityIdentifier(
-            "stage-close")
-          if let m = s.match {
-            Text("#\(m.id)").mono().foregroundStyle(Color.dim)
-            StageButton(
-              library.bookmarks.contains(m.key) ? "bookmark.fill" : "bookmark", tr("收藏", "Bookmark")
-            ) { library.toggle(m) }.accessibilityIdentifier("stage-bookmark")
+      if s.game != .junqi {
+        HStack(spacing: 2) {
+          StageButton("chevron.left", tr("返回大厅", "Close")) { dismiss() }
+            .accessibilityIdentifier("stage-close")
+          if s.game == .tycoon {
+            Artwork(name: "riviera").frame(maxWidth: 110, maxHeight: 38)
+          } else {
+            if s.game == .tetris { GameIcon(game: s.game) }
+            Text(s.game == .mafia ? tr("狼人杀", "Werewolf") : s.game.title)
+              .font(.headline).lineLimit(1).minimumScaleFactor(0.68)
           }
-        }
-        if s.game == .tycoon {
-          Artwork(name: "riviera").frame(maxWidth: 110, maxHeight: 38)
-        } else {
-          if [.tetris, .starorbit, .bubble].contains(s.game) { GameIcon(game: s.game) }
-          Text(s.game == .mafia ? tr("狼人杀", "Werewolf") : s.game.title).font(.headline).lineLimit(1)
-            .minimumScaleFactor(0.68)
-        }
-        Spacer()
-        if !s.practice && s.game.practice {
-          StageButton("gamecontroller", tr("亲自上场", "Play")) {
-            library.launch(s.game, practice: true)
+          if let m = s.match, s.game != .mafia && s.game != .tetris {
+            Text("#\(m.id)").mono(11)
+              .foregroundStyle(s.game == .tycoon ? Color.oceanInk : Color.dim).lineLimit(1)
           }
-        }
-        if s.game == .tetris || s.game == .mafia {
+          Spacer(minLength: 0)
           if s.live { Text("LIVE").mono(11).foregroundStyle(.green) }
-          if route.demo { Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand) }
+          if route.demo && !s.practice {
+            Text(tr("演示", "Demo")).font(.caption.bold()).foregroundStyle(Color.sand)
+          }
+          if !s.practice && s.game.practice {
+            StageButton("gamecontroller", tr("亲自上场", "Play")) {
+              library.launch(s.game, practice: true)
+            }
+          }
           if let m = s.match {
             StageButton(
               library.bookmarks.contains(m.key) ? "bookmark.fill" : "bookmark", tr("收藏", "Bookmark")
@@ -249,16 +219,14 @@ struct Theater: View {
           ) {
             Image(systemName: "square.and.arrow.up").frame(width: 34, height: 40)
           }.accessibilityIdentifier("stage-share").accessibilityLabel(tr("分享当前回合", "Share round"))
-        }
-        if !s.practice && s.game != .mafia {
-          StageButton(
-            track ? "video.fill" : "video.slash",
-            track ? tr("切换全景", "Wide view") : tr("开启自动运镜", "Auto camera")
-          ) { track.toggle() }
-          .foregroundStyle(track ? (s.game == .tycoon ? Color.oceanInk : Color.sand) : .dim)
-          .accessibilityIdentifier("stage-camera")
-        }
-        if !s.practice || s.game == .junqi {
+          if s.game != .mafia {
+            StageButton(
+              track ? "video.fill" : "video.slash",
+              track ? tr("切换全景", "Wide view") : tr("开启自动运镜", "Auto camera")
+            ) { track.toggle() }
+            .foregroundStyle(track ? (s.game == .tycoon ? Color.oceanInk : Color.sand) : .dim)
+            .accessibilityIdentifier("stage-camera")
+          }
           let failed = s.game == .mafia ? s.councilAudio.unavailable : s.audio.unavailable
           StageButton(
             failed
@@ -279,47 +247,66 @@ struct Theater: View {
             failed
               ? tr("声音不可用，轻点重试", "Audio unavailable, tap to retry")
               : library.sound ? tr("开", "On") : tr("关", "Off"))
-        }
-        if s.game == .mafia {
-          StageButton("slider.horizontal.3", tr("混音", "Audio mix")) { mixing = true }
-            .accessibilityIdentifier("council-mix")
-            .sheet(isPresented: $mixing) {
-              CouncilMixer(audio: s.councilAudio, sound: library.sound, toggle: s.mute)
-                .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
+          if s.game == .mafia {
+            StageButton("slider.horizontal.3", tr("混音", "Audio mix")) { mixing = true }
+              .accessibilityIdentifier("council-mix")
+              .sheet(isPresented: $mixing) {
+                CouncilMixer(audio: s.councilAudio, sound: library.sound, toggle: s.mute)
+                  .presentationDetents([.height(270)]).presentationDragIndicator(.visible)
+              }
+            StageButton(
+              automaticCamera ? "video.fill" : "video.slash",
+              automaticCamera ? gameText("切换全景") : gameText("开启自动运镜")
+            ) { automaticCamera.toggle() }
+            .foregroundStyle(automaticCamera ? Color.sand : Color.dim).accessibilityIdentifier(
+              "council-camera")
+            StageButton(s.reveal ? "eye" : "eye.slash", tr("切换视角", "Change perspective")) {
+              s.flipPerspective()
             }
-          StageButton(
-            automaticCamera ? "video.fill" : "video.slash",
-            automaticCamera ? gameText("切换全景") : gameText("开启自动运镜")
-          ) { automaticCamera.toggle() }
-          .foregroundStyle(automaticCamera ? Color.sand : Color.dim).accessibilityIdentifier(
-            "council-camera")
-          StageButton(s.reveal ? "eye" : "eye.slash", tr("切换视角", "Change perspective")) {
-            s.flipPerspective()
+            .foregroundStyle(tint).accessibilityIdentifier("council-reveal")
           }
-          .foregroundStyle(tint).accessibilityIdentifier("council-reveal")
-        }
-        if s.game == .tiandao && s.match == nil || s.practice {
-          StageButton("arrow.triangle.2.circlepath", tr("换一局", "New game")) { s.restart() }
-            .disabled(s.busy)
-        }
-        if !s.practice {
-          StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) {
-            show(.history)
-          }.accessibilityIdentifier("stage-history")
-          if s.game != .tetris && s.game != .mafia {
-            Button(tr("退出回放", "Exit")) { dismiss() }.font(.caption.bold()).fixedSize()
-              .foregroundStyle(.black)
-              .padding(8)
-              .background(tint.gradient, in: RoundedRectangle(cornerRadius: 8))
+          if s.game == .tiandao && s.match == nil || s.practice {
+            StageButton("arrow.triangle.2.circlepath", tr("换一局", "New game")) { s.restart() }
+              .disabled(s.busy)
           }
-        }
-      }.frame(height: 44).padding(.horizontal, 10)
-        .foregroundStyle(s.game == .tycoon ? Color.oceanInk : .white)
-        .background(s.game == .tycoon ? Color(rgb: 0xfff9ef) : .clear)
-      Divider()
+          if !s.practice {
+            StageButton("clock.arrow.circlepath", tr("历史对局", "Match history")) {
+              show(.history)
+            }.accessibilityIdentifier("stage-history")
+          }
+        }.frame(height: 44).padding(.horizontal, 8)
+          .foregroundStyle(s.game == .tycoon ? Color.oceanInk : .white)
+          .background(s.game == .tycoon ? Color(rgb: 0xfff9ef) : .clear, ignoresSafeAreaEdges: [])
+        Divider()
+      }
       switch s.game {
       case .mafia: CouncilView(s: s, automaticCamera: automaticCamera) { show(.member($0)) }
-      case .junqi: FlagsView(s: s, perspective: { show(.army) }, speed: speedButton)
+      case .junqi:
+        FlagsView(
+          s: s,
+          perspective: { show(.army) },
+          speed: speedButton,
+          onClose: { dismiss() },
+          onHistory: { show(.history) },
+          onBookmark: s.match.map { m in { library.toggle(m) } },
+          bookmarked: s.match.map { library.bookmarks.contains($0.key) } ?? false,
+          soundEnabled: library.sound,
+          soundFailed: s.audio.unavailable,
+          onToggleSound: {
+            if s.audio.unavailable {
+              s.audio.stop()
+            } else {
+              s.mute()
+            }
+          },
+          cameraOn: track,
+          onToggleCamera: s.practice ? nil : { track.toggle() },
+          onPractice: s.practice ? nil : { library.launch(.junqi, practice: true) },
+          matchNumber: s.match?.id,
+          isDemo: route.demo,
+          shareURL: s.game.url(
+            number: s.match?.id, turn: s.canonicalPosition, practice: s.practice, demo: route.demo)
+        )
       case .starorbit: GalaxyView(s: s)
       case .bubble: SplashReplay(s: s)
       case .tiandao: AscensionView(s: s)

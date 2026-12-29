@@ -11,7 +11,7 @@ struct GeneralDuel: View {
       event["target"].text.isEmpty ? s.round.before["attack"]["seat"].text : event["target"].text
     let restorative = ["桃", "闪"].contains(card)
     let tint = restorative ? Color.lagoon : .orange
-    if !s.practice && !seat.isEmpty && !card.isEmpty {
+    if !seat.isEmpty && !card.isEmpty {
       GeometryReader { g in
         let width = g.size.width
         let h = g.size.height
@@ -22,6 +22,7 @@ struct GeneralDuel: View {
         ZStack {
           Image(uiImage: UIImage(named: "river.webp") ?? UIImage()).resizable().scaledToFill()
             .frame(width: width, height: h).opacity(0.45).clipped()
+            .background(Color(rgb: 0x101720))
           general(seat, height: h, active: true)
             .scaleEffect(s.directed ? 1 + 0.19 * sin(hit * .pi) : 1)
             .position(a.shifted(s.directed ? 26 * sin(hit * .pi) : 0, 0))

@@ -1,0 +1,114 @@
+#if DEBUG && targetEnvironment(simulator)
+  import SwiftUI
+
+  // Offline UI tests. No player session, network writes or AI calls.
+  struct RoomPreview: View {
+    @State private var turn = 2
+    @State private var guesses: [String] = []
+    @State private var messages: [[String: Any]] = (1...40).map { i in
+      [
+        "id": "t\(i)", "turn": i / 20, "seat": i % 2 == 0 ? "B" : "C",
+        "quip": i % 2 == 0 ? "下一步怎么走？" : "守住中路，等我过来。",
+      ]
+    }
+    private static let frames = Field.load("junqi-2")["frames"].rows
+    var body: some View {
+      let frame = Self.frames[turn]["state"]
+      let state: [String: Any] = [
+        "turn": turn, "max_turns": 200, "phase": "play", "active": frame["active"].text,
+        "board": frame["board"].strings.map { FlagVision.piece($0, frame["players"], "A") },
+        "markHints": [String: Any](),
+        "marks": guesses.isEmpty ? [:] : ["90": ["ranks": guesses]],
+        "players": ["A", "B", "C", "D"].reduce(into: [String: Any]()) { players, key in
+          players[key] = ["alive": true, "count": frame["players"][key]["count"].int]
+        },
+        "log": frame["log"].rows.map { row -> [String: Any] in
+          [
+            "turn": row["turn"].int, "seat": row["seat"].text, "path": row["path"].numbers,
+            "enemy": row["enemy"].text, "outcome": row["outcome"].text,
+          ]
+        }, "chat": messages,
+      ]
+      var sample: [String: Any] = [
+        "phase": "playing", "me": "A", "state": state, "owner": true, "canChat": true,
+        "stamp": "\(turn)-\(messages.count)-\(guesses)", "markGame": "test", "surrender": "team",
+        "seats": [
+          "A": ["human": true, "avatar": "kimi", "name": "南风"],
+          "B": ["model": "deepseek", "name": "DeepSeek"],
+          "C": ["model": "glm", "name": "智谱"],
+          "D": ["model": "gemini", "name": "Gemini"],
+        ],
+      ]
+      if turn == 2 {
+        sample["prompt"] = [
+          "ticket": "first", "legal": ["4": ["90": true]], "choices": ["4-90": "走棋"],
+        ]
+      }
+      return NavigationStack {
+        ArmyRoom(
+          room: Field(sample), busy: false, error: "", disconnected: false,
+          onAction: { action, body in
+            if action == "mark", body["piece"] as? String == "D90", body["markGame"] as? String == "test" {
+              guesses = body["ranks"] as? [String] ?? []
+            }
+          }, onAct: { _, _ in turn = 3; guesses = [] }, onLeaveView: {},
+          onCloseRoom: {}, onRefresh: {},
+          onChat: { payload in
+            var row: [String: Any] = [
+              "id": "t\(messages.count + 1)", "turn": turn, "seat": "A",
+              "to": payload["to"] as? String ?? "", "quip": payload["text"] as? String ?? "",
+              "expression": payload["expression"] as? String ?? "",
+            ]
+            if payload["piece"] as? String == "D90" && payload["ranks"] == nil {
+              row["square"] = 90
+            }
+            messages.append(row)
+          }
+        )
+        .toolbar(.hidden, for: .navigationBar)
+      }
+      .preferredColorScheme(.dark)
+    }
+  }
+
+  // Simulate public stage changes without ever creating a private role for another seat.
+  struct CouncilPreview: View {
+    @State private var step = 0
+    var body: some View {
+      let keys = ["A", "B", "C", "D", "E", "F"]
+      var players: [String: Any] = Dictionary(
+        uniqueKeysWithValues: keys.map { ($0, ["alive": true]) })
+      players["A"] = ["alive": true, "role": "villager", "role_name": "村民"]
+      let seats = Dictionary(uniqueKeysWithValues: keys.map { ($0, ["name": $0]) })
+      let state: [String: Any] = [
+        "phase": step == 0 ? "night" : step == 1 ? "signup" : "day_speech",
+        "day": 1, "players": players, "speech_limit": 300,
+      ]
+      var sample: [String: Any] = [
+        "phase": "playing", "seats": seats, "me": "A", "state": state,
+        "nightStage": step == 0 ? "wolf" : "",
+      ]
+      if step > 0 {
+        sample["prompt"] = [
+          "ticket": String(step), "title": step == 1 ? "竞选警长" : "轮到你发言",
+          "limit": step == 1 ? 0 : 300, "text": step == 1 ? "" : "公开发言",
+          "choices": ["done": step == 1 ? "不上警" : "说完了"],
+        ]
+      }
+      return NavigationStack {
+        CouncilRoom(
+          room: Field(sample), busy: false, error: "", disconnected: false,
+          onAction: { _, _ in }, onAct: { _, _ in step += 1 }, onLeaveView: {},
+          onCloseRoom: {}, onRefresh: {}, soundOn: false, toggleSound: {}
+        )
+        .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .topTrailing) {
+          if step == 0 {
+            Button("天亮") { step = 1 }.buttonStyle(.borderedProminent)
+              .accessibilityIdentifier("fixture-dawn")
+          }
+        }
+      }.preferredColorScheme(.dark)
+    }
+  }
+#endif

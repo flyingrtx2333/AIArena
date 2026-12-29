@@ -3,6 +3,20 @@ import XCTest
 @testable import AIArena
 
 @MainActor final class FlagTests: XCTestCase {
+  func testPrivateNoteFollowsOnlyItsHiddenPiece() throws {
+    let first = Field(["board": ["B?", "A排长", "B?"], "markHints": [:],
+                       "marks": ["0": ["ranks": ["地雷", "炸弹"]]]])
+    let note = try XCTUnwrap(FlagNote(first, at: 0))
+    XCTAssertEqual(note.id, "B0")
+    XCTAssertEqual(note.ranks, ["地雷", "炸弹"])
+    XCTAssertNil(FlagNote(first, at: 1))
+    let moved = Field(["board": ["B?", "B?", ""], "markHints": ["0": ["origin": 2], "1": ["origin": 0]]])
+    XCTAssertEqual(note.cell(in: moved), 1)
+    let revealed = Field(["board": ["B?", "B旗"], "markHints": ["0": ["origin": 2]]])
+    XCTAssertNil(note.cell(in: revealed))
+    XCTAssertNil(FlagNote(Field(["board": ["B?"]]), at: 0))
+  }
+
   func testBundledMatchAcrossAllViewsAndRates() throws {
     let match = try XCTUnwrap(Hub.initial.recent.first { $0.game == "junqi" && $0.id == 2 })
     let frames = FlagSample.frames(match)
@@ -158,5 +172,37 @@ import XCTest
     XCTAssertEqual(plan?.marks, [20, 21, 25, 26])
     board[20] = "A?"
     XCTAssertNil(FlagPlan(board, seat: "A", force: false))
+  }
+
+  func testPlayerIsAtBottomAndTrackMatchesEveryStation() {
+    for (index, seat) in ["A", "B", "C", "D"].enumerated() {
+      let orientation = FlagOrientation(seat)
+      XCTAssertEqual(orientation.side(seat), "A")
+      for i in 0..<30 {
+        XCTAssertEqual(orientation.point(index * 30 + i), FlagArt.point(i))
+      }
+      let rotated = FlagMap.points.map(orientation.project)
+      XCTAssertEqual(rotated.count, 129)
+      XCTAssertTrue(FlagMap.points.allSatisfy(rotated.contains))
+    }
+  }
+
+  func testRoomPollAndReconnect() throws {
+    let frames = Field.load("junqi-2")["frames"].rows
+    let stage = FlagDirector()
+    stage.receive(frames[7]["state"], seat: "A", animate: true)
+    XCTAssertTrue(stage.complete)
+    stage.receive(frames[8]["state"], seat: "A", animate: true)
+    let move = try XCTUnwrap(stage.move)
+    XCTAssertEqual(move.impact, .clash)
+    XCTAssertEqual(stage.state["turn"].int, 7)
+    XCTAssertEqual(stage.advance(move.hit - 0.01), ["slide"])
+    stage.receive(frames[8]["state"], seat: "A", animate: true)
+    XCTAssertEqual(stage.advance(0.02), ["clash"])
+    XCTAssertEqual(stage.state["turn"].int, 8)
+    stage.receive(frames[12]["state"], seat: "A", animate: true)
+    XCTAssertTrue(stage.complete)
+    XCTAssertNil(stage.move)
+    XCTAssertTrue(stage.advance(1).isEmpty)
   }
 }

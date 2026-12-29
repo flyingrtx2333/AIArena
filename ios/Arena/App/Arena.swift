@@ -5,30 +5,43 @@ import SwiftUI
   @Environment(\.scenePhase) private var phase
   var body: some Scene {
     WindowGroup {
-      Lobby(library: library)
-        .preferredColorScheme(.dark)
-        .tint(.ice)
-        .task(id: phase) {
-          guard phase == .active else { return }
-          while !Task.isCancelled {
-            if library.route == nil && library.stage == nil { await library.refresh() }
-            try? await Task.sleep(for: .seconds(30))
-          }
+      #if DEBUG && targetEnvironment(simulator)
+        if CommandLine.arguments.contains("-offlineArmyRoom") {
+          RoomPreview()
+        } else if CommandLine.arguments.contains("-offlineCouncilRoom") {
+          CouncilPreview()
+        } else {
+          lobby
         }
-        .task(id: phase) {
-          if phase == .background { await library.sync() }
-          guard phase == .active else { return }
-          while !Task.isCancelled {
-            do { try await library.account.refresh(library) } catch {
-              if !Task.isCancelled { library.account.status = error.localizedDescription }
-            }
-            try? await Task.sleep(for: .seconds(30))
-          }
-        }
-        .onOpenURL { url in Task { await library.handle(url) } }
-        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-          if let url = activity.webpageURL { Task { await library.handle(url) } }
-        }
+      #else
+        lobby
+      #endif
     }
+  }
+  private var lobby: some View {
+    Lobby(library: library)
+      .preferredColorScheme(.dark)
+      .tint(.ice)
+      .task(id: phase) {
+        guard phase == .active else { return }
+        while !Task.isCancelled {
+          if library.route == nil && library.stage == nil { await library.refresh() }
+          try? await Task.sleep(for: .seconds(30))
+        }
+      }
+      .task(id: phase) {
+        if phase == .background { await library.sync() }
+        guard phase == .active else { return }
+        while !Task.isCancelled {
+          do { try await library.account.refresh(library) } catch {
+            if !Task.isCancelled { library.account.status = error.localizedDescription }
+          }
+          try? await Task.sleep(for: .seconds(30))
+        }
+      }
+      .onOpenURL { url in Task { await library.handle(url) } }
+      .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+        if let url = activity.webpageURL { Task { await library.handle(url) } }
+      }
   }
 }

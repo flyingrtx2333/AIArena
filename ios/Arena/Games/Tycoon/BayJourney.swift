@@ -40,7 +40,7 @@ struct BaySettlement: View {
   var body: some View {
     let e = journey.event
     let t = journey.t
-    if !s.practice && e.exists && t < 1 {
+    if e.exists && t < 1 {
       if t < 0.31 {
         let n = t < 0.16 ? 1 + Int(t * 54) % 6 : min(6, max(1, e["die"].int))
         VStack(spacing: 4) {

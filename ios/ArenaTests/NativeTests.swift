@@ -3,6 +3,14 @@ import XCTest
 @testable import AIArena
 
 final class NativeTests: XCTestCase {
+  func testMatchFailureTitles() {
+    XCTAssertEqual(MatchService.failureTitle(URLError(.timedOut)), tr("连接超时", "Connection timed out"))
+    XCTAssertEqual(MatchService.failureTitle(URLError(.notConnectedToInternet)), tr("网络未连接", "You’re offline"))
+    XCTAssertEqual(MatchService.failureTitle(MatchService.ResponseError(status: 503)),
+                   tr("服务暂不可用", "Service unavailable"))
+    XCTAssertTrue(MatchService.failureTitle(MatchService.ResponseError(status: 409)).contains("409"))
+  }
+
   func testSplashParity() {
     var st = SplashEngine(seed: 274201)
     let actions =
@@ -40,5 +48,35 @@ final class NativeTests: XCTestCase {
       XCTAssertNotNil(Chibi.image(sheet, 0), sheet)
     }
     XCTAssertEqual(Hub.initial.films.first?.chapters?.count, 4)
+  }
+
+  func testBubblePracticeEmitsEventsFromResolvedMoves() {
+    var game = SplashEngine(seed: 274201)
+    var types = Set<String>()
+    for _ in 0..<80 {
+      let action = game.bot("A")
+      let rows = game.step(action).map { Field($0) }
+      let bursts = rows.filter { $0["type"].text == "burst" }
+      XCTAssertEqual(bursts.count, game.bursts.count)
+      for row in bursts {
+        XCTAssertEqual(row["cells"].numbers, game.bursts[row["pos"].int])
+      }
+      types.formUnion(rows.map { $0["type"].text })
+    }
+    XCTAssertTrue(types.isSuperset(of: ["plant", "burst", "break", "pickup", "ko", "tide"]), "\(types)")
+  }
+
+  @MainActor func testPracticeRoundPayloads() {
+    let clock = RoundPlayback()
+    let log = [["card": "杀", "seat": "A", "target": "B"]]
+    clock.load(.sanguo, previous: Field(), frame: Field(["turn": 1, "log": log]),
+               film: false, animate: true)
+    XCTAssertEqual(clock.events.first?["target"].text, "B")
+    XCTAssertEqual(clock.advance(3).map(\.clip), ["paper", "clash"])
+    clock.load(.tycoon, previous: Field(),
+               frame: Field(["state": ["turn": 1], "events": [["steps": 3, "fee": 5]]]),
+               film: false, animate: true)
+    XCTAssertEqual(clock.advance(4).map(\.clip), ["bay-roll", "bay-fee"])
+    XCTAssertTrue(clock.advance(4).isEmpty)
   }
 }

@@ -14,6 +14,34 @@ enum FlagSample {
   }
 }
 
+// Keep the server's cell numbers. Only drawing, hit tests and audio pan rotate.
+struct FlagOrientation {
+  private static let sides = ["A", "B", "C", "D"]
+  private let turns: Int
+
+  init(_ seat: String = "A") {
+    turns = Self.sides.firstIndex(of: seat) ?? 0
+  }
+
+  func side(_ seat: String) -> String {
+    guard let index = Self.sides.firstIndex(of: seat) else { return seat }
+    return Self.sides[(index + 4 - turns) % 4]
+  }
+
+  func project(_ p: CGPoint) -> CGPoint {
+    switch turns {
+    case 1: CGPoint(x: p.y, y: -p.x)
+    case 2: CGPoint(x: -p.x, y: -p.y)
+    case 3: CGPoint(x: -p.y, y: p.x)
+    default: p
+    }
+  }
+
+  func point(_ index: Int) -> CGPoint {
+    project(FlagArt.point(index))
+  }
+}
+
 // A route and its trail share the same centerline, including the four
 // quadratic bends that connect the armies' front rows.
 struct FlagRoute {
@@ -228,6 +256,30 @@ enum FlagPhase { case deploy, mines, force, march, play }
     elapsed = animate ? 0 : duration
     complete = elapsed >= duration
     landed = complete || move == nil
+  }
+
+  // A room poll may contain chat alone, a single move, or a jump after reconnect.
+  // Only adjacent, confirmed positions can produce a flight.
+  func receive(_ snapshot: Field, seat: String, animate: Bool) {
+    let prior = after
+    let sameSeat = viewer == seat && FlagMap.names[seat] != nil
+    if sameSeat && prior["turn"].exists && prior["turn"].int == snapshot["turn"].int
+      && prior["phase"].text == snapshot["phase"].text {
+      after = snapshot
+      return
+    }
+    viewer = seat
+    load(sameSeat ? prior : Field(), snapshot, animate: animate && sameSeat && snapshot["turn"].int > 0)
+  }
+
+  func play(_ cue: String, on audio: ReplayAudio, orientation: FlagOrientation = .init()) {
+    var pan: Float = 0
+    if let route = move?.route {
+      let cell = ["slide", "rail"].contains(cue) ? route.start : route.end
+      pan = Float(orientation.project(FlagMap.points[cell]).x / 14)
+    }
+    audio.play(
+      .init(0, cue, pan), volume: ["slide", "rail", "shelter"].contains(cue) ? 0.24 : 0.45)
   }
 
   func skipTour() {

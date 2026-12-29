@@ -69,8 +69,9 @@ struct SplashEngine: Encodable {
     }
     return list
   }
-  mutating func step(_ human: String) {
-    guard result.isEmpty else { return }
+  @discardableResult mutating func step(_ human: String) -> [[String: Any]] {
+    guard result.isEmpty else { return [] }
+    var events: [[String: Any]] = []
     let active = live
     var targets = [String: Int]()
     for seat in active {
@@ -83,7 +84,10 @@ struct SplashEngine: Encodable {
     turn += 1
     for seat in active {
       let p = players[seat]!
-      if p.dropped { bombs.append(Bomb(owner: seat, pos: p.pos, reach: p.reach)) }
+      if p.dropped {
+        events.append(["type": "plant", "seat": seat, "pos": p.pos])
+        bombs.append(Bomb(owner: seat, pos: p.pos, reach: p.reach))
+      }
     }
     while true {
       let stuck = active.filter { s in
@@ -99,6 +103,7 @@ struct SplashEngine: Encodable {
       p.trail = Array(p.trail.suffix(7)) + [p.pos]
       p.pos = targets[seat]!
       if let item = items.removeValue(forKey: p.pos) {
+        events.append(["type": "pickup", "seat": seat, "pos": p.pos])
         if item == "shield" {
           p.shield = true
         } else if item == "reach" {
@@ -110,16 +115,31 @@ struct SplashEngine: Encodable {
       }
       players[seat] = p
     }
+    let priorBombs = bombs
+    let previous = grid
     let hits = burst()
+    for bomb in priorBombs {
+      if let cells = bursts[bomb.pos] {
+        events.append(["type": "burst", "seat": bomb.owner, "pos": bomb.pos, "cells": cells])
+      }
+    }
+    for pos in hits.keys.sorted() where previous[pos] == "+" {
+      events.append(["type": "break", "pos": pos])
+    }
+    if depth(turn) > depth(turn - 1) {
+      events.append(["type": "tide", "depth": depth(turn)])
+    }
     flood(turn)
     for seat in active {
       let p = players[seat]!
       let water = Self.edge(p.pos) < depth(turn)
       guard water || hits[p.pos] != nil else { continue }
       if !water && p.shield {
+        events.append(["type": "guard", "seat": seat, "pos": p.pos])
         players[seat]!.shield = false
         continue
       }
+      events.append(["type": "ko", "seat": seat, "pos": p.pos, "owner": water ? "" : hits[p.pos] ?? ""])
       players[seat]!.alive = false
       if !water, let owner = hits[p.pos], owner != seat {
         players[owner]!.kills += 1
@@ -136,6 +156,7 @@ struct SplashEngine: Encodable {
         result = "平局"
       }
     }
+    return events
   }
   private mutating func flood(_ turn: Int) {
     let water = depth(turn)

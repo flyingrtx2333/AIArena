@@ -36,6 +36,11 @@ final class ArcadeTests: XCTestCase {
     capture("Profile")
     app.buttons["member-card"].tap()
     XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 8))
+    app.buttons["验证码登录 / 注册"].tap()
+    XCTAssertTrue(app.textFields["邮箱验证码"].waitForExistence(timeout: 4))
+    XCTAssertFalse(app.buttons["发送验证码"].isEnabled)
+    app.buttons["密码 / 站主登录"].tap()
+    XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 4))
   }
 
   @MainActor func testLibraryProgress() throws {
@@ -124,7 +129,9 @@ final class ArcadeTests: XCTestCase {
       app.tabBars.buttons["回放"].tap()
       app.buttons["replay-highlights"].tap()
     }
-    let trigger = app.buttons[button]
+    // Without a replay, the main lobby button itself launches practice.
+    let useMainButton = button.hasPrefix("practice-") && !app.buttons[button].exists
+    let trigger = app.buttons[useMainButton ? "featured" : button]
     if button.hasPrefix("film") {
       for _ in 0..<5 where !trigger.isHittable { app.swipeUp() }
     }
@@ -179,6 +186,20 @@ final class ArcadeTests: XCTestCase {
       capture("FlagsAfterMove")
       let review = app.buttons["flags-round"]
       XCTAssertTrue(review.waitForExistence(timeout: 12))
+      let hidden = app.buttons.matching(
+        NSPredicate(format: "identifier BEGINSWITH 'station-' AND label CONTAINS '暗子'")
+      ).firstMatch
+      XCTAssertTrue(hidden.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      hidden.tap()
+      app.buttons["flag-note-军长"].tap()
+      app.buttons["flag-note-save"].tap()
+      let marked = app.buttons.matching(NSPredicate(format: "label CONTAINS '疑似 军长'")).firstMatch
+      XCTAssertTrue(marked.waitForExistence(timeout: 12))
+      capture("PracticeMark")
+      marked.tap()
+      app.buttons["flag-note-clear"].tap()
+      XCTAssertTrue(marked.waitForNonExistence(timeout: 12))
+      XCTAssertTrue(review.wait(for: \.isHittable, toEqual: true, timeout: 6))
       let last = app.staticTexts["flags-action"].label
       review.tap()
       XCTAssertTrue(app.staticTexts["本轮回看"].waitForExistence(timeout: 5))
@@ -466,7 +487,7 @@ final class ArcadeTests: XCTestCase {
   @MainActor func testBubble() { exercise("bubble", "practice-bubble") }
   @MainActor func testIsland() { exercise("bubble") }
   @MainActor func testOrbit() { exercise("starorbit") }
-  @MainActor func testTycoon() { exercise("tycoon") }
+  @MainActor func testTycoon() { exercise("tycoon", "practice-tycoon") }
   @MainActor func testAscension() { exercise("tiandao") }
   @MainActor func testBlocks() { exercise("tetris") }
 

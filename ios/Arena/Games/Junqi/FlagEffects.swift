@@ -3,6 +3,7 @@ import SwiftUI
 // The plate and the pieces behind the moving token don't redraw each tick.
 struct FlagEffects: View {
   let stage: FlagDirector
+  var orientation = FlagOrientation()
   @Environment(\.accessibilityReduceMotion) private var reduce
   var body: some View {
     let t = stage.elapsed
@@ -27,9 +28,9 @@ struct FlagEffects: View {
       let dt = t - m.hit
       if !reduce {
         if dt < 1.24 && !m.withdrawn.isEmpty {
-          let center = FlagArt.point(m.route.end)
+          let center = orientation.point(m.route.end)
           for (i, unit) in m.withdrawn {
-            let p = FlagArt.point(i)
+            let p = orientation.point(i)
             let delay = min(0.53, hypot(p.x - center.x, p.y - center.y) / 2850)
             let progress = min(1, max(0, (dt - delay) / 0.56))
             var tile = c
@@ -44,7 +45,7 @@ struct FlagEffects: View {
         if dt < 1.16 { impact(&c, m, dt) }
         if m.takesFlag && dt < 1.28 {
           var flag = c
-          let p = FlagArt.point(m.route.end)
+          let p = orientation.point(m.route.end)
           let direction: CGFloat = p.x > 640 ? -1 : 1
           flag.opacity = min(1, min(dt * 4, (1.28 - dt) * 4))
           flag.translateBy(x: p.x + direction * 45, y: p.y + 30)
@@ -71,7 +72,7 @@ struct FlagEffects: View {
           for army in m.event["reveal"].strings {
             if let i = state["board"].strings.firstIndex(of: army + "旗") {
               let r = (dt - 0.36).truncatingRemainder(dividingBy: 0.65) / 0.65
-              let p = FlagArt.point(i)
+              let p = orientation.point(i)
               c.stroke(
                 FlagArt.circle(p, 48 + r * 77), with: .color(Color.sand.opacity(1 - r)),
                 lineWidth: 12)
@@ -82,7 +83,7 @@ struct FlagEffects: View {
       }
       if m.combat && dt < 1.26 {
         let label = m.takesFlag ? "夺旗" : m.impact.label
-        let p = FlagArt.point(m.route.end)
+        let p = orientation.point(m.route.end)
         let center = CGPoint(x: min(673, max(-673, p.x)), y: p.y < -570 ? p.y + 171 : p.y - 171)
         badge(&c, label, center, dt, m.impact)
       }
@@ -151,11 +152,11 @@ struct FlagEffects: View {
   private func flight(_ c: inout GraphicsContext, _ m: FlagMove, _ t: Double) {
     let u = max(0, (t - m.lead) / m.travel)
     let k = u * u * (3 - 2 * u)
-    let point = m.route.point(k)
+    let point = orientation.project(m.route.point(k))
     let lift = sin(.pi * t / m.hit)
     let p = CGPoint(x: point.x * 100, y: point.y * 100 - 21 * lift)
     let ink = Color(rgb: ArmyPaint(m.seat).base)
-    let dest = FlagArt.point(m.route.end)
+    let dest = orientation.point(m.route.end)
     let aim = FlagArt.circle(dest, 66 + 8 * cos(t * 14))
     c.stroke(aim, with: .color(.white), lineWidth: 12)
     c.stroke(
@@ -163,7 +164,7 @@ struct FlagEffects: View {
       style: StrokeStyle(lineWidth: 8, dash: [28, 13], dashPhase: t * 160))
     for i in (1...14).reversed() {
       let f = Double(i) / 15
-      let q = m.route.point(max(0, k - f * min(0.65, 2.6 / m.route.length)))
+      let q = orientation.project(m.route.point(max(0, k - f * min(0.65, 2.6 / m.route.length))))
       let tail = FlagArt.circle(CGPoint(x: q.x * 100, y: q.y * 100), 32 * (1 - f))
       c.fill(tail, with: .color(ink.opacity(0.67 * (1 - f))))
     }
@@ -178,7 +179,7 @@ struct FlagEffects: View {
 
   private func impact(_ c: inout GraphicsContext, _ m: FlagMove, _ t: Double) {
     let kind = m.impact
-    let p = FlagArt.point(m.route.end)
+    let p = orientation.point(m.route.end)
     let fire = kind == .blast || kind == .mine
     let safe = kind == .defuse || kind == .shelter
     let tint = Color(

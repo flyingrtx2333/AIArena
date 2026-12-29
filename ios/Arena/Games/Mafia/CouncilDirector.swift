@@ -89,6 +89,68 @@ struct CouncilBeat {
     hit = timing.1
   }
 
+  static func live(from row: Field, day defaultDay: Int, seats: [String], cutoff: Int) -> Self? {
+    let type = row["type"].text
+    let seat = row["seat"].text
+    let targetRaw = row["target"].text
+    let text = row["text"].text
+    let targets = targetRaw.split(separator: ",").map(String.init).filter { seats.contains($0) }
+    let d = max(1, row["day"].exists ? row["day"].int : defaultDay)
+    switch type {
+    case "whisper":
+      return Self(.proposal, "狼队密议", day: d, night: true, source: seat, targets: targets, text: text, cutoff: cutoff, focus: true)
+    case "wolf_chat":
+      let isProposal = row["final"].exists ? !row["final"].flag : text.hasPrefix("提议")
+      return Self(isProposal ? .proposal : .wolf, isProposal ? "狼队提议" : "狼人袭击", day: d, night: true, source: seat, targets: targets, text: text, outcome: isProposal ? "提议目标" : (targets.isEmpty ? "空刀" : "袭击"), cutoff: cutoff, focus: !isProposal)
+    case "seer":
+      let outcome = row["inspection"].exists ? row["inspection"].text : text.contains("狼人") ? "狼人" : text.contains("好人") ? "好人" : ""
+      return Self(.seer, "预言家查验", day: d, night: true, source: seat, targets: targets, text: text, outcome: outcome, cutoff: cutoff, focus: true)
+    case "witch", "witch_save", "witch_poison":
+      let potion = row["potion"].text
+      if type == "witch_save" || potion == "解药" || (potion.isEmpty && (text.contains("解药") || text.contains("救"))) {
+        return Self(.heal, "女巫救助", day: d, night: true, source: seat, targets: targets, text: text, outcome: "救助", cutoff: cutoff, focus: true)
+      } else if type == "witch_poison" || potion == "毒药" || (potion.isEmpty && text.contains("毒")) {
+        return Self(.poison, "女巫下毒", day: d, night: true, source: seat, targets: targets, text: text, outcome: "下毒", cutoff: cutoff, focus: true)
+      } else {
+        return Self(.hold, "女巫未用药", day: d, night: true, source: seat, text: text, cutoff: cutoff)
+      }
+    case "hunter":
+      return Self(.hunter, "猎人开枪", day: d, night: false, source: seat, targets: targets, text: text, outcome: targets.isEmpty ? "未开枪" : "开枪", cutoff: cutoff, focus: !targets.isEmpty)
+    case "speech":
+      let title = row["campaign"].flag ? "竞选发言" : "白天发言"
+      let outcome = row["reply_to"].text.isEmpty ? "发言" : "回应"
+      return Self(.speech, title, day: d, night: false, source: seat, targets: row["reply_to"].text.isEmpty ? targets : [row["reply_to"].text], text: text, outcome: outcome, cutoff: cutoff, focus: true)
+    case "farewell":
+      return Self(.farewell, "出局遗言", day: d, night: false, source: seat, text: text, cutoff: cutoff, focus: true)
+    case "vote":
+      return Self(.vote, "放逐投票", day: d, night: false, source: seat, targets: targets, text: text, outcome: targets.isEmpty ? "弃票" : "投票", cutoff: cutoff)
+    case "election_vote":
+      return Self(.election, "警长投票", day: d, night: false, source: seat, targets: targets, text: text, outcome: targets.isEmpty ? "弃票" : "投票", cutoff: cutoff)
+    case "sheriff", "badge":
+      return Self(.badge, "警徽传递", day: d, night: false, source: seat, targets: targets, text: text, outcome: "警徽", cutoff: cutoff)
+    case "death":
+      if text.contains("放逐") {
+        return Self(.tally, "放逐结果", day: d, night: false, targets: seat.isEmpty ? targets : [seat], text: text, outcome: "放逐出局", cutoff: cutoff)
+      }
+      return Self(.dawn, "破晓", day: d, night: false, targets: seat.isEmpty ? targets : [seat], text: text, outcome: "昨夜出局", cutoff: cutoff)
+    case "dawn":
+      return Self(.dawn, "破晓", day: d, night: false, targets: targets, text: text, outcome: text.isEmpty ? "平安夜" : text, cutoff: cutoff)
+    case "dusk":
+      return Self(.dusk, "夜幕降临", day: d, night: true, text: text.isEmpty ? "天黑请闭眼" : text, cutoff: cutoff)
+    default:
+      if text.contains("平票加赛") {
+        return Self(.tally, "票数相同", day: d, night: false, targets: targets, text: text, outcome: "平票加赛", cutoff: cutoff)
+      }
+      if text.contains("夜降临") {
+        return Self(.dusk, "夜幕降临", day: d, night: true, text: text, outcome: "天黑请闭眼", cutoff: cutoff)
+      }
+      if text.contains("平安夜") {
+        return Self(.dawn, "破晓", day: d, night: false, text: text, outcome: "平安夜", cutoff: cutoff)
+      }
+      return nil
+    }
+  }
+
   static func sequence(
     _ log: [Field], nodes: [CouncilNode], index: Int, before: Field, after: Field, reveal: Bool
   ) -> (start: Int, shots: [Self]) {
@@ -290,6 +352,25 @@ struct CouncilBeat {
       elapsed = min(beat.duration, beat.cueTime + 0.32)
       landed = true
       cutoff = beat.cutoff
+    }
+  }
+  func playLive(_ beats: [CouncilBeat], still: Bool = false) {
+    guard let first = beats.first else { return }
+    initialCutoff = 0
+    script = beats
+    if still, let last = beats.last {
+      stillFrame = true
+      remaining = []
+      shotID &+= 1
+      beat = last
+      elapsed = min(last.duration, last.cueTime + 0.32)
+      landed = true
+      cutoff = last.cutoff
+    } else {
+      stillFrame = false
+      remaining = beats.dropFirst()
+      cutoff = 0
+      begin(first)
     }
   }
   func clear() {
