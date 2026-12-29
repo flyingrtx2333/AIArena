@@ -79,6 +79,11 @@ class TankManager(ArcadeManager):
             self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
         if "program" not in columns:
             self.db.execute("ALTER TABLE calls ADD COLUMN program TEXT")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS tank_memory (
+            match_id INTEGER NOT NULL, turn INTEGER NOT NULL, seat TEXT NOT NULL,
+            receipt INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(match_id,turn,seat))""")
+        self.db.execute("""CREATE TRIGGER IF NOT EXISTS clear_tank_memory AFTER DELETE ON matches
+            BEGIN DELETE FROM tank_memory WHERE match_id=old.id; END""")
 
     def _loop(self):
         # Warm the worker on the existing game thread, outside HTTP and DB locks.

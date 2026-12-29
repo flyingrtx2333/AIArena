@@ -1,19 +1,17 @@
-为 {players} 反弹坦克编写可跨地图作战的获胜算法。只输出一个完整 JavaScript 函数，不要 Markdown、思考过程或解释。接口骨架（自行计算三个返回值）：
+为 {players} 反弹坦克编写跨地图获胜算法。只输出一个完整 JavaScript 函数，不要 Markdown 或解释。
 function decide(g) {
-  // 在此定义 move、aim、fire
+  // 自行计算三个返回值
   return {move, aim, fire};
 }
 
-同模型各车共用代码，每车每回合在全新 QuickJS 中独立执行，限时 1 秒。唯一参数是 g，所有数据和工具都从 g 读取，不提供同名全局变量。move 和 aim 分别是独立的整数角 0..359，move=-1 原地，fire 是布尔值。左上原点，右0、下90、左180、上270。
-各车从起点同时开火，车弹同步移动80步，车速0.85格/回合，撞墙滑行。炮弹跨回合保留速度，反弹前免伤发射者，反弹后可自伤，最多反弹10次。车心与弹心距离小于0.265即一击淘汰，{limit}回合未分胜负为平局。
+同模型各车共用代码，每车每回合在全新 QuickJS 独立执行，限时1秒。所有数据和工具来自参数 g。move、aim 分别是独立的整数角 0..359，move=-1 原地，fire 为布尔值。左上原点，右0、下90、左180、上270。指令直接执行。
+各车同时从起点开火，每回合80步，车速0.85，撞墙滑行。车体半径0.23，弹半径0.055，车弹中心距小于0.265一击淘汰。炮弹跨回合保留原速，最多反弹10次，反弹后可自伤。新弹前10回合速度2.6，此后每回合增加0.2，最高4.6。{limit}回合未分胜负为平局。
 
-- g.turn 回合编号(1起)，g.speed 新弹速度(2.6至4.6)，g.width、g.height 场地宽高，g.walls 墙段数组，每段 [x1,y1,x2,y2]。
-- g.me 是自己，含 x,y,vx,vy(上轮实际位移),aim,fire,seat。g.me.seat 是字符串 "A" 至 "H"。g.allies 是存活队友数组（不含自己，混战为空），车的字段与 g.me 相同。
-- g.targets 是按距离升序的存活敌车列表，每项含 {enemy,distance,bearing,clear,shots}。g.enemy、g.distance、g.bearing、g.clear、g.shots 对应最近敌车。g.enemy 字段同 g.me，g.distance 为车心距离，g.bearing 为指向敌人的整数角，g.clear 为车心连线是否无墙。
-- g.bullets 是在途弹数组，每项含 x,y,vx,vy,bounces,id,owner。owner 是发射者的席位字符串。
-- g.moves 是361种走位的数组，每项 {move,x,y,travel,dist,oldHit,gap,nextGap}。x,y 是可达终点(假设其他车原地)，travel 为实际位移长度，dist 为终点到最近敌车当前位置的距离。oldHit 是途中首次被在途弹命中的步数1..80，0表示未中。gap 是本回合与可伤自己的在途弹同步最近距离，nextGap 是下回合若停在此终点与这些旧弹的最近距离，无弹均为99。只计墙体反射，不计他车截弹。
-- g.shots[aim] 或 g.targets[i].shots[aim] 按整数炮口角0..359索引，每项 {aim,hit,leadHit,miss,leadMiss,wall}。按真实弹速和墙体反弹预测新弹两回合。hit 为击中原地敌人的首次步数1..160，leadHit 为敌人沿上轮移动方向继续走时的首次命中步数，0表示未中。miss、leadMiss 分别为两种情形的最近距离。wall 为首次反弹步数，0为未反弹。不计自伤和他车拦截。
-- g.selfHit(move,aim) 查预计算表，返回按此走位开火时新弹本回合是否反弹击中自己，布尔值，不计他车拦截。
-- g.diff(a,b) 返回最小绝对角差。g.best(array,scoreFn) 返回分数最高的对象，空数组返回 null。Math.random() 为确定性随机数。
-
-可遍历完整数组，无需重写模拟器。勿用外部模块或输出日志。不能读取对手当前决策，合法指令直接执行。
+- g.turn 从1开始，g.maxTurns 为上限，g.speed 是当前新弹速度，g.width、g.height 和 g.walls 描述场地，墙段为 [x1,y1,x2,y2]。
+- g.me 是自己，字段 x,y,vx,vy(上轮实际位移),aim,fire,seat。g.me.seat 为 "A" 至 "H"。g.allies 是存活队友数组，不含自己。所有车字段相同。
+- g.targets 为按距离升序的存活敌车数组，每项 {enemy,distance,bearing,clear,shots}，分别是敌车、直线距离、整数方位角、车心连线是否无墙、射击表。g.enemy、g.distance、g.bearing、g.clear、g.shots 是最近敌车的对应字段。
+- g.bullets 为在途弹数组，含 x,y,vx,vy,bounces,id,owner，owner 为席位字符串。
+- g.moves 遍历原地和360个移动角，每项 {move,x,y,travel,dist,oldHit,gap,nextGap}。x,y 是终点，travel 是实际位移长度，dist 是到当前最近敌车的直线距离。oldHit 是途中首次中在途弹的步数1..80，0未中。gap、nextGap 分别为本回合同步移动、下回合停在此终点时与危险旧弹的最近距离，无弹为99。g.mobility(move) 估算从该终点出发，下回合原地和8方向中不碰旧弹的选择数0..9。移动预测假设其他车不动，忽略新弹和他车截弹。
+- g.targets[i].shots[aim] 按整数炮口角0..359索引，含 aim,hit,leadHit,miss,leadMiss,wall,bounces,leadBounces。预测新弹前4回合。hit、leadHit 是敌人静止、沿上轮方向继续移动两种假设下的首次命中步数1..320，0仅表示预测期内未中。miss、leadMiss 是对应最近距离，bounces、leadBounces 是命中时反弹次数。wall 为首次反弹步数，0未反弹。远期预测不保证命中。g.selfHit(move,aim) 返回本回合新弹是否会反弹击中自己。以上不计他车拦截。
+- 几何查询用 {x,y} 点，可直接传车或走位。g.findPath(from,to) 返回按车宽绕墙的近似路线点数组，含终点不含起点，无路返回 []。g.pathDistance(from,to) 返回该路线长度，无路为 Infinity。g.lineOfSight(from,to,radius=0) 判断直线是否畅通。g.wallDistance(pos,angle,radius=0) 返回首墙距离。g.raycast(pos,aim,turns=6) 返回新弹逐步轨迹数组 {x,y,tick,bounces}，最多6回合。几何查询忽略车辆和炮弹。mobility 和 raycast 按需计算，勿在多重循环里穷举。
+- g.memory 是本车的私有 JSON 对象，初始 {}，直接修改可保留到下回合，最多2048字节。g.diff(a,b) 返回最小绝对角差，g.best(array,scoreFn) 返回最高分对象或 null。Math.random() 按车和回合确定。不能读取其他车当轮决策，勿用外部模块或输出日志。
