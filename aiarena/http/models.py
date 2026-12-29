@@ -74,8 +74,9 @@ def providers(request, body):
     if p == "openrouter" and action == "prices":
         return request.send({"prices": router_pricing.catalog_updates()})
     if action == "catalog":
-        items = connections.catalog(p, key)
-        result = {"items": items}
+        inputs = {}
+        items = connections.catalog(p, key, inputs=inputs)
+        result = {"items": items, "inputs": inputs}
         if p == "openrouter":
             result["prices"] = {m: router_pricing.quote(m) for m in items}
         return request.send(result)

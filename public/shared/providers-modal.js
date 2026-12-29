@@ -88,6 +88,43 @@ function modelCaption(provider, model, cls, title = model, priceId = model) {
 
 export { escHtml, shortModelName }
 
+// The site's text connectivity test cannot verify image input. Keep catalog
+// declarations scoped to the provider and its complete upstream model ID.
+function cachedInputs(vendor) {
+  try { return JSON.parse(localStorage.getItem('arena.pm.inputs.' + vendor)) || {} }
+  catch { return {} }
+}
+
+function inputBadges(types, configured, check) {
+  const labels = english
+    ? { text:'Text', image:'Vision', audio:'Audio', video:'Video', file:'File' }
+    : { text:'文本', image:'视觉', audio:'音频', video:'视频', file:'文件' }
+  const tested = check && check.status !== 'catalog'
+  if (tested || !types) types = check?.inputs
+  if (check?.status === 'verified') labels.image = english ? 'Vision verified' : '视觉已实测'
+  const known = Object.keys(labels).filter(k => Array.isArray(types) && types.includes(k))
+  const title = tested
+    ? check.date + (english ? ' · Image reading test' : ' · 随机数字读图测试')
+    : known.length
+    ? (english ? 'Inputs listed by this provider' : '该平台模型目录声明的输入能力')
+    : (english ? 'No input details from this provider' : '暂无该平台的输入能力声明')
+  let tags = known.map(k => `<span data-input="${k}">${labels[k]}</span>`).join('')
+  const failure = {
+    image_error: english ? 'Image failed · 503' : '图片请求失败 · 503',
+    offline: english ? 'Offline' : '连接失败',
+    rate: english ? 'Rate limited · 429' : '限流 · 429',
+    unavailable: english ? 'Unavailable · 503' : '通道不可用 · 503',
+  }[check?.status]
+  if (failure) {
+    tags += `<span data-input="failed">${escHtml(failure)}</span>`
+  } else if (!tags) {
+    tags = configured
+      ? `<span>${english ? 'Text API' : '文本接入'}</span><span data-input="unknown">${english ? 'Vision unconfirmed' : '视觉待确认'}</span>`
+      : `<span data-input="unknown">${english ? 'Inputs unknown' : '输入待确认'}</span>`
+  }
+  return `<span class="pm-inputs" title="${escHtml(title)}">${tags}</span>`
+}
+
 export function modelLogoSvg(label) {
   const key = matchModelBrand(label)
   return key ? brandSvg(key, `model-logo mark-${key}`) : providerIconSvg('other')
@@ -194,6 +231,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       drafts[v] = {
         key: '',
         catalog,
+        inputs: embedded ? cachedInputs(v) : {},
         enabled: new Set(savedModels),
         options: Object.assign(Object.create(null), structuredClone(p.options || {})),
         routing: p.routing ?? 'price',
@@ -216,6 +254,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       else disabled.push(m)
     }
     d.catalog = [...enabled, ...disabled]
+  }
+
+  function modelInputs(d, model) {
+    return inputBadges(d.inputs[model], d.enabled.has(model) || Object.hasOwn(d.options, model),
+      profiles[activeVendor]?.inputChecks?.[model])
   }
 
   const writes = providerSync((vendor, result, key) => {
@@ -328,6 +371,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                   <div class="pm-model-cell">
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
                     ${modelCaption(activeVendor, m, 'pm-model-id')}
+                    ${embedded ? modelInputs(d, m) : ''}
                     ${isLan ? '' : `<small class="pm-reasoning" style="flex:none;color:var(--gold,#f3c77c)" ${note ? '' : 'hidden'}>${escHtml(note)}</small>`}
                   </div>
                 </td>
@@ -482,7 +526,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                 <thead>
                   <tr>
                     <th style="width:${router ? 74 : 84}px">状态</th>
-                    <th>模型 ID</th>
+                    <th>${embedded ? (english ? 'Model ID · Inputs' : '模型 ID · 输入能力') : '模型 ID'}</th>
                     <th style="width:${router ? 82 : 86}px" title="单次请求允许生成的最大 Token 数，含推理">输出上限</th>
                     <th style="width:${router ? 70 : 76}px">思考</th>
                     <th style="width:68px">强度</th>
@@ -597,6 +641,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
         d.message = `模型 ${model} 连通正常`
       } else if (action === 'catalog') {
         const items = res.items || []
+        if (embedded) {
+          d.inputs = res.inputs || {}
+          try { localStorage.setItem('arena.pm.inputs.' + vendor, JSON.stringify(d.inputs)) }
+          catch { /* The current view still has the catalog. */ }
+        }
         if (vendor === 'openrouter' && res.prices) {
           profiles = { ...profiles, openrouter: { ...profiles.openrouter, prices: res.prices } }
           await showModelPrices(root, res.prices)
@@ -609,6 +658,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
         refresh = true
       } else {
         profiles = res.profiles || profiles
+        try { localStorage.removeItem('arena.pm.inputs.' + vendor) } catch {}
         delete drafts[vendor]
         writes.clearError(vendor)
         draftFor(vendor).message = '已移除该提供商'
@@ -671,7 +721,9 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       if (d.enabledOnly) return renderTableBody(false)
       btn.textContent = enabled ? '✓ 已启用' : '未启用'
       btn.className = 'pm-toggle ' + (enabled ? 'on' : 'off')
-      btn.closest('tr').className = enabled ? 'pm-row-on' : 'pm-row-off'
+      const row = btn.closest('tr')
+      row.className = enabled ? 'pm-row-on' : 'pm-row-off'
+      if (embedded) row.querySelector('.pm-inputs').outerHTML = modelInputs(d, m)
       updateCounts(d)
     } else if (act === 'del') {
       d.catalog = d.catalog.filter(x => x !== m)

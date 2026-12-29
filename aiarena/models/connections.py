@@ -73,8 +73,20 @@ def redact(value, token):
 VALID = re.compile(r"[a-zA-Z0-9._:/@~+\-]{1,160}")
 
 
+@lru_cache(maxsize=2)
+def _input_checks(path, stamp):
+    # Only the sanitized per-route summary belongs in the owner UI.
+    data = json.loads(path.read_text())
+    return data if isinstance(data, dict) else {}
+
+
 def public():
     result = {}
+    path = FILE.with_name(FILE.name + ".input-checks.json")
+    try:
+        checks = _input_checks(path, path.stat().st_mtime_ns)
+    except (OSError, ValueError):
+        checks = {}
     for key, (label, url) in PRESETS.items():
         item = profiles.get(key, {})
         result[key] = {
@@ -89,6 +101,19 @@ def public():
             if item
             else "",
         }
+        known = {}
+        for model in dict.fromkeys([*item.get("models", []), *item.get("options", {})]):
+            row = checks.get(key + "|" + model)
+            if not isinstance(row, dict):
+                continue
+            status = row.get("status")
+            if status not in ("verified", "image_error", "offline", "rate", "unavailable", "catalog"):
+                continue
+            date = row.get("date")
+            if isinstance(date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+                known[model] = {"status": status, "date": date, "inputs": _input_types(row)}
+        if known:
+            result[key]["inputChecks"] = known
     router = result["openrouter"]
     router["prices"] = {
         m: router_pricing.quote(m) for m in dict.fromkeys([*router["models"], *router["options"]])
@@ -658,7 +683,28 @@ def call(p, token, body=None, publish=None):
         raise PlatformError("response", "平台响应格式错误") from None
 
 
-def catalog(p, key):
+def _input_types(entry):
+    """Expose only declared inputs. Image generation says nothing about image input."""
+    arch = entry.get("architecture")
+    for source in (entry, arch):
+        raw = source.get("input_modalities") if isinstance(source, dict) else None
+        if isinstance(raw, list) and raw:
+            inputs = [k for k in ("text", "image", "audio", "video", "file") if k in raw]
+            if "vision" in raw and "image" not in inputs:
+                inputs.append("image")
+            if inputs:
+                return inputs
+    caps = entry.get("capabilities")
+    if isinstance(caps, dict):
+        if caps.get("vision") is False and (caps.get("chat") is True or caps.get("text") is True):
+            return ["text"]
+        caps = [k for k, v in caps.items() if v is True]
+    if isinstance(caps, list) and "vision" in caps:
+        return ["text", "image"] if "chat" in caps or "text" in caps else ["image"]
+    return []
+
+
+def catalog(p, key, *, inputs=None):
     token = token_for(p, key)
     data = call(p, token)
     items = sorted(
@@ -673,6 +719,13 @@ def catalog(p, key):
     )
     if not items:
         raise ValueError("未获取到模型，请手动填写模型 ID")
+    if inputs is not None:
+        allowed = set(items)
+        for entry in data["data"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+                continue
+            if entry["id"] in allowed and (types := _input_types(entry)):
+                inputs[entry["id"]] = types
     if p == "openrouter":
         router_pricing.sync(data["data"], set(items))
         for entry in data["data"]:

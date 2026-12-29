@@ -16,6 +16,27 @@ from checks.test_first_contact import introduce
 
 
 class Providers(unittest.TestCase):
+    def test_catalog_inputs_are_declared_and_sanitized(self):
+        api = provider.connections
+        catalog = {"data": [
+            {"id": "a:same", "architecture": {"input_modalities": ["image", "text", "audio"]}},
+            {"id": "b:same", "input_modalities": ["text"], "output_modalities": ["image"]},
+            {"id": "c:same", "capabilities": ["chat", "vision"]},
+            {"id": "d:same", "capabilities": {"chat": True, "vision": False}},
+            {"id": "unknown", "capabilities": ["chat", "image"]},
+            {"id": "bad id", "input_modalities": ["text"]},
+            {"id": "secret-token", "input_modalities": ["image"]},
+        ]}
+        inputs = {}
+        with patch.object(api, "call", return_value=catalog) as call:
+            ids = api.catalog("flyingrtx", "secret-token", inputs=inputs)
+        call.assert_called_once_with("flyingrtx", "secret-token")
+        self.assertEqual(ids, ["a:same", "b:same", "c:same", "d:same", "unknown"])
+        self.assertEqual(inputs, {
+            "a:same": ["text", "image", "audio"], "b:same": ["text"],
+            "c:same": ["text", "image"], "d:same": ["text"],
+        })
+
     def test_stream(self):
         api = provider.connections
         published = []

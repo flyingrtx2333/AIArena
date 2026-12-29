@@ -82,6 +82,23 @@
 #login .pm-embedded :is(.seat-mini-btn,.pm-toggle) { font-size: 11px; }
 .pm-embedded .pm-table-scroll { background: #101014; border-color: var(--stroke); }
 .pm-embedded .pm-models-table th { background: #1c1c22; }
+.pm-embedded .pm-inputs {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  gap: 4px;
+  font: 500 11px/16px system-ui, sans-serif;
+}
+.pm-embedded .pm-inputs > span {
+  padding: 0 5px;
+  border-radius: 4px;
+  color: #b9d6ff;
+  background: #659ffa20;
+  white-space: nowrap;
+}
+.pm-embedded .pm-inputs [data-input=image] { color: #87ebd1; background: #48cdac20; }
+.pm-embedded .pm-inputs [data-input=unknown] { color: #bebec9; background: #ffffff0c; }
+.pm-embedded .pm-inputs [data-input=failed] { color: #ffd39a; background: #f1a23218; white-space: normal; }
 .pm-embedded tr.pm-row-off { opacity: .74; }
 .pm-embedded .ar-modal-foot { padding: 10px 18px; background: #131318; }
 @container owner (max-width: 900px) {
