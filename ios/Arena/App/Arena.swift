@@ -1,6 +1,7 @@
 import SwiftUI
 
 @main struct ArenaApp: App {
+  @UIApplicationDelegateAdaptor(ArenaOrientation.self) private var orientation
   @State private var library = Library()
   @Environment(\.scenePhase) private var phase
   var body: some Scene {

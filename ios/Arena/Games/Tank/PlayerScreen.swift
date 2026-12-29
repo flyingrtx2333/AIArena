@@ -4,7 +4,16 @@ import SwiftUI
 struct PlayerScreen: View {
   @Environment(\.scenePhase) private var phase
   @Environment(\.accessibilityReduceMotion) private var reduce
-  @State private var player: Playback
+  // The overlay may be rebuilt when saving each turn to the lobby. Keep
+  // construction of the scene and eight JS actors lazy for the route lifetime.
+  @MainActor private final class Session: ObservableObject {
+    let player: Playback
+    init(_ route: Route, _ library: Library) {
+      player = Playback(route: route, library: library)
+    }
+  }
+  @StateObject private var session: Session
+  private var player: Playback { session.player }
   @State private var scrubbing: Double?
   @State private var historyOpen = false
   @State private var resume = false
@@ -16,8 +25,11 @@ struct PlayerScreen: View {
   private var match: Match { player.match }
   private var library: Library { player.library }
 
-  init(route: Route, library: Library) {
-    _player = State(initialValue: Playback(route: route, library: library))
+  let presentation: TankPresentation
+
+  init(route: Route, library: Library, presentation: TankPresentation) {
+    self.presentation = presentation
+    _session = StateObject(wrappedValue: Session(route, library))
   }
 
   @AppStorage("tank.trails") private var trails = false
@@ -48,7 +60,7 @@ struct PlayerScreen: View {
         }
       }
     }
-    .background { TankOrientation(toggle: rotation).frame(width: 0, height: 0) }
+    .background { TankOrientation(presentation: presentation, toggle: rotation).frame(width: 0, height: 0) }
     .statusBarHidden(true)
     .persistentSystemOverlays(expand ? .hidden : .automatic)
     .foregroundStyle(ink)
@@ -165,7 +177,7 @@ struct PlayerScreen: View {
   }
 
   private func short(_ seat: String) -> String {
-    DuelCast.title(match.model(seat), seat: seat, players: match.seats.map(match.model))
+    player.seatTitles[seat] ?? seat
   }
   private func finishFocus() {
     selection = nil
@@ -462,26 +474,99 @@ struct PlayerScreen: View {
     }
   }
 
+  private func out(_ seat: String) -> Bool {
+    player.frame?.state.tanks[seat]?.alive == false && (player.casualties.contains(seat)
+      || !(player.frame?.kills.contains { $0.seat == seat } ?? false))
+  }
+
   private func wing(_ side: Int, w: CGFloat, h: CGFloat) -> some View {
     let indices = player.layout.wing(side)
-    let height = h / CGFloat(max(1, indices.count))
+    let team = indices.first.flatMap { player.layout.teams[match.seats[$0]] }
+    let header: CGFloat = team == nil ? 0 : expand ? 38 : 25
+    let height = max(1, h - header) / CGFloat(max(1, indices.count))
     return VStack(spacing: 0) {
+      if let team {
+        let alive = indices.filter { !out(match.seats[$0]) }.count
+        HStack(spacing: 5) {
+          Text(team.title).lineLimit(1)
+          Image(systemName: "person.2.fill").font(.caption2)
+          Text("\(alive)/4").monospacedDigit()
+        }
+        .font(.system(size: 12, weight: .bold)).minimumScaleFactor(0.7)
+        .padding(.trailing, expand && side == 1 ? 38 : 0)
+        .frame(width: w, height: header)
+        .foregroundStyle(.white)
+        .background(Color(uiColor: TankArt.paint(team.paintKey)))
+        .accessibilityIdentifier("tank-team-" + team.rawValue)
+      }
       ForEach(indices, id: \.self) { i in
-        pilot(match.seats[i], i, w, height)
+        if match.seats.count == 8 {
+          squadSeat(match.seats[i], index: i, left: side == 0, w: w, h: height)
+        } else {
+          pilot(match.seats[i], i, w, height)
+        }
       }
     }.frame(width: w, height: h)
+  }
+
+  private func squadSeat(_ seat: String, index: Int, left: Bool, w: CGFloat, h: CGFloat) -> some View {
+    let model = match.model(seat)
+    let team = player.layout.teams[seat]
+    let tint = Color(uiColor: TankArt.paint(player.layout.paintKey(seat)))
+    let waiting = player.isThinking(seat)
+    let eliminated = out(seat)
+    let won = player.winners.contains(seat)
+    let status = won ? tr("胜出", "Won") : eliminated ? tr("已淘汰", "Out")
+      : waiting ? tr("思考中", "Thinking") : player.frame?.state.tanks[seat]?.radio ?? ""
+    let art = min(w * 0.49, h * 1.04)
+    let details = Button {
+      pauseForPanel()
+      historySeat = LogSeat(id: seat)
+    } label: {
+      VStack(spacing: 3) {
+        Text(seat).font(.system(size: 12, weight: .heavy)).foregroundStyle(.white)
+          .frame(width: 19, height: 19).background(tint, in: Circle())
+        Text(team == nil ? short(seat) : DuelCast.name(model))
+          .font(.system(size: 13, weight: .bold)).lineLimit(1).minimumScaleFactor(0.68)
+        if !status.isEmpty && h > 55 {
+          Text(status).font(.system(size: 11, weight: .medium))
+            .foregroundStyle(waiting || won ? tint : ink.opacity(0.7))
+            .lineLimit(h > 88 ? 2 : 1).minimumScaleFactor(0.8)
+        }
+      }.padding(.horizontal, 2).frame(width: w - art, height: h).contentShape(Rectangle())
+    }
+    .accessibilityIdentifier("tank-log-" + seat)
+    .accessibilityLabel(short(seat) + " " + tr("思考记录", "History"))
+    .accessibilityValue([team?.title, status].compactMap { $0 }.joined(separator: " "))
+    return HStack(spacing: 0) {
+      if left { details }
+      Button { focus(seat) } label: {
+        TankPortrait(pilots: player.pilots, seat: seat, model: model, index: index,
+          mood: won ? .win : eliminated ? .loss : waiting ? .thinking : .idle, thinking: waiting)
+          .frame(width: art, height: art * 732 / 540)
+          .offset(y: -art * 0.065)
+          .frame(width: art, height: h, alignment: .top)
+          .clipped().contentShape(Rectangle())
+      }.accessibilityIdentifier("tank-focus-" + seat)
+        .accessibilityLabel(short(seat) + " " + tr("特写", "Focus"))
+        .disabled(player.frame == nil)
+      if !left { details }
+    }
+    .buttonStyle(.plain)
+    .frame(width: w, height: h).clipped()
+    .opacity(eliminated && !won ? 0.5 : 1)
+    .background(tint.opacity(selection == seat || waiting ? 0.17 : 0.055))
+    .overlay(alignment: .bottom) { Divider() }
   }
 
   private func pilot(_ seat: String, _ index: Int, _ w: CGFloat, _ h: CGFloat) -> some View {
     let model = match.model(seat)
     let tank = player.frame?.state.tanks[seat]
-    let eliminated = tank?.alive == false && (player.casualties.contains(seat)
-      || !(player.frame?.kills.contains { $0.seat == seat } ?? false))
+    let eliminated = out(seat)
     let won = player.winners.contains(seat)
     let waiting = player.isThinking(seat)
     let mood: DuelPortrait.Mood = won ? .win : eliminated ? .loss : waiting ? .thinking : .idle
-    let side = player.layout.teams[seat]
-    let tint = Color(uiColor: TankArt.paint(side?.paintKey ?? seat))
+    let tint = Color(uiColor: TankArt.paint(seat))
     let compact = h < 206
     let titleH: CGFloat = compact ? 31 : 54
     let footH: CGFloat = compact || expand ? 0 : 33
@@ -500,12 +585,7 @@ struct PlayerScreen: View {
       } label: {
         VStack(spacing: 2) {
           HStack(spacing: 5) {
-            if side != nil {
-              Text(seat).font(.caption2.bold()).foregroundStyle(.white)
-                .frame(width: 17, height: 17).background(tint, in: Circle())
-            } else {
-              DuelLogo(model: model).frame(width: compact ? 16 : 20, height: compact ? 16 : 20)
-            }
+            DuelLogo(model: model).frame(width: compact ? 16 : 20, height: compact ? 16 : 20)
             Text(short(seat)).font(.system(size: compact ? 14 : 19, weight: .heavy).italic())
             if compact && (eliminated || won || waiting) {
               Text(won ? "★" : eliminated ? "OUT" : "…").font(.caption2.bold())
@@ -520,7 +600,7 @@ struct PlayerScreen: View {
           .padding(.horizontal, 5).frame(width: w, height: titleH).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityIdentifier("tank-log-" + seat)
         .accessibilityLabel(short(seat) + " " + tr("思考记录", "History"))
-        .accessibilityValue([side?.title, status].compactMap { $0 }.joined(separator: " "))
+        .accessibilityValue(status)
       Button { focus(seat) } label: {
         ZStack(alignment: .bottom) {
           Text(seat).font(.system(size: min(w, artH) * 0.88, weight: .black).italic())

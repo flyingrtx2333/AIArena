@@ -149,11 +149,14 @@ struct Pose: Decodable {
   let tick: Double
   let positions: [String: [Double]]
   let shots: [Shot]
+  let shotsByID: [Int: Shot]
   init(from decoder: Decoder) throws {
     var row = try decoder.unkeyedContainer()
     tick = try row.decode(Double.self)
     positions = try row.decode([String: [Double]].self)
     shots = try row.decode([Shot].self)
+    // Index samples while decoding on the replay actor, off the display thread.
+    shotsByID = Dictionary(shots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     guard positions.values.allSatisfy({ $0.count == 2 }) else { throw ArenaError.invalid }
   }
 }

@@ -70,6 +70,14 @@ import XCTest
     XCTAssertTrue(app.staticTexts["fixture-hall"].waitForExistence(timeout: 6))
   }
 
+  private func waitForLayout(_ app: XCUIApplication, landscape: Bool) {
+    let layout = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let frame = app.windows.firstMatch.frame
+      return !frame.isEmpty && (landscape ? frame.width > frame.height : frame.height > frame.width)
+    }, object: app)
+    wait(for: [layout], timeout: 6)
+  }
+
   func testCancelAfterPauseCanRestoreOriginalMatch() {
     let app = openRoom("-offlineOwnerMatch", extra: ["-runningMatch"])
     let pause = app.buttons["暂停当前对局"]
@@ -96,6 +104,19 @@ import XCTest
     XCTAssertTrue(app.staticTexts["offline-created"].waitForExistence(timeout: 5))
   }
 
+  func testTankReturnsPortraitTwice() throws {
+    let app = openRoom(nil, extra: ["-selectedGame", "tank"])
+    let url = try XCTUnwrap(URL(string: "https://arena.flyingrtx.com/games/tank?match=13&replay&turn=2&paused=1"))
+    for _ in 0..<2 {
+      app.open(url)
+      XCTAssertTrue(app.buttons["close"].waitForExistence(timeout: 15))
+      waitForLayout(app, landscape: true)
+      app.buttons["close"].tap()
+      XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 9))
+      waitForLayout(app, landscape: false)
+    }
+  }
+
   func testLandscapeTankEdgeCollapsesBeforeReturning() throws {
     let app = openRoom(nil, extra: ["-selectedGame", "tank"])
     defer { XCUIDevice.shared.orientation = .portrait }
@@ -107,8 +128,12 @@ import XCTest
     XCTAssertTrue(app.buttons["shrink"].waitForExistence(timeout: 6))
     swipe(app, from: 0.98, to: 0.56)
     XCTAssertTrue(expand.waitForExistence(timeout: 6))
-    swipe(app, from: 0.02, to: 0.53)
+    // Avoid starting on the Dynamic Island in landscape.
+    swipe(app, from: 0.02, to: 0.53, y: 0.72)
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 9))
+    capture("TankReturn", delay: 1)
+    XCTAssertTrue(app.buttons["close"].waitForNonExistence(timeout: 4))
+    waitForLayout(app, landscape: false)
   }
 
   func testTabHistoryAndDirectorySwipeBack() {

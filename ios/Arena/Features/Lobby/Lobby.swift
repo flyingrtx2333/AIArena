@@ -463,6 +463,7 @@ struct ReplayList: View {
 }
 
 struct Lobby: View {
+  @State private var tankPresentation = TankPresentation()
   @Bindable var library: Library
   @State private var query = ""
   @AppStorage("historyResults") private var resultMode = ResultMode.automatic
@@ -839,6 +840,7 @@ struct Lobby: View {
       else { library.screen = previousTabs.last ?? 0 }
     }
     .onChange(of: library.screen) { old, current in
+      tankPresentation.unlock()
       // Revisiting an earlier tab unwinds the path instead of creating a loop.
       if current == 0 {
         previousTabs.removeAll()
@@ -965,13 +967,17 @@ struct Lobby: View {
         }
       }
     }
+    .onChange(of: library.route != nil || library.stage != nil || showingRooms || showingMember) { _, away in
+      if away { tankPresentation.unlock() }
+    }
     .fullScreenCover(
       item: $library.route,
       onDismiss: {
+        if library.route == nil && library.stage == nil { tankPresentation.dismissed() }
         Task { await library.refresh() }
       }
     ) { route in
-      PlayerScreen(route: route, library: library).id(route.id)
+      PlayerScreen(route: route, library: library, presentation: tankPresentation).id(route.id)
     }
     .fullScreenCover(
       item: $library.stage,

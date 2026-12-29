@@ -16,6 +16,7 @@ final class Battlefield: SKScene {
   private var shells = [Int: TrackedShot]()
   private var hulls = [[String: HullPose]]()
   private var trace = [[Int: Shot]]()
+  private var traceOffset = 0
   private var sampleIndex = 0
   private var kills: [Event] = []
   private var clock = TankClock()
@@ -34,7 +35,7 @@ final class Battlefield: SKScene {
       lens.position = center
     }
   }
-  private var players: [String: AVAudioPlayer] = [:]
+  private let effects = TankAudio()
   private var bursts = SKNode()
   private var active: Frame?
   private let lens = SKCameraNode()
@@ -91,7 +92,12 @@ final class Battlefield: SKScene {
   }
   private func vehicle(_ seat: String) -> BattleTank {
     if let existing = vehicles[seat] { return existing }
-    let node = BattleTank(seat: seat, model: models[seat] ?? seat, paintKey: layout.paintKey(seat))
+    let model = models[seat] ?? seat
+    let side = layout.teams[seat]
+    let duplicate = side != nil && layout.seats.contains {
+      $0 != seat && layout.teams[$0] == side && Cast.brand(models[$0] ?? "") == Cast.brand(model)
+    }
+    let node = BattleTank(seat: seat, model: model, paintKey: layout.paintKey(seat), callSign: duplicate)
     vehicles[seat] = node
     addChild(node)
     return node
@@ -109,25 +115,12 @@ final class Battlefield: SKScene {
       guard lastTime - lastWall >= 0.085 else { return }
       lastWall = lastTime
     }
-    let key = name == "fire" ? name + String(rate) : name
-    if players[key] == nil, let url = Bundle.main.url(forResource: name, withExtension: "wav") {
-      players[key] = try? AVAudioPlayer(contentsOf: url)
-    }
-    players[key]?.volume =
-      name == "wall" ? 0.19 : name == "destroy" ? 0.78 : name == "win" ? 0.34 : 0.36
-    players[key]?.pan = Float(max(-1, min(1, (x * 100 / (size.width - 100) - 0.5) * 1.35)))
-    players[key]?.enableRate = true
-    players[key]?.rate = rate
-    players[key]?.currentTime = 0
-    if name == "win", let player = players[key] {
-      player.play(atTime: player.deviceCurrentTime + 0.54)
-    } else {
-      players[key]?.play()
-    }
+    effects.play(name, x: x * 1200 / (size.width - 100), rate: rate)
   }
   func audio(_ enabled: Bool) {
+    guard sound != enabled else { return }
     sound = enabled
-    if !enabled { players.values.forEach { $0.stop() } }
+    if enabled { effects.prepare() } else { effects.stop() }
   }
 
   private func impact(_ e: Event, animate: Bool) {
@@ -141,16 +134,12 @@ final class Battlefield: SKScene {
     mark.position = pos
     bursts.addChild(mark)
     guard animate else { return }
+    mark.run(.sequence([.wait(forDuration: 0.6), .fadeOut(withDuration: 0.25), .removeFromParent()]))
     playSound("destroy", x: x)
     onHit?(e)
     guard !reduced else { return }
-    for (index, tint) in [
-      UIColor.systemOrange, .systemYellow, UIColor(red: 1, green: 0.94, blue: 0.63, alpha: 1),
-    ].enumerated() {
-      let core = SKShapeNode(circleOfRadius: CGFloat(37 - index * 10))
-      core.fillColor = tint
-      core.strokeColor = tint
-      core.glowWidth = 6
+    for (index, texture) in Self.fireball.enumerated() {
+      let core = SKSpriteNode(texture: texture)
       core.position = pos
       core.zPosition = CGFloat(1 + index)
       bursts.addChild(core)
@@ -162,9 +151,7 @@ final class Battlefield: SKScene {
         ]))
     }
     for j in 0..<2 {
-      let ring = SKShapeNode(circleOfRadius: 16)
-      ring.strokeColor = j == 0 ? .orange : .yellow
-      ring.lineWidth = 4
+      let ring = SKSpriteNode(texture: Self.rings[j])
       ring.position = pos
       bursts.addChild(ring)
       ring.run(
@@ -176,10 +163,8 @@ final class Battlefield: SKScene {
     flash(at: pos, color: .orange)
     for j in 0..<10 {
       let a = Double(j) * 2.4
-      let smoke = SKShapeNode(circleOfRadius: 12)
+      let smoke = SKSpriteNode(texture: Self.smoke)
       smoke.position = pos
-      smoke.fillColor = .darkGray
-      smoke.lineWidth = 0
       smoke.alpha = 0.48
       bursts.addChild(smoke)
       smoke.run(
@@ -207,19 +192,24 @@ final class Battlefield: SKScene {
 
   func show(
     _ frame: Frame, animate: Bool, rate: Double, sound: Bool, reduce: Bool, step: Bool = false,
-    spotlight: Bool = false
+    spotlight: Bool = false, continuing: Bool = false
   ) {
     let prior = active?.turn == frame.turn - 1 ? hulls.last : nil
+    let continuous = continuing && prior != nil && animate && !step && !spotlight
     hulls = HullPose.track(frame.state, previous: prior ?? [:])
-    trace = (frame.state.motion ?? []).map {
-      Dictionary($0.shots.map { ($0.id, $0) }, uniquingKeysWith: { x, _ in x })
-    }
+    // The last sample of a turn is repeated at tick zero. Carry the samples
+    // before it so every surviving shell keeps its streak across the boundary.
+    trace = continuous ? Array(trace.dropLast().suffix(TrackedShot.trailLength)) : []
+    traceOffset = trace.count
+    trace.append(contentsOf: (frame.state.motion ?? []).map(\.shotsByID))
     self.spotlight = spotlight
     manual = nil
     active = frame
     kills = frame.kills
     sampleIndex = 0
-    for shot in shells.values { shot.sampleIndex = nil }
+    if !continuous {
+      for shot in shells.values { shot.sampleIndex = nil }
+    }
     rebounds = frame.state.impacts ?? Ricochet.infer(frame.state.motion ?? [])
     bursts.isPaused = false
     bursts.speed = rate
@@ -230,9 +220,9 @@ final class Battlefield: SKScene {
     if animate, directed, let kill = kills.first, let last = frame.state.motion?.last {
       clock.stop = min(1, max(0, (kill.tick ?? 0) / max(1, last.tick)))
     }
-    startTime = nil
+    startTime = continuous && lastTime > 0 ? lastTime : nil
     lastTick = -1
-    bursts.removeAllChildren()
+    if !continuous { bursts.removeAllChildren() }
     backdrop(frame.state.walls)
     if animate {
       for (id, seat) in frame.state.tanks.keys.sorted().enumerated() {
@@ -253,12 +243,54 @@ final class Battlefield: SKScene {
     drawFrame(animated: animate)
   }
 
+  // A barrage can bounce many times per turn. Rasterize each glow once
+  // instead of creating a new stroked shape and blur pass at every impact.
+  // Avoid per-particle path tessellation and glow passes during a knockout.
+  private static let fireball = [
+    disk(37, .systemOrange, glow: true), disk(27, .systemYellow, glow: true),
+    disk(17, UIColor(red: 1, green: 0.94, blue: 0.63, alpha: 1), glow: true),
+  ]
+  private static let rings = [disk(16, .orange, ring: true), disk(16, .yellow, ring: true)]
+  private static let smoke = disk(12, .darkGray)
+  private static func disk(_ radius: CGFloat, _ color: UIColor, glow: Bool = false,
+    ring: Bool = false) -> SKTexture
+  {
+    let pad: CGFloat = glow ? 12 : 3
+    let side = 2 * (radius + pad)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = ring ? 6 : 3
+    let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
+      .image { renderer in
+        let c = renderer.cgContext
+        if glow { c.setShadow(offset: .zero, blur: 6, color: color.cgColor) }
+        c.setLineWidth(4)
+        c.setFillColor(color.cgColor)
+        c.setStrokeColor(color.cgColor)
+        c.addEllipse(in: CGRect(x: pad, y: pad, width: radius * 2, height: radius * 2))
+        c.drawPath(using: ring ? .stroke : .fill)
+      }
+    return SKTexture(image: image)
+  }
+
+  private static let hotFlash = flashTexture(.orange)
+  private static let coolFlash = flashTexture(.cyan)
+  private static func flashTexture(_ color: UIColor) -> SKTexture {
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 3
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 52, height: 52), format: format).image {
+      let ctx = $0.cgContext
+      ctx.setShadow(offset: .zero, blur: 5, color: color.cgColor)
+      ctx.setFillColor(color.cgColor)
+      ctx.setStrokeColor(UIColor.white.cgColor)
+      ctx.addEllipse(in: CGRect(x: 13, y: 13, width: 26, height: 26))
+      ctx.drawPath(using: .fillStroke)
+    }
+    return SKTexture(image: image)
+  }
+
   private func flash(at p: CGPoint, color: UIColor) {
-    let light = SKShapeNode(circleOfRadius: 13)
+    let light = SKSpriteNode(texture: color == .cyan ? Self.coolFlash : Self.hotFlash)
     light.position = p
-    light.glowWidth = 5
-    light.fillColor = color
-    light.strokeColor = .white
     bursts.addChild(light)
     light.run(
       .sequence([
@@ -278,11 +310,11 @@ final class Battlefield: SKScene {
     audio(sound)
   }
 
-  func stop() {
+  func stop(keepAudio: Bool = false) {
     startTime = nil
     finished = nil
     bursts.isPaused = true
-    audio(false)
+    if !keepAudio { audio(false) }
   }
 
   override func update(_ currentTime: TimeInterval) {
@@ -365,25 +397,74 @@ final class Battlefield: SKScene {
     }
     let zoomed = clock.zoom > 1.2
     let long = !reduced && (showTrails || zoomed)
+    let sample = traceOffset + i
     for shot in a?.shots ?? [] {
-      let target = trace.indices.contains(i + 1) ? trace[i + 1][shot.id] : nil
+      let target = trace.indices.contains(sample + 1) ? trace[sample + 1][shot.id] : nil
       let node = projectile(shot)
       let pos = point(mix(shot.x, target?.x), mix(shot.y, target?.y))
       let gold = zoomed && kills.contains { $0.shell_id == shot.id }
-      if node.sampleIndex != i || node.long != long || node.gold != gold {
-        node.updateTrail(index: i, long: long, gold: gold, reduced: reduced) { step in
+      if node.sampleIndex != sample || node.long != long || node.gold != gold {
+        node.updateTrail(index: sample, long: long, gold: gold, reduced: reduced) { step in
           guard let prev = trace[step][shot.id] else { return nil }
           return point(prev.x, prev.y)
         }
       }
       node.move(to: pos)
     }
-    for id in shells.keys.filter({ trace.isEmpty || trace[i][$0] == nil }) {
+    for id in shells.keys.filter({ a?.shotsByID[$0] == nil }) {
       shells.removeValue(forKey: id)?.removeFromParent()
     }
     for e in kills where lastTick < (e.tick ?? 0) && tick >= (e.tick ?? 0) {
       impact(e, animate: animated)
     }
     lastTick = tick
+  }
+}
+
+// Keep all AVAudioPlayer access on one serial queue. Preparing a decoder,
+// seeking and starting playback must never block a display-link callback.
+private final class TankAudio: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "arena.tank.audio", qos: .userInitiated)
+  private var players = [String: AVAudioPlayer]()
+
+  private func player(_ name: String, rate: Float) -> AVAudioPlayer? {
+    let key = name == "fire" ? name + String(rate) : name
+    if let cached = players[key] { return cached }
+    guard let url = Bundle.main.url(forResource: name, withExtension: "wav"),
+      let player = try? AVAudioPlayer(contentsOf: url) else { return nil }
+    player.enableRate = true
+    player.volume = name == "wall" ? 0.19 : name == "destroy" ? 0.78 : name == "win" ? 0.34 : 0.36
+    players[key] = player
+    return player
+  }
+
+  func prepare() {
+    queue.async { [self] in
+      player("fire", rate: 0.95)?.prepareToPlay()
+      player("wall", rate: 1)?.prepareToPlay()
+    }
+  }
+
+  func play(_ name: String, x: Double, rate: Float) {
+    let time = CACurrentMediaTime()
+    queue.async { [self] in
+      guard let player = player(name, rate: rate) else { return }
+      let elapsed = CACurrentMediaTime() - time
+      guard elapsed < 0.15 || name == "win" || name == "destroy" else { return }
+      player.pan = Float(max(-1, min(1, (x / 12 - 0.5) * 1.35)))
+      player.rate = rate
+      player.currentTime = 0
+      if name == "win" {
+        player.play(atTime: player.deviceCurrentTime + max(0, 0.54 - elapsed))
+      } else {
+        player.play()
+      }
+    }
+  }
+
+  func stop() {
+    queue.async { [self] in
+      for player in players.values { player.stop() }
+    }
   }
 }

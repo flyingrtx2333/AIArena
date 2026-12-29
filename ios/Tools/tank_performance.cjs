@@ -18,6 +18,10 @@ function makePilot(key, index) {
       impacts = new Map()
       const action = duration ? {duration,start,replay,destructionTimes:impacts} : null
       cue = tankCue(state,state.seats[index],action ? start : null,action,names)
+      // The cannon owns recoil. A routine shot is not a body lunge. Keep
+      // impact timing, eye contact, dialogue and actual combat reactions.
+      cue.fire = false
+      if (cue.effect === 'attack') cue.effect = ''
     },
     // Non-tank views supply the visible reaction and line only. Leave the
     // motion integrator running when an expression or speaker changes.

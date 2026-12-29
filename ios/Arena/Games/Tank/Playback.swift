@@ -3,7 +3,9 @@ import SwiftUI
 
 @MainActor @Observable final class Playback {
   let scene = Battlefield()
+  private let api: ArenaAPI
   let library: Library
+  let seatTitles: [String: String]
   private(set) var pilots: TankPilots
   private(set) var thinking = Set<String>()
   func isThinking(_ seat: String) -> Bool {
@@ -37,14 +39,20 @@ import SwiftUI
   let start: Route
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var loadTask: Task<Void, Never>?
+  @ObservationIgnored private var nextFrame: Frame?
   @ObservationIgnored private var preload: Task<Void, Never>?
   @ObservationIgnored private var failedTurn: Int?
   @ObservationIgnored private var suspended = false
   @ObservationIgnored private var wasFollowing = false
 
-  init(route: Route, library: Library) {
+  init(route: Route, library: Library, api: ArenaAPI = .shared) {
+    self.api = api
     self.start = route
     self.library = library
+    let models = route.match.seats.map(route.match.model)
+    seatTitles = route.match.seats.reduce(into: [:]) { titles, seat in
+      titles[seat] = DuelCast.title(route.match.model(seat), seat: seat, players: models)
+    }
     let initial = TankLayout(seats: route.match.seats, teamMode: route.match.config.team_mode == true)
     layout = initial
     pilots = TankPilots(route.match, layout: initial)
@@ -71,47 +79,34 @@ import SwiftUI
     generation += 1
     let current = generation
     let m = match
+    nextFrame = nil
     loadTask?.cancel()
-    scene.stop()
+    preload?.cancel()
+    // At startup the opening frame only holds for 280 ms. Start the next
+    // pair alongside it so a slow first connection doesn't stall turn + 2.
+    if play, !moving, m.done, m.id > 0, m.seats.count == 8, n + 2 <= m.latest {
+      preload = Task { [api] in
+        _ = try? await api.frame(m, n + 2, buffer: true)
+      }
+    }
+    let continuing = moving && playing && !single
+    scene.stop(keepAudio: continuing)
     playing = play
     loading = true
     readError = nil
     failedTurn = nil
-    loadTask = Task { [weak self] in
+    loadTask = Task { [weak self, api] in
       do {
         let value: Frame
         do {
-          value = try await ArenaAPI.shared.frame(m, n)
+          value = try await api.frame(m, n, buffer: play)
         } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
           try await Task.sleep(for: .milliseconds(300))
-          value = try await ArenaAPI.shared.frame(m, n)
+          value = try await api.frame(m, n, buffer: play)
         }
         guard let self, !Task.isCancelled, current == self.generation else { return }
         self.loading = false
-        if self.frame == nil {
-          // Archived listings can omit team_mode. Resolve both wings before drawing the first pose.
-          let resolved = TankLayout(seats: m.seats, teamMode: m.config.team_mode == true, teams: value.state.teams)
-          if resolved.teams != self.layout.teams {
-            self.layout = resolved
-            self.pilots = TankPilots(m, layout: resolved)
-          }
-          self.scene.configure(resolved)
-        }
-        self.frame = value
-        self.hit = nil
-        self.casualties = moving ? [] : Set(value.kills.compactMap { $0.seat })
-        if !value.kills.isEmpty { self.killTurns.insert(n) }
-        self.library.save(m, turn: n)
-        self.finishedTurn = !moving
-        self.pilots.begin(value, duration: moving ? (once ? 0.94 : 0.68) / self.rate : 0,
-          live: self.following)
-        self.scene.show(
-          value, animate: moving, rate: self.rate, sound: self.library.sound, reduce: self.reduced,
-          step: once, spotlight: spotlight)
-        self.prefetch(from: n + 1)
-        if self.playing {
-          if moving { self.awaitAnimation() } else { self.advance(after: 0.28) }
-        }
+        self.present(value, moving: moving, once: once, spotlight: spotlight, continuing: continuing)
       } catch {
         guard let self, !Task.isCancelled, current == self.generation else { return }
         self.loading = false
@@ -123,9 +118,46 @@ import SwiftUI
     }
   }
 
+  private func present(_ value: Frame, moving: Bool, once: Bool = false,
+    spotlight: Bool = false, continuing: Bool = false)
+  {
+    let m = match
+    if frame == nil {
+      // Archived listings can omit team_mode. Resolve both wings before drawing the first pose.
+      let resolved = TankLayout(seats: m.seats, teamMode: m.config.team_mode == true, teams: value.state.teams)
+      if resolved.teams != layout.teams {
+        layout = resolved
+        pilots = TankPilots(m, layout: resolved)
+      }
+      scene.configure(resolved)
+    }
+    frame = value
+    hit = nil
+    casualties = moving ? [] : Set(value.kills.compactMap { $0.seat })
+    if !value.kills.isEmpty { killTurns.insert(value.turn) }
+    library.save(m, turn: value.turn)
+    finishedTurn = !moving
+    pilots.begin(value, duration: moving ? (once ? 0.94 : 0.68) / rate : 0,
+      live: following)
+    scene.show(
+      value, animate: moving, rate: rate, sound: library.sound, reduce: reduced,
+      step: once, spotlight: spotlight, continuing: continuing)
+    prefetch(from: value.turn + 1)
+    if playing {
+      if moving { awaitAnimation() } else { advance(after: 0.28) }
+    }
+  }
+
   private func awaitAnimation() {
     scene.finished = { [weak self] in
       guard let self else { return }
+      // Swap a decoded replay frame on this display tick. Going through the
+      // loading state here redraws the eight seats twice and repeats tick zero.
+      if self.playing, !self.single, let next = self.nextFrame, next.turn == self.turn + 1 {
+        self.nextFrame = nil
+        self.present(next, moving: true, continuing: true)
+        return
+      }
       self.finishedTurn = true
       if self.atEnd { self.scene.playSound("win") }
       if self.single {
@@ -133,7 +165,9 @@ import SwiftUI
         self.single = false
         return
       }
-      self.advance(after: self.frame?.kills.isEmpty == false ? 0.68 : 0)
+      // In a squad battle other tanks keep moving through a knockout.
+      let hold = self.match.seats.count != 8 && self.frame?.kills.isEmpty == false
+      self.advance(after: hold ? 0.68 : 0)
     }
   }
 
@@ -155,10 +189,20 @@ import SwiftUI
     let m = match
     preload?.cancel()
     guard from <= m.latest else { return }
-    preload = Task { [weak self] in
+    preload = Task { [weak self, api] in
+      if m.done && m.id > 0 && m.seats.count == 8 {
+        async let batch = api.bufferSquad(m, from: from)
+        if let next = try? await api.frame(m, from, buffer: true), !Task.isCancelled {
+          self?.nextFrame = next
+        }
+        let kills = await batch
+        guard !Task.isCancelled, !kills.isEmpty else { return }
+        self?.killTurns.formUnion(kills)
+        return
+      }
       for i in from...min(m.latest, from + 3) {
         if Task.isCancelled { return }
-        if let f = try? await ArenaAPI.shared.frame(m, i), !f.kills.isEmpty {
+        if let f = try? await api.frame(m, i, buffer: true), !f.kills.isEmpty {
           self?.killTurns.insert(i)
         }
       }
@@ -192,7 +236,7 @@ import SwiftUI
     guard !match.done else { return }
     while !Task.isCancelled && !match.done {
       do {
-        let status = try await ArenaAPI.shared.status()
+        let status = try await api.status()
         guard !Task.isCancelled else { return }
         guard receive(status) else { return }
       } catch {
@@ -208,7 +252,7 @@ import SwiftUI
     // Never download a whole replay for a marker. For online games use the last round.
     for i in (ArenaAPI.isLocal(m) ? 0 : m.latest)...m.latest {
       if Task.isCancelled { return }
-      if let f = try? await ArenaAPI.shared.frame(m, i), !f.kills.isEmpty { killTurns.insert(i) }
+      if let f = try? await api.frame(m, i), !f.kills.isEmpty { killTurns.insert(i) }
     }
   }
 

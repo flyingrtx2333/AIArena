@@ -14,7 +14,8 @@ struct HullPose {
         var pose =
           result.last?[seat]
           ?? HullPose(
-            angle: previous[seat]?.angle ?? ((board.tanks[seat]?.angle ?? 0) * .pi / 180), wheel: 0)
+            angle: previous[seat]?.angle ?? ((board.tanks[seat]?.angle ?? 0) * .pi / 180),
+            wheel: previous[seat]?.wheel ?? 0)
         if let q = last[seat] {
           let dx = p[0] - q[0]
           let dy = p[1] - q[1]
@@ -146,7 +147,7 @@ final class BattleTank: SKNode {
   let cannon = SKNode()
   private var tracks = [SKSpriteNode]()
   private var lastWheel: Double?
-  init(seat: String, model: String, paintKey: String) {
+  init(seat: String, model: String, paintKey: String, callSign: Bool = false) {
     super.init()
     zPosition = 4
     let paint = TankArt.paint(paintKey)
@@ -196,6 +197,19 @@ final class BattleTank: SKNode {
       mark.colorBlendFactor = 1
       mark.color = .white
       turret.addChild(mark)
+      if callSign {
+        let tag = SKLabelNode(fontNamed: "AvenirNext-Heavy")
+        tag.name = "call-" + seat
+        tag.attributedText = NSAttributedString(string: seat, attributes: [
+          .font: UIFont.systemFont(ofSize: 36, weight: .black),
+          .foregroundColor: UIColor(red: 0.06, green: 0.08, blue: 0.16, alpha: 1),
+          .strokeColor: UIColor.white, .strokeWidth: -6,
+        ])
+        tag.verticalAlignmentMode = .center
+        tag.position = CGPoint(x: 34, y: 35)
+        tag.zPosition = 3
+        addChild(tag)
+      }
     } else {
       let label = SKLabelNode(text: seat)
       label.fontSize = 25
@@ -222,6 +236,7 @@ final class BattleTank: SKNode {
 // Each shell used to rebuild two vector paths per display refresh. Rasterize the
 // head and taper once, then update the dashed path only on a new simulation sample.
 final class TrackedShot: SKNode {
+  static let trailLength = 13
   private static let taper: SKTexture = {
     let image = UIGraphicsImageRenderer(size: CGSize(width: 128, height: 32)).image { renderer in
       let c = renderer.cgContext
@@ -255,7 +270,7 @@ final class TrackedShot: SKNode {
   }
   private let head = SKSpriteNode()
   private let streak = SKSpriteNode(texture: TrackedShot.taper)
-  private let guide = SKShapeNode()
+  private lazy var guide = SKShapeNode()
   private let paint: UIColor
   private let seatIndex: Int
   private var tail: CGPoint?
@@ -268,8 +283,6 @@ final class TrackedShot: SKNode {
     seatIndex = Self.colors.firstIndex(of: seat) ?? 3
     super.init()
     zPosition = 3
-    guide.lineCap = .round
-    addChild(guide)
     streak.anchorPoint = CGPoint(x: 0, y: 0.5)
     streak.colorBlendFactor = 1
     streak.alpha = 0.63
@@ -284,20 +297,27 @@ final class TrackedShot: SKNode {
     if sampleIndex == nil || self.gold != gold {
       head.texture = Self.heads[gold ? Self.heads.count - 1 : seatIndex]
       streak.color = color
+    }
+    if long && !self.long {
+      guide.lineCap = .round
+      insertChild(guide, at: 0)
+    } else if !long && self.long {
+      guide.removeFromParent()
+    }
+    if long && (!self.long || self.gold != gold) {
       guide.lineWidth = gold ? 6.5 : 3
       guide.strokeColor = color.withAlphaComponent(gold ? 0.96 : 0.46)
     }
     self.gold = gold
     self.long = long
     sampleIndex = index
-    streak.isHidden = reduced
-    guide.isHidden = !long
+    if streak.isHidden != reduced { streak.isHidden = reduced }
     tail = nil
     guard !reduced, let start = point(index) else { return }
     tail = start
     let path = long ? CGMutablePath() : nil
     path?.move(to: start)
-    for step in stride(from: index - 1, through: max(0, index - (long ? 13 : 4)), by: -1) {
+    for step in stride(from: index - 1, through: max(0, index - (long ? Self.trailLength : 4)), by: -1) {
       guard let p = point(step) else { break }
       if step >= index - 4 { tail = p }
       path?.addLine(to: p)

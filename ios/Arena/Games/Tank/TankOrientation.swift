@@ -1,11 +1,42 @@
 import SwiftUI
 
+@MainActor final class ArenaOrientation: NSObject, UIApplicationDelegate {
+  // Restrict only the iPhone window returning from a tank match.
+  static let returning = NSHashTable<UIWindow>.weakObjects()
+
+  func application(_ application: UIApplication,
+    supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+    if let window, Self.returning.contains(window) { return .portrait }
+    return .allButUpsideDown
+  }
+}
+
+@MainActor final class TankPresentation {
+  weak var window: UIWindow?
+
+  func unlock() {
+    guard let window, ArenaOrientation.returning.contains(window) else { return }
+    ArenaOrientation.returning.remove(window)
+    window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+  }
+
+  func dismissed() {
+    guard let window, let scene = window.windowScene else { return }
+    ArenaOrientation.returning.add(window)
+    window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+  }
+}
+
 // Ask the window that presented the match. Rotation lock and windowed scenes
 // can decline the request, so the portrait arrangement is always usable.
 struct TankOrientation: UIViewControllerRepresentable {
+  let presentation: TankPresentation
   let toggle: Int
   func makeUIViewController(context: Context) -> Rotation {
-    Rotation()
+    let vc = Rotation()
+    vc.presentation = presentation
+    return vc
   }
   func updateUIViewController(_ vc: Rotation, context: Context) {
     if vc.toggle != toggle {
@@ -13,31 +44,22 @@ struct TankOrientation: UIViewControllerRepresentable {
       vc.rotate()
     }
   }
-  static func dismantleUIViewController(_ vc: Rotation, coordinator: ()) {
-    vc.restore()
-  }
-
   final class Rotation: UIViewController {
     weak var scene: UIWindowScene?
     var toggle = 0
-    var previous: UIInterfaceOrientation?
+    weak var presentation: TankPresentation?
     override func viewDidAppear(_ animated: Bool) {
       super.viewDidAppear(animated)
-      guard previous == nil, traitCollection.userInterfaceIdiom == .phone,
-        let window = view.window?.windowScene else { return }
-      scene = window
-      previous = window.interfaceOrientation
-      if previous?.isPortrait == true { request(.landscape) }
+      guard scene == nil, traitCollection.userInterfaceIdiom == .phone,
+        let window = view.window, let current = window.windowScene else { return }
+      presentation?.window = window
+      presentation?.unlock()
+      scene = current
+      if current.interfaceOrientation.isPortrait { request(.landscape) }
     }
     func rotate() {
       if scene == nil { scene = view.window?.windowScene }
       request(scene?.interfaceOrientation.isLandscape == true ? .portrait : .landscape)
-    }
-    func restore() {
-      guard let previous, previous.isPortrait, scene?.interfaceOrientation.isLandscape == true else {
-        return
-      }
-      request(.portrait)
     }
     private func request(_ mask: UIInterfaceOrientationMask) {
       scene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }

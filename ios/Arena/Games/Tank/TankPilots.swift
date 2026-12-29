@@ -14,7 +14,7 @@ struct TankRig: Decodable {
 @MainActor final class TankPilots {
   let surfaces = NSHashTable<TankPortraitSurface>.weakObjects()
   private let match: Match
-  private let names: [String: String]
+  private let names: JSValue?
   private let layout: TankLayout
   private(set) var actors = [String: TankPilot]()
   private var stoppedAt: Double?
@@ -26,8 +26,9 @@ struct TankRig: Decodable {
   init(_ match: Match, layout: TankLayout? = nil) {
     self.match = match
     self.layout = layout ?? TankLayout(seats: match.seats, teamMode: match.config.team_mode == true)
-    names = match.config.models.mapValues(DuelCast.name)
-    guard let rig = TankRig.bundled, let context = JSContext() else { return }
+    guard let context = JSContext() else { names = nil; return }
+    names = JSValue(object: match.config.models.mapValues(DuelCast.name), in: context)
+    guard let rig = TankRig.bundled else { return }
     context.exceptionHandler = { _, error in
       #if DEBUG
         print("Tank performance failed", error?.toString() ?? "")
@@ -71,10 +72,13 @@ struct TankRig: Decodable {
     ]
     if let teams = state.teams { input["teams"] = teams }
     else if !layout.teams.isEmpty { input["teams"] = layout.teams.mapValues(\.rawValue) }
+    // All seats share one JSContext. Marshal the board (often 80+ shells)
+    // once per turn rather than rebuilding the same nested object eight times.
+    guard let names, let board = JSValue(object: input, in: names.context) else { return }
     let start = now
     turn = frame.turn
     for pilot in actors.values {
-      pilot.script.invokeMethod("begin", withArguments: [input, names, start, duration * 1000, !live])
+      pilot.script.invokeMethod("begin", withArguments: [board, names, start, duration * 1000, !live])
       if !pilot.ready { pilot.ready = true }
       pilot.invalidatePose()
     }
@@ -194,7 +198,7 @@ actor TankGPU {
       guard let texture = device.makeTexture(descriptor: desc) else { throw ArenaError.missing }
       texture.replace(region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0,
         withBytes: bytes, bytesPerRow: cg.bytesPerRow)
-      textures.countLimit = 4
+      textures.countLimit = 8
       textures.setObject(texture, forKey: key as NSString)
       atlas = texture
     }
