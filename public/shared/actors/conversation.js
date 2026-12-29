@@ -26,6 +26,18 @@ const styles = {
   yi:       style(.2, .86, .49, 'doubt'),
   stepfun:  style(.12, 1, .4, 'smug'),
   zhipu:    style(.23, .74, .43, 'doubt'),
+  xiaoyu:   style(.12, 1.12, .61, 'wink'),
+  xiaobai:  style(.28, .71, .36, 'doubt'),
+  tangli:   style(.11, 1.14, .24, 'fierce'),
+  qingshan: style(.18, .93, .37, 'smug'),
+  aliya:    style(.13, 1.05, .55, 'wink'),
+  wutong:   style(.24, .76, .44, 'doubt'),
+  nanxing:  style(.1, 1.08, .19, 'smug'),
+  moli:     style(.21, .89, .73, 'bashful'),
+  shian:    style(.16, .81, .32, 'fierce'),
+  zhixia:   style(.14, 1.11, .69, 'pout'),
+  mingchuan:style(.29, .68, .28, 'sigh'),
+  yuelan:   style(.25, .73, .48, 'doubt'),
 }
 
 export function temperament(name) {

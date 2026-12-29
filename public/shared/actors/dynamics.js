@@ -24,6 +24,18 @@ const materials = {
   yi: [3.72, 0.61, 0.57, 3.21],
   stepfun: [3.62, 0.57, 0.38, 3.84],
   zhipu: [1.93, 0.46, 0.42, 3.35],
+  xiaoyu: [2.83,.47,.94,2.61],
+  xiaobai: [3.74,.58,.51,3.12],
+  tangli: [1.86,.41,.62,3.24],
+  qingshan: [3.5,.54,.81,2.76],
+  aliya: [2.47,.43,.89,2.34],
+  wutong: [1.81,.59,.52,3.19],
+  nanxing: [3.38,.54,.74,2.72],
+  moli: [1.76,.41,1.14,2.12],
+  shian: [3.62,.56,.52,3.33],
+  zhixia: [2.69,.42,1.02,2.34],
+  mingchuan: [3.31,.58,.85,2.43],
+  yuelan: [1.93,.48,.69,2.88],
 }
 
 // A chain follows a moving attachment. Substep both the attachment and the

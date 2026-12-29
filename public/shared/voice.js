@@ -26,7 +26,8 @@ export function scriptFor(name, cue) {
     if (!Object.hasOwn(styles, mood)) return ''
     return (p.intensity < .5 ? '略微' : '') + styles[mood]
   }).filter((s,i,a) => s && s !== a[i-1]).join('，然后')
-  const instructions = ('年轻女生，' + style + '。像和朋友打游戏时自然接话。' + delivery).slice(0,100)
+  const speaker = ['ryan', 'aiden'].includes(voice) ? '年轻男生' : '年轻女生'
+  const instructions = (speaker + '，' + style + '。像和朋友打游戏时自然接话。' + delivery).slice(0,100)
   const text = cue.line.text.replace(/DeepSeek/gi,'蓝色大肥鱼').replace(/GLM/gi,'智谱').replace(/HY4/gi,'混元四')
     .replace(/\b(?:thinking[-_ ]?machines[-_ /]?)?inkling\b/gi,'英克灵')
     .replace(/\b(?:upstage[-_ /]?)?solar\b/gi,'索拉').replace(/\b(?:meta[-_ /]?)?muse\b/gi,'缪斯')

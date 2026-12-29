@@ -132,7 +132,8 @@ def manage(request, body):
             if not isinstance(actor, str) or actor not in _PRESETS:
                 raise ValueError("未知角色")
             voice, style = _PRESETS[actor]
-            direction = f"年轻女生，{style}。像和朋友打游戏时自然接话。带着笑意挑衅"
+            speaker = "年轻男生" if voice in ("ryan", "aiden") else "年轻女生"
+            direction = f"{speaker}，{style}。像和朋友打游戏时自然接话。带着笑意挑衅"
         return speech(request, dict(text="等一下，这一步我可不让你。轮到你啦！",
                                     voice=voice, instructions=direction), preview=True)
     elif action not in ("status", "test"):
@@ -149,7 +150,7 @@ def payload(body):
     direction = body.get("instructions")
     if not (isinstance(text, str) and 1 <= len(text.strip()) <= 120
             and isinstance(direction, str) and len(direction) <= 100
-            and voice in ("vivian", "serena", "sohee", "ono_anna")):
+            and voice in ("vivian", "serena", "sohee", "ono_anna", "ryan", "aiden")):
         raise ValueError("无效台词")
     return json.dumps(dict(input=text, voice=voice, instructions=direction,
                            response_format="pcm", chunk_size=4), ensure_ascii=False).encode()

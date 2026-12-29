@@ -10,6 +10,62 @@ out vec2 p;
 out float light,opacity;
 float fade(float a,float b,float v){return 1.-smoothstep(a,b,v);}
 float bell(vec2 v){return exp(-dot(v,v));}
+#ifdef PORTRAIT
+layout(location=1) in vec4 weights;
+layout(location=2) in vec4 strand;
+uniform vec4 sizeFit,jaw,shouldersFit;
+out vec2 thread;
+
+vec3 portrait(){
+ vec2 src=coord*sizeFit.xy;
+ p=src*sizeFit.w;
+ thread=strand.zw;
+ vec2 face=(src-jaw.xy)/jaw.zw;
+ float skin=weights.x,lock=weights.y,sleeve=weights.w;
+ float side=smoothstep(-.27,.27,face.x);
+ float anchor=mix(locks.x,locks.y,side),tip=mix(locks.z,locks.w,side);
+ float flow=mix(anchor,tip,smoothstep(.23,.96,lock));
+ float phase=pins.z*2.3+face.x*4.7-face.y*2.3;
+ float crown=weights.z;
+ float bangs=bell((face-vec2(-.22,-.72))/vec2(.91,.47))*fade(-.4,-.17,face.y);
+ float bend=lock*(flow+2.68*sin(phase))+fabric.z*(bangs+.74*crown);
+ bend+=crown*(anchor*.39+1.41*sin(phase));
+ float sway=mix(swing.x,swing.y,side);
+ float extra=strand.z*strand.z;
+ bend+=extra*(13.*sway+.48*tip+3.7*sin(phase+strand.w));
+ vec2 v=(src-vec2(shouldersFit.x,180.))*sizeFit.z;
+ v+=strand.xy+vec2(bend,-.0031*bend*bend+lock*2.05*sin(phase+.86));
+ // Ellipsoidal skull, cheeks, nose, chin hinge and the nearer plane of the fringe.
+ float relief=80.*sqrt(max(.015,1.-dot(face*vec2(.76,.91),face*vec2(.76,.91))));
+ relief+=14.*bell((face-vec2(.04,.21))/vec2(.17,.2))+12.*bangs;
+ // The mandible drops back as the jaw opens. A smile raises the cheek
+ // pads under the eyes, with the corners pulling towards the cheekbones.
+ float hinge=bell((face-vec2(.03,.88))/vec2(.58,.26))*lip.x;
+ float liftCheek=bell((vec2(abs(face.x),face.y)-vec2(.49,.29))/vec2(.32,.26))*max(0.,lip.w);
+ vec2 muscle=vec2(3.6*face.x*liftCheek,8.5*hinge-4.8*liftCheek);
+ vec3 headPoint=pivot+skull*vec3(v+muscle,relief-5.*hinge+3.4*liftCheek);
+ float throat=bell((src-vec2(jaw.x,jaw.y+jaw.w))/vec2(45.,42.));
+ vec3 neckPoint=root+neckFrame*vec3(v.x,v.y-74.,21.);
+ // The neckline follows the clavicles. The sleeve lags a shoulder lift,
+ // folds across its width and settles towards the hem under gravity.
+ float lateral=smoothstep(-74.,74.,v.x);
+ float shoulder=mix(shoulders.x,shoulders.y,lateral);
+ float hem=smoothstep(shouldersFit.z,350.,src.y);
+ float elbow=mix(folds.x,folds.y,lateral),cuff=mix(folds.z,folds.w,lateral);
+ float drag=mix(elbow,cuff,hem);
+ float loose=sleeve+.41*hem*(1.-lock)*(1.-sleeve);
+ float fold=sin(.082*v.x+.033*v.y-.075*drag+.05*fabric.w);
+ float pleat=fold*(2.8+.38*drag);
+ float lift=shoulder*smoothstep(42.,136.,abs(v.x))*(1.-.46*hem);
+ v.y+=loose*(drag+.36*pleat-gesture.y*.32)-lift;
+ v.x+=loose*(mix(fabric.x,fabric.y,hem)+pleat*.46-gesture.x*.36)-lift*.22*sign(v.x);
+ float z=36.*bell(vec2(v.x/193.,(v.y-215.)/161.))+pleat*loose-29.*sleeve;
+ vec3 outfit=waist+chest*vec3(v.x,v.y-382.,z);
+ vec3 body=mix(outfit,neckPoint,throat*(1.-lock));
+ light=1.+.014*loose*pleat-.023*throat*(1.-skin)+.016*lock*sin(phase);
+ return mix(body,headPoint,skin);
+}
+#else
 #ifdef GPT
  const float width0=1124.;
  const vec2 occiput=vec2(461.,520.);
@@ -221,15 +277,24 @@ vec3 head(){
  vec3 pt=pivot+skull*vec3(q,z);
  return pt;
 }
+#endif
 void main(){
+ #ifdef PORTRAIT
+ vec3 pt=portrait();
+ #else
  vec3 pt;
  if(part==0)pt=curtain();else if(part==1)pt=costume();else pt=head();
+ #endif
  float f=1.-pt.z/2110.;
  vec2 pos=camera.xy+pt.xy*vec2(camera.w,1.)*camera.z/f;
  // Reserve a transparent gutter for the widest wings, curls and cuffs.
  // Only ease the silhouette as it approaches the edge of its seat.
  float dx=pos.x-camera.x;
  if(abs(dx)>192.)pos.x=camera.x+sign(dx)*(192.+72.*tanh((abs(dx)-192.)/72.));
+ #ifdef PORTRAIT
+ opacity=smoothstep(0.,.15,1.-coord.y);
+ #else
  opacity=smoothstep(0.,76.,732.-pos.y);
+ #endif
  gl_Position=vec4((pos/vec2(270.,-366.)+vec2(-1.,1.))*f,0.,f);
 }

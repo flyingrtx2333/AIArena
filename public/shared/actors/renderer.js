@@ -1,5 +1,6 @@
 import { createMotion } from './dynamics.js'
 import { perform } from './performance.js'
+import { hasRig, publicRig } from './public-rigs.js'
 
 const assets = name => new URL(name, import.meta.url).href
 
@@ -29,19 +30,31 @@ function program(gl, vertex, fragment, variant) {
       .join(' ')
     throw new Error(errors || gl.getProgramInfoLog(p))
   }
+  const sheet = gl.getUniformLocation(p, 'sheet')
+  if (sheet) {
+    gl.useProgram(p)
+    gl.uniform1i(sheet, 1)
+  }
   const uniforms = []
   for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) {
     const { name, type } = gl.getActiveUniform(p, i)
-    if (name === 'base' || name === 'part') continue
+    if (name === 'base' || name === 'sheet' || name === 'part') continue
     uniforms.push([name, type, gl.getUniformLocation(p, name)])
   }
   const part = gl.getUniformLocation(p, 'part')
-  return (values, noBack) => {
+  return (values, noBack, mesh) => {
     gl.useProgram(p)
     for (const [name, type, loc] of uniforms) {
       if (type === gl.FLOAT_MAT3) gl.uniformMatrix3fv(loc, false, values[name])
       else if (type === gl.FLOAT_VEC3) gl.uniform3fv(loc, values[name])
       else gl.uniform4fv(loc, values[name])
+    }
+    if (mesh) {
+      gl.bindVertexArray(mesh.vao)
+      gl.drawElements(gl.TRIANGLES, subdivisions ** 2 * 6, gl.UNSIGNED_SHORT, 0)
+      for (let i=0; i<mesh.count; i++) gl.drawArrays(gl.TRIANGLE_STRIP, mesh.start+i*mesh.length, mesh.length)
+      gl.bindVertexArray(null)
+      return
     }
     for (let i = noBack ? 1 : 0; i < 3; i++) {
       gl.uniform1i(part, i)
@@ -86,6 +99,21 @@ function init(surface) {
   return { gl, programs: new Map() }
 }
 
+function bindMesh(gl, rig) {
+  const indices = gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)
+  const vao = gl.createVertexArray(), buffer = gl.createBuffer()
+  gl.bindVertexArray(vao)
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices)
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
+  gl.bufferData(gl.ARRAY_BUFFER, rig.vertices, gl.STATIC_DRAW)
+  for (const [attribute, size, offset] of [[0,2,0],[1,4,8],[2,4,24]]) {
+    gl.enableVertexAttribArray(attribute)
+    gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 40, offset)
+  }
+  gl.bindVertexArray(null)
+  return { vao, buffer, start:rig.start, count:rig.count, length:rig.length }
+}
+
 // Per-atlas anchors are in source pixels. Each eye has separate corners,
 // eyelid extrema, iris center and radii, and a brow baseline.
 function binding(meta, index) {
@@ -119,10 +147,29 @@ function binding(meta, index) {
 
 const compact = matchMedia('(width < 1800px)')
 export function actorURL(name) {
+  if (hasRig(name)) return assets('faces/' + name + '.webp')
   return assets((compact.matches ? 'compact/' : '') + name + '.webp')
 }
 
+async function expressionSheet(name) {
+  if (!hasRig(name)) return null
+  const image = new Image()
+  image.src = assets('faces/' + name + '-poses.webp')
+  try {
+    await image.decode()
+    if (image.naturalWidth === image.naturalHeight && image.naturalWidth >= 1000) return image
+  } catch {}
+  console.warn('表情图集不可用，保留原有动画', name)
+  return null
+}
+
 async function actorTexture(name) {
+  if (hasRig(name)) {
+    const image = new Image()
+    image.src = actorURL(name)
+    await image.decode()
+    return image
+  }
   // Shader UVs are normalized against the original atlas. Keep full-size
   // sheets for big stages and video capture, and recover on a missing variant.
   if (compact.matches) {
@@ -161,24 +208,32 @@ export function createActorRenderer() {
     refresh
 
   async function loadActor(name, version) {
-    const [[entries, vertex, fragment], image] = await Promise.all([manifest, actorTexture(name)])
+    const [[entries, vertex, fragment], image, art] = await Promise.all([manifest, actorTexture(name), expressionSheet(name)])
     if (version !== revision || lost) return
-    const index = entries.findIndex(a => a.key === name)
-    const meta = entries[index]
+    const rig = hasRig(name) && publicRig(name, image.naturalWidth, image.naturalHeight, subdivisions)
+    const index = rig ? entries.length + rig.index : entries.findIndex(a => a.key === name)
+    const meta = rig ? {energy:rig.energy, lift:93} : entries[index]
     if (!meta) throw new Error('Invalid atlas ' + name)
     const { gl, programs } = pipeline
-    const variant = name === 'openai' ? 'GPT' : name === 'hunyuan' ? '' : 'CAST'
+    const variant = rig ? 'CAST\n#define PORTRAIT' + (art ? '\n#define PAINTED' : '')
+      : name === 'openai' ? 'GPT' : name === 'hunyuan' ? '' : 'CAST'
     if (!programs.has(variant)) programs.set(variant, program(gl, vertex, fragment, variant))
-    const texture = gl.createTexture()
-    const target = gl.TEXTURE_2D
-    gl.bindTexture(target, texture)
-    gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
-    gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
-    gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
-    gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
-    gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
-    textures.set(name, { meta, index, texture, uniforms: binding(meta, index), draw: programs.get(variant),
-      canPromote: image.naturalWidth === 960 })
+    function upload(image) {
+      const texture = gl.createTexture()
+      const target = gl.TEXTURE_2D
+      gl.bindTexture(target, texture)
+      gl.texImage2D(target, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      if (rig) gl.generateMipmap(target)
+      gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, rig ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR)
+      gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+      gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+      gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+      return texture
+    }
+    const texture = upload(image)
+    const sheet = art ? upload(art) : null
+    textures.set(name, { meta, index, texture, sheet, uniforms: rig ? rig.uniforms : binding(meta, index), draw: programs.get(variant),
+      mesh: rig ? bindMesh(gl,rig) : null, canPromote: !rig && image.naturalWidth === 960 })
   }
 
   // Warm small portraits first. Promote just the actors used at large pixel sizes,
@@ -217,6 +272,11 @@ export function createActorRenderer() {
     for (const [name, entry] of textures) {
       if (!names.includes(name)) {
         if (entry.texture) pipeline.gl.deleteTexture(entry.texture)
+        if (entry.sheet) pipeline.gl.deleteTexture(entry.sheet)
+        if (entry.mesh) {
+          pipeline.gl.deleteVertexArray(entry.mesh.vao)
+          pipeline.gl.deleteBuffer(entry.mesh.buffer)
+        }
         textures.delete(name)
       }
     }
@@ -331,10 +391,15 @@ export function createActorRenderer() {
       if (entry.canPromote && (w > 448 || !compact.matches)) promote(actor.name, entry)
       actor.viewport = rects[i]
       gl.viewport(x, surface.height - y - h, w, h)
+      if (entry.sheet) {
+        gl.activeTexture(gl.TEXTURE1)
+        gl.bindTexture(gl.TEXTURE_2D, entry.sheet)
+        gl.activeTexture(gl.TEXTURE0)
+      }
       gl.bindTexture(gl.TEXTURE_2D, texture)
       draw(
         { ...uniforms, ...pose, camera: [270, 318 + (meta.lift || 0), meta.zoom || 1, actor.side ? -1 : 1] },
-        meta.noBack,
+        meta.noBack, entry.mesh,
       )
     })
   }

@@ -1,5 +1,5 @@
 import { measure, speechTime } from './pacing.js'
-import { delivery, express } from './expressions.js'
+import { delivery, express, stageExpression } from './expressions.js'
 import { exchange, interlocutor, phrasing, temperament } from './conversation.js'
 import { gaze } from './gaze.js'
 import { createMotion } from './dynamics.js'
@@ -164,9 +164,9 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   const tone = line.expression === 'neutral' || line.intensity === 0 ? 'talk' : exchangeAt?.part?.tone ?? line.tone
   const feel = type => acting * motion.follow('tone.' + type, tone === type ? 1 : 0, .062)
   // Differentiate reactions even when several seats win a vote together.
-  const serene = ['openai', 'hunyuan', 'baichuan', 'kimi', 'zhipu', 'solar'].includes(motion.name)
-  const playful = ['qwen', 'grok', 'mistral', 'stepfun', 'mimo'].includes(motion.name)
-  const lively = ['gemini', 'deepseek', 'meta', 'nvidia', 'minimax'].includes(motion.name)
+  const serene = ['openai', 'hunyuan', 'baichuan', 'kimi', 'zhipu', 'solar', 'xiaobai', 'wutong', 'mingchuan', 'yuelan'].includes(motion.name)
+  const playful = ['qwen', 'grok', 'mistral', 'stepfun', 'mimo', 'aliya', 'nanxing', 'zhixia'].includes(motion.name)
+  const lively = ['gemini', 'deepseek', 'meta', 'nvidia', 'minimax', 'xiaoyu', 'tangli', 'qingshan'].includes(motion.name)
   const finish = impact - 0.034 * (id % 6)
   const salute = serene ? win * pulse(finish, 0.31, 0.66, 1.28) : 0
   const hop = lively ? win * (pulse(finish, 0.16, 0.37, 0.58) + 0.61 * pulse(finish, 0.58, 0.76, 1.04)) : 0
@@ -194,7 +194,13 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
       if (resume < line.duration) faceAccent = Math.max(faceAccent, pulse(spoken - resume, -.08, .08, .32) * acting)
     }
   }
-  const giggle = laugh * (0.77 * Math.sin(time * 22 + id) + 0.23 * Math.sin(time * 17))
+  const speaking = line.text && spoken >= 0 && spoken < line.duration + .2
+  const clocks = { impact, time, spoken, variant, playful, lively, serene, accent: faceAccent, pose, speaking, exchangeAt, style }
+  const scene = stageExpression(cue, clocks, motion.name)
+  // A staged laugh already sets the aperture and lid timing. Keep the
+  // generic win reaction from forcing them open or shut a second time.
+  const automaticLaugh = scene.laughter ? 0 : laugh
+  const giggle = scene.bounce + automaticLaugh * (0.77 * Math.sin(time * 22 + id) + 0.23 * Math.sin(time * 17))
   const nodAlong = Math.max(feel('praise') * accent, reply.tone === 'praise' ? .73 * hear : 0)
   const recoil = effect === 'hit' ? power * pulse(impact, 0.15, 0.36, 0.69) : 0
   const shake = weightFor('shake') * Math.sin(16 * (pose?.age || 0)) +
@@ -239,7 +245,7 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
   )
   const tilt = motion.follow(
     'tilt',
-    (pose?.inflection?.tilt ?? 0) + direction * (4.53 * query + 2.9 * rest + 2.31 * settle) -
+    (pose?.inflection?.tilt ?? scene.tilt) + direction * (4.53 * query + 2.9 * rest + 2.31 * settle) -
       3 * smug +
       2.73 * worry -
       2.26 * teased +
@@ -293,16 +299,15 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     -1,
     1,
   )
-  const eyesClosed = Math.max(aim.blink, exchangeAt?.blink ?? 0, salute * 1.16, laugh * 0.98, pulse(finish, 0.62, 0.775, 1.06) * loss)
+  const eyesClosed = Math.max(aim.blink, exchangeAt?.blink ?? 0, salute * 1.16, automaticLaugh * 0.98, pulse(finish, 0.62, 0.775, 1.06) * loss)
   const eye = [
     clamp(Math.max(eyesClosed, 0.042 + 0.19 * smug + 0.095 * focus + 0.2 * loss + 0.12 * teased) - shock * 0.6),
     clamp(gx - 0.19 * tracking - 0.06 * shake, -0.8, 1.1),
     clamp(gy - 0.19 * pitch, -0.82, 0.94),
     shock,
   ]
-  const speaking = line.text && spoken >= 0 && spoken < line.duration + .2
   const lip = speaking ? [jaw, round, wide, smile]
-    : [Math.max(jaw, 0.61 * shock, 0.42 * laugh), Math.max(round, shock * 0.88), wide, smile]
+    : [Math.max(jaw, 0.61 * shock, 0.42 * automaticLaugh), Math.max(round, shock * 0.88), wide, smile]
   const mood = [
     query * 0.85 + 0.93 * shock + 0.3 * voice - 0.47 * bold - 0.21 * focus,
     clamp(laugh + 0.38 * cheer + 0.26 * win),
@@ -322,8 +327,8 @@ export function perform(cue, now, thinking, index, seat, energy, motion = create
     mood[1] = 0.58 * hello
   }
   const secondary = motion.sample({ pivot, skull, shoulders, root, chest, waist }, phase, energy)
-  const clocks = { impact, time, spoken, variant, playful, lively, serene, accent: faceAccent, pose, speaking, exchangeAt, style }
-  const face = express(cue, clocks, motion, { eye, lip, mood, nuance })
+  clocks.blink = Math.max(aim.blink, exchangeAt?.blink ?? 0)
+  const face = express(cue, clocks, motion, { eye, lip, mood, nuance }, scene)
   return {
     waist,
     root,
