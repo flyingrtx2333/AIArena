@@ -183,6 +183,24 @@ class ObservationTests(unittest.TestCase):
             self.assertIn("B#15 7.500,2.500 1.000,-1.000 7", text)
             self.assertNotIn("方位", text)
 
+    def test_flight_direction_is_independent_of_observer_and_current_launch_speed(self):
+        st = ricochet.create(21, list("AB"), 80)
+        self.assertEqual(prompts._shells(st, "A"), "无在途弹")
+        st["turn"] = 14
+        st["tanks"]["B"].update(x=9.013, y=5.676)
+        st["shells"] = [
+            dict(id=1, owner="A", x=6.048, y=4.021, vx=2.274, vy=1.261, bounces=0),
+            dict(id=2, owner="B", x=9.013, y=5.676, vx=-2.6, vy=0, bounces=1),
+        ]
+        saved = deepcopy(st)
+        a, b = (prompts._shells(st, seat) for seat in "AB")
+        self.assertIn("己弹在我右下方", a)
+        self.assertIn("敌弹在我左上方，距我3.40格", b)
+        for text in (a, b):
+            self.assertIn("向右下29°飞行，速度2.60格/回合", text)
+        self.assertIn("己弹与我同点，距我0.00格，向左180°", b)
+        self.assertEqual(st, saved)
+
     def test_map_spills_crowded_shells_without_moving_tanks_or_walls(self):
         st = ricochet.create(1, list("AB"), 80)
         st["tanks"]["A"].update(x=.5, y=1.5)

@@ -1250,3 +1250,28 @@ body:has(.arena-shell.mini) {
 .arena-shell.mini.recording .arena-foot {
   display: none;
 }
+
+.tank-modes {
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:4px;
+  padding:4px;
+  border:1px solid var(--line, #34343d);
+  background:rgba(0,0,0,.2);
+  border-radius:12px;
+}
+.tank-modes label { position:relative; cursor:pointer }
+.tank-modes input { position:absolute; opacity:0; width:1px; height:1px }
+.tank-modes span {
+  display:block;
+  padding:9px 4px;
+  text-align:center;
+  border-radius:8px;
+  color:var(--muted);
+  font-size:14px;
+  font-weight:600;
+}
+.tank-modes label:hover span { color:inherit }
+.tank-modes input:checked + span { color:#ffbd58; background:rgba(var(--accent-rgb), .15) }
+.tank-modes input:focus-visible + span { outline:2px solid var(--accent) }
+.tank-mode-note { margin:9px 0 16px; color:var(--muted); font-size:13px; line-height:1.5 }
