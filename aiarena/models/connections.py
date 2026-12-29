@@ -329,6 +329,32 @@ def _router_limits(limits):
     return dict(limits)
 
 
+_ENDPOINT_TAG = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*(?:/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*")
+
+
+def _router_provider(value):
+    if not isinstance(value, dict) or value.keys() - {"order", "ignore", "allow_fallbacks"}:
+        raise ValueError("OpenRouter 供应商设置无效")
+    result = {}
+    for name in ("order", "ignore"):
+        tags = value.get(name, [])
+        if (not isinstance(tags, list) or len(tags) > 256
+                or not all(isinstance(t, str) and len(t) <= 160 and _ENDPOINT_TAG.fullmatch(t) for t in tags)
+                or len(tags) != len(set(tags))):
+            raise ValueError("OpenRouter 供应商列表无效")
+        if tags:
+            result[name] = list(tags)
+    for tag in result.get("order", []):
+        if any(tag == x or tag.startswith(x + "/") for x in result.get("ignore", [])):
+            raise ValueError("不能同时指定和排除同一供应商")
+    fallback = value.get("allow_fallbacks", True)
+    if not isinstance(fallback, bool):
+        raise ValueError("OpenRouter 回退设置无效")
+    if not fallback:
+        result["allow_fallbacks"] = False
+    return result
+
+
 def _router_policy(model, preview=None):
     # Read independently of game-specific reasoning/budget overrides. Only the
     # model-center test action supplies an unsaved preview.
@@ -337,8 +363,10 @@ def _router_policy(model, preview=None):
     preview = preview or {}
     strategy = _router_strategy(preview.get("routing", profile.get("routing", "price")))
     limits = _router_limits(preview.get("max_price", saved.get("max_price", {})))
-    policy = {"allow_fallbacks": True}
-    if strategy != "auto":
+    provider = _router_provider(preview.get("provider", saved.get("provider", {})))
+    policy = {"allow_fallbacks": True, **provider}
+    # Explicit endpoint priority takes precedence over platform sorting.
+    if strategy != "auto" and "order" not in provider:
         policy["sort"] = strategy
     if limits:
         policy["max_price"] = limits
@@ -406,6 +434,9 @@ def save(p, key, models, remove=False, preferences=None, *, routing=None):
                 limits = _router_limits(draft.get("max_price", saved.get("max_price", {})))
                 if limits:
                     opts["max_price"] = limits
+                provider = _router_provider(draft.get("provider", saved.get("provider", {})))
+                if provider:
+                    opts["provider"] = provider
     lans = {k: data.pop(k) for k in list(data) if is_lan(k)}
     target = lan_file_for(p) if is_lan(p) else FILE
     lan_payload = None
@@ -641,6 +672,33 @@ def _input_types(entry):
     if isinstance(caps, list) and "vision" in caps:
         return ["text", "image"] if "chat" in caps or "text" in caps else ["image"]
     return []
+
+
+def router_endpoints(model):
+    """Use the saved profile for account-specific availability and performance."""
+    if not isinstance(model, str) or not VALID.fullmatch(model):
+        raise ValueError("无效的 OpenRouter 模型 ID")
+    slug = model.partition(":")[0]
+    if not re.fullmatch(r"[\w-][\w.+-]*/[\w-][\w.+-]*", slug):
+        raise ValueError("请填写 OpenRouter 模型 ID（组织/模型）")
+    url = f"{PRESETS['openrouter'][1]}/models/{slug}/endpoints"
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    if profiles.get("openrouter", {}).get("token"):
+        req.add_header("Authorization", "Bearer " + token_for("openrouter", ""))
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=12) as response:
+            rows = json.loads(response.read(4 << 20))["data"]["endpoints"]
+        if not isinstance(rows, list):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError("无法获取 OpenRouter 供应商，请检查模型 ID 或稍后刷新") from None
+    endpoints = {}
+    for row in rows:
+        tag = row.get("tag") if isinstance(row, dict) else None
+        if not isinstance(tag, str) or not _ENDPOINT_TAG.fullmatch(tag) or len(tag) > 160:
+            continue
+        endpoints.setdefault(tag, router_pricing.endpoint(row))
+    return list(endpoints.values())
 
 
 def catalog(p, key, *, inputs=None):

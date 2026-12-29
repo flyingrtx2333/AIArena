@@ -103,3 +103,72 @@ dialog.or-limits {
 .or-limits button:hover { border-color: #ffffff54; }
 .or-limits [type=reset] { margin-right: auto; padding: 0; color: #c2c3ce; background: none; border: none; }
 .or-limits [type=submit] { color: #0a2824; background: #73d8bf; font-weight: 600; }
+.pm-model-cell .or-provider, .pm-name .or-provider {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+  border: 1px solid #ffffff29;
+  background: transparent;
+  color: #b7b9c7;
+  border-radius: 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pm-name:has(.or-provider) { flex-wrap: wrap; }
+.pm-model-cell .or-provider[data-set=true], .pm-name .or-provider[data-set=true],
+.or-providers [aria-pressed=true] { color: #80e2c7; border-color: #73d8bf75; background: #73d8bf12; }
+dialog.or-providers { width: min(840px, 96vw); padding: clamp(12px, 2vw, 20px); }
+.or-providers form { display: flex; flex-direction: column; max-height: min(740px, 84dvh); }
+.or-providers .or-model { margin-bottom: 9px; }
+.or-providers label, .or-search, .or-choices > div, .or-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.or-providers input { accent-color: #73d8bf; margin: 0; }
+.or-providers button { height: 27px; padding: 0 8px; }
+.or-providers button:disabled { opacity: .55; }
+.or-choices { max-height: 20vh; overflow: auto; color: #b3b4c1; }
+.or-choices > div { flex-wrap: wrap; margin-bottom: 5px; }
+.or-chip { background: #21212b; border-radius: 5px; color: #eeeef3; padding-left: 6px; overflow-wrap: anywhere; }
+.or-chip button { border: none; background: none; padding: 0 6px; font-size: 15px; }
+.or-search { justify-content: space-between; margin: 10px 0; color: #b3b4c1; font-size: 11px; }
+.or-search input { min-width: 0; width: 36%; height: 30px; background: #101015; color: white; border: 1px solid #ffffff2b; border-radius: 6px; padding: 0 8px; }
+.or-search button { flex: none; }
+.or-results { overflow: auto; min-height: 66px; flex: 1 1 48dvh; border-block: 1px solid #ffffff21; }
+.or-results table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.or-results :is(td, th) { text-align: right; padding: 7px; white-space: nowrap; }
+.or-results :is(td, th):first-child { text-align: left; }
+.or-results th { position: sticky; top: 0; background: #19191f; color: #bdbdcc; padding-block: 3px; z-index: 1; }
+.or-results th button { padding: 0; border: none; background: none; }
+.or-results th[aria-sort=ascending] button::after { content: ' ↑'; color: #73d8bf; }
+.or-results th[aria-sort=descending] button::after { content: ' ↓'; color: #73d8bf; }
+.or-results td { border-top: 1px solid #ffffff14; }
+.or-results td[role=status] { text-align: center; white-space: normal; padding: 25px; }
+.or-results small { display: block; color: #a4a6b5; font-size: 11px; }
+.or-results tr:hover { background: #ffffff06; }
+.or-results [data-pick=ignore][aria-pressed=true] { color: #ffaba8; border-color: #ffaba86b; background: #ffaba810; }
+.or-providers footer { padding-top: 14px; }
+.or-providers [name=inherit] { margin-right: auto; border: 0; background: transparent; padding: 0; color: #c2c3ce; }
+@media (max-width: 660px) {
+  .or-search { flex-wrap: wrap; }
+  .or-search input { flex: 1; }
+  .or-search span { width: 100%; order: 1; }
+  .or-results table, .or-results tbody { display: block; }
+  .or-results thead { display: none; }
+  .or-results tr { display: flex; align-items: center; flex-wrap: wrap; border-top: 1px solid #ffffff1a; padding: 6px 0; }
+  .or-results td { padding: 3px; border: none; font-size: 11px; }
+  .or-results td:first-child { width: calc(100% - 132px); overflow: hidden; text-overflow: ellipsis; }
+  .or-results td:last-child { order: 1; margin-left: auto; }
+  .or-results td:nth-child(n+2):nth-child(-n+6) { order: 2; flex: auto; text-align: left; }
+  .or-results td:nth-child(2)::before { content: '入 $'; }
+  .or-results td:nth-child(3)::before { content: '出 $'; }
+  .or-results td:nth-child(4)::after { content: ' T/s'; }
+  .or-results td:nth-child(5)::after { content: ' ms'; }
+  .or-results td:nth-child(6)::before { content: '可用 '; }
+}

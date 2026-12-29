@@ -556,6 +556,14 @@ async function checkDuel(page) {
         return route.fulfill({ json: updated() })
       }
       if (body.platform === 'openrouter') {
+        if (body.action === 'endpoints') {
+          assert.equal(body.model, 'demo/model-21')
+          return route.fulfill({ json: { endpoints: [
+            { name: 'First', tag: 'first', input: 0.05, output: 0.25 },
+            { name: 'Second', tag: 'second/fp8', quantization: 'fp8', uptime: 99, latency: 731 },
+            { name: 'Third', tag: 'third' },
+          ] } })
+        }
         if (body.action === 'prices')
           return route.fulfill({ json: { prices: {} } })
         if (body.action === 'catalog')
@@ -676,6 +684,19 @@ async function checkDuel(page) {
     await page.fill('.or-limits [name=prompt]', '0.05')
     await page.fill('.or-limits [name=completion]', '0.25')
     await page.click('.or-limits [type=submit]')
+    await page.click('[data-router-provider="demo/model-21"]')
+    await page.click('tr[data-tag=first] [data-pick=order]')
+    await page.fill('.or-search input', 'FP8')
+    assert.equal(await page.locator('.or-results tbody tr').count(), 1)
+    await page.click('tr[data-tag="second/fp8"] [data-pick=order]')
+    await page.click('.or-chip [data-up]')
+    await page.fill('.or-search input', '')
+    await page.click('tr[data-tag=third] [data-pick=ignore]')
+    await page.uncheck('.or-providers [name=fallback]')
+    await page.click('.or-providers [type=submit]')
+    await page.click('[data-router-provider="demo/model-21"]')
+    await page.click('.or-providers [name=inherit]')
+    await page.click('.or-providers [name=cancel]')
     await page.selectOption('.pm-page', '22')
     assert.equal(await page.locator('#sp-tbody tr').count(), 6)
     await page.click('[data-pm=toggle][data-model="demo/model-425"]')
@@ -688,6 +709,8 @@ async function checkDuel(page) {
     await page.click('[data-pm=test][data-model="demo/model-21"]')
     await page.waitForSelector('.pm-message.error')
     assert.equal(routerTest.routing, 'latency')
+    assert.deepEqual(routerTest.options['demo/model-21'].provider,
+      { order: ['second/fp8', 'first'], ignore: ['third'], allow_fallbacks: false })
     assert.deepEqual(routerTest.options['demo/model-21'].max_price, { prompt: 0.05, completion: 0.25 })
     assert.match(await page.textContent('.pm-message'), /429/)
     assert(await row.evaluate(el => el.isConnected))
@@ -697,6 +720,8 @@ async function checkDuel(page) {
     assert.deepEqual(routerSave.models, ['demo/model-21', 'demo/model-425'])
     assert.equal(routerSave.options['demo/model-21'].budget, 2048)
     assert.equal(routerSave.routing, 'latency')
+    assert.deepEqual(routerSave.options['demo/model-21'].provider, routerTest.options['demo/model-21'].provider)
+    assert.deepEqual(routerSave.options['demo/model-425'].provider, {})
     assert.deepEqual(routerSave.options['demo/model-21'].max_price, routerTest.options['demo/model-21'].max_price)
     assert.deepEqual(routerSave.options['demo/model-425'].max_price, {})
     await page.click('[data-pm=vendor][data-key=qwen-tts]')
