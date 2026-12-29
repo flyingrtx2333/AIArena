@@ -46,11 +46,16 @@ class ProgrammingContract(unittest.TestCase):
             return games.get(request, role, "tank", "opening", urlsplit("?" + query))
 
         with patch.object(program, "check_sandbox", side_effect=AssertionError):
-            for count in (2, 4):
+            for count in (2, 4, 8):
                 self.assertEqual(
                     read("owner", f"count={count}&seed=-73"),
-                    (200, ricochet.create(-73, list("ABCD"[:count]), 80)),
+                    (200, ricochet.create(-73, list("ABCDEFGH"[:count]), 80)),
                 )
+            self.assertEqual(
+                read("owner", "count=8&seed=55&team_mode=1"),
+                (200, ricochet.create(55, "ABCDEFGH", 80, team_mode=True)),
+            )
+            self.assertEqual(read("owner", "count=4&seed=55&team_mode=1")[0], 400)
             for role in ("member", "spectator"):
                 self.assertEqual(read(role, "count=2&seed=4")[0], 403)
             for query in ("", "count=1&seed=4", "count=4&seed=abc", f"count=2&seed={2**63}"):
@@ -199,6 +204,61 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(list(a), list("ABCD"))
         self.assertTrue(all(x["fire"] and x["aim"] == 3 for x in a.values()))
         self.assertEqual(st, ricochet.create(3, list("ABCD"), 80))
+
+    def test_one_script_per_route_not_per_seat(self):
+        models = {s: "google|gemini" for s in "ABCDEFGH"}
+        models.update(A="openai|gpt", H="qwen@google|gemini")
+        self.m.control(dict(action="new", models=models))
+        self.mid = self.m.active_id()
+        self.chat.return_value = (
+            "function decide(g){if(g.targets.length!==7 || g.allies.length || globalThis.used) throw Error();"
+            "globalThis.used=true;return {move:-1,aim:g.me.seat.charCodeAt(0),fire:false}}",
+            USAGE,
+        )
+        self.assertEqual(self.step(), 1)
+        self.assertEqual(self.chat.call_count, 2)
+        calls = self.m.calls(self.mid)
+        self.assertCountEqual([c["model"] for c in calls], ["openai|gpt", "google|gemini"])
+        self.assertEqual(sum(c["input_tokens"] for c in calls), 220)
+        tanks = self.m.frame(self.mid, 1)["state"]["tanks"]
+        self.assertEqual([tanks[s]["angle"] for s in models], list(range(65, 73)))
+        self.m.db.close()
+        self.m = TankManager()
+        self.addCleanup(self.m.db.close)
+        self.m.control(dict(action="seat_model", seat="B", model="openai|gpt"))
+        self.assertEqual(self.step(), 2)
+        self.assertEqual(self.chat.call_count, 2)
+        self.m.control(dict(action="seat_model", seat="G", model="other|gemini"))
+        self.assertEqual(self.step(), 3)
+        self.assertEqual(self.chat.call_count, 3)
+        self.assertEqual(self.chat.call_args.args[0], "other")
+
+    def test_same_model_on_both_teams_and_failed_sibling(self):
+        models = dict.fromkeys("ABCDEFGH", "demo|one")
+        self.m.control(dict(action="new", models=models, team_mode=True))
+        self.mid = self.m.active_id()
+        self.chat.return_value = (
+            CODE.replace("return", 'if(g.me.seat==="H") throw Error("private");return'), USAGE
+        )
+        self.assertEqual(self.step(), 0)
+        self.assertNotIn("private", self.m.status["error"])
+        self.assertEqual(self.chat.call_count, 1)
+        self.assertEqual(len(self.m.calls(self.mid)), 1)
+        self.assertTrue(self.m.calls(self.mid)[0]["failed"])
+        self.chat.return_value = (
+            "function decide(g){if(g.targets.length!==4 || g.allies.length!==3 || "
+            "g.targets.some(t=>(t.enemy.seat<'E')===(g.me.seat<'E'))) throw Error();"
+            "return {move:-1,aim:g.bearing,fire:false}}",
+            USAGE,
+        )
+        self.assertEqual(self.step(), 1)
+        self.assertEqual(self.chat.call_count, 2)
+        self.assertIn("4v4", self.chat.call_args.args[3])
+        self.assertTrue(self.m.match_info(self.mid)["config"]["team_mode"])
+        self.m.control(dict(action="new", models=models, team_mode=True))
+        self.mid = self.m.active_id()
+        self.assertEqual(self.step(), 1)
+        self.assertEqual(self.chat.call_count, 3)
 
     def test_isolation_timeout_and_type_guards(self):
         st = ricochet.create(1, list("AB"), 80)

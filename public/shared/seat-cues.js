@@ -27,7 +27,8 @@ export function tankCue(state, seat, now, motion, names) {
   const kill = events.find(e => e.type === 'kill' && e.owner === seat && e.seat !== seat)
   const active = t.alive || !!hit
   const fired = active && (t.fired ?? !!(own('fire') || state.motion?.[0]?.[1]?.[seat]))
-  const near = shells.some(b => (b.owner !== seat || b.bounces) && Math.hypot(b.x - t.x, b.y - t.y) < 1.4)
+  const near = shells.some(b => (b.owner === seat ? b.bounces : !state.teams || state.teams[b.owner] !== state.teams[seat])
+    && Math.hypot(b.x - t.x, b.y - t.y) < 1.4)
   const { speaker: partner, toward, addressed } = interlocutor(state.seats, seat,
     s => (tanks[s].alive || state.motion?.[0]?.[1]?.[s]) && tanks[s].radio, names)
   // The rail has two facing columns. Never use a future hit to select the target.
@@ -35,7 +36,8 @@ export function tankCue(state, seat, now, motion, names) {
   const face = delivery(t)
   const end = state.motion?.at(-1)?.[0] || 1
   const seconds = motion ? motion.duration / 1000 : 0
-  const lastKill = winner === seat && events.findLast(e => e.type === 'kill')
+  const won = winner?.split(',').includes(seat)
+  const lastKill = won && events.findLast(e => e.type === 'kill')
   const contact = hit || lastKill || kill
   const pass = active && !contact && !state.result && !face.expression && tankPass(tanks, seat)
   // A silent face belongs to the decision. Waiting for the end of the shot
@@ -43,7 +45,7 @@ export function tankCue(state, seat, now, motion, names) {
   const onMove = !contact && !winner && !t.radio && face.expression
   const impact = onMove ? 0 : (seconds * (contact?.tick ?? pass?.tick ?? end)) / end
   const budget = motion?.replay && !state.result ? seconds : 2.8
-  const outcome = winner === seat ? 'win' : !t.alive || winner ? 'loss' : ''
+  const outcome = won ? 'win' : !t.alive || winner ? 'loss' : ''
   // Hold the *current* turn's face through a long model wait or a replay seek.
   // A pre-shot boast is no longer the right face after the explosion.
   const settled = outcome === 'win' ? ['star', .92]

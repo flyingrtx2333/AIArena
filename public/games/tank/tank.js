@@ -2,7 +2,7 @@ import { voice } from '../../shared/voice.js'
 import { clearLineupUndo, lineupRows, openLineupPicker, validateLineup } from '/shared/lineup.js'
 import { showError } from '/shared/dialog.js'
 import { gameReady, gameFailed, waitForFrame, activityLog, matchPoll } from '/shared/game-loading.js'
-import { portraitDialogue } from '/shared/model-names.js'
+import { portraitDialogue, routeKey } from '/shared/model-names.js'
 import { bindScrub, readStatus, replayId, replayPaused, replayTurn, replayWindow, viewing } from '/shared/replay.js'
 import { bindSpeedMenu, liveRates, replayRates } from '/shared/speed-menu.js'
 import { warmPortraits } from '/shared/portraits.js'
@@ -30,7 +30,11 @@ import {
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 
-const SEAT_COLORS = { A: '#38bdf8', B: '#f43f5e', C: '#a855f7', D: '#10b981' }
+const SEAT_COLORS = {
+  A: '#38bdf8', B: '#f43f5e', C: '#a855f7', D: '#10b981',
+  E: '#f59e0b', F: '#06b6d4', G: '#e642ae', H: '#94a3b8',
+}
+const SEATS = Object.keys(SEAT_COLORS)
 const DIR_ANGLES = { E: 0, S: Math.PI / 2, W: Math.PI, N: -Math.PI / 2 }
 const ACTION_LABELS = {
   move_n: '向北推进',
@@ -55,6 +59,7 @@ const ctx = canvas.getContext('2d')
 
 let statusData = { id: 0, matches: [], models: {}, profiles: {}, running: false, busy: false, speed: 1, streams: {} }
 let draftCount = 2
+let draftTeam = false
 let draftMode = 'program'
 let opening, openingTimer, launching
 let queuedTurn = null
@@ -542,14 +547,22 @@ function drawStage(now) {
   ctx.restore()
 }
 
+function matchesSeat(row, seat) {
+  const config = currentMatch()?.config
+  return config?.decision_mode === 'program'
+    ? row.model === routeKey(config.models[seat])
+    : row.seat === seat
+}
+
 function latestCallFor(seat) {
   const rows = callRows.length ? callRows : activeFrame?.activity || []
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i]
-    if (row.seat !== seat) continue
+    if (!matchesSeat(row, seat)) continue
     if (row.turn <= viewTurn) return row
     if (followLive && !statusData.running && !statusData.busy && row.turn === viewTurn + 1 &&
-      (row.cast_model || row.model) === currentMatch()?.config.models[seat]) return row
+      (currentMatch()?.config.decision_mode === 'program' ||
+        (row.cast_model || row.model) === currentMatch()?.config.models[seat])) return row
   }
   return null
 }
@@ -904,13 +917,13 @@ async function readMatch() {
 function prepareOpening() {
   clearTimeout(openingTimer)
   if (draftMode !== 'program' || !Number.isSafeInteger(Number(draftSeed))) return
-  const url = `/api/games/tank/opening?seed=${Number(draftSeed)}&count=${draftCount}`
+  const url = `/api/games/tank/opening?seed=${Number(draftSeed)}&count=${draftCount}&team_mode=${Number(draftTeam)}`
   if (opening?.url !== url) opening = { url, state: apiGet(url).catch(() => null) }
   return opening.state
 }
 
 function showOpening(state, models) {
-  const config = { models, decision_mode: 'program', max_turns: 80 }
+  const config = { models, decision_mode: 'program', team_mode: !!state.teams, max_turns: 80 }
   const match = { id: 0, latest: 0, config }
   statusData = { ...statusData, id: 0, matches: [match], error: '', streams: {},
     program_progress: null, running: true, busy: true }
@@ -926,9 +939,11 @@ function openNewModal() {
   clearLineupUndo()
   const cur = currentMatch()?.config?.models || {}
   const cloud = Object.keys(statusData.models).filter((k) => k.includes('|'))
-  draftCount = Object.keys(cur).length === 2 ? 2 : 4
+  const count = Object.keys(cur).length
+  draftCount = [2, 4, 8].includes(count) ? count : 4
+  draftTeam = !!currentMatch()?.config.team_mode
   draftSeats = {}
-  ;['A', 'B', 'C', 'D'].forEach((s, i) => {
+  SEATS.forEach((s, i) => {
     draftSeats[s] = cur[s] || (cloud.length ? cloud[i % cloud.length] : 'local')
   })
   draftMode = 'program'
@@ -939,7 +954,14 @@ function openNewModal() {
 }
 
 function renderNewModal() {
-  const seats = ['A', 'B', 'C', 'D'].slice(0, draftCount)
+  const seats = SEATS.slice(0, draftCount)
+  const group = (ids, title, color) => {
+    const colors = Object.fromEntries(ids.map(id => [id, color]))
+    return `<section style="--team:${color}"><h4>${t(title)}</h4>${lineupRows(ids, draftSeats, statusData, colors)}</section>`
+  }
+  const lineup = draftTeam
+    ? group(seats.slice(0, 4), '蓝队', SEAT_COLORS.A) + group(seats.slice(4), '红队', SEAT_COLORS.B)
+    : lineupRows(seats, draftSeats, statusData, SEAT_COLORS)
   const body = document.getElementById('new-body')
   const rules = statusData.new_match_rules
   const pace = rules?.accelerate_after
@@ -952,7 +974,7 @@ function renderNewModal() {
     </div>
     <p class="tank-mode-note" id="mode-note"></p>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <select class="ar-select" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option></select>
+      <select class="ar-select" id="nm-count"><option value="2">双人对决</option><option value="4">四人混战</option><option value="8">${t('八人混战')}</option><option value="4v4">${t('4v4 团队战')}</option></select>
       <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);margin-left:auto;white-space:nowrap">种子
         <input class="ar-input" id="nm-seed" type="number" required style="width:100px" value="${escHtml(draftSeed)}" />
       </label>
@@ -960,13 +982,15 @@ function renderNewModal() {
     <div style="font-size:12px;line-height:1.7;margin:10px 0 14px">
       ${rules ? `${pace} · ` : ''}<span style="white-space:nowrap">${rules ? `最多反弹 ${Number(rules.max_bounces)} 次 · ` : ''}一击淘汰</span>
     </div>
-    <div class="setup-grid">${lineupRows(seats, draftSeats, statusData, SEAT_COLORS)}</div>
+    <div class="setup-grid${draftCount === 8 ? ' eight-lineup' : ''}">${lineup}</div>
   `
   const note = body.querySelector('#mode-note')
   const describeMode = () => {
-    note.textContent = t(draftMode === 'program'
-      ? '模型在开局时编写策略，之后由代码自动对战。'
-      : '模型每回合读取战场，直接提交一次行动。')
+    const routes = seats.map(s => routeKey(draftSeats[s])).filter(key => key !== 'local')
+    const unique = new Set(routes).size
+    note.textContent = draftMode !== 'program' ? t('模型每回合读取战场，直接提交一次行动。')
+      : unique < routes.length ? t('同模型共用脚本，各车独立执行。') + ' ' + t('策略请求') + ' × ' + unique
+      : t('模型在开局时编写策略，之后由代码自动对战。')
   }
   for (const option of body.querySelectorAll('[name="decision-mode"]')) {
     option.checked = option.value === draftMode
@@ -979,10 +1003,11 @@ function renderNewModal() {
   describeMode()
   prepareOpening()
   const count = body.querySelector('#nm-count')
-  count.value = String(draftCount)
+  count.value = draftTeam ? '4v4' : String(draftCount)
   count.onchange = () => {
     clearLineupUndo()
-    draftCount = Number(count.value)
+    draftTeam = count.value === '4v4'
+    draftCount = draftTeam ? 8 : Number(count.value)
     renderNewModal()
   }
   validateLineup(draftSeats, statusData)
@@ -1005,7 +1030,7 @@ function renderNewModal() {
 
 function renderThoughtHistory(seat) {
   const speak = portraitDialogue(currentMatch())
-  const rows = callRows.filter((r) => r.seat === seat).slice().reverse()
+  const rows = callRows.filter((r) => matchesSeat(r, seat)).slice().reverse()
   const stream = followLive ? statusData.streams?.[seat] : null
   const last = rows[0] || null
   const meta = seatThinkingMeta(seat, currentMatch(), statusData, last, stream)
@@ -1039,7 +1064,7 @@ function renderThoughtHistory(seat) {
       return `
         <div class="thought-log-item">
           <div class="thought-log-head">
-            <span>回合 ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
+            <span>${r.seat !== seat ? t('共用策略') + ' · ' : ''}回合 ${r.turn} · ${escHtml(shortModelName(statusData.models[r.model] || r.model))}${tokTag}</span>
             <span>${r.failed ? '⚠ ' + escHtml(r.failed) : `${r.seconds}s`}</span>
           </div>
           <div class="thought-log-body">${escHtml(speak(cleanThought(r.thought)) || '（无思考内容）')}</div>
@@ -1265,7 +1290,7 @@ document.getElementById('btn-start-match').onclick = async () => {
   if (document.getElementById('new-modal').hidden || !validateLineup(draftSeats, statusData)) return
   stopReplay()
   const models = {}
-  ;['A', 'B', 'C', 'D'].slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
+  SEATS.slice(0, draftCount).forEach((s) => (models[s] = draftSeats[s] || 'local'))
   const submit = document.getElementById('btn-start-match')
   const error = document.getElementById('setup-error')
   error.hidden = true
@@ -1281,7 +1306,7 @@ document.getElementById('btn-start-match').onclick = async () => {
     if (state && launching === previous) showOpening(state, models)
   })
   try {
-    await apiPost({ action: 'new', models, decision_mode: draftMode, seed: Number(draftSeed), max_turns: 80 })
+    await apiPost({ action: 'new', models, decision_mode: draftMode, team_mode: draftTeam, seed: Number(draftSeed), max_turns: 80 })
   } catch (e) {
     ;({ statusData, viewTurn, followLive, callRows, killfeed } = previous)
     if (previous.activeFrame) applyFrame(viewTurn, previous.activeFrame)
@@ -1433,7 +1458,7 @@ document.addEventListener('keydown', e => {
   else if (k === 't') document.getElementById('btn-trails').click()
   else if (k === 'h') toggleRecordingMode()
   else if (k === 'k') replayKillCam()
-  else if (['1', '2', '3', '4'].includes(e.key)) {
+  else if (/^[1-8]$/.test(e.key)) {
     const seat = activeFrame?.state?.seats?.[Number(e.key) - 1]
     if (seat) triggerCutIn(seat)
   } else if (e.key === ',' || e.key === 'ArrowLeft') {

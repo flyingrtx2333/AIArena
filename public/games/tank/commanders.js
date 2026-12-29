@@ -216,6 +216,7 @@ const animate = createAnimatedSeats(document.getElementById('rail-list'))
 // Keep DOM indices tied to seats for close-ups and controls. The four spawn
 // corners in ricochet.create read A C / D B across the two rows.
 function pilotSlot(st, i) {
+  if (st.teams) return (i % 4) * 2 + Math.floor(i / 4)
   return st.seats.length === 4 ? [0, 3, 1, 2][i] : i
 }
 
@@ -253,23 +254,24 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
   const models = match?.config.models || {}
   const speak = portraitDialogue(match)
   const moving = !!motion
+  list.classList.toggle('eight', st.seats.length === 8)
   list.classList.toggle('squad', st.seats.length > 2)
   while (list.childElementCount > st.seats.length) list.lastElementChild.remove()
   st.seats.forEach((seat, i) => {
     const t = st.tanks[seat]
     const label = shortModelName(labelFor(seat))
     const brand = matchModelBrand(models[seat]) || matchModelBrand(label)
-    const title = speak(seat)
+    const title = st.seats.length === 8 ? seat + ' · ' + speak(seat) : speak(seat)
     const stream = live && status.streams?.[seat]
     const isThinking = Boolean(stream && !stream.done && match.config.decision_mode !== 'program')
     const last = latestCall(seat)
     const actor = portraitFor(models[seat], status.models[models[seat]], i)
     const alive = t.alive || Boolean(moving && st.motion?.[0]?.[1]?.[seat])
     const radio = alive && (moving || !st.result) ? t.radio : ''
-    const flag = !alive
-      ? '已淘汰'
-      : !moving && st.winner === seat
-        ? '胜出'
+    const flag = !moving && st.winner?.split(',').includes(seat)
+      ? '胜出'
+      : !alive
+        ? '已淘汰'
         : (stream?.done ? stream.failed : last?.failed)
           ? '指令失败'
           : isThinking
@@ -277,7 +279,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
             : ''
     const info = [label, t.last_action, speak(t.plan), last && last.seconds + 's'].filter(Boolean).join(' · ')
     const slot = pilotSlot(st, i)
-    const key = JSON.stringify([seat, slot, st.seats.length, label, title, radio, flag, actor, t.kills, status.spectator])
+    const key = JSON.stringify([seat, slot, t.color, st.seats.length, label, title, radio, flag, actor, t.kills, status.spectator])
     let card = list.children[i]
     if (card?._signature === key) {
       updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving)
@@ -292,7 +294,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
     const portrait = card.querySelector('canvas')
     card._signature = key
     card.className = 'seat-card pilot' + (alive ? '' : ' out')
-    card.style.order = slot
+    card.style.setProperty('--slot', slot)
     card.classList.toggle('pilot-right', slot % 2 === 1)
     card.dataset.seat = seat
     card.style.setProperty('--pilot', t.color)
@@ -309,7 +311,7 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
       <div class="pilot-art">${actor ? '<canvas width="432" height="586" aria-hidden="true"></canvas>' : badge || seat}</div>
       <div class="pilot-stream" data-act="history" data-seat="${seat}" title="点击查看完整思考记录"></div>
       <div class="pilot-actions">
-        <button data-act="cutin" data-seat="${seat}" title="触发角色特写（快捷键 1-4）">特写</button>
+        <button data-act="cutin" data-seat="${seat}" title="触发角色特写（快捷键 1-8）">特写</button>
         ${status.spectator ? '' : `<button data-act="switch" data-seat="${seat}">换模型</button>`}
         <button data-act="history" data-seat="${seat}">思考记录</button>
       </div>`

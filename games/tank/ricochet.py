@@ -17,6 +17,7 @@ from games.tank.physics import (
     contact_time,
     drive,
     shell_speed,
+    teammates,
     vector,
 )
 
@@ -33,37 +34,53 @@ NEW_RULES = {
 }
 
 
-def create(seed, seats, max_turns):
+LINEUPS = ("AB", "ABCD", "ABCDEFGH")
+COLORS = ("#2485ee", "#f35155", "#995bf5", "#0eb978", "#f59e0b", "#06b6d4", "#e642ae", "#64748b")
+
+
+def create(seed, seats, max_turns, *, team_mode=False):
     seats = list(seats)
+    eight = len(seats) == 8
+    if type(team_mode) is not bool or (team_mode and seats != list(LINEUPS[-1])):
+        raise ValueError("4v4 需要 A 至 H 共 8 个席位")
+    width, height = (18, 12) if eight else (W, H)
     rng = random.Random(seed)
-    walls = [[0, 0, W, 0], [0, H, W, H], [0, 0, 0, H], [W, 0, W, H]]
+    walls = [[0, 0, width, 0], [0, height, width, height], [0, 0, 0, height], [width, 0, width, height]]
     # Rotationally symmetric barriers leave a gap between adjacent blocks.
-    for x in range(1, W // 2, 2):
-        for y in range(1, H, 2):
+    for x in range(1, width // 2, 2):
+        for y in range(1, height, 2):
             dx, dy = rng.choice([(1, 0), (0, 1), (0, -1)])
             walls.extend(
-                [[x, y, x + dx, y + dy], [W - x, H - y, W - x - dx, H - y - dy]]
+                [[x, y, x + dx, y + dy], [width - x, height - y, width - x - dx, height - y - dy]]
             )
+    starts = [(1.5, 1.5), (10.5, 6.5), (10.5, 1.5), (1.5, 6.5)]
+    teams = {}
+    if team_mode:
+        left = [(1.5, 1.5), (3.5, 4.5), (3.5, 7.5), (1.5, 10.5)]
+        starts = left + [(width - x, y) for x, y in left]
+        teams = {s: "blue" if i < 4 else "red" for i, s in enumerate(seats)}
+    elif eight:
+        starts = [(x, y) for y in (1.5, 10.5) for x in (1.5, 6.5, 11.5, 16.5)]
     # Preserve the serialized field order and neutral values used by replay clients.
     tanks = {}
     directions = {"A": "E", "B": "S", "C": "N", "D": "W"}
-    for seat, (x, y), color in zip(
-        seats,
-        [(1.5, 1.5), (10.5, 6.5), (10.5, 1.5), (1.5, 6.5)],
-        ["#2485ee", "#f35155", "#995bf5", "#0eb978"],
-    ):
+    for seat, (x, y), color in zip(seats, starts, COLORS):
+        if teams:
+            color = COLORS[0 if teams[seat] == "blue" else 1]
+        facing = "E" if x < width / 2 else "W"
         tanks[seat] = {
             "seat": seat, "color": color, "x": x, "y": y,
-            "dir": directions[seat],
+            "dir": facing if eight else directions[seat],
             "hp": 1, "max_hp": 1, "cd": 0, "shield": 0, "rapid": 0,
             "kills": 0, "damage_dealt": 0, "score": 0, "alive": True,
-            "last_action": "hold", "plan": "", "radio": "", "angle": 0 if x < 6 else 180,
+            "last_action": "hold", "plan": "", "radio": "", "angle": 0 if facing == "E" else 180,
         }
     return {
-        "seed": seed, "size": 13, "turn": 0, "max_turns": max_turns,
+        "seed": seed, "size": width + 1, "turn": 0, "max_turns": max_turns,
         "seats": seats, "tanks": tanks, "shells": [], "powerups": [], "storm_inset": 0,
         "winner": None, "result": "", "events": [], "mode": "ricochet",
-        "walls": walls, "width": W, "height": H, "serial": 0, **NEW_RULES,
+        "walls": walls, "width": width, "height": height, "serial": 0, **NEW_RULES,
+        **({"teams": teams} if teams else {}),
     }
 
 
@@ -133,6 +150,7 @@ def step(state, actions):
                     "bounces": 0,
                 }
             )
+    teams = st.get("teams")
     alive = list(moves)
     for tick in range(STEPS + 1):
         if tick:
@@ -165,6 +183,8 @@ def step(state, actions):
                     continue
                 for s, t in tanks.items():
                     if not t["alive"] or (b["owner"] == s and not b["bounces"]):
+                        continue
+                    if teams and teammates(st, s, b["owner"]):
                         continue
                     distance = math.hypot(b["x"] - t["x"], b["y"] - t["y"])
                     if distance < HIT_R:
@@ -216,9 +236,10 @@ def step(state, actions):
                     }
                 )
         alive = [s for s, t in tanks.items() if t["alive"]]
+        finished = len({teams[s] for s in alive}) < 2 if teams else len(alive) < 2
         if (
             tick % 4 == 0
-            or len(alive) < 2
+            or finished
             or (tick and hits)
             or (impacts and impacts[-1]["tick"] == tick)
         ):
@@ -232,7 +253,7 @@ def step(state, actions):
                     ],
                 ]
             )
-        if len(alive) < 2:
+        if finished:
             break
     # Only an interior minimum establishes a pass. Ignore a shell receding
     # since the previous turn or still closing at the end of this one.
@@ -245,7 +266,11 @@ def step(state, actions):
         t = tanks[s]
         t["vx"] = round(t["x"] - px, 3)
         t["vy"] = round(t["y"] - py, 3)
-    if len(alive) == 1:
+    if teams and alive and finished:
+        side = teams[alive[0]]
+        winners = ",".join(s for s in st["seats"] if teams[s] == side)
+        st.update(winner=winners, result="蓝队胜出" if side == "blue" else "红队胜出")
+    elif len(alive) == 1:
         st.update(winner=alive[0], result=alive[0] + " 胜出")
     elif not alive or st["turn"] >= st["max_turns"]:
         st["result"] = "平局"

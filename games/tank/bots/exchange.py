@@ -18,6 +18,7 @@ from games.tank.physics import (
     hit_tick,
     reach,
     shell_speed,
+    teammates,
     vector,
 )
 
@@ -56,9 +57,9 @@ def _paths(st, a, b, move_a, move_b, blocked):
     return paths[a], paths[b]
 
 
-def _contact(pts, owner, a, b, pa, pb, precise):
-    ta = hit_tick(pa, pts, owner == a)
-    tb = hit_tick(pb, pts, owner == b)
+def _contact(pts, owner, a, b, pa, pb, precise, state=None):
+    ta = MISS if state and teammates(state, owner, a) else hit_tick(pa, pts, owner == a)
+    tb = MISS if state and teammates(state, owner, b) else hit_tick(pb, pts, owner == b)
     # A single shell still hits only one hull, in engine seat order.
     if precise and min(ta, tb) < MISS:
         i = min(ta, tb)
@@ -196,7 +197,7 @@ def compare(st, a, b, options, tracks, *, arena=None):
             pa, pb = _paths(st, a, b, ma, mb, blocked)
             ta = tb = MISS
             for tr in near:
-                u, v = _contact(tr["pts"], tr["owner"], a, b, pa, pb, precise)
+                u, v = _contact(tr["pts"], tr["owner"], a, b, pa, pb, precise, st)
                 ta, tb = min(ta, u), min(tb, v)
 
             shots_a = _arrivals(left, i, ma, a, a, b, pa, pb, precise)
@@ -260,6 +261,8 @@ def evaluate(st, options, tracks, *, arena=None):
         options[s].counters = defaultdict(Race)
     for i, a in enumerate(seats):
         for b in seats[i + 1 :]:
+            if teammates(st, a, b):
+                continue
             if math.dist(
                 options[a].moves[0].path[0], options[b].moves[0].path[0]
             ) <= reach(st):

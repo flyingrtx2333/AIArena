@@ -13,8 +13,10 @@ from games.tank.physics import (
     heading,
     reach,
     shell_speed,
+    teammates,
 )
 
+TEAM_RULES = "A–D 为蓝队，E–H 为红队。炮弹穿过队友，反弹仍可自伤。消灭对方全队即全队获胜，同时全灭或到上限双方仍有车存活则平局。"
 _ROLE = "你操控一辆坦克，目标击毁对手并存活。到回合上限仍有多辆车存活则平局。直接出招。"
 _RULES = (
     "一击淘汰。各车从起点同时开火，车弹同步移动。炮弹跨回合保持原速，反弹前不伤发射者，反弹后可自伤，车遇墙滑行。"
@@ -111,6 +113,8 @@ def _shells(st, seat):
         dx, dy = b["x"] - me["x"], b["y"] - me["y"]
         position = f"在我{heading(bearing(dx, dy))}方" if dx or dy else "与我同点"
         owner = "己弹" if b["owner"] == seat else "敌弹"
+        if teammates(st, seat, b["owner"]):
+            owner = "友弹"
         angle = bearing(b["vx"], b["vy"])
         speed = math.hypot(b["vx"], b["vy"])
         lines.append(f"{b['owner']}#{b['id']} {b['x']:.3f},{b['y']:.3f} "
@@ -202,10 +206,14 @@ def build_prompts(st, seat, *, protocol="tool"):
                 change = f"（上轮{'拉近' if before > gap else '拉远'}{abs(before - gap):.2f}）"
         out_of_range = "，本回合新弹够不到" if gap > reach(st) else ""
         sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
-        lines.append(f"敌({s}) {t['x']:.3f},{t['y']:.3f}{_motion(t)} 炮口{t['angle']}° "
+        role = "友" if teammates(st, seat, s) else "敌"
+        lines.append(f"{role}({s}) {t['x']:.3f},{t['y']:.3f}{_motion(t)} 炮口{t['angle']}° "
                      f"相距{gap:.2f}{change} 车心连线{sight}{out_of_range}")
     lines.append(_shells(st, seat))
-    return JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT, "\n".join(lines)
+    system = JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT
+    if st.get("teams"):
+        system = system.replace(_ROLE, "你操控一辆坦克参加 4v4。" + TEAM_RULES)
+    return system, "\n".join(lines)
 
 
 def event_note(moment, topic, radio, grammar, faces):
