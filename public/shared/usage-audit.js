@@ -8,6 +8,7 @@ import { auditCsv, dayKey, filterCalls, groupCalls, normalizeCall, summarize, us
 const tr = (zh, en) => (english ? en : zh)
 const fmt = (n) => (n == null ? '—' : n.toLocaleString('en-US'))
 const ratio = (n, d) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—')
+const failureText = (s) => s.failureRate == null ? '—' : s.failureRate.toFixed(2) + '%'
 const duration = (n) => (n == null ? '—' : n.toFixed(2) + 's')
 const amount = (cost) => cost.priced ? money(cost.CNY + cost.USD * usdCny) : '—'
 const span = (text, cls = '') => `<span class="${cls}">${text}</span>`
@@ -50,8 +51,10 @@ const states = {
 const measures = {
   total: { name: 'Token', value: (s) => s.total, text: (s) => fmt(s.total) },
   count: { name: tr('调用', 'Calls'), value: (s) => s.count, text: (s) => fmt(s.count) },
+  failureRate: { name: tr('失败率', 'Failure %'), value: (s) => s.failureRate, text: failureText, percent: true },
   cache: {
     name: tr('命中率', 'Cache %'),
+    percent: true,
     value: (s) => (s.cacheInput ? (100 * s.cached) / s.cacheInput : null),
     text: (s) => ratio(s.cached, s.cacheInput),
   },
@@ -134,14 +137,14 @@ function gameShares(panel, groups, gameName) {
 
 function trend(points, metric) {
   const measure = measures[metric]
-  const values = points.map((p) => (!p.count && metric !== 'cache' ? 0 : measure.value(p)))
+  const values = points.map((p) => (!p.count && !measure.percent ? 0 : measure.value(p)))
   if (!points.some((p, i) => p.count && values[i] != null)) {
     return span(points.length ? tr('暂无该指标数据', 'No reported data') : tr('暂无时间记录', 'No dated calls'), 'au-no-data')
   }
   const max = Math.max(...values)
   const unit = 10 ** Math.floor(Math.log10(max || 1))
-  const top = metric === 'cache' ? 100 : Math.ceil((max || 1) / unit) * unit
-  const axis = (n) => metric === 'total' ? formatTokens(n) : (metric === 'cost' ? '¥' : '') + compact.format(n) + (metric === 'cache' ? '%' : '')
+  const top = measure.percent ? 100 : Math.ceil((max || 1) / unit) * unit
+  const axis = (n) => metric === 'total' ? formatTokens(n) : (metric === 'cost' ? '¥' : '') + compact.format(n) + (measure.percent ? '%' : '')
   const grid = [0, 0.5, 1].map((v) => `<span style="bottom:${v * 100}%">${axis(v * top)}</span>`).join('')
   // Start a new path after an unreported value. A quiet interval and missing data differ.
   const segments = []
@@ -160,7 +163,8 @@ function trend(points, metric) {
       segments.at(-1).line.push(`${i + 0.5},${y}`)
     }
     const tick = ticks.has(i) ? `<span class="au-tick">${p.tick}</span>` : ''
-    const text = !p.count ? tr('无调用', 'No calls') : measure.text(p)
+    const text = !p.count ? tr('无调用', 'No calls') : measure.text(p) +
+      (metric === 'failureRate' ? ' · ' + fmt(p.failed) + '/' + fmt(p.count) : '')
     const side = i < n * 0.25 ? 'left' : i >= n * 0.75 ? 'right' : ''
     const dot = value != null && p.count ? '<i></i>' : ''
     return `<button data-point="${i}" style="--y:${y}%" ${p.count ? '' : 'disabled'}
@@ -213,7 +217,12 @@ function metrics(s, allowDrill) {
     heading(
       tr('调用记录', 'Calls'),
       fmt(s.count),
-      `${tr('成功', 'OK')} ${fmt(s.count - s.failed)} · ${tr('失败 / 降级', 'Failed')} ${span(fmt(s.failed), s.failed ? 'au-error' : '')}`,
+      tr('成功 ', 'OK ') + fmt(s.count - s.failed),
+    ),
+    heading(
+      measures.failureRate.name,
+      span(failureText(s), s.failed ? 'au-error' : ''),
+      tr('失败 / 降级 ', 'Failed / fallback ') + fmt(s.failed),
     ),
     heading(
       tr('缓存命中率', 'Cache hit rate'),
@@ -249,6 +258,7 @@ function compileShell() {
     })}
     ${select('game', { '': fields.game })}${select('provider', { '': fields.provider })}
     ${select('status', { '': fields.status, ...states })}
+    <label class="au-exclude"><input type="checkbox" name="excludeDebug" value="1">${tr('排除调试', 'Exclude tests')}</label>
     <label>${icon('search')}<input name="query" type="search" maxlength="120" autocomplete="off" placeholder="${query}" aria-label="${query}"></label>
     <button type="reset">${tr('重置', 'Reset')}</button>
     <div class="au-dates" hidden>
@@ -281,6 +291,10 @@ function compileShell() {
   </footer>
   <details><summary>${tr('用量明细与计价说明', 'Usage and pricing')}</summary>
     <div class="au-breakdown"></div>
+    <p>${tr(
+      '失败率按筛选后的失败或降级次数除以调用次数计算，每次重试单独计数。排除调试会同时排除模型测试和已标记的调试调用。',
+      'Failure rate counts failed or fallback calls divided by all filtered calls, including each retry. Exclude tests hides model tests and marked debug calls.',
+    )}</p>
     <p>${tr(
       '含已记录的重试和失败，排除本地规则走法。审计启用后，模型测试和格斗教练也计入，删除对局仍保留用量。日期按浏览器时区，时间未知仅在全部时间显示。',
       'Includes recorded retries and failures. Excludes rule-based moves. From activation, tests and coaching count and usage survives match deletion. Dates use browser time. Undated entries appear under All time.',
@@ -340,7 +354,8 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
   }
   showCharts(view.charts ?? !compact.matches)
   function filterCount() {
-    const count = ['game','provider','status','query'].filter(key=>controls[key].value).length + Number(controls.time.value!=='all')
+    const count = ['game','provider','status','query'].filter(key=>controls[key].value).length +
+      Number(controls.time.value!=='all') + Number(controls.excludeDebug.checked)
     filterButton.textContent = tr('筛选','Filter') + (count ? ' · ' + count : '')
     $('.au-dates').hidden = controls.time.value !== 'custom'
   }
@@ -379,6 +394,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
     }
     const tie = (a, b) => {
       if (isCalls) return (b.created || 0) - (a.created || 0) || (b.seq || 0) - (a.seq || 0)
+      if (by === 'failureRate' && a.count !== b.count) return b.count - a.count
       if (by === 'count' && b.failed !== a.failed) return (b.failed || 0) - (a.failed || 0)
       if (by === 'cached') {
         const aBase = a.cacheInput ?? a.input
@@ -496,7 +512,8 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
       }
       if (refreshing) remember()
       for (const [key,value] of Object.entries(view.filters ?? {})) {
-        if (controls[key]) {
+        if (controls[key]?.type === 'checkbox') controls[key].checked = Boolean(value)
+        else if (controls[key]) {
           controls[key].value = value
           if (controls[key].selectedIndex === -1) controls[key].selectedIndex = 0
         }
@@ -563,6 +580,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
 
   function drawCharts() {
     const measure = measures[metric]
+    charts.classList.toggle('au-failures', metric === 'failureRate')
     for (const button of charts.querySelectorAll('[data-measure]')) {
       button.setAttribute('aria-pressed', String(button.dataset.measure === metric))
     }
@@ -573,16 +591,17 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
     const groups = rankBy === tab ? displayed : groupCalls(filtered, rankBy)
     ranking = groups
       .filter((r) => measure.value(r) != null)
-      .sort((a, b) => measure.value(b) - measure.value(a))
+      .sort((a, b) => measure.value(b) - measure.value(a) || b.count - a.count)
       .slice(0, 5)
-    const max = metric === 'cache' ? 100 : ranking.length ? measure.value(ranking[0]) : 0
+    const max = measure.percent ? 100 : ranking.length ? measure.value(ranking[0]) : 0
     const bars = ranking.map((r, i) => {
       const model = rankBy === 'model'
       const title = label(r.sample, rankBy)
       const mark = r.sample.model === 'local' ? icon('local') : brandSvg(matchModelBrand(r.sample.name), 'au-brand')
       const name = model ? shortModelName(r.sample.name) : title
       const width = max ? (measure.value(r) / max) * 100 : 0
-      return `<button data-rank="${i}" title="${esc(title)}" aria-label="${esc(title)} · ${measure.text(r)}${metric === 'total' ? ' Token' : ''}">
+      const hint = esc(title) + (metric === 'failureRate' ? ' · ' + fmt(r.failed) + '/' + fmt(r.count) : '')
+      return `<button data-rank="${i}" title="${hint}" aria-label="${hint} · ${measure.text(r)}${metric === 'total' ? ' Token' : ''}">
         <span>${model ? mark : ''}<span>${esc(name)}</span></span>
         <i><i style="width:${width}%"></i></i><b>${metric === 'total' ? tokenHTML(r.total, { inButton: true }) : measure.text(r)}</b></button>`
     }).join('')
@@ -608,6 +627,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
     const cols = [
       ['key', details ? tr('模型 / 来源 / 时间', 'Model / Source / Time') : tabs[tab]],
       ['count', details ? tr('状态', 'Status') : tr('调用 / 失败', 'Calls / Failed')],
+      ...(details ? [] : [['failureRate', measures.failureRate.name]]),
       ['total', 'Token'],
       ['input', tr('输入', 'Input')],
       ['cached', tr('缓存命中', 'Cached')],
@@ -633,6 +653,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
         const cells = [
           details ? detailName(r) : groupName(r, start + i),
           state,
+          ...(details ? [] : [span(failureText(r), r.failed ? 'au-error' : 'au-ok')]),
           '<b>' + usage(r.total) + '</b>',
           usage(r.input),
           usage(r.cached) + cacheRate,
@@ -641,12 +662,12 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
           duration(details ? r.seconds : r.timed ? r.seconds / r.timed : null),
           amount(r.cost) + priceNotice(r) + (basis ? '<small class="au-basis">' + basis + '</small>' : ''),
         ]
-        return '<tr>' + cells.map((value, j) => `<td data-label="${cols[j][1]}">${value}</td>`).join('') + '</tr>'
+        return '<tr>' + cells.map((value, j) => `<td data-col="${cols[j][0]}" data-label="${cols[j][1]}">${value}</td>`).join('') + '</tr>'
       })
       .join('')}</tbody></table>`
   }
 
-  function render(reset = true, scrollTop = 0) {
+  function render(reset = true, scrollTop = reset ? 0 : null) {
     if (!ready) return
     if (reset) {
       page = 0
@@ -712,7 +733,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
       : `<div class="au-empty">${calls.length ? tr('没有符合筛选条件的记录', 'No matching calls') : tr('尚无调用记录', 'No calls recorded')}</div>`
     scroll.scrollLeft = 0
     const tableTop = list.offsetTop - $('.au-tabs').offsetHeight
-    scroll.scrollTop = reset ? Math.min(scrollTop, tableTop) : tableTop
+    scroll.scrollTop = scrollTop == null ? tableTop : Math.min(scrollTop, tableTop)
     const count = displayed.length
     status.textContent =
       (count ? fmt(start + 1) + '–' + fmt(start + rows.length) + ' / ' + fmt(count) : '0') +
@@ -757,7 +778,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
         : { by: sortBy, dir: initialDir(sortBy, tab) }
       displayed = sortRows(displayed, tab, sort)
       page = 0
-      render(false)
+      render(false, scroll.scrollTop)
       $(`[data-sort="${sortBy}"]`)?.focus({ preventScroll: true })
       return
     }
@@ -797,23 +818,23 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial, view =
       scope = null
       return render(true, scroll.scrollTop)
     } else if (act === 'unbilled') {
-      scope = { by: tab, title: states.unbilled, calls: filtered.filter((r) => r.unbilled) }
+      scope = { by: tab, sort, title: states.unbilled, calls: filtered.filter((r) => r.unbilled) }
       tab = 'calls'
       sort = defaultSort(tab)
     } else if (point != null) {
       const entry = points[point]
-      scope = { by: tab, title: entry.title, calls: entry.calls }
+      scope = { by: tab, sort, title: entry.title, calls: entry.calls }
       tab = 'calls'
       sort = defaultSort(tab)
     } else if (group != null || rank != null || game != null) {
       const entry = game != null ? gameGroups[game] : rank != null ? ranking[rank] : displayed[group]
       const by = game != null ? 'game' : rank != null ? rankBy : tab
-      scope = { by: tab, title: label(entry.sample, by), calls: filtered.filter((r) => r[by] === entry.key) }
+      scope = { by: tab, sort, title: label(entry.sample, by), calls: filtered.filter((r) => r[by] === entry.key) }
       tab = 'calls'
       sort = defaultSort(tab)
     } else if (act === 'back') {
       tab = scope.by
-      sort = defaultSort(tab)
+      sort = scope.sort
       scope = null
     } else return
     render()

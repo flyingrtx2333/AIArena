@@ -46,10 +46,11 @@ export function normalizeCall(row) {
 }
 
 export function filterCalls(calls, filters) {
-  const { game, provider, status, start, end, query } = filters
+  const { game, provider, status, start, end, query, excludeDebug } = filters
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (!game && !provider && !status && !start && !end && !words.length) return calls.slice()
+  if (!excludeDebug && !game && !provider && !status && !start && !end && !words.length) return calls.slice()
   return calls.filter((r) => {
+    if (excludeDebug && r.debug) return false
     if ((game && game !== r.game) || (provider && provider !== r.provider)) return false
     if ((start && r.day < start) || (end && (!r.day || r.day > end))) return false
     if (
@@ -104,6 +105,8 @@ export function summarize(rows) {
     }
     addCost(s.cost, row.cost)
   }
+  // Keep full precision for sorting. Quiet intervals have no denominator.
+  s.failureRate = s.count ? (100 * s.failed) / s.count : null
   return s
 }
 

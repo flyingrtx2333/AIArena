@@ -33,6 +33,7 @@ FIELDS = (
     "reported_total",
     "deleted",
     "billing",
+    "debug",
 )
 PAGE_SIZE = 2000
 SNAPSHOT_PAGES = 12
@@ -108,11 +109,13 @@ def batch(sources, cursor=""):
                 if not _has_table(db, "usage_extra"):
                     continue
                 context, table = "NULL,'',''", "usage_extra"
+                debug = "kind = 'test'"
                 if _has_table(db, "usage_debug"):
                     context = "turn,'',coalesce(phase,'')"
                     table += " LEFT JOIN usage_debug USING(seq)"
+                    debug += " OR usage_debug.seq IS NOT NULL"
                 fields = _EXTRA.format(context=context)
-                stmt = f"SELECT {fields} FROM {table}{bound}"
+                stmt = f"SELECT {fields},{debug} FROM {table}{bound}"
             elif name == "starorbit":
                 columns = {r[1] for r in db.execute("PRAGMA table_info(calls)")}
                 fields = _ORBIT.format(reasoning="reasoning_tokens" if "reasoning_tokens" in columns else "NULL")
@@ -130,7 +133,13 @@ def batch(sources, cursor=""):
         if len(records) == args[-1]:
             last = records.pop()
             before = last[1]
-        rows.extend((*r, router_pricing.project(r[6], r[12], amounts.get(r[1]))) for r in records)
+        for row in records:
+            # Only the extra ledger has debug markers. Append after billing to keep existing indexes stable.
+            debug = 0
+            if extra:
+                row, debug = row[:-1], row[-1]
+            billing = router_pricing.project(row[6], row[12], amounts.get(row[1]))
+            rows.append((*row, billing, debug))
         if before is not None:
             return {"fields": FIELDS, "rows": rows, "next": f"{name}:{before}"}
     return {"fields": FIELDS, "rows": rows, "next": None}

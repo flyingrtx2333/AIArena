@@ -155,6 +155,28 @@ test('owner audit counts retries, reported-only cache rates and partial costs', 
   assert(csv.includes("'=1+2"))
 })
 
+test('audit failure rates use filtered attempts, exact routes and nonempty time bins', () => {
+  const { normalizeCall, summarize, filterCalls, groupCalls, usageTimeline } = require('../public/shared/audit-data.js')
+  const created = new Date(2025, 0, 2, 9).getTime() / 1000
+  const base = { game:'junqi', created, model:'other|shared', match:null }
+  const calls = [
+    base, { ...base, failed:1 }, { ...base, failed:1, debug:1 },
+    { ...base, model:'other|second', created:created+7200 },
+    { ...base, model:'openrouter|shared', failed:1 },
+    { ...base, game:'test', failed:1, debug:1, created:created-86400 },
+  ].map(normalizeCall)
+  const all = filterCalls(calls, {query:'', start:'2025-01-02', end:'2025-01-02'})
+  assert.equal(summarize(all).failureRate, 60)
+  assert.equal(groupCalls(all, 'model').length, 3)
+  assert.deepEqual(groupCalls(all, 'provider').map(g => g.failureRate), [50, 100])
+  assert.equal(filterCalls(calls, {query:'', excludeDebug:true}).length, 4)
+  const chosen = filterCalls(all, {query:'', provider:'other', excludeDebug:'1'})
+  near(summarize(chosen).failureRate, 100 / 3)
+  assert.deepEqual(groupCalls(chosen, 'model').map(g => g.failureRate), [50, 0])
+  assert.deepEqual(usageTimeline(chosen).slice(0, 3).map(p => p.failureRate), [50, null, 0])
+  assert.equal(summarize([]).failureRate, null)
+})
+
 test('audit warnings count only successful calls that could not be priced', () => {
   const { normalizeCall, summarize, groupCalls, filterCalls } = require('../public/shared/audit-data.js')
   const calls = [
