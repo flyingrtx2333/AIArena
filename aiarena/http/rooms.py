@@ -1,6 +1,26 @@
 """Private room history and authenticated player actions."""
 
+import logging
 import time
+
+from aiarena.rooms.service import RoomAccessError
+
+
+_DENIALS = {
+    "room_unavailable": "房间已解散或过期",
+    "session_required": "未识别到登录或访客凭证，请用原账号或原浏览器重连",
+    "seat_required": "当前身份没有本房间的席位，请检查账号或联系房主",
+    "invite_invalid": "邀请已失效，请向房主索取新邀请",
+    "forbidden": "房间访问验证失败，请重试",
+}
+
+
+def deny(request, reason, action=None):
+    # Only log fixed labels. A request can contain chat, seat tokens or credentials.
+    operation = action if action in ("read", "join", "social", "act", "enter") else "other"
+    logging.getLogger(__name__).warning("Room 403 time=%s action=%s reason=%s", int(time.time()), operation, reason)
+    code = reason if reason in _DENIALS else "forbidden"
+    return request.send({"code": code, "error": _DENIALS[code]}, 403)
 
 
 def room_actor(request, role):
@@ -27,8 +47,10 @@ def action(request, role, body):
         result, cookie = request.app.private_rooms.request(
             request, role, body, player, avatars_for=request.server.players.room_avatars
         )
+    except RoomAccessError as exc:
+        return deny(request, exc.code, body.get("action"))
     except PermissionError:
-        return request.send({"error": "无法进入房间，请检查邀请或重新登录"}, 403)
+        return deny(request, "forbidden", body.get("action"))
     # Compress the private list and complete seat views in transit only.
     # Lobby invitations and small unchanged polls keep their existing path.
     operation = body.get("action")

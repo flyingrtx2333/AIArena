@@ -5,11 +5,17 @@ import json
 from aiarena.identity import members
 from aiarena.registry import PRACTICE_POST
 
+from . import rooms
+
 
 def authorize(request, control, session):
     access = request.server.access
-    if not access.same_origin(request) or request.headers.get_content_type() != "application/json":
-        request.send({}, 403)
+    same_origin = access.same_origin(request)
+    if not same_origin or request.headers.get_content_type() != "application/json":
+        if request.path == "/api/rooms":
+            rooms.deny(request, "origin" if not same_origin else "content_type")
+        else:
+            request.send({}, 403)
         return False
     if request.path == "/api/voice":
         if access.host or request.client_address[0] != "127.0.0.1" or access.role(request) == "deny":
@@ -27,7 +33,10 @@ def authorize(request, control, session):
         "/api/films/discussion",
     ):
         if access.role(request) == "deny":
-            request.send({}, 403)
+            if request.path == "/api/rooms":
+                rooms.deny(request, "audience")
+            else:
+                request.send({}, 403)
             return False
     elif (
         control

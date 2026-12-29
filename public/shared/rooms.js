@@ -167,7 +167,7 @@ async function follow(pass) {
     }
   } catch (e) {
     if (pass !== token) return
-    if (e.message === '邀请已失效或你已离开房间') {
+    if (e.forbidden) {
       watching.querySelector('p').textContent = t('观战未获准或已结束')
       token = null
       return
@@ -338,8 +338,8 @@ async function openHall() {
   if (params.has('id')) {
     try {
       return location.replace(await invitationPath(params.get('id'), hash.get('invite')))
-    } catch {
-      message = '邀请已失效或你已离开房间'
+    } catch (error) {
+      message = error.message || '无法读取房间'
       history.replaceState(null, '', localPath('/rooms#lobby'))
     }
   }

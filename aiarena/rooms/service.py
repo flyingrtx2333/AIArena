@@ -70,6 +70,14 @@ def _name(body):
     return name.strip()
 
 
+class RoomAccessError(PermissionError):
+    """A reason code only. Never expose room data on a denied read."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
 def _guest(request, cookie):
     try:
         item = SimpleCookie(request.headers.get("Cookie", "")).get(cookie)
@@ -847,7 +855,7 @@ class Rooms:
                 return {"unchanged": True}, None
             room = self._load(rid, polling=action == "read")
             if not room:
-                raise PermissionError
+                raise RoomAccessError("room_unavailable")
             access = request.server.access
             key = access.cookie + "_room_" + rid
             identity = self._identity(request, room, actor)
@@ -877,7 +885,7 @@ class Rooms:
                     status["messages"] = hooks(room).message_count(self.db, room["replay_id"])
                 return status, None
             if not seat and action not in ("read", "join"):
-                raise PermissionError
+                raise RoomAccessError("seat_required" if actor or identity else "session_required")
             match_actions = ("again", "raise", "explode", "withdraw", "discuss", "discussion",
                              *getattr(hooks(room), "match_actions", ()))
             if action in match_actions and (
@@ -904,8 +912,10 @@ class Rooms:
                         self._save(room)
             if action in ("read", "join") and not seat:
                 invite = body.get("invite")
-                if room["phase"] != "lobby" or not isinstance(invite, str):
-                    raise PermissionError
+                if not isinstance(invite, str):
+                    raise RoomAccessError("seat_required" if actor or identity else "session_required")
+                if room["phase"] != "lobby":
+                    raise RoomAccessError("invite_invalid")
                 game = GAMES[room["game"]]
                 # Each invitation grants one chair. Only saved pre-migration
                 # lobbies can have a previously issued, unbound invitation.
@@ -929,7 +939,7 @@ class Rooms:
                     or seat in room["members"]
                     or body.get("seat", seat) != seat
                 ):
-                    raise PermissionError
+                    raise RoomAccessError("invite_invalid")
                 if action == "read":
                     view = _view(room, seat, avatars_for=avatars_for)
                     return {

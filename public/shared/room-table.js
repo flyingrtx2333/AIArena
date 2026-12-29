@@ -42,7 +42,14 @@ export function createRoomTable({
   const path = (id) => url + '?room=' + encodeURIComponent(id)
   const wing = (s) => people[s].position
   const panel = $('room-panel')
-  $('room-error').oncancel = () => location.replace(url)
+  const errorDialog = $('room-error')
+  errorDialog.oncancel = () => location.replace(url)
+  const reconnect = document.createElement('button')
+  reconnect.type = 'button'
+  reconnect.textContent = t('重新连接')
+  reconnect.hidden = true
+  reconnect.onclick = () => withButton(reconnect, () => poll(undefined, true))
+  errorDialog.querySelector('a').before(reconnect)
   let id = params.get('room'),
     data,
     people,
@@ -190,7 +197,7 @@ export function createRoomTable({
       } catch (e) {
         // A previous server can still be finishing a live game while new
         // assets are served. It rejects the unrecognized action with 403.
-        if (!e.expired) throw e
+        if (!e.forbidden || e.code) throw e
         const index = await request('index', { game })
         const matches = (index.rooms || []).filter(r => r.game === game)
         if (matches.length > 1) {
@@ -208,22 +215,42 @@ export function createRoomTable({
   // Interactive games can keep input live during the network read. Only the
   // application of a changed snapshot needs to serialize with the renderer.
   let reading
-  async function poll(commit = fn => fn()) {
-    if (!id || data?.invited) return
+  async function snapshot(read, reconnecting) {
+    // Recheck the seat with a full read. Never replay a move, join or chat.
+    const body = { id, invite: data ? undefined : invitation, seen: reconnecting ? undefined : data?.stamp }
+    const delays = [350, 1000]
+    for (let attempt = 0; reading === read; attempt++) {
+      try {
+        return await request('read', body, read.signal)
+      } catch (e) {
+        if (!e.forbidden || attempt >= delays.length ||
+            ['room_unavailable', 'invite_invalid'].includes(e.code)) throw e
+        delete body.seen
+        await new Promise(resolve => setTimeout(resolve, delays[attempt]))
+      }
+    }
+  }
+  async function poll(commit = fn => fn(), reconnecting = false) {
+    if (!id || data?.invited || (errorDialog.open && !reconnecting)) return
     const read = new AbortController()
     reading = read
     try {
-      const next = await request('read', { id, invite: invitation, seen: data?.stamp }, read.signal)
-      if (reading === read && !next.unchanged) await commit(() => reading === read && apply(next))
+      const next = await snapshot(read, reconnecting)
+      if (reading !== read || next.unchanged) return
+      await commit(() => {
+        if (reading !== read) return
+        if (reconnecting) errorDialog.close()
+        return apply(next)
+      })
     } catch (e) {
       if (reading !== read) return
-      if (!e.expired) throw e
-      id = null
+      if (!e.forbidden && !reconnecting) throw e
       social.stop()
       picker.close()
-      $('room-error').querySelector('p').textContent = e.message
+      errorDialog.querySelector('p').textContent = t(e.forbidden ? e.message : '无法读取房间')
+      reconnect.hidden = false
       gameReady()
-      $('room-error').showModal()
+      if (!errorDialog.open) errorDialog.showModal()
     } finally {
       if (reading === read) reading = null
     }
@@ -360,7 +387,7 @@ export function createRoomTable({
       rename ? send('rename', { name }) : send('join', { invite: invitation, name, seat: data.seat })))
   }
   function pollDelay(active = 650) {
-    if (!id || data?.invited) return 0
+    if (!id || data?.invited || errorDialog.open) return 0
     if (data?.phase === 'finished') return game === 'mafia' ? 2000 : 8000
     if (game === 'mafia' && data?.state?.phase === 'day_speech' && !data.paused && !data.prompt &&
         !data.thinking && !data.seats[data.state.speaker]?.human) return Math.min(active, 300)

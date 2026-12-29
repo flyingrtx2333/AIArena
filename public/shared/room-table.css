@@ -84,6 +84,9 @@ body[data-room] .seat-actions button { font-size:12px; padding:0 8px }
 body[data-room] #room-panel input { color:inherit; background:var(--hover); box-sizing:border-box }
 #room-error { color:#eee; background:#151821; border:1px solid #ffffff30; border-radius:16px; padding:22px; text-align:center }
 #room-error::backdrop { background:#010512aa }
+#room-error p { color:#e5e9f5; margin:4px 0 18px; line-height:1.5 }
+#room-error button { background:#efc884; color:#151821; border:0; border-radius:9px; padding:10px 24px; font:inherit; font-weight:600; cursor:pointer }
+#room-error button:disabled { opacity:.65; cursor:wait }
 #room-error a { color:#efc884 }
 @media(max-width:650px),(max-height:680px) {
   body[data-room] #room-panel:not([hidden]) { padding:8px 0 13px }
