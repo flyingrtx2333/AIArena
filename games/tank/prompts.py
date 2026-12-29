@@ -11,6 +11,7 @@ from games.tank.physics import (
     TANK_R,
     bearing,
     heading,
+    reach,
     shell_speed,
 )
 
@@ -110,6 +111,24 @@ def _shells(shells):
     return "\n".join(lines)
 
 
+def _screened(a, b, walls):
+    """Whether a wall touches the line between the two current tank centres."""
+    x, y = a["x"], a["y"]
+    dx, dy = b["x"] - x, b["y"] - y
+    left, right = sorted((x, b["x"]))
+    top, bottom = sorted((y, b["y"]))
+    for x1, y1, x2, y2 in walls:
+        # For an axis-aligned wall, overlapping bounds plus endpoints on
+        # opposite sides of the sight line also covers collinear contact.
+        if max(x1, x2) < left or min(x1, x2) > right:
+            continue
+        if max(y1, y2) < top or min(y1, y2) > bottom:
+            continue
+        if (dx * (y1 - y) - dy * (x1 - x)) * (dx * (y2 - y) - dy * (x2 - x)) <= 0:
+            return True
+    return False
+
+
 def _motion(tank):
     if "vx" not in tank or "vy" not in tank:
         return ""
@@ -172,8 +191,10 @@ def build_prompts(st, seat, *, protocol="tool"):
                                 dy - t.get("vy", 0) + me.get("vy", 0))
             if abs(before - gap) >= .01:
                 change = f"（上轮{'拉近' if before > gap else '拉远'}{abs(before - gap):.2f}）"
+        out_of_range = "，本回合新弹够不到" if gap > reach(st) else ""
+        sight = "有墙" if _screened(me, t, st["walls"]) else "无墙"
         lines.append(f"敌({s}) {t['x']:.3f},{t['y']:.3f}{_motion(t)} 炮口{t['angle']}° "
-                     f"相距{gap:.2f}{change}")
+                     f"相距{gap:.2f}{change} 车心连线{sight}{out_of_range}")
     lines.append(_shells(st["shells"]))
     return JSON_SYSTEM_PROMPT if protocol == "json" else SYSTEM_PROMPT, "\n".join(lines)
 
