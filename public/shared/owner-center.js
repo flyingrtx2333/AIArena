@@ -255,7 +255,8 @@ export function ownerCenter({ dialog, content, summary, api, face, forms, smtpPa
       providers.open(summary.profiles, vendor, panel, model)
       dispose = providers.close
     } else if (page === 'costs') {
-      await creditReport(panel, api)
+      await loading.stylesheet('credit-report')
+      if (panel.isConnected) await creditReport(panel, api)
     } else if (page === 'users') {
       dispose = userManager(panel, api, face, loading, state)
     } else if (page === 'owner') {

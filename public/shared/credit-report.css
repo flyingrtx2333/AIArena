@@ -1,0 +1,183 @@
+/* The owner panel is a size container, including when the sidebar collapses. */
+#login .oc-body[data-view=costs] {
+  --cr-line: #ffffff17;
+  --cr-subtle: #a9abb9;
+  --cr-warm: #ffbf82;
+  --cr-space: clamp(16px, 3cqi, 28px);
+  --cr-gap: 20px;
+  --cr-highlight: #72dec514;
+  --cr-tint: #ffffff0b;
+  --cr-control: 34px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--cr-space) var(--cr-space);
+  overflow-wrap: anywhere;
+  flex: 1;
+}
+#login [data-view=costs] [hidden] { display: none }
+#login [data-view=costs] small { color: var(--cr-subtle); line-height: 1.5; font-size: 12px }
+#login [data-view=costs] h3 {
+  display: flex; align-items: center; gap: 8px; margin: 0; color: #fafafa;
+  font-size: 15px; font-weight: 600; letter-spacing: 0; line-height: 1.45;
+}
+[data-view=costs] svg {
+  flex: none; width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7;
+  fill: none; stroke-linecap: round; stroke-linejoin: round;
+}
+[data-view=costs] :is(em,.cr-warn) { color: var(--cr-warm); font-style: normal }
+[data-view=costs] :is(em,.cr-info,p) { font-size: 13px; line-height: 1.65 }
+[data-view=costs] :is(.cr-info,p) { margin: 12px 0; color: var(--cr-subtle) }
+#login [data-view=costs] button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  flex-shrink: 0; min-height: var(--cr-control); padding: 0 13px;
+  font-size: 13px; font-weight: 550; border-radius: 7px; background: var(--cr-tint);
+}
+#login [data-view=costs] button:is([data-settings],[data-save],[data-search]) { background: var(--oc-accent); color: #092d26 }
+#login [data-view=costs] button:enabled:hover { filter: brightness(1.15) }
+.cr-top, .cr-today header, .cr-between, .cr-top nav, .cr-edit footer, .cr-flags {
+  display: flex; align-items: center; gap: 12px;
+}
+.cr-top { justify-content: space-between; min-height: 58px; border-bottom: 1px solid var(--stroke); margin-bottom: var(--cr-gap) }
+.cr-top nav { gap: clamp(16px, 3cqi, 30px); align-self: stretch }
+#login .cr-top nav button {
+  color: var(--cr-subtle); font-size: 14px; position: relative; align-self: stretch; padding: 0; border-radius: 0; background: none;
+}
+#login .cr-top nav button[aria-pressed=true] { color: var(--oc-accent) }
+.cr-top button[aria-pressed=true]::after {
+  content: ''; position: absolute; background: currentColor; bottom: -1px; left: 0; right: 0; height: 2px;
+}
+.cr-notice:not(:empty) { margin-bottom: 12px; color: var(--oc-accent); font-size: 13px }
+.cr-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--cr-space) }
+.cr-split > :last-child { border-left: 1px solid var(--cr-line); padding-left: var(--cr-space) }
+.cr-today header { min-height: var(--cr-control) }
+.cr-today header > :last-child { margin-left: auto }
+.cr-spend { --meter: var(--oc-accent) }
+.cr-spend.cr-stop { --meter: var(--cr-warm) }
+[data-budget-state] { display: inline-flex; align-items: center; gap: 5px; color: var(--meter); font-size: 12px }
+[data-budget-state]::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor }
+#login .cr-today button[data-budget-edit] { background: transparent; color: var(--oc-accent); padding: 0 }
+.cr-amount { color: var(--cr-subtle); font-size: 16px; margin: 7px 0 10px }
+.cr-amount strong { color: #fafafa; letter-spacing: -.035em; font-size: 33px; line-height: 1.25; margin-right: 5px; font-weight: 600 }
+.cr-meter,.cr-meter i { display: block; height: 6px; background: #ffffff1a; border-radius: 3px }
+.cr-meter i { background: var(--meter) }
+.cr-between { justify-content: space-between; margin: 9px 0 4px; font-size: 13px }
+.cr-chart {
+  display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); position: relative;
+  gap: 3px; padding-top: 8px; min-height: 120px; align-items: end;
+}
+.cr-chart::before {
+  content: ''; position: absolute; inset: 14px 0 24px; pointer-events: none;
+  border-block: 1px dashed var(--cr-line);
+  background: linear-gradient(transparent calc(50% - .5px),var(--cr-line) 50%,transparent calc(50% + .5px));
+}
+.cr-chart > span { position: absolute; place-self: center; padding: 4px 10px; background: #111115; color: var(--cr-subtle); font-size: 13px }
+.cr-chart > div { display: grid; gap: 6px; justify-items: center; font-size: 11px; position: relative }
+.cr-chart i { width: min(56%,26px); background: #417e76; border-radius: 4px 4px 1px 1px }
+.cr-chart > div:last-of-type i { background: var(--oc-accent) }
+#login .cr-chart > div:last-of-type small { color: var(--oc-accent) }
+.cr-activity, .cr-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px 0 }
+.cr-activity { margin: var(--cr-gap) 0; padding: 16px 0; border-block: 1px solid var(--cr-line) }
+.cr-activity > div:not(:first-child), .cr-stats > div:not(:first-child) { padding-left: var(--cr-space); border-left: 1px solid var(--cr-line) }
+.cr-activity strong, .cr-stats strong { display: block; font-size: 21px; font-weight: 600; line-height: 1.35; margin: 2px 0; letter-spacing: -.02em }
+.cr-rates header { margin-bottom: 5px }
+.cr-rates svg, .cr-rates strong, .cr-model strong, .cr-edit h3 svg { color: var(--oc-accent) }
+.cr-rates table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 6px }
+.cr-rates th { text-align: left; font-weight: 500 }
+.cr-rates thead { color: var(--cr-subtle); font-size: 12px }
+.cr-rates :is(th,td) { height: 37px; padding: 4px 0 }
+.cr-rates tbody tr, [data-view=costs] dl > div + div { border-top: 1px solid var(--cr-line) }
+.cr-rates tr > :not(:first-child) { text-align: right }
+.cr-rates td small { display: inline-block; margin-left: 3px }
+[data-view=costs] dl { margin: 0; font-size: 13px }
+[data-view=costs] dl > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 39px }
+[data-view=costs] dt { color: #c2c4cf }
+[data-view=costs] dd { margin: 0; font-size: 14px; font-weight: 550 }
+.cr-edit { width: min(100%, 560px); margin: 0 auto; padding: var(--cr-space) 0 }
+#login .cr-edit h3 { font-size: 17px; padding: 6px 0 18px }
+#login .cr-edit label {
+  margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 64px; border-top: 1px solid var(--cr-line); color: #ededf5; font-size: 14px;
+}
+.cr-edit label span { display: flex; align-items: center; gap: 9px; color: var(--cr-subtle) }
+#login .cr-edit input { width: clamp(106px,30cqi,170px); height: 38px; border-radius: 7px; text-align: right }
+#login .cr-edit input[aria-invalid=true] { border-color: var(--cr-warm) }
+.cr-edit footer { justify-content: end; border-top: 1px solid var(--cr-line); margin-top: 22px; padding-top: 18px }
+#login .cr-edit button { min-width: 80px; min-height: 38px }
+.cr-filters { display: grid; grid-template-columns: 126px 145px minmax(130px,205px) auto; gap: 9px; justify-content: start; margin: 0 0 var(--cr-gap) }
+#login .cr-filters :is(select,input) { border-radius: 7px; height: var(--cr-control); font-size: 13px; padding-inline: 10px }
+.cr-flags { margin: 14px 0; font-size: 13px; color: var(--cr-subtle); flex-wrap: wrap }
+.cr-empty { display: grid; justify-items: center; gap: 14px; padding: 64px 0; color: var(--cr-subtle) }
+.cr-empty svg { width: 34px; height: 34px; opacity: .65 }
+.credit-report[aria-busy] { opacity: .65 }
+#login .credit-report > h3 { margin: 20px 0 8px }
+[data-view=costs] details { border-top: 1px solid var(--cr-line) }
+[data-view=costs] summary { display: flex; align-items: center; gap: 10px; cursor: pointer; padding-block: 13px; list-style: none; font-size: 14px }
+[data-view=costs] summary::-webkit-details-marker { display: none }
+[data-view=costs] summary::after { content: ''; width: 7px; height: 7px; border: solid var(--cr-subtle); border-width: 0 1.6px 1.6px 0; transform: rotate(-45deg); margin: 0 4px 0 auto; flex: none }
+[data-view=costs] details[open] > summary::after { transform: rotate(45deg) }
+[data-view=costs] summary:hover { color: var(--oc-accent) }
+.credit-report .cr-match > summary { display: grid; grid-template-columns: 1.25fr 1fr 1fr 12px }
+.cr-group[open] { padding-bottom: 14px }
+.cr-match small, .cr-model small { display: block; margin-top: 4px }
+.cr-model { display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; padding: 10px 0; font-size: 13px; border-top: 1px solid var(--cr-line) }
+.cr-model small { grid-column: 1/-1 }
+@media (prefers-reduced-motion:no-preference) {
+  .cr-chart i { transform-origin: bottom; animation: cr-rise .22s ease-out }
+  [data-view=costs] button { transition: color .15s,filter .15s }
+  [data-view=costs] summary::after { transition: transform .15s }
+  @keyframes cr-rise { from { transform:scaleY(.1) } }
+}
+@container owner (max-width: 730px) {
+  .cr-split { grid-template-columns: minmax(0,1fr); gap: 16px }
+  .cr-split > :last-child { border: 0; padding: 0 }
+  .cr-activity, .cr-stats { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 15px }
+  .cr-activity > div:not(:first-child), .cr-stats > div:not(:first-child) { padding: 0; border: 0 }
+  .cr-chart { min-height: 105px }
+  .cr-chart:has(> span) { min-height: 82px }
+  .cr-chart:has(> span)::before { inset-block: 7px 23px }
+  .cr-chart > span { margin-bottom: 10px }
+  .cr-filters { grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto }
+  .cr-filters select[name=game], .cr-filters input { grid-column: span 2 }
+  .credit-report .cr-match > summary { grid-template-columns: minmax(0,1fr) minmax(0,1fr) 12px; font-size: 13px }
+  .cr-match > summary > span:first-child { grid-column: 1/-1 }
+}
+@container owner (max-width: 520px) {
+  #login .oc-body[data-view=costs] { --cr-control: 40px; --cr-gap: 15px }
+  #login .cr-top nav button, #login .cr-top [data-settings] { font-size: 13px }
+  #login .cr-top [data-settings] { gap: 4px; padding: 0 9px; min-height: 36px }
+  .cr-top { gap: 6px }
+  .cr-top nav { gap: 14px }
+  .cr-today header { gap: 8px }
+  .cr-rates td small { display: block; margin: 1px 0 0 }
+  .cr-chart > div { font-size: 10px }
+  .cr-filters { gap: 8px }
+  #login .cr-edit input { font-size: 16px }
+  .cr-history > summary { flex-wrap: wrap }
+}
+@container owner (max-width: 365px) {
+  .cr-top nav { gap: 9px }
+  #login .cr-top [data-settings] svg { display: none }
+  .cr-amount strong { font-size: 27px }
+}
+.cr-history summary strong { margin-left: auto }
+.cr-history summary::after { margin-left: 4px }
+.cr-receipt { display: flex; gap: 6px 20px; flex-wrap: wrap; font-size: 13px; color: var(--cr-subtle); margin-bottom: 16px }
+.cr-history table { font-size: 13px; border-collapse: collapse; width: 100%; margin-bottom: 18px }
+.cr-history :is(th,td) { padding: 10px; text-align: right; font-weight: 450; border-bottom: 1px solid var(--cr-line) }
+.cr-history thead { color: var(--cr-subtle); background: var(--cr-tint) }
+.cr-history th:first-child { text-align: left; overflow-wrap: anywhere }
+.cr-scenario td:last-child { color: var(--oc-accent); font-weight: 600 }
+.cr-scenario:hover { background: var(--cr-tint) }
+@media (max-width: 590px) {
+  #login:has([data-view=costs]) .oc-side nav { flex-wrap: nowrap }
+  #login:has([data-view=costs]) .oc-side nav button[data-page] { flex: none; padding: 0 9px; height: 36px }
+}
+@container owner (max-width: 600px) {
+  .cr-history :is(th,td) { padding: 10px 3px; font-size: 12px }
+  .cr-history table { table-layout: fixed }
+  .cr-history th:first-child { width: 34% }
+  .cr-samples .cr-history summary { display: grid; grid-template-columns: minmax(0,1fr) auto 12px; gap: 5px }
+  .cr-history summary small { grid-row: 2; grid-column: 1 }
+  .cr-history summary em { grid-row: 2; grid-column: 2 }
+  .cr-history summary::after { grid-row: 1/3; grid-column: 3 }
+}

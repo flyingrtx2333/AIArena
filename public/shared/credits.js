@@ -39,6 +39,7 @@ export function memberCredits(root, api, button, detail) {
       creditBadge(button, w)
       if (!before) {
         const amount = (w.pro ? 'Pro · ' : '') + points(w.balance)
+        const weekly = w.weekly ?? 150
         const action = w.reward ? '<button type="button" data-claim>' + claimText(w) + '</button>' : ''
         root.innerHTML = '<div class="wallet-line">' +
           (detail ? '<strong>' + amount + '</strong>' : '<button type="button" data-page="credits">' + amount + ' ›</button>') +
@@ -46,7 +47,8 @@ export function memberCredits(root, api, button, detail) {
         if (!detail) return
         root.insertAdjacentHTML('beforeend', '<div class="wallet-split">' +
           [tr('赠分 ', 'Free ') + w.gift, 'Pro ' + w.trial, tr('冻结 ', 'Held ') + w.frozen].map(v => '<span>' + v + '</span>').join('') +
-          '</div><p>' + tr('赠分仅限基础模型，每周一可补至 150 分。', 'Free credits cover basic models. Refill to 150 on Mondays.') +
+          '</div><p>' + (weekly ? tr('赠分仅限基础模型，每周一可补至 ' + weekly + ' 分。', 'Free credits cover basic models. Refill to ' + weekly + ' on Mondays.') :
+            tr('赠分仅限基础模型，每周补分已暂停。', 'Free credits cover basic models. Weekly refills are paused.')) +
           (w.pro ? '<br>' + tr('Pro 试用至 ', 'Trial until ') + fmt(w.until) : '') +
           '</p><div class="wallet-items"></div>')
       }
