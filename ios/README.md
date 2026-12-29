@@ -77,6 +77,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (24)
+
+2026-12-29 从提交 `93bd2f3` 构建。游客和普通账号可进入四国军棋、狼人杀、钢铁防线和俄罗斯方块。其余游戏在「全部游戏」中显示「敬请期待」。真人房间开放四国军棋和狼人杀。站长保留已有试玩入口。
+
+78 项单元测试和 3 项模拟器界面测试通过，覆盖游戏目录、搜索、回放和未开放游戏的续看限制。未做真机验收。
+
+Apple 交付编号 `9d5d91f6-f00a-4791-a07c-3e196e552d60`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。已核对中英文测试说明，内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。记录见 `build/TestFlight-1.0-24/testflight.json`。
+
 ## TestFlight 1.0 (23)
 
 2026-12-29 从提交 `c1f49d0` 构建。钢铁防线在 iPhone 上默认横屏观战，可手动切换方向和全屏。双人和四人局的角色分列战场两侧。使用 `node ios/Tools/pack_tank_actors.cjs` 同步网页端 21 套分层贴图及动作数据。JavaScriptCore 在本地计算姿势，Metal 绘制人物，击毁反应与战场爆炸同步。
