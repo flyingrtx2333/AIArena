@@ -22,16 +22,30 @@ NAV_DIALOGS = ("/shared/arena.css", "/shared/account.css")
 
 
 @dataclass(frozen=True)
-class Build:
+class Group:
     files: dict[str, bytes]
     templates: dict[str, tuple[str, str]]
-    inputs: dict[Path, int]
+    inputs: set[Path]
 
-    def changed(self):
-        try:
-            return any(path.stat().st_mtime_ns != stamp for path, stamp in self.inputs.items())
-        except OSError:
-            return True
+
+def _mtime(path):
+    try:
+        return path.stat().st_mtime_ns
+    except FileNotFoundError:
+        return None
+
+
+class Build:
+    """A complete release. Unchanged groups can be carried over by reference."""
+
+    def __init__(self, groups, stamps):
+        self.groups = groups
+        self.files = {url: body for group in groups.values() for url, body in group.files.items()}
+        self.templates = {route: page for group in groups.values() for route, page in group.templates.items()}
+        # Keep the timestamps observed before compilation. A concurrent edit
+        # to a known input must still be picked up on the next check.
+        sources = set().union(*(group.inputs for group in groups.values()))
+        self.inputs = {path: stamps.get(path) or path.stat().st_mtime_ns for path in sources}
 
 
 def prepare_page(template, data, sheets):
@@ -89,46 +103,68 @@ def style_groups(template):
     return (styles,)
 
 
-def _pack(templates, icon):
-    scripts = sorted({src for html in templates.values() for src in SCRIPT.findall(html)})
-    styles = sorted({group for html in templates.values() for group in style_groups(html)})
+def _entries(templates):
+    return {
+        "scripts": sorted({src for html in templates.values() for src in SCRIPT.findall(html)}),
+        "styles": sorted({group for html in templates.values() for group in style_groups(html)}),
+    }
+
+
+def _pack(groups, icon):
     node = shutil.which("node") or "/opt/homebrew/bin/node"
     run = subprocess.run(
         [node, str(PACK)], cwd=ROOT, timeout=10, check=True, capture_output=True,
         env={key: os.environ[key] for key in ("PATH", "HOME") if key in os.environ},
-        input=json.dumps(dict(scripts=scripts, styles=styles)).encode(),
+        input=json.dumps(dict(groups=groups, icon=icon)).encode(),
     )
-    data = json.loads(run.stdout)
+    results = json.loads(run.stdout)
+    if not isinstance(results, list) or len(results) != len(groups):
+        raise ValueError("incomplete asset groups")
+    return results
+
+
+def _prepare(templates, spec, data, icon):
     entries = data["entries"]
     files = {url: text.encode() for url, text in data["files"].items()}
-    sheets = {group: entries[f"style:{i}"] for i, group in enumerate(styles)}
-    if not all(entries[src] in files for src in scripts) or not all(p in files for p in sheets.values()):
+    sheets = {group: entries[f"style:{i}"] for i, group in enumerate(spec["styles"])}
+    if not all(entries[src] in files for src in spec["scripts"]) or not all(p in files for p in sheets.values()):
         raise ValueError("incomplete assets")
     prepared = {}
     for route, html in templates.items():
         page, links = prepare_page(html, data, sheets)
         prepared[route] = (page.replace('"/mark.svg"', f'"{icon}"'), links)
-    return files, prepared, data["inputs"]
+    return files, prepared
 
 
-def build():
-    # A single graph fragments every game into tiny chunks shared with the
-    # lobby. Share code within each group and publish the two builds atomically.
-    lobby, games = {}, {}
+def build(previous=None):
+    # Keep separate graphs to avoid fragmenting games into tiny shared chunks.
+    # Publish together, even when only one graph needs recompiling.
+    groups, stamps = {}, {}
+    if previous:
+        stamps = {path: _mtime(path) for path in previous.inputs}
+        changed = {path for path, stamp in stamps.items() if stamp != previous.inputs[path]}
+        if not changed:
+            return previous
+        groups = {name: group for name, group in previous.groups.items() if changed.isdisjoint(group.inputs)}
+
+    nav = pages.navigation() if "lobby" not in groups else None
+    pending = {}
     for route in pages.PAGES:
-        if route != "/games/strike":
-            group = games if route.startswith("/games/") else lobby
-            group[route] = pages.shell(route)
+        name = "games" if route.startswith("/games/") else "lobby"
+        if route != "/games/strike" and name not in groups:
+            pending.setdefault(name, {})[route] = pages.shell(route, nav=nav)
     icon = "data:image/svg+xml;base64," + base64.b64encode((ROOT / "mark.svg").read_bytes()).decode()
-    files, prepared = {}, {}
-    inputs = {PACK, ROOT / "shared/navigation.html", ROOT / "mark.svg"}
-    inputs.update(ROOT / name for name in pages.PAGES.values())
-    for templates in (lobby, games):
-        chunks, pages_ready, sources = _pack(templates, icon)
-        files.update(chunks)
-        prepared.update(pages_ready)
-        inputs.update(ROOT / name for name in sources)
-    return Build(files, prepared, {p: p.stat().st_mtime_ns for p in inputs})
+    specs = [_entries(templates) for templates in pending.values()]
+    results = _pack(specs, icon)
+    for (name, templates), spec, data in zip(pending.items(), specs, results, strict=True):
+        files, prepared = _prepare(templates, spec, data, icon)
+        inputs = {PACK, ROOT / "mark.svg"}
+        if name == "lobby":
+            inputs.add(ROOT / "shared/navigation.html")
+        inputs.update(ROOT / pages.PAGES[route] for route in templates)
+        inputs.update(ROOT / path for path in data["inputs"])
+        groups[name] = Group(files, prepared, inputs)
+    return Build(groups, stamps)
 
 
 class Bundles:
@@ -144,7 +180,7 @@ class Bundles:
 
     def refresh(self):
         try:
-            next_build = build()
+            next_build = build(self.current)
         except (OSError, subprocess.SubprocessError, ValueError, KeyError) as error:
             # A file may still be mid-edit. Never replace a working release
             # with an incomplete one. Source modules cover a first run without Node.
@@ -152,7 +188,7 @@ class Bundles:
             print(f"Serving {fallback} ({type(error).__name__})", file=sys.stderr, flush=True)
             self.check_after = time.monotonic() + (5 if self.current else 60)
             return
-        if self.current:
+        if self.current and next_build is not self.current:
             self.previous = self.current.files
         self.current = next_build
         self.check_after = time.monotonic() + 2
@@ -163,10 +199,7 @@ class Bundles:
 
     def check_sources(self):
         try:
-            if not self.current or self.current.changed():
-                self.refresh()
-            else:
-                self.check_after = time.monotonic() + 2
+            self.refresh()
         finally:
             self.lock.release()
 

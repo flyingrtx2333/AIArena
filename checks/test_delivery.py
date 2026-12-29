@@ -1,4 +1,5 @@
 """Request scope, cache isolation and relative URL preservation for public assets."""
+import json
 import re
 import sqlite3
 import tempfile
@@ -138,10 +139,12 @@ class Hints(unittest.TestCase):
     def test_first_build_does_not_hold_requests_or_start_twice(self):
         started, release = threading.Event(), threading.Event()
 
-        def build():
+        def build(previous):
+            self.assertIsNone(previous)
             started.set()
             release.wait(5)
-            return delivery.Build({"/built.js": b"built"}, {"/rooms": ("packed", "")}, {})
+            group = delivery.Group({"/built.js": b"built"}, {"/rooms": ("packed", "")}, set())
+            return delivery.Build({"lobby": group}, {})
 
         with patch("aiarena.lobby.delivery.build", side_effect=build) as pack:
             bundle = delivery.Bundles(background=True)
@@ -159,8 +162,10 @@ class Hints(unittest.TestCase):
             pack.assert_called_once()
 
     def test_failed_refresh_keeps_last_good_assets(self):
-        initial = delivery.Build({"/first.js": b"first"}, {"page": ("ok", "")}, {})
-        latest = delivery.Build({"/second.js": b"second"}, {"page": ("new", "")}, {})
+        first = delivery.Group({"/first.js": b"first"}, {"page": ("ok", "")}, set())
+        second = delivery.Group({"/second.js": b"second"}, {"page": ("new", "")}, set())
+        initial = delivery.Build({"lobby": first}, {})
+        latest = delivery.Build({"lobby": second}, {})
         with patch("aiarena.lobby.delivery.build", side_effect=[initial, ValueError(), latest]):
             bundle = delivery.Bundles()
             bundle.refresh()
@@ -174,7 +179,40 @@ class Hints(unittest.TestCase):
 class Packed(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.bundle = delivery.Bundles()
+        with patch.object(delivery.subprocess, "run", wraps=delivery.subprocess.run) as run:
+            cls.bundle = delivery.Bundles()
+        cls.dispatches = run.call_args_list
+
+    def test_builds_both_graphs_in_one_call_and_skips_unchanged_sources(self):
+        self.assertEqual(len(self.dispatches), 1)
+        self.assertEqual(len(json.loads(self.dispatches[0].kwargs["input"])["groups"]), 2)
+        current = self.bundle.current
+        with patch.object(delivery, "_pack") as pack:
+            self.assertIs(delivery.build(current), current)
+            pack.assert_not_called()
+
+    def test_rebuild_only_affected_groups(self):
+        current = self.bundle.current
+        for source, expected in (
+            ("shared/navigation.html", {"lobby"}),
+            ("games/mafia/rules.json", {"games"}),
+            ("shared/locale.js", {"lobby", "games"}),
+        ):
+            path = assets.ROOT / source
+            older = current.inputs[path] - 1
+            with self.subTest(source=source), patch.dict(current.inputs, {path: older}):
+                updated = delivery.build(current)
+                refreshed = {key for key, group in updated.groups.items() if group is not current.groups[key]}
+                self.assertEqual(refreshed, expected)
+                self.assertEqual(updated.templates, current.templates)
+                self.assertEqual(updated.files, current.files)
+                self.assertIs(delivery.build(updated), updated)
+
+    def test_incomplete_batch_is_rejected(self):
+        with patch.object(delivery.subprocess, "run") as run:
+            run.return_value.stdout = b"[{}]"
+            with self.assertRaisesRegex(ValueError, "incomplete asset groups"):
+                delivery.build()
 
     def test_public_entries(self):
         for route in pages.PAGES:

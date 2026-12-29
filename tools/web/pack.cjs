@@ -4,19 +4,24 @@ const fs = require('node:fs')
 const path = require('node:path')
 const esbuild = require('esbuild')
 const root = process.cwd()
-const { scripts, styles } = JSON.parse(fs.readFileSync(0, 'utf8'))
+const request = JSON.parse(fs.readFileSync(0, 'utf8'))
+// A running Python listener can pick up this script before it restarts.
+const icon = request.icon ?? 'data:image/svg+xml;base64,' + fs.readFileSync('mark.svg', 'base64')
+// One invocation covers both graphs. Never reuse file contents across refreshes.
+const checked = new Set()
+const modules = new Map()
 const url = file => '/' + path.relative(root, file).split(path.sep).join('/')
 const asset = output => '/_assets/' + path.basename(output)
 
 // Every lobby route already loads these helpers. Give them one shared entry
 // so differences between lazy dialogs don't split them into tiny requests.
-const lobby = scripts.includes('/shared/rooms.js')
 const shared = new Set([
   'locale', 'model-text', 'avatars', 'room-links', 'dialog', 'member-cloud', 'game-icons',
 ].map(name => '/shared/' + name + '.js'))
 const lobbyEntry = 'lobby:common'
 
-function setup(build) {
+function setup(build, { scripts, styles }) {
+  const lobby = scripts.includes('/shared/rooms.js')
   build.onLoad({ filter: /.*/, namespace: 'lobby' }, () => ({
     loader: 'js', resolveDir: root,
     contents: [...shared].map(file => 'export * from "' + file + '"').join('\n'),
@@ -37,35 +42,41 @@ function setup(build) {
     }
     if (args.kind === 'url-token' && name === '/mark.svg') {
       // The loading mask appears before any other image is guaranteed to be ready.
-      return { path: 'data:image/svg+xml;base64,' + fs.readFileSync(file, 'base64'), external: true }
+      return { path: icon, external: true }
     }
     if (args.kind === 'url-token' || name === '/three.module.min.js' ||
         (args.kind === 'dynamic-import' && (!name.startsWith('/shared/') || name.startsWith('/shared/actors/studio/')))) {
       return { path: name, external: true }
     }
+    if (checked.has(file)) return { path: file }
     if (!fs.realpathSync.native(file).startsWith(root + path.sep) || name.startsWith('/games/strike/') ||
         !(/\.(js|css)$/.test(name) || ['/shared/game-categories.json', '/shared/model-names.json', '/shared/voice-presets.json', '/shared/openrouter-rates.json', '/games/mafia/reactions.json', '/games/mafia/rules.json'].includes(name))) {
       throw Error('Unexpected input ' + name)
     }
+    checked.add(file)
     return { path: file }
   })
-  build.onLoad({ filter: /\.js$/ }, args => {
-    const code = fs.readFileSync(args.path, 'utf8')
-    if (code.includes('import.meta.url')) {
-      const original = 'new URL(' + JSON.stringify(url(args.path)) + ', location.origin).href'
-      return { contents: code.replaceAll('import.meta.url', original), loader: 'js' }
+  build.onLoad({ filter: /\.js$/ }, ({ path: file }) => {
+    if (!modules.has(file)) {
+      let code = fs.readFileSync(file, 'utf8')
+      if (code.includes('import.meta.url')) {
+        const original = 'new URL(' + JSON.stringify(url(file)) + ', location.origin).href'
+        code = code.replaceAll('import.meta.url', original)
+      }
+      modules.set(file, code)
     }
-    return { contents: code, loader: 'js' }
+    return { contents: modules.get(file), loader: 'js' }
   })
 }
 
-async function pack() {
+async function pack(group) {
+  const { scripts, styles } = group
   const { outputFiles, metafile } = await esbuild.build({
     entryPoints: [...scripts, ...styles.map((_, i) => 'style:' + i)],
     bundle: true, format: 'esm', splitting: true, target: 'es2022', minify: true,
     legalComments: 'inline', charset: 'utf8', metafile: true, write: false, outdir: 'out',
     entryNames: 'app-[hash]', chunkNames: 'part-[hash]',
-    plugins: [{ name: 'public-paths', setup }],
+    plugins: [{ name: 'public-paths', setup: build => setup(build, group) }],
   })
   const entries = {}, imports = {}, files = {}, renderers = []
   for (const [file, info] of Object.entries(metafile.outputs)) {
@@ -88,6 +99,9 @@ async function pack() {
   }
   for (const file of outputFiles) files[asset(file.path)] = file.text
   const inputs = Object.keys(metafile.inputs).filter(p => p !== lobbyEntry && !p.startsWith('page:'))
-  process.stdout.write(JSON.stringify({ entries, imports, files, inputs, renderers }))
+  return { entries, imports, files, inputs, renderers }
 }
-pack().catch(() => { process.exitCode = 1 })
+const output = request.groups ? Promise.all(request.groups.map(pack)) : pack(request)
+output
+  .then(results => process.stdout.write(JSON.stringify(results)))
+  .catch(() => { process.exitCode = 1 })

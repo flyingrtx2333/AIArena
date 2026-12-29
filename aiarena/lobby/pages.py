@@ -385,11 +385,15 @@ def _translate(m):
     return m.group().replace(value.strip(), escape(EN[key]))
 
 
-def shell(route):
+def navigation():
+    return (ROOT / "shared/navigation.html").read_text(encoding="utf-8").split("<!--dialogs-->")
+
+
+def shell(route, *, nav=None):
     """Trusted markup only. Keep the asset list independent of viewer and match."""
     template = (ROOT / PAGES[route]).read_text(encoding="utf-8")
     if "<!--navigation-->" in template:
-        header, dialogs = (ROOT / "shared/navigation.html").read_text(encoding="utf-8").split("<!--dialogs-->")
+        header, dialogs = nav or navigation()
         if route in ("/history", "/rooms"):
             header = header.replace(f'href="{route}"', f'href="{route}" aria-current="page"')
         template = template.replace("<!--navigation-->", header).replace("<!--navigation-dialogs-->", dialogs)
