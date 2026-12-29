@@ -80,8 +80,12 @@ const hair = {
 
 // A shared triangle strip per layer. Zero-width duplicate endpoints join
 // successive curves without covering the gap between them.
-export function appendLocks(vertices, key, wisps, width, height, separated) {
-  const {back, front, ends} = hair[key]
+export function appendLocks(vertices, key, wisps, width, height, separated, detached) {
+  const {ends}=hair[key]
+  const keep=(curves,removed)=>removed ? curves.filter((_,i)=>!removed.includes(i)) : curves
+  const back=keep(hair[key].back,detached?.back)
+  const front=keep(hair[key].front,detached?.front)
+  wisps=keep(wisps,detached?.wisps)
   // Xiaoyu's original forelocks replace the synthetic shoulder cards.
   const curves = separated ? [...back,...front.slice(0,2),...wisps.slice(0,4)] : [...back,...front,...wisps]
   const steps = 32

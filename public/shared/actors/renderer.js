@@ -56,16 +56,22 @@ function program(gl, vertex, fragment, variant) {
       gl.drawElements(gl.TRIANGLES, subdivisions ** 2 * 6, gl.UNSIGNED_SHORT, 0)
       gl.drawArrays(gl.TRIANGLE_STRIP, mesh.start + mesh.rear * mesh.length, (mesh.count - mesh.rear) * mesh.length)
       if (mesh.parts) {
-        const {vao,texture,count} = mesh.parts
+        const {vao,texture,count,behind} = mesh.parts
         gl.bindVertexArray(vao)
         gl.bindTexture(gl.TEXTURE_2D,texture)
+        if (behind) {
+          // Long streamers disappear behind the shoulder and bodice.
+          gl.uniform1i(part,1)
+          gl.blendFunc(gl.ONE_MINUS_DST_ALPHA,gl.ONE)
+          gl.drawElements(gl.TRIANGLES,behind,gl.UNSIGNED_SHORT,0)
+        }
         // The soft shadow can only darken existing cloth, never blank space.
         gl.uniform1i(part,2)
         gl.blendFuncSeparate(gl.DST_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ZERO,gl.ONE)
-        gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0)
+        gl.drawElements(gl.TRIANGLES,count-behind,gl.UNSIGNED_SHORT,behind*2)
         gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA)
         gl.uniform1i(part,1)
-        gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0)
+        gl.drawElements(gl.TRIANGLES,count-behind,gl.UNSIGNED_SHORT,behind*2)
         gl.uniform1i(part,0)
       }
       gl.bindVertexArray(null)
@@ -127,7 +133,7 @@ function bindMesh(gl, rig, texture) {
     gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, 40, offset)
   }
   gl.bindVertexArray(null)
-  if (rig.indices) return {vao,buffer,indices,texture,count:rig.indices.length}
+  if (rig.indices) return {vao,buffer,indices,texture,count:rig.indices.length,behind:rig.behind}
   const parts = rig.pieces && bindMesh(gl,rig.pieces,texture)
   return { vao, buffer, parts, start:rig.start, rear:rig.rear, count:rig.count, length:rig.length }
 }

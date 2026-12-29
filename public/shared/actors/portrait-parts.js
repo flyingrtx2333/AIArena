@@ -1,3 +1,5 @@
+import { cutouts } from './portrait-cutouts.js'
+
 // Source pixels. Joint ids match paintedPart in actor.vert. Xiaoyu's locks
 // have their own drawing, so their pivots need registering on the portrait.
 const rain = [
@@ -39,6 +41,65 @@ function layer(width,height) {
   return canvas.getContext('2d')
 }
 
+// One compact texture per character. Leave a gutter between islands so
+// sampling a blurred contact shadow cannot pull in the adjacent piece.
+function layout(parts) {
+  const gutter=12, grids=[]
+  let x=0,y=0,width=0,height=0
+  for (const {joint,pin,box} of parts) {
+    const [l,t,r,b]=box
+    const w=r-l+2*gutter,h=b-t+2*gutter
+    if (x+w>1024) { x=0; y=height }
+    const origin=[x+gutter,y+gutter]
+    grids.push([joint,box,pin,Math.ceil(w/22),Math.ceil(h/18),origin])
+    x+=w
+    width=Math.max(width,x)
+    height=Math.max(height,y+h)
+  }
+  return {width,height,grids}
+}
+
+function separate(image,under,parts,locks) {
+  const {width,height,grids}=layout(parts)
+  const atlas=layer(width,height)
+  const mask=layer(image.naturalWidth,image.naturalHeight)
+  mask.lineJoin='round'
+  for (const [index,{box:[l,t,r,b],outline,drawing,patch,clear,margin}] of parts.entries()) {
+    const [x,y]=grids[index][5]
+    const path=outline && new Path2D(outline)
+    atlas.save()
+    atlas.translate(x-l,y-t)
+    if (path) {
+      atlas.clip(path,'evenodd')
+      atlas.drawImage(image,l,t,r-l,b-t,l,t,r-l,b-t)
+    } else {
+      // Newly painted locks need the transparent gaps between individual
+      // strands. Register the whole drawing before applying the grid crop.
+      atlas.beginPath()
+      atlas.rect(l,t,r-l,b-t)
+      atlas.clip()
+      atlas.drawImage(locks,...drawing)
+    }
+    atlas.restore()
+    if (clear) continue
+    const gap=patch ? new Path2D(patch) : path
+    mask.lineWidth=2*margin
+    mask.fill(gap)
+    mask.stroke(gap)
+  }
+  const body=layer(mask.canvas.width,mask.canvas.height)
+  body.drawImage(image,0,0)
+  body.globalCompositeOperation='destination-out'
+  body.drawImage(mask.canvas,0,0)
+  mask.globalCompositeOperation='source-in'
+  mask.drawImage(under,0,0)
+  body.globalCompositeOperation='source-over'
+  body.drawImage(mask.canvas,0,0)
+  body.globalCompositeOperation='destination-out'
+  for (const {clear} of parts) if (clear) body.fill(new Path2D(clear))
+  return {body:body.canvas,locks:atlas.canvas}
+}
+
 function cutTies(image) {
   const ctx=layer(672,512)
   for (const [, [l,t],,,, [x,y], path] of ties) {
@@ -69,7 +130,8 @@ function composite(image,under,nanxing) {
 }
 
 export async function loadParts(name,assets,portrait) {
-  if (name !== 'xiaoyu' && name !== 'nanxing') return null
+  const parts=cutouts[name]?.parts
+  if (name !== 'xiaoyu' && name !== 'nanxing' && !parts) return null
   const nanxing=name==='nanxing'
   async function read(suffix) {
     const image = new Image()
@@ -78,9 +140,11 @@ export async function loadParts(name,assets,portrait) {
     return image
   }
   try {
-    const [image,under,locks]=await Promise.all([portrait,read('under'),nanxing ? null : read('locks')])
+    const painted=name==='xiaoyu' || parts?.some(part=>part.drawing)
+    const [image,under,locks]=await Promise.all([portrait,read('under'),painted ? read('locks') : null])
     if ([image,under].some(art=>art.naturalWidth!==1086 || art.naturalHeight!==1448) ||
-        (locks && (locks.naturalWidth!==1055 || locks.naturalHeight!==1491))) throw new Error('Unexpected layer size')
+        (name==='xiaoyu' && (locks.naturalWidth!==1055 || locks.naturalHeight!==1491))) throw new Error('Unexpected layer size')
+    if (parts) return separate(image,under,parts,locks)
     return {body:composite(image,under,nanxing),locks:locks || cutTies(image)}
   } catch (error) {
     // A partially cached update must still show the complete original portrait.
@@ -92,31 +156,40 @@ export async function loadParts(name,assets,portrait) {
 // One indexed grid per piece packed into a single draw. Reuse the 10-float
 // portrait layout with the pivot and relative position replacing skin weights.
 export function partMesh(name,height,attachment) {
-  if (name!=='nanxing' && name!=='xiaoyu') return null
-  const nanxing=name==='nanxing'
-  const [width,h]=nanxing ? [672,512] : [1055,1491]
+  const parts=cutouts[name]?.parts
+  if (name!=='nanxing' && name!=='xiaoyu' && !parts) return null
+  const packed=name!=='xiaoyu'
+  const {width,height:h,grids}=parts ? layout(parts) : packed
+    ? {width:672,height:512,grids:ties} : {width:1055,height:1491,grids:rain}
   const vertices=[], indices=[]
+  let behind=0
+  const rearCount=cutouts[name]?.behind ?? 0
   const scale=height/1448
-  for (const [id,[l,t,r,b],pivot,cols,rows,origin,fit] of nanxing ? ties : rain) {
+  for (const [index,[id,[l,t,r,b],pivot,cols,rows,origin,fit]] of grids.entries()) {
     const [x,y]=pivot
-    const [u,v]=nanxing ? pivot : origin
-    const [sx,sy]=nanxing ? [1,1] : fit
-    const [dx,dy]=nanxing ? origin : [l,t]
+    const [u,v]=packed ? pivot : origin
+    const [sx,sy]=packed ? [1,1] : fit
+    const [dx,dy]=packed ? origin : [l,t]
     const pin=[x*scale,y*scale]
-    const binding=attachment(...pin,id>=7)
+    const binding=attachment(...pin,(id>=7 && id<=9) || id>=20)
+    const reach=parts?.[index].clear ? Math.max(u-l,r-u) : b-v
     const stride=cols+1
     for(let j=0;j<=rows;j++) for(let i=0;i<=cols;i++){
       const ax=(r-l)*i/cols, ay=(b-t)*j/rows
-      // Measure along the cloth, so the two edges of a diagonal ribbon
-      // reach a fold together, even on the sharp return near the knot.
+      // The headband has two distinct folds. For free-hanging pieces use
+      // distance from the pivot, so rotating a diagonal strand can't pinch
+      // one side of its grid. The glasses chain has a second fixed end.
       const along=u-l-ax, down=ay+t-v
       const progress=id===5 ? (along*258+down*230)/(258**2+230**2)
-        : id===4 ? along/(u-l) : down/(b-v)
+        : id===4 ? along/(u-l)
+        : id===19 ? (along*94+down*215)/(94**2+215**2)
+        : id>=10 ? Math.hypot(along,down)/reach : down/(b-v)
       const k=vertices.length/10
       vertices.push((ax+dx)/width,(ay+dy)/h,...pin,(ax+l-u)*sx*scale,(ay+t-v)*sy*scale,
         ...binding,Math.max(0,Math.min(1,progress)),id)
       if(i<cols && j<rows) indices.push(k,k+1,k+stride,k+stride,k+1,k+stride+1)
     }
+    if (index<rearCount) behind=indices.length
   }
-  return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices)}
+  return {vertices:new Float32Array(vertices),indices:new Uint16Array(indices),behind}
 }

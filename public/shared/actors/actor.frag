@@ -823,7 +823,7 @@ void main(){
    vec4 art=texture(base,p);
    if(part==2){
      float level=clamp(max(detail,1.)+1.2+.026*thread.w,1.5,4.5);
-     float alpha=textureLod(base,p,level).a*.29;
+     float alpha=textureLod(base,p,level).a*.29*opacity;
      color=vec4(vec3(.12,.074,.15)*alpha,alpha);
    }else{
      float spec=bell(vec2((t-.66-.29*tilt)*12.,0.));
@@ -835,7 +835,7 @@ void main(){
        art.rgb*=1.+.12*tilt;
      }
      art.rgb+=spec*.19*(1.-art.rgb);
-     color=vec4(art.rgb*art.a,art.a);
+     color=vec4(art.rgb*art.a,art.a)*opacity;
    }
    return;
  }

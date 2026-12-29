@@ -1,4 +1,5 @@
 import { partMesh } from './portrait-parts.js'
+import { cutouts } from './portrait-cutouts.js'
 import { appendLocks } from './hair-layers.js'
 
 // Landmarks are in the portrait's design coordinates. Eye corners, lid extrema,
@@ -303,7 +304,9 @@ function weights(rig,x,y,travel) {
 // A second vertex stream builds tapered, bent flyaway ribbons. They share
 // hair root positions but have their own lengths, curl, depth and tip drag.
 export function publicRig(key,width,height,n,layered=false) {
-  const rig = rigs[key]
+  const detached=layered && cutouts[key]
+  const rig = detached ? {...rigs[key],tips:detached.tips ?? rigs[key].tips,
+    drape:detached.drape ?? rigs[key].drape} : rigs[key]
   // The drawn faces have individual smile width, jaw travel, cheek lift
   // and brow tension. A smile adds a leading corner, tooth exposure and
   // eyelid arch. Lens ellipses keep the spectacle rims stationary.
@@ -317,8 +320,8 @@ export function publicRig(key,width,height,n,layered=false) {
   const [farEdge,farCurve,farIris]=curve(rig.right)
   const separated=layered && key==='xiaoyu'
   // Retire only the painted-in guides replaced by free, separate pieces.
-  const paths=separated ? guides[key].slice(0,4) : layered && key==='nanxing'
-    ? guides[key].filter((_,i)=>i!==1 && i!==2) : guides[key]
+  const removed=separated ? [4,5] : layered && key==='nanxing' ? [1,2] : detached?.guides
+  const paths=removed ? guides[key].filter((_,i)=>!removed.includes(i)) : guides[key]
   const segments=compile(paths)
   const pieces=layered ? partMesh(key,height,(x,y,outfit)=>{
     if (!outfit) return hairWeights(segments,rig,x,y)
@@ -332,7 +335,7 @@ export function publicRig(key,width,height,n,layered=false) {
     vertices.push(i/n,j/n,...weights(rig,x,y,travel),lift,0,0,0)
   }
   const start=vertices.length/10
-  const {count,length,rear,ends}=appendLocks(vertices,key,rig.wisps,width,height,separated)
+  const {count,length,rear,ends}=appendLocks(vertices,key,rig.wisps,width,height,separated,detached)
   // Sample the underlying painting at the actual root, not the closest
   // grid corner. A whole card shares one binding, regardless of its length.
   const roots=[]

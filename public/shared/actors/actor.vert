@@ -71,7 +71,53 @@ vec3 paintedPart(vec3 mount,mat3 frame){
  float roll=frame[0].y;
  float z=0.;
  float glint=0.;
- if(id>3.5 && id<5.5){
+ if(id>=10.){
+   // Loose front hair, braids and cloth keep their painted silhouette.
+   // Curvature propagates down the length, with a fixed seam at the root.
+   float wave=pins.z*2.83+id*.83;
+   float side=step(jaw.x,weights.x);
+   float angle=0.;
+   float twist=sin(wave-3.2*t);
+   if(id<=12. || id==18.){
+     float high=mix(locks.x,locks.y,side);
+     float mid=mix(swing.z,swing.w,side)*164.;
+     float end=mix(locks.z,locks.w,side);
+     float drag=mix(high,mid,smoothstep(0.,.63,t));
+     drag=mix(drag,end,smoothstep(.51,1.,t));
+     float gain=id==11. ? .083 : id==12. ? .105 : id==18. ? .24 : .155;
+     float swingOut=gain*(tanh(.079*drag)+.34*twist+.14*sin(wave*1.63-5.*t));
+     angle=(-.76*roll-swingOut)*smoothstep(.0,.48,t);
+     // A temple braid can lift away from the cheek, but the brow limits
+     // inward travel. Hair ties below the ears have no such constraint.
+     if(id==18. && weights.y<jaw.y){
+       if(abs(weights.x-jaw.x)<.45*jaw.z)angle=max(angle,-.04*smoothstep(0.,.6,t));
+       else angle*=.74*smoothstep(.18,.62,t);
+     }
+     z=12.*t*(.63+.37*twist);
+   }else if(id==13. || id==14. || id==23. || id==24.){
+     // Paired ribbons separate at the ends. Stiffer woven cloth responds
+     // to the shoulder lift as well as the air moving past it.
+     float gain=id==14. ? .16 : id==13. ? .24 : id==24. ? .18 : .115;
+     float push=id<20. ? locks.z*.06 : fabric.y*.12-.063*folds.w;
+     angle=(-.46*roll+gain*(.67*twist-.52*tanh(push)+.24*sin(1.47*wave-4.*t)))*smoothstep(.0,.55,t);
+     z=t*(12.+7.*twist);
+   }else if(id==19.){
+     // Glasses chain. Both ends are supported, with slack at the bend.
+     angle=(pendants.x-roll)*.43*sin(3.141593*t);
+     z=4.*sin(3.141593*t)*twist;
+   }else{
+     float a=id==15. || id==17. ? pendants.x : id==16. ? pendants.y
+       : id==20. || id==22. ? pendants.z : pendants.w;
+     float gain=id==25. ? .7 : id==20. ? .83 : 1.;
+     angle=gain*(a-roll);
+     if(id==17. || id==20. || id==21.){
+       angle+=smoothstep(.36,1.,t)*(.042*twist-.22*angle);
+     }
+     z=3.*t*twist;
+   }
+   q=turnLock(angle)*q;
+   glint=angle+.16*t*twist;
+ }else if(id>3.5 && id<5.5){
    // The knotted ends of the headband fly in the same wind. Drag delays
    // the long, heavier tail. Rotate the successive folds from tip to root.
    float longTail=id-4.;
@@ -119,6 +165,14 @@ vec3 paintedPart(vec3 mount,mat3 frame){
  thread=vec4(t,id,glint,z);
  light=1.;
  vec3 pos=mount+frame*vec3(q,z);
+ if(id==19.){
+   // The far end of the chain rests on the collar as the head turns.
+   vec2 end=vec2(676.,610.)*(sizeFit.y/1448.);
+   vec3 tip=mount+frame*vec3((end-weights.xy)*sizeFit.z,0.);
+   vec2 n=(end-vec2(shouldersFit.x,180.))*sizeFit.z;
+   vec3 collar=root+neckFrame*vec3(n.x,n.y-74.,21.);
+   pos+=smoothstep(.12,1.,t)*(collar-tip);
+ }
  if(part==2)pos.xy+=vec2(2.2,3.2)+vec2(.08,.16)*z;
  return pos;
 }
@@ -130,7 +184,7 @@ vec3 portrait(){
  thread=vec4(0.);
  vec2 face=(src-jaw.xy)/jaw.zw;
  float skin=weights.x,lock=weights.y,sleeve=weights.w;
- bool coatPart=part!=0 && strand.w>6.5;
+ bool coatPart=part!=0 && ((strand.w>=7. && strand.w<=9.) || strand.w>=20.);
  if(coatPart){lock=strand.x;sleeve=strand.y;}
  float side=smoothstep(-.27,.27,face.x);
  // The painted mesh carries travel and the transverse component of a lock.
@@ -434,7 +488,10 @@ void main(){
  float dx=pos.x-camera.x;
  if(abs(dx)>192.)pos.x=camera.x+sign(dx)*(192.+72.*tanh((abs(dx)-192.)/72.));
  #ifdef PORTRAIT
- opacity=smoothstep(0.,.15,1.-coord.y);
+ // Atlas coordinates are unrelated to the portrait's lower edge. Long
+ // braids must fade at the same height as the costume underneath.
+ float row=part==0 ? coord.y : (weights.y+weights.w)/sizeFit.y;
+ opacity=smoothstep(0.,.15,1.-row);
  #else
  opacity=smoothstep(0.,76.,732.-pos.y);
  #endif

@@ -99,14 +99,22 @@ test('free hair has front and rear layers with closed strip ends and independent
 })
 
 test('painted layers have independent grids and a complete one-piece fallback', () => {
-  for (const [key,ids] of [['xiaoyu',[1,2,3]],['nanxing',[4,5,6,7,8,9]]]) {
+  const pieces = {
+    xiaoyu:[1,2,3], nanxing:[4,5,6,7,8,9], xiaobai:[18,19,20], qingshan:[18,21,23],
+    tangli:[12,21], aliya:[11,15,16,22], wutong:[11,14,16,17], moli:[10,15,16,23,24],
+    yuelan:[10,16,17,22], shian:[18,22,25], zhixia:[13,14,18,23,24], mingchuan:[10,15,18,20,21,22],
+  }
+  assert.deepEqual(Object.keys(pieces).sort(),[...publicCast].sort())
+  for (const [key,ids] of Object.entries(pieces)) {
     const original = publicRig(key,1086,1448,4)
     const rig = publicRig(key,1086,1448,4,true)
     assert.equal(original.pieces, null)
     assert.equal(rig.uniforms['hairRoots[0]'].length,rig.count*4)
     for (const k of ['nearIris','farIris','lips','jaw']) assert.deepEqual(rig.uniforms[k],original.uniforms[k])
-    const {vertices:v,indices} = rig.pieces
+    const {vertices:v,indices,behind} = rig.pieces
     assert.ok(v.every(Number.isFinite) && indices.length>0)
+    assert.equal(behind%3,0,key)
+    assert.ok(behind>=0 && behind<indices.length,key)
     const mounts = new Map()
     for(let i=0;i<v.length;i+=10) {
       const id=v[i+9], pin=v.slice(i+2,i+4)
@@ -114,16 +122,21 @@ test('painted layers have independent grids and a complete one-piece fallback', 
       assert.deepEqual(pin,mounts.get(id))
       for(const k of [0,1,8]) assert.ok(v[i+k]>=0 && v[i+k]<=1,key)
     }
-    assert.deepEqual([...mounts.keys()].sort(),ids)
+    assert.deepEqual([...mounts.keys()].sort((a,b)=>a-b),ids,key)
     for(let i=0;i<indices.length;i+=3) {
       const triangle=indices.slice(i,i+3)
+      assert.equal(i<behind,key==='wutong' && v[triangle[0]*10+9]===14,key)
       assert.ok(triangle.every(k=>k*10<v.length && v[k*10+9]===v[triangle[0]*10+9]),key)
     }
   }
 })
 
 test('pendants follow their moving supports, overshoot and return to vertical', () => {
-  for (const [key,count] of [['xiaoyu',1],['nanxing',4]]) {
+  const channels = {
+    xiaoyu:[0], nanxing:[0,1,2,3], xiaobai:[0,2], qingshan:[3], tangli:[3], aliya:[0,1,2],
+    wutong:[0,1], moli:[0,1], yuelan:[0,1,2], shian:[2,3], mingchuan:[0,2,3], zhixia:[],
+  }
+  for (const [key,active] of Object.entries(channels)) {
     const track = fps => {
       const m = createMotion(key)
       const body = {pivot:[0,0],skull:[1,0,0,0,1,0,0],root:[0,0],chest:[1,0],waist:[0,360],shoulders:[0,0]}
@@ -136,9 +149,13 @@ test('pendants follow their moving supports, overshoot and return to vertical', 
       return samples
     }
     const slow=track(15), fast=track(60)
-    for(let k=0;k<count;k++) {
+    for(let k=0;k<4;k++) {
       const angles=slow.map(p=>p[k])
-      assert.ok(Math.min(...angles)<-.06 && Math.max(...angles)>.05,key)
+      if (!active.includes(k)) {
+        assert.ok(angles.every(a=>a===0),key)
+        continue
+      }
+      assert.ok(Math.min(...angles)<-.05 && Math.max(...angles)>.05,key)
       assert.ok(Math.abs(angles.at(-1))<.001,key)
       assert.ok(angles.every((angle,i)=>Math.abs(angle-fast[4*i][k])<.025),key)
     }

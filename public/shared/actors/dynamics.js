@@ -99,6 +99,16 @@ function pendulum(length, damping, stop) {
   }
 }
 
+// Effective lengths to each centre of mass in stage pixels: two head
+// mounts, then two garment mounts. A missing joint needs no simulation.
+const lengths = {
+  xiaobai:[94,0,112,0], qingshan:[0,0,0,112],
+  aliya:[22,25,25,0], wutong:[101,46,0,0],
+  moli:[21,22,0,0], yuelan:[89,25,87,0],
+  shian:[0,0,38,80], mingchuan:[45,0,33,46],
+  tangli:[0,0,0,64],
+}
+
 export function createMotion(name) {
   const [hz, damping, drape, cuffHz] = materials[name] ?? materials.openai
   const hair = [chain(hz, damping, 3), chain(hz * 1.09, damping + 0.03, 3)]
@@ -109,6 +119,7 @@ export function createMotion(name) {
   const drop = name==='xiaoyu' ? pendulum(43,4.7,.36) : null
   const ties = name==='nanxing' ? [pendulum(42,4.2,.37),pendulum(63,5.6,.30),
     pendulum(86,5.4,.24),pendulum(44,6.2,.19)] : null
+  const hanging=lengths[name]?.map((length,i)=>length ? pendulum(length,i<2 ? 4.8 : 6.4,i<2 ? .32 : .22) : null)
   const smooth = {}
   let dt = 0, dropAge = 0
   return {
@@ -168,6 +179,15 @@ export function createMotion(name) {
       const bias = hem(x + breeze, dt)
       const bangs = limit((fringe(head + breeze * 0.53, dt)[0] - head) * 0.39 + 13 * roll, 5)
       const pendants = [0,0,0,0]
+      if (hanging) {
+        for (let i=0;i<4;i++) {
+          if (!hanging[i]) continue
+          const mount=i<2 ? pivot[0]+156*roll+49*skull[6]
+            : root[0]+(i===2?19:58)*chest[1]+.28*(bias[0]-x)
+          const eddy=energy*2.4*Math.sin(phase*3.7+1.35*i)
+          pendants[i]=hanging[i](mount,dt,-(i<2 ? .014 : .01)*(gust+eddy))
+        }
+      }
       if (drop) pendants[0]=drop(pivot[0]+198*roll+36*skull[6],dt,-.012*breeze)
       if (ties) {
         const collar=root[0]+30*chest[1]
