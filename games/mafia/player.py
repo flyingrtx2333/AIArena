@@ -219,17 +219,31 @@ def _speech_sources(view, seat, names):
 
 
 def _previous_votes(view, seat, names):
-    """The speaker's own exile votes, in order, including any runoff."""
+    """Keep ballots distinct. Yesterday's voters include players who have since died."""
     votes = []
+    rounds = defaultdict(lambda: defaultdict(list))
     for row in view["log"]:
-        if (row["type"] != "vote" or row["day"] != view["day"] - 1
-                or row.get("seat") != seat or row.get("secret")):
+        if row["type"] != "vote" or row["day"] != view["day"] - 1 or row.get("secret"):
             continue
-        if target := row.get("target"):
-            votes.append("投了" + names[target])
-        else:
-            votes.append("未交票" if row.get("missed") else "弃票")
-    return votes
+        ballot = rounds[row["turn"]]
+        voter, target = row["seat"], row.get("target")
+        if target:
+            ballot[target].append(voter)
+        if voter == seat:
+            if target:
+                votes.append("投了" + names[target])
+            else:
+                votes.append("未交票" if row.get("missed") else "弃票")
+    if votes:
+        yield "你昨天的放逐票：" + "，复投时".join(votes) + "。"
+    for i, ballot in enumerate(rounds.values()):
+        for target, voters in ballot.items():
+            alive = [s for s in voters if view["players"][s]["alive"]]
+            if 0 < len(alive) < len(voters):
+                reported = "、".join(names[s] for s in voters)
+                left = "、".join(names[s] for s in alive)
+                label = "复投" if i else "首投"
+                yield f"昨天{label}，投给{names[target]}的有{reported}。当中还在场的是{left}。"
 
 
 # Vary delivery independently of hidden roles, including on all-one-model tables.
@@ -259,6 +273,11 @@ def _task(view, seat, phase, extra, spec, names):
         else:
             cue = ""
         voice = _VOICES[view["seats"].index(seat) % len(_VOICES)]
+        if protocol.can_skip_echo(view, seat):
+            return (
+                f"{label}。{timing}\n现在开麦。{voice}"
+                "这轮有人接过话了。你没有新话就过。不用替上家加一句。想说的随口讲，十来个字也行。报验、报药或自辩可以讲清楚。"
+            )
         return (
             f"{label}。{timing}{cue}\n"
             f"现在开麦。{voice}按住说话，像朋友间随口接茬，十来个字也行。"
@@ -269,6 +288,8 @@ def _task(view, seat, phase, extra, spec, names):
     if phase == "whisper":
         turn = extra.get("round", 1)
         next_step = "想听队友回话就选再谈一轮。" if "more" in spec.fields else "这是最后一轮。"
+        if len(view["seats"]) == 6 and view["day"] == 1 and turn == 1:
+            return "首夜，牌刚发下来，没人说过话。你和队友同时开麦。想刀谁？光报名字就行。" + next_step
         return f"第{turn}轮密议，同时发言。跟队友私聊，刀谁？没线索不用编理由。谈拢了几个字就行。{next_step}"
     if phase == "debrief":
         question = extra["thread"][-1]
@@ -306,9 +327,8 @@ def build_messages(view, seat, phase, extra, *, spec=None):
         board.append("查验结果只有预言家知道，被验的人并不知情。")
     if phase == "day_speech" and view["day"] == 1 and view["double_save"] and not view.get("pending_dawn"):
         board.append("首夜自救要花掉解药和毒药，救别人只花解药。平安夜不能确定毒还在。")
-    if phase == "day_speech" and view["day"] > 1 and len(view["seats"]) == 6:
-        if votes := _previous_votes(view, seat, names):
-            board.append("你昨天的放逐票：" + "，复投时".join(votes) + "。")
+    if phase in ("day_speech", "day_vote") and view["day"] > 1 and len(view["seats"]) == 6:
+        board.extend(_previous_votes(view, seat, names))
     if out := [names[s] for s in view["seats"] if s not in alive]:
         board.append("已出局：" + "、".join(out))
     if (

@@ -205,8 +205,32 @@ def _hunter(view, seat, extra):
     )
 
 
+def can_skip_echo(view, seat):
+    """Only nudge a bystander when someone has already replied to a speaker."""
+    if (len(view["seats"]) != 6 or view["day"] != 1 or view.get("pk") or view.get("election")
+            or len(view.get("order", ())) < 2):
+        return False
+    heard = set()
+    reply = False
+    for row in view["log"]:
+        if row["type"] != "speech" or row.get("secret") or row["day"] != view["day"]:
+            continue
+        mentions = row.get("mentions", ())
+        if seat in mentions:
+            return False
+        if heard.intersection(mentions):
+            reply = True
+        heard.add(row["seat"])
+    return reply
+
+
 def _speak(view, seat, extra):
     fields = dict(WORDS)
+    if can_skip_echo(view, seat):
+        fields = {
+            "pass": Field("默认过麦填 true。想说话就省略此项", "boolean"),
+            "speech": Field("只写你自己要说的原话。如果只是重复别人，直接过麦", limit=SPEECH_LIMIT),
+        }
     if e.can_explode(view, seat):
         fields["explode"] = Field("自爆", "boolean")
     if e.can_withdraw(view, seat):
