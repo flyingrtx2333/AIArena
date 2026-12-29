@@ -1,6 +1,10 @@
 import io
 import json
 import os
+import sqlite3
+import threading
+from contextlib import closing
+from aiarena.models import usage_audit
 import unittest
 import tempfile
 from pathlib import Path
@@ -21,7 +25,11 @@ class LocalVoice(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.enterContext(patch.object(voice, "_SETTINGS", Path(directory.name)/"tts.json"))
         self.enterContext(patch.object(voice, "_retry_at", 0))
-        settings = patch.dict(os.environ, ORBIT_VOICE_PORT="18199")
+        voice._SETTINGS.write_text(json.dumps({"enabled":True,"games":["tank"]}))
+        self.db = Path(directory.name)/"audit.sqlite3"
+        with closing(sqlite3.connect(self.db)) as db:
+            usage_audit.initialize_usage_extra(db)
+        settings = patch.dict(os.environ, ORBIT_USAGE_DB=str(self.db))
         settings.start()
         self.addCleanup(settings.stop)
         cache = patch.dict(voice._cache, clear=True)
@@ -39,14 +47,14 @@ class LocalVoice(unittest.TestCase):
         self.request.server.access.role.return_value = "deny"
         self.assertFalse(voice.enabled(self.request, "tank"))
         self.request.server.access.role.return_value = "spectator"
-        del os.environ["ORBIT_VOICE_PORT"]
+        voice._SETTINGS.unlink()
         voice.speech(self.request, self.body)
         self.request.send.assert_called_once_with({}, 403)
 
     def test_model_and_endpoint_cannot_be_changed_by_the_client(self):
         data = json.loads(voice.payload(dict(self.body, model="other", port=1, secret="private")))
-        self.assertEqual(data, dict(input=self.body["text"], voice="serena", instructions="轻叹一声",
-                                    response_format="pcm", chunk_size=4))
+        self.assertEqual(data, dict(input=self.body["text"], voice="xiaoyan", instructions="轻叹一声",
+                                    response_format="pcm", model="voxcpm2"))
         for extra in [dict(text="  "), dict(text="啊"*121), dict(voice="x"),
                       dict(instructions=None), dict(instructions="笑"*101)]:
             with self.assertRaises(ValueError):
@@ -58,51 +66,62 @@ class LocalVoice(unittest.TestCase):
                                          instructions="override", text="private"))
         body = speech.call_args.args[1]
         self.assertTrue(speech.call_args.kwargs["preview"])
-        self.assertEqual(body["voice"], "vivian")
+        self.assertEqual(body["voice"], "mimo")
         self.assertIn("清亮爽朗", body["instructions"])
         self.assertNotIn("private", body["text"])
         voice.manage(self.request, dict(action="preview", actor="solar", voice="serena"))
         solar = speech.call_args.args[1]
-        self.assertEqual(solar["voice"], "sohee")
+        self.assertEqual(solar["voice"], "qwen")
         self.assertIn("清澈柔和", solar["instructions"])
-        self.assertEqual(json.loads(voice.payload(solar))["voice"], "sohee")
+        self.assertEqual(json.loads(voice.payload(solar))["voice"], "qwen")
         voice.manage(self.request, dict(action="preview", actor="inkling", voice="vivian"))
         inkling = speech.call_args.args[1]
         self.assertIn("知性明快", inkling["instructions"])
-        self.assertEqual(json.loads(voice.payload(inkling))["voice"], "serena")
+        self.assertEqual(json.loads(voice.payload(inkling))["voice"], "xiaoyan")
         with self.assertRaises(ValueError):
             voice.manage(self.request, dict(action="preview", actor="unknown"))
         voice.manage(self.request, dict(action="preview", voice="serena"))
         self.assertEqual(speech.call_args.args[1]["voice"], "serena")
 
-    @patch.object(voice, "HTTPConnection")
-    def test_stream_then_replay_exact_pcm(self, connection):
-        upstream = connection.return_value
-        response = upstream.getresponse.return_value.__enter__.return_value
-        response.status = 200
-        response.getheader.side_effect = {"X-Sample-Rate":"24000","Content-Type":"application/octet-stream"}.get
-        response.read1.side_effect = [b"123", b"456", b""]
+    @patch.object(voice.gateway, "_request")
+    def test_replay_exact_pcm_and_meter_uncached_attempts(self, send):
+        send.side_effect = [b"123456", ConnectionResetError()]
         voice.speech(self.request, self.body)
-        connection.assert_called_once_with("127.0.0.1", 18199, timeout=1.6)
-        self.assertEqual(self.request.wfile.getvalue(), b"3\r\n123\r\n3\r\n456\r\n0\r\n\r\n")
         voice.speech(self.request, self.body)
-        self.request.send.assert_called_once_with(b"123456", mime="application/octet-stream", cache="no-store")
-        response.status = 502
+        self.assertEqual(send.call_count, 1)
+        self.request.send.assert_called_with(b"123456", mime="application/octet-stream", cache="no-store")
         voice.speech(self.request, dict(self.body, instructions="笑着说"))
         self.request.send.assert_called_with({}, 503)
-        self.assertEqual(upstream.close.call_count, 2)
+        self.assertFalse(voice._gpu.locked())
         self.assertEqual(len(voice._cache), 1)
+        with closing(sqlite3.connect(self.db)) as db:
+            page = usage_audit.batch({"extra": (db, threading.Lock())})
+            self.assertEqual(sorted(row[page["fields"].index("failed")] for row in page["rows"]), [0, 1])
+            self.assertNotIn(self.body["text"], str(list(db.iterdump())))
 
-    @patch.object(voice, "HTTPConnection")
-    def test_no_cache_on_disconnect(self, connection):
-        connection.return_value.request.side_effect = ConnectionResetError()
+    @patch.object(voice.gateway, "_request")
+    def test_no_cache_on_disconnect(self, send):
+        send.side_effect = ConnectionResetError()
         voice.speech(self.request, self.body)
         self.request.send.assert_called_once_with({}, 503)
         self.assertFalse(voice._cache)
         self.assertFalse(voice._gpu.locked())
 
+    @patch.object(voice.gateway, "_request")
+    def test_recording_one_attempt_no_private_body(self, send):
+        send.return_value = b"bad audio"
+        with self.assertRaises(Exception):
+            voice.gateway.call(dict(speaker="F", text="private line", seed=42))
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(json.loads(send.call_args.args[1])["voice"], "deepseek-calm")
+        with closing(sqlite3.connect(self.db)) as db:
+            page = usage_audit.batch({"extra": (db, threading.Lock())})
+            self.assertEqual(len(page["rows"]), 1)
+            self.assertTrue(page["rows"][0][page["fields"].index("debug")])
+            self.assertNotIn("private line", str(list(db.iterdump())))
+
     def test_owner_can_enable_games_independently_and_disable_global_speech(self):
-        del os.environ["ORBIT_VOICE_PORT"]
+        voice._SETTINGS.unlink()
         self.assertFalse(voice.enabled(self.request, "tank"))
         data = dict(action="save", enabled=True, games=["tank", "junqi"], host="other")
         voice.manage(self.request, data)
@@ -115,24 +134,22 @@ class LocalVoice(unittest.TestCase):
         voice.manage(self.request, dict(data, enabled=False))
         self.assertFalse(voice.enabled(self.request, "tank"))
 
-    @patch.object(voice, "HTTPConnection")
+    @patch.object(voice.gateway, "health")
     def test_lost_machine_is_skipped_until_retry_or_owner_test(self, connection):
-        connection.return_value.request.side_effect = TimeoutError()
+        connection.side_effect = TimeoutError()
         self.assertEqual(voice.availability(self.request, "tank"), dict(enabled=True, online=False))
         voice.speech(self.request, self.body)
         self.request.send.assert_called_once_with({}, 503)
         self.assertEqual(connection.call_count, 1)
-        connection.return_value.request.side_effect = None
-        response = connection.return_value.getresponse.return_value.__enter__.return_value
-        response.status = 200
-        response.read.return_value = json.dumps(dict(model=voice.MODEL, gpu="3070 Ti", busy=False))
+        connection.side_effect = None
+        connection.return_value = dict(model=voice.MODEL, busy=False)
         voice.manage(self.request, dict(action="test"))
         info = self.request.send.call_args.args[0]
         self.assertTrue(info["online"])
-        self.assertEqual(info["gpu"], "3070 Ti")
+        self.assertEqual(info["gpu"], "RTX 4080")
         self.assertEqual(voice._retry_at, 0)
 
-    @patch.object(voice, "HTTPConnection")
+    @patch.object(voice.gateway, "health")
     def test_busy_worker_never_queues(self, connection):
         with voice._gpu:
             voice.speech(self.request, self.body)

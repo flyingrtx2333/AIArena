@@ -469,7 +469,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     disposeVoice?.()
     disposeVoice = null
     const list = [...vendorList()]
-    if (voicePanel) list.splice(1, 0, {id:'qwen-tts', name:'千问 TTS'})
+    if (voicePanel) list.splice(1, 0, {id:'qwen-tts', name:'VoxCPM2'})
     if (!list.some((v) => v.id === activeVendor)) activeVendor = list[0].id
     const sidebar = `<div class="pm-vendors">${list.map(v => `
       <button class="pm-vendor-btn ${v.id === activeVendor ? 'active' : ''}" data-pm="vendor" data-key="${escHtml(v.id)}">
@@ -479,7 +479,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       </button>`).join('')}</div>`
     if (activeVendor === 'qwen-tts' && voicePanel) {
       root.innerHTML = `<div class="ar-modal-card wide"><div class="pm-shell">${sidebar}
-        <section class="pm-main oc-voice" aria-label="千问 TTS"></section></div></div>`
+        <section class="pm-main oc-voice" aria-label="VoxCPM2"></section></div></div>`
       disposeVoice = voicePanel(root.querySelector('.oc-voice'))
       revealVendor()
       return

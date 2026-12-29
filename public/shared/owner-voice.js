@@ -4,7 +4,7 @@ let voiceWrites = Promise.resolve()
 
 export function mountVoiceProvider(panel, api) {
   panel.innerHTML = `
-    <header><strong>千问 TTS</strong><span class="pm-pill" data-health>读取中</span>
+    <header><strong>VoxCPM2</strong><span class="pm-pill" data-health>读取中</span>
       <button type="button" class="ar-btn" data-test>检测连接</button></header>
     <dl>
       <dt>语音模型</dt><dd data-model translate="no">—</dd>
@@ -18,7 +18,7 @@ export function mountVoiceProvider(panel, api) {
       <small>服务离线或繁忙时，跳过配音，继续对局。</small>
     </fieldset>
     <div class="ov-sample"><b>音色试听</b>
-      <select class="ar-select" aria-label="试听音色"><option value="vivian">Vivian</option><option value="serena">Serena</option><option value="sohee">Sohee</option></select>
+      <select class="ar-select" aria-label="试听音色"><option value="host">主持人</option><option value="xiaoyan">小烟</option><option value="deepseek-calm">蓝色大肥鱼</option></select>
       <button type="button" class="ar-btn" data-play>试听</button>
     </div>
     <footer><span role="status"></span></footer>`

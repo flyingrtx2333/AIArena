@@ -140,7 +140,7 @@ function heading({key, name, voice, style}) {
     ${expressionControls()}
     <div class="mc-sample">
       <div><span>声线</span> <b translate="no">${voice[0].toUpperCase()+voice.slice(1)}</b><small>${esc(style)}</small></div>
-      <button data-page="models" data-state="qwen-tts">千问 TTS</button>
+      <button data-page="models" data-state="qwen-tts">VoxCPM2</button>
       <button data-play>试听</button>
     </div>
     </div><div role="status"></div>

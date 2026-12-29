@@ -831,6 +831,7 @@ def chat(
     tool_fallback=None,
     parallel_tool_calls=None,
     single_attempt=False,
+    transport=None,
     lan_limit=4096,
 ):
     if not VALID.fullmatch(model) or (token and token in model):
@@ -897,7 +898,8 @@ def chat(
         # one chat() call. No credentials or exchange bodies enter billing.
         observe = usage_observer.get()
         try:
-            reply = call(p, token, payload, publish) if publish else call(p, token, payload)
+            invoke = transport or call
+            reply = invoke(p, token, payload, publish) if publish else invoke(p, token, payload)
         except Exception as exc:
             if observe:
                 observe(p, model, getattr(exc, "usage", None), True)

@@ -77,7 +77,7 @@ AIArena 各游戏共用这份手册。每期的素材、剪辑单和发布记录
 
 ## 配音与字幕
 
-**新录的主持人和玩家对白统一走 xjs4080 常驻 VoxCPM2。** 沿用《谁改了口》选定声线。确认过的干声直接复用。服务异常先查状态和日志，不自动切换到 Sora、OpenAI Sound、MeloTTS 或旧 CPU 脚本，不启动旧千问服务。旧 Sound 录音单和 DAT 检查只用于复核历史工程。
+**新录的主持人和玩家对白统一通过 FlyingrtxFast 网关调用 xjs4080 常驻 VoxCPM2。** 沿用《谁改了口》选定声线。确认过的干声直接复用。服务异常先查状态和日志，不自动切换到 Sora、OpenAI Sound、MeloTTS 或旧 CPU 脚本，不启动旧千问服务。旧 Sound 录音单和 DAT 检查只用于复核历史工程。
 
 | 声线代号 | N | A | B | C | D | E | F | GLM | KIMI | MINIMAX | MIMO |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -94,15 +94,15 @@ AIArena 各游戏共用这份手册。每期的素材、剪辑单和发布记录
 
 ### 录一条并试听
 
-在制作机的项目根目录运行。先看健康检查是否返回 `ready`、`VoxCPM2`、4080、48000 和所需声线。先把 `takes` 设为本期已建的私有录音目录。最后一行仅在需要新录音时执行，示例台词只用于试音，制作时换成本期台词和未用过的文件名。
+在制作机的项目根目录运行。先看健康检查是否返回 `ready`、`voxcpm2`、48000 和所需声线。先把 `takes` 设为本期已建的私有录音目录。最后一行仅在需要新录音时执行，示例台词只用于试音，制作时换成本期台词和未用过的文件名。
 
 ```sh
-voice=output/council-film-01/vox-effects/speak.py
+voice=tools/speak.py
 rtk proxy python3 "$voice"
 rtk proxy printf '%s' '{"speaker":"F","text":"要不先听听她怎么说","style":"接住上句的质疑，放轻声音试探","seed":7368}' | rtk proxy python3 "$voice" "${takes:?}/F-001-v1.wav"
 ```
 
-`speak.py` 通过 SSH 别名 `xjs4080` 访问 Windows 回环地址 `127.0.0.1:9882`。无参数查询 `GET /health`，带文件名时从标准输入读取 JSON，向 `POST /speak` 发送一段台词，写入 48 kHz 单声道 PCM16 WAV，不覆盖旧文件。若脚本缺失，可先用 `rtk proxy ssh -T xjs4080 curl.exe -fsS http://127.0.0.1:9882/health` 单独检查服务。服务日志在 `D:\ASMR\AIArena\vox-resident\service.log`，参考音索引副本在 `output/council-film-01/vox4080/cast-selected.json`。
+`tools/speak.py` 用 AIArena 专用的 `speech:use` 密钥访问 `https://api.flyingrtx.com/v1`。密钥从 `FLYINGRTX_TTS_API_KEY` 或用户目录下 `.config/flyingrtx/tts/aiarena.key` 读取。无参数查询 `GET /audio/voices`，传入单个文件名时从标准输入读取 JSON，调用 `POST /audio/speech` 并写入 48 kHz 单声道 PCM16 WAV。传入 2 或 4 个文件名时，输入等长的 JSON 数组，调用 `POST /audio/speech/batch`，按顺序保存，均不覆盖原文件。实验副本须将 `ORBIT_USAGE_DB` 指到主站用量库。不要直连 GPU。
 
 ### 批量录音前先听一段对话
 

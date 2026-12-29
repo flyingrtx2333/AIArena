@@ -648,7 +648,7 @@ async function checkDuel(page) {
     await page.fill('.mc-tools input', '小米')
     assert.equal(await page.locator('.mc-grid button').count(), 1)
     assert.equal(await page.textContent('.mc-models code'), mimo)
-    assert.match(await page.textContent('.mc-sample'), /Vivian/)
+    assert.match(await page.textContent('.mc-sample'), /Mimo/)
     const toggle = page.locator('.mc-models [role=switch]')
     assert.equal(await toggle.getAttribute('aria-checked'), 'true')
     failSave = true
