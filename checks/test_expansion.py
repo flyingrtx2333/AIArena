@@ -190,6 +190,7 @@ class Expansion(unittest.TestCase):
                         "model": "sample-chat",
                         "messages": [{"role": "user", "content": "hi"}],
                         "max_tokens": 72,
+                        "reasoning_effort": "low",
                     },
                 )
                 reply = {
@@ -197,7 +198,7 @@ class Expansion(unittest.TestCase):
                     "usage": {"completion_tokens": 7},
                 }
             else:
-                reply = {"data": [{"id": "sample-chat"}]}
+                reply = {"data": [{"id": "sample-chat"}, {"id": "voxcpm2", "capabilities": ["audio.speech"]}]}
             return io.BytesIO(json.dumps(reply).encode())
 
         with (
