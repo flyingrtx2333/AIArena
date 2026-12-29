@@ -1,5 +1,5 @@
 import { lifeView, fruit, transfer, barter, finishLife } from './life.js'
-import { Y, Z, walkable, grid, localView, witness, startWitnesses, visible } from './perception.js'
+import { Y, Z, walkable, surface, grid, localView, witness, startWitnesses, visible } from './perception.js'
 import { B, World, R, H, index } from './world.js'
 import { edit, overlaps } from './play.js'
 
@@ -18,7 +18,7 @@ for (let h = 3; h > 0; h--)
       stock.木.push([-x, z, h])
     }
 
-export function meadow() {
+export function meadow(open = false) {
   const w = new World(906)
   for (let x = -11; x <= 11; x++)
     for (let z = -9; z <= 9; z++) {
@@ -33,6 +33,7 @@ export function meadow() {
     for (const [x, z, h] of cells) w.set(x, Y + h - 1, Z + z, ids[mat])
   w.changes.clear()
   w.owners = new Map()
+  w.open = Boolean(open)
   return w
 }
 export function residents() {
@@ -60,7 +61,41 @@ export function residents() {
   })
 }
 const get = (w, x, z, h) => w.get(x, Y + h - 1, Z + z)
+function decodeOwner(id) {
+  const W = R * 2
+  const y = id % H
+  const col = (id - y) / H
+  const zz = (col % W) - R
+  const x = Math.floor(col / W) - R
+  return [x, zz - Z, y - Y + 1, y]
+}
+const matChar = { [B.wood]: '木', [B.brick]: '石', [B.lamp]: '灯' }
 function land(w) {
+  if (w.open) {
+    if (!w.owners.size) return ['空草地']
+    const cols = new Map()
+    for (const id of w.owners.keys()) {
+      const [x, z, h, y] = decodeOwner(id)
+      const k = x + ',' + z
+      let list = cols.get(k)
+      if (!list) cols.set(k, (list = []))
+      list.push([h, matChar[w.get(x, y, z + Z)] || '石'])
+    }
+    const items = []
+    for (const [k, list] of cols) {
+      list.sort((a, b) => a[0] - b[0])
+      const runs = []
+      for (const [h, m] of list) {
+        const last = runs.at(-1)
+        if (last && last[1] === h - 1 && last[2] === m) last[1] = h
+        else runs.push([h, h, m])
+      }
+      items.push(k + ':' + runs.map(([a, b, m]) => (a === b ? a : a + '~' + b) + m).join(','))
+      if (items.length >= 160) break
+    }
+    const more = cols.size > items.length ? [`另有${cols.size - items.length}列未全列`] : []
+    return ['已放方块(x,z:h起~h止材料)', ...items, ...more]
+  }
   // Actual occupied columns, run-length encoded along x. Includes partial builds.
   const rows = []
   for (let z = -6; z <= 6; z++) {
@@ -136,14 +171,30 @@ function targets(d) {
   if (['give', 'accept', 'forage'].includes(d.act)) queue.push([])
   return queue
 }
-export function begin(actors, decisions) {
+export function begin(actors, decisions, w = null) {
   actors.forEach((p, i) => {
     // A null record is an exhausted response, never a voluntary wait.
     const d = decisions[i] ?? { act: 'missing', say: '' }
     p.say = d.say
     // Never silently clip a blueprint or replace a failed action with a new
     // decision. Reject it as a whole, without spending or recovering blocks.
-    const outside = d.boxes?.some((box) => box.slice(0, 4).some((n) => Math.abs(n) > 6))
+    const outside = w?.open
+      ? d.boxes?.some(
+          ([x1, z1, x2, z2, h1, h2]) =>
+            x1 < -108 ||
+            x2 < -108 ||
+            x1 > 108 ||
+            x2 > 108 ||
+            z1 < -120 ||
+            z2 < -120 ||
+            z1 > 92 ||
+            z2 > 92 ||
+            h1 < -5 ||
+            h2 < -5 ||
+            h1 > 48 ||
+            h2 > 48,
+        )
+      : d.boxes?.some((box) => box.slice(0, 4).some((n) => Math.abs(n) > 6))
     p.job = { d, queue: outside ? [] : targets(d), n: 0, miss: outside ? 1 : 0, move: null, cool: 0 }
     if (outside) p.job.reason = '超出施工范围'
   })
@@ -159,18 +210,26 @@ const faces = [
 ]
 function route(w, p, x, z, reach, avoid) {
   const [a, b] = grid(p)
-  const queue = [[a, b, null]],
+  const queue = [[a, b, null, w.open ? surface(w, a, b) ?? Math.round(p.y) : Y]],
     visited = new Set([a + ',' + b])
+  const limit = w.open ? 2400 : 1000
   for (let i = 0; i < queue.length; i++) {
-    const [u, v, first] = queue[i]
+    const [u, v, first, gy] = queue[i]
     if (Math.hypot(u - x, v - z) <= reach && (!avoid || x !== u || z !== v)) return first || true
+    if (visited.size >= limit) continue
     for (const [dx, dz] of faces.slice(0, 4)) {
       const c = u + dx,
         e = v + dz,
         key = c + ',' + e
-      if (!visited.has(key) && walkable(w, c, e)) {
+      if (visited.has(key)) continue
+      if (w.open) {
+        const ngy = surface(w, c, e)
+        if (ngy === null || Math.abs(ngy - gy) > 1) continue
         visited.add(key)
-        queue.push([c, e, first || [c, e]])
+        queue.push([c, e, first || [c, e], ngy])
+      } else if (walkable(w, c, e)) {
+        visited.add(key)
+        queue.push([c, e, first || [c, e], Y])
       }
     }
   }
@@ -214,10 +273,15 @@ function work(w, actors, p, burst) {
     const step = Math.min(0.2, dist)
     p.x += (step * dx) / dist
     p.z += (step * dz) / dist
+    if (w.open) {
+      const targetY = surface(w, x, z) ?? Y
+      p.y += Math.sign(targetY - p.y) * Math.min(Math.abs(targetY - p.y), step * 1.5)
+    }
     p.walk += step
     p.moving = true
     if (dist <= 0.201) {
       j.move = null
+      if (w.open) p.y = surface(w, x, z) ?? p.y
       if (p.trail) p.trail.push(grid(p))
       if (p.senses) witness(w, actors, p, '移动')
     }
@@ -278,7 +342,8 @@ function work(w, actors, p, burst) {
       z = bush.z
     }
     const block = ids[m]
-    if (h) {
+    const hasBlock = h !== undefined
+    if (hasBlock) {
       const present = get(w, x, z, h)
       if (placing ? present : present !== block) {
         if (p.life && d.act === 'remove') {
@@ -291,14 +356,20 @@ function work(w, actors, p, burst) {
         if (gathering) queue.length = 0
         return
       }
-      if (placing && (!p.bag[block] || !faces.some(([a, b, c]) => get(w, x + a, z + b, h + c)))) {
+      if (
+        placing &&
+        (!p.bag[block] ||
+          !faces.some(([a, b, c]) =>
+            w.open ? w.get(x + a, h + Y - 1 + c, z + Z + b) : get(w, x + a, z + b, h + c),
+          ))
+      ) {
         j.reason ||= p.bag[block] ? '没有支撑' : '材料不足'
         j.miss++
         queue.shift()
         continue
       }
     }
-    const next = route(w, p, x, z, other || bush ? 1.5 : h ? 3.25 : 0, placing && h <= 2)
+    const next = route(w, p, x, z, other || bush ? 1.5 : hasBlock ? 3.25 : 0, placing && h <= 2)
     if (!next) {
       j.reason ||= '无路可达'
       j.miss++
@@ -327,7 +398,7 @@ function work(w, actors, p, burst) {
       transfer(w, p, other, d.mat, j.n, goods, false)
       if (j.n < d.count) j.miss++
       if (p.senses && j.n) witness(w, actors, p, '给' + other.name + ' ' + j.n + d.mat, [x, z])
-    } else if (!h) j.n++
+    } else if (!hasBlock) j.n++
     else {
       const y = h + Y - 1,
         zz = z + Z
@@ -411,22 +482,71 @@ export function survey(w) {
     cells = []
   let highest = 0,
     covered = 0
+  let minX = -7,
+    maxX = 7,
+    minZ = -7,
+    maxZ = 7
+  if (w.open && w.owners.size) {
+    for (const id of w.owners.keys()) {
+      const [x, z, h] = decodeOwner(id)
+      minX = Math.min(minX, x - 1)
+      maxX = Math.max(maxX, x + 1)
+      minZ = Math.min(minZ, z - 1)
+      maxZ = Math.max(maxZ, z + 1)
+      if (h > highest) highest = h
+    }
+    // Cap flood-fill span to avoid excessive memory if two builds are far apart.
+    if (maxX - minX > 64 || maxZ - minZ > 64) {
+      const byCol = new Map()
+      for (const [id, name] of w.owners) {
+        const [x, z, h] = decodeOwner(id)
+        const k = x + ',' + z
+        const prev = byCol.get(k)
+        if (!prev || h > prev.height) byCol.set(k, { x, z, height: h, canStand: false, name })
+      }
+      return { cells: [...byCol.values()], highest, covered: 0, enclosed: 0 }
+    }
+  }
   const key = (x, z) => x + ',' + z
-  for (let z = -7; z <= 7; z++)
-    for (let x = -7; x <= 7; x++) {
+  for (let z = minZ; z <= maxZ; z++)
+    for (let x = minX; x <= maxX; x++) {
       const height = w.top(x, z + Z) - Y
-      const canStand = walkable(w, x, z)
+      const canStand = w.open
+        ? !w.get(x, Y, z + Z) && !w.get(x, Y + 1, z + Z) && w.owners.size > 0
+        : walkable(w, x, z)
       if (canStand) {
         open.add(key(x, z))
         if (height > 0) covered++
       }
-      if (!height) continue
-      highest = Math.max(highest, height)
-      cells.push({ x, z, height, canStand, name: w.owners.get(index(x, Y + height - 1, z + Z)) })
+      if (height <= 0 && !w.open) continue
+      const ownerAt = w.open
+        ? (() => {
+            let topH = -99,
+              owner = null
+            for (const [id, name] of w.owners) {
+              const [ox, oz, oh] = decodeOwner(id)
+              if (ox === x && oz === z && oh > topH) {
+                topH = oh
+                owner = name
+              }
+            }
+            return owner ? [topH, owner] : null
+          })()
+        : null
+      if (w.open && !ownerAt) continue
+      const shownH = w.open ? ownerAt[0] : height
+      highest = Math.max(highest, shownH)
+      cells.push({
+        x,
+        z,
+        height: shownH,
+        canStand,
+        name: w.open ? ownerAt[1] : w.owners.get(index(x, Y + height - 1, z + Z)),
+      })
     }
   // The outside ring is always free. Flood it to find isolated walkable cells.
-  const pending = [[-7, -7]]
-  open.delete(key(-7, -7))
+  const pending = [[minX, minZ]]
+  open.delete(key(minX, minZ))
   for (let i = 0; i < pending.length; i++) {
     const [x, z] = pending[i]
     for (const [dx, dz] of faces.slice(0, 4)) {

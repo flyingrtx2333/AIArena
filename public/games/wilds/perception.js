@@ -1,10 +1,19 @@
 // Observations are made from the simulation grid, never from the spectator camera.
-import { B } from './world.js'
+import { B, R, H, SEA } from './world.js'
 
+const W = R * 2
 const radius = 8
 export const Y = 20,
   Z = 16
 export const grid = (p) => [Math.floor(p.x), Math.floor(p.z) - Z]
+export function surface(w, x, z) {
+  const zz = z + Z
+  if (x < -R + 4 || x > R - 5 || zz < -R + 4 || zz > R - 5) return null
+  const gy = w.ground[(x + R) * W + zz + R]
+  if (gy <= SEA || gy >= H - 2) return null
+  if (w.get(x, gy, zz) || w.get(x, gy + 1, zz)) return null
+  return gy
+}
 const within = ([x, z], [u, v]) => (x - u) ** 2 + (z - v) ** 2 <= radius ** 2
 const material = { [B.wood]: '木', [B.brick]: '石', [B.lamp]: '灯' }
 
@@ -35,7 +44,9 @@ export function visible(w, [x, z], [u, v]) {
   return true
 }
 export const walkable = (w, x, z) =>
-  Math.abs(x) <= 8 && Math.abs(z) <= 8 && !w.get(x, Y, z + Z) && !w.get(x, Y + 1, z + Z)
+  w.open
+    ? surface(w, x, z) !== null
+    : Math.abs(x) <= 8 && Math.abs(z) <= 8 && !w.get(x, Y, z + Z) && !w.get(x, Y + 1, z + Z)
 
 function field(w, actors, p) {
   const at = grid(p),

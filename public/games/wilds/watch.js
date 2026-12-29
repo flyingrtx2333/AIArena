@@ -1,9 +1,10 @@
 import { t } from '/shared/locale.js'
 import { matchModelBrand, brandSvg } from '/logos.js'
 import { createModelPicker, shortModelName } from '/shared/providers-modal.js'
-import { B, clamp, mix } from './world.js'
+import { B, R, H, CHUNK, clamp, mix } from './world.js'
 import {
   steps,
+  meadow,
   begin,
   tick,
   observe,
@@ -574,9 +575,9 @@ export function spectate(world, scene, game) {
     return views
   }
   function setTurn() {
-    if (local(mode) && !live) snapshot()
+    if (!serverMode && local(mode) && !live) snapshot()
     ready = true
-    begin(actors, turns[turn - 1])
+    begin(actors, turns[turn - 1], world)
     refresh()
   }
   async function request(retry = false) {
@@ -675,7 +676,7 @@ export function spectate(world, scene, game) {
     const entries = $('entries')
     entries.replaceChildren()
     $('premise').textContent = t(descriptions[mode])
-    const { world: replay, actors: cast } = settlement(mode)
+    const { world: replay, actors: cast } = settlement(serverMode ? 'free' : mode, serverMode ? meadow(true) : undefined)
     const dates = $('dates')
     dates.replaceChildren()
     dates.hidden = !world.life
@@ -713,7 +714,7 @@ export function spectate(world, scene, game) {
     turns.forEach((actions, i) => {
       const previous = extended(mode) ? cast.map(selfView) : null
       const lessons = cast.map((p) => p.senses?.lesson)
-      begin(cast, actions)
+      begin(cast, actions, replay)
       for (let k = 0; k < steps; k++) tick(replay, cast, i + 1, k)
       const n = i + 1,
         day = dayOf(n)
@@ -838,9 +839,9 @@ export function spectate(world, scene, game) {
     serial++
     requesting = false
     $('problem').hidden = true
-    ;({ actors, world } = settlement(serverMode ? 'free' : mode))
+    ;({ actors, world } = settlement(serverMode ? 'free' : mode, serverMode ? meadow(true) : undefined))
     scene.reset(world)
-    // Edits are restricted to these four chunks, including both stockpiles.
+    // Mark the central four chunks plus any chunks touched by open-world edits.
     for (const x of [-1, 0]) for (const z of [0, 1]) world.dirty.add(x + ',' + z)
     if (!turns.length) {
       turn = 0
@@ -861,8 +862,18 @@ export function spectate(world, scene, game) {
     running = !finish
     decisions = partial
     for (let i = 1; i < turn + (finish ? 1 : 0); i++) {
-      begin(actors, turns[i - 1])
+      begin(actors, turns[i - 1], world)
       for (let k = 0; k < steps; k++) tick(world, actors, i, k)
+    }
+    if (world.open) {
+      const W = R * 2
+      for (const id of world.owners.keys()) {
+        const y = id % H
+        const col = (id - y) / H
+        const zz = (col % W) - R
+        const x = Math.floor(col / W) - R
+        world.dirty.add(Math.floor(x / CHUNK) + ',' + Math.floor(zz / CHUNK))
+      }
     }
     if (finish) {
       if (!serverMode && local(mode)) snapshot()

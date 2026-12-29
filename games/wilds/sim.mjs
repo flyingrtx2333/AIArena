@@ -26,14 +26,14 @@ function sanitize(d) {
   return copy
 }
 
-const world = meadow()
+const world = meadow(true)
 const actors = residents()
 
 const allTurns = []
 for (let i = 0; i < historyTurns.length; i++) {
   const choices = historyTurns[i].map(sanitize)
   allTurns.push(choices)
-  begin(actors, choices)
+  begin(actors, choices, world)
   for (let k = 0; k < steps; k++) tick(world, actors, i + 1, k)
 }
 
@@ -42,7 +42,7 @@ if (nextDecisions) {
   const clean = nextDecisions.map(sanitize)
   const turnNum = allTurns.length + 1
   allTurns.push(clean)
-  begin(actors, clean)
+  begin(actors, clean, world)
   for (let k = 0; k < steps; k++) tick(world, actors, turnNum, k)
   for (const p of actors) {
     events.push({
@@ -79,6 +79,7 @@ for (const p of actors) {
 process.stdout.write(
   JSON.stringify({
     turn: allTurns.length,
+    open: true,
     seed,
     scenario,
     seats: [...people],

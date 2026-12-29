@@ -106,6 +106,64 @@ class WildsManager(ArcadeManager):
         events = nxt.pop("events", [])
         return nxt, events
 
+    def _collect_turn(self, mid, state, config):
+        """Record failed attempts too, and surface the exact reason when paused."""
+        scenario = config.get("scenario", state.get("scenario", "joint"))
+        models = config["models"]
+        next_turn = state["turn"] + 1
+        observations = state.get("observations") or {}
+
+        def run_seat(seat):
+            key = models[seat]
+            obs = observations[seat]
+            attempts = []
+            last_error = ""
+            for attempt in range(2):
+                def _pub(text, seat=seat):
+                    self._publish(seat, text)
+
+                decision = guide.choose_seat(
+                    key,
+                    scenario,
+                    next_turn,
+                    obs,
+                    publish=_pub,
+                    retry=attempt > 0,
+                    last_error=last_error,
+                )
+                attempts.append(decision)
+                if not decision["failed"]:
+                    break
+                last_error = decision["failed"]
+            self._on_done(seat, attempts[-1])
+            return seat, attempts
+
+        results = {}
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for seat, attempts in pool.map(run_seat, guide.PLAYERS):
+                results[seat] = attempts
+        failed = [(s, attempts[-1]["failed"]) for s, attempts in results.items() if attempts[-1]["failed"]]
+        if failed:
+            with self.lock, self.db:
+                for seat, attempts in results.items():
+                    for d in attempts:
+                        self._record_call(mid, next_turn, seat, d)
+                self.db.commit()
+            summary = "；".join(f"{s}（{reason}）" for s, reason in failed)
+            raise TurnPaused(
+                f"{summary}，请点击继续重试",
+                public_error="本轮决策中断，请等待重试",
+            )
+        # Save extra failed first attempts immediately so usage stays accurate.
+        extras = [(s, d) for s, attempts in results.items() for d in attempts[:-1]]
+        if extras:
+            with self.lock, self.db:
+                for seat, d in extras:
+                    self._record_call(mid, next_turn, seat, d)
+                self.db.commit()
+        decisions = {s: attempts[-1] for s, attempts in results.items()}
+        return {s: d["action"] for s, d in decisions.items()}, decisions
+
     def decide_turn(self, state, config, publish=None, on_done=None):
         scenario = config.get("scenario", state.get("scenario", "joint"))
         models = config["models"]
@@ -116,6 +174,7 @@ class WildsManager(ArcadeManager):
             key = models[seat]
             obs = observations[seat]
             last_decision = None
+            last_error = ""
             for attempt in range(2):
                 def _pub(text, seat=seat):
                     if publish:
@@ -128,10 +187,12 @@ class WildsManager(ArcadeManager):
                     obs,
                     publish=_pub if publish else None,
                     retry=attempt > 0,
+                    last_error=last_error,
                 )
                 last_decision = decision
                 if not decision["failed"]:
                     break
+                last_error = decision["failed"]
             if on_done:
                 on_done(seat, last_decision)
             return seat, last_decision
@@ -140,10 +201,11 @@ class WildsManager(ArcadeManager):
         with ThreadPoolExecutor(max_workers=3) as pool:
             for seat, decision in pool.map(run_seat, guide.PLAYERS):
                 decisions[seat] = decision
-        failed_seats = [s for s in guide.PLAYERS if decisions[s]["failed"]]
-        if failed_seats:
+        failed = [(s, d["failed"]) for s, d in decisions.items() if d["failed"]]
+        if failed:
+            summary = "；".join(f"{s}（{reason}）" for s, reason in failed)
             raise TurnPaused(
-                " · ".join(failed_seats) + " 决策失败或无效，请点击继续重试",
+                f"{summary}，请点击继续重试",
                 public_error="本轮决策中断，请等待重试",
             )
         return decisions

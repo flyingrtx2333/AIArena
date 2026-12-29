@@ -334,6 +334,55 @@ class Residents(unittest.TestCase):
             finally:
                 mgr.close()
 
+    def test_open_world_bounds_and_self_correcting_retry(self):
+        import tempfile
+        from pathlib import Path
+
+        # Legacy mode still rejects out-of-bounds coordinates.
+        with self.assertRaises(ValueError):
+            guide.decision({"act": "build", "boxes": [[10, -10, 10, -10, 7, 7, "石"]]}, guide.PLAYERS[0])
+        with self.assertRaises(ValueError):
+            guide.decision({"act": "go", "at": [25, -30]}, guide.PLAYERS[0])
+        # Open-world mode accepts wide coordinates and heights > 6.
+        far_build = guide.decision(
+            {"act": "build", "boxes": [[25, -30, 25, -30, 12, 12, "石"]]},
+            guide.PLAYERS[0],
+            open_world=True,
+        )
+        self.assertEqual(far_build["boxes"][0][4], 12)
+        far_go = guide.decision({"act": "go", "at": [25, -30]}, guide.PLAYERS[0], open_world=True)
+        self.assertEqual(far_go["at"], [25, -30])
+        # choose_seat passes json_object for free mode and includes last_error on retry.
+        with patch.object(connections, "chat", return_value=('{"act":"wait"}', {})) as mock_chat:
+            guide.choose_seat(
+                guide.KIMI,
+                "free",
+                1,
+                self.body["state"],
+                retry=True,
+                last_error="无效方块",
+            )
+            self.assertEqual(mock_chat.call_args.kwargs["response_format"], {"type": "json_object"})
+            self.assertIn("无效方块", mock_chat.call_args.kwargs["messages"][1]["content"])
+        # Open-world simulate handles moving and building beyond old limits (and h > 6).
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = runner.WildsManager(Path(tmp) / "wilds.db")
+            try:
+                mid = mgr.active_id()
+                cur = mgr.frame(mid, 0)["state"]
+                self.assertTrue(cur["open"])
+                actions = {
+                    guide.PLAYERS[0]: {"act": "build", "boxes": [[0, -4, 0, -4, 1, 8, "石"]], "say": "高塔"},
+                    guide.PLAYERS[1]: {"act": "go", "at": [14, -4], "say": "去东边"},
+                    guide.PLAYERS[2]: {"act": "wait", "say": ""},
+                }
+                nxt, _ = mgr.simulate(cur, actions)
+                self.assertEqual(nxt["site"]["highest"], 8)
+                self.assertEqual(nxt["site"]["blocks"], 8)
+                self.assertNotIn("超出施工范围", nxt["players"][guide.PLAYERS[0]]["result"])
+            finally:
+                mgr.close()
+
     def test_metered_route(self):
         db = self.enterContext(closing(sqlite3.connect(":memory:")))
         usage = SimpleNamespace(db=db, lock=threading.Lock())

@@ -120,7 +120,7 @@ def integer(v, lo, hi):
     return type(v) is int and lo <= v <= hi
 
 
-def decision(data, who, *, days=False, continuation_turn=None, nearby=False, scenario=None):
+def decision(data, who, *, days=False, continuation_turn=None, nearby=False, scenario=None, open_world=False):
     if scenario is None:
         scenario = "nearby" if nearby else "lives"
     if not isinstance(data, dict):
@@ -179,20 +179,36 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
             raise ValueError("无效范围")
         # An address can be meaningful to the player but outside the build
         # area. Let the simulation reject the job and preserve the attempt.
-        extent = 8 if continuation_turn is not None else 6
+        if open_world:
+            x_lo, x_hi, z_lo, z_hi, h_lo, h_hi = -108, 108, -120, 92, -5, 48
+        else:
+            extent = 8 if continuation_turn is not None else 6
+            x_lo, x_hi, z_lo, z_hi, h_lo, h_hi = -extent, extent, -extent, extent, 1, 6
         for box in boxes:
             if not (
                 isinstance(box, list)
                 and len(box) == 7
-                and all(integer(n, -extent, extent) for n in box[:4])
-                and all(integer(n, 1, 6) for n in box[4:6])
+                and integer(box[0], x_lo, x_hi)
+                and integer(box[1], z_lo, z_hi)
+                and integer(box[2], x_lo, x_hi)
+                and integer(box[3], z_lo, z_hi)
+                and all(integer(n, h_lo, h_hi) for n in box[4:6])
                 and box[6] in MATERIALS
             ):
                 raise ValueError("无效方块")
         result["boxes"] = boxes
     elif act == "go":
         at = data.get("at")
-        if not isinstance(at, list) or len(at) != 2 or not all(integer(n, -8, 8) for n in at):
+        if open_world:
+            ok = (
+                isinstance(at, list)
+                and len(at) == 2
+                and integer(at[0], -108, 108)
+                and integer(at[1], -120, 92)
+            )
+        else:
+            ok = isinstance(at, list) and len(at) == 2 and all(integer(n, -8, 8) for n in at)
+        if not ok:
             raise ValueError("无效地点")
         result["at"] = at
     elif act in ("gather", "give") or (days and act == "offer"):
@@ -211,36 +227,58 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
 
 
 LIVE_RULES = {
-    "free": PROMPT.replace("共8轮，", "持续进行直到站长手动结束，"),
-    "joint": JOINT_PROMPT.replace("共8轮，", "持续进行直到站长手动结束，"),
+    "free": (
+        PROMPT.replace("共8轮，", "持续进行直到站长手动结束，")
+        .replace("可行走范围-8到8。", "没有区域或高度限制：你身处完整的 224×224 海岛，陆地坐标范围 x∈[-108,108]、z∈[-120,92]，可自由翻越缓坡、探索海湾与山丘。")
+        .replace(
+            "坐标均为整数，x,z限定-6到6，层数1到6，端点都包含，地上第一层为1。",
+            "坐标均为整数，x∈[-108,108]、z∈[-120,92]、层数h∈[-5,48]（中央草甸地面上方第一层为h=1，山坡更高、沙滩更低），端点都包含。",
+        )
+    ),
+    "joint": (
+        JOINT_PROMPT.replace("共8轮，", "持续进行直到站长手动结束，")
+        .replace("可行走范围-8到8。", "没有区域或高度限制：你身处完整的 224×224 海岛，陆地坐标范围 x∈[-108,108]、z∈[-120,92]，可自由翻越缓坡、探索海湾与山丘。")
+        .replace(
+            "坐标均为整数，x,z限定-6到6，层数1到6，端点都包含，地上第一层为1。",
+            "坐标均为整数，x∈[-108,108]、z∈[-120,92]、层数h∈[-5,48]（中央草甸地面上方第一层为h=1，山坡更高、沙滩更低），端点都包含。",
+        )
+    ),
 }
 
 
-def _scene_payload(scenario, turn, state):
+def _scene_payload(scenario, turn, state, *, open_world=False):
     nearby = scenario in ("nearby", "traces")
     scene = dict(state, turn=turn)
-    if not nearby and (
-        scenario in ("joint", "free") or (isinstance(state["land"], list) and state["land"] != ["空草地"])
+    if (
+        not open_world
+        and not nearby
+        and (
+            scenario in ("joint", "free")
+            or (isinstance(state["land"], list) and state["land"] != ["空草地"])
+        )
     ):
         scene["map"] = _ascii_map(state["land"])
     return scene
 
 
-def _opts_for(provider, model, scenario, turn, *, lives=False, is_retry=False):
+def _opts_for(provider, model, scenario, turn, *, lives=False, is_retry=False, open_world=False):
     dawn = lives and (turn - 1) % 5 == 0 and not is_retry
-    if scenario == "joint" and not is_retry:
+    if (scenario == "joint" or open_world) and not is_retry:
         return connections.game_settings(provider, model, game="wilds", ceiling=4096)
     if dawn:
         return connections.game_settings(provider, model, game="wilds", ceiling=1024)
-    return {"mode": "off", "budget": 2048 if scenario == "joint" else 1024}
+    return {"mode": "off", "budget": 2048 if (scenario == "joint" or open_world) else 1024}
 
 
-def choose_seat(key, scenario, turn, state, *, publish=None, retry=False):
+def choose_seat(key, scenario, turn, state, *, publish=None, retry=False, last_error=""):
     """Execute one live seat decision for WildsManager with timing and token metadata."""
     start = time.monotonic()
     provider, model = key.split("|", 1)
-    opts = _opts_for(provider, model, scenario, turn, lives=False, is_retry=retry)
-    scene = _scene_payload(scenario, turn, state)
+    opts = _opts_for(provider, model, scenario, turn, lives=False, is_retry=retry, open_world=True)
+    scene = _scene_payload(scenario, turn, state, open_world=True)
+    content = json.dumps(scene, ensure_ascii=False, separators=(",", ":"))
+    if retry and last_error:
+        content += f"\n注意：上一次输出无效（{last_error}），请修正后仅返回合法 JSON 对象。"
     reply = ""
     thought = ""
     counters = {}
@@ -256,10 +294,10 @@ def choose_seat(key, scenario, turn, state, *, publish=None, retry=False):
             opts,
             publish=publish,
             single_attempt=True,
-            response_format={"type": "json_object"} if scenario == "joint" else None,
+            response_format={"type": "json_object"},
             messages=[
                 {"role": "system", "content": LIVE_RULES[scenario]},
-                {"role": "user", "content": json.dumps(scene, ensure_ascii=False, separators=(",", ":"))},
+                {"role": "user", "content": content},
             ],
         )
         thought = counters.get("_thought") or ""
@@ -267,7 +305,14 @@ def choose_seat(key, scenario, turn, state, *, publish=None, retry=False):
             failed = "玩家决定被截断"
         else:
             data = json.loads(reply[reply.index("{") : reply.rindex("}") + 1])
-            action = decision(data, state["name"], days=False, continuation_turn=None, scenario=scenario)
+            action = decision(
+                data,
+                state["name"],
+                days=False,
+                continuation_turn=None,
+                scenario=scenario,
+                open_world=True,
+            )
     except Exception as exc:  # noqa: BLE001
         failed = str(exc)[:120] or "玩家没有返回有效决定"
     return {
