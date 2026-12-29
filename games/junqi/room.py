@@ -94,7 +94,7 @@ def human(state, task, choice, text):
     return {"move": move, "reaction": reaction}
 
 
-def bot(state, task, models, *, correction=False):
+def bot(state, task, models, *, correction=False, allow_assist=True):
     seat, kind, _ = task
     # The ordinary spectator game fills missing seats with model characters.
     # The shared roster disambiguates multiple humans without account data.
@@ -110,7 +110,9 @@ def bot(state, task, models, *, correction=False):
             lineup=lineup,
         )
         return row["action"], row
-    row = ai.decide_turn(state, {"models": lineup}, correction=correction)[seat]
+    row = ai.decide_turn(state, {"models": lineup}, correction=correction, allow_assist=allow_assist)[seat]
+    if row["failed"] and not allow_assist:
+        return None, row
     answer = {"move": row["action"], "order": memory.order(row)}
     if row["failed"]:
         # Only written if the room actually settles an assisted move. Do

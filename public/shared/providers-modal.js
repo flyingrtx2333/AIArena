@@ -869,11 +869,12 @@ function pickerChoices(models, profiles, current, localName, assignments, owner 
     if (!owner && !local && offers?.[key]) {
       const offer = offers[key]
       const brand = offer.brand
-      const label = BRAND_META[brand]?.label || (english ? 'AI players' : 'AI 选手')
+      const label = brand === 'openai' ? 'GPT' : BRAND_META[brand]?.label || (english ? 'AI players' : 'AI 选手')
       const locked = offer.pro && !pro
-      const caption = key + (offer.pro ? ' · Pro' : '') + ' · ' + offer.points + (english ? ' credits' : ' 积分')
-      choices.set(key, { key, locked, provider:'other', name:key, caption, brand, label, keys:[key],
-        search:[key, label, ...assignments.filter(s => s.key === key).map(s => s.position)] })
+      const caption = (offer.pro ? 'Pro · ' : '') + offer.points + (english ? ' credits' : ' 积分')
+      choices.set(key, { key, locked, provider:'other', name:label, caption, brand, label, keys:[key],
+        applyLabel: label + ' · ' + caption + (english ? ' per seat' : '/席'),
+        search:[key, label, models[key], ...assignments.filter(s => s.key === key).map(s => s.position)] })
       continue
     }
     if (!owner) {
@@ -1007,7 +1008,7 @@ export function createModelPicker(rootId = 'shared-model-picker') {
       const target = visible.length === 1 ? visible[0] : visible.find(item => item.key === selectedKey)
       applyAll.disabled = !target || Boolean(target.locked)
       applyAll.dataset.choice = target?.key || ''
-      applyAll.textContent = target ? applyAll.dataset.label + ' · ' + target.caption : applyAll.dataset.label
+      applyAll.textContent = target ? applyAll.dataset.label + ' · ' + (target.applyLabel || target.caption) : applyAll.dataset.label
     }
     box.scrollTop = 0
     if (isOwner && visible.some(x => hasCloudPricing(x.provider))) {

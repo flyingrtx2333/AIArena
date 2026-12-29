@@ -274,7 +274,7 @@ function stage(v,feature) {
     }
     const model = match.config.models[s]
     const label = v.people ? v.people[s].position : modelLabel(model)
-    const repair = data.recovery?.seat === s && (v.people ? v.owner : v.live && !data.spectator && data.recovery.ticket)
+    const repair = data.recovery?.seat === s && (v.people ? v.owner && v.canReplace : v.live && !data.spectator && data.recovery.ticket)
     node.toggleAttribute('data-replace', !!repair)
     const status = repair ? '换模型' : thinking ? '思考中' : queued ? '待发言' : ''
     node.setAttribute('aria-label',seatName(v,s)+' · '+label+(status ? ' · '+status : ''))

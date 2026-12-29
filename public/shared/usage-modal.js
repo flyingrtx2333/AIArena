@@ -149,22 +149,24 @@ const tokenLabel = r => usageLabel(knownUsage(r,tokens(r)))
 const hitRate = r => r.input && r.cacheReported ? percent(r.cached / r.input) : '—'
 const avg = r => r.count ? fmtSec(r.seconds/r.count) : '—'
 
-function headline(stats) {
+function headline(stats, usageOnly) {
   const values = [
-    [stats.cost?.actual ? billingSource(stats.cost) : '预估费用',costLabel(stats.cost)],['总 Token',tokenLabel(stats)],
+    ['总 Token',tokenLabel(stats)],
     ['调用次数',fmtNum(stats.count)],['缓存命中率',hitRate(stats)],['平均耗时',avg(stats)],
   ]
-  return `<dl class="um-metrics">${values.map(([key,value]) =>
+  if (!usageOnly) values.unshift([stats.cost?.actual ? billingSource(stats.cost) : '预估费用', costLabel(stats.cost)])
+  return `<dl class="um-metrics${usageOnly ? ' um-usage-only' : ''}">${values.map(([key,value]) =>
     `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>`
 }
 
-function breakdown(s) {
+function breakdown(s, usageOnly) {
   const cost = s.cost
   const parts = [
     ['失败',fmtNum(s.failed)], ['累计耗时',fmtSec(s.seconds)], ['缓存命中',s.cacheReported ? fmtNum(s.cached) + ' (' + hitRate(s) + ')' : '—'],
-    ['思考 Token',fmtNum(s.reasoning)], ['可计价',cost ? fmtNum(cost.priced) + ' 次' : '…'],
-    ['缓存未报',cost ? fmtNum(cost.noCacheInfo) + ' 次' : '…'],
+    ['思考 Token',fmtNum(s.reasoning)],
   ]
+  if (!usageOnly) parts.push(['可计价',cost ? fmtNum(cost.priced) + ' 次' : '…'],
+                             ['缓存未报',cost ? fmtNum(cost.noCacheInfo) + ' 次' : '…'])
   if (cost?.actual) parts.push(['平台实扣',fmtNum(cost.actual) + ' 次'])
   if (cost?.snapshot) parts.push(['快照估算',fmtNum(cost.snapshot) + ' 次'])
   if (cost?.retro) parts.push(['其中历史补算',fmtNum(cost.retro) + ' 次'])
@@ -173,7 +175,7 @@ function breakdown(s) {
   return `<dl class="um-meta">${parts.map(([key,value]) => `<div><dt>${key}</dt><dd>${value}</dd></div>`).join('')}</dl>`
 }
 
-function histogram({columns,total},unit,filter) {
+function histogram({columns,total},unit,filter,usageOnly) {
   const byCount = tokens(total) === 0
   const value = byCount ? r => r.count : tokens
   const split = byCount ? r => r.failed : r => r.output
@@ -198,7 +200,7 @@ function histogram({columns,total},unit,filter) {
       ${i%stride === 0 ? `<span class="um-axis">${escHtml(b.ids[0])}</span>` : ''}
       <span class="um-tip"><strong>${escHtml(label)} · ${b.count} 次</strong>
         <span>${labels[0]} <b>${fmtNum(first)}</b></span><span>${labels[1]} <b>${fmtNum(second)}</b></span>
-        <span>费用 <b>${costLabel(b.cost)}</b></span></span>
+        ${usageOnly ? '' : `<span>费用 <b>${costLabel(b.cost)}</b></span>`}</span>
     </button>`
   }).join('')
   return `<div class="um-trend ${byCount ? 'um-by-count' : ''}">
@@ -210,8 +212,9 @@ function histogram({columns,total},unit,filter) {
   </div>`
 }
 
-function distribution(order, mode) {
+function distribution(order, mode, usageOnly) {
   const options = { cost:'费用占比', tokens:'Token 占比', count:'调用占比' }
+  if (usageOnly) delete options.cost
   const select = `<label class="um-select">${options[mode]} ${icon('down')}
     <select aria-label="占比指标" data-um="metric">${Object.entries(options).map(([key,title]) =>
       `<option value="${key}" ${key===mode ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`
@@ -254,12 +257,12 @@ function bindWheel(root,order) {
   }
 }
 
-function table(rows,{ history, calls, active, failure, unit, expanded, diagnostics, sort }) {
+function table(rows,{ history, calls, active, failure, unit, expanded, diagnostics, sort, usageOnly }) {
   const max = rows.reduce((n,r) => Math.max(n,tokens(r)),1)
   return `<table class="um-table${diagnostics ? ' um-diagnostics' : ''}">
     <thead><tr>
       ${history ? heading(sort,'turn','对局') : calls ? heading(sort,'turn',unit + ' / 模型') : heading(sort,'name','模型')}
-      ${heading(sort,'cost','费用')}${heading(sort,'tokens','总 Token','um-usage')}
+      ${usageOnly ? '' : heading(sort,'cost','费用')}${heading(sort,'tokens','总 Token','um-usage')}
       ${heading(sort,'input','输入','um-extra')}${heading(sort,'output','输出','um-extra')}
       ${heading(sort,'cached','缓存命中','um-cache')}
       ${calls ? heading(sort,'status','状态') : heading(sort,'count','调用') + heading(sort,'failed','失败')}
@@ -292,14 +295,14 @@ function table(rows,{ history, calls, active, failure, unit, expanded, diagnosti
           ${calls || history ? `aria-expanded="${details}"` : `aria-label="查看${escHtml(r.name)}的调用明细"`}>
           ${id}${icon(details ? 'down' : 'next')}
         </button></td>
-        <td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}${source ? '<small>' + source + '</small>' : ''}</td>
+        ${usageOnly ? '' : `<td class="um-price" title="${escHtml(title)}">${costLabel(r.cost,calls ? 6 : 4)}${source ? '<small>' + source + '</small>' : ''}</td>`}
         <td class="um-usage"><div><span class="um-meter"><i style="width:${tokens(r)/max*100}%;background:${escHtml(r.color)}"></i></span>${tokenLabel(r)}</div></td>
         <td class="um-extra">${input}</td>
         <td class="um-extra">${output}</td>
         <td class="um-cache">${r.cacheReported ? fmtNum(r.cached) : '—'}${r.cached ? ` <small>${hitRate(r)}</small>` : ''}</td>
         ${outcome}<td class="um-time">${history || calls ? fmtSec(r.seconds) : avg(r)}
           ${diagnostics && !calls ? `<small>最长 ${fmtSec(r.longest)}</small>` : ''}</td></tr>
-        ${details ? `<tr><td class="um-expanded" colspan="${calls ? 8 : 9}">
+        ${details ? `<tr><td class="um-expanded" colspan="${(calls ? 8 : 9) - Number(!!usageOnly)}">
           ${diagnostics ? `#${escHtml(r.seq)} · ${new Date(r.created*1000).toLocaleTimeString('zh-CN')} · 第 ${escHtml(r.attempt)} 次尝试 · 第 ${escHtml(r.send)} 次发送 · ` : ''}
           ${history ? '#' + r.turn + ' · ' + r.latest + ' ' + unit : (r.phase ? escHtml(r.phase) + ' · ' : '') + escHtml(r.model)}
           · 输入 ${input} · 输出 ${output} · 思考 ${fmtNum(r.reasoning)}
@@ -422,7 +425,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   root.hidden = true
   root.setAttribute('role','dialog')
   root.setAttribute('aria-modal','true')
-  root.setAttribute('aria-label','AI 用量与费用')
+  root.setAttribute('aria-labelledby','um-title')
   document.body.appendChild(root)
 
   const unit = game === 'mafia' ? '阶段' : '回合'
@@ -475,7 +478,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     root.innerHTML = `
       <div class="ar-modal-card">
         <div class="ar-modal-head">
-          <h3>${icon('chart')} AI 用量与费用</h3>
+          <h3 id="um-title">${icon('chart')} ${ctx.usageOnly ? 'AI 用量' : 'AI 用量与费用'}</h3>
           <div class="um-tabs" role="group" aria-label="统计范围">
             ${ctx.currentOnly
               ? '<strong>本局统计</strong>'
@@ -483,9 +486,9 @@ export function createUsageModal({game,seatColors = {}} = {}) {
                 scopeButton('all','全部历史 <span>' + matches.length + '</span>')}
             ${ctx.refresh && !all ? '<button data-um="refresh">刷新</button>' : ''}
           </div>
-          <button class="um-rates" data-um="rates" aria-expanded="${prices}">
+          ${ctx.usageOnly ? '' : `<button class="um-rates" data-um="rates" aria-expanded="${prices}">
             ${prices ? icon('back') + '返回概览' : icon('tag') + '模型单价'}
-          </button>
+          </button>`}
           <button class="ar-modal-close" data-um="close" aria-label="关闭">${icon('close')}</button>
         </div>
         <div class="ar-modal-body"></div>
@@ -515,7 +518,7 @@ export function createUsageModal({game,seatColors = {}} = {}) {
         refresh.textContent = '刷新失败，重试'
       }
     }
-    query('[data-um="rates"]').onclick = () => { prices = !prices; draw(true) }
+    query('[data-um="rates"]')?.addEventListener('click', () => { prices = !prices; draw(true) })
     root.querySelectorAll('[data-um-scope]').forEach(btn => btn.onclick = () => {
       scope = btn.dataset.umScope
       resetView()
@@ -532,9 +535,9 @@ export function createUsageModal({game,seatColors = {}} = {}) {
   }
 
   function drawOverview(content,all,tableKey,sort) {
-    const { match, matches, models, calls } = ctx
+    const { match, matches, models, calls, usageOnly } = ctx
     const diagnostics = !all && ctx.diagnostics
-    const data = all ? historyUsage(matches,costs) : currentUsage(calls)
+    const data = all ? historyUsage(matches,costs) : currentUsage(calls,usageOnly)
     const { total } = data
     const showCalls = !all && tab !== 'models'
     const identities = new Map()
@@ -608,8 +611,8 @@ export function createUsageModal({game,seatColors = {}} = {}) {
     if (total.failed || tab === 'errors') tabs.push(['errors',all ? '异常对局' : '异常',all ? data.models.filter(r => r.failed).length : total.failed])
     const warnings = [total.cost && costNote(total.cost),total.missing && fmtNum(total.missing) + ' 次用量不全'].filter(Boolean)
     content.innerHTML = `
-      ${headline(total)}
-      ${total.count ? `<div class="um-charts">${histogram(data,all ? '对局' : unit,filter)}${distribution(order,mode)}</div>` : ''}
+      ${headline(total,usageOnly)}
+      ${total.count ? `<div class="um-charts">${histogram(data,all ? '对局' : unit,filter,usageOnly)}${distribution(order,mode,usageOnly)}</div>` : ''}
       <div class="um-tools">
         <div class="um-tabs" role="group" aria-label="用量明细">
           ${tabs.map(([key,text,count]) => `<button data-um="tab-${key}" aria-pressed="${tab===key}">${text}${count != null ? ' <span>'+fmtNum(count)+'</span>' : ''}</button>`).join('')}
@@ -618,10 +621,10 @@ export function createUsageModal({game,seatColors = {}} = {}) {
           ${warnings.length ? `<em>${escHtml(warnings[0])}</em>` : '<span>统计详情</span>'}${icon('info')}
         </button>
       </div>
-      ${details ? breakdown(total) + (warnings.length ? `<div class="um-warning">${escHtml(warnings.join(' · '))}</div>` : '') : ''}
+      ${details ? breakdown(total,usageOnly) + (warnings.length ? `<div class="um-warning">${escHtml(warnings.join(' · '))}</div>` : '') : ''}
       ${filter ? `<button data-um="clear">${escHtml(filter.label)} · ${rows.length} ${all ? '局' : '次调用'} ${icon('close')}</button>` : ''}
       ${controls}
-      ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure,unit,expanded,diagnostics,sort })
+      ${rows.length ? table(visible,{ history:all,calls:showCalls,active:match?.id,failure:usageOnly ? '失败' : failure,unit,expanded,diagnostics,sort,usageOnly })
         : `<div class="um-empty">${tab === 'errors' ? '暂无异常' : '暂无调用记录'}</div>`}
       ${rows.length > limit ? `<button data-um="more">加载更多 · ${limit} / ${fmtNum(rows.length)} ${icon('down')}</button>` : ''}`
     if (controls) {

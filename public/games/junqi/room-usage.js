@@ -1,3 +1,7 @@
+import { BRAND_META } from '/logos.js'
+
+const actorLabel = key => key === 'openai' ? 'GPT' : BRAND_META[key]?.label || 'AI'
+
 // The room API returns the newest send first. The shared modal expects chronological calls.
 export async function roomUsageData(target, seats) {
   async function get(seq, signal) {
@@ -17,10 +21,11 @@ export async function roomUsageData(target, seats) {
       match: { id: target.replay, names },
       matches: [],
       currentOnly: true,
+      usageOnly: !details,
       models: {},
       calls: calls.reverse().map(c => ({
         seq: c.seq, seat: c.seat, turn: c.turn, phase: c.phase, seconds: c.seconds,
-        model: c.platform ? c.platform + '|' + c.model : c.model,
+        model: !details ? actorLabel(c.model) : c.platform ? c.platform + '|' + c.model : c.model,
         created: c.created, billing: c.billing, failed: c.error,
         input_tokens: c.input, output_tokens: c.output,
         cached_tokens: c.cached, reasoning_tokens: c.reasoning,

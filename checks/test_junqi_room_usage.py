@@ -47,7 +47,13 @@ class RoomUsage(unittest.TestCase):
         self.assertIn("战局", detail["request"]["messages"][0]["content"])
         self.assertNotIn("test-secret", json.dumps(detail))
         self.assertNotIn("opaque", json.dumps(detail))
-        self.assertFalse(fetch("player", {"id": "friend"})["details"])
+        public = fetch("player", {"id": "friend"})
+        self.assertFalse(public["details"])
+        self.assertNotIn("gpt-test", str(public))
+        self.assertNotIn("platform", str(public))
+        self.assertNotIn("billing", str(public))
+        self.assertEqual(public["calls"][0]["input"], 50)
+        self.assertEqual(public["calls"][1]["error"], "请求失败")
         with self.assertRaises(PermissionError):
             fetch("player", {"id": "friend"}, seq=ok["seq"])
         with self.assertRaises(PermissionError):
@@ -57,4 +63,5 @@ class RoomUsage(unittest.TestCase):
         with self.assertRaises(PermissionError):
             room_usage.read(self.api.db, "other", ok["seq"], True)
         list(game)
+        self.assertEqual(fetch("player", {"id": "friend"}, replay=self.room["replay_id"]), public)
         self.assertEqual(fetch(replay=self.room["replay_id"], seq=ok["seq"]), detail)

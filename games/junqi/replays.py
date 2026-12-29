@@ -5,7 +5,7 @@ import zlib
 from copy import deepcopy
 
 from aiarena.cast import expressions
-from aiarena.rooms.state import _hash
+from aiarena.rooms.state import _hash, _public_model
 from games.junqi import marks, room_usage, table
 from games.junqi.engine import public_state, replay_hq
 
@@ -15,7 +15,8 @@ USAGE_ACTION = "junqi_usage"
 
 
 def read_usage(db, audience, seq, owner, *, replay):
-    return room_usage.read(db, audience.get("matchTag"), seq, owner, replay=replay)
+    return room_usage.read(db, audience.get("matchTag"), seq, owner, replay=replay,
+                           actors=audience.get("actors" if replay else "models"))
 
 
 def legacy_attempts(db, cutoff):
@@ -170,6 +171,7 @@ def save(db, room, timestamp, seats):
     # No invite links, raw replies, credentials or membership IDs in a header.
     audience = {
         "matchTag": room.get("matchTag"),
+        "actors": {s: _public_model(p.get("avatar") or p["model"]) for s, p in seats.items() if not p["human"]},
         "id": room["id"],
         "creator": room.get("creator", "owner"),
         "members": {s: {"id": m["id"]} for s, m in room["members"].items()},

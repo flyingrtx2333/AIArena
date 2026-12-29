@@ -255,6 +255,7 @@ def decide_turn(
     correction=False,
     on_effort=None,
     native=False,
+    allow_assist=True,
 ):
     """Banter is settled separately. Only the caller may retry a failed request."""
     start = time.monotonic()
@@ -306,6 +307,9 @@ def decide_turn(
                 row.update(backoff=2, failed="模型通道暂不可用")
             else:
                 row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
+            if not allow_assist:
+                row["seconds"] = round(time.monotonic() - start, 3)
+                return {seat: row}
             src, dst = Position(view).best()
         else:
             # Optional annotations never veto an accepted move.

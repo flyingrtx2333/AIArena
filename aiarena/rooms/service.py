@@ -35,6 +35,7 @@ from aiarena.rooms.state import (
     _settle,
     _tasks,
     hooks,
+    public_records,
 )
 
 ARCHIVES = {key: REGISTRY[key].module("replays") for key in GAMES if REGISTRY[key].room_history}
@@ -164,6 +165,8 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 actor = model_names.stand_in(models[s])
             if actor:
                 seats[s]["avatar"] = actor
+                if not site_owner:
+                    seats[s]["model"] = actor
         seats[s]["position"] = getattr(game, "positions", {}).get(s, f"{len(seats)} 号")
         if m and m["id"] == _host(room):
             seats[s]["host"] = True
@@ -217,6 +220,11 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         else:
             state = game.view(room["state"], seat)
             state["log"] = [dict(row, text=display(row["text"])) for row in state["log"]]
+        if not site_owner:
+            # Older tables can have transport identifiers in embedded reports.
+            for field in ("players", "log"):
+                if field in state:
+                    state[field] = public_records(state[field])
         data["state"] = state
         state["result"] = display(state["result"])
         if not room["paused"]:
@@ -236,13 +244,14 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
     if data["owner"] and db is not None and (payer := pricing.payer(room)):
         if room["phase"] == "lobby":
             info = wallet.balance(db, payer)
-            offers = pricing.menu(room)
+            enabled = pricing.routes(room)
+            offers = pricing.menu(room, enabled)
             keys = [*models.values(), *(room["models"][s] for s in room.get("code_seats", {}))]
             quote = wallet.quote(db, room, keys, info, int(time.time()))
             data.update(
                 offers=offers, credit=dict(info, **quote),
-                models={s: pricing.public_key(k) for s, k in models.items()},
-                options={**data["options"], **{k: k for k in offers}},
+                models={s: enabled.get(k, "需重选") if k and k != "local" else k for s, k in models.items()},
+                options={**data["options"], **{k: model_names.family(k) for k in offers}},
             )
         elif room.get("charge") and room["phase"] == "playing":
             data.update(wallet.hold_view(db, payer, room["id"], room["charge"], room.get("creditFailure")))
@@ -500,6 +509,8 @@ class Rooms:
     def _bot(self, room, task, models, **options):
         model = models[task[0]]
         adapter = hooks(room)
+        if room.get("charge") and model != room["models"][task[0]]:
+            raise _RoomPause("本局已锁定阵容，请恢复原模型后继续")
         if model not in _models(room):
             if hasattr(adapter, "disabled"):
                 return adapter.disabled(room, task)
@@ -632,8 +643,17 @@ class Rooms:
 
         with self.lock:
             if mid is None:
-                return archive.listing(self.db, participant)
-            return archive.frame(self.db, participant, mid, turn, review=review, owner=actor == "owner")
+                items = archive.listing(self.db, participant)
+                if actor != "owner":
+                    # Headers may have been written from the site owner's seat,
+                    # including before public actor IDs were introduced.
+                    items = public_records(items)
+                    for item in items:
+                        item["config"]["models"] = {s: "真人" if p["human"] else p["model"]
+                                                   for s, p in item["roomSeats"].items()}
+                return items
+            frame = archive.frame(self.db, participant, mid, turn, review=review, owner=actor == "owner")
+            return frame if actor == "owner" else public_records(frame)
 
     def _usage(self, game, request, actor, body):
         # Live and archived receipts require the same participant check.
@@ -1130,7 +1150,7 @@ class Rooms:
             if not all(_desk(room).values()):
                 raise ValueError("请为每个 AI 席位选择大模型，或邀请真人入座")
             if not set(_desk(room).values()) <= _models(room).keys():
-                raise ValueError("有模型已停用，请重新选择")
+                raise ValueError("有模型已停用或首选已变化，请重新选择")
             if pricing.payer(room) and any("|" in k for k in _desk(room).values()):
                 points = body.get("points")
                 if type(points) is not int or points <= 0:

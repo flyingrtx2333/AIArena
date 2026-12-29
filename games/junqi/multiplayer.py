@@ -29,6 +29,8 @@ def bot(service, room, task, models, **options):
     deploying = kind == "deploy"
     with room_usage.scope(service, room, seat, "布阵" if deploying else "行军",
                           0 if deploying else room["state"]["turn"] + 1):
+        if room.get("charge") and not deploying:
+            options["allow_assist"] = False
         return junqi.bot(room["state"], task, models, **options)
 
 
@@ -82,6 +84,8 @@ def _decide_turn(service, room, task, models):
     reason = junqi.pause_reason(room["state"], task[0], row["failure_kind"])
     if reason:
         raise _RoomPause(reason)
+    if room.get("charge"):
+        raise _RoomPause(junqi.positions[task[0]] + "未能完成决策，已暂停。恢复后由原模型重试")
 
     def mark_assisted(latest):
         # This seat already selected a legal move using its own masked board.

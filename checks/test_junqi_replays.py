@@ -136,6 +136,14 @@ class JunqiReplays(unittest.TestCase):
         self.assertNotIn("thought", self.history("owner", mid, 3))
         for actor in ("friend", "other"):
             self.assertNotIn("thought", self.history(actor, mid, 2))
+            public = self.history(actor)[0]
+            self.assertEqual(public["config"]["models"]["B"], "openai")
+            self.assertEqual(public["roomSeats"]["B"]["model"], "openai")
+            self.assertNotIn("gpt-6-luna", str(public))
+            calls = self.api.request(self.req, "player", dict(query, replay=mid), {"id": actor})[0]
+            self.assertNotIn("gpt-6-luna", str(calls))
+            self.assertEqual(calls["calls"][0]["model"], "openai")
+        self.assertIn("gpt-6-luna", str(self.history()))
         with self.assertRaises(KeyError):
             self.history("outsider", mid, 2)
         saved = self.api.request(self.req, "owner", dict(query, seq=seq, replay=mid))[0]
@@ -258,6 +266,25 @@ class JunqiReplays(unittest.TestCase):
             )
         with self.assertRaises(KeyError):
             self.history("stranger", rec["id"], 37)
+
+    def test_legacy_report_is_private_on_board_history_and_frames(self):
+        play = self.play(2)
+        state = next(play)
+        state["players"]["B"]["report"] = dict(
+            model="models/gemini-3.5-flash-lite", platform="private-channel",
+            billing={"usd": 0.75}, text="已布阵",
+        )
+        self.api._save(self.room)
+        live = rooms._view(self.room, "C")
+        self.assertIn("gemini-3.5", str(rooms._view(self.room, "A")))
+        list(play)
+        mid = self.room["replay_id"]
+        for payload in (live, self.history("friend"), self.history("friend", mid, 0)):
+            self.assertIn("gemini", str(payload))
+            self.assertNotIn("gemini-3.5", str(payload))
+            self.assertNotIn("private-channel", str(payload))
+            self.assertNotIn("billing", str(payload))
+        self.assertIn("private-channel", str(self.history("owner", mid, 0)))
 
     def test_live_marks_are_private_and_sealed_per_turn(self):
         from checks.test_junqi_strategy import scenario

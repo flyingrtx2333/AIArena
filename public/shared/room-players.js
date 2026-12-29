@@ -21,7 +21,7 @@ export function roomPlayers(seats) {
       free.delete(art)
       const local = p.model === 'local'
       const masked = !p.human && p.model && !local && (p.model === 'ai' || Object.hasOwn(characters, p.model))
-      const detail = p.human ? '' : !p.model ? '待选模型' : local ? '本地模拟' : masked ? (p.model === 'mimo' ? '小米 MiMo' : BRAND_META[p.model]?.label || 'AI 选手') : routeKey(p.model)
+      const detail = p.human ? '' : !p.model ? '待选模型' : local ? '本地模拟' : masked ? (p.model === 'openai' ? 'GPT' : p.model === 'mimo' ? '小米 MiMo' : BRAND_META[p.model]?.label || 'AI 选手') : routeKey(p.model)
       return [seat, { ...p, art, brand: local ? art : preset || brands[i], detail }]
     }),
   )

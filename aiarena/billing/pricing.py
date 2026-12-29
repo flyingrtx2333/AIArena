@@ -1,4 +1,4 @@
-"""Public offers are deliberately separate from the owner's provider catalog."""
+"""The owner's primary routes determine availability. Pricing determines the tier and cost."""
 from dataclasses import dataclass
 from math import isfinite
 
@@ -25,8 +25,8 @@ def usd(*rates):
     return tuple(v * USD_CNY for v in rates)
 
 
-# Exact routes only. Adding a provider, a stand-in or an expensive variant to
-# the site catalog must never silently make it available to player accounts.
+# Known per-route tiers and cost estimates. Other primaries use the basic
+# seat price. Never infer their provider cost from a different route.
 OFFERS = {
     "tencent|hy4-flash": Offer("HY4 Flash", False, (.5, .02, 2)),
     "tencent|glm-5.3-flash": Offer("GLM-5.3 Flash", False, (.8, .23, 2.8)),
@@ -51,37 +51,56 @@ def payer(room):
     return host[7:] if host.startswith("player:") and host != "player:owner" else None
 
 
+def _pro(key):
+    return key in OFFERS and OFFERS[key].pro
+
+
+def _native_actor(key):
+    if "|" in key and not model_names.stand_in(key):
+        return model_names.character(key)
+    return ""
+
+
+def _primaries():
+    # Same enabled order and native portraits as owner-cast.js.
+    first = {}
+    for key in MODELS.copy():
+        if actor := _native_actor(key):
+            first.setdefault(actor, key)
+    return {key: actor for actor, key in first.items()}
+
+
 def routes(room):
     if not payer(room):
         return {}
-    if room["phase"] != "lobby" and not room.get("charge"):
+    if room["phase"] == "lobby":
+        return _primaries()
+    if not room.get("charge"):
         return {}
-    return {key: offer.name for key, offer in OFFERS.items() if key in MODELS}
+    # The persisted seat assignments are the signed-off lineup. A priority
+    # change affects future games only. A disabled seat cannot be substituted.
+    enabled = MODELS.copy()
+    return {key: actor for key in room.get("models", {}).values()
+            if key in enabled and (actor := _native_actor(key))}
 
 
-def public_key(key):
-    if not key or key == "local":
-        return key
-    # Never publish private provider IDs. The public product name is also the
-    # selector key. Duplicate routes resolve to the first enabled route.
-    return OFFERS[key].name if key in OFFERS else "已停用"
-
-
-def menu(room):
+def menu(room, enabled=None):
+    if enabled is None:
+        enabled = routes(room)
+    unit = SEAT[room["game"]]
     items = {}
-    for key, label in routes(room).items():
-        pro = OFFERS[key].pro
-        items.setdefault(label, dict(pro=pro, points=SEAT[room["game"]] * (PRO_FACTOR if pro else 1),
-                                     brand=model_names.character(key)))
+    for key, actor in enabled.items():
+        pro = _pro(key)
+        items[actor] = dict(pro=pro, points=unit * (PRO_FACTOR if pro else 1), brand=actor)
     return items
 
 
-def selected(room, label, pro):
-    if label == "local":
-        return label
+def selected(room, actor, pro):
+    if actor == "local":
+        return actor
     for key, name in routes(room).items():
-        if label == name:
-            if OFFERS[key].pro and not pro:
+        if actor == name:
+            if _pro(key) and not pro:
                 raise ValueError("该模型需要 Pro 试用资格")
             return key
     raise ValueError("请选择可用的模型")
@@ -89,15 +108,17 @@ def selected(room, label, pro):
 
 def quote(room, keys, wallet):
     keys = [k for k in keys if k and k != "local"]
-    enabled = routes(room)
+    # reserve() runs after phase changes to playing. Recheck the actual
+    # primary at debit time rather than accepting an already stale seat.
+    enabled = _primaries() if payer(room) else {}
     unit = SEAT[room["game"]]
-    premium = sum(1 for k in keys if k in OFFERS and OFFERS[k].pro)
+    premium = sum(_pro(k) for k in keys)
     basic = (len(keys) - premium) * unit
     total = basic + premium * unit * PRO_FACTOR
     gift = min(basic, wallet["gift"])
     error = ""
     if any(k not in enabled for k in keys):
-        error = "模型已停用，请更换"
+        error = "模型已停用或首选已变化，请重新选择"
     elif premium and not wallet["pro"]:
         error = "高级模型需要 Pro 试用资格"
     elif total - gift > wallet["trial"]:

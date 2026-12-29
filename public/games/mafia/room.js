@@ -473,6 +473,7 @@ export function joinCouncil({ show, traces, ...options }) {
         me: next.me,
         lobby,
         owner: next.owner,
+        canReplace: !!next.models,
         replayId: next.replay_id,
         choose: table.choose,
         duration: councilSeconds(speech, 1, reduced.matches),

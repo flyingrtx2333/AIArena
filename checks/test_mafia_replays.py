@@ -148,6 +148,7 @@ class CouncilReplays(unittest.TestCase):
         self.assertFalse(any(r["secret"] and r["seat"] == human_wolf for r in view["log"]))
         self.assertTrue(any(e["type"] == "wolf_chat" and e["seat"] == ai for e in full["events"]))
         self.assertEqual([r["seconds"] for r in view["review_activity"]], [1.25])
+        self.assertNotIn("test-model", str(full))
         self.assertEqual(fetch(actor,3,False)["state"]["notebooks"], {})
         notes = fetch(actor,3,True)["state"]["notebooks"][ai]
         self.assertEqual([r["note"] for r in notes], ["核对票型", "终" * 120])

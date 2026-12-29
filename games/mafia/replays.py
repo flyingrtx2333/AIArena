@@ -195,7 +195,9 @@ def frame(db, participant, mid, turn, *, review=False, owner=False):
                 view["notebooks"][seat] = notes
         view["review"] = True
         view["review_activity"] = [
-            entry for entry in data.get("activity", [])
+            entry if owner else {k: entry[k] for k in ("seat", "phase", "day", "turn", "seconds",
+                                                       "input", "output", "cached", "reasoning") if k in entry}
+            for entry in data.get("activity", [])
             if entry["turn"] <= turn and entry["seat"] not in humans
         ]
         # Restore action events from the immutable journal. These are actual

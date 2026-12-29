@@ -149,9 +149,11 @@ export function createRoomTable({
     else if (!old || old.invited) window.history.replaceState(null, '', path(id))
     people = roomPlayers(next.seats)
     if (next.offers) for (const [s, model] of Object.entries(next.models)) {
-      if (next.offers[model]) people[s].detail = model + ' · ' + next.offers[model].points + (english?' credits':' 分')
+      const offer = next.offers[model]
+      if (offer) people[s].detail = (offer.pro ? 'Pro · ' : '') + offer.points + (english?' credits':' 分')
+      else if (model && !Object.hasOwn(next.options, model)) people[s].detail = english ? 'Choose again' : '请重新选择'
     }
-    if (old?.ticket !== next.ticket) picker.close()
+    if (old?.ticket !== next.ticket || JSON.stringify(old?.offers) !== JSON.stringify(next.offers)) picker.close()
     panel.hidden = !!next.state
     if (!panel.hidden) {
       const scroll = panel.querySelector('.chairs')?.scrollTop || 0

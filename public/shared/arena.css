@@ -2121,6 +2121,7 @@ select.ar-input {
   display: grid;
   grid-template-columns: 1.16fr 1.12fr .98fr 1fr .94fr;
 }
+.um-metrics.um-usage-only { grid-template-columns: 1.25fr 1fr 1fr 1fr; }
 .um-metrics > div + div { border-left: 1px solid var(--um-rule); padding-left: clamp(14px,3.3vw,46px); }
 .um-metrics dt,.um-meta dt { color: var(--um-quiet); }
 .um-metrics dd {
@@ -2427,7 +2428,7 @@ select.ar-input {
   .um-metrics dt { font-size: 12px; }
   .um-metrics dd { font-size: clamp(16px,4.5vw,22px); }
   .um-metrics > div + div { border: 0; padding: 0; }
-  .um-metrics > div:nth-child(4) { display: none; }
+  .um-metrics:not(.um-usage-only) > div:nth-child(4) { display: none; }
   .um-metrics > div:last-child { text-align: right; }
   .um-charts { display: block; padding: 12px 0 14px; }
   .um-heading { margin-bottom: 7px; gap: 12px; }

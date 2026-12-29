@@ -6,7 +6,7 @@ import zlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from aiarena.models import connections, router_pricing, usage_audit
+from aiarena.models import connections, model_names, router_pricing, usage_audit
 from games.junqi import protocol
 
 _target = ContextVar("junqi_usage", default=None)
@@ -91,12 +91,24 @@ def chat(platform, token, model, *args, **kwargs):
         connections.request_observer.reset(binding)
 
 
-def read(db, tag, seq, owner, *, replay=False):
+def read(db, tag, seq, owner, *, replay=False, actors=None):
     if not tag:
         return {"calls": [], "details": False}
     if seq is None:
         rows = db.execute("SELECT seq,started,meta FROM junqi_usage WHERE tag=? ORDER BY started DESC,seq DESC", (tag,))
-        return {"calls": [dict(json.loads(meta), seq=i, created=t) for i, t, meta in rows], "details": owner}
+        calls = []
+        for i, t, meta in rows:
+            row = json.loads(meta)
+            if not owner:
+                # Legacy receipts may include a provider error, billing quote and upstream IDs.
+                actor = model_names.character((actors or {}).get(row["seat"]))
+                row = {k: row[k] for k in ("seat", "phase", "turn", "seconds", "input", "output",
+                                          "cached", "reasoning") if k in row} | {
+                    "model": actor or model_names.character(row.get("model")) or "ai",
+                    "error": "请求失败" if row.get("error") else None,
+                }
+            calls.append(dict(row, seq=i, created=t))
+        return {"calls": calls, "details": owner}
     if not owner or type(seq) is not int or not 0 < seq < 2**63:
         raise PermissionError
     row = db.execute("SELECT detail,meta FROM junqi_usage WHERE tag=? AND seq=?", (tag, seq)).fetchone()

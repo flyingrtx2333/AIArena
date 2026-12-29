@@ -402,6 +402,8 @@ def _council_batch(service, room, jobs, models):
         if not latest or latest["ticket"] != room["ticket"] or latest["paused"]:
             return
         if recovery.status(latest["state"], bots, _desk(latest)):
+            if latest.get("charge"):
+                raise _RoomPause("模型未能完成行动，已保留其他选择。恢复后由原模型重试")
             raise _RoomPause("模型未能完成行动，已保留其他选择。请恢复或更换模型。")
         _settle(latest)
         service._save(latest)

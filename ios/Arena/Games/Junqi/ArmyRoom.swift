@@ -577,7 +577,8 @@ struct ArmyRoom: View {
               if p["host"].flag { return tr("房主", "Host") }
               return p["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready")
             }
-            if room["offers"][room["models"][key].text].exists { return room["models"][key].text }
+            let offer = room["offers"][room["models"][key].text]
+            if offer.exists { return (offer["pro"].flag ? "Pro · " : "") + ArenaCredits.amount(offer["points"].int) }
             return p["detail"].text.isEmpty ? "AI" : p["detail"].text
           }()
 

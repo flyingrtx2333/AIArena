@@ -40,6 +40,25 @@ def _public_model(key):
     return model_names.character(key) or "ai"
 
 
+def public_records(value):
+    """Project stored reports without modifying the live engine or the owner's archive."""
+    if isinstance(value, list):
+        return [public_records(row) for row in value]
+    if not isinstance(value, dict):
+        return value
+    result = {}
+    for key, item in value.items():
+        if key in ("provider", "platform", "billing"):
+            continue
+        if key == "model":
+            result[key] = _public_model(value.get("avatar") or item)
+        elif key == "models" and isinstance(item, dict):
+            result[key] = {s: m if m == "真人" else _public_model(m) for s, m in item.items()}
+        else:
+            result[key] = public_records(item)
+    return result
+
+
 def _public_options(options):
     return {k: v for k, v in options.items() if k == "local" or "|" not in k}
 

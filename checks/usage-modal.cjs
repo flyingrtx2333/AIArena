@@ -13,12 +13,45 @@ async function localPage(t, origin = 'http://localhost/') {
   await page.route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.pathname === '/') return route.fulfill({contentType:'text/html',body:'<body></body>'})
-    if (!/^\/(shared\/[\w-]+\.(js|json|css)|logos\.js)$/.test(url.pathname)) return route.abort()
+    if (!/^\/(shared\/[\w-]+\.(js|json|css)|games\/junqi\/room-usage\.js|logos\.js)$/.test(url.pathname)) return route.abort()
     return route.fulfill({path:path.join(__dirname,'../public',url.pathname)})
   })
   await page.goto(origin)
   return {page,errors}
 }
+
+test('private room usage keeps tokens and latency, only owners get concrete models and rates', async t => {
+  const {page,errors} = await localPage(t)
+  await page.setViewportSize({width:390,height:844})
+  await page.addStyleTag({url:'/shared/arena.css'})
+  let owner = false
+  await page.route('**/api/rooms', route => route.fulfill({json:{
+    details:owner,
+    calls:[{seat:'B',seq:1,turn:1,phase:'行军',seconds:1.35,input:501,output:26,cached:150,
+      ...(owner ? {platform:'gemini',model:'models/gemini-3.5-flash-lite'} : {model:'gemini'})}],
+  }}))
+  await page.evaluate(async () => {
+    const {createUsageModal} = await import('/shared/usage-modal.js')
+    const {roomUsageData} = await import('/games/junqi/room-usage.js')
+    const modal = createUsageModal({game:'junqi'})
+    window.showUsage = async () => modal.open(await roomUsageData({match:'test'},{B:{name:'Gemini'}}))
+    await window.showUsage()
+  })
+  const modal = page.locator('#shared-usage-modal')
+  assert.equal(await modal.locator('.um-metrics > div:visible').count(),4)
+  for (const key of ['details','tab-calls','row-0']) {
+    await modal.locator('[data-um="'+key+'"]').click()
+    assert.doesNotMatch(await modal.innerHTML(),/Google AI Studio|gemini-3|模型单价|费用|平台实扣|可计价|um-provider/)
+  }
+  assert.match(await modal.locator('.um-expanded').innerText(),/Gemini.*501.*26.*1.35s/)
+  await modal.locator('[data-um=close]').click()
+  owner = true
+  await page.evaluate(() => window.showUsage())
+  assert.match(await modal.innerHTML(),/Google AI Studio/)
+  assert.match(await modal.innerHTML(),/gemini-3.5-flash-lite/)
+  assert.equal(await modal.locator('[data-um=rates]').count(),1)
+  assert.deepEqual(errors,[])
+})
 
 test('usage colors, missing values, price navigation and historical failures', async t => {
   const {page,errors} = await localPage(t)

@@ -50,7 +50,99 @@ class Credits(unittest.TestCase):
         return self.send("create", game=game, size=4 if game=="junqi" else 6)
 
     def choose(self, room, **kwargs):
-        return self.send("model", room, **dict({"seat":"B", "model":"HY4 Flash", "all":True}, **kwargs))
+        return self.send("model", room, **dict({"seat":"B", "model":"hunyuan", "all":True}, **kwargs))
+
+    def test_primary_precedes_price_pro_and_priority_changes(self):
+        self.claim_legacy_gift()
+        cheap = "tencent|glm-5.3-flash"
+        router = "openrouter|z-ai/glm-5.3-flash"
+        def catalog(*keys):
+            service.MODELS.clear()
+            service.MODELS.update(dict.fromkeys(keys, "provider / private model"))
+
+        catalog("zhipu@" + BASIC, "other|glm-unpriced", cheap, PRO)
+        lobby = self.lobby("junqi")
+        self.assertEqual(lobby["offers"], {"zhipu": dict(brand="zhipu", pro=False, points=50)})
+        lobby = self.choose(lobby, model="zhipu")
+        self.assertEqual(self.rooms._load(lobby["id"])["models"]["B"], "other|glm-unpriced")
+        self.assertNotIn("glm-unpriced", str(lobby))
+        catalog(PRO, cheap, router)
+        menu = self.send("read", lobby)
+        self.assertEqual(menu["offers"], {"zhipu": dict(brand="zhipu", pro=True, points=750)})
+        with self.assertRaisesRegex(ValueError, "Pro"):
+            self.choose(menu, model="zhipu")
+        catalog(router, cheap, PRO)
+        lobby = self.choose(menu, model="zhipu")
+        self.assertEqual(lobby["credit"]["points"], 150)
+        self.assertEqual(set(lobby["models"].values()), {"zhipu"})
+        self.assertEqual(self.rooms._load(lobby["id"])["models"]["B"], router)
+        for private in ("openrouter", "tencent", "glm-5", "GLM-5", "private model"):
+            self.assertNotIn(private, str(lobby))
+        catalog(cheap, router, PRO)
+        changed = self.send("read", lobby, seen=lobby["stamp"])
+        self.assertIn("重新选择", changed["credit"]["error"])
+        self.assertNotIn(changed["models"]["B"], changed["options"])
+        with self.assertRaisesRegex(ValueError, "重新选择"):
+            self.send("start", lobby, points=150)
+        self.assertEqual(self.account()["frozen"], 0)
+        game = self.send("start", self.choose(changed, model="zhipu"), points=150)
+        catalog(PRO, router, cheap)
+        self.rooms.close()
+        self.open()
+        locked = self.rooms._load(game["id"])
+        self.assertEqual(set(service._models(locked)), {"local", cheap})
+        self.assertEqual(self.account()["frozen"], 150)
+        self.assertEqual(json.loads(self.db.execute("SELECT models FROM credit_lineups").fetchone()[0]), [cheap]*3)
+        with self.assertRaises(service._RoomPause):
+            self.rooms._bot(locked, ("B", "deploy", {}), {"B": router})
+        catalog(PRO, router)
+        with self.assertRaises(service._RoomPause):
+            self.rooms._bot(locked, ("B", "deploy", {}), {"B": cheap})
+
+    def test_unpriced_primary_stays_playable_and_cost_is_unknown(self):
+        self.claim_legacy_gift()
+        primary = "flyingrtx|workbuddy_4080:glm-5.3-flash"
+        with patch.dict(service.MODELS, {primary: "private", PRO: "second"}, clear=True):
+            mafia = self.choose(self.lobby(), model="zhipu")
+            self.assertEqual(mafia["credit"]["points"], 100)
+            self.send("close", mafia)
+            lobby = self.choose(self.lobby("junqi"), model="zhipu")
+            game = self.send("start", lobby, points=150)
+            self.assertEqual(self.account()["frozen"], 150)
+            # Reorder before the first send. All three deployments must use
+            # the original unpriced route rather than the new Pro primary.
+            service.MODELS[primary] = service.MODELS.pop(primary)
+            usage = {"prompt_tokens": 42, "completion_tokens": 9}
+            with (
+                patch.object(connections, "settings", return_value={"mode":"off", "budget":256}),
+                patch.object(connections, "token_for", return_value="fixture"),
+                patch.object(connections, "chat", return_value=("2", usage)) as chat,
+            ):
+                self.rooms._run(game["id"])
+            self.assertEqual([call.args[0] + "|" + call.args[2] for call in chat.call_args_list], [primary]*3)
+            current = self.send("read", game)
+            self.assertFalse(current["paused"])
+            self.assertNotIn("workbuddy", str(current))
+            self.send("act", game, ticket=current["prompt"]["ticket"], choice="deploy", text="3")
+            self.send("junqi_surrender", game, match=game["match"])
+            summary = wallet.summary(self.db)
+            self.assertEqual(summary["charged"], 150)
+            self.assertEqual(summary["costs"][0]["missing"], 3)
+            self.assertEqual(self.account()["balance"], 150)
+
+    def test_paid_junqi_never_substitutes_local_move(self):
+        from games.junqi import ai, engine, multiplayer
+
+        self.claim_legacy_gift()
+        game = self.send("start", self.choose(self.lobby("junqi")), points=150)
+        room = self.rooms._load(game["id"])
+        room["state"] = dict(engine.create(1), phase="play", active="B")
+        with (patch.object(ai, "_submit", side_effect=ValueError("timeout")) as send,
+              patch.object(ai.Position, "best", side_effect=AssertionError("local substitute")),
+              self.assertRaises(service._RoomPause)):
+            multiplayer.decide_turn(self.rooms, room, ("B","move",{}), service._desk(room))
+        self.assertTrue(send.called)
+        self.assertEqual(room["state"]["turn"], 0)
 
     def claim_legacy_gift(self):
         # Previously issued balances can still fund a 150-point Junqi table.
@@ -98,7 +190,7 @@ class Credits(unittest.TestCase):
         self.assertNotIn("tencent|", str(r))
         self.assertNotIn("mock|", str(r))
         self.assertFalse(r["canManageModels"])
-        for model in ("GLM-5.4", PRO, BASIC, "mock|unsafe", "local"):
+        for model in ("zhipu", "GLM-5.4", "HY4 Flash", PRO, BASIC, "mock|unsafe", "local"):
             with self.assertRaises(ValueError):
                 self.choose(r, model=model)
         chosen = self.choose(r)
@@ -173,7 +265,7 @@ class Credits(unittest.TestCase):
         self.account("grant")
         with self.assertRaises(ValueError):
             self.account("grant")
-        r = self.choose(r, model="GLM-5.4", **{"all":False})
+        r = self.choose(r, model="zhipu", **{"all":False})
         self.assertEqual(r["credit"]["points"], 380)
         self.account("revoke")
         with self.assertRaisesRegex(ValueError, "Pro"):
@@ -266,7 +358,7 @@ class Credits(unittest.TestCase):
         self.account("claim")
         self.account("grant")
         lobby = self.choose(self.lobby("junqi"))
-        lobby = self.choose(lobby, model="GLM-5.4", **{"all": False})
+        lobby = self.choose(lobby, model="zhipu", **{"all": False})
         game = self.send("start", lobby, points=850)
         self.assertEqual(self.account()["gift"], 0)
         self.assertEqual(self.account()["trial"], 2250)
@@ -358,7 +450,7 @@ class Credits(unittest.TestCase):
         self.account("grant")
         active = self.send("start", self.choose(self.lobby()), points=100)
         room = self.rooms._load(active["id"])
-        lobby = self.choose(self.lobby("junqi"), model="GLM-5.4")
+        lobby = self.choose(self.lobby("junqi"), model="zhipu")
         ready = self.send("read", lobby)
         self.assertFalse(ready["credit"]["error"])
         self.assertNotIn("budget", ready["credit"])
