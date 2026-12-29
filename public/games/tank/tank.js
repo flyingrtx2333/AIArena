@@ -92,7 +92,6 @@ let localSpeed = 1
 let openThoughtSeat = null
 
 const providerModal = createProvidersModal({
-  gameLimit: 256,
   onUpdate: (models, profiles) => {
     statusData.models = models
     statusData.profiles = profiles

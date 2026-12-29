@@ -14,7 +14,6 @@ from games.tetris import banter, tactics
 from games.tetris.engine import SHAPES, board_metrics, garbage_effect, legal_placements
 
 FAST_LIMIT = 128
-AUTO_REASONING_LIMIT = 256
 
 
 def _parse_reply(text, count, prompt="", *, face=None):
@@ -337,15 +336,10 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
     opts = connections.game_settings(platform, model, ceiling=None, game="tetris")
     arcade_pref = dict(opts)
     limit = opts["budget"]
-    if opts["mode"] != "on":
-        # Preserve the selected effort and allow room for the visible command.
-        info = previous.get(seat, {})
-        needs_room = opts["mode"] == "auto" and info.get("needs_reasoning_room")
-        level = connections.reasoning_level(platform, model, opts)
-        cap = AUTO_REASONING_LIMIT if level not in ("off", "auto") or needs_room else FAST_LIMIT
+    if opts["mode"] == "off":
         if not opts.get("game_budget"):
-            limit = min(limit, max(cap, info.get("retry_limit", 0)))
-        if level == "off" and connections.is_lan(platform) and connections.profiles.get(platform, {}).get("gbnf"):
+            limit = min(limit, max(FAST_LIMIT, previous.get(seat, {}).get("retry_limit", 0)))
+        if connections.is_lan(platform) and connections.profiles.get(platform, {}).get("gbnf"):
             rule = f'root ::= [0-{len(candidates) - 1}] "|" [一-龥]{{2,8}}'
             if prediction:
                 # The model chooses its own prediction. Keep it distinct

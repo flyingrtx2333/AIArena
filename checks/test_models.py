@@ -97,7 +97,7 @@ class Providers(unittest.TestCase):
         self.assertFalse(bad)
 
     def test_modes(self):
-        for mode in ("auto", "on", "off"):
+        for mode in ("on", "off"):
             opts = provider.connections.options({"mode": mode, "effort": "high"})
             for style in ("fast", "balanced", "deep", "custom", "quality", "eco"):
                 for phase in ("talk", "action", "retry", "confirm"):
@@ -108,7 +108,7 @@ class Providers(unittest.TestCase):
 
     def test_game_caps_and_provider_settings_are_independent(self):
         api = provider.connections
-        for mode in ("auto", "off", "on"):
+        for mode in ("off", "on"):
             saved = api.options({"mode": mode, "effort": "high", "budget": 2048})
             with self.subTest(mode=mode), patch.object(api, "settings", return_value=saved):
                 self.assertEqual(
@@ -117,55 +117,50 @@ class Providers(unittest.TestCase):
                 )
                 self.assertEqual(saved, {"budget": 2048, "mode": mode, "effort": "high"})
 
-    def test_router_capabilities_and_display_match_request(self):
+    def test_router_catalog_never_changes_the_requested_setting(self):
         api = provider.connections
         catalog = {"data": [
-            {"id": "mock/required", "reasoning": {"mandatory": True, "supported_efforts": ["high", "low"]}},
+            {"id": "mock/required", "reasoning": {"mandatory": True, "supported_efforts": ["high"]}},
             {"id": "mock/binary", "reasoning": {"mandatory": False}},
-            {"id": "mock/flexible", "reasoning": {"mandatory": False, "supported_efforts": None}},
         ]}
-        modes = [
-            ("mock/required", "off", "high", "low"),
-            ("mock/required:free", "auto", "medium", "low"),
-            ("mock/binary", "auto", "low", "on"),
-            ("mock/flexible", "auto", "medium", "medium"),
-            ("z-ai/glm-5.3-flash", "auto", "low", "low"),
-            ("z-ai/glm-5.4", "off", "high", "low"),
-            ("tencent/hy4.1-flash", "auto", "low", "high"),
-            ("tencent/hy4.1-flash", "off", "low", "off"),
-            ("deepseek/deepseek-v4.1-flash-1214", "on", "max", "max"),
-            ("unknown/plain", "auto", "low", "auto"),
-        ]
         reply = {"choices": [{"message": {"content": "ok"}}]}
-        with patch.dict(api._router_models, clear=True), patch.dict(api.profiles, clear=True):
+        with patch.dict(api.profiles, clear=True):
             with patch.object(api, "call", return_value=catalog), patch.object(api.router_pricing, "sync"):
                 api.catalog("openrouter", "mock-token-123")
-            for model, mode, effort, level in modes:
-                saved = api.options({"mode": mode, "effort": effort})
-                api.profiles["openrouter"] = {"models": [model], "options": {model: saved}, "token": "mock"}
-                with self.subTest(model=model, mode=mode), patch.object(api, "call", return_value=reply) as send:
-                    api.chat("openrouter", "", model, "hi", 256)
-                    payload = send.call_args.args[2]
-                    self.assertEqual(api.public()["openrouter"]["reasoning"][model], level)
-                    expected = {"effort": "none" if level == "off" else level}
-                    if level == "on":
-                        expected = {"enabled": True}
-                    self.assertEqual(payload.get("reasoning"), None if level == "auto" else expected)
-                    self.assertEqual(payload["max_tokens"], 256)
-                    self.assertEqual(saved["mode"], mode)
-                    self.assertEqual(saved["effort"], effort)
+            for model in ("mock/required", "mock/binary", "unknown/plain", "tencent/hy4.1-flash"):
+                for mode, effort in (("off", "high"), ("on", "low"), ("on", "medium"), ("on", "max")):
+                    saved = api.options({"mode": mode, "effort": effort})
+                    api.profiles["openrouter"] = {"models": [model], "options": {model: saved}, "token": "mock"}
+                    with self.subTest(model=model, mode=mode), patch.object(api, "call", return_value=reply) as send:
+                        api.chat("openrouter", "", model, "hi", 256)
+                        body = send.call_args.args[2]
+                        self.assertEqual(api.public()["openrouter"]["reasoning"][model], "off" if mode == "off" else effort)
+                        self.assertEqual(body["reasoning"], {"effort": "none" if mode == "off" else effort})
+                        self.assertEqual(body["max_tokens"], 256)
+
+    def test_incompatible_reasoning_does_not_silently_change_settings_or_tools(self):
+        api = provider.connections
+        for vendor in ("openrouter", "flyingrtx", "gemini", "openai", "tencent"):
+            for mode in ("on", "off"):
+                error = api.PlatformError("http", "unsupported reasoning_effort", 400)
+                with self.subTest(vendor=vendor, mode=mode), patch.object(api, "call", side_effect=error) as send:
+                    with self.assertRaises(api.PlatformError):
+                        api.chat(vendor, "", "new/unknown", "hi", 512, {"mode": mode, "effort": "medium"},
+                                 tools=[{"type": "function"}], tool_choice="required")
+                    send.assert_called_once()
+                    self.assertEqual(api.failure_kind(error), "reasoning")
 
     def test_schema_retry_does_not_drop_effort(self):
         api = provider.connections
         reply = {"choices": [{"message": {"content": "ok"}}]}
-        for mode in ("auto", "on"):
+        for mode in ("off", "on"):
             error = api.PlatformError("http", "schema unsupported", 400)
             with self.subTest(mode=mode), patch.object(api, "call", side_effect=[error, reply]) as send:
                 api.chat("openai", "", "gpt-6-luna", "hi", 256,
                          {"mode": mode, "effort": "high"}, response_format={"type": "json_object"})
                 first, second = (call.args[2] for call in send.call_args_list)
-                self.assertEqual(first["reasoning_effort"], "high")
-                self.assertEqual(second["reasoning_effort"], "high")
+                self.assertEqual(first["reasoning_effort"], "high" if mode == "on" else "none")
+                self.assertEqual(second["reasoning_effort"], first["reasoning_effort"])
                 self.assertNotIn("response_format", second)
 
     def test_reasoning_and_accounting(self):

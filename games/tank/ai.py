@@ -120,15 +120,6 @@ def _resolve_model_route(model_key):
     return ModelRoute(platform, model, token, saved, grammar)
 
 
-def _compute_token_budget(saved, state, truncated, interruption):
-    limit = saved["budget"]
-    if saved["mode"] == "on" or saved.get("game_budget"):
-        return limit
-    # Every player sees airborne shells, even before their own hull is threatened.
-    extra = saved["mode"] == "auto" and (truncated or interruption or state["shells"])
-    return min(limit, 2048 if extra else 1024)
-
-
 @dataclass
 class SeatTurn:
     state: dict
@@ -199,6 +190,8 @@ def _invoke_model(route, frame, limit, on_chunk):
         result = Reply("", exc.usage or {}, _incomplete_reason(exc.finish, limit), empty=True)
         return result, exc.finish != "content_filter", exc.finish in ("length", "max_tokens")
     except connections.PlatformError as exc:
+        if connections.failure_kind(exc) == "reasoning":
+            return Reply("", exc.usage or {}, "模型不支持当前推理设置"), False, False
         reason = f"模型服务 HTTP {exc.status}" if exc.status else {
             "stream_error": "模型流式服务异常",
             "stream_incomplete": "模型流式响应提前结束",
@@ -263,7 +256,7 @@ def _run_decision(turn, route, attempt, record, publish, speak):
     notice = prompts.resume_notice(attempt.warning, attempt.interruption) if attempt.action_only else ""
     frame = _build_request_frame(turn, route, attempt.action_only, notice)
     while True:
-        limit = _compute_token_budget(route.saved, turn.state, attempt.truncated, attempt.interruption)
+        limit = route.saved["budget"]
         start = time.monotonic()
         with traces.capture() as sends:
             reply, retryable, attempt.truncated = _invoke_model(route, frame, limit, on_chunk if publish else None)

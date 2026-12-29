@@ -72,7 +72,7 @@ class ExpressionTests(unittest.TestCase):
                 ):
                     decision = commander._decide_seat(st, "A", "demo|test")
                 self.assertEqual([call.args[4] for call in send.call_args_list],
-                                 [min(1024, saved), min(2048, saved)])
+                                 [saved, saved])
                 self.assertEqual(opts["budget"], saved)
                 self.assertNotIn("expression", decision["action"])
 

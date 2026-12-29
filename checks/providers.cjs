@@ -83,7 +83,10 @@ const { chromium } = require('playwright'),
     // Toggle flight-3 off (red / disabled) and verify it is excluded on save
     await page.click('#providers-modal .pm-row[data-model="flight-3"] [data-act="toggleModel"]')
     await page.waitForSelector('#providers-modal .pm-row.is-off[data-model="flight-3"]')
-    await page.selectOption('#providers-modal select[data-opt="mode"][data-model="flight-1"]', 'off')
+    const modes = page.locator('#providers-modal select[data-opt="mode"][data-model="flight-1"]')
+    assert.deepEqual(await modes.locator('option').allTextContents(), ['开启', '关闭'])
+    assert.equal(await modes.inputValue(), 'on')
+    await modes.selectOption('off')
     await page.selectOption('#providers-modal select[data-opt="mode"][data-model="flight-2"]', 'on')
     await page.selectOption('#providers-modal select[data-opt="effort"][data-model="flight-2"]', 'high')
     await page.selectOption('#providers-modal select[data-opt="budget"][data-model="flight-2"]', '4096')
@@ -287,7 +290,11 @@ const { chromium } = require('playwright'),
     await page.press('#sp-new', 'Enter')
     await savedModel()
     await page.selectOption('[data-pm-budget]', '2048')
+    assert.deepEqual(await page.locator('[data-pm-mode] option').allTextContents(), ['开启', '关闭'])
+    await page.selectOption('[data-pm-mode]', 'off')
+    assert(await page.isDisabled('[data-pm-effort]'))
     await page.selectOption('[data-pm-mode]', 'on')
+    assert(await page.isEnabled('[data-pm-effort]'))
     await page.selectOption('[data-pm-effort]', 'high')
     const disabled = page.waitForResponse(r => r.url().endsWith('/api/providers')
       && r.request().postDataJSON().models?.length === 0)
@@ -319,7 +326,7 @@ const { chromium } = require('playwright'),
       const text = document.createRange()
       text.selectNodeContents(el)
       return text.getClientRects().length === 1
-    }), 'the MiMo model ID should fit on one line beside the reasoning label')
+    }), 'the model ID should fit on one line')
 
     assert.deepEqual(errors, [])
     console.log('PASS provider form, profile permissions, masking, independent models and removal')

@@ -862,7 +862,7 @@ class Table(unittest.TestCase):
         self.enterContext(patch.dict(rooms.MODELS, {model: "Mock"}))
         self.enterContext(patch("aiarena.models.connections.token_for", return_value="fixture"))
         self.enterContext(
-            patch("aiarena.models.connections.settings", return_value={"mode": "auto", "budget": 4096})
+            patch("aiarena.models.connections.settings", return_value={"mode": "on", "budget": 4096})
         )
         self.chat = self.enterContext(patch("aiarena.models.connections.chat", side_effect=replies))
         self.metered = []
@@ -1313,7 +1313,7 @@ class Table(unittest.TestCase):
                 self.assertNotIn("PRIVATE", str(row))
 
     @patch("aiarena.models.connections.game_options", return_value={})
-    @patch("aiarena.models.connections.settings", return_value={"mode": "auto", "effort": "low", "budget": 4096})
+    @patch("aiarena.models.connections.settings", return_value={"mode": "on", "effort": "low", "budget": 4096})
     def test_mafia_exhausted_seer_never_peeks_or_repeats_a_sealed_choice(self, settings, overrides):
         key = "openrouter|z-ai/glm-5.3-flash"
         metered = []

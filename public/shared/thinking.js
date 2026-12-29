@@ -1,17 +1,7 @@
 import { routeKey } from './model-names.js'
 const labels = {
-  off: '关', auto: '自动', on: '开启', minimal: '最低', low: '低',
+  off: '关', auto: '平台默认', on: '开启', minimal: '最低', low: '低',
   medium: '中', high: '高', xhigh: '极高', max: '最高',
-}
-
-export function reasoningNote(profile, model, mode, effort) {
-  const level = profile?.reasoning?.[model]
-  const saved = profile?.options?.[model]
-  if (!labels[level] || mode !== (saved?.mode || 'auto') || effort !== (saved?.effort || 'low')) return ''
-  if (mode === 'off') return level === 'off' ? '' : '强制推理 · ' + labels[level]
-  if (level === 'auto') return '平台默认'
-  if (level === 'on') return '仅支持开关'
-  return level === effort ? '' : '实际档位 · ' + labels[level]
 }
 
 export function thinkingLabel(key, profiles, recorded) {

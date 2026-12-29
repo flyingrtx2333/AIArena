@@ -278,14 +278,13 @@ class TankRadarTests(unittest.TestCase):
         self.assertIsNone(radar.forced_enemy_hit(st, "A"))
         self.assertIn("自伤预警", ricochet.action_warning(st, "A", action(-1, 0)))
 
-    def test_airborne_budget_is_public_even_without_an_immediate_threat(self):
+    def test_airborne_shells_do_not_change_the_budget(self):
         st = before(2)
         self.assertTrue(st["shells"])
         raw = '{"move":-1,"aim":0,"fire":false}'
         for seat, model in (("A", "demo|glm"), ("B", "demo|kimi")):
             self.assertFalse(radar.observe(st, seat).now)
-            for mode, saved, expected in (("auto", 4096, 2048), ("auto", 700, 700),
-                                          ("off", 4096, 1024), ("on", 4096, 4096)):
+            for mode, saved, expected in (("on", 512, 512), ("off", 4096, 4096), ("on", 4096, 4096)):
                 opts = dict(mode=mode, budget=saved, effort="low")
                 with patch.object(connections, "settings", return_value=opts), patch.object(
                     connections, "chat", return_value=(raw, {})
@@ -334,13 +333,11 @@ class TankRadarTests(unittest.TestCase):
         model = "nvidia/nemotron-3.5-super-vl:free"
         answer = tool_reply('{"move":29,"aim":29,"fire":true}')
         with (
-            patch.dict(connections._router_models, {}, clear=True),
             patch.object(connections, "call", return_value=answer) as send,
         ):
             for mode, effort, expected in (
-                ("auto", "low", {"enabled": True}),
-                ("auto", "high", {"enabled": True}),
-                ("on", "low", {"enabled": True}),
+                ("on", "low", {"effort": "low"}),
+                ("on", "high", {"effort": "high"}),
                 ("off", "low", {"effort": "none"}),
             ):
                 opts = {"mode": mode, "effort": effort, "budget": 4096}
@@ -349,7 +346,7 @@ class TankRadarTests(unittest.TestCase):
                     self.assertEqual(send.call_args.args[2]["reasoning"], expected)
                     self.assertEqual(opts["mode"], mode)
             connections.chat("openrouter", "", model, "test", 1024)
-            self.assertEqual(send.call_args.args[2]["reasoning"], {"enabled": True})
+            self.assertEqual(send.call_args.args[2]["reasoning"], {"effort": "low"})
 
     def test_own_departure_and_expired_shell_do_not_cause_alarm(self):
         st = before(1)
@@ -458,7 +455,7 @@ class TankRadarTests(unittest.TestCase):
         with patch.object(connections, "chat", return_value=(raw, {})) as chat:
             result = ai._decide_seat(before(12), "A", "demo|test")
         self.assertEqual(chat.call_count, 2)
-        self.assertEqual(chat.call_args_list[0].args[4], 2048)
+        self.assertEqual(chat.call_args_list[0].args[4], 4096)
         self.assertIn("敌弹", chat.call_args.kwargs["messages"][-1]["content"])
         self.assertEqual(result["action"], action(260, 18))
 

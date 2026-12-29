@@ -3,7 +3,6 @@ import { characters, family, modelSearchTerms, routeKey, standIn } from './model
 import { bindDialogKeys, confirmRemoveProvider } from './dialog.js'
 import { english, t } from './locale.js'
 import { BRAND_META, brandSvg, matchModelBrand } from '/logos.js'
-import { reasoningNote } from './thinking.js'
 import { routingControls, limitButton, editLimits } from './router-settings.js'
 import { providerSync, cachedModels, cacheModels } from './provider-sync.js'
 
@@ -285,12 +284,6 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
           pill.classList.add('ok')
           pill.textContent = '已配置 ' + hint
         }
-        for (const span of root.querySelectorAll('.pm-reasoning')) {
-          const model = span.closest('tr').querySelector('[data-pm-mode]').dataset.pmMode
-          const { mode, effort } = modelOptions(d, model)
-          span.textContent = reasoningNote(profiles[vendor], model, mode, effort)
-          span.hidden = !span.textContent
-        }
       }
       updateStatus(d)
     }
@@ -315,7 +308,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     const saved = d.options[model] || {}
     return {
       budget: Number(saved.budget ?? (lan ? 1024 : 4096)),
-      mode: saved.mode || (lan ? 'off' : 'auto'),
+      mode: saved.mode || (lan ? 'off' : 'on'),
       effort: saved.effort || 'low',
       ...(activeVendor === 'openrouter' ? { max_price: saved.max_price ?? {} } : {}),
     }
@@ -361,7 +354,6 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
           .map((m) => {
             const on = d.enabled.has(m)
             const { budget, mode, effort } = modelOptions(d, m)
-            const note = isLan ? '' : reasoningNote(profiles[activeVendor], m, mode, effort)
             return `
               <tr class="${on ? 'pm-row-on' : 'pm-row-off'}">
                 <td>
@@ -372,7 +364,6 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
                     ${modelCaption(activeVendor, m, 'pm-model-id')}
                     ${embedded ? modelInputs(d, m) : ''}
-                    ${isLan ? '' : `<small class="pm-reasoning" style="flex:none;color:var(--gold,#f3c77c)" ${note ? '' : 'hidden'}>${escHtml(note)}</small>`}
                   </div>
                 </td>
                 <td>
@@ -382,7 +373,6 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                 </td>
                 <td>
                   <select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 思考" data-pm-mode="${escHtml(m)}">
-                    <option value="auto" ${mode === 'auto' ? 'selected' : ''}>自动</option>
                     <option value="on" ${mode === 'on' ? 'selected' : ''}>开启</option>
                     <option value="off" ${mode === 'off' ? 'selected' : ''}>关闭</option>
                   </select>
@@ -391,11 +381,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                   ${
                     isLan
                       ? '<span style="color:var(--dim);font-size:11px">—</span>'
-                      : `<select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 思考强度" data-pm-effort="${escHtml(m)}">
+                      : `<select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 思考强度" data-pm-effort="${escHtml(m)}" ${mode === 'off' ? 'disabled hidden' : ''}>
                           <option value="low" ${effort === 'low' ? 'selected' : ''}>低</option>
                           <option value="medium" ${effort === 'medium' ? 'selected' : ''}>中</option>
                           <option value="high" ${effort === 'high' ? 'selected' : ''}>高</option>
-                          ${effort === 'max' ? '<option value="max" selected>最高</option>' : ''}
+                          <option value="max" ${effort === 'max' ? 'selected' : ''}>最高</option>
                         </select>`
                   }
                 </td>
@@ -435,10 +425,9 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (!model) return
     const key = pmBudget ? 'budget' : pmMode ? 'mode' : 'effort'
     d.options[model] = { ...d.options[model], [key]: pmBudget ? Number(target.value) : target.value }
-    const note = target.closest('tr')?.querySelector('.pm-reasoning')
-    if (note) {
-      const { mode, effort } = modelOptions(d, model)
-      note.hidden = !reasoningNote(profiles[activeVendor], model, mode, effort)
+    if (pmMode) {
+      const effort = target.closest('tr').querySelector('[data-pm-effort]')
+      if (effort) effort.disabled = effort.hidden = target.value === 'off'
     }
     save()
   })
@@ -520,7 +509,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
-            <div class="pm-limit-note">自动优先使用所选强度，单次输出上限含推理 Token。${limitNote ? escHtml(limitNote) : ''}${gameLimit ? `自动或关闭思考时，默认上限 ${gameLimit} Token。` : ''}</div>
+            <div class="pm-limit-note">单次输出上限含推理 Token。${limitNote ? escHtml(limitNote) : ''}${gameLimit ? `关闭思考时，默认上限 ${gameLimit} Token。` : ''}</div>
             <div class="pm-table-scroll">
               <table class="pm-models-table">
                 <thead>

@@ -206,9 +206,9 @@ class TankControlTests(unittest.TestCase):
 
         self.chat.side_effect = answer
         self.step(self.manager)
-        self.assertIn("上限 2048", self.manager.status["error"])
+        self.assertIn("上限 4096", self.manager.status["error"])
         self.assertEqual([r.args[4] for r in self.chat.call_args_list if r.args[2] == "blue"],
-                         [1024, 2048])
+                         [4096, 4096])
         resumed = type(self.manager)()
         self.addCleanup(resumed.db.close)
         self.chat.reset_mock()
@@ -216,7 +216,7 @@ class TankControlTests(unittest.TestCase):
         self.chat.return_value = self.second, {"completion_tokens": 40}
         self.step(resumed)
         self.chat.assert_called_once()
-        self.assertEqual(self.chat.call_args.args[2:5], ("blue", "", 2048))
+        self.assertEqual(self.chat.call_args.args[2:5], ("blue", "", 4096))
         self.assertEqual(resumed.match_info(self.mid)["latest"], 1)
         self.assertIn("上次回复被截断", self.chat.call_args.kwargs["messages"][-1]["content"])
         self.assertFalse(resumed._interrupted(self.mid, 2, self.models))
@@ -225,13 +225,12 @@ class TankControlTests(unittest.TestCase):
         changed = dict(self.models, A="demo|other")
         self.assertFalse(resumed._interrupted(self.mid, 1, changed))
 
-    def test_adaptive_budget_respects_explicit_settings_and_a_lower_saved_limit(self):
+    def test_resumed_turn_and_retry_keep_the_explicit_output_limit(self):
         self.chat.side_effect = [("", {"_finish": "length"}), (self.second, {})] * 5
         for mode, saved, expected in (
-            ("auto", 8192, [2048, 2048]),
-            ("auto", 512, [512, 512]),
+            ("on", 512, [512, 512]),
             ("on", 8192, [8192, 8192]),
-            ("off", 4096, [1024, 1024]),
+            ("off", 4096, [4096, 4096]),
         ):
             opts = {"budget": saved, "mode": mode, "effort": "high"}
             self.chat.reset_mock()
@@ -240,6 +239,13 @@ class TankControlTests(unittest.TestCase):
             self.assertEqual([r.args[4] for r in self.chat.call_args_list], expected)
             for call in self.chat.call_args_list:
                 self.assertEqual(call.args[5], dict(opts, budget=call.args[4]))
+
+    def test_incompatible_effort_stops_without_switching_or_spending_a_retry(self):
+        self.chat.side_effect = ai.connections.PlatformError("http", "unsupported reasoning_effort", 400)
+        decision = ai._decide_seat(self.state, "A", "demo|blue")
+        self.chat.assert_called_once()
+        self.assertIn("不支持当前推理设置", decision["failed"])
+        self.assertIsNone(decision["action"])
 
     def test_auth_error_does_not_retry_or_leak_details(self):
         self.chat.side_effect = ai.connections.PlatformError(

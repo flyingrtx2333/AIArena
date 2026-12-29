@@ -197,8 +197,6 @@ class StarOrbitManager(Supervisor):
             self.ai.phase = PHASES.get(stage, "talk")
 
     def configure_inference(self, mid, match, s):
-        from games.starorbit.ai import cabinet
-
         active = {}
 
         def publish(c, thought):
@@ -266,7 +264,6 @@ class StarOrbitManager(Supervisor):
         self.ai.style = match["config"].get("style", "custom")
         with self.lock:
             self.ai.resume_truncated = self.archive.truncated_seats(mid, s, match["config"])
-        self.ai.compact_campaign = s.get("ruleset", 1) >= 9 and cabinet.eligible(s, match["config"])
 
         def log_call(c, model, response, error):
             with self.lock, self.archive.db:

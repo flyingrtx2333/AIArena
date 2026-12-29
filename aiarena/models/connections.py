@@ -80,6 +80,11 @@ def _input_checks(path, stamp):
     return data if isinstance(data, dict) else {}
 
 
+def _saved_options(row):
+    # Map legacy values only on read. Preserve unrelated fields, including price caps.
+    return {**row, "mode": "on"} if row.get("mode") == "auto" else row
+
+
 def public():
     result = {}
     path = FILE.with_name(FILE.name + ".input-checks.json")
@@ -93,7 +98,7 @@ def public():
             "label": label,
             "url": url,
             "models": item.get("models", []),
-            "options": item.get("options", {}),
+            "options": {m: _saved_options(v) for m, v in item.get("options", {}).items()},
             "reasoning": {m: reasoning_level(key, m, settings(key, m)) for m in item.get("models", [])},
             "hint": "免密"
             if is_lan(key)
@@ -187,12 +192,12 @@ EFFORT_OPTIONS = ("low", "medium", "high", "max")
 def options(value=None):
     value = value or {}
     budget = value.get("budget", 4096)
-    mode = value.get("mode", "auto")
+    mode = value.get("mode", "on")
     effort = value.get("effort", "low")
     if (
         type(budget) is not int
         or budget not in (256, 512, 1024, 2048, 4096, 8192, 16384)
-        or mode not in ("auto", "on", "off")
+        or mode not in ("on", "off")
         or effort not in EFFORT_OPTIONS
     ):
         raise ValueError("推理参数无效")
@@ -203,12 +208,15 @@ def settings(p, model):
     saved = profiles.get(p, {}).get("options", {}).get(model)
     if is_lan(p) and saved is None:
         return options({"mode": "off", "budget": 1024})
-    return options(saved)
+    return options(_saved_options(saved or {}))
 
 
 @lru_cache(maxsize=2)
 def _read_game_options(path, stamp):
-    return json.loads(path.read_text())
+    return {
+        game: {route: _saved_options(row) for route, row in rows.items()}
+        for game, rows in json.loads(path.read_text()).items()
+    }
 
 
 def game_options():
@@ -270,31 +278,6 @@ def game_settings(p, model, ceiling=256, *, game=None, provider_default_reasonin
     return opts
 
 
-# Capabilities for installed routes before the first catalog refresh. A refresh
-# can teach us about new routes without another network call during a match.
-_ROUTER_DEFAULTS = {
-    "z-ai/glm-5.3-flash": (True, ("low", "high", "max")),
-    "z-ai/glm-5.3": (True, ("low", "high", "max")),
-    "z-ai/glm-5.4": (True, ("low", "high", "max")),
-    "z-ai/glm-5.2": (False, ("high", "xhigh")),
-    "tencent/hy4.1-flash": (False, ("high",)),
-    "deepseek/deepseek-v4.1-flash": (False, ("low", "high", "max")),
-    "nvidia/nemotron-3.5-super-vl": (False, ()),
-}
-_router_models = {}
-_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max")
-
-
-def _router_capabilities(model):
-    if model in _router_models:
-        return _router_models[model]
-    model = model.lower().partition(":")[0]
-    if model in _router_models:
-        return _router_models[model]
-    base = re.sub(r"-(?:\d{4}|\d{8})$", "", model)
-    return _ROUTER_DEFAULTS.get(base)
-
-
 def _model_name(p, model):
     # Router suffixes select routes. Other gateways use a vendor prefix.
     name = model.partition(":")[0] if p == "openrouter" else model.rpartition(":")[2]
@@ -302,44 +285,12 @@ def _model_name(p, model):
 
 
 def reasoning_level(p, model, opts):
-    """Resolve the requested setting once for both API requests and UI badges."""
-    mode, effort = opts["mode"], opts.get("effort", "low")
-    if is_lan(p):
-        return mode  # Local templates support a switch, not effort levels.
-    name = _model_name(p, model)
-    if p == "openrouter":
-        capability = _router_capabilities(model)
-        if capability is not None:
-            mandatory, supported = capability
-            if mode == "off":
-                if not mandatory:
-                    return "off"
-                if supported is None:
-                    return "low"
-                return supported[0] if supported else "on"
-            if supported == ():
-                return "on"
-            if mode == "auto" and supported and effort not in supported:
-                # Never map a nonzero preference to "none".
-                lower = [s for s in supported if _EFFORTS.index(s) <= _EFFORTS.index(effort)]
-                return lower[-1] if lower else supported[0]
-            return effort
-    if mode == "off":
-        if (name.startswith(("gemini-4", "gemini-2.5-pro", "gemini-3-pro"))
-                or p == "flyingrtx" and name.startswith(("glm-5", "glm-4.7", "kimi-k3"))):
-            return "low"
-        return "off"
-    if mode == "on" or p == "deepseek" or name.startswith((
-        "deepseek-v4", "deepseek-r", "deepseek-flash", "glm-5", "glm-4.7",
-        "kimi-k3", "hy4", "nemotron", "qwen3", "qwen4", "o1", "o3", "o4",
-        "gpt-5", "gpt-6", "gemini-2.5", "gemini-3", "gemini-4",
-    )):
-        return effort
-    return "auto"  # Unknown model: keep the provider default, never force off.
+    """Use exactly the selected switch or strength for requests and badges."""
+    if is_lan(p) or opts["mode"] == "off":
+        return opts["mode"]
+    return opts.get("effort", "low")
 
 
-# Structured actions share these capabilities across games. Unlisted routes
-# receive a plain-text contract and keep the provider's reasoning defaults.
 _ACTION_PROTOCOLS = dict.fromkeys(("openai", "gemini", "openrouter", "flyingrtx"), "tool")
 _NO_FORCED_TOOL_WITH_REASONING = {("openai", "gpt-6-luna")}
 _BURST_LIMITS = {"flyingrtx|workbuddy_4080:": (3, 2.5)}
@@ -349,20 +300,6 @@ def action_protocol(p, model, opts):
     if (p, model) in _NO_FORCED_TOOL_WITH_REASONING and reasoning_level(p, model, opts) != "off":
         return "json"
     return _ACTION_PROTOCOLS.get(p, "text")
-
-
-def truncated_action_options(p, model, opts):
-    """Reduce automatic reasoning only for a retry after an incomplete response."""
-    if opts["mode"] != "auto":
-        return opts
-    current = reasoning_level(p, model, opts)
-    lower = {"max": "high", "xhigh": "high", "high": "medium", "medium": "low"}
-    reduced = dict(opts, effort=lower.get(current, "low"))
-    if reasoning_level(p, model, reduced) == current:
-        # Some providers only have a switch or one supported level. Required
-        # reasoning is still enforced by reasoning_level when mode is off.
-        reduced["mode"] = "off"
-    return reduced
 
 
 def dispatch_delays(assignments):
@@ -412,7 +349,7 @@ def set_enabled(p, model, enabled):
     """Change one saved route under the provider write lock, never a browser snapshot."""
     item = profiles.get(p, {})
     models = list(item.get("models", []))
-    preferences = item.get("options", {}).copy()
+    preferences = {m: _saved_options(v) for m, v in item.get("options", {}).items()}
     if not isinstance(model, str) or (model not in models and model not in preferences):
         raise ValueError("模型配置已变更，请刷新后重试")
     if not isinstance(enabled, bool):
@@ -729,16 +666,6 @@ def catalog(p, key, *, inputs=None):
                 inputs[entry["id"]] = types
     if p == "openrouter":
         router_pricing.sync(data["data"], set(items))
-        for entry in data["data"]:
-            if not isinstance(entry, dict) or entry.get("id") not in items:
-                continue
-            meta = entry.get("reasoning")
-            if not isinstance(meta, dict):
-                continue
-            levels = meta.get("supported_efforts", [])
-            if levels is None or isinstance(levels, list):
-                supported = None if levels is None else tuple(s for s in _EFFORTS if s in levels)
-                _router_models[entry["id"]] = (meta.get("mandatory") is True, supported)
     return items
 
 
@@ -794,7 +721,7 @@ def retryable(exc):
 def action_retry(exc, protocol):
     """One bounded retry, preserving effort even on a busy gateway."""
     if isinstance(exc, PlatformError):
-        if exc.status == 400 and protocol != "text" and "reasoning" not in str(exc).lower():
+        if protocol != "text" and failure_kind(exc) == "parameters":
             return "text"
         if exc.status == 503:
             return protocol
@@ -805,7 +732,7 @@ def failure_kind(exc):
     if isinstance(exc, EmptyReply):
         return "empty"
     if isinstance(exc, PlatformError):
-        if exc.status == 400 and "reasoning" in str(exc).lower():
+        if exc.status in (400, 422) and any(key in str(exc).lower() for key in ("reasoning", "thinking", "effort")):
             return "reasoning"
         return {400: "parameters", 401: "access", 403: "access", 402: "credits",
                 404: "unavailable", 429: "rate", 500: "upstream", 502: "upstream", 503: "upstream",
@@ -835,7 +762,6 @@ def chat(
     response_format=None,
     *,
     router_preview=None,
-    router_auto_efforts=(),
     tool_fallback=None,
     single_attempt=False,
 ):
@@ -858,52 +784,33 @@ def chat(
             body["parallel_tool_calls"] = True
     limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
     body[limit_key] = limit
-    mode = opts["mode"]
     name = _model_name(p, model)
-    dash = p.startswith("bailian") or model.startswith("dashscope:")
-    deep = name.startswith("deepseek-v4")
     is_gemini = p == "gemini" or name.startswith("gemini-")
-    # "auto" normally resolves to a model-specific level. Some callers need
-    # the provider's actual default, with no reasoning controls on the wire.
     use_default = preference and preference.get("provider_default_reasoning")
-    level = "auto" if use_default else reasoning_level(p, model, opts)
+    level = reasoning_level(p, model, opts)
+    enabled = level != "off"
+    effort = level if enabled else "none"
     if is_lan(p):
         if not tools and preference and preference.get("grammar"):
             body["grammar"] = preference["grammar"]
-        if level != "auto":
-            body["chat_template_kwargs"] = {"enable_thinking": level == "on"}
+        if not use_default:
+            body["chat_template_kwargs"] = {"enable_thinking": enabled}
         body["max_tokens"] = min(limit, 4096)
     elif p == "openrouter":
         body["provider"] = _router_policy(model, router_preview)
-        # A caller can supply supported efforts for an uncatalogued route.
-        # The live catalog and explicit modes always take precedence.
-        if not use_default and level == "auto" and mode == "auto" and opts["effort"] in router_auto_efforts:
-            level = opts["effort"]
-        if level == "on":
-            body["reasoning"] = {"enabled": True}
-        elif level != "auto":
-            body["reasoning"] = {"effort": "none" if level == "off" else level}
-    elif level == "off":
-        if p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-")):
-            body["reasoning_effort"] = "none"
-        elif dash:
-            body["enable_thinking"] = False
-        elif deep or p == "deepseek":
-            body["thinking"] = {"type": "disabled"}
+        if not use_default:
+            body["reasoning"] = {"effort": effort}
+    elif not use_default:
+        # Only translate the wire format. Never change the requested strength.
+        if p in ("openai", "flyingrtx", "gemini") or name.startswith(("gpt-", "gemini-", "o1", "o3", "o4")):
+            body["reasoning_effort"] = effort
         else:
-            body["enable_thinking"] = False
-    elif level != "auto":
-        if mode == "off":
-            # This route requires reasoning, even when the user disables it.
-            body[limit_key] = max(limit, min(opts["budget"], 1024))
-        if p not in ("flyingrtx", "gemini", "openai"):
-            if dash:
-                body["enable_thinking"] = True
-            elif deep or p == "deepseek":
-                body["thinking"] = {"type": "enabled"}
-            elif mode == "on" and not name.startswith(("gpt-", "o1", "o3", "o4")):
-                body["enable_thinking"] = True
-        body["reasoning_effort"] = level
+            if p == "deepseek" or (name.startswith("deepseek-v4") and not (p.startswith("bailian") or model.startswith("dashscope:"))):
+                body["thinking"] = {"type": "enabled" if enabled else "disabled"}
+            else:
+                body["enable_thinking"] = enabled
+            if enabled:
+                body["reasoning_effort"] = effort
 
     def perform(payload):
         # Account for every transport attempt, including a fallback inside
@@ -934,71 +841,33 @@ def chat(
     except PlatformError as exc:
         if single_attempt:
             raise
-        retry_none = body.get("reasoning_effort") == "none"
-        flyingrtx_none_rejected = (
-            p == "flyingrtx"
-            and retry_none
-            and (
-                exc.status == 503
-                or (
-                    exc.category == "stream_error"
-                    and "unavailable" in str(exc).lower()
-                )
-            )
-        )
-        if flyingrtx_none_rejected and preference and preference.get("preserve_effort_on_busy"):
-            # A caller with a bounded retry policy will repeat this request at
-            # the same effort. An unavailable route need not reject the setting.
-            raise
-        if (p == "openrouter" and exc.status == 400
-                and body.get("reasoning") == {"effort": "none"}
-                and "reasoning is mandatory" in str(exc).lower()):
-            # A new model or route can start requiring reasoning. Retry only
-            # this explicit parameter rejection, preserving the original cap.
-            data = send(dict(body, reasoning={"effort": "low"}))
-        elif exc.status == 503 and not flyingrtx_none_rejected:
+        if exc.status == 503:
+            if preference and preference.get("preserve_effort_on_busy"):
+                raise
             time.sleep(1.5)
             data = send(body)
+        elif exc.status == 400 and (tools or response_format) and failure_kind(exc) == "parameters":
+            # Retry schema incompatibility once, without modifying reasoning or budget.
+            drop = {"response_format", "tools", "tool_choice", "parallel_tool_calls"}
+            fallback = {k: v for k, v in body.items() if k not in drop}
+            if tools and tool_fallback is not None:
+                # A stateless retry cannot contain orphaned role:tool messages.
+                # The caller supplies the equivalent plain JSON transcript.
+                fallback["messages"] = tool_fallback
+                used_fallback = True
+            elif tools:
+                msgs = [dict(m) for m in fallback["messages"]]
+                note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
+                # Compact turn prompts carry legal routes and choices in the
+                # schema. Preserve them even if the endpoint rejected tools.
+                if len(tools) == 1 and tools[0].get("function", {}).get("name") == "submit_turn":
+                    note += "\n" + json.dumps(tools[0]["function"], ensure_ascii=False, separators=(",", ":"))
+                if msgs and msgs[0].get("role") == "system":
+                    msgs[0]["content"] = msgs[0].get("content", "") + note
+                fallback["messages"] = msgs
+            data = send(fallback)
         else:
-            # A schema rejection must not also remove a supported effort.
-            strip_effort = (mode == "auto" and "reasoning_effort" in body
-                            and (not (tools or response_format) or "reasoning" in str(exc).lower()))
-            if flyingrtx_none_rejected or (
-                exc.status == 400 and (tools or response_format or strip_effort or retry_none)
-            ):
-                # Fallback once for models/endpoints rejecting tool schemas, auto reasoning_effort, or reasoning_effort="none".
-                drop = {"response_format"}
-                if tools:
-                    drop.update(("tools", "tool_choice", "parallel_tool_calls"))
-                if strip_effort:
-                    drop.add("reasoning_effort")
-                fallback = {k: v for k, v in body.items() if k not in drop}
-                if retry_none:
-                    if is_gemini or p == "flyingrtx":
-                        fallback["reasoning_effort"] = "low"
-                        fallback[limit_key] = max(
-                            fallback.get(limit_key, limit), min(opts["budget"], 1024)
-                        )
-                    else:
-                        fallback.pop("reasoning_effort", None)
-                if tools and tool_fallback is not None:
-                    # A stateless retry cannot contain orphaned role:tool messages.
-                    # The caller supplies the equivalent plain JSON transcript.
-                    fallback["messages"] = tool_fallback
-                    used_fallback = True
-                elif tools:
-                    msgs = [dict(m) for m in fallback["messages"]]
-                    note = '\n若不支持工具调用，请仅输出 JSON：{"tool_calls":[{"name":"工具名","arguments":{...}}]}'
-                    # Compact turn prompts carry legal routes and choices in the
-                    # schema. Preserve them even if the endpoint rejected tools.
-                    if len(tools) == 1 and tools[0].get("function", {}).get("name") == "submit_turn":
-                        note += "\n" + json.dumps(tools[0]["function"], ensure_ascii=False, separators=(",", ":"))
-                    if msgs and msgs[0].get("role") == "system":
-                        msgs[0]["content"] = msgs[0].get("content", "") + note
-                    fallback["messages"] = msgs
-                data = send(fallback)
-            else:
-                raise
+            raise
     try:
         if data.get("error"):
             raise PlatformError("provider", "平台返回错误响应")

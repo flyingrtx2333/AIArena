@@ -1,4 +1,5 @@
 """Per-game settings never change credentials, global preferences or other games."""
+import json
 import tempfile
 import threading
 import unittest
@@ -34,7 +35,7 @@ class GameOptions(unittest.TestCase):
                                             values=values, before=before or {}))
 
     def test_independent_fields_reset_and_persistence(self):
-        defaults = {"budget": 8192, "mode": "auto", "effort": "medium"}
+        defaults = {"budget": 8192, "mode": "on", "effort": "medium"}
         self.save("mafia", "*", defaults)
         data = self.save("mafia", self.route, {"budget": 16384})
         self.assertNotIn("not-for-the-ui", str(data))
@@ -51,12 +52,39 @@ class GameOptions(unittest.TestCase):
         self.assertEqual(self.save("mafia", "*", {}, defaults)["overrides"], {})
         self.assertEqual(c.game_settings("openrouter", self.model, None, game="mafia"), c.options())
 
+    def test_legacy_auto_is_read_as_on_without_changing_other_settings(self):
+        saved = {"mode": "auto", "effort": "low", "budget": 4096, "max_price": {"prompt": 1}}
+        c.profiles["openrouter"]["options"] = {self.model: saved}
+        path = c.FILE.with_name(c.FILE.name + ".games.json")
+        old = {"tank": {"*": {"mode": "auto", "budget": 4096}, self.route: {"effort": "medium"}}}
+        path.write_text(json.dumps(old))
+        data = providers(self.request, {"action": "game-options"})
+        self.assertEqual(c.public()["openrouter"]["options"][self.model], {**saved, "mode": "on"})
+        self.assertEqual(data["routes"][self.route], dict(mode="on", effort="low", budget=4096))
+        self.assertEqual(data["overrides"]["tank"]["*"], {"mode": "on", "budget": 4096})
+        self.assertEqual(json.loads(path.read_text()), old)
+        self.assertEqual(saved["mode"], "auto")
+        for game, expected in (("tank", "medium"), ("mafia", "low")):
+            opts = c.game_settings("openrouter", self.model, None, game=game)
+            with patch.object(c, "call", return_value=plain("ok")) as send:
+                c.chat("openrouter", "", self.model, "hi", None, opts)
+                body = send.call_args.args[2]
+                self.assertEqual((body["reasoning"], body["max_tokens"]), ({"effort": expected}, 4096))
+        new = self.save("tank", "*", {"mode": "off"}, data["overrides"]["tank"]["*"])
+        self.assertEqual(new["overrides"]["tank"]["*"], {"mode": "off"})
+        self.assertEqual(c.settings("lan-test", "tiny")["mode"], "off")
+        c.set_enabled("openrouter", self.model, False)
+        c.set_enabled("openrouter", self.model, True)
+        self.assertEqual(c.profiles["openrouter"]["options"][self.model], {**saved, "mode": "on"})
+        with self.assertRaises(ValueError):
+            c.options({"mode": "auto"})
+
     def test_short_turn_and_invalid_writes(self):
-        self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 256)
+        self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 4096)
         snapshot = self.save("bubble", "*", {"budget": 2048})
         self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 2048)
         for game, route, values in (
-            ("bubble", "*", {}), ("missing", "*", {}), ("mafia", "unknown", {}),
+            ("tank", "*", {"mode": "auto"}), ("bubble", "*", {}), ("missing", "*", {}), ("mafia", "unknown", {}),
             ("mafia", "*", {"budget": 4000}), ("mafia", "*", {"token": "bad"}),
             ("junqi", "*", {"mode": "on"}), ("mafia", "lan-test|tiny", {"budget": 8192}),
             ("junqi", "*", {"effort": "low"}), ("junqi", self.route, {"mode": "off"}),
@@ -115,5 +143,5 @@ class GameOptions(unittest.TestCase):
         self.assertEqual(record["limit"], 16384)
         bodies = [call.args[2] for call in send.call_args_list]
         self.assertEqual([body["max_tokens"] for body in bodies], [16384, 16384])
-        self.assertEqual([body["reasoning"]["effort"] for body in bodies], ["low", "none"])
+        self.assertEqual([body["reasoning"]["effort"] for body in bodies], ["low", "low"])
         self.assertEqual(c.settings("openrouter", self.model)["budget"], 4096)

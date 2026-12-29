@@ -481,7 +481,7 @@ class Strategy(unittest.TestCase):
             self.assertEqual(view["tracks"][dst]["engineer"], known)
             self.assertEqual(Position(view).enemy[dst] == ("工兵",), known)
 
-    def test_automated_effort_does_not_change_manual_settings(self):
+    def test_provider_transport_preserves_manual_settings(self):
         for model in (
             "openrouter|tencent/hy4.1-flash",
             "openai|gpt-6-luna",
@@ -489,7 +489,7 @@ class Strategy(unittest.TestCase):
             "gemini|models/gemini-3.5-flash-lite",
         ):
             provider, name = model.split("|", 1)
-            for mode in ("auto", "on", "off"):
+            for mode in ("on", "off"):
                 configured = connections.options({"mode": mode, "effort": "high"})
                 reply = {"choices": [{"message": {"content": "1"}}]}
                 with (

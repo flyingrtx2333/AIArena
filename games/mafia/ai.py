@@ -156,7 +156,6 @@ def invoke_with_retry(view, seat, model_key, phase, extra, spec, messages, can_r
             messages = [*messages, {"role": "user", "content": spec.correction(issue)}]
         if kind == "limit":
             spec = protocol.bind(view, seat, phase, extra, minimal=True)
-            opts = connections.truncated_action_options(provider, model, opts)
     if attempts:
         row["attempts"] = attempts
     return move or {}, row
