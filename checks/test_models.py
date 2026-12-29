@@ -188,9 +188,8 @@ class Providers(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "length"):
                 ai.batch({"A": "hi"}, {"A": key}, 72, {})
             body = call.call_args.args[2]
-            self.assertEqual(
-                (body["max_tokens"], body["reasoning_effort"]), (4096, "low")
-            )
+            self.assertNotIn("max_tokens", body)
+            self.assertEqual(body["reasoning_effort"], "low")
             self.assertEqual(log[0][2]["output"], 2048)
             self.assertEqual(log[0][2]["thought"], "private")
             reply["choices"][0]["message"]["content"] = "待"

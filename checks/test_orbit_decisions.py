@@ -124,7 +124,7 @@ class OrbitDecisions(unittest.TestCase):
         self.assertEqual(day["turn"], 1)
         self.assertEqual(trace["A"]["command"]["text"], expected)
         first, retry, fixed = self.chat.call_args_list
-        self.assertEqual([x.args[4] for x in (first, retry, fixed)], [4096, 1024, 1024])
+        self.assertEqual([x.args[4] for x in (first, retry, fixed)], [0, 1024, 1024])
         self.assertIsNone(retry.kwargs["tools"])
         self.assertEqual(retry.kwargs["messages"][:-1], fixed.kwargs["messages"][:-1])
         self.assertIn("格式无效", fixed.kwargs["messages"][-1]["content"])
@@ -213,7 +213,7 @@ class OrbitDecisions(unittest.TestCase):
         self.ai.resume_truncated = {("command", "A")}
         self.assertEqual(self.decide(prompt)["text"], "待")
         first, retry, resumed = self.chat.call_args_list
-        self.assertEqual([item.args[4] for item in (first, retry, resumed)], [4096, 4096, 4096])
+        self.assertEqual([item.args[4] for item in (first, retry, resumed)], [0, 0, 0])
         self.assertEqual(retry.kwargs["messages"], resumed.kwargs["messages"])
         costs = [call.args[0]["A"] for call in self.ai.preflight.call_args_list]
         self.assertGreater(costs[1], costs[0])
@@ -243,7 +243,7 @@ class OrbitDecisions(unittest.TestCase):
         self.assertEqual(trace["B"]["confirm"]["text"], "收 A1")
         self.assertEqual([r.args[0] for r in self.ai.log.call_args_list], ["B", "B"])
         retry, fixed = self.chat.call_args_list
-        self.assertEqual([retry.args[4], fixed.args[4]], [4096, 4096])
+        self.assertEqual([retry.args[4], fixed.args[4]], [0, 0])
         self.assertIn("三日商约", retry.kwargs["messages"][1]["content"])
         self.assertIn("上次回复被截断", retry.kwargs["messages"][-1]["content"])
         self.assertNotIn("工具", fixed.kwargs["messages"][-1]["content"])

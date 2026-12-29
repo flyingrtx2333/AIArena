@@ -22,7 +22,7 @@ def phase_options(opts, style, phase):
     # Legacy styles used to override both mode and effort. The model's
     # preference now applies to every phase, including repairs and quick moves.
     if style == "eco":
-        return dict(opts, budget=min(opts["budget"], 64 if phase == "confirm" else 256))
+        return dict(opts, budget=connections.capped(opts["budget"], 64 if phase == "confirm" else 256))
     return opts
 
 
@@ -357,7 +357,7 @@ class Inference:
         if opts.get("game_budget"):
             return cap
         if isinstance(prompt, dict) and prompt.get("dispatch"):
-            return min(cap, 1024)
+            return connections.capped(cap, 1024)
         return cap
 
     def batch(self, requests, models, limit, spec):

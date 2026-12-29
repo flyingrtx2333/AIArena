@@ -187,10 +187,9 @@ def token_for(p, value):
 
 
 EFFORT_OPTIONS = ("low", "medium", "high", "max")
-MODEL_BUDGETS = (256, 512, 1024, 2048, 4096, 8192, 16384)
-# Zero is an explicit game preference to omit the output limit. A missing
-# preference still inherits the game / provider setting.
-GAME_BUDGETS = (0, *MODEL_BUDGETS, 32768, 65536)
+# Zero defers to the provider. Missing game fields inherit the model setting.
+MODEL_BUDGETS = (0, 256, 512, 1024, 2048, 4096, 8192, 16384)
+GAME_BUDGETS = (*MODEL_BUDGETS, 32768, 65536)
 # A reservation estimate only. Never use it as an implicit wire limit.
 UNCAPPED_RESERVE = max(GAME_BUDGETS)
 PROGRAM_DEFAULTS = {"budget": 0, "mode": "on", "effort": "low"}
@@ -198,7 +197,7 @@ PROGRAM_DEFAULTS = {"budget": 0, "mode": "on", "effort": "low"}
 
 def options(value=None, *, budgets=MODEL_BUDGETS):
     value = value or {}
-    budget = value.get("budget", 4096)
+    budget = value.get("budget", 0)
     mode = value.get("mode", "on")
     effort = value.get("effort", "low")
     if (
@@ -213,8 +212,8 @@ def options(value=None, *, budgets=MODEL_BUDGETS):
 
 def settings(p, model):
     saved = profiles.get(p, {}).get("options", {}).get(model)
-    if is_lan(p) and saved is None:
-        return options({"mode": "off", "budget": 1024})
+    if is_lan(p):
+        return options({"mode": "off", "budget": 1024, **_saved_options(saved or {})})
     return options(_saved_options(saved or {}))
 
 
@@ -263,6 +262,11 @@ def set_game_options(game, route, values, before):
     return updated
 
 
+def capped(budget, ceiling):
+    """Respect a game's own ceiling even when the model has no local limit."""
+    return min(budget or ceiling, ceiling)
+
+
 def game_settings(p, model, ceiling=256, *, game=None, provider_default_reasoning=False):
     """Resolve each field independently. Explicit budgets replace short-turn defaults."""
     program = game == "tank-program"
@@ -273,10 +277,10 @@ def game_settings(p, model, ceiling=256, *, game=None, provider_default_reasonin
         opts = options({**opts, **override}, budgets=GAME_BUDGETS)
     if "budget" in override:
         if is_lan(p) and not program:
-            opts["budget"] = min(opts["budget"] or 4096, 4096)
+            opts["budget"] = capped(opts["budget"], 4096)
         opts["game_budget"] = True
     elif ceiling is not None and opts["mode"] != "on":
-        opts = dict(opts, budget=min(opts["budget"], ceiling))
+        opts = dict(opts, budget=capped(opts["budget"], ceiling))
     if provider_default_reasoning:
         # Only an explicit game override opts in. Model-center defaults
         # (including its implicit "low") must not add fields to requests.
@@ -456,7 +460,7 @@ def save(p, key, models, remove=False, preferences=None, *, routing=None):
             "models": lans[p]["models"],
             "options": lans[p]["options"],
         }
-        if any(opt["budget"] > 4096 for opt in lan_payload["options"].values()):
+        if any(not 0 < opt["budget"] <= 4096 for opt in lan_payload["options"].values()):
             raise ValueError("局域网模型输出上限为 4096")
     _write_json(target, lan_payload if is_lan(p) else data)
     if lan_payload is not None:

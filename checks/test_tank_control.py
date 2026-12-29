@@ -146,6 +146,8 @@ class TankControlTests(unittest.TestCase):
         self.assertIsNone(actions["B"]["move"])
 
     def test_repeat_truncation_survives_pause_but_never_increases_another_players_cap(self):
+        self.enterContext(patch.object(ai.connections, "settings", return_value=ai.connections.options({"budget": 4096})))
+
         def answer(platform, token, model, prompt, limit, preference, *args, **kwargs):
             if model == "red":
                 return self.second, {"completion_tokens": 40}

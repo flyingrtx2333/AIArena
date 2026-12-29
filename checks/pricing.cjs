@@ -1,12 +1,39 @@
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { charge, estimate, rateFor, costLabel, usdCny, billingSource } = require('../public/shared/pricing.js')
+const { charge, estimate, rateFor, costLabel, usdCny, billingSource, specialPrice } = require('../public/shared/pricing.js')
 const { historyCosts } = require('../public/shared/history-costs.js')
 
 const terra = 'openai|gpt-6.1-terra'
 const hy = 'flyingrtx|tencent_tokenhub:hy4-flash'
 const at = t => Date.parse(t + '+08:00') / 1000
 const near = (n, expected) => assert.ok(Math.abs(n - expected) < 1e-10, n + ' vs ' + expected)
+
+test('direct providers use exact IDs and only documented long-context tiers', () => {
+  assert.deepEqual(rateFor('openai|gpt-5.4-2026-03-05', null, 272001).rates, [5, 0.5, 22.5])
+  assert.deepEqual(rateFor('openai|gpt-5.4-mini', null, 272001).rates, [0.75, 0.075, 4.5])
+  assert.deepEqual(rateFor('openai|gpt-4o-mini-2024-07-18').rates, [0.15, 0.075, 0.6])
+  assert.equal(rateFor('openai|gpt-4o-mini-2099-01-01'), null)
+  assert.equal(charge({model:'openai|gpt-5.5-pro', input:100000, cached:20, output:0}).cost.USD, 3)
+  assert.deepEqual(rateFor('gemini|models/gemini-4-neon').rates, [3, 0.15, 15])
+  assert.equal(rateFor('gemini|models/gemini-4-helium').reference, 'gemini-helium')
+  assert.deepEqual(rateFor('gemini|models/gemini-3.1-pro-preview', null, 200000).rates, [2, 0.2, 12])
+  assert.deepEqual(rateFor('gemini|gemini-3.1-pro-preview-customtools', null, 200001).rates, [4, 0.4, 18])
+  const end = Date.parse('2027-01-01T00:00:00Z') / 1000
+  for (const id of ['gemini-3.6-flash', 'gemini-3.8-flash']) {
+    assert.deepEqual(rateFor('gemini|' + id, end - 1).rates, [0.75, 0.075, 3.75])
+    assert.deepEqual(rateFor('gemini|' + id, end).rates, [1.5, 0.15, 7.5])
+  }
+})
+
+test('separate media units and reference prices cannot turn into a text charge', () => {
+  for (const key of ['openai|whisper-1', 'gemini|models/gemini-3.8-flash-tts', 'gemini|gemini-4-argon']) {
+    assert.equal(rateFor(key), null)
+    assert.ok(specialPrice(key, at('2026-12-26T10:00'), false).includes('$'))
+    assert.equal(charge({model:key, input:1, output:1}).cost.unpriced, 1)
+  }
+  assert.equal(specialPrice('gemini|models/unknown', 1, false), '')
+  assert.equal(specialPrice('other|whisper-1', 1, false), '')
+})
 
 test('match 9: apply cache discount before combining currencies', () => {
   const cost = estimate([

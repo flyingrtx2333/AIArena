@@ -1,5 +1,6 @@
 """Per-game settings never change credentials, global preferences or other games."""
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -34,6 +35,51 @@ class GameOptions(unittest.TestCase):
         return providers(self.request, dict(action="set-game-options", game=game, route=route,
                                             values=values, before=before or {}))
 
+    def test_provider_default_and_explicit_limits_on_wire(self):
+        for provider, model in (("openai", "gpt-6-luna"), ("gemini", "models/gemini-4-neon"),
+                                ("openrouter", self.model), ("flyingrtx", "dashscope:qwen")):
+            with self.subTest(provider=provider), patch.object(c, "call", return_value=plain("OK")) as send:
+                self.assertEqual(c.settings(provider, model)["budget"], 0)
+                c.chat(provider, "test", model, "hi", None)
+                self.assertFalse({"max_tokens", "max_completion_tokens"} & send.call_args.args[2].keys())
+                c.chat(provider, "test", model, "hi", None, {"budget": 4096})
+                self.assertEqual(send.call_args.args[2]["max_completion_tokens" if provider == "openai" else "max_tokens"], 4096)
+        self.assertEqual(c.settings("lan-test", "tiny")["budget"], 1024)
+        self.assertEqual(c.capped(0, 256), 256)
+        self.assertEqual(c.capped(128, 256), 128)
+
+    def test_model_center_probes_meter_each_result_once(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        self.request.app.usage = SimpleNamespace(db=db, lock=threading.Lock())
+        ok = ("PRIVATE", {"prompt_tokens": 9, "completion_tokens": 2})
+        with patch.object(c, "chat", side_effect=[ok, TimeoutError("PRIVATE"), ok]) as chat:
+            for i, model in enumerate((self.model, "other", "other")):
+                body = dict(action="test", platform="openrouter", model=model,
+                            options={model: {"budget": 0}}, routing="price")
+                if i == 1:
+                    with self.assertRaises(TimeoutError):
+                        providers(self.request, body)
+                else:
+                    self.assertEqual(providers(self.request, body), {"ok": True})
+                self.assertEqual(chat.call_args.args[4:], (None, {"budget": 0}))
+        rows = db.execute("SELECT kind, model, failed, input, output FROM usage_extra ORDER BY seq").fetchall()
+        self.assertEqual(rows, [("test", self.route, 0, 9, 2), ("test", "openrouter|other", 1, None, None),
+                                ("test", "openrouter|other", 0, 9, 2)])
+        self.assertNotIn("PRIVATE", "".join(db.iterdump()))
+
+    def test_short_turn_policy_and_explicit_game_limits(self):
+        from games.strike import coach
+        fighter = {"style": "nova", "hp": 300, "power": 60}
+        body = {"model": self.route, "self": fighter, "enemy": fighter, "last": "first"}
+        with patch.object(c, "chat", return_value=("zone", {})) as chat:
+            coach.advise(body)
+            self.assertEqual(chat.call_args.args[4], 256)
+            for limit in (0, 8192):
+                with patch.object(c, "game_options", return_value={"strike": {"*": {"budget": limit}}}):
+                    coach.advise(body)
+                    self.assertEqual(chat.call_args.args[4], limit)
+
     def test_independent_fields_reset_and_persistence(self):
         defaults = {"budget": 8192, "mode": "on", "effort": "medium"}
         self.save("mafia", "*", defaults)
@@ -45,7 +91,7 @@ class GameOptions(unittest.TestCase):
         opts = c.game_settings("openrouter", self.model, None, game="mafia")
         self.assertEqual((opts["budget"], opts["effort"]), (16384, "medium"))
         self.assertEqual(c.game_settings("openrouter", "other", None, game="mafia")["budget"], 8192)
-        self.assertEqual(c.game_settings("openrouter", self.model, None, game="junqi")["budget"], 4096)
+        self.assertEqual(c.game_settings("openrouter", self.model, None, game="junqi")["budget"], 0)
         self.assertEqual(c.game_settings("lan-test", "tiny", None, game="mafia")["budget"], 4096)
         self.save("mafia", self.route, {}, {"budget": 16384})
         self.assertEqual(c.game_settings("openrouter", self.model, None, game="mafia")["budget"], 8192)
@@ -70,7 +116,7 @@ class GameOptions(unittest.TestCase):
         self.save("tank-program", self.route, {}, {"budget": 0})
         self.assertEqual(resolved()["budget"], 65536)
         self.assertEqual((resolved("tank")["budget"], resolved("tank")["effort"]), (16384, "medium"))
-        self.assertEqual(c.settings("openrouter", self.model)["budget"], 4096)
+        self.assertEqual(c.settings("openrouter", self.model)["budget"], 0)
 
     def test_explicit_uncapped_on_cloud_preserves_lan_limit(self):
         self.save("mafia", "*", {"budget": 0})
@@ -130,7 +176,7 @@ class GameOptions(unittest.TestCase):
             c.options({"mode": "auto"})
 
     def test_short_turn_and_invalid_writes(self):
-        self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 4096)
+        self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 0)
         snapshot = self.save("bubble", "*", {"budget": 2048})
         self.assertEqual(c.game_settings("openrouter", self.model, game="bubble")["budget"], 2048)
         for game, route, values in (
@@ -187,11 +233,11 @@ class GameOptions(unittest.TestCase):
         me = seats(st, "villager")[0]
         wolf, ally = seats(st, "wolf")
         st.update(phase="day_vote", pk=[wolf, ally])
-        with patch.object(c, "call", side_effect=[plain("", "length"), reply("vote", {"target": wolf})]) as send:
+        with patch.object(c, "call", side_effect=[plain("", "length"), reply("vote", {"target": wolf, "thought": "核对票型"})]) as send:
             move, record = ai._call_model(st, me, self.route, "day_vote", {me: self.route})
         self.assertEqual(move["target"], wolf)
         self.assertEqual(record["limit"], 16384)
         bodies = [call.args[2] for call in send.call_args_list]
         self.assertEqual([body["max_tokens"] for body in bodies], [16384, 16384])
         self.assertEqual([body["reasoning"]["effort"] for body in bodies], ["low", "low"])
-        self.assertEqual(c.settings("openrouter", self.model)["budget"], 4096)
+        self.assertEqual(c.settings("openrouter", self.model)["budget"], 0)

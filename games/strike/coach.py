@@ -46,7 +46,7 @@ def advise(request, *, chat=None):
         connections.token_for(platform, ""),
         model,
         "",
-        options["budget"] if options.get("game_budget") else min(256, options["budget"]),
+        options["budget"] if options.get("game_budget") else connections.capped(options["budget"], 256),
         options,
         messages=[
             {"role": "system", "content": PROMPT},

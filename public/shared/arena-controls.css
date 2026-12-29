@@ -755,6 +755,13 @@ select.ar-input {
   }
 }
 
+.pm-probes { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; }
+.pm-probes .ar-btn { padding:4px 10px; font-size:12px; min-height:28px; }
+.pm-probes .ar-btn[hidden] { display:none; }
+.pm-probes .pm-limit-note { flex:1 1 160px; }
+.pm-model-cell .pm-probe { grid-column:2; font-size:11px; overflow-wrap:anywhere; color:var(--accent); }
+.pm-model-cell .pm-probe.oc-red { color:#fb807d; }
+.pm-models-table [data-pm-budget].ar-select { padding:0 15px 0 4px; background-position:right 3px center; }
 .pm-limit-note {
   font-size: 12px;
   line-height: 1.5;

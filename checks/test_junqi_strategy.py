@@ -67,7 +67,7 @@ class Strategy(unittest.TestCase):
             row = ai.decide_turn(state, {"models": MODELS})["A"]
         send.assert_called_once()
         payload = send.call_args.args[2]
-        self.assertEqual(set(payload), {"model", "messages", "max_completion_tokens"})
+        self.assertEqual(set(payload), {"model", "messages"})
         self.assertEqual(row["requests"][0]["method"], "json")
         self.assertEqual(row["requests"][0]["effort"], "auto")
         self.assertEqual(

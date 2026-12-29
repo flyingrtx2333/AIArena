@@ -12,7 +12,7 @@ const fields = {
   effort: text('推理强度','Effort'),
 }
 const labels = {
-  0:text('不设上限','Uncapped'),
+  0:platformDefault,
   on:text('开启','On'), off:text('关闭','Off'),
   low:text('低','Low'), medium:text('中','Medium'), high:text('高','High'), max:text('最高','Max'),
 }

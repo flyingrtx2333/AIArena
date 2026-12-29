@@ -338,7 +338,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
     limit = opts["budget"]
     if opts["mode"] == "off":
         if not opts.get("game_budget"):
-            limit = min(limit, max(FAST_LIMIT, previous.get(seat, {}).get("retry_limit", 0)))
+            limit = connections.capped(limit, max(FAST_LIMIT, previous.get(seat, {}).get("retry_limit", 0)))
         if connections.is_lan(platform) and connections.profiles.get(platform, {}).get("gbnf"):
             rule = f'root ::= [0-{len(candidates) - 1}] "|" [一-龥]{{2,8}}'
             if prediction:
@@ -435,7 +435,7 @@ def _decide_seat(state, seat, model_key, publish=None, models=None, previous=Non
             "model": model_key,
             "action": None,
             "thought": "",
-            "retry_limit": min(opts["budget"], 2 * max(limit, out_tok or 0)) if truncated else limit,
+            "retry_limit": connections.capped(opts["budget"], 2 * max(limit, out_tok or 0)) if truncated and limit else limit,
             "response": text,
             "failed": f"{type(exc).__name__}: {str(exc)[:120]}",
             "seconds": round(time.monotonic() - start, 2),

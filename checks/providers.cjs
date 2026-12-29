@@ -91,6 +91,20 @@ const { chromium } = require('playwright'),
     await page.selectOption('#providers-modal select[data-opt="effort"][data-model="flight-2"]', 'high')
     await page.selectOption('#providers-modal select[data-opt="budget"][data-model="flight-2"]', '4096')
     await saved()
+    const probes = []
+    const respond = async route => {
+      const body = route.request().postDataJSON()
+      if (body.action !== 'test') return route.continue()
+      probes.push([body.model, body.options[body.model].budget])
+      await route.fulfill({json:{ok:true}})
+    }
+    await page.route('**/api/providers', respond)
+    await page.fill('#pmFilter', 'flight-2')
+    await page.click('#pmProbe')
+    await page.waitForFunction(() => document.querySelector('#feedback')?.textContent.includes('已测 2/2 · 成功 2'))
+    assert.deepEqual(probes.sort(), [['flight-1', 0], ['flight-2', 4096]])
+    await page.unroute('**/api/providers', respond)
+    await page.fill('#pmFilter', '')
     await page.click('#providers-modal [data-act="providersToNew"]')
     assert.equal(await page.inputValue('#parallel'), '8')
     await page.selectOption('#parallel', '3')
@@ -289,6 +303,7 @@ const { chromium } = require('playwright'),
     await page.fill('#sp-new', mimo)
     await page.press('#sp-new', 'Enter')
     await savedModel()
+    assert.equal(await page.inputValue('[data-pm-budget]'), '0')
     await page.selectOption('[data-pm-budget]', '2048')
     assert.deepEqual(await page.locator('[data-pm-mode] option').allTextContents(), ['开启', '关闭'])
     await page.selectOption('[data-pm-mode]', 'off')
@@ -315,6 +330,46 @@ const { chromium } = require('playwright'),
     await page.click('[data-pm=del]')
     await savedModel()
     assert.deepEqual(JSON.parse(fs.readFileSync(file)).openai.options, {})
+    assert.ok(await page.isDisabled('[data-pm=test-enabled]'))
+    // Mock every probe. Filters, pagination and switching providers must not change the batch.
+    const calls = []
+    let release
+    const gate = new Promise(resolve => { release = resolve })
+    const intercept = async route => {
+      const body = route.request().postDataJSON()
+      if (body.action !== 'test') return route.continue()
+      calls.push(body)
+      await gate
+      const fail = body.model === 'gpt-6-luna' && calls.filter(p => p.model === body.model).length === 1
+      await route.fulfill({status:fail ? 429 : 200, json:fail ? {error:'模拟限流'} : {ok:true}})
+    }
+    await page.route('**/api/providers', intercept)
+    const ids = ['gpt-6-luna', ...Array.from({length:20}, (_, i) => 'demo-' + i)]
+    await page.fill('#sp-new', [...ids, 'disabled'].join(' '))
+    await page.press('#sp-new', 'Enter')
+    await savedModel()
+    await page.fill('#sp-filter', 'disabled')
+    await page.click('[data-pm=toggle].on')
+    await savedModel()
+    await page.fill('#sp-filter', 'gpt-6-luna')
+    await page.waitForFunction(() => document.querySelector('[data-model-price]')?.textContent.includes('$0.1'))
+    await page.selectOption('[data-pm-budget]', '4096')
+    await savedModel()
+    await page.click('[data-pm=test-enabled]')
+    assert.ok(await page.isDisabled('[data-pm=test-enabled]'))
+    await page.click('[data-pm=vendor][data-key=gemini]')
+    release()
+    await page.click('[data-pm=vendor][data-key=openai]')
+    await page.waitForFunction(() => document.querySelector('.pm-message')?.textContent.includes('已测 21/21 · 成功 20 · 失败 1'))
+    assert.deepEqual(calls.map(p => p.model).sort(), ids.sort())
+    assert.ok(calls.every(p => p.platform === 'openai' && p.options[p.model].budget === (p.model === 'gpt-6-luna' ? 4096 : 0)))
+    assert.match(await page.textContent('.pm-probe'), /模拟限流/)
+    await page.click('[data-pm=test-failed]')
+    await page.waitForFunction(() => document.querySelector('.pm-message')?.textContent.includes('已测 1/1 · 成功 1 · 失败 0'))
+    assert.equal(calls.length, 22)
+    assert.equal(calls.at(-1).model, 'gpt-6-luna')
+    assert.ok(await page.isHidden('[data-pm=test-failed]'))
+    await page.unroute('**/api/providers', intercept)
 
     await page.click('[data-pm=vendor][data-key=flyingrtx]')
     await page.fill('#sp-new', mimo)

@@ -1,5 +1,5 @@
 import { formatTokens, tokenHTML } from '../../shared/token-format.js'
-import { createModelPicker, describeModel, shortModelName } from '../../shared/providers-modal.js'
+import { createModelPicker, describeModel, shortModelName, probeProvider, probeBatch, showModelPrices } from '../../shared/providers-modal.js'
 import { openingGet } from '/shared/opening.js'
 import { providerSync, cachedModels, cacheModels } from '../../shared/provider-sync.js'
 import { confirmAction, confirmRemoveProvider } from '../../shared/dialog.js'
@@ -2362,7 +2362,7 @@ let preferences,
 function modelOpts(id, edit = true) {
   const value = preferences[id] || (isLan(providerVendor)
     ? { mode: 'off', effort: 'low', budget: 1024 }
-    : { mode: 'on', effort: 'low', budget: 4096 })
+    : { mode: 'on', effort: 'low', budget: 0 })
   if (edit) preferences[id] = value
   return value
 }
@@ -2432,7 +2432,14 @@ const pmWrites = providerSync((vendor, result, key) => {
   }
   pmFeedback(result ? '已保存' : '')
 })
+function pmProbeButton() {
+  const button = $('pmProbe')
+  if (!button) return
+  button.disabled = !providerEnabled.size || pmWrites.saving(providerVendor) || !!pmWrites.error(providerVendor)
+  button.textContent = `测试已启用 (${providerEnabled.size})`
+}
 function pmFeedback(text) {
+  pmProbeButton()
   const failure = pmWrites.error(providerVendor)
   $('feedback').textContent = failure ? '未保存 · ' + failure : pmWrites.saving(providerVendor) ? '正在保存…' : text
   $('feedback').classList.toggle('error', !!failure)
@@ -2481,6 +2488,7 @@ function closeProvidersModal() {
   providerVendor = ''
 }
 function pmUpdateCount() {
+  pmProbeButton()
   const el = $('pmCount')
   if (el) el.textContent = `已启用 ${providerEnabled.size} / 共 ${providerCatalog.length}`
   const sideCount = document.querySelector(`.pm-vendor[data-key="${providerVendor}"] .pm-v-count`)
@@ -2503,7 +2511,7 @@ function renderProviderRows() {
     return
   }
   const v = providerVendor
-  const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384].filter((x) => !isLan(v) || x <= 4096)
+  const budgets = [0, 256, 512, 1024, 2048, 4096, 8192, 16384].filter(x => !isLan(v) || (x > 0 && x <= 4096))
   box.innerHTML = rows
     .map((id) => {
       const on = providerEnabled.has(id)
@@ -2522,8 +2530,8 @@ function renderProviderRows() {
       return (
         `<div class="pm-row ${on ? 'is-on' : 'is-off'}" data-model="${esc(id)}">` +
         `<button type="button" class="pm-status ${on ? 'on' : 'off'}" data-act="toggleModel" data-key="${esc(id)}" title="${on ? '点击禁用' : '点击启用'}"><i></i>${on ? '启用' : '禁用'}</button>` +
-        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span class="pm-name-text">${esc(shortName)}</span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}${v === 'openrouter' ? providerButton(esc(id), opts.provider) : ''}</div>` +
-        `<div class="pm-opt-wrap">${optSelect('budget', budgets.map((x) => [x, x]), opts.budget)}</div>` +
+        `<div class="pm-name" title="${esc(id)}">${modelLogo(id, v)}<span style="display:grid;min-width:0"><span class="pm-name-text">${esc(shortName)}</span>${['openai','gemini'].includes(v) ? `<small data-model-price="${esc(v+'|'+id)}" hidden></small>` : ''}<small data-pm-probe="${esc(v+'|'+id)}" hidden></small></span>${source ? `<span class="modal-source">${esc(source)}</span>` : ''}${v === 'openrouter' ? providerButton(esc(id), opts.provider) : ''}</div>` +
+        `<div class="pm-opt-wrap">${optSelect('budget', budgets.map((x) => [x, x || '平台默认']), opts.budget)}</div>` +
         `<div class="pm-opt-wrap">${optSelect('mode', [['on', '开启'], ['off', '关闭']], opts.mode)}</div>` +
         `<div class="pm-opt-wrap">${showEffort ? optSelect('effort', levels, opts.effort) : '<span class="pm-na">—</span>'}</div>` +
         `<div class="pm-row-act">${v === 'openrouter' ? limitButton(esc(id), opts.max_price) : ''}<button type="button" data-act="testRow" data-key="${esc(id)}" title="测试此模型">测试</button><button type="button" class="pm-del" data-act="removeModel" data-key="${esc(id)}" title="移除此行" aria-label="移除 ${esc(id)}">×</button></div>` +
@@ -2531,6 +2539,8 @@ function renderProviderRows() {
       )
     })
     .join('')
+  showModelPrices(box)
+  showProbes()
 }
 function addProviderModel(raw) {
   const added = String(raw || '')
@@ -2642,7 +2652,7 @@ function renderProvidersModal() {
     '</div>' +
     '<div class="pm-foot">' +
     '<div id="feedback" role="status"></div>' +
-    '<div class="pm-foot-btns"><button type="button" data-act="pmRetry" id="pmRetry" hidden>重试</button>' +
+    '<div class="pm-foot-btns"><button type="button" id="pmProbe" data-act="testEnabled" title="测试当前平台全部已启用模型，可能产生费用"></button><button type="button" data-act="pmRetry" id="pmRetry" hidden>重试</button>' +
     (pmReturnTo === 'new'
       ? '<button type="button" data-act="providersToNew">返回新对局</button>'
       : '<button type="button" data-act="closeProvidersModal">关闭设置</button>') +
@@ -2678,12 +2688,22 @@ function styleField(id, value) {
     '</select></label>'
   )
 }
+const pmReceipts = new Map()
+function showProbes() {
+  for (const note of document.querySelectorAll('#pmTable [data-pm-probe]')) {
+    const receipt = pmReceipts.get(note.dataset.pmProbe)
+    note.hidden = !receipt
+    note.textContent = receipt?.error ? `${receipt.error} · ${receipt.elapsed} s` : receipt?.result || ''
+    note.title = note.textContent
+  }
+}
 async function manage(act, targetModel) {
   const vendor = providerVendor,
     feedback = $('feedback'),
     key = $('secret')?.value.trim() || ''
   if (!vendor || !feedback) return
   const models = providerCatalog.filter((id) => providerEnabled.has(id))
+  if (act === 'testEnabled' && (!models.length || pmWrites.saving(vendor) || pmWrites.error(vendor))) return
   const testId = targetModel || models[0] || providerCatalog[0]
   if (act === 'test' && !testId) {
     feedback.textContent = '请先填入模型 ID'
@@ -2703,15 +2723,33 @@ async function manage(act, targetModel) {
   controls.forEach((b) => (b.disabled = true))
   feedback.textContent = '处理中…'
   try {
+    if (act === 'testEnabled' || act === 'test') {
+      const selected = act === 'test' ? [testId] : models
+      for (const id of selected) pmReceipts.delete(vendor + '|' + id)
+      await probeBatch(selected, async model => {
+        const id = vendor + '|' + model
+        const result = await probeProvider({
+          platform: vendor, action: 'test', key, model, options: { [model]: modelOpts(model, false) },
+          ...(vendor === 'openrouter' ? {routing: providerRouting} : {}),
+        })
+        pmReceipts.set(id, result)
+        return result
+      }, message => {
+        if (feedback.isConnected) {
+          feedback.textContent = message
+          showProbes()
+        }
+      })
+      return
+    }
     const send = () => request('providers', {
       platform: vendor, action: act, key: act === 'remove' ? '' : key,
-      ...(act === 'test' ? { model: testId, options: { [testId]: modelOpts(testId, false) },
-        ...(vendor === 'openrouter' ? { routing: providerRouting } : {}) } : {}),
     })
     const data = await (act === 'remove' ? pmWrites.enqueue(send) : send())
     if (act === 'remove') {
       Object.assign(status, data)
       delete pmDrafts[vendor]
+      for (const id of providerCatalog) pmReceipts.delete(vendor + '|' + id)
       pmWrites.clearError(vendor)
       if (feedback.isConnected) {
         openProvidersModal(vendor)
@@ -2728,13 +2766,14 @@ async function manage(act, targetModel) {
       cacheModels(vendor, providerCatalog)
       renderProviderRows()
       pmFeedback(`已获取 ${data.items.length} 个模型`)
-    } else if (feedback.isConnected) pmFeedback(`${testId} 已返回有效文本`)
+    }
   } catch (err) {
     feedback.textContent = err.message
   } finally {
     controls.forEach((b) => {
       if (b.isConnected) b.disabled = false
     })
+    pmProbeButton()
   }
 }
 
@@ -3362,7 +3401,7 @@ document.addEventListener('click', async (e) => {
     return
   }
   if (act === 'pmRetry') return saveProvider()
-  if (['remove', 'test', 'catalog'].includes(act)) return manage(act)
+  if (['remove', 'test', 'testEnabled', 'catalog'].includes(act)) return manage(act)
   if (act === 'stats') {
     while (syncing) await new Promise((r) => setTimeout(r, 60))
     await sync(+key)

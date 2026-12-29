@@ -6,6 +6,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from aiarena.models import connections
 from aiarena.models.catalog import MODELS
 from games.starorbit.ai import brain, strategy
 from games.starorbit.ai.inference import Inference
@@ -59,7 +60,7 @@ def audit(path):
 class Contest(Inference):
     def options(self, key):
         opts = super().options(key)
-        return dict(opts, budget=min(opts["budget"], self.budget))
+        return dict(opts, budget=connections.capped(opts["budget"], self.budget))
 
 
 def play(ai, seed, models, turns):

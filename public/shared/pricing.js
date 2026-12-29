@@ -1,3 +1,5 @@
+import { providerSpec } from './provider-specs.js'
+export { specialPrice } from './provider-specs.js'
 import { routeKey } from './model-names.js'
 import routerSeed from './openrouter-rates.json' with { type: 'json' }
 
@@ -8,7 +10,7 @@ export const usdCny = 6.7004
 export const fxSource = 'https://www.chinamoney.com.cn/chinese/ccprnoticecontent/index.html?searchDate=' + reviewed
 const sources = {
   openai: ['OpenAI', 'https://developers.openai.com/api/docs/pricing/', 'USD'],
-  gemini: ['Google AI Studio', 'https://ai.google.dev/gemini-api/docs/pricing', 'USD'],
+  gemini: ['Google AI Studio', 'https://aistudio.google.com/docs/pricing', 'USD'],
   tencent: ['腾讯云 · 广州', 'https://cloud.tencent.com/document/product/1823/130055'],
   bailian: ['阿里云 · 北京', 'https://help.aliyun.com/zh/model-studio/model-pricing'],
   volcengine: ['火山方舟', 'https://www.volcengine.com/docs/82379/1544106'],
@@ -21,16 +23,6 @@ const routes = new Map([
   ['openai_official', 'openai'], ['nvidia', 'nvidia'], ['zhipu', 'zhipu'], ['ollama', 'local'],
 ])
 const standard = new Map([
-  ['openai|gpt-6.3-astra', [8, 0.4, 40]],
-  ['openai|gpt-6.2-sol', [2, 0.1, 10]],
-  ['openai|gpt-6.1-terra', [1, 0.05, 5]],
-  ['openai|gpt-6-luna', [0.1, 0.01, 0.5]],
-  ['gemini|gemini-helium', [1.5, 0.075, 7.5]],
-  ['gemini|gemini-4-helium', [1.5, 0.075, 7.5]],
-  ['gemini|gemini-4-hydrogen', [1.5, 0.075, 7.5]],
-  ['gemini|gemini-3.8-flash', [1.5, 0.15, 7.5]],
-  ['gemini|gemini-3.5-flash-lite', [0.3, 0.03, 2.5]],
-  ['gemini|gemini-2.5-flash-lite', [0.1, 0.01, 0.4]],
   ['tencent|hy4', [6, 0.3, 18]],
   ['tencent|hy4-flash', [0.5, 0.02, 2]],
   ['tencent|hy3', [1, 0.25, 4]],
@@ -122,8 +114,9 @@ export function rateFor(key, time, input, quote) {
   if (/^lan(-|$)/.test(provider)) provider = 'local'
   if (provider === 'gemini') model = model.replace(/^models\//, '')
   const id = provider + '|' + model
-  let rates = standard.get(id)
-  let tier = ''
+  const spec = providerSpec(id)
+  let rates = spec?.rates || standard.get(id)
+  let tier = spec?.reference ? '参考价' : ''
   if (provider === 'local') rates = [0, 0, 0]
   if (
     (provider === 'tencent' || provider === 'bailian' || provider === 'volcengine') &&
@@ -144,20 +137,22 @@ export function rateFor(key, time, input, quote) {
       tier = '长上下文'
     }
   }
-  if (provider === 'openai' && input > 272000) {
-    rates = [rates[0] * 2, rates[1] * 2, rates[2] * 1.5]
+  if (spec?.long && input > spec.threshold) {
+    rates = spec.long
     tier = '长上下文'
   }
-  if (id === 'tencent|hy4' || id === 'gemini|gemini-3.8-flash') {
+  const halfUntil = id === 'tencent|hy4' ? Date.parse('2027-01-01T00:00:00+08:00') / 1000 : spec?.halfUntil
+  if (halfUntil) {
     if (!time) return null
-    const end = id === 'tencent|hy4' ? '2027-01-01T00:00:00+08:00' : '2027-01-01T00:00:00Z'
-    if (time * 1000 < Date.parse(end)) {
+    if (time < halfUntil) {
       rates = rates.map(n => n / 2)
       tier = '限时五折'
     }
   }
+  // No cache discount is published for some Pro models. Never bill a cache hit as free.
+  if (rates[1] == null) rates = [rates[0], rates[0], rates[2]]
   const [name, url, currency = 'CNY'] = sources[provider]
-  return { name, url, currency, rates, tier, model: model || '本地' }
+  return { name, url, currency, rates, tier, model: model || '本地', asOf: spec?.asOf, reference: spec?.reference }
 }
 
 export function emptyCost() {

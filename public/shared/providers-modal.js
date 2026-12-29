@@ -35,7 +35,7 @@ export async function showModelPrices(root, quotes, fallback = '') {
   const labels = root.querySelectorAll('[data-model-price]')
   if (!labels.length && !quotes) return
   try {
-    const { rateFor, setRouterPrices, reviewed, unitPrice } = await import('./pricing.js')
+    const { rateFor, setRouterPrices, reviewed, unitPrice, specialPrice } = await import('./pricing.js')
     if (quotes) setRouterPrices(quotes)
     const now = Date.now() / 1000
     const en = document.documentElement.lang === 'en'
@@ -44,7 +44,10 @@ export async function showModelPrices(root, quotes, fallback = '') {
       const isRouter = key.startsWith('openrouter|')
       const rate = isRouter ? rateFor(key) : rateFor(key, now, 0)
       if (!rate) {
-        el.textContent = isRouter ? '按回执计费' : fallback
+        const sheet = /^(openai|gemini)\|/.test(key)
+        el.textContent = isRouter ? '按回执计费' : sheet
+          ? specialPrice(key, now, en) || (en ? 'Price unverified' : '单价待核实')
+          : fallback
         el.hidden = !el.textContent
         el.removeAttribute('title')
         continue
@@ -52,12 +55,13 @@ export async function showModelPrices(root, quotes, fallback = '') {
       const unit = rate.currency === 'CNY' ? '¥' : '$'
       const [input, read, output] = rate.rates.map(n => unitPrice(n, unit))
       const extra = rate.request ? ' + ' + unit + rate.request + (en ? '/request' : '/次') : ''
-      const tier = en ? ({高峰:'peak', 空闲:'off-peak', 分时:'time-based', 限时五折:'50% off', 长上下文:'long context'})[rate.tier] : rate.tier
+      const tier = en ? ({高峰:'peak', 空闲:'off-peak', 分时:'time-based', 限时五折:'50% off', 长上下文:'long context', 参考价:'estimate'})[rate.tier] : rate.tier
       const price = (en ? `In ${input} · Out ${output}` : `输入 ${input} · 输出 ${output}`) + ' / 1M Token'
       el.textContent = rate.rates.some(n => n > 0) || rate.request ? price + extra + (tier ? ' · ' + tier : '') : '免费'
       const stamp = rate.asOf ? new Date(rate.asOf * 1000).toISOString().slice(0, 10) : reviewed
       el.title = [
         isRouter ? '' : rate.name,
+        rate.reference && (en ? 'Estimated from ' : '参考 ') + rate.reference,
         price,
         (en ? 'Cache read ' : '缓存读取 ') + read,
         rate.write != null && (en ? 'Cache write ' : '缓存写入 ') + unitPrice(rate.write, unit),
@@ -171,6 +175,32 @@ async function postJson(url, body, signal) {
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || `请求失败 (${res.status})`)
   return data
+}
+
+export async function probeProvider(payload) {
+  const start = performance.now()
+  const elapsed = () => ((performance.now() - start) / 1000).toFixed(2)
+  try {
+    const res = await postJson('/api/providers', payload, AbortSignal.timeout(90000))
+    if (!res.ok) throw Error('模型测试失败')
+    return { result: `✓ ${elapsed()} s` }
+  } catch (err) {
+    return { error: err.message || '模型测试失败', elapsed: elapsed() }
+  }
+}
+
+export async function probeBatch(models, probe, update) {
+  let done = 0, failed = 0
+  const progress = () => update(english
+    ? `Tested ${done}/${models.length} · Passed ${done - failed} · Failed ${failed}`
+    : `已测 ${done}/${models.length} · 成功 ${done - failed} · 失败 ${failed}`)
+  progress()
+  await Promise.all(models.map(async model => {
+    const receipt = await probe(model)
+    done++
+    if (receipt.error) failed++
+    progress()
+  }))
 }
 
 // Keep keyboard shortcuts and tab navigation in the topmost dialog, including
@@ -308,7 +338,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     const lan = isLanVendor(activeVendor)
     const saved = d.options[model] || {}
     return {
-      budget: Number(saved.budget ?? (lan ? 1024 : 4096)),
+      budget: Number(saved.budget ?? (lan ? 1024 : 0)),
       mode: saved.mode || (lan ? 'off' : 'on'),
       effort: saved.effort || 'low',
       ...(activeVendor === 'openrouter' ? { max_price: saved.max_price ?? {}, provider: saved.provider ?? {} } : {}),
@@ -348,7 +378,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     root.querySelector('[data-pm=prev]').disabled = d.page === 1
     root.querySelector('[data-pm=next]').disabled = d.page === pages
     if (resetScroll) tbody.closest('.pm-table-scroll').scrollTop = 0
-    const budgets = [256, 512, 1024, 2048, 4096, 8192, 16384].filter((x) => !isLan || x <= 4096)
+    const budgets = [0, 256, 512, 1024, 2048, 4096, 8192, 16384].filter(x => !isLan || (x > 0 && x <= 4096))
 
     tbody.innerHTML = rows.length
       ? rows
@@ -365,12 +395,13 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
                     <span class="pm-model-logo">${modelLogoSvg(m)}</span>
                     ${modelCaption(activeVendor, m, 'pm-model-id')}
                     ${activeVendor === 'openrouter' ? providerButton(escHtml(m), d.options[m]?.provider) : ''}
-                    ${embedded ? modelInputs(d, m) + '<small class="pm-probe" role="status" hidden></small>' : ''}
+                    ${embedded ? modelInputs(d, m) : ''}
+                    <small class="pm-probe" role="status" hidden></small>
                   </div>
                 </td>
                 <td>
                   <select class="ar-select" style="height:26px;font-size:11px" aria-label="${escHtml(m)} 单次输出上限（Token）" data-pm-budget="${escHtml(m)}">
-                    ${budgets.map((b) => `<option value="${b}" ${budget === b ? 'selected' : ''}>${b}</option>`).join('')}
+                    ${budgets.map((b) => `<option value="${b}" ${budget === b ? 'selected' : ''}>${b || (english ? 'Provider' : '平台默认')}</option>`).join('')}
                   </select>
                 </td>
                 <td>
@@ -436,15 +467,22 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
 
   function updateTestButtons(d) {
     const locked = writes.saving(activeVendor) || !!d.pending
+    const batch = root.querySelector('[data-pm=test-enabled]')
+    if (!batch) return
+    const retry = root.querySelector('[data-pm=test-failed]')
+    const failures = failedModels(activeVendor, d).length
+    batch.textContent = (english ? 'Test enabled' : '测试已启用') + ' (' + d.enabled.size + ')'
+    batch.disabled = locked || !!writes.error(activeVendor) || !d.enabled.size
+    retry.hidden = !failures || d.pending === 'batch'
+    retry.disabled = batch.disabled
+    retry.textContent = (english ? 'Retry failed' : '重试失败项') + ' (' + failures + ')'
     for (const button of root.querySelectorAll('[data-pm=test]')) {
       const receipt = tests.get(activeVendor + '|' + button.dataset.model)
       const pending = receipt?.pending
-      if (embedded) {
-        const note = button.closest('tr').querySelector('.pm-probe')
-        note.hidden = !receipt || !!pending
-        note.classList.toggle('oc-red', !!receipt?.error)
-        note.textContent = receipt?.error ? `${receipt.error} · ${receipt.elapsed} s` : receipt?.result || ''
-      }
+      const note = button.closest('tr').querySelector('.pm-probe')
+      note.hidden = !receipt || !!pending
+      note.classList.toggle('oc-red', !!receipt?.error)
+      note.textContent = receipt?.error ? `${receipt.error} · ${receipt.elapsed} s` : receipt?.result || ''
       button.disabled = locked || !!pending
       button.textContent = pending ? (english ? 'Testing…' : '测试中…') : t('测试')
     }
@@ -520,7 +558,11 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
               <input class="ar-input" id="sp-new" type="text" style="flex:1" placeholder="手动添加模型 ID（空格分隔）" value="${escHtml(d.newModel)}" />
               <button class="ar-btn" data-pm="add">添加</button>
             </div>
-            <div class="pm-limit-note">单次输出上限含推理 Token。${limitNote ? escHtml(limitNote) : ''}${gameLimit ? `关闭思考时，默认上限 ${gameLimit} Token。` : ''}</div>
+            <div class="pm-probes">
+              <button type="button" class="ar-btn" data-pm="test-enabled" title="${english ? 'Tests every enabled model for this provider. Usage may be billed.' : '测试当前提供商全部已启用模型，可能产生费用'}"></button>
+              <button type="button" class="ar-btn" data-pm="test-failed" hidden></button>
+              <div class="pm-limit-note">单次输出上限含推理 Token。${limitNote ? escHtml(limitNote) : ''}${gameLimit ? `关闭思考时，默认上限 ${gameLimit} Token。` : ''}</div>
+            </div>
             <div class="pm-table-scroll">
               <table class="pm-models-table">
                 <thead>
@@ -620,6 +662,36 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     save()
   }
 
+  function failedModels(vendor, d) {
+    return [...d.enabled].filter(model => tests.get(vendor + '|' + model)?.error)
+  }
+
+  function probe(vendor, d, model) {
+    return testModel(vendor, model, {
+      action: 'test', platform: vendor, key: d.key, model, options: { [model]: modelOptions(d, model) },
+      ...(vendor === 'openrouter' ? { routing: d.routing } : {}),
+    })
+  }
+
+  async function testEnabled(retry) {
+    const vendor = activeVendor
+    const d = draftFor(vendor)
+    if (d.pending || writes.saving(vendor) || writes.error(vendor)) return
+    // Snapshot the whole provider, independent of filters, pagination and later edits.
+    const models = retry ? failedModels(vendor, d) : [...d.enabled]
+    if (!models.length) return
+    d.pending = 'batch'
+    try {
+      await probeBatch(models, model => probe(vendor, d, model), message => {
+        d.message = message
+        if (!root.hidden && activeVendor === vendor) updateStatus(d)
+      })
+    } finally {
+      d.pending = ''
+      if (!root.hidden && activeVendor === vendor) updateStatus(d)
+    }
+  }
+
   async function request(action, model) {
     // A provider can still be loading after the user switches to another tab.
     const vendor = activeVendor
@@ -628,17 +700,12 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     if (action === 'remove' && !(await confirmRemoveProvider(profiles[vendor]?.label || vendor))) return
     const payload = { platform: vendor, action }
     if (action !== 'remove') payload.key = d.key
-    if (vendor === 'openrouter' && action === 'test') payload.routing = d.routing
-    if (action === 'test') {
-      payload.model = model
-      payload.options = { [model]: modelOptions(d, model) }
-    }
     d.pending = action
     d.message = { catalog: '正在拉取模型列表…', test: `正在测试 ${model}…`, remove: '正在移除…' }[action]
     updateStatus(d)
     let refresh = false
     try {
-      const send = () => action === 'test' ? testModel(vendor, model, payload) : postJson('/api/providers', payload)
+      const send = () => action === 'test' ? probe(vendor, d, model) : postJson('/api/providers', payload)
       const res = await (action === 'remove' ? writes.enqueue(send) : send())
       if (action === 'test') {
         if (res.error) throw Error(res.error)
@@ -663,6 +730,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       } else {
         profiles = res.profiles || profiles
         try { localStorage.removeItem('arena.pm.inputs.' + vendor) } catch {}
+        for (const m of d.catalog) tests.delete(vendor + '|' + m)
         delete drafts[vendor]
         writes.clearError(vendor)
         draftFor(vendor).message = '已移除该提供商'
@@ -707,6 +775,8 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     const m = btn.dataset.model
     if (act === 'close') {
       close()
+    } else if (act === 'test-enabled' || act === 'test-failed') {
+      testEnabled(act === 'test-failed')
     } else if (act === 'retry') {
       save()
     } else if (act === 'vendor') {
@@ -742,6 +812,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
       d.catalog = d.catalog.filter(x => x !== m)
       d.enabled.delete(m)
       delete d.options[m]
+      tests.delete(activeVendor + '|' + m)
       renderTableBody(false)
       save()
     } else {
@@ -827,12 +898,7 @@ export function createProvidersModal({ onUpdate, gameLimit, limitNote, embedded 
     const route = platform + '|' + model
     const current = tests.get(route)
     if (current?.pending) return current.pending
-    const start = performance.now()
-    const pending = writes.settled().then(async () => {
-      const res = await postJson('/api/providers', payload, AbortSignal.timeout(90000))
-      if (!res.ok) throw Error('模型测试失败')
-      return { result:`✓ ${((performance.now() - start) / 1000).toFixed(2)} s` }
-    }).catch(err => ({error:err.message || '模型测试失败', elapsed:((performance.now()-start)/1000).toFixed(2)})).then(receipt => {
+    const pending = writes.settled().then(() => probeProvider(payload)).then(receipt => {
       tests.set(route, receipt)
       if (!root.hidden && activeVendor === platform) updateTestButtons(draftFor(platform))
       return receipt

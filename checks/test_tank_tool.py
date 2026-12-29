@@ -282,7 +282,7 @@ class TankToolTests(unittest.TestCase):
             connections.profiles["lan"] = {"gbnf": True}
             result = self.decide(("", {"_finish": "length"}), (self.raw, {}), model=model)
             first, second = self.requests
-            self.assertEqual(second.args[4], 1024 if model == "lan|test" else 4096)
+            self.assertEqual(second.args[4], 1024 if model == "lan|test" else 0)
             self.assertEqual(first.args[5]["mode"], second.args[5]["mode"])
             self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
             self.assertEqual(
@@ -465,6 +465,7 @@ class TankToolTests(unittest.TestCase):
         self.assertIn("无法识别", messages[1]["content"])
 
     def test_empty_after_reasoning_keeps_saved_limit_on_same_frame(self):
+        self.enterContext(patch.object(connections, "settings", return_value=connections.options({"budget": 4096})))
         state = ricochet.create(442194, list("AB"), 80)
         usage = {"completion_tokens": 1024, "completion_tokens_details": {"reasoning_tokens": 1024}}
         short = connections.EmptyReply({"finish_reason": "length"}, usage, 1024)
@@ -540,7 +541,7 @@ class TankToolTests(unittest.TestCase):
                 self.assertEqual(req.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
                                  prompts.build_prompts(self.state, "A")[1])
         self.decide(TimeoutError(), (self.raw, {}), model=model)
-        self.assertEqual([req.args[4] for req in self.requests], [4096, 4096])
+        self.assertEqual([req.args[4] for req in self.requests], [0, 0])
 
     def test_luna_keeps_reasoning_and_uses_the_same_fields_without_function_tools(self):
         self.graze()
@@ -553,7 +554,7 @@ class TankToolTests(unittest.TestCase):
         body = send.call_args.args[2]
         self.assertNotIn("tools", body)
         self.assertEqual(body["reasoning_effort"], "low")
-        self.assertEqual(body["max_completion_tokens"], 4096)
+        self.assertNotIn("max_completion_tokens", body)
         self.assertEqual(body["response_format"]["type"], "json_schema")
         schema = body["response_format"]["json_schema"]["schema"]
         self.assertEqual(schema["required"][:3], ["move", "aim", "fire"])
