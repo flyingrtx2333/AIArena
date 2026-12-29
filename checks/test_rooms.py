@@ -747,7 +747,7 @@ class Table(unittest.TestCase):
                     ("1 1-27", usage),
                     ("阵号 2 换位 29-1", usage),
                     ("2|保密阵型|封路", usage),
-                    ('{"move":1,"plan":"私人决策"}', usage),
+                    ('{"move":1,"reason":"私人决策"}', usage),
                 ],
             ) as chat,
         ):

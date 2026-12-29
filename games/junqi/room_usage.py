@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from aiarena.models import connections, router_pricing, usage_audit
+from games.junqi import protocol
 
 _target = ContextVar("junqi_usage", default=None)
 
@@ -90,7 +91,7 @@ def chat(platform, token, model, *args, **kwargs):
         connections.request_observer.reset(binding)
 
 
-def read(db, tag, seq, owner):
+def read(db, tag, seq, owner, *, replay=False):
     if not tag:
         return {"calls": [], "details": False}
     if seq is None:
@@ -98,7 +99,17 @@ def read(db, tag, seq, owner):
         return {"calls": [dict(json.loads(meta), seq=i, created=t) for i, t, meta in rows], "details": owner}
     if not owner or type(seq) is not int or not 0 < seq < 2**63:
         raise PermissionError
-    row = db.execute("SELECT detail FROM junqi_usage WHERE tag=? AND seq=?", (tag, seq)).fetchone()
+    row = db.execute("SELECT detail,meta FROM junqi_usage WHERE tag=? AND seq=?", (tag, seq)).fetchone()
     if not row:
         raise PermissionError
-    return json.loads(zlib.decompress(row[0]))
+    detail = json.loads(zlib.decompress(row[0]))
+    if not replay and json.loads(row[1]).get("phase") == "行军":
+        for choice in (detail.get("response") or {}).get("choices") or []:
+            message = choice.get("message") or {}
+            if "content" in message:
+                message["content"], _ = protocol.live_response(message["content"])
+            for call in message.get("tool_calls") or []:
+                fn = call.get("function") or {}
+                if "arguments" in fn:
+                    fn["arguments"], _ = protocol.live_response(fn["arguments"])
+    return detail

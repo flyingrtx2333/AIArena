@@ -126,11 +126,11 @@ class IndependentCommand(unittest.TestCase):
         runner.status["running"] = True
         self.chat.side_effect = [
             (
-                packet(move=9999, plan="不存入记忆"),
+                packet(move=9999, mind=["记 不存入记忆"]),
                 {"prompt_tokens": 220, "prompt_tokens_details": {"cached_tokens": 128}},
             ),
             (
-                packet(move=1, plan="留意退路", mind=["记 前沿有威胁"]),
+                packet(move=1, mind=["记 前沿有威胁"]),
                 {"prompt_tokens": 240},
             ),
         ]
@@ -144,7 +144,7 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(retry["messages"][-1]["role"], "user")
         self.assertIn("重交", retry["messages"][-1]["content"])
         self.assertNotIn("不存入记忆", str(retry))
-        self.assertEqual(result["plan"], "留意退路")
+        self.assertNotIn("plan", result)
         self.assertEqual(result["mind"], [("记", "前沿有威胁")])
         with runner.db:
             runner._record_call(mid, 1, "A", result)
@@ -169,7 +169,7 @@ class IndependentCommand(unittest.TestCase):
         mid = self.runner.create(0, MODELS)
         state = g.create(0)
         self.chat.return_value = (
-            packet(move=9999, plan="不能保存"),
+            packet(move=9999, mind=["记 不能保存"]),
             {"completion_tokens": 7},
         )
         with self.assertRaises(TurnPaused):
@@ -185,7 +185,7 @@ class IndependentCommand(unittest.TestCase):
     def test_invalid_correction_falls_back_only_on_the_masked_board(self):
         state = g.create(0)
         self.chat.return_value = (
-            packet(move=0, plan="作废", mind=["记 错误"]),
+            packet(move=0, mind=["记 作废", "记 错误"]),
             {
                 "prompt_tokens": 74,
                 "completion_tokens": 11,
@@ -198,7 +198,8 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(row["failure_kind"], "invalid")
         self.assertEqual(tuple(answer["move"]), ai.best_move(state))
         self.assertEqual(row["broadcast"]["source"], "fallback")
-        self.assertFalse(row["plan"] or row["mind"] or row["audit"])
+        self.assertNotIn("plan", row)
+        self.assertFalse(row["mind"] or row["audit"])
         self.assertEqual(
             (
                 row["input_tokens"],
@@ -231,5 +232,5 @@ class IndependentCommand(unittest.TestCase):
         self.assertEqual(row["failure_kind"], "empty")
         self.assertEqual(row["input_tokens"], 123)
         self.assertEqual(row["requests"][0]["output"], 16)
-        self.assertEqual(row["plan"], "")
+        self.assertNotIn("plan", row)
         self.assertNotIn("quip", row["broadcast"])

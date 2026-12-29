@@ -78,7 +78,7 @@ def fake_call(provider, token, payload, publish):
             yield b"data: " + json.dumps({"choices":[{"delta":{"reasoning_content":part}}]}).encode()
             time.sleep(.8)
         enemy = dict(zip(samples, "BADC"))[payload["model"]]
-        command = {"move": 1, "tactic": f"沿铁路试探，防止{enemy}反扑。", "plan":"下次换到侧翼"}
+        command = {"move": 1, "tactic": f"沿铁路试探，防止{enemy}反扑。", "reason":"师长守住71格"}
         if model.startswith("gpt"):
             command["mind"] = ["标 119 军长/司令"]
         assert "listen" not in payload["messages"][0]["content"]
@@ -701,7 +701,7 @@ runpy.run_path('server.py',run_name='__main__')
     assert.equal(frame.state.players.D.report.intensity, 0.76)
     assert.equal(frame.state.players.D.report.quip, '混元四，给条活路呗！')
     assert.equal(await desktop.locator('.player[data-side="D"] .quip:visible').innerText(), '混元四，给条活路呗！')
-    assert.doesNotMatch(JSON.stringify(frame), /我先抢铁路口|下次换到侧翼|_tracks|_plans|_orders|_campaign/)
+    assert.doesNotMatch(JSON.stringify(frame), /我先抢铁路口|师长守住71格|_tracks|_plans|_orders|_campaign/)
     assert.equal((await get('calls?id=' + id)).rows[0].thought, undefined)
     for (const page of [desktop, phone]) {
       await page.emulateMedia({ reducedMotion: 'reduce' })

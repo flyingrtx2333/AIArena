@@ -20,6 +20,9 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS junqi_frames (
         capture TEXT NOT NULL, turn INTEGER NOT NULL, frame BLOB NOT NULL,
         PRIMARY KEY(capture, turn))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS junqi_thoughts (
+        capture TEXT NOT NULL, turn INTEGER NOT NULL, thought TEXT NOT NULL,
+        PRIMARY KEY(capture, turn))""")
 
 
 def prune(db):
@@ -31,6 +34,7 @@ def prune(db):
         SELECT capture FROM junqi_replays UNION
         SELECT json_extract(data,'$.capture') FROM rooms
         WHERE json_extract(data,'$.capture') IS NOT NULL)""")
+    db.execute("DELETE FROM junqi_thoughts WHERE capture NOT IN (SELECT capture FROM junqi_frames)")
 
 
 def _write(db, key, state, annotations=None):
@@ -101,6 +105,10 @@ def save(db, room, timestamp, seats):
     st = room["state"]
     first = "capture" not in room
     key = room.setdefault("capture", room["ticket"])
+    # Consume this before the room is serialized. Never copy private text into
+    # a board snapshot, the answers, or the journal used for future prompts.
+    if record := room.pop("_replay_thought", None):
+        db.execute("INSERT OR IGNORE INTO junqi_thoughts VALUES (?,?,?)", (key, *record))
     if first and st["turn"]:
         _backfill(db, key, st)
     if event := room.pop("_late_dialogue", None):
@@ -191,7 +199,7 @@ def _chat(db, capture, turn):
     ]
 
 
-def frame(db, participant, mid, turn, *, review=False):
+def frame(db, participant, mid, turn, *, review=False, owner=False):
     row = db.execute(
         """SELECT audience,frame,capture FROM junqi_replays JOIN junqi_frames USING(capture)
            WHERE id=? AND turn=?""",
@@ -211,12 +219,19 @@ def frame(db, participant, mid, turn, *, review=False):
             (json.loads(zlib.decompress(packed)) for (packed,) in rows),
             audience["members"],
         )
-    return {
+    frame_data = {
         "state": state,
         "events": state["log"][:1],
         "marks": annotations,
         "chat": table.merge_chat(_chat(db, row[2], turn), state.pop("tableTalk", ())),
     }
+    if owner:
+        private = db.execute(
+            "SELECT thought FROM junqi_thoughts WHERE capture=? AND turn=?", (row[2], turn)
+        ).fetchone()
+        if private:
+            frame_data["thought"] = private[0]
+    return frame_data
 
 
 def should_save(room):

@@ -148,7 +148,7 @@ class Strategy(unittest.TestCase):
             self.assertNotIn(board[26][1:], ("司令", "军长", "工兵", "炸弹"))
             self.assertNotIn(board[28][1:], ("司令", "军长", "工兵", "炸弹"))
 
-    def test_private_plan_persists_in_rooms_only_for_its_author(self):
+    def test_deployment_plan_remains_private_and_never_guides_moves(self):
         state = room.begin(g.SEATS)
         private = "声东击西后转进"
         reply = json.dumps(
@@ -165,16 +165,21 @@ class Strategy(unittest.TestCase):
                 for s, task in room.pending(state, {}).items()
             }
         state = room.resolve(state, answers)
-        self.assertEqual(briefing(state)["上轮私有计划"], private)
+        self.assertEqual(g.command_view(state, "A")["plan"], private)
+        self.assertNotIn(private, str(briefing(state)))
         self.assertNotIn(private, str(room.view(state, "A")))
         with patch(
             "aiarena.models.connections.chat",
-            return_value=('{"move":3,"plan":"改攻铁路"}', {}),
+            return_value=('{"move":3,"mind":["记 改攻铁路"]}', {}),
         ):
             action, _ = room.bot(state, room.pending(state, {})["A"], MODELS)
         state = room.resolve(state, {"A": action})
         restored = json.loads(json.dumps(state))
-        self.assertEqual(g.command_view(restored, "A")["plan"], "改攻铁路")
+        saved = memory.project(restored, "A", MODELS["A"])
+        self.assertEqual(saved["plan"], "")
+        self.assertEqual(saved["notes"]["events"][-1][1], "改攻铁路")
+        restored["active"] = "A"
+        self.assertNotIn("改攻铁路", str(briefing(restored)))
         for s in "BCD":
             self.assertNotIn("改攻铁路", str(g.command_view(restored, s)))
         self.assertNotIn("改攻铁路", str(g.public_state(state)))
@@ -189,8 +194,8 @@ class Strategy(unittest.TestCase):
         state = g.create(0)
 
         def reply(*args, **kwargs):
-            args[6]('{"plan":"私有棋路"')
-            return '{"move":1,"plan":"私有棋路","tactic":"我先守住要道。"}', {
+            args[6]('{"mind":["记 私有棋路"]')
+            return '{"move":1,"mind":["记 私有棋路"],"tactic":"我先守住要道。"}', {
                 "_thought": "私有流"
             }
 
@@ -206,10 +211,38 @@ class Strategy(unittest.TestCase):
                 (mid, 1, json.dumps(after), json.dumps(events)),
             )
         public = manager.frame(mid, 1)
-        self.assertEqual(g.command_view(after, "A")["plan"], "私有棋路")
+        self.assertEqual(after["_books"]["A"]["events"][-1][1], "私有棋路")
         self.assertIn("我先守住要道", str(public))
         self.assertNotIn("私有", str([public, messages]))
         self.assertNotIn("_tracks", str(public))
+
+    def test_replay_uses_stored_thought_not_the_done_callback(self):
+        from games.junqi.runner import JunqiManager
+
+        with patch.dict(os.environ, ORBIT_JUNQI_DB=":memory:"):
+            manager = JunqiManager()
+        self.addCleanup(manager.db.close)
+        mid = manager.create(0, MODELS)
+        reason = "工兵113→112守旗"
+        wire = json.dumps(dict(move=1, reason=reason, tactic="先稳住。"), ensure_ascii=False)
+        done, live = {}, []
+
+        def reply(*args, **kwargs):
+            args[6]("提交 " + wire)
+            return wire, {}
+
+        with patch.object(connections, "chat", side_effect=reply):
+            row = manager.decide_turn(
+                g.create(0), {"models": MODELS}, on_done=done.__setitem__,
+                publish=lambda _, s: live.append(s),
+            )["A"]
+        self.assertEqual(done["A"]["thought"], "先稳住。")
+        self.assertNotIn(reason, str([done, live, row["action"]]))
+        with manager.db:
+            manager._record_call(mid, 1, "A", row)
+            self.assertNotIn(reason, str(manager.calls(mid)))
+            manager.db.execute("UPDATE matches SET result='和棋' WHERE id=?", (mid,))
+        self.assertEqual(manager.calls(mid)[0]["thought"], reason)
 
     def test_masked_information_invariance(self):
         state = g.create(4)
@@ -355,13 +388,13 @@ class Strategy(unittest.TestCase):
 
     def test_unsafe_commentary_does_not_change_the_order(self):
         state = g.create(0)
-        reply = '{"move":1,"tactic":"我的军长到达旗位","plan":"预备反击"}'
+        reply = '{"move":1,"tactic":"我的军长到达旗位","mind":["记 预备反击"]}'
         with patch("aiarena.models.connections.chat", return_value=(reply, {})):
             row = ai.decide_turn(state, {"models": MODELS})["A"]
         self.assertFalse(row["failed"])
         self.assertEqual(row["broadcast"]["source"], "board")
         self.assertNotIn("军长", row["broadcast"]["text"])
-        self.assertEqual(row["plan"], "预备反击")
+        self.assertEqual(row["mind"], [("记", "预备反击")])
         self.assertNotIn("mines", deployment._intent('{"mines":"首排三雷"}'))
 
     def test_mines_reinforcements_and_recapture(self):
@@ -499,7 +532,7 @@ class Strategy(unittest.TestCase):
         self.assertEqual(
             seen["暗子"]["35"], {"候选": "军司", "原格": 35, "胜数": 1, "吃我": "师"}
         )
-        self.assertEqual(seen["上轮私有计划"], "改令19")
+        self.assertNotIn("上轮私有计划", seen)
         self.assertNotIn("目标甲", str(seen))
         self.assertIn((1, 6), Position(view).loops)
         for key in ("_campaign", "_orders", "_tracks", "_plans"):

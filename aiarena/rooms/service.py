@@ -566,6 +566,8 @@ class Rooms:
         with self.lock:
             if mid is None:
                 return archive.listing(self.db, participant)
+            if game == "junqi":
+                return archive.frame(self.db, participant, mid, turn, review=review, owner=actor == "owner")
             return archive.frame(self.db, participant, mid, turn, review=review)
 
     def joined(self, request, game=None, actor=None):
@@ -661,7 +663,8 @@ class Rooms:
             if action == "junqi_usage":
                 from games.junqi import room_usage
                 mid = body.get("replay")
-                if type(mid) is int and -(2**63) < mid < 0:
+                replay = type(mid) is int and -(2**63) < mid < 0
+                if replay:
                     row = self.db.execute("SELECT audience FROM junqi_replays WHERE id=?", (-mid,)).fetchone()
                     audience = json.loads(row[0]) if row else None
                 else:
@@ -672,7 +675,8 @@ class Rooms:
                         raise PermissionError
                 if not audience or not _seat(audience, self._identity(request, audience, actor)):
                     raise PermissionError
-                return room_usage.read(self.db, audience.get("matchTag"), body.get("seq"), role == "owner"), None
+                return room_usage.read(self.db, audience.get("matchTag"), body.get("seq"),
+                                       role == "owner", replay=replay), None
             if action == "index":
                 return self._index(request, actor), None
             if action == "watch_apply":

@@ -165,9 +165,8 @@ def _submit(row, position, menu, *, native, correction, publish, on_effort):
     row["requests"] = [request]
 
     def preview(text):
-        publish(
-            seat, "正在研判局面…" if text.lstrip().startswith(("{", "`", "[")) else text
-        )
+        # A provider may prefix its JSON with prose, or stream partial JSON.
+        publish(seat, "正在研判局面…" if any(c in text for c in "{[`") else text)
 
     sent = time.monotonic()
     usage = {}
@@ -236,6 +235,16 @@ def _log_error(stage, state, exc):
     )
 
 
+def public_decision(row):
+    # The raw response may contain the same private text as thought and reason.
+    return {
+        "thought": row["broadcast"]["text"],
+        "failed": row["failed"],
+        "seconds": row["seconds"],
+        "reasoning_tokens": row.get("reasoning_tokens"),
+    }
+
+
 def decide_turn(
     state,
     config,
@@ -263,12 +272,12 @@ def decide_turn(
         "failure_kind": "",
         "forced": len(moves) == 1,
         "audit": {},
-        "plan": "",
         "mind": [],
         "requests": [],
     }
     record_usage(row, {})
     comment = ""
+    reason = ""
     chosen = None
     if row["forced"]:
         chosen = 1
@@ -299,9 +308,8 @@ def decide_turn(
                 row["failed"] = f"{type(exc).__name__} · 未取得合法决策"
             src, dst = Position(view).best()
         else:
-            # unpack already cleaned plan and tactic. Each optional annotation
-            # can fail independently without vetoing the accepted order.
-            row["plan"] = command.get("plan", "")
+            # Optional annotations never veto an accepted move.
+            reason = command.get("reason", "")
             try:
                 row["mind"] = memory.notes(command.get("mind"))
             except Exception as exc:
@@ -328,7 +336,8 @@ def decide_turn(
     summary = comment or board_caption(src, dst, position)
     row.update(
         action=[src, dst],
-        thought=row.get("thought") or summary,
+        reason=reason,
+        thought=row.get("thought") or reason or summary,
         broadcast={
             "seat": seat,
             "model": assignment,
@@ -340,5 +349,5 @@ def decide_turn(
         seconds=round(time.monotonic() - start, 3),
     )
     if on_done:
-        on_done(seat, dict(row, thought=summary))
+        on_done(seat, public_decision(row))
     return {seat: row}

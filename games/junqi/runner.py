@@ -8,7 +8,7 @@ from aiarena.cast import expressions
 from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.matches.replay_cache import revision
 from aiarena.paths import database_path
-from games.junqi import ai, deployment, engine, marks, memory, social, table
+from games.junqi import ai, deployment, engine, marks, memory, protocol, social, table
 from games.junqi.dialogue import dialogue
 
 
@@ -131,7 +131,7 @@ class JunqiManager(ArcadeManager):
             decisions = ai.decide_turn(state, config, **callbacks)
             row = decisions[seat]
         if done:
-            done(seat, dict(row, thought=row["broadcast"]["text"]))
+            done(seat, ai.public_decision(row))
         order = memory.order(row)
         order["lineup"] = config["models"]
         row["action"] = (row["action"], row.pop("broadcast"), order)
@@ -361,7 +361,8 @@ class JunqiManager(ArcadeManager):
             rows = super().calls(mid, after)
             if not rows:
                 return rows
-            models = self.match_info(mid)["config"]["models"]
+            match = self.match_info(mid)
+            models = match["config"]["models"]
             # A seat may change models while paused. Resolve references at the
             # recorded turn, including when the client requests incremental rows.
             history = self.db.execute(
@@ -378,6 +379,10 @@ class JunqiManager(ArcadeManager):
             if row := by_seq.get(seq):
                 if row["thought"] == social.CALL:
                     row["purpose"] = "reaction"
+                elif row["turn"] and not match["result"]:
+                    row["response"], reason = protocol.live_response(row["response"])
+                    if reason and row["thought"] == reason:
+                        row["thought"] = ""
                 row["thought"] = speak(row["thought"])
         return rows
 

@@ -94,7 +94,7 @@ class Menu(TestCase):
         self.assertEqual(ai.cached_tokens({"prompt_cache_hit_tokens": 128}), 128)
 
     def test_bad_metering_cannot_cancel_an_order(self):
-        reply = raw('{"move":2,"plan":"继续推进"}')
+        reply = raw('{"move":2,"mind":["记 继续推进"]}')
         usage = {
             "prompt_tokens": 37, "completion_tokens": 9, "total_tokens": 50,
             "prompt_tokens_details": ["bad"], "prompt_cache_hit_tokens": 0,
@@ -107,7 +107,7 @@ class Menu(TestCase):
                 row = self.decide(model)
                 send.assert_called_once()
                 self.assertEqual(row["audit"]["chosen"], 2)
-                self.assertEqual(row["plan"], "继续推进")
+                self.assertEqual(row["mind"], [("记", "继续推进")])
                 self.assertEqual(row["billing"]["usd"], 0.125)
                 self.assertEqual(row["input_tokens"], 37)
                 self.assertEqual(row["output_tokens"], 9)
@@ -268,7 +268,6 @@ class Menu(TestCase):
     def test_json_and_function_have_identical_validation_and_lengths(self):
         valid = {
             "move": 2,
-            "plan": "计" * 50,
             "mind": ["记 " + "子" * 30] * 3,
             "tactic": "评" * 24,
         }
@@ -278,6 +277,7 @@ class Menu(TestCase):
                 protocol.unpack("", [tool("submit_move", **data)], 2), data
             )
         for patch_fields in (
+            {"plan": "旧版计划"},
             {"move": True},
             {"move": "M1"},
             {"move": 0},
@@ -298,22 +298,24 @@ class Menu(TestCase):
 
     def test_optional_text_never_vetoes_a_legal_move(self):
         for extra, expected in (
+            ({"reason": None}, {"reason": ""}),
+            ({"reason": 42}, {"reason": "42"}),
+            ({"reason": "师长>旅长\r\n71 > 95\x00\n守旗"}, {"reason": "师长>旅长 71→95 守旗"}),
+            ({"reason": "守" * 81}, {"reason": "守" * 80}),
             (
-                {"plan": None, "tactic": None, "mind": None},
-                {"plan": "", "tactic": "", "mind": []},
+                {"tactic": None, "mind": None},
+                {"tactic": "", "mind": []},
             ),
             (
-                {"plan": [], "tactic": 3, "mind": "记 计划"},
-                {"plan": "", "tactic": "", "mind": ["记 计划"]},
+                {"tactic": 3, "mind": "记 计划"},
+                {"tactic": "", "mind": ["记 计划"]},
             ),
             (
                 {
-                    "plan": "密" * 51,
                     "tactic": "评" * 25,
                     "mind": ["记" * 33, "二", "三", "四"],
                 },
                 {
-                    "plan": "密" * 50,
                     "tactic": "评" * 24,
                     "mind": ["记" * 32, "二", "三"],
                 },

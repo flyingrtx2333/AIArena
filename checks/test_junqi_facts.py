@@ -112,6 +112,8 @@ class Facts(unittest.TestCase):
         self.assertEqual(seats, set(g.SEATS))
         self.assertGreater(len(sizes), 1)
         self.assertEqual(prefixes, {facts.SYSTEM.encode()})
+        self.assertIn("reason为本步简短私密理由≤80字", facts.SYSTEM)
+        self.assertNotIn("记 左路空虚", facts.SYSTEM)
         self.assertIn("区序南西北东", facts.SYSTEM)
         self.assertNotIn("区序", data)
         for field in ("行动顺序", "敌方当前一步可攻"):
@@ -335,7 +337,6 @@ class Facts(unittest.TestCase):
         chosen = number(pos, 61, 76)
         command = {
             "move": chosen,
-            "plan": "等对手回应",
             "mind": ["记 暂缓回防"],
             "tactic": "我先走这边。",
         }
@@ -349,12 +350,13 @@ class Facts(unittest.TestCase):
         self.assertEqual(native["messages"], plain["messages"])
         schema = native["tools"][0]["function"]["parameters"]
         self.assertEqual(set(plain), {"messages"})
-        self.assertEqual(set(schema["properties"]), {"move", "plan", "tactic", "mind"})
-        self.assertEqual(schema["required"], ["move"])
+        self.assertEqual(list(schema["properties"]), ["move", "reason", "mind", "tactic"])
+        self.assertEqual(schema["properties"]["reason"], {"type": "string", "maxLength": 80})
+        self.assertEqual(schema["required"], ["move", "reason"])
         for row in (first, second):
             self.assertEqual(row["action"], [60, 75])
             self.assertEqual(row["audit"]["chosen"], chosen)
-            self.assertEqual(row["plan"], command["plan"])
+            self.assertNotIn("plan", row)
             self.assertEqual(row["mind"], [("记", "暂缓回防")])
             self.assertEqual(row["broadcast"]["text"], command["tactic"])
             self.assertFalse(
@@ -363,6 +365,50 @@ class Facts(unittest.TestCase):
             )
             self.assertEqual(len(row["requests"]), 1)
             self.assertNotIn("quip", row["broadcast"])
+
+    def test_private_reason_is_write_only_and_never_changes_the_move(self):
+        state = dict(g.create(0), phase="play")
+        reason = "师长>旅长\r\n71>95\x00" + "守" * 90
+        clean = ("师长>旅长 71→95" + "守" * 90)[:80]
+        wire = json.dumps(dict(move=2, reason=reason, tactic="师长守95"), ensure_ascii=False)
+        self.chat.return_value = (wire, {})
+        done = {}
+        row, _ = self.request(state, LUNA, on_done=done.__setitem__)
+        self.assertEqual(row["audit"]["chosen"], 2)
+        self.assertEqual(row["reason"], clean)
+        self.assertEqual(row["thought"], clean)
+        self.assertEqual(row["broadcast"]["source"], "board")
+        self.assertNotRegex(row["broadcast"]["text"], r"师长|旅长|\d")
+        self.assertEqual(done["A"]["thought"], row["broadcast"]["text"])
+        self.assertNotIn("reason", done["A"])
+        self.assertNotIn("response", done["A"])
+        self.assertNotIn("师长>旅长", str(done))
+
+        answer = {"move": row["action"], "order": memory.order(row)}
+        state = room.resolve(state, {"A": answer})
+        self.assertNotIn("师长>旅长", str([answer, state]))
+        for seat in "BCDA":
+            self.assertEqual(state["active"], seat)
+            self.assertNotIn("师长>旅长", str(room.view(state, seat)))
+            pos = Board(memory.project(state, seat, LUNA))
+            request = facts.factual_messages(pos, pos.menu())
+            self.assertNotIn("师长>旅长", str(request))
+            self.assertNotIn("reason", json.loads(request[1]["content"]))
+            state, _ = g.step(state, {seat: list(next(iter(pos.menu().values()))[:2])})
+
+    def test_native_thought_precedes_reason_and_annotation_errors_are_harmless(self):
+        state = g.create(0)
+        wire = '{"move":2,"reason":"师长>旅长","tactic":"先看看。"}'
+        self.chat.return_value = (wire, {"_thought": "接口返回的内容"})
+        row, _ = self.request(state)
+        self.assertEqual(row["thought"], "接口返回的内容")
+        self.assertEqual(row["reason"], "师长>旅长")
+        self.chat.return_value = (wire, {})
+        with patch("games.junqi.protocol._replay_reason", side_effect=ValueError):
+            row, _ = self.request(state)
+        self.assertEqual(row["audit"]["chosen"], 2)
+        self.assertEqual(row["reason"], "")
+        self.assertEqual(row["thought"], "先看看。")
 
     def test_all_three_hidden_armies_and_private_books_are_isolated(self):
         for seed in range(4):
@@ -461,20 +507,25 @@ class Facts(unittest.TestCase):
             {"32": {"候选": "工"}, "33": {"候选": "工排连营团"}, "51": {"候选": "雷"}},
         )
 
-    def test_move_notes_keep_opening_commitment_through_ply_24_only(self):
-        state = g.create(0)
-        memory.store(state, "A", GLM, "", [("性格", "嘴硬"), ("承诺", "接应对家")])
-        pos = Board(memory.project(state, "A", GLM))
-        for ply in (1, 24, 25, 100):
-            pos.view["turn"] = ply - 1
-            messages = facts.factual_messages(pos, pos.menu())
-            data = json.loads(messages[1]["content"])
-            self.assertEqual(data["步"], ply)
-            if ply <= 24:
-                self.assertEqual(data["私人笔记"], {"承诺": "接应对家"})
-            else:
-                self.assertNotIn("私人笔记", data)
-        self.assertEqual(pos.view["notes"], {"性格": "嘴硬", "承诺": "接应对家"})
+    def test_plans_and_free_text_do_not_change_move_requests(self):
+        self.assertNotIn("plan", facts.SYSTEM)
+        for seat in g.SEATS:
+            state = g.create(0)
+            state["active"] = seat
+            pos = Board(memory.project(state, seat, GLM))
+            for ply in (1, 24, 25, 100):
+                pos.view["turn"] = ply - 1
+                before = facts.factual_messages(pos, pos.menu(), correction=True)
+                other = deepcopy(pos.view)
+                other["plan"] = "只顾旅长"
+                other["notes"] = {"承诺": "接应对家", "events": [[0, "保旅长"]]}
+                changed = Board(other)
+                self.assertEqual(
+                    facts.factual_messages(changed, changed.menu(), correction=True),
+                    before,
+                )
+                self.assertEqual(other["plan"], "只顾旅长")
+                self.assertEqual(other["notes"]["events"], [[0, "保旅长"]])
 
     def test_long_game_keeps_only_last_ten_results_and_own_losses(self):
         state = g.create(4)
@@ -508,8 +559,10 @@ class Facts(unittest.TestCase):
         ):
             self.assertNotIn(key, str(data))
         self.assertTrue(data["地雷"])
-        self.assertEqual(data["上轮私有计划"], "上次的打算")
-        self.assertEqual(data["私人笔记"]["events"], [[80, "左翼已空"]])
+        self.assertNotIn("上轮私有计划", data)
+        self.assertNotIn("私人笔记", data)
+        self.assertNotIn("上次的打算", str(data))
+        self.assertNotIn("左翼已空", str(data))
         _, other = self.request(state, LUNA)
         self.assertNotIn("上次的打算", str(other))
         self.assertNotIn("左翼已空", str(other))
