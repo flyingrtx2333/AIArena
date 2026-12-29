@@ -7,7 +7,7 @@ from itertools import combinations
 from checks.mafia_fixtures import discussion, messages, request
 from checks.test_mafia_dark import seats, table
 from games.mafia import engine as e
-from games.mafia import forum, player, room
+from games.mafia import forum, player, protocol, room
 
 
 class TableContext(unittest.TestCase):
@@ -132,8 +132,47 @@ class TableContext(unittest.TestCase):
         label = "你昨天的放逐票："
         self.assertIn(label + f"投了{names['A']}，复投时投了{names['B']}。", request(st, "C", "day_speech"))
         self.assertIn(label + "弃票，复投时未交票。", request(st, "F", "day_speech"))
-        self.assertNotIn(label, request(st, "C", "day_vote"))
+        self.assertIn(label, request(st, "C", "day_vote"))
+        self.assertNotIn(label, request(st, "C", "night"))
         self.assertNotIn(label, request(dict(st, day=3), "C", "day_speech"))
+
+    def test_shared_vote_keeps_dead_voter_separate_from_todays_survivors(self):
+        st = table(6)
+        names = st["_cast"]["names"]
+        st.update(phase="day_vote")
+        for voter in ("B", "C"):
+            e._append_log(st, "vote", "投给 A 号", seat=voter, target="A")
+        e._append_log(st, "vote", "投给 A 号", seat="F", target="A", secret=True)
+        e._kill_player(st, "C", "放逐")
+        st["turn"] += 1
+        e._append_log(st, "vote", "投给 A 号", seat="B", target="A")
+        st.update(day=2, phase="day_speech", remaining_speakers=["D"])
+        for phase in ("day_speech", "day_vote"):
+            board = request(st, "D", phase).split("【当前局势】")[-1]
+            self.assertIn(f"昨天首投，投给{names['A']}的有{names['B']}、{names['C']}。", board)
+            self.assertIn(f"当中还在场的是{names['B']}。", board)
+            self.assertNotIn("昨天复投", board)
+        self.assertNotIn("当中还在场", request(st, "D", "night"))
+
+    def test_only_unaddressed_bystander_gets_pass_first_after_a_public_reply(self):
+        st = table(6)
+        names = st["_cast"]["names"]
+        st.update(phase="day_speech", remaining_speakers=["C", "D"])
+
+        def fields():
+            return list(protocol.bind(e.agent_view(st, "C"), "C", "day_speech").fields)
+
+        e._append_log(st, "speech", "平安夜。", seat="A")
+        e._append_log(st, "speech", names["A"] + "，你说呢？", seat="D", secret=True)
+        self.assertLess(fields().index("speech"), fields().index("pass"))
+        e._append_log(st, "speech", names["A"] + "，你怎么知道？", seat="B")
+        self.assertLess(fields().index("pass"), fields().index("speech"))
+        self.assertIn("这轮有人接过话了", request(st, "C", "day_speech"))
+        for change in (dict(remaining_speakers=["C"]), dict(day=2), dict(pk=["C", "D"])):
+            self.assertNotIn("这轮有人接过话了", request(dict(st, **change), "C", "day_speech"))
+        e._append_log(st, "speech", names["C"] + "，你没回答我", seat="E")
+        self.assertLess(fields().index("speech"), fields().index("pass"))
+        self.assertNotIn("这轮有人接过话了", request(st, "C", "day_speech"))
 
     def test_only_witch_has_own_save_details_and_self_save_is_not_silver(self):
         st = table(6)
