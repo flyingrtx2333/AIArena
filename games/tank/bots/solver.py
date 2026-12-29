@@ -18,6 +18,7 @@ from games.tank.physics import (
     heading,
     reach,
     shell_speed,
+    teammates,
     track,
     vector,
 )
@@ -101,7 +102,12 @@ class Move:
         return self.angle if self.angle is not None else "-"
 
 
+def _blockers(st, seat):
+    return [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
+
+
 def _moves(st, seat, enemies, tracks, arena):
+    blockers = _blockers(st, seat)
     blocked = arena.tank_blocked
     me = st["tanks"][seat]
     start = me["x"], me["y"]
@@ -121,10 +127,10 @@ def _moves(st, seat, enemies, tracks, arena):
     )
 
     def assess(angle):
-        path = escape.path(start, angle, blocked, enemies)
+        path = escape.path(start, angle, blocked, blockers)
         x, y = path[-1]
         moved = math.dist(start, (x, y))
-        hit, risk = _danger(path, tracks, blocked, enemies)
+        hit, risk = _danger(path, tracks, blocked, blockers)
         near = min(math.hypot(e["x"] - x, e["y"] - y) for e in enemies)
         # At range favour closing the maze distance. Up close, drive across
         # the likely firing line instead of straight down the barrel.
@@ -239,6 +245,7 @@ class Shot:
 
 def _shots(st, seat, enemies, tracks, arena, routes):
     blocked = arena.tank_blocked
+    blockers = _blockers(st, seat)
     moves = routes[seat]
     speed = shell_speed(st)
     me = st["tanks"][seat]
@@ -320,7 +327,7 @@ def _shots(st, seat, enemies, tracks, arena, routes):
         pts = paths[angle]
         forbidden = []
         for move in moves:
-            hit, risk = _danger(move.path, [*tracks, (pts, True)], blocked, enemies)
+            hit, risk = _danger(move.path, [*tracks, (pts, True)], blocked, blockers)
             if hit or not math.isfinite(risk):
                 forbidden.append(move.key)
         if len(forbidden) < len(moves):
@@ -536,12 +543,16 @@ def turn_options(st, *, arena=None):
     arena = arena or arena_obstacles(st)
     tracks = simulate_shells(st, arena=arena)
     alive = {s: t for s, t in st["tanks"].items() if t["alive"]}
-    enemies = {s: [t for other, t in alive.items() if other != s] for s in alive}
+    enemies = {
+        s: [t for other, t in alive.items() if other != s and not teammates(st, s, other)]
+        for s in alive
+    }
     near = {
         s: [
             (tr["pts"], tr["owner"] == s)
             for tr in tracks.values()
-            if math.dist(tr["pts"][0][:2], (tank["x"], tank["y"])) <= reach(st, 2)
+            if not teammates(st, s, tr["owner"])
+            and math.dist(tr["pts"][0][:2], (tank["x"], tank["y"])) <= reach(st, 2)
         ]
         for s, tank in alive.items()
     }

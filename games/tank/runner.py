@@ -8,7 +8,6 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from games.tank import prompts, ricochet
 from games.tank.ai import decide_turn
-from games.tank.engine import SEAT_IDS
 
 REPORT_TURNS = 4
 
@@ -18,7 +17,7 @@ def _default_models(count=4):
     chosen = (
         [cloud[i % len(cloud)] for i in range(count)] if cloud else ["local"] * count
     )
-    return {SEAT_IDS[i]: chosen[i] for i in range(count)}
+    return dict(zip(ricochet.LINEUPS[-1], chosen))
 
 
 def _parse_call_record(row):
@@ -43,8 +42,16 @@ class TankManager(ArcadeManager):
     default_seed = 8842
     default_models = staticmethod(_default_models)
 
+    seat_ids = ricochet.LINEUPS[-1]
+
+    def validate_models(self, models):
+        if not isinstance(models, dict) or list(models) not in [list(ids) for ids in ricochet.LINEUPS]:
+            raise ValueError("坦克须为 2、4 或 8 名玩家")
+        if any(not isinstance(key, str) or not self.available(key) for key in models.values()):
+            raise ValueError("存在不可用的模型")
+
     @staticmethod
-    def new_state(seed, seats, max_turns, *, decision_mode="realtime"):
+    def new_state(seed, seats, max_turns, *, decision_mode="realtime", team_mode=False):
         if decision_mode not in ("realtime", "program"):
             raise ValueError("未知坦克测试模式")
         if decision_mode == "program":
@@ -53,11 +60,14 @@ class TankManager(ArcadeManager):
                 program.check_sandbox()
             except (program.BadStrategy, ImportError):
                 raise ValueError("编程沙盒不可用") from None
-        return ricochet.create(seed, seats, max_turns)
+        return ricochet.create(seed, seats, max_turns, team_mode=team_mode)
 
     def new_options(self, body):
         # Only new matches default to programming. Legacy configs stay real-time.
-        return {"decision_mode": body.get("decision_mode", "program")}
+        options = {"decision_mode": body.get("decision_mode", "program")}
+        if "team_mode" in body:
+            options["team_mode"] = body["team_mode"]
+        return options
 
     simulate = staticmethod(ricochet.step)
     decide_turn = staticmethod(decide_turn)

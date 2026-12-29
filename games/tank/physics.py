@@ -17,6 +17,11 @@ HIT_R = 0.265
 SEP_R = 0.46
 
 
+def teammates(st, a, b):
+    teams = st.get("teams")
+    return bool(teams and a != b and teams[a] == teams[b])
+
+
 def shell_speed(st, ahead=0):
     """Muzzle speed for the next decision. In-flight shells keep their velocity."""
     base = st.get("shell_speed", 2.0)

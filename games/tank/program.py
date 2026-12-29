@@ -1,4 +1,4 @@
-"""One private JS strategy per match, seat and model. Only the generator calls the LLM."""
+"""One private JS strategy per match and model route. Only the generator calls the LLM."""
 
 import importlib.util
 import json
@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from aiarena.matches.arcade import TurnPaused
+from aiarena.models.model_names import route_key
 from games.tank import ai, prompts, traces
 
 HERE = Path(__file__).resolve().parent
@@ -106,18 +107,22 @@ def _code(text, token):
     return text
 
 
-def _generate(manager, state, seat, model, view, save):
+def _generate(manager, state, seats, model, run, save):
+    seat = seats[0]
     route = ai._resolve_model_route(model)
     task = (HERE / "program_task.md").read_text()
-    task = task.replace(
-        "{players}", "1v1" if len(state["seats"]) == 2 else "四人混战"
-    ).replace("{limit}", str(state["max_turns"]))
+    mode = {2: "1v1", 4: "四人混战", 8: "八人混战"}[len(state["seats"])]
+    if state.get("teams"):
+        mode = "4v4"
+        task += "\n" + prompts.TEAM_RULES
+    task = task.replace("{players}", mode).replace("{limit}", str(state["max_turns"]))
     with manager.lock:
         start = time.monotonic()
         streams = manager.status["streams"]
-        if seat in streams:
-            streams[seat] = dict(streams[seat], writing_since=start, thought="正在编写策略")
-    usage, code, action, problem = {}, None, None, ""
+        for s in seats:
+            if s in streams:
+                streams[s] = dict(streams[s], writing_since=start, thought="正在编写策略")
+    usage, code, actions, problem = {}, None, None, ""
     with traces.capture() as sends:
         try:
             text, usage = ai.connections.chat(
@@ -134,7 +139,7 @@ def _generate(manager, state, seat, model, view, save):
                 raise BadStrategy("策略生成未完成")
             elapsed = round(time.monotonic() - start, 2)
             code = _code(text, route.token)
-            action = execute(code, view)
+            actions = run(code)
         except BadStrategy as exc:
             problem = str(exc)
         except Exception as exc:
@@ -161,22 +166,22 @@ def _generate(manager, state, seat, model, view, save):
     save(seat, row, code if not problem else None)
     if problem:
         raise BadStrategy(problem)
-    return action, elapsed
+    return actions, elapsed
 
 
-def _saved(manager, mid, models):
+def _saved(manager, mid):
     with manager.lock:
         rows = manager.db.execute(
-            "SELECT seq,seat,COALESCE(cast_model,model),program,seconds FROM calls "
+            "SELECT seq,model,program,seconds FROM calls "
             "WHERE match_id=? AND program IS NOT NULL ORDER BY seq",
             (mid,),
         ).fetchall()
-    return {s: (seq, code, seconds) for seq, s, m, code, seconds in rows if models.get(s) == m}
+    return {model: (seq, code, seconds) for seq, model, code, seconds in rows}
 
 
 def collect(manager, mid, state, models, save):
     seats = manager.acting_seats(state)
-    saved = _saved(manager, mid, models)
+    saved = _saved(manager, mid)
     local = [s for s in seats if models.get(s) == "local"]
     actions, errors = {}, []
     if local:
@@ -187,35 +192,53 @@ def collect(manager, mid, state, models, save):
             actions[s], _ = bots.choose_local_action(state, s, prepared.get(s))
             manager._on_done(s, {"thought": "策略就绪"})
 
-    def decide(s):
-        manager._publish(s, "策略运行中" if s in saved else "准备中")
-        view = check_sandbox()(state, s)
-        if s not in saved:
-            return _generate(manager, state, s, models[s], view, save)
-        seq, code, seconds = saved[s]
+    groups = {}
+    for s in seats:
+        if s not in local:
+            groups.setdefault(route_key(models[s]), []).append(s)
+
+    def decide(key, members):
+        # Geometry only depends on the settled frame. Prepare it while the model writes.
+        features = check_sandbox()
+        views = {s: workers.submit(features, state, s) for s in members}
+
+        def run(code):
+            # Share the source, never the observation or JS globals.
+            jobs = {s: workers.submit(execute, code, view.result()) for s, view in views.items()}
+            return {s: job.result() for s, job in jobs.items()}
+
+        for s in members:
+            manager._publish(s, "策略运行中" if key in saved else "准备中")
+        if key not in saved:
+            return _generate(manager, state, members, models[members[0]], run, save)
+        seq, code, seconds = saved[key]
         try:
-            return execute(code, view), seconds
+            return run(code), seconds
         except BadStrategy:
-            # A later state exposed a broken policy. Retry only on explicit resume.
+            # Do not silently fall back to an older copy on a legacy match.
             with manager.lock, manager.db:
-                manager.db.execute("UPDATE calls SET program=NULL WHERE seq=?", (seq,))
+                manager.db.execute(
+                    "UPDATE calls SET program=NULL WHERE match_id=? AND model=? AND seq<=?",
+                    (mid, key, seq),
+                )
             raise
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        work = {pool.submit(decide, s): s for s in seats if s not in local}
+    # Provider waits never occupy a sandbox worker. Bound heavy geometry separately.
+    with ThreadPoolExecutor(max_workers=4) as workers, ThreadPoolExecutor(max_workers=8) as writers:
+        work = {writers.submit(decide, key, group): group for key, group in groups.items()}
         for fut in as_completed(work):
-            seat = work[fut]
+            members = work[fut]
             try:
-                action, seconds = fut.result()
+                orders, seconds = fut.result()
             except (BadStrategy, ValueError) as exc:
-                problem = (
-                    str(exc) if isinstance(exc, BadStrategy) else "模型或沙盒配置无效"
-                )
-                errors.append(f"{seat} {problem}")
-                manager._on_done(seat, {"failed": problem})
+                problem = str(exc) if isinstance(exc, BadStrategy) else "模型或沙盒配置无效"
+                errors.append(f"{'/'.join(members)} {problem}")
+                for seat in members:
+                    manager._on_done(seat, {"failed": problem})
             else:
-                actions[seat] = action
-                manager._on_done(seat, {"thought": "策略就绪", "seconds": seconds})
+                actions.update(orders)
+                for seat in members:
+                    manager._on_done(seat, {"thought": "策略就绪", "seconds": seconds})
     if errors:
         raise TurnPaused(
             f"第 {state['turn'] + 1} 回合未结算 · {'、'.join(errors)} · 点播放重试失败席位"

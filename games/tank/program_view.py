@@ -1,6 +1,8 @@
 """Read-only geometry for the programming event. Reuse the live fixed-step engine."""
 
 import math
+from functools import lru_cache
+
 import numpy as np
 from games.tank import physics as p, prompts
 
@@ -41,6 +43,8 @@ def incoming(st, me, paths, blocked):
     ds = np.full(paths.shape[:2], 99.0**2)
     ahead = np.full(len(paths), 99.0**2)
     for b in st["shells"]:
+        if p.teammates(st, me["seat"], b["owner"]):
+            continue
         q = np.array(flight(b, blocked, st["max_bounces"]))
         if b["owner"] == me["seat"]:
             q[q[:, 2] == 0, :2] = 1.0e6
@@ -56,19 +60,39 @@ def incoming(st, me, paths, blocked):
     return ds, ahead
 
 
+# One turn of eight launch sites plus slack for the order of concurrent seats.
+# Only static ballistics are reusable. Recheck every tank and incoming shell.
+@lru_cache(maxsize=12)
+def _rays(x, y, speed, blocked, limit):
+    rays = []
+    for aim in range(360):
+        vx, vy = p.vector(aim, speed)
+        rays.append(
+            flight(
+                dict(x=x, y=y, vx=vx, vy=vy, bounces=0),
+                blocked,
+                limit,
+            )
+        )
+    q = np.array(rays)
+    q.setflags(write=False)
+    return q
+
+
 def features(st, seat):
     a = st["tanks"][seat]
-    opponents = sorted(
+    others = sorted(
         (t for s, t in st["tanks"].items() if s != seat and t["alive"]),
         key=lambda t: math.dist(xy(t), xy(a)),
     )
+    opponents = [t for t in others if not p.teammates(st, seat, t["seat"])]
     b = opponents[0]
     me = tank(a)
     speed = p.shell_speed(st)
     arena = p.arena_obstacles(st)
     paths = np.array(
         [
-            p.path(xy(a), None if angle < 0 else angle, arena.tank_blocked, opponents)[
+            p.path(xy(a), None if angle < 0 else angle, arena.tank_blocked, others)[
                 1:
             ]
             for angle in range(-1, 360)
@@ -91,17 +115,7 @@ def features(st, seat):
         )
         for i, (x, y) in enumerate(paths[:, -1])
     ]
-    rays = []
-    for aim in range(360):
-        vx, vy = p.vector(aim, speed)
-        rays.append(
-            flight(
-                dict(x=a["x"], y=a["y"], vx=vx, vy=vy, bounces=0),
-                arena.shell_blocked,
-                st["max_bounces"],
-            )
-        )
-    q = np.array(rays)
+    q = _rays(*xy(a), speed, arena.shell_blocked, st["max_bounces"])
 
     def first(mask):
         return np.where(mask.any(axis=1), mask.argmax(axis=1) + 1, 0).tolist()
@@ -112,7 +126,7 @@ def features(st, seat):
         other = tank(t)
         v = other["vx"], other["vy"]
         direction = p.bearing(*v) if any(v) else None
-        blockers = [a] + [o for o in opponents if o is not t]
+        blockers = [a] + [o for o in others if o is not t]
         lead = np.array(
             p.path(xy(t), direction, arena.tank_blocked, blockers, steps=H)[1:]
         )
@@ -154,6 +168,7 @@ def features(st, seat):
         width=st["width"],
         height=st["height"],
         me=me,
+        allies=[tank(t) for t in others if p.teammates(st, seat, t["seat"])],
         bullets=st["shells"],
         walls=st["walls"],
         moves=moves,

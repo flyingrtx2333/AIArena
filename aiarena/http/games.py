@@ -153,12 +153,15 @@ def get(request, role, game, action, url):
         try:
             params = parse_qs(url.query)
             seed, count = int(params["seed"][0]), int(params["count"][0])
-            if count not in (2, 4) or not -(2**63) <= seed < 2**63:
+            team = params.get("team_mode", ["0"])[0]
+            if team not in ("0", "1") or (team == "1" and count != 8):
+                raise ValueError
+            if count not in (2, 4, 8) or not -(2**63) <= seed < 2**63:
                 raise ValueError
         except (KeyError, ValueError):
             return request.send({"error": "无效的开局参数"}, 400)
         # Same initial board as create(), without a new match or any model calls.
-        state = mgr.new_state(seed, list("ABCD"[:count]), mgr.default_turns)
+        state = mgr.new_state(seed, mgr.seat_ids[:count], mgr.default_turns, team_mode=team == "1")
         return request.send(state, cache="private, no-store")
     if action == "counterplay" and spec.counterplay:
         try:

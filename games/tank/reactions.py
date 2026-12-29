@@ -2,6 +2,8 @@
 
 import math
 
+from games.tank.physics import teammates
+
 RADIO_GAP = 3
 SPEAKER_GAP = 5
 
@@ -39,13 +41,14 @@ def moment(state, seat):
     if state.get("motion"):
         start = state["motion"][0][1]
         for s, other in state["tanks"].items():
-            if s == seat or not other["alive"] or seat not in start or s not in start:
+            if s == seat or teammates(state, s, seat) or not other["alive"] or seat not in start or s not in start:
                 continue
             gap = math.hypot(tank["x"] - other["x"], tank["y"] - other["y"])
             if gap <= 2 < math.dist(start[seat], start[s]):
                 return "close"
     if any(
-        (b["owner"] != seat or b.get("bounces"))
+        not teammates(state, seat, b["owner"])
+        and (b["owner"] != seat or b.get("bounces"))
         and math.hypot(b["x"] - tank["x"], b["y"] - tank["y"]) < .75
         for b in state["shells"]
     ):

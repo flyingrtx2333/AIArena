@@ -18,6 +18,7 @@ from games.tank.physics import (
     STEPS,
     path,
     reach,
+    teammates,
 )
 
 MAX_RIVAL_WORLDS = 64
@@ -188,12 +189,14 @@ def evaluate(st, seat, options, tracks, blocked):
     if remaining < 2:
         return
     side = options[seat]
+    if st.get("teams"):
+        tracks = {k: tr for k, tr in tracks.items() if not teammates(st, seat, tr["owner"])}
     returning = [tr["pts"] for tr in tracks.values() if tr["owner"] == seat]
     # Only model shots feasible alongside at least one safe rival drive.
     rivals = []
     strong = []
     for other, opponent in options.items():
-        if other != seat:
+        if other != seat and not teammates(st, seat, other):
             if len(options) > 2:
                 strong.append(_strong_shots(opponent))
             rivals.append(

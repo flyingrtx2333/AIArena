@@ -207,7 +207,7 @@ export function createMatchHistory({ game, colors, status, act }) {
       <div class="mh-top">
         <div class="mh-meta">
           <strong class="mh-id">${title}</strong>
-          ${game === 'tank' ? `<span>${t(m.config.decision_mode === 'program' ? '编程赛' : '实时决策赛')}</span>` : ''}
+          ${game === 'tank' ? `<span>${t(m.config.decision_mode === 'program' ? '编程赛' : '实时决策赛')}${m.config.team_mode ? ' · 4v4' : seats.length === 8 ? ' · ' + t('八人混战') : ''}</span>` : ''}
           ${mystery ? `<span>${escHtml(m.title)}</span>` : ''}
           ${active && !room ? '<span class="mh-badge is-current">当前</span>' : ''}
           ${room ? '<span class="mh-badge is-room">真人</span>' : ''}
