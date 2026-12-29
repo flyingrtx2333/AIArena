@@ -77,6 +77,14 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (23)
+
+2026-12-29 从提交 `c1f49d0` 构建。钢铁防线在 iPhone 上默认横屏观战，可手动切换方向和全屏。双人和四人局的角色分列战场两侧。使用 `node ios/Tools/pack_tank_actors.cjs` 同步网页端 21 套分层贴图及动作数据。JavaScriptCore 在本地计算姿势，Metal 绘制人物，击毁反应与战场爆炸同步。
+
+77 项单元测试和 5 项模拟器界面测试通过。可在[第 13 局](https://arena.flyingrtx.com/games/tank?match=13&replay&turn=2&paused=1)检查四人同屏，在[第 19 局第 55 回合](https://arena.flyingrtx.com/games/tank?match=19&replay&turn=55&paused=1)点击播放，检查特写、弹道和决胜一击。真机表现待验证。
+
+Apple 交付编号 `221f585f-6ac3-4c34-8ab3-11119737d64e`，`BUILD-STATUS: VALID`，`ARTIFACT_MATCH`。已核对中英文测试说明，内部组 `flyingrtx` 状态为 `IN_BETA_TESTING`。记录见 `build/TestFlight-1.0-23/testflight.json`。
+
 ## TestFlight 1.0 (21)
 
 2026-12-29 从提交 `3687a52` 构建。应用更名为「AI游戏厅」，英文名称为 AI Game Night。对照 App Store Connect 的 50 个语言和地区版本，核对签名安装包中的 44 组图标名称。游戏界面仍为简体中文和英文。
