@@ -41,6 +41,34 @@ final class TankPilotTests: XCTestCase {
     XCTAssertGreaterThan(layer.drawableSize.width, original.width * 1.9)
   }
 
+  @MainActor func testListenerFollowsTheSpeakerWithoutCopyingTheirMouth() async throws {
+    let assets = try await TankGPU.shared.assets("openai")
+    let idle = try XCTUnwrap(StageActor(key: "openai", index: 1, assets: assets))
+    let listener = try XCTUnwrap(StageActor(key: "openai", index: 1, assets: assets))
+    let rig = try XCTUnwrap(TankRig.bundled)
+    let eye = try XCTUnwrap(rig.offsets["eye"])
+    let lip = try XCTUnwrap(rig.offsets["lip"])
+    idle.apply(StageCue(mood: .idle, flipped: true), playing: true)
+    listener.apply(StageCue(mood: .idle, flipped: true,
+      exchange: .init(sight: CGPoint(x: 0.84, y: 0), heard: "你怎么看刚才这一步？", addressed: true)),
+      playing: true)
+    var gazeDelta: Float = 0
+    var mouth: Float = 0
+    for i in 0..<120 {
+      let t = Double(i) / 120 * 1000
+      let a = try XCTUnwrap(idle.pilot.sample(t, thinking: false))
+      let b = try XCTUnwrap(listener.pilot.sample(t, thinking: false))
+      let x = a.withUnsafeBytes { $0.bindMemory(to: Float.self)[eye + 1] }
+      b.withUnsafeBytes {
+        let pose = $0.bindMemory(to: Float.self)
+        gazeDelta = max(gazeDelta, abs(x - pose[eye + 1]))
+        mouth = max(mouth, pose[lip])
+      }
+    }
+    XCTAssertGreaterThan(gazeDelta, 0.1)
+    XCTAssertLessThan(mouth, 0.2)
+  }
+
   @MainActor func testStageActorMouthAndEyesMoveBetweenPoses() async throws {
     let assets = try await TankGPU.shared.assets("openai")
     let actor = try XCTUnwrap(StageActor(key: "openai", index: 0, assets: assets))
@@ -174,6 +202,22 @@ final class TankPilotTests: XCTestCase {
     XCTAssertEqual(try loss(delayed + 2), 0)
   }
 
+  func testLiveWaitKeepsTheBoardAtThirtyWhilePilotsRunAtDisplayRate() {
+    for hz in [60, 120] {
+      var last = 0.0
+      var boards = 0
+      for frame in 1...hz {
+        let now = Double(frame) / Double(hz)
+        if TankCadence.liveWait.drawBoard(after: now - last) {
+          boards += 1
+          last = now
+        }
+        XCTAssertTrue(TankCadence.battle.drawBoard(after: 1.0 / Double(hz)))
+      }
+      XCTAssertEqual(boards, 30)
+    }
+  }
+
   @MainActor func testOnlyCurrentUnfinishedStreamThinks() async throws {
     let name = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -189,6 +233,7 @@ final class TankPilotTests: XCTestCase {
     let status = Snapshot(streams: ["A": .init(done: false), "B": .init(done: true)],
       running: true, busy: true, id: sample.id, matches: [live])
     player.receive(status)
+    XCTAssertEqual(player.cadence, .liveWait)
     XCTAssertTrue(player.isThinking("A"))
     XCTAssertFalse(player.isThinking("B"))
     player.receive(status)
@@ -198,5 +243,7 @@ final class TankPilotTests: XCTestCase {
     XCTAssertFalse(player.isThinking("A"))
     XCTAssertEqual(player.pilots.turn, 56)
     XCTAssertFalse(player.following)
+    player.pause()
+    XCTAssertEqual(player.cadence, .idle)
   }
 }

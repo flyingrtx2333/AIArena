@@ -5,11 +5,19 @@ import SwiftUI
 // The same local rig and Metal renderer as Tank. A seat owns its pose and
 // dialogue, even when the same model occupies two seats on one table.
 struct StageCue: Equatable {
+  // Sight is in the actor's local coordinates, before the right side is mirrored.
+  struct Exchange: Equatable {
+    var sight: CGPoint
+    var heard = ""
+    var addressed = false
+  }
+
   var mood: DuelPortrait.Mood
   var line = ""
   var turn = 0
   var budget = 2.8
   var flipped = false
+  var exchange: Exchange?
 
   var name: String {
     switch mood {
@@ -56,8 +64,10 @@ struct StageCue: Equatable {
     // A direct seek needs a representative still, not the anticipation frame.
     let stillAge = next.mood == .loss || next.mood == .win ? 820.0 : 130.0
     let start = time - (playing ? 0 : stillAge)
+    let sight = next.exchange.map { [Double($0.sight.x), Double($0.sight.y)] } ?? []
     pilot.script.invokeMethod("act", withArguments: [
       next.name, String(next.line.prefix(300)), next.turn, start, next.budget, next.flipped,
+      String((next.exchange?.heard ?? "").prefix(300)), sight, next.exchange?.addressed ?? false,
     ])
     pilot.invalidatePose()
     if !pilot.ready { pilot.ready = true }

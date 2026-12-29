@@ -227,8 +227,7 @@ struct PlayerScreen: View {
     ZStack {
       TankBattleView(
         scene: player.scene, pilots: player.pilots, paused: phase != .active,
-        moving: selection != nil || hitVisible
-          || (player.playing && (!player.finishedTurn || player.turn < match.latest)),
+        cadence: selection != nil || hitVisible ? .battle : player.cadence,
         reduceMotion: reduce
       )
       .clipShape(RoundedRectangle(cornerRadius: 13))

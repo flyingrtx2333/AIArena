@@ -21,14 +21,21 @@ function makePilot(key, index) {
     },
     // Non-tank views supply the visible reaction and line only. Leave the
     // motion integrator running when an expression or speaker changes.
-    act(mood, text, turn, start, budget, flipped) {
+    act(mood, text, turn, start, budget, flipped, heard = '', sight = [], addressed = false) {
       uniforms.camera[3] = flipped ? -1 : 1
       const effect = ['attack','clear','hit','block'].includes(mood) ? mood : ''
       const outcome = mood === 'win' || mood === 'loss' ? mood : ''
+      // A hit can interrupt a line in the same turn. Keep the mouth and the
+      // listener on the original phrase while the impact starts immediately.
+      const continuing = cue?.turn === turn
+      const speechStart = continuing && text && cue.line.text === text ? cue.speechStart : start
+      const replyStart = continuing && heard && cue.reply.text === heard ? cue.replyStart : start
       cue = {
         start, turn, effect, outcome, impact:0, rate:1, power:1,
         danger:mood === 'danger', reaction:mood === 'block' ? 'wink' : '',
-        line:dialogue(text, budget), reply:dialogue(), speechStart:start,
+        line:dialogue(text, budget), speechStart,
+        reply:dialogue(heard, budget), replyStart, addressed,
+        sight:sight.length === 2 ? sight : undefined,
       }
     },
     hit(seat, now) { impacts.set(seat, now) },

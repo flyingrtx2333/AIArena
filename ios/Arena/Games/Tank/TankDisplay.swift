@@ -1,13 +1,22 @@
 import SpriteKit
 import SwiftUI
 
+enum TankCadence {
+  case battle, liveWait, idle
+
+  func drawBoard(after elapsed: TimeInterval) -> Bool {
+    // Leave room for small variations in the display-link timestamps.
+    self != .liveWait || elapsed >= 1.0 / 30 - 0.0005
+  }
+}
+
 // One display link drives the SpriteKit scene and every visible Metal portrait.
 // Keep the simulation on elapsed time even when iOS changes the refresh rate.
 struct TankBattleView: UIViewRepresentable {
   let scene: Battlefield
   let pilots: TankPilots
   let paused: Bool
-  let moving: Bool
+  let cadence: TankCadence
   let reduceMotion: Bool
 
   func makeUIView(context: Context) -> TankDisplay { TankDisplay(self) }
@@ -60,6 +69,7 @@ struct TankBattleView: UIViewRepresentable {
   private let inFlight = DispatchSemaphore(value: 2)
   private var input: TankBattleView
   private var link: CADisplayLink?
+  private var lastBoardTime = 0.0
 
   init(_ input: TankBattleView) {
     let device = MTLCreateSystemDefaultDevice()!
@@ -98,7 +108,7 @@ struct TankBattleView: UIViewRepresentable {
   @objc private func refresh() {
     guard let link, let screen = window?.windowScene?.screen else { return }
     let process = ProcessInfo.processInfo
-    let fps = Float(GameRefresh.rate(maximum: screen.maximumFramesPerSecond, moving: input.moving,
+    let fps = Float(GameRefresh.rate(maximum: screen.maximumFramesPerSecond, moving: input.cadence != .idle,
       reduceMotion: input.reduceMotion, lowPower: process.isLowPowerModeEnabled, thermal: process.thermalState))
     let range = CAFrameRateRange(minimum: min(60, fps), maximum: fps, preferred: fps)
     if link.preferredFrameRateRange != range { link.preferredFrameRateRange = range }
@@ -108,16 +118,21 @@ struct TankBattleView: UIViewRepresentable {
   @objc private func tick(_ link: CADisplayLink) {
     // Don't stall touches on a saturated GPU. Catch up on the next display tick.
     guard inFlight.wait(timeout: .now()) == .success else { return }
-    guard let command = queue.makeCommandBuffer(), let board = acquire() else {
+    guard let command = queue.makeCommandBuffer() else {
       inFlight.signal()
       return
     }
     command.addCompletedHandler { [inFlight] _ in inFlight.signal() }
-    renderer.update(atTime: link.targetTimestamp)
-    let viewport = CGRect(x: 0, y: 0, width: board.texture.width, height: board.texture.height)
-    renderer.render(withViewport: viewport, commandBuffer: command, renderPassDescriptor: pass)
-    pass.colorAttachments[0].texture = nil
-    command.present(board)
+    // At the live edge the tanks are stationary, but the pilots are still
+    // reacting to radio messages and thinking about their next move.
+    if input.cadence.drawBoard(after: link.targetTimestamp - lastBoardTime), let board = acquire() {
+      lastBoardTime = link.targetTimestamp
+      renderer.update(atTime: link.targetTimestamp)
+      let viewport = CGRect(x: 0, y: 0, width: board.texture.width, height: board.texture.height)
+      renderer.render(withViewport: viewport, commandBuffer: command, renderPassDescriptor: pass)
+      pass.colorAttachments[0].texture = nil
+      command.present(board)
+    }
     let time = input.pilots.time(at: link.targetTimestamp)
     for surface in input.pilots.surfaces.allObjects {
       guard let pilot = input.pilots.actors[surface.seat],

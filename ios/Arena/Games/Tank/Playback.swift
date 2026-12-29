@@ -26,6 +26,11 @@ import SwiftUI
   var reduced = false
   var turn: Int { frame?.turn ?? start.turn }
   var atEnd: Bool { match.done && turn == match.latest && finishedTurn && frame != nil }
+  var cadence: TankCadence {
+    guard playing else { return .idle }
+    if !finishedTurn || turn < match.latest { return .battle }
+    return following && live ? .liveWait : .idle
+  }
   var finalSeat: String? { atEnd ? frame?.state.winner ?? match.winner : nil }
   let start: Route
   @ObservationIgnored private var generation = 0
