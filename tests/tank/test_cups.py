@@ -46,6 +46,7 @@ class CupTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, ORBIT_TANK_DB=str(Path(tmp) / "test.db")))
         self.enterContext(patch.dict(MODELS, ROUTES, clear=True))
         self.enterContext(patch.object(ai.connections, "token_for", return_value=""))
+        self.enterContext(patch.object(ai.connections, "game_options", return_value={}))
         self.chat = self.enterContext(patch.object(ai.connections, "chat", return_value=(CODE, USAGE)))
         self.manager = TankManager()
         self.addCleanup(lambda: self.manager.close())
@@ -104,7 +105,7 @@ class CupTests(unittest.TestCase):
         cid = self.cups.create({**self.body, "models": list(ROUTES), "seeds": [5, 7]})
         self.cups._run(cid, self.pool)
         self.assertEqual(self.chat.call_count, 3)
-        self.assertTrue(all(c.args[4] == 16384 for c in self.chat.call_args_list))
+        self.assertTrue(all(c.args[4] == 0 for c in self.chat.call_args_list))
         self.assertEqual(self.manager.status_payload(), before)
         data = self.cups.detail(cid, True)
         self.assertEqual(data["status"], "finished")
@@ -122,7 +123,7 @@ class CupTests(unittest.TestCase):
             self.assertEqual(frame["events"], frame["state"]["events"])
         self.assertFalse(public_calls(self.manager.db, "tank", -cid, 0))
         policy = self.cups.duel(cid, 1, False)["program_policy"]
-        self.assertEqual(policy["seats"]["A"]["limit"], 16384)
+        self.assertEqual(policy["seats"]["A"]["limit"], 0)
         for obj in [self.cups.detail(cid, False), self.cups.duel(cid, 1, False)]:
             self.assertNotIn("demo|", json.dumps(obj))
             self.assertNotIn("function decide", json.dumps(obj))

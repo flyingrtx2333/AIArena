@@ -52,6 +52,8 @@ def _incomplete_reason(finish, limit):
     if finish == "content_filter":
         return "模型回复被过滤"
     if finish in ("length", "max_tokens"):
+        if not limit:
+            return "模型未返回完整指令 · 供应商截断了输出"
         return f"模型未返回完整指令 · 输出被截断（上限 {limit} token）"
     return "模型回复为空"
 
@@ -73,14 +75,14 @@ class ModelRoute:
     grammar: bool
 
 
-def _resolve_model_route(model_key):
+def _resolve_model_route(model_key, *, game="tank"):
     if not isinstance(model_key, str) or "|" not in model_key:
         raise ValueError("席位未配置有效模型")
     platform, _, model = route_key(model_key).partition("|")
     if not platform or not model:
         raise ValueError("席位未配置有效模型")
     try:
-        saved = connections.game_settings(platform, model, ceiling=None, game="tank")
+        saved = connections.game_settings(platform, model, ceiling=None, game=game)
         token = connections.token_for(platform, "")
     except ValueError:
         raise ValueError("请检查模型配置和凭据") from None

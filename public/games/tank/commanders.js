@@ -23,7 +23,7 @@ export function programEffort(policy) {
   const levels = policy.supported || []
   const label = key => t(thinkingLabel('', null, key) || key)
   const request = `${t('请求档位')} · ${label(policy.requested)}`
-  const mismatch = levels.length && !levels.includes(policy.requested) && policy.requested !== 'on'
+  const mismatch = levels.length && !levels.includes(policy.requested) && !['on','off'].includes(policy.requested)
   const warning = levels.length === 1 ? t('仅支持') + ' ' + label(levels[0]) : t('平台不支持此档位')
   const support = levels.length ? `${t('平台支持')} · ${levels.map(label).join(' / ')}` : t('平台未声明档位')
   return { request, support, warning: mismatch ? warning : '' }
@@ -39,7 +39,7 @@ function programBadge(seat, match, status, last, tokens) {
     return { cls: 'off', text: used || t('档位未记录'), title: t('档位未记录') }
   }
   const {request, support, warning} = effort
-  const budget = policy.limit === 16384 ? '16K' : policy.limit
+  const budget = policy.limit === 0 ? t('不设上限') : policy.limit >= 1024 ? policy.limit/1024+'K' : policy.limit
   return {
     cls: warning ? 'mismatch' : 'on',
     text: [request, warning || used].filter(Boolean).join(' · '),

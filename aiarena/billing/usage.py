@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from math import ceil
 
 from . import budget, pricing, wallet
+from aiarena.models.connections import UNCAPPED_RESERVE
 
 SCALE = 1_000_000
 EMPTY = "积分已用完，补充积分后可继续本局"
@@ -135,8 +136,9 @@ class Gate:
 
 def _estimate_hold(model, payload, available, scale):
     # Shorten output on a near-empty wallet. No prompt is retained by the ledger.
-    limit = "max_completion_tokens" if "max_completion_tokens" in payload else "max_tokens"
-    maximum = payload.get(limit) or 4096
+    completion = "max_completion_tokens" in payload or ("max_tokens" not in payload and model.startswith("openai|"))
+    limit = "max_completion_tokens" if completion else "max_tokens"
+    maximum = payload.get(limit) or UNCAPPED_RESERVE
     size = len(json.dumps(payload, ensure_ascii=False).encode())
     kind, prompt = pricing.cost(model, dict(input=size, output=0, cached=0))
     _, full = pricing.cost(model, dict(input=size, output=maximum, cached=0))

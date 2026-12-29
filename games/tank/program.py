@@ -17,8 +17,6 @@ from games.tank import ai, prompts, traces
 
 HERE = Path(__file__).resolve().parent
 MAX_CODE = 32000
-PROGRAM_BUDGET = 16384
-PROGRAM_EFFORT = "low"
 
 
 class BadStrategy(Exception):
@@ -35,13 +33,15 @@ class ScriptError(BadStrategy):
         self.diagnostic = diagnostic or message
 
 
-def _incomplete(finish, usage):
+def _incomplete(finish, usage, limit):
     if finish == "content_filter":
         return "策略内容被过滤"
     if finish in ("length", "max_tokens"):
         _, output, reasoning, _ = ai._extract_usage_tokens(usage)
         if output and reasoning == output:
             return f"推理用完全部 {output} Token，未返回策略"
+        if not limit:
+            return "达到供应商输出上限，策略被截断"
         return "达到输出上限，策略被截断"
     return "未返回策略正文"
 
@@ -77,7 +77,7 @@ def _worker():
 def _evaluate(source, prelude_lines=0, view=None):
     try:
         run = subprocess.run(
-            _worker(),
+            (*_worker(), str(prelude_lines)),
             input=source.encode(),
             capture_output=True,
             env={},
@@ -95,12 +95,17 @@ def _evaluate(source, prelude_lines=0, view=None):
             raise ScriptError("策略未返回指令")
         if run.stderr == b"script":
             raise ScriptError("策略执行失败", "QuickJS 运行异常")
-        match = re.fullmatch(rb"(ReferenceError|SyntaxError|TypeError|RangeError):([a-zA-Z0-9_$]{0,48}):(\d{0,6})", run.stderr)
+        match = re.fullmatch(
+            rb"(ReferenceError|SyntaxError|TypeError|RangeError):([a-zA-Z0-9_$]{0,48}):(\d{0,6})"
+            rb"(?::(mobility|selfHit):(move|aim):([a-zA-Z0-9-]{1,10}))?", run.stderr)
         if match:
-            kind, name, line = match.groups()
+            kind, name, line, tool, arg, value = match.groups()
             detail = kind.decode()
             if name:
                 detail += f": {name.decode()} is not defined"
+            if tool:
+                low = -1 if arg == b"move" else 0
+                detail += f" · g.{tool.decode()} 的 {arg.decode()}={value.decode()}，应为 {low}..359 的整数"
             if line and int(line) > prelude_lines:
                 detail += f"（第 {int(line) - prelude_lines} 行）"
             raise ScriptError(f"策略执行失败 · {kind.decode()}", detail)
@@ -119,16 +124,13 @@ def _evaluate(source, prelude_lines=0, view=None):
             raise ScriptError("策略记忆不是有效 JSON") from None
         if not isinstance(memory, dict) or size > 2048:
             raise ScriptError("g.memory 必须为不超过 2048 字节的 JSON 对象")
-    if not (
-        isinstance(a, dict)
-        and set(a) == {"move", "aim", "fire"}
-        and type(a["move"]) is int
-        and -1 <= a["move"] <= 359
-        and type(a["aim"]) is int
-        and 0 <= a["aim"] <= 359
-        and type(a["fire"]) is bool
-    ):
+    if not isinstance(a, dict) or set(a) != {"move", "aim", "fire"}:
         raise ScriptError("策略返回了无效指令", "返回值必须仅含整数 move (-1..359)、整数 aim (0..359) 和布尔值 fire")
+    for field, low in (("move", -1), ("aim", 0)):
+        if type(a[field]) is not int or not low <= a[field] <= 359:
+            raise ScriptError("策略返回了无效指令", f"返回值 {field} 必须是 {low}..359 的整数")
+    if type(a["fire"]) is not bool:
+        raise ScriptError("策略返回了无效指令", "返回值 fire 必须是布尔值")
     if view is not None:
         view["memory"] = memory
     return prompts.direct_action(a)
@@ -169,13 +171,15 @@ def _code(text, token):
     return text
 
 
-def policy(model):
+def policy(model, saved=None):
     """Display the request separately from the provider's declared capabilities."""
     key = route_key(model)
-    platform = key.partition("|")[0]
+    platform, _, name = key.partition("|")
+    if saved is None:
+        saved = ai.connections.game_settings(platform, name, ceiling=None, game="tank-program")
     return {
-        "limit": PROGRAM_BUDGET,
-        "requested": "on" if ai.connections.is_lan(platform) else PROGRAM_EFFORT,
+        "limit": saved["budget"],
+        "requested": ai.connections.reasoning_level(platform, name, saved),
         "supported": efforts.supported(key),
     }
 
@@ -190,6 +194,7 @@ def _task(state):
 
 
 def _attempt(route, task, run, repair):
+    limit = route.saved["budget"]
     messages = [{"role": "user", "content": task}]
     if repair:
         source, error = repair
@@ -205,16 +210,16 @@ def _attempt(route, task, run, repair):
     elapsed = None
     try:
         text, usage = ai.connections.chat(
-            route.platform, route.token, route.model, task, PROGRAM_BUDGET,
+            route.platform, route.token, route.model, task, limit,
             messages=messages,
-            preference={"budget": PROGRAM_BUDGET, "mode": "on", "effort": PROGRAM_EFFORT},
-            lan_limit=PROGRAM_BUDGET,
+            preference=route.saved,
+            lan_limit=limit,
             publish=lambda *_: None,
             single_attempt=True,
         )
         elapsed = round(time.monotonic() - start, 2)
         if usage.get("_finish") in ("length", "max_tokens", "content_filter"):
-            raise BadStrategy(_incomplete(usage["_finish"], usage))
+            raise BadStrategy(_incomplete(usage["_finish"], usage, limit))
         if text.strip() == usage.get("_thought"):
             raise BadStrategy("未返回策略正文")
         code = _code(text, route.token)
@@ -223,7 +228,7 @@ def _attempt(route, task, run, repair):
         problem = exc
     except ai.connections.EmptyReply as exc:
         usage = exc.usage
-        problem = BadStrategy(_incomplete(exc.finish, usage))
+        problem = BadStrategy(_incomplete(exc.finish, usage, limit))
     except Exception as exc:
         usage = usage or getattr(exc, "usage", None) or {}
         problem = BadStrategy(_generation_error(exc))
@@ -232,9 +237,9 @@ def _attempt(route, task, run, repair):
 
 def generate(state, seat, model, run, save, progress, *, can_repair=True):
     """Generate one frozen policy, sharing validation, metering and the repair budget."""
-    route = ai._resolve_model_route(model)
+    route = ai._resolve_model_route(model, game="tank-program")
     task = _task(state)
-    settings = policy(model)
+    settings = policy(model, route.saved)
     started = time.monotonic()
     repair = None
     while True:

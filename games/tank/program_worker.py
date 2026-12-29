@@ -8,7 +8,7 @@ import resource
 import sys
 
 
-def diagnostic(exc):
+def diagnostic(exc, prelude):
     # Never relay JS exception text. It may be an arbitrary string from the script.
     message = str(exc)
     kind, _, detail = message.partition(": ")
@@ -17,8 +17,14 @@ def diagnostic(exc):
     if kind not in ("ReferenceError", "SyntaxError", "TypeError", "RangeError"):
         return b"script"
     name = re.match(r"'([a-zA-Z_$][a-zA-Z0-9_$]{0,47})' is not defined", detail)
-    line = re.search(r"at (?:decide \()?<input>:(\d{1,6})", message)
-    return ":".join((kind, name[1] if name else "", line[1] if line else "")).encode()
+    # The first frame may be an SDK helper. Report its caller in the submitted code.
+    lines = re.findall(r"\bat [^\n]*?<input>:(\d{1,6})\b", message)
+    line = next((n for n in lines if int(n) > prelude), "")
+    arg = re.match(r"sdk:((?:mobility:move|selfHit:(?:move|aim)):"
+                   r"(?:-?\d{1,5}|range|NaN|noninteger|object|string|boolean|undefined|function|symbol|bigint))\n", detail)
+    if arg and kind in ("TypeError", "RangeError"):
+        return f"{kind}::{line}:{arg[1]}".encode()
+    return ":".join((kind, name[1] if name else "", line)).encode()
 
 
 def main():
@@ -51,7 +57,7 @@ def main():
             os.write(1, value.encode("utf-8"))
             return
     except quickjs.JSException as exc:
-        os.write(2, diagnostic(exc))
+        os.write(2, diagnostic(exc, int(sys.argv[2])))
     else:
         os.write(2, b"invalid")
     sys.exit(2)

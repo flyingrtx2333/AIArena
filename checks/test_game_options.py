@@ -52,6 +52,56 @@ class GameOptions(unittest.TestCase):
         self.assertEqual(self.save("mafia", "*", {}, defaults)["overrides"], {})
         self.assertEqual(c.game_settings("openrouter", self.model, None, game="mafia"), c.options())
 
+    def test_program_limits_inheritance_and_explicit_uncapped_roundtrip(self):
+        self.save("tank", "*", {"budget": 16384, "effort": "medium"})
+        def resolved(game="tank-program"):
+            return c.game_settings("openrouter", self.model, None, game=game)
+        self.assertEqual(resolved(), {"mode": "on", "effort": "low", "budget": 0})
+        data = self.save("tank-program", "*", {"budget": 65536})
+        self.assertIn("tank-program", data["games"])
+        self.assertEqual(data["programDefaults"]["budget"], 0)
+        self.assertTrue({0, 32768, 65536} <= set(data["budgets"]))
+        self.assertEqual(resolved()["budget"], 65536)
+        self.save("tank-program", self.route, {"budget": 32768})
+        self.assertEqual(resolved()["budget"], 32768)
+        self.save("tank-program", self.route, {"budget": 0}, {"budget": 32768})
+        c._read_game_options.cache_clear()
+        self.assertEqual(resolved()["budget"], 0)
+        self.save("tank-program", self.route, {}, {"budget": 0})
+        self.assertEqual(resolved()["budget"], 65536)
+        self.assertEqual((resolved("tank")["budget"], resolved("tank")["effort"]), (16384, "medium"))
+        self.assertEqual(c.settings("openrouter", self.model)["budget"], 4096)
+
+    def test_explicit_uncapped_on_cloud_preserves_lan_limit(self):
+        self.save("mafia", "*", {"budget": 0})
+        for p, model in (("openrouter", self.model), ("lan-test", "tiny")):
+            opts = c.game_settings(p, model, None, game="mafia")
+            with patch.object(c, "call", return_value=plain("ok")) as send:
+                c.chat(p, "", model, "hi", None, opts)
+                body = send.call_args.args[2]
+                if p == "openrouter":
+                    self.assertNotIn("max_tokens", body)
+                else:
+                    self.assertEqual(body["max_tokens"], 4096)
+        for value in (False, 0.0, -1, 65537, None, "0"):
+            with self.assertRaises(ValueError):
+                self.save("tank-program", "*", {"budget": value})
+        with self.assertRaises(ValueError):
+            self.save("mafia", "lan-test|tiny", {"budget": 0})
+
+    def test_uncapped_still_reserves_usage_and_obeys_wallet(self):
+        from aiarena.billing import usage
+        from games.starorbit.ai.inference import Inference
+
+        self.assertEqual(Inference.reservation("test", 0), Inference.reservation("test", 65536))
+        with patch.object(usage.pricing, "cost", side_effect=lambda k,r: ("estimate", r["output"])):
+            for key, field in (("openai|demo", "max_completion_tokens"), (self.route, "max_tokens")):
+                payload = {}
+                self.assertEqual(usage._estimate_hold(key, payload, 100000, 1), 65536)
+                self.assertEqual(payload, {})
+                self.assertEqual(usage._estimate_hold(key, payload, 8192, 1), 8192)
+                self.assertEqual(payload, {field: 8192})
+
     def test_legacy_auto_is_read_as_on_without_changing_other_settings(self):
         saved = {"mode": "auto", "effort": "low", "budget": 4096, "max_price": {"prompt": 1}}
         c.profiles["openrouter"]["options"] = {self.model: saved}

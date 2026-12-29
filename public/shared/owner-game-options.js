@@ -5,20 +5,25 @@ import { games as icons } from './game-icons.js'
 
 const text = (zh, en) => english ? en : zh
 const platformDefault = text('平台默认','Provider default')
-const budgets = [256,512,1024,2048,4096,8192,16384]
+const program = 'tank-program'
 const fields = {
   budget: text('输出上限 · Token','Max tokens'),
   mode: text('推理模式','Reasoning'),
   effort: text('推理强度','Effort'),
 }
 const labels = {
+  0:text('不设上限','Uncapped'),
   on:text('开启','On'), off:text('关闭','Off'),
   low:text('低','Low'), medium:text('中','Medium'), high:text('高','High'), max:text('最高','Max'),
 }
 const label = value => labels[value] || (value >= 1024 ? value/1024+'K' : String(value))
 
 export function mountGameOptions(panel, summary, data, api, view = {}) {
-  const games = summary.catalog.filter(g => data.games.includes(g.id))
+  const games = summary.catalog.filter(g => data.games.includes(g.id)).flatMap(g =>
+    g.id === 'tank' && data.games.includes(program) ? [
+      {id:program, title:t(g.title)+' · '+t('编程赛')},
+      {id:g.id, title:t(g.title)+' · '+t('实时决策赛')},
+    ] : [g])
   let game = games.find(g => data.overrides[g.id])?.id || games[0]?.id
   if (!game) return
   const reset = text('恢复','Reset')
@@ -47,18 +52,20 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
     const source = !base && upstreamSource(model)
     const channel = source ? provider + ' · ' + (upstreamVendors.get(source)?.[1] || source) : provider
     const name = base ? defaults : shortModelName(model)
-    const inherited = base ? {} : {...data.routes[route], ...settings['*']}
-    if (lan) inherited.budget = Math.min(4096, inherited.budget)
+    const initial = game === program ? data.programDefaults : data.routes[route]
+    const inherited = base ? initial || {} : {...initial, ...settings['*']}
+    const limitedLan = lan && game !== program
+    if (limitedLan) inherited.budget = Math.min(4096, inherited.budget || 4096)
     const own = settings[route] || {}
     const mode = own.mode || inherited.mode
     const select = (field, values) => {
       const singleEffort = game === 'junqi' && field === 'effort'
       const title = fields[field]
       const fallback = inherited[field]
-      const from = base ? text('模型中心','Models') : text('继承','Inherit')
-      const usePolicy = field==='budget' && !settings['*']?.budget && !['mafia','junqi','tank'].includes(game)
+      const from = !base ? text('继承','Inherit') : game===program ? text('默认','Default') : text('模型中心','Models')
+      const usePolicy = field==='budget' && settings['*']?.budget==null && !['mafia','junqi','tank',program].includes(game)
       const hint = singleEffort ? platformDefault : usePolicy ? text('游戏策略','Game policy')
-        : fallback ? from+' · '+label(fallback) : from
+        : fallback!=null ? from+' · '+label(fallback) : from
       const disabled = !singleEffort && field === 'effort' && (lan || mode === 'off')
       if (disabled) return `<label><small>${title}</small><select disabled data-field="effort" aria-label="${esc(name+' '+title)}"><option>—</option></select></label>`
       return `<label${singleEffort ? ' class="go-platform"' : ''}><small>${field==='budget' ? text('输出上限','Max tokens') : title}</small>
@@ -69,10 +76,10 @@ export function mountGameOptions(panel, summary, data, api, view = {}) {
         </select></label>`
     }
     return `<div class="go-row" data-route="${esc(route)}">
-      <div class="go-id">${base ? `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[game]||''}</svg>` : modelLogoSvg(model)}
+      <div class="go-id">${base ? `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[game===program?'tank':game]||''}</svg>` : modelLogoSvg(model)}
         <div title="${esc(route)}"><strong translate="no">${esc(name)}</strong>
         <small>${base ? text('全部模型','All models') : esc(channel)}</small></div></div>
-      ${select('budget',lan ? budgets.filter(v=>v<=4096) : budgets)}
+      ${select('budget',limitedLan ? data.budgets.filter(v=>v>0 && v<=4096) : data.budgets)}
       ${game !== 'junqi' ? select('mode',['on','off'])+select('effort',['low','medium','high','max'])
         : !base && !lan && data.junqiEfforts?.length ? select('effort',data.junqiEfforts)
         : `<span class="go-platform">${platformDefault}</span>`}

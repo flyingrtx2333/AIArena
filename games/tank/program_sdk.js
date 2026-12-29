@@ -10,7 +10,19 @@ function prepare(g) {
   const future = g.future;
   delete g.unsafe;
   delete g.future;
-  g.selfHit = (move, aim) => unsafe[aim].has(move);
+  function angle(tool, arg, n, min) {
+    if (!Number.isInteger(n)) {
+      const type = Number.isNaN(n) ? 'NaN' : typeof n === 'number' ? 'noninteger' : typeof n;
+      throw new TypeError('sdk:' + tool + ':' + arg + ':' + type);
+    }
+    if (n < min || n > 359)
+      throw new RangeError('sdk:' + tool + ':' + arg + ':' + (Math.abs(n)<100000 ? n : 'range'));
+  }
+  g.selfHit = (move, aim) => {
+    angle('selfHit', 'move', move, -1);
+    angle('selfHit', 'aim', aim, 0);
+    return unsafe[aim].has(move);
+  };
   g.diff = (a,b) => Math.abs(((a-b)%360 + 540)%360 - 180);
   g.best = (arr, score) => {
     let value = -Infinity, chosen = null;
@@ -154,6 +166,7 @@ function prepare(g) {
   const samples = new Map();
   const positions = g.moves.slice();
   g.mobility = move => {
+    angle('mobility', 'move', move, -1);
     if (samples.has(move)) return samples.get(move);
     const pos = positions[move+1];
     // Even an unobstructed move cannot reach the closest old shell.
