@@ -3,7 +3,7 @@
 import math
 import unittest
 
-from games.tank import prompts, radar, ricochet
+from games.tank import prompts, ricochet
 from games.tank.bots import escape, exchange, solver
 from games.tank.physics import (
     HIT_R,
@@ -558,13 +558,12 @@ class DuelTests(unittest.TestCase):
         system, prompt = prompts.build_prompts(state, "A")
         for term in ("停火", "不应公开", "预判", "菜单", "choice", "submit_turn"):
             self.assertNotIn(term, prompt)
-        self.assertIn("墙段", prompt)
+        self.assertIn("ASCII 地图", prompt)
         self.assertIn("在途弹", prompt)
-        scan = radar.observe(state, "A")
-        self.assertEqual(len(scan.now) + len(scan.later) + scan.distant_enemy + scan.distant_own,
-                         len(state["shells"]))
+        for shell in state["shells"]:
+            self.assertIn(f"{shell['owner']}#{shell['id']} ", prompt)
         self.assertEqual(system, prompts.SYSTEM_PROMPT)
-        self.assertLess(prompt.index("墙段"), prompt.index("【对局程序·第12回合】"))
+        self.assertLess(prompt.index("ASCII 地图"), prompt.index("【对局程序·第12回合】"))
         self.assertIn("submit_turn", system)
         command = choices.choose()
         self.assertIn("直射", command["plan"])

@@ -50,14 +50,14 @@ class FixTests(unittest.TestCase):
             act, _ = turn_tool.parse(reply(move)[0], [], turn_tool.definition(), "")
             self.assertEqual(act["move"], expected)
 
-    def test_technical_exhaustion_after_review_returns_last_failure(self):
+    def test_technical_exhaustion_returns_last_failure(self):
         records = []
         with (patch.object(connections, "token_for", return_value=""),
               patch.object(connections, "chat", side_effect=[
-                  TimeoutError(), reply(45), reply(60), ("invalid", {})]) as chat):
+                  TimeoutError(), ("invalid", {})]) as chat):
             row = ai._decide_seat(rebound(), "A", "demo|test",
                                   on_attempt=lambda _, record: records.append(record))
-        self.assertEqual(chat.call_count, 4)
+        self.assertEqual(chat.call_count, 2)
         self.assertEqual(row, records[-1])
         self.assertEqual(row["failed"], "指令无效")
         self.assertIsNone(row["action"])
@@ -70,13 +70,10 @@ class FixTests(unittest.TestCase):
         def parse(**data):
             return runner._parse_call_record(("A", "demo|test", "", json.dumps(data), "", 1, 2))
 
-        decision, notice = parse(rejected=True, self_hit_warning="旧弹", raw="private")
-        self.assertIsNone(decision)
-        self.assertEqual(notice, ai.TurnResume(warning="旧弹", reviews=1))
-        self.assertEqual(parse(adjusted=True, move=10), (None, None))
-        decision, notice = parse(adjusted=False, move=None, raw="private")
+        self.assertIsNone(parse(rejected=True, self_hit_warning="旧弹", raw="private"))
+        self.assertIsNone(parse(adjusted=True, move=10))
+        decision = parse(adjusted=False, move=None, raw="private")
         self.assertEqual(decision["action"], {"move": None})
-        self.assertIsNone(notice)
 
     def test_trace_round_trip_and_old_row(self):
         from games.tank import traces

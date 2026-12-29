@@ -19,8 +19,6 @@ def play(state, action):
 class TankTacticsTests(unittest.TestCase):
     def test_public_map_keeps_gaps_and_reports_current_sight_lines_only(self):
         walls = [[4, 2, 3, 2], [1, 2, 0, 2], [2, 5, 2, 3]]
-        self.assertEqual(prompts._wall_map(walls),
-                         "横墙段 y[x范围] 2[0-1,3-4]\n竖墙段 x[y范围] 2[3-5]")
         for start, end, screened in (
             ((1.5, 1), (1.5, 3), False),  # between the two horizontal walls
             ((3.5, 1), (3.5, 3), True),
@@ -34,23 +32,22 @@ class TankTacticsTests(unittest.TestCase):
             self.assertEqual(prompts._screened(a, b, walls), screened)
             self.assertEqual(prompts._screened(b, a, walls), screened)
 
-    def test_public_snapshot_separates_returns_from_distant_shells_without_mutating_state(self):
+    def test_public_snapshot_includes_all_shells_without_mutating_state(self):
         st = ricochet.create(442194, list("ABCD"), 80)
         st["tanks"]["D"]["alive"] = False
         st["tanks"]["C"]["plan"] = "秘密行动"
         st["shells"] = [
-            dict(owner="D", x=7.5, y=1.5, vx=2.6, vy=0, bounces=0),
-            dict(owner="A", x=2.5, y=1.5, vx=-2.6, vy=0, bounces=1),
+            dict(id=8, owner="D", x=7.5, y=1.5, vx=2.6, vy=0, bounces=0),
+            dict(id=9, owner="A", x=2.5, y=1.5, vx=-2.6, vy=0, bounces=1),
         ]
         before = deepcopy(st)
         _, prompt = prompts.build_prompts(st, "A")
         self.assertEqual(st, before)
         self.assertEqual(prompt.count("车心连线"), 2)
         self.assertNotIn("秘密行动", prompt)
-        self.assertIn("己弹回飞", prompt)
-        self.assertIn("31步最近(1.49,1.50)", prompt)
-        self.assertIn("远弹 己0 敌1", prompt)
-        self.assertNotIn("7.50,1.50 2.60", prompt)
+        self.assertIn("D#8 7.500,1.500 2.600,0.000 0", prompt)
+        self.assertIn("A#9 2.500,1.500 -2.600,0.000 1", prompt)
+        self.assertNotIn("敌(D)", prompt)
 
     def test_avoid_a_move_that_survives_this_turn_but_has_no_exit(self):
         st = ricochet.create(735939, list("AB"), 80)

@@ -5,7 +5,7 @@ import json
 import random
 import unittest
 
-from games.tank import radar, ricochet
+from games.tank import ricochet
 
 
 def replay_digest(seed):
@@ -67,14 +67,3 @@ class FrameTests(unittest.TestCase):
             self.assertEqual(len({e["tick"] for e in events}), 1)
             self.assertFalse(any(t["alive"] for t in after["tanks"].values()))
             self.assertEqual((after["result"], after["winner"]), ("平局", None))
-
-    def test_public_rebound_baseline(self):
-        state = rebound()
-        self.assertEqual(radar.observe(state, "A").describe(), (
-            "在途弹(本回合，未计他车截弹)\n"
-            "敌(B)#2 敌弹来向299° 原地不相交，80步最近(0.38,1.16)距0.71\n"
-            "远弹 己5 敌3\n"
-            "在途弹危险移动角 敌弹 move=214–310°。与在途弹不相交的移动角 0–213,311–359°，"
-            "仍可能被新弹击中。按其他车静止估算，不计新弹或提前终局。"
-        ))
-        self.assertEqual(radar.return_arcs(state, "A", 45), "8–26,133–205")

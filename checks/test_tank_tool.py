@@ -72,39 +72,16 @@ class TankToolTests(unittest.TestCase):
         )
         self.assertEqual(json.loads(result["response"])["raw"], raw)
 
-    def test_match_25_original_player_reconsiders_the_corner_shot(self):
+    def test_match_25_first_valid_shot_is_final_even_if_fatal(self):
         state = match_25_before_corner()
         before = deepcopy(state)
         raw = '{"move":250,"aim":195,"fire":true}'
-        revised = '{"move":250,"aim":195,"fire":false}'
-        answer = call(raw)
-        result = self.decide(reply(answer), reply(call(revised, cid="c2")),
-                             state=state, seat="B", model="demo|kimi")
-        first, review = self.requests
-        self.assertEqual(first.args[:3], review.args[:3])
-        self.assertEqual(first.kwargs["tools"], review.kwargs["tools"])
-        history = review.kwargs["messages"]
-        self.assertEqual(history[:2], first.kwargs["messages"])
-        self.assertEqual(history[2]["tool_calls"], [answer])
-        self.assertEqual(history[3]["role"], "tool")
-        self.assertEqual(history[3]["tool_call_id"], "c1")
-        for fact in ("自伤预警", "本次新发射", "9.08,5.03", "35/80"):
-            self.assertIn(fact, history[3]["content"])
-        rejected = json.loads(self.rows[0]["response"])
-        self.assertFalse(self.rows[0]["failed"])
-        self.assertIsNone(self.rows[0]["action"])
-        self.assertTrue(rejected["rejected"])
-        self.assertEqual(rejected["raw"], raw)
-        self.assertIn(rejected["action_warning"], history[3]["content"])
-        self.assertEqual(result["action"], prompts.direct_action(json.loads(revised)))
-        self.assertEqual(json.loads(result["response"])["raw"], revised)
-        self.assertFalse(json.loads(result["response"])["adjusted"])
+        result = self.decide(reply(call(raw)), state=state, seat="B")
+        self.assertEqual(len(self.rows), 1)
+        self.assertEqual(result["action"], prompts.direct_action(json.loads(raw)))
         self.assertEqual(state, before)
-        opponent = dict(move=100, aim=10, fire=True)
-        _, old = ricochet.step(state, {"A": opponent, "B": json.loads(raw)})
-        self.assertEqual((old[0]["owner"], old[0]["seat"], old[0]["tick"]), ("B", "B", 35))
-        after, _ = ricochet.step(state, {"A": opponent, "B": result["action"]})
-        self.assertTrue(after["tanks"]["B"]["alive"])
+        _, events = ricochet.step(state, {"A": dict(move=100, aim=10, fire=True), "B": result["action"]})
+        self.assertEqual((events[0]["owner"], events[0]["seat"], events[0]["tick"]), ("B", "B", 35))
 
     def test_old_returning_shell_requires_steering_even_when_not_firing(self):
         self.state.update(turn=8, serial=16)
@@ -113,47 +90,36 @@ class TankToolTests(unittest.TestCase):
             dict(id=3, owner="A", x=2.375, y=2.35, vx=-2, vy=0, bounces=1)
         ]
         danger = '{"move":90,"aim":0,"fire":false}'
-        revised = '{"move":-1,"aim":277,"fire":false}'
         connections.profiles["lan"] = {"gbnf": True}
         for model in ("lan|test", "openai|gpt-6-luna"):
             with self.subTest(model=model):
-                result = self.decide((danger, {}), (revised, {}), model=model)
-                first, review = self.requests
-                self.assertNotIn("tools", review.kwargs)
-                messages = review.kwargs["messages"]
-                self.assertEqual(messages[:2], first.kwargs["messages"])
-                self.assertIn("己弹回飞", messages[1]["content"])
-                self.assertEqual(messages[2], {"role": "assistant", "content": danger})
-                self.assertIn("旧弹", messages[3]["content"])
-                self.assertIn("29/80", messages[3]["content"])
-                self.assertNotIn("无法识别", messages[3]["content"])
-                self.assertEqual(result["action"], prompts.direct_action(json.loads(revised)))
+                result = self.decide((danger, {}), model=model)
+                self.assertEqual(len(self.requests), 1)
+                self.assertNotIn("tools", self.requests[0].kwargs)
+                messages = self.requests[0].kwargs["messages"]
+                self.assertIn("A#3 2.375,2.350 -2.000,0.000 1", messages[1]["content"])
+                self.assertEqual(result["action"], prompts.direct_action(json.loads(danger)))
 
     def test_final_order_still_belongs_to_the_model_and_self_damage_remains_real(self):
         state = ricochet.create(563546, list("ABCD"), 80)
         risky = '{"move":68,"aim":153,"fire":true}'
-        result = self.decide((risky, {}), (risky, {}), state=state)
-        self.assertEqual(len(self.requests), 2)
-        self.assertIn("自伤预警", self.requests[-1].kwargs["messages"][-1]["content"])
+        result = self.decide((risky, {}), state=state)
+        self.assertEqual(len(self.requests), 1)
         self.assertEqual(result["action"], prompts.direct_action(json.loads(risky)))
         actions = {s: {"fire": False} for s in "BCD"}
         after, events = ricochet.step(state, dict(actions, A=result["action"]))
         self.assertFalse(after["tanks"]["A"]["alive"])
         self.assertEqual((events[0]["owner"], events[0]["seat"]), ("A", "A"))
 
-    def test_a_transport_retry_and_a_warning_cannot_bypass_each_other(self):
+    def test_technical_retry_can_return_a_fatal_move(self):
         state = match_25_before_corner()
         risky = reply(call('{"move":250,"aim":195,"fire":true}'))
-        safe = reply(call('{"move":250,"aim":195,"fire":false}', cid="c2"))
-        cut = ("", {"_finish": "length"})
-        for responses in ((cut, risky, safe), (risky, cut, safe), (("1", {}), risky, safe)):
-            result = self.decide(*responses, seat="B", state=state)
-            self.assertEqual(len(self.requests), 3)
-            self.assertEqual(sum(bool(row["failed"]) for row in self.rows), 1)
-            self.assertFalse(result["action"]["fire"])
-            last = self.requests[-1].kwargs["messages"]
-            self.assertTrue(any("自伤预警" in m["content"] for m in last))
-            self.assertFalse(any(m["role"] == n["role"] for m, n in zip(last, last[1:])))
+        for bad in (("", {"_finish": "length"}), ("1", {}), TimeoutError()):
+            result = self.decide(bad, risky, seat="B", state=state)
+            self.assertEqual(len(self.requests), 2)
+            self.assertTrue(self.rows[0]["failed"])
+            self.assertEqual((result["action"]["move"], result["action"]["aim"]), (250, 195))
+            self.assertTrue(result["action"]["fire"])
 
     def test_no_timed_radio_or_opening_line(self):
         for seats in ("AB", "ABCD"):
@@ -243,11 +209,11 @@ class TankToolTests(unittest.TestCase):
         # and the submitted order without asking the model to repeat itself.
         result = self.decide(answer)
         self.assertEqual(len(self.requests), 1)
-        self.assertIn("所有走位均与此弹相交", self.requests[0].kwargs["messages"][1]["content"])
+        self.assertIn("B#1 2.000,1.500 -2.000,0.000 0", self.requests[0].kwargs["messages"][1]["content"])
         self.assertEqual(result["action"], dict(self.action, expression="sweat", intensity=.65))
         shell["y"] += .1  # Still close, but a lateral escape is now possible.
-        result = self.decide(answer, answer)
-        self.assertIn("敌弹预警", self.requests[1].kwargs["messages"][-1]["content"])
+        result = self.decide(answer)
+        self.assertEqual(len(self.requests), 1)
         fields = self.requests[0].kwargs["tools"][0]["function"]["parameters"]["properties"]
         self.assertEqual(set(fields), {"move", "aim", "fire", "expression", "intensity"})
         self.assertIn("可用 expression", self.requests[0].kwargs["messages"][1]["content"])
@@ -351,7 +317,7 @@ class TankToolTests(unittest.TestCase):
         self.assertIn("炮口角", system["content"])
         self.assertIn("【对局程序·第6回合】", prompt["content"])
         self.assertIn("擦身", prompt["content"])
-        self.assertIn("敌(B) 10.50,6.50", prompt["content"])
+        self.assertIn("敌(B) 10.500,6.500", prompt["content"])
         self.assertIn("方位29°", prompt["content"])
         self.assertNotIn("choice", str(tool))
         self.assertNotIn("菜单", str(request["messages"]))

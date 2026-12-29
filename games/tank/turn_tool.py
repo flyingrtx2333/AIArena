@@ -173,7 +173,7 @@ def parse(text, calls, tool, token):
     return direct_action(args), raw
 
 
-def feedback(text, calls, raw, hint, *, warning=False):
+def feedback(text, calls, raw, hint):
     """Only replay a complete, identifiable tool call. Never replay reasoning."""
     if isinstance(calls, list) and len(calls) == 1 and isinstance(calls[0], dict):
         call_id = calls[0].get("id")
@@ -195,6 +195,6 @@ def feedback(text, calls, raw, hint, *, warning=False):
     messages = []
     if text and not calls:
         messages.append({"role": "assistant", "content": text[:200]})
-    prefix = "【对局程序】" if warning else "【对局程序】上条回复无法识别。"
+    prefix = "【对局程序】上条回复无法识别。"
     messages.append({"role": "user", "content": prefix + hint})
     return messages

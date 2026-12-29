@@ -5,7 +5,6 @@ import random
 from copy import deepcopy
 
 from aiarena.cast import expressions
-from games.tank import radar
 from games.tank.physics import (
     HIT_R,
     MAX_BOUNCES,
@@ -73,67 +72,11 @@ def require_playable(state):
         raise ValueError("旧版坦克对局仅支持回放，请新建对局")
 
 
-def action_warning(state, seat, action, *, check_stall=True, arena=None):
-    """Review exactly one proposed order. No opponent orders or candidate search."""
-    if not action["fire"] and not state["shells"] and action["move"] is None:
-        return ""
-    orders = {s: {"fire": False} for s in state["seats"]}
-    orders[seat] = action
-    arena = arena or arena_obstacles(state)
-    preview, events = _step(state, orders, arena)
-    hit = next((e for e in events if e["seat"] == seat), None)
-    prefix = f"{action['plan']}尚未执行。按其他车辆静止且不开火估算，"
-    risk = preview
-    if events and not hit:
-        # A stationary target may absorb a shell or end the duel. Only
-        # replay when that actually happened. Keep hulls as drive obstacles.
-        risk, contacts = _step(state, orders, arena, only=seat)
-        if contacts:
-            hit = contacts[0]
-            prefix = f"{action['plan']}尚未执行。若对局继续、炮弹未被拦截，按其他车体位置不变估算，"
-    if hit:
-        own = hit["owner"] == seat
-        if not own and radar.forced_enemy_hit(state, seat, shell_id=hit["shell_id"], arena=arena):
-            return ""
-        fresh = hit["shell_id"] > state["serial"]
-        source = "本次新发射的炮弹" if fresh else f"{hit['owner']}此前发射的{hit['shell_id']}号炮弹"
-        bounce = next((p for p in reversed(risk["impacts"]) if p["id"] == hit["shell_id"]), None)
-        where = f"在({bounce['x']:.2f},{bounce['y']:.2f})反弹后" if bounce else ""
-        move = -1 if action["move"] is None else action["move"]
-        if fresh:
-            reason = radar.rebound_risk(state, seat, action["move"], action["aim"], arena=arena)
-        else:
-            reason = f"旧弹已在飞行，保持move={move}仍在弹道上，改aim无效。"
-        label = "自伤" if own else "敌弹"
-        return (f"{label}预警，{prefix}{source}{where}"
-                f"会在本回合第{hit['tick']}/{STEPS}步击中自己。{reason}")
-    # Warn while the model can still change this drive. Only extrapolate
-    # rounds already in flight, never the opponent's pending order.
-    trap = radar.forced_hit(state, seat, after=action, arena=arena)
-    if trap:
-        shell, tick = trap
-        label, source = ("自伤", "己弹") if shell["owner"] == seat else ("敌弹", "敌弹")
-        return (f"下回合{label}预警，{action['plan']}尚未执行。若按此走位到达终点、对局继续且"
-                f"{shell['id']}号{source}未被拦截，下一回合第{tick}步以内所有走位（含原地）"
-                "都会与它相交。本回合仍可改招。")
-    # An early win ends the simulated drive, and a useful slide is not a stall.
-    if check_stall and action["move"] is not None and not preview.get("result"):
-        t = preview["tanks"][seat]
-        distance = math.hypot(t["vx"], t["vy"])
-        if distance < MOVE_DIST * .1:
-            return f"移动受阻，{prefix}受墙或车体阻挡，实际仅移动{distance:.2f}。"
-    return ""
-
-
 def step(state, actions):
     require_playable(state)
-    return _step(state, actions, arena_obstacles(state))
-
-
-def _step(state, actions, arena, *, only=None):
+    arena = arena_obstacles(state)
     st = deepcopy({k: v for k, v in state.items() if k not in ("motion", "impacts")})
     tanks = st["tanks"]
-    targets = tanks if only is None else {only: tanks[only]}
     tank_blocked, shell_blocked = arena.tank_blocked, arena.shell_blocked
     others = {s: [v for key, v in tanks.items() if key != s] for s in tanks}
     events, frames, moves = [], [], {}
@@ -220,7 +163,7 @@ def _step(state, actions, arena, *, only=None):
                     )
                 if not live:
                     continue
-                for s, t in targets.items():
+                for s, t in tanks.items():
                     if not t["alive"] or (b["owner"] == s and not b["bounces"]):
                         continue
                     distance = math.hypot(b["x"] - t["x"], b["y"] - t["y"])

@@ -6,7 +6,7 @@ from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from games.tank import prompts, ricochet
-from games.tank.ai import TurnResume, decide_turn
+from games.tank.ai import decide_turn
 from games.tank.engine import SEAT_IDS
 
 REPORT_TURNS = 4
@@ -21,25 +21,18 @@ def _default_models(count=4):
 
 
 def _parse_call_record(row):
-    """Return either an accepted decision or a notice, never execute a proposal."""
+    """Legacy rejected proposals and adjusted orders must never run on resume."""
     _, model, failed, response, thought, seconds, reasoning = row
     if failed:
-        notice = TurnResume(interruption="上次回复被截断。") if "截断" in failed else None
-        return None, notice
+        return None
     record = json.loads(response) if response else {}
-    if record.get("rejected"):
-        warning = record.get("action_warning") or record.get("self_hit_warning")
-        if warning:
-            return None, TurnResume(warning=warning, reviews=1,
-                                    previous=tuple(record.get("reviewed_order") or ()))
-        return None, None
-    if record.pop("adjusted", False):
-        return None, None
+    if not record or record.get("rejected") or record.pop("adjusted", False):
+        return None
     record.pop("raw", None)
     return {
         "model": model, "action": record, "failed": "", "thought": thought,
         "seconds": seconds, "reasoning_tokens": reasoning,
-    }, None
+    }
 
 
 class TankManager(ArcadeManager):
@@ -63,34 +56,22 @@ class TankManager(ArcadeManager):
         return data
 
     def _resume_calls(self, mid, turn, models):
-        # Bind both the accepted order and any review budget to this exact
-        # model and turn. A replacement must not inherit another player's call.
+        # A replacement must not inherit another model's accepted order or truncation.
         with self.lock:
             rows = self.db.execute(
                 "SELECT seat,COALESCE(cast_model,model),failed,response,thought,seconds,reasoning_tokens "
                 "FROM calls WHERE match_id=? AND turn=? ORDER BY seq", (mid, turn),
             ).fetchall()
-        pending, notices = {}, {}
+        pending, interrupted = {}, set()
         for row in rows:
-            seat, model = row[:2]
+            seat, model, failed = row[:3]
             if models.get(seat) != model:
                 continue
-            decision, notice = _parse_call_record(row)
-            if decision:
+            if decision := _parse_call_record(row):
                 pending[seat] = decision
-            if notice:
-                prior = notices.get(seat, TurnResume())
-                if notice.interruption:
-                    notices[seat] = prior._replace(interruption=notice.interruption)
-                else:
-                    notices[seat] = notice._replace(reviews=prior.reviews + 1)
-        return pending, notices
-
-    def _pending(self, mid, turn, models):
-        return self._resume_calls(mid, turn, models)[0]
-
-    def _interrupted(self, mid, turn, models):
-        return self._resume_calls(mid, turn, models)[1]
+            elif "截断" in (failed or ""):
+                interrupted.add(seat)
+        return pending, interrupted - pending.keys()
 
     def _recent_report(self, mid, state):
         # The last settled frame is already in memory. Never consult pending calls.
@@ -116,7 +97,7 @@ class TankManager(ArcadeManager):
                 if row.get("trace"):
                     self.db.execute("UPDATE calls SET trace=? WHERE seq=?", (row["trace"], seq))
 
-        pending, resumed = self._resume_calls(mid, turn, models)
+        pending, interrupted = self._resume_calls(mid, turn, models)
         if state["turn"] and any(s not in pending and models.get(s) != "local" for s in self.acting_seats(state)):
             # A decision-only view. The engine and saved frames retain their original schema.
             state = dict(state, recent_report=self._recent_report(mid, state))
@@ -127,7 +108,7 @@ class TankManager(ArcadeManager):
             on_done=self._on_done,
             on_attempt=save,
             pending=pending,
-            resumed=resumed,
+            interrupted=interrupted,
         )
         actions, errors = {}, []
         for seat, tank in state["tanks"].items():

@@ -117,8 +117,8 @@ class TankControlTests(unittest.TestCase):
             self.mid, self.state, {"models": self.models}
         )
         self.assertTrue(actions["A"])
-        self.assertFalse(self.manager._pending(self.mid, 2, self.models))
-        self.assertFalse(self.manager._pending(self.mid + 1, 1, self.models))
+        self.assertFalse(self.manager._resume_calls(self.mid, 2, self.models)[0])
+        self.assertFalse(self.manager._resume_calls(self.mid + 1, 1, self.models)[0])
         self.chat.reset_mock()
         self.chat.return_value = (self.second, {})
         changed = dict(self.models, A="demo|replacement")
@@ -128,75 +128,22 @@ class TankControlTests(unittest.TestCase):
         self.assertNotEqual(actions["A"], again["A"])
         self.assertEqual(actions["B"], again["B"])
 
-    def test_warning_is_metered_but_never_reused_as_a_pending_move(self):
-        mid = self.manager.create(563546, {s: "demo|" + s for s in "ABCD"})
-        risky = '{"move":68,"aim":153,"fire":true}'
-        attempts = []
-
-        def propose(platform, token, model, *args, **kwargs):
-            if model != "A":
-                return self.second, {}
-            attempts.append(kwargs["messages"])
-            if len(attempts) == 1:
-                return risky, {"completion_tokens": 40}
-            return "", {"_finish": "length", "completion_tokens": 128}
-
-        self.chat.side_effect = propose
-        self.step(self.manager)
-        self.assertEqual(len(attempts), 3)
-        self.assertIn("自伤预警", attempts[1][-1]["content"])
-        self.assertIn("自伤预警", attempts[2][-1]["content"])
-        self.assertIn("截断", self.manager.status["error"])
-        self.assertEqual(self.manager.match_info(mid)["latest"], 0)
-        rows = [r for r in self.manager.calls(mid) if r["seat"] == "A"]
-        self.assertEqual(sum(r["output_tokens"] for r in rows), 296)
-        self.assertTrue(json.loads(rows[0]["response"])["rejected"])
-        self.assertFalse(rows[0]["failed"])
-        self.assertTrue(all(r["failed"] for r in rows[1:]))
-        resumed = type(self.manager)()
-        self.addCleanup(resumed.db.close)
-        models = resumed.match_info(mid)["config"]["models"]
-        self.assertEqual(set(resumed._pending(mid, 1, models)), set("BCD"))
-        self.chat.reset_mock()
-        self.chat.side_effect = None
+    def test_upgrade_skips_old_rejected_orders_without_replaying_warnings(self):
         self.chat.return_value = self.second, {}
-        self.step(resumed)
+        self.manager._collect_turn(self.mid, self.state, {"models": self.models})
+        self.manager.db.execute("UPDATE calls SET response=? WHERE seat='A' AND match_id=?",
+                                (json.dumps(dict(rejected=True, action_warning="旧警告", reviewed_order=[0, 0])),
+                                 self.mid))
+        self.manager.db.commit()
+        reopened = type(self.manager)()
+        self.addCleanup(reopened.db.close)
+        self.chat.reset_mock()
+        self.chat.return_value = self.first, {}
+        actions, _ = reopened._collect_turn(self.mid, self.state, {"models": self.models})
         self.chat.assert_called_once()
-        self.assertEqual(self.chat.call_args.args[2], "A")
-        notice = self.chat.call_args.kwargs["messages"][-1]["content"]
-        self.assertLess(notice.index("自伤预警"), notice.index("截断"))
-        self.assertEqual(resumed.frame(mid, 1)["state"]["serial"], 0)
-        self.local.assert_not_called()
-
-    def test_restarting_between_reviews_keeps_the_limit_and_other_players_orders(self):
-        models = {s: "demo|" + s for s in "ABCD"}
-        mid = self.manager.create(563546, models)
-        risky = [('{"move":%d,"aim":153,"fire":true}' % m, {}) for m in (68, 69, 70)]
-        cut = ("", {"_finish": "length"})
-        replies = iter([risky[0], cut, cut, risky[1], cut, cut, risky[2]])
-
-        def propose(platform, token, model, *args, **kwargs):
-            return next(replies) if model == "A" else (self.second, {})
-
-        self.chat.side_effect = propose
-        mgr = self.manager
-        for i in (1, 2):
-            self.step(mgr)
-            self.assertEqual(mgr.match_info(mid)["latest"], 0)
-            mgr = type(mgr)()
-            self.addCleanup(mgr.db.close)
-            self.assertEqual(set(mgr._pending(mid, 1, models)), set("BCD"))
-            notice = mgr._interrupted(mid, 1, models)["A"]
-            self.assertEqual(notice.reviews, i)
-            self.assertEqual(notice.previous, (67 + i, 153))
-            self.assertIn("截断", notice.interruption)
-            self.assertNotIn("A", mgr._interrupted(mid, 1, dict(models, A="demo|new")))
-        self.step(mgr)
-        self.assertEqual(mgr.match_info(mid)["latest"], 1)
-        self.assertEqual(self.chat.call_count, 10)  # Seven for A, one each for B/C/D.
-        self.assertIn("最后一次复核", self.chat.call_args.kwargs["messages"][-1]["content"])
-        self.assertEqual(mgr._pending(mid, 1, models)["A"]["action"]["move"], 70)
-        self.local.assert_not_called()
+        self.assertNotIn("旧警告", str(self.chat.call_args.kwargs["messages"]))
+        self.assertEqual(actions["A"]["move"], 17)
+        self.assertIsNone(actions["B"]["move"])
 
     def test_repeat_truncation_survives_pause_but_never_increases_another_players_cap(self):
         def answer(platform, token, model, prompt, limit, preference, *args, **kwargs):
@@ -219,11 +166,11 @@ class TankControlTests(unittest.TestCase):
         self.assertEqual(self.chat.call_args.args[2:5], ("blue", "", 4096))
         self.assertEqual(resumed.match_info(self.mid)["latest"], 1)
         self.assertIn("上次回复被截断", self.chat.call_args.kwargs["messages"][-1]["content"])
-        self.assertFalse(resumed._interrupted(self.mid, 2, self.models))
-        self.assertFalse(resumed._interrupted(self.mid, 5, self.models))
-        self.assertFalse(resumed._interrupted(self.mid + 1, 1, self.models))
+        self.assertFalse(resumed._resume_calls(self.mid, 2, self.models)[1])
+        self.assertFalse(resumed._resume_calls(self.mid, 5, self.models)[1])
+        self.assertFalse(resumed._resume_calls(self.mid + 1, 1, self.models)[1])
         changed = dict(self.models, A="demo|other")
-        self.assertFalse(resumed._interrupted(self.mid, 1, changed))
+        self.assertFalse(resumed._resume_calls(self.mid, 1, changed)[1])
 
     def test_resumed_turn_and_retry_keep_the_explicit_output_limit(self):
         self.chat.side_effect = [("", {"_finish": "length"}), (self.second, {})] * 5
@@ -235,7 +182,7 @@ class TankControlTests(unittest.TestCase):
             opts = {"budget": saved, "mode": mode, "effort": "high"}
             self.chat.reset_mock()
             with patch.object(ai.connections, "settings", return_value=opts):
-                ai._decide_seat(self.state, "A", self.models["A"], resumed=("", "上次回复被截断。"))
+                ai._decide_seat(self.state, "A", self.models["A"], interrupted=True)
             self.assertEqual([r.args[4] for r in self.chat.call_args_list], expected)
             for call in self.chat.call_args_list:
                 self.assertEqual(call.args[5], dict(opts, budget=call.args[4]))

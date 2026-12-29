@@ -46,15 +46,15 @@ class ProtocolTests(unittest.TestCase):
                     else:
                         self.assertEqual(request["response_format"]["type"], "json_schema")
 
-    def test_400_during_review_keeps_the_warning_without_orphaned_calls(self):
-        first = {"choices": [{"message": {"tool_calls": tool_reply(45)[1]["_tool_calls"]},
+    def test_400_after_invalid_call_keeps_repair_without_orphaned_calls(self):
+        first = {"choices": [{"message": {"tool_calls": tool_reply(360)[1]["_tool_calls"]},
                                    "finish_reason": "tool_calls"}]}
         last = {"choices": [{"message": {"content": reply(60, False)[0]}, "finish_reason": "stop"}]}
         with (patch.object(connections, "call", side_effect=[
                 first, connections.PlatformError("http", "schema", 400), last]) as send,
               patch.object(turn_tool, "plain_history", wraps=turn_tool.plain_history) as history):
             row = ai._decide_seat(rebound(), "A", "demo|test")
-        self.assertEqual(history.call_count, 2)  # Both the opening request and the review can fall back.
+        self.assertEqual(history.call_count, 2)  # Both the opening request and the retry can fall back.
         for req in send.call_args_list[:2]:
             body = req.args[2]
             self.assertEqual(body["tool_choice"], {"type": "function", "function": {"name": "submit_turn"}})
@@ -63,7 +63,7 @@ class ProtocolTests(unittest.TestCase):
         request = send.call_args.args[2]
         self.assertNotIn("tools", request)
         self.assertEqual([m["role"] for m in request["messages"]], ["system", "user"])
-        self.assertIn("自伤预警", request["messages"][1]["content"])
+        self.assertIn("0 至 359", request["messages"][1]["content"])
 
     def test_tool_parameter_rejection_keeps_settings_and_retries_once(self):
         last = {"choices": [{"message": {"content": reply(-1, False)[0]}, "finish_reason": "stop"}]}
@@ -91,23 +91,6 @@ class ProtocolTests(unittest.TestCase):
         send.assert_called_once()
         self.assertIn("推理设置", row["failed"])
 
-    def test_change_confirmation_and_review_limit(self):
-        for answers in ([reply(45), reply(60, False)], [reply(45), reply(45)],
-                        [reply(45), reply(60), reply(61)]):
-            rows = []
-            with self.subTest(answers=answers), patch.object(connections, "chat", side_effect=answers) as chat:
-                row = ai._decide_seat(rebound(), "A", "demo|test",
-                                      on_attempt=lambda _, record, rows=rows: rows.append(record))
-                self.assertEqual(chat.call_count, len(answers))
-                self.assertEqual(json.loads(row["response"])["raw"], answers[-1][0])
-                self.assertEqual(len(rows), len(answers))
-                for review in rows[:-1]:
-                    record = json.loads(review["response"])
-                    self.assertTrue(record["rejected"])
-                    self.assertIn("自伤预警", record["action_warning"])
-                    self.assertIsNone(review["action"])
-                    self.assertFalse(review["failed"])
-
     def test_truncation_keeps_saved_budget(self):
         saved = dict(mode="on", effort="low", budget=8192)
         with (patch.object(connections, "game_settings", return_value=saved),
@@ -117,7 +100,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(row["failed"])
         self.assertEqual([call.args[4] for call in chat.call_args_list], [8192, 8192])
 
-    def test_paused_turn_preserves_pending_and_review_count(self):
+    def test_paused_turn_preserves_only_accepted_orders(self):
         self.enterContext(patch.dict(os.environ, ORBIT_TANK_DB=":memory:"))
         manager = runner.create_manager()
         self.addCleanup(manager.db.close)
@@ -125,7 +108,7 @@ class ProtocolTests(unittest.TestCase):
         mid = manager.create(442194, models)
         state = rebound()
         turn = state["turn"] + 1
-        blue = iter([reply(45), reply(60), TimeoutError(), TimeoutError()])
+        blue = iter([TimeoutError(), TimeoutError()])
 
         def answer(platform, token, model, *args, **kwargs):
             if model == "red":
@@ -137,9 +120,9 @@ class ProtocolTests(unittest.TestCase):
 
         with patch.object(connections, "chat", side_effect=answer), self.assertRaises(TurnPaused):
             manager._collect_turn(mid, state, {"models": models})
-        self.assertEqual(set(manager._pending(mid, turn, models)), {"B"})
-        notice = manager._interrupted(mid, turn, models)["A"]
-        self.assertEqual((notice.reviews, notice.previous), (2, (60, 24)))
+        pending, interrupted = manager._resume_calls(mid, turn, models)
+        self.assertEqual(set(pending), {"B"})
+        self.assertFalse(interrupted)
         with patch.object(connections, "chat", return_value=reply(61)) as chat:
             actions, _ = manager._collect_turn(mid, state, {"models": models})
         chat.assert_called_once()

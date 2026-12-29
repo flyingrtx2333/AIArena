@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from checks.test_tank_duel import replay
-from games.tank import ai, prompts, radar, ricochet
+from games.tank import ai, prompts, ricochet
 
 
 def match34():
@@ -35,56 +35,31 @@ def shot(move, aim=24):
 
 
 class ReturnFireTests(unittest.TestCase):
-    def decide(self, state, *answers):
-        with (patch.object(ai.connections, "token_for", return_value=""),
-              patch.object(ai.connections, "chat", side_effect=[
-                  (json.dumps(a), {}) for a in answers]) as chat):
-            result = ai._decide_seat(state, "A", "demo|blue")
-        self.assertFalse(result["failed"])
-        self.assertEqual(chat.call_count, len(answers))
-        return result["action"], [c.kwargs for c in chat.call_args_list]
-
-    def test_recheck_does_not_ask_for_the_same_performance(self):
+    def test_returning_shell_does_not_trigger_another_call_or_drop_radio(self):
         st = match34()
         first = dict(move=180, aim=207, fire=True, radio="这枪能打歪自己", expression="bashful")
-        for move in (26, 180):
-            order, (initial, review) = self.decide(st, first, dict(move=move, aim=207, fire=True))
-            self.assertIn("radio", str(initial["tools"]))
-            self.assertNotIn("radio", str(review))
-            self.assertNotIn("这枪能打歪自己", str(review))
-            self.assertIn("33号炮弹", review["messages"][-1]["content"])
-            self.assertIn("28/80", review["messages"][-1]["content"])
-            self.assertEqual(order, shot(move, 207))
-            after, _ = ricochet.step(st, {"A": order, "B": shot(233, 206)})
-            self.assertEqual(after["tanks"]["A"]["alive"], move == 26)
+        with (patch.object(ai.connections, "token_for", return_value=""),
+              patch.object(ai.connections, "chat", return_value=(json.dumps(first), {})) as chat):
+            result = ai._decide_seat(st, "A", "demo|blue")
+        chat.assert_called_once()
+        self.assertEqual(result["action"], prompts.direct_action(first))
+        _, events = ricochet.step(st, {"A": result["action"], "B": shot(233, 206)})
+        self.assertEqual((events[0]["shell_id"], events[0]["tick"]), (33, 28))
 
-    def test_early_warning_and_last_chance_to_change_drive(self):
-        st = match35()
-        warning = ricochet.action_warning(st, "A", shot(90))
-        for text in ("下回合自伤预警", "28号己弹", "第9步以内", "含原地", "未被拦截"):
-            self.assertIn(text, warning)
-        self.assertFalse(ricochet.action_warning(st, "A", shot(100)))
-        order, _ = self.decide(st, *(dict(move=a, aim=24, fire=True) for a in (90, 100)))
-        safe, _ = ricochet.step(st, {"A": order, "B": shot(90, 204)})
-        trapped, _ = ricochet.step(st, {"A": shot(90), "B": shot(90, 204)})
-        self.assertFalse(radar.observe(safe, "A").danger)
-        self.assertEqual(len(radar.observe(trapped, "A").own_danger), 360)
-        for state, expected in ((safe, []), (trapped, [28])):
-            _, events = ricochet.step(state, {"A": shot(0), "B": shot(300, 245)})
+    def test_armed_shell_persists_between_turns(self):
+        for move, expected in ((90, [28]), (100, [])):
+            st, _ = ricochet.step(match35(), {"A": shot(move), "B": shot(90, 204)})
+            _, events = ricochet.step(st, {"A": shot(0), "B": shot(300, 245)})
             self.assertEqual([e["shell_id"] for e in events], expected)
-        final, _ = self.decide(trapped, dict(move=270, aim=24, fire=True))
-        self.assertEqual(final, shot(270))
-        st["max_turns"] = 18
-        self.assertFalse(ricochet.action_warning(st, "A", shot(90)))
 
-    def test_unarmed_shell_crossing_the_next_drive_cannot_hurt_its_owner(self):
+    def test_unarmed_shell_cannot_hurt_its_owner(self):
         st = ricochet.create(1, list("AB"), 80)
-        st.update(walls=[], serial=1, shells=[
-            dict(id=1, owner="A", x=4.6, y=1.5, vx=-2.6, vy=0, bounces=0)
-        ])
-        self.assertFalse(ricochet.action_warning(st, "A", shot(-1)))
-        st["shells"][0]["bounces"] = 1
-        self.assertIn("下回合自伤预警", ricochet.action_warning(st, "A", shot(-1)))
+        for bounces in (0, 1):
+            st.update(walls=[], serial=1, shells=[
+                dict(id=1, owner="A", x=2.6, y=1.5, vx=-2.6, vy=0, bounces=bounces)
+            ])
+            _, events = ricochet.step(st, {"A": {"fire": False}, "B": {"fire": False}})
+            self.assertEqual(len(events), bounces)
 
     def test_relative_motion_and_range_describe_facts_only(self):
         st = match34()

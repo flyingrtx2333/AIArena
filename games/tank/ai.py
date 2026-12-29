@@ -1,16 +1,14 @@
-"""Per-seat submission, technical recovery and bounded same-model review."""
+"""Execute the first valid order per seat, with one retry for technical failures."""
 
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from typing import NamedTuple
 
 from aiarena.models import connections
 from aiarena.models.model_names import portrait_models, route_key, speaker_text
 from aiarena.models.router_pricing import metering
-from games.tank import prompts, radar, reactions, ricochet, traces, turn_tool
-from games.tank.physics import PhysicsContext, arena_obstacles
+from games.tank import prompts, reactions, ricochet, traces, turn_tool
 
 
 def _extract_usage_tokens(usage):
@@ -58,41 +56,12 @@ def _incomplete_reason(finish, limit):
     return "模型回复为空"
 
 
-def _with_feedback(messages, text, calls, raw, hint, *, warning=False):
-    feedback = turn_tool.feedback(text, calls, raw, hint, warning=warning)
+def _with_feedback(messages, text, calls, raw, hint):
+    feedback = turn_tool.feedback(text, calls, raw, hint)
     if feedback[0]["role"] == "user" and messages[-1]["role"] in ("user", "tool"):
         tail = dict(messages[-1], content=messages[-1]["content"] + "\n" + feedback[0]["content"])
         return [*messages[:-1], tail]
     return messages + feedback
-
-
-MAX_REVIEWS = 2
-
-
-class TurnResume(NamedTuple):
-    warning: str = ""
-    interruption: str = ""
-    reviews: int = 0
-    previous: tuple = ()
-
-
-@dataclass
-class AttemptState:
-    warning: str = ""
-    interruption: str = ""
-    reviews: int = 0
-    previous: tuple = ()
-    technical_retries: int = 0
-    last_failure: dict | None = None
-    truncated: bool = False
-    action_only: bool = False
-
-    def retry(self, failure):
-        self.last_failure = failure
-        if self.technical_retries >= 1:
-            return False
-        self.technical_retries += 1
-        return True
 
 
 @dataclass(frozen=True)
@@ -126,8 +95,6 @@ class SeatTurn:
     seat: str
     moment: str | None
     radio: bool
-    scan: radar.Scan
-    arena: PhysicsContext
 
 
 @dataclass
@@ -137,8 +104,8 @@ class RequestFrame:
     request: dict
     preference: dict
 
-    def feedback(self, reply, raw, hint, *, warning=False):
-        self.messages = _with_feedback(self.messages, reply.text, reply.calls, raw, hint, warning=warning)
+    def feedback(self, reply, raw, hint):
+        self.messages = _with_feedback(self.messages, reply.text, reply.calls, raw, hint)
 
 
 def _build_request_frame(turn, route, action_only, notice=""):
@@ -155,7 +122,7 @@ def _build_request_frame(turn, route, action_only, notice=""):
         route.platform, route.model, prefs, radio=acting, faces=faces
     )
     system, prompt = prompts.build_prompts(
-        turn.state, turn.seat, protocol=protocol, scan=turn.scan, arena=turn.arena
+        turn.state, turn.seat, protocol=protocol
     )
     topic = reactions.TOPICS.get(moment)
     prompt += prompts.event_note(event, topic, acting, grammar, faces) + notice
@@ -211,24 +178,6 @@ def _invoke_model(route, frame, limit, on_chunk):
     return result, finish != "content_filter", finish in ("length", "max_tokens")
 
 
-def _review_order(turn, act, attempt):
-    # A new line, expression or idle barrel angle does not change the trajectory.
-    proposal = (act["move"], act["aim"] if act["fire"] else None)
-    if proposal == attempt.previous or attempt.reviews >= MAX_REVIEWS:
-        return ""
-    # A full set of dangerous bearings alone says nothing about holding,
-    # interception or an earlier kill. Require a single proven forced hit.
-    if len(turn.scan.own_danger) == 360 and radar.forced_hit(turn.state, turn.seat, arena=turn.arena):
-        return ""
-    warning = ricochet.action_warning(turn.state, turn.seat, act, check_stall=not attempt.reviews, arena=turn.arena)
-    if not warning:
-        return ""
-    attempt.warning = prompts.review_hint(warning, attempt.previous, attempt.reviews)
-    attempt.previous = proposal
-    attempt.reviews += 1
-    return attempt.warning
-
-
 def _decode(frame, route, reply, truncated, limit):
     if reply.error:
         return None, None, {"error": reply.error}
@@ -251,65 +200,40 @@ def _accepted(turn, act, raw, action_only, speak):
     return json.dumps({**act, "raw": raw, "adjusted": False}, ensure_ascii=False)
 
 
-def _run_decision(turn, route, attempt, record, publish, speak):
+def _run_decision(turn, route, interrupted, record, publish, speak):
     def on_chunk(text):
         if not _is_structured_reply(text):
             publish(turn.seat, text)
 
-    attempt.action_only = bool(attempt.warning or attempt.interruption)
-    notice = prompts.resume_notice(attempt.warning, attempt.interruption) if attempt.action_only else ""
-    frame = _build_request_frame(turn, route, attempt.action_only, notice)
-    while True:
-        limit = route.saved["budget"]
+    action_only = interrupted
+    notice = prompts.retry_notice(True) if interrupted else ""
+    frame = _build_request_frame(turn, route, action_only, notice)
+    limit = route.saved["budget"]
+    for attempt in range(2):
         start = time.monotonic()
         with traces.capture() as sends:
-            reply, retryable, attempt.truncated = _invoke_model(route, frame, limit, on_chunk if publish else None)
-        act, raw, error = _decode(frame, route, reply, attempt.truncated, limit)
-        if error:
-            failure = record(start, sends, usage=reply.usage, **error)
-            if not retryable:
-                return failure
-            if not attempt.retry(failure):
-                break
-            if attempt.truncated or reply.empty:
-                # Rebuild the schema too. A shortened request must not demand a performance.
-                attempt.action_only = True
-                notice = prompts.retry_notice(attempt.warning, attempt.truncated)
-                frame = _build_request_frame(turn, route, True, notice)
-            elif not reply.error:
-                frame.feedback(reply, raw, prompts.repair_hint("tools" in frame.request))
-            if publish:
-                publish(turn.seat, "等待原模型重新出招…")
-            continue
-
-        thought = (reply.usage.get("_thought") or "").strip() or act["plan"]
-        warning = _review_order(turn, act, attempt)
-        if not warning:
-            response = _accepted(turn, act, raw, attempt.action_only, speak)
+            reply, retryable, truncated = _invoke_model(route, frame, limit, on_chunk if publish else None)
+        act, raw, error = _decode(frame, route, reply, truncated, limit)
+        if not error:
+            thought = (reply.usage.get("_thought") or "").strip() or act["plan"]
+            response = _accepted(turn, act, raw, action_only, speak)
             return record(start, sends, action=act, thought=thought, response=response, usage=reply.usage)
 
-        # A reviewed proposal is metered but must never be executed after a pause.
-        rejected = {"raw": raw, "rejected": True, "action_warning": warning, "reviewed_order": attempt.previous}
-        record(start, sends, thought=thought, response=json.dumps(rejected, ensure_ascii=False), usage=reply.usage)
+        failure = record(start, sends, usage=reply.usage, **error)
+        if attempt or not retryable:
+            return failure
+        if truncated or reply.empty:
+            action_only = True
+            frame = _build_request_frame(turn, route, True, prompts.retry_notice(truncated))
+        elif not reply.error:
+            frame.feedback(reply, raw, prompts.repair_hint("tools" in frame.request))
         if publish:
-            publish(turn.seat, warning + "等待原模型重新决定…")
-        if turn.moment and not attempt.action_only:
-            # Do not ask the model to repeat a performance or replay a tool
-            # call whose radio and expression no longer belong to the schema.
-            attempt.action_only = True
-            frame = _build_request_frame(turn, route, True, prompts.resume_notice(warning, ""))
-            continue
-        if attempt.reviews == MAX_REVIEWS:
-            # Earlier feedback can contain obsolete angles or the same call ID.
-            frame = _build_request_frame(turn, route, attempt.action_only)
-        frame.feedback(reply, raw, prompts.confirm_hint(warning), warning=True)
-    assert attempt.last_failure is not None
-    return attempt.last_failure
+            publish(turn.seat, "等待原模型重新出招…")
 
 
 def _decide_seat(
     state, seat, model_key, publish=None, models=None, local_options=None, on_attempt=None,
-    *, resumed=None, arena=None,
+    *, interrupted=False,
 ):
     start = time.monotonic()
     token = ""
@@ -336,15 +260,12 @@ def _decide_seat(
     speak = speaker_text(actors, numbered=False)
     moment = reactions.moment(state, seat)
     radio = bool(moment and seat == reactions.speaker(state))
-    arena = arena or arena_obstacles(state)
-    scan = radar.observe(state, seat, arena=arena)
-    turn = SeatTurn(state, seat, moment, radio, scan, arena)
-    attempt = AttemptState(*TurnResume(*(resumed or ())))
-    return _run_decision(turn, route, attempt, record, publish, speak)
+    turn = SeatTurn(state, seat, moment, radio)
+    return _run_decision(turn, route, interrupted, record, publish, speak)
 
 
 def decide_turn(
-    state, config, publish=None, on_done=None, *, pending=None, on_attempt=None, resumed=None
+    state, config, publish=None, on_done=None, *, pending=None, on_attempt=None, interrupted=()
 ):
     ricochet.require_playable(state)
     models = (config or {}).get("models") or {}
@@ -366,11 +287,10 @@ def decide_turn(
         return results
     local = {s for s in missing if models.get(s) == "local"}
     options = {}
-    arena = arena_obstacles(state)
     if local:
         from games.tank import bots
 
-        options = bots.prepare_turn(state, arena=arena)
+        options = bots.prepare_turn(state)
     with ThreadPoolExecutor(max_workers=min(4, len(missing))) as pool:
         futs = {
             pool.submit(
@@ -382,8 +302,7 @@ def decide_turn(
                 models,
                 options.get(s) if s in local else None,
                 on_attempt,
-                resumed=(resumed or {}).get(s),
-                arena=arena,
+                interrupted=s in interrupted,
             ): s
             for s in missing
         }
