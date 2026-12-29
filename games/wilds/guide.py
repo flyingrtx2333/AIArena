@@ -163,11 +163,41 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
     act = result["act"] = data.get("act")
     build_materials = OPEN_MATERIALS if open_world else MATERIALS
     materials = (*MATERIALS, "果") if days else build_materials
-    if act == "give" or (days and act in ("offer", "accept")):
+    if open_world:
+        for key, limit in (
+            ("shout", 65),
+            ("whisper", 65),
+            ("sign", 32),
+            ("mood", 16),
+            ("self_note", 60),
+        ):
+            if key in data:
+                val = data[key]
+                if not isinstance(val, str):
+                    raise ValueError(f"无效字段:{key}")
+                result[key] = val.strip()[:limit]
+        if result.get("whisper"):
+            wto = data.get("whisper_to")
+            if wto not in PLAYERS or wto == who:
+                raise ValueError("无效私聊对象")
+            result["whisper_to"] = wto
+        if "impressions" in data:
+            imp = data["impressions"]
+            if not isinstance(imp, dict):
+                raise ValueError("无效印象记录")
+            cleaned = {}
+            for k, v in imp.items():
+                if k not in PLAYERS or k == who or not isinstance(v, str):
+                    raise ValueError("无效印象记录")
+                cleaned[k] = v.strip()[:40]
+            result["impressions"] = cleaned
+    if act in ("give", "approach") or (days and act in ("offer", "accept")):
         to = data.get("to")
         if to not in PLAYERS or to == who:
             raise ValueError("无效对象")
         result["to"] = to
+    if act == "approach" and open_world:
+        return result
     if days and act in ("forage", "rest", "accept"):
         return result
     if days and act == "offer":
@@ -229,25 +259,39 @@ def decision(data, who, *, days=False, continuation_turn=None, nearby=False, sce
     return result
 
 
+OPEN_FREE_PROMPT = """你是云岬原野海岛上的一位自由居民。这里没有预设剧情、没有指定任务、也没有固定性格。你可以自由探索、聊天、交朋友、独处、留字、建造或拆改任何东西，完全按自己的意愿度过每一天。
+海岛为 224×224，昼夜会随轮次自然交替（清晨→正午→下午→黄昏→夜晚）。陆地范围 x∈[-108,108]、z∈[-120,92]、层高 h∈[-5,48]（中央草甸地上第一层为 h=1，山坡更高、沙滩更低）。北面 z≤-15 是海湾水域。
+只返回一个扁平 JSON 对象，全部字段同级。act 必填（英文字符串）：
+- go: 走到 at:[x,z]。
+- approach: 走到某人身边，加 to:人名。
+- wait: 停留。
+- gather: 就地或从料堆补充材料，加 mat（可用：石/木/灯/瓦/白石/原木/铜瓦/叶/樱花）。
+- give: 走近另一人送物，加 to:人名, mat:材料, count:数量。
+- build: 建造，加 boxes 数组，最多8项 [x起,z起,x止,z止,h底,h顶,材料]，需有相邻方块或地面支撑。
+- remove: 拆除并回收，加 boxes 同 build。
+
+可选表达与私密记忆字段（全部可选，不想填就省略或填空串）：
+- say: 正常说话（≤65字），距离你 10 格内的人能听见。
+- whisper_to + whisper: 悄悄话（≤65字），必须距离对方 4 格内，只有你和对方能听见，第三人听不到。
+- shout: 大声喊（≤65字），全岛所有人都能听见。
+- sign: 在本轮结束的脚下留一行公开文字（≤32字），填空串可擦除自己的字。
+- mood: 当下简短神态/心情（≤16字，旁人可见）。
+- self_note: 你的空白私人笔记（≤60字，仅自己可见，随时覆盖修改，记什么全由你定）。
+- impressions: 私人对其他人的自由印象对象，如 {"阿澈":"..."}（仅自己可见，值≤40字，空串可删除）。
+- plan / note: 可选简短打算或记录。
+
+环境字段：time 昼夜时间，here 位置与层高，nearby_terrain 周边地形（~=海不可走、^=陡坡/挡、.=平地、+=上坡、-=下坡），landmarks 地标，heard 你实际听见过的对话（含私聊），signs_nearby 附近留字，notebook 你的私人笔记。
+如果 memory 出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，请换个陆地坐标。避免连续无意义的重复停留或客套。用中文，不要写推理过程。"""
+
 OPEN_GUIDE = """
 【海岛环境与材料】
-- here 告诉你当前位置 [x,z] 和脚下高度 h。nearby_terrain 是你周围 9×9 地形简图（步长2格，~ 是海不可走、^ 是陡坡/遮挡、. 平地、+ 上坡、- 下坡）。landmarks 列出岛上地标（东侧山坡、西南林地、东南高地、北面海湾水域等）。
-- 开放 9 种建筑材料："石"、"木"、"灯"、"瓦"(红瓦)、"白石"、"原木"、"铜瓦"、"叶"、"樱花"。gather 可直接补充任意材料（包括料堆耗尽后就地采集）。多用白石墙+红瓦/铜瓦屋顶+原木柱+萤石灯+樱花/树叶庭院搭配，避免只堆单调方块。
-【交流与协作】
-- chat 字段保留了最近的公共聊天记录。请在 say 中真正回应队友：点名提问、赞同或提出不同意见、商量主题和选址、分工建造，不要只顾自言自语播报坐标。
-- 如果 memory 中出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，必须立刻改去陆地或换方向，不要重复提交失败坐标。
-- 禁止连续 wait 或原地反复客套（不要一直说“夜深灯暖/安稳/静静陪着/安心歇着”）。一处建筑完成后，必须提出新项目或前往新地标（东侧山坡、西南林地、东南高地）建造新景观（樱花亭、灯塔、木桥、观景台、花园、小屋），或在现有建筑上增加屋顶/灯光/庭院细节。"""
+- time 昼夜交替；here 位置与层高；nearby_terrain 周边 9×9 地形简图（步长2格，~ 是海不可走、^ 是陡坡/遮挡、. 平地、+ 上坡、- 下坡）；landmarks 地标。
+- 开放 9 种建筑材料："石"、"木"、"灯"、"瓦"(红瓦)、"白石"、"原木"、"铜瓦"、"叶"、"樱花"。gather 可直接补充任意材料。
+- 额外支持：act:"approach"+to 走近某人；whisper_to+whisper 4格内私聊；shout 全岛喊；sign 脚下留字；mood 神态；self_note 与 impressions 私人笔记。heard 只包含你实际听见的消息。
+- 如果 memory 中出现“前方是海面不可走”或“无路可达”，说明目标在水里或被挡住，请立刻换方向。"""
 
 LIVE_RULES = {
-    "free": (
-        PROMPT.replace("共8轮，", "持续进行直到站长手动结束，")
-        .replace("可行走范围-8到8。", "没有区域或高度限制：你身处完整的 224×224 海岛，陆地坐标范围 x∈[-108,108]、z∈[-120,92]，可自由翻越缓坡、探索海湾与山丘。")
-        .replace(
-            "坐标均为整数，x,z限定-6到6，层数1到6，端点都包含，地上第一层为1。",
-            "坐标均为整数，x∈[-108,108]、z∈[-120,92]、层数h∈[-5,48]（中央草甸地面上方第一层为h=1，山坡更高、沙滩更低），端点都包含。",
-        )
-        + OPEN_GUIDE
-    ),
+    "free": OPEN_FREE_PROMPT,
     "joint": (
         JOINT_PROMPT.replace("共8轮，", "持续进行直到站长手动结束，")
         .replace("可行走范围-8到8。", "没有区域或高度限制：你身处完整的 224×224 海岛，陆地坐标范围 x∈[-108,108]、z∈[-120,92]，可自由翻越缓坡、探索海湾与山丘。")
@@ -292,15 +336,15 @@ def choose_seat(key, scenario, turn, state, *, publish=None, retry=False, last_e
     scene = _scene_payload(scenario, turn, state, open_world=True)
     content = json.dumps(scene, ensure_ascii=False, separators=(",", ":"))
     mem = state.get("memory") or []
-    chat = state.get("chat") or []
+    heard = state.get("heard") or state.get("chat") or []
     last_mem = str(mem[-1].get("result", "")) if mem and isinstance(mem[-1], dict) else ""
     platitude = any(
-        any(w in str(c.get("say", "")) for w in ("陪着", "歇着", "守着", "夜深灯暖", "风与灯"))
-        for c in chat[-3:]
+        any(w in str(c.get("text") or c.get("say", "")) for w in ("陪着", "歇着", "守着", "夜深灯暖", "风与灯"))
+        for c in heard[-3:]
         if isinstance(c, dict)
     )
     if last_mem in ("休息", "停留") or platitude:
-        content += "\n【反复读提醒】你或队友上一轮已经在原地停留或重复客套，本轮禁止再选 wait，也禁止重复“安稳/陪着/歇着/守着”类套话！请立刻采取实际行动（go 去新地标 / build 建新建筑或屋顶花园 / gather 备料）并在 say 中提出具体新点子。"
+        content += "\n【提示】上一轮已停留或重复相似的话，这轮不妨换个真实行动（探索、approach 找人、whisper 私聊、留字或建造新东西）或说点新鲜内容。"
     if retry and last_error:
         content += f"\n注意：上一次输出无效（{last_error}），请修正后仅返回合法 JSON 对象。"
     reply = ""

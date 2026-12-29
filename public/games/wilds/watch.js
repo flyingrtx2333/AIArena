@@ -448,7 +448,7 @@ export function spectate(world, scene, game) {
       ? t('结果')
       : serverMode
         ? count
-          ? turn + ' / ' + count
+          ? turn + ' / ' + count + ' · ' + t(phaseOf(turn))
           : t('待开始')
         : world.life
           ? stamp(turn)
@@ -559,7 +559,8 @@ export function spectate(world, scene, game) {
               ? t('已决定')
               : t('思考中')
       const issue = ready && !ended && p.job && (p.job.reason || (!p.job.n && p.job.skipped))
-      row.querySelector('em').textContent = issue ? t(issue) : status
+      const moodSuffix = p.mood ? ' · ' + p.mood : ''
+      row.querySelector('em').textContent = (issue ? t(issue) : status) + moodSuffix
       const needs = row.querySelector('.needs')
       needs.hidden = !p.life
       if (p.life) {
@@ -572,11 +573,16 @@ export function spectate(world, scene, game) {
       }
       row.querySelector('small').textContent =
         t('石') + p.bag[B.brick] + '  ' + t('木') + p.bag[B.wood] + '  ' + t('灯') + p.bag[B.lamp]
-      row.querySelector('.speech').textContent = ready
-        ? d.act === 'missing' && ended
-          ? t('本轮未返回动作')
-          : p.say || ''
-        : ''
+      const speechParts = []
+      if (ready) {
+        if (d?.act === 'missing' && ended) speechParts.push(t('本轮未返回动作'))
+        else {
+          if (p.say) speechParts.push(p.say)
+          if (p.shout) speechParts.push('📢 ' + p.shout)
+          if (p.whisper) speechParts.push('🔒 ' + (p.whisperTo ? p.whisperTo + '：' : '') + p.whisper)
+        }
+      }
+      row.querySelector('.speech').textContent = speechParts.join(' · ')
       row.title = ready ? report(p) : ''
     })
     caption()
@@ -1418,7 +1424,7 @@ export function spectate(world, scene, game) {
         }
       }
     }
-    const target = world.life ? daylight[(turn - 1) % phases.length] : null
+    const target = world.life || world.open ? daylight[(Math.max(1, turn) - 1) % phases.length] : null
     if (target === null || skyTime == null || time < 0 || ended) skyTime = target
     else {
       const delta = ((target - skyTime + 36) % 24) - 12

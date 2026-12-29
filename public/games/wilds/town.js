@@ -45,6 +45,8 @@ export function meadow(open = false) {
   w.owners = new Map()
   w.open = Boolean(open)
   w.chat = w.open ? [] : null
+  w.signs = w.open ? new Map() : null
+  w.turnCount = 0
   return w
 }
 export function residents(open = false) {
@@ -76,6 +78,16 @@ export function residents(open = false) {
       history: [],
       say: '',
       result: '',
+      ...(open
+        ? {
+            heard: [],
+            notebook: { self: '', people: {} },
+            mood: '',
+            shout: '',
+            whisper: '',
+            whisperTo: '',
+          }
+        : {}),
     }
   })
 }
@@ -200,6 +212,43 @@ export function observe(w, actors, player) {
   const bagKeys = w.open ? Object.keys(ids) : Object.keys(w.life ? goods : ids)
   const bag = Object.fromEntries(bagKeys.map((m) => [m, player.bag[goods[m]]]))
   if (player.senses) return localView(w, actors, player, bag, extra)
+  const openPhases = ['清晨', '正午', '下午', '黄昏', '夜晚']
+  if (w.open) {
+    const [px, pz] = [x, z]
+    const tCount = w.turnCount || 0
+    const timeLabel = `第${Math.floor(tCount / 5) + 1}天 · ${openPhases[tCount % 5]}`
+    const signsNearby = [...(w.signs?.values() || [])].filter(
+      (s) => Math.hypot(s.at[0] - px, s.at[1] - pz) <= 8,
+    )
+    return {
+      name: player.name,
+      time: timeLabel,
+      bag,
+      players: actors.map((p) => {
+        const at = grid(p)
+        const dist = Number(Math.hypot(at[0] - px, at[1] - pz).toFixed(1))
+        return {
+          name: p.name,
+          at,
+          dist,
+          ...(p.mood ? { mood: p.mood } : {}),
+          result: p.result,
+        }
+      }),
+      land: land(w),
+      stock: Object.fromEntries(
+        Object.entries(stock).map(([m, cells]) => [m, cells.filter((c) => get(w, ...c)).length]),
+      ),
+      ...terrainView(w, player),
+      heard: (player.heard || []).slice(-12),
+      notebook: {
+        self: player.notebook?.self || '',
+        people: { ...(player.notebook?.people || {}) },
+      },
+      signs_nearby: signsNearby,
+      ...extra,
+    }
+  }
   return {
     name: player.name,
     bag,
@@ -208,7 +257,6 @@ export function observe(w, actors, player) {
     stock: Object.fromEntries(
       Object.entries(stock).map(([m, cells]) => [m, cells.filter((c) => get(w, ...c)).length]),
     ),
-    ...(w.open ? { ...terrainView(w, player), chat: (w.chat || []).slice(-12) } : {}),
     ...extra,
   }
 }
@@ -237,14 +285,28 @@ function targets(d) {
     else queue.push([])
   }
   if (d.act === 'go') queue.push(d.at)
-  if (['give', 'accept', 'forage'].includes(d.act)) queue.push([])
+  if (['give', 'approach', 'accept', 'forage'].includes(d.act)) queue.push([])
   return queue
 }
 export function begin(actors, decisions, w = null) {
   actors.forEach((p, i) => {
     // A null record is an exhausted response, never a voluntary wait.
     const d = decisions[i] ?? { act: 'missing', say: '' }
-    p.say = d.say
+    p.say = d.say || ''
+    if (w?.open) {
+      p.shout = d.shout || ''
+      p.whisper = d.whisper || ''
+      p.whisperTo = d.whisper_to || ''
+      if (typeof d.mood === 'string') p.mood = d.mood
+      if (typeof d.self_note === 'string') p.notebook.self = d.self_note
+      if (d.impressions && typeof d.impressions === 'object') {
+        for (const [who, text] of Object.entries(d.impressions)) {
+          if (typeof text !== 'string') continue
+          if (text) p.notebook.people[who] = text
+          else delete p.notebook.people[who]
+        }
+      }
+    }
     // Never silently clip a blueprint or replace a failed action with a new
     // decision. Reject it as a whole, without spending or recovering blocks.
     const outside = w?.open
@@ -306,6 +368,7 @@ function route(w, p, x, z, reach, avoid) {
 }
 export const verbs = {
   go: '散步',
+  approach: '走近',
   give: '送材料',
   build: '搭建',
   remove: '拆除',
@@ -327,6 +390,7 @@ export function report(p) {
   if (d.act === 'offer') return '向' + d.to + '提议用' + d.count + d.mat + '换' + d.price + d.want
   if (d.act === 'accept') return n ? '与' + d.to + '完成交换' : '交换未成交'
   if (d.act === 'go') return n ? '走到 ' + d.at.join(',') : '路被挡住' + detail
+  if (d.act === 'approach') return n ? '走到 ' + d.to + ' 身边' : '没走到 ' + d.to + ' 身边' + detail
   if (d.act === 'give') return '送给' + d.to + ' ' + n + ' ' + d.mat + fail
   return verbs[d.act] + ' ' + n + ' 块' + (d.mat || '') + fail
 }
@@ -402,7 +466,7 @@ function work(w, actors, p, burst) {
   }
   while (queue.length) {
     let [x, z, h, m] = queue[0]
-    const other = ['give', 'accept'].includes(d.act) ? actors.find((q) => q.name === d.to) : null
+    const other = ['give', 'approach', 'accept'].includes(d.act) ? actors.find((q) => q.name === d.to) : null
     if (other && p.senses && !visible(w, grid(p), grid(other))) {
       j.reason = '看不到对方'
       j.miss++
@@ -455,7 +519,14 @@ function work(w, actors, p, burst) {
         continue
       }
     }
-    const next = route(w, p, x, z, other || bush ? 1.5 : hasBlock ? 3.25 : 0, placing && h <= 2)
+    const next = route(
+      w,
+      p,
+      x,
+      z,
+      other || bush ? (d.act === 'approach' ? 1.8 : 1.5) : hasBlock ? 3.25 : 0,
+      placing && h <= 2,
+    )
     if (!next) {
       if (w.open) {
         const W = R * 2
@@ -488,6 +559,8 @@ function work(w, actors, p, burst) {
       j.reason = barter(w, p, other, goods)
       if (j.reason) j.miss++
       else if (p.senses) witness(w, actors, p, '与' + other.name + '交换', [x, z])
+    } else if (d.act === 'approach') {
+      j.n = 1
     } else if (other) {
       j.n = Math.min(d.count, p.bag[goods[d.mat]])
       transfer(w, p, other, d.mat, j.n, goods, false)
@@ -537,11 +610,53 @@ function work(w, actors, p, burst) {
 export function tick(w, actors, turn, step, burst) {
   for (let i = 0; i < actors.length; i++) work(w, actors, actors[(turn + step + i) % actors.length], burst)
   if (step !== steps - 1) return
+  if (w.open) {
+    w.turnCount = turn
+    const pos = new Map(actors.map((p) => [p.name, grid(p)]))
+    const distBetween = (a, b) => Math.hypot(pos.get(a)[0] - pos.get(b)[0], pos.get(a)[1] - pos.get(b)[1])
+    for (const p of actors) {
+      p.result = report(p)
+      if (typeof p.job.d.sign === 'string') {
+        const [sx, sz] = pos.get(p.name)
+        const skey = sx + ',' + sz
+        if (p.job.d.sign) {
+          w.signs.set(skey, { by: p.name, text: p.job.d.sign, at: [sx, sz] })
+        } else if (w.signs.get(skey)?.by === p.name) {
+          w.signs.delete(skey)
+        }
+      }
+      if (p.say) {
+        const msg = { turn, by: p.name, kind: 'say', text: p.say }
+        w.chat.push(msg)
+        for (const q of actors) {
+          if (q === p || distBetween(p.name, q.name) <= 10) q.heard.push(msg)
+        }
+      }
+      if (p.shout) {
+        const msg = { turn, by: p.name, kind: 'shout', text: p.shout }
+        w.chat.push(msg)
+        for (const q of actors) q.heard.push(msg)
+      }
+      if (p.whisper && p.whisperTo) {
+        const target = actors.find((q) => q.name === p.whisperTo)
+        if (target && distBetween(p.name, target.name) <= 4) {
+          const msg = { turn, by: p.name, to: target.name, kind: 'whisper', text: p.whisper }
+          w.chat.push(msg)
+          p.heard.push(msg)
+          target.heard.push(msg)
+        } else {
+          p.result += '（悄悄话太远没听见，需靠近到4格内）'
+        }
+      }
+      const { plan, note } = p.job.d
+      p.history.push({ turn, plan, note, result: p.result, say: p.say })
+    }
+    return
+  }
   for (const p of actors) {
     p.result = report(p)
     const { plan, note } = p.job.d
     p.history.push({ turn, plan, note, result: p.result, say: p.say })
-    if (w.open && p.say) w.chat.push({ turn, by: p.name, say: p.say })
   }
   if (w.life) finishLife(w, actors, turn)
 }

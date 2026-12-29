@@ -69,6 +69,10 @@ for (const p of actors) {
     stone: p.bag[B.brick],
     wood: p.bag[B.wood],
     lamp: p.bag[B.lamp],
+    mood: p.mood || '',
+    shout: p.shout || '',
+    whisper: p.whisper || '',
+    whisperTo: p.whisperTo || '',
   }
 }
 const observations = {}
@@ -81,6 +85,8 @@ process.stdout.write(
     turn: allTurns.length,
     open: true,
     chat: (world.chat || []).slice(-20),
+    signs: [...(world.signs?.values() || [])],
+    notebooks: Object.fromEntries(actors.map((p) => [p.name, p.notebook])),
     seed,
     scenario,
     seats: [...people],

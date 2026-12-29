@@ -399,11 +399,16 @@ class Residents(unittest.TestCase):
                     guide.decision({"act": "gather", "mat": "瓦"}, guide.PLAYERS[0], open_world=True)["mat"],
                     "瓦",
                 )
-                obs = nxt["observations"][guide.PLAYERS[1]]
-                self.assertIn("nearby_terrain", obs)
-                self.assertIn("landmarks", obs)
-                self.assertIn("chat", obs)
-                self.assertTrue(any(m["by"] == guide.PLAYERS[0] and m["say"] == "高塔" for m in obs["chat"]))
+                obs_far = nxt["observations"][guide.PLAYERS[1]]
+                obs_near = nxt["observations"][guide.PLAYERS[2]]
+                self.assertIn("nearby_terrain", obs_far)
+                self.assertIn("landmarks", obs_far)
+                self.assertIn("heard", obs_far)
+                self.assertIn("time", obs_far)
+                self.assertIn("notebook", obs_far)
+                # Distance-limited say (<=10): player 2 (near) hears it, player 1 (at [14,-4]) does not.
+                self.assertFalse(any(m["by"] == guide.PLAYERS[0] and m["text"] == "高塔" for m in obs_far["heard"]))
+                self.assertTrue(any(m["by"] == guide.PLAYERS[0] and m["text"] == "高塔" for m in obs_near["heard"]))
                 nxt2, _ = mgr.simulate(
                     nxt,
                     {
@@ -414,6 +419,56 @@ class Residents(unittest.TestCase):
                 )
                 self.assertIn("取材 16 块瓦", nxt2["players"][guide.PLAYERS[0]]["result"])
                 self.assertIn("前方是海面不可走", nxt2["players"][guide.PLAYERS[1]]["result"])
+                # Test spatial sound (whisper privacy, say range, shout island-wide),
+                # ground signs, approach, mood, and private notebooks.
+                social = mgr.simulate(
+                    nxt2,
+                    {
+                        guide.PLAYERS[0]: {
+                            "act": "approach",
+                            "to": guide.PLAYERS[1],
+                            "whisper_to": guide.PLAYERS[1],
+                            "whisper": "秘密暗号",
+                            "sign": "路过留字",
+                            "mood": "开心",
+                            "self_note": "我的私密日记",
+                            "impressions": {guide.PLAYERS[1]: "挺靠谱"},
+                            "say": "",
+                        },
+                        guide.PLAYERS[1]: {"act": "go", "at": [20, 0], "shout": "大家听见了吗", "say": "小声说"},
+                        guide.PLAYERS[2]: {"act": "wait", "say": ""},
+                    },
+                )[0]
+                obs0 = social["observations"][guide.PLAYERS[0]]
+                obs1 = social["observations"][guide.PLAYERS[1]]
+                obs2 = social["observations"][guide.PLAYERS[2]]
+                # Whisper delivered to speaker & target (if within 4) and NEVER to 3rd player.
+                self.assertFalse(any(m.get("text") == "秘密暗号" for m in obs2["heard"]))
+                # Shout heard by everyone regardless of distance.
+                for o in (obs0, obs1, obs2):
+                    self.assertTrue(any(m.get("kind") == "shout" and m.get("text") == "大家听见了吗" for m in o["heard"]))
+                # Private notebook is NOT leaked to others.
+                self.assertEqual(obs0["notebook"]["self"], "我的私密日记")
+                self.assertEqual(obs0["notebook"]["people"].get(guide.PLAYERS[1]), "挺靠谱")
+                self.assertEqual(obs1["notebook"]["self"], "")
+                self.assertEqual(obs2["notebook"]["self"], "")
+                # Ground sign recorded.
+                self.assertTrue(any(s["text"] == "路过留字" for s in social["signs"]))
+                # Decision validation for whisper/approach/impressions.
+                self.assertEqual(
+                    guide.decision(
+                        {"act": "approach", "to": guide.PLAYERS[1], "whisper_to": guide.PLAYERS[1], "whisper": "hi"},
+                        guide.PLAYERS[0],
+                        open_world=True,
+                    )["whisper_to"],
+                    guide.PLAYERS[1],
+                )
+                with self.assertRaises(ValueError):
+                    guide.decision(
+                        {"act": "wait", "whisper_to": guide.PLAYERS[0], "whisper": "hi"},
+                        guide.PLAYERS[0],
+                        open_world=True,
+                    )
                 # Verify queued finish works while busy and 3 consecutive all-wait turns auto-pause.
                 mgr.status["busy"] = True
                 mgr.status["running"] = True
@@ -437,9 +492,9 @@ class Residents(unittest.TestCase):
                 guide.KIMI,
                 "free",
                 5,
-                self.body["state"] | {"chat": [{"turn": 4, "by": "小栎", "say": "夜深灯暖，静静陪着"}]},
+                self.body["state"] | {"heard": [{"turn": 4, "by": "小栎", "text": "夜深灯暖，静静陪着"}]},
             )
-            self.assertIn("反复读提醒", mock_chat.call_args.kwargs["messages"][1]["content"])
+            self.assertIn("换个真实行动", mock_chat.call_args.kwargs["messages"][1]["content"])
 
     def test_metered_route(self):
         db = self.enterContext(closing(sqlite3.connect(":memory:")))
