@@ -5,9 +5,11 @@ import json
 from aiarena.matches.arcade import ArcadeManager, TurnPaused
 from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
-from games.tank import ricochet
+from games.tank import prompts, ricochet
 from games.tank.ai import TurnResume, decide_turn
 from games.tank.engine import SEAT_IDS
+
+REPORT_TURNS = 4
 
 
 def _default_models(count=4):
@@ -90,6 +92,18 @@ class TankManager(ArcadeManager):
     def _interrupted(self, mid, turn, models):
         return self._resume_calls(mid, turn, models)[1]
 
+    def _recent_report(self, mid, state):
+        # The last settled frame is already in memory. Never consult pending calls.
+        last = state["turn"]
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT state FROM frames WHERE match_id=? AND turn BETWEEN ? AND ? ORDER BY turn",
+                (mid, max(1, last - REPORT_TURNS + 1), last - 1),
+            ).fetchall()
+        lines = [prompts.turn_report(json.loads(raw)) for raw, in rows]
+        lines.append(prompts.turn_report(state))
+        return "\n".join(filter(None, lines))
+
     def _collect_turn(self, mid, state, config):
         turn = state["turn"] + 1
         models = config["models"]
@@ -103,6 +117,9 @@ class TankManager(ArcadeManager):
                     self.db.execute("UPDATE calls SET trace=? WHERE seq=?", (row["trace"], seq))
 
         pending, resumed = self._resume_calls(mid, turn, models)
+        if state["turn"] and any(s not in pending and models.get(s) != "local" for s in self.acting_seats(state)):
+            # A decision-only view. The engine and saved frames retain their original schema.
+            state = dict(state, recent_report=self._recent_report(mid, state))
         decisions = self.decide_turn(
             state,
             config,

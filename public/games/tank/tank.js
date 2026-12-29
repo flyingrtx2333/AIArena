@@ -1161,6 +1161,11 @@ document.getElementById('btn-usage').onclick = async () => {
 }
 document.getElementById('btn-providers').onclick = () => providerModal.open(statusData.profiles)
 document.getElementById('btn-new').onclick = openNewModal
+document.getElementById('btn-rules').onclick = () => {
+  const modal = document.getElementById('rules-modal')
+  modal.hidden = false
+  modal.querySelector('.ar-modal-body').scrollTop = 0
+}
 document.getElementById('btn-matches').onclick = openMatches
 
 document.getElementById('btn-start-match').onclick = async () => {

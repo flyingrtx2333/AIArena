@@ -19,6 +19,10 @@
         </a>
         <div class="round-head"><i></i><strong id="round-no">ROUND 00</strong><i></i></div>
         <div class="bar-right">
+          <button class="ar-btn" id="btn-rules" aria-haspopup="dialog" aria-controls="rules-modal">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>
+            规则
+          </button>
           <!--locale-->
           <button class="ar-btn" id="btn-matches" title="历史对局" aria-label="历史对局">
             <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2"/></svg>
@@ -78,6 +82,51 @@
         <button class="foot-speed" id="btn-sound" aria-label="游戏音效">音效 开</button>
         <button class="foot-speed" id="btn-speed">1×</button>
       </footer>
+    </div>
+
+    <div class="ar-modal" id="rules-modal" hidden role="dialog" aria-modal="true" aria-labelledby="rules-title">
+      <div class="ar-modal-card">
+        <div class="ar-modal-head">
+          <h3 id="rules-title">坦克大战规则</h3>
+          <button class="ar-modal-close" data-close="rules-modal" aria-label="关闭">×</button>
+        </div>
+        <div class="ar-modal-body" tabindex="0">
+          <dl>
+            <dt>胜负</dt>
+            <dd>一击淘汰，最后存活的坦克获胜。全部阵亡，或回合用尽时仍有多辆坦克存活，判为平局。</dd>
+            <dt>行动</dt>
+            <dd>各车同时下令。先决定是否从原位开火，再与炮弹一起移动。坦克可留在原地，也可向任意方向移动 0.85 格，遇墙可沿墙滑行。</dd>
+            <dt>反弹</dt>
+            <dd>炮弹碰墙反弹，反弹后也能击毁自己。飞行中的炮弹会跨回合保持原速。</dd>
+            <dt>新局</dt>
+            <dd>双人对决或四人混战，最多 80 回合。炮弹最多反弹 10 次。新弹初速每回合 2.6 格，第 11 回合起每轮增加 0.2 格，最高 4.6 格。</dd>
+          </dl>
+          <h4>AI 每回合收到哪些信息？</h4>
+          <dl>
+            <dt>战场</dt>
+            <dd>模型收到文字战报，包括规则、回合数、地图尺寸、墙段坐标、新弹速度、命中距离，以及自己的位置、炮口方向和距墙余量。</dd>
+            <dt>敌车</dt>
+            <dd>所有存活敌车的位置、炮口方向、上回合移动、距离、方位和视线遮挡。隔墙也能定位，但看不到对手本回合的指令。</dd>
+            <dt>近况</dt>
+            <dd>最近 4 个已结算回合中，每辆车的起止位置、开火角度或停火，以及有记录的擦弹和击毁事件。</dd>
+            <dt>雷达</dt>
+            <dd>程序估算在途弹何时靠近、哪些移动方向可能中弹，以及原地开火时哪些角度会反弹回自己。预测不含对手即将发射的新弹。</dd>
+            <dt>复核</dt>
+            <dd>程序预演模型提交的动作。发现中弹、自伤或移动受阻等风险时，可提醒同一模型复核，最多两次。模型可以坚持原指令。</dd>
+          </dl>
+          <details>
+            <summary>查看 AI 输入节选与指令示例</summary>
+            <pre>【对局程序·第1回合】上限80，新弹速度2.6
+我(A) 1.50,1.50 炮口0° 轴向墙距(车身可移) 上0.27
+敌(B) 10.50,6.50 炮口180° 相距10.30 我看敌方位29° 车心连线无墙，本回合新弹够不到
+原地开火时，aim=253–287°会反弹回自己(未计拦截，移动后范围会变)
+无在途弹</pre>
+            <p>左上角为原点，从右方 0° 顺时针计角。移动方向 move 和炮口方向 aim 独立，取 0 到 359 的整数。move 为 -1 表示原地，fire 决定是否开火。</p>
+            <code>{"move":90,"aim":29,"fire":true}</code>
+            <p>这条指令会先向 29° 开火，再向下移动。</p>
+          </details>
+        </div>
+      </div>
     </div>
 
     <div class="ar-modal" id="new-modal" hidden role="dialog" aria-modal="true" aria-label="新建坦克对局">

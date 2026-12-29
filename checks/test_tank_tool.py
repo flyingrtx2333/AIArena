@@ -331,7 +331,8 @@ class TankToolTests(unittest.TestCase):
         self.graze()
         self.decide((self.raw, {}))
         request = self.requests[0].kwargs
-        self.assertEqual(request["tool_choice"], "auto")
+        self.assertEqual(request["tool_choice"], {"type": "function", "function": {"name": "submit_turn"}})
+        self.assertIs(request["parallel_tool_calls"], False)
         tool, = request["tools"]
         self.assertEqual(tool["function"]["name"], "submit_turn")
         schema = tool["function"]["parameters"]
@@ -427,7 +428,12 @@ class TankToolTests(unittest.TestCase):
             result = ai._decide_seat(self.state, "A", "openai|test")
         first, fallback = (req.args[2] for req in send.call_args_list)
         self.assertIn("tools", first)
+        self.assertIs(first["parallel_tool_calls"], False)
+        self.assertEqual(first["tool_choice"]["function"]["name"], "submit_turn")
         self.assertNotIn("tools", fallback)
+        self.assertNotIn("parallel_tool_calls", fallback)
+        self.assertNotIn("tool_choice", fallback)
+        self.assertNotIn("tool_calls", str(fallback["messages"]))
         self.assertIn('"maximum":359', fallback["messages"][0]["content"])
         self.assertEqual(result["action"], self.action)
         self.assertEqual(json.loads(json.loads(result["response"])["raw"]), json.loads(self.raw))

@@ -161,6 +161,12 @@ function updateThinkAndStream(card, seat, st, match, status, last, stream, live,
 
 const animate = createAnimatedSeats(document.getElementById('rail-list'))
 
+// Keep DOM indices tied to seats for close-ups and controls. The four spawn
+// corners in ricochet.create read A C / D B across the two rows.
+function pilotSlot(st, i) {
+  return st.seats.length === 4 ? [0, 3, 1, 2][i] : i
+}
+
 export function animateCommanders(list, st, match, status, live, motion, speak = !!motion) {
   const models = match?.config.models || {}
   const closeup = document.querySelector('#cutin-overlay:not([hidden]) canvas')
@@ -168,7 +174,7 @@ export function animateCommanders(list, st, match, status, live, motion, speak =
     seat,
     id: match?.id,
     name: portraitFor(models[seat], status.models[models[seat]], i),
-    side: i % 2,
+    side: pilotSlot(st, i) % 2,
     thinking: Boolean(live && st.tanks[seat].alive && status.streams?.[seat] && !status.streams[seat].done),
     panel: list.children[i].querySelector('canvas'),
     closeup: closeup?.dataset.seat === seat ? closeup : null,
@@ -218,7 +224,8 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
             ? '思考中'
             : ''
     const info = [label, t.last_action, speak(t.plan), last && last.seconds + 's'].filter(Boolean).join(' · ')
-    const key = JSON.stringify([seat, label, title, radio, flag, actor, t.kills, status.spectator])
+    const slot = pilotSlot(st, i)
+    const key = JSON.stringify([seat, slot, label, title, radio, flag, actor, t.kills, status.spectator])
     let card = list.children[i]
     if (card?._signature === key) {
       updateThinkAndStream(card, seat, st, match, status, last, stream, live, moving)
@@ -233,6 +240,8 @@ export function renderCommanders(list, st, match, status, labelFor, latestCall, 
     const portrait = card.querySelector('canvas')
     card._signature = key
     card.className = 'seat-card pilot' + (alive ? '' : ' out')
+    card.style.order = slot
+    card.classList.toggle('pilot-right', slot % 2 === 1)
     card.dataset.seat = seat
     card.style.setProperty('--pilot', t.color)
     const badge = brand ? brandSvg(brand, 'pilot-mark') : ''
