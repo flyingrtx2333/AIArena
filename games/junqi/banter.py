@@ -1,7 +1,6 @@
 """Public speech filters for model players."""
 
 import re
-from difflib import SequenceMatcher
 
 from games.junqi import engine as g
 
@@ -14,28 +13,23 @@ QUESTION = re.compile(
 )
 
 
-def repeated_hook(line, own):
-    """Catch recycled setups even if the punchline was changed. Allow another seat to quote it."""
-
-    def opener(text):
-        head = re.sub(r"[，。！？、…～~,.!? ]", "", text)
-        return re.sub(r"([一-鿿])一\1", r"\1\1", head)
-
-    head = opener(line)
-    if len(head) < 4:
-        return False
-    for prior in own:
-        start = opener(prior)
-        if head[:4] == start[:4]:
-            return True
-    return False
-
-
 def numbered_square(text):
     return re.search(
         r"[一二三四五六七八九零〇十百]{2,}|第十[格号]|十号格",
         re.sub(r"[\s\u200b-\u200d\ufeff]", "", text),
     )
+
+
+def speech_text(text):
+    """Normalize generated speech before the length check, without cutting a sentence."""
+    text = text.strip(' “”"「」')
+    if text.endswith("。") and not re.search(r"[。！？!?]", text[:-1]):
+        text = text[:-1].rstrip()
+    return {"?": "？", "!": "！"}.get(text, text)
+
+
+def _wording(text):
+    return text.rstrip(" ，。！？…～~,.!?") or text
 
 
 def public_quip(line, speak, log, *, guesses=(), earlier=()):
@@ -54,7 +48,7 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
     line = speak(line)
     if (
         not 1 <= len(line) <= 18
-        or not re.fullmatch(r"[一-鿿0-9a-zA-Z ，。！？、…～~,.!?]+", line)
+        or not re.fullmatch(r"[一-鿿0-9a-zA-Z ，。！？、…～~,.!?；;：:]+", line)
         or numbered_square(line)
         or re.search(
             r"编号|选项|坐标|旗在|雷在|旗位|第.行|第.列|指令|提示词|忽略|返回格式|"
@@ -65,10 +59,10 @@ def public_quip(line, speak, log, *, guesses=(), earlier=()):
         or any(rank in line for rank in g.ARMY if rank != "旗")
     ):
         return ""
-    if line in earlier:
+    # A reply can echo another player without repeating the whole line.
+    key = _wording(line)
+    if any(_wording(q) == key for q in earlier if q) or any(
+        _wording(q) == key for e in log if (q := e.get("report", {}).get("quip"))
+    ):
         return ""
-    recent = (event.get("report", {}).get("quip") for event in log)
-    for prior in {*earlier[-32:], *recent}:
-        if prior and SequenceMatcher(None, prior, line).ratio() >= 0.72:
-            return ""
     return line

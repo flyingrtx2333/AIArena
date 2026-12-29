@@ -217,7 +217,7 @@ class Reactions(unittest.TestCase):
                 line = social.public_speech({"speech": text}, str, st, "C", (), [])
                 self.assertEqual(line, text if age in (0, 1, 2) else "")
 
-    def test_hot_edit_changes_only_user_cues_and_filters_the_second_speaker(self):
+    def test_cooldowns_change_suggestions_but_not_the_second_speakers_words(self):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.object(slang, "FILE", Path(folder) / "slang.json"))
         draft = {
@@ -237,7 +237,7 @@ class Reactions(unittest.TestCase):
             reply(speech="扯平了"),
             reply(speech="不亏吧", expression="wink"),
         ] * 2
-        for win, second in (("拿下", ""), ("收好了", "不亏吧")):
+        for win, suggest in (("拿下", False), ("收好了", True)):
             scene, _ = social.perform(st, LINEUP)
             first_call, second_call = self.chat.call_args_list[-2:]
             first_messages = first_call.kwargs["messages"]
@@ -249,8 +249,8 @@ class Reactions(unittest.TestCase):
                 [win, "收下", "稳了"],
             )
             cues = json.loads(second_messages[1]["content"])["词风参考"]
-            self.assertEqual("不亏" in cues, bool(second))
-            self.assertEqual(scene["lines"][1].get("quip", ""), second)
+            self.assertEqual("不亏" in cues, suggest)
+            self.assertEqual(scene["lines"][1]["quip"], "不亏吧")
             self.assertEqual(scene["lines"][1]["expression"], "wink")
             draft["pools"]["win"][0] = "收好了"
             draft["cooldown_groups"] = []
@@ -263,7 +263,7 @@ class Reactions(unittest.TestCase):
             chat.append(st, {"seat": "D", "quip": "还有谁"})
             chat.append(st, {"seat": "D", "quip": "", "expression": "wink"})
         self.chat.return_value = reply(speech="不亏吧", expression="sweat")
-        for expected in ("", "不亏吧"):
+        for first in ("扯平啦", "还有谁"):
             chat.append(st, {"seat": "A", "to": "C", "quip": "说话啊"})
             question = st["_talk"][-1]
             with patch.object(slang, "sample", wraps=slang.sample) as sample:
@@ -271,7 +271,8 @@ class Reactions(unittest.TestCase):
             excluded = sample.call_args.kwargs["exclude"]
             self.assertEqual(len(excluded), 12)
             self.assertEqual(excluded[-1], question["quip"])
-            self.assertEqual(line["quip"], expected)
+            self.assertEqual(excluded[0], first)
+            self.assertEqual(line["quip"], "不亏吧")
             messages = self.chat.call_args.kwargs["messages"]
             self.assertEqual(messages[0]["content"], social.DIRECT_STYLE)
             self.assertEqual(len(json.loads(messages[1]["content"])["词风参考"]), 3)
@@ -288,7 +289,7 @@ class Reactions(unittest.TestCase):
         )
         for call in sample.call_args_list:
             self.assertIn("手滑了吗", call.kwargs["exclude"])
-        self.assertNotIn("quip", scene["lines"][0])
+        self.assertEqual(scene["lines"][0]["quip"], "点错了")
 
     def test_direct_cues_follow_the_pair_not_the_latest_table_move(self):
         pools = {
@@ -444,7 +445,7 @@ class Reactions(unittest.TestCase):
         for fields in (
             {"expression": "wink"},
             {"speech": "", "expression": "neutral"},
-            {"speech": "先记你一笔", "expression": "neutral"},
+            {"speech": "我的军长在这里", "expression": "neutral"},
             {},
         ):
             with self.subTest(fields=fields):
@@ -492,25 +493,41 @@ class Reactions(unittest.TestCase):
                 after, _ = g.step(st, {"A": move})
                 self.assertEqual(social.candidates(after, LINEUP)[0], ["C"])
 
-    def test_cliches_keep_the_face_and_openings_need_no_comma(self):
-        for text in (
-            "我的我的这波真没装", "这波算扯平", "你这手绝了", "行这回信你",
-            "哎这下糟了", "别太得意", "你心虚啦", "得 意",
+    def test_real_retort_keeps_words_and_face_together(self):
+        st = scenario({0: "B排长", 1: "A师长"})
+        st["active"] = "B"
+        st, _ = g.step(st, {"B": (0, 1)})
+        chat.append(st, {"seat": "A", "quip": "笑死了GPT你这是送人头啊"})
+        self.chat.return_value = reply(speech="得意啥，先别急", expression="fierce")
+        question = st["_talk"][-1]
+        line, _ = chat._answer(st, LINEUP, "B", question)
+        self.assertEqual((line["quip"], line["expression"]), ("得意啥，先别急", "fierce"))
+        self.assertEqual((line["to"], line["quote"]), ("A", question["id"]))
+        self.chat.return_value = reply(speech="", expression="fierce")
+        silent, _ = chat._answer(st, LINEUP, "B", question)
+        self.assertEqual((silent["quip"], silent["expression"]), ("", "fierce"))
+
+    def test_style_is_not_an_output_filter(self):
+        st = g.create(0)
+        for text, previous in (
+            ("别太得意", "你心虚啦"),
+            ("这波我认了", "这波你认了"),
+            ("先记你一笔", "该我得意了"),
+            ("收到", "快过来"),
+            ("我先挪个位置", "你要干嘛"),
+            ("这回是真扯平了", "刚才还跟它扯平了"),
         ):
-            self.assertTrue(social.stale(text, []), text)
-        self.assertFalse(social.stale("第四次了这颗，真给我撞麻了", []))
-        for text, prior in (("压力给到", "你还有压力吗"), ("别撞傻了", "撞傻的是谁")):
-            self.assertTrue(social.stale(text, [prior] + ["围观"] * 11))
-            self.assertFalse(social.stale(text, [prior] + ["围观"] * 12))
-        for start in ("这手", "这回", "这下", "这波", "这把", "算我"):
-            self.assertTrue(social.stale(start + "没看懂", [], [start + "又来了"]))
-        for text in ("先记你一笔", "扳回来了", "算我打脸", "吃得我都服了", "该我得意"):
-            self.assertTrue(social.stale(text, []))
+            with self.subTest(text=text):
+                self.assertEqual(
+                    social.public_speech({"speech": text}, str, st, "A", (), [previous]), text
+                )
+
+    def test_public_reaction_keeps_text_with_expression(self):
         st, _ = g.step(scenario({1: "B排长"}), {"A": (0, 1)})
         self.chat.return_value = reply(speech="先记你一笔。", expression="wink")
         scene, _ = social.perform(st, {**LINEUP, "B": "玩家"})
         self.assertEqual(
-            scene["lines"], [{"seat": "A", "turn": 1, "expression": "wink"}]
+            scene["lines"], [{"seat": "A", "turn": 1, "expression": "wink", "quip": "先记你一笔"}]
         )
 
     def test_chat_has_its_own_low_limits(self):
@@ -657,9 +674,6 @@ class Reactions(unittest.TestCase):
         self.chat.assert_not_called()
 
     def test_own_words_do_not_prime_the_next_topic(self):
-        self.assertTrue(social.stale("别拆成自家门框。", ["门槛是空的？白激动了。"]))
-        self.assertTrue(social.stale("这回是真扯平了", ["刚才还跟它扯平了"]))
-        self.assertFalse(social.stale("你还真敢吃啊？", ["刚才还跟它扯平了"]))
         st = scenario({20: "B排长", 22: "A旅长"})
         st["active"] = "B"
         st, _ = g.step(st, {"B": [20, 21]})

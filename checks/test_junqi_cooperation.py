@@ -109,7 +109,10 @@ class Conversation(unittest.TestCase):
         self.assertIn("对手南吃掉队友西一子", other["本步结果"])
         self.assertNotIn("你的结果", other["本步结果"])
         self.assertNotIn("连胜那颗", other)
-        self.assertTrue(social.stale("手确实挺快。", [], ["行，手是真快。"]))
+        self.assertEqual(
+            social.public_speech({"speech": "手确实挺快。"}, str, st, "D", (), ["行，手是真快。"]),
+            "手确实挺快",
+        )
 
     def test_response_format_error_is_not_a_configuration_failure(self):
         with (

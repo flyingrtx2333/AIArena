@@ -441,6 +441,15 @@ class Facts(unittest.TestCase):
             self.assertEqual(len(row["requests"]), 1)
             self.assertNotIn("quip", row["broadcast"])
 
+    def test_move_and_chat_share_sentence_cleanup_without_truncation(self):
+        st = g.create(0)
+        text = "可能我吃他、同归，也可能我没；我先撤"
+        self.assertEqual(len(text), 18)
+        say = {"to": "全桌", "text": text + "。"}
+        self.assertEqual(ai.move_speech(say, st, 0, MODELS), {"quip": text})
+        for extra in ("啊", "司令", "12"):
+            self.assertEqual(ai.move_speech(dict(say, text=text + extra), st, 0, MODELS), {})
+
     def test_quiet_or_unsafe_speech_never_vetoes_the_move_or_leaks_from_the_draft(self):
         st = dict(g.create(0), phase="play")
         for say in (

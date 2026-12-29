@@ -192,9 +192,9 @@ class Exchange(unittest.TestCase):
         for line in (
             "中路探探，看你能挡几时",
             "中路好热闹，大家慢慢走。",
-            "稳步推进，别想拦我。",
         ):
             self.assertFalse(render(line, speak))
+        self.assertEqual(render("稳步推进，别想拦我。", speak), "稳步推进，别想拦我。")
         self.assertEqual(render("完了完了，这也能吃？", speak), "完了完了，这也能吃？")
         self.assertEqual(render("你这是什么东西啊？", speak), "你这是什么东西啊？")
 

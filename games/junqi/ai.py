@@ -12,7 +12,7 @@ from aiarena.models.model_names import route_key
 from aiarena.models.router_pricing import metering
 from games.junqi import engine as g
 from games.junqi import facts, memory, orders, protocol, room_usage, table
-from games.junqi.banter import numbered_square, public_quip  # noqa: F401 - public API
+from games.junqi.banter import numbered_square, public_quip, speech_text
 from games.junqi.dialogue import dialogue
 from games.junqi.tactics import Board, Position, home
 
@@ -150,7 +150,7 @@ def move_speech(say, state, dst, models):
     """Validate a voluntary public line separately from the private move and reason."""
     if not isinstance(say, dict) or not isinstance(say.get("text"), str):
         return {}
-    text = say["text"]
+    text = speech_text(say["text"])
     if len(text) > 18 or prompt_guard.suspicious(text):
         return {}
     text = public_tactic(text, dst, speak=dialogue(models))

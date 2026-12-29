@@ -13,15 +13,14 @@ from aiarena.models import connections
 from aiarena.models.model_names import route_key
 from games.junqi import ai, orders, persona, recall, room_usage, table
 from games.junqi import engine as g
-from games.junqi.banter import public_quip, repeated_hook
+from games.junqi.banter import public_quip, speech_text
 from games.junqi.dialogue import dialogue, spoken
 from games.junqi.persona import owner
 
 CALL = "棋桌反应"
-_FILLERS = ("这波", "这回", "这手", "这下")
 _TONE = (
     "像熟人开黑时随手打字。词风参考可不用，别拼凑口头禅。"
-    f"短句末尾不打句号，别把表情名写进台词，别用{'、'.join(_FILLERS)}。"
+    "表情代码单独填，台词里只写说出口的话。"
 )
 _COMBAT = (
     "四国军棋是2v2，你和队友同队，一荣俱荣、一损俱损。不服气、阴阳、嘲讽主要冲对手。"
@@ -619,8 +618,6 @@ def context(state, seat, models, lines, names):
     if loss:
         data["仅你知道的本步损失，禁止明说"] = loss
     persona.focus(data, now, seat, raw_names, models, memory, parent, rows)
-    if openings := repeated_openings(recent_words(state, seat)):
-        data["近期用过的开场"] = sorted(openings)
     _cues(data, state, seat, _table_quips(state, lines))
     return data, parent, guesses
 
@@ -742,55 +739,6 @@ def request(model, data, names, *, direct=False):
     return cmd, row
 
 
-def recent_words(state, seat):
-    return [
-        x["quip"]
-        for x in _recent_chat(state, 80)
-        if x["seat"] == seat and x.get("quip")
-    ][-8:]
-
-
-def repeated_openings(own):
-    return {
-        m[1]
-        for line in own[-3:]
-        if (
-            m := re.match(
-                r"^(这把|算我|(?:行|好|哎|唉|啧|呵|哈|好家伙)(?=[，,。！!… ]))",
-                line,
-            )
-        )
-    }
-
-
-def stale(text, prior, own=()):
-    """Keep a reaction face when the words repeat a recently exhausted topic."""
-    compact = re.sub(r"\W+", "", text)
-    if any(word in compact for word in _FILLERS) or any(
-        name in compact for name in expressions.NAMES.values()
-    ):
-        return True
-    if slang.is_banned(text) or slang.on_cooldown(text, prior[-12:] or own):
-        return True
-    if repeated_openings([text]) & repeated_openings(own):
-        return True
-    if repeated_hook(text, prior[-8:]) or repeated_hook(text, own):
-        return True
-    if re.search(r"(早|刚才|之前|本来).{0,2}说(过|了)|我就说", text) and not own:
-        return True
-
-    # Minor changes to fillers, punctuation or pronouns shouldn't bring
-    # back the same punchline. Leave other speakers free to quote it.
-    def core(s):
-        return re.sub(r"这[回次下]|[啊哦呢呀啦又了吧嘛]|[^一-鿿]", "", s)
-
-    body = core(text)
-    return len(body) >= 4 and any(
-        body[:4] == core(old)[:4] or (len(body) >= 5 and body[-5:] == core(old)[-5:])
-        for old in own
-    )
-
-
 def _in_trouble(state, seat):
     return bool(state["log"] and _outcome_mood(state["log"][0], seat) == "lose")
 
@@ -806,13 +754,9 @@ def public_face(cmd, state, seat):
 
 def public_speech(cmd, speak, state, seat, guesses, prior):
     """Clean only newly generated lines, never player text or archived quotes."""
-    text = spoken(orders.clean(cmd.get("speech"), 48), speak).strip(' “”"「」')
-    if text.endswith("。") and not re.search(r"[。！？!?]", text[:-1]):
-        text = text[:-1].rstrip()
-    if text in ("?", "!"):
-        text = "？" if text == "?" else "！"
+    text = speech_text(spoken(orders.clean(cmd.get("speech"), 48), speak))
     text = public_quip(text, str, state["log"], guesses=guesses, earlier=prior)
-    if not text or stale(text, prior, recent_words(state, seat)):
+    if not text:
         return ""
     compact = re.sub(r"\W+", "", text)
     if re.search(r"亮旗|敢亮|亮了", compact) and not any(

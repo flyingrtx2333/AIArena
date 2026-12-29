@@ -180,6 +180,8 @@ class Continuity(unittest.TestCase):
         )
         scene, _ = social.perform(st, LINEUP)
         self.assertFalse(any(r.get("quip") for r in scene["lines"] if r["seat"] == "D"))
-        self.assertTrue(
-            social.stale("行，今天就盯着我打是吧。", [], ["行，今天我这边挺热闹。"])
+        text = "行，今天就盯着我打是吧"
+        self.assertEqual(
+            social.public_speech({"speech": text}, str, st, "D", (), ["行，今天我这边挺热闹。"]),
+            text,
         )
