@@ -955,13 +955,19 @@ function openNewModal() {
 
 function renderNewModal() {
   const seats = SEATS.slice(0, draftCount)
-  const group = (ids, title, color) => {
+  const teams = draftTeam ? [
+    { id: 'blue', label: t('蓝队'), seats: seats.slice(0, 4), color: SEAT_COLORS.A },
+    { id: 'red', label: t('红队'), seats: seats.slice(4), color: SEAT_COLORS.B },
+  ] : []
+  const lineup = draftTeam ? teams.map(({ id, label, seats: ids, color }) => {
     const colors = Object.fromEntries(ids.map(id => [id, color]))
-    return `<section style="--team:${color}"><h4>${t(title)}</h4>${lineupRows(ids, draftSeats, statusData, colors)}</section>`
-  }
-  const lineup = draftTeam
-    ? group(seats.slice(0, 4), '蓝队', SEAT_COLORS.A) + group(seats.slice(4), '红队', SEAT_COLORS.B)
-    : lineupRows(seats, draftSeats, statusData, SEAT_COLORS)
+    return `<section style="--team:${color}">
+      <h4><button type="button" data-pick-team="${id}" aria-haspopup="dialog">
+        ${label}<span>${t('全队设置')} <i aria-hidden="true">›</i></span>
+      </button></h4>
+      ${lineupRows(ids, draftSeats, statusData, colors)}
+    </section>`
+  }).join('') : lineupRows(seats, draftSeats, statusData, SEAT_COLORS)
   const body = document.getElementById('new-body')
   const rules = statusData.new_match_rules
   const pace = rules?.accelerate_after
@@ -1019,10 +1025,12 @@ function renderNewModal() {
   }
   body.querySelector('.setup-grid').onclick = (event) => {
     const seat = event.target.closest('[data-pick-seat]')?.dataset.pickSeat
-    if (!seat) return
+    const teamId = event.target.closest('[data-pick-team]')?.dataset.pickTeam
+    const team = teams.find(item => item.id === teamId)
+    if (!seat && !team) return
     openLineupPicker({
-      picker: modelPicker, title: `为 ${seat} 号坦克选择模型`,
-      seat, seats, draft: draftSeats, status: statusData, render: renderNewModal,
+      picker: modelPicker, title: team ? `${team.label} · ${t('全队设置')}` : `为 ${seat} 号坦克选择模型`,
+      seat, team, seats: team?.seats ?? seats, draft: draftSeats, status: statusData, render: renderNewModal,
       manage: statusData.spectator ? null : () => providerModal.open(statusData.profiles),
     })
   }

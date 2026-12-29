@@ -78,38 +78,49 @@ export function clearLineupUndo() {
 
 // Only for local setup drafts. Live seats use the regular picker and their
 // own server-side authorization, with no optimistic changes or undo.
-export function openLineupPicker({ picker, title, seat, seats, draft, status, manage, render, assignments, localName }) {
+export function openLineupPicker({ picker, title, seat, team, seats, draft, status, manage, render, assignments, localName }) {
   const modal = document.getElementById('new-modal')
-  const returnFocus = () => modal.querySelector(`[data-pick-seat="${seat}"], [data-pick="${seat}"]`)
+  const returnFocus = () => modal.querySelector(team
+    ? `[data-pick-team="${team.id}"]`
+    : `[data-pick-seat="${seat}"], [data-pick="${seat}"]`)
   const count = seats.length
+  function pickSeat(key) {
+    if (draft[seat] !== key) clearLineupUndo()
+    draft[seat] = key
+    render([seat])
+  }
+  function pickAll(key) {
+    const before = seats.map(s => draft[s])
+    if (before.every(k => k === key)) return
+    clearLineupUndo()
+    for (const s of seats) draft[s] = key
+    render(seats)
+    const notice = document.createElement('div')
+    notice.className = 'lineup-undo'
+    notice.innerHTML = `<span role="status"></span><button type="button">${english ? 'Undo' : '撤销'}</button>`
+    notice.firstChild.textContent = team
+      ? (english ? `Updated ${team.label}` : `已更换${team.label} ${count} 席`)
+      : (english ? `Updated all ${count} seats` : `已更换全部 ${count} 席`)
+    notice.querySelector('button').onclick = () => {
+      notice.remove()
+      seats.forEach((s, i) => { draft[s] = before[i] })
+      render([])
+      returnFocus()?.focus({preventScroll:true})
+    }
+    modal.querySelector('.ar-modal-foot').before(notice)
+  }
+
+  // A mixed team has no selected model. An empty key would preselect the first option.
+  const current = draft[team ? seats[0] : seat]
+  const mixed = team && seats.some(s => draft[s] !== current)
   picker.open({
-    title, localName, current: draft[seat], models: status.models, profiles: status.profiles, returnFocus,
+    title, localName, current: mixed ? Symbol('mixed') : current,
+    models: status.models, profiles: status.profiles, returnFocus,
     owner: !status.spectator,
     assignments: assignments || seats.map(s => ({ key:draft[s], position:s, current:s === seat })),
     onManage: !status.spectator ? manage : null,
     applyAllLabel: english ? `Apply to all ${count} seats` : `全部 ${count} 席改用`,
-    pick(key) {
-      if (draft[seat] !== key) clearLineupUndo()
-      draft[seat] = key
-      render([seat])
-    },
-    pickAll(key) {
-      const before = seats.map(s => draft[s])
-      if (before.every(k => k === key)) return
-      clearLineupUndo()
-      for (const s of seats) draft[s] = key
-      render(seats)
-      const notice = document.createElement('div')
-      notice.className = 'lineup-undo'
-      notice.innerHTML = `<span role="status"></span><button type="button">${english ? 'Undo' : '撤销'}</button>`
-      notice.firstChild.textContent = english ? `Updated all ${count} seats` : `已更换全部 ${count} 席`
-      notice.querySelector('button').onclick = () => {
-        notice.remove()
-        seats.forEach((s, i) => { draft[s] = before[i] })
-        render([])
-        returnFocus()?.focus({preventScroll:true})
-      }
-      modal.querySelector('.ar-modal-foot').before(notice)
-    },
+    pick: team ? pickAll : pickSeat,
+    pickAll: team ? null : pickAll,
   })
 }

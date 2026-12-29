@@ -1326,14 +1326,38 @@ body:has(.arena-shell.mini) {
   color: var(--pilot);
 }
 
-#new-modal .ar-modal-card:has(.eight-lineup) { width: min(660px, 96vw); }
+#new-modal .ar-modal-card:has(.eight-lineup) {
+  width: min(660px, 96vw);
+  max-height: calc(100dvh - 40px);
+}
 .eight-lineup {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   column-gap: 14px;
 }
 .eight-lineup section { display: grid; gap: 8px; min-width: 0; }
-.eight-lineup h4 { color: var(--team); margin: 0; font-size: 13px; }
+.eight-lineup h4 { margin: 0; font-size: 13px; }
+.eight-lineup [data-pick-team] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--team) 32%, transparent);
+  border-radius: 8px;
+  color: var(--team);
+  background: color-mix(in srgb, var(--team) 9%, transparent);
+  font: inherit;
+  cursor: pointer;
+}
+.eight-lineup [data-pick-team]:is(:hover, :focus-visible) { border-color: currentColor; }
+.eight-lineup [data-pick-team] span { font-size: 12px; font-weight: 500; }
+.eight-lineup [data-pick-team] i { font: 16px/1 sans-serif; }
 .eight-lineup .setup-pick-btn { gap: 8px; padding-inline: 8px; }
+@media (max-height: 760px) {
+  .eight-lineup .setup-pick-btn > :is(.lineup-face, .model-logo) { width: 36px; height: 40px; }
+  #new-modal:has(.eight-lineup) .tank-mode-note { margin-block: 6px 10px; }
+}
 .mini .eight .pilot { gap: 2px; }
 .mini .eight .pilot-title button { font-size: clamp(12px, 9cqh, 19px); }
 .mini .eight .pilot-title small {
