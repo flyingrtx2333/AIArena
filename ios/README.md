@@ -79,6 +79,12 @@ xcodebuild test -project ios/AIArena.xcodeproj -scheme AIArena \
 
 [回放测试](ArenaTests/RoundPlaybackTests.swift)核对落点、合并音效、路线、公开信息、过场阵容、反弹点及音频解码和停止。[九款游戏的界面测试](ArenaUITests/RoundTests.swift)覆盖实战回放与演示。运行 `node ios/Tools/pack_replay_audio.mjs` 可从网页方案生成方块朝向表及方块、泡岛和海湾音效。军棋三段音乐和天道过场沿用项目媒体。
 
+## TestFlight 1.0 (29)
+
+2026-12-30 从提交 `101dd20` 构建。真人房间支持本局昵称、指定座位邀请、转让房主和好友观战。狼人杀和四国军棋增加私人对局回放。补齐剧本杀选本与发言、海湾大富翁棋盘、首次设置密码和积分筛选。站长头像恢复、狼人杀跨设备观看进度和组合表情校验依赖配套服务端改动，本次未部署服务端。
+
+173 项单元测试、6 项模拟器界面测试和 18 项服务端测试通过。交付编号 `0880ebbc-ef1b-415f-9d14-4fb79ced8503`。Apple 确认 `BUILD-STATUS: VALID`、`ARTIFACT_MATCH`，内部组 `flyingrtx` 已进入 `IN_BETA_TESTING`。中英文测试说明已核对。产物和交付记录见 `build/TestFlight-1.0-29/`。尚未在真机安装内测版验证。
+
 ## TestFlight 1.0 (28)
 
 2026-12-29 从提交 `30b0b72`（`ios/testflight-1.0-28`）构建，在第 27 版基础上加入 `c6a69ad` 的积分提示和测试。配套网页与服务端已上线。四国军棋和狼人杀中，站主可开放未定价模型。对应席位显示「暂不扣积分」，混合阵容只对计费席位扣分。
