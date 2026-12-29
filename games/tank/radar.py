@@ -1,16 +1,17 @@
 """Public observations only. No prediction of orders, candidate list or ranking."""
 
 import math
+from bisect import bisect_left
 from dataclasses import dataclass
+from operator import itemgetter
 
 from games.tank.physics import (
     HIT_R,
     MOVE_DIST,
     SHELL_R,
     STEPS,
-    TANK_R,
+    arena_obstacles,
     hit_tick,
-    obstacles,
     shell_speed,
     track,
     vector,
@@ -75,16 +76,34 @@ class Scan:
         return "\n".join(lines)
 
 
-def _danger(start, tanks, walls, threats):
-    if not threats:
+def _windows(start, threats):
+    # After i steps even an unobstructed hull is at most i drive steps away.
+    # Round outward here; only hit_tick may decide a strict hit at the boundary.
+    for pts, own in threats:
+        first = None
+        for tick, (x, y, bounces) in enumerate(pts[1:STEPS + 1], 1):
+            radius = HIT_R + MOVE_DIST * tick / STEPS + 1e-9
+            if (not own or bounces) and math.hypot(x - start[0], y - start[1]) <= radius:
+                if first is None:
+                    first = tick
+            elif first is not None:
+                yield pts, own, first, tick - 1
+                first = None
+        if first is not None:
+            yield pts, own, first, min(STEPS, len(pts) - 1)
+
+
+def _danger(start, tanks, blocked, threats):
+    windows = list(_windows(start, threats))
+    if not windows:
         return frozenset(), frozenset()
-    blocked = obstacles(walls, TANK_R)
+    end = max(last for _, _, _, last in windows)
     own_danger, enemy_danger = set(), set()
     for angle in range(360):
-        path = drive_path(start, angle, blocked, tanks)
-        for pts, own in threats:
+        path = drive_path(start, angle, blocked, tanks, steps=end)
+        for pts, own, first, last in windows:
             danger = own_danger if own else enemy_danger
-            if angle not in danger and hit_tick(path, pts, own) <= STEPS:
+            if angle not in danger and hit_tick(path, pts, own, first=first, last=last) <= STEPS:
                 danger.add(angle)
     return frozenset(own_danger), frozenset(enemy_danger)
 
@@ -95,41 +114,87 @@ def _shot(start, aim, speed, wall, limit):
     return track(shell, wall, STEPS, limit)
 
 
-def return_moves(st, seat, aim):
+def return_moves(st, seat, aim, *, arena=None):
     """For a fixed shot the shell leaves before movement, so track it once."""
+    arena = arena or arena_obstacles(st)
     me = st["tanks"][seat]
     start = me["x"], me["y"]
     others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
-    pts = _shot(start, aim, shell_speed(st), obstacles(st["walls"], SHELL_R), st.get("max_bounces"))
-    moves, _ = _danger(start, others, st["walls"], [(pts, True)])
+    pts = _shot(start, aim, shell_speed(st), arena.shell_blocked, st.get("max_bounces"))
+    moves, _ = _danger(start, others, arena.tank_blocked, [(pts, True)])
     hold = hit_tick([start] * (STEPS + 1), pts, True) <= STEPS
     return moves, hold
 
 
-def return_arcs(st, seat, move):
+def _possible_banks(start, walls, speed):
+    # A shot travelling d before its first bounce has at most speed-d left.
+    # Allow a whole extra step for the rejected coordinate on the impact tick.
+    step = speed / STEPS
+    reach = min(speed, (speed + MOVE_DIST + HIT_R) / 2) + step + 1e-9
+    pad = SHELL_R + step + 1e-9
+    x, y = start
+    candidates = set()
+    for a, b, c, d in walls:
+        # The x collision is tested before y advances. Padding by a step
+        # includes the actual ray even for grazing hits on a wall tip.
+        left, right = min(a, c) - x - pad, max(a, c) - x + pad
+        top, bottom = min(b, d) - y - pad, max(b, d) - y + pad
+        if math.hypot(max(left, -right, 0), max(top, -bottom, 0)) > reach:
+            continue
+        if left <= 0 <= right and top <= 0 <= bottom:
+            return range(360)
+        centre = math.degrees(math.atan2(top + bottom, left + right))
+        angles = [
+            centre + math.remainder(math.degrees(math.atan2(v, u)) - centre, 360)
+            for u in (left, right) for v in (top, bottom)
+        ]
+        candidates.update(i % 360 for i in range(math.floor(min(angles)), math.ceil(max(angles)) + 1))
+    return sorted(candidates)
+
+
+def _first_return(start, pts, speed):
+    # A fresh shot cannot hurt its owner on the outbound leg. The gap to
+    # the entire reachable disc can shrink by at most one shell step per tick.
+    radius = MOVE_DIST + HIT_R + 1e-9
+    i = bisect_left(pts, 1, key=itemgetter(2))
+    while i < len(pts):
+        x, y, bounces = pts[i]
+        gap = math.hypot(x - start[0], y - start[1]) - radius
+        if bounces and gap <= 0:
+            return i
+        i += max(1, int(gap * STEPS / speed)) if speed else 1
+    return None
+
+
+def return_arcs(st, seat, move, *, arena=None):
     """Muzzle angles that intersect this one drive after bouncing off a wall.
 
     The observation is conditional on the drive and ignores interceptions by
     other cars. Do not score shots against opponents or pick a drive for them.
     """
+    arena = arena or arena_obstacles(st)
     me = st["tanks"][seat]
     start = me["x"], me["y"]
     others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
-    path = drive_path(start, move, obstacles(st["walls"], TANK_R), others)
-    wall = obstacles(st["walls"], SHELL_R)
+    path = drive_path(start, move, arena.tank_blocked, others)
+    wall = arena.shell_blocked
     speed = shell_speed(st)
     arcs = set()
-    for aim in range(360):
+    for aim in _possible_banks(start, st["walls"], speed):
         pts = _shot(start, aim, speed, wall, st.get("max_bounces"))
-        if hit_tick(path, pts, True) <= STEPS:
+        if not pts[-1][2]:
+            continue
+        first = _first_return(start, pts, speed)
+        if first is not None and hit_tick(path, pts, True, first=first) <= STEPS:
             arcs.add(aim)
     return _sectors(arcs)
 
 
-def rebound_risk(st, seat, move, aim):
+def rebound_risk(st, seat, move, aim, *, arena=None):
     """Two conditional slices of the same collision, never a list of orders."""
-    arcs = return_arcs(st, seat, move)
-    moves, hold = return_moves(st, seat, aim)
+    arena = arena or arena_obstacles(st)
+    arcs = return_arcs(st, seat, move, arena=arena)
+    moves, hold = return_moves(st, seat, aim, arena=arena)
     drives = [f"move={_sectors(moves)}°"] if moves else []
     if hold:
         drives.append("原地(move=-1)")
@@ -162,7 +227,7 @@ def _covers_drive(start, others, speed, pts):
     return None
 
 
-def forced_enemy_hit(st, seat, *, shell_id=None, after=None):
+def forced_enemy_hit(st, seat, *, shell_id=None, after=None, arena=None):
     """Check this frame or the end of one submitted drive if play continues.
 
     A stationary opponent may die in the preview but move in the actual
@@ -170,14 +235,15 @@ def forced_enemy_hit(st, seat, *, shell_id=None, after=None):
     """
     if after is not None and st["turn"] + 1 >= st["max_turns"]:
         return None
+    arena = arena or arena_obstacles(st)
     me = st["tanks"][seat]
     start = me["x"], me["y"]
     others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
     offset = 0
     if after is not None:
         offset = STEPS
-        start = drive_path(start, after["move"], obstacles(st["walls"], TANK_R), others)[-1]
-    wall = obstacles(st["walls"], SHELL_R)
+        start = drive_path(start, after["move"], arena.tank_blocked, others)[-1]
+    wall = arena.shell_blocked
     speed = shell_speed(st, ahead=int(after is not None))
     for b in st["shells"]:
         if b["owner"] == seat or (shell_id is not None and b["id"] != shell_id):
@@ -189,12 +255,13 @@ def forced_enemy_hit(st, seat, *, shell_id=None, after=None):
     return None
 
 
-def observe(st, seat):
+def observe(st, seat, *, arena=None):
     """Coarse reachable disc first, then test actual wall slides for this turn."""
+    arena = arena or arena_obstacles(st)
     me = st["tanks"][seat]
     start = me["x"], me["y"]
     others = [t for s, t in st["tanks"].items() if s != seat and t["alive"]]
-    blocked = obstacles(st["walls"], SHELL_R)
+    blocked = arena.shell_blocked
     now, later, threats = [], [], []
     distant_own = distant_enemy = 0
     horizon = min(2, st["max_turns"] - st["turn"]) * STEPS
@@ -249,15 +316,16 @@ def observe(st, seat):
         tuple(line for _, line in sorted(later)),
         distant_own,
         distant_enemy,
-        *_danger(start, others, st["walls"], threats),
+        *_danger(start, others, arena.tank_blocked, threats),
     )
 
 
-def clearance(st, seat):
+def clearance(st, seat, *, arena=None):
     """Unobstructed cardinal distances over one drive, before other tanks move."""
+    arena = arena or arena_obstacles(st)
     tank = st["tanks"][seat]
     start = tank["x"], tank["y"]
-    blocked = obstacles(st["walls"], TANK_R)
+    blocked = arena.tank_blocked
     limits = []
     for angle, name in ((0, "右"), (90, "下"), (180, "左"), (270, "上")):
         end = drive_path(start, angle, blocked, ())[-1]

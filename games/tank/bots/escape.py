@@ -20,6 +20,8 @@ from games.tank.physics import (
     reach,
 )
 
+MAX_RIVAL_WORLDS = 64
+
 # Try broad changes of heading first. Use exactly the same integer headings
 # as the controller so a predicted escape can be executed next turn.
 HEADINGS = (*range(0, 360, 45), *(round(i * 22.5) for i in range(1, 16, 2)))
@@ -159,6 +161,28 @@ def _preferred_worlds(groups, strong, masks, worlds):
     return worlds
 
 
+def _bounded_groups(groups, rivals, strong, point):
+    sizes = list(map(len, groups))
+    if math.prod(sizes) <= MAX_RIVAL_WORLDS:
+        return groups
+    # Trim the largest branches first so every opponent retains a no-shot
+    # world and comparable coverage, even with unequal numbers of legal shots.
+    while math.prod(sizes) > MAX_RIVAL_WORLDS:
+        largest = sizes.index(max(sizes))
+        sizes[largest] -= 1
+
+    def threat(identity):
+        rival, angle = identity
+        shot = rivals[rival][angle]
+        gap = math.dist(point, shot.path[STEPS][:2])
+        return angle not in strong[rival], gap, shot.tick, angle
+
+    return [
+        [None, *sorted(group[1:], key=threat)[:size - 1]] if len(group) > size else group
+        for group, size in zip(groups, sizes)
+    ]
+
+
 def evaluate(st, seat, options, tracks, blocked):
     remaining = st["max_turns"] - st["turn"]
     if remaining < 2:
@@ -212,6 +236,7 @@ def evaluate(st, seat, options, tracks, blocked):
             continue
 
         own = [None, *(key for key, _ in shots if key in paths)]
+        groups = _bounded_groups(groups, rivals, strong, point)
         size = math.prod(map(len, groups))
         worlds = (1 << (len(own) * size)) - 1
         masks = _scenario_masks([own, *groups])

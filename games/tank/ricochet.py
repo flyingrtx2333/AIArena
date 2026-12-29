@@ -12,14 +12,12 @@ from games.tank.physics import (
     MAX_BOUNCES,
     MAX_SHELL_SPEED,
     MOVE_DIST,
-    SHELL_R,
     SHELL_SPEED,
     STEPS,
-    TANK_R,
     advance,
+    arena_obstacles,
     contact_time,
     drive,
-    obstacles,
     shell_speed,
     vector,
 )
@@ -75,18 +73,19 @@ def suggest(st, seat):
     return choose_local_action(st, seat)[0]
 
 
-def action_warning(state, seat, action, *, check_stall=True):
+def action_warning(state, seat, action, *, check_stall=True, arena=None):
     """Review exactly one proposed order. No opponent orders or candidate search."""
     if not action["fire"] and not state["shells"] and action["move"] is None:
         return ""
     orders = {s: {"fire": False} for s in state["seats"]}
     orders[seat] = action
-    preview, events = step(state, orders)
+    arena = arena or arena_obstacles(state)
+    preview, events = _step(state, orders, arena)
     hit = next((e for e in events if e["seat"] == seat), None)
     prefix = f"{action['plan']}尚未执行。按其他车辆静止且不开火估算，"
     if hit:
         own = hit["owner"] == seat
-        if not own and radar.forced_enemy_hit(state, seat, shell_id=hit["shell_id"]):
+        if not own and radar.forced_enemy_hit(state, seat, shell_id=hit["shell_id"], arena=arena):
             return ""
         fresh = hit["shell_id"] > state["serial"]
         source = "本次新发射的炮弹" if fresh else f"{hit['owner']}此前发射的{hit['shell_id']}号炮弹"
@@ -94,7 +93,7 @@ def action_warning(state, seat, action, *, check_stall=True):
         where = f"在({bounce['x']:.2f},{bounce['y']:.2f})反弹后" if bounce else ""
         move = -1 if action["move"] is None else action["move"]
         if fresh:
-            reason = radar.rebound_risk(state, seat, action["move"], action["aim"])
+            reason = radar.rebound_risk(state, seat, action["move"], action["aim"], arena=arena)
         else:
             reason = f"旧弹已在飞行，保持move={move}仍在弹道上，改aim无效。"
         label = "自伤" if own else "敌弹"
@@ -102,7 +101,7 @@ def action_warning(state, seat, action, *, check_stall=True):
                 f"会在本回合第{hit['tick']}/{STEPS}步击中自己。{reason}")
     # Warn while the model can still change this drive. Only extrapolate
     # rounds already in flight, never the opponent's pending order.
-    trap = radar.forced_enemy_hit(state, seat, after=action)
+    trap = radar.forced_enemy_hit(state, seat, after=action, arena=arena)
     if trap:
         shell_id, tick = trap
         return (f"下回合敌弹预警，{action['plan']}尚未执行。若按此走位到达终点、对局继续且"
@@ -208,10 +207,13 @@ def parse_reply(text):
 
 
 def step(state, actions):
+    return _step(state, actions, arena_obstacles(state))
+
+
+def _step(state, actions, arena):
     st = deepcopy({k: v for k, v in state.items() if k not in ("motion", "impacts")})
-    tanks, walls = st["tanks"], st["walls"]
-    tank_blocked = obstacles(walls, TANK_R)
-    shell_blocked = obstacles(walls, SHELL_R)
+    tanks = st["tanks"]
+    tank_blocked, shell_blocked = arena.tank_blocked, arena.shell_blocked
     others = {s: [v for key, v in tanks.items() if key != s] for s in tanks}
     events, frames, moves = [], [], {}
     closest = {}
