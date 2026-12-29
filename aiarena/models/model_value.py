@@ -1,9 +1,9 @@
-"""Anonymous, per-route execution statistics for finished public games."""
+"""Anonymous, per-route execution statistics for finished games and rooms."""
 
 import threading
 import time
 
-from aiarena.matches.replay_cache import PUBLIC_MATCH
+from aiarena.matches.replay_cache import PUBLIC_MATCH, revision
 from aiarena.models import router_pricing
 from aiarena.registry import schema
 
@@ -11,6 +11,10 @@ WEEK = 7 * 86400
 
 
 def totals(game, db, now):
+    return _window(game, db, now)[0]
+
+
+def _window(game, db, now):
     """One ledger row is an attempt. A failed attempt and its retry both cost resources."""
     columns = schema(game)
     stamp, prompt, completion, cache = columns.stamp, columns.prompt, columns.completion, columns.cache
@@ -37,52 +41,90 @@ def totals(game, db, now):
         include = """NOT (seconds=0 AND response='' AND failed=''
                          AND input_tokens IS NULL AND output_tokens IS NULL)"""
 
-    # Only fixed schema expressions above are interpolated. No text, match IDs,
-    # room calls, provider receipts or per-player data leave SQLite.
+    source = f"""
+        SELECT ? AS game, model, match_id, {stamp} AS recorded, seconds,
+               {prompt} AS inp, {completion} AS outp, {cache} AS hits, {reasoning} AS reasoning,
+               coalesce(failed, '') = '' AND NOT coalesce(({reject}), 0) AS ok
+        FROM calls
+        WHERE match_id IN (SELECT id FROM matches WHERE {PUBLIC_MATCH})
+          AND {stamp} > ? AND ({include})
+    """
+    return _aggregate(db, source, (game, now - WEEK), now)
+
+
+def _aggregate(db, source, params, now):
+    # Only fixed schema expressions are interpolated. Private identifiers
+    # and individual receipts stay inside the database.
     rows = db.execute(f"""
-        WITH attempts AS (
-            SELECT model, match_id, {prompt} AS inp, {completion} AS outp,
-                   {cache} AS hits, {reasoning} AS reasoning,
-                   coalesce(failed, '') = '' AND NOT coalesce(({reject}), 0) AS ok,
-                   {prompt} >= 0 AND {completion} >= 0 AND {prompt} + {completion} > 0 AS metered
-            FROM calls
-            WHERE match_id IN (SELECT id FROM matches WHERE {PUBLIC_MATCH})
-              AND {stamp} > ? AND {stamp} <= ? AND ({include})
-              AND instr(model, '|') > 1 AND model NOT LIKE 'lan|%' AND model NOT LIKE 'lan-%'
+        WITH source AS ({source}), attempts AS (
+            SELECT *, CASE WHEN typeof(seconds) IN ('integer','real') AND seconds > 0
+                           THEN seconds END AS elapsed,
+                   inp >= 0 AND outp >= 0 AND inp + outp > 0 AS metered
+            FROM source
+            WHERE instr(model, '|') > 1 AND model NOT LIKE 'lan|%' AND model NOT LIKE 'lan-%'
               AND model NOT LIKE 'local|%'
         )
-        SELECT model, count(DISTINCT match_id), count(*), sum(ok),
+        SELECT game, model, count(DISTINCT match_id), count(*), sum(ok),
                count(*) FILTER (WHERE metered), count(*) FILTER (WHERE metered AND ok),
                sum(inp) FILTER (WHERE metered), sum(outp) FILTER (WHERE metered),
                sum(hits) FILTER (WHERE metered AND hits BETWEEN 0 AND inp),
-               sum(reasoning) FILTER (WHERE metered AND reasoning BETWEEN 0 AND outp)
-        FROM attempts GROUP BY model
-    """, (now - WEEK, now))
-    return [
-        dict(game=game, model=model, matches=matches, calls=calls, ok=ok,
-             metered=metered, meteredOk=metered_ok, input=inp or 0, output=out or 0,
-             cached=hits or 0, reasoning=reasoning or 0)
-        for model, matches, calls, ok, metered, metered_ok, inp, out, hits, reasoning in rows
-    ]
+               sum(reasoning) FILTER (WHERE metered AND reasoning BETWEEN 0 AND outp),
+               count(elapsed) FILTER (WHERE ok), sum(elapsed) FILTER (WHERE ok), min(recorded)
+        FROM attempts GROUP BY game, model, recorded > ?
+    """, (*params, now))
+    result = []
+    # Track the next window change in this same scan, including clock-skewed
+    # future calls. No individual call timestamps are sent to the client.
+    expires = now + WEEK
+    for game, model, matches, calls, ok, metered, metered_ok, inp, out, hits, reasoning, timed, seconds, first in rows:
+        if first > now:
+            expires = min(expires, first)
+            continue
+        expires = min(expires, first + WEEK)
+        result.append(dict(game=game, model=model, matches=matches, calls=calls, ok=ok,
+                           metered=metered, meteredOk=metered_ok, input=inp or 0, output=out or 0,
+                           cached=hits or 0, reasoning=reasoning or 0, timed=timed, seconds=seconds or 0))
+    return result, expires
 
 
 class ValueBoard:
-    """Lazy, single-flight refresh. Keep scans off the lobby and game writer connections."""
+    """Single-flight refresh with a rolling window per public archive."""
 
-    def __init__(self, archives):
+    def __init__(self, archives, rooms=None):
+        self.rooms = rooms
         self.archives = archives
         self.lock = threading.Lock()
         self.data = None
+        self.windows = {}
 
     def read(self):
         with self.lock:
             now = int(time.time())
-            if self.data and now - self.data["asOf"] < 60:
+            if self.data and 0 <= now - self.data["asOf"] < 60:
                 return self.data
             rows = []
             for game, archive in self.archives.items():
                 with archive.snapshot():
-                    rows.extend(totals(game, archive.db, now))
+                    version = revision(archive.db)
+                    cached = self.windows.get(game)
+                    if not cached or cached[0] != version or not cached[1] <= now < cached[2]:
+                        parts, expires = _window(game, archive.db, now)
+                        cached = self.windows[game] = (version, now, expires, parts)
+                    rows.extend(cached[3])
+            if self.rooms:
+                with self.rooms.lock:
+                    room_rows, _ = _aggregate(self.rooms.db,
+                        "SELECT * FROM room_attempts WHERE finished=1 AND recorded > ?", (now - WEEK,), now)
+                # One row per game and route before the frontend computes
+                # medians, thresholds, pricing and call-weighted averages.
+                combined = {(r["game"], r["model"]): r for r in rows}
+                for room in room_rows:
+                    key = (room["game"], room["model"])
+                    if key in combined:
+                        public = combined[key]
+                        room = {k: v if k in ("game", "model") else v + public[k] for k, v in room.items()}
+                    combined[key] = room
+                rows = list(combined.values())
             quotes = {r["model"]: router_pricing.quote(r["model"].split("|", 1)[1], now)
                       for r in rows if r["model"].startswith("openrouter|")}
             self.data = dict(asOf=now, rows=rows, quotes=quotes)

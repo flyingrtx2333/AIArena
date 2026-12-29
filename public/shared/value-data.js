@@ -63,6 +63,8 @@ export function valueRows(data, game = 'all', minimum = 98) {
     for (const key of ['matches', 'calls', 'ok', 'metered', 'meteredOk', 'input', 'output', 'amount']) {
       row[key] = parts.reduce((n, p) => n + p[key], 0)
     }
+    row.timed = parts.reduce((n, p) => n + (p.timed || 0), 0)
+    row.latency = row.timed ? parts.reduce((n, p) => n + (p.seconds || 0), 0) / row.timed : null
     if (parts.some(p => p.amount == null && p.metered)) row.amount = null
     metrics(row)
     const samples = parts.filter(p => p.relative)

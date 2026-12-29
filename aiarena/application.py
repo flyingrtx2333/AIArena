@@ -146,7 +146,7 @@ class Application:
         resources.callback(self.private_rooms.close)
         self.guest_summaries = GuestSummaries(self.public_archives)
         resources.callback(self.guest_summaries.worker.shutdown)
-        self.value_board = ValueBoard(self.public_archives)
+        self.value_board = ValueBoard(self.public_archives, self.private_rooms)
         self._leaders = None
         self._warmup = None
         self.spectator_feed = lru_cache(maxsize=24)(self._make_feed)
@@ -290,6 +290,7 @@ class Application:
             for game in arena_pages.PUBLIC_GAMES:
                 self.page_matches(game, limit=5)
                 self.public_archives[game].history(self.sources[game].status)
+            self.value_board.read()
             # Populate the shared public match listings after the lightweight
             # lobby. First visits to a game and the native history reuse them.
             for game, archive in self.public_archives.items():

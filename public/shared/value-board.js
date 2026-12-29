@@ -18,7 +18,7 @@ const reasons = {
 }
 const headings = {
   name: t('模型'), value: tr('性价比', 'Value'), rate: tr('执行成功率', 'Success'),
-  tokens: tr('Token / 成功', 'Tok / pass'), price: tr('估价 ¥ / 百次', 'Est. ¥ / 100'),
+  latency: tr('平均耗时', 'Avg time'), tokens: tr('Token / 成功', 'Tok / pass'), price: tr('估价 ¥ / 百次', 'Est. ¥ / 100'),
   calls: tr('成功 / 调用', 'Pass / calls'),
 }
 const providers = { openai: 'OpenAI', gemini: 'Google AI Studio', openrouter: 'OpenRouter', flyingrtx: 'FlyingRTX' }
@@ -30,8 +30,8 @@ function route(key) {
 }
 
 const rules = tr(
-  '近 7 天已完结的公开对局，按模型与渠道分开统计。每条调用记录算一次尝试。格式无效、截断、请求失败、降级均计失败，跳过旁听取消、棋桌表情和未请求模型的回合。成功表示通过游戏校验。',
-  'Completed public matches in the last 7 days, split by route. A pass is a logged attempt accepted by the game. Invalid, truncated, failed and fallback attempts count against it. Cancelled listeners, table reactions and non-model turns are excluded.',
+  '合并统计近 7 天公开对局和真人房间的调用，仅计已完结对局，按模型与渠道分组。每条调用记录算一次尝试。格式无效、截断、请求失败、降级均计失败，跳过旁听取消、棋桌表情和未请求模型的回合。成功以游戏校验为准，缺少校验结果的旧房间按请求是否报错统计。平均耗时仅统计有正耗时记录的成功调用。',
+  'Calls in the last 7 days from completed public and player-room matches, grouped by route. A pass requires game acceptance. Older rooms without validation records use request status. Invalid, truncated, failed and fallback attempts count against it. Cancelled listeners, table reactions and non-model turns are excluded. Average time uses successful calls with a positive duration.',
 ) + ' ' + tr(
   '每次成功分摊失败消耗。费用按站内参考价、平均输入长度与已报缓存估算。* 表示部分调用缺用量，均值只用已报记录。',
   'Reported failures contribute to tokens and estimated cost per pass. Estimates use listed rates, mean prompt length and reported cache reads. * Partial usage, averages use metered records only.',
@@ -54,6 +54,7 @@ function draw(row, max) {
     <td class="lv-value">${value ? `<div>${score}</div>` : score}</td>
     <td class="lv-rate"><strong>${(rate * 100).toFixed(2)}%</strong>
       <span><i style="width:${100 * rate}%"></i></span><small class="lv-mobile">${ok}/${calls}</small></td>
+    <td class="lv-latency" title="${tr('成功调用计时样本', 'Timed successes')} ${number(row.timed)} / ${number(ok)}">${row.latency == null ? '—' : row.latency < 1 ? Math.round(row.latency * 1000) + ' ms' : row.latency.toFixed(2) + ' s'}</td>
     <td class="lv-tokens">${tokens == null ? '—' : number(Math.round(tokens)) + partial}</td>
     <td class="lv-price">${price == null ? '—' : price === 0 ? tr('免费', 'Free') : price.toFixed(4) + partial}</td>
     <td class="lv-calls" title="${tr('已报用量', 'Metered')} ${number(row.metered)} / ${number(calls)}">${count}</td>
@@ -82,7 +83,7 @@ export function valueBoard(data, titles, normalize) {
       const rows = rowsFor(game)
       const list = rows.filter(row => row.search.includes(query))
       if (!list.length) {
-        const message = rows.length ? t('没有匹配的模型') : tr('近 7 天暂无公开模型调用', 'No public model calls in the last 7 days')
+        const message = rows.length ? t('没有匹配的模型') : tr('近 7 天暂无已完结对局的模型调用', 'No model calls from completed matches in the last 7 days')
         panel.innerHTML = `<p class="lb-empty" role="status">${message}</p>`
         return
       }
@@ -113,8 +114,10 @@ export function valueBoard(data, titles, normalize) {
       if (!event.target.matches('.lv-info select')) return
       minimum = Number(event.target.value)
       byGame.clear()
-      sort = 'value'
-      direction = -1
+      if (sort !== 'latency') {
+        sort = 'value'
+        direction = -1
+      }
       render()
       event.currentTarget.querySelector('select').focus({ preventScroll: true })
     },
@@ -129,7 +132,7 @@ export function valueBoard(data, titles, normalize) {
       const button = event.target.closest('[data-order]')
       if (!button) return
       const key = button.dataset.order
-      direction = key === sort ? -direction : ['name', 'price', 'tokens'].includes(key) ? 1 : -1
+      direction = key === sort ? -direction : ['name', 'price', 'tokens', 'latency'].includes(key) ? 1 : -1
       sort = key
       const panel = event.currentTarget
       render()

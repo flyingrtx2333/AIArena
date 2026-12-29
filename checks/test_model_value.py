@@ -41,7 +41,7 @@ class ValueTests(unittest.TestCase):
         self.record(error="PRIVATE timeout", inp=None, out=None)
         self.assertEqual(totals("mafia", self.db, self.now), [
             dict(game="mafia", model="openai|test", calls=3, ok=1, matches=1,
-                 metered=2, meteredOk=1, input=40, output=10, cached=16, reasoning=4)
+                 metered=2, meteredOk=1, input=40, output=10, cached=16, reasoning=4, timed=1, seconds=1)
         ])
 
     def test_skip_only_cancelled_listener_or_cosmetic_reaction(self):
@@ -74,8 +74,92 @@ class ValueTests(unittest.TestCase):
             self.assertIs(data, board.read())
             self.assertEqual(len(board.read()["rows"]), 2)
 
+    def test_timing_excludes_failures_and_invalid_samples(self):
+        self.record(seconds=2.25)
+        self.record(seconds=0.5, error="timeout")
+        for seconds in (None, 0, -2, "missing"):
+            self.record(seconds=seconds)
+        row, = totals("tank", self.db, self.now)
+        self.assertEqual((row["calls"], row["timed"], row["seconds"]), (6, 1, 2.25))
+
+    def test_window_reuse_expires_on_entry_and_exit_without_writes(self):
+        self.record(age=WEEK-180, seconds=2)
+        self.record(age=-120, seconds=3)
+        board = ValueBoard({"tank": SimpleNamespace(db=self.db, snapshot=nullcontext)})
+        with patch("aiarena.models.model_value.time.time", side_effect=[self.now + n for n in (0, 60, 120, 180)]):
+            row, = board.read()["rows"]
+            self.assertEqual(row["seconds"], 2)
+            self.assertIs(board.read()["rows"][0], row)
+            self.assertEqual(board.read()["rows"][0]["seconds"], 5)
+            self.assertEqual(board.read()["rows"][0]["seconds"], 3)
+
     def test_legacy_orbit_archive(self):
         self.record()
         self.db.execute("ALTER TABLE calls DROP COLUMN reasoning_tokens")
         row, = totals("starorbit", self.db, self.now)
         self.assertEqual((row["ok"], row["output"], row["reasoning"]), (1, 5, 0))
+
+    def test_room_calls_merge_once_after_finish_and_survive_reuse(self):
+        from aiarena.rooms import service
+
+        api = service.Rooms(":memory:")
+        self.addCleanup(api.close)
+        self.record()
+        board = ValueBoard({"tycoon": SimpleNamespace(db=self.db, snapshot=nullcontext)}, api)
+        room = api._create({"game": "tycoon", "size": 2, "name": "PRIVATE"}, "owner", None)
+        model = "openai|test"
+        row = dict(seconds=3, input_tokens=10, output_tokens=6, failed="", response="PRIVATE",
+                   attempts=[dict(seconds=7, failed="PRIVATE", usage={"input": 7, "output": 3})])
+
+        with patch("time.time", return_value=self.now) as clock, patch.dict(service.MODELS, {model: "Test"}), \
+                patch.object(service.GAMES["tycoon"], "bot", return_value=({}, row)):
+            room.update(phase="playing", matchTag="PRIVATE-1")
+            api._bot(room, ("B", "act", {}), {"B": model})
+            self.assertEqual(board.read()["rows"][0]["calls"], 1)
+            room.update(phase="finished")
+            api._save(room)
+            api._save(room)
+            service._lobby(room)
+            room.update(phase="playing", matchTag="PRIVATE-2")
+            api._bot(room, ("B", "act", {}), {"B": model})
+            clock.return_value += 60
+            merged, = board.read()["rows"]
+            self.assertEqual((merged["matches"], merged["calls"], merged["ok"]), (2, 3, 2))
+            self.assertEqual((merged["input"], merged["output"], merged["seconds"]), (37, 14, 4))
+            self.assertNotIn("PRIVATE", json.dumps(merged))
+            room.update(phase="finished")
+            api._save(room)
+            clock.return_value += 60
+            again, = board.read()["rows"]
+            self.assertEqual((again["matches"], again["calls"], again["ok"]), (3, 5, 3))
+            clock.return_value += WEEK
+            self.assertEqual(board.read()["rows"], [])
+
+    def test_legacy_receipts_backfill_once_without_chat_or_private_data(self):
+        from aiarena.rooms import service, value
+
+        api = service.Rooms(":memory:")
+        self.addCleanup(api.close)
+        db = api.db
+        db.execute("DROP TABLE room_attempts")
+        db.execute("INSERT INTO junqi_replays(capture,audience,header) VALUES(?,?,?)",
+                   ("PRIVATE", json.dumps({"matchTag": "PRIVATE"}), "{}"))
+        for phase, platform in (("行军", None), ("布阵", "openai"), ("互动", "openai"), ("回复", "openai")):
+            meta = dict(phase=phase, seat="C", platform=platform, model="test", input=20, output=10, seconds=4)
+            db.execute("INSERT INTO junqi_usage(tag,started,meta,detail) VALUES(?,?,?,?)",
+                       ("PRIVATE", self.now, json.dumps(meta), b"PRIVATE"))
+        db.execute("""INSERT INTO mafia_replays(capture,audience,header,journal,trace_key)
+                      VALUES ('PRIVATE','{}','{}',?,'PRIVATE')""", (b"PRIVATE",))
+        for key, accepted in (("PRIVATE", False), ("PRIVATE", True), ("unfinished", True)):
+            meta = dict(phase="night", provider="openai", model="test", accepted=accepted,
+                        seconds=5, usage=dict(input=10, output=2))
+            db.execute("INSERT INTO mafia_traces(game_key,started,meta,detail) VALUES(?,?,?,?)",
+                       (key, self.now, json.dumps(meta), b"PRIVATE"))
+        with patch("time.time", return_value=self.now):
+            value.initialize(db, service.ARCHIVES)
+            value.initialize(db, service.ARCHIVES)
+            rows = ValueBoard({}, api).read()["rows"]
+        self.assertNotIn("PRIVATE", json.dumps(rows))
+        self.assertEqual([(r["game"], r["model"], r["matches"], r["calls"], r["ok"], r["seconds"])
+                          for r in rows], [("junqi", "openai|test", 1, 2, 2, 8),
+                                           ("mafia", "openai|test", 1, 2, 1, 5)])

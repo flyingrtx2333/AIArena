@@ -116,7 +116,7 @@ async function checkLeaderboard(browser, origin) {
     await page.route('**/api/hub/model-value', route => {
       if (++valueRequests === 1) return route.fulfill({ status: 503 })
       const rows = ['openai|gpt-6-luna', 'openai|gpt-6.1-terra'].map((model, i) => ({
-        game: 'junqi', model, matches: 3, calls: 100, ok: 97 + i, metered: 100, meteredOk: 97 + i,
+        game: 'junqi', model, matches: 3, calls: 100, timed: 90, seconds: 45 + 90 * i, ok: 97 + i, metered: 100, meteredOk: 97 + i,
         input: 30000, output: 10000, cached: 0, reasoning: 0,
       }))
       return route.fulfill({ json: { asOf: 1798392000, rows } })
@@ -128,6 +128,10 @@ async function checkLeaderboard(browser, origin) {
     await page.selectOption('.lv-info select', '95')
     assert.equal(await page.locator('.lv-ranked bdi').first().textContent(), 'gpt-6-luna')
     assert.ok(await page.locator('#lb-panel').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await page.click('[data-order="latency"]')
+    assert.deepEqual(await page.locator('td.lv-latency').allTextContents(), ['500 ms', '1.50 s'])
+    await page.click('[data-order="latency"]')
+    assert.deepEqual(await page.locator('td.lv-latency').allTextContents(), ['1.50 s', '500 ms'])
     await page.fill('#lb-search', 'terra')
     assert.equal(await page.locator('.lv-row').count(), 1)
     await page.fill('#lb-search', '')

@@ -278,3 +278,16 @@ test('value uses same-game baselines, independent of match wins and prompt scale
   assert.equal(failed.price, null)
   assert.equal(failed.tokens, null)
 })
+
+test('average time weights games by timed attempts and leaves missing durations unranked', () => {
+  const { valueRows } = require('../public/shared/value-data.js')
+  const sample = { model: terra, matches: 1, calls: 10, ok: 9, metered: 0, meteredOk: 0, input: 0, output: 0 }
+  const data = { rows: [
+    { ...sample, game: 'tank', timed: 2, seconds: 10 },
+    { ...sample, game: 'junqi', timed: 8, seconds: 16 },
+    { ...sample, game: 'mafia' },
+  ] }
+  assert.equal(valueRows(data)[0].latency, 2.6)
+  assert.equal(valueRows(data, 'tank')[0].latency, 5)
+  assert.equal(valueRows(data, 'mafia')[0].latency, null)
+})

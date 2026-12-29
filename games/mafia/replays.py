@@ -11,6 +11,20 @@ from games.mafia import room as council
 REPLAY_TABLE = "mafia_replays"
 
 
+def legacy_attempts(db, cutoff):
+    return db.execute("""
+        SELECT game_key, json_extract(meta,'$.provider') || '|' || json_extract(meta,'$.model'),
+               started, json_extract(meta,'$.seconds'),
+               json_extract(meta,'$.error') IS NULL AND coalesce(json_extract(meta,'$.accepted'),1),
+               json_extract(meta,'$.usage.input'), json_extract(meta,'$.usage.output'),
+               json_extract(meta,'$.usage.cached'), json_extract(meta,'$.usage.reasoning'),
+               EXISTS (SELECT 1 FROM mafia_replays WHERE trace_key=game_key)
+        FROM mafia_traces WHERE started > ? AND json_valid(meta)
+            AND json_extract(meta,'$.phase') != 'debrief'
+            AND json_extract(meta,'$.provider') IS NOT NULL AND json_extract(meta,'$.model') IS NOT NULL
+    """, (cutoff,))
+
+
 def initialize(db):
     debrief.initialize(db)
     traces.initialize(db)

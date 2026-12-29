@@ -101,6 +101,20 @@ function rowHtml(r) {
   </tr>`
 }
 
+// The modal is remounted on every open. Share only the public response,
+// never the current search, sort state or a failed request.
+let recentValue
+function valueSnapshot(loadValue) {
+  if (!recentValue || performance.now() >= recentValue.until) {
+    const request = loadValue().catch(error => {
+      if (recentValue?.request === request) recentValue = null
+      throw error
+    })
+    recentValue = { request, until: performance.now() + 30000 }
+  }
+  return recentValue.request
+}
+
 export function mountLeaderboard(body, search, rows, initial, loadValue, catalog) {
   titles = new Map([['all', t('总榜')], ...catalog.map(({ id, title }) => [id, t(title)])])
   gameIds = catalog.map(({ id }) => id)
@@ -133,7 +147,7 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
     error = false
     render()
     try {
-      const [{ valueBoard }, data] = await Promise.all([import('./value-board.js'), loadValue()])
+      const [{ valueBoard }, data] = await Promise.all([import('./value-board.js'), valueSnapshot(loadValue)])
       values = valueBoard(data, titles, normalize)
     } catch {
       error = true

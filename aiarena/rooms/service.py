@@ -17,7 +17,7 @@ from aiarena.models import model_names, prompt_guard
 from aiarena.models.catalog import MODELS as MODELS
 from aiarena.paths import database_path
 from aiarena.registry import REGISTRY
-from aiarena.rooms import social as room_social
+from aiarena.rooms import social as room_social, value as room_value
 from aiarena.rooms.directory import RoomDirectory, accounts as _accounts, close_version as _close_version
 from aiarena.rooms.state import (
     GAMES,
@@ -314,6 +314,7 @@ class Rooms:
             import_finished(self.db)
             self.expire(time.time())
             prune(self.db)
+            room_value.initialize(self.db, ARCHIVES)
             existing = self._all()
             # Legacy rooms did not record creation or completion. Only archived
             # results have a reliable end time; updated also changes on votes.
@@ -444,6 +445,7 @@ class Rooms:
             if room["phase"] == "finished":
                 wallet.settle(self.db, room, int(now))
                 room.setdefault("finished_at", int(now))
+                room_value.finish(self.db, room, now)
             _record(self.db, room, now)
             self.db.execute(
                 "INSERT INTO rooms VALUES (?,?,?) ON CONFLICT(id) DO UPDATE "
@@ -509,6 +511,8 @@ class Rooms:
                 answer, row = GAMES[room["game"]].bot(room["state"], task, models, **options)
             if row and record:
                 record(model, row)
+        if row and task[1] != "debrief":
+            room_value.record(self, room, model, row)
         if row and model != "local" and self.meter:
             for entry in (*row.get("attempts", ()), row):
                 try:

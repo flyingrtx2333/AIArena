@@ -5,6 +5,7 @@ import zlib
 from copy import deepcopy
 
 from aiarena.cast import expressions
+from aiarena.rooms.state import _hash
 from games.junqi import marks, room_usage, table
 from games.junqi.engine import public_state, replay_hq
 
@@ -15,6 +16,31 @@ USAGE_ACTION = "junqi_usage"
 
 def read_usage(db, audience, seq, owner, *, replay):
     return room_usage.read(db, audience.get("matchTag"), seq, owner, replay=replay)
+
+
+def legacy_attempts(db, cutoff):
+    rows = db.execute("""
+        WITH sends AS (
+            SELECT tag, started, json_extract(meta,'$.platform') AS provider,
+                   json_extract(meta,'$.model') AS model, json_extract(meta,'$.seat') AS seat,
+                   json_extract(meta,'$.seconds'), json_extract(meta,'$.error') IS NULL,
+                   json_extract(meta,'$.input'), json_extract(meta,'$.output'),
+                   json_extract(meta,'$.cached'), json_extract(meta,'$.reasoning')
+            FROM junqi_usage WHERE started > ? AND json_valid(meta)
+                AND json_extract(meta,'$.phase') IN ('布阵','行军')
+        )
+        SELECT s.*, EXISTS (SELECT 1 FROM junqi_replays
+            WHERE json_extract(audience,'$.matchTag')=s.tag),
+            coalesce(s.provider, (SELECT min(provider) FROM sends
+                WHERE tag=s.tag AND seat=s.seat AND model=s.model
+                HAVING count(DISTINCT provider)=1))
+        FROM sends s
+    """, (cutoff,))
+    # A few early receipts omitted the provider. Only restore it when
+    # this exact seat and model had a single route in the same game.
+    for tag, started, _, model, _, seconds, ok, inp, out, hits, reason, finished, provider in rows:
+        if provider and model:
+            yield _hash(tag), provider + "|" + model, started, seconds, ok, inp, out, hits, reason, finished
 
 
 def initialize(db):
