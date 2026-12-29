@@ -1,4 +1,4 @@
-"""Seat-local records: full conversations today, claims and results on earlier days."""
+"""Seat-local records: recent conversations, past claims and results."""
 
 import unittest
 from copy import deepcopy
@@ -74,6 +74,32 @@ class TableContext(unittest.TestCase):
         self.assertEqual(st, before)
         st.update(day=3)
         self.assertNotIn("听警长的", request(st, "B"))
+
+    def test_small_table_keeps_yesterdays_challenge_without_other_players_secrets(self):
+        line = "没人跟他对跳的话，我这票先挂小舟。"
+        for size in (6, 8, 12):
+            st = table(size)
+            me = seats(st, "villager")[0]
+            other = seats(st, "wolf")[0]
+            e._append_log(st, "speech", line, seat=other)
+            e._append_log(st, "whisper", "暗中商量", seat=other, secret=True)
+            st.update(day=2)
+            text = request(st, me)
+            self.assertEqual(st["_cast"]["names"][other] + "：" + line in text, size == 6)
+            self.assertNotIn("暗中商量", text)
+            st.update(day=3)
+            self.assertNotIn(line, request(st, me))
+
+    def test_speakers_left_and_no_reveal_are_distinct_from_election(self):
+        st = table(6)
+        st.update(phase="day_speech", remaining_speakers=["B", "C"])
+        names = st["_cast"]["names"]
+        text = request(st, "B", "day_speech")
+        self.assertIn("投票前还能发言的只有：" + names["C"] + "。", text)
+        self.assertIn("放逐后不会翻牌", request(st, "B"))
+        st = table(12)
+        st.update(election=["C", "D"])
+        self.assertNotIn("放逐后不会翻牌", request(st, "B"))
 
     def test_public_history_keeps_both_ballots_and_sheriff_weight(self):
         st = table(12)
