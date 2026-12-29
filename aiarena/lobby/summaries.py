@@ -9,7 +9,7 @@ from copy import copy
 from pathlib import Path
 
 from aiarena.lobby import pages
-from aiarena.matches import history_store
+from aiarena.matches import history, history_store
 from aiarena.matches.match_listing import MatchListing
 from aiarena.media import gallery
 from aiarena.registry import schema
@@ -40,6 +40,7 @@ class PublicArchive:
         self.game = game
         self.stats = gallery.LobbyStats()
         self.entries = {}
+        self._history_index = None
 
     @contextmanager
     def snapshot(self):
@@ -105,9 +106,24 @@ class PublicArchive:
     def summary(self):
         return self._read("summary", self._summary)
 
+    def _headers(self):
+        return self._read("history", lambda: history_store.headers(self.game, self.db))[0]
+
     def history(self, flags):
-        rows, _ = self._read("history", lambda: history_store.headers(self.game, self.db))
-        return history_store.current(rows, flags)
+        return history_store.current(self._headers(), flags)
+
+    def history_index(self, flags):
+        headers = self._headers()
+        # A commit replaces the headers. Pause/resume can also change visibility
+        # without touching SQLite. Publish the key and its view together.
+        flags = flags.copy()
+        active = bool(flags["running"] or flags["busy"])
+        cached = self._history_index
+        if cached is not None and cached[0] is headers and cached[1] == active:
+            return cached[2]
+        index = history.Index(history_store.current(headers, flags))
+        self._history_index = headers, active, index
+        return index
 
     def matches(self, *, mid=None, limit=12):
         if mid is not None:

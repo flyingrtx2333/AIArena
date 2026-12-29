@@ -69,16 +69,31 @@ def prepare_page(template, data, sheets):
             links.append(f'<link rel="modulepreload" href="{item}">')
     if seen.intersection(data["renderers"]):
         links.append(assets.actor_hints())
-    # Keep unused leaderboard dependencies inert until the first interaction.
-    # A cold tap can then fetch the board and its icons in the same round trip.
-    board = entries.get("/shared/leaderboard.js")
-    if board and 'id="btn-leaderboard"' in template:
-        missing = "".join(
-            f'<link rel="modulepreload" href="{url}">'
-            for url in data["imports"][board] if url not in seen
-        )
-        if missing:
-            links.append(f'<template id="leaderboard-imports">{missing}</template>')
+    early = ""
+    if "/shared/history.js" in scripts or "/shared/rooms.js" in scripts:
+        # Queue list modules before the dialog stylesheet. Leave the image
+        # hints and inert templates after the shared script.
+        early = "".join(links)
+        links.clear()
+    # Only warm immutable code on intent. Keep each destination's private
+    # document and APIs out of the current page, even on authenticated visits.
+    if 'id="btn-leaderboard"' in template:
+        for name in ("rooms", "history", "leaderboard"):
+            entry = entries.get(f"/shared/{name}.js")
+            if not entry or entry in seen:
+                continue
+            # The leaderboard import itself starts on hover. History also has
+            # an independent navigation module loaded in parallel with the list.
+            urls = list(data["imports"][entry])
+            if name != "leaderboard":
+                urls.insert(0, entry)
+            if name == "history" and "/shared/navigation.js" in entries:
+                urls.append(entries["/shared/navigation.js"])
+            missing = "".join(
+                f'<link rel="modulepreload" href="{url}">' for url in urls if url not in seen
+            )
+            if missing:
+                links.append(f'<template id="{name}-imports">{missing}</template>')
     template = SCRIPT.sub(lambda m: m[0].replace(m[1], entries[m[1]]), template)
     groups = style_groups(template)
     if groups[0] == NAV_DIALOGS:
@@ -90,7 +105,7 @@ def prepare_page(template, data, sheets):
                  f'<style>{critical}</style>')
     else:
         style = "".join(f'<link rel="stylesheet" href="{sheets[group]}">' for group in groups)
-    first = iter([style])
+    first = iter([early + style])
     template = STYLE.sub(lambda _: next(first, ""), template)
     return template, "".join(links)
 

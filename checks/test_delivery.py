@@ -240,12 +240,47 @@ class Packed(unittest.TestCase):
                 self.assertIn('media="print" id="arena-dialogs"', markup)
                 self.assertIn(".ar-skeleton", markup)
                 self.assertIn("@keyframes ar-spin", markup)
+                # Intent templates can share dependencies, but are inert on initial load.
+                markup = re.sub(r"<template .*?</template>", "", markup)
                 urls = re.findall(r'(/_assets/[^"]+\.js)"', markup)
                 scripts = [self.bundle.lookup(url) for url in urls]
                 self.assertFalse(any(b"providers-modal" in body for body in scripts))
                 self.assertNotIn("/shared/providers-modal.js", assets.preload_modules(pages.shell(route)))
                 # The locale module is already shared by the page entry.
                 self.assertEqual(len(urls), len(set(urls)) + 1)  # page script and its preload
+
+    def test_guest_cards_only_on_direct_hall_visits(self):
+        games = {"mafia": dict(title="狼人杀", sizes=[8, 6, 12])}
+
+        def render(lang="zh-CN", query="", **options):
+            return pages.render(lang, "/rooms", query, lambda *a: [], delivery=self.bundle,
+                                guest={"games": games}, **options).decode()
+
+        html = render()
+        self.assertIn('data-game="mafia" aria-haspopup="dialog" disabled', html)
+        self.assertIn('<strong>狼人杀</strong><small>6 / 8 / 12 人</small>', html)
+        self.assertIn('class="room-loading" hidden', html)
+        self.assertNotIn("/api/rooms/index", html)
+        self.assertIn('<strong>Werewolf</strong><small>6 / 8 / 12 players</small>', render("en"))
+        self.assertNotIn("srcset=", render(save_data=True))
+        for query in ("id=abc", "game=mafia"):
+            self.assertNotIn('data-game="mafia"', render(query=query))
+        private = pages.render("zh-CN", "/rooms", "", lambda *a: [], delivery=self.bundle).decode()
+        self.assertIn("/api/rooms/index", private)
+        self.assertNotIn('data-game="mafia"', private)
+
+    def test_navigation_templates_only_warm_missing_public_assets(self):
+        for name, target in (("history", "rooms"), ("rooms", "history")):
+            html = pages.render("zh-CN", "/" + name, "", lambda *a, **kw: [],
+                                delivery=self.bundle).decode()
+            self.assertNotIn(f'id="{name}-imports"', html)
+            urls = re.search(f'<template id="{target}-imports">(.*?)</template>', html)[1]
+            self.assertNotIn("/api/", urls)
+            active = re.sub(r"<template .*?</template>", "", html)
+            self.assertIn('rel="modulepreload"', urls)
+            for url in re.findall(r'href="([^"]+)"', urls):
+                self.assertTrue(self.bundle.lookup(url))
+                self.assertNotIn(url, active)
 
     def test_room_covers_only_for_hall(self):
         def render(query="", **options):
@@ -267,10 +302,8 @@ class Packed(unittest.TestCase):
         shared = None
         for route in ("/", "/rooms", "/history", "/watch"):
             html, hints = self.bundle.prepare(route)
-            urls = set(re.findall(r'(?:src|href)="(/_assets/[^"]+\.js)"', html))
-            # Inert leaderboard hints are fetched only on interaction.
-            hints = re.sub(r"<template .*?</template>", "", hints)
-            urls.update(re.findall(r'href="(/_assets/[^"]+\.js)"', hints))
+            markup = re.sub(r"<template .*?</template>", "", html + hints)
+            urls = set(re.findall(r'(?:src|href)="(/_assets/[^"]+\.js)"', markup))
             self.assertLessEqual(len(urls), 5, route)
             shared = urls if shared is None else shared & urls
         self.assertTrue(any(b"arena.language" in self.bundle.lookup(url) for url in shared))

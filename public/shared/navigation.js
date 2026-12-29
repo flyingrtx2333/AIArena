@@ -65,12 +65,16 @@ const lbBody = byId('lb-body')
 leaderboard.querySelector('h3').prepend(byId('btn-leaderboard').querySelector('svg').cloneNode(true))
 let leaderboardLoad
 let opening = 0
-function leaderboardModule() {
-  const hints = byId('leaderboard-imports')
+function activateHints(id) {
+  const hints = byId(id)
   if (hints) {
     document.head.append(hints.content)
     hints.remove()
   }
+}
+
+function leaderboardModule() {
+  activateHints('leaderboard-imports')
   return import('./leaderboard.js')
 }
 
@@ -132,6 +136,22 @@ export function mountNavigation(data, updateMotion = () => {}) {
   ranking.onclick = () => openLeaderboard()
   // Warm code and brand icons on intent. Fetch the standings only on click.
   if (!navigator.connection?.saveData) {
+    for (const [name, selector] of [['rooms', '#btn-rooms'], ['history', '.history-link']]) {
+      const link = document.querySelector(selector)
+      if (!link || link.hasAttribute('aria-current')) continue
+      const prime = () => activateHints(name + '-imports')
+      link.addEventListener('pointerenter', prime, { once: true })
+      link.addEventListener('focus', prime, { once: true })
+    }
+    const rooms = byId('btn-rooms')
+    if (rooms && byId('rooms-covers') && !/2g/.test(navigator.connection?.effectiveType)) {
+      // Passing over the link should not download the entire gallery.
+      let timer
+      rooms.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'mouse') timer = setTimeout(() => activateHints('rooms-covers'), 140)
+      })
+      rooms.addEventListener('pointerleave', () => clearTimeout(timer))
+    }
     const warm = () => leaderboardModule().catch(() => {})
     ranking.addEventListener('pointerenter', warm, { once: true })
     ranking.addEventListener('focus', warm, { once: true })

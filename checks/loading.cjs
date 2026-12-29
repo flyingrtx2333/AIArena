@@ -10,7 +10,7 @@ function hold() {
 async function checkPublicPages(browser, origin) {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' })
   page.setDefaultTimeout(6000)
-  const script = hold(), document = hold(), search = hold(), cover = hold(), scene = hold()
+  const script = hold(), document = hold(), search = hold(), cover = hold(), scene = hold(), hall = hold()
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   try {
@@ -80,8 +80,20 @@ async function checkPublicPages(browser, origin) {
     await page.mouse.move(0, 0) // Keep the pointer off the next page's animated covers.
     await page.route('**/shared/**/room-mafia.webp', async r => { await cover.wait; await r.continue() })
     await page.route('**/shared/**/room-junqi.webp', r => r.fulfill({ status: 404 }))
-    await page.goto(origin + '/rooms#lobby', { waitUntil: 'domcontentloaded' })
-    const img = page.locator('#room-games [data-game=mafia] img')
+    await page.route(/\/(?:shared\/rooms|_assets\/app-[A-Z0-9]+)\.js$/, async r => {
+      await hall.wait
+      await r.continue()
+    })
+    await page.goto(origin + '/rooms#lobby', { waitUntil: 'commit' })
+    const card = page.locator('#room-games [data-game=mafia]')
+    await card.waitFor()
+    assert.ok(await card.isDisabled())
+    assert.ok(await page.isHidden('.room-loading'))
+    const img = card.locator('img')
+    const original = await img.elementHandle()
+    hall.release()
+    await page.waitForSelector('#hall-create:not([aria-busy])')
+    assert.ok(await original.evaluate(el => el.isConnected))
     await page.waitForSelector('#room-games .cover-pending')
     await page.waitForSelector('#room-games .cover-missing')
     await page.waitForFunction(() => document.querySelector('#room-games .cover-missing')?.naturalWidth > 0)
@@ -106,7 +118,7 @@ async function checkPublicPages(browser, origin) {
     await page.waitForSelector('#visual:not([aria-busy])')
     assert.deepEqual(errors, [])
   } finally {
-    for (const gate of [script, document, search, cover, scene]) gate.release()
+    for (const gate of [script, document, search, cover, scene, hall]) gate.release()
     await page.close()
   }
 }

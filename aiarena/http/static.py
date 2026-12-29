@@ -57,13 +57,15 @@ def sitemap(request):
 
 def history(request, role, page, url):
     anonymous = request.anonymous(role)
+    actor = None if anonymous else rooms_api.room_actor(request, role)
 
     def history_matches(game, *, limit=None):
         flags = request.app.sources[game].status
-        rows = request.app.public_archives[game].history(flags)
+        public = request.app.public_archives[game].history_index(flags)
         if anonymous or not REGISTRY[game].room_history:
-            return rows
-        return rows + history_store.private_matches(game, rooms_api.room_records(request, game, role))
+            return public
+        records = request.app.private_rooms.room_history(game, request, actor)
+        return public.with_private(history_store.private_matches(game, records)) if records else public
 
     if request.headers.get("X-Arena-Fragment") == "results":
         content = arena_pages.history_content(page[0], url.query, history_matches, fragment=True)
@@ -80,6 +82,7 @@ def history(request, role, page, url):
             history_matches,
             delivery=request.server.bundles,
             guest=lobby.guest_navigation(request, role, page[1]),
+            save_data=request.headers.get("Save-Data") == "on",
             public_history=anonymous,
         ),
         mime="text/html; charset=utf-8",

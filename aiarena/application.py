@@ -289,7 +289,7 @@ class Application:
             self.lobby_summary()
             for game in arena_pages.PUBLIC_GAMES:
                 self.page_matches(game, limit=5)
-                self.public_archives[game].history(self.sources[game].status)
+                self.public_archives[game].history_index(self.sources[game].status)
             self.value_board.read()
             # Populate the shared public match listings after the lightweight
             # lobby. First visits to a game and the native history reuse them.

@@ -1,6 +1,7 @@
 """History page lifecycle, redaction and compatibility with older archives."""
 
 import sqlite3
+import threading
 import unittest
 from datetime import datetime
 from unittest.mock import patch
@@ -8,6 +9,7 @@ from urllib.parse import urlencode
 
 from aiarena.matches import history, history_store
 from aiarena.lobby import pages
+from aiarena.lobby.summaries import PublicArchive
 
 
 class History(unittest.TestCase):
@@ -48,6 +50,42 @@ class History(unittest.TestCase):
         self.assertFalse(finished["estimated"])
         self.db.execute("DELETE FROM matches WHERE id=1")
         self.assertFalse(self.db.execute("SELECT * FROM match_finishes").fetchall())
+
+    def test_public_index_tracks_status_commits_and_private_scope(self):
+        archive = PublicArchive("mafia", self.db, threading.RLock())
+        archive.CHECK_INTERVAL = 0
+        flags = dict(running=False, busy=False)
+        paused = archive.history_index(flags)
+        self.assertIs(archive.history_index(flags), paused)
+        self.assertEqual(paused.groups[0][0]["status"], "paused")
+        flags["busy"] = True
+        live = archive.history_index(flags)
+        self.assertEqual(live.groups[0][0]["status"], "live")
+        self.assertEqual(paused.groups[0][0]["status"], "paused")
+        private = dict(id=-1, created=150, game="mafia", turns=3, players=["真人", "private-only"])
+        combined = live.with_private([private])
+        for index, visible in ((combined, True), (archive.history_index(flags), False)):
+            html = pages.history_content("zh-CN", "game=mafia", lambda *a, **kw: index)
+            self.assertEqual("private-only" in html, visible)
+            self.assertEqual("?match=-1" in html, visible)
+        with self.db:
+            self.db.execute("UPDATE matches SET result='won' WHERE id=1")
+        self.assertTrue(archive.history_index(flags).groups[0][0]["finished"])
+        with self.db:
+            self.db.execute("DELETE FROM matches")
+        self.assertFalse(archive.history_index(flags).models)
+
+    def test_page_merges_tied_games_without_resorting_all_headers(self):
+        groups = {game: history.Index([dict(game=game, id=i, created=100, players=["local"],
+                                           turns=1) for i in range(1, 13)])
+                  for game in ("mafia", "junqi")}
+        with patch.object(history, "search", side_effect=AssertionError("unfiltered scan")):
+            html = pages.history_content("zh-CN", "page=2", lambda g, **kw: groups.get(g, []))
+        self.assertIn("24 场", html)
+        self.assertEqual(html.count('class="record"'), 9)
+        self.assertIn("/games/junqi?match=5", html)
+        self.assertNotIn("/games/mafia?match=5", html)
+        self.assertLess(html.index("/games/mafia?match=4"), html.index("/games/junqi?match=4"))
 
     def test_legacy_clocks_and_json_null(self):
         self.db.executescript("""

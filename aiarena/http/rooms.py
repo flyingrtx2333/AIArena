@@ -3,9 +3,15 @@
 import time
 
 
+def room_actor(request, role):
+    if role == "owner":
+        return "owner"
+    member = request.server.players.profile(request.server.access, request)
+    return member["id"] if member else None
+
+
 def room_records(request, game, role, mid=None, turn=None, *, review=False):
-    member = None if role == "owner" else request.server.players.profile(request.server.access, request)
-    actor = "owner" if role == "owner" else member["id"] if member else None
+    actor = room_actor(request, role)
     return request.app.private_rooms.room_history(game, request, actor, mid, turn, review=review)
 
 

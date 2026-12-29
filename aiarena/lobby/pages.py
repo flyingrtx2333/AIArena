@@ -413,6 +413,39 @@ def _film_text(value, english):
     return EN.get(value, value) if english else value
 
 
+ROOM_COVER_SIZES = ("(max-width: 620px) min(36vw, 158px), "
+                    "(max-width: 900px) and (max-height: 800px) 18vw, "
+                    "(max-width: 700px) 48vw, (max-width: 1080px) 32vw, 212px")
+
+
+def _room_cover(game, *, preload=False, save_data=False):
+    src = f"/shared/compact/room-{game}.webp"
+    srcset = f"{src} 480w, /shared/room-{game}.webp 840w"
+    if preload:
+        return (f'<link id="cover-{game}" rel="preload" as="image" href="{src}" '
+                f'imagesrcset="{srcset}" imagesizes="{ROOM_COVER_SIZES}" fetchpriority="low">')
+    responsive = "" if save_data else f' srcset="{srcset}" sizes="{ROOM_COVER_SIZES}"'
+    return f'<img src="{src}"{responsive} alt="" width="840" height="496" fetchpriority="low">'
+
+
+def _guest_cards(games, english, save_data):
+    """Public choices only. The login action stays disabled until navigation is ready."""
+    cards = []
+    action = EN["登录后创建"] if english else "登录后创建"
+    for game, info in games.items():
+        title = escape(EN.get(info["title"], info["title"]) if english else info["title"])
+        count = " / ".join(map(str, sorted(info["sizes"]))) + (" players" if english else " 人")
+        cards.append(
+            f'<button type="button" data-game="{game}" aria-haspopup="dialog" disabled>'
+            f'{_room_cover(game, save_data=save_data)}'
+            f'<span class="room-caption"><strong>{title}</strong><small>{count}</small>'
+            f'<span class="room-action">{action} '
+            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>'
+            '</span></span></button>'
+        )
+    return "".join(cards)
+
+
 def _episodes(films, lang):
     """Render the same first page as the interactive gallery, before scripts load."""
     links = []
@@ -598,18 +631,19 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
             # Larger casts start via warmPortraits as soon as the status arrives.
             if len(players) <= 2 and params.get("portraits", [""])[0] != "3d":
                 hints += assets.portrait_hints(players)
-    if route == "/rooms" and not save_data and not {"id", "game"}.intersection(params):
-        # Start covers in parallel with JS and the private index. An invitation
-        # or a direct create normally redirects without showing these cards.
-        sizes = ("(max-width: 620px) min(36vw, 158px), "
-                 "(max-width: 900px) and (max-height: 800px) 18vw, "
-                 "(max-width: 700px) 48vw, (max-width: 1080px) 32vw, 212px")
-        hints += "".join(
-            f'<link id="cover-{game}" rel="preload" as="image" href="/shared/compact/room-{game}.webp" '
-            f'imagesrcset="/shared/compact/room-{game}.webp 480w, /shared/room-{game}.webp 840w" '
-            f'imagesizes="{sizes}" fetchpriority="low">'
+    hall = route == "/rooms" and not {"id", "game"}.intersection(params)
+    if not save_data and (hall or route in ("/", "/history")):
+        # Invitations and direct creates normally skip the hall. On other
+        # pages only a sustained hover on the hall link activates the hints.
+        covers = "".join(
+            _room_cover(game, preload=True)
             for game in ROOM_GAMES
         )
+        hints += covers if hall else f'<template id="rooms-covers">{covers}</template>'
+    if hall and guest and guest.get("games"):
+        cards = _guest_cards(guest["games"], english, save_data)
+        template = template.replace('class="room-loading"', 'class="room-loading" hidden')
+        template = template.replace("<!--room-cards-->", cards)
     template = template.replace("<!--hints-->", hints)
     template = template.replace(
         "<!--locale-->", _switch(lang, _page_path(route, match, page))
@@ -618,7 +652,7 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
         nav = (f'<script type="application/json" id="guest-navigation">{_json(guest)}</script>'
                if guest is not None else '<link rel="preload" as="fetch" crossorigin href="/api/hub/navigation">')
         if route == "/rooms" and "id" not in params and not (guest and "games" in guest):
-            nav += '<link id="room-index" rel="preload" as="fetch" crossorigin href="/api/rooms/index">'
+            nav = '<link id="room-index" rel="preload" as="fetch" crossorigin href="/api/rooms/index">' + nav
         template = template.replace("<!--navigation-data-->", nav)
     if shell_route == "/watch":
         return _watch(template, film, films, lang, discussion).encode("utf-8")

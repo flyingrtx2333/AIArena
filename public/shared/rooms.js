@@ -260,8 +260,7 @@ async function refreshRooms() {
   }
 }
 
-function render(index) {
-  renderRooms(index.rooms)
+function renderGames(index) {
   $('room-games').innerHTML = Object.entries(index.games).map(([game, info]) => {
     const sizes = [...info.sizes].sort((a, b) => a - b).join(' / ') + (english ? ' players' : ' 人')
     const label = index.owner ? '新建房间' : '登录后创建'
@@ -274,6 +273,11 @@ function render(index) {
       <small>${sizes}</small><span class="room-action">${t(label)} ${arrow}</span></span>`
     return `<button type="button" data-game="${game}" ${index.owner ? '' : 'aria-haspopup="dialog" disabled'}>${body}</button>`
   }).join('')
+}
+
+function render(index) {
+  renderRooms(index.rooms)
+  if (!$('room-games').childElementCount) renderGames(index)
   const recent = Object.entries(index.previous || {}).filter(([key]) => index.games[key])
   if (recent.length) {
     const bar = document.createElement('div')

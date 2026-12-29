@@ -1,5 +1,6 @@
 """Public replay search. Inputs are the same redacted match headers as the lobby."""
 
+import heapq
 import json
 import re
 import time
@@ -8,6 +9,8 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 from html import escape
+from itertools import chain, islice
+from operator import itemgetter
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -63,6 +66,33 @@ def _dates(params):
     return values, start, end
 
 
+_order = itemgetter("created", "id", "game")
+
+
+class Index:
+    """Sorted replay headers and model choices for one game."""
+
+    def __init__(self, rows):
+        self.groups = (sorted(rows, key=_order, reverse=True),)
+        self.models = {p for row in self.groups[0] for p in row["players"] if p and p != "真人"}
+
+    def with_private(self, rows):
+        # Only the request owns this combined view. Never append to a cached group.
+        if not rows:
+            return self
+        view = Index(rows)
+        view.groups += self.groups
+        view.models.update(self.models)
+        return view
+
+
+def _page(groups, start):
+    if len(groups) == 1:
+        return groups[0][start:start + PAGE_SIZE]
+    merged = heapq.merge(*groups, key=_order, reverse=True)
+    return islice(merged, start, start + PAGE_SIZE)
+
+
 def search(rows, query, games, *, status="", model="", start=None, end=None):
     parts = re.split(r"[\s,，、+/]+", unicodedata.normalize("NFKC", query).casefold())
     numbers = {p[1:] for p in parts if re.fullmatch(r"#\d+", p)}
@@ -92,9 +122,7 @@ def search(rows, query, games, *, status="", model="", start=None, end=None):
             if not all(word == number or word in haystack for word in words):
                 continue
         results.append(row)
-    return sorted(
-        results, key=lambda r: (r["created"], r["id"], r["game"]), reverse=True
-    )
+    return sorted(results, key=_order, reverse=True)
 
 
 @lru_cache(maxsize=512)
@@ -279,11 +307,18 @@ def render_page(params, catalog, translations, prefix, fetch, *, fragment=False)
         if key in terms:
             terms[key] += " " + aliases
     # Use only headers visible to this viewer, once per game, before paging or narrowing by model.
-    rows = [row for g in ([game] if game else available) for row in fetch(g, limit=None)]
-    models = {p for row in rows for p in row["players"] if p and p != "真人"}
+    groups = []
+    models = set()
+    for g in ([game] if game else available):
+        rows = fetch(g, limit=None)
+        index = rows if isinstance(rows, Index) else Index(rows)
+        groups.extend(group for group in index.groups if group)
+        models.update(index.models)
     toolbar = _toolbar(path, filters, sorted(models, key=str.casefold), english)
-    results = search(rows, query, terms, status=status, model=model, start=after, end=before)
-    total = len(results)
+    if query or model or status or after is not None or before is not None:
+        groups = [search(chain.from_iterable(groups), query, terms, status=status,
+                         model=model, start=after, end=before)]
+    total = sum(map(len, groups))
     pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
     requested = params.get("page", ["1"])[0]
     page = (
@@ -306,7 +341,7 @@ def render_page(params, catalog, translations, prefix, fetch, *, fragment=False)
 
     listing = "".join(
         _row(row, names[row["game"]], prefix, english)
-        for row in results[start : start + PAGE_SIZE]
+        for row in _page(groups, start)
     )
     if not total:
         filtered = any(filters.values())
