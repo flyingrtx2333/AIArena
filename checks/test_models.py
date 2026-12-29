@@ -24,6 +24,7 @@ class Providers(unittest.TestCase):
             {"id": "c:same", "capabilities": ["chat", "vision"]},
             {"id": "d:same", "capabilities": {"chat": True, "vision": False}},
             {"id": "unknown", "capabilities": ["chat", "image"]},
+            {"id": "voxcpm2", "capabilities": ["audio.speech"]},
             {"id": "bad id", "input_modalities": ["text"]},
             {"id": "secret-token", "input_modalities": ["image"]},
         ]}

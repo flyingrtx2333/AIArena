@@ -718,6 +718,7 @@ def catalog(p, key, *, inputs=None):
             for m in data.get("data", [])
             if isinstance(m, dict)
             and isinstance(m.get("id"), str)
+            and m.get("capabilities") != ["audio.speech"]
             and VALID.fullmatch(m["id"])
             and (not token or token not in m["id"])
         }
