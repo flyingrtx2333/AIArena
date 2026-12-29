@@ -13,6 +13,17 @@ final class CreditTests: XCTestCase {
     XCTAssertEqual(ArenaCredits.ruleValue("1000000", field: "giftLimit"), 1000000)
   }
 
+  func testMeteredRatesAndFractionalWallet() {
+    XCTAssertEqual(ArenaCredits.ruleValue("2.35", field: "basicRate"), 235)
+    XCTAssertEqual(ArenaCredits.ruleValue("100", field: "proRate"), 10000)
+    XCTAssertNil(ArenaCredits.ruleValue("100.01", field: "proRate"))
+    XCTAssertNil(ArenaCredits.ruleValue("0", field: "basicRate"))
+    XCTAssertEqual(ArenaCredits.number(0.00001), "<0.01")
+    XCTAssertTrue(ArenaCredits.offerLabel(Field(["rate": 200])).contains("2×"))
+    let room = Field(["credit": ["metered": true, "points": 1]])
+    XCTAssertFalse(ArenaCredits.start("Start", room).contains(ArenaCredits.amount(1)))
+  }
+
   func testBudgetUsesWholeFen() {
     XCTAssertEqual(ArenaCredits.budgetFen("0"), 0)
     XCTAssertEqual(ArenaCredits.budgetFen("50"), 5000)

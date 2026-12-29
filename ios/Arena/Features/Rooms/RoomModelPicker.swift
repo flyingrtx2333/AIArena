@@ -104,7 +104,7 @@ struct RoomModelPickerSheet: View {
                       }
                       VStack(alignment: .leading, spacing: 3) {
                         if offer.exists {
-                          Text((offer["pro"].flag ? (locked ? "🔒 Pro · " : "Pro · ") : "") + ArenaCredits.amount(offer["points"].int))
+                          Text((offer["pro"].flag ? (locked ? "🔒 Pro · " : "Pro · ") : "") + ArenaCredits.offerLabel(offer))
                             .font(.caption).foregroundStyle(Color.sand)
                         }
                         Text(label)

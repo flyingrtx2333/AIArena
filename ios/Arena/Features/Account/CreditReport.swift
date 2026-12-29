@@ -111,32 +111,16 @@ struct CreditReport: View {
   private var rates: some View {
     let unit = stats["packFen"].double / 100 / max(1, stats["packPoints"].double)
     return VStack(alignment: .leading, spacing: 12) {
-      Text(tr("每席参考价", "Per AI seat")).font(.headline)
+      Text(tr("按用量计费", "Usage pricing")).font(.headline)
       Text(yuan(stats["packFen"].double / 100, 2) + " / " + ArenaCredits.amount(stats["packPoints"].int)
         + "  ·  " + yuan(unit, 6) + tr("/分", "/credit")).foregroundStyle(Color.ice)
-      Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-        GridRow {
-          Text(tr("游戏", "Game"))
-          Text(tr("基础", "Basic"))
-          Text("Pro")
-        }.foregroundStyle(Color.dim)
-        ForEach(["mafia","junqi"], id: \.self) { key in
-          let n = stats["seats"][key].int
-          GridRow {
-            Text(title(Field(["game": key])))
-            rate(n, unit)
-            rate(n * stats["proFactor"].int, unit)
-          }
-        }
+      if stats["rules"]["basicRate"].exists {
+        LabeledContent(tr("基础模型成本倍率", "Basic cost multiplier"), value: ArenaCredits.rate(stats["rules"]["basicRate"]))
+        LabeledContent(tr("Pro 模型成本倍率", "Pro cost multiplier"), value: ArenaCredits.rate(stats["rules"]["proRate"]))
+        Text(tr("满 1 分可开局，余额耗尽自动暂停", "Start with 1 credit. Play pauses at zero."))
+          .font(.caption).foregroundStyle(Color.dim)
       }
     }
-  }
-
-  private func rate(_ points: Int, _ unit: Double) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(ArenaCredits.amount(points))
-      Text("≈ " + yuan(Double(points) * unit, 2)).foregroundStyle(Color.dim).font(.caption)
-    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   @ViewBuilder private var ledger: some View {
@@ -205,8 +189,8 @@ struct CreditReport: View {
         LabeledContent(tr("实收减模型费", "Cash less model cost"),
                        value: (stats["incomplete"].int > 0 ? "≤ " : "") + (gap < 0 ? "−" : "") + yuan(abs(gap)))
       }
-      Text(tr("结算 \(stats["charged"].int) · 冻结 \(stats["frozen"].int) · 退回 \(stats["refunds"].int)",
-              "Spent \(stats["charged"].int) · Held \(stats["frozen"].int) · Refunded \(stats["refunds"].int)"))
+      Text(tr("结算 \(ArenaCredits.number(stats["charged"].double)) · 进行中 \(ArenaCredits.number(stats["frozen"].double)) · 退回 \(ArenaCredits.number(stats["refunds"].double))",
+              "Spent \(ArenaCredits.number(stats["charged"].double)) · Active \(ArenaCredits.number(stats["frozen"].double)) · Refunded \(ArenaCredits.number(stats["refunds"].double))"))
       LabeledContent(tr("局均 / 最高 · 已计价 \(priced) 局", "Avg / max · \(priced) priced"),
                      value: priced > 0 ? yuan(stats["average"].double) + " / " + yuan(stats["peak"].double) : "—")
       LabeledContent(tr("已计价局每 100 积分模型费", "Cost per 100 credits in priced games"),
@@ -245,11 +229,11 @@ struct CreditReport: View {
 
   private func match(_ row: Field) -> some View {
     let state = row["status"].text
-    let status = state == "settle" ? tr("已结算", "Settled") : state == "hold" ? tr("冻结", "Held") : tr("已退回", "Refunded")
+    let status = state == "settle" ? tr("已结算", "Settled") : state == "hold" ? tr("进行中", "Active") : tr("已退回", "Refunded")
     return DisclosureGroup {
       VStack(alignment: .leading, spacing: 8) {
-        Text(tr("赠分 \(row["gift"].int) · 试用 \(row["trial"].int) · 退回 \(row["returned"].int)",
-                "Free \(row["gift"].int) · Trial \(row["trial"].int) · Refunded \(row["returned"].int)") +
+        Text(tr("赠分 \(ArenaCredits.number(row["gift"].double)) · 试用 \(ArenaCredits.number(row["trial"].double)) · 退回 \(ArenaCredits.number(row["returned"].double))",
+                "Free \(ArenaCredits.number(row["gift"].double)) · Trial \(ArenaCredits.number(row["trial"].double)) · Refunded \(ArenaCredits.number(row["returned"].double))") +
              tr(" · 实收 ", " · Received ") + yuan(row["cash"].double, 2))
         breakdown(row)
         if row["breakEven"].exists {
@@ -262,7 +246,7 @@ struct CreditReport: View {
         Text(title(row) + " #\(row["number"].int) · " + status + " · " + row["name"].text).bold()
         Text(row["code"].text + "  " + Date(timeIntervalSince1970: row["stamp"].double).formatted(date: .numeric, time: .shortened))
           .font(.caption).foregroundStyle(Color.dim)
-        Text(ArenaCredits.amount(row["points"].int) + " ≈ " + yuan(row["face"].double, 2) + tr(" · 成本 ", " · Cost ") + total(row))
+        Text(ArenaCredits.amount(row["points"].double) + " ≈ " + yuan(row["face"].double, 2) + tr(" · 成本 ", " · Cost ") + total(row))
         if row["over"].flag { Text(tr("模型费超过标价", "Above face value")).foregroundStyle(.orange) }
         if !row["known"].flag { Text(tr("成本不完整", "Incomplete")).foregroundStyle(.orange) }
       }.foregroundStyle(.white)
@@ -283,7 +267,7 @@ struct CreditReport: View {
           let test = row["scenarios"][i]
           VStack(alignment: .leading, spacing: 4) {
             Text(test["model"].text)
-            Text(ArenaCredits.amount(test["points"].int) + " ≈ " + yuan(test["face"].double, 2) +
+            Text(ArenaCredits.amount(test["points"].double) + " ≈ " + yuan(test["face"].double, 2) +
                  tr(" · 模型费 ", " · Cost ") + yuan(test["cost"].double))
               .foregroundStyle(test["face"].double < test["cost"].double ? Color.orange : Color.dim)
           }.font(.caption).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
@@ -389,9 +373,9 @@ private struct BudgetPanel: View {
         value: tr("\(daily["players"].int) 人 · \(daily["games"].int) 局 · 当前 \(daily["active"].int) 局未结算",
                   "\(daily["players"].int) hosts · \(daily["games"].int) games · \(daily["active"].int) open"))
       LabeledContent(tr("今日领取", "Claimed today"),
-        value: tr("\(daily["claims"].int) 人 · \(daily["issued"].int) 赠分 · Pro 发放 \(daily["trials"].int) 次",
-                  "\(daily["claims"].int) users · \(daily["issued"].int) credits · \(daily["trials"].int) trials"))
-      LabeledContent(tr("今日赠分用量", "Free credits used"), value: "\(daily["gift"].int) / \(giftLimit)")
+        value: tr("\(daily["claims"].int) 人 · \(ArenaCredits.number(daily["issued"].double)) 赠分 · Pro 发放 \(daily["trials"].int) 次",
+                  "\(daily["claims"].int) users · \(ArenaCredits.number(daily["issued"].double)) credits · \(daily["trials"].int) trials"))
+      LabeledContent(tr("今日赠分用量", "Free credits used"), value: "\(ArenaCredits.number(daily["gift"].double)) / \(giftLimit)")
     }.disabled(saving)
   }
 
@@ -447,8 +431,9 @@ private struct BudgetPanel: View {
 
 extension ArenaCredits {
   static func ruleValue(_ input: String, field: String) -> Int? {
-    if field == "packFen" {
+    if field == "packFen" || field.hasSuffix("Rate") {
       guard let fen = budgetFen(input), fen > 0 else { return nil }
+      if field.hasSuffix("Rate") && fen > 10000 { return nil }
       return fen
     }
     let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -467,7 +452,9 @@ private struct CreditRuleEditor: View {
   @State private var draft: [String:String] = [:]
   @State private var saving = false
   @State private var error = ""
-  private let keys = ["welcome", "weekly", "giftLimit", "packFen"]
+  private var keys: [String] {
+    ["welcome", "weekly", "giftLimit", "packFen"] + (rules["basicRate"].exists ? ["basicRate", "proRate"] : [])
+  }
 
   private var values: [String:Int] {
     var result: [String:Int] = [:]
@@ -478,7 +465,7 @@ private struct CreditRuleEditor: View {
   private func field(_ key: String, _ label: String) -> some View {
     LabeledContent(label) {
       TextField(label, text: Binding(get: { draft[key] ?? "" }, set: { draft[key] = $0 }))
-        .keyboardType(key == "packFen" ? .decimalPad : .numberPad)
+        .keyboardType((key == "packFen" || key.hasSuffix("Rate")) ? .decimalPad : .numberPad)
         .multilineTextAlignment(.trailing).monospacedDigit()
         .foregroundStyle(values[key] == nil ? Color.orange : Color.primary)
         .accessibilityIdentifier("credit-" + key)
@@ -512,12 +499,16 @@ private struct CreditRuleEditor: View {
           Text(tr("填 0 暂停对应规则。保存后保留已有余额。", "Zero disables the rule. Existing balances stay intact."))
         }
         Section {
-          field("packFen", tr("\(pack) 分参考价（元）", "CNY per \(pack) credits"))
+          if rules["basicRate"].exists {
+            field("basicRate", tr("基础成本倍率 ×", "Basic rate ×"))
+            field("proRate", tr("Pro 成本倍率 ×", "Pro rate ×"))
+          }
+          field("packFen", tr("\(pack) 分折算价（元）", "CNY per \(pack) credits"))
         } footer: {
-          Text(tr("用于新对局折价和历史试算，已开局价格不变。", "For new games and simulations. Existing prices stay intact."))
+          Text(tr("倍率 0.01 至 100。按模型费用乘倍率扣分，已开局价格不变。", "Rates 0.01–100 multiply model cost. Existing games keep their rates."))
         }
         if values.count != keys.count {
-          Text(tr("赠分须为非负整数，参考价须大于零，最多两位小数。", "Enter whole credits and a positive price with up to two decimals."))
+          Text(tr("赠分须为非负整数，倍率 0.01 至 100，折算价大于零，最多两位小数。", "Whole credits, rates from 0.01 to 100 and a positive price. Use up to two decimals."))
             .foregroundStyle(.orange)
         }
         if !error.isEmpty { Text(error).foregroundStyle(.orange) }
@@ -536,7 +527,7 @@ private struct CreditRuleEditor: View {
       }
       .onAppear {
         for key in keys where draft[key] == nil {
-          draft[key] = key == "packFen" ? String(format: "%.2f", rules[key].double/100) : String(rules[key].int)
+          draft[key] = (key == "packFen" || key.hasSuffix("Rate")) ? String(format: "%.2f", rules[key].double/100) : String(rules[key].int)
         }
       }
     }.interactiveDismissDisabled(saving)

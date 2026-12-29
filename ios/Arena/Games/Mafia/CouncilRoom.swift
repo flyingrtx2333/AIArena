@@ -703,7 +703,7 @@ struct CouncilRoom: View {
               return p["ready"].flag ? tr("已准备", "Ready") : tr("未准备", "Not ready")
             }
             let offer = room["offers"][room["models"][key].text]
-            if offer.exists { return (offer["pro"].flag ? "Pro · " : "") + ArenaCredits.amount(offer["points"].int) }
+            if offer.exists { return (offer["pro"].flag ? "Pro · " : "") + ArenaCredits.offerLabel(offer) }
             return p["detail"].text.isEmpty ? (invalid ? tr("请先选择模型", "Select a model") : "AI") : p["detail"].text
           }()
 

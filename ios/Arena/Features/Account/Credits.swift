@@ -5,12 +5,32 @@ enum ArenaCredits {
     tr("\(value) 积分", "\(value) credits")
   }
 
+  static func number(_ n: Double) -> String {
+    if n != 0 && abs(n) < 0.01 { return n < 0 ? "−<0.01" : "<0.01" }
+    return n.formatted(.number.grouping(.never).precision(.fractionLength(0...2)))
+  }
+
+  static func amount(_ value: Double) -> String {
+    number(value) + tr(" 积分", " credits")
+  }
+
+  static func rate(_ field: Field) -> String { number(field.double / 100) + "×" }
+
+  static func offerLabel(_ offer: Field) -> String {
+    offer["rate"].exists ? rate(offer["rate"]) : amount(offer["points"].int)
+  }
+
   static func start(_ title: String, _ room: Field) -> String {
     let points = room["credit"]["points"].int
+    if room["credit"]["metered"].flag && points > 0 { return title + tr(" · 按量计费", " · Pay per use") }
     return points > 0 ? title + " · " + amount(points) : title
   }
 
   static func ending(_ room: Field, fallback: String) -> String {
+    if room["phase"].text == "playing", room["usageCredit"].exists {
+      let spent = amount(room["usageCredit"]["spent"].double)
+      return tr("本局已消耗 \(spent)，结束后不退回。确定结束？", "\(spent) used. End without refund?")
+    }
     guard room["phase"].text == "playing", room["heldPoints"].int > 0 else { return fallback }
     let key = room["refundable"].flag && room["refundPoints"].exists ? "refundPoints" : "heldPoints"
     let amount = amount(room[key].int)
@@ -24,6 +44,7 @@ enum ArenaCredits {
     switch row["kind"].text {
     case "welcome": title = tr("新人领取", "Welcome")
     case "weekly": title = tr("每周补充", "Weekly refill")
+    case "usage": title = tr("模型用量", "Model usage")
     case "hold": title = tr("开局冻结", "Reserved")
     case "settle": title = tr("已结算", "Settled")
     case "refund": title = tr("故障退回", "Refund")
@@ -39,6 +60,30 @@ enum ArenaCredits {
   }
 }
 
+struct LiveRoomCredits: View {
+  let meter: Field
+  let claim: () -> Void
+
+  var body: some View {
+    if meter.exists {
+      HStack(spacing: 12) {
+        Label(tr("余额 ", "Balance ") + ArenaCredits.number(meter["balance"].double),
+              systemImage: "circle.hexagongrid.fill")
+          .foregroundStyle(meter["low"].flag ? Color.orange : Color.sand)
+        Text(tr("本局 ", "Used ") + ArenaCredits.amount(meter["spent"].double))
+        Spacer(minLength: 0)
+        if meter["reward"].double > 0 {
+          Button(tr("领取", "Claim"), action: claim).foregroundStyle(Color.mint)
+        } else if meter["low"].flag {
+          Text(tr("余额不足 5 分", "Low balance")).foregroundStyle(Color.orange)
+        }
+      }.font(.caption.weight(.medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+        .padding(.horizontal, 14).frame(minHeight: 30).background(.ultraThinMaterial)
+        .accessibilityIdentifier("live-credits")
+    }
+  }
+}
+
 struct RoomCreditLine: View {
   let credit: Field
   let claim: () -> Void
@@ -46,12 +91,14 @@ struct RoomCreditLine: View {
     if credit.exists {
       VStack(alignment: .leading, spacing: 4) {
         HStack {
-          Label((credit["pro"].flag ? "Pro · " : "") + tr("余额 ", "Balance ") + String(credit["balance"].int),
+          Label((credit["pro"].flag ? "Pro · " : "") + tr("余额 ", "Balance ") + ArenaCredits.number(credit["balance"].double),
                 systemImage: "circle.hexagongrid.fill")
           Spacer()
-          if credit["reward"].int > 0 {
-            Button(tr("领取", "Claim") + " +\(credit["reward"].int)", action: claim)
+          if credit["reward"].double > 0 {
+            Button(tr("领取", "Claim") + " +\(ArenaCredits.number(credit["reward"].double))", action: claim)
               .buttonStyle(.bordered).tint(Color.sand).accessibilityIdentifier("room-claim")
+          } else if credit["metered"].flag, credit["points"].int > 0 {
+            Text(tr("满 1 分可开局", "1 credit minimum"))
           } else if credit["error"].text.isEmpty, credit["points"].int > 0 {
             Text(tr("开局后 ", "After start ") + String(credit["balance"].int - credit["points"].int))
           }
@@ -93,7 +140,7 @@ struct CreditWallet: View {
         Label(tr("我的积分", "Credits"), systemImage: "circle.hexagongrid.fill")
         if wallet["pro"].flag { Text("Pro").foregroundStyle(Color.sand) }
         Spacer()
-        if wallet.exists { Text(String(wallet["balance"].int)).font(.title2.bold()).foregroundStyle(Color.sand) }
+        if wallet.exists { Text(ArenaCredits.number(wallet["balance"].double)).font(.title2.bold()).foregroundStyle(Color.sand) }
         if busy { ProgressView() }
         else {
           Button { Task { await load() } } label: { Image(systemName: "arrow.clockwise") }
@@ -102,17 +149,17 @@ struct CreditWallet: View {
       }
       if !error.isEmpty { Text(error).foregroundStyle(.orange) }
       if wallet.exists {
-        let gift = wallet["gift"].int, trial = wallet["trial"].int, frozen = wallet["frozen"].int
-        Text(tr("赠分 \(gift)   ·   Pro \(trial)   ·   冻结 \(frozen)", "Free \(gift)   ·   Pro \(trial)   ·   Held \(frozen)"))
+        let gift = ArenaCredits.number(wallet["gift"].double), trial = ArenaCredits.number(wallet["trial"].double)
+        Text(tr("赠分 \(gift)   ·   Pro \(trial)", "Free \(gift)   ·   Pro \(trial)"))
           .font(.subheadline).foregroundStyle(Color.dim)
         if wallet["pro"].flag {
           Text(tr("试用至 ", "Trial ends ") + Date(timeIntervalSince1970: wallet["until"].double).formatted(date: .numeric, time: .shortened))
             .font(.caption)
         }
-        if wallet["reward"].int > 0 {
+        if wallet["reward"].double > 0 {
           let label = wallet["welcome"].flag ? tr("领取新人积分", "Claim welcome credits") : tr("领取每周补充", "Claim weekly refill")
           Button { Task { await load("claim") } } label: {
-            Text(label + " +\(wallet["reward"].int)").frame(maxWidth: .infinity, minHeight: 34)
+            Text(label + " +\(ArenaCredits.number(wallet["reward"].double))").frame(maxWidth: .infinity, minHeight: 34)
           }.buttonStyle(.borderedProminent).accessibilityIdentifier("wallet-claim")
         }
         let weekly = wallet["weekly"].exists ? wallet["weekly"].int : 150
@@ -122,7 +169,7 @@ struct CreditWallet: View {
           .font(.caption).foregroundStyle(Color.dim)
         DisclosureGroup(tr("积分明细", "Activity"), isExpanded: $expanded) {
           ForEach(entries, id: \.sequence) { row in
-            let delta = row["amount"].int
+            let delta = row["amount"].double
             HStack {
               VStack(alignment: .leading) {
                 Text(ArenaCredits.entry(row))
@@ -130,7 +177,7 @@ struct CreditWallet: View {
                   .font(.caption).foregroundStyle(Color.dim)
               }
               Spacer()
-              Text(delta == 0 ? "—" : String(format: "%+d", delta))
+              Text(delta == 0 ? "—" : (delta > 0 ? "+" : "") + ArenaCredits.number(delta))
                 .foregroundStyle(delta > 0 ? Color.mint : Color.white)
             }.font(.subheadline).padding(.vertical, 5)
           }
@@ -197,7 +244,7 @@ struct CreditAdmin: View {
             VStack(alignment: .leading) {
               Text(user["name"].text)
               Text(user["email"].text).lineLimit(1).font(.caption).foregroundStyle(Color.dim)
-              Text(ArenaCredits.amount(user["credit"]["balance"].int)).font(.caption)
+              Text(ArenaCredits.amount(user["credit"]["balance"].double)).font(.caption)
             }
             Spacer()
             Button(pro ? tr("取消试用", "Revoke") : tr("赠送 Pro", "Grant Pro")) {

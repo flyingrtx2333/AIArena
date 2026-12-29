@@ -99,7 +99,10 @@ struct RoomPanel: View {
         _ = try await account.post("member/credits", ["operation": "claim"])
         body["action"] = "read"
       }
-      if action == "start", room["credit"].exists { body["points"] = room["credit"]["points"].int }
+      if action == "start", room["credit"].exists {
+        body["points"] = room["credit"]["points"].int
+        if room["credit"]["metered"].flag { body["rateVersion"] = room["credit"]["version"].int }
+      }
       if poll && action == "read" && !room["prompt"]["listenMs"].exists {
         body["seen"] = room["stamp"].text
       }
@@ -195,6 +198,9 @@ struct RoomPanel: View {
         )
       ) {
         activeRoomView
+          .safeAreaInset(edge: .top, spacing: 0) {
+            LiveRoomCredits(meter: room["usageCredit"]) { send("claimCredits") }
+          }
           .toolbar(.hidden, for: .navigationBar)
           .confirmationDialog(
             ArenaCredits.ending(room, fallback: closePrompt),
