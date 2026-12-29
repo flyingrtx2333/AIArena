@@ -3,6 +3,7 @@
 import os
 import threading
 from contextlib import ExitStack
+from functools import partial
 from http.server import ThreadingHTTPServer
 
 from aiarena import network
@@ -28,6 +29,28 @@ class ArenaServer(ThreadingHTTPServer):
 
     def background(self):
         threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+def _share(listen, stop):
+    def bind(ip):
+        try:
+            listen(ip)
+        except OSError as exc:
+            print("Interface unavailable", ip, exc, flush=True)
+            return False
+        print("Listening on", ip, flush=True)
+        return True
+
+    for ip in network.lan_addresses():
+        bind(ip)
+    # launchd can start us before Tailscale can report or bind its address.
+    # Only retry our own tailnet listener, never a wildcard or a peer address.
+    delay = 2
+    while not stop.is_set():
+        local, _ = network.tailnet()
+        if any(bind(ip) for ip in local) or stop.wait(delay):
+            return
+        delay = min(60, delay * 2)
 
 
 def main():
@@ -59,12 +82,17 @@ def main():
             edge_key = owner.private_key(os.environ["ORBIT_EDGE_FILE"])
             edge = owner.Access(account, int(edge_port), host, edge_key=edge_key)
             listen("127.0.0.1", int(edge_port), edge, background=True)
+        sharing = None
         if not access.host and port == 8770 and os.getenv("ORBIT_SHARE") == "1":
-            for ip in network.addresses():
-                try:
-                    listen(ip, port, access, background=True)
-                    print("Listening on", ip, flush=True)
-                except OSError as exc:
-                    print("Interface unavailable", ip, exc, flush=True)
+            stop = threading.Event()
+            bind = partial(listen, listener_port=port, audience=access, background=True)
+            sharing = threading.Thread(target=_share, args=(bind, stop), daemon=True)
+            sharing.start()
         print(f"http://127.0.0.1:{port}", flush=True)
-        server.serve_forever()
+        try:
+            server.serve_forever()
+        finally:
+            if sharing:
+                # Stop registering listeners before unwinding the shared ExitStack.
+                stop.set()
+                sharing.join()

@@ -7,6 +7,7 @@ import threading
 import time
 
 TS = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+_TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 _EMPTY = (frozenset(), frozenset())
 
 
@@ -17,7 +18,7 @@ def _query_tailnet():
         )
     )
     own = data["Self"]
-    local = frozenset(ip for ip in own["TailscaleIPs"] if ":" not in ip)
+    local = frozenset(ip for ip in own["TailscaleIPs"] if ipaddress.ip_address(ip) in _TAILNET_V4)
     peers = frozenset(
         ip
         for p in data["Peer"].values()
@@ -80,8 +81,8 @@ class _TailnetCache:
 tailnet = _TailnetCache().read
 
 
-def addresses():
-    result = set(tailnet()[0])
+def lan_addresses():
+    result = set()
     for interface in ("en0", "en1"):
         try:
             address = subprocess.check_output(

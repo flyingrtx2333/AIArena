@@ -5,9 +5,10 @@ import subprocess
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from aiarena import network
+from aiarena.main import _share
 
 
 LOCAL = "100.64.0.1"
@@ -43,6 +44,38 @@ class TailnetAccess(unittest.TestCase):
         self.assertEqual(network.access(OTHER, LOCAL), "deny")
         self.assertEqual(network.tailnet()[0], {LOCAL})
         self.cli.assert_called_once()
+
+    def test_only_tailnet_ipv4_can_be_used_as_local_listener(self):
+        status = json.loads(self.cli.return_value)
+        status["Self"]["TailscaleIPs"].extend(["0.0.0.0", "192.168.1.2", "203.0.113.1"])
+        self.cli.return_value = json.dumps(status).encode()
+        self.assertEqual(network.tailnet()[0], {LOCAL})
+
+    def test_late_tailnet_retries_query_and_bind_without_rebinding_lan(self):
+        self.cli.side_effect = [subprocess.TimeoutExpired("status", 3), self.cli.return_value]
+        listen = Mock(side_effect=[None, OSError("address not ready"), None])
+        stop = Mock()
+        stop.is_set.return_value = False
+        def advance(delay):
+            self.clock.return_value += delay
+            return False
+        stop.wait.side_effect = advance
+        with patch.object(network, "lan_addresses", return_value={"192.168.1.2"}), patch("builtins.print"):
+            _share(listen, stop)
+        self.assertEqual(listen.call_args_list, [call("192.168.1.2"), call(LOCAL), call(LOCAL)])
+        self.assertEqual(stop.wait.call_args_list, [call(2), call(4)])
+        self.assertEqual(self.cli.call_count, 2)
+
+    def test_unavailable_tailnet_stops_and_caps_retry_delay(self):
+        self.cli.side_effect = FileNotFoundError()
+        stop = Mock()
+        stop.is_set.return_value = False
+        stop.wait.side_effect = [False] * 6 + [True]
+        listen = Mock()
+        with patch.object(network, "lan_addresses", return_value=set()):
+            _share(listen, stop)
+        listen.assert_not_called()
+        self.assertEqual(stop.wait.call_args_list, [call(t) for t in (2, 4, 8, 16, 32, 60, 60)])
 
     def burst(self):
         start = threading.Barrier(12)
