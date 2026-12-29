@@ -15,7 +15,8 @@ from aiarena.models import router_pricing, usage_audit
 from games.mafia import engine, forum, recovery, room, traces
 from games.mafia.engine import DEFAULT_RULE, ROLE_ROSTERS, WIN_RULES, default_seats, require_dark, standard, summary
 from games.mafia.names import speaker_text, view_frame, view_response
-from aiarena.matches.match_listing import MatchListing, index_usage
+from aiarena.matches.database import open_match_database
+from aiarena.matches.match_listing import MatchListing
 
 
 def check_models(models, seats=None):
@@ -30,53 +31,10 @@ class MafiaManager(Supervisor):
     def __init__(self):
         self.lock = threading.Condition()
         self._match_listing = MatchListing()
-        path = database_path("mafia")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(path), check_same_thread=False)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-            CREATE TABLE IF NOT EXISTS matches (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                seed INTEGER NOT NULL,
-                config TEXT NOT NULL,
-                latest INTEGER NOT NULL DEFAULT 0,
-                winner TEXT NOT NULL DEFAULT '',
-                result TEXT NOT NULL DEFAULT '',
-                created INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS frames (
-                match_id INTEGER NOT NULL,
-                turn INTEGER NOT NULL,
-                state TEXT NOT NULL,
-                events TEXT NOT NULL,
-                PRIMARY KEY (match_id, turn)
-            );
-            CREATE TABLE IF NOT EXISTS calls (
-                seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                match_id INTEGER NOT NULL,
-                turn INTEGER NOT NULL,
-                seat TEXT NOT NULL,
-                model TEXT NOT NULL,
-                thought TEXT NOT NULL DEFAULT '',
-                response TEXT NOT NULL DEFAULT '',
-                failed TEXT NOT NULL DEFAULT '',
-                seconds REAL NOT NULL DEFAULT 0,
-                created INTEGER NOT NULL
-            );
-            """
+        self.db = open_match_database(
+            database_path("mafia"), call_columns={"diagnostics": "TEXT"},
+            turn_clock=True, initialize=traces.initialize,
         )
-        cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
-        for col in ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens"):
-            if col not in cols:
-                self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
-        if "diagnostics" not in cols:
-            self.db.execute("ALTER TABLE calls ADD COLUMN diagnostics TEXT")
-        self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
-        traces.initialize(self.db)
-        index_usage(self.db)
-        self.db.commit()
         self.status = {
             "running": False,
             "busy": False,

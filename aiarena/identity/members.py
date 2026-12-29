@@ -142,8 +142,8 @@ class Members:
         self.sending = threading.BoundedSemaphore(2)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
-        self.db.executescript(SCHEMA + player_identity.SCHEMA)
         with self.db:
+            self.db.executescript("BEGIN;\n" + SCHEMA + player_identity.SCHEMA)
             self._prune(time.time())
 
     def tag(self, *values):

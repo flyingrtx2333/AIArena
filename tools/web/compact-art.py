@@ -1,4 +1,4 @@
-"""Regenerate in-game WebP variants from original atlases with libwebp."""
+"""Regenerate compact WebP variants of game art and room covers with libwebp."""
 from pathlib import Path
 from subprocess import check_output, run
 import re
@@ -19,6 +19,8 @@ def encode_sprites(folder):
 
 if __name__ == "__main__":
     games = Path(__file__).resolve().parents[2] / "public/games"
+    for source in sorted((games.parent / "shared").glob("room-*.webp")):
+        encode(source, source.parent / "compact" / source.name, (480, 0), 84)
     encode_sprites(games / "bubble/cast")
     encode(games / "strike/harbor.png", games / "strike/harbor.webp", (0, 810), 89)
     encode(games / "tycoon/tiles.webp", games / "tycoon/compact/tiles.webp", (768, 768), 88)

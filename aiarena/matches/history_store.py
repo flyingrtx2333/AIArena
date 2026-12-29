@@ -13,6 +13,14 @@ def track_finishes(game, db):
     All engines update matches.result, including Star Orbit which stores JSON
     null until the last turn. Keep the existing replay table format intact.
     """
+    if db.in_transaction:
+        return _finish_schema(game, db)
+    with db:
+        db.execute("BEGIN")
+        _finish_schema(game, db)
+
+
+def _finish_schema(game, db):
     # Other games already index calls by match and turn. Avoid walking every
     # speech in older Werewolf games to look up the final timestamp.
     if game == "mafia":
@@ -83,15 +91,36 @@ def private_matches(game, records):
     return rows
 
 
-def _match_details(row):
-    # Only fields used by the native history list and its expanded scorecard.
-    fields = ("id", "created", "latest", "seed", "day", "winner", "result", "summary", "names", "seats")
+def _scorecard(row):
+    fields = ("id", "created", "latest", "winner", "result", "summary")
     match = {key: row[key] for key in fields if key in row}
     config = row["config"]
-    match["config"] = {k: config[k] for k in ("models", "seats", "limit", "max_turns", "max_days") if k in config}
+    match["config"] = {k: config[k] for k in ("models", "seats") if k in config}
+    return match
+
+
+def _match_details(row):
+    # Additional fields used by the native history list.
+    match = _scorecard(row)
+    match.update({k: row[k] for k in ("seed", "day", "names", "seats") if k in row})
+    config = row["config"]
+    match["config"].update({k: config[k] for k in ("limit", "max_turns", "max_days") if k in config})
     usage = row.get("usage") or {}
     match["usage"] = {k: usage[k] for k in ("tokens", "failed", "missing") if k in usage}
     return match
+
+
+def public_results(app, selected):
+    """Read only the public games on the page. No account or room lookup."""
+    games = {}
+    for game, ids in selected.items():
+        status = app.public_archives[game].status(app.sources[game])
+        games[game] = {"matches": [
+            _scorecard(m) for m in status["matches"]
+            if m["id"] in ids and m["id"] > 0 and "roomSeats" not in m
+            and not m["config"].get("demo") and m.get("result") and m["result"] != "null"
+        ]}
+    return {"games": games}
 
 
 def public_index(app, games, *, details=False):

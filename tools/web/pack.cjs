@@ -8,7 +8,19 @@ const { scripts, styles } = JSON.parse(fs.readFileSync(0, 'utf8'))
 const url = file => '/' + path.relative(root, file).split(path.sep).join('/')
 const asset = output => '/_assets/' + path.basename(output)
 
+// Every lobby route already loads these helpers. Give them one shared entry
+// so differences between lazy dialogs don't split them into tiny requests.
+const lobby = scripts.includes('/shared/rooms.js')
+const shared = new Set([
+  'locale', 'model-text', 'avatars', 'room-links', 'dialog', 'member-cloud', 'game-icons',
+].map(name => '/shared/' + name + '.js'))
+const lobbyEntry = 'lobby:common'
+
 function setup(build) {
+  build.onLoad({ filter: /.*/, namespace: 'lobby' }, () => ({
+    loader: 'js', resolveDir: root,
+    contents: [...shared].map(file => 'export * from "' + file + '"').join('\n'),
+  }))
   build.onResolve({ filter: /^style:/ }, ({ path }) => ({ path, namespace: 'page' }))
   build.onLoad({ filter: /.*/, namespace: 'page' }, ({ path }) => ({
     loader: 'css', resolveDir: root,
@@ -18,6 +30,11 @@ function setup(build) {
     if (/^(data:|#|https?:)/.test(args.path)) return { path: args.path, external: true }
     const file = args.path.startsWith('/') ? path.join(root, args.path) : path.resolve(args.resolveDir, args.path)
     const name = url(file)
+    // Keep internal imports pointed at the real files, including locale's
+    // top-level await. Only outside consumers go through the shared entry.
+    if (lobby && shared.has(name) && args.namespace !== 'lobby' && !shared.has(url(args.importer))) {
+      return { path: 'common', namespace: 'lobby' }
+    }
     if (args.kind === 'url-token' && name === '/mark.svg') {
       // The loading mask appears before any other image is guaranteed to be ready.
       return { path: 'data:image/svg+xml;base64,' + fs.readFileSync(file, 'base64'), external: true }
@@ -26,7 +43,7 @@ function setup(build) {
         (args.kind === 'dynamic-import' && (!name.startsWith('/shared/') || name.startsWith('/shared/actors/studio/')))) {
       return { path: name, external: true }
     }
-    if (!fs.realpathSync(file).startsWith(root + path.sep) || name.startsWith('/games/strike/') ||
+    if (!fs.realpathSync.native(file).startsWith(root + path.sep) || name.startsWith('/games/strike/') ||
         !(/\.(js|css)$/.test(name) || ['/shared/game-categories.json', '/shared/model-names.json', '/shared/voice-presets.json', '/shared/openrouter-rates.json', '/games/mafia/reactions.json', '/games/mafia/rules.json'].includes(name))) {
       throw Error('Unexpected input ' + name)
     }
@@ -38,6 +55,7 @@ function setup(build) {
       const original = 'new URL(' + JSON.stringify(url(args.path)) + ', location.origin).href'
       return { contents: code.replaceAll('import.meta.url', original), loader: 'js' }
     }
+    return { contents: code, loader: 'js' }
   })
 }
 
@@ -53,7 +71,9 @@ async function pack() {
   for (const [file, info] of Object.entries(metafile.outputs)) {
     const entry = info.entryPoint
     if (entry) {
-      const name = entry.startsWith('page:') ? entry.slice(5) : '/' + entry
+      // The locale module is the shared script tag on every lobby page.
+      const name = entry === lobbyEntry ? '/shared/locale.js'
+        : entry.startsWith('page:') ? entry.slice(5) : '/' + entry
       // A module script uses side effects only. When esbuild emits a wrapper
       // that only re-exports one shared chunk, load that chunk directly.
       // Leave dynamic imports intact: they still need the original export names.
@@ -67,7 +87,7 @@ async function pack() {
       .map(i => i.external ? i.path : asset(i.path))
   }
   for (const file of outputFiles) files[asset(file.path)] = file.text
-  const inputs = Object.keys(metafile.inputs).filter(p => !p.startsWith('page:'))
+  const inputs = Object.keys(metafile.inputs).filter(p => p !== lobbyEntry && !p.startsWith('page:'))
   process.stdout.write(JSON.stringify({ entries, imports, files, inputs, renderers }))
 }
 pack().catch(() => { process.exitCode = 1 })

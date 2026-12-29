@@ -78,15 +78,17 @@ async function checkPublicPages(browser, origin) {
     assert.equal(await page.inputValue('#search'), '')
     assert.equal(await page.locator('.refine .selected').count(), 0)
     await page.mouse.move(0, 0) // Keep the pointer off the next page's animated covers.
-    await page.route('**/shared/room-mafia.webp', async r => { await cover.wait; await r.continue() })
-    await page.route('**/shared/room-junqi.webp', r => r.fulfill({ status: 404 }))
+    await page.route('**/shared/**/room-mafia.webp', async r => { await cover.wait; await r.continue() })
+    await page.route('**/shared/**/room-junqi.webp', r => r.fulfill({ status: 404 }))
     await page.goto(origin + '/rooms#lobby', { waitUntil: 'domcontentloaded' })
     const img = page.locator('#room-games [data-game=mafia] img')
     await page.waitForSelector('#room-games .cover-pending')
     await page.waitForSelector('#room-games .cover-missing')
+    await page.waitForFunction(() => document.querySelector('#room-games .cover-missing')?.naturalWidth > 0)
     const before = await img.boundingBox()
     cover.release()
     await page.waitForSelector('#room-games .cover-pending', { state: 'detached' })
+    assert.match(await img.evaluate(el => el.currentSrc), /\/compact\/room-mafia\.webp$/)
     assert.deepEqual(await img.boundingBox(), before)
     // Without a server preview, a failed catalog request must leave a usable retry.
     await page.route(origin + '/', async route => {
@@ -167,7 +169,9 @@ module.exports = async function checkLoading(browser, origin) {
       await route.fulfill(image)
     })
     await page.route('**/api/films/covers/' + film.cover, route => route.fulfill(image))
-    await page.route('**/api/rooms', async route => {
+    const roomRequests = []
+    await page.route(/\/api\/rooms(?:\/index)?$/, async route => {
+      roomRequests.push(new URL(route.request().url()).pathname)
       if (summary.account.member) await rooms.wait
       const room = { game: 'mafia', title: '狼人杀', phase: 'lobby', host: true }
       await route.fulfill({json: {rooms: [1,2,3].map(id => ({...room, id})), games: {mafia: {title: room.title, sizes: [6,8]}}}})
@@ -233,12 +237,14 @@ module.exports = async function checkLoading(browser, origin) {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     summary.account = { ...owner, member: true, created: 1700000000, devices: 1, email: 'test@example.test' }
     summary.spectator = true
+    roomRequests.length = 0
     await page.goto(origin + '/rooms#lobby')
     await page.waitForSelector('.room-loading .ar-skeleton')
     await page.click('#join-room')
     await page.click('#join-dialog .dismiss')
     rooms.release()
     await page.waitForSelector('#room-list a')
+    assert.deepEqual(roomRequests, ['/api/rooms/index'])
     assert.equal(await page.isVisible('#account'), false)
     navigation.release()
     await page.waitForSelector('#account:visible')

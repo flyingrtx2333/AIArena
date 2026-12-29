@@ -1,12 +1,12 @@
 """SQLite-backed supervisor and live stream manager for AI Tetris Arena."""
 
 import json
-import sqlite3
 import threading
 import time
 
 from aiarena.models.model_names import route_key
-from aiarena.matches.match_listing import MatchListing, index_usage
+from aiarena.matches.database import open_match_database
+from aiarena.matches.match_listing import MatchListing
 from aiarena.models import router_pricing, usage_audit
 from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
@@ -37,58 +37,11 @@ class TetrisManager(Supervisor):
     def __init__(self):
         self.lock = threading.Condition()
         self._match_listing = MatchListing()
-        path = database_path("tetris")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(str(path), check_same_thread=False)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
-            CREATE TABLE IF NOT EXISTS matches (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                seed INTEGER NOT NULL,
-                config TEXT NOT NULL,
-                latest INTEGER NOT NULL DEFAULT 0,
-                winner TEXT NOT NULL DEFAULT '',
-                result TEXT NOT NULL DEFAULT '',
-                created INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS frames (
-                match_id INTEGER NOT NULL,
-                turn INTEGER NOT NULL,
-                state TEXT NOT NULL,
-                events TEXT NOT NULL,
-                PRIMARY KEY (match_id, turn)
-            );
-            CREATE TABLE IF NOT EXISTS calls (
-                seq INTEGER PRIMARY KEY AUTOINCREMENT,
-                match_id INTEGER NOT NULL,
-                turn INTEGER NOT NULL,
-                seat TEXT NOT NULL,
-                model TEXT NOT NULL,
-                thought TEXT NOT NULL DEFAULT '',
-                response TEXT NOT NULL DEFAULT '',
-                failed TEXT NOT NULL DEFAULT '',
-                seconds REAL NOT NULL DEFAULT 0,
-                created INTEGER NOT NULL
-            );
-            """
+        # Saved actions can wait across pauses and service restarts.
+        self.db = open_match_database(
+            database_path("tetris"),
+            call_columns={"action_json": "TEXT", "retry_limit": "INTEGER", "cast_model": "TEXT"},
         )
-        self.db.execute("CREATE INDEX IF NOT EXISTS calls_match_turn ON calls(match_id,turn)")
-        cols = {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}
-        for col in ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens"):
-            if col not in cols:
-                self.db.execute(f"ALTER TABLE calls ADD COLUMN {col} INTEGER")
-        # A successful seat can wait across pauses and service restarts.
-        if "action_json" not in cols:
-            self.db.execute("ALTER TABLE calls ADD COLUMN action_json TEXT")
-        if "retry_limit" not in cols:
-            self.db.execute("ALTER TABLE calls ADD COLUMN retry_limit INTEGER")
-        if "cast_model" not in cols:
-            self.db.execute("ALTER TABLE calls ADD COLUMN cast_model TEXT")
-        self.db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
-        index_usage(self.db)
-        self.db.commit()
         self.status = {
             "running": False,
             "busy": False,

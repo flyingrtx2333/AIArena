@@ -7,6 +7,11 @@ export function escHtml(str) {
     .replaceAll('"', '&quot;')
 }
 
+export function modelId(key) {
+  key = key.replace(/:(?:free|floor|nitro|exacto|online|tee|batch)$/i, '')
+  return key.replace(/:(?:latest|\d+(?:\.\d+)?[bm]\b.*)$/i, '').split(/[|/:]/).pop().trim()
+}
+
 // Count provider endpoints once even when several actors use the same one.
 export function cloudModelCount(models) {
   return Object.keys(models).filter(key => /^[^@|]+[|]/.test(key)).length

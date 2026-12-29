@@ -31,6 +31,7 @@ export function revealCovers(container) {
       img.classList.remove('cover-pending')
       if (!img.naturalWidth) {
         img.classList.add('cover-missing')
+        img.removeAttribute('srcset')
         img.src = '/mark.svg'
       }
     }
@@ -64,7 +65,14 @@ const lbBody = byId('lb-body')
 leaderboard.querySelector('h3').prepend(byId('btn-leaderboard').querySelector('svg').cloneNode(true))
 let leaderboardLoad
 let opening = 0
-const leaderboardModule = () => import('./leaderboard.js')
+function leaderboardModule() {
+  const hints = byId('leaderboard-imports')
+  if (hints) {
+    document.head.append(hints.content)
+    hints.remove()
+  }
+  return import('./leaderboard.js')
+}
 
 export async function openLeaderboard(tab = 'all') {
   const request = ++opening

@@ -24,6 +24,7 @@ class Archive:
         self.db = db = sqlite3.connect(path, check_same_thread=False)
         db.executescript("""
         PRAGMA journal_mode=WAL;
+        BEGIN;
         CREATE TABLE IF NOT EXISTS matches(
          id INTEGER PRIMARY KEY, created INTEGER, config TEXT, seed INTEGER, latest INTEGER, result TEXT);
         CREATE TABLE IF NOT EXISTS frames(
@@ -47,6 +48,7 @@ class Archive:
             if name not in columns:
                 db.execute(f"ALTER TABLE calls ADD COLUMN {name} {definition}")
 
+        db.commit()
         with db:
             for mid, k, trace in db.execute(
                 "SELECT id,turn,trace FROM frames f WHERE turn>0 AND NOT EXISTS (SELECT 1 FROM calls WHERE match_id=f.id AND turn=f.turn)"

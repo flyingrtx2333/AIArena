@@ -16,8 +16,6 @@ from aiarena.models import connections
 from aiarena.models.catalog import MODELS, REMOTE
 from aiarena.models.router_pricing import metering
 from aiarena.paths import MODEL_PATH, ROOT
-from games.starorbit.ai import agent, brain
-from games.starorbit.ai.grammar import lan_orders, lan_talk
 
 
 def phase_options(opts, style, phase):
@@ -53,12 +51,16 @@ def _reasoning_tokens(usage):
 def _messages(prompt):
     messages = list(prompt.get("messages") or [])
     if prompt.get("dispatch"):
+        from games.starorbit.ai import agent
+
         messages.insert(0, {"role": "system", "content": agent.DISPATCH_SYSTEM})
     return messages
 
 
 def remote(key, prompt, limit, preference=None, publish=None):
     if "|" in key:
+        from games.starorbit.ai import agent, brain
+
         platform, model = key.split("|", 1)
         if preference is None:
             preference = connections.game_settings(platform, model, ceiling=None, game="starorbit")
@@ -514,6 +516,9 @@ class Inference:
         return opts
 
     def run_remote(self, c, key, prompt, limit, failed, spec=None, attempt=1):
+        from games.starorbit.ai import brain
+        from games.starorbit.ai.grammar import lan_orders, lan_talk
+
         start = time.monotonic()
         meta = {"style": self.style, "attempt": attempt}
         try:

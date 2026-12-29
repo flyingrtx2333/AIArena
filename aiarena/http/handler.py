@@ -25,6 +25,12 @@ class HTTP(ResponseHandler):
             return self.send({}, 403)
         url = urlsplit(self.path)
         raw_path = url.path
+        if raw_path == "/api/rooms/index":
+            if self.headers.get("Sec-Fetch-Site") == "cross-site" or (
+                "Origin" in self.headers and not access.same_origin(self)
+            ):
+                return self.send({}, 403)
+            return rooms.action(self, role, {"action": "index"})
         if raw_path == "/api/voice":
             game = parse_qs(url.query).get("game", [""])[0]
             return self.send(voice.availability(self, game), cache="no-store")
@@ -94,7 +100,7 @@ class HTTP(ResponseHandler):
             if session:
                 return members.post(self, body)
             if self.path == "/api/rooms":
-                return rooms.post(self, body)
+                return rooms.action(self, self.server.access.role(self), body)
             if self.path == "/api/voice":
                 return voice.speech(self, body)
             if self.path.startswith("/api/films/"):

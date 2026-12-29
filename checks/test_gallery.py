@@ -20,12 +20,24 @@ from unittest.mock import patch
 
 from aiarena.identity import owner
 from aiarena.media import gallery
-from aiarena.matches import live
+from aiarena.matches import history_store, live
 from aiarena.models import usage_audit
 from aiarena.matches.match_listing import MatchListing
 
 
 class Gallery(unittest.TestCase):
+    def test_result_batch_only_contains_requested_public_finishes(self):
+        row = dict(id=1, created=7, latest=8, config={"models": {"A": "model"}, "secret": 1},
+                   result="won", winner="A", summary={}, usage={"calls": ["private"]}, ticket="secret")
+        rows = [row, dict(row, id=2, roomSeats=[]), dict(row, id=3, result="null"),
+                dict(row, id=4, config={"demo": True}), dict(row, id=5), dict(row, id=-1)]
+        archive = SimpleNamespace(status=lambda _: {"matches": rows})
+        app = SimpleNamespace(public_archives={"tank": archive}, sources={"tank": object()})
+        result = history_store.public_results(app, {"tank": {-1, 1, 2, 3, 4}})
+        self.assertEqual(result["games"]["tank"]["matches"], [
+            dict(id=1, created=7, latest=8, result="won", winner="A", summary={}, config={"models": {"A": "model"}})
+        ])
+
     def test_live_feed_shares_a_snapshot_and_stops_after_pause(self):
         reads = []
 
@@ -519,6 +531,13 @@ class ViewerHTTP(unittest.TestCase):
         self.assertEqual(one["games"], {"tank": games["tank"]})
         self.assertTrue(all(r["game"] == "tank" for r in one["matches"]))
         self.assertEqual(self.request(path + "&game=unknown")[0], 404)
+        code, headers, raw = self.request(path + "&match=tank-1&match=mafia-2")
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(set(json.loads(raw)["games"]), {"tank", "mafia"})
+        for query in ("&match=", "&match=tank--1", "&match=unknown-2", "&game=tank&match=mafia-1",
+                      "&match=tank-1" * 16):
+            self.assertEqual(self.request(path + query)[0], 400)
 
     def test_code_compression_and_summary_timing(self):
         self.start("arena.example")
@@ -595,6 +614,31 @@ class ViewerHTTP(unittest.TestCase):
         self.assertNotIn(b'id="guest-navigation"', self.request("/rooms", cookie=cookie)[2])
         self.assertIsNotNone(json.loads(self.request("/api/hub/summary", cookie=cookie)[2])["account"])
         self.assertIsNone(json.loads(self.request("/api/hub/summary")[2])["account"])
+
+    def test_room_index_preload_is_read_only_and_private(self):
+        self.start("arena.example")
+        cookie = self.provision()
+        api = "/api/rooms/index"
+        code, _, raw = self.request("/api/rooms", {"action": "create", "game": "mafia", "size": 8,
+                                                  "name": "Host"}, cookie=cookie)
+        self.assertEqual(code, 200)
+        rid = json.loads(raw)["id"]
+        _, headers, body = self.request("/rooms", cookie=cookie, headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(headers["Cache-Control"], "private, no-store")
+        html = gzip.decompress(body)
+        self.assertIn(api.encode(), html)
+        self.assertNotIn(rid.encode(), html)
+        self.assertNotIn(api.encode(), self.request("/rooms")[2])
+        self.assertNotIn(api.encode(), self.request("/rooms?id=" + rid, cookie=cookie)[2])
+        self.assertIn(api.encode(), self.request("/rooms", cookie="__Host-arena_room_test=1")[2])
+        code, headers, raw = self.request(api + "?action=close&id=" + rid, cookie=cookie)
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn("X-Accel-Expires", headers)
+        self.assertEqual([row["id"] for row in json.loads(raw)["rooms"]], [rid])
+        self.assertEqual(json.loads(raw), json.loads(self.request("/api/rooms", {"action": "index"}, cookie=cookie)[2]))
+        self.assertEqual(json.loads(self.request(api)[2])["rooms"], [])
+        self.assertEqual(self.request(api, cookie=cookie, headers={"Origin": "https://other.example"})[0], 403)
 
     def test_guest_home_is_public_and_respects_sessions(self):
         self.start("arena.example")

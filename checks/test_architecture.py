@@ -120,6 +120,8 @@ with closing(Application()) as app:
     app.start()
     assert set(app.sources) == set(sys.argv[2:]) == set(PUBLIC_GAMES)
     assert set(app.lobby_summary()[0]) == set(PUBLIC_GAMES)
+    assert 'games.starorbit.ai.brain' not in sys.modules
+    assert 'games.starorbit.tools.counterplay' not in sys.modules
     assert not pages.page_for("/games/" + disabled)
 prefix = "games." + disabled
 assert not any(m == prefix or m.startswith(prefix + ".") for m in sys.modules), prefix

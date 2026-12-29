@@ -8,13 +8,10 @@ from aiarena.matches.match_listing import MatchListing
 from aiarena.models import connections
 from aiarena.models.catalog import MODELS
 from aiarena.supervisor import Supervisor
-from games.starorbit.ai import cabinet, strategy
-from games.starorbit.ai.brain import PHASES, open_round, turn
 from games.starorbit.ai.inference import Inference
 from games.starorbit.archive import Archive
 from games.starorbit.simulation.founding import roster
 from games.starorbit.simulation.world import IDS, RULESET
-from games.starorbit.tools import counterplay, skirmish
 
 
 def style(value):
@@ -72,6 +69,8 @@ class StarOrbitManager(Supervisor):
                 raise ValueError("请在对局结束后推演")
             before = self.frame(mid, day - 1)["state"]
             frame = self.frame(mid, day)
+        from games.starorbit.tools import counterplay
+
         return counterplay.variants(before, frame, seat, index, dest, tactic)
 
     def close(self):
@@ -141,6 +140,8 @@ class StarOrbitManager(Supervisor):
             if self.status["busy"]:
                 raise ValueError("请等待当日结算")
             if action == "new" and body["config"].get("demo") is True:
+                from games.starorbit.tools import skirmish
+
                 mid = skirmish.create(self.archive, int(body["seed"]))
             elif action == "new":
                 data = body["config"]
@@ -189,11 +190,15 @@ class StarOrbitManager(Supervisor):
         self.lock.notify_all()
 
     def report(self, stage):
+        from games.starorbit.ai.brain import PHASES
+
         with self.lock:
             self.status["phase"] = stage
             self.ai.phase = PHASES.get(stage, "talk")
 
     def configure_inference(self, mid, match, s):
+        from games.starorbit.ai import cabinet
+
         active = {}
 
         def publish(c, thought):
@@ -298,6 +303,9 @@ class StarOrbitManager(Supervisor):
                     if not self.lock.wait(timeout=60) and not self.status["running"]:
                         self.ai.stop()
                     continue
+                # Starting the idle supervisor must not load the decision engine.
+                from games.starorbit.ai import strategy
+
                 mid = self.archive.active_id()
                 match = self.info(mid)
                 s = self.archive.frame(mid, match["latest"])["state"]
@@ -330,8 +338,12 @@ class StarOrbitManager(Supervisor):
                 begin = time.monotonic()
 
                 if match["config"].get("demo"):
+                    from games.starorbit.tools import skirmish
+
                     state, trace = skirmish.step(s)
                 else:
+                    from games.starorbit.ai.brain import turn
+
                     self.configure_inference(mid, match, s)
                     state, trace = turn(s, match["config"], self.ai, self.report, saved_talk, saved)
                 elapsed = time.monotonic() - begin
@@ -384,6 +396,8 @@ class StarOrbitManager(Supervisor):
                 initial = self.archive.frame(current["id"], 0, reader=db)["state"]
                 saved = self.archive.pending_talk(current["id"], initial, current["config"], reader=db)
                 if saved:
+                    from games.starorbit.ai.brain import open_round
+
                     preview = open_round(initial, saved)[0]
                     data["opening"] = {
                         c: {

@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -101,13 +102,17 @@ with patch("aiarena.models.connections.call",side_effect=reply) as api:
         finally:
             s.status["running"]=False
 """
+        # Provider and per-game settings are sibling files. Both must resolve
+        # under a real, empty directory for the mock profile.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
         subprocess.run(
             [sys.executable, "-c", script],
             cwd=Path(__file__).resolve().parents[1],
             env={
                 **os.environ,
                 "ORBIT_DB": ":memory:",
-                "ORBIT_PROFILES": "/dev/null/empty",
+                "ORBIT_PROFILES": str(Path(folder.name) / "providers.json"),
             },
             check=True,
         )

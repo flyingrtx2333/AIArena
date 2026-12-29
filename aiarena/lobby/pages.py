@@ -597,8 +597,13 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     if route == "/rooms" and not save_data and not {"id", "game"}.intersection(params):
         # Start covers in parallel with JS and the private index. An invitation
         # or a direct create normally redirects without showing these cards.
+        sizes = ("(max-width: 620px) min(36vw, 158px), "
+                 "(max-width: 900px) and (max-height: 800px) 18vw, "
+                 "(max-width: 700px) 48vw, (max-width: 1080px) 32vw, 212px")
         hints += "".join(
-            f'<link rel="preload" as="image" href="/shared/room-{game}.webp" fetchpriority="low">'
+            f'<link id="cover-{game}" rel="preload" as="image" href="/shared/compact/room-{game}.webp" '
+            f'imagesrcset="/shared/compact/room-{game}.webp 480w, /shared/room-{game}.webp 840w" '
+            f'imagesizes="{sizes}" fetchpriority="low">'
             for game in ROOM_GAMES
         )
     template = template.replace("<!--hints-->", hints)
@@ -608,6 +613,8 @@ def render(lang, route, query, fetch, *, delivery=None, active=None, save_data=F
     if "<!--navigation-data-->" in template:
         nav = (f'<script type="application/json" id="guest-navigation">{_json(guest)}</script>'
                if guest is not None else '<link rel="preload" as="fetch" crossorigin href="/api/hub/navigation">')
+        if route == "/rooms" and "id" not in params and not (guest and "games" in guest):
+            nav += '<link id="room-index" rel="preload" as="fetch" crossorigin href="/api/rooms/index">'
         template = template.replace("<!--navigation-data-->", nav)
     if shell_route == "/watch":
         return _watch(template, film, films, lang, discussion).encode("utf-8")

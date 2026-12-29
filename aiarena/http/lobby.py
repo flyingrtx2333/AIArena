@@ -1,11 +1,12 @@
 """Shared lobby snapshots, navigation and player-specific summaries."""
 
+import re
 import time
 from functools import cached_property
 from urllib.parse import parse_qs
 
 from aiarena.lobby import pages as arena_pages
-from aiarena.matches import history_store
+from aiarena.matches import history, history_store
 from aiarena.media import gallery
 from aiarena.models import connections, model_names
 from aiarena.models.catalog import MODELS
@@ -84,11 +85,21 @@ def guest_navigation(request, role, route):
 
 def get(request, role, name, url):
     if name == "api/hub/history":
-        params = parse_qs(url.query)
+        params = parse_qs(url.query, keep_blank_values=True)
         game = params.get("game", [None])[0]
         if game and game not in arena_pages.PUBLIC_GAMES:
             return request.send({}, 404)
         games = [game] if game else arena_pages.PUBLIC_GAMES
+        if "match" in params:
+            if len(params["match"]) > history.PAGE_SIZE or params.get("details") != ["1"]:
+                return request.send({}, 400)
+            selected = {}
+            for key in params["match"]:
+                match = re.fullmatch(r"([a-z0-9]+)-([1-9][0-9]{0,17})", key)
+                if not match or match[1] not in games:
+                    return request.send({}, 400)
+                selected.setdefault(match[1], set()).add(int(match[2]))
+            return request.send(history_store.public_results(request.app, selected), compress=True)
         data = history_store.public_index(request.app, games, details=params.get("details") == ["1"])
         return request.send(data, compress=True, cache="no-store")
     if name == "api/hub/model-value":

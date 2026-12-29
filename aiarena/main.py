@@ -37,7 +37,9 @@ def main():
     host = os.getenv("ORBIT_PUBLIC_HOST", "")
     edge_port = os.getenv("ORBIT_EDGE_PORT")
     packed = os.getenv("ORBIT_PACK", "1" if edge_port else "0") == "1"
-    bundles = delivery.Bundles() if packed else None
+    # Serve source modules while the first packed revision is building.
+    # Both listeners can accept API requests without waiting for Node.
+    bundles = delivery.Bundles(background=True) if packed else None
     access = owner.Access(account, port, "" if edge_port else host)
     with ExitStack() as resources:
         app = Application()

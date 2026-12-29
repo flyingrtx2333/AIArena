@@ -30,6 +30,7 @@
 !/public/logos/*.svg
 !/public/shared/
 !/public/shared/*
+!/public/shared/compact/room-*.webp
 !/public/shared/actors/**/*
 !/public/games/
 !/public/games/**/*

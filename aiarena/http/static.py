@@ -97,7 +97,7 @@ def render(request, role, page, url):
             ),
             mime="text/html; charset=utf-8",
             cache="private, no-store",
-            compress=anonymous,
+            compress=True,
             edge_ttl=20 if anonymous else 0,
         )
     # An external link can omit a Strict session cookie that the subsequent

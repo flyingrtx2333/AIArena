@@ -5,11 +5,13 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from aiarena.matches.live import Feed
+from aiarena.matches.database import open_match_database
 from aiarena.lobby.summaries import GuestSummaries, PublicArchive
 
 
@@ -135,6 +137,39 @@ class PublicLobby(unittest.TestCase):
             self.assertEqual(update.result(timeout=2)[0][2], 5)
             load.assert_called_once()
         self.assertEqual(self.reader.summary()[0][2], 5)
+
+
+class MatchDatabase(unittest.TestCase):
+    def test_legacy_rows_survive_upgrade_and_reopen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "old.db"
+            with closing(sqlite3.connect(path)) as db:
+                db.executescript("""
+                    CREATE TABLE calls(seq INTEGER PRIMARY KEY, match_id, turn, model, seconds,
+                                       failed, response, input_tokens INTEGER, created);
+                    INSERT INTO calls VALUES(8, 3, 2, 'local', 1, '', 'saved', 42, 123);
+                """)
+            for _ in range(2):
+                with closing(open_match_database(path, call_columns={"action_json": "TEXT"})) as db:
+                    self.assertFalse(db.in_transaction)
+                    row = db.execute("SELECT seq, response, input_tokens, cached_tokens, action_json FROM calls")
+                    self.assertEqual(row.fetchall(), [(8, "saved", 42, None, None)])
+                    self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+
+    def test_game_schema_error_rolls_back_the_entire_upgrade(self):
+        def fail(db):
+            db.execute("CREATE TABLE partial(seq INTEGER)")
+            raise ValueError("failed extension")
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "game.db"
+            with self.assertRaisesRegex(ValueError, "failed extension"):
+                open_match_database(path, call_columns={"diagnostics": "TEXT"}, initialize=fail)
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT name FROM sqlite_master").fetchall(), [])
+            with closing(open_match_database(path, call_columns={"diagnostics": "TEXT"}, turn_clock=True)) as db:
+                columns = db.execute("PRAGMA index_info(calls_match_turn)")
+                self.assertEqual([row[2] for row in columns], ["match_id", "turn", "created"])
 
 
 class SpectatorStatus(unittest.TestCase):

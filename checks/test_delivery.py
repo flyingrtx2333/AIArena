@@ -2,6 +2,7 @@
 import re
 import sqlite3
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -134,6 +135,29 @@ class Hints(unittest.TestCase):
         self.assertNotIn("/_assets/", html)
         self.assertIn("/games/tetris/tetris.js", html)
 
+    def test_first_build_does_not_hold_requests_or_start_twice(self):
+        started, release = threading.Event(), threading.Event()
+
+        def build():
+            started.set()
+            release.wait(5)
+            return delivery.Build({"/built.js": b"built"}, {"/rooms": ("packed", "")}, {})
+
+        with patch("aiarena.lobby.delivery.build", side_effect=build) as pack:
+            bundle = delivery.Bundles(background=True)
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertIsNone(bundle.prepare("/rooms"))
+                self.assertIsNone(bundle.lookup("/built.js"))
+                self.assertIn("/games/tetris/tetris.js", self.render(delivery=bundle))
+            finally:
+                release.set()
+            self.assertTrue(bundle.lock.acquire(timeout=2))
+            bundle.lock.release()
+            self.assertEqual(bundle.prepare("/rooms"), ("packed", ""))
+            self.assertEqual(bundle.lookup("/built.js"), b"built")
+            pack.assert_called_once()
+
     def test_failed_refresh_keeps_last_good_assets(self):
         initial = delivery.Build({"/first.js": b"first"}, {"page": ("ok", "")}, {})
         latest = delivery.Build({"/second.js": b"second"}, {"page": ("new", "")}, {})
@@ -187,10 +211,31 @@ class Packed(unittest.TestCase):
             return pages.render("zh-CN", "/rooms", query, lambda *args: [],
                                 delivery=self.bundle, **options).decode()
 
-        covers = re.findall(r'as="image" href="/shared/room-(\w+).webp"', render())
+        html = render()
+        covers = re.findall(r'as="image" href="/shared/compact/room-(\w+)\.webp"', html)
         self.assertCountEqual(covers, pages.ROOM_GAMES)
+        for game in covers:
+            original = assets.ROOT / f"shared/room-{game}.webp"
+            compact = original.parent / "compact" / original.name
+            self.assertLess(compact.stat().st_size, original.stat().st_size)
+            self.assertIn(f'imagesrcset="/shared/compact/{original.name} 480w, /shared/{original.name} 840w"', html)
         for markup in (render("game=mafia"), render("id=abc"), render(save_data=True)):
-            self.assertNotIn('as="image" href="/shared/room-', markup)
+            self.assertNotIn('as="image" href="/shared/compact/room-', markup)
+
+    def test_lobby_shares_one_ui_chunk_and_keeps_cast_off_history(self):
+        shared = None
+        for route in ("/", "/rooms", "/history", "/watch"):
+            html, hints = self.bundle.prepare(route)
+            urls = set(re.findall(r'(?:src|href)="(/_assets/[^"]+\.js)"', html))
+            # Inert leaderboard hints are fetched only on interaction.
+            hints = re.sub(r"<template .*?</template>", "", hints)
+            urls.update(re.findall(r'href="(/_assets/[^"]+\.js)"', hints))
+            self.assertLessEqual(len(urls), 5, route)
+            shared = urls if shared is None else shared & urls
+        self.assertTrue(any(b"arena.language" in self.bundle.lookup(url) for url in shared))
+        for name in ("model-text", "dialog", "avatars", "room-links", "member-cloud", "game-icons", "locale"):
+            self.assertIn(assets.ROOT / f"shared/{name}.js", self.bundle.current.inputs)
+        self.assertNotIn("/shared/model-names.json", assets.preload_modules(pages.shell("/history")))
 
     def test_media_and_lazy_imports(self):
         html, hints = self.bundle.prepare("/games/mafia")

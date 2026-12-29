@@ -1,4 +1,4 @@
-import { modelSearchTerms } from './model-names.js'
+import { modelId } from './model-text.js'
 import { t, english } from './locale.js'
 
 const tr = (zh, en) => english ? en : zh
@@ -8,19 +8,6 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) document.querySelector('.result-mode')?.dispatchEvent(new Event('change'))
 })
 const originals = new WeakMap()
-const pending = new Map()
-
-function matches(game) {
-  if (!pending.has(game)) {
-    const path = '/api/games/' + game + '/status'
-    const request = fetch(path, { credentials: 'omit' }).then(async response => {
-      if (!response.ok) throw Error('Status unavailable')
-      return (await response.json()).matches
-    }).finally(() => pending.delete(game))
-    pending.set(game, request)
-  }
-  return pending.get(game)
-}
 
 function stats(game, p, rank, culprit) {
   switch (game) {
@@ -52,7 +39,7 @@ function reveal(lineup, game, match) {
   box.append(title)
   const names = []
   for (const seat of seats) {
-    const model = modelSearchTerms(models[seat])[0]
+    const model = modelId(models[seat] || 'local')
     const node = document.createElement('span')
     node.className = 'competitor'
     node.dataset.model = model
@@ -90,31 +77,46 @@ export function setupResults(root, modelIcons) {
   picker.add(new Option(tr('赛果 · 全部隐藏', 'Results · Hidden'), 'hidden'))
   picker.value = mode
   columns.append(picker)
-  let revision = 0
-  function refresh() {
-    const token = ++revision
+  let pending
+  async function refresh() {
+    pending?.abort()
+    picker.removeAttribute('title')
+    const targets = []
     for (const badge of root.querySelectorAll('[data-status="finished"][data-match]')) {
       const row = badge.closest('.record')
       const [game, id] = badge.dataset.match.split('-')
       if (!(Number(id) > 0) || !row.dataset.created) continue
       const lineup = row.querySelector('.lineup')
-      if (!originals.has(row)) originals.set(row, lineup.cloneNode(true))
       if (lineup.classList.contains('revealed')) lineup.replaceWith(originals.get(row).cloneNode(true))
       const key = [game, id, row.dataset.created, row.dataset.turns].join('.')
       if (mode !== 'all') {
         if (mode !== 'auto') continue
         try { if (!localStorage.getItem('arena.finished.' + key)) continue } catch { continue }
       }
-      matches(game).then(rows => {
-        if (revision !== token || !row.isConnected) return
-        const m = rows.find(m => m.id === +id && m.created === +row.dataset.created && m.latest === +row.dataset.turns)
-        if (!m?.result || m.result === 'null' || m.roomSeats || m.config.demo) return
+      targets.push({ game, id, row })
+    }
+    if (!targets.length) return
+    const query = new URLSearchParams({ details: '1' })
+    for (const { game, id } of targets) query.append('match', game + '-' + id)
+    pending = new AbortController()
+    const { signal } = pending
+    try {
+      const response = await fetch('/api/hub/history?' + query, { credentials: 'omit', signal })
+      if (!response.ok) throw Error('Results unavailable')
+      const { games } = await response.json()
+      if (signal.aborted) return
+      for (const { game, id, row } of targets) {
+        if (!row.isConnected) continue
+        const m = games[game]?.matches.find(m =>
+          m.id === +id && m.created === +row.dataset.created && m.latest === +row.dataset.turns)
+        if (!m?.result || m.result === 'null' || m.roomSeats || m.config.demo) continue
         const current = row.querySelector('.lineup')
+        if (!originals.has(row)) originals.set(row, current.cloneNode(true))
         reveal(current, game, m)
         modelIcons(current)
-      }).catch(() => {
-        if (revision === token) picker.title = tr('赛果加载失败，请重新选择', 'Results unavailable. Select again.')
-      })
+      }
+    } catch {
+      if (!signal.aborted) picker.title = tr('赛果加载失败，请重新选择', 'Results unavailable. Select again.')
     }
   }
   picker.onchange = () => {

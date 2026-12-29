@@ -1,4 +1,4 @@
-import { roomRequest as rooms } from './room-api.js'
+import { initialRoomIndex, roomRequest as rooms } from './room-api.js'
 import { avatarStyle } from './avatars.js'
 import { guestNavigation, revealCovers, startNavigation } from './navigation.js'
 import { english, localPath, t } from './locale.js'
@@ -265,7 +265,11 @@ function render(index) {
   $('room-games').innerHTML = Object.entries(index.games).map(([game, info]) => {
     const sizes = [...info.sizes].sort((a, b) => a - b).join(' / ') + (english ? ' players' : ' 人')
     const label = index.owner ? '新建房间' : '登录后创建'
-    const body = `<img src="/shared/room-${game}.webp" alt="" width="840" height="496">
+    // Reuse the preload's exact selection, including on high-density displays.
+    const cover = $('cover-' + game) || document.querySelector(`link[href="/shared/room-${game}.webp"]`)
+    const src = cover?.href || `/shared/compact/room-${game}.webp`
+    const responsive = cover?.imageSrcset ? `srcset="${cover.imageSrcset}" sizes="${cover.imageSizes}"` : ''
+    const body = `<img ${responsive} src="${src}" alt="" width="840" height="496">
       <span class="room-caption"><strong>${esc(t(info.title))}</strong>
       <small>${sizes}</small><span class="room-action">${t(label)} ${arrow}</span></span>`
     return `<button type="button" data-game="${game}" ${index.owner ? '' : 'aria-haspopup="dialog" disabled'}>${body}</button>`
@@ -337,7 +341,7 @@ async function openHall() {
   }
   const index = guestNavigation?.games
     ? { owner: false, rooms: [], games: guestNavigation.games }
-    : await rooms('index')
+    : await initialRoomIndex()
   const game = params.get('game') || hash.get('create')
   // A signed-in host must always be able to reach the creation controls.
   if (!index.owner && index.rooms.length === 1 && index.rooms[0].phase === 'playing' && !location.hash && !location.search)

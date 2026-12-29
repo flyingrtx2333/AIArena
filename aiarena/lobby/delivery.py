@@ -55,6 +55,16 @@ def prepare_page(template, data, sheets):
             links.append(f'<link rel="modulepreload" href="{item}">')
     if seen.intersection(data["renderers"]):
         links.append(assets.actor_hints())
+    # Keep unused leaderboard dependencies inert until the first interaction.
+    # A cold tap can then fetch the board and its icons in the same round trip.
+    board = entries.get("/shared/leaderboard.js")
+    if board and 'id="btn-leaderboard"' in template:
+        missing = "".join(
+            f'<link rel="modulepreload" href="{url}">'
+            for url in data["imports"][board] if url not in seen
+        )
+        if missing:
+            links.append(f'<template id="leaderboard-imports">{missing}</template>')
     template = SCRIPT.sub(lambda m: m[0].replace(m[1], entries[m[1]]), template)
     groups = style_groups(template)
     css = sheets[groups[0]]
@@ -122,12 +132,15 @@ def build():
 
 
 class Bundles:
-    def __init__(self):
+    def __init__(self, *, background=False):
         self.current = None
         self.previous = {}
         self.check_after = 0
         self.lock = threading.Lock()
-        self.refresh()
+        if background:
+            self.schedule_check()
+        else:
+            self.refresh()
 
     def refresh(self):
         try:
@@ -157,10 +170,13 @@ class Bundles:
         finally:
             self.lock.release()
 
-    def prepare(self, route):
-        current = self.current
+    def schedule_check(self):
         # Checking hundreds of source mtimes on a busy external disk must
         # never block a page request. Serve one complete revision throughout.
         if time.monotonic() >= self.check_after and self.lock.acquire(blocking=False):
             threading.Thread(target=self.check_sources, daemon=True).start()
+
+    def prepare(self, route):
+        self.schedule_check()
+        current = self.current
         return current.templates.get(route) if current else None

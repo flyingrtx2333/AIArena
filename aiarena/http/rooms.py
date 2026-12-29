@@ -9,10 +9,9 @@ def room_records(request, game, role, mid=None, turn=None, *, review=False):
     return request.app.private_rooms.room_history(game, request, actor, mid, turn, review=review)
 
 
-def post(request, body):
+def action(request, role, body):
     started = time.monotonic()
     access = request.server.access
-    role = access.role(request)
     player = (
         request.server.players.owner_profile()
         if role == "owner"
