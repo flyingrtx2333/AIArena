@@ -224,7 +224,12 @@ async function checkTankTeams(page) {
 
   await page.selectOption('#nm-count', '4v4')
   const before = await lineup()
+  await page.fill('#nm-seed', '0')
+  await page.click('.tank-seed button')
+  const seed = await page.inputValue('#nm-seed')
+  assert.match(seed, /^\d{6}$/)
   await setTeam(blue, solar)
+  assert.equal(await page.inputValue('#nm-seed'), seed)
   assert.deepEqual(await lineup(), [...Array(4).fill(solar), ...before.slice(4)])
   await setTeam(red, inkling)
   const split = [...Array(4).fill(solar), ...Array(4).fill(inkling)]
@@ -235,6 +240,9 @@ async function checkTankTeams(page) {
   await page.keyboard.press('Escape')
 
   await page.setViewportSize({width:320, height:640})
+  const boxes = await seats.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top))
+  assert.deepEqual(boxes.slice(0, 4), boxes.slice(4))
+  assert(await page.locator('#new-body').evaluate(body => body.scrollWidth <= body.clientWidth))
   await setTeam(red, solar)
   assert.deepEqual(await lineup(), Array(8).fill(solar))
   assert.match(await page.innerText('#mode-note'), /× 1/)
@@ -258,6 +266,44 @@ async function checkTankTeams(page) {
   assert.equal(await page.locator('[data-pick-team]').count(), 0)
   assert.deepEqual(await lineup(), mixed)
   await page.setViewportSize({width:1440, height:900})
+}
+
+// A program receipt is shared. The settled order belongs to just one tank.
+async function checkTankOrders(page) {
+  const model = 'openai|gpt-6-luna'
+  const api = '**/api/games/tank/'
+  const receipt = {seq:1, turn:1, seat:'A', model, seconds:1, thought:'策略已生成', response:'{"program":true}'}
+  const orders = {A:'向右移动 0° · 开火 48°', B:'原地 · 停火，炮口 72°'}
+  await page.route(api + 'status', async route => {
+    const data = await (await route.fetch()).json()
+    const match = data.matches.find(m => m.id === data.id)
+    Object.assign(match, {latest:1, usage:{count:1}})
+    Object.assign(match.config, {decision_mode:'program', models:{A:model, B:model}})
+    await route.fulfill({json:data})
+  })
+  await page.route(api + 'calls?*', route => route.fulfill({json:{rows:[receipt]}}))
+  await page.route(api + 'frame?*', async route => {
+    const url = new URL(route.request().url())
+    url.searchParams.set('turn', '0')
+    const data = await (await route.fetch({url:url.href})).json()
+    data.turn = data.state.turn = 1
+    for (const [seat, plan] of Object.entries(orders)) data.state.tanks[seat].plan = plan
+    await route.fulfill({json:data})
+  })
+  try {
+    await page.goto('/games/tank/')
+    for (const [seat, plan] of Object.entries(orders)) {
+      await page.click(`[data-seat="${seat}"] .pilot-title button`)
+      const body = page.locator('#thought-body')
+      await body.getByText('策略已生成').waitFor()
+      assert.equal(await body.locator('.thought-log-resp').innerText(), plan)
+      assert.equal((await body.innerText()).includes('共用策略'), seat === 'B')
+      assert.doesNotMatch(await body.innerText(), /原地不动|\bprogram\b/)
+      await page.click('[data-close=thought-modal]')
+    }
+  } finally {
+    for (const suffix of ['status', 'calls?*', 'frame?*']) await page.unroute(api + suffix)
+  }
 }
 
 async function checkSeed(page, game) {
@@ -411,7 +457,10 @@ async function check(page, game) {
     assert.deepEqual((await lineup()).slice(2), before.slice(2))
     assert.equal(await page.locator('.lineup-undo').count(), 0)
     await checkSeed(page, game)
-    if (game === 'tank') await checkTankTeams(page)
+    if (game === 'tank') {
+      await checkTankTeams(page)
+      await checkTankOrders(page)
+    }
   }
   console.log('PASS', game)
 }
