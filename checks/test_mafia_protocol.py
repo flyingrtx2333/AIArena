@@ -153,7 +153,7 @@ class ProtocolTest(unittest.TestCase):
         st.update(result="结束")
         self.assertEqual(spec(st, self.me, "debrief").function()["parameters"]["required"], ["speech"])
 
-    def test_workbuddy_kimi_only_uses_json_for_floor_speeches(self):
+    def test_workbuddy_kimi_uses_json_for_speech_but_not_votes(self):
         kimi = "flyingrtx|workbuddy_4080:kimi-k3.2-flash"
         move, row, sent = self.act("day_speech", [
             plain('{"speech":"我有话说","pass":true}'), plain('{"speech":"我有话说"}')
@@ -172,6 +172,25 @@ class ProtocolTest(unittest.TestCase):
         self.st["phase"] = "day_vote"
         _, _, vote = self.act("day_vote", [reply("vote", {"target": self.wolf})], model=kimi)
         self.assertIn("tools", vote[0])
+
+    def test_workbuddy_kimi_whisper_and_farewell_use_validated_json(self):
+        kimi = "flyingrtx|workbuddy_4080:kimi-k3.2-flash"
+        self.st.update(phase="night", remaining_speakers=[])
+        move, _, whisper = self.act("whisper", [
+            plain('{"speech":"你想刀谁？","more":true}')
+        ], seat=self.wolf, model=kimi)
+        self.assertEqual(move, {"speech": "你想刀谁？", "more": True})
+        e._kill_player(self.st, self.me, "放逐")
+        e.begin_words(self.st, [self.me])
+        move, _, last = self.act("farewell", [plain('{"speech":"我认错人了。"}')], model=kimi)
+        self.assertEqual(move, {"speech": "我认错人了。"})
+        for requests in (whisper, last):
+            self.assertEqual(len(requests), 1)
+            self.assertNotIn("tools", requests[0])
+            self.assertEqual(requests[0]["response_format"], {"type": "json_object"})
+        _, _, other = self.act("farewell", [reply("farewell", {"pass": True})],
+                               model="flyingrtx|workbuddy_4080:hy4.1-flash")
+        self.assertIn("tools", other[0])
 
     def test_private_fields_are_optional_and_clipped_without_a_retry(self):
         words = "甲" * 300

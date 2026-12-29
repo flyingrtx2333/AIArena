@@ -29,7 +29,7 @@ def public_rules(view):
     deck = view["lineup"]
     roles = "、".join(e.ROLE_META[r]["name"] for r in deck["specials"])
     size = len(view["seats"])
-    rules = "首夜先警选后报死讯，警长放逐票算1.5票。" if size == 12 else "无警长。"
+    rules = "首夜先警选后报死讯，警长放逐票算1.5票。" if size == 12 else "无警长和警徽。"
     rules += "狼队每夜至多刀一人。"
     if "seer" in deck["specials"]:
         rules += "预言家只验阵营，看不到刀口和其他人的行动。"
@@ -151,9 +151,11 @@ def _records(view, names, seat):
                     if row.get("campaign")
                     else ""
                 )
-                # A keyword extract can erase the exchange that led to a
-                # changed vote. Keep yesterday's defenses and last words intact.
-                recent = day == view["day"] - 1 and (row.get("defense") or kind == "farewell")
+                # Keep yesterday's full exchange on small tables. Keyword
+                # extracts can drop a challenge or the reason for a vote.
+                recent = day == view["day"] - 1 and (
+                    len(view["seats"]) == 6 or row.get("defense") or kind == "farewell"
+                )
                 if day != view["day"] and not recent:
                     text = _claim(text)
                     if not text:
@@ -182,17 +184,17 @@ def _task(view, seat, phase, extra, spec, names):
         after = view.get("order", [])[1:]
         timing = "你说完就投票，没人能再答话。"
         if after:
-            timing = "本轮在你之后才发言：" + "、".join(names[s] for s in after) + "。说过的人不能插话。"
+            timing = "投票前还能发言的只有：" + "、".join(names[s] for s in after) + "。别等其他人回答再决定。"
         if view.get("pk"):
             voters = "、".join(names[s] for s in e.voters(view))
             cue = f"你没有复投权。能复投的是{voters}。挑一个质疑当面回。"
         else:
-            cue = "跟桌上的人说两句，别复读、讲课或挨个点评。没线索可以一句带过。"
+            cue = "接你最在意的那句话，像当面聊天，别复述整桌。没线索可以一句带过。"
         return f"{label}。{timing}{cue}话说到点就停，尽量控制在220字以内。"
     if phase == "whisper":
         turn = extra.get("round", 1)
         next_step = "想听队友回话就选再谈一轮。" if "more" in spec.fields else "这是最后一轮。"
-        return f"第{turn}轮密议，同时发言。跟队友说句实在的，没线索不用编理由。{next_step}"
+        return f"第{turn}轮密议，同时发言。商量今晚刀谁，没线索不用编理由。因狼刀出局的人明天不能投票。{next_step}"
     if phase == "debrief":
         question = extra["thread"][-1]
         return f"{names[question['seat']]}问你：{prompt_guard.clean_text(question['text'])}\n直接回答对方。"
@@ -202,7 +204,7 @@ def _task(view, seat, phase, extra, spec, names):
         "farewell": "留几句遗言，也可以保持沉默。",
         "badge": "移交警徽或撕徽。",
         "hunter_shot": "你已因" + view["players"][seat].get("death_cause", "") + "出局，是否开枪？",
-        "vote": "把警徽投给谁？" if view.get("election") else "今天放逐谁？",
+        "vote": "把警徽投给谁？" if view.get("election") else "放逐后不会翻牌。听完这轮，你投谁？",
         "inspect": "查验一人的阵营。",
         "wolf_vote": "选今晚的刀口，可自刀或空刀。狼队同时投票，最高票生效，并列随机。",
         "use_potion": "今晚怎么用药？每夜最多用一瓶，或不用药。",
@@ -231,7 +233,7 @@ def build_messages(view, seat, phase, extra, *, spec=None):
         and len(alive) == 3
         and e.win_rule(view) == "edge"
     ):
-        board.append("场上只剩三人。今天若有人被放逐出局，结算后就没有下一夜或明天了。")
+        board.append("场上只剩三人。只要放逐成功，结算后就分胜负，谁都不能靠投人再留一晚。")
     if exposed := [f"{names[s]}是{p['role_name']}" for s, p in view["players"].items() if p["revealed"]]:
         board.append("已亮牌：" + "、".join(exposed))
     if view.get("pending_dawn"):

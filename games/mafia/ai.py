@@ -127,7 +127,9 @@ def invoke_with_retry(view, seat, model_key, phase, extra, spec, messages, can_r
     wire = connections.action_protocol(provider, model, opts)
     # This route often returns bare dialogue despite forced tool_choice.
     # Use the same bound action and validator as the JSON retry.
-    if spec.name == "speak" and (provider, model) == ("flyingrtx", "workbuddy_4080:kimi-k3.2-flash"):
+    if (provider, model) == ("flyingrtx", "workbuddy_4080:kimi-k3.2-flash") and spec.name in (
+        "speak", "farewell", "whisper"
+    ):
         wire = "json"
     attempts = []
     rules = public_rules(view)
