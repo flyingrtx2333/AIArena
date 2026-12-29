@@ -330,17 +330,6 @@ struct ParticipantFace: View {
   }
 }
 
-private enum ResultMode: String, CaseIterable {
-  case automatic, all, hidden
-  var title: String {
-    switch self {
-    case .automatic: tr("仅已看完", "Watched only")
-    case .all: tr("全部显示", "Show all")
-    case .hidden: tr("全部隐藏", "Hide all")
-    }
-  }
-}
-
 private struct ReplayLineup: View {
   var result: HistoryEntry?
   let players: [String]
@@ -391,7 +380,7 @@ struct ReplayList: View {
   @AppStorage("historyResults") private var mode = ResultMode.automatic
 
   private func result(for row: Replay) -> HistoryEntry? {
-    guard showHistoryDetails, mode == .all || (mode == .automatic && library.completed(row)),
+    guard showHistoryDetails, library.stage == nil, library.route == nil, mode.allows(row, in: library),
       let entry = library.historyEntries[row.key], entry.finished, !entry.live,
       entry.replay == row, entry.players.count == row.players.count,
       (library.historyMetadata[row.key]?.state ?? "finished") == "finished"
@@ -435,9 +424,8 @@ struct ReplayList: View {
               }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
                 .frame(minHeight: 44).padding(.trailing, 43)
               if showHistoryDetails {
-                let entry = library.historyEntries[row.key]
                 let info = library.historyMetadata[row.key]
-                let state = info?.state ?? (entry?.live == true ? "live" : entry?.finished == false ? "paused" : "finished")
+                let state = library.historyState(row)
                 HStack(spacing: 12) {
                   Label(state == "live" ? tr("进行中", "Live") : state == "paused" ? tr("已暂停", "Paused") : tr("已完赛", "Finished"),
                         systemImage: state == "live" ? "dot.radiowaves.left.and.right" : state == "paused" ? "pause.circle" : "checkmark.circle")
@@ -1024,11 +1012,9 @@ private struct ReplayOptions {
     let lower = period == -1 ? calendar.startOfDay(for: start) : Date().addingTimeInterval(-Double(period) * 86400)
     let upper = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: end)) ?? .distantFuture
     return library.replayIndex.filter { row in
-      let entry = library.historyEntries[row.key]
-      let state = library.historyMetadata[row.key]?.state ?? (entry?.live == true ? "live" : entry?.finished == false ? "paused" : "finished")
       let created = Date(timeIntervalSince1970: TimeInterval(row.created))
       return (game == nil || row.kind == game) && row.contains(query)
-        && (status.isEmpty || state == status)
+        && (status.isEmpty || library.historyState(row) == status)
         && (model.isEmpty || row.players.contains(model))
         && (genre?.contains(row.kind) ?? true)
         && (period == 0 || (created >= lower && (period != -1 || created < upper)))

@@ -290,7 +290,7 @@ import Observation
         if game == .sanguo { try await cards(token.isEmpty ? "new" : "resume") }
         return
       }
-      if match == nil && !route.demo {
+      if route.followLive || (match == nil && !route.demo) {
         live = true
         try await refreshLive()
       } else if match == nil && [.mystery, .sanguo].contains(game) {
@@ -331,8 +331,15 @@ import Observation
   }
   private func refreshLive() async throws {
     let status = try await MatchService.shared.read(game, "status")
+    try Task.checkCancellation()
+    try await updateLive(status)
+  }
+
+  func updateLive(_ status: Field) async throws {
     let id = match?.id ?? status["id"].int
-    guard let m = status["matches"].rows.first(where: { $0["id"].int == id }) else {
+    guard let m = status["matches"].rows.first(where: { $0["id"].int == id }),
+      !m["roomSeats"].exists, match == nil || m["created"].int == match?.created
+    else {
       throw ArenaError.missing
     }
     let config = m["config"]
@@ -340,7 +347,8 @@ import Observation
     let replay = Replay(
       game: game.id, id: id, created: m["created"].int, turns: m["latest"].int,
       players: seats.map { Hub.shortName(config["models"][$0].text) })
-    let changed = match?.turns != replay.turns
+    // A selected live row already has a turn count but no frames or council journal.
+    let changed = !ready || match?.turns != replay.turns
     let wasLive = live
     match = replay
     live =

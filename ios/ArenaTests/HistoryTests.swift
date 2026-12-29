@@ -3,6 +3,90 @@ import XCTest
 @testable import AIArena
 
 final class HistoryTests: XCTestCase {
+  @MainActor func testSpoilersFollowTheExactWatchedMatchAndPrivateView() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let library = Library(defaults: defaults)
+    let matches = try HistoryEntry.entries(.tetris, status: Field(["matches": [row(1), row(2)]]))
+    let watched = matches[0].replay
+    let unfinished = matches[1].replay
+    library.save(watched, turn: watched.turns)
+    library.save(unfinished, turn: unfinished.turns - 1)
+    XCTAssertFalse(ResultMode.hidden.allows(watched, in: library))
+    XCTAssertTrue(ResultMode.automatic.allows(watched, in: library))
+    XCTAssertFalse(ResultMode.automatic.allows(unfinished, in: library))
+    XCTAssertTrue(ResultMode.all.allows(unfinished, in: library))
+    for mode in ResultMode.allCases {
+      XCTAssertFalse(mode.allows(watched, in: library, protectedKey: watched.key))
+    }
+    let visible = matches.filter { ResultMode.automatic.allows($0.replay, in: library) }
+    XCTAssertEqual(HistoryEntry.standings(visible).map(\.played), [1, 1])
+    let reused = Replay(game: watched.game, id: watched.id, created: watched.created + 1,
+      turns: watched.turns, players: watched.players)
+    XCTAssertFalse(ResultMode.automatic.allows(reused, in: library))
+  }
+
+  @MainActor func testLiveRowsUseTheSelectedGameAcrossBothEntrances() throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let library = Library(defaults: defaults)
+    for game in [Game.mafia, .junqi, .tetris] {
+      var current = row(2, done: false)
+      current["latest"] = 0
+      let status = Field(["id": 2, "busy": true, "matches": [current, row(1)]])
+      let matches = try HistoryEntry.entries(game, status: status)
+      let entry = matches[0]
+      library.historyEntries[entry.id] = entry
+      library.launch(game, replay: entry.replay)
+      XCTAssertEqual(library.stage?.replay, entry.replay)
+      XCTAssertTrue(library.stage?.followLive == true)
+      library.stage = nil
+      library.openHistory(entry, continuing: true)
+      XCTAssertEqual(library.stage?.replay, entry.replay)
+      XCTAssertTrue(library.stage?.followLive == true)
+      library.launch(game, replay: matches[1].replay)
+      XCTAssertFalse(try XCTUnwrap(library.stage).followLive)
+      library.historyMetadata[entry.id] = HistoryMetadata(game: game.id, id: 2, created: 102,
+        status: "paused", finished: false, ended: nil, estimated: nil)
+      library.launch(game, replay: entry.replay)
+      XCTAssertFalse(try XCTUnwrap(library.stage).followLive)
+    }
+  }
+
+  @MainActor func testPinnedLiveStatusAdvancesAndNeverSwitchesToAnotherMatch() async throws {
+    let name = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let library = Library(defaults: defaults)
+    let initial = row(2, done: false)
+    let status = Field(["id": 2, "running": true, "matches": [initial]])
+    let match = try XCTUnwrap(HistoryEntry.entries(.tetris, status: status).first)
+    library.openHistory(match)
+    let player = Spectator(try XCTUnwrap(library.stage), library)
+    try await player.updateLive(status)
+    XCTAssertTrue(player.live)
+    XCTAssertEqual(player.last, 11)
+    var next = initial
+    next["latest"] = 12
+    try await player.updateLive(Field(["id": 2, "busy": true, "matches": [next]]))
+    XCTAssertEqual(player.last, 12)
+    next["result"] = "finished"
+    try await player.updateLive(Field(["id": 3, "running": true, "matches": [next, row(3, done: false)]]))
+    XCTAssertFalse(player.live)
+    XCTAssertEqual(player.match?.key, match.id)
+    for key in ["created", "roomSeats"] {
+      var wrong = initial
+      wrong[key] = 900
+      do {
+        try await player.updateLive(Field(["id": 2, "running": true, "matches": [wrong]]))
+        XCTFail("Accepted a different or private match")
+      } catch ArenaError.missing {}
+      XCTAssertEqual(player.match?.key, match.id)
+    }
+  }
+
   private func row(_ id: Int, done: Bool = true) -> [String: Any] {
     [
       "id": id, "created": 100 + id, "seed": 837619, "latest": 11, "day": 3,

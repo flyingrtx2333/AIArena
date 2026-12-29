@@ -240,9 +240,10 @@ struct StageRoute: Identifiable {
   let start: Int
   let demo: Bool
   let paused: Bool
+  let followLive: Bool
   init(
     game: Game, replay: Replay? = nil, practice: Bool = false, demo: Bool = false, start: Int = 0,
-    paused: Bool = false
+    paused: Bool = false, followLive: Bool = false
   ) {
     self.game = game
     self.replay = replay
@@ -251,6 +252,7 @@ struct StageRoute: Identifiable {
     movie = nil
     self.demo = demo
     self.paused = paused
+    self.followLive = followLive
   }
   init(movie: Highlight) {
     self.movie = movie
@@ -260,6 +262,7 @@ struct StageRoute: Identifiable {
     start = 0
     demo = false
     paused = false
+    followLive = false
   }
 }
 

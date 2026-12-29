@@ -1,13 +1,14 @@
 import XCTest
 
 final class ArcadeTests: XCTestCase {
-  @MainActor private func openApp(_ game: String) -> XCUIApplication {
+  @MainActor private func openApp(_ game: String, results: String? = nil) -> XCUIApplication {
     continueAfterFailure = false
     XCUIDevice.shared.orientation = .portrait
     let app = XCUIApplication()
     app.launchArguments = [
       "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-selectedGame", game,
     ]
+    if let results { app.launchArguments += ["-historyResults", results] }
     app.launch()
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 15))
     return app
@@ -370,8 +371,8 @@ final class ArcadeTests: XCTestCase {
 
   @MainActor func testCouncil() { exercise("mafia") }
 
-  @MainActor private func openCouncil(_ id: Int) -> XCUIApplication {
-    let app = openApp("mafia")
+  @MainActor private func openCouncil(_ id: Int, results: String? = nil) -> XCUIApplication {
+    let app = openApp("mafia", results: results)
     let search = app.buttons["搜索"]
     XCTAssertTrue(search.wait(for: \.isHittable, toEqual: true, timeout: 6))
     search.tap()
@@ -606,7 +607,7 @@ final class ArcadeTests: XCTestCase {
   @MainActor func testBlocks() { exercise("tetris") }
 
   @MainActor func testHistoryDialog() {
-    let app = openCouncil(6)
+    let app = openCouncil(6, results: "all")
     let history = app.buttons["stage-history"]
     let play = app.buttons["stage-play"]
     let position = app.staticTexts["stage-position"]
@@ -621,6 +622,7 @@ final class ArcadeTests: XCTestCase {
     capture("CouncilHistory")
     app.buttons["history-details-6"].tap()
     XCTAssertTrue(app.staticTexts["种子 837619"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["history-result-6"].waitForExistence(timeout: 5))
     capture("CouncilDetails")
     app.buttons["history-ranks"].tap()
     XCTAssertTrue(app.staticTexts["胜率"].waitForExistence(timeout: 6))
@@ -648,11 +650,13 @@ final class ArcadeTests: XCTestCase {
   }
 
   @MainActor func testModalResumeAndPrivacy() {
-    let app = openCouncil(6)
+    let app = openCouncil(6, results: "all")
     let play = app.buttons["stage-play"]
     app.buttons["council-reveal"].tap()
     XCTAssertTrue(app.staticTexts["公开视角"].waitForExistence(timeout: 6))
     app.buttons["seat-A"].tap()
+    app.buttons["council-details"].tap()
+    XCTAssertTrue(app.buttons["dialog-close"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.staticTexts["身份未知"].waitForExistence(timeout: 5))
     capture("PublicSeat")
     app.buttons["dialog-close"].tap()
@@ -663,6 +667,7 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(details.waitForExistence(timeout: 18))
     details.tap()
     XCTAssertTrue(app.staticTexts["种子 837619"].waitForExistence(timeout: 6))
+    XCTAssertFalse(app.staticTexts["history-result-6"].exists)
     XCTAssertFalse(app.staticTexts["狼人阵营胜"].exists)
     capture("PublicHistory")
     app.buttons["dialog-close"].tap()
@@ -689,7 +694,7 @@ final class ArcadeTests: XCTestCase {
   }
 
   @MainActor func testLobbyHistory() {
-    let app = openApp("tetris")
+    let app = openApp("tetris", results: "hidden")
     app.buttons["game-history"].tap()
     let field = app.textFields["history-query"]
     XCTAssertTrue(field.waitForExistence(timeout: 6))
@@ -719,12 +724,18 @@ final class ArcadeTests: XCTestCase {
     field.typeText("#19\n")
     let match = app.buttons["history-play-19"]
     XCTAssertTrue(match.waitForExistence(timeout: 22))
+    let spoilers = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '胜出' OR label CONTAINS '得分 '"))
+    XCTAssertFalse(spoilers.firstMatch.exists)
     match.tap()
     XCTAssertTrue(app.buttons["play"].waitForExistence(timeout: 10))
     XCTAssertEqual(app.staticTexts["stage-match-id"].label, "#19")
     app.buttons["stage-history"].tap()
     XCTAssertTrue(match.waitForExistence(timeout: 22))
+    XCTAssertFalse(spoilers.firstMatch.exists)
     capture("TankHistory")
+    app.buttons["history-ranks"].tap()
+    XCTAssertTrue(app.staticTexts["战绩已隐藏"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.staticTexts["胜率"].exists)
     app.buttons["dialog-close"].tap()
     app.buttons["stage-speed"].tap()
     app.buttons["1.5×"].tap()

@@ -396,7 +396,7 @@ import SwiftUI
     let start = replay.map(resume) ?? 0
     stage = StageRoute(
       game: game, replay: replay, practice: practice, demo: replay == nil && !isLive(game),
-      start: start)
+      start: start, followLive: replay.map { historyState($0) == "live" } ?? false)
   }
   func open(_ m: Match, turn: Int? = nil, paused: Bool = false) {
     guard canOpen(.tank) else { return }

@@ -27,8 +27,14 @@ struct HistoryDialog: View {
   @State private var expanded: String?
   @State private var loading = true
   @State private var failed = false
+  @AppStorage("historyResults") private var resultMode = ResultMode.automatic
   @FocusState private var searching: Bool
   private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  private func showsResult(_ row: HistoryEntry) -> Bool {
+    if resultMode == .automatic && (row.live || !row.finished) { return false }
+    return resultMode.allows(row.replay, in: library, protectedKey: concealed ? current?.key : nil)
+  }
 
   var body: some View {
     ArenaDialog(
@@ -168,7 +174,7 @@ struct HistoryDialog: View {
       HistoryRow(
         row: row, wide: wide, active: row.id == current?.key,
         continuing: current == nil && library.resume(row.replay) > 0, expanded: row.id == expanded,
-        concealed: concealed && row.id == current?.key
+        concealed: !showsResult(row)
       ) {
         searching = false
         expanded = expanded == row.id ? nil : row.id
@@ -180,16 +186,23 @@ struct HistoryDialog: View {
   }
 
   @ViewBuilder private var standings: some View {
-    if failed && rows.allSatisfy({ $0.seed.isEmpty }) {
+    Picker(tr("显示赛果", "Results"), selection: $resultMode) {
+      ForEach(ResultMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
+    }.pickerStyle(.menu).accessibilityIdentifier("history-rank-results")
+      .frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 8)
+    if resultMode == .hidden {
+      empty(tr("战绩已隐藏", "Results hidden"))
+    } else if failed && rows.allSatisfy({ $0.seed.isEmpty }) {
       empty(tr("联网后可查看战绩", "Connect to view standings"))
     } else {
-      let records = HistoryEntry.standings(rows.filter { !concealed || $0.id != current?.key })
+      let records = HistoryEntry.standings(rows.filter(showsResult))
         .enumerated().filter { _, r in
           term.isEmpty || r.id.localizedCaseInsensitiveContains(term)
             || Hub.label(r.id).localizedCaseInsensitiveContains(term)
         }
       if records.isEmpty {
-        empty(tr("暂无完赛记录", "No finished games"))
+        empty(resultMode == .automatic
+          ? tr("暂无已看完的对局", "No watched games yet") : tr("暂无完赛记录", "No finished games"))
       } else {
         Section {
           ForEach(records, id: \.element.id) { index, record in
@@ -246,12 +259,13 @@ private struct HistoryRow: View {
         .font(.caption.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.76).foregroundStyle(
           Color.slate)
         Spacer(minLength: 0)
-        if row.replay.turns > 0 {
+        if row.replay.turns > 0 || (row.canFollowLive && !active) {
           Button(action: play) {
             HStack(spacing: 5) {
               Image(systemName: active ? "arrow.counterclockwise" : "play.fill").font(.caption2)
               Text(
-                active ? tr("从头看", "Restart") : continuing ? tr("续看", "Resume") : tr("回放", "Replay")
+                active ? tr("从头看", "Restart") : row.canFollowLive ? tr("看直播", "Watch live")
+                  : continuing ? tr("续看", "Resume") : tr("回放", "Replay")
               ).font(.caption.bold())
             }.lineLimit(1).fixedSize().padding(.horizontal, 12).frame(height: 30)
               .foregroundStyle(active ? Color.black : .white)
@@ -290,7 +304,10 @@ private struct HistoryRow: View {
       }.font(.caption).foregroundStyle(Color.slate).padding(.top, 9)
       if expanded {
         HStack {
-          if !concealed { Text(row.result).foregroundStyle(Color.sand) }
+          if !concealed {
+            Text(row.result).foregroundStyle(Color.sand)
+              .accessibilityIdentifier("history-result-\(row.replay.id)")
+          }
           Spacer()
           if !row.seed.isEmpty { Text(tr("种子 ", "Seed ") + row.seed).monospacedDigit() }
         }.font(.caption).padding(.top, 9).foregroundStyle(Color.slate)

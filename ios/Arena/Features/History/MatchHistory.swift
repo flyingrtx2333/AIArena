@@ -1,5 +1,21 @@
 import Foundation
 
+enum ResultMode: String, CaseIterable {
+  case automatic, all, hidden
+  var title: String {
+    switch self {
+    case .automatic: tr("仅已看完", "Watched only")
+    case .all: tr("全部显示", "Show all")
+    case .hidden: tr("全部隐藏", "Hide all")
+    }
+  }
+
+  @MainActor func allows(_ replay: Replay, in library: Library, protectedKey: String? = nil) -> Bool {
+    guard replay.key != protectedKey else { return false }
+    return self == .all || (self == .automatic && library.completed(replay))
+  }
+}
+
 struct HistoryMetadata {
   let game: String
   let id, created: Int
@@ -109,6 +125,7 @@ struct HistoryEntry: Identifiable {
   let failed, missing: Int
   var id: String { replay.key }
   var finished: Bool { !result.isEmpty && result != "null" }
+  var canFollowLive: Bool { live && !finished && replay.kind != .tank }
   private let teamMode: Bool?
   private let winningTeam: TankSide?
   var outcome: String {
@@ -292,8 +309,18 @@ struct HistoryEntry: Identifiable {
 }
 
 extension Library {
+  func historyState(_ replay: Replay) -> String {
+    let info = historyMetadata[replay.key]
+    if let status = info?.status { return status }
+    if let entry = historyEntries[replay.key] {
+      if entry.finished { return "finished" }
+      return entry.live ? "live" : "paused"
+    }
+    return info?.state ?? "finished"
+  }
+
   func openHistory(_ row: HistoryEntry, continuing: Bool = false) {
-    guard let game = row.replay.kind, row.replay.turns > 0 else { return }
+    guard let game = row.replay.kind, row.replay.turns > 0 || row.canFollowLive else { return }
     guard canOpen(game) else { return }
     if game == .tank {
       // Preserve the original provider IDs for offline sample recognition.
@@ -301,7 +328,8 @@ extension Library {
       open(known ?? row.tank, turn: continuing ? resume(row.replay) : 0)
     } else {
       select(game)
-      stage = StageRoute(game: game, replay: row.replay, start: continuing ? resume(row.replay) : 0)
+      stage = StageRoute(game: game, replay: row.replay, start: continuing ? resume(row.replay) : 0,
+        followLive: row.canFollowLive)
     }
   }
 }
