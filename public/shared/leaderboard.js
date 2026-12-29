@@ -166,11 +166,12 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
         : '<div class="ar-rows" aria-hidden="true">' + '<i></i>'.repeat(10) + '</div>'
       return
     }
-    const list = ranked.filter(r => normalize(r.name).includes(query))
-    list.sort((a, b) => {
+    // Rank the whole board before search so a single match keeps its place.
+    const list = ranked.slice().sort((a, b) => {
       const delta = sort === 'name' ? a.name.localeCompare(b.name) : a[sort] - b[sort]
-      return delta * direction || a.rank - b.rank
-    })
+      return delta * direction
+    }).map((r, i) => ({ ...r, rank: i + 1 }))
+      .filter(r => normalize(r.name).includes(query))
     if (!list.length) {
       panel.innerHTML = `<p class="lb-empty" role="status">${t(ranked.length ? '没有匹配的模型' : '该榜单暂无已完结对局')}</p>`
       return
@@ -196,15 +197,13 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
     panel.setAttribute('aria-labelledby', tab.id)
     sort = 'wins'
     direction = -1
-    // The server's overall order resolves ties between identically named models.
-    // Keep that rank stable when filtering or sorting the columns locally.
+    // Stable sorts keep the default standings as the tie-breaker.
     ranked = []
     for (const model of models) {
       const record = id === 'all' ? model.overall : model.played.find(s => s.game === id)
       if (record) ranked.push({ ...model, ...record })
     }
     if (id !== 'all') ranked.sort(byWins)
-    ranked.forEach((r, i) => { r.rank = i + 1 })
     render()
     tab.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     if (index != null) {
@@ -270,8 +269,8 @@ export function mountLeaderboard(body, search, rows, initial, loadValue, catalog
     const head = event.target.closest('[data-sort]')
     if (head) {
       const key = head.dataset.sort
-      direction = key === sort ? -direction : ['rank', 'name'].includes(key) ? 1 : -1
-      sort = key
+      direction = key === sort ? -direction : key === 'name' ? 1 : -1
+      sort = key === 'rank' ? 'wins' : key
       render()
       panel.querySelector(`[data-sort="${key}"]`).focus({ preventScroll: true })
       return
