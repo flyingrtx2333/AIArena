@@ -55,7 +55,7 @@ class PlayersTest(unittest.TestCase):
             self.assertEqual(len([r for r in st["log"] if r["type"] == "speech"]), 12)
             self.assertEqual(send.call_count, 12)
             st = room.resolve(st, {s: {"target": "abstain"} for s in st["seats"]})
-            self.assertEqual({t[1] for t in room.pending(st, {}).values()}, {"whisper"})
+            self.assertEqual({t[1] for t in room.pending(st, {}).values()}, {"whisper", "night"})
 
     def test_live_manager_commits_exactly_one_frame_per_speaker(self):
         from games.mafia.runner import MafiaManager
@@ -97,8 +97,11 @@ class PlayersTest(unittest.TestCase):
         pack = engine.alive_seats(st, role="wolf")
         for n in range(1, 4):
             jobs = room.pending(st, {})
-            self.assertCountEqual(jobs, pack)
+            seer, = engine.alive_seats(st, role="seer")
             moves = {}
+            if n == 1:
+                moves[seer] = accept(st, jobs.pop(seer), {"target": pack[0]})
+            self.assertCountEqual(jobs, pack)
             for s, job in jobs.items():
                 self.assertEqual(job[2]["round"], n)
                 data = {"speech": f"先商量{n}"}
@@ -107,8 +110,32 @@ class PlayersTest(unittest.TestCase):
                 moves[s] = accept(st, job, data)
             room.resolve(st, moves)
         self.assertEqual({job[1] for job in room.pending(st, {}).values()}, {"night"})
+        self.assertNotIn(seer, room.pending(st, {}))
         self.assertEqual(request(st, pack[0], "night").count("先商量"), 6)
         self.assertNotIn("先商量", request(st, engine.alive_seats(st, role="seer")[0], "night"))
+
+    def assert_private_views(self, st):
+        for seat, me in st["players"].items():
+            agent = engine.agent_view(st, seat)
+            human = room.view(st, seat)
+            self.assertEqual(human["log"], agent["log"])
+            for row in human["log"]:
+                if row["secret"] and row["seat"] != seat:
+                    self.assertEqual(me["role"], "wolf")
+                    self.assertIn(row["type"], ("wolf_chat", "whisper"))
+                    if not me["alive"]:
+                        self.assertLessEqual(row["turn"], me["death_turn"])
+            for other, p in st["players"].items():
+                known = other == seat or p.get("revealed") or me["role"] == p["role"] == "wolf"
+                self.assertEqual(agent["players"][other]["role"], p["role"] if known else "unknown")
+                self.assertEqual(human["players"][other].get("role"), p["role"] if known else None)
+            self.assertEqual(agent["seer_checks"], st["seer_checks"] if me["role"] == "seer" else [])
+            self.assertEqual(agent["witch_potions"], st["witch_potions"] if me["role"] == "witch" else {})
+            self.assertEqual(human["potions"], st["witch_potions"] if me["role"] == "witch" else None)
+            self.assertNotIn("_agency", agent)
+            self.assertNotIn("_agency", human)
+            self.assertNotIn("当时的判断", str(human))
+            self.assertNotIn("本人的记录", str(human))
 
     def test_complete_tables_include_elections_shots_and_secret_ballots(self):
         rng = random.Random(55)
@@ -121,6 +148,7 @@ class PlayersTest(unittest.TestCase):
                 for _ in range(600):
                     if st["result"]:
                         break
+                    self.assert_private_views(st)
                     tasks = room.pending(st, answers)
                     if not tasks:
                         st = room.resolve(st, answers)

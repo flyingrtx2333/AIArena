@@ -1,6 +1,7 @@
 """Nickname grounding and private actions on mixed human/model tables."""
 import copy
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from games.mafia import multiplayer as council_table
@@ -29,6 +30,38 @@ def speak(st, text):
 
 
 class IdentityTest(unittest.TestCase):
+    def test_repeated_room_replacements_keep_public_names_and_faces(self):
+        api = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(api.close)
+        with patch.dict(rooms.MODELS, {key: key for key in POOL}, clear=True):
+            desk = api._create(dict(game="mafia", size=6, name="小舟"), "owner", None)
+            desk.update(models=dict(zip("ABCDEF", POOL)), state=engine.standard(5), phase="playing", paused=True)
+            council_table.begin(desk)
+
+            def people():
+                return [(p["name"], p.get("avatar")) for p in rooms._view(desk, "A")["seats"].values()]
+
+            original = people()
+            self.assertEqual(original[1], ("Gemini", "gemini"))
+            for key in (FISH, GPT):
+                council_table.model(desk, "A", dict(ticket=desk["ticket"], seat="B", model=key))
+                self.assertEqual(desk["models"]["B"], key)
+                self.assertEqual(people(), original)
+                self.assertIn("Gemini", request(desk["state"], "B", "whisper", round=1))
+
+    def test_profile_refresh_cannot_rename_the_host_after_dealing(self):
+        api = rooms.Rooms(":memory:", pace=0)
+        self.addCleanup(api.close)
+        desk = api._create(dict(game="mafia", size=6, name="房主"), "owner", None)
+        desk.update(models=dict(zip("ABCDEF", POOL)), state=engine.standard(5), phase="playing", paused=True)
+        council_table.begin(desk)
+        api._save(desk)
+        request = SimpleNamespace(server=SimpleNamespace(access=SimpleNamespace(cookie="arena", host=None)), headers={})
+        profile = {"name": "新昵称", "avatar": "gemini"}
+        view, _ = api.request(request, "owner", {"action": "read", "id": desk["id"]}, profile)
+        self.assertEqual(view["seats"]["A"]["name"], "房主")
+        self.assertEqual(api._load(desk["id"])["members"]["A"]["name"], "房主")
+
     def test_human_at_is_only_a_mention_through_the_room_action(self):
         api = rooms.Rooms(":memory:")
         self.addCleanup(api.close)

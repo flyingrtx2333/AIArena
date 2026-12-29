@@ -11,7 +11,7 @@ import { createModelPicker, createProvidersModal } from '/shared/providers-modal
 import { createMatchHistory } from '/shared/match-history.js'
 import { createUsageModal } from '/shared/usage-modal.js'
 import { estimate, costLabel } from '/shared/pricing.js'
-import { roster } from './cast.js'
+import { castModels, roster } from './cast.js'
 import { icon } from './icons.js'
 import { councilSound } from './sound.js'
 import { council, colors } from './council.js'
@@ -201,7 +201,7 @@ function render(mode) {
   $('turn-label').title = describe(cursor)
   $('node-name').textContent = track.nodes[cursor].seat && (!scene || scene.clock.action.entry) ? nodeName(cursor) : ''
   const syncing = replayId === null && follow && !m.result && performance.now() < syncingUntil
-  const status = scene ? playing ? '行动中' : '已暂停' : replayTimer ? '回放中' : state.result || (!follow ? '回看暂停' : data.busy && !data.running ? '正在结算'
+  const status = scene ? playing ? '行动中' : '已暂停' : replayTimer ? '回放中' : state.result || (!follow ? '回看暂停' : data.busy && !data.running ? '暂停中，等待已发请求'
     : data.running ? data.recovering ? recoveryLabel(data.recovery) : data.busy && !data.live_speeches?.length ? '推演中' : '进行中' : syncing ? '直播同步中' : turn ? data.spectator ? '等待直播更新' : '已暂停' : '待开局')
   $('state-label').textContent = status
   $('state-label').classList.toggle('active',!!playing || syncing || (!scene && follow && data.running))
@@ -378,7 +378,7 @@ async function refresh() {
     if (version !== token) return
     const next = viewing(res)
     if (next.running || next.busy || (replayId != null && !replayPaused)) fx.warm()
-    for (const item of next.matches) if (!item.roomSeats) item.names = roster(item.config.cast_models || item.config.models)
+    for (const item of next.matches) if (!item.roomSeats) item.names ??= roster(castModels(item))
     const m = next.matches.find(x => x.id === next.id)
     if (!m) throw new Error('没有可用的对局')
     if (m.roomSeats) m.people = councilPlayers(roomPlayers(m.roomSeats))

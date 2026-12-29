@@ -136,7 +136,7 @@ def attempt(state, seat, phase, provider, token, number):
                 if issue and not meta["error"]:
                     meta["error"] = {"limit": "输出未完成", "empty": "空回复", "guard": "安全校验拦截",
                                      "speech_length": "发言超长", "target": "目标无效",
-                                     "json": "回复格式异常"}.get(issue, "回复无效")
+                                     "rule_echo": "发言照抄规则", "json": "回复格式异常"}.get(issue, "回复无效")
             try:
                 with store.lock, store.db:
                     store.db.executemany("INSERT INTO mafia_traces(game_key,started,meta,detail) VALUES(?,?,?,?)",

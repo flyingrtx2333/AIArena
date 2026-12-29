@@ -52,9 +52,9 @@ actor CouncilOdds {
         })
       inspected = today.contains { $0["type"].text == "seer" }
       potion = drug.map { index($0["target"].text) }
-      poisoned = drug?["text"].text.prefix(while: { $0 != "（" }).contains("毒杀") ?? false
+      poisoned = drug.map(CouncilNode.usedPoison) ?? false
       attack = index(
-        today.last { $0["type"].text == "wolf_chat" && $0["text"].text.hasPrefix("决定") }?["target"]
+        today.last { $0["type"].text == "wolf_chat" && CouncilNode.finalKnife($0) }?["target"]
           .text ?? "")
       shot = index(
         today.last { $0["type"].text == "hunter" && $0["turn"].int > state["turn"].int }?["target"]

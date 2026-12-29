@@ -4,6 +4,15 @@ struct CouncilNode {
   let turn: Int
   let line: Int?
   let label: String
+  static func usedPoison(_ row: Field) -> Bool {
+    if row["potion"].exists { return row["potion"].text == "毒药" }
+    let text = row["text"].text
+    return text.hasPrefix("使用毒药") || text.prefix(while: { $0 != "（" }).contains("毒杀")
+  }
+  static func finalKnife(_ row: Field) -> Bool {
+    if row["final"].exists { return row["final"].flag }
+    return row["seat"].text.isEmpty || row["text"].text.hasPrefix("决定")
+  }
   static let names = [
     "whisper": "狼队密议", "wolf_chat": "狼队决策", "seer": "查验", "witch": "用药决策", "hunter": "开枪",
     "speech": "发言",
@@ -30,7 +39,7 @@ struct CouncilNode {
           heal = false
           poison = false
         } else if !target.isEmpty {
-          if row["text"].text.contains("毒杀") { poison = false } else { heal = false }
+          if usedPoison(row) { poison = false } else { heal = false }
         }
       }
       if type == "speech" { speeches.insert(t) }

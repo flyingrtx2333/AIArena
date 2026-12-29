@@ -151,7 +151,8 @@ function feed(r) {
 }
 
 export function recoveryLabel(info) {
-  const reason = {timeout:'响应超时', limit:'输出未完成', invalid:'回复无效', empty:'回复为空', rate:'请求受限'}
+  const reason = {timeout:'响应超时', limit:'输出未完成', invalid:'回复无效', empty:'回复为空',
+    rate:'请求受限', guard:'安全校验未通过', rule_echo:'发言照抄规则'}
   return t(reason[info?.cause] || '模型暂不可用') + ' · ' + t('正在重试')
 }
 

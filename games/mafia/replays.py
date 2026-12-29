@@ -119,7 +119,7 @@ def _legacy(log, turn):
             if row["seat"] == row["target"]:
                 potions = {"heal": False, "poison": False}
             else:
-                potions["poison" if row["text"].startswith("使用毒药") else "heal"] = False
+                potions["poison" if engine.used_poison(row) else "heal"] = False
     return dict(phase=phase, day=day, sheriff=sheriff, witch_potions=potions)
 
 
@@ -194,7 +194,7 @@ def frame(db, participant, mid, turn, *, review=False):
                 events.append(dict(type=kind, seat=seat, target=target,
                                    team=players[target]["team"]))
             elif kind == "witch" and target:
-                events.append(dict(type="witch_poison" if r["text"].startswith("使用毒药") else "witch_save",
+                events.append(dict(type="witch_poison" if engine.used_poison(r) else "witch_save",
                                    seat=seat, target=target, self_save=seat == target))
             elif kind == "death":
                 for dead in target.split(","):
@@ -205,17 +205,23 @@ def frame(db, participant, mid, turn, *, review=False):
         saved = next((e["target"] for e in events if e["type"] == "witch_save"), None)
         # A poison death or a pack suggestion is not proof of the actual
         # wolf target. For old archives show only a recorded outcome/final choice.
-        wolf_target = saved or next((e["seat"] for e in events
-                                     if e["type"] == "death" and e["cause"] == "狼刀"), None)
-        if not wolf_target:
-            wolf_target = next((r["target"] for r in reversed(now_visible)
-                                if r["type"] == "wolf_chat" and r["text"].startswith("决定刀")), None)
+        decision = next((r for r in reversed(now_visible) if r["type"] == "wolf_chat"
+                         and (r.get("final") or not r["seat"])), None)
+        if decision is not None:
+            wolf_target = decision["target"] or None
+        else:
+            wolf_target = saved or next((e["seat"] for e in events
+                                         if e["type"] == "death" and e["cause"] == "狼刀"), None)
+            if not wolf_target:
+                wolf_target = next((r["target"] for r in reversed(now_visible)
+                                    if r["type"] == "wolf_chat" and "final" not in r
+                                    and r["text"].startswith("决定刀")), None)
         view["last_night"] = dict(killed=killed, saved=saved, wolf_target=wolf_target)
         view["seer_checks"] = [dict(day=r["day"], target=r["target"], team=players[r["target"]]["team"])
                                for r in view["log"] if r["type"] == "seer" and r["target"] in players]
         view["witch_saved"] = next((r["target"] for r in reversed(view["log"])
                                     if r["type"] == "witch" and r["target"]
-                                    and not r["text"].startswith("使用毒药")), "")
+                                    and not engine.used_poison(r)), "")
     view["log"] = identity.display_log(view["log"], info["names"], humans)
     view.update(seats=state["seats"], result=display(view["result"]), win_reason=view["reason"],
                 lineup=engine.public_lineup(p["role"] for p in players.values()),

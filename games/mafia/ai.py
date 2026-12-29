@@ -5,7 +5,7 @@ import time
 
 from aiarena.models import connections, model_names, prompt_guard
 from games.mafia import engine, identity, protocol, recovery, traces
-from games.mafia.player import build_messages
+from games.mafia.player import build_messages, public_rules
 
 
 def _context(state, seat, phase, models, extra):
@@ -24,9 +24,18 @@ def _context(state, seat, phase, models, extra):
     return view, visible
 
 
-def parse_and_validate(text, usage, spec, system):
+def parse_and_validate(text, usage, spec, system, rules=""):
     data, issue = protocol.unpack(text, usage, spec)
     if not prompt_guard.output_safe(text, system) or not prompt_guard.output_safe(data, system):
+        # Only a verbatim public-rule quotation in a speech may be rephrased.
+        # Never pass a blocked reply back to the model or accept it as a move.
+        private = system.removeprefix(rules)
+        if (not issue and spec.name in ("speak", "whisper", "farewell")
+                and isinstance(data, dict) and isinstance(data.get("speech"), str)
+                and rules and private and private != system
+                and prompt_guard.output_safe(text, private) and prompt_guard.output_safe(data, private)
+                and not prompt_guard.output_safe(data["speech"], rules)):
+            return None, "rule_echo"
         return None, "guard"
     if issue:
         return None, issue
@@ -45,7 +54,7 @@ def _delivery(messages, spec, wire):
     )
 
 
-def _request(provider, token, model, opts, messages, spec, wire):
+def _request(provider, token, model, opts, messages, spec, wire, rules):
     """Return only bounded diagnostics. Never echo rejected drafts or platform error messages."""
     limit = opts["budget"]
     try:
@@ -62,12 +71,14 @@ def _request(provider, token, model, opts, messages, spec, wire):
         )
         if usage.get("_finish") == "content_filter":
             return None, usage, "guard", None
-        move, issue = parse_and_validate(text, usage, spec, messages[0]["content"])
+        move, issue = parse_and_validate(text, usage, spec, messages[0]["content"], rules)
         if move is not None or issue == "guard":
             return move, usage, issue, None
         retry = "json" if wire == "tool" and not usage.get("_tool_calls") else wire
         finish = usage.get("_finish")
     except connections.EmptyReply as exc:
+        if exc.finish == "content_filter":
+            return None, exc.usage, "guard", None
         usage, issue, finish = exc.usage, "empty", exc.finish
         retry = connections.action_retry(exc, wire)
     except (connections.PlatformError, OSError, ValueError) as exc:
@@ -115,10 +126,11 @@ def invoke_with_retry(view, seat, model_key, phase, extra, spec, messages, can_r
     token = connections.token_for(provider, "")
     wire = connections.action_protocol(provider, model, opts)
     attempts = []
+    rules = public_rules(view)
     for number in (1, 2):
         started = time.monotonic()
         with traces.attempt(view, seat, phase, provider, token, number) as outcome:
-            move, usage, issue, retry = _request(provider, token, model, opts, messages, spec, wire)
+            move, usage, issue, retry = _request(provider, token, model, opts, messages, spec, wire, rules)
             outcome["issue"] = issue
         row = _record(
             seat,
@@ -135,14 +147,12 @@ def invoke_with_retry(view, seat, model_key, phase, extra, spec, messages, can_r
             break
         kind = issue if issue in recovery.FAILURES else "invalid"
         row.update(issue=issue, failure_kind=kind, failed=recovery.failure_label(kind))
-        if issue == "guard":
-            row["failed"] = "安全校验拦截异常模型输出"
         if number == 2 or not retry or not _retry_ready(kind, can_retry):
             break
         row["failed"] += "，已重试"
         attempts.append(row)
         wire = retry
-        if kind in ("invalid", "limit", "empty"):
+        if kind in ("invalid", "limit", "empty", "rule_echo"):
             messages = [*messages, {"role": "user", "content": spec.correction(issue)}]
         if kind == "limit":
             spec = protocol.bind(view, seat, phase, extra, minimal=True)

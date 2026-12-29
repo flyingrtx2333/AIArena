@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from aiarena.models import connections
-from checks.mafia_fixtures import POOL, spec
+from checks.mafia_fixtures import POOL, messages, spec
 from checks.test_mafia_dark import seats, table
 from games.mafia import ai, protocol, room
 from games.mafia import engine as e
@@ -55,6 +55,24 @@ class ProtocolTest(unittest.TestCase):
             if "tools" in body:
                 self.assertNotRegex(str(body["messages"]), r"thought|memo|speech|target|JSON|parameters")
         return move, row, sent
+
+    def test_only_public_rules_can_be_rephrased_once(self):
+        rules = messages(self.st, self.me, "day_speech")[0]["content"].splitlines()[0]
+        echo = reply("speak", {"speech": rules})
+        move, row, sent = self.act("day_speech", [echo, reply("speak", {"speech": "我想听听你的判断。"})])
+        self.assertEqual(move["speech"], "我想听听你的判断。")
+        self.assertEqual(row["attempts"][0]["issue"], "rule_echo")
+        self.assertNotIn(rules, str(row))
+        self.assertIn("不要照抄规则", sent[-1]["messages"][-1]["content"])
+        move, row, sent = self.act("day_speech", [echo, echo])
+        self.assertFalse(move)
+        self.assertEqual(row["failure_kind"], "rule_echo")
+        self.assertEqual(len(sent), 2)
+        for text in ("", "这条回复被平台过滤"):
+            move, row, sent = self.act("day_speech", [plain(text, "content_filter")])
+            self.assertFalse(move)
+            self.assertEqual(row["failure_kind"], "guard")
+            self.assertEqual(len(sent), 1)
 
     def test_platform_failures_share_one_retry_and_busy_routes_wait(self):
         for status, cause in [(400, "parameters"), (429, "rate"), (500, "upstream"), (503, "upstream")]:

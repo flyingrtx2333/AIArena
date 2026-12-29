@@ -1,4 +1,4 @@
-import { portraitSlots } from './cast.js'
+import { castModels, portraitSlots } from './cast.js'
 import { routeKey } from '../../shared/model-names.js'
 import { voice } from '../../shared/voice.js'
 import { escHtml as esc, modelLogoSvg, shortModelName } from '/shared/providers-modal.js'
@@ -38,7 +38,7 @@ function seatName(v, seat) {
 }
 function identity(v, seat) {
   if (v.people) return playerLogo(v.people[seat]) + esc(seatName(v,seat))
-  const key = v.match.config.models[seat]
+  const key = castModels(v.match)[seat]
   const logo = !key || key === 'local' ? '' : modelLogoSvg(shortModelName(key.split('|').pop()))
   return logo + esc(seatName(v,seat))
 }
@@ -206,9 +206,10 @@ function stage(v,feature) {
     : reveal ? '狼人 ' + wolf + '   /   好人 ' + (alive.length-wolf)
     : '身份隐藏')
 
-  const playersKey = JSON.stringify(v.people || match.config.models)
-  const slots = portraitSlots(match.config.models)
-  const portrait = (s,i) => v.people?.[s].art || portraitFor(match.config.models[s],seatName(v,s),slots[s] ?? i)
+  const characters = castModels(match)
+  const playersKey = JSON.stringify(v.people || [characters, match.names])
+  const slots = portraitSlots(characters)
+  const portrait = (s,i) => v.people?.[s].art || portraitFor(characters[s],seatName(v,s),slots[s] ?? i)
   const positions = Object.fromEntries(seats.map((s,i) => [s,pos(i,seats.length)]))
   showBubble(v,positions)
   if (layout !== playersKey) {
@@ -221,7 +222,7 @@ function stage(v,feature) {
       const art = portrait(s,i)
       const photo = v.people?.[s].photo
       const face = photo ? `<img class="profile-photo" src="${photo}" alt="">`
-        : art ? '<canvas width="240" height="325" aria-hidden="true"></canvas>' : modelLogoSvg(key)
+        : art ? '<canvas width="240" height="325" aria-hidden="true"></canvas>' : modelLogoSvg(characters[s])
       return `<button class="seat-node" data-seat="${s}" style="--x:${x}%;--y:${y}%;--ink:${colors[s]}" aria-label="${esc(name)} · ${esc(modelLabel(key))}">
         <span class="seat-art">${face}</span>
         <span class="stamp"></span><span class="badge" title="警长 · 放逐票计 1.5 票" hidden>${icon('crown')}</span>
@@ -293,7 +294,7 @@ function stage(v,feature) {
       feature:featured ? feature.canvas : reacting ? feature.reaction : null, frozen:(featured || reacting) && feature.freeze }
   })
   const event = JSON.stringify([match.id,t.day,t.turn,speech,feature?.counter,action?.kind,action?.entry,action?.hit])
-  const styles = t.autonomous || speech?.autonomous ? reactionStyles(match.config.models) : null
+  const styles = t.autonomous || speech?.autonomous ? reactionStyles(characters) : null
   const cast = animate(actors,event,(s,now) => {
     const cue = councilCue(t,s,now,speech?.reply_to ? {...speech,suspect:speech.reply_to} : speech,v.duration,match.names)
     if (cue.poses) {

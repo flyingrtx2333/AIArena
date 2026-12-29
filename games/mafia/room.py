@@ -25,9 +25,7 @@ def lineup(size, config=None):
     return deck
 
 
-def begin(seats, *, lineup=None, free_interruption=False):
-    if free_interruption is not False:
-        raise ValueError("标准暗牌局按顺序发言")
+def begin(seats, *, lineup=None):
     return e.standard(secrets.randbits(128), seats, lineup=lineup)
 
 
@@ -49,7 +47,7 @@ def _shot(state, answers):
             and state["day"] == 1
         ):
             return None
-        actions = dict(answers) if state["phase"] == "night" else {}
+        actions = {**state["_agency"].get("inspection", {}), **answers} if state["phase"] == "night" else {}
         target = (state["pending_dawn"]["wolf_target"] if state["phase"] == "dawn"
                   else e.choose_wolf_target(state, actions))
         if target and state["players"][target]["role"] == "hunter":
@@ -57,6 +55,12 @@ def _shot(state, answers):
             if target in view["last_night"]["killed"] and view["players"][target]["death_cause"] == "狼刀":
                 return target, view
     return None
+
+
+def _seer_tasks(state, answers):
+    sealed = state["_agency"].get("inspection", {})
+    return {s: (s, "night", {}) for s in e.alive_seats(state, role="seer")
+            if s not in sealed and s not in answers and e.seer_targets(state, s)}
 
 
 def pending(state, answers):
@@ -71,6 +75,9 @@ def pending(state, answers):
         return {} if actor in answers else {actor: (actor, phase, {})}
     active = forum.pending(state, answers)
     if active is not None:
+        # The seer acts on the same initial snapshot as the first whisper.
+        if phase == "night" and state["_agency"].get("round", 1) == 1:
+            active.update(_seer_tasks(state, answers))
         return active
     tasks = {}
     if phase == "night":
@@ -85,9 +92,7 @@ def pending(state, answers):
                     state["witch_potions"]["poison"] or e.can_heal(state, seat, target)
                 ):
                     tasks[seat] = (seat, phase, {"wolf_target": target if state["witch_potions"]["heal"] else None})
-        for seat in e.alive_seats(state, role="seer"):
-            if seat not in answers and e.seer_targets(state, seat):
-                tasks[seat] = (seat, phase, {})
+        tasks.update(_seer_tasks(state, answers))
     elif phase in ("signup", "day_vote"):
         seats = e.alive_seats(state) if phase == "signup" else e.voters(state)
         tasks = {s: (s, phase, {}) for s in seats if s not in answers}
@@ -193,7 +198,7 @@ def human(state, task, choice, text):
 ACTION_SECONDS = 90
 
 
-def collect(tasks, models, decide, acting=None, *, current=None, cancelled=None):
+def collect(tasks, models, decide, acting=None, *, current=None, cancelled=None, retain=None):
     """Bound a simultaneous wave. Only the ticket owner commits completed answers."""
     started = time.monotonic()
     delays = connections.dispatch_delays({k: models[t[0]] for k, t in tasks.items()})
@@ -230,7 +235,7 @@ def collect(tasks, models, decide, acting=None, *, current=None, cancelled=None)
             ready, _ = wait(pending, timeout=max(0, min(remaining, .3)), return_when=FIRST_COMPLETED)
             now = time.monotonic()
             ready.update(f for f, k in pending.items() if deadlines[k] <= now)
-            if not ready and current and not current():
+            if not ready and current and not current() and not (retain and retain()):
                 break
             if cancelled:
                 for future, slot in list(pending.items()):
@@ -267,7 +272,7 @@ def collect(tasks, models, decide, acting=None, *, current=None, cancelled=None)
         pool.shutdown(wait=False, cancel_futures=True)
 
 
-def batch(state, tasks, models, available, decide, *, current, acting=None, cancelled=None):
+def batch(state, tasks, models, available, decide, *, current, acting=None, cancelled=None, retain=None):
     """Use the same routing, private snapshot and retries for AI matches and rooms."""
     started = time.time()
     routes = dict(models)
@@ -281,7 +286,7 @@ def batch(state, tasks, models, available, decide, *, current, acting=None, canc
             return {}, {"failed": "模型已停用", "failure_kind": "disabled"}
         return decide(snapshot, task, routes)
 
-    wave = collect(tasks, routes, request, acting, current=current, cancelled=cancelled)
+    wave = collect(tasks, routes, request, acting, current=current, cancelled=cancelled, retain=retain)
     for slot, move, row in wave:
         if row:
             task = tasks[slot]
@@ -327,7 +332,15 @@ def resolve(state, answers, *, events_out=None):
     # entire settlement twice just to recover the author's seat.
     hunter = next(iter(e.alive_seats(state, role="hunter")), None) if "shot" in answers else None
     if forum.handle(state, answers):
+        # The host clears answers between whispers. Carry the sealed check
+        # privately until night settlement, including across a restart.
+        if state["phase"] == "night":
+            for seat in e.alive_seats(state, role="seer"):
+                if seat in answers:
+                    state["_agency"]["inspection"] = {seat: answers[seat]}
         return state
+    if state["phase"] == "night" and not state.get("lost"):
+        answers = {**state["_agency"].pop("inspection", {}), **answers}
     for slot, move in answers.items():
         if slot not in ("shot", "badge"):
             player.remember(state, slot, move, state["phase"])

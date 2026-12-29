@@ -2,6 +2,11 @@ import { character, family, localCast, standIn } from '../../shared/model-names.
 
 export { family, roster } from '../../shared/model-names.js'
 
+// A replacement takes over the same character. Keep config.models for routing and usage.
+export function castModels(match) {
+  return match.config.cast_models || match.config.models
+}
+
 // Reserve the chosen faces before filling local seats. Keep legacy tables unchanged.
 export function portraitSlots(models) {
   const keys = Object.values(models)

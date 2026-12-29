@@ -87,7 +87,7 @@ struct CouncilReport: View {
       Divider()
       ForEach(people) { p in
         HStack(spacing: 6) {
-          DuelPortrait(model: p.model, index: 0, mood: .idle, active: false).frame(
+          DuelPortrait(model: p.actor, index: 0, mood: .idle, active: false).frame(
             width: 34, height: 45
           )
           .offset(y: 7).frame(width: 35, height: 35).background(.white.opacity(0.08)).clipShape(

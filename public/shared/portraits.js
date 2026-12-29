@@ -53,7 +53,7 @@ const useStage = new URLSearchParams(globalThis.location?.search).get('portraits
 // requests share the renderer's same-origin URL and the browser's cache.
 export function warmPortraits(match, labels) {
   if (!match || match.roomSeats || useStage || reduced.matches || navigator.connection?.saveData) return
-  const names = Object.values(match.config.models).map((key, i) => portraitFor(key, labels?.[key], i))
+  const names = Object.values(match.config.cast_models || match.config.models).map((key, i) => portraitFor(key, labels?.[key], i))
   for (const name of new Set(names)) {
     if (!name || needsFallback(name)) continue
     const image = new Image()

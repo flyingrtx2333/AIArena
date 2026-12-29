@@ -1,3 +1,5 @@
+import { finalKnife, usedPoison } from './actions.js'
+
 // Project the visible journal a second time, this time from one seat.
 // Never infer a check from the target's actual role, or use future frame data.
 import { reason } from './highlights.js'
@@ -92,11 +94,11 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
     } else if (pack && !target) {
       add((own ? '' : name(from) + ' ') + '选择空刀',reason(row))
     } else if (pack && !own) {
-      add(name(from) + (text.startsWith('决定') ? ' 决定袭击 ' : ' 提议袭击 ') + name(target),reason(row))
+      add(name(from) + (finalKnife(row) ? ' 决定袭击 ' : ' 提议袭击 ') + name(target),reason(row))
     } else if (own && moves[type]) {
       let label = moves[type], body = reason(row), edge = ''
       if (type === 'seer') {
-        const result = text.match(/→\s*(好人|狼人)/)?.[1]
+        const result = row.inspection ?? text.match(/→\s*(好人|狼人)/)?.[1]
         if (result) checks.set(target,result)
         label = '查验 ' + name(target) + (result ? ' · ' + result : '')
         edge = '查验'
@@ -107,13 +109,13 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
         if (row.interrupt) label = '插话 · ' + label
         if (row.resume) label = '续言 · ' + label
       } else if (type === 'wolf_chat') {
-        edge = text.startsWith('决定') ? '袭击' : '提议袭击'
+        edge = finalKnife(row) ? '袭击' : '提议袭击'
         label = edge + ' ' + name(target)
       } else if (type === 'vote' || type === 'election_vote') {
         edge = type === 'vote' ? '投给' : '推选'
         label = target ? edge + ' ' + name(target) : label + ' · 弃票'
       } else if (type === 'witch') {
-        edge = !target ? '' : text.includes('毒杀') ? '用毒' : '救下'
+        edge = !target ? '' : usedPoison(row) ? '用毒' : '救下'
         label = !target ? '保留药水' : target === seat ? '双药自救' : edge + ' ' + name(target)
       } else if (type === 'hunter' || type === 'badge') {
         edge = type === 'hunter' ? '开枪带走' : '传徽给'
@@ -137,8 +139,8 @@ export function perspective({state, names, rows, privateFor, me}, seat) {
     const stock = state.potions || state.witch_potions
     if (stock) {
       const used = rows.filter(r=>r.type === 'witch' && r.seat === seat && r.target)
-      const heal = stock.heal && !used.some(r=>!r.text.includes('毒杀'))
-      const poison = stock.poison && !used.some(r=>r.target === seat || r.text.includes('毒杀'))
+      const heal = stock.heal && !used.some(r=>!usedPoison(r))
+      const poison = stock.poison && !used.some(r=>r.target === seat || usedPoison(r))
       facts.push(['剩余药水',[heal && '解药',poison && '毒药'].filter(Boolean).join('、') || '已用完'])
     }
   }

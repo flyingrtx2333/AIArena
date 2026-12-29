@@ -4,6 +4,7 @@ struct CouncilScene {
   struct Member: Identifiable {
     let id: String
     let model: String
+    let actor: String
     let name: String
     let role: String
     let alive: Bool
@@ -53,7 +54,9 @@ struct CouncilScene {
       let dead = !alive.contains(seat)
       let cause = dead && (s.reveal || atEnd) ? final["death_cause"].text : ""
       return Member(
-        id: seat, model: s.model(seat), name: name, role: known ? p["role_name"].text : "",
+        id: seat, model: s.model(seat),
+        actor: s.frame["actors"][seat].text.isEmpty ? s.model(seat) : s.frame["actors"][seat].text,
+        name: name, role: known ? p["role_name"].text : "",
         alive: alive.contains(seat), color: color,
         dot: Color(
           rgb: [
@@ -302,7 +305,7 @@ struct CouncilView: View {
             } label: {
               HStack {
                 Circle().fill(p.dot).frame(width: 6, height: 6)
-                DuelLogo(model: p.model).frame(width: 17, height: 17)
+                DuelLogo(model: p.actor).frame(width: 17, height: 17)
                 Text(p.name).bold().lineLimit(1).minimumScaleFactor(0.72)
                 if !p.alive { Text(p.cause).foregroundStyle(Color.dim) }
                 Spacer()
@@ -337,7 +340,7 @@ struct CouncilView: View {
       VStack(alignment: .leading, spacing: 7) {
         HStack(spacing: 6) {
           Circle().fill(p.dot).frame(width: 6, height: 6)
-          DuelLogo(model: p.model).frame(width: 16, height: 16)
+          DuelLogo(model: p.actor).frame(width: 16, height: 16)
           Text(p.name).font(.subheadline.bold())
           Spacer()
           if line["secret"].flag {
@@ -377,7 +380,7 @@ struct CouncilDetail: View {
         if let member = scene.person(seat) {
           VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-              Portrait(model: member.model).frame(width: 82, height: 102)
+              Portrait(model: member.actor).frame(width: 82, height: 102)
               VStack(alignment: .leading, spacing: 7) {
                 Text(member.name).font(.title3.bold())
                 HStack(spacing: 5) {

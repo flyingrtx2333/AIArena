@@ -4,6 +4,8 @@ FAILURES = {
     "service": "请求失败",
     "limit": "输出未完成",
     "invalid": "行动格式无效",
+    "guard": "安全校验拦截异常模型输出",
+    "rule_echo": "发言照抄规则",
     "empty": "空回复",
     "access": "平台拒绝访问",
     "credits": "额度不足",
@@ -33,7 +35,6 @@ def public_failure(value):
         "输出上限不足",
         "回复为空",
         "格式无效",
-        "安全校验拦截异常模型输出",
         "连接模型服务失败",
     }:
         label = "请求失败"

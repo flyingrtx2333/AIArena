@@ -12,7 +12,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from aiarena.supervisor import Supervisor
 from aiarena.models import router_pricing, usage_audit
-from games.mafia import forum, recovery, room, traces
+from games.mafia import engine, forum, recovery, room, traces
 from games.mafia.engine import DEFAULT_RULE, ROLE_ROSTERS, WIN_RULES, default_seats, require_dark, standard, summary
 from games.mafia.names import speaker_text, view_frame, view_response
 from aiarena.matches.match_listing import MatchListing, index_usage
@@ -105,6 +105,7 @@ class MafiaManager(Supervisor):
     def listing(self):
         def project(state):
             return {
+                "names": state.get("_cast", {}).get("names") if state else None,
                 "summary": summary(state) if state else {},
                 "day": state["day"] if state else 1,
                 "phase": state["phase"] if state else "night",
@@ -131,9 +132,7 @@ class MafiaManager(Supervisor):
             "created": row[6],
         }
 
-    def create(self, seed, models, max_days=8, win_rule=DEFAULT_RULE, *, free_interruption=False):
-        if win_rule != DEFAULT_RULE or free_interruption is not False:
-            raise ValueError("胜利条件固定为标准暗牌屠边，按顺序发言")
+    def create(self, seed, models):
         seats = default_seats(len(models))
         check_models(models, seats)
         return self._save_table(seed, {s: models[s] for s in seats})
@@ -160,42 +159,68 @@ class MafiaManager(Supervisor):
         self._set_active(mid)
         return mid
 
+    def _archive(self, mid, turn, raw, nxt):
+        """Keep one full checkpoint and share only immutable journal prefixes."""
+        previous = json.loads(raw)
+        order = forum.public_order(previous)
+        lengths = {}
+        for key in ("log", "wolf_history", "seer_checks"):
+            rows = previous.get(key)
+            if rows is None or nxt.get(key, [])[:len(rows)] != rows:
+                return  # Leave an incompatible legacy snapshot self-contained.
+            lengths[key] = len(previous.pop(key))
+        previous["_history_lengths"] = lengths
+        previous["speech_order"] = order
+        previous.pop("_agency", None)
+        self.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=?",
+                        (json.dumps(previous, ensure_ascii=False), mid, turn))
+
+    def _read_frame(self, mid, turn):
+        row = self.db.execute(
+            "SELECT state, events FROM frames WHERE match_id=? AND turn=?", (mid, turn)
+        ).fetchone()
+        if not row:
+            raise ValueError("找不到帧")
+        state = json.loads(row[0])
+        if lengths := state.pop("_history_lengths", None):
+            latest = self.db.execute(
+                "SELECT f.state FROM frames f JOIN matches m ON m.id=f.match_id AND m.latest=f.turn "
+                "WHERE m.id=?", (mid,)
+            ).fetchone()
+            checkpoint = json.loads(latest[0])
+            for key in ("log", "wolf_history", "seer_checks"):
+                state[key] = checkpoint[key][:lengths[key]]
+        return {"turn": turn, "state": state, "events": json.loads(row[1])}
+
     def timeline(self, mid, turn):
         """Only the node index for public replay links. No last-frame notebooks or speeches."""
         with self.lock:
-            row = self.db.execute(
-                "SELECT json_extract(state, '$.log') FROM frames WHERE match_id=? AND turn=?",
-                (mid, turn),
-            ).fetchone()
-            if not row:
-                raise ValueError("找不到帧")
+            journal = self._read_frame(mid, turn)["state"]["log"]
         fields = ("turn", "type", "seat", "secret", "round", "interrupt", "resume",
-                  "reply_to", "autonomous", "campaign", "defense")
+                  "reply_to", "autonomous", "campaign", "defense", "potion", "final")
         log = []
-        for entry in json.loads(row[0]):
+        for entry in journal:
             node = {k: entry[k] for k in fields if k in entry}
             if entry["type"] == "witch":
-                node.update(target=entry.get("target"), text="毒杀" if "毒杀" in entry.get("text", "") else "")
+                node.update(target=entry.get("target"), text="毒杀" if engine.used_poison(entry) else "")
             log.append(node)
         return {"turn": turn, "log": log}
 
     def frame(self, mid, turn):
         with self.lock:
-            row = self.db.execute(
-                "SELECT state, events FROM frames WHERE match_id=? AND turn=?",
-                (mid, turn),
-            ).fetchone()
-            if not row:
-                raise ValueError("找不到帧")
-            frame = {"turn": turn, "state": json.loads(row[0]), "events": json.loads(row[1])}
+            frame = self._read_frame(mid, turn)
             # Normalize the original system announcement in older archived matches.
             for entry in frame["state"].get("log", []):
                 if entry.get("type") == "system" and entry.get("text", "").startswith("暗影议会开启"):
                     entry["text"] = entry["text"].replace("暗影议会", "狼人杀", 1)
             frame["state"].pop("pending_dawn", None)
-            frame["state"]["speech_order"] = forum.public_order(frame["state"])
+            if "speech_order" not in frame["state"]:
+                frame["state"]["speech_order"] = forum.public_order(frame["state"])
             frame["state"].pop("_agency", None)
-            frame["state"].pop("_cast", None)
+            cast = frame["state"].pop("_cast", None)
+            if cast:
+                # Native replays can start at any frame without a status request.
+                frame.update(names=cast["names"], actors=cast.get("actors", {}))
             cfg = self.match_info(mid)["config"]
             return view_frame(frame, cfg.get("cast_models", cfg["models"]))
 
@@ -314,9 +339,9 @@ class MafiaManager(Supervisor):
                 check_models({seat: key})
                 models[seat] = key
                 cfg = dict(m["config"], models=models)
-                if live:
-                    # Keep every public name and alias stable through the replay.
-                    cfg.setdefault("cast_models", m["config"]["models"])
+                # A seat belongs to its original character even before turn one.
+                # Only the route used to send and meter future calls can change.
+                cfg.setdefault("cast_models", m["config"]["models"])
                 self.db.execute(
                     "UPDATE matches SET config=? WHERE id=?",
                     (json.dumps(cfg, ensure_ascii=False), mid),
@@ -337,8 +362,9 @@ class MafiaManager(Supervisor):
                 models = body.get("models")
                 if not isinstance(models, dict) or len(models) != len(seats):
                     raise ValueError("请为每个 AI 席位选择大模型")
-                self.create(seed, models, win_rule=body.get("win_rule", DEFAULT_RULE),
-                            free_interruption=body.get("free_interruption", False))
+                if body.get("win_rule", DEFAULT_RULE) != DEFAULT_RULE or body.get("free_interruption", False) is not False:
+                    raise ValueError("胜利条件固定为标准暗牌屠边，按顺序发言")
+                self.create(seed, models)
                 self.status.update(running=True, single=False, error="", streams={}, live_speeches=[])
             elif action in ("play", "resume", "step"):
                 if self.status["busy"] or self.status["running"]:
@@ -364,8 +390,8 @@ class MafiaManager(Supervisor):
             out_tok = usage.get("output") if isinstance(usage, dict) and isinstance(usage.get("output"), int) else None
             rea_tok = usage.get("reasoning") if isinstance(usage, dict) and isinstance(usage.get("reasoning"), int) else None
             ca_tok = usage.get("cached") if isinstance(usage, dict) and isinstance(usage.get("cached"), int) else None
-            # Do not include these operational fields in calls() or frames.
-            # In particular, the action phase can identify a private skill.
+            # Diagnostics stay private. Owner-only response.phase drives the
+            # decision viewer. Spectator calls read metering columns only.
             actual = route_key(rec.get("model", ""))
             details = {k: rec[k] for k in ("phase", "protocol", "limit", "effort", "action_id",
                                            "elapsed_ms", "failure_kind", "issue") if k in rec}
@@ -440,13 +466,21 @@ class MafiaManager(Supervisor):
             def current(version=revision):
                 return running() and version == self._model_revision
 
+            def retain(version=revision):
+                # Pausing prevents dispatch and retries, but already issued
+                # requests may still seal their answers within their deadline.
+                with self.lock:
+                    return not self._closing and version == self._model_revision and self.active_id() == mid
+
             # Dispatch identical snapshots. Persist each completed reply without
             # waiting for the slowest seat. Only the floor decides who speaks.
             def decide(snapshot, task, routes, active=current):
                 with traces.scope(self, str(mid)):
                     return room.bot(snapshot, task, routes, can_retry=active)
 
-            for slot, move, rec in room.batch(st, tasks, models, enabled, decide, current=current, acting=acting):
+            for slot, move, rec in room.batch(
+                st, tasks, models, enabled, decide, current=current, acting=acting, retain=retain
+            ):
                 with self.lock, self.db:
                     if revision != self._model_revision:
                         break
@@ -538,6 +572,8 @@ class MafiaManager(Supervisor):
                 nxt, events = advanced
                 with self.lock:
                     self._clear_work(mid)
+                    if 0 < m["latest"] < nxt["turn"]:
+                        self._archive(mid, m["latest"], f_row[0], nxt)
                     self.db.execute(
                         "INSERT OR REPLACE INTO frames(match_id,turn,state,events) VALUES(?,?,?,?)",
                         (
