@@ -7,7 +7,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from games.tank import ai, physics, ricochet, runner
-
+from games.tank.bots import exchange
 
 STAY = {"fire": False}
 SHOOT = {"fire": True, "move": None, "aim": 0, "plan": "直射"}
@@ -58,6 +58,21 @@ class InterceptionTests(unittest.TestCase):
     def test_safe_shot_does_not_trigger_review(self):
         self.assertEqual(ricochet.action_warning(duel(), "A", SHOOT), "")
 
+    def test_model_can_revise_after_conditional_warning(self):
+        state = duel()
+        state["walls"].append([4, 2, 4, 6])
+        replies = [(json.dumps(dict(fire=fire, aim=0, move=-1)), {}) for fire in (True, False)]
+        rows = []
+        with (patch.object(ai.connections, "token_for", return_value=""),
+              patch.object(ai.connections, "chat", side_effect=replies) as chat):
+            result = ai._decide_seat(state, "A", "demo|test",
+                                     on_attempt=lambda _, row: rows.append(row))
+        self.assertEqual(chat.call_count, 2)
+        warning = json.loads(rows[0]["response"])["action_warning"]
+        self.assertIn("第65/80步", warning)
+        self.assertIn(warning, chat.call_args.kwargs["messages"][-1]["content"])
+        self.assertFalse(result["action"]["fire"])
+
 
 class LiveRules(unittest.TestCase):
     """Characterize existing tie breaking. Changing this needs a rules version."""
@@ -73,6 +88,10 @@ class LiveRules(unittest.TestCase):
             state.update(serial=1, shells=[returning(4.85, 4.001)])
             _, events = ricochet.step(state, {"A": STAY, "B": STAY})
             self.assertEqual([e["seat"] for e in events], [order[0]])
+            paths = [[(5, state["tanks"][s]["y"])] * 2 for s in order]
+            contact = exchange._contact([(4.85, 4.001, 1), (4.8825, 4.001, 1)],
+                                        "A", *order, *paths, precise=True)
+            self.assertEqual(contact, (times["AB".index(order[0])], physics.MISS))
 
     def test_competing_for_the_last_space(self):
         for order in ("AB", "BA"):

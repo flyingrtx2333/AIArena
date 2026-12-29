@@ -11,7 +11,6 @@ from aiarena.models.model_names import portrait_models, route_key, speaker_text
 from aiarena.models.router_pricing import metering
 from games.tank import prompts, radar, reactions, ricochet, traces, turn_tool
 from games.tank.physics import PhysicsContext, arena_obstacles
-from games.tank.prompts import _classic_action
 
 
 def _extract_usage_tokens(usage):
@@ -126,9 +125,7 @@ def _compute_token_budget(saved, state, truncated, interruption):
     if saved["mode"] == "on" or saved.get("game_budget"):
         return limit
     # Every player sees airborne shells, even before their own hull is threatened.
-    extra = saved["mode"] == "auto" and (
-        truncated or interruption or (state.get("mode") == "ricochet" and state["shells"])
-    )
+    extra = saved["mode"] == "auto" and (truncated or interruption or state["shells"])
     return min(limit, 2048 if extra else 1024)
 
 
@@ -136,15 +133,10 @@ def _compute_token_budget(saved, state, truncated, interruption):
 class SeatTurn:
     state: dict
     seat: str
-    models: dict | None
     moment: str | None
     radio: bool
-    scan: radar.Scan | None
-    arena: PhysicsContext | None
-
-    @property
-    def arcade(self):
-        return self.state.get("mode") == "ricochet"
+    scan: radar.Scan
+    arena: PhysicsContext
 
 
 @dataclass
@@ -153,12 +145,13 @@ class RequestFrame:
     tool: dict
     request: dict
     preference: dict
-    json_system: str
 
     def feedback(self, reply, raw, hint, *, warning=False):
         self.messages = _with_feedback(self.messages, reply.text, reply.calls, raw, hint, warning=warning)
         if "tools" in self.request and len(self.messages) > 2:
-            self.request["tool_fallback"] = turn_tool.plain_history(self.messages, self.tool, self.json_system)
+            self.request["tool_fallback"] = turn_tool.plain_history(
+                self.messages, self.tool, prompts.JSON_SYSTEM_PROMPT
+            )
 
 
 def _build_request_frame(turn, route, action_only, notice=""):
@@ -168,19 +161,19 @@ def _build_request_frame(turn, route, action_only, notice=""):
     previous = turn.state["tanks"][turn.seat].get("expression")
     faces = tuple(name for name in choices if name != previous)
     prefs = dict(route.saved)
-    grammar = turn.arcade and route.grammar
+    grammar = route.grammar
     if grammar:
         prefs["grammar"] = turn_tool.grammar(acting, faces)
     protocol, tool, request = turn_tool.submission(
-        route.platform, route.model, prefs, arcade=turn.arcade, radio=acting, faces=faces
+        route.platform, route.model, prefs, radio=acting, faces=faces
     )
     system, prompt = prompts.build_prompts(
-        turn.state, turn.seat, protocol=protocol, scan=turn.scan, models=turn.models, arena=turn.arena
+        turn.state, turn.seat, protocol=protocol, scan=turn.scan, arena=turn.arena
     )
     topic = reactions.TOPICS.get(moment)
     prompt += prompts.event_note(event, topic, acting, grammar, faces) + notice
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    return RequestFrame(messages, tool, request, prefs, prompts.json_system(turn.state, turn.seat, turn.models))
+    return RequestFrame(messages, tool, request, prefs)
 
 
 @dataclass
@@ -239,11 +232,10 @@ def _review_order(turn, act, attempt):
     return attempt.warning
 
 
-def _decode(turn, frame, route, reply, truncated, limit):
+def _decode(frame, route, reply, truncated, limit):
     if reply.error:
         return None, None, {"error": reply.error}
-    decode = prompts.direct_action if turn.arcade else _classic_action
-    act, raw = turn_tool.parse(reply.text, reply.calls, frame.tool, decode, route.token)
+    act, raw = turn_tool.parse(reply.text, reply.calls, frame.tool, route.token)
     finish = reply.usage.get("_finish")
     incomplete = truncated or reply.empty or finish == "content_filter"
     if not act or incomplete:
@@ -275,7 +267,7 @@ def _run_decision(turn, route, attempt, record, publish, speak):
         start = time.monotonic()
         with traces.capture() as sends:
             reply, retryable, attempt.truncated = _invoke_model(route, frame, limit, on_chunk if publish else None)
-        act, raw, error = _decode(turn, frame, route, reply, attempt.truncated, limit)
+        act, raw, error = _decode(frame, route, reply, attempt.truncated, limit)
         if error:
             failure = record(start, sends, usage=reply.usage, **error)
             if not retryable:
@@ -288,13 +280,13 @@ def _run_decision(turn, route, attempt, record, publish, speak):
                 notice = prompts.retry_notice(attempt.warning, attempt.truncated)
                 frame = _build_request_frame(turn, route, True, notice)
             elif not reply.error:
-                frame.feedback(reply, raw, prompts.repair_hint(turn.arcade, "tools" in frame.request))
+                frame.feedback(reply, raw, prompts.repair_hint("tools" in frame.request))
             if publish:
                 publish(turn.seat, "等待原模型重新出招…")
             continue
 
         thought = (reply.usage.get("_thought") or "").strip() or act["plan"]
-        warning = _review_order(turn, act, attempt) if turn.arcade else ""
+        warning = _review_order(turn, act, attempt)
         if not warning:
             response = _accepted(turn, act, raw, attempt.action_only, speak)
             return record(start, sends, action=act, thought=thought, response=response, usage=reply.usage)
@@ -312,22 +304,11 @@ def _run_decision(turn, route, attempt, record, publish, speak):
     return attempt.last_failure
 
 
-def choose_heuristic(state, seat, local_options=None):
-    """Compatibility entry point for callers explicitly requesting a local player."""
-    from games.tank import bots
-
-    return bots.choose_local_action(state, seat, local_options)
-
-
 def _decide_seat(
     state, seat, model_key, publish=None, models=None, local_options=None, on_attempt=None,
     *, resumed=None, arena=None,
 ):
     start = time.monotonic()
-    actors = portrait_models(state["seats"], models or {seat: model_key})
-    speak = speaker_text(actors, numbered=False)
-    moment = reactions.moment(state, seat)
-    radio = bool(moment and seat == reactions.speaker(state))
     token = ""
 
     def record(start, sends=(), **kwargs):
@@ -338,9 +319,9 @@ def _decide_seat(
         return row
 
     if model_key == "local":
-        act, thought = choose_heuristic(state, seat, local_options)
-        if act.get("radio"):
-            act["radio"] = speak(act["radio"]) if radio else ""
+        from games.tank import bots
+
+        act, thought = bots.choose_local_action(state, seat, local_options)
         return record(start, action=act, thought=thought, response=json.dumps(act, ensure_ascii=False))
 
     try:
@@ -348,10 +329,13 @@ def _decide_seat(
     except ValueError as exc:
         return record(start, error=str(exc))
     token = route.token
-    if state.get("mode") == "ricochet":
-        arena = arena or arena_obstacles(state)
-    scan = radar.observe(state, seat, arena=arena) if arena else None
-    turn = SeatTurn(state, seat, models, moment, radio, scan, arena)
+    actors = portrait_models(state["seats"], models or {seat: model_key})
+    speak = speaker_text(actors, numbered=False)
+    moment = reactions.moment(state, seat)
+    radio = bool(moment and seat == reactions.speaker(state))
+    arena = arena or arena_obstacles(state)
+    scan = radar.observe(state, seat, arena=arena)
+    turn = SeatTurn(state, seat, moment, radio, scan, arena)
     attempt = AttemptState(*TurnResume(*(resumed or ())))
     return _run_decision(turn, route, attempt, record, publish, speak)
 
@@ -359,6 +343,7 @@ def _decide_seat(
 def decide_turn(
     state, config, publish=None, on_done=None, *, pending=None, on_attempt=None, resumed=None
 ):
+    ricochet.require_playable(state)
     models = (config or {}).get("models") or {}
     alive = [s for s in state["seats"] if state["tanks"][s]["alive"]]
     results = {}
@@ -378,8 +363,8 @@ def decide_turn(
         return results
     local = {s for s in missing if models.get(s) == "local"}
     options = {}
-    arena = arena_obstacles(state) if state.get("mode") == "ricochet" else None
-    if local and arena:
+    arena = arena_obstacles(state)
+    if local:
         from games.tank import bots
 
         options = bots.prepare_turn(state, arena=arena)

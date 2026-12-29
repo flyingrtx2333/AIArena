@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiarena.models.model_names import family, portrait_models, roster, speaker_text
-from games.tank import ai, engine
+from games.tank import ai, ricochet
 
 
 class ModelNames(unittest.TestCase):
@@ -60,17 +60,19 @@ class ModelNames(unittest.TestCase):
         self.assertEqual(roster(portrait_models("AB", {"B": "local"})), {"A": "蓝色大肥鱼", "B": "Claude"})
 
     def test_tank_radio_preserves_move_and_raw_reply(self):
-        st = engine.new_state(0, list("ABCD"), 80)
-        st.update(turn=2, events=[{"seat": "A", "type": "shield_hit"}])
-        raw = json.dumps({"action": "hold", "plan": "警戒", "radio": "C号选手，拦住D！"}, ensure_ascii=False)
+        st = ricochet.create(0, list("ABCD"), 80)
+        st["tanks"]["A"]["near_miss"] = {"owner": "B", "bounces": 0}
+        raw = json.dumps({"move": -1, "aim": 0, "fire": False, "radio": "C号选手，拦住D！"}, ensure_ascii=False)
         with (patch.object(ai.connections, "token_for", return_value=""),
               patch.object(ai.connections, "chat", return_value=(raw, {})) as chat):
             result = ai._decide_seat(st, "A", self.models["A"], models=self.models)
         self.assertEqual(result["model"], self.models["A"])
-        self.assertEqual(result["action"], {"action": "hold", "plan": "警戒", "radio": "混元四，拦住蓝色大肥鱼！"})
+        self.assertEqual(result["action"]["radio"], "混元四，拦住蓝色大肥鱼！")
+        self.assertIsNone(result["action"]["move"])
+        self.assertFalse(result["action"]["fire"])
         response = json.loads(result["response"])
         self.assertEqual(response.get("raw", result["response"]), raw)
-        self.assertIn("混元四(C号)", chat.call_args.kwargs["messages"][0]["content"])
+        chat.assert_called_once()
 
     def test_reel_vocabulary_when_installed(self):
         path = Path(__file__).resolve().parents[1] / "tools/tetris-reel/model-pronunciations.json"

@@ -8,9 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiarena.matches.arcade import TurnPaused
-from games.tank import ai, engine, prompts, ricochet
+from games.tank import ai, prompts, ricochet
 from games.tank.bots import solver
-from games.tank.bots import classic
 
 
 class TankControlTests(unittest.TestCase):
@@ -33,9 +32,6 @@ class TankControlTests(unittest.TestCase):
         self.chat = self.enterContext(patch.object(ai.connections, "chat"))
         self.local = self.enterContext(
             patch.object(solver.Options, "choose", side_effect=AssertionError)
-        )
-        self.enterContext(
-            patch.object(classic, "choose_heuristic", side_effect=AssertionError)
         )
 
     def step(self, mgr):
@@ -276,14 +272,29 @@ class TankControlTests(unittest.TestCase):
             self.manager._collect_turn(self.mid, self.state, {"models": self.models})
         self.local.assert_not_called()
 
-    def test_classic_mode_invalid_action_is_not_replaced_by_hold(self):
-        state = engine.new_state(735939)
-        self.chat.return_value = ('{"action":"unknown"}', {})
-        result = ai._decide_seat(state, "A", "demo|blue")
-        self.assertIsNone(result["action"])
-        self.assertTrue(result["failed"])
-        with self.assertRaises(ValueError):
-            self.manager.simulate(state, {})
+    def test_archived_grid_matches_are_read_only_before_any_model_call(self):
+        legacy = dict(self.state)
+        legacy.pop("mode")
+        legacy["grid"] = [[0] * 13 for _ in range(13)]
+        with self.manager.db:
+            self.manager.db.execute("UPDATE frames SET state=? WHERE match_id=? AND turn=0",
+                                    (json.dumps(legacy), self.mid))
+        other = self.manager.create(444, self.models)
+        with self.assertRaisesRegex(ValueError, "仅支持回放"):
+            self.manager.control({"action": "resume", "target": self.mid})
+        self.assertEqual(self.manager.active_id(), other)
+        self.manager.control({"action": "select", "target": self.mid})
+        for action in ("step", "play"):
+            with self.assertRaisesRegex(ValueError, "仅支持回放"):
+                self.manager.control({"action": action})
+        with self.assertRaisesRegex(ValueError, "仅支持回放"):
+            self.manager.decide_turn(legacy, {"models": self.models})
+        with self.assertRaisesRegex(ValueError, "仅支持回放"):
+            self.manager.simulate(legacy, {})
+        self.assertEqual(self.manager.frame(self.mid, 0)["state"], legacy)
+        self.assertFalse(self.manager.status["running"])
+        self.chat.assert_not_called()
+        self.local.assert_not_called()
 
     def test_explicit_local_player_is_allowed_but_cannot_help_a_model(self):
         self.local.side_effect = None

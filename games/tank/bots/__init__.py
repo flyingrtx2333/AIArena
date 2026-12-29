@@ -8,10 +8,5 @@ def prepare_turn(state, *, arena=None):
 
 
 def choose_local_action(state, seat, local_options=None):
-    if state.get("mode") == "ricochet":
-        action = (local_options or prepare_turn(state)[seat]).choose()
-        return action, action["plan"]
-
-    from games.tank.bots.classic import choose_heuristic
-
-    return choose_heuristic(state, seat)
+    action = (local_options or prepare_turn(state)[seat]).choose()
+    return action, action["plan"]
