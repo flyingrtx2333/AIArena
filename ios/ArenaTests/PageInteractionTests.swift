@@ -4,6 +4,13 @@ import XCTest
 @testable import AIArena
 
 final class PageInteractionTests: XCTestCase {
+  func testRoomCodeRequiresExactlySixAsciiDigits() {
+    XCTAssertTrue(RoomCodeRequest.valid("001234"))
+    for invalid in ["", "12345", "1234567", "12a3456", "123 456", "１２３４５６"] {
+      XCTAssertFalse(RoomCodeRequest.valid(invalid))
+    }
+  }
+
   func testSpeechLimitPreservesTheFullDraftAndCountsServerCodePoints() {
     let original = String(repeating: "字", count: 299) + "👍🏽尾"
     let long = CouncilSpeech(original, limit: 300)

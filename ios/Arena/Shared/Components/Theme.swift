@@ -17,3 +17,16 @@ extension View {
     font(.system(size: size, weight: .bold, design: .monospaced))
   }
 }
+
+struct FormSubmitStyle: ButtonStyle {
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.headline).frame(maxWidth: .infinity, minHeight: 48)
+      .foregroundStyle(enabled ? Color.ink : Color.dim)
+      .background(enabled ? Color.ice : .white.opacity(0.11), in: RoundedRectangle(cornerRadius: 14))
+      .contentShape(Rectangle())
+      .opacity(configuration.isPressed ? 0.78 : 1)
+  }
+}

@@ -104,6 +104,8 @@ final class ArcadeTests: XCTestCase {
     let app = openApp("mafia")
     app.buttons["rooms"].firstMatch.tap()
     XCTAssertTrue(app.buttons["rooms-login"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["room-join"].isHittable)
+    XCTAssertTrue(app.buttons["room-watch"].isHittable)
     capture("Rooms")
     app.buttons["rooms-login"].tap()
     XCTAssertTrue(app.textFields["邮箱或站主账号"].waitForExistence(timeout: 8))
@@ -122,6 +124,30 @@ final class ArcadeTests: XCTestCase {
     XCTAssertFalse(app.buttons["发送验证码"].isEnabled)
     app.buttons["密码 / 站主登录"].tap()
     XCTAssertTrue(app.secureTextFields["密码"].waitForExistence(timeout: 4))
+  }
+
+  @MainActor func testMalformedEmailCannotRequestCode() {
+    let app = openApp("mafia")
+    app.tabBars.buttons["我的"].tap()
+    app.buttons["member-card"].tap()
+    let toggle = app.buttons["验证码登录 / 注册"]
+    XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+    toggle.tap()
+    let address = app.textFields.element(boundBy: 0)
+    address.tap()
+    address.typeText("test@.example.org")
+    XCTAssertFalse(app.buttons["发送验证码"].isEnabled)
+    let warning = app.staticTexts["请输入有效的邮箱地址"].firstMatch
+    XCTAssertTrue(warning.waitForExistence(timeout: 3))
+    if app.keyboards.firstMatch.exists {
+      let keyboard = app.keyboards.firstMatch.frame
+      XCTAssertLessThanOrEqual(warning.frame.maxY, keyboard.minY)
+      let submit = app.buttons["member-submit"]
+      XCTAssertLessThanOrEqual(submit.frame.maxY, warning.frame.minY)
+      XCTAssertGreaterThanOrEqual(submit.frame.height, 44)
+      XCTAssertLessThanOrEqual(app.textFields["邮箱验证码"].frame.maxY, submit.frame.minY)
+    }
+    capture("BadEmail")
   }
 
   @MainActor func testEmailChangeClearsThePreviousCode() {
@@ -174,6 +200,39 @@ final class ArcadeTests: XCTestCase {
     app.buttons["取消"].firstMatch.tap()
     row.tap()
     XCTAssertTrue(app.staticTexts["round"].waitForExistence(timeout: 8))
+  }
+
+  @MainActor func testReplayListShowsResumePointWithoutRevealingResult() throws {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN", "-historyResults", "hidden",
+    ]
+    app.launch()
+    let tab = app.tabBars.buttons["回放"]
+    XCTAssertTrue(tab.waitForExistence(timeout: 12))
+    app.open(try XCTUnwrap(URL(string:
+      "https://arena.flyingrtx.com/games/tank?match=19&replay&turn=24&paused=1")))
+    XCTAssertTrue(app.buttons["close"].waitForExistence(timeout: 12))
+    app.buttons["close"].tap()
+    // The tab already exists behind the cover while its window is still landscape.
+    let portrait = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+      let frame = app.windows.firstMatch.frame
+      return frame.height > frame.width && tab.isHittable && tab.frame.minY > frame.midY
+    }, object: app)
+    wait(for: [portrait], timeout: 8)
+    tab.tap()
+    XCTAssertTrue(tab.wait(for: \.isSelected, toEqual: true, timeout: 5))
+    let field = app.textFields["search"]
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    field.tap()
+    field.typeText("tank #19\n")
+    let row = app.buttons["replay-tank-19"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 15))
+    XCTAssertTrue(row.label.contains("24 / 56"), row.label)
+    XCTAssertFalse(row.label.contains("获胜"))
+    capture("Resume")
   }
 
   @MainActor func testLibraryControls() {

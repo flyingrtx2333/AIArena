@@ -17,6 +17,79 @@ import XCTest
     add(item)
   }
 
+  func testRoomPreviewsMoveAndJoinOpensSignIn() throws {
+    continueAfterFailure = false
+    XCUIDevice.shared.orientation = .portrait
+    let app = XCUIApplication()
+    app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+    app.launch()
+    let rooms = app.buttons["rooms"].firstMatch
+    XCTAssertTrue(rooms.waitForExistence(timeout: 12))
+    rooms.tap()
+    let cards = ["mafia", "junqi"].map { app.buttons["create-" + $0] }
+    for card in cards {
+      XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    }
+    if !UIAccessibility.isReduceMotionEnabled && !UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory {
+      Thread.sleep(forTimeInterval: 1)
+      let first = cards.map { $0.screenshot().pngRepresentation }
+      Thread.sleep(forTimeInterval: 0.85)
+      for (index, card) in cards.enumerated() {
+        XCTAssertNotEqual(first[index], card.screenshot().pngRepresentation, card.identifier)
+      }
+    }
+    capture("RoomEnglish")
+    app.buttons["room-join"].tap()
+    XCTAssertTrue(app.secureTextFields["Password"].waitForExistence(timeout: 8))
+    XCTAssertTrue(app.buttons["Email code"].isHittable)
+    XCTAssertTrue(app.buttons["Password"].isSelected)
+    capture("LoginEnglish")
+  }
+
+  func testGuestCanOpenWatchAndCorrectRoomCode() {
+    let app = start([])
+    let rooms = app.buttons["rooms"].firstMatch
+    XCTAssertTrue(rooms.waitForExistence(timeout: 12))
+    rooms.tap()
+    let watch = app.buttons["room-watch"]
+    XCTAssertTrue(watch.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertTrue(app.buttons["room-join"].isHittable)
+    XCTAssertTrue(app.buttons["create-junqi"].isHittable)
+    capture("RoomHall")
+    watch.tap()
+    let code = app.textFields["watch-code"]
+    XCTAssertTrue(code.waitForExistence(timeout: 6))
+    let submit = app.buttons["watch-submit"]
+    XCTAssertFalse(submit.isEnabled)
+    code.tap()
+    code.typeText("1234567")
+    XCTAssertFalse(submit.isEnabled)
+    app.buttons["清空房间号"].tap()
+    code.typeText("123456")
+    let name = app.textFields["watch-name"]
+    name.tap()
+    name.typeText("Alice")
+    XCTAssertTrue(submit.isEnabled)
+    capture("GuestWatch")
+  }
+
+  func testRoomCodeDoesNotSilentlyDropExtraDigits() {
+    let app = start(["-offlineJoinRoom"])
+    let code = app.textFields["join-code"]
+    let lookup = app.buttons["join-lookup"]
+    XCTAssertTrue(code.waitForExistence(timeout: 8))
+    code.tap()
+    code.typeText("1234567")
+    XCTAssertEqual(code.value as? String, "1234567")
+    XCTAssertFalse(lookup.isEnabled)
+    XCTAssertTrue(app.staticTexts["房间号须为六位数字"].exists)
+    capture("LongRoomCode")
+    code.typeText(XCUIKeyboardKey.delete.rawValue)
+    XCTAssertTrue(lookup.isEnabled)
+    lookup.tap()
+    XCTAssertTrue(app.staticTexts["狼人杀 · 123456"].waitForExistence(timeout: 5))
+  }
+
   func testRoomChangeIgnoresLateResponseAndLastSeatIsReachable() {
     let app = start(["-offlineJoinRoom"])
     let code = app.textFields["join-code"]
@@ -34,8 +107,9 @@ import XCTest
     XCTAssertFalse(app.staticTexts["狼人杀 · 111111"].exists)
     capture("RoomChoices")
     let seat = app.buttons["join-seat-12"]
-    for _ in 0..<3 where !seat.isHittable { app.scrollViews.firstMatch.swipeUp() }
-    XCTAssertTrue(seat.isHittable)
+    XCTAssertTrue(seat.wait(for: \.isHittable, toEqual: true, timeout: 4))
+    XCTAssertTrue(app.buttons["join-seat-2"].isHittable)
+    XCTAssertGreaterThanOrEqual(seat.frame.height, 44)
     capture("RoomLastSeat")
     seat.tap()
     XCTAssertTrue(app.staticTexts["111112-12"].waitForExistence(timeout: 5))

@@ -6,9 +6,11 @@ struct MemberError: LocalizedError {
   let message: String
   var errorDescription: String? { message }
   let retryAfter: TimeInterval
-  init(_ message: String, retryAfter: TimeInterval = 0) {
+  let statusCode: Int?
+  init(_ message: String, retryAfter: TimeInterval = 0, statusCode: Int? = nil) {
     self.message = message
     self.retryAfter = retryAfter
+    self.statusCode = statusCode
   }
 }
 
@@ -161,7 +163,7 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
       }
       throw MemberError(
         result["error"].text.isEmpty ? tr("操作失败，请重试", "Please try again") : result["error"].text,
-        retryAfter: result["retry"].double)
+        retryAfter: result["retry"].double, statusCode: http.statusCode)
     }
     if login {
       if path == "login" && result["setup"].flag {

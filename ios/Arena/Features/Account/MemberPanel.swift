@@ -109,10 +109,13 @@ struct LoginDraft {
   }
   var email: String { Self.normalized(identifier) }
   var validEmail: Bool {
-    let parts = email.split(separator: "@", omittingEmptySubsequences: false)
-    return parts.count == 2 && !parts[0].isEmpty && !email.contains(where: \.isWhitespace)
-      && parts[1].split(separator: ".").count >= 2 && !parts[1].hasSuffix(".")
+    let value = email
+    guard value.utf8.count <= 254, value.prefix(while: { $0 != "@" }).utf8.count <= 64 else { return false }
+    // Same local part and domain label rules as member_mail.address.
+    let rule = #"^[a-z0-9_+%'!-]+(?:\.[a-z0-9_+%'!-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$"#
+    return value.range(of: rule, options: .regularExpression) != nil
   }
+  var validIdentifier: Bool { !email.isEmpty && (!email.contains("@") || validEmail) }
   var canSignIn: Bool {
     validEmail && code.utf8.count == 6 && code.utf8.allSatisfy { (48...57).contains($0) }
   }
@@ -137,6 +140,9 @@ struct MemberPanel: View {
   @State private var preparingAppleLogin = false
   @State private var draft = LoginDraft()
   @State private var useCode = false
+  private enum LoginField { case identifier, password, code }
+  @FocusState private var loginField: LoginField?
+  @State private var shortForm = false
   @State private var password = ""
   @State private var name = ""
   @State private var avatar = ""
@@ -235,53 +241,110 @@ struct MemberPanel: View {
         .disabled(action == "link" && password.isEmpty)
     }
   }
-  private var login: some View {
-    VStack(spacing: 18) {
-      AppWordmark(size: 42).padding(.vertical, 16)
-      appleButton("login")
-        .disabled(preparingAppleLogin)
-        .overlay(alignment: .trailing) {
-          if preparingAppleLogin { ProgressView().tint(.black).padding(.trailing, 12) }
+  private func loginMethod(code: Bool) -> some View {
+    let selected = useCode == code
+    let title = code ? tr("验证码登录 / 注册", "Email code") : tr("密码 / 站主登录", "Password")
+    return Button {
+      guard !selected else { return }
+      if loginField != nil { loginField = .identifier }
+      useCode = code
+      error = ""
+      info = ""
+      draft.code = ""
+      password = ""
+    } label: {
+      Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+        .minimumScaleFactor(0.88).padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 44)
+        .foregroundStyle(selected ? .white : Color.dim)
+        .background(selected ? Color.white.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 11))
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private var sendCode: some View {
+    let resend = draft.resend
+    return TimelineView(.periodic(from: .now, by: 1)) { clock in
+      let seconds = max(0, Int(ceil(resend.timeIntervalSince(clock.date))))
+      let available = seconds == 0 && draft.validEmail
+      Button {
+        let address = draft.email
+        work {
+          do {
+            let data = try await account.post("member/code", ["email": address, "purpose": "login"])
+            draft.sent(to: address, retry: data["retry"].double)
+          } catch let error as MemberError {
+            draft.cooldown(for: address, retry: error.retryAfter)
+            throw error
+          }
         }
-      HStack {
-        Rectangle().frame(height: 1)
-        Text(useCode ? tr("邮箱登录 / 注册", "Email sign in / Join") : tr("账号登录", "Sign in")).fixedSize()
-        Rectangle().frame(height: 1)
-      }
-      .foregroundStyle(Color.dim).font(.footnote)
-      VStack(spacing: 0) {
-        TextField(useCode ? tr("邮箱", "Email") : tr("邮箱或站主账号", "Email or owner username"), text: $draft.identifier)
+      } label: {
+        Text(seconds > 0 ? "\(seconds)s" : tr("发送验证码", "Send code"))
+          .font(.subheadline.weight(.semibold).monospacedDigit())
+          .foregroundStyle(available ? Color.ice : Color.slate)
+          .frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).disabled(!available)
+    }
+  }
+
+  private var loginInputs: some View {
+    let identifier = useCode ? tr("邮箱", "Email") : tr("邮箱或站主账号", "Email or owner username")
+    let secret = useCode ? tr("邮箱验证码", "Email code") : tr("密码", "Password")
+    return VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        Image(systemName: useCode ? "envelope" : "person")
+          .foregroundStyle(loginField == .identifier ? Color.ice : Color.slate)
+          .frame(width: 22).accessibilityHidden(true)
+        TextField(identifier, text: $draft.identifier, prompt: Text(identifier).foregroundStyle(Color.slate))
           .textContentType(.username).keyboardType(.emailAddress)
           .onChange(of: draft.email) { error = ""; info = "" }
-          .textInputAutocapitalization(.never).autocorrectionDisabled().padding()
-        Divider()
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .focused($loginField, equals: .identifier).submitLabel(.next)
+          .onSubmit { loginField = useCode ? .code : .password }
+      }.frame(minHeight: 52)
+      Divider()
+      HStack(spacing: 10) {
+        Image(systemName: useCode ? "number" : "lock")
+          .foregroundStyle(loginField == .code || loginField == .password ? Color.ice : Color.slate)
+          .frame(width: 22).accessibilityHidden(true)
         if useCode {
-          HStack {
-            TextField(tr("邮箱验证码", "Email code"), text: $draft.code)
-              .keyboardType(.numberPad).textContentType(.oneTimeCode)
-            TimelineView(.periodic(from: .now, by: 1)) { clock in
-              let seconds = max(0, Int(ceil(draft.resend.timeIntervalSince(clock.date))))
-              Button(seconds > 0 ? "\(seconds)s" : tr("发送验证码", "Send code")) {
-                let address = draft.email
-                work {
-                  do {
-                    let data = try await account.post("member/code", [
-                      "email": address, "purpose": "login",
-                    ])
-                    draft.sent(to: address, retry: data["retry"].double)
-                  } catch let error as MemberError {
-                    draft.cooldown(for: address, retry: error.retryAfter)
-                    throw error
-                  }
-                }
-              }.disabled(seconds > 0 || !draft.validEmail)
-            }
-          }.padding()
+          TextField(secret, text: $draft.code, prompt: Text(secret).foregroundStyle(Color.slate))
+            .keyboardType(.numberPad).textContentType(.oneTimeCode).focused($loginField, equals: .code)
+          sendCode.layoutPriority(1)
         } else {
-          SecureField(tr("密码", "Password"), text: $password).textContentType(.password).padding()
+          SecureField(secret, text: $password, prompt: Text(secret).foregroundStyle(Color.slate))
+            .textContentType(.password).focused($loginField, equals: .password)
+            .submitLabel(.done).onSubmit { loginField = nil }
         }
-      }.plate(14)
+      }.frame(minHeight: 52)
+    }
+    .padding(.horizontal, 15).plate(14)
+    .overlay(RoundedRectangle(cornerRadius: 14).stroke(loginField == nil ? .clear : Color.ice.opacity(0.6))
+      .allowsHitTesting(false))
+  }
+
+  private var compactLogin: Bool { shortForm && loginField != nil && !account.signedIn }
+
+  private var login: some View {
+    let ready = useCode ? draft.canSignIn : draft.validIdentifier && !password.isEmpty
+    return VStack(spacing: compactLogin ? 8 : 14) {
+      if !compactLogin {
+        AppWordmark(size: 40).padding(.vertical, 10)
+        appleButton("login")
+          .disabled(preparingAppleLogin)
+          .overlay(alignment: .trailing) {
+            if preparingAppleLogin { ProgressView().tint(.black).padding(.trailing, 12) }
+          }
+        Text(tr("已有账号请先用邮箱登录，再绑定 Apple，以保留原有记录。",
+          "Sign in with email first to link Apple to an existing account."))
+          .font(.footnote).foregroundStyle(Color.dim).multilineTextAlignment(.center).padding(.bottom, 6)
+      }
+      HStack(spacing: 3) {
+        loginMethod(code: false)
+        loginMethod(code: true)
+      }.padding(3).plate(14)
+      loginInputs
       Button {
+        loginField = nil
         work {
           if useCode {
             _ = try await account.post("member/login", [
@@ -297,25 +360,18 @@ struct MemberPanel: View {
         }
       } label: {
         Text(useCode ? tr("登录 / 注册", "Sign in / Join") : tr("登录", "Sign in"))
-          .frame(maxWidth: .infinity, minHeight: 36)
       }
-      .buttonStyle(.borderedProminent).disabled(
-        useCode ? !draft.canSignIn : draft.email.isEmpty || password.isEmpty)
-      Button(useCode ? tr("密码 / 站主登录", "Password / Site owner") : tr("验证码登录 / 注册", "Email code / Join")) {
-        useCode.toggle()
-        error = ""
-        info = ""
-        draft.code = ""
-        password = ""
+      .buttonStyle(FormSubmitStyle()).disabled(!ready).accessibilityIdentifier("member-submit")
+    }
+    .toolbar {
+      if loginField == .code {
+        ToolbarItem(placement: .keyboard) {
+          Button(tr("完成", "Done")) { loginField = nil }
+        }
       }
-      Text(
-        tr(
-          "已有账号请先用邮箱登录，再绑定 Apple，以保留原有记录。",
-          "Sign in with email first to link Apple to an existing account.")
-      )
-      .font(.footnote).foregroundStyle(Color.dim)
     }
   }
+
   private var profile: some View {
     VStack(alignment: .leading, spacing: 18) {
       HStack(spacing: 14) {
@@ -415,6 +471,13 @@ struct MemberPanel: View {
     }
   }
 
+  private var validation: String? {
+    guard account.loaded, !deleting else { return nil }
+    if account.signedIn { return nil }
+    guard !draft.email.isEmpty, useCode || draft.email.contains("@"), !draft.validEmail else { return nil }
+    return tr("请输入有效的邮箱地址", "Enter a valid email address")
+  }
+
   var body: some View {
     ScrollView {
       VStack(spacing: 18) {
@@ -447,11 +510,17 @@ struct MemberPanel: View {
           profile
         }
         if !info.isEmpty { Text(info).foregroundStyle(Color.ice) }
-      }.frame(maxWidth: 560).padding(20).disabled(busy)
+      }.frame(maxWidth: 560).padding(.horizontal, 20).padding(.vertical, compactLogin ? 6 : 20).disabled(busy)
     }.scrollDismissesKeyboard(.interactively)
+      .onGeometryChange(for: Bool.self) { $0.size.height < 480 } action: { shortForm = $0 }
       .safeAreaInset(edge: .bottom) {
         if !error.isEmpty {
           Text(error).font(.callout).foregroundStyle(.orange).padding().plate(12).padding()
+        } else if let validation {
+          Label(validation, systemImage: "exclamationmark.circle")
+            .font(.footnote).foregroundStyle(.orange)
+            .padding(.horizontal, 16).padding(.vertical, 8).frame(maxWidth: .infinity)
+            .background(.regularMaterial)
         }
       }
       .overlay { if busy { ProgressView().padding().plate() } }

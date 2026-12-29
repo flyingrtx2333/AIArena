@@ -454,6 +454,73 @@ private struct ReplayTiming: View {
   }
 }
 
+private struct ReplayHeading: View {
+  let row: Replay
+  let game: Game
+  let position: Int
+  let completed: Bool
+  let live: Bool
+  let showDate: Bool
+
+  private var title: some View {
+    HStack(spacing: 6) {
+      GameIcon(game: game)
+      Text(game.title).font(.subheadline.bold())
+      Text("#\(row.id)").font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(Color.dim)
+      if completed {
+        Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.ice)
+          .accessibilityLabel(tr("已看完，重新观看", "Finished, watch again"))
+      }
+      if game == .tank && ArenaAPI.samples.contains(where: { $0.key == row.key }) {
+        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.ice)
+          .accessibilityLabel(tr("可离线观看", "Available offline"))
+      }
+    }
+  }
+
+  private var details: some View {
+    HStack(spacing: 8) {
+      if live && showDate {
+        Text(tr("直播", "Live")).foregroundStyle(.green)
+      } else {
+        if !row.players.isEmpty {
+          Label(String(row.players.count), systemImage: "person.2")
+        }
+        if position > 0 {
+          // A werewolf dialogue node is not a phase. Never divide one by the other.
+          Text(game == .mafia ? tr("节点 \(position)", "Node \(position)") : "\(position) / \(row.turns) \(game.unit)")
+            .foregroundStyle(Color.ice).fontWeight(.semibold)
+        } else {
+          Text("\(row.turns) \(game.unit)")
+        }
+        if showDate {
+          Text(Date(timeIntervalSince1970: TimeInterval(row.created)),
+            format: .dateTime.month(.twoDigits).day(.twoDigits))
+        }
+      }
+      Image(systemName: "play.fill").foregroundStyle(Color.ice)
+        .accessibilityLabel(position > 0 ? tr("继续观看", "Resume") : tr("播放", "Play"))
+    }.foregroundStyle(Color.dim).monospacedDigit()
+  }
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 8) {
+        title.fixedSize()
+        Spacer(minLength: 0)
+        details.fixedSize()
+      }
+      VStack(alignment: .leading, spacing: 7) {
+        title
+        details
+      }
+      .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+      .padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .font(.caption).frame(minHeight: 44).padding(.trailing, 44)
+  }
+}
+
 struct ReplayList: View {
   let library: Library
   let rows: [Replay]
@@ -481,40 +548,16 @@ struct ReplayList: View {
       ForEach(rows, id: \.key) { row in
         if let game = row.kind {
           let marked = library.bookmarks.contains(row.key)
+          let state = library.historyState(row)
+          let live = state == "live" || (game == .tank && library.liveID == row.id)
           Button {
             library.launch(game, replay: row)
           } label: {
             VStack(alignment: .leading, spacing: 4) {
-              HStack(spacing: 7) {
-                GameIcon(game: game)
-                Text(game.title).font(.subheadline.bold())
-                Text("#\(row.id)").mono().foregroundStyle(Color.dim)
-                if library.completed(row) {
-                  Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(Color.ice)
-                    .accessibilityLabel(tr("已看完，重新观看", "Finished, watch again"))
-                }
-                if game == .tank && ArenaAPI.samples.contains(where: { $0.key == row.key }) {
-                  Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(Color.ice)
-                }
-                Spacer(minLength: 0)
-                if !showHistoryDetails && game == .tank && library.liveID == row.id {
-                  Text(tr("直播", "Live")).foregroundStyle(.green)
-                } else {
-                  if !row.players.isEmpty {
-                    Label(String(row.players.count), systemImage: "person.2").foregroundStyle(Color.dim)
-                  }
-                  Text("\(row.turns) \(game.unit)").foregroundStyle(Color.dim)
-                  if !showHistoryDetails {
-                    Text(Date(timeIntervalSince1970: TimeInterval(row.created)),
-                      format: .dateTime.month(.twoDigits).day(.twoDigits)).foregroundStyle(Color.dim)
-                  }
-                }
-                Image(systemName: "play.fill").foregroundStyle(Color.ice)
-              }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
-                .frame(minHeight: 44).padding(.trailing, 43)
+              ReplayHeading(row: row, game: game, position: live ? 0 : library.resume(row),
+                completed: !live && library.completed(row), live: live, showDate: !showHistoryDetails)
               if showHistoryDetails {
-                ReplayTiming(replay: row, info: library.historyMetadata[row.key],
-                  state: library.historyState(row))
+                ReplayTiming(replay: row, info: library.historyMetadata[row.key], state: state)
               }
               let outcome = result(for: row)
               if let outcome {
