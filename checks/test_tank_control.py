@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aiarena.matches.arcade import TurnPaused
-from games.tank import ai, engine, ricochet, tactics
+from games.tank import ai, engine, prompts, ricochet
+from games.tank.bots import solver
 from games.tank.bots import classic
 
 
@@ -31,7 +32,7 @@ class TankControlTests(unittest.TestCase):
         self.enterContext(patch.object(ai.connections, "token_for", return_value=""))
         self.chat = self.enterContext(patch.object(ai.connections, "chat"))
         self.local = self.enterContext(
-            patch.object(tactics.Options, "choose", side_effect=AssertionError)
+            patch.object(solver.Options, "choose", side_effect=AssertionError)
         )
         self.enterContext(
             patch.object(classic, "choose_heuristic", side_effect=AssertionError)
@@ -103,8 +104,8 @@ class TankControlTests(unittest.TestCase):
         self.chat.assert_called_once()
         self.assertEqual(self.chat.call_args.args[2], "red")
         expected, _ = ricochet.step(
-            self.state, {"A": tactics.direct_action(json.loads(self.first)),
-                         "B": tactics.direct_action(json.loads(self.second))}
+            self.state, {"A": prompts.direct_action(json.loads(self.first)),
+                         "B": prompts.direct_action(json.loads(self.second))}
         )
         self.assertEqual(resumed.frame(self.mid, 1)["state"], expected)
         usage = resumed.listing()[0]["usage"]

@@ -4,7 +4,8 @@ import unittest
 from unittest.mock import patch
 
 from aiarena.models import connections
-from games.tank import ai, ricochet, runner, tactics, turn_tool
+from games.tank import ai, prompts, ricochet, runner, turn_tool
+from games.tank.bots import solver
 from tests.tank.test_frames import rebound
 from tests.tank.test_protocol import reply
 
@@ -12,8 +13,8 @@ from tests.tank.test_protocol import reply
 class FixTests(unittest.TestCase):
     def test_blind_shots_lose_to_holding_and_cutting_exits(self):
         def score(crowding, turns, cuts=0):
-            shot = tactics.Shot(20, "B", False, 0, turns * 80, [], [], cuts)
-            return tactics._shot_score(shot, crowding, winning=False)
+            shot = solver.Shot(20, "B", False, 0, turns * 80, [], [], cuts)
+            return solver._shot_score(shot, crowding, winning=False)
 
         for turns in (1, 2, 3):
             for crowding in (.6, 1, 1.5):
@@ -23,9 +24,9 @@ class FixTests(unittest.TestCase):
                 self.assertLess(blind, score(crowding - .1, turns))
                 self.assertGreater(blind, score(crowding, turns + 1))
         self.assertAlmostEqual(score(1, 2), .65 - .24 - 1.45)
-        moves = [tactics.Move(0, [], 1, None)]
-        shots = [tactics.Shot(20, "B", False, 0, 80, [], [])]
-        choices = tactics.Options(moves, shots, "test")
+        moves = [solver.Move(0, [], 1, None)]
+        shots = [solver.Shot(20, "B", False, 0, 80, [], [])]
+        choices = solver.Options(moves, shots, "test")
         choices.shortlist(crowding=1)
         self.assertFalse(choices.choose()["fire"])
 
@@ -44,13 +45,11 @@ class FixTests(unittest.TestCase):
                             lambda _, text: published.append(text))
         self.assertEqual(published, thoughts)
 
-    def test_minus_one_means_hold_for_legacy_and_current_orders(self):
-        for move in (-1, "-1"):
-            self.assertIsNone(ricochet.command({"move": move, "aim": 0})["move"])
-        self.assertIsNone(ricochet.parse_reply("1|30|-1|等待|-")["move"])
-        self.assertIsNone(ricochet.parse_reply(reply(-1)[0])["move"])
-        self.assertIsNone(tactics.direct_action(json.loads(reply(-1)[0]))["move"])
-        self.assertEqual(ricochet.command({"move": 359, "aim": 0})["move"], 359)
+    def test_only_minus_one_means_hold(self):
+        for move, expected in [(-1, None), (0, 0), (359, 359)]:
+            act, _ = turn_tool.parse(reply(move)[0], [], turn_tool.definition(arcade=True),
+                                     prompts.direct_action, "")
+            self.assertEqual(act["move"], expected)
 
     def test_technical_exhaustion_after_review_returns_last_failure(self):
         records = []

@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from aiarena.models import connections
 from aiarena.cast import expressions
-from games.tank import ai, engine, reactions, ricochet, tactics, turn_tool
+from games.tank import ai, engine, prompts, reactions, ricochet, turn_tool
+from games.tank.bots import solver
 
 
 def call(arguments, name="submit_turn", cid="c1"):
@@ -40,7 +41,7 @@ class TankToolTests(unittest.TestCase):
         self.state = ricochet.create(735939, list("AB"), 80)
         self.raw = '{"move":37,"aim":91,"fire":true}'
         self.action = dict(move=37, aim=91, fire=True, plan="向右下移动 37° · 开火 91°", radio="")
-        self.enterContext(patch.object(tactics, "turn_options", side_effect=AssertionError))
+        self.enterContext(patch.object(solver, "turn_options", side_effect=AssertionError))
         self.enterContext(patch.object(connections, "token_for", return_value=""))
         self.enterContext(patch.dict(connections.profiles, {}, clear=True))
 
@@ -95,7 +96,7 @@ class TankToolTests(unittest.TestCase):
         self.assertTrue(rejected["rejected"])
         self.assertEqual(rejected["raw"], raw)
         self.assertIn(rejected["action_warning"], history[3]["content"])
-        self.assertEqual(result["action"], tactics.direct_action(json.loads(revised)))
+        self.assertEqual(result["action"], prompts.direct_action(json.loads(revised)))
         self.assertEqual(json.loads(result["response"])["raw"], revised)
         self.assertFalse(json.loads(result["response"])["adjusted"])
         self.assertEqual(state, before)
@@ -126,7 +127,7 @@ class TankToolTests(unittest.TestCase):
                 self.assertIn("旧弹", messages[3]["content"])
                 self.assertIn("29/80", messages[3]["content"])
                 self.assertNotIn("无法识别", messages[3]["content"])
-                self.assertEqual(result["action"], tactics.direct_action(json.loads(revised)))
+                self.assertEqual(result["action"], prompts.direct_action(json.loads(revised)))
 
     def test_final_order_still_belongs_to_the_model_and_self_damage_remains_real(self):
         state = ricochet.create(563546, list("ABCD"), 80)
@@ -134,7 +135,7 @@ class TankToolTests(unittest.TestCase):
         result = self.decide((risky, {}), (risky, {}), state=state)
         self.assertEqual(len(self.requests), 2)
         self.assertIn("自伤预警", self.requests[-1].kwargs["messages"][-1]["content"])
-        self.assertEqual(result["action"], tactics.direct_action(json.loads(risky)))
+        self.assertEqual(result["action"], prompts.direct_action(json.loads(risky)))
         actions = {s: {"fire": False} for s in "BCD"}
         after, events = ricochet.step(state, dict(actions, A=result["action"]))
         self.assertFalse(after["tanks"]["A"]["alive"])
@@ -334,7 +335,7 @@ class TankToolTests(unittest.TestCase):
             self.assertEqual(first.args[5]["mode"], second.args[5]["mode"])
             self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
             self.assertEqual(
-                tactics.build_prompts(self.state, "A")[1],
+                prompts.build_prompts(self.state, "A")[1],
                 second.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
             )
             self.assertNotIn("radio", str(second.kwargs))
@@ -359,7 +360,7 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual(fields["expression"]["enum"], list(reactions.MOMENTS["dodge"][1]))
         self.assertIn("吃惊", fields["expression"]["description"])
         system, prompt = request["messages"]
-        self.assertTrue(system["content"].startswith(tactics.SYSTEM_PROMPT))
+        self.assertTrue(system["content"].startswith(prompts.SYSTEM_PROMPT))
         self.assertNotIn(expressions.MENU, system["content"])
         self.assertIn("顺时针", system["content"])
         self.assertIn("炮口角", system["content"])
@@ -377,11 +378,11 @@ class TankToolTests(unittest.TestCase):
             aim = (move + 137) % 360
             for fire in (True, False):
                 text = json.dumps(dict(move=move, aim=aim, fire=fire))
-                act, _ = turn_tool.parse(text, [], tool, tactics.direct_action, "")
+                act, _ = turn_tool.parse(text, [], tool, prompts.direct_action, "")
                 self.assertEqual((act["move"], act["aim"], act["fire"]),
                                  (None if move == -1 else move, aim, fire))
         for text in ("1", '{"choice":1}', '{"move":1}', '1|0|90|下移避弹寻机|-'):
-            self.assertIsNone(turn_tool.parse(text, [], tool, tactics.direct_action, "")[0])
+            self.assertIsNone(turn_tool.parse(text, [], tool, prompts.direct_action, "")[0])
 
     def test_out_of_range_replays_the_tool_call_and_links_feedback(self):
         wrong = call('{"move":360,"aim":29,"fire":true}')
@@ -500,7 +501,7 @@ class TankToolTests(unittest.TestCase):
         self.assertEqual([m["role"] for m in second.kwargs["messages"]], ["system", "user"])
         self.assertEqual(first.kwargs["messages"][0], second.kwargs["messages"][0])
         self.assertTrue(second.kwargs["messages"][1]["content"].startswith(
-            tactics.build_prompts(self.state, "A")[1]))
+            prompts.build_prompts(self.state, "A")[1]))
         self.assertEqual(first.args[4], second.args[4])
         self.assertIn("为空", self.rows[0]["failed"])
         self.assertIn("为空", second.kwargs["messages"][-1]["content"])
@@ -583,9 +584,9 @@ class TankToolTests(unittest.TestCase):
             for req, expected in zip(self.requests, limits, strict=True):
                 self.assertEqual(req.args[4], expected)
                 self.assertEqual(req.args[5], dict(opts, budget=expected))
-                self.assertEqual(req.kwargs["messages"][0]["content"], tactics.SYSTEM_PROMPT)
+                self.assertEqual(req.kwargs["messages"][0]["content"], prompts.SYSTEM_PROMPT)
                 self.assertEqual(req.kwargs["messages"][1]["content"].split("\n【对局程序】")[0],
-                                 tactics.build_prompts(self.state, "A")[1])
+                                 prompts.build_prompts(self.state, "A")[1])
         self.decide(TimeoutError(), (self.raw, {}), model=model)
         self.assertEqual([req.args[4] for req in self.requests], [1024, 1024])
 

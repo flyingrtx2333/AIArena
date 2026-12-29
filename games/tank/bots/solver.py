@@ -2,15 +2,11 @@
 
 import math
 import random
-import re
-import unicodedata
 from collections import deque
 from dataclasses import dataclass, field
 
-from aiarena.cast import expressions
 from games.tank.bots import escape, exchange
 from games.tank.bots.weights import WEIGHTS
-from games.tank.engine import order_radio
 from games.tank.physics import (
     HIT_R,
     MOVE_DIST,
@@ -25,7 +21,6 @@ from games.tank.physics import (
     track,
     vector,
 )
-from games.tank.turn_tool import load_object
 
 
 def simulate_shells(st, horizon=None, *, arena=None):
@@ -503,60 +498,6 @@ class Options:
             key = routes[offset % len(routes)]
             self.menu = {key: self.menu[key], **self.menu}
 
-    def pairs(self):
-        """Deprecated row numbering for historical replay analysis."""
-        return {str(i): pair for i, pair in enumerate(self.menu.values(), 1)}
-
-    def parse(self, text):
-        """Deprecated replay adapter. Live model orders never enter the solver."""
-        if not isinstance(text, str) or len(text) > 512:
-            return None
-        line = unicodedata.normalize("NFKC", text).strip()
-        fenced = re.fullmatch(
-            r"```(?:json|text)?\s*(.*?)\s*```", line, re.DOTALL | re.IGNORECASE
-        )
-        if fenced:
-            line = fenced[1]
-        if line.startswith("{"):
-            obj = load_object(line)
-            if obj is None:
-                return None
-            # Luna sometimes echoes the response schema name next to choice.
-            if obj.get("type") == "submit_turn":
-                del obj["type"]
-            face = expressions.public(obj)
-            if set(obj) - {"choice", "radio", "expression", "intensity"} or "choice" not in obj:
-                return None
-            if not isinstance(obj["choice"], (int, str)):
-                return None
-            head, radio = str(obj["choice"]), obj.get("radio", "")
-            if not isinstance(radio, str):
-                return None
-        else:
-            line, face = expressions.split(line)
-            head, _, radio = line.partition("|")
-            # Some models put the optional radio separator on its own line.
-            # Strip only around the separator, never merge multiple commands.
-            head = head.strip()
-            radio = radio.removesuffix("|-")
-        radio = radio.strip()
-        if "|" in radio or len(head.splitlines()) > 1 or len(radio.splitlines()) > 1:
-            return None
-        match = re.fullmatch(
-            r"(?:我选|选择|选|答案)?\s*(?:方案|选项|编号|行号|行)?\s*:?\s*"
-            r"第?\s*[\[(]?([1-6一二三四五六])[\])]?\s*(?:号|个|项|行|个方案)?[。.!]?",
-            head.strip("*` "),
-        )
-        if not match:
-            return None
-        code = match[1].translate(str.maketrans("一二三四五六", "123456"))
-        pair = self.pairs().get(code)
-        if not pair or re.match(
-            r"^(?:方案|选项|编号)?\s*[0-9一二三四五六]+\s*$", radio
-        ):
-            return None
-        return {**_command(*pair, radio), **face}
-
     def choose(self):
         """For seats explicitly assigned to the local player only."""
         # Mirrored positions already have a reproducible approach order.
@@ -571,13 +512,13 @@ class Options:
         return _command(move, shot)
 
 
-def _command(move, shot, radio=""):
+def _command(move, shot):
     return {
         "fire": shot is not None,
         "aim": shot.angle if shot else None,
         "move": move.angle,
         "plan": _plan(move, shot),
-        "radio": order_radio(radio, shot),
+        "radio": "",
     }
 
 
@@ -591,9 +532,9 @@ def _plan(move, shot):
     return f"{drive} · {'预判' if shot.lead else ''}{kind} {shot.angle}°"
 
 
-def turn_options(st, shell_tracks=None, *, arena=None):
+def turn_options(st, *, arena=None):
     arena = arena or arena_obstacles(st)
-    tracks = simulate_shells(st, arena=arena) if shell_tracks is None else shell_tracks
+    tracks = simulate_shells(st, arena=arena)
     alive = {s: t for s, t in st["tanks"].items() if t["alive"]}
     enemies = {s: [t for other, t in alive.items() if other != s] for s in alive}
     near = {
@@ -625,15 +566,10 @@ def turn_options(st, shell_tracks=None, *, arena=None):
     if len(alive) == 2 and not any(o.races for o in choices.values()):
         a, b = alive.values()
         # The maze is rotationally symmetric. Near opposite positions, use
-        # different first rows for comparable routes. A retry gets the same
-        # row numbers regardless of which player has already answered.
+        # different first choices. A retry preserves the same ordering.
         mirror = (st["width"] - b["x"], st["height"] - b["y"])
         if math.dist((a["x"], a["y"]), mirror) <= HIT_R:
             offset = random.Random(f"{st['seed']}/{st['turn']}").getrandbits(32)
             for index, seat in enumerate(sorted(choices)):
                 choices[seat].vary_approach(offset + index)
     return choices
-
-
-def options(st, seat, shell_tracks=None):
-    return turn_options(st, shell_tracks)[seat]

@@ -6,7 +6,7 @@ from unittest.mock import patch
 from aiarena.cast import expressions
 from games.junqi import orders, protocol, social
 from checks.mafia_fixtures import validate, engine as mafia
-from games.tank import ai as commander, engine as classic, ricochet, tactics
+from games.tank import ai as commander, prompts, ricochet
 from games.tetris import ai as duelist, engine as tetris
 
 
@@ -48,21 +48,15 @@ class ExpressionTests(unittest.TestCase):
                          (0, "", "嗯"))
         self.assertEqual(face, {"expression": "sigh"})
 
-    def test_tank_both_rules_and_ambiguous_orders(self):
+    def test_tank_face_is_public_for_one_turn(self):
         st = ricochet.create(735939, list("AB"), 80)
-        menu = tactics.options(st, "A")
-        act = menu.parse("3|哈|@laugh:0.7")
-        self.assertEqual(act, dict(menu.parse("3|哈"), expression="laugh", intensity=.7))
-        self.assertIsNone(menu.parse("3|2|@wink:0.1"))
-        self.assertIsNone(menu.parse("9|@wink:0.1"))
+        act = prompts.direct_action(dict(move=-1, aim=0, fire=False, expression="laugh", intensity=.7))
         nxt, _ = ricochet.step(st, {"A": act, "B": {"fire": False}})
         self.assertEqual(nxt["tanks"]["A"]["expression"], "laugh")
-        st = classic.new_state(4, list("AB"))
-        act = commander._classic_action('{"action":"hold","expression":"sweat","intensity":0.4}')
-        nxt, _ = classic.step_turn(st, {"A": act, "B": "hold"})
-        self.assertEqual(nxt["tanks"]["A"]["intensity"], .4)
-        quiet, _ = classic.step_turn(nxt, {"A": "hold", "B": "hold"})
+        self.assertEqual(nxt["tanks"]["A"]["intensity"], .7)
+        quiet, _ = ricochet.step(nxt, {s: {"fire": False} for s in "AB"})
         self.assertNotIn("expression", quiet["tanks"]["A"])
+        self.assertNotIn("intensity", quiet["tanks"]["A"])
 
     def test_tank_retry_respects_saved_limits_and_drops_the_truncated_pose(self):
         st = ricochet.create(735939, list("AB"), 80)

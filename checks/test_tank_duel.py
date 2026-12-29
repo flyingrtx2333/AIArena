@@ -3,7 +3,8 @@
 import math
 import unittest
 
-from games.tank import escape, exchange, radar, ricochet, tactics
+from games.tank import prompts, radar, ricochet
+from games.tank.bots import escape, exchange, solver
 from games.tank.physics import (
     HIT_R,
     SHELL_R,
@@ -113,13 +114,13 @@ class DuelTests(unittest.TestCase):
                     len({m.angle for m, _ in side.menu.values()}), 2
                 )
                 self.assertTrue(any(shot for _, shot in side.menu.values()))
-            for a in sides["A"].pairs():
-                for b in sides["B"].pairs():
-                    actions = {"A": sides["A"].parse(a), "B": sides["B"].parse(b)}
+            for a in sides["A"].menu:
+                for b in sides["B"].menu:
+                    actions = {"A": solver._command(*sides["A"].menu[a]), "B": solver._command(*sides["B"].menu[b])}
                     post, _ = ricochet.step(frame, actions)
                     yield [(t["x"], t["y"]) for t in post["tanks"].values()]
 
-        for a, b in outcomes(st, tactics.turn_options(st)):
+        for a, b in outcomes(st, solver.turn_options(st)):
             self.assertGreater(math.dist(a, b), 1)
 
         # Force the original round 18 choices. At round 19 the old menu
@@ -127,7 +128,7 @@ class DuelTests(unittest.TestCase):
         st, _ = ricochet.step(
             st, {"A": {"move": 338, "fire": False}, "B": {"move": 202, "aim": 102}}
         )
-        opts = tactics.turn_options(st)
+        opts = solver.turn_options(st)
         speed = shell_speed(st, ahead=1)
         for a, b in outcomes(st, opts):
             self.assertFalse(exchange._point_blank(a, b, speed, wall))
@@ -135,7 +136,7 @@ class DuelTests(unittest.TestCase):
         # menu no longer contains them all.
         for angle in (270, 202, 292, 315):
             post, hits = ricochet.step(
-                st, {"A": opts["A"].parse("1"), "B": {"move": angle, "aim": 93}}
+                st, {"A": opts["A"].choose(), "B": {"move": angle, "aim": 93}}
             )
             self.assertFalse(hits)
             a, b = [(t["x"], t["y"]) for t in post["tanks"].values()]
@@ -143,7 +144,7 @@ class DuelTests(unittest.TestCase):
         threats = [opts["A"].counters.get(k) or opts["A"].races.get(k) for k in opts["A"].menu]
         self.assertTrue(any(r and r.point_blank for r in threats))
         self.assertTrue(any(r and r.shared_exit for r in threats))
-        _, prompt = tactics.build_prompts(st, "A")
+        _, prompt = prompts.build_prompts(st, "A")
         self.assertNotIn("贴脸", prompt)
         self.assertNotIn("出掩体", prompt)
 
@@ -190,7 +191,7 @@ class DuelTests(unittest.TestCase):
             )
 
         self.assertTrue(exposed({"move": 90, "aim": 100}))
-        command = tactics.options(st, "C").parse("1")
+        command = solver.turn_options(st)["C"].choose()
         self.assertTrue(command["fire"])
         self.assertFalse(exposed(command))
 
@@ -209,8 +210,8 @@ class DuelTests(unittest.TestCase):
             seed=35003,
             legacy=False,
         )
-        sides = tactics.turn_options(st)
-        a, b = (o.parse("1") for o in sides.values())
+        sides = solver.turn_options(st)
+        a, b = (o.choose() for o in sides.values())
         self.assertNotEqual((a["move"] + 180) % 360, b["move"])
         self.assertEqual((a["aim"] + 180) % 360, b["aim"])
         self.assertEqual(
@@ -236,7 +237,7 @@ class DuelTests(unittest.TestCase):
         st = wall_approach()
         for remaining, expected in [(3, True), (2, False), (1, False)]:
             st["max_turns"] = st["turn"] + remaining
-            sides = tactics.turn_options(st)
+            sides = solver.turn_options(st)
             self.assertEqual(
                 any(r.shared_exit for o in sides.values() for r in o.counters.values()),
                 expected,
@@ -253,36 +254,36 @@ class DuelTests(unittest.TestCase):
             high.trade_penalty, exchange.Race(trials=18, shared_exit=14).trade_penalty
         )
 
-    def test_mirrored_approach_keeps_both_flanks_and_stable_row_numbers(self):
+    def test_mirrored_approach_keeps_both_flanks_and_stable_order(self):
         st = ricochet.create(23015, ["A", "B"], 80)
-        options = tactics.turn_options(st)
-        retry = tactics.turn_options(st)
+        options = solver.turn_options(st)
+        retry = solver.turn_options(st)
         for seat, side in options.items():
-            self.assertEqual(side.pairs(), retry[seat].pairs())
+            self.assertEqual(list(side.menu.items()), list(retry[seat].menu.items()))
             self.assertFalse(side.races)
-            self.assertEqual(side.parse("1"), side.choose())
+            self.assertEqual(solver._command(*next(iter(side.menu.values()))), side.choose())
         left, right = options["A"], options["B"]
         # The original pair followed the same rotated route into returning
         # shells. Both routes must remain legal even when their order changes.
-        mirrored = (left.parse("1")["move"] + 180) % 360
-        self.assertNotEqual(mirrored, right.parse("1")["move"])
+        mirrored = (left.choose()["move"] + 180) % 360
+        self.assertNotEqual(mirrored, right.choose()["move"])
         self.assertIn(mirrored, [move.angle for move, _ in right.menu.values()])
-        self.assertEqual((left.parse("1")["aim"] + 180) % 360, right.parse("1")["aim"])
+        self.assertEqual((left.choose()["aim"] + 180) % 360, right.choose()["aim"])
 
     def test_keep_an_exit_against_a_certain_point_blank_reply(self):
         # A short path wins against more passive replies, but all of the
         # opponent's strongest replies would pin it against the muzzle.
-        moves = [tactics.Move(248, [], 0, None), tactics.Move(22, [], -2.4, None)]
-        shot = tactics.Shot(99, "A", False, 1, 65, [], [])
-        side = tactics.Options(moves, [shot], "8008/B/22")
+        moves = [solver.Move(248, [], 0, None), solver.Move(22, [], -2.4, None)]
+        shot = solver.Shot(99, "A", False, 1, 65, [], [])
+        side = solver.Options(moves, [shot], "8008/B/22")
         for index, wins, danger in [(1, 2, 5), (2, 1, 0)]:
             key = f"{index}1"
             side.races[key] = exchange.Race(wins=wins, trials=7)
             side.counters[key] = exchange.Race(trials=5, point_blank=danger)
             side.space[key] = escape.Space(exits=3, trapped=0, trials=1)
         side.shortlist()
-        self.assertEqual(side.parse("1")["move"], 22)
-        self.assertEqual(side.parse("1")["aim"], 99)
+        self.assertEqual(side.choose()["move"], 22)
+        self.assertEqual(side.choose()["aim"], 99)
 
     def test_dont_round_a_corner_into_point_blank_fire(self):
         # Qwen and DeepSeek, turn 8. Behind the partition neither can hit
@@ -314,15 +315,15 @@ class DuelTests(unittest.TestCase):
         self.assertEqual([(e["seat"], e["tick"]) for e in hits], [("B", 10)])
         self.assertEqual(end["winner"], "A")
 
-        options = tactics.turn_options(st)
+        options = solver.turn_options(st)
         for side in options.values():
             self.assertTrue(any(c.point_blank for c in side.counters.values()))
             self.assertGreater(len({m.key for m, _ in side.menu.values()}), 1)
             self.assertTrue(any(shot for _, shot in side.menu.values()))
         wall = obstacles(st["walls"], SHELL_R)
-        for a in options["A"].pairs():
-            for b in options["B"].pairs():
-                actions = {"A": options["A"].parse(a), "B": options["B"].parse(b)}
+        for a in options["A"].menu:
+            for b in options["B"].menu:
+                actions = {"A": solver._command(*options["A"].menu[a]), "B": solver._command(*options["B"].menu[b])}
                 after, _ = ricochet.step(st, actions)
                 points = [(t["x"], t["y"]) for t in after["tanks"].values()]
                 self.assertFalse(
@@ -330,7 +331,7 @@ class DuelTests(unittest.TestCase):
                 )
 
         st["max_turns"] = st["turn"] + 1
-        for side in tactics.turn_options(st).values():
+        for side in solver.turn_options(st).values():
             self.assertFalse(any(c.point_blank for c in side.counters.values()))
 
     def test_point_blank_requires_two_shooters_and_accounts_for_cover(self):
@@ -365,8 +366,8 @@ class DuelTests(unittest.TestCase):
         choices = {}
         for seat, tank in st["tanks"].items():
             path = [(tank["x"], tank["y"])] * (STEPS + 1)
-            choices[seat] = tactics.Options(
-                [tactics.Move(None, path, 0, None)], [], seat
+            choices[seat] = solver.Options(
+                [solver.Move(None, path, 0, None)], [], seat
             )
         for completed, danger in [(8, 0), (9, 1)]:
             st["turn"] = completed
@@ -385,19 +386,18 @@ class DuelTests(unittest.TestCase):
             )
             self.assertEqual(events[0]["shell_id"], shell)
 
-        choices = tactics.options(state, "B")
-        self.assertIsNone(choices.parse("1|275|225|移动|-"))
-        self.assertNotIn(225, [m.angle for m, _ in choices.pairs().values()])
-        self.assertGreaterEqual(len({m.key for m, _ in choices.pairs().values()}), 2)
-        for key in choices.pairs():
-            after, _ = ricochet.step(state, {"A": enemy, "B": choices.parse(key)})
+        choices = solver.turn_options(state)["B"]
+        self.assertNotIn(225, [m.angle for m, _ in choices.menu.values()])
+        self.assertGreaterEqual(len({m.key for m, _ in choices.menu.values()}), 2)
+        for key in choices.menu:
+            after, _ = ricochet.step(state, {"A": enemy, "B": solver._command(*choices.menu[key])})
             self.assertTrue(after["tanks"]["B"]["alive"], key)
             if not after["result"]:
-                exits = tactics.options(after, "B")
-                self.assertTrue(exits.pairs())
-                for reply in exits.pairs():
+                exits = solver.turn_options(after)["B"]
+                self.assertTrue(exits.menu)
+                for reply in exits.menu:
                     end, _ = ricochet.step(
-                        after, {"A": follow_up, "B": exits.parse(reply)}
+                        after, {"A": follow_up, "B": solver._command(*exits.menu[reply])}
                     )
                     self.assertTrue(end["tanks"]["B"]["alive"], (key, reply))
 
@@ -426,18 +426,18 @@ class DuelTests(unittest.TestCase):
         trapped, _ = ricochet.step(state, {"A": {"move": 270, "aim": 31}, "B": enemy})
         _, hits = ricochet.step(trapped, {"A": {"move": 95, "fire": False}, "B": reply})
         self.assertEqual((hits[0]["owner"], hits[0]["seat"]), ("A", "A"))
-        after, _ = ricochet.step(state, {"A": ricochet.suggest(state, "A"), "B": enemy})
+        after, _ = ricochet.step(state, {"A": solver.turn_options(state)["A"].choose(), "B": enemy})
         self.assertTrue(after["tanks"]["A"]["alive"])
         if not after["result"]:
             end, _ = ricochet.step(
-                after, {"A": ricochet.suggest(after, "A"), "B": reply}
+                after, {"A": solver.turn_options(after)["A"].choose(), "B": reply}
             )
             self.assertTrue(end["tanks"]["A"]["alive"])
 
     def test_skipping_distant_ticks_matches_every_physics_step(self):
         st = crossfire()
         blocked = obstacles(st["walls"], TANK_R)
-        tracks = tactics.simulate_shells(st)
+        tracks = solver.simulate_shells(st)
         for angle in [None, *range(0, 360, 15)]:
             pos = (st["tanks"]["B"]["x"], st["tanks"]["B"]["y"])
             for offset in (0, STEPS, 2 * STEPS):
@@ -490,18 +490,18 @@ class DuelTests(unittest.TestCase):
         reply = {"move": 338, "aim": 243}
         _, ev = ricochet.step(state, {"A": {"move": 292, "aim": 21}, "B": reply})
         self.assertEqual((ev[0]["seat"], ev[0]["tick"]), ("A", 80))
-        options = tactics.options(state, "A")
-        self.assertGreaterEqual(len({m.key for m, _ in options.pairs().values()}), 2)
-        for key in options.pairs():
-            after, _ = ricochet.step(state, {"A": options.parse(key), "B": reply})
+        options = solver.turn_options(state)["A"]
+        self.assertGreaterEqual(len({m.key for m, _ in options.menu.values()}), 2)
+        for key in options.menu:
+            after, _ = ricochet.step(state, {"A": solver._command(*options.menu[key]), "B": reply})
             self.assertTrue(after["tanks"]["A"]["alive"], key)
 
     def test_constrained_target_in_turn_12(self):
         state = position(12)
         reply = {"move": 248, "aim": 186}
-        options = tactics.options(state, "A")
-        for key in options.pairs():
-            act = options.parse(key)
+        options = solver.turn_options(state)["A"]
+        for key in options.menu:
+            act = solver._command(*options.menu[key])
             self.assertTrue(act["fire"])
             after, _ = ricochet.step(state, {"A": act, "B": reply})
             self.assertEqual(after["winner"], "A", key)
@@ -511,12 +511,12 @@ class DuelTests(unittest.TestCase):
         reply = {"move": 112, "aim": 0}
         before, _ = ricochet.step(state, {"A": {"move": 270, "aim": 180}, "B": reply})
         self.assertEqual(before["winner"], "B")
-        choices = tactics.options(state, "A")
+        choices = solver.turn_options(state)["A"]
         action = choices.choose()
         after, _ = ricochet.step(state, {"A": action, "B": reply})
         self.assertEqual(after["winner"], "A", action)
         self.assertNotIn(
-            (270, 180), [(m.angle, s.angle) for m, s in choices.pairs().values() if s]
+            (270, 180), [(m.angle, s.angle) for m, s in choices.menu.values() if s]
         )
 
     def test_close_range_menu_offers_a_route_past_the_ricochet(self):
@@ -532,15 +532,13 @@ class DuelTests(unittest.TestCase):
                 (338, 170, 315, 191),
             ]
         )
-        options = tactics.turn_options(state)
-        # The sole reply must still be explicitly chosen, never defaulted.
-        self.assertEqual(list(options["B"].pairs()), ["1"])
-        self.assertIsNone(options["B"].parse("方案二"))
-        enemy = options["B"].parse("1")
+        options = solver.turn_options(state)
+        self.assertEqual(len(options["B"].menu), 1)
+        enemy = options["B"].choose()
         self.assertEqual((enemy["move"], enemy["aim"]), (135, 300))
         survived = []
-        for key in options["A"].pairs():
-            act = options["A"].parse(key)
+        for key in options["A"].menu:
+            act = solver._command(*options["A"].menu[key])
             post, hits = ricochet.step(state, {"A": act, "B": enemy})
             if post["tanks"]["A"]["alive"]:
                 survived.append(act["move"])
@@ -549,15 +547,15 @@ class DuelTests(unittest.TestCase):
         self.assertIn(248, survived)
 
     def test_early_banks_need_to_reach_the_enemy_in_time(self):
-        opts = tactics.options(position(3), "A")
+        opts = solver.turn_options(position(3))["A"]
         self.assertTrue(any(s.bounces and s.tick > 240 for s in opts.shots))
-        self.assertTrue(all(not s for _, s in opts.pairs().values()))
+        self.assertTrue(all(not s for _, s in opts.menu.values()))
 
     def test_public_observation_has_geometry_without_engine_predictions(self):
         state = position(12)
-        choices = tactics.turn_options(state)["A"]
+        choices = solver.turn_options(state)["A"]
         state["tanks"]["B"]["plan"] = "不应公开的计划"
-        system, prompt = tactics.build_prompts(state, "A")
+        system, prompt = prompts.build_prompts(state, "A")
         for term in ("停火", "不应公开", "预判", "菜单", "choice", "submit_turn"):
             self.assertNotIn(term, prompt)
         self.assertIn("墙段", prompt)
@@ -565,21 +563,20 @@ class DuelTests(unittest.TestCase):
         scan = radar.observe(state, "A")
         self.assertEqual(len(scan.now) + len(scan.later) + scan.distant_enemy + scan.distant_own,
                          len(state["shells"]))
-        self.assertEqual(system, tactics.SYSTEM_PROMPT)
+        self.assertEqual(system, prompts.SYSTEM_PROMPT)
         self.assertLess(prompt.index("墙段"), prompt.index("【对局程序·第12回合】"))
         self.assertIn("submit_turn", system)
-        self.assertIsNone(choices.parse("10|停火"))
-        command = choices.parse(next(iter(choices.pairs())) + "|停火避弹")
+        command = choices.choose()
         self.assertIn("直射", command["plan"])
         self.assertNotIn("停火", command["plan"])
         self.assertFalse(command["radio"])
 
     def test_shot_races_match_live_duel_on_every_close_pair(self):
-        from games.tank.exchange import Race
+        from games.tank.bots.exchange import Race
 
         for turn in (10, 12, 13):
             st = position(turn)
-            choices = tactics.turn_options(st)
+            choices = solver.turn_options(st)
             for key, (ma, sa) in choices["A"].menu.items():
                 race = Race()
                 for j, mb in enumerate(choices["B"].moves, 1):

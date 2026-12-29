@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from aiarena.models import connections
 from checks.test_tank_duel import replay
-from games.tank import ai, radar, ricochet, tactics
+from games.tank import ai, prompts, radar, ricochet
 
 DUEL = [
     (29, 29, None, 209),
@@ -58,7 +58,7 @@ def match_31_before_turn_19():
 
 
 def action(move, aim):
-    return tactics.direct_action({"move": move, "aim": aim, "fire": True})
+    return prompts.direct_action({"move": move, "aim": aim, "fire": True})
 
 
 def tool_reply(raw):
@@ -77,10 +77,10 @@ class TankRadarTests(unittest.TestCase):
         st = before(4)
         old = deepcopy(st)
         scan = radar.observe(st, "A")
-        self.assertTrue(scan.urgent)
+        self.assertTrue(scan.now)
         self.assertIn(90, scan.danger)
         self.assertNotIn(119, scan.danger)
-        _, text = tactics.build_prompts(st, "A")
+        _, text = prompts.build_prompts(st, "A")
         for fact in (
             "敌(B)#2",
             "原地31/80步中弹",
@@ -145,7 +145,7 @@ class TankRadarTests(unittest.TestCase):
             seed=442194,
             legacy=False,
         )
-        self.assertIn("aim=0–2", tactics.build_prompts(st, "A")[1])
+        self.assertIn("aim=0–2", prompts.build_prompts(st, "A")[1])
         for move, aim, tick in ((0, 2, 37), (180, 1, 73)):
             warning = ricochet.action_warning(st, "A", action(move, aim))
             self.assertIn("aim=0–2", warning)
@@ -212,7 +212,7 @@ class TankRadarTests(unittest.TestCase):
                 self.assertIn("保持aim=24°开火，危险走位move=36–133°", warning)
             self.assertIn("最后一次复核", warning)
             self.assertNotIn("aim=8–26", warning)
-            self.assertEqual(result["action"], tactics.direct_action(dict(move=60, aim=24, fire=False)))
+            self.assertEqual(result["action"], prompts.direct_action(dict(move=60, aim=24, fire=False)))
             after, _ = ricochet.step(st, {"A": result["action"], "B": action(270, 204)})
             self.assertTrue(after["tanks"]["A"]["alive"])
             self.assertEqual(st, original)
@@ -253,7 +253,7 @@ class TankRadarTests(unittest.TestCase):
                               {"A": action(347, 18), "B": action(120, 198)})
         self.assertEqual(radar.forced_enemy_hit(st, "A"), (33, 5))
         for move in range(-1, 360):
-            drive = tactics.direct_action(dict(move=move, aim=29, fire=False))
+            drive = prompts.direct_action(dict(move=move, aim=29, fire=False))
             _, hits = ricochet.step(st, {"A": drive, "B": dict(move=300, fire=False)})
             self.assertEqual((hits[0]["seat"], hits[0]["shell_id"]), ("A", 33))
             self.assertLessEqual(hits[0]["tick"], 5)
@@ -283,7 +283,7 @@ class TankRadarTests(unittest.TestCase):
         self.assertTrue(st["shells"])
         raw = '{"move":-1,"aim":0,"fire":false}'
         for seat, model in (("A", "demo|glm"), ("B", "demo|kimi")):
-            self.assertFalse(radar.observe(st, seat).urgent)
+            self.assertFalse(radar.observe(st, seat).now)
             for mode, saved, expected in (("auto", 4096, 2048), ("auto", 700, 700),
                                           ("off", 4096, 1024), ("on", 4096, 4096)):
                 opts = dict(mode=mode, budget=saved, effort="low")
@@ -365,9 +365,9 @@ class TankRadarTests(unittest.TestCase):
                 "bounces": 0,
             }
         ]
-        self.assertFalse(radar.observe(st, "A").urgent)
+        self.assertFalse(radar.observe(st, "A").now)
         st["shells"][0].update(owner="B", x=0.06, vx=-2.6)
-        self.assertFalse(radar.observe(st, "A").urgent)
+        self.assertFalse(radar.observe(st, "A").now)
 
     def test_relevant_approach_only_on_second_turn(self):
         st = before(1)
@@ -375,24 +375,24 @@ class TankRadarTests(unittest.TestCase):
         st["shells"] = [
             {"owner": "B", "id": 9, "x": 6, "y": 1.5, "vx": -2.6, "vy": 0, "bounces": 0}
         ]
-        self.assertFalse(radar.observe(st, "A").urgent)
-        self.assertIn("下回合", tactics.build_prompts(st, "A")[1])
+        self.assertFalse(radar.observe(st, "A").now)
+        self.assertIn("下回合", prompts.build_prompts(st, "A")[1])
         st["turn"] = st["max_turns"] - 1
-        self.assertNotIn("下回合", tactics.build_prompts(st, "A")[1])
+        self.assertNotIn("下回合", prompts.build_prompts(st, "A")[1])
 
     def test_movement_into_solid_wall_and_effective_slide(self):
         st = before(1)
         st["tanks"]["A"].update(x=0.235, y=1.5)
 
         def drive(move):
-            return tactics.direct_action({"move": move, "aim": 0, "fire": False})
+            return prompts.direct_action({"move": move, "aim": 0, "fire": False})
 
         self.assertIn("受阻", ricochet.action_warning(st, "A", drive(180)))
         self.assertFalse(ricochet.action_warning(st, "A", drive(135)))
         self.assertFalse(ricochet.action_warning(st, "A", drive(-1)))
 
     def test_static_prefix_and_dynamic_speed(self):
-        first, later = (tactics.build_prompts(before(t), "A") for t in (1, 12))
+        first, later = (prompts.build_prompts(before(t), "A") for t in (1, 12))
         self.assertEqual(first[0], later[0])
         self.assertEqual(
             first[1].split("【对局程序·")[0], later[1].split("【对局程序·")[0]
@@ -425,7 +425,7 @@ class TankRadarTests(unittest.TestCase):
                 requests = [call.args[2] for call in send.call_args_list]
                 initial, review = requests
                 system, frame = initial["messages"]
-                self.assertEqual(system["content"], tactics.SYSTEM_PROMPT)
+                self.assertEqual(system["content"], prompts.SYSTEM_PROMPT)
                 for fact in ("横墙段", "竖墙段", "车体半径", "炮弹半径", "命中距离", "在途弹"):
                     self.assertIn(fact, frame["content"])
                 self.assertIn("自伤预警", review["messages"][-1]["content"])
@@ -441,7 +441,7 @@ class TankRadarTests(unittest.TestCase):
         ]
         # Leave the shell a clear path to A, with both wall orientations visible.
         st["walls"] = [(0, 0, 12, 0), (0, 0, 0, 8)]
-        expected = tactics.build_prompts(st, "A")[1]
+        expected = prompts.build_prompts(st, "A")[1]
         self.assertIn("敌(B)#9 下回合第", expected)
         connections.profiles["lan"] = {"gbnf": True}
         for model in ("flyingrtx|workbuddy_4080:glm-5.3-flash", "openai|gpt-6-luna", "lan|test"):
@@ -497,7 +497,7 @@ class TankRadarTests(unittest.TestCase):
                         [m["role"] for m in payload["messages"]], ["system", "user"]
                     )
                     text = payload["messages"][-1]["content"]
-                    self.assertEqual(text.split("\n【对局程序】")[0], tactics.build_prompts(before(5), "A")[1])
+                    self.assertEqual(text.split("\n【对局程序】")[0], prompts.build_prompts(before(5), "A")[1])
                     self.assertLess(text.index("尚未执行"), text.index("上次回复"))
                     self.assertNotIn("radio", str(payload))
                     self.assertNotIn("expression", str(payload))

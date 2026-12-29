@@ -69,15 +69,10 @@ def arena_obstacles(st):
 
 @lru_cache(maxsize=32)
 def _arena(walls):
-    return PhysicsContext(_index(walls, TANK_R), _index(walls, SHELL_R))
+    return PhysicsContext(obstacles(walls, TANK_R), obstacles(walls, SHELL_R))
 
 
 def obstacles(walls, radius):
-    return _index(tuple(map(tuple, walls)), radius)
-
-
-@lru_cache(maxsize=64)
-def _index(walls, radius):
     """Bucket expanded wall rectangles by tile; preserve strict edge comparisons."""
     tiles = defaultdict(list)
     rectangles = []

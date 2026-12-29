@@ -2,7 +2,8 @@
 
 import unittest
 
-from games.tank import escape, exchange, physics, ricochet, tactics
+from games.tank import physics, ricochet
+from games.tank.bots import escape, exchange, solver
 
 # Frozen public frames reconstructed from the old actions. Do not regenerate
 # the approach with today's planner: a change in an earlier row can hide a trap.
@@ -68,14 +69,14 @@ class SurvivalTests(unittest.TestCase):
         st, actions = position(37010)
         # D used to have just one corridor, cut off by A's 108° shot on
         # turn 8. No future rival command is available to the planner.
-        side = tactics.options(st, "D")
-        for row in side.pairs():
-            state, _ = ricochet.step(st, {**actions, "D": side.parse(row)})
+        side = solver.turn_options(st)["D"]
+        for row in side.menu:
+            state, _ = ricochet.step(st, {**actions, "D": solver._command(*side.menu[row])})
             for volley in [
                 ((25, 108), (0, 338), (90, 36)),
                 ((68, 101), (180, None), (338, 28)),
             ]:
-                cmd = tactics.options(state, "D").parse("1")
+                cmd = solver.turn_options(state)["D"].choose()
                 rivals = {
                     key: {"move": move, "aim": aim, "fire": aim is not None}
                     for key, (move, aim) in zip("ABC", volley)
@@ -85,7 +86,7 @@ class SurvivalTests(unittest.TestCase):
 
     def test_own_round_is_dangerous_on_its_late_return_not_on_departure(self):
         st = ricochet.create(9013, list("ABCD"), 80)
-        side = tactics.options(st, "B")
+        side = solver.turn_options(st)["B"]
         shot = next(shot for shot in side.shots if shot.angle == 90)
         self.assertGreater(len(shot.path), 6 * physics.STEPS)
         # The actual position at the end of turn 6, off the firing axis.
@@ -106,25 +107,25 @@ class SurvivalTests(unittest.TestCase):
         self.assertFalse(escape._exits(start, blocked, hazards, 1, True, extra=True)[0])
 
     def test_a_kill_only_ends_the_last_duel(self):
-        moves = [tactics.Move(0, [], 0, None), tactics.Move(45, [], -1, None)]
-        shot = tactics.Shot(90, "B", False, 0, 50, [], [])
+        moves = [solver.Move(0, [], 0, None), solver.Move(45, [], -1, None)]
+        shot = solver.Shot(90, "B", False, 0, 50, [], [])
         for duel, expected in [(True, 0), (False, 45)]:
-            side = tactics.Options(moves, [shot], "test")
+            side = solver.Options(moves, [shot], "test")
             for key in ("11", "21"):
                 side.races[key] = exchange.Race(wins=3, trials=3)
             side.space["11"] = escape.Space(0, 1, 1, 1.0)
             side.space["21"] = escape.Space(3, 0, 1)
             side.shortlist(duel=duel)
-            self.assertEqual(side.parse("1")["move"], expected)
+            self.assertEqual(side.choose()["move"], expected)
 
     def test_returning_shell_does_not_close_every_route_after_firing(self):
         for seed, seat in [(9013, "B"), (9018, "B"), (37016, "D")]:
             with self.subTest(seed=seed):
                 st, actions = position(seed)
-                choices = tactics.options(st, seat)
+                choices = solver.turn_options(st)[seat]
                 self.assertTrue(any(shot for _, shot in choices.menu.values()))
-                for row in choices.pairs():
-                    cmd = choices.parse(row)
+                for row in choices.menu:
+                    cmd = solver._command(*choices.menu[row])
                     after, _ = ricochet.step(st, {**actions, seat: cmd})
                     self.assertTrue(after["tanks"][seat]["alive"])
                     if seed == 37016:
@@ -137,7 +138,7 @@ class SurvivalTests(unittest.TestCase):
             st, {k: {"fire": k == "B", "aim": 90, "move": 270} for k in "ABCD"}
         )
         shell = st["shells"][0].copy()
-        pts = tactics.simulate_shells(st)[shell["id"]]["pts"]
+        pts = solver.simulate_shells(st)[shell["id"]]["pts"]
         wall = physics.obstacles(st["walls"], physics.SHELL_R)
         self.assertGreater(len(pts), 5 * physics.STEPS)
         for x, y, bounces in pts[1:]:
@@ -146,7 +147,7 @@ class SurvivalTests(unittest.TestCase):
                 (x, y, bounces), (shell["x"], shell["y"], shell["bounces"])
             )
         self.assertFalse(physics.advance(shell, wall, st["max_bounces"]))
-        self.assertEqual(tactics.simulate_shells(st, 17)[shell["id"]]["pts"], pts[:18])
+        self.assertEqual(solver.simulate_shells(st, 17)[shell["id"]]["pts"], pts[:18])
 
 
 def has_escape(st, seat):
@@ -154,7 +155,7 @@ def has_escape(st, seat):
     # tank will fire again, or that a future kill removes an airborne shot.
     tank = st["tanks"][seat]
     blocked = physics.obstacles(st["walls"], physics.TANK_R)
-    tracks = tactics.simulate_shells(st, 2 * physics.STEPS)
+    tracks = solver.simulate_shells(st, 2 * physics.STEPS)
 
     def safe(start, offset):
         for angle in (None, *escape.HEADINGS, *range(0, 360, 5)):

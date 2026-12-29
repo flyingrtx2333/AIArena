@@ -44,10 +44,6 @@ class Scan:
     def danger(self):
         return self.own_danger | self.enemy_danger
 
-    @property
-    def urgent(self):
-        return bool(self.now)
-
     def motion_risk(self):
         if not self.danger:
             return ""

@@ -1,6 +1,7 @@
 import unittest
 
-from games.tank import exchange, physics, reactions, ricochet, tactics
+from games.tank import physics, reactions, ricochet
+from games.tank.bots import exchange, solver
 
 
 class RicochetTests(unittest.TestCase):
@@ -63,7 +64,7 @@ class RicochetTests(unittest.TestCase):
 
     def test_new_shots_match_forecast_and_reach_farther(self):
         self.state["tanks"]["B"].update(x=3.9, y=1.5)
-        options = tactics.options(self.state, "A")
+        options = solver.turn_options(self.state)["A"]
         shot = next(s for s in options.shots if s.angle == 0)
         post, hits = ricochet.step(self.state, {"A": {"aim": 0}, "B": {"fire": False}})
         self.assertEqual(self.state["shell_speed"], 2.6)
@@ -86,7 +87,7 @@ class RicochetTests(unittest.TestCase):
             self.assertEqual(physics.shell_speed(st), 4.6)
             airborne, _ = ricochet.step(st, fire)
             self.assertEqual(airborne["shells"][0]["vx"], 4.6)
-            pts = tactics.simulate_shells(airborne)[1]["pts"]
+            pts = solver.simulate_shells(airborne)[1]["pts"]
             path = [(10.8, 1.5)] * (physics.STEPS + 1)
             tick = exchange.hit_tick(path, pts, False)
             post, hits = ricochet.step(airborne, {s: {"fire": False} for s in "AB"})
@@ -111,7 +112,7 @@ class RicochetTests(unittest.TestCase):
 
     def test_ten_banks_then_expire_on_eleventh_impact(self):
         st, still = self.corridor()
-        pts = tactics.simulate_shells(st, 5 * physics.STEPS)[7]["pts"]
+        pts = solver.simulate_shells(st, 5 * physics.STEPS)[7]["pts"]
         impacts = []
         for _ in range(4):
             st, _ = ricochet.step(st, still)
@@ -127,7 +128,7 @@ class RicochetTests(unittest.TestCase):
             del st[key]
         st.update(max_bounces=3, turn=30)
         self.assertEqual(physics.shell_speed(st), 2.6)
-        pts = tactics.simulate_shells(st)[7]["pts"]
+        pts = solver.simulate_shells(st)[7]["pts"]
         first, _ = ricochet.step(st, still)
         self.assertEqual(first["shells"][0]["bounces"], 3)
         self.assertEqual(len(first["impacts"]), 3)
@@ -140,7 +141,7 @@ class RicochetTests(unittest.TestCase):
         self.assertEqual(
             exchange.hit_tick(path, pts, True, 2 * physics.STEPS), exchange.MISS
         )
-        tactics.turn_options(first)  # Includes lookahead past the last point.
+        solver.turn_options(first)  # Includes lookahead past the last point.
         second, hits = ricochet.step(first, still)
         self.assertFalse(hits)
         self.assertFalse(second["shells"])
@@ -169,7 +170,7 @@ class RicochetTests(unittest.TestCase):
         b.update(y=1.5, vx=-2.6, vy=0)
         self.state["tanks"]["A"].update(x=0.24)
         self.state["shells"] = [b]
-        pts = tactics.simulate_shells(self.state)[8]["pts"]
+        pts = solver.simulate_shells(self.state)[8]["pts"]
         self.assertEqual(len(pts), 1)
         post, hits = ricochet.step(self.state, {s: {"fire": False} for s in "AB"})
         self.assertFalse(hits)
@@ -212,9 +213,9 @@ class RicochetTests(unittest.TestCase):
             opts = {}
             for seat, tank in st["tanks"].items():
                 path = [(tank["x"], tank["y"])] * (physics.STEPS + 1)
-                move = tactics.Move(None, path, 0, None)
-                opts[seat] = tactics.Options([move], [], seat)
-            exchange.evaluate(st, opts, tactics.simulate_shells(st))
+                move = solver.Move(None, path, 0, None)
+                opts[seat] = solver.Options([move], [], seat)
+            exchange.evaluate(st, opts, solver.simulate_shells(st))
             end, hits = ricochet.step(st, still)
             self.assertEqual(end["winner"], "B")
             self.assertEqual([e["shell_id"] for e in hits], [2])
@@ -233,6 +234,6 @@ class RicochetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ricochet.step(state, {})
         state, _ = ricochet.step(
-            state, {s: ricochet.suggest(state, s) for s in state["seats"]}
+            state, {seat: opts.choose() for seat, opts in solver.turn_options(state).items()}
         )
         self.assertEqual(len(state["motion"][0][2]), 4)
