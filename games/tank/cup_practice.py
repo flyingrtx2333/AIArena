@@ -104,8 +104,8 @@ def control(db, cid, body):
     return db.execute("UPDATE tank_cups SET status='running',error='' WHERE id=?", (cid,))
 
 
-def _play(opening, seat, style, code, step):
-    """Each independent duel starts without private memory from previous games."""
+def _play(opening, seat, code, step, style=None):
+    """Keep the four positional arguments used by supervisors during rollout."""
     observation = cup_drills.Observation(seat, style, opening["seed"])
     scripts = {seat: code, observation.other: cup_drills.PARTNERS[style or "强攻"]}
     frame = zlib.compress(json.dumps(opening).encode())
@@ -139,7 +139,8 @@ def run(cups, cid, pool, step, parallel):
                 n = len(reports[i])
                 cups.db.execute("UPDATE cup_trials SET started=coalesce(started,?) WHERE cup=? AND player=?",
                                 (int(time.time()), cid, i))
-                jobs[pool.submit(_play, *games[n], code, step)] = (i, code)
+                opening, seat, style = games[n]
+                jobs[pool.submit(_play, opening, seat, code, step, style)] = (i, code)
         if not jobs:
             return
         for job in wait(jobs, return_when=FIRST_COMPLETED).done:

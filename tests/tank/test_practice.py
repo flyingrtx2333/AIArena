@@ -4,7 +4,7 @@ import zlib
 from unittest.mock import patch
 
 from aiarena.models import usage_audit
-from games.tank import cup_drills, cup_practice, program, ricochet
+from games.tank import cup_drills, cup_practice, cups, program, ricochet
 from tests.tank.test_cups import CODE, CupFixture, USAGE
 
 
@@ -186,6 +186,12 @@ class Practice(CupFixture):
         games = cup_practice.schedule(self.manager.db.execute("SELECT openings FROM cup_preparation").fetchone()[0])
         self.assertTrue(all(s["seed"] != 932142 and s["max_bounces"] == 8 and s["shell_speed"] == 2.4
                             for s, _, _ in games))
+
+    def test_old_supervisor_can_spawn_a_new_worker(self):
+        game = cup_practice._play(ricochet.create(25, "AB", 80), "A", CODE, cups._turn)
+        self.assertEqual(game["seat"], "A")
+        self.assertNotIn("style", game)
+        self.chat.assert_not_called()
 
     def test_two_trial_legacy_cup_survives_upgrade(self):
         self.drafts()
