@@ -212,6 +212,28 @@ class Credentials(unittest.TestCase):
         req.client_address = ("192.168.1.3", 12345)
         self.assertEqual(access.audience(req), "spectator")
 
+    def test_ip_entry_matches_listener_and_preserves_network_roles(self):
+        req = self.req
+        req.server.server_address = ("192.168.1.2", 8770)
+        req.client_address = ("192.168.1.3", 12345)
+        req.headers["Host"] = "192.168.1.2:8770"
+        self.assertEqual(self.access.audience(req), "spectator")
+        for invalid in ("192.168.1.2:8771", "192.168.1.3:8770", "example.org:8770"):
+            req.headers["Host"] = invalid
+            self.assertEqual(self.access.audience(req), "deny")
+
+        req.server.server_address = ("100.64.0.2", 8770)
+        req.headers["Host"] = "100.64.0.2:8770"
+        with patch.object(owner.network, "tailnet", return_value=({"100.64.0.2"}, {"100.64.0.3"})):
+            req.client_address = ("100.64.0.3", 12345)
+            self.assertEqual(self.access.audience(req), "login")
+            self.assertEqual(self.access.role(req), "spectator")
+            req.client_address = ("100.64.0.4", 12345)
+            self.assertEqual(self.access.audience(req), "deny")
+
+        public = owner.Access(self.account, 8770, "arena.example.org")
+        self.assertEqual(public.audience(req), "deny")
+
     def test_session_persists_across_restart(self):
         req = self.req
         self.account.update("站长", secrets.token_urlsafe())

@@ -232,11 +232,12 @@ class Access:
             ):
                 return "deny"
             return "login" if host == self.host else "deny"
-        if host not in self.local_hosts:
+        # Shared listeners use one Access instance. Accept the numeric address
+        # only on its own socket, then apply the usual LAN and tailnet checks.
+        bind, port = request.server.server_address
+        if host not in self.local_hosts and host != f"{bind}:{port}":
             return "deny"
-        level = network.access(
-            request.server.server_address[0], request.client_address[0]
-        )
+        level = network.access(bind, request.client_address[0])
         return "login" if level == "owner" else level
 
     def same_origin(self, request):
