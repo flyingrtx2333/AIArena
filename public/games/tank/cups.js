@@ -350,14 +350,14 @@ function schedule(c, filter) {
       <button data-page="1" ${start+40>=games.length ? 'disabled' : ''}>下一页</button>` : ''}
     </div>` +
     table(['场次','地图','蓝方','红方','回合','结果',''], games.slice(start,start+40).map(g => {
-      const active = g.turn && !g.result
+      const active = c.playing.includes(g.number)
       const winner = g.winner === 'A' ? '蓝胜' : '红胜'
       const result = g.fault ? (g.winner ? (g.fault === 'A' ? '蓝方技术负' : '红方技术负') : '双方技术负') :
-        g.result ? (g.winner ? winner : '平局') : active ? states[c.status] : '待赛'
+        g.result ? (g.winner ? winner : '平局') : active || g.turn ? states[c.status] : '待赛'
       return `<tr><td>${duelNo(g.number)}<small>${english ? 'Round '+g.round : '第 '+g.round+' 轮'}</small></td>
         <td>#${g.seed}</td><td>${player(c.players[g.A])}</td><td>${player(c.players[g.B])}</td>
         <td>${g.turn || '—'}</td><td class="side-${g.winner}">${result}</td>
-        <td>${g.turn || g.result ? `<a class="cup-link" href="${link(c,g)}">${active ? '观战' : '回放'} ↗</a>` : '—'}</td></tr>`
+        <td>${active || g.turn || g.result ? `<a class="cup-link" href="${link(c,g)}">${active ? '观战' : '回放'} ↗</a>` : '—'}</td></tr>`
     }), 'cup-schedule')
 }
 
@@ -441,15 +441,34 @@ async function showCup(id, modal) {
     }
   }
   const linkAPI = (game, turn) => `${api}?id=${id}&duel=${game.number}&turn=${turn}`
-  let lastAction, lastFrame
+  async function showBoard(feature, game) {
+    let anchor = feature.querySelector(`[data-duel="${game.number}"]`)
+    if (!anchor) {
+      anchor = document.createElement('a')
+      anchor.className = 'cup-live'
+      anchor.dataset.duel = game.number
+      anchor.href = link(c,game)
+      anchor.innerHTML = `<canvas aria-label="当前战场"></canvas>
+        <span><small></small>${clash(c,game)}</span><strong>进入观战 ↗</strong>`
+      feature.append(anchor)
+    }
+    if (anchor.dataset.turn === String(game.turn)) return
+    const {state} = await request(linkAPI(game, game.turn))
+    anchor.querySelector('small').textContent = `${duelNo(game.number)} · ${english ? 'Turn ' + game.turn : '第 ' + game.turn + ' 回合'}`
+    preview(anchor.querySelector('canvas'), state, s => name(c.players[game[s]]))
+    anchor.dataset.turn = game.turn
+  }
+
+  let lastAction
   async function render() {
     const done = c.done
-    const current = c.games[done]
+    const live = c.playing.map(n => c.games[n - 1])
+    const playing = live.length ? (english ? qty(live.length,'game') + ' live' : `${live.length} 局进行中`) : '进行中'
     const ready = c.players.filter(p => p.phase === 'ready').length
     const prepared = ready === c.players.length
     const finished = c.status === 'finished'
     const progress = status(c.status, c.status !== 'running' ? states[c.status] :
-      !c.active ? '排队中' : prepared ? '进行中' : '编写策略')
+      !c.active ? '排队中' : prepared ? playing : '编写策略')
     const control = c.status === 'running' ? '暂停' : c.status === 'failed' ? '重试并继续' : '继续'
     const action = c.owner ? (finished ? 'new' : control) : ''
     if (lastAction !== action && !busy) {
@@ -458,7 +477,6 @@ async function showCup(id, modal) {
         ${finished ? '<a class="cup-primary" href="?cup=new">＋ 新建锦标赛</a>' :
           `<button class="cup-primary" id="cup-control">${control}</button>`}`
     }
-    const live = prepared && current?.turn > 0
     if (!find('#cup-index').children.length) {
       document.title = (c.name || defaultTitle(c.id)) + ' · ' + t('坦克大战')
       find('#cup-hero h1').textContent = c.name || defaultTitle(c.id)
@@ -478,36 +496,23 @@ async function showCup(id, modal) {
     for (const button of find('#cup-index').children) {
       const seed = Number(button.dataset.seed)
       button.querySelector('small').textContent = `${counts.get(seed) || 0} / ${c.games.length / c.seeds.length}`
-      button.classList.toggle('current', live && current.seed === seed)
+      button.classList.toggle('current', live.some(g => g.seed === seed))
     }
     if (!userTab) tab = prepared ? 'rank' : 'code'
     displayReport()
     const feature = find('#cup-feature')
-    if (live) {
-      const frame = linkAPI(current, current.turn)
-      if (lastFrame === frame) return
-      if (!find('.cup-live')) feature.innerHTML = `<a class="cup-live"><canvas aria-label="当前战场"></canvas>
-        <span></span><strong>进入观战 ↗</strong></a>`
-      const anchor = find('.cup-live')
-      anchor.href = link(c,current)
-      anchor.querySelector('span').innerHTML = `<small>${duelNo(current.number)} · ${english ? 'Turn ' + current.turn : '第 ' + current.turn + ' 回合'}</small>
-        ${clash(c,current)}`
-      const {state} = await request(frame)
-      preview(anchor.querySelector('canvas'), state, s => name(c.players[current[s]]))
-      lastFrame = frame
-    } else {
-      const canvas = feature.querySelector('canvas')
-      if (canvas) {
-        mapResize.unobserve(canvas)
-        feature.replaceChildren()
-        lastFrame = null
-      }
-      if (finished && !feature.children.length) {
-        const leaders = c.standings.filter(r => r.rank === 1).map(r => name(c.players[r.id]))
-        feature.innerHTML = `<div class="cup-winner">${trophy}<div><small>${leaders.length > 1 ? '并列冠军' : '冠军'}</small>
-          <strong>${esc(leaders.join('、'))}</strong></div></div>`
+    for (const anchor of feature.querySelectorAll('.cup-live')) {
+      if (!c.playing.includes(Number(anchor.dataset.duel))) {
+        mapResize.unobserve(anchor.querySelector('canvas'))
+        anchor.remove()
       }
     }
+    if (finished && !feature.children.length) {
+      const leaders = c.standings.filter(r => r.rank === 1).map(r => name(c.players[r.id]))
+      feature.innerHTML = `<div class="cup-winner">${trophy}<div><small>${leaders.length > 1 ? '并列冠军' : '冠军'}</small>
+        <strong>${esc(leaders.join('、'))}</strong></div></div>`
+    }
+    await Promise.all(live.map(g => showBoard(feature, g)))
   }
   async function refresh() {
     if (pending) return
