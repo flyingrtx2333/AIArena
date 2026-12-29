@@ -32,7 +32,7 @@ class MafiaManager(Supervisor):
         self.lock = threading.Condition()
         self._match_listing = MatchListing()
         self.db = open_match_database(
-            database_path("mafia"), call_columns={"diagnostics": "TEXT"},
+            database_path("mafia"), game="mafia", call_columns={"diagnostics": "TEXT"},
             turn_clock=True, initialize=traces.initialize,
         )
         self.status = {

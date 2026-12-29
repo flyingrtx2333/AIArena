@@ -10,6 +10,7 @@ from aiarena.lobby import pages as arena_pages
 from aiarena.lobby.leaderboard import leaderboard
 from aiarena.lobby.summaries import GuestSummaries, PublicArchive
 from aiarena.matches import history_store
+from aiarena.matches.match_listing import RETRIED
 from aiarena.matches import live as spectator_live
 from aiarena.matches.replay_cache import ReplayCache
 from aiarena.models import connections, router_pricing, usage_audit
@@ -75,9 +76,9 @@ def public_calls(db, game, mid, after):
     if game == "mafia":
         # Same visibility boundary and retry marker as MafiaManager.calls.
         bound = " AND turn <= (SELECT latest FROM matches WHERE id=?1)"
-        fields += ",failed LIKE '%，已重试' OR failed LIKE '%，自动重试' AS retried"
+        fields += f",{RETRIED} AS retried"
     cursor = db.execute(
-        f"SELECT {fields}, coalesce(failed, '') != '' AS failed FROM calls "
+        f"SELECT {fields}, coalesce(failed != '', 0) AS failed FROM calls "
         f"WHERE match_id=?1 AND seq>?2{bound} ORDER BY seq {order}",
         (mid, after),
     )

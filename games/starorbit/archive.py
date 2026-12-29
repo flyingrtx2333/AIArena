@@ -4,6 +4,7 @@ import json
 import sqlite3
 import time
 
+from aiarena.matches.match_listing import index_usage
 from aiarena.models.model_names import route_key
 from aiarena.models import router_pricing, usage_audit
 from aiarena.paths import RUNS, database_path
@@ -48,6 +49,7 @@ class Archive:
             if name not in columns:
                 db.execute(f"ALTER TABLE calls ADD COLUMN {name} {definition}")
 
+        index_usage(db, "starorbit")
         usage_audit.index_calls(db, orbit=True)
         db.commit()
         with db:

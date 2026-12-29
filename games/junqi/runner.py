@@ -396,7 +396,7 @@ class JunqiManager(ArcadeManager):
         self._mark_version = None
         self._checkpoints = OrderedDict()
         self._briefing = None
-        super().__init__(database_path("junqi"))
+        super().__init__(database_path("junqi"), game="junqi")
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS junqi_requests (seq INTEGER PRIMARY KEY, attempts TEXT NOT NULL);
             CREATE TRIGGER IF NOT EXISTS junqi_requests_delete AFTER DELETE ON calls

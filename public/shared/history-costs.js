@@ -2,17 +2,26 @@ import { estimate, emptyCost, costLabel, costNote, billingNote } from './pricing
 
 // One game per page. Keep only totals, never prompts or responses.
 const cache = new Map()
-const key = (game, m) => [game, m.id, m.created, m.seed, m.usage?.count, m.usage?.tokens, m.usage?.cached].join(':')
+const LIMIT = 512
+const version = m => [m.created, m.seed, m.usage?.count, m.usage?.tokens, m.usage?.cached].join(':')
 let pending = Promise.resolve()
+
+function remember(game, match, cost) {
+  // A long-running game gets one entry even as new model calls arrive.
+  const id = game + ':' + match.id
+  cache.delete(id)
+  cache.set(id, { version: version(match), cost })
+  if (cache.size > LIMIT) cache.delete(cache.keys().next().value)
+}
 
 async function load(game, matches) {
   const endpoint = '/api/games/' + game + '/calls'
   const result = new Map()
   const needed = []
   for (const m of matches) {
-    const saved = cache.get(key(game, m))
+    const saved = cache.get(game + ':' + m.id)
     if (!m.usage?.count) result.set(m.id, emptyCost())
-    else if (saved) result.set(m.id, saved)
+    else if (saved && saved.version === version(m)) result.set(m.id, saved.cost)
     else needed.push(m)
   }
   let batchSize = 40
@@ -33,7 +42,7 @@ async function load(game, matches) {
         const calls = groups ? groups[m.id] : rows
         if (!Array.isArray(calls) || calls.length < m.usage.count) continue
         const cost = estimate(calls)
-        if (calls.length === m.usage.count) cache.set(key(game, m), cost)
+        if (calls.length === m.usage.count) remember(game, m, cost)
         result.set(m.id, cost)
       }
     } catch {
@@ -48,7 +57,7 @@ async function load(game, matches) {
 
 export function historyCosts(game, matches, current, calls) {
   if (current && calls && current.usage?.count === calls.length) {
-    cache.set(key(game, current), estimate(calls))
+    remember(game, current, estimate(calls))
   }
   // Polls, filtering and opening two different panels can overlap.
   pending = pending.catch(() => {}).then(() => load(game, matches))

@@ -20,10 +20,10 @@ class ArcadeManager(Supervisor):
     default_turns = 80
     turn_limit = 200
 
-    def __init__(self, path):
+    def __init__(self, path, *, game=None):
         self.lock = threading.Condition()
         self._match_listing = MatchListing()
-        self.db = open_match_database(path, call_columns={"cast_model": "TEXT"})
+        self.db = open_match_database(path, game=game, call_columns={"cast_model": "TEXT"})
         self.status = {
             "running": False,
             "busy": False,

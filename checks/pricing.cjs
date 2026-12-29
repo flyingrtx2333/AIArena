@@ -94,6 +94,22 @@ test('history: per-call models, cache isolation and re-fetch after a new call', 
   assert.equal(request.mock.callCount(), 3)
 })
 
+test('history replaces prior versions and evicts old games without losing the current result', async t => {
+  const calls = [{model:hy,input:20,output:10}]
+  const fetch = t.mock.method(global, 'fetch', async () => ({ok:true, json:async () => ({rows:calls})}))
+  const match = {id:9, created:1, usage:{count:1, tokens:30}}
+  await historyCosts('bubble', [match], match, calls)
+  await historyCosts('bubble', [match], {...match, created:2}, calls)
+  assert.equal(fetch.mock.callCount(), 1)
+  for (let id = 10; id < 523; id++) {
+    await historyCosts('bubble', [], {...match, id}, calls)
+  }
+  const result = await historyCosts('bubble', [match, {...match, id:522}])
+  assert.equal(fetch.mock.callCount(), 2)
+  assert.deepEqual(result.get(9), estimate(calls))
+  assert.deepEqual(result.get(522), estimate(calls))
+})
+
 test('legacy history reads stay separate, failed reads can retry, active data is reused', async t => {
   const call = {model:terra, input:100, output:20}
   const matches = [21,22,23].map(id => ({id, usage:{count:1}}))

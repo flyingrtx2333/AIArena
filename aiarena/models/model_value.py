@@ -14,40 +14,42 @@ def totals(game, db, now):
     return _window(game, db, now)[0]
 
 
-def _window(game, db, now):
-    """One ledger row is an attempt. A failed attempt and its retry both cost resources."""
-    columns = schema(game)
-    stamp, prompt, completion, cache = columns.stamp, columns.prompt, columns.completion, columns.cache
-    reasoning = "reasoning_tokens"
-    reject = "0"
-    include = "1"
-    if columns.json_result:
-        if reasoning not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
-            reasoning = "NULL"
+def verdict_sql(game):
+    """NULL skips non-attempts. Keep the expression identical in queries and indexes."""
+    if schema(game).json_result:
         reject = """CASE WHEN json_valid(diagnostics) THEN
             json_extract(diagnostics, '$.finish') IN ('length','max_tokens','content_filter') END"""
     elif game == "tank":
         # Match the supervisor's resume check, including legacy corrected orders.
         reject = """CASE WHEN json_valid(response) THEN
             coalesce(json_extract(response, '$.adjusted'), 0) OR json_extract(response, '$.rejected') END"""
-    elif game == "mafia":
-        # An optional listener cancelled by the display timer got no verdict.
-        include = "coalesce(failed, '') != '展示结束，保留未读'"
-    elif game == "junqi":
-        # Separate cosmetic reactions recorded in the same ledger as moves.
-        include = "coalesce(thought, '') != '棋桌反应'"
-    elif game == "tetris":
-        # No legal placement: the engine records an empty move without asking the model.
-        include = """NOT (seconds=0 AND response='' AND failed=''
-                         AND input_tokens IS NULL AND output_tokens IS NULL)"""
+    else:
+        reject = "0"
+    include = {
+        "mafia": "coalesce(failed, '') != '展示结束，保留未读'",
+        "junqi": "coalesce(thought, '') != '棋桌反应'",
+        # No legal placement: the engine records an empty move without calling a model.
+        "tetris": """NOT (seconds=0 AND response='' AND failed=''
+                          AND input_tokens IS NULL AND output_tokens IS NULL)""",
+    }.get(game, "1")
+    return f"CASE WHEN {include} THEN coalesce(failed, '') = '' AND NOT coalesce(({reject}), 0) END"
+
+
+def _window(game, db, now):
+    """One ledger row is an attempt. A failed attempt and its retry both cost resources."""
+    columns = schema(game)
+    stamp, prompt, completion, cache = columns.stamp, columns.prompt, columns.completion, columns.cache
+    reasoning = "reasoning_tokens"
+    if columns.json_result and reasoning not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
+        reasoning = "NULL"
 
     source = f"""
         SELECT ? AS game, model, match_id, {stamp} AS recorded, seconds,
                {prompt} AS inp, {completion} AS outp, {cache} AS hits, {reasoning} AS reasoning,
-               coalesce(failed, '') = '' AND NOT coalesce(({reject}), 0) AS ok
+               {verdict_sql(game)} AS ok
         FROM calls
         WHERE match_id IN (SELECT id FROM matches WHERE {PUBLIC_MATCH})
-          AND {stamp} > ? AND ({include})
+          AND {stamp} > ?
     """
     return _aggregate(db, source, (game, now - WEEK), now)
 
@@ -61,7 +63,7 @@ def _aggregate(db, source, params, now):
                            THEN seconds END AS elapsed,
                    inp >= 0 AND outp >= 0 AND inp + outp > 0 AS metered
             FROM source
-            WHERE instr(model, '|') > 1 AND model NOT LIKE 'lan|%' AND model NOT LIKE 'lan-%'
+            WHERE ok IS NOT NULL AND instr(model, '|') > 1 AND model NOT LIKE 'lan|%' AND model NOT LIKE 'lan-%'
               AND model NOT LIKE 'local|%'
         )
         SELECT game, model, count(DISTINCT match_id), count(*), sum(ok),

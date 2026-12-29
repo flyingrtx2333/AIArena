@@ -1,10 +1,11 @@
 """Reuse only the committed match list, never the live or viewer-specific status."""
 
-import hashlib
 import json
 from copy import deepcopy
 
 from aiarena.matches.replay_cache import revision
+from aiarena.models.model_value import verdict_sql
+from aiarena.registry import schema
 
 
 class MatchListing:
@@ -31,36 +32,54 @@ class MatchListing:
         """Keep only small projections. The same turn can be rewritten in place."""
         usage = _usage(db, include_total)
         frames, rows = {}, []
-        for mid, seed, cfg, latest, winner, result, created, raw in db.execute("""
-            SELECT m.id, m.seed, m.config, m.latest, m.winner, m.result, m.created,
-                   CAST(f.state AS BLOB)
-            FROM matches m
-            LEFT JOIN frames f ON f.match_id = m.id AND f.turn = m.latest
-            ORDER BY m.id DESC
-        """):
-            digest = hashlib.sha256(raw).digest() if raw else None
+        # SQLite tests the small set once per match. It only visits frames for
+        # new or changed matches, even when a call invalidates the whole list.
+        known = json.dumps([key for key, _ in self._frames.values()])
+        for mid, seed, cfg, latest, winner, result, created, rev, raw in db.execute("""
+            SELECT id, seed, config, latest, winner, result, created, frame_revision,
+                   CASE WHEN (id, latest, frame_revision) IN (
+                       SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]'),
+                              json_extract(value,'$[2]') FROM json_each(?)
+                   ) THEN NULL ELSE (SELECT CAST(state AS BLOB) FROM frames
+                                     WHERE match_id=m.id AND turn=m.latest) END
+            FROM matches m ORDER BY id DESC
+        """, (known,)):
+            key = mid, latest, rev
             cached = self._frames.get(mid)
-            if cached is None or cached[0] != digest:
-                cached = digest, project(json.loads(raw) if raw else None)
+            if cached is None or cached[0] != key:
+                cached = key, project(json.loads(raw) if raw else None)
             frames[mid] = cached
             totals = usage.get(mid) or _totals(include_total)
             details = cached[1] if self.read_only else deepcopy(cached[1])
             rows.append(dict(id=mid, seed=seed, config=json.loads(cfg), latest=latest,
                              winner=winner, result=result, created=created, **details, usage=totals))
-        self._frames = frames
+        # A rolled-back revision can be used again by a future commit.
+        if self.read_only or not db.in_transaction:
+            self._frames = frames
         return rows
 
 
-def index_usage(db):
-    # Keep long responses, thoughts and error messages out of the aggregate scan.
-    # seq preserves addition order for per-match elapsed time.
-    db.execute("""
-        CREATE INDEX IF NOT EXISTS calls_match_usage ON calls(
-            match_id, seq, failed != '', input_tokens, output_tokens, reasoning_tokens,
-            cached_tokens, model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL),
-            seconds
+RETRIED = "failed LIKE '%，已重试' OR failed LIKE '%，自动重试'"
+
+
+def index_usage(db, game):
+    """Share one ordered index across history prices, public calls, match totals and model value."""
+    columns = schema(game)
+    extra = "phase" if columns.json_result else (
+        "model != 'local' AND (input_tokens IS NULL OR output_tokens IS NULL)"
+    )
+    if game == "mafia":
+        extra += ", " + RETRIED
+    # Store boolean flags, never thoughts, responses, errors or diagnostics.
+    # Keep seq second to preserve call order and per-match elapsed sums.
+    db.execute(f"""
+        CREATE INDEX IF NOT EXISTS calls_match_meter ON calls(
+            match_id, seq, turn, seat, model, {columns.stamp}, seconds,
+            {columns.prompt}, {columns.completion}, {columns.cache}, reasoning_tokens,
+            failed != '', {extra}, {verdict_sql(game)}
         )
     """)
+    db.execute("DROP INDEX IF EXISTS calls_match_usage")
 
 
 def _totals(include_total, n=0, failed=0, inp=0, out=0, reasoning=0, cached=0, missing=0, seconds=0):

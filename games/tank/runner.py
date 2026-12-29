@@ -46,7 +46,7 @@ class TankManager(ArcadeManager):
     decide_turn = staticmethod(decide_turn)
 
     def __init__(self):
-        super().__init__(database_path("tank"))
+        super().__init__(database_path("tank"), game="tank")
         if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
             self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
 

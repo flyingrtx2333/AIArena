@@ -39,7 +39,7 @@ class TetrisManager(Supervisor):
         self._match_listing = MatchListing()
         # Saved actions can wait across pauses and service restarts.
         self.db = open_match_database(
-            database_path("tetris"),
+            database_path("tetris"), game="tetris",
             call_columns={"action_json": "TEXT", "retry_limit": "INTEGER", "cast_model": "TEXT"},
         )
         self.status = {

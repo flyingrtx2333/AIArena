@@ -41,7 +41,26 @@ _SCHEMA = """
 """
 
 
-def open_match_database(path, *, call_columns, turn_clock=False, initialize=None):
+def _track_frames(db):
+    # Most commits only add calls. A replay frame can also be replaced or edited
+    # without advancing latest. Maintain its revision in the same transaction.
+    if not any(r[1] == "frame_revision" for r in db.execute("PRAGMA table_info(matches)")):
+        db.execute("ALTER TABLE matches ADD COLUMN frame_revision INTEGER NOT NULL DEFAULT 0")
+    for event, affected in (
+        ("INSERT", "= NEW.match_id"),
+        ("DELETE", "= OLD.match_id"),
+        ("UPDATE OF state,turn,match_id", "IN (OLD.match_id, NEW.match_id)"),
+    ):
+        name = event.split()[0].lower()
+        db.execute(f"""
+            CREATE TRIGGER IF NOT EXISTS frame_{name} AFTER {event} ON frames
+            BEGIN
+                UPDATE matches SET frame_revision=frame_revision+1 WHERE id {affected};
+            END
+        """)
+
+
+def open_match_database(path, *, call_columns, game=None, turn_clock=False, initialize=None):
     """Apply game-specific columns and indexes atomically, preserving legacy rows."""
     path.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(path, check_same_thread=False)
@@ -51,6 +70,7 @@ def open_match_database(path, *, call_columns, turn_clock=False, initialize=None
         # inside the script so every schema change shares one durable commit.
         with db:
             db.executescript(_SCHEMA)
+            _track_frames(db)
             columns = {row[1] for row in db.execute("PRAGMA table_info(calls)")}
             # Early call ledgers did not record a seat. Keep their counters auditable.
             fields = {"seat": "TEXT NOT NULL DEFAULT ''"} | dict.fromkeys(_TOKEN_COLUMNS, "INTEGER") | call_columns
@@ -60,7 +80,7 @@ def open_match_database(path, *, call_columns, turn_clock=False, initialize=None
             turn = "match_id,turn,created" if turn_clock else "match_id,turn"
             db.execute(f"CREATE INDEX IF NOT EXISTS calls_match_turn ON calls({turn})")
             db.execute("CREATE INDEX IF NOT EXISTS calls_model_tokens ON calls(model,input_tokens,output_tokens)")
-            index_usage(db)
+            index_usage(db, game)
             index_calls(db)
             if initialize:
                 initialize(db)

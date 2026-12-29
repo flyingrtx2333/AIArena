@@ -14,6 +14,7 @@ WITH selected AS (
          coalesce(l.pack_fen, ?) AS fen, coalesce(l.pack_points, ?) AS pack
   FROM credit_games g LEFT JOIN credit_lineups l USING(match) LEFT JOIN credit_meters m USING(match)
   WHERE g.stamp >= ? AND (?='' OR g.game=?) AND (?='' OR l.code=?)
+  {window}
 ), totals AS (
   SELECT s.*, coalesce(sum(c.calls),0) AS calls, coalesce(sum(c.failed),0) AS failed,
          coalesce(sum(c.missing),0) AS missing, coalesce(sum(c.actual),0) AS actual,
@@ -36,8 +37,12 @@ def summary(db, *, days=7, game="", page=1, code=""):
     cutoff = (wallet.day(now)-days+1)*wallet.DAY-8*3600 if days else 0
     params = pricing.LEGACY_PACK_FEN, pricing.PACK_POINTS, cutoff, game, game, code, code
 
-    def rows(sql, args=()):
-        cur = db.execute(_GAMES + sql, (*params, *args))
+    def rows(sql, *, page=None):
+        # Totals and route costs span the filter. For the detail page, select
+        # the game IDs before aggregating receipts, including ties by rowid.
+        window = "ORDER BY g.stamp DESC, g.rowid DESC LIMIT ? OFFSET ?" if page else ""
+        args = (*params, PAGE, (page-1)*PAGE) if page else params
+        cur = db.execute(_GAMES.format(window=window) + sql, args)
         fields = [c[0] for c in cur.description]
         return [dict(zip(fields, r)) for r in cur]
 
@@ -60,12 +65,21 @@ def summary(db, *, days=7, game="", page=1, code=""):
     items = rows("""SELECT number,match,player,game,stamp,status,gift,trial,returned,code,seats,models,basicRate,proRate,
         round(gift+trial,6) AS points, face,cost,calls,failed,missing,actual,estimate,known,over,
         CAST(cost*100*pack/fen+0.999999999 AS INTEGER) AS breakEven
-        FROM ledger ORDER BY stamp DESC, number DESC LIMIT ? OFFSET ?""", (PAGE, (page-1)*PAGE))
+        FROM ledger ORDER BY stamp DESC, number DESC""", page=page)
     costs = rows("""SELECT game, model, sum(calls) AS calls, sum(failed) AS failed,
         sum(missing) AS missing, sum(actual) AS actual, sum(estimate) AS estimate,
         count(DISTINCT c.match) AS games
         FROM credit_cost c JOIN selected USING(match)
         GROUP BY game,model ORDER BY sum(actual+estimate) DESC""")
+    parts = {item["match"]: [] for item in items}
+    if parts:
+        placeholders = ",".join("?" for _ in parts)
+        for mid, *detail in db.execute(f"""SELECT c.match,c.model,sum(c.calls),sum(c.failed),sum(c.missing),
+            sum(c.actual),sum(c.estimate),n.reported,n.estimated,n.inp,n.outp,n.cached,n.no_tokens
+            FROM credit_cost c LEFT JOIN credit_counts n USING(match,model)
+            WHERE c.match IN ({placeholders}) GROUP BY c.match,c.model
+            ORDER BY c.match,sum(c.actual+c.estimate) DESC""", tuple(parts)):
+            parts[mid].append(detail)
     for item in items:
         mid = item.pop("match")
         models = Counter(json.loads(item.pop("models") or "[]"))
@@ -74,14 +88,10 @@ def summary(db, *, days=7, game="", page=1, code=""):
         item["known"], item["over"] = bool(item["known"]), bool(item["over"])
         if not item["known"]:
             item["breakEven"] = None
-        parts = db.execute("""SELECT c.model,sum(c.calls),sum(c.failed),sum(c.missing),
-            sum(c.actual),sum(c.estimate),n.reported,n.estimated,n.inp,n.outp,n.cached,n.no_tokens
-            FROM credit_cost c LEFT JOIN credit_counts n USING(match,model)
-            WHERE c.match=? GROUP BY c.model ORDER BY sum(c.actual+c.estimate) DESC""", (mid,))
         item["costs"] = [
             dict(model=m, seats=models.get(m), calls=n, failed=f, missing=u, actual=a, estimate=e,
                  reported=reported, estimated=estimated, input=inp, output=out, cached=hit, noTokens=unknown)
-            for m,n,f,u,a,e,reported,estimated,inp,out,hit,unknown in parts]
+            for m,n,f,u,a,e,reported,estimated,inp,out,hit,unknown in parts[mid]]
     daily = budget.overview(db, now)
     policy = wallet.rules(db)
     return dict(totals, cash=0, rules=policy, packFen=policy["packFen"], packPoints=pricing.PACK_POINTS,

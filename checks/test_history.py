@@ -191,7 +191,11 @@ class History(unittest.TestCase):
         self.assertIn("match=21&amp;replay", second)
         self.assertIn('class="reset" href="/en/history"', second)
         calls.clear()
-        paused = pages.history_content("zh-CN", "game=mafia&status=paused&category=action", fetch)
+        action = "game=mafia&status=paused&category=action"
+        paused = pages.history_content("zh-CN", action, fetch)
+        self.assertEqual(calls, [("tank", None)])
+        calls.clear()
+        pages.history_content("zh-CN", action, fetch, spectator=False)
         self.assertCountEqual(calls, [("tank", None), ("bubble", None)])
         self.assertEqual(paused.count('class="record"'), 1)
         self.assertIn("match=18&amp;replay", paused)
