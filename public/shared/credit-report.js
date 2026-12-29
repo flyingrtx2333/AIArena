@@ -9,7 +9,7 @@ const num = n => n.toLocaleString(english ? 'en' : 'zh-CN')
 const date = n => new Date(n * 1000).toLocaleString(english ? 'en' : 'zh-CN', {dateStyle:'short', timeStyle:'short'})
 const cost = r => r.calls <= r.missing ? '—' : (r.missing || r.incomplete ? '≥ ' : '') + money(r.actual + r.estimate)
 const points = n => num(n) + tr(' 分', ' cr')
-const states = {hold: tr('冻结', 'Held'), settle: tr('已结算', 'Settled'), refund: tr('已退款', 'Refunded')}
+const states = {hold: tr('进行中', 'Active'), settle: tr('已结算', 'Settled'), refund: tr('已退款', 'Refunded')}
 const stat = (label, val) => '<div><small>' + label + '</small><strong>' + val + '</strong></div>'
 const billed = r => tr('平台实扣 ', 'Reported ') + money(r.actual) + tr(' · 估算 ', ' · Estimate ') + money(r.estimate)
 const counts = r => num(r.calls) + tr(' 次调用 · 失败 ', ' calls · Failed ') + r.failed +
@@ -78,18 +78,18 @@ function rates(d) {
   const r = d.rules
   if (!r) return ''
   const value = d.packFen / 100 / d.packPoints
-  const price = n => `<td>${points(n)} <small>≈ ${money(n * value,2)}</small></td>`
+  const rate = n => num(n / 100) + '×'
   return `<div class="cr-split cr-rates">
     <section><header><h3>${icon('gift')}${tr('赠分规则','Free credits')}</h3></header>
       <dl>${pair(tr('新人首次领取','Welcome credits'),points(r.welcome))}
         ${pair(tr('每周一补至','Monday balance'),points(r.weekly))}
         ${pair(tr('每日赠分用量上限','Daily free credit cap'),points(r.giftLimit))}</dl>
     </section>
-    <section><header><h3>${icon('price')}${tr('积分参考价','Reference price')}</h3>
-      <strong>${money(d.packFen / 100,2)} / ${points(d.packPoints)}</strong></header>
-      <table><thead><tr><th>${tr('每个 AI 席','Per AI seat')}</th><th>${tr('基础','Basic')}</th><th>Pro</th></tr></thead>
-      <tbody>${Object.entries(d.seats).map(([g,n]) => `<tr><th>${game(g)}</th>${price(n)}${price(n*d.proFactor)}</tr>`).join('')}</tbody></table>
-      <small>${tr('每分 ', 'Per credit ')}${money(value,6)} · ${tr('公测未接入支付','Payments disabled')}</small>
+    <section><header><h3>${icon('price')}${tr('按用量计费','Usage pricing')}</h3>
+      <strong>${money(value, value === .01 ? 2 : 6)}${tr(' / 分',' / credit')}</strong></header>
+      <dl>${pair(tr('基础模型成本倍率','Basic cost multiplier'),rate(r.basicRate))}
+        ${pair(tr('Pro 模型成本倍率','Pro cost multiplier'),rate(r.proRate))}
+        ${pair(tr('最低开局余额','Minimum balance'),points(1))}</dl>
     </section>
   </div>`
 }
@@ -100,14 +100,16 @@ function edit(host, api, d, budget, done) {
     ['welcome',tr('新人首次领取','Welcome credits'),r.welcome],
     ['weekly',tr('每周一补至','Monday balance'),r.weekly],
     ['giftLimit',tr('每日赠分用量上限','Daily free credit cap'),r.giftLimit],
-    ['packFen',points(d.packPoints) + tr('参考价',' reference price'),r.packFen],
+    ['basicRate',tr('基础模型成本倍率','Basic cost multiplier'),r.basicRate],
+    ['proRate',tr('Pro 模型成本倍率','Pro cost multiplier'),r.proRate],
+    ['packFen',points(d.packPoints) + tr('折算价',' value'),r.packFen],
   ]
-  const isPrice = key => key === 'budget' || key === 'packFen'
+  const isPrice = key => key === 'budget' || key === 'packFen' || key.endsWith('Rate')
   host.innerHTML = `<form class="cr-edit" novalidate><h3>${icon(budget ? 'edit' : 'settings')}${budget ?
     tr('调整预算','Edit budget') : tr('积分设置','Credit settings')}</h3>
     ${fields.map(([key,label,value]) => `<label>${label}<span>
       <input name="${key}" autocomplete="off" inputmode="${isPrice(key) ? 'decimal' : 'numeric'}" value="${isPrice(key) ? (value/100).toFixed(2) : value}">
-      ${isPrice(key) ? tr('元','CNY') : tr('分','cr')}</span></label>`).join('')}
+      ${key.endsWith('Rate') ? '×' : isPrice(key) ? tr('元','CNY') : tr('分','cr')}</span></label>`).join('')}
     <p role="status"></p><footer><button type="button" data-cancel>${tr('取消','Cancel')}</button>
     <button type="submit" data-save>${tr('保存','Save')}</button></footer></form>`
   const form = host.querySelector('form')
@@ -123,9 +125,9 @@ function edit(host, api, d, budget, done) {
       const currency = isPrice(key)
       const pattern = currency ? /^[0-9]{1,6}([.,][0-9]{1,2})?$/ : key === 'giftLimit' ? /^[0-9]{1,8}$/ : /^[0-9]{1,6}$/
       const n = currency ? Math.round(Number(raw.replace(',', '.')) * 100) : Number(raw)
-      const valid = pattern.test(raw) && !(key === 'packFen' && n === 0)
+      const valid = pattern.test(raw) && !(key === 'packFen' && n === 0) && (!key.endsWith('Rate') || n >= 1 && n <= 10000)
       input.setAttribute('aria-invalid', String(!valid))
-      if (!valid && !error) error = label + ' · ' + (currency ?
+      if (!valid && !error) error = label + ' · ' + (key.endsWith('Rate') ? '0.01–100' : currency ?
         (key === 'packFen' ? '0.01' : '0') + tr(' 至 999999.99 元，最多两位小数','–999999.99, up to two decimals') :
         tr('请输入整数 ','Enter an integer ') + (key === 'giftLimit' ? '0–99999999' : '0–999999'))
       changes[key] = n
@@ -136,7 +138,7 @@ function edit(host, api, d, budget, done) {
     status.textContent = error || (budget ? paused ?
       tr('保存后暂停新开积分局，已有对局可继续。','New credit games will pause. Ongoing games continue.') :
       tr('赠分和 Pro 试用共用预算，达限后暂停新开积分局。','Free and Pro trials share this limit for new games.') :
-      tr('赠分项填 0 可暂停对应规则。已领余额和已开局的价格保持不变。','Zero disables the corresponding free credit rule. Existing balances and game prices stay intact.'))
+      tr('赠分填 0 暂停。模型费乘倍率后折算为积分，已开局价格不变。','Zero pauses a free credit rule. Rates multiply model cost for new games.'))
     save.disabled = !!error || !changed
     return changes
   }
@@ -176,11 +178,12 @@ function match(r) {
   const label = game(r.game) + ' #' + r.number + (r.code ? ' · ' + esc(r.code) : '')
   return '<details class="cr-match"><summary><span><b>' + label + '</b><small>' + date(r.stamp) + ' · ' +
     esc(r.name || tr('已注销', 'Deleted')) + (r.ai ? ' · ' + r.ai + ' AI' : '') + '</small></span>' +
-    '<span>' + states[r.status] + ' · ' + points(r.points) + '<small>' + tr('开局折价 ', 'Face ') + money(r.face, 2) + '</small></span>' +
+    '<span>' + states[r.status] + ' · ' + points(r.points) + '<small>' + tr('积分折价 ', 'Face ') + money(r.face, 2) + '</small></span>' +
     '<span><b>' + tr('模型费 ', 'Cost ') + cost(r) + '</b><small>' +
     (r.over ? warning(tr('超过标价 ', 'Over face ') + money(r.cost - r.face)) : '') +
     (!r.known ? warning(tr('成本不完整', 'Incomplete')) : r.over ? '' : tr('覆盖成本需 ', 'Break-even ') + points(r.breakEven)) +
-    '</small></span></summary><div class="cr-info">' + tr('赠分 ', 'Free ') + r.gift + ' · Pro ' + r.trial +
+    '</small></span></summary><div class="cr-info">' +
+    (r.basicRate ? tr('基础 ', 'Basic ') + r.basicRate / 100 + '× · Pro ' + r.proRate / 100 + '× · ' : '') + tr('赠分 ', 'Free ') + r.gift + ' · Pro ' + r.trial +
     tr(' · 退回 ', ' · Returned ') + r.returned + tr(' · 实收 ', ' · Received ') + money(r.cash, 2) +
     (r.breakEven == null ? '' : tr(' · 覆盖模型费需 ', ' · Break-even ') + points(r.breakEven)) +
     '<br>' + billed(r) + ' · ' + counts(r) + '</div>' + r.costs.map(model).join('') + '</details>'
@@ -229,7 +232,7 @@ function render(d) {
       ${pair(tr('退款局已知模型费','Refund cost'),money(d.refundCost))}
       ${pair(tr('调用 / 失败 / 缺价或用量','Calls / failed / unpriced'),[d.calls,d.failed,d.missing].map(num).join(' / '))}
       </dl><dl>
-      ${pair(tr('结算 / 冻结 / 退回','Spent / held / returned'),[d.charged,d.frozen,d.refunds].map(num).join(' / '))}
+      ${pair(tr('结算 / 进行中 / 退回','Settled / active / returned'),[d.charged,d.frozen,d.refunds].map(num).join(' / '))}
       ${pair(tr('完整计价且已结算','Settled and priced'),d.priced + tr(' 局',' games'))}
       ${pair(tr('最高模型费','Peak cost'),money(d.peak))}
       ${pair(tr('每 100 积分模型费','Cost per 100 credits'),money(d.costPerHundred))}

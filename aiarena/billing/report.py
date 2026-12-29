@@ -10,9 +10,9 @@ PAGE = 10
 # This keeps the numerator and denominator aligned even across midnight.
 _GAMES = """
 WITH selected AS (
-  SELECT g.*, g.rowid AS number, l.code, l.seats, l.models,
+  SELECT g.*, m.basic AS basicRate, m.pro AS proRate, g.rowid AS number, l.code, l.seats, l.models,
          coalesce(l.pack_fen, ?) AS fen, coalesce(l.pack_points, ?) AS pack
-  FROM credit_games g LEFT JOIN credit_lineups l USING(match)
+  FROM credit_games g LEFT JOIN credit_lineups l USING(match) LEFT JOIN credit_meters m USING(match)
   WHERE g.stamp >= ? AND (?='' OR g.game=?) AND (?='' OR l.code=?)
 ), totals AS (
   SELECT s.*, coalesce(sum(c.calls),0) AS calls, coalesce(sum(c.failed),0) AS failed,
@@ -34,7 +34,7 @@ def summary(db, *, days=7, game="", page=1, code=""):
         raise ValueError("请检查日期、游戏、页码或六位房间号")
     now = int(time.time())
     cutoff = (wallet.day(now)-days+1)*wallet.DAY-8*3600 if days else 0
-    params = pricing.PACK_FEN, pricing.PACK_POINTS, cutoff, game, game, code, code
+    params = pricing.LEGACY_PACK_FEN, pricing.PACK_POINTS, cutoff, game, game, code, code
 
     def rows(sql, args=()):
         cur = db.execute(_GAMES + sql, (*params, *args))
@@ -55,10 +55,10 @@ def summary(db, *, days=7, game="", page=1, code=""):
         max(CASE WHEN status='settle' AND known THEN cost END) AS peak
         FROM ledger""")
     for key in ("charged", "frozen", "refunds", "calls", "failed", "over", "incomplete", "missing"):
-        totals[key] = int(totals[key])
+        totals[key] = round(totals[key], 6) if key in ("charged","frozen","refunds") else int(totals[key])
     page = min(page, max(1, (totals["games"]+PAGE-1)//PAGE))
-    items = rows("""SELECT number,match,player,game,stamp,status,gift,trial,returned,code,seats,models,
-        gift+trial AS points, face,cost,calls,failed,missing,actual,estimate,known,over,
+    items = rows("""SELECT number,match,player,game,stamp,status,gift,trial,returned,code,seats,models,basicRate,proRate,
+        round(gift+trial,6) AS points, face,cost,calls,failed,missing,actual,estimate,known,over,
         CAST(cost*100*pack/fen+0.999999999 AS INTEGER) AS breakEven
         FROM ledger ORDER BY stamp DESC, number DESC LIMIT ? OFFSET ?""", (PAGE, (page-1)*PAGE))
     costs = rows("""SELECT game, model, sum(calls) AS calls, sum(failed) AS failed,
@@ -85,7 +85,7 @@ def summary(db, *, days=7, game="", page=1, code=""):
     daily = budget.overview(db, now)
     policy = wallet.rules(db)
     return dict(totals, cash=0, rules=policy, packFen=policy["packFen"], packPoints=pricing.PACK_POINTS,
-                usdCny=pricing.USD_CNY, seats=pricing.SEAT, proFactor=pricing.PRO_FACTOR,
+                usdCny=pricing.USD_CNY,
                 budget=daily, today=daily["gift"], limit=policy["giftLimit"], costs=costs,
                 days=days, page=page, size=PAGE, matches=items)
 
@@ -97,7 +97,8 @@ def samples(db):
     receipt for the old model. Never read the prompt/response blobs.
     """
     result = []
-    pack_fen = wallet.rules(db)["packFen"]
+    policy = wallet.rules(db)
+    pack_fen = policy["packFen"]
     for game, archive, key, table, field in (
         ("mafia", "mafia_replays", "trace_key", "mafia_traces", "game_key"),
         ("junqi", "junqi_replays", "json_extract(audience,'$.matchTag')", "junqi_usage", "tag"),
@@ -140,10 +141,12 @@ def samples(db):
                     rates = [pricing.cost(model, m) for m in meters]
                     if any(kind == "missing" for kind, _ in rates):
                         continue
-                    points = ai * pricing.SEAT[game] * (pricing.PRO_FACTOR if offer.pro else 1)
+                    fee = sum(value for _, value in rates)
+                    factor = policy["proRate" if offer.pro else "basicRate"]
+                    points = round(fee * factor * pricing.PACK_POINTS / pack_fen, 6)
                     scenarios.append(dict(model=model, points=points,
                         face=points * pack_fen / 100 / pricing.PACK_POINTS,
-                        cost=sum(value for _, value in rates)))
+                        cost=fee))
             result.append(dict(game=game, number=number, stamp=stamp, seats=len(roster), ai=ai,
                                calls=calls, actual=actual, estimate=estimate, missing=qty["missing"],
                                reported=qty["actual"], estimated=qty["estimate"], noTokens=qty["noTokens"],

@@ -124,7 +124,7 @@ export function confirmReset(room) {
   return confirmAction({
     symbol: 'stop',
     title: '中止本局？',
-    message: room?.heldPoints ? (room.refundable
+    message: room?.usageCredit ? (english ? 'Credits already used will not be refunded.' : '本局按实际用量结算，已消耗积分不退回。') : room?.heldPoints ? (room.refundable
       ? (english ? 'Refund ' + refund + ' credits and return to the lobby.' : '故障中止将退回 ' + refund + ' 积分，全员返回选人。')
       : (english ? 'Ending now costs ' + room.heldPoints + ' credits.' : '主动中止将扣除 ' + room.heldPoints + ' 积分，全员返回选人。'))
       : '本局进度将清除，所有人返回选人界面。',

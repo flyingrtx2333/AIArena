@@ -11,7 +11,7 @@ import threading
 import time
 from http.cookies import CookieError, SimpleCookie
 
-from aiarena.billing import budget, metering, pricing, wallet
+from aiarena.billing import budget, metering, pricing, usage, wallet
 from aiarena.matches.replay_cache import revision
 from aiarena.models import model_names, prompt_guard
 from aiarena.models.catalog import MODELS as MODELS
@@ -253,7 +253,7 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
         if room["phase"] == "lobby":
             info = wallet.balance(db, payer)
             enabled = pricing.routes(room)
-            offers = pricing.menu(room, enabled)
+            offers = pricing.menu(room, enabled, wallet.rules(db))
             keys = [*models.values(), *(room["models"][s] for s in room.get("code_seats", {}))]
             quote = wallet.quote(db, room, keys, info, int(time.time()))
             data.update(
@@ -261,6 +261,10 @@ def _view(room, seat, seen=None, *, avatars_for=None, thinking=None, avatars=Non
                 models={s: enabled.get(k, "需重选") if k and k != "local" else k for s, k in models.items()},
                 options={**data["options"], **{k: model_names.family(k) for k in offers}},
             )
+        elif room.get("charge") == "metered":
+            data.update(wallet.usage_view(db, payer, room["matchTag"]))
+            for field in ("options", "models", "canManageModels"):
+                data.pop(field, None)
         elif room.get("charge") and room["phase"] == "playing":
             data.update(wallet.hold_view(db, payer, room["id"], room["charge"], room.get("creditFailure")))
             # The signed-off roster is fixed, even during provider recovery.
@@ -307,6 +311,7 @@ def import_finished(db):
 class Rooms:
     def __init__(self, filename, meter=None, pace=1.1):
         self.lock = threading.Lock()
+        self.credit_gate = usage.Gate(self)
         self.meter = meter
         self.pace = pace
         self.workers = set()
@@ -361,7 +366,7 @@ class Rooms:
                 # Council workers resume only when a seated player returns, never on startup.
                 if room["phase"] == "playing" and not hasattr(hooks(room), "on_return"):
                     room["paused"] = True
-                    if room.get("charge"):
+                    if room.get("charge") and room["charge"] != "metered":
                         room["creditFailure"] = True
                     changed = True
                 if changed:
@@ -403,8 +408,9 @@ class Rooms:
             options = _models(room), os.environ.get("ORBIT_PUBLIC_HOST")
         if room["phase"] == "lobby" and room["members"][seat]["id"] == _host(room) and pricing.payer(room):
             options = (_models(room), wallet.balance(self.db, pricing.payer(room)),
-                       budget.blocked(self.db, int(time.time())))
-        if room.get("charge") and room["paused"] and room["members"][seat]["id"] == _host(room):
+                       budget.blocked(self.db, int(time.time())), wallet.rules(self.db),
+                       wallet.spent_today(self.db, int(time.time())))
+        if room.get("charge") and (room["paused"] or room["charge"] == "metered") and room["members"][seat]["id"] == _host(room):
             options = wallet.hold_view(self.db, pricing.payer(room), room["id"], room["charge"], True)
         return (member and (member["name"], member["avatar"]), avatars, options,
                 self.speakers.get(room["id"]), room["id"] in self.workers)
@@ -457,7 +463,10 @@ class Rooms:
                 wallet.settle(self.db, ending, int(now))
             if "_reserve" in room:
                 wallet.reserve(self.db, room, _desk(room).values(), room.pop("_reserve"), int(now))
-            if room.get("charge") and room["phase"] == "playing" and room["paused"]:
+            if room.get("charge") == "metered" and room["phase"] == "playing":
+                if error := usage.reason(self.db, room["matchTag"], int(now)):
+                    room.update(paused=True, pause_reason=error)
+            elif room.get("charge") and room["phase"] == "playing" and room["paused"]:
                 room["creditFailure"] = True
             if room["phase"] == "finished":
                 wallet.settle(self.db, room, int(now))
@@ -991,6 +1000,9 @@ class Rooms:
                     stamp = view.get("stamp", seen)
                     self._polls[rid][2][seat] = stamp, self._poll_key(room, seat, member, avatars)
                 return view, None
+            elif (action in ("close", "reset", "resume") and room.get("charge") == "metered"
+                  and self.credit_gate.busy(room["matchTag"])):
+                raise ValueError("模型调用正在结算，请稍后再试")
             elif action == "close":
                 self.visitors.clear(rid)
                 with self.db:
@@ -1021,7 +1033,10 @@ class Rooms:
                         self._edit(room, seat, "start", {})
                 self.visitors.clear(rid)
             elif action == "resume" and room["paused"]:
-                if room.get("charge"):
+                if room.get("charge") == "metered":
+                    if reason := usage.reason(self.db, room["matchTag"], int(time.time())):
+                        raise ValueError(reason)
+                elif room.get("charge"):
                     if room.get("creditRetries", 0) >= 3:
                         raise ValueError("本局已恢复三次，请返回选人退回积分")
                     room["creditRetries"] = room.get("creditRetries", 0) + 1
@@ -1163,9 +1178,9 @@ class Rooms:
                 raise ValueError("有模型已停用或首选已变化，请重新选择")
             if pricing.payer(room) and any("|" in k for k in _desk(room).values()):
                 points = body.get("points")
-                if type(points) is not int or points <= 0:
-                    raise ValueError("请先确认本局积分")
-                room.update(charge=points, _reserve=points)
+                if type(points) is not int or points != 1 or type(body.get("rateVersion")) is not int:
+                    raise ValueError("请刷新网页或更新客户端，确认按量计费后开局")
+                room.update(charge="metered", _reserve=body["rateVersion"])
             game = GAMES[room["game"]]
             adapter = hooks(room)
             settings = adapter.settings(room) if hasattr(adapter, "settings") else {}

@@ -871,7 +871,7 @@ function pickerChoices(models, profiles, current, localName, assignments, owner 
       const brand = offer.brand
       const label = brand === 'openai' ? 'GPT' : BRAND_META[brand]?.label || (english ? 'AI players' : 'AI 选手')
       const locked = offer.pro && !pro
-      const caption = (offer.pro ? 'Pro · ' : '') + offer.points + (english ? ' credits' : ' 积分')
+      const caption = (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
       choices.set(key, { key, locked, provider:'other', name:label, caption, brand, label, keys:[key],
         applyLabel: label + ' · ' + caption + (english ? ' per seat' : '/席'),
         search:[key, label, models[key], ...assignments.filter(s => s.key === key).map(s => s.position)] })

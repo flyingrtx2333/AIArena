@@ -5,15 +5,18 @@ const tr = (zh, en) => english ? en : zh
 const logNames = {
   welcome: tr('新人领取', 'Welcome'), weekly: tr('每周补充', 'Weekly refill'),
   grant: tr('Pro 试用', 'Pro trial'), revoke: tr('取消试用', 'Trial cancelled'),
+  usage: tr('模型用量', 'Model usage'),
   expire: tr('试用到期', 'Trial expired'), hold: tr('开局冻结', 'Reserved'),
   settle: tr('已结算', 'Settled'), refund: tr('故障退回', 'Refund'),
 }
 const game = key => key === 'mafia' ? tr('狼人杀', 'Mafia') : tr('四国军棋', 'Junqi')
 const fmt = stamp => new Date(stamp * 1000).toLocaleString(english ? 'en' : 'zh-CN', {dateStyle:'short', timeStyle:'short'})
-const points = n => n + tr(' 积分', ' credits')
+export const creditNumber = n => n && Math.abs(n) < .01 ? (n < 0 ? '−' : '') + '‹0.01' :
+  Number(n).toLocaleString(english ? 'en' : 'zh-CN', {maximumFractionDigits: 2, useGrouping: false})
+const points = n => creditNumber(n) + tr(' 积分', ' credits')
 
 export function claimText(info) {
-  return (info.welcome ? tr('领取新人积分', 'Welcome') : tr('每周补充', 'Weekly refill')) + ' +' + info.reward
+  return (info.welcome ? tr('领取新人积分', 'Welcome') : tr('每周补充', 'Weekly refill')) + ' +' + creditNumber(info.reward)
 }
 
 export function creditBadge(button, wallet) {
@@ -23,7 +26,7 @@ export function creditBadge(button, wallet) {
     badge.className = 'credit-badge'
     button.append(badge)
   }
-  badge.textContent = (wallet.pro ? 'Pro · ' : '') + (wallet.reward ? tr('领取 ', 'Claim ') + wallet.reward : points(wallet.balance))
+  badge.textContent = (wallet.pro ? 'Pro · ' : '') + (wallet.reward ? tr('领取 ', 'Claim ') + creditNumber(wallet.reward) : points(wallet.balance))
   button.title = tr('个人中心 · ', 'Profile · ') + badge.textContent
 }
 
@@ -46,7 +49,7 @@ export function memberCredits(root, api, button, detail) {
           (action || (detail ? '' : '<button type="button" data-page="credits">' + tr('积分明细', 'Activity') + ' ›</button>')) + '</div>'
         if (!detail) return
         root.insertAdjacentHTML('beforeend', '<div class="wallet-split">' +
-          [tr('赠分 ', 'Free ') + w.gift, 'Pro ' + w.trial, tr('冻结 ', 'Held ') + w.frozen].map(v => '<span>' + v + '</span>').join('') +
+          [tr('赠分 ', 'Free ') + creditNumber(w.gift), 'Pro ' + creditNumber(w.trial), ...(w.frozen ? [tr('冻结 ', 'Held ') + creditNumber(w.frozen)] : [])].map(v => '<span>' + v + '</span>').join('') +
           '</div><p>' + (weekly ? tr('赠分仅限基础模型，每周一可补至 ' + weekly + ' 分。', 'Free credits cover basic models. Refill to ' + weekly + ' on Mondays.') :
             tr('赠分仅限基础模型，每周补分已暂停。', 'Free credits cover basic models. Weekly refills are paused.')) +
           (w.pro ? '<br>' + tr('Pro 试用至 ', 'Trial until ') + fmt(w.until) : '') +
@@ -56,7 +59,7 @@ export function memberCredits(root, api, button, detail) {
         const list = root.querySelector('.wallet-items')
         list.querySelector('[data-before]')?.remove()
         const rows = w.entries.map(r => '<div><span>' + (r.game ? game(r.game) + ' · ' : '') + esc(logNames[r.kind]) +
-          '<time>' + fmt(r.stamp) + '</time></span><b>' + (r.amount > 0 ? '+' : '') + (r.amount || '—') + '</b></div>')
+          '<time>' + fmt(r.stamp) + '</time></span><b>' + (r.amount > 0 ? '+' : '') + (r.amount ? creditNumber(r.amount) : '—') + '</b></div>')
         list.insertAdjacentHTML('beforeend', rows.join('') || '<p>' + tr('暂无记录', 'No activity') + '</p>')
         if (w.more) list.insertAdjacentHTML('beforeend','<button type="button" data-before="' + w.entries.at(-1).seq + '">' + tr('更早记录','Older activity') + '</button>')
       }

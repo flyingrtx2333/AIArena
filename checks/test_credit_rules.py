@@ -26,7 +26,7 @@ class CreditRules(unittest.TestCase):
             return wallet.set_rules(self.db, {**wallet.rules(self.db), **changes}, 123)
 
     def test_new_claim_weekly_target_and_persistence(self):
-        self.assertEqual(self.initial, dict(version=0, welcome=100, weekly=150, giftLimit=30000, packFen=2990))
+        self.assertEqual(self.initial, dict(version=0, welcome=100, weekly=150, giftLimit=30000, packFen=3000, basicRate=200, proRate=200))
         with self.db:
             old = wallet.read(self.db, "original", "claim")
         current = self.edit(welcome=65, weekly=80, giftLimit=900, packFen=3900)
@@ -45,7 +45,7 @@ class CreditRules(unittest.TestCase):
     def test_invalid_values_do_not_apply_or_overwrite(self):
         for key, values in (("welcome", (-1, True, None, 1.1, "12", 1000000)),
                             ("weekly", (-1, False, 1000000)), ("giftLimit", (-1, 100000000)),
-                            ("packFen", (0, -1, 0.5, 100000000)), ("version", (True, None, -1, 2**64))):
+                            ("packFen", (0, -1, 0.5, 100000000)), ("basicRate", (0, -1, 0.1, False, 10001)), ("proRate", (0, "2", None)), ("version", (True, None, -1, 2**64))):
             for value in values:
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     self.edit(**{key: value})
@@ -67,12 +67,15 @@ class CreditRules(unittest.TestCase):
         wallet.read(self.db, "one", "claim")
         now = 1900000000
         with patch.dict("aiarena.billing.pricing.MODELS", {route: "test"}):
-            self.edit(giftLimit=19)
+            self.edit(giftLimit=0)
             with self.assertRaisesRegex(ValueError, "额度"):
-                wallet.reserve(self.db, room, [route], 20, now)
-            self.edit(giftLimit=20, packFen=4500)
-            wallet.reserve(self.db, room, [route], 20, now)
-        self.edit(giftLimit=0, packFen=1800)
+                wallet.reserve(self.db, room, [route], wallet.rules(self.db)["version"], now)
+            self.edit(giftLimit=20, packFen=4500, basicRate=300)
+            wallet.reserve(self.db, room, [route], wallet.rules(self.db)["version"], now)
+        room["charge"] = "metered"
+        self.edit(giftLimit=40, packFen=1800, basicRate=400)
+        wallet.meter(self.db, room, route, dict(input=0, output=50000))
         report = wallet.summary(self.db, days=0)
-        self.assertEqual((report["limit"], report["packFen"]), (0, 1800))
+        self.assertEqual((report["limit"], report["packFen"]), (40, 1800))
+        self.assertEqual(report["matches"][0]["points"], 20)
         self.assertAlmostEqual(report["matches"][0]["face"], .30)

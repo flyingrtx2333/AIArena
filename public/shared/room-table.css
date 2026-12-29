@@ -174,3 +174,12 @@ dialog.room-members > header {
 #room-panel .room-credit > :last-child { margin-left:auto }
 #room-panel .room-credit strong { color:#ffb084; font-weight:550 }
 #room-panel .room-credit button { background:#ffd791; color:#30210c; font-weight:650; font-size:13px; border-radius:8px; padding:9px 12px }
+#live-credits {
+  display:flex; flex:none; align-items:center; gap:12px; padding:7px 12px;
+  background:rgb(16 31 32 / 75%); color:#dedfe4; font-size:12px; line-height:1.4;
+  font-variant-numeric:tabular-nums; border-bottom:1px solid #ffffff17; flex-wrap:wrap;
+}
+#live-credits span:first-child, #live-credits button { color:#77e0cb }
+#live-credits strong, #live-credits button { margin-left:auto; font-weight:600 }
+#live-credits.low :is(span:first-child,strong) { color:#ffbd78 }
+#live-credits button { padding:2px 8px; border:0; border-radius:5px; background:#77e0cb1a }

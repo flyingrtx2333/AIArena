@@ -50,6 +50,14 @@ def blocked(db, now):
     return not fen or _daily(db, today, today).get(today, {}).get("cost", 0) >= fen / 100
 
 
+def spent(db, today):
+    start = today*DAY - 8*3600
+    legacy, = db.execute("""SELECT coalesce(sum(gift),0) FROM credit_games g WHERE stamp>=? AND stamp<?
+        AND NOT EXISTS (SELECT 1 FROM credit_meters m WHERE m.match=g.match)""", (start, start+DAY)).fetchone()
+    used, = db.execute("SELECT coalesce(sum(gift),0) FROM credit_receipts WHERE day=?", (today,)).fetchone()
+    return round(legacy + used / 1_000_000, 6)
+
+
 def overview(db, now):
     version, fen = _setting(db)
     today = day(now)
@@ -63,7 +71,7 @@ def overview(db, now):
     current = trend[-1]
     start = today * DAY - 8*3600
     active, = db.execute("SELECT count(*) FROM credit_games WHERE status='hold'").fetchone()
-    players, games, gift = db.execute("""SELECT count(DISTINCT player), count(*), coalesce(sum(gift),0)
+    players, games = db.execute("""SELECT count(DISTINCT player), count(*)
         FROM credit_games WHERE stamp>=? AND stamp<?""", (start, start+DAY)).fetchone()
     claims, issued, trials = db.execute("""SELECT count(DISTINCT CASE WHEN gift>0 THEN player END),
         coalesce(sum(gift),0), count(CASE WHEN kind='grant' THEN 1 END)
@@ -72,4 +80,4 @@ def overview(db, now):
     return dict(current, version=version, limitFen=fen, blocked=current["cost"] >= fen / 100,
                 remaining=max(0, round(fen / 100 - current["cost"], 10)), trend=trend,
                 players=players, games=games, active=active, claims=claims, issued=issued,
-                trials=trials, gift=gift)
+                trials=trials, gift=spent(db, today))

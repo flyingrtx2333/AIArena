@@ -42,6 +42,8 @@ class Credits(unittest.TestCase):
 
     def send(self, action, room=None, actor=PLAYER, **kw):
         body = dict(action=action)
+        if action == "start" and room and room.get("credit"):
+            body["rateVersion"] = room["credit"]["version"]
         if room:
             body.update(id=room["id"], ticket=room.get("ticket"), closeVersion=room.get("closeVersion"))
         return self.rooms.request(request(), "spectator", dict(body, **kw), actor)[0]
@@ -51,6 +53,114 @@ class Credits(unittest.TestCase):
 
     def choose(self, room, **kwargs):
         return self.send("model", room, **dict({"seat":"B", "model":"hunyuan", "all":True}, **kwargs))
+
+    def test_metered_start_snapshot_low_balance_and_exactly_once(self):
+        with self.db:
+            wallet.set_rules(self.db, dict(wallet.rules(self.db), welcome=1, basicRate=175), int(time.time()))
+        self.account("claim")
+        lobby = self.choose(self.lobby())
+        self.assertEqual(lobby["offers"]["hunyuan"]["rate"], 175)
+        with self.assertRaisesRegex(ValueError, "刷新"):
+            self.send("start", lobby, points=1, rateVersion=0)
+        start = self.send("start", lobby, points=1)
+        self.assertEqual(start["usageCredit"], dict(spent=0, balance=1, reward=0, low=True))
+        live = self.rooms._load(start["id"])
+        with self.db:
+            wallet.set_rules(self.db, dict(wallet.rules(self.db), packFen=6000, basicRate=500), int(time.time()))
+        row = dict(input=1000, output=100, receiptId="attempt-1")
+        for _ in range(2):
+            self.rooms.meter_credit(live, BASIC, row)
+        view = self.send("read", start, seen=start["stamp"])
+        self.assertAlmostEqual(view["usageCredit"]["spent"], .1225)
+        self.assertAlmostEqual(self.account()["balance"], .8775)
+        self.assertEqual(wallet.summary(self.db)["calls"], 1)
+        self.rooms.close()
+        self.open()
+        self.assertAlmostEqual(self.account()["balance"], .8775)
+        self.send("close", view)
+        self.assertAlmostEqual(wallet.summary(self.db)["charged"], .1225)
+        with self.assertRaisesRegex(ValueError, "1 积分"):
+            self.send("start", self.choose(self.lobby()), points=1)
+
+    def test_exhaustion_pauses_recovers_and_never_collects_debt(self):
+        with self.db:
+            wallet.set_rules(self.db, dict(wallet.rules(self.db), welcome=1), int(time.time()))
+        self.account("claim")
+        game = self.send("start", self.choose(self.lobby("junqi")), points=1)
+        live = self.rooms._load(game["id"])
+        before = live["state"]
+        self.rooms.meter_credit(live, BASIC, dict(input=0, output=4000))
+        with self.rooms.lock:
+            self.rooms._save(live)
+        paused = self.send("read", game)
+        self.assertTrue(paused["paused"])
+        self.assertEqual(paused["usageCredit"]["spent"], 1)
+        self.assertEqual(self.account()["balance"], 0)
+        self.assertEqual(self.rooms._load(game["id"])["state"], before)
+        with self.assertRaisesRegex(ValueError, "积分"):
+            self.send("resume", paused)
+        self.account("grant")
+        continued = self.send("resume", paused)
+        self.assertFalse(continued["paused"])
+        self.rooms.meter_credit(live, BASIC, dict(input=0, output=1000))
+        self.assertAlmostEqual(self.account()["balance"], 2999.6)
+        self.send("close", continued)
+        self.assertAlmostEqual(wallet.summary(self.db)["charged"], 1.4)
+        self.assertAlmostEqual(wallet.summary(self.db)["cost"], .010)
+
+    def test_concurrent_transport_reserves_last_credit_and_blocks_next_send(self):
+        with self.db:
+            wallet.set_rules(self.db, dict(wallet.rules(self.db), welcome=1), int(time.time()))
+        self.account("claim")
+        game = self.send("start", self.choose(self.lobby()), points=1)
+        live = self.rooms._load(game["id"])
+        def call():
+            with metering.capture(self.rooms, live):
+                try:
+                    connections.chat("tencent", "fixture", "hy4-flash", "test", 8000)
+                    return True
+                except service._RoomPause:
+                    return False
+        def reply(p, token, payload):
+            self.assertLess(payload["max_tokens"], 8000)
+            time.sleep(.05)
+            return dict(choices=[dict(message=dict(content="ok"), finish_reason="stop")],
+                        usage=dict(prompt_tokens=100, completion_tokens=2500))
+        with (patch.object(connections, "settings", return_value={"mode":"off", "budget":8000}),
+              patch.object(connections, "call", side_effect=reply) as transport,
+              ThreadPoolExecutor(6) as pool):
+            self.assertEqual(sum(pool.map(lambda _:call(), range(6))), 1)
+            self.assertEqual(transport.call_count, 1)
+        self.assertEqual(self.account()["balance"], 0)
+        self.assertFalse(self.rooms.credit_gate.pending)
+        self.assertEqual(wallet.summary(self.db)["calls"], 1)
+
+    def test_both_rates_same_match_and_fractional_daily_gift_cap(self):
+        with self.db:
+            wallet.set_rules(self.db, dict(wallet.rules(self.db), basicRate=125, proRate=350, giftLimit=1), int(time.time()))
+        self.account("claim")
+        self.account("grant")
+        table = self.choose(self.lobby())
+        game = self.send("start", self.choose(table, model="zhipu", **{"all":False}), points=1)
+        live = self.rooms._load(game["id"])
+        self.rooms.meter_credit(live, BASIC, dict(input=0,output=2000))
+        self.assertEqual(self.account()["gift"], 99.5)
+        self.rooms.meter_credit(live, PRO, dict(input=0,output=1000))
+        self.assertAlmostEqual(self.account()["trial"],2990.2)
+        self.rooms.meter_credit(live, BASIC, dict(input=0,output=4000))
+        self.assertAlmostEqual(self.account()["trial"],2989.7)
+        self.assertEqual(wallet.summary(self.db)["budget"]["gift"], 1)
+        self.assertEqual(self.account()["gift"],99)
+
+    def test_microcredits_round_on_total_and_hold_survives_without_repricing(self):
+        self.account("claim")
+        game = self.send("start", self.choose(self.lobby()), points=1)
+        live = self.rooms._load(game["id"])
+        for _ in range(100):
+            self.rooms.meter_credit(live, BASIC, dict(input=1, output=0, cached=1))
+        self.assertAlmostEqual(self.account()["balance"], 99.9996)
+        self.assertEqual(wallet.summary(self.db)["frozen"], .0004)
+        self.assertEqual(wallet.summary(self.db)["calls"], 100)
 
     def test_primary_precedes_price_pro_and_priority_changes(self):
         self.claim_legacy_gift()
@@ -62,18 +172,18 @@ class Credits(unittest.TestCase):
 
         catalog("zhipu@" + BASIC, "other|glm-unpriced", cheap, PRO)
         lobby = self.lobby("junqi")
-        self.assertEqual(lobby["offers"], {"zhipu": dict(brand="zhipu", pro=False, points=50)})
+        self.assertEqual(lobby["offers"], {"zhipu": dict(brand="zhipu", pro=False, rate=200)})
         lobby = self.choose(lobby, model="zhipu")
         self.assertEqual(self.rooms._load(lobby["id"])["models"]["B"], "other|glm-unpriced")
         self.assertNotIn("glm-unpriced", str(lobby))
         catalog(PRO, cheap, router)
         menu = self.send("read", lobby)
-        self.assertEqual(menu["offers"], {"zhipu": dict(brand="zhipu", pro=True, points=750)})
+        self.assertEqual(menu["offers"], {"zhipu": dict(brand="zhipu", pro=True, rate=200)})
         with self.assertRaisesRegex(ValueError, "Pro"):
             self.choose(menu, model="zhipu")
         catalog(router, cheap, PRO)
         lobby = self.choose(menu, model="zhipu")
-        self.assertEqual(lobby["credit"]["points"], 150)
+        self.assertEqual(lobby["credit"]["points"], 1)
         self.assertEqual(set(lobby["models"].values()), {"zhipu"})
         self.assertEqual(self.rooms._load(lobby["id"])["models"]["B"], router)
         for private in ("openrouter", "tencent", "glm-5", "GLM-5", "private model"):
@@ -83,15 +193,15 @@ class Credits(unittest.TestCase):
         self.assertIn("重新选择", changed["credit"]["error"])
         self.assertNotIn(changed["models"]["B"], changed["options"])
         with self.assertRaisesRegex(ValueError, "重新选择"):
-            self.send("start", lobby, points=150)
+            self.send("start", lobby, points=1)
         self.assertEqual(self.account()["frozen"], 0)
-        game = self.send("start", self.choose(changed, model="zhipu"), points=150)
+        game = self.send("start", self.choose(changed, model="zhipu"), points=1)
         catalog(PRO, router, cheap)
         self.rooms.close()
         self.open()
         locked = self.rooms._load(game["id"])
         self.assertEqual(set(service._models(locked)), {"local", cheap})
-        self.assertEqual(self.account()["frozen"], 150)
+        self.assertEqual(self.account()["frozen"], 0)
         self.assertEqual(json.loads(self.db.execute("SELECT models FROM credit_lineups").fetchone()[0]), [cheap]*3)
         with self.assertRaises(service._RoomPause):
             self.rooms._bot(locked, ("B", "deploy", {}), {"B": router})
@@ -99,42 +209,25 @@ class Credits(unittest.TestCase):
         with self.assertRaises(service._RoomPause):
             self.rooms._bot(locked, ("B", "deploy", {}), {"B": cheap})
 
-    def test_unpriced_primary_stays_playable_and_cost_is_unknown(self):
+    def test_unpriced_primary_never_falls_through_to_a_different_route(self):
         self.claim_legacy_gift()
         primary = "flyingrtx|workbuddy_4080:glm-5.3-flash"
         with patch.dict(service.MODELS, {primary: "private", PRO: "second"}, clear=True):
             mafia = self.choose(self.lobby(), model="zhipu")
-            self.assertEqual(mafia["credit"]["points"], 100)
+            self.assertEqual(mafia["credit"]["points"], 1)
             self.send("close", mafia)
             lobby = self.choose(self.lobby("junqi"), model="zhipu")
-            game = self.send("start", lobby, points=150)
-            self.assertEqual(self.account()["frozen"], 150)
-            # Reorder before the first send. All three deployments must use
-            # the original unpriced route rather than the new Pro primary.
-            service.MODELS[primary] = service.MODELS.pop(primary)
-            usage = {"prompt_tokens": 42, "completion_tokens": 9}
-            with (
-                patch.object(connections, "settings", return_value={"mode":"off", "budget":256}),
-                patch.object(connections, "token_for", return_value="fixture"),
-                patch.object(connections, "chat", return_value=("2", usage)) as chat,
-            ):
-                self.rooms._run(game["id"])
-            self.assertEqual([call.args[0] + "|" + call.args[2] for call in chat.call_args_list], [primary]*3)
-            current = self.send("read", game)
-            self.assertFalse(current["paused"])
-            self.assertNotIn("workbuddy", str(current))
-            self.send("act", game, ticket=current["prompt"]["ticket"], choice="deploy", text="3")
-            self.send("junqi_surrender", game, match=game["match"])
-            summary = wallet.summary(self.db)
-            self.assertEqual(summary["charged"], 150)
-            self.assertEqual(summary["costs"][0]["missing"], 3)
-            self.assertEqual(self.account()["balance"], 150)
+            self.assertIn("按量计费", lobby["credit"]["error"])
+            with self.assertRaisesRegex(ValueError, "按量计费"):
+                self.send("start", lobby, points=1)
+            self.assertEqual(wallet.summary(self.db)["games"], 0)
+            self.assertEqual(self.account()["balance"], 300)
 
     def test_paid_junqi_never_substitutes_local_move(self):
         from games.junqi import ai, engine, multiplayer
 
         self.claim_legacy_gift()
-        game = self.send("start", self.choose(self.lobby("junqi")), points=150)
+        game = self.send("start", self.choose(self.lobby("junqi")), points=1)
         room = self.rooms._load(game["id"])
         room["state"] = dict(engine.create(1), phase="play", active="B")
         with (patch.object(ai, "_submit", side_effect=ValueError("timeout")) as send,
@@ -156,23 +249,24 @@ class Credits(unittest.TestCase):
         info = self.account("claim")
         self.assertEqual((info["balance"], info["reward"], len(info["entries"])), (300, 0, 1))
 
-    def test_parallel_claim_weekly_and_held(self):
+    def test_parallel_claim_weekly_and_active(self):
         self.assertEqual(self.account()["reward"], 100)
         with ThreadPoolExecutor(6) as pool:
             self.assertEqual(list(pool.map(lambda _:self.account("claim")["balance"], range(12))), [100]*12)
         self.assertEqual([e["amount"] for e in self.account()["entries"]], [100])
-        with self.assertRaisesRegex(ValueError, "积分不足"):
-            self.send("start", self.choose(self.lobby("junqi")), points=150)
+        junqi = self.send("start", self.choose(self.lobby("junqi")), points=1)
+        self.assertEqual(junqi["usageCredit"]["balance"], 100)
+        self.send("close", junqi)
         monday = self.account()["nextWeek"]
         with patch("time.time", return_value=monday-60):
-            game = self.send("start", self.choose(self.lobby()), points=100)
+            game = self.send("start", self.choose(self.lobby()), points=1)
             self.assertEqual(self.account("claim")["reward"], 0)
         with patch("time.time", return_value=monday):
             refill = self.account("claim")
-            self.assertEqual((refill["balance"], refill["frozen"]), (50, 100))
+            self.assertEqual((refill["balance"], refill["frozen"]), (150, 0))
             self.assertEqual((refill["entries"][0]["kind"], refill["entries"][0]["amount"]), ("weekly", 50))
             self.send("close", game)
-            self.assertEqual(self.account("claim")["balance"], 50)
+            self.assertEqual(self.account("claim")["balance"], 150)
         with patch("time.time", return_value=monday+7*wallet.DAY):
             self.assertEqual(self.account("claim")["balance"], 150)
 
@@ -194,19 +288,19 @@ class Credits(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.choose(r, model=model)
         chosen = self.choose(r)
-        self.assertEqual(chosen["credit"]["points"], 100)
-        with self.assertRaisesRegex(ValueError, "积分不足"):
-            self.send("start", chosen, points=100)
+        self.assertEqual(chosen["credit"]["points"], 1)
+        with self.assertRaisesRegex(ValueError, "1 积分"):
+            self.send("start", chosen, points=1)
         self.account("claim")
-        for points in (None, 1, True, 120):
+        for points in (None, 0, True, 120):
             with self.assertRaises(ValueError):
                 self.send("start", chosen, points=points)
-        with patch.dict(os.environ, {"ARENA_DAILY_GIFT_LIMIT": "99"}):
+        with patch.dict(os.environ, {"ARENA_DAILY_GIFT_LIMIT": "0"}):
             with self.assertRaisesRegex(ValueError, "今日"):
-                self.send("start", chosen, points=100)
+                self.send("start", chosen, points=1)
         with patch.object(service, "_record", side_effect=RuntimeError("disk")):
             with self.assertRaises(RuntimeError):
-                self.send("start", chosen, points=100)
+                self.send("start", chosen, points=1)
         self.assertEqual(self.account()["balance"], 100)
         self.assertEqual(wallet.summary(self.db)["games"], 0)
         self.assertEqual(self.send("read", r)["phase"], "lobby")
@@ -217,38 +311,38 @@ class Credits(unittest.TestCase):
         r = self.choose(self.lobby())
         def attempt(_):
             try:
-                return self.send("start", r, points=100)
+                return self.send("start", r, points=1)
             except ValueError:
                 return None
         with ThreadPoolExecutor(4) as pool:
             games = list(filter(bool, pool.map(attempt, range(4))))
         self.assertEqual(len(games), 1)
         game = games[0]
-        self.assertEqual(self.account()["frozen"], 100)
-        self.assertEqual(self.account()["balance"], 200)
+        self.assertEqual(self.account()["frozen"], 0)
+        self.assertEqual(self.account()["balance"], 300)
         with self.assertRaises(ValueError):
             self.send("model", game, seat="B", model=PRO)
         with self.assertRaisesRegex(ValueError, "先完成"):
-            self.send("start", self.choose(self.lobby("junqi")), points=150)
+            self.send("start", self.choose(self.lobby("junqi")), points=1)
         self.send("reset", game)
         self.assertEqual(self.account()["frozen"], 0)
-        self.assertEqual(self.account()["balance"], 200)
+        self.assertEqual(self.account()["balance"], 300)
         quick = self.send("quick", game="mafia", size=6)
         self.assertEqual(quick["phase"], "lobby")
-        self.assertEqual(quick["credit"]["points"], 100)
-        self.assertEqual(wallet.summary(self.db)["charged"], 100)
+        self.assertEqual(quick["credit"]["points"], 1)
+        self.assertEqual(wallet.summary(self.db)["charged"], 0)
 
     def test_invite_privacy_fill_and_transfer(self):
         self.account("claim")
         r = self.choose(self.lobby())
         r = self.send("reserve", r, seat="B", byCode=True)
-        self.assertEqual(r["credit"]["points"], 100)
+        self.assertEqual(r["credit"]["points"], 1)
         other = self.send("join", r, FRIEND, invite=r["invites"]["B"])
         self.assertFalse(set(other) & {"credit", "offers", "models", "options", "heldPoints"})
         r = self.send("read", r)
-        self.assertEqual(r["credit"]["points"], 80)
+        self.assertEqual(r["credit"]["points"], 1)
         with self.assertRaises(PermissionError):
-            self.send("start", r, FRIEND, points=80)
+            self.send("start", r, FRIEND, points=1)
         self.send("transfer", r, seat="B")
         transferred = self.send("read", r, FRIEND)
         self.assertEqual(transferred["credit"]["balance"], 0)
@@ -257,40 +351,53 @@ class Credits(unittest.TestCase):
         fill = self.send("reserve", self.choose(self.lobby()), seat="B", byCode=True)
         with self.assertRaises(ValueError):
             self.send("start", fill, fill=True, points=80)
-        self.assertEqual(self.send("start", fill, fill=True, points=100)["heldPoints"], 100)
+        self.assertEqual(self.send("start", fill, fill=True, points=1)["usageCredit"]["spent"], 0)
 
-    def test_trial_revocation_and_refund(self):
+    def test_trial_revocation_blocks_resume(self):
         self.account("claim")
         r = self.choose(self.lobby())
         self.account("grant")
         with self.assertRaises(ValueError):
             self.account("grant")
         r = self.choose(r, model="zhipu", **{"all":False})
-        self.assertEqual(r["credit"]["points"], 380)
+        self.assertEqual(r["credit"]["points"], 1)
         self.account("revoke")
         with self.assertRaisesRegex(ValueError, "Pro"):
-            self.send("start", r, points=380)
+            self.send("start", r, points=1)
         self.account("grant")
-        game = self.send("start", r, points=380)
-        self.assertEqual(self.account()["trial"], 2700)
-        self.assertEqual(self.account()["gift"], 20)
+        game = self.send("start", r, points=1)
+        self.assertEqual(self.account()["trial"], 3000)
+        self.assertEqual(self.account()["gift"], 100)
         self.account("revoke")
         with self.rooms.lock:
             live = self.rooms._load(game["id"])
             live["paused"] = True
             self.rooms._save(live)
         paused = self.send("read", game)
-        self.assertTrue(paused["refundable"])
-        self.assertEqual(paused["refundPoints"], 80)
-        self.assertEqual(self.send("index")["rooms"][0]["refundPoints"], 80)
+        self.assertNotIn("refundable", paused)
+        self.assertEqual(self.send("index")["rooms"][0]["usageCredit"]["spent"], 0)
+        with self.assertRaisesRegex(ValueError, "Pro"):
+            self.send("resume", paused)
         self.send("close", paused)
         self.assertEqual(self.account()["balance"], 100)
         self.assertEqual(self.account()["trial"], 0)
-        self.assertEqual(wallet.summary(self.db)["refunds"], 80)
+        self.assertEqual(wallet.summary(self.db)["refunds"], 0)
 
-    def test_confirmations_track_refund_policy_and_recovery_limit(self):
+    def legacy_hold(self, game, price):
+        # A game opened before this deployment keeps its original hold.
+        with self.rooms.lock, self.db:
+            room = self.rooms._load(game["id"])
+            mid = room["matchTag"]
+            room["charge"] = price
+            self.db.execute("DELETE FROM credit_meters WHERE match=?", (mid,))
+            self.db.execute("UPDATE credit_games SET gift=? WHERE match=?", (price, mid))
+            wallet.change(self.db, PLAYER["id"], int(time.time()), "hold", -price, 0, mid, room["game"])
+            self.rooms._save(room)
+
+    def test_legacy_confirmations_track_refund_policy_and_recovery_limit(self):
         self.claim_legacy_gift()
-        game = self.send("start", self.choose(self.lobby("junqi")), points=150)
+        game = self.send("start", self.choose(self.lobby("junqi")), points=1)
+        self.legacy_hold(game, 150)
         for attempt in range(4):
             with self.rooms.lock:
                 live = self.rooms._load(game["id"])
@@ -319,7 +426,8 @@ class Credits(unittest.TestCase):
 
     def test_restart_and_failure_expiry(self):
         self.claim_legacy_gift()
-        r = self.send("start", self.choose(self.lobby("junqi")), points=150)
+        r = self.send("start", self.choose(self.lobby("junqi")), points=1)
+        self.legacy_hold(r, 150)
         self.rooms.close()
         self.open()
         restored = self.send("read", r)
@@ -341,27 +449,27 @@ class Credits(unittest.TestCase):
 
     def test_completion_is_idempotent_and_rematch_requires_new_quote(self):
         self.claim_legacy_gift()
-        r = self.send("start", self.choose(self.lobby("junqi")), points=150)
+        r = self.send("start", self.choose(self.lobby("junqi")), points=1)
         with self.rooms.lock:
             live = self.rooms._load(r["id"])
             live["phase"] = "finished"
             self.rooms._save(live)
             self.rooms._save(live)
         done = self.send("read", r)
-        self.assertEqual(self.account()["balance"], 150)
-        self.assertEqual(self.account()["frozen"], 0)
-        self.assertEqual([e["kind"] for e in self.account()["entries"]], ["settle","hold","welcome"])
+        self.assertEqual(self.account()["balance"], 300)
+        self.assertEqual(done["usageCredit"]["spent"], 0)
+        self.assertEqual([e["kind"] for e in self.account()["entries"]], ["welcome"])
         self.assertEqual(self.send("rematch", done)["phase"], "lobby")
-        self.assertEqual(wallet.summary(self.db)["charged"], 150)
+        self.assertEqual(wallet.summary(self.db)["charged"], 0)
 
     def test_trial_game_from_parallel_deployment_to_surrender(self):
         self.account("claim")
         self.account("grant")
         lobby = self.choose(self.lobby("junqi"))
         lobby = self.choose(lobby, model="zhipu", **{"all": False})
-        game = self.send("start", lobby, points=850)
-        self.assertEqual(self.account()["gift"], 0)
-        self.assertEqual(self.account()["trial"], 2250)
+        game = self.send("start", lobby, points=1)
+        self.assertEqual(self.account()["gift"], 100)
+        self.assertEqual(self.account()["trial"], 3000)
         usage = {"prompt_tokens": 42, "completion_tokens": 9}
         with (
             patch("aiarena.models.connections.settings", return_value={"mode":"off", "budget":256}),
@@ -376,22 +484,22 @@ class Credits(unittest.TestCase):
         done = self.send("junqi_surrender", game, match=game["match"])
         self.assertEqual(done["phase"], "finished")
         self.assertEqual(self.account()["frozen"], 0)
-        self.assertEqual(self.account()["balance"], 2250)
+        self.assertAlmostEqual(self.account()["balance"], 3100 - 0.1332)
         report = wallet.summary(self.db)
-        self.assertEqual(report["charged"], 850)
+        self.assertAlmostEqual(report["charged"], .1332)
         self.assertEqual({row["model"]: row["calls"] for row in report["costs"]}, {BASIC: 2, PRO: 1})
         self.assertTrue(all(row["estimate"] > 0 for row in report["costs"]))
 
     def test_costs_include_failures_and_do_not_change_price(self):
         self.claim_legacy_gift()
-        r = self.send("start", self.choose(self.lobby("junqi")), points=150)
+        r = self.send("start", self.choose(self.lobby("junqi")), points=1)
         room = self.rooms._load(r["id"])
         self.rooms.meter_credit(room, BASIC, dict(input_tokens=100, cached_tokens=10, output_tokens=40,
             attempts=[dict(failed="timeout"),dict(failed="format",usage=dict(input=200,output=60))]))
         data = wallet.summary(self.db)["costs"][0]
         self.assertEqual((data["calls"],data["failed"],data["missing"]), (3,2,1))
         self.assertAlmostEqual(data["estimate"],(290*.5+10*.02+100*2)/1e6)
-        self.assertEqual(self.account()["frozen"],150)
+        self.assertEqual(self.account()["frozen"],0)
         self.assertEqual(pricing.cost("openrouter|z-ai/glm-5.3-flash", {"billing":{"usd":1}}),
                          ("actual",pricing.USD_CNY))
         self.assertEqual(pricing.cost("openrouter|z-ai/glm-5.3-flash", {"usage":{"input":123, "output":5}})[0],
@@ -401,7 +509,7 @@ class Credits(unittest.TestCase):
         midnight = (wallet.day(1800000000) + 1) * wallet.DAY - 8 * 3600
         with patch("time.time", return_value=midnight-60):
             self.account("claim")
-            game = self.send("start", self.choose(self.lobby()), points=100)
+            game = self.send("start", self.choose(self.lobby()), points=1)
             room = self.rooms._load(game["id"])
             self.rooms.meter_credit(room, BASIC, dict(input=100000, output=10000))
             self.assertIsNone(wallet.summary(self.db)["average"])
@@ -417,9 +525,9 @@ class Credits(unittest.TestCase):
             self.assertEqual((d["games"], d["cash"], d["over"], d["priced"]), (1, 0, 1, 1))
             self.assertAlmostEqual(d["average"], 1.07)
             self.assertAlmostEqual(d["costPerHundred"], 1.07)
-            self.assertAlmostEqual(d["face"], 29.9/30)
+            self.assertAlmostEqual(d["face"], 1.0)
             row, = d["matches"]
-            self.assertEqual((row["ai"], row["breakEven"], row["calls"]), (5, 108, 2))
+            self.assertEqual((row["ai"], row["breakEven"], row["calls"]), (5, 107, 2))
             part, = row["costs"]
             self.assertEqual((part["input"], part["output"], part["estimated"]), (100000, 510000, 2))
             for bad in (dict(code="12345"), dict(days=True), dict(page=-1), dict(game="other")):
@@ -448,7 +556,7 @@ class Credits(unittest.TestCase):
     def test_daily_budget_rechecks_stale_starts_and_does_not_interrupt_or_charge(self):
         self.account("claim")
         self.account("grant")
-        active = self.send("start", self.choose(self.lobby()), points=100)
+        active = self.send("start", self.choose(self.lobby()), points=1)
         room = self.rooms._load(active["id"])
         lobby = self.choose(self.lobby("junqi"), model="zhipu")
         ready = self.send("read", lobby)
@@ -465,24 +573,26 @@ class Credits(unittest.TestCase):
         self.assertEqual(stopped["credit"]["error"], budget.PAUSED)
         def stale_start(_):
             with self.assertRaisesRegex(ValueError, "暂停新开"):
-                self.send("start", ready, points=2250)
+                self.send("start", ready, points=1)
         with ThreadPoolExecutor(4) as pool:
             list(pool.map(stale_start, range(4)))
-        self.assertEqual(self.account()["frozen"],100)
+        self.assertEqual(self.account()["frozen"],0)
         self.assertEqual(self.send("read", active)["phase"], "playing")
         self.assertEqual(wallet.summary(self.db)["games"], 1)
         self.assertFalse(wallet.quote(self.db, room, ["local"], self.account(), int(time.time()))["error"])
         with self.rooms.lock, self.db:
             budget.update(self.db, 5001, 0, 1)
+        self.account("revoke")
+        self.account("grant")
         self.assertFalse(self.send("read", lobby, seen=stopped["stamp"])["credit"]["error"])
-        self.send("start", ready, points=2250)
-        self.assertEqual(self.account()["frozen"],2350)
+        self.send("start", ready, points=1)
+        self.assertEqual(self.account()["frozen"],0)
 
     def test_budget_refunds_and_late_bills_count_until_beijing_midnight(self):
         midnight = (wallet.day(1800000000) + 1) * wallet.DAY - 8*3600
         with patch("time.time", return_value=midnight-5):
             self.account("claim")
-            game = self.send("start", self.choose(self.lobby()), points=100)
+            game = self.send("start", self.choose(self.lobby()), points=1)
             room = self.rooms._load(game["id"])
             room["paused"] = True
             self.rooms._save(room)
@@ -500,18 +610,18 @@ class Credits(unittest.TestCase):
             self.assertTrue(wallet.summary(self.db)["budget"]["blocked"])
             self.assertEqual(self.account()["balance"],100)
             with self.assertRaisesRegex(ValueError, "暂停新开"):
-                self.send("start", self.choose(self.lobby()), points=100)
+                self.send("start", self.choose(self.lobby()), points=1)
         with patch("time.time", return_value=midnight):
             data = wallet.summary(self.db)["budget"]
             self.assertEqual((data["cost"],data["missing"],data["remaining"],data["blocked"]), (0,0,49.70,False))
             self.assertAlmostEqual(data["trend"][-2]["cost"],43+pricing.USD_CNY)
-            self.send("start", self.choose(self.lobby()), points=100)
+            self.send("start", self.choose(self.lobby()), points=1)
 
     def test_transport_receipts_use_their_own_day_even_when_the_action_finishes_later(self):
         midnight = (wallet.day(1800000000) + 1) * wallet.DAY - 8*3600
         with patch("time.time", return_value=midnight-30) as clock:
             self.account("claim")
-            game = self.send("start", self.choose(self.lobby()), points=100)
+            game = self.send("start", self.choose(self.lobby()), points=1)
             room = self.rooms._load(game["id"])
             with metering.capture(self.rooms, room):
                 observe = connections.usage_observer.get()
@@ -526,7 +636,7 @@ class Credits(unittest.TestCase):
 
     def test_receipts_include_failed_sends_without_double_counting_actions(self):
         self.account("claim")
-        game = self.send("start", self.choose(self.lobby()), points=100)
+        game = self.send("start", self.choose(self.lobby()), points=1)
         room = self.rooms._load(game["id"])
         model = "z-ai/glm-5.3-flash"
         usage = dict(prompt_tokens=128, completion_tokens=32, cost=.01)
@@ -549,9 +659,10 @@ class Credits(unittest.TestCase):
         self.assertIsNone(d["matches"][0]["breakEven"])
         self.assertEqual(d["matches"][0]["costs"][0]["reported"], 1)
 
-    def test_refund_never_erases_costs_or_inflates_settled_face(self):
+    def test_legacy_refund_never_erases_costs_or_inflates_settled_face(self):
         self.account("claim")
-        game = self.send("start", self.choose(self.lobby()), points=100)
+        game = self.send("start", self.choose(self.lobby()), points=1)
+        self.legacy_hold(game, 100)
         room = self.rooms._load(game["id"])
         room["paused"] = True
         self.rooms._save(room)
@@ -578,5 +689,5 @@ class Credits(unittest.TestCase):
         self.assertAlmostEqual(sample["actual"], pricing.USD_CNY)
         offer = next(s for s in sample["scenarios"] if s["model"] == BASIC)
         self.assertAlmostEqual(offer["cost"], .0852)
-        self.assertEqual(offer["points"], 20)
+        self.assertAlmostEqual(offer["points"], 17.04)
         self.assertEqual(wallet.summary(self.db)["games"], 0)

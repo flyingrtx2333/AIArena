@@ -1,4 +1,4 @@
-"""Append-only balance changes. A hold reduces available credit exactly once."""
+"""Append-only wallet ledger with per-call billing and support for legacy holds."""
 import json
 import os
 import time
@@ -43,6 +43,16 @@ def initialize(db):
     CREATE TABLE IF NOT EXISTS credit_rules(
         version INTEGER PRIMARY KEY, stamp INTEGER NOT NULL, welcome INTEGER NOT NULL,
         weekly INTEGER NOT NULL, gift_limit INTEGER NOT NULL, pack_fen INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS credit_rates(
+        version INTEGER PRIMARY KEY, basic INTEGER NOT NULL, pro INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS credit_meters(
+        match TEXT PRIMARY KEY, basic INTEGER NOT NULL, pro INTEGER NOT NULL,
+        bill REAL NOT NULL DEFAULT 0, units INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS credit_receipts(
+        id TEXT PRIMARY KEY, match TEXT NOT NULL, model TEXT NOT NULL, day INTEGER NOT NULL,
+        cost REAL NOT NULL, rate INTEGER NOT NULL, gift INTEGER NOT NULL, trial INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS receipts_day ON credit_receipts(day);
+    CREATE INDEX IF NOT EXISTS receipts_match ON credit_receipts(match);
     """)
     budget.initialize(db)
 
@@ -58,7 +68,9 @@ def rules(db):
     row = db.execute("""SELECT version,welcome,weekly,gift_limit,pack_fen
         FROM credit_rules ORDER BY version DESC LIMIT 1""").fetchone()
     version, welcome, weekly, cap, fen = row or (0, WELCOME, WEEKLY, daily_limit(), pricing.PACK_FEN)
-    return dict(version=version, welcome=welcome, weekly=weekly, giftLimit=cap, packFen=fen)
+    basic, pro = db.execute("SELECT basic,pro FROM credit_rates WHERE version=?", (version,)).fetchone() or (200, 200)
+    return dict(version=version, welcome=welcome, weekly=weekly, giftLimit=cap, packFen=fen,
+                basicRate=basic, proRate=pro)
 
 
 def set_rules(db, body, now):
@@ -70,18 +82,23 @@ def set_rules(db, body, now):
             raise ValueError(f"{label}须为 0 至 {maximum} 的整数")
     if type(fen) is not int or not 1 <= fen <= budget.MAX_FEN:
         raise ValueError("积分参考价须在 0.01 至 999999.99 元之间")
+    current = rules(db)
+    basic, pro = (body.get(k, current[k]) for k in ("basicRate", "proRate"))
+    if any(type(x) is not int or not 1 <= x <= 10000 for x in (basic, pro)):
+        raise ValueError("成本倍率须在 0.01 至 100 之间")
     # Compare and append all four values together, independently of budget edits.
     if type(version) is not int or not 0 <= version < 2**63 or not db.execute("""
         INSERT INTO credit_rules(stamp,welcome,weekly,gift_limit,pack_fen)
         SELECT ?,?,?,?,? WHERE coalesce((SELECT max(version) FROM credit_rules),0)=?
     """, (now, welcome, weekly, cap, fen, version)).rowcount:
         raise ValueError("积分设置已在其他设备修改，请刷新后重试")
+    db.execute("INSERT INTO credit_rates VALUES(last_insert_rowid(),?,?)", (basic, pro))
     return rules(db)
 
 
 def change(db, player, now, kind, gift=0, trial=0, match=None, game=None):
     db.execute("INSERT OR IGNORE INTO wallets(player) VALUES(?)", (player,))
-    db.execute("UPDATE wallets SET gift=gift+?,trial=trial+? WHERE player=?", (gift, trial, player))
+    db.execute("UPDATE wallets SET gift=round(gift+?,6),trial=round(trial+?,6) WHERE player=?", (gift, trial, player))
     db.execute("INSERT INTO credit_log(player,stamp,kind,gift,trial,match,game) VALUES(?,?,?,?,?,?,?)",
                (player, now, kind, gift, trial, match, game))
 
@@ -92,13 +109,13 @@ def balance(db, player, now=None):
         "SELECT gift,trial,until,welcomed,claimed FROM wallets WHERE player=?", (player,)
     ).fetchone() or (0, 0, 0, 0, None)
     frozen, held_gift = db.execute(
-        "SELECT coalesce(sum(gift+trial),0),coalesce(sum(gift),0) FROM credit_games WHERE player=? AND status='hold'",
+        "SELECT coalesce(sum(gift+trial),0),coalesce(sum(gift),0) FROM credit_games g WHERE player=? AND status='hold' AND NOT EXISTS (SELECT 1 FROM credit_meters m WHERE m.match=g.match)",
         (player,)).fetchone()
     week = (day(now) + 3) // 7  # Monday 00:00, UTC+8
     trial = trial if until > now else 0
     policy = rules(db)
-    reward = policy["welcome"] if not welcomed else 0 if claimed == week else max(0, policy["weekly"] - gift - held_gift)
-    return dict(balance=gift+trial, gift=gift, trial=trial, pro=until > now, until=until,
+    reward = policy["welcome"] if not welcomed else 0 if claimed == week else max(0, round(policy["weekly"] - gift - held_gift, 6))
+    return dict(balance=round(gift+trial, 6), gift=gift, trial=trial, pro=until > now, until=until,
                 frozen=frozen, welcome=not welcomed, reward=reward, week=week, weekly=policy["weekly"],
                 nextWeek=((week+1)*7-3)*DAY-8*3600)
 
@@ -150,15 +167,17 @@ def read(db, player, operation="read", *, identity=None, network=None, before=0)
 
 
 def spent_today(db, now):
-    start = day(now)*DAY-8*3600
-    return db.execute("SELECT coalesce(sum(gift),0) FROM credit_games WHERE stamp>=? AND stamp<?",
-                      (start, start+DAY)).fetchone()[0]
+    return budget.spent(db, day(now))
 
 
 def quote(db, room, keys, info, now):
     price = pricing.quote(room, keys, info)
+    policy = rules(db)
+    price["version"] = policy["version"]
     if price["points"] and budget.blocked(db, now):
         price["error"] = budget.PAUSED
+    elif price["points"] and not info["trial"] and spent_today(db, now) >= policy["giftLimit"]:
+        price["error"] = "今日免费模型额度已用完，请明日再试"
     return price
 
 
@@ -169,25 +188,38 @@ def reserve(db, room, keys, confirmed, now):
     price = quote(db, room, keys, info, now)
     if price["error"]:
         raise ValueError(price["error"])
-    if type(confirmed) is not int or confirmed != price["points"]:
-        raise ValueError("本局积分已变化，请确认最新报价")
-    if not info["pro"] and info["frozen"]:
+    if type(confirmed) is not int or confirmed != price["version"]:
+        raise ValueError("计费规则已变化，请刷新后确认按量计费")
+    if not info["pro"] and db.execute(
+        "SELECT 1 FROM credit_games WHERE player=? AND status='hold'", (player,)
+    ).fetchone():
         raise ValueError("请先完成正在进行的云模型对局")
-    gift, trial = price["giftUsed"], price["trialUsed"]
-    policy = rules(db)
-    if gift and spent_today(db, now) + gift > policy["giftLimit"]:
-        raise ValueError("今日免费模型额度已用完，请明日再试")
     mid = room["matchTag"]
-    db.execute("INSERT INTO credit_games VALUES(?,?,?,?,?,?,?,?, 'hold')",
-               (mid, player, room["id"], room["game"], now, gift, trial, info["until"]))
+    policy = rules(db)
+    db.execute("INSERT INTO credit_games VALUES(?,?,?,?,?,0,0,?, 'hold')",
+               (mid, player, room["id"], room["game"], now, info["until"]))
     cloud = [k for k in keys if k and k != "local"]
     db.execute("INSERT INTO credit_lineups VALUES(?,?,?,?,?,?)",
                (mid, room.get("code"), len(room["models"]), json.dumps(cloud),
                 policy["packFen"], pricing.PACK_POINTS))
-    change(db, player, now, "hold", -gift, -trial, mid, room["game"])
+    db.execute("INSERT INTO credit_meters(match,basic,pro) VALUES(?,?,?)",
+               (mid, policy["basicRate"], policy["proRate"]))
+
+
+def usage_view(db, player, mid):
+    info = balance(db, player)
+    row = db.execute("SELECT gift+trial FROM credit_games WHERE match=? AND player=?", (mid, player)).fetchone()
+    if not row:
+        return {}
+    return dict(usageCredit=dict(balance=info["balance"], spent=round(row[0], 6),
+                                 low=info["balance"] < 5, reward=info["reward"]))
 
 
 def hold_view(db, player, room, points, refundable):
+    if points == "metered":
+        row = db.execute("SELECT match FROM credit_games WHERE room=? AND player=? AND status='hold'",
+                         (room, player)).fetchone()
+        return usage_view(db, player, row[0]) if row else {}
     data = dict(heldPoints=points, refundable=bool(refundable))
     if refundable:
         # Do not promise a refund into a revoked or expired trial.
@@ -207,6 +239,9 @@ def settle(db, room, now):
     if not held:
         return
     player, gift, trial, until = held
+    if room["charge"] == "metered":
+        db.execute("UPDATE credit_games SET status='settle' WHERE match=?", (mid,))
+        return
     refund = room["phase"] != "finished" and room.get("creditFailure")
     kind = "refund" if refund else "settle"
     if refund and trial:
@@ -219,6 +254,10 @@ def settle(db, room, now):
 
 def meter(db, room, model, row):
     kind, amount = pricing.cost(model, row)
+    if room.get("charge") == "metered":
+        from .usage import debit
+        if not debit(db, room["matchTag"], model, row, amount):
+            return
     db.execute("""INSERT INTO credit_cost VALUES(?,?,?,1,?,?,?,?)
         ON CONFLICT(match,day,model) DO UPDATE SET calls=calls+1,failed=failed+excluded.failed,
         missing=missing+excluded.missing,actual=actual+excluded.actual,estimate=estimate+excluded.estimate""",

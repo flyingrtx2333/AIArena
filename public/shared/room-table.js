@@ -1,5 +1,5 @@
 import { roomRequest as request } from './room-api.js'
-import { claimText } from './credits.js'
+import { claimText, creditNumber } from './credits.js'
 import { confirmAction, confirmReset } from './dialog.js'
 import { roomSocial } from './room-social.js'
 import { gameReady } from './game-loading.js'
@@ -121,13 +121,20 @@ export function createRoomTable({
         ${open ? '<button data-room="copy-code">复制房号</button>' : ''}</div>` : ''}
       <div class="chairs">${sides.map(seatRow).join('')}</div>
       ${credit ? `<div class="room-credit" aria-live="polite">
-        <span>${credit.pro ? 'Pro · ' : ''}${english?'Balance ':'余额 '}${credit.balance}</span>
+        <span>${credit.pro ? 'Pro · ' : ''}${english?'Balance ':'余额 '}${creditNumber(credit.balance)}</span>
         ${credit.reward ? `<button type="button" data-room="claim">${claimText(credit)}</button>` : ''}
-        ${credit.error ? '<strong>' + esc(credit.error) + '</strong>' : credit.points ? '<span>' + (english?'After start ':'开局后剩余 ') + (credit.balance-credit.points) + '</span>' : ''}
+        ${credit.error ? '<strong>' + esc(credit.error) + '</strong>' : credit.points ? '<span>' + (english?'1 credit minimum':'满 1 分可开局') + '</span>' : ''}
       </div>` : ''}
       <input hidden readonly aria-label="邀请链接" id="room-link">
-      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled || credit?.error) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}${credit?.points && !disabled ? ' · ' + credit.points + (english?' credits':' 积分') : ''}</button>`
+      <button id="room-go" class="primary-action" data-room="${data.owner ? fill ? 'fill' : 'start' : 'ready'}" ${data.owner && ((waiting && !fill) || disabled || credit?.error) ? 'disabled' : ''}>${data.owner ? fill && !disabled ? 'AI 补齐并开始' : title : people[data.me].ready ? '取消准备' : '准备'}${credit?.points && !disabled ? (english?' · Pay per use':' · 按量计费') : ''}</button>`
   }
+  const claim = btn => withButton(btn, () => guard(async () => {
+      const response = await fetch('/api/member/credits', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({operation:'claim'}),
+      })
+      if (!response.ok) throw Error((await response.json()).error || '领取失败，请重试')
+      await send('read')
+    }))
   async function apply(next) {
     if (next.unchanged) return
     if (next.left) return location.replace(url)
@@ -157,7 +164,7 @@ export function createRoomTable({
     people = roomPlayers(next.seats)
     if (next.offers) for (const [s, model] of Object.entries(next.models)) {
       const offer = next.offers[model]
-      if (offer) people[s].detail = (offer.pro ? 'Pro · ' : '') + offer.points + (english?' credits':' 分')
+      if (offer) people[s].detail = (offer.pro ? 'Pro · ' : '') + (offer.rate / 100) + '×'
       else if (model && !Object.hasOwn(next.options, model)) people[s].detail = english ? 'Choose again' : '请重新选择'
     }
     if (old?.ticket !== next.ticket || JSON.stringify(old?.offers) !== JSON.stringify(next.offers)) picker.close()
@@ -175,6 +182,19 @@ export function createRoomTable({
     }
     social.update(next)
     await update(next, old)
+    document.getElementById('live-credits')?.remove()
+    const usage = next.usageCredit
+    if (usage && next.owner) {
+      const line = document.createElement('div')
+      line.id = 'live-credits'
+      line.classList.toggle('low', usage.low)
+      line.innerHTML = '<span>' + (english ? 'Balance ' : '余额 ') + creditNumber(usage.balance) + '</span>' +
+        '<span>' + (english ? 'Used ' : '本局消耗 ') + creditNumber(usage.spent) + '</span>' +
+        (usage.reward ? '<button type="button">' + (english ? 'Claim' : '领取') + '</button>' :
+          usage.low ? '<strong>' + (english ? 'Low balance' : '余额不足 5 分') + '</strong>' : '')
+      line.querySelector('button')?.addEventListener('click', e => claim(e.currentTarget))
+      panel.after(line)
+    }
     gameReady()
   }
   async function enter() {
@@ -330,13 +350,7 @@ export function createRoomTable({
     const action = btn.dataset.room
     if (!action) return
     const seat = btn.closest('[data-side]')?.dataset.side
-    if (action === 'claim') return withButton(btn, () => guard(async () => {
-      const response = await fetch('/api/member/credits', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({operation:'claim'}),
-      })
-      if (!response.ok) throw Error((await response.json()).error || '领取失败，请重试')
-      await send('read')
-    }))
+    if (action === 'claim') return claim(btn)
     if (action === 'members') return social.show()
     if (action === 'copy-code') return copy(Object.keys(people).find(s => people[s].byCode))
     if (action === 'copy') return copy(seat)
@@ -360,7 +374,7 @@ export function createRoomTable({
       return
     }
     const { ticket, closeVersion } = data
-    const points = data.credit?.points
+    const points = data.credit?.points, rateVersion = data.credit?.version
     if (action === 'transfer' && !await confirmAction({
       title: t('转让房主') + ' · ' + people[seat].name,
       message: game === 'mafia' ? '对方将可以管理座位、开局和解散房间。已选模型将清空。' : '对方将可以管理座位、开局和解散房间。云端模型将改为本地策略。', action: '转让房主',
@@ -376,8 +390,8 @@ export function createRoomTable({
       message: '该座位将由 AI 接替。', action: '移出玩家',
     })) return
     if (ticket !== data.ticket) return notice(t('座位已变化，请确认最新房间'))
-    if (action === 'fill') return withButton(btn, () => guard(() => send('start', { ticket, fill: true, points })))
-    withButton(btn, () => guard(() => send(action, { seat, ticket, closeVersion, points: action === 'start' ? points : undefined, ready: !people[data.me].ready })))
+    if (action === 'fill') return withButton(btn, () => guard(() => send('start', { ticket, fill: true, points, rateVersion })))
+    withButton(btn, () => guard(() => send(action, { seat, ticket, closeVersion, rateVersion, points: action === 'start' ? points : undefined, ready: !people[data.me].ready })))
   }
   panel.onsubmit = (e) => {
     e.preventDefault()

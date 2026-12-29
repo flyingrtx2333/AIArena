@@ -5,10 +5,10 @@ from math import isfinite
 from aiarena.models.catalog import MODELS
 from aiarena.models import model_names, router_pricing
 
-SEAT = {"mafia": 20, "junqi": 50}
-PRO_FACTOR = 15
+GAMES = {"mafia", "junqi"}
 # Reference for owner reporting only. No cash is collected in this phase.
-PACK_FEN = 2990
+LEGACY_PACK_FEN = 2990
+PACK_FEN = 3000
 PACK_POINTS = 3000
 USD_CNY = 6.7004
 
@@ -43,7 +43,7 @@ OFFERS = {
 
 def payer(room):
     # Transferring a site-owned table never delegates the site account.
-    if room.get("game") not in SEAT or room.get("creator", "owner") == "owner":
+    if room.get("game") not in GAMES or room.get("creator", "owner") == "owner":
         return None
     host = room.get("manager", "owner")
     if host == "owner":
@@ -51,7 +51,7 @@ def payer(room):
     return host[7:] if host.startswith("player:") and host != "player:owner" else None
 
 
-def _pro(key):
+def premium(key):
     return key in OFFERS and OFFERS[key].pro
 
 
@@ -84,14 +84,13 @@ def routes(room):
             if key in enabled and (actor := _native_actor(key))}
 
 
-def menu(room, enabled=None):
+def menu(room, enabled, policy):
     if enabled is None:
         enabled = routes(room)
-    unit = SEAT[room["game"]]
     items = {}
     for key, actor in enabled.items():
-        pro = _pro(key)
-        items[actor] = dict(pro=pro, points=unit * (PRO_FACTOR if pro else 1), brand=actor)
+        pro = premium(key)
+        items[actor] = dict(pro=pro, rate=policy["proRate" if pro else "basicRate"], brand=actor)
     return items
 
 
@@ -100,7 +99,7 @@ def selected(room, actor, pro):
         return actor
     for key, name in routes(room).items():
         if actor == name:
-            if _pro(key) and not pro:
+            if premium(key) and not pro:
                 raise ValueError("该模型需要 Pro 试用资格")
             return key
     raise ValueError("请选择可用的模型")
@@ -111,19 +110,23 @@ def quote(room, keys, wallet):
     # reserve() runs after phase changes to playing. Recheck the actual
     # primary at debit time rather than accepting an already stale seat.
     enabled = _primaries() if payer(room) else {}
-    unit = SEAT[room["game"]]
-    premium = sum(_pro(k) for k in keys)
-    basic = (len(keys) - premium) * unit
-    total = basic + premium * unit * PRO_FACTOR
-    gift = min(basic, wallet["gift"])
+    pro = any(premium(k) for k in keys)
     error = ""
     if any(k not in enabled for k in keys):
         error = "模型已停用或首选已变化，请重新选择"
-    elif premium and not wallet["pro"]:
+    elif pro and not wallet["pro"]:
         error = "高级模型需要 Pro 试用资格"
-    elif total - gift > wallet["trial"]:
-        error = "Pro 积分不足，赠分仅可用于基础模型" if premium else "积分不足"
-    return dict(points=total, giftUsed=gift, trialUsed=total-gift, error=error)
+    elif any(not billable(k) for k in keys):
+        error = "所选模型暂不支持按量计费，请换一个模型"
+    elif pro and wallet["trial"] < 1:
+        error = "Pro 试用积分不足 1 分"
+    elif keys and wallet["balance"] < 1:
+        error = "余额满 1 积分可开局"
+    return dict(points=int(bool(keys)), metered=True, error=error)
+
+
+def billable(key):
+    return key.startswith("openrouter|") or bool(key in OFFERS and OFFERS[key].rates)
 
 
 def tokens(row):

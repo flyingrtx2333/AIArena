@@ -230,7 +230,7 @@ function renderRooms(list) {
 async function closeRoom(room, button) {
   const name = t(room.title) + ' ' + roomCode(room)
   const refund = room.refundPoints ?? room.heldPoints
-  const message = room.heldPoints ? (room.refundable
+  const message = room?.usageCredit ? (english ? 'Credits already used will not be refunded.' : '本局按实际用量结算，已消耗积分不退回。') : room.heldPoints ? (room.refundable
     ? (english ? 'Refund ' + refund + ' credits and close the room.' : '本局因故障暂停，解散将退回 ' + refund + ' 积分。')
     : (english ? 'Closing the room costs ' + room.heldPoints + ' credits.' : '主动解散将扣除 ' + room.heldPoints + ' 积分，所有玩家将离开房间。'))
     : room.phase === 'playing' ? '本局进度将丢失，所有玩家将离开房间，邀请链接立即失效。'
