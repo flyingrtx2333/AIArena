@@ -308,9 +308,14 @@ class StandardWindows(unittest.TestCase):
             self.assertEqual(view["speech_order"], order)
             st = room.resolve(st, {seat: {"speech": "" if i else "先听一轮。"}})
         self.assertEqual(st["phase"], "day_vote")
-        st, _ = e.step_day_vote(st, {"C": {"target": "A"}, "D": {"target": "B"}})
-        self.assertCountEqual(forum.public_order(st), "AB")
-        self.assertEqual(forum.public_order(st)[0], forum.next_speaker(st)[0])
+        st, events = e.step_day_vote(st, {"C": {"target": "A"}, "D": {"target": "B"}})
+        order = forum.public_order(st)
+        self.assertCountEqual(order, "AB")
+        self.assertNotEqual(order, st["pk"])  # This seed reverses the tally order.
+        self.assertEqual(order[0], forum.next_speaker(st)[0])
+        self.assertEqual(events[-1]["seats"], order)
+        self.assertEqual(st["log"][-1]["runoff"], order)
+        self.assertIn("、".join(order) + " 号依次辩护", st["log"][-1]["text"])
 
     def test_withdrawals_are_sequential_and_end_the_election(self):
         st = self.campaign()

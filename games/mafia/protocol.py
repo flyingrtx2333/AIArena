@@ -49,7 +49,7 @@ class Field:
 
 THOUGHT = Field("私密，本次判断", clip=THOUGHT_LIMIT)
 MEMO = Field(f"私密，覆盖备忘，保留前{MEMO_LIMIT}字，省略则沿用", clip=MEMO_LIMIT)
-SPEECH = Field("说出口的原话，过麦或发动技能时可省略", limit=SPEECH_LIMIT)
+SPEECH = Field("说出口的原话，发言后自动结束本次行动", limit=SPEECH_LIMIT)
 
 
 def _speech(data):
@@ -140,9 +140,11 @@ class Spec:
         if code == "limit":
             return "上次输出被截断，请精简到只提交本次行动。"
         if code == "ambiguous_speech":
-            return "发言与过麦或发动技能冲突，请重新选择一个行动。"
+            if "more" in self.fields:
+                return "发言和沉默只能选一项。要再谈一轮，请同时提交发言。"
+            return "发言时只提交原话，不要同时选择沉默或发动技能。若要沉默或发动技能，请省略原话。"
         if code == "missing_speech":
-            return "缺少发言，请明确选择发言或过麦。" if "pass" in self.fields else "请直接回答问题。"
+            return "缺少发言，请提交原话或明确选择沉默。" if "pass" in self.fields else "请直接回答问题。"
         if code == "potion_target":
             return "只有用毒时才需要选择目标，请重新提交。"
         for key, field in self.fields.items():
@@ -214,12 +216,12 @@ def _speak(view, seat, extra):
 def _whisper(view, seat, extra):
     fields = dict(WORDS)
     if extra.get("round", 1) < 3:
-        fields["more"] = Field("再谈一轮", "boolean")
+        fields["more"] = Field("发言并希望队友回应时选 true，再谈一轮", "boolean")
     pack = e.alive_seats(view, role="wolf")
     return Spec("whisper", fields, _speech, allowed=seat in pack and len(pack) > 1)
 
 
-WORDS = {"speech": SPEECH, "pass": Field("主动过麦", "boolean")}
+WORDS = {"speech": SPEECH, "pass": Field("仅在完全沉默时选 true，发言时省略", "boolean")}
 
 # Each factory binds only the requested action to one projected seat. Night
 # roles have different legal choices even when their phase is identical.
