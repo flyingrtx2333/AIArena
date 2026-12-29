@@ -187,16 +187,23 @@ def token_for(p, value):
 
 
 EFFORT_OPTIONS = ("low", "medium", "high", "max")
+MODEL_BUDGETS = (256, 512, 1024, 2048, 4096, 8192, 16384)
+# Zero is an explicit game preference to omit the output limit. A missing
+# preference still inherits the game / provider setting.
+GAME_BUDGETS = (0, *MODEL_BUDGETS, 32768, 65536)
+# A reservation estimate only. Never use it as an implicit wire limit.
+UNCAPPED_RESERVE = max(GAME_BUDGETS)
+PROGRAM_DEFAULTS = {"budget": 0, "mode": "on", "effort": "low"}
 
 
-def options(value=None):
+def options(value=None, *, budgets=MODEL_BUDGETS):
     value = value or {}
     budget = value.get("budget", 4096)
     mode = value.get("mode", "on")
     effort = value.get("effort", "low")
     if (
         type(budget) is not int
-        or budget not in (256, 512, 1024, 2048, 4096, 8192, 16384)
+        or budget not in budgets
         or mode not in ("on", "off")
         or effort not in EFFORT_OPTIONS
     ):
@@ -238,11 +245,11 @@ def set_game_options(game, route, values, before):
         raise ValueError("游戏设置已变更，请刷新后重试")
     if not isinstance(values, dict) or values.keys() - {"mode", "effort", "budget"}:
         raise ValueError("游戏设置无效")
-    options(values)
+    options(values, budgets=GAME_BUDGETS)
     lan = is_lan(route.partition("|")[0])
     if game == "junqi" and ("mode" in values or ("effort" in values and (route == "*" or lan))):
         raise ValueError("军棋仅支持为单个云端模型设置推理强度")
-    if lan and values.get("budget", 0) > 4096:
+    if lan and game != "tank-program" and not 0 < values.get("budget", 4096) <= 4096:
         raise ValueError("局域网模型输出上限为 4096")
     if values:
         rows[route] = values
@@ -258,14 +265,15 @@ def set_game_options(game, route, values, before):
 
 def game_settings(p, model, ceiling=256, *, game=None, provider_default_reasoning=False):
     """Resolve each field independently. Explicit budgets replace short-turn defaults."""
-    opts = settings(p, model)
+    program = game == "tank-program"
+    opts = PROGRAM_DEFAULTS.copy() if program else settings(p, model)
     rows = game_options().get(game, {}) if game else {}
     override = {**rows.get("*", {}), **rows.get(f"{p}|{model}", {})}
     if override:
-        opts = options({**opts, **override})
+        opts = options({**opts, **override}, budgets=GAME_BUDGETS)
     if "budget" in override:
-        if is_lan(p):
-            opts["budget"] = min(opts["budget"], 4096)
+        if is_lan(p) and not program:
+            opts["budget"] = min(opts["budget"] or 4096, 4096)
         opts["game_budget"] = True
     elif ceiling is not None and opts["mode"] != "on":
         opts = dict(opts, budget=min(opts["budget"], ceiling))
@@ -751,12 +759,11 @@ class EmptyReply(ValueError):
                 else "推理用量未知"
             )
         )
-        tip = (
-            "请提高云端上限或降低思考强度"
-            if reason in ("length", "max_tokens")
-            else "请检查模型的思考设置或切换模型"
-        )
-        super().__init__(f"正文为空 · {reason} · 上限 {limit} · {note} · {tip}")
+        tip = "请检查模型的思考设置或切换模型"
+        if reason in ("length", "max_tokens"):
+            tip = "请提高云端上限或降低思考强度" if limit else "请检查供应商限制或降低思考强度"
+        cap = f"上限 {limit}" if limit else "平台默认上限"
+        super().__init__(f"正文为空 · {reason} · {cap} · {note} · {tip}")
 
 
 DECISION_DELAYS = (1, 2)
@@ -827,7 +834,7 @@ def chat(
 ):
     if not VALID.fullmatch(model) or (token and token in model):
         raise ValueError("模型 ID 无效")
-    opts = settings(p, model) if preference is None else options(preference)
+    opts = settings(p, model) if preference is None else options(preference, budgets=GAME_BUDGETS)
     limit = limit if limit is not None else opts["budget"]
     body = {
         "model": model,
@@ -845,7 +852,8 @@ def chat(
         elif tool_fallback is None and not single_attempt:
             body["parallel_tool_calls"] = True
     limit_key = "max_completion_tokens" if p == "openai" else "max_tokens"
-    body[limit_key] = limit
+    if limit:
+        body[limit_key] = limit
     name = _model_name(p, model)
     is_gemini = p == "gemini" or name.startswith("gemini-")
     use_default = preference and preference.get("provider_default_reasoning")
@@ -857,7 +865,8 @@ def chat(
             body["grammar"] = preference["grammar"]
         if not use_default:
             body["chat_template_kwargs"] = {"enable_thinking": enabled}
-        body["max_tokens"] = min(limit, lan_limit)
+        if lan_limit:
+            body["max_tokens"] = min(limit or lan_limit, lan_limit)
     elif p == "openrouter":
         body["provider"] = _router_policy(model, router_preview)
         if not use_default:

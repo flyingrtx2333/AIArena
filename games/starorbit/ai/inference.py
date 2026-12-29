@@ -349,7 +349,7 @@ class Inference:
             if isinstance(prompt, dict)
             else str(prompt)
         )
-        return len(raw.encode("utf-8")) + 128 + limit
+        return len(raw.encode("utf-8")) + 128 + (limit or connections.UNCAPPED_RESERVE)
 
     def request_budget(self, key, prompt):
         opts = self.options(key)
@@ -552,7 +552,8 @@ class Inference:
                 if exc.finish in ("length", "max_tokens"):
                     meta["category"] = "truncated"
                     feedback = TRUNCATED
-                    reason = f"回复截断 · {exc.finish} · 上限 {budget}"
+                    cap = f"上限 {budget}" if budget else "供应商上限"
+                    reason = f"回复截断 · {exc.finish} · {cap}"
                 else:
                     feedback = "上次没有提交完整决策。"
             elif isinstance(exc, connections.PlatformError):

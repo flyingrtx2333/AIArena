@@ -128,7 +128,7 @@ async function setup() {
           <input id="cup-name" placeholder="坦克锦标赛" autocomplete="off" maxlength="60">
         </div>
         <details class="cup-rules"><summary>比赛规则<span>${english ? '1v1 double round robin' : '1v1 双循环'}</span></summary>
-          <p>每个模型编写一份策略，每次上限 16K，技术错误可自修一次。通过校验后全程冻结。</p>
+          <p>每个模型编写一份策略，技术错误可自修一次。通过校验后全程冻结。</p>
           <p>每对选手在每张图交换出生位置打两局。每局最多 80 回合，一击淘汰。胜 3 分，平 1 分，负 0 分。</p>
           <p>同分依次比较相互交手积分、胜场、主动击杀和更少的自伤。仍相同则并列。比赛中脚本出错判技术负，双方出错均不得分。</p>
         </details>

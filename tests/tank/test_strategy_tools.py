@@ -19,6 +19,26 @@ class StrategyTools(unittest.TestCase):
         return program.execute("function decide(g){" + body +
                                ";return {move:-1,aim:0,fire:false}}", view)
 
+    def test_sdk_reports_only_the_argument_and_user_callsite(self):
+        view = program.check_sandbox()(self.state, "A")
+        for call, expected in (
+            ("g.mobility(360)", "g.mobility 的 move=360"),
+            ("g.mobility(g.moves[0])", "g.mobility 的 move=object"),
+            ("g.selfHit(0,g.targets[0].x+1)", "g.selfHit 的 aim=NaN"),
+            ("g.selfHit(0,'private')", "g.selfHit 的 aim=string"),
+            ("g.selfHit(-2,0)", "g.selfHit 的 move=-2"),
+            ("g.selfHit(-1,2.5)", "g.selfHit 的 aim=noninteger"),
+            ("answer.move", "answer is not defined"),
+        ):
+            with self.subTest(call=call), self.assertRaises(program.ScriptError) as caught:
+                self.execute(view, "\nfunction helper(){\n" + call + "\n}\nhelper()")
+            error = caught.exception
+            self.assertIn(expected, error.diagnostic)
+            self.assertIn("第 3 行", error.diagnostic)
+            self.assertNotIn("private", error.diagnostic)
+            self.assertNotIn(expected, str(error))
+        self.execute(view, "for (const m of g.moves) {g.mobility(m.move);g.selfHit(m.move,359)}")
+
     def test_batched_rays_match_exact_engine_edges_corners_and_expiry(self):
         import numpy as np
         from games.tank import program_view

@@ -38,6 +38,8 @@ def providers(request, body):
         # Owner-only route. Apply changes to future requests, never rewrite an in-flight action.
         with request.app.model_lock:
             games = [key for key, g in REGISTRY.items() if g.card["status"] == "live"]
+            if "tank" in games:
+                games.append("tank-program")
             if action == "set-game-options":
                 game = body.get("game")
                 if game not in games:
@@ -49,6 +51,7 @@ def providers(request, body):
             routes = {key: connections.settings(*key.split("|", 1)) for key in connections.labels()}
         return request.send({
             "games": games, "routes": routes, "overrides": saved,
+            "budgets": connections.GAME_BUDGETS, "programDefaults": connections.PROGRAM_DEFAULTS,
             "junqiEfforts": connections.EFFORT_OPTIONS,
         })
     if action in ("slang", "set-slang"):

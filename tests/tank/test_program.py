@@ -23,7 +23,7 @@ HAS_JS = sys.platform == "darwin" and all(
 
 
 class ProgrammingContract(unittest.TestCase):
-    def test_fixed_program_budget_on_wire_does_not_change_game_settings(self):
+    def test_uncapped_program_default_does_not_change_realtime_settings(self):
         manager = SimpleNamespace(lock=threading.Lock(), status={"streams": {}})
         state = {"seats": ["A", "B"], "max_turns": 80}
         saved = {"budget": 1024, "mode": "off", "effort": "high"}
@@ -32,13 +32,13 @@ class ProgrammingContract(unittest.TestCase):
             with (
                 self.subTest(platform=platform),
                 patch.object(ai.connections, "token_for", return_value=""),
-                patch.object(ai.connections, "game_settings", return_value=saved),
+                patch.object(ai.connections, "game_options", return_value={"tank": {"*": saved}}),
                 patch.object(ai.connections, "call", return_value=reply) as send,
             ):
                 program._generate(manager, state, ["A"], platform + "|demo", lambda _: {}, lambda *_: None)
                 send.assert_called_once()
                 body = send.call_args.args[2]
-                self.assertEqual(body["max_completion_tokens" if platform == "openai" else "max_tokens"], 16384)
+                self.assertFalse({"max_tokens", "max_completion_tokens"} & body.keys())
                 if platform == "openrouter":
                     self.assertEqual(body["reasoning"], {"effort": "low"})
                 elif platform == "lan-test":
@@ -47,7 +47,39 @@ class ProgrammingContract(unittest.TestCase):
                     self.assertEqual(send.call_args.args[2]["max_tokens"], 4096)
                 else:
                     self.assertEqual(body["reasoning_effort"], "low")
-                self.assertEqual(saved, {"budget": 1024, "mode": "off", "effort": "high"})
+                realtime = ai.connections.game_settings(platform, "demo", None, game="tank")
+                self.assertEqual((realtime["budget"], realtime["mode"], realtime["effort"]), (1024, "off", "high"))
+
+    def test_program_budget_frozen_for_repair_and_receipts(self):
+        state = {"seats": ["A", "B"], "max_turns": 80}
+        for platform in ("openrouter", "openai", "lan-test"):
+            key = platform + "|demo"
+            for cap in (0, 32768, 65536):
+                rows = {"*": {"budget": 16384}, key: {"budget": cap, "effort": "medium"}}
+                saved = []
+                def validate(code):
+                    if not saved:
+                        rows[key] = {"budget": 4096}
+                        raise program.ScriptError("invalid")
+                with (
+                    self.subTest(platform=platform, cap=cap),
+                    patch.object(ai.connections, "token_for", return_value=""),
+                    patch.object(ai.connections, "game_options", return_value={"tank-program": rows}),
+                    patch.object(ai.connections, "call", return_value={
+                        "choices": [{"finish_reason": "stop", "message": {"content": CODE}}]
+                    }) as send,
+                ):
+                    program.generate(state, "A", key, validate, lambda s,r,c: saved.append(json.loads(r["response"])),
+                                     lambda *_: None)
+                    self.assertEqual([r["limit"] for r in saved], [cap, cap])
+                    self.assertEqual(send.call_count, 2)
+                    field = "max_completion_tokens" if platform == "openai" else "max_tokens"
+                    for call in send.call_args_list:
+                        body = call.args[2]
+                        self.assertEqual({k:body[k] for k in ("max_tokens","max_completion_tokens") if k in body},
+                                         {field: cap} if cap else {})
+                        if platform == "openrouter":
+                            self.assertEqual(body["reasoning"], {"effort": "medium"})
 
     def test_declared_levels_are_display_only_and_scoped_to_a_route(self):
         from aiarena.models import efforts
@@ -62,7 +94,7 @@ class ProgrammingContract(unittest.TestCase):
             ]
             self.assertEqual(efforts.sync("flyingrtx", "pool:", rows), 2)
             self.assertEqual(program.policy("flyingrtx|pool:test"),
-                             dict(requested="low", supported=["high"], limit=16384))
+                             dict(requested="low", supported=["high"], limit=0))
             self.assertEqual(efforts.supported("flyingrtx|pool:multi"), ["low", "high"])
             self.assertEqual(efforts.supported("flyingrtx|pool:different"), [])
             self.assertEqual(efforts.supported("flyingrtx|other:test"), [])
@@ -136,6 +168,7 @@ class ProgramTests(unittest.TestCase):
             patch.dict(os.environ, ORBIT_TANK_DB=str(Path(tmp.name) / "test.db"))
         )
         self.enterContext(patch.object(ai.connections, "token_for", return_value=""))
+        self.enterContext(patch.object(ai.connections, "game_options", return_value={}))
         self.chat = self.enterContext(
             patch.object(ai.connections, "chat", return_value=(CODE, USAGE))
         )
@@ -340,7 +373,7 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(self.chat.call_count, 2)
         first, second = self.chat.call_args_list
         for call in (first, second):
-            self.assertEqual(call.args[4], 16384)
+            self.assertEqual(call.args[4], 0)
             self.assertTrue(call.kwargs["single_attempt"])
             self.assertEqual(call.kwargs["preference"]["effort"], "low")
         messages = second.kwargs["messages"]
