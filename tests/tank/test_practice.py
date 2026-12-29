@@ -4,7 +4,7 @@ import zlib
 from unittest.mock import patch
 
 from aiarena.models import usage_audit
-from games.tank import cup_practice, program
+from games.tank import cup_drills, cup_practice, program, ricochet
 from tests.tank.test_cups import CODE, CupFixture, USAGE
 
 
@@ -51,14 +51,19 @@ class Practice(CupFixture):
                 self.act(action, players=[0])
         self.run_phase("review")
         opening = self.manager.db.execute("SELECT openings FROM cup_preparation").fetchone()[0]
-        maps = json.loads(zlib.decompress(opening))
-        self.assertEqual(len({932142, *[s["seed"] for s in maps]}), 3)
+        games = cup_practice.schedule(opening)
+        maps = [s for s, _, _ in games]
+        self.assertEqual([style for _, _, style in games], ["强攻", "强攻", "防守", "防守", "反弹", "反弹"])
+        self.assertEqual(maps[::2], maps[1::2])
+        self.assertEqual(len({932142, *[s["seed"] for s in maps]}), 4)
         self.assertTrue(all((s["max_bounces"], s["shell_speed"], s["speed_cap"]) == (8, 2.4, 4.4) for s in maps))
         data = self.data()
         for p in data["players"]:
-            self.assertEqual([r["seat"] for r in p["trial"]["reports"]], ["A", "B"])
+            self.assertEqual([r["seat"] for r in p["trial"]["reports"]], ["A", "B"] * 3)
+        self.assertEqual(data["preparation"]["trialCount"], 6)
+        self.assertEqual(data["players"][0]["trial"]["reports"], data["players"][1]["trial"]["reports"])
         public = json.dumps(self.data(False))
-        for label in ('"report"', "demo|", "function decide", "memory"):
+        for label in ('"report"', '"approach"', '"evaded"', "demo|", "function decide", "memory"):
             self.assertNotIn(label, public)
         for players in ([], [False], [0, 0], [1, 4], 1):
             with self.assertRaises(ValueError):
@@ -73,6 +78,9 @@ class Practice(CupFixture):
         calls = self.chat.call_args_list
         messages = calls[-1].kwargs["messages"]
         self.assertEqual(messages[-2]["content"], CODE)
+        for text in ("6局", "开火率", "有效移动率", "主动接近率", "避旧弹", "反弹", "仅此一次"):
+            self.assertIn(text, messages[-1]["content"])
+        self.assertNotIn("同一个本地陪练", messages[-1]["content"])
         for r in data["players"][1]["trial"]["reports"]:
             self.assertIn(r["report"], messages[-1]["content"])
         after = self.receipts()
@@ -150,10 +158,88 @@ class Practice(CupFixture):
         self.act("cup_resume")
         self.run_phase("review")
         for p in self.data()["players"]:
-            self.assertEqual([r["seat"] for r in p["trial"]["reports"]], ["A", "B"])
+            self.assertEqual([r["seat"] for r in p["trial"]["reports"]], ["A", "B"] * 3)
         self.assertEqual(self.chat.call_count, 2)
         self.drafts()
         self.act("cup_start")
         self.cups._run(self.cid, self.pool)
         self.assertEqual(self.data()["done"], 2)
         self.assertEqual(self.chat.call_count, 4)
+
+    def test_unplayed_draft_upgrades_once_and_keeps_strategy_and_rules(self):
+        self.drafts()
+        saved = self.receipts()
+        openings = [ricochet.create(n, "AB", 80) for n in (932143, 636631)]
+        for state in openings:
+            state.update(shell_speed=2.4, speed_cap=4.4, max_bounces=8)
+        with self.manager.db:
+            self.manager.db.execute("UPDATE cup_preparation SET openings=?",
+                                    (zlib.compress(json.dumps(openings).encode()),))
+            cup_practice.recover(self.manager.db)
+            cup_practice.recover(self.manager.db)
+        self.assertEqual(self.data()["preparation"], dict(stage="draft", version=1, trialCount=6))
+        self.assertEqual(self.receipts(), saved)
+        self.assertEqual(self.chat.call_count, 2)
+        self.assertFalse(self.manager.db.execute("SELECT 1 FROM cup_trials").fetchone())
+        with self.assertRaises(ValueError):
+            self.act("cup_trial", version=0)
+        games = cup_practice.schedule(self.manager.db.execute("SELECT openings FROM cup_preparation").fetchone()[0])
+        self.assertTrue(all(s["seed"] != 932142 and s["max_bounces"] == 8 and s["shell_speed"] == 2.4
+                            for s, _, _ in games))
+
+    def test_two_trial_legacy_cup_survives_upgrade(self):
+        self.drafts()
+        openings = [ricochet.create(n, "AB", 80) for n in (25, 32)]
+        with self.manager.db:
+            self.manager.db.execute("UPDATE cup_preparation SET openings=?",
+                                    (zlib.compress(json.dumps(openings).encode()),))
+        self.act("cup_trial")
+        self.restart()
+        with self.manager.db:
+            cup_practice.recover(self.manager.db)
+        self.assertEqual(self.data()["preparation"]["trialCount"], 2)
+        self.run_phase("review")
+        for p in self.data()["players"]:
+            self.assertEqual([r["seat"] for r in p["trial"]["reports"]], ["A", "B"])
+            self.assertNotIn("style", p["trial"]["reports"][0])
+        self.act("cup_revise", players=[1])
+        self.run_phase("review")
+        self.assertEqual(self.chat.call_count, 3)
+        self.assertIn("同一个本地陪练", self.chat.call_args.kwargs["messages"][-1]["content"])
+
+    def test_partial_reports_cannot_spend_or_repeat_completed_games(self):
+        self.trial()
+        saved = self.data()["players"][0]["trial"]["reports"]
+        with self.manager.db:
+            self.manager.db.execute("UPDATE cup_trials SET reports=? WHERE player=0", (json.dumps(saved[:2]),))
+        with self.assertRaises(ValueError):
+            self.act("cup_revise", players=[1, 0])
+        self.assertEqual(self.data()["players"][1]["trial"]["revision"], "")
+        with self.manager.db:
+            self.manager.db.execute("UPDATE cup_preparation SET stage='testing'")
+            self.manager.db.execute("UPDATE tank_cups SET status='paused'")
+        self.restart()
+        self.act("cup_resume")
+        with patch.object(cup_practice, "_play", wraps=cup_practice._play) as play:
+            self.run_phase("review")
+        self.assertEqual(play.call_count, 4)
+        self.assertEqual(self.data()["players"][0]["trial"]["reports"], saved)
+        self.assertEqual(self.chat.call_count, 2)
+
+    def test_practice_fails_locally_without_request_or_leaking_partner(self):
+        self.drafts()
+        def decide(code, view, **kwargs):
+            if code == CODE:
+                raise program.ScriptError("invalid")
+            return dict(move=None, aim=0, fire=False)
+        program.execute.side_effect = decide
+        self.act("cup_trial")
+        self.run_phase("review")
+        self.assertEqual(self.chat.call_count, 2)
+        reports = self.data()["players"][0]["trial"]["reports"]
+        self.assertEqual(len(reports), 6)
+        summary = cup_drills.feedback(reports)
+        self.assertIn("执行失败6", summary)
+        self.assertNotIn("function decide", summary)
+        self.assertNotIn("inf", summary)
+        self.assertIn("无有效回合", summary)
