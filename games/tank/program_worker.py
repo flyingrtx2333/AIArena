@@ -46,7 +46,8 @@ def main():
     program = sys.stdin.buffer.read(4 << 20).decode("utf-8")
     try:
         value = ctx.eval(program)
-        if type(value) is str and len(value) <= 160:
+        # Action plus bounded private JSON memory. The parent checks both.
+        if type(value) is str and len(value) <= 4096:
             os.write(1, value.encode("utf-8"))
             return
     except quickjs.JSException as exc:

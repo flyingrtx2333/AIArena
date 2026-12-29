@@ -7,7 +7,7 @@ import numpy as np
 from games.tank import physics as p, prompts
 
 N = p.STEPS
-H = 2 * N
+H = 4 * N
 MOVES = np.arange(-1, 360)
 R = p.HIT_R
 
@@ -28,10 +28,10 @@ def tank(t):
     )
 
 
-def flight(b, blocked, limit):
-    points = p.track(b, blocked, H, limit)[1 : H + 1]
-    if len(points) < H:
-        points += [(1.0e6, 1.0e6, -1)] * (H - len(points))
+def flight(b, blocked, limit, horizon=H):
+    points = p.track(b, blocked, horizon, limit)[1:]
+    if len(points) < horizon:
+        points += [(1.0e6, 1.0e6, -1)] * (horizon - len(points))
     return points
 
 
@@ -42,12 +42,17 @@ def normsq(v):
 def incoming(st, me, paths, blocked):
     ds = np.full(paths.shape[:2], 99.0**2)
     ahead = np.full(len(paths), 99.0**2)
+    samples = [[] for _ in range(N)]
     for b in st["shells"]:
         if p.teammates(st, me["seat"], b["owner"]):
             continue
-        q = np.array(flight(b, blocked, st["max_bounces"]))
+        q = np.array(flight(b, blocked, st["max_bounces"], 2 * N))
         if b["owner"] == me["seat"]:
             q[q[:, 2] == 0, :2] = 1.0e6
+        # Only these samples can reach any two-turn endpoint. The extra
+        # per-tick data stays inside the SDK for optional mobility queries.
+        for i in np.flatnonzero(normsq(q[N:, :2] - xy(me)) <= (2 * p.MOVE_DIST + R + 1e-8) ** 2):
+            samples[i].extend(q[N + i, :2])
         # Endpoints from a single turn can be no farther than MOVE_DIST from origin.
         for i, (target, src) in enumerate(((ds, q[:N, :2]), (ahead, q[N:, :2]))):
             nearby = normsq(src - np.array(xy(me))).min()
@@ -57,24 +62,45 @@ def incoming(st, me, paths, blocked):
                 np.minimum(ds, normsq(paths - src), out=ds)
             else:
                 np.minimum(ahead, normsq(paths[:, -1:, :] - src).min(axis=1), out=ahead)
-    return ds, ahead
+    return ds, ahead, samples
 
 
-# One turn of eight launch sites plus slack for the order of concurrent seats.
-# Only static ballistics are reusable. Recheck every tank and incoming shell.
+@lru_cache(maxsize=16)
+def _wall_grid(blocked):
+    # Convert each strict open interval (left,right) to [nextfloat(left),right).
+    # The engine predicate is constant within each resulting cell, even on edges.
+    def edges(axis):
+        return np.array(sorted({v for rect in blocked.rectangles for v in (
+            math.nextafter(rect[axis], math.inf), rect[axis + 2]
+        )}))
+
+    xs, ys = edges(0), edges(1)
+    grid = np.zeros((len(xs)+1, len(ys)+1), dtype=bool)
+    grid[1:, 1:] = [[blocked(x, y) for y in ys] for x in xs]
+    return xs, ys, grid
+
+
 @lru_cache(maxsize=12)
 def _rays(x, y, speed, blocked, limit):
-    rays = []
-    for aim in range(360):
-        vx, vy = p.vector(aim, speed)
-        rays.append(
-            flight(
-                dict(x=x, y=y, vx=vx, vy=vy, bounces=0),
-                blocked,
-                limit,
-            )
-        )
-    q = np.array(rays)
+    """Batch the 360 paths. Match physics.advance including its add/undo rounding."""
+    xs, ys, walls = _wall_grid(blocked)
+    dx, dy = np.array([p.vector(a, speed) for a in range(360)]).T.copy() / N
+    x, y = np.full(360, x, dtype=float), np.full(360, y, dtype=float)
+    count = np.zeros(360, dtype=int)
+    q = np.empty((H, 360, 3))
+    for points in q:
+        x += dx
+        bx = walls[xs.searchsorted(x, "right"), ys.searchsorted(y, "right")]
+        np.subtract(x, dx, out=x, where=bx)
+        np.negative(dx, out=dx, where=bx)
+        y += dy
+        by = walls[xs.searchsorted(x, "right"), ys.searchsorted(y, "right")]
+        np.subtract(y, dy, out=y, where=by)
+        np.negative(dy, out=dy, where=by)
+        count += bx | by
+        points[:, 0], points[:, 1], points[:, 2] = x, y, count
+    q[q[:, :, 2] > limit] = (1.0e6, 1.0e6, -1)
+    q = q.transpose(1, 0, 2)
     q.setflags(write=False)
     return q
 
@@ -98,7 +124,7 @@ def features(st, seat):
             for angle in range(-1, 360)
         ]
     )
-    ds, ahead = incoming(st, me, paths, arena.shell_blocked)
+    ds, ahead, samples = incoming(st, me, paths, arena.shell_blocked)
     hits = ds < R * R
     old = np.where(hits.any(axis=1), hits.argmax(axis=1) + 1, 0)
     gap = np.sqrt(ds.min(axis=1))
@@ -121,6 +147,10 @@ def features(st, seat):
         return np.where(mask.any(axis=1), mask.argmax(axis=1) + 1, 0).tolist()
 
     wall = first(q[:, :, 2] > 0)
+    ray_ids = np.arange(360)
+
+    def reflections(ticks):
+        return np.where(ticks, q[ray_ids, np.array(ticks) - 1, 2], 0).astype(int).tolist()
 
     def target(t):
         other = tank(t)
@@ -134,11 +164,14 @@ def features(st, seat):
         moving = normsq(q[:, :, :2] - lead)
         hit = first(still < R * R)
         future = first(moving < R * R)
+        bounce, lead_bounce = reflections(hit), reflections(future)
         shots = [
             dict(
                 aim=i,
                 hit=hit[i],
                 leadHit=future[i],
+                bounces=bounce[i],
+                leadBounces=lead_bounce[i],
                 miss=math.sqrt(still[i].min()),
                 leadMiss=math.sqrt(moving[i].min()),
                 wall=wall[i],
@@ -164,6 +197,16 @@ def features(st, seat):
         unsafe[aim] = MOVES[(d < R * R).any(axis=1)].tolist()
     return dict(
         turn=st["turn"] + 1,
+        maxTurns=st["max_turns"],
+        steps=N,
+        shotTurns=H // N,
+        moveSpeed=p.MOVE_DIST,
+        tankRadius=p.TANK_R,
+        shellRadius=p.SHELL_R,
+        hitRadius=R,
+        maxBounces=st["max_bounces"],
+        memory={},
+        future=samples,
         speed=speed,
         width=st["width"],
         height=st["height"],

@@ -185,7 +185,7 @@ class Cups:
 
         def validate(code):
             for seat in "AB":
-                program.execute(code, views[seat])
+                program.execute(code, dict(views[seat]))
 
         with self.lock:
             if not self._running(cid):
@@ -238,13 +238,16 @@ class Cups:
     def _play(self, cid, game, scripts, pool):
         number, a, b, turn, raw = game
         stats = json.loads(raw)
-        state = self.frame(cid, number, turn)["state"]
+        state = self._load(cid, number, turn)
+        memory = state.pop("_memory", {})
         features = program.check_sandbox()
 
         def decide(seat, player):
             view = features(state, seat)
+            view["memory"] = memory.get(seat, {})
             start = time.perf_counter()
             action = program.execute(scripts[player], view)
+            memory[seat] = view["memory"]
             return action, round((time.perf_counter() - start) * 1000, 2)
 
         while True:
@@ -266,7 +269,7 @@ class Cups:
                 state, _ = ricochet.step(state, actions)
                 cup_rules.accumulate(stats, state, elapsed)
                 winner, result = state["winner"] or "", state["result"] or ""
-                frame = _pack(state)
+                frame = _pack({**state, "_memory": memory})
             with self.lock, self.db:
                 if not fault:
                     self.db.execute("INSERT INTO cup_frames VALUES(?,?,?,?)", (cid, number, state["turn"], frame))
@@ -275,7 +278,7 @@ class Cups:
             if result:
                 return
 
-    def frame(self, cid, number, turn):
+    def _load(self, cid, number, turn):
         with self.lock:
             if turn == 0:
                 row = self.db.execute("""SELECT opening FROM cup_games JOIN cup_maps USING(cup,seed)
@@ -285,7 +288,11 @@ class Cups:
                                       (cid, number, turn)).fetchone()
         if not row:
             raise ValueError("找不到帧")
-        state = json.loads(zlib.decompress(row[0]))
+        return json.loads(zlib.decompress(row[0]))
+
+    def frame(self, cid, number, turn):
+        state = self._load(cid, number, turn)
+        state.pop("_memory", None)
         return dict(turn=turn, state=state, events=state.get("events", []))
 
     def _players(self, cid, owner):

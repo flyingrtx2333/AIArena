@@ -204,6 +204,34 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(self.chat.call_args.args[2], "three")
         self.assertEqual(sum(c["input_tokens"] for c in self.m.calls(self.mid)), 330)
 
+    def test_private_memory_tracks_settled_turn_seat_and_script(self):
+        self.chat.return_value = ("""function decide(g){
+          if (g.memory.privateSeat && g.memory.privateSeat!==g.me.seat) throw Error();
+          g.memory.privateSeat=g.me.seat;
+          g.memory.counter=(g.memory.counter||0)+1;
+          return {move:-1,aim:g.memory.counter,fire:false}
+        }""", USAGE)
+        self.m.control(dict(action="new", models=dict.fromkeys("AB", "demo|one")))
+        self.mid = self.m.active_id()
+        self.assertEqual(self.step(), 1)
+        cfg = self.m.match_info(self.mid)["config"]
+        frame = self.m.frame(self.mid, 1)
+        self.assertNotIn("privateSeat", json.dumps(frame))
+        # A computed but unsettled turn must not advance memory on retry.
+        orders, _ = self.m._collect_turn(self.mid, frame["state"], cfg)
+        self.assertEqual([orders[s]["aim"] for s in "AB"], [2,2])
+        self.m.db.close()
+        self.m = TankManager()
+        self.addCleanup(self.m.db.close)
+        self.assertEqual(self.step(), 2)
+        tanks = self.m.frame(self.mid, 2)["state"]["tanks"]
+        self.assertEqual([tanks[s]["angle"] for s in "AB"], [2,2])
+        self.assertEqual(self.chat.call_count, 1)
+        self.m.control(dict(action="seat_model", seat="B", model="demo|other"))
+        self.assertEqual(self.step(), 3)
+        tanks = self.m.frame(self.mid, 3)["state"]["tanks"]
+        self.assertEqual([tanks[s]["angle"] for s in "AB"], [3,1])
+
     def test_partial_failure_and_explicit_retry(self):
         def fail(p, token, model, *args, **kwargs):
             return (CODE if model == "one" else "broken", USAGE)

@@ -74,7 +74,7 @@ def _worker():
     )
 
 
-def _evaluate(source, prelude_lines=0):
+def _evaluate(source, prelude_lines=0, view=None):
     try:
         run = subprocess.run(
             _worker(),
@@ -109,6 +109,16 @@ def _evaluate(source, prelude_lines=0):
         a = json.loads(run.stdout)
     except (ValueError, RecursionError):
         raise ScriptError("策略未返回指令") from None
+    if view is not None:
+        if not isinstance(a, list) or len(a) != 2:
+            raise ScriptError("策略未返回指令")
+        a, memory = a
+        try:
+            size = len(json.dumps(memory, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode())
+        except (ValueError, RecursionError):
+            raise ScriptError("策略记忆不是有效 JSON") from None
+        if not isinstance(memory, dict) or size > 2048:
+            raise ScriptError("g.memory 必须为不超过 2048 字节的 JSON 对象")
     if not (
         isinstance(a, dict)
         and set(a) == {"move", "aim", "fire"}
@@ -119,6 +129,8 @@ def _evaluate(source, prelude_lines=0):
         and type(a["fire"]) is bool
     ):
         raise ScriptError("策略返回了无效指令", "返回值必须仅含整数 move (-1..359)、整数 aim (0..359) 和布尔值 fire")
+    if view is not None:
+        view["memory"] = memory
     return prompts.direct_action(a)
 
 
@@ -138,13 +150,13 @@ def execute(code, view):
     source = (
         '"use strict";\n'
         + sdk
-        + "\nconst observation=prepare("
-        + data
-        + ");\n"
+        + "\nconst observation=prepare(JSON.parse("
+        + json.dumps(data)
+        + "));\n"
         + code
-        + "\nJSON.stringify(decide(observation));"
+        + "\nJSON.stringify([decide(observation),observation.memory]);"
     )
-    return _evaluate(source, sdk.count("\n") + 3)
+    return _evaluate(source, sdk.count("\n") + 3, view)
 
 
 def _code(text, token):
@@ -316,9 +328,34 @@ def pending_failure(manager, match):
         return _failure(turn, config["seats"], config["models"], errors)
 
 
+def _memory(manager, mid, turn):
+    # Bind to the accepted script receipt, seat and settled turn. A retry of
+    # the same turn cannot consume a speculative write from a failed step.
+    with manager.lock:
+        rows = manager.db.execute(
+            "SELECT receipt,seat,data FROM tank_memory WHERE match_id=? AND turn=?", (mid, turn)
+        ).fetchall()
+    return {(seq, seat): json.loads(raw) for seq, seat, raw in rows}
+
+
+def _checkpoint(manager, mid, turn, models, views, saved):
+    active = {s: v["memory"] for s, v in views.items() if v.get("memory")}
+    if active and any(route_key(models[s]) not in saved for s in active):
+        saved, _ = _saved(manager, mid)
+    with manager.lock, manager.db:
+        manager.db.execute("DELETE FROM tank_memory WHERE match_id=? AND turn!=?", (mid, turn))
+        manager.db.executemany(
+            "INSERT INTO tank_memory(match_id,turn,seat,receipt,data) VALUES(?,?,?,?,?)",
+            [(mid, turn+1, s, saved[route_key(models[s])][0], json.dumps(data))
+             for s, data in active.items()],
+        )
+
+
 def collect(manager, mid, state, models, save):
     seats = manager.acting_seats(state)
     saved, repaired = _saved(manager, mid)
+    memory = _memory(manager, mid, state["turn"])
+    observations = {}
     local = [s for s in seats if models.get(s) == "local"]
     actions, errors = {}, []
     if local:
@@ -341,7 +378,11 @@ def collect(manager, mid, state, models, save):
 
         def run(code):
             # Share the source, never the observation or JS globals.
-            jobs = {s: workers.submit(execute, code, view.result()) for s, view in views.items()}
+            receipt = saved[key][0] if key in saved else None
+            jobs = {}
+            for s, view in views.items():
+                observations[s] = dict(view.result(), memory=memory.get((receipt, s), {}))
+                jobs[s] = workers.submit(execute, code, observations[s])
             orders = {}
             for s, job in jobs.items():
                 try:
@@ -387,4 +428,5 @@ def collect(manager, mid, state, models, save):
                     manager._on_done(seat, {"thought": "策略就绪", "seconds": seconds})
     if errors:
         raise _failure(state["turn"] + 1, state["seats"], models, errors)
+    _checkpoint(manager, mid, state["turn"], models, observations, saved)
     return {s: actions[s] for s in seats}, {}

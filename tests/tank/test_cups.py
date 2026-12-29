@@ -145,6 +145,21 @@ class CupTests(unittest.TestCase):
         self.assertEqual(self.chat.call_count, 5)
         self.assertEqual(self.cups.detail(cid, True)["status"], "finished")
 
+    def test_memory_is_private_and_restarts_for_each_duel(self):
+        def play(code, view):
+            memory = view.setdefault("memory", {})
+            self.assertEqual(memory.get("privateCounter", 0), view["turn"])
+            memory["privateCounter"] = view["turn"] + 1
+            return dict(move=None, aim=180 if view["seat"]=="A" else 0, fire=True)
+
+        program.execute.side_effect = play
+        cid = self.cups.create(self.body)
+        self.cups._run(cid, self.pool)
+        data = self.cups.detail(cid, True)
+        self.assertEqual(data["status"], "finished")
+        for game in data["games"]:
+            self.assertNotIn("privateCounter", json.dumps(self.cups.frame(cid, game["number"], 1)))
+
     def test_worker_pause_resume_restart_and_no_rebilling(self):
         cid = self.cups.create(self.body)
         original = ricochet.step
