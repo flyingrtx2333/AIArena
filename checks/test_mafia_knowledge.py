@@ -7,7 +7,7 @@ from itertools import combinations
 from checks.mafia_fixtures import discussion, messages, request
 from checks.test_mafia_dark import seats, table
 from games.mafia import engine as e
-from games.mafia import forum, player, protocol, room
+from games.mafia import forum, identity, player, protocol, room
 
 
 class TableContext(unittest.TestCase):
@@ -217,6 +217,60 @@ class TableContext(unittest.TestCase):
         self.assertEqual(len(set(seen.values())), 6)
         e._append_log(st, "speech", "我没什么好讲的。", seat="A")
         self.assertNotIn("你先开麦", request(st, seat, "day_speech"))
+
+    def test_one_model_has_a_distinct_voice_per_seat_even_after_eliminations(self):
+        for size in (6, 8, 12):
+            st = table(size)
+            roster = st["seats"]
+            models = dict.fromkeys(roster, "flyingrtx|workbuddy_4080:kimi-k3.2-flash")
+            st["_cast"] = identity.cast(roster, models)
+            st.update(phase="day_speech", remaining_speakers=roster)
+            voices = {}
+            for seat in roster:
+                prompt = request(st, seat, "day_speech")
+                voices[seat], = [v for v in player._VOICES if v in prompt]
+            self.assertEqual(len(set(voices.values())), size)
+            e._kill_player(st, roster[0], "放逐")
+            st.update(day=2, remaining_speakers=roster[1:])
+            self.assertIn(voices[roster[1]], request(st, roster[1], "day_speech"))
+
+    def test_reply_removes_duplicate_highlight_but_keeps_the_original_and_own_information(self):
+        st = table(6)
+        me = seats(st, "witch")[0]
+        first, second = seats(st, "wolf")
+        saved = seats(st, "seer")[0]
+        names = st["_cast"]["names"]
+        st.update(phase="day_speech", remaining_speakers=[me, saved], witch_saved=saved)
+        line = "解药没了也好"
+        e._append_log(st, "speech", line, seat=first)
+        self.assertEqual(request(st, me, "day_speech").count(line), 2)
+        e._append_log(st, "speech", names[first] + "，你怎么知道？", seat=second)
+        text = request(st, me, "day_speech")
+        self.assertEqual(text.count(line), 1)
+        self.assertIn("你用解药救过" + names[saved], text)
+        self.assertIn("这轮有人接过话了", text)
+        self.assertNotIn("相关短句", text)
+
+    def test_repeated_mentions_only_count_public_regular_speeches_and_defer_to_direct_address(self):
+        st = table(6)
+        st.update(day=2, phase="day_speech", remaining_speakers=["F"])
+        names = st["_cast"]["names"]
+        def cue(**changes):
+            return request(dict(st, **changes), "F", "day_speech").split("【轮到你行动】")[-1]
+
+        repeated = "前面连续点了同一个人"
+        e._append_log(st, "speech", names["A"], seat="B")
+        e._append_log(st, "speech", names["A"], seat="C", secret=True)
+        e._append_log(st, "speech", names["A"], seat="D")
+        st["log"][-1]["campaign"] = True
+        self.assertNotIn(repeated, cue())
+        e._append_log(st, "speech", names["A"], seat="E")
+        self.assertIn(repeated, cue())
+        for change in (dict(day=3), dict(pk=["A", "F"]), dict(election=["F"])):
+            self.assertNotIn(repeated, cue(**change))
+        e._append_log(st, "speech", names["A"] + "和" + names["F"], seat="C")
+        self.assertIn("有人提到你", cue())
+        self.assertNotIn(repeated, cue())
 
     def test_only_previous_speakers_are_marked_and_quoted_questions_stay_questions(self):
         st = table(6)
