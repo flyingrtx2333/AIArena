@@ -62,6 +62,28 @@ class ValueTests(unittest.TestCase):
         self.assertEqual(totals("tank", self.db, self.now)[0]["matches"], 1)
         self.assertEqual(totals("tetris", self.db, self.now)[0]["matches"], 3)
 
+    def test_cup_duels_credit_each_receipt_once_within_the_value_window(self):
+        self.db.executescript("""
+            ALTER TABLE calls ADD COLUMN seat TEXT DEFAULT '1';
+            CREATE TABLE cup_players(cup, player, model);
+            CREATE TABLE cup_games(cup, a, b, winner, result);
+            INSERT INTO cup_players VALUES (1,0,'openai|test'), (1,1,'other|bot'),
+                (1,2,'other|waiting'), (2,0,'openai|test'), (2,1,'other|bot');
+            INSERT INTO cup_games VALUES (1,0,1,'A','win'), (1,1,0,'','draw'),
+                (1,0,2,'',''), (2,1,0,'A','win');
+        """)
+        # A normal match and the first cup share the same absolute ID.
+        for mid, age, failed in [(1, 0, ''), (-1, WEEK, ''), (-1, 0, 'error'), (-1, 0, ''),
+                                 (-1, -1, ''), (-2, 0, ''), (-3, 0, '')]:
+            self.db.execute("""INSERT INTO calls(match_id,model,created,failed,input_tokens,output_tokens)
+                VALUES(?,'openai|test',?,?,20,5)""", (mid, self.now - age, failed))
+        self.db.execute("""INSERT INTO calls(match_id,seat,model,created)
+            VALUES(-1,'3','other|waiting',?)""", (self.now,))
+        row, = totals("tank", self.db, self.now)
+        self.assertEqual((row["matches"], row["calls"], row["ok"], row["input"]), (4, 4, 3, 80))
+        row, = totals("tank", self.db, self.now + 1)
+        self.assertEqual((row["matches"], row["calls"], row["ok"], row["input"]), (4, 5, 4, 100))
+
     def test_legacy_adjustment_and_cutoff(self):
         self.record(reply='{"adjusted":true}')
         self.record(reply='{"rejected":true}')

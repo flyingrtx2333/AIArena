@@ -72,6 +72,8 @@ class MatchReads(unittest.TestCase):
             with self.subTest(game=game, expected=expected):
                 db = self.game(game)
                 with db:
+                    if game == "tank":
+                        db.execute("UPDATE matches SET config=json_set(config,'$.decision_mode','program')")
                     db.execute("""INSERT INTO calls(match_id,turn,seat,model,created,thought,response,failed)
                         VALUES(1,1,'A','provider|test',99,?,?,?)""", (thought, response, error))
                 statements = []

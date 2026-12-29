@@ -3,7 +3,7 @@
 import threading
 import time
 
-from aiarena.lobby.leaderboard import ranked_match_sql
+from aiarena.lobby.leaderboard import ranked_cup_sql, ranked_match_sql
 from aiarena.matches.replay_cache import revision
 from aiarena.models import router_pricing
 from aiarena.registry import schema
@@ -44,15 +44,29 @@ def _window(game, db, now):
     if columns.json_result and reasoning not in {r[1] for r in db.execute("PRAGMA table_info(calls)")}:
         reasoning = "NULL"
 
-    source = f"""
-        SELECT ? AS game, model, match_id, {stamp} AS recorded, seconds,
+    fields = f"""? AS game, model, match_id, {stamp} AS recorded, seconds,
                {prompt} AS inp, {completion} AS outp, {cache} AS hits, {reasoning} AS reasoning,
-               {verdict_sql(game)} AS ok
+               {verdict_sql(game)} AS ok"""
+    source = f"""
+        SELECT {fields}, 0 AS extra_games
         FROM calls
         WHERE match_id IN (SELECT id FROM matches WHERE {ranked_match_sql(game)})
           AND {stamp} > ?
     """
-    return _aggregate(db, source, (game, now - WEEK), now)
+    params = (game, now - WEEK)
+    if game == "tank" and (entries := ranked_cup_sql(db)):
+        # DISTINCT match_id counts a cup once. Credit its other completed duels
+        # on just one receipt per entrant, keeping retries and future calls separate.
+        source += f"""
+            UNION ALL
+            SELECT {fields}, CASE WHEN row_number() OVER (
+                PARTITION BY match_id, seat, {stamp} > ?
+            ) = 1 THEN played - 1 ELSE 0 END
+            FROM calls JOIN ({entries}) USING(match_id, seat, model)
+            WHERE {stamp} > ?
+        """
+        params += (game, now, now - WEEK)
+    return _aggregate(db, source, params, now)
 
 
 def _aggregate(db, source, params, now):
@@ -67,7 +81,7 @@ def _aggregate(db, source, params, now):
             WHERE ok IS NOT NULL AND instr(model, '|') > 1 AND model NOT LIKE 'lan|%' AND model NOT LIKE 'lan-%'
               AND model NOT LIKE 'local|%'
         )
-        SELECT game, model, count(DISTINCT match_id), count(*), sum(ok),
+        SELECT game, model, count(DISTINCT match_id) + sum(extra_games), count(*), sum(ok),
                count(*) FILTER (WHERE metered), count(*) FILTER (WHERE metered AND ok),
                sum(inp) FILTER (WHERE metered), sum(outp) FILTER (WHERE metered),
                sum(hits) FILTER (WHERE metered AND hits BETWEEN 0 AND inp),
@@ -118,7 +132,8 @@ class ValueBoard:
             if self.rooms:
                 with self.rooms.lock:
                     room_rows, _ = _aggregate(self.rooms.db,
-                        "SELECT * FROM room_attempts WHERE finished=1 AND recorded > ?", (now - WEEK,), now)
+                        "SELECT *, 0 AS extra_games FROM room_attempts WHERE finished=1 AND recorded > ?",
+                        (now - WEEK,), now)
                 # One row per game and route before the frontend computes
                 # medians, thresholds, pricing and call-weighted averages.
                 combined = {(r["game"], r["model"]): r for r in rows}

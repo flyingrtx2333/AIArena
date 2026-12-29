@@ -8,11 +8,14 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from aiarena.application import public_calls
+from aiarena.application import Application, public_calls
+from aiarena.lobby.leaderboard import sqlite_token_totals
+from aiarena.lobby.summaries import PublicArchive
 from aiarena.models import usage_audit
 from aiarena.models.catalog import MODELS
+from aiarena.models.model_value import totals
 from games.tank import ai, cup_rules, program, ricochet
 from games.tank.runner import TankManager
 from tests.tank.test_program import USAGE
@@ -142,6 +145,59 @@ class CupTests(unittest.TestCase):
             self.cups._run(cid, self.pool)
             self.assertEqual(self.cups.frame(cid, 2, 0)["state"]["seed"], 15)
 
+    def test_lobby_counts_settled_duels_without_creating_regular_replays(self):
+        db = self.manager.db
+        a, b, c = ROUTES
+        reader = PublicArchive("tank", db, self.manager.lock)
+        self.addCleanup(reader.db.close)
+        reader.CHECK_INTERVAL = 0
+        app = Mock(sources={"tank": self.manager}, public_archives={"tank": reader}, _leaders=None)
+
+        def records(guest=False):
+            if guest:
+                app.guest_summaries.read.return_value = {"tank": reader.summary()[0]}
+            archives, live, rows, _ = Application.lobby_summary(app, guest=guest)
+            self.assertEqual((len(archives["tank"]), live["tank"]["matches"]), (1, 1))
+            self.assertEqual([m["id"] for m in reader.matches()], [1])
+            self.assertEqual({r["model_key"]: r["tokens"] for r in rows}, sqlite_token_totals(db, game="tank"))
+            for row in rows:
+                self.assertEqual(row["games_breakdown"]["tank"], row["wins"])
+                self.assertEqual(row["matches_breakdown"]["tank"], row["matches"])
+                self.assertEqual(row["tokens_breakdown"]["tank"], row["tokens"])
+            return {r["model_key"]: (r["wins"], r["matches"], r["tokens"]) for r in rows}
+
+        with db:
+            db.execute("""UPDATE matches SET latest=8, result='win', winner='A', config=? WHERE id=1""",
+                       (json.dumps(dict(decision_mode="program", models=dict(A=a, B=b))),))
+            db.executemany("""INSERT INTO calls(match_id,turn,seat,model,created,input_tokens)
+                VALUES(1,0,?,?,1,10)""", [("A", a), ("B", b)])
+        first = self.cups.create(self.body)
+        self.cups._run(first, self.pool)
+        report = self.cups.detail(first, True)
+        wins = {row["id"]: row["wins"] for row in report["standings"]}
+        expected = {a: (1 + wins[0], 3, 140), b: (wins[1], 3, 140)}
+        self.assertEqual(records(), expected)
+
+        # Strategies for another cup are paid up front. Only entrants with results count.
+        second = self.cups.create({**self.body, "models": list(ROUTES)})
+        with db:
+            db.executemany("""INSERT INTO calls(match_id,turn,seat,model,created,input_tokens)
+                VALUES(?,0,?,?,1,20)""", [(-second, str(i+1), k) for i, k in enumerate(ROUTES)])
+            db.execute("UPDATE cup_games SET turn=3 WHERE cup=? AND number=1", (second,))
+        self.assertEqual(records(), expected)
+        with db:
+            db.execute("UPDATE cup_games SET result='平局' WHERE cup=? AND number=1", (second,))
+        # In the first round of a three-player cup, player 0 has a bye.
+        expected.update({b: (wins[1], 4, 160), c: (0, 1, 20)})
+        self.assertEqual(records(guest=True), expected)
+        with db:
+            db.execute("""UPDATE cup_games SET result='B 策略执行失败', fault='B', winner='A'
+                WHERE cup=? AND number=2""", (second,))
+            db.execute("UPDATE tank_cups SET status='paused' WHERE id=?", (second,))
+        expected.update({a: (1 + wins[0], 4, 160), c: (1, 2, 20)})
+        self.assertEqual(records(), expected)
+        self.assertEqual(records(guest=True), expected)
+
     def test_interrupted_paid_request_requires_explicit_retry(self):
         cid = self.cups.create(self.body)
         with self.manager.db:
@@ -174,6 +230,10 @@ class CupTests(unittest.TestCase):
         self.cups._run(cid, self.pool)
         self.assertEqual(self.chat.call_count, 5)
         self.assertEqual(self.cups.detail(cid, True)["status"], "finished")
+        values = {r["model"]: r for r in totals("tank", self.manager.db, int(time.time()))}
+        kimi = values["demo|kimi-k3"]
+        self.assertEqual((kimi["matches"], kimi["calls"], kimi["ok"]), (2, 4, 1))
+        self.assertEqual(kimi["input"] + kimi["output"], 4 * 130)
 
     def test_memory_is_private_and_restarts_for_each_duel(self):
         def play(code, view):

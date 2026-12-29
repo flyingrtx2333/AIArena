@@ -8,12 +8,20 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from copy import copy
 from pathlib import Path
+from typing import NamedTuple
 
-from aiarena.lobby.leaderboard import sqlite_token_totals
+from aiarena.lobby.leaderboard import sqlite_token_totals, tank_cup_scores
 from aiarena.matches import history, history_store
 from aiarena.matches.match_listing import MatchListing
 from aiarena.matches.replay_cache import revision
 from aiarena.registry import schema
+
+
+class GameSummary(NamedTuple):
+    matches: list
+    tokens: dict
+    latest: int
+    cup_scores: tuple = ()
 
 
 class PublicArchive:
@@ -115,11 +123,13 @@ class PublicArchive:
                                          **({"decision_mode": decision} if decision else {})))
             for mid, created, latest, result, won, models, demo, decision in rows
         ]
-        totals = sqlite_token_totals(self.db, game.prompt, game.completion, game=self.game)
+        # Cup duels have a separate replay namespace. Keep them out of recent matches.
+        cups = tank_cup_scores(self.db) if self.game == "tank" else ()
+        totals = sqlite_token_totals(self.db, game.prompt, game.completion, game=self.game, cup_scores=cups)
         row = self.db.execute(game.active).fetchone()
         mid = int(row[0]) if row else None
         latest = next((m["latest"] for m in matches if m["id"] == mid), 0)
-        return matches, totals, latest
+        return GameSummary(matches, totals, latest, cups)
 
     def summary(self):
         return self._read("summary", self._summary)

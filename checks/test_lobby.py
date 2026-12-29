@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from aiarena.matches.live import Feed
 from aiarena.matches.database import open_match_database
-from aiarena.lobby.summaries import GuestSummaries, PublicArchive
+from aiarena.lobby.summaries import GameSummary, GuestSummaries, PublicArchive
 
 
 class SpectatorBurst(unittest.TestCase):
@@ -81,7 +81,8 @@ class PublicLobby(unittest.TestCase):
                   (5,5,8,'draw','','{"models":{"A":"local"},"decision_mode":"program"}');
                 INSERT INTO calls SELECT 'local', 100, 5, id FROM matches WHERE id < 7;
             """)
-        (matches, tokens, _), _ = self.reader.summary()
+        summary, _ = self.reader.summary()
+        matches, tokens = summary.matches, summary.tokens
         self.assertEqual(len(matches), 6)
         self.assertEqual(tokens, {"local": 115})
         rows = leaderboard({"tank": matches}, tokens_by_game={"tank": tokens})
@@ -96,7 +97,7 @@ class PublicLobby(unittest.TestCase):
         preview = dict(winner="A", result="won", config={"models": {"A": "local", "B": "preview"}})
         app.guest_summaries.read.return_value = {
             "tank": self.reader.summary()[0],
-            "bubble": ([preview], {"local": 900, "preview": 200}, 1),
+            "bubble": GameSummary([preview], {"local": 900, "preview": 200}, 1),
         }
         archives, live, rows, _ = Application.lobby_summary(app, guest=True)
         self.assertEqual(archives["bubble"], [preview])
@@ -129,8 +130,8 @@ class PublicLobby(unittest.TestCase):
                 with patch("aiarena.lobby.summaries.time.monotonic", return_value=now):
                     summary = pool.submit(self.reader.summary)
                     history = pool.submit(self.reader.matches, limit=None)
-                    (matches, totals, latest), _ = summary.result(timeout=2)
-                    self.assertEqual((latest, matches[0]["latest"], totals["local"]), (3, 3, 10))
+                    data, _ = summary.result(timeout=2)
+                    self.assertEqual((data.latest, data.matches[0]["latest"], data.tokens["local"]), (3, 3, 10))
                     self.assertEqual(history.result(timeout=2)[0]["turns"], 3)
             self.writer.commit()
         with patch("aiarena.lobby.summaries.time.monotonic", return_value=31):

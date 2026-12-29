@@ -41,13 +41,43 @@ def _extract_simple_winners(match):
 
 
 def ranked_match_sql(game):
-    """The tank rankings share one pool of finished programming matches."""
+    """Regular match archives only. Tank cups have their own schedule."""
     if game == "tank":
         return PUBLIC_MATCH + " AND json_extract(config, '$.decision_mode') = 'program'"
     return PUBLIC_MATCH
 
 
-def sqlite_token_totals(db_path, in_col="input_tokens", out_col="output_tokens", *, game=None):
+def ranked_cup_sql(db):
+    """One row per entrant with a settled duel, keyed like their strategy receipts."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='cup_games'").fetchone():
+        return None  # Archives created before tournaments.
+    # Aggregate before joining calls: the same script plays both sides on every map.
+    # An execution forfeit is a result even if the first turn never completed.
+    return """
+        SELECT -p.cup AS match_id, cast(p.player + 1 AS TEXT) AS seat, p.model, wins, played
+        FROM (
+            SELECT cup, player, sum(won) AS wins, count(*) AS played FROM (
+                SELECT cup, a AS player, winner='A' AS won FROM cup_games WHERE result NOT IN ('', 'null')
+                UNION ALL
+                SELECT cup, b AS player, winner='B' AS won FROM cup_games WHERE result NOT IN ('', 'null')
+            ) GROUP BY cup, player
+        ) JOIN cup_players p USING(cup, player)
+    """
+
+
+def tank_cup_scores(db):
+    entries = ranked_cup_sql(db)
+    if not entries:
+        return ()
+    return tuple(db.execute(f"""
+        SELECT model, wins, played, (
+            SELECT sum(coalesce(input_tokens,0) + coalesce(output_tokens,0))
+            FROM calls WHERE match_id=e.match_id AND seat=e.seat AND model=e.model
+        ) FROM ({entries}) e
+    """))
+
+
+def sqlite_token_totals(db_path, in_col="input_tokens", out_col="output_tokens", *, game=None, cup_scores=None):
     """Read cumulative input+output tokens per model from a game SQLite DB (read-only)."""
     def totals(conn):
         scope = ""
@@ -57,7 +87,13 @@ def sqlite_token_totals(db_path, in_col="input_tokens", out_col="output_tokens",
             f"SELECT model, SUM(COALESCE({in_col},0)+COALESCE({out_col},0)) FROM calls "
             f"WHERE model IS NOT NULL AND model != ''{scope} GROUP BY model"
         )
-        return {m: int(total) for m, total in rows if total}
+        result = {m: int(total) for m, total in rows if total}
+        if game == "tank":
+            scores = tank_cup_scores(conn) if cup_scores is None else cup_scores
+            for model, _, _, tokens in scores:
+                if tokens:
+                    result[model] = result.get(model, 0) + tokens
+        return result
 
     if isinstance(db_path, sqlite3.Connection):
         return totals(db_path)
@@ -94,7 +130,7 @@ def global_leaderboard(
     return leaderboard(archives, labels, tokens_by_game)
 
 
-def leaderboard(archives, labels=None, tokens_by_game=None):
+def leaderboard(archives, labels=None, tokens_by_game=None, *, cup_scores=()):
     labels = labels or {}
     tokens_by_game = tokens_by_game or {}
     stats = {}
@@ -119,7 +155,17 @@ def leaderboard(archives, labels=None, tokens_by_game=None):
             }
         return stats[model_key]
 
+    def record(game, model, wins, played):
+        row = ensure(route_key(model))
+        row["matches"] += played
+        row["matches_breakdown"][game] += played
+        row["wins"] += wins
+        row["games_breakdown"][game] += wins
+
     for game_id, matches in archives.items():
+        if game_id == "tank":
+            for model, wins, played, _ in cup_scores:
+                record(game_id, model, wins, played)
         winner_fn = _extract_starorbit_winners if schema(game_id).json_result else _extract_simple_winners
         for m in matches:
             if not m.get("result") and not m.get("winner"):
@@ -136,14 +182,8 @@ def leaderboard(archives, labels=None, tokens_by_game=None):
                 continue
             winners = winner_fn(m)
             for seat, model_key in models.items():
-                if not model_key:
-                    continue
-                row = ensure(route_key(model_key))
-                row["matches"] += 1
-                row["matches_breakdown"][game_id] += 1
-                if seat in winners:
-                    row["wins"] += 1
-                    row["games_breakdown"][game_id] += 1
+                if model_key:
+                    record(game_id, model_key, int(seat in winners), 1)
 
     rows = list(stats.values())
     for row in rows:

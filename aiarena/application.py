@@ -277,15 +277,19 @@ class Application:
     def lobby_summary(self, *, overview=False, guest=False):
         """Public data only. Never put room history, identity or provider settings in this cache."""
         archives, tokens, live = {}, {}, {}
+        cup_scores = ()
         waiting = 0
         start = time.monotonic()
         snapshots = self.guest_summaries.read() if guest else None
         for game, source in self.sources.items():
             if snapshots is None:
-                (archives[game], tokens[game], latest), waited = self.public_archives[game].summary()
+                summary, waited = self.public_archives[game].summary()
                 waiting += waited
             else:
-                archives[game], tokens[game], latest = snapshots[game]
+                summary = snapshots[game]
+            archives[game], tokens[game] = summary.matches, summary.tokens
+            if game == "tank":
+                cup_scores = summary.cup_scores
             # These flags change even when SQLite has no new commits. Never reuse
             # an idle flag from a previous request while a game is in progress.
             data = source.status
@@ -293,7 +297,7 @@ class Application:
                 "running": data["running"],
                 "busy": data["busy"],
                 "matches": len(archives[game]),
-                "latest": latest,
+                "latest": summary.latest,
             }
         if overview:
             return live
@@ -311,7 +315,7 @@ class Application:
         else:
             # Owner previews stay in history but never contribute to the shared standings.
             ranked = {game: matches for game, matches in archives.items() if game in PLAYER_GAMES}
-            board = leaderboard(ranked, MODELS, tokens)
+            board = leaderboard(ranked, MODELS, tokens, cup_scores=cup_scores)
             self._leaders = (snapshots, MODELS.copy(), board)
         timings = {"locks": waiting, "db": loaded - start - waiting, "board": time.monotonic() - loaded}
         return archives, live, board, timings
