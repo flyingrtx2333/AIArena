@@ -388,7 +388,7 @@
 #login .go-tools input { max-width:284px; }
 .go-tools [role=status] { margin-left:auto; font-size:12px; color:var(--oc-accent); }
 .go-tools [role=status].oc-red { color:#ffa9a9; }
-.go-list { min-height:0; overflow:auto; scrollbar-width:thin; }
+.go-list { min-height:0; overflow:auto; }
 .go-row {
   display:grid; grid-template-columns:minmax(150px,1fr) repeat(3,minmax(110px,16%)) 50px;
   gap:12px; align-items:center; padding:11px 8px; border-bottom:1px solid var(--stroke);

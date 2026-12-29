@@ -265,7 +265,7 @@
   gap: 7px;
 }
 #usage-audit .au-games strong { display: block; line-height: 25px; margin-bottom: 3px; }
-#usage-audit .au-legend > div { max-height: 126px; overflow: auto; scrollbar-width: thin; }
+#usage-audit .au-legend > div { max-height: 126px; overflow: auto; }
 #usage-audit .au-legend button {
   justify-content: start;
   width: 100%;

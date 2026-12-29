@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB = Path(__file__).parent / "web"
 FILES = {"/" + p.name: p for p in WEB.iterdir() if p.suffix in (".js", ".css", ".webp", ".html")}
 FILES["/"] = FILES["/index.html"]
-for name in ("three.module.min.js", "three.core.min.js"):
+for name in ("three.module.min.js", "three.core.min.js", "shared/scrollbars.css"):
     FILES["/" + name] = ROOT / "public" / name
 ACTORS = ROOT / "public/shared/actors"
 for path in [

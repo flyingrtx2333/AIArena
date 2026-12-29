@@ -17,7 +17,7 @@ body[data-room] .seat-journal { position:relative; flex:1; order:-1; }
   padding:0 9px; background:#ffffff07; border:1px solid #ffffff25; border-radius:6px; color:#ebe8e1; font-size:12px; }
 .lens-bar button:hover { border-color:var(--lens); color:var(--lens); }
 .lens-bar .lens-close { font-size:20px; padding:0; width:30px; line-height:1; border-radius:50%; font-weight:400; }
-.lens-scroll { flex:1; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#424555 transparent;
+.lens-scroll { flex:1; overflow:auto; overscroll-behavior:contain;
   padding:0 6cqw 20px; overflow-wrap:anywhere; }
 .lens-hero { position:relative; padding:6cqw 0; border-bottom:1px solid #ffffff18; }
 .lens-identity { flex-wrap:wrap; }

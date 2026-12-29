@@ -430,7 +430,6 @@
   padding-inline: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .room-entry, .member-home .replay-entry, .member-home article a {
   display: flex;

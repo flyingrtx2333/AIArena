@@ -130,7 +130,7 @@ body[data-room] #room-panel:not([hidden]) { flex:none; padding:22px }
 #steps li[aria-current] { color:#ffe2a7; font-weight:700 }
 #steps li[aria-current]:before { background:#fbd588; box-shadow:0 0 10px #ffc884 }
 #spotlight { display:flex; flex-direction:column; justify-content:center; gap:9px; flex:1; min-height:140px; position:relative }
-#moment { max-height:100%; width:min(54%,540px); overflow:auto; scrollbar-width:thin; text-shadow:0 2px 9px #031018 }
+#moment { max-height:100%; width:min(54%,540px); overflow:auto; text-shadow:0 2px 9px #031018 }
 #core-phase { font:600 13px/1 var(--font); color:var(--gold); letter-spacing:.2em; display:flex; align-items:center; gap:12px }
 #core-phase:after { content:""; width:50px; height:1px; background:#ebc48a9c }
 .reveal h3 { font-size:clamp(24px,min(3.9cqw,4.7dvh),48px); line-height:1.4; letter-spacing:.06em; margin-bottom:10px }
@@ -204,7 +204,7 @@ body[data-room] #room-panel:not([hidden]) { flex:none; padding:22px }
 #journal button:hover,#sheet button:hover { color:var(--rust) }
 #journal button:focus-visible,#sheet button:focus-visible { outline-color:var(--rust); outline-offset:-3px }
 #proof-count:not(:empty) { margin-left:4px; color:var(--rust); font:600 12px var(--mono) }
-#feed-list,#sheet-body { min-height:0; flex:1; overflow:auto; scrollbar-width:thin; scrollbar-color:#76694863 transparent; font-size:15px;
+#feed-list,#sheet-body { min-height:0; flex:1; overflow:auto; font-size:15px;
   line-height:1.83; overscroll-behavior:contain; overflow-wrap:anywhere; padding-bottom:16px }
 #feed-list h3,#sheet-body h3 { color:var(--rust); font-size:17px; margin:18px 0 6px }
 #compare div { display:flex; gap:5px }

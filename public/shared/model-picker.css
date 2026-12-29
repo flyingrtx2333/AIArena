@@ -76,8 +76,6 @@ dialog.mp-overlay:not([open]) { display: none; }
 .mp-list {
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
   min-height: 0;
 }
 .mp-series { display: grid; grid-template-columns: 158px minmax(0,1fr); gap: 12px; padding-block: 12px; }

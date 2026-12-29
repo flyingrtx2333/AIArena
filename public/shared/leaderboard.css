@@ -87,8 +87,6 @@
 .lb-tabs, #lb-panel {
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #ffffff29 transparent;
 }
 .lb-tabs {
   flex: none;

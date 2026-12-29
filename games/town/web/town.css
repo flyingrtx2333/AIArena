@@ -1,3 +1,4 @@
+@import '/shared/scrollbars.css';
 * {
   box-sizing: border-box;
 }
@@ -515,7 +516,6 @@ h2 {
 .body {
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   padding: 2px;
 }
 .now,
@@ -628,7 +628,6 @@ dialog {
   color: var(--text);
   overscroll-behavior: contain;
   outline: none;
-  scrollbar-width: thin;
   user-select: text;
 }
 dialog::backdrop {
@@ -715,7 +714,6 @@ dialog p {
   max-height: 58dvh;
   overflow: auto;
   padding-right: 5px;
-  scrollbar-width: thin;
 }
 h3 {
   font-size: 13px;

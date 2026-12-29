@@ -51,7 +51,7 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 #table-lineup,#floor-order {
   position:absolute; z-index:5; right:clamp(8px,2cqw,22px); top:calc(100% - 3px);
   width:min(332px,100cqw - 16px); max-height:calc(100cqh - 100% - 5px);
-  overflow:auto; overscroll-behavior:contain; padding:15px 17px; scrollbar-width:thin;
+  overflow:auto; overscroll-behavior:contain; padding:15px 17px;
   border:1px solid #efce9666; border-radius:13px; background:#10121df7;
   box-shadow:0 12px 36px #02040ca6; font-size:13px; color:#e7e9f4; text-shadow:none;
 }
@@ -210,7 +210,7 @@ main { display:grid; min-height:0; grid-template-columns:minmax(0,1fr) clamp(340
 #live-callout canvas { width:26%; height:auto; flex:none; mask-image:linear-gradient(black 70%,transparent); }
 #live-callout b { font-size:14px; color:var(--ink); overflow-wrap:anywhere; }
 #live-callout p { margin:8px 0 0; line-height:1.7; font-size:15px; max-height:min(24vh,10em); overflow-y:auto; }
-#feed-list { overflow-y:auto; min-height:0; padding:4px 20px 18px; scrollbar-width:thin; scrollbar-color:#3c4050 transparent; overscroll-behavior:contain; }
+#feed-list { overflow-y:auto; min-height:0; padding:4px 20px 18px; overscroll-behavior:contain; }
 #jump { position:absolute; bottom:12px; right:20px; border:1px solid #998665; background:#1b1c25; color:var(--gold); border-radius:16px; padding:6px 14px; font-size:12px; }
 .entry { display:flex; align-items:flex-start; gap:11px; padding:14px 0; border-bottom:1px solid #ffffff10; }
 .entry > div,.persona > span { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -573,7 +573,7 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 .report-tabs { background:#ffffff04; border-bottom:1px solid var(--line); }
 .report-tabs button { color:var(--gold); font-size:14px; font-weight:650; padding:9px 18px; }
 .report-content { min-height:0; flex:1; }
-.report-content section { overflow:auto; overscroll-behavior:contain; padding:10px 24px 18px; scrollbar-width:thin; scrollbar-color:#464852 transparent; }
+.report-content section { overflow:auto; overscroll-behavior:contain; padding:10px 24px 18px; }
 #report-roles,.report-tabs button:first-child { border-right:1px solid var(--line); }
 .report-team { padding:9px 0 6px; line-height:1.2; font-size:14px; }
 .report-team.good { color:#a6daca; margin-top:6px; }
@@ -670,7 +670,7 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
   padding:0; overflow:hidden;
 }
 #report-minds nav {
-  display:flex; gap:5px; padding:8px 14px; overflow-x:auto; scrollbar-width:thin;
+  display:flex; gap:5px; padding:8px 14px; overflow-x:auto;
   border-bottom:1px solid var(--line); background:#161822;
 }
 #report-minds nav button {
@@ -681,7 +681,7 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 #report-minds nav [aria-pressed=true] { background:#e4bc7917; color:var(--gold); border-color:#efce9680; }
 #report #report-minds .report-face { flex:none; width:24px; height:24px; }
 #report-minds .notebook-page { display:grid; grid-template-columns:44% minmax(0,1fr); min-height:0; }
-.notebook-page > div { overflow:auto; overscroll-behavior:contain; padding:0 17px 10px; scrollbar-width:thin; }
+.notebook-page > div { overflow:auto; overscroll-behavior:contain; padding:0 17px 10px; }
 .note-profile { border-right:1px solid var(--line); }
 #report-minds h3 {
   display:flex; align-items:center; gap:7px; min-height:45px; padding:7px 0; margin:0;
@@ -701,7 +701,7 @@ footer button { min-width:32px; height:34px; justify-content:center; border-radi
 .note-relation + .note-relation { margin-top:4px; }
 @media(max-width:740px) {
   #report-minds nav { padding:6px 8px; gap:3px; }
-  #report-minds .notebook-page { display:block; overflow:auto; scrollbar-width:thin; }
+  #report-minds .notebook-page { display:block; overflow:auto; }
   .notebook-page > div { overflow:visible; padding:0 12px; }
   .note-profile { border-right:0; }
   #report-minds h3 { min-height:36px; font-size:14px; }

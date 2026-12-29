@@ -877,7 +877,6 @@ body:has(.arena-shell.mini) {
   overflow-y: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  scrollbar-width: thin;
 }
 .squad .pilot-stream-body {
   max-height: 3em;

@@ -145,7 +145,7 @@ h1 { font:900 clamp(29px,2.44vw,43px)/1.19 var(--serif); letter-spacing:.075em; 
 .player.out { opacity:.58; filter:grayscale(.65) }
 #ledger { display:flex; flex:1; min-height:0; flex-direction:column; margin-top:clamp(10px,2vh,26px); border-top:1px solid var(--rim); padding-top:4px }
 #sea #btn-speed { background:#e9e4d8; font-weight:750; border-radius:8px; padding:3px 10px; font-size:14px }
-#log { flex:1; min-height:0; overflow:auto; scrollbar-width:thin; scrollbar-color:#bfcfc9 transparent }
+#log { flex:1; min-height:0; overflow:auto; }
 .entry { display:flex; align-items:center; gap:10px; font-size:14px; line-height:1.45; padding:9px 1px; border-top:1px solid #ded7c983 }
 .entry:first-child { border:0 }
 .entry .die { transform:none; font-size:15px; box-shadow:0 1px 2px #b9aa90; border:1px solid #e5dbce }

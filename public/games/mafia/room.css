@@ -212,7 +212,7 @@ body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line
 #move { display:grid; gap:7px; min-height:0 }
 #move:has(input[type=text]) { grid-template-columns:minmax(0,1fr) auto }
 #move :is(h3,small,.choices) { grid-column:1/-1 }
-#move .choices { display:flex; flex-wrap:wrap; gap:5px; --face:20px; overflow-y:auto; scrollbar-width:thin }
+#move .choices { display:flex; flex-wrap:wrap; gap:5px; --face:20px; overflow-y:auto; }
 #move label { cursor:pointer; flex:auto; position:relative; max-width:100%; overflow-wrap:anywhere }
 #move .choices:has(label:nth-child(6)) label { min-width:25% }
 #move label span { display:flex; justify-content:center; align-items:center; padding:4px 5px; border:1px solid var(--line); border-radius:8px; color:#eee; min-height:34px }
@@ -244,7 +244,7 @@ body[data-room] .report-picks small { grid-column:2/-1; color:var(--muted); line
 }
 .speech-editor textarea {
   grid-row:span 2; resize:none; min-width:0; width:100%; padding:6px 9px;
-  field-sizing:content; min-height:74px; max-height:114px; scrollbar-width:thin;
+  field-sizing:content; min-height:74px; max-height:114px;
   color:#f4f5fb; background:#ffffff08; border:1px solid #ffffff29; border-radius:9px;
   font:14px/20px var(--font);
 }

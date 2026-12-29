@@ -1532,8 +1532,6 @@ aside button:enabled:active {
   margin-top: 12px;
   height: clamp(136px, 23svh, 244px);
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #c4d8ff77 transparent;
 }
 #log button {
   display: grid;
@@ -2739,8 +2737,6 @@ body[data-mode='watch'] #hint {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--rule) transparent;
 }
 #table-chat p {
   text-align: center;
@@ -3722,7 +3718,6 @@ header {
   height: 100%;
   padding: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
   text-align: left;
   font-weight: 450;
   font-size: clamp(14px, 1.06vw, 18px);

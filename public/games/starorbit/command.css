@@ -877,7 +877,6 @@
 }
 .setup-fields {
   overflow: auto;
-  scrollbar-width: thin;
   padding: 9px var(--inset);
 }
 .setup-fields .quick-match {
@@ -2023,7 +2022,7 @@
 }
 
 
-#front, #decisions, #feed {overflow-y:auto; scrollbar-width:thin; scroll-snap-type:y proximity}
+#front, #decisions, #feed {overflow-y:auto; scroll-snap-type:y proximity}
 #updates :is(.contact,.news,.rt-btn) {scroll-snap-align:start}
 #encounter {display:none}
 @media (max-width:640px) and (min-height:720px) {

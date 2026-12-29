@@ -29,7 +29,6 @@
   margin: -3px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 #login .mc-grid button {
   display: grid;
@@ -121,7 +120,7 @@
 #login .mc-trait input { height: 32px; padding: 0 9px; }
 #login .mc-trait textarea {
   grid-column: 2 / -1; field-sizing: content; resize: none; padding: 7px 9px;
-  min-height: 54px; max-height: 149px; overflow: auto; scrollbar-width: thin;
+  min-height: 54px; max-height: 149px; overflow: auto;
 }
 #login .mc-trait :is(input,textarea):hover, .mc-picker:hover { border-color: #ffffff4a; }
 #login .mc-trait :is(input,textarea):focus, .mc-picker:focus-within {

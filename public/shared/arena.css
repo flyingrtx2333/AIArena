@@ -1428,8 +1428,6 @@ select.ar-input {
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #ffffff30 transparent;
 }
 .mh-match,
 .mh-rank:not(.mh-heading) {
@@ -2094,8 +2092,6 @@ select.ar-input {
 #shared-usage-modal .ar-modal-body {
   padding: 0 var(--um-pad) 12px;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: #ffffff30 transparent;
 }
 .um-tabs,.um-rates,.um-tools,.um-heading,.um-key,.um-select,
 .um-tools > button,#shared-usage-modal [data-um=clear] { display: flex; align-items: center; }
