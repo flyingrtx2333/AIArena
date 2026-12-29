@@ -56,6 +56,11 @@ const PU_META = {
   rapid: { label: '连', color: '#f59e0b' },
 }
 
+const params = new URLSearchParams(location.search)
+const cupHall = params.has('cup') && !params.has('duel')
+const cupDuel = params.has('cup') && params.has('duel')
+const cupId = Number(params.get('cup'))
+const duelAPI = '/api/games/tank/cups?id=' + cupId + '&duel=' + Number(params.get('duel'))
 const shell = document.getElementById('shell')
 const canvas = document.getElementById('tank-canvas')
 const ctx = canvas.getContext('2d')
@@ -684,8 +689,8 @@ function updateFooter() {
 }
 
 const replayFrames = replayWindow(
-  (mid, turn) => apiGet(`/api/games/tank/frame?id=${mid}&turn=${turn}`),
-  { game: 'tank', speed: () => localSpeed, rail: () => deferredLog, maxFrames: 8 },
+  (mid, turn) => apiGet(cupDuel ? duelAPI + '&turn=' + turn : `/api/games/tank/frame?id=${mid}&turn=${turn}`),
+  { game: cupDuel ? null : 'tank', speed: () => localSpeed, rail: () => deferredLog, maxFrames: 8 },
 )
 
 function prefetchFrames(mid, startTurn, count = 3) {
@@ -853,10 +858,10 @@ async function readMatch() {
   if (launching) return
   try {
     const prevId = statusData.id
-    const raw = await readStatus(() => apiGet('/api/games/tank/status'))
-    deferredLog = replayId !== null && raw.spectator
+    const raw = cupDuel ? await apiGet(duelAPI) : await readStatus(() => apiGet('/api/games/tank/status'))
+    deferredLog = !cupDuel && replayId !== null && raw.spectator
     if (launching || statusData.id !== prevId) return
-    statusData = viewing(raw)
+    statusData = cupDuel ? raw : viewing(raw)
     if (!document.getElementById('new-modal').hidden) validateDraft()
     if (prevId !== statusData.id) warmPortraits(currentMatch(), statusData.models)
     providerModal.setProfiles(statusData.profiles)
@@ -873,7 +878,12 @@ async function readMatch() {
       localSpeed = statusData.speed
     }
     const latest = currentMatch()?.latest || 0
-    if (replayId !== null && followLive) {
+    if (cupDuel && !prevId && (currentMatch().result || params.has('turn'))) {
+      viewTurn = Math.max(0, Math.min(latest, parseInt(params.get('turn'), 10) || 0))
+      followLive = false
+      await ensureFrame(viewTurn)
+      if (viewTurn < latest && params.get('paused') !== '1') await startReplay()
+    } else if (!cupDuel && replayId !== null && followLive) {
       viewTurn = replayTurn(latest)
       followLive = false
       await ensureFrame(viewTurn)
@@ -897,7 +907,7 @@ async function readMatch() {
       renderRail()
       updateFooter()
     }
-    if (!deferredLog) loadLog()
+    if (!cupDuel && !deferredLog) loadLog()
   } catch (e) {
     gameFailed()
     console.error('tank poll error:', e)
@@ -1494,7 +1504,7 @@ document.addEventListener('click', e => {
   if (!e.target.closest('.tank-menu summary')) menu.open = false
 })
 document.addEventListener('keydown', e => {
-  if (launching || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
+  if (cupHall || launching || e.defaultPrevented || e.isComposing || document.querySelector('dialog[open], .ar-modal:not([hidden])')) return
   if (e.key === 'Escape') {
     menu.open = false
     closeCutIn()
@@ -1514,9 +1524,6 @@ document.addEventListener('keydown', e => {
     if (!statusData.running) document.getElementById('btn-step').click()
   }
 })
-new ResizeObserver(resizeCanvas).observe(canvas.parentElement)
-window.addEventListener('resize', resizeCanvas)
-resizeCanvas()
 
 function raf(now) {
   drawStage(now)
@@ -1524,10 +1531,9 @@ function raf(now) {
   if (followLive && statusData.program_progress) tickProgramClocks(now)
   requestAnimationFrame(raf)
 }
-requestAnimationFrame(raf)
 
 const poll = matchPoll(readMatch, () => {
-  if (replayId !== null && activeFrame) return 0
+  if (activeFrame && (cupDuel ? currentMatch()?.result : replayId !== null)) return 0
   if (followLive && currentMatch()?.config?.decision_mode === 'program' && (statusData.running || queuedTurn)) {
     if (!viewTurn) return 300
     const remaining = queuedTurn && animActive ? (1 - animProgress) * duration : 0
@@ -1537,6 +1543,24 @@ const poll = matchPoll(readMatch, () => {
   if (!statusData.running && !statusData.busy && currentMatch()?.result && activeFrame) return 10000
   return statusData.busy ? 350 : 750
 })
-poll()
-
-voice.install()
+if (cupHall) {
+  shell.hidden = true
+  import('./cups.js').then(({ openCups }) => openCups(usageModal)).catch(() => {
+    shell.hidden = false
+    gameFailed()
+  })
+} else {
+  if (cupDuel) {
+    const back = document.getElementById('btn-cups')
+    back.href = '?cup=' + cupId
+    back.querySelector('span').textContent = '返回锦标赛'
+    document.getElementById('btn-usage').hidden = true
+    document.getElementById('btn-matches').hidden = true
+  }
+  new ResizeObserver(resizeCanvas).observe(canvas.parentElement)
+  window.addEventListener('resize', resizeCanvas)
+  resizeCanvas()
+  requestAnimationFrame(raf)
+  poll()
+  voice.install()
+}

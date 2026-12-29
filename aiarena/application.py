@@ -94,6 +94,9 @@ def public_program_calls(db, groups):
 
 def public_calls(db, game, mid, after):
     """Read metering only. Never load or render private dialogue for spectators."""
+    if game == "tank" and mid < 1:
+        # Tournament generation receipts use the private negative ID namespace.
+        return []
     if schema(game).json_result:
         fields = "seq,match_id,turn,seat,phase,model,input,output,seconds,stamp,cached,reasoning_tokens"
         order = "DESC"

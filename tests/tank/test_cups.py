@@ -1,0 +1,200 @@
+"""Offline integration: never contact model providers, use isolated SQLite files."""
+import itertools
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
+from aiarena.application import public_calls
+from aiarena.models import usage_audit
+from aiarena.models.catalog import MODELS
+from games.tank import ai, cup_rules, program, ricochet
+from games.tank.runner import TankManager
+from tests.tank.test_program import USAGE
+
+ROUTES = {"demo|gpt-6-luna": "GPT", "demo|kimi-k3": "Kimi", "demo|minimax-m3": "MiniMax"}
+CODE = "function decide(g){return {move:-1,aim:g.me.seat==='A'?180:0,fire:true}}"
+
+
+class Rules(unittest.TestCase):
+    def test_every_pair_both_sides_each_map_and_byes(self):
+        for n in range(2, 33):
+            games = list(cup_rules.schedule(n, [1, 2]))
+            self.assertCountEqual([(s, a, b) for _, s, a, b in games],
+                                  [(s, a, b) for s in [1, 2] for a, b in itertools.permutations(range(n), 2)])
+            for _, group in itertools.groupby(games, key=lambda game: game[0]):
+                ids = [i for _, _, a, b in group for i in (a, b)]
+                self.assertEqual(len(ids), len(set(ids)))
+
+    def test_head_to_head_beats_kills_and_ties_share_rank(self):
+        def game(a, b, won="A"):
+            return dict(A=a, B=b, winner=won, result="finished", turn=8, fault="", stats={"A": {"kill": a == 1}})
+        rows = cup_rules.standings(4, [game(0, 1), game(1, 2), game(3, 0), game(3, 2)])
+        self.assertEqual([(r["id"], r["points"]) for r in rows], [(3, 6), (0, 3), (1, 3), (2, 0)])
+        rows = cup_rules.standings(2, [game(0, 1, "")])
+        self.assertEqual([(r["rank"], r["points"]) for r in rows], [(1, 1), (1, 1)])
+
+
+class CupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, ORBIT_TANK_DB=str(Path(tmp) / "test.db")))
+        self.enterContext(patch.dict(MODELS, ROUTES, clear=True))
+        self.enterContext(patch.object(ai.connections, "token_for", return_value=""))
+        self.chat = self.enterContext(patch.object(ai.connections, "chat", return_value=(CODE, USAGE)))
+        self.manager = TankManager()
+        self.addCleanup(lambda: self.manager.close())
+        self.cups = self.manager.cups
+        self.pool = self.enterContext(ThreadPoolExecutor(max_workers=4))
+        self.body = dict(models=list(ROUTES)[:2], seeds=[15], name="友谊赛")
+        self.enterContext(patch.object(program, "check_sandbox", return_value=lambda st, s: dict(turn=st["turn"], seat=s)))
+        self.enterContext(patch.object(program, "execute", side_effect=lambda code, view: dict(
+            move=None, aim=180 if view["seat"] == "A" else 0, fire=True)))
+
+    def restart(self):
+        self.manager.close()
+        self.manager = TankManager()
+        self.cups = self.manager.cups
+
+    def test_input_rejected_before_work(self):
+        for invalid in [dict(models=["local", "local"]), dict(models=[next(iter(ROUTES))] * 2),
+                        dict(seeds=[]), dict(seeds=[1, True]), dict(seeds=[1, 1]),
+                        dict(seeds=[2**53]), dict(models=["demo|bad", "demo|kimi-k3"])]:
+            with self.assertRaises(ValueError):
+                self.cups.create({**self.body, **invalid})
+        self.assertFalse(self.cups.listing(True)["cups"])
+        self.chat.assert_not_called()
+
+    def test_frozen_scripts_no_active_change_and_usage_privacy(self):
+        before = self.manager.status_payload()
+        cid = self.cups.create({**self.body, "models": list(ROUTES), "seeds": [5, 7]})
+        self.cups._run(cid, self.pool)
+        self.assertEqual(self.chat.call_count, 3)
+        self.assertTrue(all(c.args[4] == 16384 for c in self.chat.call_args_list))
+        self.assertEqual(self.manager.status_payload(), before)
+        data = self.cups.detail(cid, True)
+        self.assertEqual(data["status"], "finished")
+        self.assertEqual(data["done"], 12)
+        patch_data = self.cups.detail(cid, True, after=10)
+        self.assertEqual(patch_data["games"], data["games"][-2:])
+        self.assertEqual(patch_data["standings"], data["standings"])
+        self.assertNotIn("standings", self.cups.detail(cid, True, after=12))
+        self.assertEqual(self.cups.listing(True)["cups"][0]["done"], 12)
+        self.assertEqual([p["played"] for p in data["standings"]], [8, 8, 8])
+        self.assertEqual(self.cups.frame(cid, 1, 0)["state"], ricochet.create(5, "AB", 80))
+        for game in data["games"]:
+            frame = self.cups.frame(cid, game["number"], game["turn"])
+            self.assertEqual(frame["state"]["result"], game["result"])
+            self.assertEqual(frame["events"], frame["state"]["events"])
+        self.assertFalse(public_calls(self.manager.db, "tank", -cid, 0))
+        policy = self.cups.duel(cid, 1, False)["program_policy"]
+        self.assertEqual(policy["seats"]["A"]["limit"], 16384)
+        for obj in [self.cups.detail(cid, False), self.cups.duel(cid, 1, False)]:
+            self.assertNotIn("demo|", json.dumps(obj))
+            self.assertNotIn("function decide", json.dumps(obj))
+        audit = usage_audit.batch({"tank": (self.manager.db, self.manager.lock)})
+        self.assertEqual(len(audit["rows"]), 3)
+        self.assertEqual(sum(r[7] + r[8] for r in audit["rows"]), 390)
+
+    def test_patch_before_first_result_and_map_snapshot(self):
+        cid = self.cups.create(self.body)
+        partial = self.cups.detail(cid, False, after=0)
+        self.assertEqual([game["number"] for game in partial["games"]], [1])
+        self.assertNotIn("standings", partial)
+        with self.assertRaises(ValueError):
+            self.cups.detail(cid, False, after=1)
+        with patch.object(ricochet, "create", side_effect=AssertionError):
+            self.cups._run(cid, self.pool)
+            self.assertEqual(self.cups.frame(cid, 2, 0)["state"]["seed"], 15)
+
+    def test_interrupted_paid_request_requires_explicit_retry(self):
+        cid = self.cups.create(self.body)
+        with self.manager.db:
+            self.manager.db.execute("UPDATE cup_players SET phase='writing' WHERE cup=? AND player=0", (cid,))
+        self.restart()
+        self.manager.start()
+        data = self.cups.detail(cid, True)
+        self.assertEqual(data["status"], "failed")
+        self.assertEqual(data["players"][0]["phase"], "failed")
+        self.chat.assert_not_called()
+
+    def test_manual_retry_only_failed_and_one_repair(self):
+        def invalid(code, view):
+            if code.endswith("bad"):
+                raise program.ScriptError("策略执行失败")
+            return dict(move=None, aim=180, fire=True)
+        program.execute.side_effect = invalid
+        self.chat.side_effect = lambda p, t, m, *a, **kw: (CODE + " //bad" if "kimi" in m else CODE, USAGE)
+        cid = self.cups.create(self.body)
+        self.cups._run(cid, self.pool)
+        self.assertEqual(self.chat.call_count, 3)
+        self.assertEqual(self.cups.detail(cid, True)["status"], "failed")
+        self.restart()
+        self.cups.control(dict(action="cup_resume", cup=cid))
+        self.cups._run(cid, self.pool)
+        self.assertEqual(self.chat.call_count, 4)
+        self.assertTrue(self.cups.detail(cid, True)["players"][1]["repaired"])
+        self.chat.side_effect = None
+        self.cups.control(dict(action="cup_resume", cup=cid))
+        self.cups._run(cid, self.pool)
+        self.assertEqual(self.chat.call_count, 5)
+        self.assertEqual(self.cups.detail(cid, True)["status"], "finished")
+
+    def test_memory_is_private_and_restarts_for_each_duel(self):
+        def play(code, view):
+            memory = view.setdefault("memory", {})
+            self.assertEqual(memory.get("privateCounter", 0), view["turn"])
+            memory["privateCounter"] = view["turn"] + 1
+            return dict(move=None, aim=180 if view["seat"]=="A" else 0, fire=True)
+
+        program.execute.side_effect = play
+        cid = self.cups.create(self.body)
+        self.cups._run(cid, self.pool)
+        data = self.cups.detail(cid, True)
+        self.assertEqual(data["status"], "finished")
+        for game in data["games"]:
+            self.assertNotIn("privateCounter", json.dumps(self.cups.frame(cid, game["number"], 1)))
+
+    def test_worker_pause_resume_restart_and_no_rebilling(self):
+        cid = self.cups.create(self.body)
+        original = ricochet.step
+        paused = threading.Event()
+
+        def pause_after_first(st, orders):
+            if not paused.is_set():
+                self.cups.control(dict(action="cup_pause", cup=cid))
+                paused.set()
+            return original(st, orders)
+
+        with patch.object(ricochet, "step", side_effect=pause_after_first):
+            self.manager.start()
+            self.assertTrue(paused.wait(5))
+            self.restart()
+        data = self.cups.detail(cid, True)
+        self.assertEqual((data["status"], data["games"][0]["turn"]), ("paused", 1))
+        self.cups.control(dict(action="cup_resume", cup=cid))
+        self.restart()
+        self.manager.start()
+        deadline = time.monotonic() + 5
+        while self.cups.detail(cid, True)["status"] == "running" and time.monotonic() < deadline:
+            time.sleep(.01)
+        self.assertEqual(self.cups.detail(cid, True)["status"], "finished")
+        self.assertEqual(self.chat.call_count, 2)
+
+    def test_execution_failure_does_not_rewrite_or_fake_a_kill(self):
+        def fail_late(code, view):
+            if view["turn"] and view["seat"] == "B":
+                raise program.ScriptError("策略执行失败")
+            return dict(move=None, aim=0, fire=False)
+        program.execute.side_effect = fail_late
+        cid = self.cups.create(self.body)
+        self.cups._run(cid, self.pool)
+        report = self.cups.detail(cid, True)
+        self.assertEqual([g["fault"] for g in report["games"]], ["B", "B"])
+        self.assertEqual([r["kills"] for r in report["standings"]], [0, 0])
+        self.assertEqual(self.chat.call_count, 2)

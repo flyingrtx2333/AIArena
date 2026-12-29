@@ -497,6 +497,7 @@ export function mountUsageAudit(catalog, parent, loading, usage, initial) {
     if (by === 'provider') return r.provider
     if (by === 'day') return r.day || tr('时间未知', 'Undated')
     if (by !== 'matchKey' || r.match == null) return gameName(r)
+    if (r.game === 'tank' && r.match < 0) return tr('坦克锦标赛', 'Tank tournament') + ' #' + (-r.match)
     return gameName(r) + ' #' + r.match + (r.deleted ? ' · ' + states.deleted : '')
   }
 

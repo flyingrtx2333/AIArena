@@ -8,6 +8,7 @@ from aiarena.models.catalog import MODELS
 from aiarena.paths import database_path
 from games.tank import prompts, ricochet
 from games.tank.ai import decide_turn
+from games.tank.cups import Cups
 
 REPORT_TURNS = 4
 
@@ -84,6 +85,16 @@ class TankManager(ArcadeManager):
             receipt INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(match_id,turn,seat))""")
         self.db.execute("""CREATE TRIGGER IF NOT EXISTS clear_tank_memory AFTER DELETE ON matches
             BEGIN DELETE FROM tank_memory WHERE match_id=old.id; END""")
+
+        self.cups = Cups(self)
+
+    def start(self):
+        super().start()
+        self.cups.start()
+
+    def close(self):
+        self.cups.close()
+        super().close()
 
     def _loop(self):
         # Warm the worker on the existing game thread, outside HTTP and DB locks.
