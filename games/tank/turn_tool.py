@@ -6,7 +6,6 @@ import re
 from aiarena.cast import expressions
 from aiarena.models import connections
 from games.tank.engine import ACTIONS
-from games.tank.tactics import load_object
 
 RADIO_LIMIT = 15
 # Keep the schema concise but allow a short overrun from unconstrained gateways.
@@ -21,6 +20,22 @@ _ACTING = {
     },
     "intensity": {"type": "number", "minimum": 0, "maximum": 1},
 }
+
+
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("重复字段")
+    return fields
+
+
+def load_object(text):
+    """Reject duplicate fields before decoding any turn or tool envelope."""
+    try:
+        obj = json.loads(text, object_pairs_hook=_unique_fields)
+    except (ValueError, RecursionError):
+        return None
+    return obj if isinstance(obj, dict) else None
 
 
 def plain_history(messages, tool, system):

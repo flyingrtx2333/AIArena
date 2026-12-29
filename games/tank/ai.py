@@ -4,6 +4,7 @@ import json
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from aiarena.models.model_names import route_key
@@ -11,7 +12,7 @@ from aiarena.cast import expressions
 from aiarena.models import connections
 from aiarena.models.model_names import portrait_models, roster, speaker_text
 from aiarena.models.router_pricing import metering
-from games.tank import radar, reactions, ricochet, tactics, turn_tool
+from games.tank import radar, reactions, ricochet, tactics, traces, turn_tool
 from games.tank.engine import (
     ACTIONS,
     BRICK,
@@ -242,19 +243,8 @@ def _build_user_prompt(state, seat, models=None):
     )
 
 
-def _build_prompt(state, seat, models=None):
-    return (
-        _build_system_prompt(state, seat, models=models)
-        + "\n"
-        + _build_user_prompt(state, seat, models=models)
-    )
-
-
 def _is_structured_reply(text):
-    s = (text or "").lstrip()
-    if not s or s.startswith(("{", "`", "*", "编号", "方案", "选", "第", "我选")):
-        return True
-    return bool(re.match(r"^\d{1,2}(?:[\s,，、|｜。.!！]|$)", s))
+    return (text or "").lstrip().startswith(("{", "```"))
 
 
 def _result(
@@ -329,6 +319,27 @@ class TurnResume(NamedTuple):
     previous: tuple = ()
 
 
+@dataclass
+class AttemptState:
+    warning: str = ""
+    interruption: str = ""
+    reviews: int = 0
+    previous: tuple = ()
+    technical_retries: int = 0
+    last_failure: dict | None = None
+    truncated: bool = False
+    empty: bool = False
+    action_only: bool = False
+
+    def retry(self, failure, *, truncated=False, empty=False):
+        self.last_failure = failure
+        if self.technical_retries >= 1:
+            return False
+        self.technical_retries += 1
+        self.truncated, self.empty = truncated, empty
+        return True
+
+
 def _review_order(state, seat, act, previous, reviews):
     # A new line, expression or idle barrel angle does not change the trajectory.
     proposal = (act["move"], act["aim"] if act["fire"] else None)
@@ -356,10 +367,13 @@ def _decide_seat(
     moment = reactions.moment(state, seat)
     radio = bool(moment and seat == reactions.speaker(state))
 
+    sends = []
+
     def record(**kwargs):
         row = _result(seat, model_key or "", start, **kwargs)
         if on_attempt:
-            on_attempt(seat, row)
+            # Keep the private exchange out of live updates and replay state.
+            on_attempt(seat, dict(row, trace=traces.encode(sends, token)) if sends else row)
         return row
 
     if model_key == "local":
@@ -417,34 +431,31 @@ def _decide_seat(
 
     # A technical repair is independent of reviewing a valid proposal.
     # Resuming must not replenish reviews or execute a pending warning.
-    resume = TurnResume(*(resumed or ()))
-    warning, interruption, reviews, previous = resume
-    action_only = bool(warning or interruption)
-    messages, tool, request, preference = frame(action_only)
-    if action_only:
-        messages[1]["content"] += f"\n【对局程序】继续同一回合。{warning}{interruption}只提交最终动作。"
-    truncated = empty = False
-    for attempt in range(2 + MAX_REVIEWS):
-        technical_retry = attempt - (reviews - resume.reviews)
-        if technical_retry > 1:
-            break
-        if truncated or empty:
+    attempt = AttemptState(*TurnResume(*(resumed or ())))
+    attempt.action_only = bool(attempt.warning or attempt.interruption)
+    messages, tool, request, preference = frame(attempt.action_only)
+    if attempt.action_only:
+        messages[1]["content"] += (
+            f"\n【对局程序】继续同一回合。{attempt.warning}{attempt.interruption}只提交最终动作。"
+        )
+    while True:
+        if attempt.truncated or attempt.empty:
             # Rebuild both messages and schema together. In particular, do not
             # put a new notice before an older tool call or replay acting fields.
-            action_only = True
-            messages, tool, request, preference = frame(action_only)
-            reason = "被截断" if truncated else "为空"
-            messages[1]["content"] += f"\n【对局程序】{warning}上次回复{reason}，直接提交动作即可。"
+            attempt.action_only = True
+            messages, tool, request, preference = frame(attempt.action_only)
+            reason = "被截断" if attempt.truncated else "为空"
+            messages[1]["content"] += f"\n【对局程序】{attempt.warning}上次回复{reason}，直接提交动作即可。"
         limit = saved["budget"]
         if saved["mode"] != "on" and not saved.get("game_budget"):
             # Airborne shells are public to every seat. A round can need
             # two-turn planning even when this particular tank is safe now.
             extra = saved["mode"] == "auto" and (
-                truncated or interruption or (arcade and state["shells"])
+                attempt.truncated or attempt.interruption or (arcade and state["shells"])
             )
             limit = min(limit, 2048 if extra else 1024)
         preference = dict(preference, budget=limit)
-        if technical_retry and publish:
+        if attempt.technical_retries and publish:
             publish(seat, "等待原模型重新出招…")
         if "tools" in request and len(messages) > 2:
             json_system = (tactics.JSON_SYSTEM_PROMPT if arcade else
@@ -452,23 +463,24 @@ def _decide_seat(
             request = dict(request, tool_fallback=turn_tool.plain_history(messages, tool, json_system))
         start = time.monotonic()
         try:
-            text, usage = connections.chat(
-                platform,
-                token,
-                model,
-                "",
-                limit,
-                preference,
-                on_chunk if publish else None,
-                messages=messages,
-                **request,
-            )
+            with traces.capture() as sends:
+                text, usage = connections.chat(
+                    platform,
+                    token,
+                    model,
+                    "",
+                    limit,
+                    preference,
+                    on_chunk if publish else None,
+                    messages=messages,
+                    **request,
+                )
         except connections.EmptyReply as exc:
             failed = record(error=_incomplete_reason(exc.finish, limit), usage=exc.usage)
-            truncated = exc.finish in ("length", "max_tokens")
-            empty = True
             if exc.finish == "content_filter":
                 return failed
+            if not attempt.retry(failed, truncated=exc.finish in ("length", "max_tokens"), empty=True):
+                break
             continue
         except connections.PlatformError as exc:
             reason = f"模型服务 HTTP {exc.status}" if exc.status else {
@@ -480,11 +492,14 @@ def _decide_seat(
             failed = record(error=reason, usage=exc.usage)
             # The shared transport already retries 503. Never loop on auth,
             # quota, or configuration failures.
-            if exc.status != 429 and connections.retryable(exc):
-                continue
-            return failed
+            if exc.status == 429 or not connections.retryable(exc):
+                return failed
+            if not attempt.retry(failed):
+                break
+            continue
         except (TimeoutError, ConnectionError):
-            failed = record(error="模型连接中断或超时")
+            if not attempt.retry(record(error="模型连接中断或超时")):
+                break
             continue
         except Exception as exc:  # noqa: BLE001 - record errors without provider secrets
             return record(
@@ -493,12 +508,12 @@ def _decide_seat(
             )
 
         finish = usage.get("_finish")
-        truncated = finish in ("length", "max_tokens")
+        attempt.truncated = finish in ("length", "max_tokens")
         calls = usage.get("_tool_calls")
-        empty = not text and not calls
+        attempt.empty = not text and not calls
         act, raw = turn_tool.parse(text, calls, tool, parse_action, token)
-        if not act or truncated or finish == "content_filter":
-            incomplete = truncated or empty or finish == "content_filter"
+        if not act or attempt.truncated or finish == "content_filter":
+            incomplete = attempt.truncated or attempt.empty or finish == "content_filter"
             failed = record(
                 error=_incomplete_reason(finish, limit) if incomplete else "指令无效",
                 response=json.dumps(
@@ -508,41 +523,43 @@ def _decide_seat(
             )
             if finish == "content_filter":
                 return failed
-            if not technical_retry and not truncated and not empty:
+            if not attempt.retry(failed, truncated=attempt.truncated, empty=attempt.empty):
+                break
+            if not attempt.truncated and not attempt.empty:
                 repair = "请只调用一次 submit_turn，" if "tools" in request else "请回复 JSON，"
                 repair += ("move 为 -1 或 0 至 359 的整数，aim 为 0 至 359 的整数，fire 为布尔值。"
                            if arcade else f"action 必须取 {', '.join(ACTIONS)} 之一。")
                 messages = _with_feedback(messages, text, calls, raw, repair)
             continue
 
-        if arcade and reviews < MAX_REVIEWS:
+        if arcade and attempt.reviews < MAX_REVIEWS:
             # Repeating the order confirms it. Only a changed, lethal order
             # can prompt a second review, never another blocked drive alone.
-            warning, previous = _review_order(state, seat, act, previous, reviews)
-            if warning:
-                reviews += 1
-                if reviews == MAX_REVIEWS:
+            attempt.warning, attempt.previous = _review_order(state, seat, act, attempt.previous, attempt.reviews)
+            if attempt.warning:
+                attempt.reviews += 1
+                if attempt.reviews == MAX_REVIEWS:
                     # Keep only the current tool exchange. The earlier warning
                     # may have different conditional angles or the same call ID.
-                    messages, tool, request, preference = frame(action_only)
+                    messages, tool, request, preference = frame(attempt.action_only)
                 # This was a well-formed proposal, not a failed provider call.
                 # Mark it uncommitted so a pause cannot turn it into an order.
                 record(
                     thought=(usage.get("_thought") or "").strip() or act["plan"],
                     response=json.dumps(
-                        {"raw": raw, "rejected": True, "action_warning": warning,
-                         "reviewed_order": previous},
+                        {"raw": raw, "rejected": True, "action_warning": attempt.warning,
+                         "reviewed_order": attempt.previous},
                         ensure_ascii=False,
                     ),
                     usage=usage,
                 )
                 if publish:
-                    publish(seat, warning + "等待原模型重新决定…")
-                hint = warning + "由你决定，重复原动作即确认。只提交一次指令。"
+                    publish(seat, attempt.warning + "等待原模型重新决定…")
+                hint = attempt.warning + "由你决定，重复原动作即确认。只提交一次指令。"
                 messages = _with_feedback(messages, text, calls, raw, hint, warning=True)
                 continue
 
-        if action_only or not radio or len(act["radio"]) > turn_tool.RADIO_ACCEPT_LIMIT:
+        if attempt.action_only or not radio or len(act["radio"]) > turn_tool.RADIO_ACCEPT_LIMIT:
             act["radio"] = ""
         elif act["radio"]:
             act["radio"] = speaker_text(actors, numbered=False)(act["radio"])
@@ -555,7 +572,8 @@ def _decide_seat(
             response=response,
             usage=usage,
         )
-    return failed
+    assert attempt.last_failure is not None
+    return attempt.last_failure
 
 
 def decide_turn(

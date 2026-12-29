@@ -18,6 +18,28 @@ def _default_models(count=4):
     return {SEAT_IDS[i]: chosen[i] for i in range(count)}
 
 
+def _parse_call_record(row):
+    """Return either an accepted decision or a notice, never execute a proposal."""
+    _, model, failed, response, thought, seconds, reasoning = row
+    if failed:
+        notice = TurnResume(interruption="上次回复被截断。") if "截断" in failed else None
+        return None, notice
+    record = json.loads(response) if response else {}
+    if record.get("rejected"):
+        warning = record.get("action_warning") or record.get("self_hit_warning")
+        if warning:
+            return None, TurnResume(warning=warning, reviews=1,
+                                    previous=tuple(record.get("reviewed_order") or ()))
+        return None, None
+    if record.pop("adjusted", False):
+        return None, None
+    record.pop("raw", None)
+    return {
+        "model": model, "action": record, "failed": "", "thought": thought,
+        "seconds": seconds, "reasoning_tokens": reasoning,
+    }, None
+
+
 class TankManager(ArcadeManager):
     title = "坦克"
     player_key = "tanks"
@@ -29,6 +51,8 @@ class TankManager(ArcadeManager):
 
     def __init__(self):
         super().__init__(database_path("tank"))
+        if "trace" not in {r[1] for r in self.db.execute("PRAGMA table_info(calls)")}:
+            self.db.execute("ALTER TABLE calls ADD COLUMN trace BLOB")
         self._upgrade_unplayed_legacy()
 
     def status_payload(self, include_models=True):
@@ -36,58 +60,35 @@ class TankManager(ArcadeManager):
         data["new_match_rules"] = ricochet.NEW_RULES.copy()
         return data
 
-    def _pending(self, mid, turn, models):
-        # A pending turn has calls but no frame yet. Bind an accepted move to
-        # its original player, even across pause, restart or a model switch.
+    def _resume_calls(self, mid, turn, models):
+        # Bind both the accepted order and any review budget to this exact
+        # model and turn. A replacement must not inherit another player's call.
         with self.lock:
             rows = self.db.execute(
-                "SELECT seat,COALESCE(cast_model,model),response,thought,seconds,reasoning_tokens "
-                "FROM calls WHERE match_id=? AND turn=? AND failed='' ORDER BY seq",
-                (mid, turn),
+                "SELECT seat,COALESCE(cast_model,model),failed,response,thought,seconds,reasoning_tokens "
+                "FROM calls WHERE match_id=? AND turn=? ORDER BY seq", (mid, turn),
             ).fetchall()
-        pending = {}
-        for seat, model, response, thought, seconds, reasoning in rows:
+        pending, notices = {}, {}
+        for row in rows:
+            seat, model = row[:2]
             if models.get(seat) != model:
                 continue
-            action = json.loads(response)
-            if action.pop("adjusted", False) or action.get("rejected"):
-                continue
-            action.pop("raw", None)
-            pending[seat] = {
-                "model": model,
-                "action": action,
-                "failed": "",
-                "thought": thought,
-                "seconds": seconds,
-                "reasoning_tokens": reasoning,
-            }
-        return pending
+            decision, notice = _parse_call_record(row)
+            if decision:
+                pending[seat] = decision
+            if notice:
+                prior = notices.get(seat, TurnResume())
+                if notice.interruption:
+                    notices[seat] = prior._replace(interruption=notice.interruption)
+                else:
+                    notices[seat] = notice._replace(reviews=prior.reviews + 1)
+        return pending, notices
+
+    def _pending(self, mid, turn, models):
+        return self._resume_calls(mid, turn, models)[0]
 
     def _interrupted(self, mid, turn, models):
-        # Never reward a high output peak with a larger budget on later frames.
-        # Only the same model resuming this exact decision inherits its notice.
-        with self.lock:
-            rows = self.db.execute(
-                "SELECT seat,COALESCE(cast_model,model),failed,response FROM calls "
-                "WHERE match_id=? AND turn=? ORDER BY seq", (mid, turn),
-            ).fetchall()
-        notices = {}
-        for seat, model, failed, response in rows:
-            if model != models.get(seat):
-                continue
-            notice = notices.get(seat, TurnResume())
-            if "截断" in failed:
-                notices[seat] = notice._replace(interruption="上次回复被截断。")
-            elif not failed and response:
-                record = json.loads(response)
-                if record.get("rejected"):
-                    warning = record.get("action_warning") or record.get("self_hit_warning", "")
-                    if warning:
-                        notices[seat] = TurnResume(
-                            warning=warning, reviews=notice.reviews + 1,
-                            previous=tuple(record.get("reviewed_order", ())),
-                        )
-        return notices
+        return self._resume_calls(mid, turn, models)[1]
 
     def _collect_turn(self, mid, state, config):
         turn = state["turn"] + 1
@@ -97,16 +98,19 @@ class TankManager(ArcadeManager):
             # Account for every attempt, including invalid replies. A player
             # who already answered must not be charged again on resume.
             with self.lock, self.db:
-                self._record_call(mid, turn, seat, row)
+                seq = self._record_call(mid, turn, seat, row)
+                if row.get("trace"):
+                    self.db.execute("UPDATE calls SET trace=? WHERE seq=?", (row["trace"], seq))
 
+        pending, resumed = self._resume_calls(mid, turn, models)
         decisions = self.decide_turn(
             state,
             config,
             publish=self._publish,
             on_done=self._on_done,
             on_attempt=save,
-            pending=self._pending(mid, turn, models),
-            resumed=self._interrupted(mid, turn, models),
+            pending=pending,
+            resumed=resumed,
         )
         actions, errors = {}, []
         for seat, tank in state["tanks"].items():

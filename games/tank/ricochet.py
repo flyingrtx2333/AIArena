@@ -72,10 +72,6 @@ def suggest(st, seat):
     return tactics.options(st, seat).choose()
 
 
-def prompts(st, seat):
-    return tactics.build_prompts(st, seat)
-
-
 def action_warning(state, seat, action, *, check_stall=True):
     """Review exactly one proposed order. No opponent orders or candidate search."""
     if not action["fire"] and not state["shells"] and action["move"] is None:
@@ -119,6 +115,7 @@ def action_warning(state, seat, action, *, check_stall=True):
 
 
 def command(data):
+    """Deprecated legacy replay adapter. Live submissions use turn_tool.parse."""
     raw_fire = data.get("fire", True)
     if isinstance(raw_fire, bool):
         fire = raw_fire
@@ -143,8 +140,9 @@ def command(data):
     if (
         raw_move is None
         or raw_move is False
+        or raw_move == -1
         or isinstance(raw_move, str)
-        and raw_move.strip().lower() in ("", "stay", "hold", "none", "null")
+        and raw_move.strip().lower() in ("", "-1", "stay", "hold", "none", "null")
     ):
         move = None
     else:
@@ -160,7 +158,7 @@ def command(data):
 
 
 def parse_reply(text):
-    """Parse compact pipe format `fire|aim|move|plan|radio`, falling back to JSON."""
+    """Deprecated pipe/JSON replay adapter for historical orders."""
     raw = (text or "").strip()
     if not raw:
         return None
