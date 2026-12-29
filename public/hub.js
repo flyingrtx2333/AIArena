@@ -3,6 +3,7 @@ import { escHtml, shortModelName } from '/shared/model-text.js'
 import { matchModelBrand, brandSvg } from './logos.js'
 import { createShowcase } from './hub-scenes.js'
 import { mountGallery } from './hub-gallery.js'
+import { gameLeaders } from './shared/standings.js'
 import { publicSnapshot } from './hub-snapshot.js'
 import { loadSummary, mountNavigation, openLeaderboard, revealCovers } from './shared/navigation.js'
 import { replayLink } from './shared/replay.js'
@@ -15,7 +16,7 @@ const indicator = byId('selection')
 const launch = byId('btn-launch')
 const showcase = createShowcase(byId('hero-canvas'))
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-let summary = { catalog: [], models: {}, profiles: {}, live: {}, leaderboard: [] }
+let summary = { catalog: [], models: {}, profiles: {}, live: {}, leaders: {} }
 let activeIdx = 0
 let failed = false
 
@@ -108,6 +109,7 @@ function selectGame(index, animate = true) {
   byId('tele-state').textContent = locked ? '即将推出' : live.running ? '对战进行中'
     : archived ? (archived.id < 0 ? '真人局回放' : `最新完赛 #${archived.id}`) : summary.spectator ? '暂无比赛' : '已就绪'
   const [players, mode] = g.players.split(' · ')
+  showLeader(locked ? null : summary.leaders[g.id])
   byId('tele-players').textContent = players.replaceAll(' / ', '/')
   byId('tele-mode').textContent = mode || ''
   byId('tele-matches').textContent = locked ? '' : `${live.matches || 0} 场`
@@ -195,12 +197,32 @@ function readSnapshot() {
   } catch { /* Storage may be unavailable or contain an older schema. */ }
 }
 
-function showLeader() {
-  const leader = summary.leaderboard[0]
-  byId('tele-leader-wrap').hidden = !(leader?.wins > 0)
-  byId('tele-leader').innerHTML = leader?.wins > 0
-    ? `${modelLogoSvg(leader.label)}<span>${escHtml(shortModelName(leader.label))}</span>` : ''
+function showLeader(label) {
+  byId('tele-leader-wrap').hidden = !label
+  byId('tele-leader').innerHTML = label
+    ? `${modelLogoSvg(label)}<span>${escHtml(shortModelName(label))}</span>` : ''
 }
+
+function updateCard(card, game, leader) {
+  const art = card.querySelector('.game-art')
+  let count = art.querySelector('.game-players')
+  if (!count) {
+    count = document.createElement('span')
+    count.className = 'game-players'
+    art.append(count)
+  }
+  const players = game.id === 'strike' ? game.players : game.players.split(' · ')[0]
+  count.textContent = players.replaceAll(' / ', '/')
+  card.querySelector('.game-leader')?.remove()
+  if (!leader) return
+  const badge = document.createElement('span')
+  badge.className = 'game-leader'
+  const name = shortModelName(leader)
+  badge.title = `${t('榜首')} ${name}`
+  badge.innerHTML = `<svg viewBox="0 0 24 24" role="img" aria-label="${t('榜首')}"><path d="M3 6l5 5 4-8 4 8 5-5-2 11H5zM6 21h12"/></svg><bdi>${escHtml(name)}</bdi>`
+  card.append(badge)
+}
+
 function prepareCatalog(catalog, roomGames) {
   indexGames(catalog, roomGames)
   for (const game of catalog) {
@@ -224,9 +246,12 @@ function activate(game) {
     const card = [...directory.querySelectorAll('[data-game]')].find(el => el.dataset.game === game)
     card?.focus()
   }
-  if (summary.preview) return
-  for (const card of directory.querySelectorAll('[data-game]')) {
+  for (const { card } of games) {
     const id = card.dataset.game
+    const game = summary.catalog.find(g => g.id === id)
+    if (!game || game.status !== 'live') continue
+    updateCard(card, game, summary.leaders[id])
+    if (summary.preview) continue
     if (summary.live[id]?.running) {
       const badge = document.createElement('small')
       badge.className = 'live'
@@ -234,8 +259,7 @@ function activate(game) {
       card.querySelector('.game-art').append(badge)
     }
     if (id === 'strike' && summary.spectator === false) {
-      const game = summary.catalog.find(g => g.id === id)
-      if (game?.route) {
+      if (game.route) {
         card.href = game.route
         card.removeAttribute('aria-disabled')
         card.querySelector('small')?.remove()
@@ -259,7 +283,7 @@ async function load(guest) {
     if (!data.catalog?.length) throw Error()
     prepareCatalog(data.catalog, data.roomGames)
     const selected = featured[activeIdx]?.id || requestedGame
-    summary = data
+    summary = { ...data, leaders: gameLeaders(data.leaderboard || []) }
     activate(selected)
   } catch {
     byId('account').removeAttribute('aria-busy')
@@ -286,7 +310,6 @@ async function load(guest) {
     return
   }
   failed = false
-  showLeader()
   mountNavigation(summary, updateMotion)
   mountGallery(summary)
   try {
@@ -317,6 +340,5 @@ if (initial && !initial.guest) {
     return cached?.game === m.game && cached.id === m.id && cached.created === m.created
   })) summary.recent = recent
   activate(requestedGame)
-  showLeader()
   mountGallery(summary)
 }
