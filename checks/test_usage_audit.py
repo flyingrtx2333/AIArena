@@ -1,5 +1,6 @@
 """Offline metering, redaction and cursor coverage."""
 
+import gzip
 import json
 import sqlite3
 import threading
@@ -41,6 +42,10 @@ class Audit(unittest.TestCase):
                 self.assertNotEqual(cursor, block["next"])
                 cursor = block["next"]
 
+    def test_empty_snapshot_matches_batch(self):
+        block = json.loads(gzip.decompress(audit.snapshot(self.sources)))
+        self.assertEqual(block, {"fields": list(audit.FIELDS), "rows": [], "next": None})
+
     def test_snapshot_preserves_order_and_continuation_across_sources(self):
         self.orbit.executemany(
             "INSERT INTO calls(seq,model,response) VALUES(?, 'model', 'PRIVATE')",
@@ -50,13 +55,15 @@ class Audit(unittest.TestCase):
             "INSERT INTO calls(seq,model,thought) VALUES(?, 'model', 'PRIVATE')",
             [(i,) for i in range(1, 5)],
         )
-        expected = audit.batch(self.sources)
+        expected = json.loads(json.dumps(audit.batch(self.sources)))
         with patch.object(audit, "PAGE_SIZE", 2), patch.object(audit, "SNAPSHOT_PAGES", 2):
-            first = audit.snapshot(self.sources)
+            first = json.loads(gzip.decompress(audit.snapshot(self.sources)))
             self.assertEqual(len(first["rows"]), 4)
             self.assertEqual(first["next"], "tank:3")
-            second = audit.snapshot(self.sources, first["next"])
+            second = json.loads(gzip.decompress(audit.snapshot(self.sources, first["next"])))
             self.assertIsNone(second["next"])
+            self.assertEqual(first["fields"], expected["fields"])
+            self.assertEqual(second["fields"], expected["fields"])
             self.assertEqual(first["rows"] + second["rows"], expected["rows"])
             self.assertNotIn("PRIVATE", json.dumps([first, second]))
 

@@ -3,33 +3,81 @@
 import ipaddress
 import json
 import subprocess
+import threading
 import time
 
 TS = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-cache = (0, {}, set())
+_EMPTY = (frozenset(), frozenset())
 
 
-def tailnet():
-    global cache
-    if time.monotonic() >= cache[0]:
+def _query_tailnet():
+    data = json.loads(
+        subprocess.check_output(
+            [TS, "status", "--json"], timeout=3, stderr=subprocess.DEVNULL
+        )
+    )
+    own = data["Self"]
+    local = frozenset(ip for ip in own["TailscaleIPs"] if ":" not in ip)
+    peers = frozenset(
+        ip
+        for p in data["Peer"].values()
+        if p["UserID"] == own["UserID"] and own["UserID"]
+        for ip in p["TailscaleIPs"]
+    )
+    return local, peers
+
+
+class _TailnetCache:
+    """Share one status query across listeners, never authorizing expired peers."""
+
+    def __init__(self):
+        self.changed = threading.Condition()
+        self.refreshing = False
+        self.expires = self.retry_at = 0
+        self.value = _EMPTY
+
+    def _refresh(self):
+        result = None
         try:
-            data = json.loads(
-                subprocess.check_output(
-                    [TS, "status", "--json"], timeout=3, stderr=subprocess.DEVNULL
-                )
-            )
-            own = data["Self"]
-            local = {ip for ip in own["TailscaleIPs"] if ":" not in ip}
-            peers = {
-                ip
-                for p in data["Peer"].values()
-                if p["UserID"] == own["UserID"] and own["UserID"]
-                for ip in p["TailscaleIPs"]
-            }
-            cache = (time.monotonic() + 30, local, peers)
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-            return set(), set()
-    return cache[1:]
+            result = _query_tailnet()
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        finally:
+            with self.changed:
+                now = time.monotonic()
+                if result is None:
+                    self.retry_at = now + 1
+                else:
+                    self.value = result
+                    self.expires = now + 30
+                self.refreshing = False
+                self.changed.notify_all()
+        return result if result is not None else _EMPTY
+
+    def read(self):
+        with self.changed:
+            while True:
+                now = time.monotonic()
+                if now < self.expires:
+                    # Only active traffic in the last five seconds triggers an early refresh.
+                    if now >= self.expires - 5 and now >= self.retry_at and not self.refreshing:
+                        self.refreshing = True
+                        try:
+                            threading.Thread(target=self._refresh, daemon=True).start()
+                        except RuntimeError:
+                            self.refreshing = False
+                            self.retry_at = now + 1
+                    return self.value
+                if now < self.retry_at:
+                    return _EMPTY
+                if not self.refreshing:
+                    self.refreshing = True
+                    break
+                self.changed.wait()
+        return self._refresh()
+
+
+tailnet = _TailnetCache().read
 
 
 def addresses():
@@ -57,7 +105,7 @@ def access(bind, client):
         return "owner"
     if bind.startswith("100."):
         local, peers = tailnet()
-        return "owner" if bind in local and client in local | peers else "deny"
+        return "owner" if bind in local and (client in local or client in peers) else "deny"
     if client == bind:
         return "owner"
     return (

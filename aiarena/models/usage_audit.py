@@ -1,6 +1,7 @@
 """Owner-only usage projection. Never load prompts, replies, credentials or error text."""
 
 import gzip
+import io
 import json
 import logging
 import secrets
@@ -34,7 +35,7 @@ FIELDS = (
     "billing",
 )
 PAGE_SIZE = 2000
-SNAPSHOT_PAGES = 5
+SNAPSHOT_PAGES = 12
 
 # These expressions are fixed for the two database schemas; no SQL comes from the client.
 _BASE = "seq,match_id,turn,seat"
@@ -136,15 +137,28 @@ def batch(sources, cursor=""):
 
 
 def snapshot(sources, cursor=""):
-    """Amortize HTTP round trips without extending locks or reading unbounded history."""
-    block = batch(sources, cursor)
-    for _ in range(SNAPSHOT_PAGES - 1):
-        if not block["next"]:
-            break
-        page = batch(sources, block["next"])
-        block["rows"].extend(page["rows"])
-        block["next"] = page["next"]
-    return block
+    """Compress one bounded response without holding all rows or raw JSON in memory."""
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=3, mtime=0) as stream:
+        stream.write(b'{"fields":' + encode(FIELDS) + b',"rows":[')
+        has_rows = False
+        for _ in range(SNAPSHOT_PAGES):
+            page = batch(sources, cursor)
+            if page["rows"]:
+                if has_rows:
+                    stream.write(b",")
+                # Omit each batch's outer brackets to form a single JSON array.
+                stream.write(memoryview(encode(page["rows"]))[1:-1])
+                has_rows = True
+            cursor = page["next"]
+            del page
+            if not cursor:
+                break
+        stream.write(b'],"next":' + encode(cursor) + b'}')
+    return out.getvalue()
 
 
 class SnapshotCache:
@@ -184,9 +198,7 @@ class SnapshotCache:
             if cursor in self.pages:
                 return self.pages[cursor], None if cursor else self.tag
 
-            data = snapshot(self.sources, cursor)
-            raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
-            body = gzip.compress(raw, compresslevel=3, mtime=0)
+            body = snapshot(self.sources, cursor)
             if version is None or version != self._version():
                 return body, None
             if not cursor and not self.tag:
