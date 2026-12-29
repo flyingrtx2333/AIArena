@@ -515,6 +515,10 @@ struct FlagRoomCommander: View {
       return tr("余子 \(count)  战果 \(score)", "\(count) left  \(score) pts")
     }()
     let d = size
+    // With the keyboard up a two-line bubble can cover the entire face.
+    // The chat and the portrait's speaking animation still receive the line.
+    let compact = d < 300
+    let bubble = compact ? nil : quip
     let art = portrait.isEmpty ? "deepseek" : portrait
 
     VStack(spacing: 0) {
@@ -562,13 +566,14 @@ struct FlagRoomCommander: View {
         .frame(width: d * 0.30, height: d * 0.27)
       )
       .scaleEffect(isThinking && glow ? 1.04 : 1.0, anchor: .bottom)
-      .overlay(alignment: .top) {
-        if isThinking, let started = thinkingStarted, quip == nil {
+      .overlay(alignment: compact && badge.isEmpty ? .bottom : .top) {
+        if isThinking, let started = thinkingStarted, bubble == nil {
           ThinkingPulseBadge(startedAt: started, compact: true)
-            .offset(y: -d * 0.018)
-        } else if isMyTurn && quip == nil {
+            .scaleEffect(compact ? min(1, d / 300) : 1, anchor: .bottom)
+            .offset(y: compact ? 0 : -d * 0.018)
+        } else if isMyTurn && bubble == nil {
           MyTurnPulseBadge(compact: true)
-            .offset(y: -d * 0.018)
+            .offset(y: compact ? 0 : -d * 0.018)
         }
       }
       .overlay(alignment: .bottom) {
@@ -622,7 +627,7 @@ struct FlagRoomCommander: View {
         .offset(y: -d * 0.052)
     }
     .overlay(alignment: .top) {
-      if let quip, !quip.isEmpty {
+      if let quip = bubble, !quip.isEmpty {
         Text(quip)
           .font(.system(size: max(9, d * 0.025), weight: .bold))
           .foregroundStyle(Color(rgb: 0x162244))
@@ -636,7 +641,7 @@ struct FlagRoomCommander: View {
           .offset(y: -d * 0.012)
       }
     }
-    .animation(reduce ? nil : .easeOut(duration: 0.22), value: quip)
+    .animation(reduce || compact ? nil : .easeOut(duration: 0.22), value: bubble)
     .position(x: d * (left ? 0.17 : 0.83), y: d * (top ? 0.164 : 0.825))
     .onChange(of: isThinking && !reduce, initial: true) { _, thinking in
       if thinking {

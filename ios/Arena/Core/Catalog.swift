@@ -98,6 +98,7 @@ struct Replay: Codable, Identifiable, Hashable {
     players = match.seats.map { Hub.shortName(match.model($0)) }
   }
   func contains(_ query: String) -> Bool {
+    if query.isEmpty { return true }
     var names = players + players.map(Hub.label) + [game, kind?.title ?? "", kind?.info ?? ""]
     if kind == .tank { names.append("坦克大战 钢铁防线 Tank Arena") }
     let text = names.joined(separator: " ").lowercased()
@@ -214,6 +215,7 @@ struct Hub: Decodable {
     }
     let brand = name.split(separator: "-").first.map(String.init) ?? name
     let brands = [
+      "openai": "OpenAI", "minimax": "MiniMax",
       "gpt": "GPT", "glm": "GLM", "hy4": "HY4", "kimi": "Kimi", "qwen4": "Qwen4",
       "gemini": "Gemini", "deepseek": "DeepSeek", "doubao": tr("豆包", "Doubao"),
       "local": tr("本地引擎", "Local"),

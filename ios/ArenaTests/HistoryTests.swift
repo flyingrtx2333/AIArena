@@ -3,6 +3,27 @@ import XCTest
 @testable import AIArena
 
 final class HistoryTests: XCTestCase {
+  func testReplayRosterKeepsSeatIndicesWhenSeparatingTeams() {
+    let seats = ["C", "A", "H", "F", "E", "B", "G", "D"]
+    let match = Match(id: 78, latest: 80, created: 1, config: .init(
+      models: Dictionary(uniqueKeysWithValues: seats.map { ($0, "cast-A|openai") }),
+      seats: seats, team_mode: true), result: nil, winner: nil)
+    let row = Replay(match)
+    let archive = HistoryEntry(row, row: Field([
+      "config": ["seats": seats, "models": match.config.models], "result": "平局", "winner": "",
+    ] as [String: Any]))
+    XCTAssertNil(archive.tank.config.team_mode)
+    let roster = ReplayRoster(replay: row, match: match, history: archive)
+    XCTAssertEqual(roster.order(singleColumn: false), [0, 2, 1, 3, 5, 4, 7, 6])
+    XCTAssertEqual(roster.order(singleColumn: true), [0, 1, 5, 7, 2, 3, 4, 6])
+    XCTAssertEqual(Hub.label(row.players[0]), "OpenAI")
+    let other = Replay(game: "tank", id: 78, created: 2, turns: 80, players: row.players)
+    XCTAssertNil(ReplayRoster(replay: other, match: match).layout)
+    let solo = Match(id: 78, latest: 80, created: 1, config: .init(
+      models: match.config.models, seats: seats, team_mode: false), result: nil, winner: nil)
+    XCTAssertEqual(ReplayRoster(replay: row, match: solo).order(singleColumn: false), Array(0..<8))
+  }
+
   @MainActor func testSpoilersFollowTheExactWatchedMatchAndPrivateView() throws {
     let name = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))

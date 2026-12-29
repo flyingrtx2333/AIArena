@@ -198,8 +198,50 @@ final class ArcadeTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["No history"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["Clear history"].exists)
     capture("LibraryEnglish")
+    for label in ["Privacy", "Support"] {
+      let link = app.descendants(matching: .any)[label].firstMatch
+      XCTAssertTrue(link.isHittable, label)
+      XCTAssertLessThanOrEqual(link.frame.maxY, app.tabBars.firstMatch.frame.minY)
+    }
     app.buttons["library-browse"].tap()
     XCTAssertTrue(app.textFields["search"].waitForExistence(timeout: 5))
+  }
+
+  @MainActor func testTankTeamDrawLineupWithHiddenResult() {
+    let app = openApp("tank", results: "hidden")
+    app.tabBars.buttons["回放"].tap()
+    let search = app.textFields["search"]
+    XCTAssertTrue(search.waitForExistence(timeout: 8))
+    search.tap()
+    search.typeText("tank #78\n")
+    let draw = app.buttons["replay-tank-78"]
+    XCTAssertTrue(draw.waitForExistence(timeout: 20))
+    let teams = NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "蓝队 A", "红队 E")
+    let loaded = XCTNSPredicateExpectation(predicate: teams, object: draw)
+    XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 10), .completed, draw.label)
+    XCTAssertFalse(draw.label.contains("平局"))
+    capture("TeamDraw")
+  }
+
+  @MainActor func testStandingsOpensReplayAtTop() {
+    let app = openApp("mafia")
+    app.tabBars.buttons["回放"].tap()
+    let field = app.textFields["search"]
+    XCTAssertTrue(field.waitForExistence(timeout: 8))
+    let matches = app.buttons.matching(NSPredicate(format: "identifier MATCHES 'replay-.+-[0-9]+'"))
+    XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 15))
+    capture("Lineups")
+    app.swipeUp()
+    XCTAssertFalse(field.isHittable)
+
+    app.tabBars.buttons["排行"].tap()
+    let first = app.buttons["standing-1"]
+    XCTAssertTrue(first.waitForExistence(timeout: 15))
+    capture("Standings")
+    first.tap()
+    XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 6))
+    XCTAssertTrue(app.buttons["清空"].firstMatch.isHittable)
+    capture("FromStandings")
   }
 
   @MainActor func testCatalogAndSearch() {
@@ -217,6 +259,7 @@ final class ArcadeTests: XCTestCase {
       XCTAssertTrue(card.exists && card.isEnabled, game)
     }
     capture("Directory")
+    XCTAssertLessThan(app.buttons["choose-tetris"].frame.minY, app.buttons["choose-tiandao"].frame.minY)
     app.buttons["choose-tetris"].tap()
     XCTAssertTrue(app.buttons["featured"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["featured"].label.contains("俄罗斯方块"))

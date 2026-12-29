@@ -342,7 +342,8 @@ struct ArmyHistory: View {
         .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
       }
       .layoutPriority(1).accessibilityIdentifier("room-address")
-      TextField(tr("公开聊天", "Public chat"), text: $text)
+      let hint = tr("公开聊天", "Public chat")
+      TextField(hint, text: $text, prompt: Text(hint).foregroundStyle(Color(rgb: 0xa7b6d3)))
         .font(.system(size: 15)).frame(minWidth: 74, minHeight: 36)
         .padding(.horizontal, 3)
         .accessibilityIdentifier("room-input")

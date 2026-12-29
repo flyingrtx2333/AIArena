@@ -11,7 +11,7 @@ struct RoomEntry: View {
         Spacer()
         Text(tr("创建 / 加入", "Create / Join")).font(.subheadline).foregroundStyle(Color.dim)
         Image(systemName: "chevron.right").foregroundStyle(Color.dim)
-      }.padding(16).plate(16)
+      }.padding(16).plate(16).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityIdentifier("rooms")
   }
 }
@@ -274,33 +274,28 @@ struct RoomPanel: View {
       VStack(alignment: .leading, spacing: 20) {
 
         if !account.signedIn {
-          HStack(spacing: 12) {
-            Image(systemName: "person.2.fill")
-              .font(.system(size: 22))
-              .foregroundStyle(Color.ice)
-              .frame(width: 40, height: 40)
-              .background(Color.ice.opacity(0.12), in: Circle())
-            VStack(alignment: .leading, spacing: 3) {
+          Button { login = true } label: {
+            HStack(spacing: 10) {
+              Image(systemName: "person.2.fill")
+                .font(.title3).foregroundStyle(Color.ice)
+                .frame(width: 36, height: 36)
+                .background(Color.ice.opacity(0.12), in: Circle())
               Text(tr("登录后创建或加入房间", "Sign in to create or join rooms"))
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-              Text(tr("支持好友联机与 AI 补位对局", "Play with friends and AI seats"))
-                .font(.caption)
-                .foregroundStyle(Color(rgb: 0xa8a8b4))
+                .font(.subheadline.weight(.semibold))
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+              Spacer(minLength: 0)
+              Text(tr("登录 / 注册", "Sign in"))
+                .font(.footnote.bold()).foregroundStyle(.black)
+                .padding(.horizontal, 12).frame(minHeight: 40)
+                .background(Color.ice, in: RoundedRectangle(cornerRadius: 9))
+                .fixedSize(horizontal: true, vertical: false)
             }
-            Spacer(minLength: 4)
-            Button(tr("登录 / 注册", "Sign in")) { login = true }
-              .font(.system(size: 13, weight: .bold))
-              .foregroundStyle(.black)
-              .padding(.horizontal, 12)
-              .frame(minHeight: 34)
-              .background(Color.ice, in: RoundedRectangle(cornerRadius: 8))
-              .buttonStyle(.plain)
-              .accessibilityIdentifier("rooms-login")
-          }
-          .padding(14)
-          .background(Color(rgb: 0x101014), in: RoundedRectangle(cornerRadius: 12))
-          .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14)))
+            .padding(12)
+            .background(Color(rgb: 0x101014), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(.white.opacity(0.14)))
+            .contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityIdentifier("rooms-login")
         }
 
         if !error.isEmpty && id.isEmpty {

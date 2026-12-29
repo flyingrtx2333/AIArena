@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PersonalLibrary: View {
   @Bindable var library: Library
+  let compact: Bool
   let openMember: () -> Void
   let openRooms: () -> Void
   let clearHistory: () -> Void
@@ -97,24 +98,44 @@ struct PersonalLibrary: View {
       .accessibilityAddTraits(active ? .isSelected : [])
   }
 
-  private var empty: some View {
-    VStack(spacing: 16) {
-      ZStack {
-        ForEach(-1...1, id: \.self) { i in
-          let game: Game = i == 0 ? (savedOnly ? .mafia : .tetris) : (i < 0 ? .tank : .bubble)
-          Artwork(name: "stage-" + game.id).scaledToFill()
-            .frame(width: 102, height: 68).clipped()
-            .background(Color.black).clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.24)))
-            .rotationEffect(.degrees(Double(i) * 12))
-            .offset(x: CGFloat(i) * 54, y: i == 0 ? -5 : 5)
-            .opacity(i == 0 ? 1 : 0.65).zIndex(i == 0 ? 1 : 0)
+  @ViewBuilder private var empty: some View {
+    if compact {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 18) {
+          emptyArtwork.scaleEffect(0.53).frame(width: 120, height: 64)
+          emptyActions.fixedSize(horizontal: true, vertical: false)
         }
-        Image(systemName: savedOnly ? "bookmark.fill" : "clock.arrow.circlepath")
-          .font(.callout.bold()).foregroundStyle(.black).frame(width: 34, height: 34)
-          .background(Color.ice, in: Circle()).overlay(Circle().stroke(.black, lineWidth: 3))
-          .offset(y: 30).zIndex(2)
-      }.frame(height: 104).accessibilityHidden(true)
+        emptyActions
+      }.padding(.vertical, 24).frame(maxWidth: .infinity)
+    } else {
+      VStack(spacing: 16) {
+        emptyArtwork
+        emptyActions
+      }.padding(.vertical, 34).frame(maxWidth: .infinity)
+    }
+  }
+
+  private var emptyArtwork: some View {
+    ZStack {
+      ForEach(-1...1, id: \.self) { i in
+        let game: Game = i == 0 ? (savedOnly ? .mafia : .tetris) : (i < 0 ? .tank : .bubble)
+        Artwork(name: "stage-" + game.id).scaledToFill()
+          .frame(width: 102, height: 68).clipped()
+          .background(Color.black).clipShape(RoundedRectangle(cornerRadius: 10))
+          .overlay(RoundedRectangle(cornerRadius: 10).stroke(.white.opacity(0.24)))
+          .rotationEffect(.degrees(Double(i) * 12))
+          .offset(x: CGFloat(i) * 54, y: i == 0 ? -5 : 5)
+          .opacity(i == 0 ? 1 : 0.65).zIndex(i == 0 ? 1 : 0)
+      }
+      Image(systemName: savedOnly ? "bookmark.fill" : "clock.arrow.circlepath")
+        .font(.callout.bold()).foregroundStyle(.black).frame(width: 34, height: 34)
+        .background(Color.ice, in: Circle()).overlay(Circle().stroke(.black, lineWidth: 3))
+        .offset(y: 30).zIndex(2)
+    }.frame(height: 104).accessibilityHidden(true)
+  }
+
+  private var emptyActions: some View {
+    VStack(spacing: compact ? 10 : 16) {
       Text(savedOnly ? tr("暂无收藏", "No bookmarks") : tr("暂无观看记录", "No history"))
         .font(.headline)
       Button(action: browse) {
@@ -122,7 +143,7 @@ struct PersonalLibrary: View {
           .font(.subheadline.bold()).padding(.horizontal, 20).frame(minHeight: 44)
           .background(Color.ice.opacity(0.12), in: Capsule())
       }.accessibilityIdentifier("library-browse")
-    }.padding(.vertical, 34).frame(maxWidth: .infinity)
+    }
   }
 }
 

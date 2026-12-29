@@ -46,25 +46,33 @@ struct GameDock: View {
   var change: (Game?) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduce
   var body: some View {
-    ScrollViewReader { reader in
-      ScrollView(.horizontal) {
-        HStack(spacing: 0) {
-          if includeAll { item(nil) }
-          ForEach(games) { game in item(game) }
-        }.padding(4)
-      }
-      .scrollIndicators(.hidden)
-      .background(Color.panel, in: Capsule())
-      .clipShape(Capsule())
-      .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 0.8))
-      .onChange(of: selected, initial: true) { old, game in
-        withAnimation(reduce || old == game ? nil : .easeOut(duration: 0.23)) {
-          reader.scrollTo(game?.id ?? "all", anchor: .center)
+    ViewThatFits(in: .horizontal) {
+      items(expanded: true)
+      ScrollViewReader { reader in
+        ScrollView(.horizontal) {
+          items(expanded: false)
+        }
+        .scrollIndicators(.hidden)
+        .onChange(of: selected, initial: true) { old, game in
+          withAnimation(reduce || old == game ? nil : .easeOut(duration: 0.23)) {
+            reader.scrollTo(game?.id ?? "all", anchor: .center)
+          }
         }
       }
     }
+    .background(Color.panel, in: Capsule())
+    .clipShape(Capsule())
+    .overlay(Capsule().stroke(.white.opacity(0.16), lineWidth: 0.8))
   }
-  private func item(_ game: Game?) -> some View {
+
+  private func items(expanded: Bool) -> some View {
+    HStack(spacing: 0) {
+      if includeAll { item(nil, expanded: expanded) }
+      ForEach(games) { game in item(game, expanded: expanded) }
+    }.padding(.horizontal, 4).padding(.vertical, 0.5)
+  }
+
+  private func item(_ game: Game?, expanded: Bool) -> some View {
     let active = selected == game
     let id = game?.id ?? "all"
     let name = game == .mafia ? tr("狼人杀", "Werewolf") : game?.title ?? tr("全部", "All")
@@ -73,9 +81,10 @@ struct GameDock: View {
     } label: {
       Text(name).font(.system(size: 14, weight: active ? .bold : .medium))
         .foregroundStyle(active ? Color.black : .white)
-        .fixedSize().padding(.horizontal, 15).frame(height: 37)
+        .fixedSize().padding(.horizontal, expanded ? 7 : 15)
+        .frame(maxWidth: expanded ? .infinity : nil, minHeight: 37)
         .background(active ? Color(white: 0.97) : .clear, in: Capsule())
-        .contentShape(Rectangle())
+        .padding(.vertical, 3.5).contentShape(Rectangle())
     }.buttonStyle(.plain).id(id)
       .accessibilityIdentifier("game-" + id)
       .accessibilityAddTraits(active ? .isSelected : [])
@@ -136,8 +145,9 @@ struct GameStage: View {
     if live { return tr("直播中", "LIVE") }
     if let row {
       if position > 0 {
-        return game == .mafia
-          ? tr("节点 \(position)", "Node \(position)") : "\(position) / \(row.turns)"
+        let progress = game == .mafia
+          ? tr("节点 \(position)", "Node \(position)") : "\(position) / \(row.turns) \(game.unit)"
+        return "#\(row.id) · \(progress)"
       }
       return tr("完赛 #\(row.id)", "Match #\(row.id)")
     }
@@ -182,7 +192,7 @@ struct GameStage: View {
         if live { Circle().fill(.green).frame(width: 7, height: 7) }
         Text(state)
         Text("·")
-        Text(game.info)
+        Text(game == .mafia ? tr("6 / 8 / 12 人", "6 / 8 / 12 players") : game.info)
       }.font(.system(size: 13)).foregroundStyle(Color.dim).lineLimit(1).minimumScaleFactor(0.76)
         .padding(.top, 6).padding(.bottom, 10)
       HStack(spacing: 12) {
@@ -330,46 +340,117 @@ struct ParticipantFace: View {
   }
 }
 
+// Keep the public lineup independent of the result visibility setting.
+struct ReplayRoster {
+  let seats: [String]
+  let layout: TankLayout?
+  init(replay: Replay, match: Match?, history: HistoryEntry? = nil) {
+    // The compact history response omits team_mode, even for 4v4 draws.
+    // Only use the full configuration if it belongs to this exact lineup.
+    let current = match.flatMap { Replay($0) == replay ? $0 : nil }
+    let archived = history?.replay == replay ? history : nil
+    guard replay.kind == .tank, let source = current ?? archived?.tank,
+      Set(source.seats).count == replay.players.count else {
+      seats = []
+      layout = nil
+      return
+    }
+    seats = source.seats
+    let teams = source.config.team_mode ?? archived?.tank.config.team_mode ?? false
+    let table = TankLayout(seats: seats, teamMode: teams)
+    layout = table.teams.count == 8 ? table : nil
+  }
+
+  func order(singleColumn: Bool) -> [Int] {
+    guard let layout else { return Array(seats.indices) }
+    let left = layout.wing(0), right = layout.wing(1)
+    return singleColumn ? left + right : zip(left, right).flatMap { [$0, $1] }
+  }
+}
+
 private struct ReplayLineup: View {
-  var result: HistoryEntry?
+  let result: HistoryEntry?
   let players: [String]
+  let roster: ReplayRoster
   @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
     let count = typeSize.isAccessibilitySize || players.count == 1 ? 1 : 2
+    let order = roster.seats.isEmpty ? Array(players.indices) : roster.order(singleColumn: count == 1)
     Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 9) {
-      ForEach(Array(stride(from: 0, to: players.count, by: count)), id: \.self) { start in
+      ForEach(Array(stride(from: 0, to: order.count, by: count)), id: \.self) { start in
         GridRow {
-          ForEach(start..<min(start + count, players.count), id: \.self) { i in
-            let model = players[i]
-            let seat = result?.players[i]
-            HStack(spacing: 6) {
-              Group {
-              if model == "local", RoomFaces.local.indices.contains(i) {
-                PlayerFace(avatar: RoomFaces.local[i], size: 33).accessibilityHidden(true)
-              } else {
-                ParticipantFace(model: model, size: 33)
-              }
-              }.opacity(seat?.eliminated == true ? 0.55 : 1)
-              VStack(alignment: .leading, spacing: 3) {
-                Text(Hub.label(model)).font(.caption.weight(.medium))
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.83)
-                .fixedSize(horizontal: false, vertical: true)
-                if let seat {
-                  HStack(spacing: 4) {
-                    if seat.won {
-                      Image(systemName: "trophy.fill").foregroundStyle(Color.sand)
-                        .accessibilityLabel(tr("获胜", "Winner"))
-                    }
-                    Text(seat.metrics).foregroundStyle(seat.won ? Color.sand : Color.dim)
-                      .fixedSize(horizontal: false, vertical: true)
-                  }.font(.caption2)
-                }
-              }
-            }.frame(maxWidth: .infinity, alignment: .leading)
+          ForEach(start..<min(start + count, order.count), id: \.self) { slot in
+            let i = order[slot]
+            participant(i, id: roster.seats.indices.contains(i) ? roster.seats[i] : nil)
           }
         }
       }
-    }.padding(.bottom, 3)
+    }.padding(.vertical, 7)
+  }
+
+  private func participant(_ i: Int, id: String?) -> some View {
+    let model = players[i]
+    let seat = result?.players[i]
+    return HStack(spacing: 6) {
+      if let id {
+        let side = roster.layout?.teams[id]
+        Text(id).mono(11)
+          .foregroundStyle(side.map { Color.seat($0.paintKey) } ?? Color.dim)
+          .accessibilityLabel([side?.title, id].compactMap { $0 }.joined(separator: " "))
+      }
+      Group {
+        if model == "local", RoomFaces.local.indices.contains(i) {
+          PlayerFace(avatar: RoomFaces.local[i], size: 33).accessibilityHidden(true)
+        } else {
+          ParticipantFace(model: model, size: 33)
+        }
+      }.opacity(seat?.eliminated == true ? 0.55 : 1)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(Hub.label(model)).font(.caption.weight(.medium))
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 2).minimumScaleFactor(0.83)
+          .fixedSize(horizontal: false, vertical: true)
+        if let seat {
+          HStack(spacing: 4) {
+            if seat.won {
+              Image(systemName: "trophy.fill").foregroundStyle(Color.sand)
+                .accessibilityLabel(tr("获胜", "Winner"))
+            }
+            Text(seat.metrics).foregroundStyle(seat.won ? Color.sand : Color.dim)
+              .fixedSize(horizontal: false, vertical: true)
+          }.font(.caption2)
+        }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+private struct ReplayTiming: View {
+  let replay: Replay
+  let info: HistoryMetadata?
+  let state: String
+
+  var body: some View {
+    let start = Date(timeIntervalSince1970: TimeInterval(replay.created))
+    let startText = start.formatted(date: .abbreviated, time: .shortened)
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      Label(state == "live" ? tr("进行中", "Live") : state == "paused" ? tr("已暂停", "Paused") : tr("已完赛", "Finished"),
+            systemImage: state == "live" ? "dot.radiowaves.left.and.right" : state == "paused" ? "pause.circle" : "checkmark.circle")
+        .foregroundStyle(state == "live" ? Color.green : Color.dim)
+        .layoutPriority(1)
+      if let end = info?.ended, end >= replay.created, end > 0 {
+        let finish = Date(timeIntervalSince1970: TimeInterval(end))
+        let sameDay = Calendar.current.isDate(start, inSameDayAs: finish)
+        let endText = finish.formatted(date: sameDay ? .omitted : .abbreviated, time: .shortened)
+        let approx = info?.estimated == true ? "≈ " : ""
+        Text(startText + " – " + approx + endText)
+          .accessibilityLabel(tr("开局 ", "Started ") + startText + tr("，结束 ", ", ended ") + approx + endText)
+      } else {
+        Text(tr("开局 ", "Started ") + startText)
+      }
+    }
+    .font(.caption).foregroundStyle(Color.dim)
+    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -378,6 +459,14 @@ struct ReplayList: View {
   let rows: [Replay]
   var showHistoryDetails = false
   @AppStorage("historyResults") private var mode = ResultMode.automatic
+
+  private func roster(for row: Replay) -> ReplayRoster {
+    guard row.kind == .tank, row.players.count == 8 || Set(row.players).count < row.players.count else {
+      return ReplayRoster(replay: row, match: nil)
+    }
+    return ReplayRoster(replay: row, match: library.matches.first { $0.key == row.key },
+      history: library.historyEntries[row.key])
+  }
 
   private func result(for row: Replay) -> HistoryEntry? {
     guard showHistoryDetails, library.stage == nil, library.route == nil, mode.allows(row, in: library),
@@ -424,26 +513,17 @@ struct ReplayList: View {
               }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
                 .frame(minHeight: 44).padding(.trailing, 43)
               if showHistoryDetails {
-                let info = library.historyMetadata[row.key]
-                let state = library.historyState(row)
-                HStack(spacing: 12) {
-                  Label(state == "live" ? tr("进行中", "Live") : state == "paused" ? tr("已暂停", "Paused") : tr("已完赛", "Finished"),
-                        systemImage: state == "live" ? "dot.radiowaves.left.and.right" : state == "paused" ? "pause.circle" : "checkmark.circle")
-                    .foregroundStyle(state == "live" ? Color.green : Color.dim)
-                  Text(tr("开局", "Started") + " " + Date(timeIntervalSince1970: TimeInterval(row.created)).formatted(date: .abbreviated, time: .shortened))
-                    .foregroundStyle(Color.dim)
-                }.font(.caption).fixedSize(horizontal: false, vertical: true)
-                if let end = info?.ended, end > 0 {
-                  Text(tr("结束", "Ended") + " " + (info?.estimated == true ? "≈ " : "") + Date(timeIntervalSince1970: TimeInterval(end)).formatted(date: .abbreviated, time: .shortened))
-                    .font(.caption).foregroundStyle(Color.dim)
-                }
+                ReplayTiming(replay: row, info: library.historyMetadata[row.key],
+                  state: library.historyState(row))
               }
               let outcome = result(for: row)
               if let outcome {
                 Text(outcome.outcome).font(.caption.bold()).foregroundStyle(Color.sand)
                   .padding(.vertical, 3)
               }
-              if !row.players.isEmpty { ReplayLineup(result: outcome, players: row.players) }
+              if !row.players.isEmpty {
+                ReplayLineup(result: outcome, players: row.players, roster: roster(for: row))
+              }
             }.contentShape(Rectangle())
           }.accessibilityIdentifier("replay-\(game.id)-\(row.id)")
             .overlay(alignment: .topTrailing) {
@@ -525,13 +605,13 @@ struct Lobby: View {
         ranking = nil
         library.screen = 2
       } label: {
-        Image(systemName: "trophy").frame(width: 44, height: 44)
+        Image(systemName: "trophy").frame(width: 44, height: 44).contentShape(Rectangle())
       }
       .accessibilityLabel(tr("总排行榜", "Overall standings"))
       Button {
         picker = true
       } label: {
-        Image(systemName: "square.grid.2x2").frame(width: 42, height: 44)
+        Image(systemName: "square.grid.2x2").frame(width: 44, height: 44).contentShape(Rectangle())
       }.accessibilityLabel(tr("全部游戏", "All games")).accessibilityIdentifier("all-games")
     }.font(.system(size: 18, weight: .medium)).buttonStyle(.plain).padding(.trailing, -9).padding(
       .bottom, -10)
@@ -682,18 +762,22 @@ struct Lobby: View {
     HStack(spacing: 10) {
       HStack {
         Image(systemName: "magnifyingglass").foregroundStyle(Color.dim)
-        TextField(tr("搜索游戏、模型或局号", "Game, model or match"), text: $query)
-          .focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
+        let prompt = tr("搜索游戏、模型或局号", "Game, model or match")
+        TextField(prompt, text: $query, prompt: Text(prompt).foregroundStyle(Color.slate))
+          .submitLabel(.search).focused($searching).autocorrectionDisabled().textInputAutocapitalization(.never)
           .accessibilityIdentifier("search")
         if !query.isEmpty {
           Button {
             query = ""
           } label: {
-            Image(systemName: "xmark.circle.fill")
+            Image(systemName: "xmark.circle.fill").frame(width: 36, height: 44)
+              .contentShape(Rectangle()).padding(.trailing, -8)
           }
           .accessibilityLabel(tr("清空", "Clear"))
         }
       }.font(.subheadline).padding(.horizontal, 12).frame(height: 44).plate(12)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(searching ? Color.ice : .clear)
+          .allowsHitTesting(false))
       Button {
         searching = false
         filtersOpen = true
@@ -801,7 +885,7 @@ struct Lobby: View {
               )
               .mono(14).frame(width: 58, alignment: .trailing)
             }.frame(minHeight: 43).contentShape(Rectangle())
-          }.buttonStyle(.plain)
+          }.buttonStyle(.plain).accessibilityIdentifier("standing-\(index + 1)")
           Divider().padding(.vertical, -7)
         }
       }
@@ -809,22 +893,24 @@ struct Lobby: View {
   }
 
   private var personal: some View {
-    page {
-      PersonalLibrary(
-        library: library,
-        openMember: { showingMember = true },
-        openRooms: { showingRooms = true },
-        clearHistory: {
-          clearOwner = library.account.ref
-          confirm = true
-        },
-        browse: {
-          filter = nil
-          options = ReplayOptions()
-          query = ""
-          showingHighlights = false
-          library.screen = 1
-        })
+    GeometryReader { viewport in
+      page {
+        PersonalLibrary(
+          library: library, compact: viewport.size.height < 670,
+          openMember: { showingMember = true },
+          openRooms: { showingRooms = true },
+          clearHistory: {
+            clearOwner = library.account.ref
+            confirm = true
+          },
+          browse: {
+            filter = nil
+            options = ReplayOptions()
+            query = ""
+            showingHighlights = false
+            library.screen = 1
+          })
+      }
     }
   }
 
@@ -929,8 +1015,10 @@ struct Lobby: View {
           LobbyMotion(name: "directory") { player in
             ScrollView {
               LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 12)], spacing: 14) {
-                ForEach(library.hub.directory) { game in
-                  let available = library.availableGames.contains(game)
+                let playable = library.availableGames
+                let upcoming = library.hub.directory.filter { !playable.contains($0) }
+                ForEach(playable + upcoming) { game in
+                  let available = playable.contains(game)
                   Button {
                     library.select(game)
                     picker = false
