@@ -62,11 +62,22 @@ class DebugUsage(unittest.TestCase):
 
         ctx = connections.request_observer.set(wrap)
         try:
-            self.assertEqual(self.chat()[0], "[已隐藏]")
+            # A rejected tool schema triggers a second send. Plain text 400s
+            # must not retry by silently changing the reasoning settings.
+            result = self.chat(
+                tools=[{"type": "function", "function": {"name": "submit_turn"}}],
+                tool_choice={"type": "function", "function": {"name": "submit_turn"}},
+                parallel_tool_calls=False,
+                tool_fallback=[{"role": "user", "content": "PRIVATE"}],
+            )
+            self.assertEqual(result[0], "[已隐藏]")
             self.assertIs(connections.request_observer.get(), wrap)
         finally:
             connections.request_observer.reset(ctx)
         self.assertEqual(len(sent), 2)
+        self.assertIs(sent[0]["parallel_tool_calls"], False)
+        self.assertNotIn("tools", sent[1])
+        self.assertEqual(sent[0]["reasoning_effort"], sent[1]["reasoning_effort"])
         ok, bad = self.rows()
         self.assertEqual(
             (ok["game"], ok["phase"], ok["turn"], ok["model"]),
