@@ -131,7 +131,9 @@ class ProtocolTest(unittest.TestCase):
             self.assertFalse(row["failed"])
             self.assertEqual(len(sent), 1)
             self.assertNotIn("speech", sent[0]["tools"][0]["function"]["parameters"]["required"])
-            self.assertIn("220字以内", sent[0]["messages"][1]["content"])
+            self.assertIn("现在开麦", sent[0]["messages"][1]["content"])
+            self.assertEqual(sent[0]["tools"][0]["function"]["parameters"]["properties"]["speech"]["maxLength"],
+                             protocol.SPEECH_LIMIT)
         current = spec(st, self.wolf, "day_speech")
         for data in (
             {},
@@ -184,6 +186,8 @@ class ProtocolTest(unittest.TestCase):
         e.begin_words(self.st, [self.me])
         move, _, last = self.act("farewell", [plain('{"speech":"我认错人了。"}')], model=kimi)
         self.assertEqual(move, {"speech": "我认错人了。"})
+        self.assertIn("跟队友私聊", whisper[0]["messages"][1]["content"])
+        self.assertIn("也可以沉默", last[0]["messages"][1]["content"])
         for requests in (whisper, last):
             self.assertEqual(len(requests), 1)
             self.assertNotIn("tools", requests[0])
