@@ -382,6 +382,8 @@ function highlights(c) {
 }
 
 function schedule(c, filter) {
+  const winnerMark = `<span class="cup-victor" role="img" aria-label="${t('胜者')}" title="${t('胜者')}">${trophy}</span>`
+  const contestant = (g, side) => player(c.players[g[side]]) + (g.result && g.winner === side ? winnerMark : '')
   const games = c.games.filter(g => (!filter.pair || filter.pair.every(id => g.A === id || g.B === id)) &&
     (filter.seed === '' || g.seed === Number(filter.seed)))
   const start = filter.page * 40
@@ -400,8 +402,8 @@ function schedule(c, filter) {
       const result = g.fault ? (g.winner ? (g.fault === 'A' ? '蓝方技术负' : '红方技术负') : '双方技术负') :
         g.result ? (g.winner ? winner : '平局') : active || g.turn ? states[c.status] : '待赛'
       return `<tr><td>${duelNo(g.number)}<small>${english ? 'Round '+g.round : '第 '+g.round+' 轮'}</small></td>
-        <td>#${g.seed}</td><td>${player(c.players[g.A])}</td><td>${player(c.players[g.B])}</td>
-        <td>${g.turn || '—'}</td><td class="side-${g.winner}">${result}</td>
+        <td>#${g.seed}</td><td>${contestant(g,'A')}</td><td>${contestant(g,'B')}</td>
+        <td data-unit="${g.turn ? ' ' + t('回合') : ''}">${g.turn || '—'}</td><td class="side-${g.winner}">${result}</td>
         <td>${active || g.turn || g.result ? `<a class="cup-link" href="${link(c,g)}">${active ? '观战' : '回放'} ↗</a>` : '—'}</td></tr>`
     }), 'cup-schedule')
 }
